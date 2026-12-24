@@ -45,10 +45,6 @@
       // The password dialog is worded one way wherever it asks.
       var YOURS = { title: 'Confirm it’s you' };
 
-      function reducedMotion() {
-        return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      }
-
       function loadUsers() {
         return MM.api.get('/api/users')
           .then(function (data) {
@@ -206,7 +202,7 @@
         m.menu.classList.remove('is-open');
         if (refocus || had) m.btn.focus({ preventScroll: true });
         clearTimeout(m.hiding);
-        m.hiding = setTimeout(function () { if (openMenu !== m) m.menu.hidden = true; }, reducedMotion() ? 0 : MENU_FADE_MS);
+        m.hiding = setTimeout(function () { if (openMenu !== m) m.menu.hidden = true; }, MM.dom.reducedMotion() ? 0 : MENU_FADE_MS);
       }
 
       // Under its button, or over it where the room is: the section scrolls, and a menu past its end would be cut off.
@@ -443,24 +439,6 @@
         };
       }
 
-      /* The clipboard API needs a secure page; a Mediaman reached over plain http on a
-         home network is not one, so fall back to a selected hidden textarea. */
-      function copyText(text) {
-        if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
-        return new Promise(function (resolve, reject) {
-          var ta = document.createElement('textarea');
-          ta.value = text;
-          ta.setAttribute('readonly', '');
-          ta.className = 'sr-only';
-          document.body.appendChild(ta);
-          ta.select();
-          var ok = false;
-          try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
-          ta.remove();
-          if (ok) resolve(); else reject(new Error('copy failed'));
-        });
-      }
-
       // The temporary password, in the row of whose it is, until Done forgets it.
       function buildTempPassword(user, opener) {
         var panel = make('div', 'inline-form setg-fold usr-fold usr-temp');
@@ -494,7 +472,7 @@
           rows.close(panel);
         }
         copy.addEventListener('click', function () {
-          copyText(input.value).then(function () {
+          MM.dom.copyText(input.value).then(function () {
             window.UIFeedback.success('Copied the temporary password.');
           }, function () {
             input.focus();

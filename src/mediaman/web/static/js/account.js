@@ -1131,17 +1131,9 @@
     };
   }
 
-  // Marks the pane's root as wired by `name`; false where it already was.
-  function mount(root, name) {
-    var on = (root.getAttribute('data-mounted') || '').split(' ').filter(Boolean);
-    if (on.indexOf(name) >= 0) return false;
-    root.setAttribute('data-mounted', on.concat(name).join(' '));
-    return true;
-  }
-
   function start() {
     var root = document.querySelector('[data-you-group="profile"]');
-    if (!root || !mount(root, 'account')) return;
+    if (!root || !MM.dom.mount(root, 'account')) return;
     var devicesRow = document.getElementById('account-row-devices');
     var password = null;
     function told() {

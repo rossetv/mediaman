@@ -108,10 +108,6 @@
     people: 'i-users', settings: 'i-gear', scans: 'i-rotate-right', newsletter: 'i-envelope'
   };
 
-  function reduceMotion() {
-    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  }
-
   var el = window.MM.dom.el;
 
   function button(className, kids, attrs) {
@@ -119,24 +115,6 @@
     b.setAttribute('type', 'button');
     Object.keys(attrs || {}).forEach(function (k) { b.setAttribute(k, attrs[k]); });
     return b;
-  }
-
-  /* The clipboard API needs a secure page; a Mediaman reached over plain http on a
-     home network is not one, so fall back to a selected hidden textarea. */
-  function copyText(text) {
-    if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
-    return new Promise(function (resolve, reject) {
-      var ta = document.createElement('textarea');
-      ta.value = text;
-      ta.setAttribute('readonly', '');
-      ta.className = 'sr-only';
-      document.body.appendChild(ta);
-      ta.select();
-      var ok = false;
-      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
-      ta.remove();
-      if (ok) resolve(); else reject(new Error('copy failed'));
-    });
   }
 
   function dayStart(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
@@ -924,7 +902,7 @@
       b.addEventListener('mousedown', function (e) { e.preventDefault(); });
       b.addEventListener('click', function () {
         var by = Math.round(groupsBox.clientWidth * 0.7) * (way === 'prev' ? -1 : 1);
-        groupsBox.scrollBy({ left: by, behavior: reduceMotion() ? 'auto' : 'smooth' });
+        groupsBox.scrollBy({ left: by, behavior: MM.dom.reducedMotion() ? 'auto' : 'smooth' });
       });
       return b;
     });
@@ -995,7 +973,7 @@
       var clear = kindArrows[0].offsetWidth ? 76 : 20;
       var by = at.left < box.left + clear ? Math.max(at.left - box.left - clear, -groupsBox.scrollLeft)
         : at.right > box.right - clear ? at.right - box.right + clear : 0;
-      if (by) groupsBox.scrollBy({ left: Math.round(by), behavior: glide && !reduceMotion() ? 'smooth' : 'auto' });
+      if (by) groupsBox.scrollBy({ left: Math.round(by), behavior: glide && !MM.dom.reducedMotion() ? 'smooth' : 'auto' });
     }
 
     function counted() { return !!kindCounts && kindCounts.question === query(); }
@@ -1387,7 +1365,7 @@
 
     /* Slide what follows the row, up to the page's end, along with its details. */
     function slideBelow(row, body, closing) {
-      if (!body.animate || reduceMotion()) return [];
+      if (!body.animate || MM.dom.reducedMotion()) return [];
       var style = window.getComputedStyle(body);
       var timing = { duration: parseFloat(style.animationDuration) * 1000, easing: style.animationTimingFunction };
       var height = body.offsetHeight;
@@ -1423,7 +1401,7 @@
         syncEvent(row);
         near();
       }
-      if (reduceMotion()) return finish();
+      if (MM.dom.reducedMotion()) return finish();
       row.classList.add('is-closing');
       slides = slideBelow(row, body, true);
       body.addEventListener('animationend', finish, { once: true });
@@ -1436,7 +1414,7 @@
         var utc = dd.getAttribute('title');
         return f.querySelector('dt').textContent + ': ' + dd.textContent + (utc ? ' (' + utc + ')' : '');
       }).join('\n');
-      copyText(text).then(function () {
+      MM.dom.copyText(text).then(function () {
         btn.focus();
         if (window.UIFeedback) window.UIFeedback.toast('Details copied.', { variant: 'success' });
       }, function () {

@@ -77,10 +77,6 @@
   /* Extra room under the list that keeps it from scrolling back, and what it was before. */
   var held = null;
 
-  function reducedMotion() {
-    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  }
-
   /* Another provider changes what is above and below its cards. Scrolled back to where they stood, they stay
      under the pointer; at the end of the list that needs room, kept until the person scrolls up from it. */
   function keepSelect(scroller, to) {
@@ -117,7 +113,7 @@
       var off = anchor.getBoundingClientRect().top - from;
       if (off) keepSelect(scroller, scroller.scrollTop + off);
     }
-    if (!was || was === now || !swap.animate || reducedMotion()) return;
+    if (!was || was === now || !swap.animate || MM.dom.reducedMotion()) return;
     var tokens = window.getComputedStyle(document.documentElement);
     swap.animate(
       [{ height: was + 'px', overflowY: 'clip' }, { height: now + 'px', overflowY: 'clip' }],

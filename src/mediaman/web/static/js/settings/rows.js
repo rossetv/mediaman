@@ -35,12 +35,8 @@
   window.MM = window.MM || {};
   MM.settings = MM.settings || {};
 
-  function reducedMotion() {
-    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  }
-
   function enter(row) {
-    if (reducedMotion()) return;
+    if (MM.dom.reducedMotion()) return;
     row.classList.add('is-entering');
     row.addEventListener('animationend', function () { row.classList.remove('is-entering'); }, { once: true });
   }
@@ -65,7 +61,7 @@
       if (hadFocus && target && document.body.contains(target)) target.focus({ preventScroll: true });
     }
 
-    if (reducedMotion()) { finish(); return; }
+    if (MM.dom.reducedMotion()) { finish(); return; }
     // A fixed height first, so the collapse to zero can transition.
     row.style.height = row.offsetHeight + 'px';
     void row.offsetHeight;
@@ -96,7 +92,7 @@
       panel.removeEventListener('transitionend', onEnd);
       if (panel._foldToken === token) then();
     }
-    if (reducedMotion()) { finish(); return; }
+    if (MM.dom.reducedMotion()) { finish(); return; }
     panel.addEventListener('transitionend', onEnd);
     setTimeout(finish, 400);
   }
@@ -122,12 +118,12 @@
   }
 
   function bringIntoView(el) {
-    el.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' });
+    el.scrollIntoView({ block: 'nearest', behavior: MM.dom.reducedMotion() ? 'auto' : 'smooth' });
   }
 
   // Three frames without a move, or about a second and a half at most.
   function whenStill(within, then) {
-    if (reducedMotion()) { then(); return; }
+    if (MM.dom.reducedMotion()) { then(); return; }
     var box = within.closest('.stx__body');
     function at() { return box ? box.scrollTop : window.scrollY; }
     var last = at(), quiet = 0, frames = 0;

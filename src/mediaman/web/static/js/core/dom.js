@@ -48,6 +48,15 @@
  *   MM.dom.rate(bytesPerSecond)
  *     "850 KB/s", "3 MB/s", "1.25 GB/s", the number and its unit kept together: a transfer's speed; "—" where it is not a number.
  *
+ *   MM.dom.copyText(text)
+ *     Puts text on the clipboard; the promise rejects where it could not.
+ *
+ *   MM.dom.mount(root, name)
+ *     Marks a pane's root as wired by name; false where it already was.
+ *
+ *   MM.dom.reducedMotion()
+ *     Whether the person asked for less motion.
+ *
  *   MM.dom.day(date)
  *     "3 Mar", and "3 Mar 2025" for a day of another year. date is a Date or an ISO string.
  *
@@ -288,6 +297,35 @@
       if (mb >= 100) return Math.round(mb) + '\u00a0MB/s';
       if (mb >= 1) return mb.toFixed(1).replace(/\.0$/, '') + '\u00a0MB/s';
       return Math.round(b / 1024) + '\u00a0KB/s';
+    },
+
+    /* The clipboard API needs a secure page; a Mediaman reached over plain http on a
+       home network is not one, so fall back to a selected hidden textarea. */
+    copyText: function (text) {
+      if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+      return new Promise(function (resolve, reject) {
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.className = 'sr-only';
+        document.body.appendChild(ta);
+        ta.select();
+        var ok = false;
+        try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+        ta.remove();
+        if (ok) resolve(); else reject(new Error('copy failed'));
+      });
+    },
+
+    mount: function (root, name) {
+      var on = (root.getAttribute('data-mounted') || '').split(' ').filter(Boolean);
+      if (on.indexOf(name) >= 0) return false;
+      root.setAttribute('data-mounted', on.concat(name).join(' '));
+      return true;
+    },
+
+    reducedMotion: function () {
+      return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     },
 
     day: function (date) {
