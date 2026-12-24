@@ -764,6 +764,10 @@ def _follow_choice(conn: sqlite3.Connection, ref: str, again: str) -> None:
     """The copy chosen by hand as *ref* is fetched as *again* now."""
     conn.execute("DELETE FROM engine_meta WHERE key = ?", (f"{_BY_HAND}{ref}",))
     conn.execute("INSERT INTO engine_meta (key, value) VALUES (?, '1')", (f"{_BY_HAND}{again}",))
+    # Activity follows this from a failed try of the copy to the next.
+    conn.execute(
+        "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)", (f"again:{ref}", again)
+    )
 
 
 def is_by_hand(conn: sqlite3.Connection, ref: str) -> bool:

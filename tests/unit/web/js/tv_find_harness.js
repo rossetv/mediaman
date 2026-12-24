@@ -76,13 +76,14 @@ const scenarios = {
   async opens() {
     const t = await onHome();
     t.s.asked = list({ ready: [come('Lanterns')], way: [asked('Kites', HALF), asked('Post', { state: 'searching', told: 'none_found', sought: true, group: 'looking' })],
-      later: [asked('Orbit', { state: 'coming', day: '2026-03-14' })], gone: [asked('Moon', { state: 'given_up', sought: true, group: 'looking' })] });
+      later: [asked('Orbit', { state: 'coming', day: '2026-03-14', says: 'In cinemas from 14 March' })], gone: [asked('Moon', { state: 'given_up', sought: true, group: 'looking' })] });
     await t.go(UP, RIGHT, OK);
     await t.step(400);
     const out = { seen: t.seen(), focused: t.focused(), tabs: t.appDoc.querySelectorAll('.tva-tab').map((n) => n.getAttribute('data-f')) };
     const at = async (...keys) => { await t.go(...keys); return t.focused(); };
     out.left = await at(LEFT);
-    out.back = await at(RIGHT);
+    out.edge = await at(RIGHT);
+    out.back = await at(LEFT);
     out.right = await at(RIGHT, RIGHT, RIGHT, RIGHT, RIGHT, RIGHT);
     out.stays = await at(UP);
     out.again = [await at(DOWN), await at(LEFT), await at(RIGHT)];
@@ -94,10 +95,11 @@ const scenarios = {
   async stands() {
     const of = (cards) => cards.map((c, i) => ({ ...c, ref: 'tmdb-movie-' + i, key: 'movie-' + i, title: 'T' + i }));
     const cards = of([
-      aCard('', {}), aCard('', { evicted: true }), aCard('', { release_date: '2026-03-14' }), aCard('', { release_date: '2026-03-14', at_home: true }), aCard('', { state: 'wanted' }), aCard('', { unplayed: 'Disk isn’t connected' }),
+      aCard('', {}), aCard('', { evicted: true }), aCard('', { release_date: '2026-03-14', comes: 'In cinemas from 14\u00a0Mar\u00a02026' }), aCard('', { release_date: '2026-03-14', at_home: true, comes: 'At home from 14\u00a0Mar\u00a02026' }), aCard('', { state: 'wanted' }), aCard('', { unplayed: 'Disk isn’t connected' }),
       asked('', HALF), asked('', { state: 'downloading', percent: 52 }), asked('', { state: 'downloading', percent: 9, minutes: 20, season: 4 }, { kind: 'show' }),
       asked('', { state: 'almost_ready' }), asked('', { state: 'queued' }), asked('', { state: 'waiting_for_space' }), asked('', { state: 'needs_attention', stuck: 'admin' }),
-      asked('', { state: 'searching', looking: true }), asked('', { state: 'searching', told: 'none_found', sought: true, group: 'looking' }), asked('', { state: 'coming', day: '2026-03-14' }), asked('', { state: 'coming' }),
+      asked('', { state: 'searching', looking: true }), asked('', { state: 'searching', told: 'none_found', sought: true, group: 'looking' }), asked('', { state: 'coming', day: '2026-03-14', says: 'At home from 14 March' }), asked('', { state: 'coming', says: 'Not out yet' }),
+      aCard('', { release_date: '2026-03-14' }),
     ]);
     const t = await onFind(found('abc', { library: [held('Here')], elsewhere: cards }));
     await t.input('abc');
@@ -112,6 +114,18 @@ const scenarios = {
     await t.input('abcd');
     await t.step(800);
     return { usual, off: read(), heads: t.seen().filter((x) => x[0] === '#'), errors: t.errors };
+  },
+  // Asked for, not out yet, and with no row of Downloads: downloads are off.
+  async unlisted() {
+    const later = (title, comes) => asked(title, null, { asked_state: 'coming', release_date: '2026-03-14', comes });
+    const t = await onFind({}, { asked: { later: [later('Home', 'At home from 14\u00a0Mar'), later('Cinema', 'In cinemas from 14\u00a0Mar'), later('Unsaid', null)], outage: 'unavailable' } });
+    return t.seen();
+  },
+  // A show of which an episode can be watched while the rest is looked for.
+  async partly() {
+    const show = asked('Orchard', { kind: 'show', state: 'searching', looking: true, season: 1, ready: 1, of: 8, play: '4711' }, { kind: 'show' });
+    const t = await onFind({}, { asked: { way: [show] } });
+    return { seen: t.seen(), errors: t.errors };
   },
   // The letters type: the library is asked at each key, what lies beyond once typing rests on three.
   async types() {
@@ -155,8 +169,8 @@ const scenarios = {
   },
   // Beyond the library cannot be reached: Try again keeps the focus while it asks, then gives it to what came.
   async failed(how) {
-    const down = how === 'lost' ? [502, null] : { library: [held('Abc')], elsewhere: [], elsewhere_failed: true };
-    const t = await onFind(found('abc', how === 'lost' ? [502, null] : { library: [held('Abc')], elsewhere: [] }, down));
+    const down = how === 'lost' ? [502, { ok: false }] : { library: [held('Abc')], elsewhere: [], elsewhere_failed: true };
+    const t = await onFind(found('abc', how === 'lost' ? down : { library: [held('Abc')], elsewhere: [] }, down));
     await t.input('abc');
     await t.step(800);
     const said = t.seen();
@@ -169,6 +183,18 @@ const scenarios = {
     const trying = t.win.TV.focus.current().textContent;
     await t.step(600);
     return { said, on, trying, seen: t.seen(), focused: t.focused(), errors: t.errors };
+  },
+  // What the list, then a search, say where neither is answered with `status`.
+  async sorry(status) {
+    // mediaman says what failed, or in bare words where it broke.
+    const body = { 500: 'Internal Server Error', 502: { ok: false, error: 'internal' } };
+    const down = [Number(status), body[status]];
+    const t = await onFind({ ...found('abc', down, down), 'app/asked': down });
+    const said = () => [...t.appDoc.querySelectorAll('.is-say')].map((n) => n.textContent).join();
+    const list = said();
+    await t.input('abc');
+    await t.step(800);
+    return { list, search: said(), errors: t.errors };
   },
   // The title under the focus arrives, a library title now and in another place: the focus stays on it.
   async lands(typed) {
@@ -188,7 +214,7 @@ const scenarios = {
   // OK twice, `gap` ms apart, as the list moves the focus or turns what the row does: the second
   // plays nothing; one a while later does.
   async doubled(how, gap) {
-    const t = await onFind({ play: { ok: true }, ...(how === 'again' ? { 'app/asked': [502, null] } : {}) });
+    const t = await onFind({ play: { ok: true }, ...(how === 'again' ? { 'app/asked': [502, { ok: false }] } : {}) });
     if (how !== 'again') {
       t.s.asked = how === 'turns' ? list({ way: [asked('Kites', HALF)] }) : list({ ready: [come('Foxes'), come('Kites')] });
       await t.step(31000);
@@ -327,6 +353,12 @@ const scenarios = {
     await t.step(400);
     return { played, plays: t.paths('play').length, opened: t.win.log.slice(-1)[0] };
   },
+  async refusedPlay(error) {
+    const t = await onFind({ play: [422, { ok: false, error }] }, { asked: { ready: [come('Lanterns')] } });
+    await t.go(LEFT, OK);
+    await t.step(50);
+    return { plays: t.paths('play').length, toast: t.toast() };
+  },
   // What was asked for is read again while Find shows, sooner while something downloads, and never
   // under a title's page or a film; what arrives under the focus keeps it.
   async follows() {
@@ -355,15 +387,52 @@ const scenarios = {
   // mediaman stops answering, or cannot name what is on its way: what it said last stands, with a word on it.
   async away(how) {
     const t = await onFind({}, { asked: { way: [asked('Kites', HALF)] } });
-    if (how === 'lost') t.answers['app/asked'] = [502, null];
+    if (how === 'lost') t.answers['app/asked'] = [502, { ok: false }];
     else if (how === 'full' || how === 'some') t.s.asked = list({ way: [asked('Post', { state: 'waiting_for_space' })].concat(how === 'some' ? [asked('Kites', HALF)] : []) });
     else t.s.asked = list({ ready: [come('Lanterns')], outage: 'unavailable', complete: false });
     await t.step(25000);
     return t.seen();
   },
+  // Nothing at all answers for 45 s, as the list and then a search are asked for; then all does.
+  async silent() {
+    const t = await onHome();
+    t.s.asked = list({ way: [asked('Kites', HALF)] });
+    const was = { ...t.answers };
+    Object.assign(t.answers, found('abc', null));
+    Object.keys(t.answers).forEach((path) => { t.answers[path] = [502, null]; });
+    await t.open();
+    await t.step(20000);
+    const out = { list: t.seen() };
+    await t.input('abc');
+    await t.step(25000);
+    out.search = t.seen();
+    Object.assign(t.answers, was, found('abc', { library: [held('Abc')], elsewhere: [] }));
+    await t.step(5000);
+    out.back = t.seen();
+    await t.input('');
+    await t.step(500);
+    return { ...out, then: t.seen() };
+  },
+  // Six letters typed one by one while nothing at all answers: what is asked for as all does again,
+  // and (`film`) with a film a phone started playing by then, until it ends.
+  async silentTyping(film_) {
+    const t = await onFind({});
+    const was = { ...t.answers }, word = 'abcdef';
+    const typed = [...word].map((c, i) => word.slice(0, i + 1));
+    typed.forEach((q) => { was['app/search?q=' + q] = was['app/search?q=' + q + '&only=library'] = { library: [held('Abc')], elsewhere: [] }; });
+    Object.keys(was).forEach((path) => { t.answers[path] = [502, null]; });
+    for (const q of typed) { await t.input(q); await t.step(1500); }
+    if (film_) t.s.play = film({ state: 'playing' });
+    const from = t.sent.length, asked = () => t.sent.slice(from).filter((c) => c.path.indexOf('app/') === 0).map((c) => c.path);
+    Object.assign(t.answers, was);
+    await t.step(8000);
+    const out = { searches: asked().filter((p) => /search/.test(p)), asked: asked().length, seen: t.seen() };
+    if (film_) { t.s.play = null; await t.step(8000); out.after = t.seen(); }
+    return out;
+  },
   // It never came at all.
   async never() {
-    const t = await onFind({ 'app/asked': [502, null] });
+    const t = await onFind({ 'app/asked': [502, { ok: false }] });
     const seen = t.seen();
     t.answers['app/asked'] = list({ way: [asked('Kites', HALF)] });
     await t.go(LEFT, OK);
@@ -561,7 +630,7 @@ const scenarios = {
   },
   // Each way asking fails says so in its own words, where the ideas would stand.
   async askFails(status, error, resumes) {
-    const t = await onFind({ ai: true, ...found('space%20films', NONE), 'app/ask': Number(status) ? [Number(status), { ok: false, error, resumes }] : [500, null] });
+    const t = await onFind({ ai: true, ...found('space%20films', NONE), 'app/ask': Number(status) ? [Number(status), { ok: false, error, resumes }] : [0, null] });
     await t.input('space films');
     await t.step(700);
     t.win.TV.focus.to(t.ask());

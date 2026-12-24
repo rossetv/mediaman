@@ -16,6 +16,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal, cast
 
+from mediaman.domain.downloads import cancelled
 from mediaman.domain.library.scanner.repository.audit import _FILTER_MAP, SHOW_ACTIONS, AuditRow
 from mediaman.shared.audit import CLI_UNLOCK, UNSIGNED_ACTIONS
 from mediaman.shared.time import parse_iso_strict_utc
@@ -65,7 +66,14 @@ GROUPS: dict[str, tuple[str, ...]] = {
     ),
     "people": ("sec:user.",),
     "settings": ("sec:settings.", "sec:aes."),
-    "scans": ("sec:scan.", "sec:library.", "library_left_out", "library_disk_unread", "scanned"),
+    "scans": (
+        "sec:scan.",
+        "sec:library.",
+        "library_left_out",
+        "library_disk_unread",
+        "scanned",
+        "plex_match_mended",
+    ),
     "newsletter": ("sec:newsletter.", "sec:subscriber."),
 }
 PER_PAGE_MAX = 100
@@ -437,6 +445,8 @@ def _filtered_scopes(conn: sqlite3.Connection, viewer: Viewer, filters: Filters)
 
 
 def _event_filters(where: _Where, viewer: Viewer, filters: Filters) -> None:
+    # Activity's own notes of who is to be told: the cancel has its own line.
+    where.add("al.action NOT IN (?, ?)", cancelled.YOURS, cancelled.RESTORED)
     if filters.action == "security":
         where.add("al.action >= 'sec:' AND al.action < 'sec;'")
     elif filters.action in GROUPS:

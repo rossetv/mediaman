@@ -17,6 +17,7 @@ import re
 import secrets
 import sqlite3
 import threading
+import time
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from concurrent.futures import Future
 from dataclasses import asdict, replace
@@ -121,6 +122,10 @@ images = APIRouter()
 _TV_ART_WIDTHS = (1280, 1920)
 
 _CODE_RE = re.compile(r"[0-9]{6}")
+#: A poll that takes mediaman this long finds it held up: a picture that stalls for the next while
+#: waited for mediaman, not for a line too slow for its quality.
+_SLOW_POLL_S = 2.0
+_SLOW_FOR_S = 60.0
 _POLL_MS = {
     "pairing": 2000,
     "idle": 3000,
@@ -586,8 +591,18 @@ def device_code_drop(request: Request, x_tv_token: _Token = "") -> Response:
     return respond_ok()
 
 
+async def _came_at() -> float:
+    """When the request came. Run on the event loop, so a wait for a thread counts as well."""
+    return time.monotonic()
+
+
 @router.post("/api/tv/device/poll")
-def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> Response:
+def device_poll(
+    request: Request,
+    body: _PollBody,
+    came_at: Annotated[float, Depends(_came_at)],
+    x_tv_token: _Token = "",
+) -> Response:
     held = _paired(x_tv_token)
     key = hash_token(x_tv_token)
     if held is None:
@@ -662,6 +677,8 @@ def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> R
         shown = {name: value for name, value in play.items() if name in _PLAY_LIVE}
         lasting = {name: value for name, value in play.items() if name not in _PLAY_LIVE}
         marks["play"] = _unless_held(shown, lasting, kept.play if kept else None)
+    if time.monotonic() - came_at >= _SLOW_POLL_S:
+        players.note_slow(key)
     return respond_ok(
         {
             **answer,
@@ -742,6 +759,7 @@ def device_ask(request: Request, body: _AskBody, x_tv_token: _Token = "") -> Res
     if held is None:
         return _refused(request)
     key = hash_token(x_tv_token)
+    get_players().heard(key)
     # A pick-up is asked again on every poll until it starts: it has a budget of its own.
     limiter = _RESUME_LIMITER if body.what == "resume" else _ASK_LIMITER
     if not limiter.check(key):
@@ -2634,6 +2652,7 @@ def device_play(request: Request, viewer: _DeviceViewer, body: _DevicePlayBody) 
     limited = tv_viewer.limited(tv_viewer.PLAYS, viewer.key)
     if limited is not None:
         return limited
+    get_players().heard(viewer.key)
     theirs = _others_play(viewer.tv, viewer.username)
     if theirs is not None and not body.confirm:
         return respond_err("in_use", status=409, playing=True, **theirs)
@@ -2690,6 +2709,7 @@ def device_tracks(request: Request, viewer: _DeviceViewer, body: _TracksBody) ->
     limited = tv_viewer.limited(tv_viewer.PLAYS, viewer.key)
     if limited is not None:
         return limited
+    get_players().heard(viewer.key)
     try:
         play = get_players().current(viewer.key, body.play_id)
     except (NotPlaying, Stale) as exc:
@@ -2749,6 +2769,7 @@ def device_step(request: Request, held: _DeviceTv, body: _StepBody) -> Response:
     limited = tv_viewer.limited(tv_viewer.PLAYS, key)
     if limited is not None:
         return limited
+    get_players().heard(key)
     try:
         play = get_players().current(key, body.play_id)
     except (NotPlaying, Stale) as exc:
@@ -2776,6 +2797,9 @@ def device_step(request: Request, held: _DeviceTv, body: _StepBody) -> Response:
             or lower != (body.what == "down")
         ):
             return respond_err("bad_step", status=409)
+        if body.what == "down" and get_players().slow_within(key, _SLOW_FOR_S):
+            logger.info("tv.step not taken tv=%d: mediaman was slow, not the line", held.id)
+            return respond_err("busy", status=503)
     elif body.what == "proven" and to != now:
         return respond_err("bad_step", status=409)
     if body.what == "nohevc" and adapt.get("hevc") is not True:

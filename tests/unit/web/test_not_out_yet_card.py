@@ -69,5 +69,31 @@ def test_the_card_of_a_title_not_out_yet_says_when_in_the_short_words_of_its_pag
 
     stand = json.loads(ran.stdout)[0]
     assert says is not None and says["text"] == stand.get("badge", stand["text"])
-    assert says["text"].startswith(named)
-    assert says["text"].startswith(named + str(day.day))
+    assert says["text"].startswith(f"{named}{day.day}\xa0")
+    long = {"Cinema ": "In cinemas from ", "Home ": "At home from ", "Out ": "Out "}[named]
+    assert stand["text"] == says["text"].replace(named, long)
+    search = catalog.tmdb_card(
+        {"id": key.tmdb_id, "media_type": key.kind, "release_date": day.isoformat()}
+        if key.kind == "movie"
+        else {"id": key.tmdb_id, "media_type": "tv", "first_air_date": day.isoformat()},
+        catalog.LibraryIndex(),
+        catalog.download_view(),
+    )
+    # The cached details of a title with a home date are what tell the search of it.
+    assert search is not None
+    cinema = "In cinemas from " if key.kind == "movie" else "Out "
+    assert search["comes"] == says["text"].replace(named, cinema)
+
+
+@pytest.mark.parametrize(
+    ("after", "with_year"),
+    [(0, False), (300, False), (360, True), (-1, True)],
+    ids=["today", "within-eleven-months", "beyond", "gone-by"],
+)
+def test_a_date_has_its_year_only_where_it_would_be_another_day_without(after, with_year):
+    day = now_utc().date() + timedelta(days=after)
+
+    said = card_words.date_words("movie", day.isoformat(), at_home=True)
+
+    assert said.endswith(f"\xa0{day.year}") == with_year
+    assert card_words.date_words("show", None, at_home=False) == "Not out yet"

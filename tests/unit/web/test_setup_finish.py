@@ -203,7 +203,7 @@ def test_finishing_reads_nothing_for_a_library_started_empty_and_drops_a_waiting
 ):
     _plex_is_connected(conn)
     insert_settings(conn, setup_source="empty")
-    waiting = setup_import._Job(username="amy", kind="arr", state="ready")
+    waiting = setup_import._Job(username="amy", kind="arr", state="failed", held=True)
     setup_import._jobs["another-browser"] = waiting
 
     answer = _finish(client_for()).json()

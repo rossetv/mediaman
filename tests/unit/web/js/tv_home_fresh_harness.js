@@ -10,7 +10,8 @@ const spyMoves = (track, moves) => {
   let now = track.style.transform;
   Object.defineProperty(track.style, 'transform', { get: () => now, set(v) { now = v; moves.push([v, track.style.transition || '']); } });
 };
-const card = (ref, more) => ({ ref, rating_key: ref.replace(/\D/g, ''), title: 'Title ' + ref, year: 2024, kind: 'movie', poster: '/img/' + ref, backdrop: '/art/' + ref, progress: null, state: null, ...more });
+const card = (ref, more) => ({ ref, rating_key: ref.replace(/\D/g, ''), title: 'Title ' + ref, year: 2024, kind: 'movie', poster: '/img/' + ref, backdrop: '/art/' + ref, progress: null, state: null, ...more,
+  ...(more && more.state && { download: { group: 'way', kind: 'film', state: more.state === 'importing' ? 'almost_ready' : more.state } }) });
 const cards = (prefix, n) => Array.from({ length: n }, (_, i) => card(prefix + (i + 1)));
 const HOME = () => ({
   hero: card('c1'),
@@ -140,6 +141,69 @@ const SCENARIOS = {
       first, early, read, busy, still, back, focused: t.focused(), same: pictureOf('c2') === kept,
       downloads: t.find('.tvr-trk')[1].children.map((c) => (c.querySelector('.tvc-st') || {}).textContent),
       films: t.find('.tvr-trk')[2].children.length, errors: t.errors,
+    };
+  },
+  // Back on Home after a Get (`how`: 'listed' at once, 'late' only a moment later, 'never', 'first'
+  // for the first download there is, 'busy' where the server cannot make the row) or with nothing
+  // asked ('none'): the Downloads row's reads.
+  async due(how) {
+    const home = HOME();
+    if (how === 'first') home.rows.splice(1, 1);
+    const t = await opened({ answer: home });
+    const row = 'app/row/downloads';
+    const downloads = (got) => ({ items: (how === 'first' ? [] : HOME().rows[1].items).concat(got ? [card('tmdb-movie-9', { state: 'queued' })] : []), after: null });
+    await t.go(...(how === 'first' ? [DOWN, RIGHT] : [RIGHT]));
+    t.answers[row] = how === 'busy' ? { items: [], after: null, pending: true } : downloads(how === 'listed' || how === 'first');
+    t.win.TV.screen.push('title', { ref: 'c2' });
+    await t.step(100);
+    if (how !== 'none') t.win.TV.homeDue(['tmdb-movie-9'], true);
+    const under = t.paths(row).length;
+    t.win.TV.screen.pop();
+    await t.step(100);
+    const atOnce = t.paths(row).length;
+    if (how === 'late') t.answers[row] = downloads(true);
+    await t.step(60 * 1000);
+    return {
+      under, atOnce, later: t.paths(row).length, homes: t.homes(), heads: t.heads(), focused: t.focused(),
+      downloads: t.find('.tvr-trk')[1].children.map((c) => c.mmCard.ref), errors: t.errors,
+    };
+  },
+  // An answer asked for before the newest one taken comes after it: `how` 'home' is app/home read
+  // again, 'gone' one from when there was no Downloads row, 'row' the first read of that row, and
+  // 'late' the row Home was sent pending, older than a Home that has none.
+  async older(how) {
+    const row = 'app/row/downloads';
+    const got = card('tmdb-movie-9', { state: 'queued' });
+    const items = (more) => HOME().rows[1].items.concat(more);
+    const without = () => { const home = HOME(); home.rows.splice(1, 1); return home; };
+    const withCard = () => { const home = HOME(); home.rows[1].items = items([got]); return home; };
+    const reread = async () => { t.hide(true); await t.step(10); t.hide(false); await t.step(50); };
+    let start = how === 'gone' ? without() : HOME();
+    if (how === 'late') start.rows[1] = { id: 'downloads', title: 'Downloads', items: [], after: null, pending: true };
+    const t = await opened({ answer: start, more: how === 'late' ? { [row]: [200, { items: items([]), after: null }, null, 8000] } : {} });
+    if (how === 'home' || how === 'gone') {
+      const old = how === 'gone' ? without() : HOME();
+      old.rows[old.rows.length - 1].items = cards('f', 13);
+      t.answers['app/home'] = [200, old, null, 8000];
+      await reread();
+      t.answers[row] = { items: items([got]), after: null };
+      t.win.TV.homeDue([got.ref], true);
+    } else if (how === 'row') {
+      t.answers[row] = [200, { items: items([]), after: null }, null, 8000];
+      t.win.TV.homeDue([got.ref], true);
+      t.answers['app/home'] = withCard();
+      await reread();
+    } else {
+      t.answers['app/home'] = without();
+      await reread();
+    }
+    await t.step(100);
+    const newer = t.heads();
+    await t.step(10 * 1000);
+    const at = t.heads().indexOf('Downloads');
+    return {
+      newer, heads: t.heads(), downloads: at < 0 ? [] : t.find('.tvr-trk')[at].children.map((c) => c.mmCard.ref),
+      films: t.find('.tvr-trk')[t.heads().indexOf('Films')].children.length, errors: t.errors,
     };
   },
   // Home read again while mediaman cannot say all that is ready: the tab keeps its count.

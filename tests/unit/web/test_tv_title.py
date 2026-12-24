@@ -25,7 +25,8 @@ def _run(scenario: str, arg: str | None = None):
 def test_a_film_resumes_by_ok_and_starts_over_from_nought_with_its_title_as_text() -> None:
     out = _run("titleFilm")
     assert out["name"] == "Glass <b>Orchard</b>" and out["markup"] == 0
-    assert out["buttons"] == ["Resume", "Start over"] and out["line"] == "42 min left"
+    assert out["buttons"] == ["Resume", "Start over", "Wrong film or language"]
+    assert out["line"] == "42 min left"
     assert out["focused"] == "Resume"
     assert out["plays"] == [
         {"rating_key": "101", "position_s": None, "confirm": False},
@@ -109,24 +110,41 @@ def test_a_show_marks_next_up_switches_season_on_focus_rest_and_plays_episodes()
         ("409", "said", "asked for already"),
         ("repeat", "said", "asked for already"),
         ("downloading", "said", "downloading already"),
-        ("429", "line", "Too many download requests"),
+        ("429", "line", "Too many download requests — slow down."),
+        ("limited", "line", "Too many requests from this TV. Try again in 40 seconds."),
+        ("unsaid", "line", "Couldn’t ask for it. Press OK to try again."),
         ("502", "line", "Not asked for: mediaman said no"),
-        ("0", "line", "not answering"),
+        ("0", "line", "mediaman didn’t answer. Press OK to try again."),
     ],
 )
-def test_a_film_request_is_confirmed_sent_and_its_outcome_told(
+def test_a_film_request_is_sent_at_once_and_its_outcome_told(
     status: str, where: str, said: str
 ) -> None:
     out = _run("titleRequest", status)
-    assert out["before"] == ["Get this film"] and "Get Glass" in out["asked"]
+    assert out["before"] == ["Get this film"] and not out["asked"]
     # A recommendation's own address is not the TV's: the TV asks by the TMDB id.
     assert out["bodies"] == [
         {"media_type": "movie", "tmdb_id": 77, "title": "Glass <b>Orchard</b>"}
     ]
     # Taken, a toast says so; turned down, the line under the title does.
     assert said in out[where]
+    # A refusal for too many never says to press again at once.
+    if status in ("429", "limited"):
+        assert "Press OK" not in out[where]
     # The one button stays, with the focus on it.
     assert out["after"] == ["Get this film"] and out["focused"] == "Get this film"
+
+
+def test_only_the_heads_own_buttons_are_pinned_to_its_foot() -> None:
+    # An unread title's Try again sits in the head too, under its words: a rule that reached it
+    # there would draw it over them.
+    pinned = [
+        selector
+        for _where, selectors, decls in rules("tv-title.css")
+        for selector in selectors
+        if selector.endswith(".tvt-btns") and decls.get("position") == "absolute"
+    ]
+    assert pinned == [".tvt-top > .tvt-btns"]
 
 
 def test_a_focused_season_tile_is_always_whole_on_the_screen() -> None:
@@ -438,8 +456,9 @@ def test_a_play_the_tv_never_starts_says_so_once_its_buttons_are_free_again(how,
     ("how", "words"),
     [
         ("502:tmdb_request_failed:tmdb-movie-77", "film database is not answering"),
-        ("500::movie-101", "mediaman or Plex is not answering"),
-        ("500::tmdb-movie-77", "mediaman or Plex is not answering"),
+        ("500::movie-101", "Something went wrong"),
+        ("500::tmdb-movie-77", "Something went wrong"),
+        ("502::movie-101", "Something went wrong"),
         ("503:tmdb_not_configured:tmdb-movie-77", "film database is not set up"),
     ],
 )

@@ -6,6 +6,7 @@ Disks are folders in a temporary directory whose sizes the test sets; what plays
 
 from __future__ import annotations
 
+import contextlib
 import json
 import shutil
 import threading
@@ -23,7 +24,8 @@ from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.disks import disk_name, library_disks
 from mediaman.domain.eviction.line import GB, eviction_day
 from mediaman.domain.eviction.removed import CLIENT_SILENT, FILES_STAY
-from mediaman.domain.eviction.run import CLIENT_KEY
+from mediaman.domain.eviction.run import CLIENT_KEY, LimitState, allow_more_today
+from mediaman.platform.db import open_thread_connection
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_utc
@@ -33,6 +35,7 @@ from tests.helpers.factories import (
     insert_admin_user,
     insert_audit_log,
     insert_media_item,
+    insert_scheduled_action,
     insert_settings,
 )
 
@@ -64,8 +67,8 @@ def _downloads_on(monkeypatch):
 
 
 @pytest.fixture
-def app(app_factory, conn):
-    return app_factory(dashboard_router, conn=conn)
+def app(app_factory, conn, db_path):
+    return app_factory(dashboard_router, conn=conn, state_extras={"db_path": str(db_path)})
 
 
 @pytest.fixture
@@ -74,8 +77,9 @@ def client(app, authed_client, conn):
 
 
 @pytest.fixture
-def get(client):
+def get(app, client):
     def _get(path: str):
+        app.state.storage_answer = None  # what the test changed since is read, not the kept
         resp = client.get(path)
         assert resp.status_code == 200, resp.text
         return resp.json()
@@ -1017,12 +1021,22 @@ class TestAllowMoreToday:
     def _held(self, conn, world):
         _notice(conn, world.tv, "limit", "for:The Hollow Archive", 262 * GB, "The Hollow Archive")
 
+    def _allowed(self, conn):
+        return conn.execute("SELECT COALESCE(SUM(allowed_bytes), 0) FROM eviction_days").fetchone()[
+            0
+        ]
+
+    def _press(self, get, world):
+        """What the button of the notice now drawn sends."""
+        (limit,) = [n for n in get("/api/dashboard/stats")["notices"] if n["kind"] == "limit"]
+        return {"disk_key": world.tv, "seen": limit["seen"]}
+
     def test_it_lets_one_more_daily_limit_go_clears_the_notice_and_records_who_allowed_it(
         self, post, get, conn, world
     ):
         self._held(conn, world)
 
-        resp = post("/api/eviction/allow", json={"disk_key": world.tv})
+        resp = post("/api/eviction/allow", json=self._press(get, world))
 
         assert resp.json() == {
             "ok": True,
@@ -1060,6 +1074,73 @@ class TestAllowMoreToday:
         assert resp.status_code == 403
         assert conn.execute("SELECT COUNT(*) FROM eviction_days").fetchone()[0] == 0
 
+    def test_the_same_press_twice_allows_once_and_a_new_one_allows_again(
+        self, post, get, conn, world
+    ):
+        self._held(conn, world)
+        press = self._press(get, world)
+
+        assert post("/api/eviction/allow", json=press).status_code == 200
+        again = post("/api/eviction/allow", json=press)
+
+        assert (again.status_code, again.json()["error"]) == (409, "limit_changed")
+        assert again.json()["held"] is False
+        assert self._allowed(conn) == 250 * GB
+        self._held(conn, world)
+        assert post("/api/eviction/allow", json=self._press(get, world)).status_code == 200
+        assert self._allowed(conn) == 500 * GB
+
+    def test_a_notice_read_as_another_allows_more_does_not_let_a_second_limit_go(
+        self, post, get, conn, world, db_path, monkeypatch
+    ):
+        self._held(conn, world)
+        real = _data.available
+
+        def pressed_meanwhile(*args, **kwargs):
+            with contextlib.closing(open_thread_connection(str(db_path))) as own:
+                allow_more_today(own, world.tv)
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(_data, "available", pressed_meanwhile)
+        resp = post("/api/eviction/allow", json=self._press(get, world))
+
+        assert resp.status_code == 409
+        assert "250 GB more was already allowed" in resp.json()["message"]
+        assert self._allowed(conn) == 250 * GB
+
+    def test_two_presses_at_once_allow_once(self, get, conn, world, db_path):
+        self._held(conn, world)
+        seen = LimitState(**self._press(get, world)["seen"])
+        together = threading.Barrier(2)
+
+        def press():
+            with contextlib.closing(open_thread_connection(str(db_path))) as own:
+                together.wait(10)
+                return allow_more_today(own, world.tv, seen=seen)
+
+        with ThreadPoolExecutor(2) as pool:
+            got = [f.result(20) for f in [pool.submit(press) for _ in range(2)]]
+        assert sorted(got, key=str) == [250 * GB, None]
+        assert self._allowed(conn) == 250 * GB
+
+    @pytest.mark.parametrize("since", ["day", "limit", "older page"])
+    def test_a_press_drawn_with_another_day_or_limit_or_with_nothing_allows_nothing(
+        self, post, get, conn, world, since
+    ):
+        self._held(conn, world)
+        press = self._press(get, world)
+        if since == "day":
+            press["seen"]["day"] = "2020-01-01"
+        elif since == "limit":
+            _set(conn, daily_limit_gb="500")
+        else:
+            del press["seen"]
+
+        resp = post("/api/eviction/allow", json=press)
+
+        assert (resp.status_code, resp.json()["held"]) == (409, True)
+        assert self._allowed(conn) == 0
+
     def test_too_many_presses_are_refused(self, post, conn, world):
         from mediaman.web.routes.dashboard.eviction import _ALLOW_LIMITER
 
@@ -1069,7 +1150,7 @@ class TestAllowMoreToday:
         ]
         _ALLOW_LIMITER.reset()
 
-        assert codes == [200] * 5 + [429]
+        assert codes == [409] * 5 + [429]
 
 
 class TestCheckTheDiskAgain:
@@ -1134,92 +1215,204 @@ class TestCheckTheDiskAgain:
         assert codes == [409] * 5 + [429]
 
 
-class _HeldRead:
-    """A read of the disks that tells when it runs and ends when the test lets it."""
-
-    def __init__(self) -> None:
-        self.reads = 0
-        self.running, self.go = threading.Event(), threading.Event()
-        self.kept: str | None = None
-
-    def __call__(self) -> tuple[int, str | None]:
-        self.reads += 1
-        found = (self.reads, self.kept)
-        self.running.set()
-        assert self.go.wait(10)
-        return found
+def _plays(monkeypatch, *rating_keys: str) -> None:
+    sessions = [
+        SimpleNamespace(rating_key=key, season_key=None, show_key=None) for key in rating_keys
+    ]
+    monkeypatch.setattr(_data, "_sessions", lambda conn, secret_key: lambda: sessions)
 
 
-def _all_waiting(gate, asks: int) -> None:
-    """Returns once *asks* of them wait for the read under way."""
-    for _ in range(2000):
-        if gate._waiting == asks:
-            return
-        time.sleep(0.005)
-    raise AssertionError(f"{gate._waiting} of {asks} wait")
+class TestOneReadingForTheWholePanel:
+    """The panel's figures and lists, asked as the page asks: with the reading kept between."""
 
+    @pytest.fixture
+    def films(self, conn, world):
+        _film(conn, world, "old-film", 10, added=400)
+        _film(conn, world, "new-film", 10, added=200)
 
-class TestOneReadOfTheDisksAtATime:
-    def test_many_asks_at_once_cost_two_reads_and_what_a_keep_changed_shows(self):
-        gate, read = _one_read.OneRead(), _HeldRead()
-        with ThreadPoolExecutor(6) as pool:
-            first = pool.submit(gate.get, "on", read)
-            assert read.running.wait(10)
-            read.kept = "a title"  # after the first read looked
-            others = [pool.submit(gate.get, "on", read) for _ in range(5)]
-            _all_waiting(gate, 5)
-            read.go.set()
+    @pytest.fixture
+    def readings(self, monkeypatch):
+        """Counts the readings of the disks; ``go`` cleared, the next one hangs."""
+        state = SimpleNamespace(n=0, go=threading.Event())
+        state.go.set()
+        real = _data.available
 
-            assert first.result(10) == (1, None)
-            assert {other.result(10) for other in others} == {(2, "a title")}
-        assert read.reads == 2
-        # nobody waits, so nothing is left of them for the next ask
-        assert gate.get("on", read) == (3, "a title")
+        def read(*args, **kwargs):
+            state.n += 1
+            assert state.go.wait(10)
+            return real(*args, **kwargs)
 
-    def test_figures_read_under_other_settings_are_not_shared(self):
-        gate, read = _one_read.OneRead(), _HeldRead()
-        with ThreadPoolExecutor(3) as pool:
-            pool.submit(gate.get, "on", read)
-            assert read.running.wait(10)
-            others = [pool.submit(gate.get, mode, lambda m=mode: m) for mode in ("on", "off")]
-            _all_waiting(gate, 2)
-            read.go.set()
+        monkeypatch.setattr(_data, "available", read)
+        yield state
+        state.go.set()
 
-            assert [other.result(10) for other in others] == ["on", "off"]
+    @pytest.fixture
+    def ask(self, client):
+        def _ask(path: str):
+            resp = client.get(f"/api/dashboard/{path}")
+            assert resp.status_code == 200, resp.text
+            return resp.json()
 
-    def test_a_read_that_fails_leaves_the_next_ask_to_read_for_itself(self):
-        gate = _one_read.OneRead()
+        return _ask
 
-        with pytest.raises(OSError, match="gone"):
-            gate.get("on", _raise)
-        assert gate.get("on", lambda: "figures") == "figures"
+    @staticmethod
+    def line(ask) -> list[str]:
+        disks = ask("reclaimable")["disks"]
+        return [i["media_item_id"] for d in disks for i in d["items"]]
 
-    def test_while_a_read_hangs_the_other_calls_end_with_the_error(
-        self, client, world, monkeypatch
+    @staticmethod
+    def keep(conn, media_id: str) -> None:
+        insert_scheduled_action(
+            conn, media_item_id=media_id, action="protected_forever", token=media_id
+        )
+        username = conn.execute("SELECT username FROM admin_users").fetchone()[0]
+        insert_audit_log(conn, media_item_id=media_id, action="kept", actor=username)
+        conn.commit()
+
+    def test_the_figures_and_every_list_come_of_one_reading(self, ask, films, readings):
+        ask("stats")
+        ask("reclaimable")
+        for kind in ("movie", "tv"):
+            ask(f"heaviest?kind={kind}")
+        ask("heaviest?kind=movie&part=room")
+
+        assert readings.n == 1
+
+    def test_a_list_after_ones_own_keep_is_of_a_reading_that_shows_it(
+        self, ask, conn, films, readings, monkeypatch
     ):
-        read, available = _HeldRead(), _data.available
-
-        def hung(*args, **kwargs):
-            read()
-            return available(*args, **kwargs)
-
-        monkeypatch.setattr(_data, "available", hung)
-        monkeypatch.setattr(_one_read, "WAIT_S", 0.05)
+        monkeypatch.setattr(_one_read, "HOLD_S", 0)  # what the figures wait, not the lists
+        assert self.line(ask) == ["old-film", "new-film"]
+        self.keep(conn, "old-film")
+        readings.go.clear()
         with ThreadPoolExecutor(1) as pool:
-            stuck = pool.submit(client.get, "/api/dashboard/stats")
-            assert read.running.wait(10)
-            try:
-                codes = [client.get(path).status_code for path in PATHS[:3]]
-            finally:
-                read.go.set()
-            assert stuck.result(10).status_code == 200
+            after = pool.submit(self.line, ask)
+            with pytest.raises(TimeoutError):
+                after.result(0.1)
+            readings.go.set()
 
-        assert codes == [503, 503, 503]
-        assert read.reads == 1
+            assert after.result(10) == ["new-film"]
+
+    def test_a_list_is_not_told_from_before_a_keep_that_no_reading_shows_in_time(
+        self, client, ask, conn, films, readings, monkeypatch
+    ):
+        self.line(ask)
+        self.keep(conn, "old-film")
+        readings.go.clear()
+        monkeypatch.setattr(_one_read, "WAIT_S", 0.05)
+
+        assert client.get("/api/dashboard/reclaimable").status_code == 503
+
+    def test_a_change_nobody_here_pressed_gives_the_kept_list_and_says_so(
+        self, ask, conn, world, films, readings
+    ):
+        assert ask("reclaimable")["reading"] is False
+        readings.go.clear()
+        _film(conn, world, "scanned-in", 10, added=500)
+
+        body = ask("reclaimable")
+
+        assert (body["reading"], body["summary"]["titles"]) == (True, 2)
+
+    def test_what_starts_and_stops_playing_shows_in_the_next_list(self, ask, films, monkeypatch):
+        assert self.line(ask) == ["old-film", "new-film"]
+        _plays(monkeypatch, "old-film")
+        assert self.line(ask) == ["new-film"]
+        _plays(monkeypatch)
+        assert self.line(ask) == ["old-film", "new-film"]
+
+    def test_a_title_past_its_first_day_is_in_the_next_list(self, ask, conn, world):
+        _film(conn, world, "just-in", 10, added=0.5)
+        assert self.line(ask) == []
+        # as the clock passing its day would, with nothing counted or summed changing
+        conn.execute("UPDATE media_items SET added_at = ?", (_ago(2).isoformat(),))
+        conn.commit()
+
+        assert self.line(ask) == ["just-in"]
+
+    def test_a_reading_nobody_asks_after_keeps_only_the_figures(
+        self, app, ask, films, readings, monkeypatch
+    ):
+        monkeypatch.setattr(_one_read, "DROP_S", 0.05)
+        ask("stats")
+        kept = app.state.storage_answer
+        for _ in range(1000):
+            if kept._kept[4].lines is None:
+                break
+            time.sleep(0.005)
+
+        assert kept._kept[4].lines is None
+        ask("stats")
+        assert readings.n == 1
+        assert self.line(ask) == ["old-film", "new-film"]
+        assert readings.n == 2
+
+    def test_no_titles_files_are_kept(self, app, ask, films):
+        ask("stats")
+
+        disks = app.state.storage_answer._kept[4].lines.disks
+        assert {c.paths for d in disks for c in d.line} == {()}
+
+    def test_a_reading_that_hangs_ends_the_other_asks_with_the_error(
+        self, client, films, readings, monkeypatch
+    ):
+        readings.go.clear()
+        monkeypatch.setattr(_one_read, "WAIT_S", 0.05)
+
+        codes = [client.get(path).status_code for path in PATHS[:3]]
+
+        assert (codes, readings.n) == ([503, 503, 503], 1)
 
 
-def _raise():
-    raise OSError("gone")
+class TestTheQuestionBeforeADelete:
+    @staticmethod
+    def season(conn, world, number: int, gb: int):
+        _season(conn, world, "Dockside", number, gb)
+
+    def test_it_counts_what_the_library_holds_now_whatever_the_panel_keeps(
+        self, client, conn, world
+    ):
+        self.season(conn, world, 1, 5)
+        assert client.get("/api/dashboard/stats").status_code == 200
+        self.season(conn, world, 2, 7)
+        conn.execute("UPDATE media_items SET file_size_bytes = 9 WHERE season_number = 1")
+        conn.commit()
+
+        (show,) = conn.execute("SELECT DISTINCT show_rating_key FROM media_items").fetchone()
+        items = client.get(f"/api/dashboard/delete-question?show={show}").json()["items"]
+
+        assert [(i["season"], i["bytes"]) for i in items] == [(1, 9), (2, 7 * GB)]
+
+    def test_what_has_left_the_library_is_not_counted(self, get, conn, world):
+        _film(conn, world, "evicted", 5)
+        _film(conn, world, "unlisted", 5)
+        _film(conn, world, "here", 5)
+        insert_audit_log(conn, media_item_id="evicted", action="evicted")
+        conn.execute("UPDATE media_items SET unlisted = 1 WHERE id = 'unlisted'")
+        conn.commit()
+
+        left = {
+            media_id: len(get(f"/api/dashboard/delete-question?media_id={media_id}")["items"])
+            for media_id in ("evicted", "unlisted", "never-there", "here")
+        }
+
+        assert left == {"evicted": 0, "unlisted": 0, "never-there": 0, "here": 1}
+
+    def test_a_viewer_is_not_told(self, app, viewer_client, conn, world):
+        resp = viewer_client(app, conn).get("/api/dashboard/delete-question?media_id=a-film")
+
+        assert resp.status_code == 403
+
+
+def test_the_figures_answer_changes_when_a_line_does_though_no_figure_moves(conn, world, get):
+    _film(conn, world, "a-film", 10, added=300, watched=100)
+    before = get("/api/dashboard/stats")
+    conn.execute("UPDATE media_items SET last_watched_at = ?", (_ago(1).isoformat(),))
+    conn.commit()
+    after = get("/api/dashboard/stats")
+
+    assert before.pop("lines") != after.pop("lines")
+    assert before == after
 
 
 def test_with_downloads_off_the_panel_says_so_and_drops_what_the_last_pass_said(

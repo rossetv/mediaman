@@ -49,8 +49,9 @@
   var INK_W = 100; // the width the tab's pill is scaled from
   var LIVE_MS = 2000; // how often to ask while room is made or a title comes back
   var IDLE_MS = 15000; // and otherwise, while the panel is open
-  var MISSED_MS = [5000, 15000, 60000]; // from one failed ask for the meter's first figures to the next
+  var AGAIN_MS = [2000, 5000, 15000, 60000]; // while the meter has no figures, or newer ones are read
   var DONE_MS = 150; // keeps and deletes that end within this of each other ask for the figures once
+  var ASK_MS = 5000; // how long the question before a delete may take to be read
   var AGAIN_FAST_MS = 5 * 60 * 1000; // how long a title asked for again is asked after often: one may never come
   var PLAY_MS = 1300; // from Ready to Play
   var LEAVE_MS = 1400; // from Play to the row leaving the Evicted list
@@ -76,7 +77,7 @@
   var newCount = 0; // evictions come since the Evicted tab was last looked at
   var knownEvicted = null; // the evicted rows' ids already seen
   var pollTimer = null;
-  var misses = 0; // failed asks in a row for the meter's first figures
+  var asks = 0; // asks in a row that did not bring the newest figures
 
   /* ── Small things ── */
 
@@ -387,19 +388,37 @@
   var keepGen = 0;
   var refreshSeq = 0;
   var refreshWaiting = false;
+  var listsFrom = ''; // the figures the lists on show were asked for with
+  var listsStale = false; // a list has not come, or newer ones were on their way
+  var stillReading = false; // the server had nothing to tell yet, and said it is reading the disks
+
+  /* A first reading of the disks takes long on some servers: not a failure, so what it will
+     fill goes on loading. */
+  function beingRead(err) { return !!(err && err.data && err.data.detail && err.data.detail.reading); }
 
   function get(url) {
-    return MM.api.get(url).then(function (data) { return { data: data }; }, function () { return { error: true }; });
+    return MM.api.get(url).then(function (data) { return { data: data }; }, function (err) { return { error: true, silent: err.status === 503, reading: beingRead(err) }; });
   }
 
+  /* What the figures say, apart from whether newer ones are coming: the lists are made from the
+     same reading of the disks, so while this stands, so do they. */
+  function figuresSay() {
+    return JSON.stringify(stats, function (k, v) { return k === 'reading' || k === 'outdated' ? undefined : v; });
+  }
+
+  function listCame(data) { if (!data || data.reading) listsStale = true; }
+
   /* Ask again for everything that is, or will be, on show. Resolves true when the page shows the
-     server's latest, false when a newer refresh does; rejects when it could not be had. */
-  function refresh() {
+     server's latest, false when a newer refresh does; rejects when it could not be had.
+     *figures*: the figures, and the lists only if those say they may have changed. */
+  function refresh(figures) {
     if (keepsInFlight > 0) { refreshWaiting = true; return Promise.resolve(false); }
     refreshWaiting = false;
     var seq = ++refreshSeq;
     var gen = keepGen;
-    var lists = isOpen;
+    var lists = isOpen && !figures;
+    clearTimeout(pollTimer); // or it would cut this one short
+    if (lists) listsStale = true; // until they have come: a newer refresh may throw this one away
     return Promise.all([
       get('/api/dashboard/stats'),
       lists ? get('/api/dashboard/reclaimable?limit=' + (SHOW + 1)) : null,
@@ -407,39 +426,52 @@
     ]).then(whenLanded).then(function (got) {
       if (seq !== refreshSeq) return false;
       if (gen !== keepGen) return refresh();
-      failed.stats = got[0].error && !stats;
+      // Told that there are none, the figures from before are shown no longer.
+      failed.stats = got[0].error && !(got[0].reading && !stats) && (!stats || got[0].silent || failed.stats);
       if (got[0].data) stats = got[0].data;
+      stillReading = got.some(function (g) { return g && g.reading; });
       if (got[1]) {
-        failed.recl = got[1].error && !recl;
+        failed.recl = got[1].error && !got[1].reading && !recl;
         if (got[1].data) recl = got[1].data;
       }
       if (got[2]) {
         failed.evicted = got[2].error && !evicted;
         if (got[2].data) evicted = got[2].data;
       }
+      if (lists) {
+        listsFrom = figuresSay();
+        listsStale = false;
+        listCame(got[1].data);
+        if (got[2].error) listsStale = true;
+      }
       render();
       if (lists) loadHeavy();
       schedule();
       if (got.some(function (g) { return g && g.error; })) throw new Error('refresh failed');
+      if (figures && isOpen && (figuresSay() !== listsFrom || (listsStale && !stats.reading))) return refresh();
       return true;
     });
   }
 
-  function refreshQuietly() { refresh().catch(function () {}); }
+  function refreshQuietly(figures) { refresh(figures).catch(function () {}); }
 
-  /* The meter's figures that did not come, asked for again once somebody can see them. */
-  function askWhenSeen() {
-    if (document.visibilityState !== 'hidden') { refreshQuietly(); return; }
-    document.addEventListener('visibilitychange', function () { if (!stats) refreshQuietly(); }, { once: true });
-  }
+  function behind() { return !stats || failed.stats || stats.reading; }
+
+  /* A tab nobody sees asks nothing; seen again, it asks at once for what it has open or what the
+     meter still lacks. */
+  function seen() { return document.visibilityState !== 'hidden'; }
+
+  document.addEventListener('visibilitychange', function () {
+    if (seen() && (isOpen || behind())) refreshQuietly(!listsStale);
+  });
 
   /* While open, the panel follows the server: often while room is made or a title comes back.
-     Closed, it asks only until the meter has its first figures. */
+     Closed, it asks only until the meter has the newest figures. */
   function schedule() {
     clearTimeout(pollTimer);
-    if (stats) misses = 0;
+    if (!behind()) asks = 0;
     if (!isOpen) {
-      if (!stats) pollTimer = setTimeout(MM.api.poll(askWhenSeen), MISSED_MS[Math.min(misses++, MISSED_MS.length - 1)]);
+      if (behind()) pollTimer = setTimeout(MM.api.poll(function () { if (seen()) refreshQuietly(); }), AGAIN_MS[Math.min(asks++, AGAIN_MS.length - 1)]);
       return;
     }
     var now = Date.now();
@@ -447,9 +479,10 @@
     var busy = stats && stats.notices.some(function (n) { return n.kind === 'making_room'; }) ||
       coming.some(function (id) { return now - again[id].since < AGAIN_FAST_MS; });
     pollTimer = setTimeout(MM.api.poll(function () {
+      if (!seen()) return;
       if (coming.length) followDownloads();
-      refreshQuietly();
-    }), busy ? LIVE_MS : IDLE_MS);
+      refreshQuietly(true);
+    }), busy || stillReading || (stats && stats.reading) ? LIVE_MS : IDLE_MS);
   }
 
   function heavyUrl(k) {
@@ -470,11 +503,15 @@
       if (!heavy[k] || heavy[k].state !== 'ok') heavy[k] = { state: 'loading' };
       MM.api.get(heavyUrl(k)).then(whenLanded).then(function (data) {
         if (gen !== heavyGen) return;
+        listCame(data);
         var before = JSON.stringify(heavy[k].items);
         heavy[k] = { state: 'ok', items: data.items, titles: data.titles };
         if (JSON.stringify(data.items) !== before) heavyCame(k);
-      }, function () {
-        if (gen !== heavyGen || heavy[k].state === 'ok') return;
+      }, function (err) {
+        if (gen !== heavyGen) return;
+        listCame();
+        if (beingRead(err)) { stillReading = true; schedule(); return; }
+        if (heavy[k].state === 'ok') return;
         heavy[k] = { state: 'failed' };
         heavyCame(k);
       });
@@ -491,11 +528,15 @@
       if (!mine[part] || mine[part].state !== 'ok') mine[part] = { state: 'loading' };
       MM.api.get(heavyUrl(k) + '&part=' + part).then(whenLanded).then(function (data) {
         if (gen !== partGen) return;
+        listCame(data);
         var before = JSON.stringify(mine[part].items);
         mine[part] = { state: 'ok', items: data.items, titles: data.titles };
         if (pinned === part && drill === k && JSON.stringify(data.items) !== before) heavyCame(k);
-      }, function () {
-        if (gen !== partGen || mine[part].state === 'ok') return;
+      }, function (err) {
+        if (gen !== partGen) return;
+        listCame();
+        if (beingRead(err)) { stillReading = true; schedule(); return; }
+        if (mine[part].state === 'ok') return;
         mine[part] = { state: 'failed' };
         if (pinned === part && drill === k) heavyCame(k);
       });
@@ -510,6 +551,8 @@
   function cutting(k) { return drill === k && LISTED.indexOf(k) >= 0 && (pinned === 'stays' || pinned === 'room'); }
 
   function render() {
+    // Figures from before the person's own press are drawn dim, until those that show it come.
+    document.documentElement.classList.toggle('has-old-figures', !failed.stats && !!stats && !!stats.outdated);
     renderMeters();
     if (!isOpen) return;
     renderFoot();
@@ -571,14 +614,14 @@
   function meterLabel() {
     var s = stats.storage;
     return 'Storage: ' + size(s.available_bytes) + ' available of ' + size(s.total_bytes) + ': ' +
-      size(s.free_bytes) + ' free and ' + size(counted()) + ' reclaimable';
+      size(s.free_bytes) + ' free and ' + size(counted()) + ' reclaimable' + (stats.outdated ? ', being read again' : '');
   }
 
   function renderMeters() {
     toArray(document.querySelectorAll('.space-meter')).forEach(function (b) {
       if (!stats && !failed.stats) return; // still loading
       b.removeAttribute('aria-busy');
-      var s = stats && stats.storage;
+      var s = !failed.stats && stats && stats.storage;
       if (!s || !s.readable || !s.total_bytes) {
         b.textContent = '';
         b.className = 'space-meter';
@@ -1490,6 +1533,7 @@
     stats.notices.forEach(function (n) {
       if ((n.tabs || ['storage']).indexOf(where) < 0) return;
       var key = n.kind + ':' + (n.disk || '');
+      if (stats.outdated && told[key]) return; // the notice from before the press it answers
       keys[key] = true;
       if (n.kind === 'making_room') making[key] = n;
       if (told[key] === 'gone') return;
@@ -1611,7 +1655,7 @@
     }
     if (!n) { done(); return; }
     var url = what === 'allow' ? '/api/eviction/allow' : '/api/eviction/check-again';
-    MM.api.post(url, { disk_key: n.disk }).then(function (data) {
+    MM.api.post(url, { disk_key: n.disk, seen: n.seen }).then(function (data) {
       // The notice answered is gone from the server: one like it that comes after is new.
       stats.notices = stats.notices.filter(function (x) { return x.kind + ':' + (x.disk || '') !== key; });
       told[key] = what === 'allow'
@@ -1624,6 +1668,20 @@
       refreshQuietly();
     }, function (err) {
       done();
+      if (err && err.error === 'limit_changed') {
+        if (err.data.held) {
+          var gb = err.data.seen.allow_gb;
+          Object.assign(n, { seen: err.data.seen, allow_gb: gb, allow_bytes: gb * GIB });
+          core.toast(err.message, { variant: 'info' });
+        } else {
+          stats.notices = stats.notices.filter(function (x) { return x.kind + ':' + (x.disk || '') !== key; });
+          told[key] = { look: 'ok', icon: 'i-circle-check', head: (n.name || n.disk) + ' is not held any more.', rest: ' ' + err.message };
+          live.textContent = told[key].head;
+        }
+        renderNotices();
+        refreshQuietly();
+        return;
+      }
       if (err && err.status === 409) {
         core.toast(what === 'allow' ? 'The daily limit is off, so nothing needs allowing.' : (n.name || n.disk) + ' is not stopped any more.', { variant: 'info' });
         refreshQuietly();
@@ -1650,7 +1708,7 @@
 
   function renderStorage() {
     var pane = panes.storage;
-    if (!stats) {
+    if (!stats || failed.stats) {
       if (!failed.stats || storageShape === 'failed') return;
       storageShape = 'failed';
       redraw(pane, function () { pane.append(failure('Couldn’t load storage.', tryAgain)); });
@@ -2057,6 +2115,7 @@
     slot.style.setProperty('--i', i);
     slot.__key = keyOf(item);
     slot.__json = JSON.stringify(item);
+    slot.__ids = item.media_ids || [];
     slot.append(heavyRow(k, item, max));
     if (item.tag !== 'kept' && (item.media_ids || []).length) {
       var del = el('button', 'space-heavy__del');
@@ -2216,16 +2275,17 @@
   /* One request deletes the title: the first of its seasons by the address, the rest in the body, so
      a show counts once against the day's limits; *whole* says the show is meant, not its seasons, so
      none that comes later is fetched. A few deletes in a day ask for the password again,
-     and a title that plays now is deleted only after a second yes. */
-  function postDelete(ids, whole) {
+     and a title that plays now is deleted only after a second yes. *shown* is what the question
+     named: the server deletes nothing once any of it is otherwise. */
+  function postDelete(ids, whole, shown) {
     var url = '/api/media/' + encodeURIComponent(ids[0]) + '/delete';
     var more = ids.slice(1).map(String);
     function send(playing) {
-      var body = {};
+      var body = { shown: shown };
       if (more.length) body.seasons = more;
       if (whole) body.whole_show = true;
       if (playing) body.even_if_playing = true;
-      var go = function () { return MM.api.post(url, more.length || whole || playing ? body : undefined); };
+      var go = function () { return MM.api.post(url, body); };
       return MM.reauth ? MM.reauth.run(go, DELETE_PASSWORD) : go();
     }
     return send(false).catch(function (err) {
@@ -2242,26 +2302,99 @@
     });
   }
 
-  /* An admin deletes a title from the list, after a yes: a show goes with all its seasons. Its row
-     waits dimmed while it goes, then closes up; the figures follow. */
+  /* What a Delete of *item* would take, read now: its row may be older than the library.
+     Rejects when that cannot be had in time. */
+  function readQuestion(item) {
+    var of = item.show_rating_key ? 'show=' + encodeURIComponent(item.show_rating_key)
+      : 'media_id=' + encodeURIComponent(item.media_ids[0]);
+    return new Promise(function (resolve, reject) {
+      var late = setTimeout(reject, ASK_MS);
+      MM.api.get('/api/dashboard/delete-question?' + of).then(function (data) {
+        clearTimeout(late);
+        resolve(data.items);
+      }, function (err) { clearTimeout(late); reject(err); });
+    });
+  }
+
+  /* Says by a title's row why nothing was asked; with no *words*, the row's own line is back. */
+  function rowSays(slot, words) {
+    var line = slot.querySelector('small');
+    if (line.__own) {
+      line.textContent = '';
+      line.__own.forEach(function (n) { line.append(n); });
+      line.__own = null;
+    }
+    if (!words) return;
+    line.__own = toArray(line.childNodes);
+    line.textContent = '';
+    add(line, el('span', 'space-tag space-tag--not', 'Not deleted'), el('span', '', words));
+    live.textContent = words;
+  }
+
+  function busyRow(slot, on) {
+    slot.classList.toggle('is-deleting', on);
+    if (on) slot.setAttribute('aria-busy', 'true');
+    else slot.removeAttribute('aria-busy');
+  }
+
+  var asking = false; // a question before a delete is being read: one at a time
+
+  /* An admin deletes a title from the list, after a yes: a show goes with all its seasons. The
+     question names what the library holds as it is pressed, and the server deletes only that.
+     The row waits dimmed while it goes, then closes up; the figures follow. */
   function askDelete(k, item, slot) {
-    if (slot.classList.contains('is-deleting')) return;
+    if (asking || slot.classList.contains('is-deleting')) return;
     var del = slot.querySelector('.space-heavy__del');
+    asking = true;
+    rowSays(slot, '');
+    busyRow(slot, true);
+    readQuestion(item).then(function (found) {
+      asking = false;
+      busyRow(slot, false);
+      // Never a question over a panel or a list that has gone meanwhile.
+      if (!isOpen || !slot.isConnected || slot.__going || slot.closest('[inert]')) return;
+      if (!found.length) {
+        rowSays(slot, 'No longer in the library');
+        refreshQuietly();
+        return;
+      }
+      confirmDelete(k, item, slot, del, found);
+    }, function () {
+      asking = false;
+      busyRow(slot, false);
+      rowSays(slot, 'Couldn’t check it. Try again.');
+    });
+  }
+
+  function confirmDelete(k, item, slot, del, found) {
+    var ids = found.map(function (f) { return f.id; });
+    var shown = {};
+    found.forEach(function (f) { shown[f.id] = { season: f.season, bytes: f.bytes }; });
+    var seasons = found[0].season === null ? null : found.length;
     window.UIFeedback.confirm({
       title: 'Delete ' + item.title + '?',
-      body: deleteBody(item),
+      body: deleteBody({ seasons: seasons, size_bytes: found.reduce(function (sum, f) { return sum + f.bytes; }, 0) }),
       confirmLabel: 'Delete',
       confirmVariant: 'danger'
     }).then(function (ok) {
-      if (!ok || !slot.isConnected) { if (del && del.isConnected) del.focus({ preventScroll: true }); return; }
-      slot.classList.add('is-deleting');
-      slot.setAttribute('aria-busy', 'true');
-      var list = slot.parentNode;
-      var ids = item.media_ids.slice();
+      if (!ok) { if (del && del.isConnected) del.focus({ preventScroll: true }); return; }
+      /* The row may have been drawn again since it was pressed, even under another season's id:
+         what is said goes to the one standing for the title now. */
+      function standing() {
+        var rows = toArray(panes.storage.querySelectorAll('.space-layer:not(.is-off) .space-heavy__slot'));
+        slot = rows.filter(function (x) {
+          return !x.__going && x.__ids.some(function (id) { return ids.indexOf(id) >= 0; });
+        })[0] || slot;
+        del = slot.querySelector('.space-heavy__del');
+      }
+      standing();
+      busyRow(slot, true);
       ids.forEach(function (id) { adminSays('busy', id); });
       function leave() {
+        standing();
+        var list = slot.parentNode;
         ids.forEach(function (id) { adminSays('done', id); });
-        forget(k, keyOf(item));
+        forget(k, slot.__key);
         var lost = slot.contains(document.activeElement) || document.activeElement === document.body;
         var beside = keyBeside(slot, []);
         if (slot.isConnected && !slot.__going) slotLeaves(slot);
@@ -2269,7 +2402,7 @@
         var layer = list && list.isConnected ? list.closest('.space-layer') : null;
         if (layer && drill === k) patchHeavy(layer, k);
       }
-      postDelete(ids, item.seasons > 0).then(function (data) {
+      postDelete(ids, seasons > 0, shown).then(function (data) {
         leave();
         core.sayDeleted(item.title, data);
       }, function (err) {
@@ -2280,12 +2413,12 @@
           core.sayNotDeleted(item.title, err);
           return;
         }
+        standing();
         // The seasons the server deleted before it stopped are not to be asked again.
         var gone = (err && err.data && err.data.deleted) || [];
         ids.forEach(function (id) { adminSays(gone.indexOf(String(id)) >= 0 ? 'done' : 'failed', id); });
-        slot.classList.remove('is-deleting');
-        slot.removeAttribute('aria-busy');
-        if (gone.length) forget(k, keyOf(item));
+        busyRow(slot, false);
+        if (gone.length) forget(k, slot.__key);
         // Should the row go with the refresh, the focus passes on from it.
         if (del && del.isConnected && (backedOut(err) || document.activeElement === document.body)) del.focus({ preventScroll: true });
         if (slot.isConnected && document.activeElement === document.body) slot.querySelector('.space-heavy__row').focus({ preventScroll: true });
@@ -2648,7 +2781,8 @@
     if (noFree && pinned === 'free') { pinned = ''; lightPart(''); }
     st.free.box.classList.toggle('is-none', !!k || noFree);
     setStat(st.free, k ? null : s.free_bytes, swap);
-    put(st.free.cap, k ? 'not part of it' : 'empty now', swap);
+    // What was removed and is still on the disk is in none of the three.
+    put(st.free.cap, k ? 'not part of it' : s.leaving_bytes ? size(s.leaving_bytes) + ' more on its way' : 'empty now', swap);
     // The bar: each kind's share, its hatched part what is reclaimable.
     var total = s.total_bytes || 1;
     Z.segs.forEach(function (b) {

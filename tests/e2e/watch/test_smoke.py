@@ -4,7 +4,11 @@ reduced motion. The screens have their own tests."""
 
 from __future__ import annotations
 
+import http.client
+import json
+import socket
 import sqlite3
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -312,6 +316,36 @@ def test_smoke_a_paired_tv_shows_the_library_at_tv_size(
         assert errors == []
     finally:
         context.close()
+
+
+def test_smoke_a_state_is_not_written_over_by_a_request_of_the_one_before(
+    watch_state: WatchApp,
+) -> None:
+    app = watch_state
+    body = json.dumps({"updates": False}).encode()
+    port = int(app.url.rsplit(":", 1)[1])
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+    # To the address itself: the tests' name lookup leads off this machine.
+    conn.sock = socket.socket()
+    conn.sock.settimeout(60)
+    conn.sock.connect(("127.0.0.1", port))
+    # Its body held back, the request is still being answered as the next state is asked for.
+    conn.putrequest("PATCH", "/api/users/me/notifications")
+    conn.putheader("Cookie", f"session_token={app.token('bob')}")
+    conn.putheader("Origin", app.url)
+    conn.putheader("Content-Type", "application/json")
+    conn.putheader("Content-Length", str(len(body)))
+    conn.endheaders()
+    switch = threading.Thread(target=app.state, args=("usual",))
+    switch.start()
+    # Time enough for a state that did not wait to be put in.
+    switch.join(timeout=3)
+    conn.send(body)
+    assert conn.getresponse().status == 200
+    conn.close()
+    switch.join(timeout=60)
+
+    assert app.get_json("/api/users/me/notifications", who="bob")["updates"] is True
 
 
 def test_smoke_a_seeded_eviction_says_the_room_it_kept_free(watch_app: WatchApp) -> None:

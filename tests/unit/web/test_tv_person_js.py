@@ -25,6 +25,10 @@ def test_a_title_held_outside_plex_is_filed_with_the_library_titles() -> None:
     assert sorted(rows["Not in your library"]) == ["Film 1", "Film 5"]
 
 
+def test_a_crash_of_mediamans_own_is_not_blamed_on_the_film_database() -> None:
+    assert _run("crashed")["why"] == "Something went wrong. Try again in a moment."
+
+
 def test_a_longer_list_says_how_many_of_all_its_titles_are_shown() -> None:
     assert _run("shown")["kick"] == "Acting · Showing 60 of 143 titles"
 
@@ -39,3 +43,9 @@ def test_a_short_name_that_wraps_at_the_big_size_is_drawn_smaller() -> None:
 
 def test_a_short_name_on_one_line_keeps_the_big_size() -> None:
     assert "is-long" not in _run("all")["name"].split()
+
+
+def test_the_person_is_dimmed_only_when_scrolled_away_not_by_the_move_that_fits_a_row() -> None:
+    out = _run("scrolled")
+    assert out["first"] == {"moved": "translateY(-23px)", "deep": False}
+    assert out["second"]["deep"] is True

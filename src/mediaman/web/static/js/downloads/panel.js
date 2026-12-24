@@ -1,19 +1,20 @@
-/* The Downloads panel: one list that grows out of the header's chip, a sheet on a phone. It asks
- * for nothing itself: it draws what downloading.js last heard, as the chip does, so that both
- * always say the same. Open, it stands on a history entry of its own at the page's address, so
- * that the browser's Back shuts it and stays on the page. On MM.downloads.panel:
+/* The Downloads panel: the app's pane (_you.css), at the side or as a sheet on a phone. It asks
+ * for nothing itself: it draws what downloading.js last heard, as the header does, so that both
+ * always say the same. While it is open the order of its rows stays, and one that finishes says
+ * Ready until it is shut. Open, it stands on a history entry of its own at the page's address, so
+ * that the browser's Back shuts it and stays on the page; the copies of a title stand on another.
+ * On MM.downloads.panel:
  *
- *   open(chip, admin, from)
- *                        it grows out of *chip*, which gets aria-expanded; shut by the keyboard,
- *                        the focus goes back to *from* (the link that was pressed) while that
- *                        shows, else to the chip, else, over a sheet that has the chip out of
- *                        reach, to where it was
+ *   open(chip, admin, from, key)
+ *                        *chip* gets aria-expanded; shut by the keyboard, the focus goes back to
+ *                        *from* (the link that was pressed) while that shows, else to the chip,
+ *                        else to where it was. *key* is a title to open it at.
  *   close(returnFocus)
  *   isOpen()
  *   returnTo(fn)         told once as the panel has gone, for what it was opened over
  *
  * Needs core/reach.js and dom.js, downloading.js, modal-a11y.js, nav.js for the drag, and say.js,
- * list.js and act.js beside it.
+ * list.js and act.js beside it; with copies.js a title's copies open in it.
  */
 (function () {
   'use strict';
@@ -24,19 +25,30 @@
 
   var root = null;
   var parts = {};
-  var list = null;
   var chip = null;
   var opener = null;
   var before = null; // what had the keyboard as it opened
   var solid = false; // the bar was solid as it opened, under a sheet
   var drops = []; // what lets go of a drag of the sheet under way
+  var unhold = null;
   var admin = false;
   var state = null; // what downloading.js last told
   var asOf = 0; // when mediaman last answered
-  var order = []; // every row's id seen since the panel opened: none changes places, and one that comes back takes its own
-  var errors = {}; // by id, why a press failed
+  // Of this opening:
+  var order = []; // every row's key seen: none changes places, and one that comes back takes its own
+  var seen = {}; // by key, each row as it was last shown
+  var done = {}; // by key, those that finished
+  var chosen = {}; // by key, those a copy was just chosen of, until the next answer
+  var errors = {}; // by key, why a press failed
+  var busy = {}; // by key, those being looked for since a press
+  var openKey = null; // the open row; null until one is pressed
+  var all = false; // those waiting their turn are unfolded
+  var quietOpen = false;
+  var copying = ''; // the key whose copies are shown
+  var view = null; // what was last drawn
 
   var phone = window.matchMedia('(max-width: 699.98px)');
+  var calm = window.matchMedia('(prefers-reduced-motion: reduce)');
 
   function isOpen() { return !!root && root.classList.contains('is-open'); }
   // A dialog over the panel holds it inert.
@@ -48,36 +60,127 @@
       getComputedStyle(node).visibility !== 'hidden' && !node.closest('[inert]');
   }
 
+  function withKey(list, key) { return list.filter(function (one) { return one.key === key; })[0]; }
+
+  /* The list's row of the title *key*, where an item of the strip says it can be watched: the
+     answer's rows drop a title once it can. */
+  function here(news, key) {
+    var listed = (news.items || []).map(function (item) { return item.listed; })
+      .filter(function (row) { return row && row.key === key; })[0];
+    return listed && listed.state === 'ready' && !listed.arriving ? listed : null;
+  }
+
+  /* *row*, which has left the answer's rows because it is here as *listed* has it, as the panel
+     goes on showing it. Of several seasons the list's counts are of one alone. */
+  function finished(row, listed) {
+    var counted = row.kind === 'show' && (row.seasons || []).length < 2;
+    return Object.assign({}, row, {
+      state: 'ready', percent: 100, left: null, press: '', look: false, copies: false, eps: listed.episodes || [],
+      ready: counted ? listed.ready : 0, of: counted ? listed.of : 0, play: listed.play || row.play
+    });
+  }
+
   function heard(news) {
+    var fresh = !state || news.at !== state.at;
     state = news;
     if (!news.lost) asOf = news.at || Date.now();
+    if (fresh) chosen = {};
+    if (!isOpen()) return;
+    (news.rows || []).forEach(function (row) {
+      delete done[row.key];
+      // The header keeps quiet while the panel is open: what has landed is said here.
+      if (seen[row.key] && row.ready > seen[row.key].ready) parts.live.textContent = row.title + ': ' + D.ready(row);
+    });
+    Object.keys(seen).forEach(function (key) {
+      var listed = !withKey(news.rows || [], key) && here(news, key);
+      if (!listed) return;
+      done[key] = finished(seen[key], listed);
+      parts.live.textContent = seen[key].title + ' is ready';
+      delete seen[key];
+    });
     draw();
   }
 
-  /* The rows of *all* in their places: those that were there first, then the new ones. */
-  function rows(all) {
-    all.forEach(function (row) { if (order.indexOf(row.id) < 0) order.push(row.id); });
-    return order.map(function (id) { return all.filter(function (row) { return row.id === id; })[0]; }).filter(Boolean);
+  /* The rows in their places: those that were there first, then the new ones. */
+  function placed() {
+    var rows = ((state && state.rows) || []).map(function (row) {
+      return chosen[row.key] ? Object.assign({}, row, { state: 'finding', percent: 0, left: null, hand: true }) : row;
+    });
+    Object.keys(done).forEach(function (key) { if (!withKey(rows, key)) rows.push(done[key]); });
+    rows.forEach(function (row) { if (order.indexOf(row.key) < 0) order.push(row.key); });
+    return order.map(function (key) { return withKey(rows, key); }).filter(Boolean);
   }
 
-  function draw(quiet) {
-    if (!isOpen()) return;
+  /* What stands over the list: what stops all of it, as this person is told. */
+  function notesOf(outage, stops, over) {
+    if (over.quota && !outage && /^used_up/.test(stops[0])) {
+      var again = 'Looking starts again ' + window.MM.downloads.when(over.quota) + '.';
+      var comes = 'What is on its way still comes.';
+      return [{ icon: 'i-clock-regular', title: admin ? 'Today’s searches are used up' : again, line: admin ? again + ' ' + comes : comes }];
+    }
+    if (admin && stops.length === 1 && stops[0] === 'nzbget_full') {
+      return [{ title: 'The disk is full', line: 'Nothing is lost. Downloads carry on once there is room.', space: !!document.getElementById('space') }];
+    }
+    return D.notes(outage, stops, admin, asOf);
+  }
+
+  function viewOf() {
     var chipSays = (state && state.chip) || {};
     var lost = window.MM.reach.lost();
     // Lost while mediaman answers: it answers, but not this.
     var outage = state && state.signedOut ? 'signedout' : lost ? 'unreached' : state && state.lost ? 'unavailable' : chipSays.outage || '';
-    var shown = rows((state && state.arriving) || []);
-    var rate = admin && !outage && state && state.rate > 0 && shown.length ? window.MM.dom.rate(state.rate) : '';
-    if (parts.rate.textContent !== rate) parts.rate.textContent = rate;
-    list.draw({ rows: shown, looked: rows((state && state.looked) || []), setup: (state && state.setup) || '', admin: admin, outage: outage, stops: chipSays.stops || [], asOf: asOf, loading: !state && !outage, errors: errors }, quiet);
+    var stops = chipSays.stops || [];
+    // Where mediaman only answers wrongly, the rows keep their last words, as the header does.
+    var over = D.over({ outage: state && state.lost ? 'unreached' : outage, stops: stops });
+    var signedOut = outage === 'signedout';
+    var rows = signedOut ? [] : placed();
+    var looked = function (row) { return row.state === 'looking' || row.state === 'later'; };
+    var notes = signedOut ? [] : notesOf(outage, stops, over);
+    var setup = (state && state.setup) || '';
+    if (setup && !notes.length && rows.some(looked)) notes = [{ title: 'Not looking yet', line: setup }];
+    var quiet = admin && !signedOut ? (state && state.quiet) || [] : [];
+    var moving = quiet.length || rows.some(function (row) { return row.state === 'downloading'; });
+    return {
+      come: rows.filter(function (row) { return !looked(row); }),
+      look: rows.filter(looked),
+      quiet: quiet,
+      admin: admin,
+      over: over,
+      notes: notes,
+      speed: admin && !over.stopped && moving && state.rate > 0 ? window.MM.dom.rate(state.rate) : '',
+      signedOut: signedOut,
+      loading: (!state || state.unread) && !outage,
+      // The only one is open from the start.
+      open: openKey === null && rows.length === 1 ? rows[0].key : openKey,
+      all: all,
+      quietOpen: quietOpen,
+      busy: busy,
+      errors: errors,
+      copies: !!(D.copies && D.copies.open)
+    };
   }
 
+  function draw(quiet) {
+    if (!isOpen()) return;
+    view = viewOf();
+    view.come.concat(view.look).forEach(function (row) { if (row.state !== 'ready') seen[row.key] = row; });
+    // A row that went had the keyboard.
+    if (!D.draw(parts.main, view, quiet)) parts.title.focus({ preventScroll: true });
+  }
+
+  function rowShown(key) { return view && withKey(view.come.concat(view.look), key); }
+
   var host = {
-    failed: function (id, why) {
-      errors[id] = why;
+    failed: function (key, why) {
+      errors[key] = why;
       // With the panel shut the row cannot say it.
       if (!isOpen()) window.UIFeedback.error(why);
+      draw();
     },
+    // Too late to stop, it is watched for again: an answer will say it is here.
+    finished: function (row) { seen[row.key] = row; draw(); },
+    busy: function (key, on) { busy[key] = on; draw(); },
+    returned: function (key) { openKey = key; draw(); },
     /* Undo goes with its message, and the keyboard would be left on nothing. */
     refocus: function () {
       var at = document.activeElement;
@@ -86,6 +189,62 @@
       else if (reachable(chip)) chip.focus({ preventScroll: true });
     }
   };
+
+  /* ── The copies of a title ── */
+
+  function step(copies) {
+    parts.main.classList.toggle('is-on', !copies);
+    parts.copies.classList.toggle('is-on', copies);
+    parts.main.inert = copies;
+    parts.copies.inert = !copies;
+    parts.main.style.setProperty('--dir', copies ? '-1' : '1');
+    parts.back.classList.toggle('is-off', !copies);
+    parts.back.inert = !copies;
+    // Unseen, the way back would still take its words' room from the title.
+    parts.backWords.textContent = copies ? 'Downloads' : '';
+    parts.title.textContent = copies ? 'Copies' : 'Downloads';
+  }
+
+  function openCopies(key) {
+    var row = rowShown(key);
+    if (!row || !D.copies) return;
+    var missing = (row.eps || []).filter(function (e) { return e.state === 'missing'; });
+    copying = key;
+    openKey = key;
+    step(true);
+    window.history.pushState(Object.assign({}, window.history.state, { mmDl: true, mmDlCopies: true }), '');
+    D.copies.open(Object.assign({}, row, { episode: missing.length === 1 ? missing[0].n : undefined }), {
+      box: parts.copies,
+      back: leaveCopies,
+      wide: function (on) { root.classList.toggle('is-wide', on); },
+      // Chosen, it is on its way, and first.
+      chosen: function () {
+        chosen[key] = true;
+        order = [key].concat(order.filter(function (k) { return k !== key; }));
+        window.MM.downloading.now();
+        draw();
+      }
+    });
+  }
+
+  function mainAgain() {
+    var key = copying;
+    copying = '';
+    D.copies.close();
+    root.classList.remove('is-wide');
+    step(false);
+    var from = parts.main.querySelectorAll('[data-act="copies"]');
+    var button = Array.prototype.filter.call(from, function (b) { return b.closest('.la').getAttribute('data-key') === key; })[0];
+    (button || parts.title).focus({ preventScroll: true });
+  }
+
+  function onCopiesEntry() { var s = window.history.state; return !!(s && s.mmDlCopies); }
+
+  function leaveCopies() {
+    if (!copying) return;
+    if (onCopiesEntry()) window.history.back();
+    else mainAgain();
+  }
 
   /* Watch has its search on the page; elsewhere Watch is where it is. */
   function search() {
@@ -98,64 +257,90 @@
 
   function onClick(e) {
     var target = e.target;
-    if (target.closest('.dlp__x') || target === parts.veil) { close(true); return; }
-    var row = target.closest('.dlp-row');
-    var link = target.closest('a');
-    if (link) {
+    if (target.closest('.you__close') || target.closest('.you__veil')) { close(true); return; }
+    if (target.closest('.you__back')) { leaveCopies(); return; }
+    var away = target.closest('a, [data-space-open]');
+    if (away) {
       // Followed, the page goes on without the panel; in another tab it stays.
       if (!e.button && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
         // The panel's history entry is left before the link is followed: under the page it leads
         // to, it would stand in the way of Forward. To where the page already is, nothing follows.
-        var here = link.href === window.location.href;
+        var here = away.href === window.location.href;
         var entered = onEntry();
-        if (here || entered) e.preventDefault();
+        if (here || entered) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
         close(false);
-        if (entered && !here) waiting = link;
+        if (entered && !here) waiting = away;
       }
       return;
     }
     var button = target.closest('[data-act]');
-    if (!button) return;
+    if (!button || button.getAttribute('aria-disabled') === 'true') return;
     var act = button.getAttribute('data-act');
+    var li = button.closest('.la');
+    var key = li && li.getAttribute('data-key');
+    var row = key && rowShown(key);
     if (act === 'search') search();
     else if (act === 'reach') {
       // The read that waits for mediaman is made as soon as this finds it.
       if (window.MM.reach.lost()) window.MM.reach.ask(draw);
       else window.MM.downloading.now();
-    }
-    else if (row && (act === 'cancel' || act === 'look')) {
-      var id = row.getAttribute('data-k');
-      var item = state.arriving.concat(state.looked).filter(function (one) { return one.id === id; })[0];
-      if (item) {
-        delete errors[id];
-        if (act === 'look') D.look(item, host, (state.chip || {}).stops);
-        else D.cancel(item, host);
+    } else if (act === 'row') {
+      openKey = view.open === key ? '' : key;
+      draw();
+    } else if (act === 'all') {
+      all = true;
+      draw();
+    } else if (act === 'quiet') {
+      quietOpen = !quietOpen;
+      draw();
+    } else if (act === 'quietstop') {
+      var one = withKey(view.quiet, button.getAttribute('data-title-key'));
+      if (one) D.stopCopy(one, host);
+    } else if (row && act === 'copies') openCopies(key);
+    else if (row && (act === 'stop' || act === 'look')) {
+      delete errors[key];
+      if (act === 'look') D.look(row, host, ((state && state.chip) || {}).stops);
+      else {
+        // Gone by a press, it is not one that finished.
+        delete seen[key];
+        openKey = '';
+        D.stop(row, host);
       }
     }
   }
 
   function build() {
-    parts.veil = el('div', 'dlp__veil');
-    parts.title = el('h2', 'dlp__title', 'Downloads', { id: 'dlp-title', tabindex: '-1' });
-    parts.rate = el('span', 'dlp__rate');
-    var shut = el('button', 'dlp__x', window.MM.dom.icon('i-xmark'), { type: 'button', 'aria-label': 'Close' });
-    var head = el('header', 'dlp__head', [el('div', 'dlp__names', [parts.title, parts.rate]), shut]);
-    var ul = el('ul', 'dlp__list');
-    parts.body = el('div', 'dlp__body', ul);
-    parts.grab = el('div', 'dlp__grab profile-handle', null, { 'aria-hidden': 'true' });
-    parts.panel = el('section', 'dlp__panel', [parts.grab, head, parts.body]);
-    root = el('div', 'dlp', [parts.veil, parts.panel], { id: 'dlp', role: 'dialog', 'aria-labelledby': 'dlp-title' });
+    var icon = window.MM.dom.icon;
+    var shut = el('button', 'you__close', icon('i-xmark'), { type: 'button', 'aria-label': 'Close' });
+    parts.backWords = el('span', 'you__back-label');
+    parts.back = el('button', 'you__back is-off', [icon('i-chevron-left'), parts.backWords], { type: 'button' });
+    parts.back.inert = true;
+    parts.title = el('h2', 'you__title', 'Downloads', { id: 'dlp-title', tabindex: '-1' });
+    parts.grab = el('div', 'you__grab', null, { 'aria-hidden': 'true' });
+    parts.main = el('div', 'you-view is-on dl-main');
+    parts.copies = el('div', 'you-view dlp__copies', null, { 'data-wide': '' });
+    parts.copies.inert = true;
+    parts.live = el('p', 'sr-only dlp__said', null, { role: 'status' });
+    parts.bar = el('header', 'you__bar', [parts.back, parts.title, shut]);
+    // A press of its buttons is no drag: the drag would take the click with it.
+    [parts.back, shut].forEach(function (b) { b.addEventListener('pointerdown', function (e) { e.stopPropagation(); }); });
+    parts.panel = el('section', 'you__panel', [
+      parts.grab, parts.bar, el('div', 'you__views', [parts.main, parts.copies]), parts.live
+    ], { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'dlp-title' });
+    root = el('div', 'you dlp', [el('div', 'you__veil'), parts.panel], { id: 'dlp' });
     root.inert = true;
+    root.hidden = true;
     document.body.appendChild(root);
-    list = D.list(ul, parts.title);
-    // Pulled down by its bar or its title, the sheet shuts, as the Profile sheet does (nav.js).
+    // Pulled down by its handle or its bar, the sheet shuts, as the Profile sheet does (nav.js).
     if (window.MM.dragShut) {
-      drops = [parts.grab, parts.title].map(function (handle) {
+      drops = [parts.grab, parts.bar].map(function (handle) {
         return window.MM.dragShut(handle, parts.panel, isOpen, function () { close(true); });
       });
     }
     root.addEventListener('click', onClick);
-    parts.body.addEventListener('scroll', function () { root.classList.toggle('is-scrolled', parts.body.scrollTop > 2); });
   }
 
   var held = false;
@@ -184,7 +369,8 @@
     going = true;
     stoodAt = window.location.href;
     late = window.setTimeout(gone, 1000); // a browser that never answers must not keep the presses
-    window.history.back();
+    if (onCopiesEntry()) window.history.go(-2);
+    else window.history.back();
   }
 
   /* *fn* runs once, when the panel has gone from the history as well, with whether it led on to
@@ -205,6 +391,12 @@
 
   // Ahead of the page's own listeners: under the panel nothing changed, and they hear nothing.
   window.addEventListener('popstate', function (e) {
+    // Back from a title's copies to the list.
+    if (isOpen() && onEntry() && !going) {
+      if (copying && !onCopiesEntry()) mainAgain();
+      e.stopImmediatePropagation();
+      return;
+    }
     // An entry of the panel's with the panel shut, as after Forward: it is passed over.
     if (onEntry()) {
       gone();
@@ -213,7 +405,7 @@
     }
     if (window.location.href === stoodAt) e.stopImmediatePropagation();
     stoodAt = '';
-    if (!going) close(false);
+    if (!going) close(true);
     else if (isOpen()) enter(); // opened again before the browser had gone back
     gone();
   }, true);
@@ -230,7 +422,7 @@
   // Loaded again on the panel's entry, which the panel is no longer on.
   window.addEventListener('pageshow', function () { if (!isOpen() && onEntry()) leave(); });
 
-  function open(fromChip, asAdmin, from) {
+  function open(fromChip, asAdmin, from, key) {
     if (!root) build();
     if (isOpen()) return;
     onward = false;
@@ -239,8 +431,14 @@
     before = document.activeElement;
     if (asAdmin !== undefined) admin = !!asAdmin;
     order = [];
+    seen = {};
+    done = {};
     errors = {};
+    openKey = key || null;
+    all = false;
+    quietOpen = false;
     root.inert = false;
+    root.hidden = false;
     // Dragged shut, it was left far below: put back unseen, so that every opening rises alike.
     parts.panel.style.transition = 'none';
     parts.panel.style.transform = '';
@@ -248,30 +446,23 @@
     parts.panel.style.transition = '';
     root.classList.add('is-open');
     window.MM.dom.placed(root);
+    if (window.MM.downloading) window.MM.downloading.panel(true);
     draw(true);
     // From the top each time: it keeps its place only while it is read again.
-    parts.body.scrollTop = 0;
-    if (chip) {
-      chip.setAttribute('aria-expanded', 'true');
-      // It grows out of the chip.
-      var c = chip.getBoundingClientRect();
-      parts.panel.style.setProperty('--dlp-from', c.left + c.width / 2 - parts.panel.offsetLeft + 'px');
-    }
+    parts.main.scrollTop = 0;
+    if (chip) chip.setAttribute('aria-expanded', 'true');
     var page = document.documentElement;
     page.classList.add('has-dlp');
     solid = page.classList.contains('has-nav-sheet');
+    window.MM.inertPage.hold(root);
+    unhold = window.MM.dom.holdPage();
     if (phone.matches) {
       held = true;
-      window.MM.inertPage.hold(root);
-      document.body.style.overflow = 'hidden';
       page.classList.add('has-nav-sheet');
-    } else {
-      // A menu on a wide screen: Tab stays in it, and the page under it still takes a press.
-      window.MM.inertPage.hold(root, function () {
-        return Array.prototype.filter.call(document.body.children, function (n) { return n !== root; });
-      });
     }
     parts.title.focus({ preventScroll: true });
+    var at = key && Array.prototype.filter.call(parts.main.querySelectorAll('.la'), function (li) { return li.getAttribute('data-key') === key; })[0];
+    if (at) at.scrollIntoView({ block: 'nearest' });
     // Shown with the page, its own address is not yet settled.
     if (parsed) enter();
     else document.addEventListener('DOMContentLoaded', function () { if (isOpen()) enter(); });
@@ -280,14 +471,19 @@
   function close(returnFocus) {
     if (!isOpen()) return;
     drops.forEach(function (letGo) { letGo(); });
+    if (copying) mainAgain();
     root.classList.remove('is-open');
     root.inert = true;
+    // With motion reduced nothing plays out: its veil would only fade over the page.
+    if (calm.matches) root.hidden = true;
+    else window.setTimeout(function () { if (!isOpen()) root.hidden = true; }, 300);
+    if (window.MM.downloading) window.MM.downloading.panel(false);
     window.MM.inertPage.release(root);
+    unhold();
     var page = document.documentElement;
     page.classList.remove('has-dlp');
     if (held) {
       held = false;
-      document.body.style.overflow = '';
       if (!solid) page.classList.remove('has-nav-sheet');
     }
     if (chip) chip.setAttribute('aria-expanded', 'false');
@@ -296,17 +492,12 @@
     if (onEntry()) leave();
   }
 
-  document.addEventListener('pointerdown', function (e) {
-    if (!isOpen() || covered() || root.contains(e.target) || (chip && chip.contains(e.target))) return;
-    // A message's button, its Undo among them, is not a way out.
-    if (e.target.closest && e.target.closest('.ui-toast-host')) return;
-    close(false);
-  }, true);
   document.addEventListener('keydown', function (e) {
     if (e.key !== 'Escape' || e.defaultPrevented || !isOpen() || covered()) return;
     e.preventDefault();
     e.stopPropagation();
-    close(true);
+    if (copying) leaveCopies();
+    else close(true);
   }, true);
   /* Tab goes round the panel and on to a message's buttons, its Undo among them, which stand
      outside it. With no message up, modal-a11y.js goes round the panel alone. */
@@ -314,7 +505,7 @@
     if (e.key !== 'Tab' || e.defaultPrevented || !isOpen() || covered()) return;
     var said = document.querySelectorAll('#ui-toast-host .ui-toast:not(.is-leaving) button');
     if (!said.length) return;
-    var stops = Array.prototype.filter.call(root.querySelectorAll('a[href], button:not([disabled])'), reachable)
+    var stops = Array.prototype.filter.call(root.querySelectorAll('a[href], button:not([disabled]), select, input, [tabindex="0"]'), reachable)
       .concat(Array.prototype.slice.call(said));
     var at = stops.indexOf(document.activeElement);
     if (e.shiftKey) at = at <= 0 ? stops.length - 1 : at - 1;
@@ -322,7 +513,7 @@
     e.preventDefault();
     stops[at].focus();
   }, true);
-  // Turned, the sheet becomes a menu.
+  // Turned, the sheet becomes a pane at the side.
   phone.addEventListener('change', function () { if (isOpen()) close(root.contains(document.activeElement)); });
 
   D.panel = { open: open, close: close, isOpen: isOpen, returnTo: returnTo };

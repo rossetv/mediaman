@@ -22,6 +22,8 @@
     s.el.textContent = '';
     s.el.appendChild(D.node('div', 'tvt-art is-calm'));
     s.page = new D.Page(s.el);
+    // Moved no further than this to fit a row, the head is still all under the top bar and is read.
+    s.page.slack = 56;
     var head = top(s, s.args.name, null);
     head.className += ' is-wait';
     head.appendChild(D.node('div', 'tvt-bone'));
@@ -31,7 +33,7 @@
       s.page.node.textContent = '';
       var box = top(s, s.args.name, null);
       var why = status === 200 && got.tmdb_configured === false ? 'People cannot be looked up: the film database is not set up.'
-        : D.trouble(status, { gone: 'Nothing is known of this person.', other: 'This person couldn’t be opened.' });
+        : D.trouble(status, { gone: 'Nothing is known of this person.', other: 'This person couldn’t be opened.' }, got && got.error);
       D.failed(box, why, function () { open(s); });
     });
   }

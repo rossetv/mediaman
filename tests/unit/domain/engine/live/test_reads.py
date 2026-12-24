@@ -18,7 +18,6 @@ from mediaman.domain.engine.decide import planner
 from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.live import reads
 from mediaman.domain.library import catalog
-from mediaman.domain.setup import adopt_run
 
 STAMP = "2026-03-01T12:00:00+00:00"
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
@@ -360,7 +359,6 @@ def test_what_is_told_as_looked_for_is_what_is_searched_for(
     searched, season = both()
     aired = [i for i in searched if i == listed or air != "2999-01-01"]
     assert season.missing + season.sought == len(aired)
-    assert adopt_run._count_wanted(conn) == len(aired)
     # Nothing is counted as out that is neither here nor missing.
     assert season.aired == season.missing
     assert len(on_calendar()) == len(searched)

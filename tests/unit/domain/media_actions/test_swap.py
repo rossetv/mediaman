@@ -37,7 +37,7 @@ from mediaman.domain.engine.api import (
 from mediaman.domain.engine.decide.rank import name_key
 from mediaman.domain.engine.decide.types import Verdict
 from mediaman.domain.engine.failures import NOTHING_TO_IMPORT
-from mediaman.domain.engine.grab.grabber import LibraryAsks, LibraryAway, LibraryWaking
+from mediaman.domain.engine.grab.grabber import LibraryAway, LibraryShut, LibraryWaking
 from mediaman.domain.engine.indexers.newznab import NewznabIndexerError
 from mediaman.domain.engine.library import plex_folders, plex_paths, store, wanted
 from mediaman.domain.engine.live.engine import LiveEngine
@@ -1319,8 +1319,8 @@ def test_a_press_is_not_stopped_by_an_indexer_that_is_resting(monkeypatch, conn,
         (LibraryAway("/media/films is not there"), "The disk this title is on isn’t connected."),
         (LibraryWaking("/media/films is slow"), "The disk this title is on isn’t answering yet."),
         (
-            LibraryAsks("/media/anime takes no writing", Asks("anime", "settings")),
-            "mediaman can’t write to the anime folder.",
+            LibraryShut("/media/anime takes no writing", Asks("anime", "settings")),
+            "An admin has to look at the library first.",
         ),
         # A viewer may read it, so it names no indexer.
         (

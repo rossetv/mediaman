@@ -11,11 +11,9 @@ import json
 import logging
 import sqlite3
 import time
-from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, field
-from typing import Any
-
-from fastapi import HTTPException
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from typing import Any, NamedTuple
 
 from mediaman.domain.downloads.space import disk_state, limit_goes_on
 from mediaman.domain.engine.gate import engine_mode
@@ -35,8 +33,9 @@ from mediaman.domain.eviction.line import (
     available,
     left_today,
 )
-from mediaman.domain.eviction.playing import playing_now, plex_sessions
+from mediaman.domain.eviction.playing import PlayingNow, playing_now, plex_sessions
 from mediaman.domain.eviction.removed import WAITS_FOR
+from mediaman.domain.eviction.run import LimitState, limit_states
 from mediaman.domain.library.activity.sources import PlexSession
 from mediaman.domain.library.metadata.plex_watch import PlexError, PlexNotConfigured
 from mediaman.domain.media_actions.swap import held_apart
@@ -58,7 +57,6 @@ from mediaman.web.repository.dashboard import (
     read_meta,
     sum_reclaimed_bytes,
 )
-from mediaman.web.routes.dashboard._one_read import OneRead
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +68,8 @@ _sessions_read: tuple[float, list[PlexSession] | None] | None = None
 # Free space under these shares of the disks' whole size is called low and nearly out.
 _LOW_SHARE = 0.10
 _NEARLY_OUT_SHARE = 0.05
+
+DISKS_SILENT = "The disks are not answering. Try again in a moment."
 
 KIND_ROWS = (*KINDS, "other")
 # What each notice is shown over; a notice about one disk is shown on the Storage tab alone.
@@ -106,22 +106,18 @@ def _sessions(conn: sqlite3.Connection, secret_key: str) -> Callable[[], Sequenc
     return read
 
 
-_storage_reads: OneRead[Storage] = OneRead()
+#: What plays, as far as a disk's line is made from it: titles, and shows.
+Plays = tuple[frozenset[str], frozenset[str]]
 
 
-def read_storage(conn: sqlite3.Connection, secret_key: str, cfg: EvictionConfig) -> Storage:
-    """Every library disk's figures and line, read now; answers 503 when a read before it holds
-    the disks for too long."""
+def _playing(conn: sqlite3.Connection, secret_key: str) -> PlayingNow:
+    return playing_now(conn, _sessions(conn, secret_key))
 
-    def read() -> Storage:
-        # Downloads under way are not read here: this estimates, and they are read fresh at the
-        # moment anything is evicted.
-        return available(conn, playing=playing_now(conn, _sessions(conn, secret_key)), cfg=cfg)
 
-    try:
-        return _storage_reads.get(cfg, read)
-    except TimeoutError as exc:
-        raise HTTPException(503, "The disks are not answering. Try again in a moment.") from exc
+def what_plays(conn: sqlite3.Connection, secret_key: str) -> Plays:
+    """What plays now; no disk is read for it."""
+    found = _playing(conn, secret_key)
+    return found.media_ids, found.show_keys
 
 
 def _disk_state(figures: DiskFigures, notice: NoticeRow | None) -> str:
@@ -216,6 +212,7 @@ def _disk_figures(d: DiskFigures, state: str) -> dict[str, Any]:
         "available_bytes": d.available_bytes,
         "stays_bytes": d.stays_bytes,
         "other_bytes": d.other_bytes,
+        "leaving_bytes": d.leaving_bytes,
     }
 
 
@@ -264,6 +261,7 @@ def _figures_of(st: Storage, titles: list[_Title], states: dict[str, str]) -> di
         "stays_bytes": st.stays_bytes,
         "stays": format_bytes(st.stays_bytes),
         "other_bytes": st.other_bytes,
+        "leaving_bytes": st.leaving_bytes,
         "disks": disks,
         "kinds": _kind_figures(st, titles, states),
     }
@@ -301,7 +299,7 @@ def _media_read(conn: sqlite3.Connection) -> str:
 
 
 def storage_shape(conn: sqlite3.Connection) -> str:
-    """Which drawing ``space_stats`` will come to, as far as can be told with no disk waited for:
+    """Which drawing ``space_reading`` will come to, as far as can be told with no disk waited for:
     of the ``libraries``' folders, of the ``whole`` media folder, once that has been read, or
     ``bare``, with nothing to draw.
     """
@@ -398,7 +396,11 @@ def _waiting(held: str | None) -> list[str]:
 
 
 def _disk_notices(
-    conn: sqlite3.Connection, st: Storage, cfg: EvictionConfig, notices: Sequence[NoticeRow]
+    conn: sqlite3.Connection,
+    st: Storage,
+    cfg: EvictionConfig,
+    notices: Sequence[NoticeRow],
+    limits: Mapping[str, LimitState],
 ) -> list[dict[str, Any]]:
     by_disk = {n.disk_key: n for n in notices}
     out: list[dict[str, Any]] = []
@@ -431,6 +433,8 @@ def _disk_notices(
                     allow_bytes=cfg.daily_limit_gb * GB,
                     allow_gb=cfg.daily_limit_gb,
                     left_bytes=left_today(conn, key, cfg, now_utc()),
+                    # Sent back with the press, which allows nothing once it has changed.
+                    seen=limits[key]._asdict(),
                     # A disk held by the limit can have no notice yet.
                     goes_on=n is None
                     or limit_goes_on(n.need_bytes, n.next_bytes, cfg.daily_limit_gb),
@@ -460,12 +464,13 @@ def _notices(
     st: Storage | None,
     cfg: EvictionConfig,
     rows: Sequence[NoticeRow],
+    limits: Mapping[str, LimitState],
 ) -> list[dict[str, Any]]:
     if cfg.mode != "off" and engine_mode() != "on":
         # Nothing is evicted, so what a pass last said of the disks no longer holds.
         out = [_notice_dict("downloads_off")]
     else:
-        out = _disk_notices(conn, st, cfg, rows) if st else []
+        out = _disk_notices(conn, st, cfg, rows, limits) if st else []
         if st and cfg.mode != "off" and (libraries := libraries_without_folder(conn)):
             out.append(_notice_dict("no_folder", libraries=libraries))
         # One is enough: a client that is silent removes nothing either.
@@ -556,22 +561,58 @@ def _last_evicted(conn: sqlite3.Connection, disks: Sequence[LibraryDisk]) -> dic
     }
 
 
-def space_stats(conn: sqlite3.Connection, secret_key: str) -> dict[str, object]:
-    """What the storage panel and the meter that opens it show."""
+class Reading(NamedTuple):
+    """What one reading of the disks has to show."""
+
+    #: What the storage panel and the meter that opens it show.
+    stats: dict[str, object]
+    #: The disks' figures and lines, without the titles' files; None once let go.
+    lines: Storage | None
+    plays: Plays
+
+
+def _without_files(st: Storage) -> Storage:
+    """*st* as the lists need it: each title's files are most of its size, and no list names one."""
+    disks = tuple(replace(d, line=tuple(replace(c, paths=()) for c in d.line)) for d in st.disks)
+    return replace(st, disks=disks)
+
+
+def _lines_mark(st: Storage) -> int:
+    """Another once a disk's line reads otherwise, though no figure moved."""
+    lines = tuple(
+        (
+            d.disk.disk_key,
+            d.held_by,
+            tuple(
+                (c.media_item_id, c.status, c.reason, c.size_bytes, c.untouched_at) for c in d.line
+            ),
+        )
+        for d in st.disks
+    )
+    return hash(lines) & 0xFFFFFFFF
+
+
+def space_reading(conn: sqlite3.Connection, secret_key: str) -> Reading:
+    """The disks read now, for what the storage panel and its meter show."""
+    # Before the notices and the disks: more allowed meanwhile must not pass for seen.
+    limits = limit_states(conn)
     cfg = read_eviction_config(conn)
     rows = fetch_notices(conn)
     plex_configured = plex_is_configured(conn)
-    st = read_storage(conn, secret_key, cfg)
+    playing = _playing(conn, secret_key)
+    # Downloads under way are not read here: this estimates, and they are read fresh at the
+    # moment anything is evicted.
+    st = available(conn, playing=playing, cfg=cfg)
     if st.disks:
         states = disk_states(st, rows)
         storage = _figures_of(st, titles_of(st), states)
-        notices = _notices(conn, st, cfg, rows)
+        notices = _notices(conn, st, cfg, rows, limits)
     else:
         states = {}
         storage = _media_root_figures(conn)
-        notices = _notices(conn, None, cfg, rows)
+        notices = _notices(conn, None, cfg, rows, limits)
     reclaimed = sum_reclaimed_bytes(conn)
-    return {
+    stats: dict[str, object] = {
         "mode": cfg.mode,
         "storage": storage,
         "notices": notices,
@@ -581,4 +622,6 @@ def space_stats(conn: sqlite3.Connection, secret_key: str) -> dict[str, object]:
         "reclaimed_total": format_bytes(reclaimed),
         "plex_configured": plex_configured,
         "show_storage": _show_storage(storage, plex_configured),
+        "lines": _lines_mark(st),
     }
+    return Reading(stats, _without_files(st), (playing.media_ids, playing.show_keys))

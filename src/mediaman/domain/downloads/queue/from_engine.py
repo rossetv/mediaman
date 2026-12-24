@@ -215,7 +215,7 @@ def _coming(
     return first
 
 
-def _film_out(title: Title | None, today: date) -> bool:
+def film_out(title: Title | None, today: date) -> bool:
     """Whether a film can be had by *today*: its release day has come, or, with none known, it
     is of a year gone by (its source knows no day for it)."""
     if title is None:
@@ -233,13 +233,17 @@ def not_out_yet(engine: Engine, queue: Iterable[QueueItem], today: date) -> set[
     calendar = engine.calendar(today, today + timedelta(days=UPCOMING_DAYS))
     downloading = {q.key for q in queue if q.status is not QueueStatus.SEARCHING}
     found = set(_coming(calendar, engine.states({c.key for c in calendar}), downloading, today))
-    films = {
-        q.key
-        for q in queue
-        if q.status is QueueStatus.SEARCHING and q.key.kind == "movie" and q.key not in found
-    }
+    films = list(
+        {
+            q.key
+            for q in queue
+            if q.status is QueueStatus.SEARCHING and q.key.kind == "movie" and q.key not in found
+        }
+    )
+    # In one read: the list of downloads asks this at every build.
+    titles = engine.titles_for([("movie", key.tmdb_id, None, None) for key in films])
     return found | {
-        key for key in films if not _film_out(engine.title_for("movie", tmdb_id=key.tmdb_id), today)
+        key for key, title in zip(films, titles, strict=True) if not film_out(title, today)
     }
 
 

@@ -381,6 +381,9 @@ class QueueItem:
     #: Of an unfetched one: no title goes for it, as it would replace a file marked for
     #: replacement and nobody picked it.
     costs_none: bool = False
+    #: While searching: all the last search found is of release groups left out, as too many of
+    #: their downloads never arrived. ``outcome`` says "none_taken" of it.
+    all_left_out: bool = False
 
     @property
     def stoppable(self) -> bool:
@@ -568,6 +571,10 @@ class Reason(StrEnum):
     SAMPLE = "sample"
     MULTI_SEASON = "multi_season"
     NOT_AIRED = "not_aired"
+    #: A disc or streaming name long before the film is out at home.
+    BEFORE_HOME = "before_home"
+    #: Posted before the episode aired.
+    BEFORE_AIRED = "before_aired"
     EVICTED = "evicted"
     NOT_WANTED = "not_wanted"
     QUEUED = "queued"
@@ -585,6 +592,8 @@ class Reason(StrEnum):
     BLOCKLISTED = "failed_before"
     #: Only under another name, or for when it was posted, is it taken for one that failed.
     REPOST = "repost"
+    #: Named as a download that was another title's, or posted before too many such came.
+    LIKE_A_WRONG_ONE = "like_a_wrong_one"
     #: Too many downloads of its release group never arrived.
     DEAD_GROUP = "dead_group"
     NO_SPACE = "no_space"
@@ -624,6 +633,9 @@ HOME_RULES = frozenset(
         Reason.GROUP_DOUBT,
         Reason.DEAD_GROUP,
         Reason.REPOST,
+        Reason.LIKE_A_WRONG_ONE,
+        Reason.BEFORE_HOME,
+        Reason.BEFORE_AIRED,
     }
 )
 
@@ -654,6 +666,8 @@ _SHORT = {
     Reason.SAMPLE: "Only a sample",
     Reason.MULTI_SEASON: "Several seasons",
     Reason.NOT_AIRED: "Not aired yet",
+    Reason.BEFORE_HOME: "Not out yet",
+    Reason.BEFORE_AIRED: "Posted too early",
     Reason.EVICTED: "Removed on purpose",
     Reason.NOT_WANTED: "Not looked for",
     Reason.QUEUED: "Already coming",
@@ -669,6 +683,7 @@ _SHORT = {
     Reason.BLOCKLISTED: "Failed before",
     Reason.DEAD_GROUP: "Failing group",
     Reason.REPOST: "Posted again",
+    Reason.LIKE_A_WRONG_ONE: "Suspect copy",
     Reason.NO_SPACE: "No room",
     Reason.NO_SPARE_ROOM: "No spare room",
     Reason.NO_ROOM: "No room",

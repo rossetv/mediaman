@@ -1,6 +1,6 @@
 /**
  * settings/files/home.js — the first view of Quality & Files: a card for each library and what
- * it takes, the rules for single titles and the doors to the other views.
+ * it takes, what needs a person's hand, and the titles with their own quality.
  *
  *   F.libs        the libraries Plex lists and the ones set up, and setting one up
  *   F.home.paint() draws the view again, when it is on show
@@ -12,7 +12,7 @@
   var FULL = 100 * 1024 * 1024; // what the engine leaves free on a disk
   var TILES = { movie: ['orange', 'i-film'], tv: ['blue', 'i-tv'], anime: ['purple', 'i-star'] };
   var COUNTS = ['', 'one', 'two', 'three', 'four', 'five'];
-  var LISTED = 5;
+  var LISTED = 8; // the titles shown before Show all
 
   /* ── The libraries ── */
 
@@ -143,18 +143,6 @@
       free + (entry || as.path ? F.bars.mini(rules, F.data.qualities[kind]) : '') + chev(), !wrong);
   }
 
-  function rulesRow(rules) {
-    var used = F.rules.users(rules.id).map(F.libraryName);
-    if (rules.titles.length) used.push(F.plural(rules.titles.length, 'title'));
-    var list = F.data.qualities[rules.kind];
-    var door = /^new-/.test(String(rules.id))
-      ? 'data-open-new="' + F.esc(rules.id) + '" data-you-from="settings/files/new"' : to('rules-' + F.esc(rules.id));
-    return row(door, tile('grey', rules.kind === 'movie' ? 'i-film' : 'i-tv'),
-      '<span class="stxf-name">' + F.esc(F.rules.label(rules)) + '</span>',
-      F.esc(F.bars.word(rules, list) + ' · ' + (used.length ? F.join(used) : 'Not used yet')),
-      F.bars.mini(rules, list) + chev(), true);
-  }
-
   function group(title, body, first) {
     return '<h3 class="yo-group__head' + (first ? ' stxf-h1' : '') + '">' + title + '</h3><div class="yo-group">' + body + '</div>';
   }
@@ -179,44 +167,39 @@
     return group('Libraries', rows, true) + accept + away;
   }
 
-  function singles() {
-    var named = F.draft.profiles.filter(F.rules.named);
-    var show = view.all || named.length <= LISTED ? named : named.slice(0, LISTED - 1);
-    var rows = show.map(rulesRow).join('') +
-      (show.length < named.length ? '<button type="button" class="yo-row stxf-link" data-all><span class="yo-row__label">Show all ' + named.length + '</span></button>' : '') +
-      '<button type="button" class="yo-row stxf-link stxf-link--ico" ' + to('new') + '><span class="stxf-plus">' + F.ico('i-plus') +
-      '</span><span class="yo-row__label">New rules</span></button>';
-    return group('Rules for single titles', rows) + '<p class="stxf-foot">' + (named.length
-      ? 'Pick one on a title’s own page.' : 'For a title that needs something different, such as a small copy of a long show.') + '</p>';
+  /* While mediaman cannot find where NZBGet puts finished downloads. */
+  function finished() {
+    if (!F.finished.wrong()) return '';
+    return '<div class="yo-group stxf-mend">' + row(to('paths'), tile('grey', 'i-download'), 'Finished downloads',
+      '<span class="stxf-warn">mediaman can’t find NZBGet’s finished folder</span>', chev()) + '</div>';
   }
 
-  function tree(icon, top, middle, file) {
-    return '<div class="stxf-tree"><span>' + F.ico(icon) + top + '</span>' + (middle ? '<span>' + middle + '</span>' : '') + '<span>' + file + '</span></div>';
-  }
+  /* The titles a setting keeps missing, asked for as the view is come to. */
+  var turned = null;
+  var turns = 0;
 
-  function files() {
-    var data = F.data;
-    var lost = data.mappings.filter(function (m) { return m.exists === false; })[0];
-    var found = lost ? '<span class="stxf-bad">' + F.esc(lost.local_prefix) + ' can’t be found</span>'
-      : F.esc(data.mappings.length ? 'Found in ' + data.mappings[0].local_prefix : 'Found where the download client puts them');
-    // Only a path is cut short: the other two are sentences, read whole.
-    var rows = row(to('paths'), tile('grey', 'i-download'), 'Finished downloads', found, chev(), !lost && data.mappings.length > 0) +
-      '<button type="button" class="yo-row stxf-row" aria-expanded="' + view.names + '" data-names>' + tile('grey', 'i-pencil') +
-      '<span class="yo-row__label">How files are named</span>' + chev('i-chevron-down') + '</button>' +
-      F.foldHtml('<div class="stxf-names">' + tree('i-tv', 'Harbour Lights', 'Season 2', 'Harbour Lights - S02E05 - The Ferry WEBDL-1080p.mkv') +
-        tree('i-film', 'The Glass Orchard (2019)', '', 'The Glass Orchard 2019.mkv') +
-        '<p>Specials go in a folder called Specials. A title that already has a folder keeps it.</p></div>', view.names, 'data-namesf');
-    return group('Files', rows);
+  function ask() {
+    MM.api.get('/api/engine/turned-down').then(function (got) {
+      turned = got;
+      turns += 1;
+      paint();
+    }, function () { /* no row is better than a wrong number */ });
+    F.finished.read().then(paint);
   }
 
   function paint() {
     if (!view || !view.body.isConnected) return;
     var out = F.head(view, 'How good a copy must be, and where it goes.') +
-      libraries() + (ids().length ? singles() + files() : '');
+      libraries() + finished() + (ids().length ? F.titles.group(view.all) : '') +
+      // Last, as it arrives after the rest: nothing moves when it does.
+      '<div data-not-taken="' + turns + '"></div>';
     if (out === view.html) return;
     var held = view.body.contains(document.activeElement) && document.activeElement.id;
     view.html = out;
     view.body.innerHTML = out;
+    var missing = turned && F.notTaken && F.notTaken.row(turned);
+    if (missing) view.body.querySelector('[data-not-taken]').appendChild(missing);
+    F.titles.dress(view.body);
     if (held && document.getElementById(held)) document.getElementById(held).focus({ preventScroll: true });
   }
 
@@ -246,14 +229,9 @@
     } else if (button.hasAttribute('data-all')) {
       view.all = true;
       paint();
-      var rows = view.body.querySelectorAll('[data-you-go^="settings/files/rules-"], [data-open-new]');
-      if (rows[LISTED - 1]) rows[LISTED - 1].focus({ preventScroll: true });
-    } else if (button.hasAttribute('data-names')) {
-      view.names = !view.names;
-      button.setAttribute('aria-expanded', String(view.names));
-      F.fold(view.body.querySelector('[data-namesf]'), view.names);
-      view.html = null;
-    } else if (button.hasAttribute('data-open-new')) F.open('settings/files/new', { pid: button.getAttribute('data-open-new') });
+      var rows = view.body.querySelectorAll('[data-you-go^="settings/files/title-"]');
+      if (rows[LISTED]) rows[LISTED].focus({ preventScroll: true });
+    }
   }
 
   F.register('home', {
@@ -261,12 +239,17 @@
     draw: function (v) {
       view = v;
       v.all = false;
-      v.names = false;
       v.html = null;
       v.body.addEventListener('click', pressed);
       paint();
+      ask();
     },
-    redraw: paint
+    redraw: function (v, why) {
+      // A view above, or a press taken back, may have changed what is here: the new read comes as 'data'.
+      if (why === 'back') F.reload();
+      else if (why === 'data' || why === 'saved') ask();
+      paint();
+    }
   });
 
   F.home = { paint: paint };

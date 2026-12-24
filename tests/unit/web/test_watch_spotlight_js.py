@@ -218,7 +218,7 @@ def test_a_pick_already_asked_for_says_how_it_is_getting_on_and_cannot_be_asked_
     out = _run("alreadyAsked")
 
     assert out == {
-        "queued": ["Getting it", True, 0],
+        "queued": ["Waiting its turn", True, 0],
         "downloading": ["34% · 12 min left", True, 0],
         "needs_attention": ["Getting it", True, 0],
     }
@@ -233,7 +233,7 @@ def test_get_on_a_pick_that_is_a_new_show_names_no_season() -> None:
     assert _run("wholeShow") == {
         "label": "Get the whole show",
         "sent": [{"media_type": "tv", "tmdb_id": 7, "title": "Brightwater"}],
-        "after": "Looking for a copy",
+        "after": "Still looking",
         # The previews of the pick shown and the next, and how this one stands once after.
         "reads": 3,
         "told": ["queued"],

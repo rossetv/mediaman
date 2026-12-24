@@ -23,7 +23,7 @@ function state() {
   const ready = STATE.ready_for_a_title;
   for (const [code, level, about] of [
     ['nzbget_down', 'stop', 'nzbget'], ['category_missing', 'stop', 'library'], ['folder_unseen', 'stop', 'folder'], ['no_folders', 'setup', 'library'],
-    ['category_missing', 'warn', 'library'], ['nzbget_second', 'wait', 'nzbget'], ['indexer_key', 'stop', 'indexer'], ['indexer_key', 'warn', 'indexer'],
+    ['category_missing', 'warn', 'library'], ['indexer_key', 'stop', 'indexer'], ['indexer_key', 'warn', 'indexer'],
     ['indexer_used_up', 'wait', 'indexer'], ['no_tmdb', 'setup', 'tmdb'],
   ]) {
     const parts = of(ready, downloading([problem(code, level, about)]));
@@ -32,14 +32,20 @@ function state() {
   out.nothingSaved = of(ready, { nzbget: null, indexers: [], problems: [] }).missing;
   const waiting = STATE.tmdb_connected;
   const job = (kind, jobState, done, total) => ({ job: { kind, state: jobState, done, total }, elsewhere: null });
-  out.jobs = [job('arr', 'running', 640, 1326), job('arr', 'ready'), job('plex', 'running', 1, 3), job('scan', 'running', 1, 3)]
+  out.jobs = [job('arr', 'applying', 640, 1326), job('plex', 'running', 1, 3), job('scan', 'running', 1, 3)]
     .map((j) => { const p = of(waiting, null, j).library; return [p.state, p.line]; });
   // Jobs that ended without bringing anything more: how the row reads, and whether it opens by itself.
   const partly = STATE.tmdb_connected;
-  out.ended = ['cancelled', 'expired', 'failed'].map((code) => {
+  out.ended = ['cancelled', 'missing_roots', 'failed'].map((code) => {
     const parts = of(partly, downloading([problem('nzbget_down', 'stop', 'nzbget')]), { job: { kind: 'arr', state: 'failed', error: { code } }, elsewhere: null });
     return [parts.library.state, parts.library.line, MM.setup.next(parts, partly)];
   });
+  out.cutShort = of(partly, null, { job: null, elsewhere: null, last: { cut_short: true } }).library.line;
+  const partWay = { job: { kind: 'arr', state: 'failed', error: { code: 'cancelled', begun: true } }, elsewhere: null };
+  out.stoppedPartWay = [partWay, { job: null, elsewhere: null, last: { stopped: true } }].map((j) => of(partly, null, j).library.line);
+  // An import that broke off is no fault to mend once setup has finished.
+  const after = { ...STATE.library_moved, library: { ...STATE.library_moved.library, open: false } };
+  out.brokeOffAfterSetup = of(after, null, { job: { kind: 'arr', state: 'failed', error: { code: 'failed' } }, elsewhere: null }).library.state;
   out.tmdb = [{ ok: false, error: 'auth_failed: refused', message: 'Refused.' }, { ok: false, error: 'timeout', message: 'Slow.' }]
     .map((check) => { const p = of(waiting, null, null, { tmdb: check }).tmdb; return [p.state, p.ok]; });
   const keyed = { ...problem('indexer_key', 'stop', 'indexer', 'It is tried again later.'), id: 1, name: 'Example Indexer' };
@@ -50,6 +56,16 @@ function state() {
   out.losses = {
     nothing: MM.setup.losses(of(STATE.nothing_connected, null), STATE.nothing_connected, null).length,
     moved: MM.setup.losses(of(STATE.ready_for_a_title, null), STATE.ready_for_a_title, null),
+    ...Object.fromEntries(Object.entries({
+      right: [],
+      setting: [{ ...problem('category_missing', 'wait', 'library'), what: 'setting', kinds: ['tv'] }],
+      refused: [{ ...problem('category_missing', 'stop', 'library', 'It may not.'), what: 'nzbget_login', kinds: ['tv'] }],
+      news: [problem('nzbget_no_news', 'stop', 'nzbget')],
+      silent: [problem('nzbget_never', 'stop', 'nzbget')],
+    }).map(([name, problems]) => [name, MM.setup.losses(of(ready, downloading(problems)), ready, null)])),
+    settingRow: (({ state, line, ok }) => [state, line, ok])(
+      of(ready, downloading([{ ...problem('category_missing', 'wait', 'library', 'It is being set up.'), what: 'setting' }])).nzbget),
+    none: MM.setup.losses(of(ready, { ...downloading([problem('no_nzbget', 'setup', 'nzbget')]), nzbget: null }), ready, null),
   };
   // A reading that found none of the files is still owed.
   const lost = { ...ready, library: { ...ready.library, state: 'reading', apps: [], unfound: 12 } };
@@ -61,6 +77,11 @@ function state() {
     const p = of(s, null);
     return [p.library.state, p.library.line, MM.setup.heading(p, s)[0]];
   });
+  const unheld = { ...ready, library: { ...ready.library, state: 'plex', apps: [], unfound: 0, held: false } };
+  out.noneTaken = [
+    { job: { kind: 'plex', state: 'done', summary: { skipped_total: 38, skipped_libraries: 0 } }, elsewhere: null },
+    { job: null, elsewhere: null, last: { cut_short: false, left: 0, read: { skipped_total: 0, skipped_libraries: 1 } } },
+  ].map((j) => of(unheld, null, j).library.line);
   const stopped = of(ready, null, { job: { kind: 'plex', state: 'failed', error: { code: 'plex_unread' } }, elsewhere: null });
   out.stoppedHeading = MM.setup.heading(stopped, ready)[0];
   // What finishing says of another app, by how the library question stands.
@@ -74,6 +95,7 @@ function state() {
     readStillOwed: move({ state: 'reading' }),
     nothingBroughtIn: move({ state: 'empty' }),
     beingRead: move({ state: 'ask' }, { job: { kind: 'plex', state: 'running' }, elsewhere: null }),
+    beingBroughtOver: move({ state: 'ask' }, { job: { kind: 'arr', state: 'applying' }, elsewhere: null }),
   };
   return out;
 }

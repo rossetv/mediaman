@@ -122,6 +122,24 @@ def _run_scheduled_scan(db_path: str | None, secret_key: str) -> None:
         heartbeat_thread.join(timeout=5)
 
 
+def _mend_plex_matches(conn: sqlite3.Connection, secret_key: str) -> None:
+    """Have Plex match to the right title what the sync found it to have under another."""
+    from mediaman.domain.engine.gate import engine_mode
+
+    if engine_mode() != "on":
+        return
+    # Imported where used: an app that starts with downloads off loads no engine code.
+    from mediaman.domain.engine.library.plex_mend import mend
+    from mediaman.domain.library.metadata.build import build_plex_from_db
+    from mediaman.shared.time import now_utc
+
+    try:
+        mend(conn, lambda: build_plex_from_db(conn, secret_key), now_utc())
+    except Exception:  # rationale: the sync itself went well, and the next one tries again
+        logger.exception("Putting wrong matches right in Plex failed")
+        _rollback_quietly(conn)
+
+
 def _run_library_sync_job(secret_key: str) -> None:
     from mediaman.domain.library.scanner.runner import run_library_sync
     from mediaman.platform.db import get_db
@@ -132,7 +150,9 @@ def _run_library_sync_job(secret_key: str) -> None:
         db_conn = get_db()
         # A delete that had to wait, as for a title that played, goes on with the next sync.
         reconcile_before_scan(db_conn, secret_key)
-        run_library_sync(db_conn, secret_key)
+        summary = run_library_sync(db_conn, secret_key)
+        if "synced" in summary:  # else Plex is not set up, or is another server than the known one
+            _mend_plex_matches(db_conn, secret_key)
     except Exception:  # rationale: scheduler must survive a single bad row
         logger.exception("Library sync failed")
         if db_conn is not None:
@@ -155,11 +175,23 @@ def _run_eviction_job(secret_key: str) -> None:
         if setup_under_way(db_conn):
             logger.info("Eviction pass skipped: setup is not finished")
             return
+        _let_go_of_lost(db_conn)
         run_eviction(db_conn, secret_key, wait_seconds=_EVICTION_WAITS_SECONDS)
     except Exception:  # rationale: the scheduler must survive a pass that fails
         logger.exception("Eviction pass failed")
         if db_conn is not None:
             _rollback_quietly(db_conn)
+
+
+def _let_go_of_lost(conn: sqlite3.Connection) -> None:
+    """What landed lately and is gone again is let go: looked at with each minute's pass."""
+    from mediaman.domain.downloads import gone
+
+    try:
+        gone.let_go_lost(conn)
+    except Exception:  # rationale: the eviction pass after it must still run
+        logger.exception("Looking for files that are gone failed")
+        _rollback_quietly(conn)
 
 
 def _prepare_eviction_at_boot(conn: sqlite3.Connection) -> bool:

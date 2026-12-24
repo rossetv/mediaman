@@ -79,7 +79,6 @@ CASES = [
     (_nzbget(news=False), "nzbget_no_news", "stop", None),
     (_nzbget(news_unproven=True), "nzbget_news_unproven", "warn", None),
     (_nzbget(renames=True), "nzbget_renames", "warn", None),
-    (replace(FINE, second_client=True), "nzbget_second", "wait", None),
     (_indexer(failure="key"), "indexer_key", "stop", None),
     (_indexer(key_unreadable=True), "indexer_key_unreadable", "stop", None),
     (_indexer(failure="name", worked=False), "indexer_address", "stop", "name"),
@@ -141,7 +140,6 @@ def test_nothing_wrong_is_told_as_nothing_and_ready():
         (_nzbget("silent"), "stop"),
         (_indexer(days=3), "care"),
         (replace(FINE, gaps=("tmdb",)), "setup"),
-        (replace(FINE, second_client=True), "ready"),
     ],
 )
 def test_the_verdict_follows_the_first_problem_that_does_not_pass_by_itself(facts, verdict):
@@ -213,7 +211,6 @@ def test_what_stops_downloads_comes_first_and_what_passes_by_itself_last():
             replace(OTHER, id=3, failure="silent"),
         ),
         libraries=(replace(MOVIES, trouble="not_writable", path="/media/films"), TV),
-        second_client=True,
     )
     assert [p.code for p in judge(facts)] == [
         "nzbget_down",
@@ -221,7 +218,6 @@ def test_what_stops_downloads_comes_first_and_what_passes_by_itself_last():
         "not_writable",
         "indexer_expiring",
         "indexer_down",
-        "nzbget_second",
     ]
 
 

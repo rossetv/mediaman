@@ -55,6 +55,7 @@
   var switching = false, chosenAt = 0;  // someone is being chosen; the last poll sent before they were
   var asked = null;        // app/asked's last answer for them, each card's `group` in it
   var missed = 0;          // how many times in a row it has not come since
+  var missedAt = 0;        // the status of the last time: 0 where nothing answered
 
   function element(tag, className, text) {
     var node = document.createElement(tag);
@@ -82,10 +83,10 @@
   /* What brings it, as say.js takes it, with no word of what plays already; null where nothing does,
      or where it only replaces what is here. */
   function coming(card, from) {
-    var d = card.download, day = card.release_date;
+    var d = card.download;
     if (!d) {
       if (card.asked_state === 'arriving') d = { state: 'ready', arriving: true };
-      else if (card.group === 'later' || card.asked_state === 'coming') d = { state: 'coming', day: day };
+      else if (card.group === 'later' || card.asked_state === 'coming') d = { state: 'coming', says: card.comes || 'Not out yet' };
       else return null;
     } else if ((d.copy && LIBRARY.test(card.ref)) || (d.state === 'ready' && !d.arriving)) return null;
     var it = {};
@@ -102,13 +103,13 @@
     if (card.group === 'ready') { out.play = true; out.text = 'Play'; return out; }
     var it = coming(card, from);
     if (it) {
-      out.text = TV.rows.told(window.MM.downloads.pill(it, from.outage).text, from.outage);
-      if (it.state === 'downloading' && known(it.percent)) {
-        out.pct = Math.min(100, Math.max(0, it.percent));
-        if (out.text === 'Downloading') out.text = Math.floor(out.pct) + '%';
-      }
+      // `play` is off `it`: what can be watched is read of the row as it came.
+      var now = TV.rows.doing(card.download || it, from.outage, it.setup);
+      out.text = now.text;
+      out.pct = now.pct;
       out.warn = Boolean(it.stuck || it.state === 'needs_attention') && it.stuck !== 'room';
       out.quiet = it.state !== 'downloading' && it.state !== 'almost_ready' && !it.arriving;
+      if (card.download && card.download.play && it.kind === 'show') out.warn = out.quiet = false;
       return out;
     }
     if (card.group === 'gone') { out.text = 'Couldn’t find it'; out.quiet = true; return out; }
@@ -157,18 +158,18 @@
       else if (it.seasons && it.seasons.length > 1) out.push(it.seasons.length + ' seasons');
     }
     if (right.pct !== null && right.text.slice(-1) !== '%') out.push(Math.floor(right.pct) + '%');
-    if (!it && !card.group && card.release_date) {
-      var says = card.kind === 'show' ? 'Out ' : card.at_home ? 'At home from ' : 'In cinemas from ';
-      out.push(says + TV.rows.day(card.release_date));
-    }
+    if (!it && !card.group && card.comes) out.push(card.comes);
     return out;
   }
 
   /* ── what the list holds, top to bottom ── */
 
+  /* Under a list or a search that did not come. */
+  function trouble(status) { return (status ? 'Something went wrong.' : TV.api.SILENT) + ' Try again in a moment.'; }
+
   /* What stops things coming, for the list of what was asked for. */
   function noteOf() {
-    if (missed > 1) return 'Can’t reach mediaman. As it was a moment ago.';
+    if (missed > 1) return (missedAt ? 'Something went wrong.' : TV.api.SILENT) + ' As it was a moment ago.';
     if (asked.setup) return 'An admin has to finish setting up downloads.';
     var notes = window.MM.downloads.notes(asked.outage, asked.stops, false);
     if (notes.length) return notes[0].title + '. ' + notes[0].line;
@@ -207,7 +208,7 @@
 
     if (!q) {
       if (!asked) {
-        if (missed) say('Can’t show what you asked for', 'Check that this TV is online, then try again.', function () { readAsked(s); });
+        if (missed) say('Can’t show what you asked for', trouble(missedAt), function () { readAsked(s); });
         else bones(0, 3);
         return out;
       }
@@ -226,16 +227,17 @@
     // Beyond the library may still answer: only then is it known that nothing can.
     var lost = s.near === 'failed' && s.far !== 'wait';
     if (s.library.length) { head('Here'); titles(s.library, 'library', s.from, MOST); }
-    else if (s.near === 'wait' && s.slow && s.far === 'short') quiet('near', 'Looking in the library…');
+    else if (s.near === 'wait' && s.slow) quiet('near', 'Looking in the library…');
     if (lost) {
-      say(s.status === 429 ? 'Too many searches' : 'Can’t search right now', s.status === 429 ? 'Wait a moment, then try again.' : 'Check that this TV is online, then try again.', function () { again(s); });
+      say(s.status === 429 ? 'Too many searches' : 'Can’t search right now', s.status === 429 ? 'Wait a moment, then try again.' : trouble(s.status), function () { again(s); });
     } else if (s.far === 'short') {
       quiet('short', q.length === 1 ? 'Two more letters look beyond the library.' : 'One more letter looks beyond the library.');
     } else if (s.far === 'failed') {
       head('Beyond the library');
       say('Only the library was searched', 'What lies beyond it can’t be reached right now.', function () { again(s); });
     } else if (s.more.length || s.far === 'wait') {
-      head(s.from.outage === 'unavailable' ? 'Not here' : 'Not here yet');
+      // While the library has not answered, nothing is known not to be here.
+      if (s.near !== 'wait' || !s.slow) head(s.from.outage === 'unavailable' ? 'Not here' : 'Not here yet');
       titles(s.more, 'more', s.from, MOST);
       if (s.far === 'wait') bones(s.more.length, WAITING);
     } else if (!s.library.length && !s.ideas) {
@@ -486,11 +488,12 @@
     var last = s.ask.getAttribute('hidden') === null ? s.ask : s.phone;
     return dir === 'down' && item === last ? false : null;
   }
-  /* From the list: left to the near end of the line it was left from, right round to the far one. */
+  /* From the list: left to the near end of the line it was left from; right, at the screen's edge,
+     goes nowhere. */
   function fromList(dir) {
-    if (dir !== 'left' && dir !== 'right') return false;
+    if (dir !== 'left') return false;
     var line = (now.key || now.field).parentNode.querySelectorAll('[data-f]');
-    return line[dir === 'left' ? line.length - 1 : 0];
+    return line[line.length - 1];
   }
 
   /* ── asking ── */
@@ -579,6 +582,8 @@
         s.status = status;
         if (near) { s.near = 'failed'; s.library = []; }
         else s.far = 'failed';
+        // The library's own search was dropped for this one.
+        if (s.alone === seq && s.near === 'wait') s.near = 'failed';
       } else {
         s.near = 'done';
         s.from = { outage: got.outage || null, setup: got.setup || '' };
@@ -591,6 +596,11 @@
       }
       paint(s);
       if (s.far !== 'wait') TV.screen.ready(s.el);
+    }, function () {
+      if (seq !== s.seq || now !== s) return false;
+      // The whole search asks the library too.
+      if (near && (s.far === 'wait' || s.whole === seq)) s.alone = seq;
+      return !near || s.alone !== seq;
     });
   }
 
@@ -606,12 +616,12 @@
     TV.api.get('app/asked', function (status, got) {
       if (now !== s || mine !== turn) return;
       if (status === 200 && Array.isArray(got.way)) takeAsked(got);
-      else missed += 1;
+      else { missed += 1; missedAt = status; }
       if (!s.q) s.trying = false;
       askedSoon(s);
       paint(s);
       if (!s.q) TV.screen.ready(s.el);
-    });
+    }, function () { return now === s && mine === turn; });
   }
   /* Of an answer that lacks shows that are ready, those it lacks stay as they stood. */
   function keptReady(was, got) {
@@ -680,7 +690,7 @@
   /* What a failed ask says: by the server's own reason where it gave one. */
   function askFailed(status, got) {
     var why = got && got.error;
-    if (!status) return 'Can’t reach mediaman. Try again.';
+    if (!status) return TV.api.SILENT + ' Try again.';
     if (why === 'unavailable') return 'Ask isn’t available right now.';
     if (why === 'paused') return 'AI answers are paused until ' + ((got && got.resumes) || 'next month') + '. Search still works.';
     if (why === 'limit') return 'You’ve used all of today’s questions.';
@@ -744,7 +754,7 @@
     TV.api.post('search-ask', on ? { on: true, text: text } : { on: false }, function (status) {
       if (!on) s.stopping = false;
       if (now !== s) return;
-      if (status !== 200) { TV.toast(status === 429 ? 'Too many tries. Wait a moment.' : 'Can’t reach mediaman. Try again.'); return; }
+      if (status !== 200) { TV.toast(status === 429 ? 'Too many tries. Wait a moment.' : trouble(status)); return; }
       // The phones start from the TV's own words, which stay till a phone types.
       if (on) {
         s.typed = text;

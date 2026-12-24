@@ -23,9 +23,9 @@ from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any
 
 from mediaman.domain.engine import config_store, quality_files
-from mediaman.domain.engine.adopt_plex import ALREADY, AdoptSummary, Skipped, adopt_from_plex
+from mediaman.domain.engine.adopt_plex import ALREADY, AdoptSummary, adopt_from_plex
 from mediaman.domain.engine.library import on_disk, plex_paths, store
-from mediaman.domain.engine.library.wanted import LOOKED_FOR
+from mediaman.domain.engine.migrate.report import common_cause
 from mediaman.domain.setup import plex_server
 from mediaman.domain.setup.plex_server import store_setting
 from mediaman.platform.db import write_transaction
@@ -41,9 +41,6 @@ if TYPE_CHECKING:
 
 #: ``progress(phase, done, total)``: the phase is ``"sync"`` or ``"adopt"``.
 Progress = Callable[[str, int, int], None]
-
-#: How many skipped or partly adopted titles the summary lists; the ``_total`` figures count them all.
-SKIPPED_LISTED = 50
 
 _KINDS = ("movie", "tv", "anime")
 #: The kinds of Plex library mediaman files titles into, and the kind of each unless said.
@@ -538,46 +535,28 @@ class _ReportingPlex:
         return getattr(self._plex, name)
 
 
-def _count_wanted(conn: sqlite3.Connection) -> int:
-    """Monitored movies and episodes with no file, which a running engine would search for."""
-    (movies,) = conn.execute(
-        "SELECT COUNT(*) FROM engine_movies WHERE monitored = 1 AND evicted_at IS NULL"
-        " AND file_id IS NULL"
-    ).fetchone()
-    (episodes,) = conn.execute(
-        "SELECT COUNT(*) FROM engine_episodes e"
-        " JOIN engine_series s ON s.id = e.series_id"
-        " JOIN engine_seasons n ON n.series_id = e.series_id AND n.season_number = e.season_number"
-        " WHERE s.monitored = 1 AND n.monitored = 1 AND n.evicted_at IS NULL"
-        " AND e.monitored = 1 AND e.numbering_review = 0 AND e.file_id IS NULL"
-        f" AND e.air_date_utc <= ? AND {LOOKED_FOR}",
-        (now_iso(),),
-    ).fetchone()
-    return int(movies + episodes)
-
-
-def _listed_part(titles: list[Skipped]) -> list[dict[str, str]]:
-    return [{"title": t.title, "reason": t.reason} for t in titles[:SKIPPED_LISTED]]
-
-
 def _summary(conn: sqlite3.Connection, adopted: AdoptSummary) -> dict[str, Any]:
+    """What the library holds after the reading, whichever reading brought it, and what this
+    one left. The page tells of titles and of whole libraries apart."""
+    chosen = set(chosen_libraries(conn))
     # A title tracked already is in the library, not one that could not be brought in.
-    skipped = [s for s in adopted.skipped if s.reason != ALREADY]
+    left = [s.reason for s in adopted.skipped if not s.library and s.reason != ALREADY]
+    # One that is switched off is left out by choice.
+    libraries = [s for s in adopted.skipped if s.library and (not chosen or s.library in chosen)]
+    series, movies = conn.execute(
+        "SELECT (SELECT COUNT(DISTINCT series_id) FROM engine_episode_files),"
+        " (SELECT COUNT(*) FROM engine_movies WHERE file_id IS NOT NULL)"
+    ).fetchone()
     return {
-        "series": sum(1 for a in adopted.adopted if a.kind == "series"),
-        "movies": sum(1 for a in adopted.adopted if a.kind == "movie"),
-        "wanted": _count_wanted(conn),
-        "skipped": _listed_part(skipped),
-        "skipped_total": len(skipped),
-        # Adopted, but without some of their files: not among those that cannot come across.
-        "partial": _listed_part(adopted.partial),
-        "partial_total": len(adopted.partial),
+        "series": series,
+        "movies": movies,
+        "skipped_total": len(left),
+        "skipped_why": common_cause(left),
+        "skipped_libraries": len(libraries),
         # Not read this time, titles and whole libraries: another reading may bring them in.
-        "owed": _listed_part(adopted.owed),
         "owed_total": len(adopted.owed),
         # Of those, the ones another reading soon after may take.
         "late_total": adopted.late,
-        "specials": adopted.specials,
     }
 
 

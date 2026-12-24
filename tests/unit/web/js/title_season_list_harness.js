@@ -404,7 +404,11 @@ const scenarios = {
     const whole = none.host.querySelector('.tl-rest');
     const times = none.host.querySelectorAll('button').filter((b) => !b.hidden && b.textContent.startsWith('Get all 60')).length;
     none.click(whole);
+    const half = setUp('ttl_mixed');
+    Object.assign(half.season(15), { status: 'partly_held', have: 3 });
+    half.draw();
     return {
+      half: half.host.querySelector('.tl-rest').textContent,
       times,
       some: { words: rest.textContent, sent: some.calls.ask[0].numbers },
       none: { words: whole.textContent, sent: none.calls.ask[0].numbers },

@@ -249,7 +249,7 @@ def test_the_tv_says_nothing_of_a_quality_it_stepped_down_to(adapting):
 
 
 # What a stall's own page may say through the restart it brings: that page is the stall's, not the step's.
-STALL_WORDS = {"Waiting for the network"}
+STALL_WORDS = {"Waiting for the picture"}
 
 
 def test_the_tv_shows_no_card_controls_or_words_all_through_a_steps_restart(adapting):

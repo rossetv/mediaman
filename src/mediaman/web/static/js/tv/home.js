@@ -10,7 +10,7 @@
  * Home dims and drifts a little each DRIFT_MS against burn-in, as tv.js's own screens do; the
  * first press only wakes it. As a film ends or is stopped, and every few minutes while Home is
  * left alone, the rows are read again and taken in where they are, the focus left on its card; after
- * a film, before Home shows again.
+ * a film, before Home shows again. Back on Home after a Get or a Stop, the Downloads row is read.
  */
 (function () {
   'use strict';
@@ -36,6 +36,8 @@
   var FRESH_MS = 180000, STILL_MS = 30000;
 
   var home = null;               // the Home on the screen, while there is one
+  // After a Get or a Stop, until Home reads its Downloads row: the refs of each title got.
+  var due = null;
 
   function element(tag, className, text) {
     var node = document.createElement(tag);
@@ -312,7 +314,7 @@
   function failed(h, status, error) {
     var words = 'Something went wrong on the server. Try again in a moment.';
     if (error === 'timeout') words = 'mediaman is taking too long to answer. Try again in a moment.';
-    else if (status === 0) words = 'mediaman can’t be reached right now. Check the connection, then try again.';
+    else if (status === 0) words = TV.api.SILENT + ' Try again in a moment.';
     var press = message(h, 'Home didn’t load', words, 'Try again', function () { load(h); });
     land(h, press);
   }
@@ -376,10 +378,10 @@
     if (!h.waiting) h.lateFailed = null;
     h.waiting += late.length;
     for (var i = 0; i < late.length; i++) {
-      TV.api.get('app/row/' + encodeURIComponent(late[i].id), lateCame(h, late[i]));
+      TV.api.get('app/row/' + encodeURIComponent(late[i].id), lateCame(h, late[i], ++h.asks));
     }
   }
-  function lateCame(h, row) {
+  function lateCame(h, row, turn) {
     return function (status, got) {
       h.waiting -= 1;
       if (h.gone) return;
@@ -388,7 +390,7 @@
       var made = answered ? sections({ rows: [{
         id: row.id, title: row.title, items: got.items, after: got.after || null,
       }] }, function (whole) { return TV.rows.make(whole, opts(h, whole)); }) : [];
-      if (made.length && !hasRow(h, row.id)) {
+      if (made.length && !hasRow(h, row.id) && (row.id !== 'downloads' || newest(h, turn))) {
         put(h, made[0].section);
         if (h.sections.length === 1) opened(h, null, row.title);
         else wakeNear(h, h.rowAt);
@@ -402,6 +404,22 @@
   function hasRow(h, id) {
     for (var i = 0; i < h.sections.length; i++) if (h.sections[i].mmRow.id === id) return true;
     return false;
+  }
+  /* Whether the answer to the *turn*th asking may set the Downloads row: not once that to a later
+     one has, or the row would go back to how it was. */
+  function newest(h, turn) {
+    if (turn < h.rowTurn) return false;
+    h.rowTurn = turn;
+    return true;
+  }
+  /* app/home's *got*, its Downloads row left as it shows where a later asking has set it. */
+  function inTurn(h, got, turn) {
+    function id(row) { return row && row.id; }
+    var pending = got.rows.some(function (row) { return id(row) === 'downloads' && row.pending === true; });
+    if (pending || newest(h, turn)) return got;
+    var rows = got.rows.filter(function (row) { return id(row) !== 'downloads'; });
+    if (hasRow(h, 'downloads')) rows.splice(rows.map(id).indexOf('continue') + 1, 0, { id: 'downloads', items: [], pending: true });
+    return { rows: rows, hero: null };
   }
   /* app/home's order of its rows, and those of them it marks pending. */
   function ordered(h, got) {
@@ -506,19 +524,79 @@
   /* `then()` once it is answered, whatever the answer. */
   function reread(h, then) {
     h.readAt = Date.now();
+    var turn = ++h.asks;
     TV.api.get('app/home', function (status, got) {
       if (!h.gone && status === 200 && got && Array.isArray(got.rows)) {
         counted(got);
         h.fetched = {};
-        if (h.sections.length) renewed(h, got);
         // An empty Home takes in what has come since; one that failed keeps its own way to try again.
-        else if (h.empty && got.rows.some(holds)) drawn(h, got);
+        if (h.sections.length || h.empty) {
+          var taken = inTurn(h, got, turn);
+          if (h.sections.length) renewed(h, taken);
+          else if (taken.rows.some(holds)) drawn(h, taken);
+        }
       }
       if (then) then();
     });
   }
 
   function holds(row) { return Boolean(row) && (row.pending === true || (Array.isArray(row.items) && row.items.length > 0)); }
+
+  /* The Downloads row read on its own and taken in as Home read again is, every other row kept as
+     it is. */
+  function readDownloads(h, then) {
+    var turn = ++h.asks;
+    TV.api.get('app/row/downloads', function (status, got) {
+      if (h.gone) return;
+      // A row marked pending could not be made yet: what shows is kept.
+      if (status === 200 && got && Array.isArray(got.items) && got.pending !== true) downloadsCame(h, got.items, turn);
+      if (then) then();
+    });
+  }
+
+  function downloadsCame(h, items, turn) {
+    var row = { id: 'downloads', title: 'Downloads', items: items, after: null };
+    // While Home is not drawn there is no row to set.
+    if (!(h.sections.length || h.empty) || !newest(h, turn)) return;
+    if (!h.sections.length) {
+      if (items.length) drawn(h, { rows: [row], hero: null });
+      return;
+    }
+    var ids = Object.keys(h.order).filter(function (id) { return id !== 'downloads'; });
+    ids.sort(function (a, b) { return h.order[a] - h.order[b]; });
+    // Where app/home has it: an empty one was left out of its answer.
+    ids.splice(ids.indexOf('continue') + 1, 0, 'downloads');
+    // A row marked pending keeps what it shows; one not shown is not asked for.
+    renewed(h, { rows: ids.map(function (id) {
+      return id === 'downloads' ? row : { id: id, items: [], pending: hasRow(h, id) };
+    }) });
+  }
+
+  /* The row read at once; once more a moment later where it does not list a title got yet. */
+  function catchUp(h) {
+    var wanted = due;
+    if (!wanted) return;
+    due = null;
+    clearTimeout(h.rowTimer);
+    readDownloads(h, function () {
+      var rows = h.sections.filter(function (section) { return section.mmRow.id === 'downloads'; });
+      if (wanted.every(function (refs) { return refs.some(function (ref) { return cardFor(rows, ref); }); })) return;
+      h.rowTimer = setTimeout(TV.safe(function () {
+        // Under another screen by then, it is read as Home shows.
+        if (TV.screen.top() === 'home') readDownloads(h);
+        else due = due || [];
+      }), AGAIN_MS);
+    });
+  }
+
+  /* The title of `refs` was got (`got`), or its request taken back. */
+  TV.homeDue = function (refs, got) {
+    due = (due || []).filter(function (other) {
+      return !other.some(function (ref) { return refs.indexOf(ref) >= 0; });
+    });
+    if (got) due.push(refs);
+    if (home && TV.screen.top() === 'home') catchUp(home);
+  };
 
   /* `again`: once more after a wait too long, the skeleton still up. */
   function load(h, again) {
@@ -534,7 +612,7 @@
   /* ── playing from Home ── */
 
   function said(status, error) {
-    if (status === 0) return 'mediaman can’t be reached. Check the connection, then try again.';
+    if (status === 0) return TV.api.SILENT + ' Try again.';
     if (error === 'too_many_streams') return 'Too much is playing on this account. Stop something, then try again.';
     if (status === 429) return 'Too many in a short time. Wait a moment, then try again.';
     if (status === 404) return 'That title is no longer in the library.';
@@ -572,6 +650,8 @@
       }
       // people.js has it: who is watching is asked again.
       if (status === 409 && NO_VIEWER[got.error]) return;
+      // The dialog over the screen says these, and what can be done.
+      if (status === 422 && /^(another_title|unplayable)/.test(got.error || '')) return;
       TV.toast(said(status, got.error));
     });
   }
@@ -651,11 +731,12 @@
       var h = {
         el: el, box: box, art: top.appendChild(element('div', 'tvh-arts')), text: top.appendChild(element('div', 'tvh-txt')),
         rows: box.appendChild(element('div', 'tvh-rows')), msg: box.appendChild(element('div', 'tvh-msg is-off')),
-        sections: [], order: {}, waiting: 0, rowAt: 0, heroCard: null, heroTimer: null, wakeTimer: null, touched: false, gone: false, first: 0,
-        empty: false, fetched: {}, ahead: [], restedOn: null, readAt: Date.now(), freshTimer: null,
+        sections: [], order: {}, waiting: 0, asks: 0, rowTurn: 0, rowAt: 0, heroCard: null, heroTimer: null, wakeTimer: null, touched: false, gone: false, first: 0,
+        empty: false, fetched: {}, ahead: [], restedOn: null, readAt: Date.now(), freshTimer: null, rowTimer: null,
       };
       el.appendChild(element('div', 'tvh-dim'));
       home = h;
+      due = null;
       stir();
       load(h);
       freshen();
@@ -693,12 +774,15 @@
       seen(h);
       return true;
     },
+    /* Back on Home from a screen over it. */
+    shown: function () { if (home) catchUp(home); },
     leave: function () {
       if (!home) return;
       home.gone = true;
       clearTimeout(home.heroTimer);
       clearTimeout(home.freshTimer);
       clearTimeout(home.wakeTimer);
+      clearTimeout(home.rowTimer);
       home = null;
       stir();
     },

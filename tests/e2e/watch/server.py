@@ -46,6 +46,7 @@ Seams, all in this process and none in the app:
 from __future__ import annotations
 
 import colorsys
+import contextlib
 import hashlib
 import io
 import json
@@ -54,6 +55,8 @@ import secrets
 import sqlite3
 import sys
 import threading
+import time
+import traceback
 import zlib
 from collections.abc import Callable
 from functools import cache
@@ -737,32 +740,34 @@ def _people(conn: sqlite3.Connection) -> dict[str, dict[str, str]]:
 
 def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
     from fastapi import HTTPException
-    from fastapi.responses import JSONResponse
+    from fastapi.responses import JSONResponse, PlainTextResponse, Response
 
     from mediaman.domain.mail.links import stop_url
     from mediaman.platform.db import open_thread_connection
     from mediaman.web.routes import downloads_strip
 
-    def run(do: Callable[[sqlite3.Connection], dict[str, Any]]) -> JSONResponse:
+    def run(do: Callable[[sqlite3.Connection], dict[str, Any]]) -> Response:
         with _control:
-            conn = open_thread_connection(db_path)
             try:
-                did = do(conn)
-                _forget(app)
-                # Made now, so the first page after a switch does not wait while it is made.
-                downloads_strip.current(conn, secret_key)
-                return JSONResponse({"state": world.state, **did})
+                with contextlib.closing(open_thread_connection(db_path)) as conn:
+                    did = do(conn)
+                    _forget(app)
+                    # Made now, so the first page after a switch does not wait while it is made.
+                    downloads_strip.current(conn, secret_key)
+                    return JSONResponse({"state": world.state, **did})
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
-            finally:
-                conn.close()
+            except Exception:
+                # The test that asked shows this; CI does not keep the app's log.
+                return PlainTextResponse(traceback.format_exc(), status_code=500)
 
-    def state(name: str, play: bool = False) -> JSONResponse:
+    def state(name: str, play: bool = False) -> Response:
         from mediaman.domain.library.catalog import clear_library_index
 
         def go(conn: sqlite3.Connection) -> dict[str, Any]:
             if name in states.FRESH:
                 raise ValueError(f"{name} is set only at start")
+            _finish_requests()
             _finish_portraits()
             states.apply(conn, world, name, secret_key)
             _seed_posters(conn, db_path)
@@ -774,10 +779,10 @@ def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
             threading.Thread(target=_play, args=(app, db_path), daemon=True).start()
         return answer
 
-    def step() -> JSONResponse:
+    def step() -> Response:
         return run(lambda conn: {"did": states.step(conn, world), "left": len(world.steps)})
 
-    def download(title: str, stage: str, percent: int = 0, seasons: str = "") -> JSONResponse:
+    def download(title: str, stage: str, percent: int = 0, seasons: str = "") -> Response:
         from mediaman.domain.downloads import titles
         from mediaman.domain.library.catalog import clear_library_index
 
@@ -810,14 +815,14 @@ def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
 
     app.add_api_route("/_watch/stop_link", stop_link, methods=["GET"])
 
-    def play(title: str = "", user: str = "bob") -> JSONResponse:
+    def play(title: str = "", user: str = "bob") -> Response:
         def go(conn: sqlite3.Connection) -> dict[str, Any]:
             states.play(world, title, user)
             return {"playing": world.playing}
 
         return run(go)
 
-    def plex_tv(mode: str) -> JSONResponse:
+    def plex_tv(mode: str) -> Response:
         def go(conn: sqlite3.Connection) -> dict[str, Any]:
             if mode not in ("approve", "no_server", "two_servers"):
                 raise ValueError(f"no plex.tv mode {mode!r}")
@@ -826,9 +831,75 @@ def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
 
         return run(go)
 
+    def season(show: str) -> Response:
+        """One more season of *show* in the library, as a scan would find it."""
+
+        def go(conn: sqlite3.Connection) -> dict[str, Any]:
+            found = conn.execute(
+                "SELECT * FROM media_items WHERE show_title = ? ORDER BY season_number DESC",
+                (show,),
+            ).fetchone()
+            row = dict(found)
+            number = row["season_number"] + 1
+            key = str(_BACK_KEYS + number)
+            row.update(id=key, plex_rating_key=key, season_number=number, title=f"Season {number}")
+            marks = ",".join("?" * len(row))
+            with conn:
+                conn.execute(
+                    f"INSERT INTO media_items ({','.join(row)}) VALUES ({marks})",
+                    list(row.values()),
+                )
+            return {"season": number}
+
+        return run(go)
+
+    held = threading.Event()
+
+    def hold_reading() -> Response:
+        """Hold the next reading of the disks until released, as a slow server's first one lasts."""
+        from mediaman.web.routes.dashboard import _data as dashboard_data
+
+        def go(conn: sqlite3.Connection) -> dict[str, Any]:
+            real = dashboard_data.available
+            held.clear()
+
+            def late(*args: Any, **kwargs: Any) -> Any:
+                dashboard_data.available = real
+                held.wait(60)
+                return real(*args, **kwargs)
+
+            dashboard_data.available = late
+            return {}
+
+        return run(go)
+
+    def release_reading() -> JSONResponse:
+        held.set()  # not through run(), which would forget the reading under way
+        return JSONResponse({})
+
+    app.add_api_route("/_watch/season", season, methods=["GET"])
+    app.add_api_route("/_watch/hold_reading", hold_reading, methods=["GET"])
+    app.add_api_route("/_watch/release_reading", release_reading, methods=["GET"])
     app.add_api_route("/_watch/plex_tv", plex_tv, methods=["GET"])
     app.add_api_route("/_watch/download", download, methods=["GET"])
     app.add_api_route("/_watch/play", play, methods=["GET"])
+
+
+def _finish_requests() -> None:
+    """Wait for each request the app is still answering, so one made of the state before, by a
+    page since closed, cannot write into the next."""
+
+    def answering() -> set[tuple[int, str]]:
+        with base._escaped_lock:
+            return {(key, what) for key, what in base._serving.items() if " /_watch/" not in what}
+
+    earlier = answering()
+    deadline = time.monotonic() + 30
+    while left := earlier & answering():
+        if time.monotonic() > deadline:
+            named = ", ".join(sorted(what for _, what in left))
+            raise RuntimeError(f"still being answered after 30 seconds: {named}")
+        time.sleep(0.01)
 
 
 def _finish_portraits() -> None:

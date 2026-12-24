@@ -20,6 +20,7 @@
   font-variant-numeric: tabular-nums;
 }
 .asked-state__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.asked-state.is-long { font-size: min(calc(13rem / 17), calc((100cqi - 10px) / 13)); }
 .asked-state__dot { flex: none; width: 6px; height: 6px; margin: 0 3px; border-radius: 50%; background: var(--success); box-shadow: var(--glow-success); }
 .watch-card--asked.is-soft .asked-state { font-weight: 500; color: var(--t2); }
 /* The card's buttons stay level with the caption, a line further down. */
@@ -129,6 +130,7 @@
 @media (max-width: 1279.98px) {
   .asked-state { gap: 4px; font-size: min(calc(12rem / 17), calc((100cqi - 10px) / 10)); letter-spacing: -.02em; }
   .asked-state__dot { margin: 0; }
+  .asked-state.is-long { font-size: min(calc(12rem / 17), calc((100cqi - 6px) / 13)); }
 }
 @media (max-width: 599.98px) {
   .asked-new { left: 6px; }

@@ -770,6 +770,44 @@ def test_a_download_over_todays_limit_waits_until_more_is_allowed(conn, disk, mo
     assert len(_audits(conn, "eviction_allowed")) == 1
 
 
+@pytest.mark.parametrize("step", ["_plan", "_tell"])
+@pytest.mark.parametrize(
+    ("room_for", "size_gb", "stay"), [("a download", 10, 0), ("keep-free", 15, 1)]
+)
+def test_more_allowed_while_a_pass_runs_leaves_no_limit_notice_and_the_next_pass_goes_on(
+    conn, disk, monkeypatch, step, room_for, size_gb, stay
+):
+    insert_settings(conn, daily_limit_gb="10")
+    key = str(disk.root)
+    if room_for == "a download":
+        disk.base = 20 * GB
+        _incoming(monkeypatch, key, Landing("The Hollow Archive", 15 * GB))
+    films = [
+        _movie(conn, disk, f"film-{n}", days_untouched=300 - n, size_gb=size_gb) for n in range(2)
+    ]
+    real = getattr(run, step)
+    presses = [key]
+
+    def pressed(*args):
+        """Allowed once, after what is left today was read or once the notice was written."""
+        if step == "_plan" and presses:
+            assert run.allow_more_today(conn, presses.pop(), NOW)
+        done = real(*args)
+        if presses:
+            assert run.allow_more_today(conn, presses.pop(), NOW)
+        return done
+
+    monkeypatch.setattr(run, step, pressed)
+
+    _pass(conn)
+
+    # what goes in a pass is what the limit let go as it began
+    assert all(map(os.path.exists, films))
+    assert _notice(conn, key) is None
+    _pass(conn, now=NOW + timedelta(minutes=1))
+    assert sum(map(os.path.exists, films)) == stay
+
+
 def test_each_allow_adds_one_more_daily_limit_to_today_only(conn, disk):
     insert_settings(conn, daily_limit_gb="10")
 

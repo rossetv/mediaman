@@ -259,12 +259,20 @@
         if (!String(global.getSelection ? global.getSelection() : '')) dismissToast(node);
       });
     }
+    var cameFrom = null; // where the focus was before it came to one of the buttons
+    node.addEventListener('focusin', function (e) {
+      if (e.relatedTarget && !node.contains(e.relatedTarget)) cameFrom = e.relatedTarget;
+    });
+    function giveBack() {
+      if (cameFrom && cameFrom.isConnected && node.contains(document.activeElement)) cameFrom.focus({ preventScroll: true });
+    }
     if (action) {
       node.classList.add('ui-toast--action');
       var btn = el('button', 'ui-toast__action', action.label, { type: 'button' });
       if (opts.dialog) raisedFrom.set(btn, opts.dialog);
       btn.addEventListener('click', function () {
         if (node.classList.contains('is-leaving')) return;
+        giveBack();
         dismissToast(node);
         action.onClick();
       });
@@ -276,6 +284,7 @@
       shut.appendChild(global.MM.dom.icon('i-xmark'));
       shut.addEventListener('click', function () {
         if (node.classList.contains('is-leaving')) return;
+        giveBack();
         dismissToast(node);
         close();
       });
@@ -413,8 +422,8 @@
         if (result && opts.leave) overlay.setAttribute('data-leave', '');
         overlay.classList.add('is-leaving');
         if (window.ModalA11y) window.ModalA11y.onClosed(id);
-        // The caller gets its answer at once; the dialog fades out behind it.
-        resolve(result);
+        // The caller gets its answer once the history is in line; the dialog fades out behind it.
+        release(function () { resolve(result); });
         overlay.classList.remove('is-visible');
         letGo();
         removeAfterExit(overlay);
@@ -422,6 +431,7 @@
       function cancel() { cleanup(false); }
       overlay.id = id;
       open.push(cancel);
+      var release = onBack(cancel);
       // The rest of a double tap on what asked lands on the dialog: it answers nothing.
       window.MM.dom.placed(overlay, 'question');
       cancelBtn.addEventListener('click', cancel);

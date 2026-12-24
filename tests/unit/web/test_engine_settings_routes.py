@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.domain.engine import config_store, health_check
+from mediaman.domain.engine import config_store, health_check, nzbget_right
 from mediaman.domain.engine.clients import checks as client_checks
 from mediaman.domain.engine.clients import nzbget
 from mediaman.domain.engine.clients.base import ClientCategory
@@ -26,6 +26,7 @@ NOW = "2026-01-01T12:00:00+00:00"
 
 @pytest.fixture(autouse=True)
 def _engine_on(monkeypatch):
+    monkeypatch.setattr(nzbget_right, "look", lambda *_args, **_how: None)
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
 
 
@@ -310,6 +311,16 @@ def test_a_client_is_never_sent_back_with_its_password(client, conn, secret_key)
 def test_a_client_without_a_password_says_so(client):
     assert _new_client(client, password=None).json()["client"]["has_password"] is False
     assert _new_client(client, password="").json()["client"]["has_password"] is False
+
+
+def test_adding_an_nzbget_at_another_address_never_makes_a_second(client, conn, secret_key):
+    _new_client(client)
+
+    refused = _new_client(client, url="http://other.lan:6789", password=None)
+
+    assert refused.status_code == 409
+    (row,) = config_store.list_clients(conn, secret_key)
+    assert row["url"] == "http://nzbget.lan:6789"
 
 
 def test_an_empty_password_keeps_the_stored_one(client, conn, secret_key):

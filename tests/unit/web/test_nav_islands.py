@@ -262,17 +262,6 @@ def test_a_tap_on_the_phone_search_s_backdrop_does_not_reach_the_page() -> None:
     assert "pointer-events: auto" in backdrop
 
 
-def test_on_a_phone_the_downloads_panel_is_a_solid_sheet_that_slides_from_the_foot() -> None:
-    sheet = style(".dlp__panel", "_dl_panel.css", PHONE)
-    # A see-through tint whose blur is not drawn lets the page's words read through the panel's.
-    assert sheet["background"] == "var(--g-opaque)"
-    # It slides, as the Profile and Storage sheets do: it does not fade.
-    assert sheet["opacity"] == "1"
-    assert sheet["transform"] == "translateY(100%)"
-    assert style(".dlp.is-open .dlp__panel", "_dl_panel.css")["transform"] == "none"
-    assert style(".dlp__veil", "_dl_panel.css")["background"] == "var(--g-dim)"
-
-
 def test_on_a_phone_the_bar_takes_no_blur_under_its_own_sheets_once_their_dim_is_in() -> None:
     # Downloads and the profile menu (nav.js marks the page while either is open on a phone): the
     # bar's layer and its islands drop their blur as the dim finishes fading in.

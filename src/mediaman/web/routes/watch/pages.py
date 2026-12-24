@@ -14,8 +14,9 @@ import math
 import re
 import sqlite3
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import Future, wait
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from typing import Annotated, Any, Concatenate, ParamSpec, TypeVar, cast
@@ -65,6 +66,7 @@ from mediaman.web.repository import watch_together as together
 from mediaman.web.repository.asked import has_any
 from mediaman.web.repository.avatars import avatar_urls
 from mediaman.web.repository.library_query import count_titles
+from mediaman.web.repository.season_requests import seasons_gone, show_ids
 from mediaman.web.repository.watch_progress import (
     MIN_RESUME_SECONDS,
     ContinueCard,
@@ -980,26 +982,28 @@ def _arrived(
     skip: set[str],
 ) -> list[tuple[datetime, lib.LibraryMovie | lib.LibraryShow, asked_repo.Request]]:
     """What this person asked for that is now in the library, unwatched and not in *skip*, with
-    when it came and the request, newest first. One the library held before they asked is left out: when it came
-    for them is not known."""
+    when it came and the newest request there for it, which the title's card goes by, newest
+    first. One the library held before they asked is left out: when it came for them is not known."""
     requests = asked_repo.requests_of(conn, username)
     if not requests:
         return []
     held = asked_repo.held_library(conn, username, libraries, index)
     found: dict[str, tuple[datetime, lib.LibraryMovie | lib.LibraryShow, asked_repo.Request]] = {}
+    newest: dict[str, asked_repo.Request] = {}
     for request in requests:
         ref = held.ref_of(request)
         if ref is None or ref in skip or not held.is_there(ref, request.season):
             continue
         if held.is_watched(ref, request.season):
             continue
+        newest.setdefault(ref, request)
         kind, _, key = ref.partition("-")
         title = held.movies.get(key) if kind == "movie" else held.shows.get(key)
         if title is None:
             continue
         landed = _added(title.added_at)
         if landed >= request.asked_at and (ref not in found or found[ref][0] < landed):
-            found[ref] = (landed, title, request)
+            found[ref] = (landed, title, newest[ref])
     return sorted(found.values(), key=lambda came: came[0], reverse=True)
 
 
@@ -1458,6 +1462,8 @@ def watch_shell(
             "asked_waiting": set_up and asked_waiting,
             "dl_open": dl_open,
             "downloads_on": downloads_on["movie"] or downloads_on["show"],
+            "downloads_off": not (downloads_on["movie"] or downloads_on["show"]),
+            "downloads_unset": is_admin and _downloads_unset(conn),
             "downloading": listed,
             "downloading_as_of": downloading_as_of,
             "grid": grid,
@@ -1512,7 +1518,7 @@ _ENGINE_SETTINGS_SECTIONS = frozenset(
 # The views below those that have a path. One with a number in it stays a query. "doubts" and
 # "turned" are older addresses: the page is served and its script steps up to "files".
 _ENGINE_SETTINGS_SUBS = frozenset(
-    [("files", sub) for sub in ("new", "doubts", "turned", "paths")]
+    [("files", sub) for sub in ("new", "doubts", "turned", "choose", "paths", "not-taken")]
     + [
         ("downloading", sub)
         for sub in (
@@ -1616,6 +1622,16 @@ def row_at(request: Request, row: str) -> Response:
     return _shell_at(request, valid, row_id=row if valid else "")
 
 
+def _downloads_unset(conn: sqlite3.Connection) -> bool:
+    """Whether downloading is on and still has to be set up."""
+    if engine_mode() == "off":
+        return False
+    # Imported where used: with downloads off no engine code is loaded.
+    from mediaman.domain.engine.search.runner import searches_wait
+
+    return searches_wait(conn)
+
+
 def engine_settings_shown() -> bool:
     """Whether Settings has the engine's sections: only while the engine is on."""
     return engine_mode() != "off"
@@ -1687,16 +1703,18 @@ def _primary_episode(
     counted: lib.ShowSeen | None = None,
     *,
     item_of: Callable[[str], PlexItem] | None = None,
+    gone: Collection[int] = (),
 ) -> tuple[dict[str, str] | None, int | None]:
     """The show page's main button, and the season of the episode it plays; no button when no
     episode can be played. *counted* saves reading the seasons it says are seen when looking
-    back from the start. *item_of* gives the episode last played, else *plex* is asked."""
+    back from the start. *item_of* gives the episode last played, else *plex* is asked. *gone*
+    are the seasons removed, which *show* no longer lists."""
     last = _last_played(progress)
     found: tuple[PlexSeason, PlexEpisode] | None = None
     if last is not None:
         try:
             item = (item_of or plex.get_item)(last.rating_key)
-            if resumable(last) or not last.seen:
+            if item.parent_index not in gone and (resumable(last) or not last.seen):
                 label = episode_label(item.parent_index, item.index)
                 if resumable(last):
                     href = play_href(last.rating_key, resume=True, origin=origin)
@@ -1724,6 +1742,32 @@ def _primary_episode(
             "href": play_href(episode.rating_key, origin=origin),
         }, season.index
     return None, None
+
+
+def removed_seasons(
+    conn: sqlite3.Connection, key: str, tmdb_id: int | None, tvdb_id: int | None, title: str
+) -> set[int]:
+    """The seasons of the library show *key* that mediaman removed and has no files of."""
+
+    def held() -> set[int]:
+        view = catalog.download_view()
+        known = tmdb_id or (view.tmdb_id_for_tvdb(tvdb_id) if tvdb_id else None)
+        return view.seasons_with_files(known) if known else set()
+
+    return seasons_gone(conn, show_ids(conn, tmdb_id, tvdb_id, None, title), key, held)
+
+
+def without_seasons(show: PlexShow, gone: Collection[int]) -> PlexShow:
+    """*show* as it will be once Plex has seen that the seasons *gone* are."""
+    if not gone:
+        return show
+    seasons = [s for s in show.seasons if s.index not in gone]
+    return replace(
+        show,
+        seasons=seasons,
+        specials=None if 0 in gone else show.specials,
+        last_episodes=show.last_episodes if seasons[-1:] == show.seasons[-1:] else None,
+    )
 
 
 def _episode_row(

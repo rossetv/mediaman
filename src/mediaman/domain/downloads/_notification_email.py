@@ -70,6 +70,8 @@ class News:
     part: tuple[int, int] | None = None
     #: How many episodes of the season are there; 0 when that is not said.
     episodes: int = 0
+    #: Whether it is out and was searched for, so that "not found" can be said of it.
+    searched: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -373,23 +375,26 @@ def subject_of(mail: MailKind, titles: Sequence[News]) -> str:
 _COUNTS = ("three", "four", "five", "six", "seven", "eight", "nine", "ten")
 
 
-def _preview(mail: MailKind, drawn: Sequence[MailTitle], count: int, ready_mail: bool) -> str:
+def _preview(
+    mail: MailKind, drawn: Sequence[MailTitle], count: int, ready_mail: bool, searched: bool
+) -> str:
     if mail == "ready":
         if count == 1:
             play = "Play it any time." if drawn[0].play_url else ""
             return ". ".join(filter(None, (drawn[0].facts, play)))
         said = "Both" if count == 2 else f"All {_COUNTS[count - 3] if count <= 10 else count}"
         return f"{said} you asked for are here."
-    return looking_line([title.note for title in drawn], ready_mail)
+    return looking_line([title.note for title in drawn], ready_mail, searched)
 
 
-def looking_line(notes: Sequence[str], ready_mail: bool) -> str:
+def looking_line(notes: Sequence[str], ready_mail: bool, searched: bool = True) -> str:
     """What is told of the titles still looked for, *notes* being how much of each is ready, ""
-    of one nothing of which is."""
+    of one nothing of which is; *searched* where all are out and were searched for in vain."""
     tell = " and tell you." if ready_mail else "."
     if len(notes) == 1 and notes[0]:
         return f"{notes[0]}. We’ll keep looking for the rest{tell}"
-    return f"{'' if any(notes) else 'Not available yet. '}We’ll keep looking{tell}"
+    none = "No copy found yet. " if searched else "Not available yet. "
+    return f"{'' if any(notes) else none}We’ll keep looking{tell}"
 
 
 def build_request_mail(
@@ -407,15 +412,16 @@ def build_request_mail(
     site = site_of(desk.base_url)
     choices = user_choices(desk.conn, username) if username else None
     ready_mail = choices is None or choices["ready"]
+    searched = all(one.searched for one in news)
     stop = stop_url(email, "asked", desk.base_url, desk.secret_key) if username else ""
     html = get_notification_template(_TEMPLATES[mail]).render(
         subject=subject,
-        preview=_preview(mail, drawn, count, ready_mail),
+        preview=_preview(mail, drawn, count, ready_mail, searched),
         site=site,
         titles=drawn,
         count=count,
         more=count - len(drawn),
-        looking=looking_line([title.note for title in drawn], ready_mail),
+        looking=looking_line([title.note for title in drawn], ready_mail, searched),
         home_url=f"{site}/" if site else "",
         settings_url=settings_url(desk.base_url) if username else "",
         stop_url=stop,

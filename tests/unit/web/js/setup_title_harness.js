@@ -145,7 +145,7 @@ async function failed() {
     'POST /api/downloads/movie-501/another': () => listed([item({ state: 'searching', looking: true })]),
     'POST /api/downloads/movie-501/forget': () => { t.world.state.first = null; return {}; },
   });
-  t.world.downloads = listed([item({ group: 'needs', state: 'needs_attention', can: ['another', 'stop'] })]);
+  t.world.downloads = listed([item({ stuck: 'other', state: 'needs_attention', can: ['another', 'stop'] })]);
   await t.tick();
   const out = { before: t.shows() };
   await t.press('[data-again]');
@@ -176,9 +176,9 @@ async function scanLost() {
   // A read that needs the password again is asked for by a button instead.
   const refused = await open({ library: { read: false }, plex: { state: 'ok' } }, { 'POST /api/setup/import/plex/scan': { fail: { error: 'reauth_required', status: 403 } } });
   await refused.reload();
-  // A move that waits to be applied, or still holds its keys, is not to be taken over.
+  // A move that still holds its keys, or is at work, is not to be taken over.
   const moving = [];
-  for (const job of [{ kind: 'arr', state: 'ready' }, { kind: 'arr', state: 'failed', held: true }]) {
+  for (const job of [{ kind: 'arr', state: 'running' }, { kind: 'arr', state: 'failed', held: true }]) {
     const w = await open({ library: { read: false }, plex: { state: 'ok' } }, { 'GET /api/setup/import': { job }, 'POST /api/setup/import/plex/scan': { id: 'j1' } });
     await w.reload();
     moving.push(w.calls.filter((c) => c[1] === '/api/setup/import/plex/scan').length);

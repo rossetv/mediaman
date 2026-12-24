@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import json
+import sys
 from collections.abc import Callable
 from typing import Any
 
@@ -118,9 +119,36 @@ def test_cleanup_strip_bar_is_round_at_both_ends_and_every_part_shows_at_full_he
         capture.close(page)
 
 
+def test_tabbing_to_cleanups_strip_shows_a_ring(browser: Any, watch_state: WatchApp) -> None:
+    page = _open(browser, watch_state, "1280", "/?you=settings/cleanup")
+    try:
+        page.wait_for_selector("#set-now:not(.is-loading) .set-now__open")
+        # Safari on a Mac skips buttons with plain Tab.
+        mac_safari = sys.platform == "darwin" and browser.browser_type.name == "webkit"
+        for _ in range(60):
+            page.keyboard.press("Alt+Tab" if mac_safari else "Tab")
+            if page.evaluate("() => document.activeElement.classList.contains('set-now__open')"):
+                break
+        ring = page.evaluate(
+            "() => getComputedStyle(document.activeElement, '::before').outlineStyle"
+        )
+        assert ring == "solid"
+    finally:
+        capture.close(page)
+
+
 _FIELD = """sel => { const s = getComputedStyle(document.querySelector(sel));
   return [s.fontFamily, s.fontSize, s.lineHeight, s.padding, s.borderRadius, s.borderWidth,
           document.querySelector(sel).getBoundingClientRect().height]; }"""
+
+
+def _finished_unseen(route: Any) -> None:
+    """Downloading as it is, but for the folder of finished downloads, which mediaman cannot find."""
+    body = route.fetch().json()
+    problem = {"code": "folder_unseen", "level": "stop", "about": "folder", "text": "Away.",
+               "kinds": [], "path": "/downloads/done", "id": None}  # fmt: skip
+    body |= {"nzbget": {**(body["nzbget"] or {}), "id": 1}, "problems": [problem]}
+    route.fulfill(json=body)
 
 
 @pytest.mark.parametrize("viewport", ["390", "1280"])
@@ -132,6 +160,7 @@ def test_every_path_field_is_drawn_in_one_style(
         page.wait_for_selector("#disk-threshold-rows input[data-field='path']")
         library = page.evaluate(_FIELD, "#disk-threshold-rows input[data-field='path']")
         assert "monospace" in library[0]
+        page.route("**/api/engine/downloading", _finished_unseen)
         page.goto(f"{watch_state.url}/?you=settings/files/paths")
         page.wait_for_selector("[data-files] input.inp--mono")
         capture.settle(page)

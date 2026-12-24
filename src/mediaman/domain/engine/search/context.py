@@ -30,10 +30,11 @@ from mediaman.domain.engine.decide.whose import bare_name
 from mediaman.domain.engine.library import namesakes
 from mediaman.domain.engine.library.dated import airs_daily, asked_days, posted_by_date
 from mediaman.domain.engine.library.store import normalise_alias
-from mediaman.domain.engine.metadata.refresh import awaits_xem
+from mediaman.domain.engine.metadata.refresh import _HOME_DATE_KNOWN, awaits_xem
 from mediaman.domain.engine.release.parse_movie import normalise_title
 from mediaman.domain.engine.release.parse_tv import normalize_title
 from mediaman.domain.engine.release.parsed import parse_release
+from mediaman.domain.engine.release.quality import Source
 from mediaman.domain.engine.release.series_type import SeriesType
 from mediaman.domain.engine.release.upgrade import Standing
 from mediaman.shared.time import parse_iso_utc
@@ -41,6 +42,8 @@ from mediaman.shared.time import parse_iso_utc
 #: A season pack is taken once every episode in it has aired, or airs within this. Only the
 #: pack rule has this allowance: a search asks for and grabs only what ``aired_ids`` gives.
 AIRS_SOON = timedelta(days=1)
+#: A film with no home date is surely out at home this long after its cinema date.
+_HOME_BY = timedelta(days=365)
 #: An id a title's folder may be tagged with: "{tvdb-77}", "[tmdbid-77]".
 _ID_TAG = re.compile(r"[\[{](?:tvdb|tmdb|imdb)(?:id)?[-=][^\]}]*[\]}]", re.I)
 
@@ -385,8 +388,16 @@ def _chosen_grabs(conn: sqlite3.Connection, unit: Unit) -> dict[int, datetime]:
 
 def _standing(file: sqlite3.Row, base: TitleContext, *, titled: bool = False) -> Standing:
     mark = file["other_show_state"]
+    standing = file_standing(file, base.merged, base.original_language, titled=titled)
+    name = file["release_title"]
+    # Stored as a TV recording for want of a source: else a like copy would replace it as better.
+    if base.series_type == "anime" and name and standing.quality.source is Source.TV:
+        read = parse_release(name, "tv", "anime").quality
+        if read.source is Source.WEBDL and read.resolution == standing.quality.resolution:
+            standing = replace(standing, quality=read)
     return replace(
-        file_standing(file, base.merged, base.original_language, titled=titled),
+        standing,
+        unknown_gives_way=file["imported_from_grab_id"] is not None,
         left_alone=mark == namesakes.KEPT,
         length=file["length_seconds"] if base.unit.kind == "tv" else None,
     )
@@ -437,8 +448,14 @@ def _movie(
     ).fetchone()
     film, *others = namesakes.films(conn, slot)
     years = {movie["year"], *(o.year for o in others)}
+    dated_home = conn.execute(
+        "SELECT 1 FROM engine_meta WHERE key = ?", (f"{_HOME_DATE_KNOWN}{slot}",)
+    ).fetchone()
+    released = parse_iso_utc(movie["release_date"])
     return replace(
         base,
+        home_at=released if dated_home else None,
+        out_at=released if dated_home or not released else released + _HOME_BY,
         record_of=_record_of(conn, base, base.series_type, now),
         read_at=now,
         show=film,
@@ -465,7 +482,10 @@ def _series(
     conn: sqlite3.Connection, unit: Unit, now: datetime, library: _Known | None
 ) -> TitleContext:
     series = _title(conn, "engine_series", unit)
-    base = _base(conn, unit, series, library)
+    base = replace(
+        _base(conn, unit, series, library),
+        series_type=cast(SeriesType, series["series_type"]),
+    )
     seasons = {
         r["season_number"]: r
         for r in conn.execute(
@@ -551,6 +571,7 @@ def _series(
                 if aired is None
                 else aired <= now + AIRS_SOON,
                 asked_days=asked_days(row) if by_date else (),
+                aired_at=may_air_at(row["air_date_utc"]),
                 title=row["title"],
                 year=int(day[:4])
                 if (day := row["aired_on"] or row["air_date_utc"] or "")[:4].isdigit()
@@ -583,7 +604,6 @@ def _series(
         show=show,
         daily=daily,
         namesakes=namesakes.namesakes(conn, unit.title_id),
-        series_type=cast(SeriesType, series["series_type"]),
         record_of=_record_of(conn, base, series["series_type"], now),
         read_at=now,
         # The first season is numbered alike by the sources and by releases. A frozen series

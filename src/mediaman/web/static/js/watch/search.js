@@ -1428,17 +1428,21 @@
       if (top) drawTop('');
     }
 
-    /* The title whose name is all that is typed, among those the search found: { ref, title, ... }. */
+    /* The title whose name is all that is typed, or else the one its name and year ask for, among
+       those the search found: { ref, title, ... }. */
     function bare(text) { return folded(String(text || '').replace(/^\s*the\s+/i, '')); }
 
     function topTitle(q) {
       var typed = bare(q);
-      return (typed && titles(current).filter(function (t) { return t.ref && bare(t.title) === typed; })[0]) || null;
+      var found = titles(current).filter(function (t) { return t.ref; });
+      return (typed && found.filter(function (t) { return bare(t.title) === typed; })[0]) ||
+        (ai && found.filter(function (t) { return ai.ofYear(q, t) === 2; })[0]) ||
+        (ai && found.filter(function (t) { return ai.ofYear(q, t); })[0]) || null;
     }
 
     /* Whether *q* is a title the search found, whole, begun or with its year: no wish then, without a strong cue. */
     function isTitle(q) {
-      return !!ai && ai.titled(q, titles(current).filter(function (t) { return t.ref; }).map(function (t) { return t.title; }));
+      return !!ai && ai.titled(q, titles(current).filter(function (t) { return t.ref; }));
     }
 
     /* Over a wish's answer, the title it names in full, which comes first. */
@@ -1530,7 +1534,9 @@
       run();
       var q = input.value.trim();
       record(q);
-      if (ai && (any ? ai.canAsk(q) : ai.fits(q, isTitle(q)))) askNow(q);
+      // A year at the end may be a title's own: only the search's answer says, so Return waits for it.
+      if (ai && !any && ai.yeared(q) && !settledOn(q)) returned = q;
+      else if (ai && (any ? ai.canAsk(q) : ai.fits(q, isTitle(q)))) askNow(q);
       // The keyboard on a phone covers the results.
       if (core.coarsePointer()) input.blur();
     }
@@ -1587,6 +1593,7 @@
     var AUTO_MS = 700;
     var autoTimer = null;
     var paused = ''; // what the person paused on
+    var returned = ''; // what Return was pressed on before its search was in
 
     function settledOn(q) {
       var c = current && current.q === q ? current : null;
@@ -1595,7 +1602,12 @@
 
     function autoAsk() {
       var q = input.value.trim();
-      if (!ai || tokened || !q || paused !== q || view !== 'results' || !settledOn(q) || !ai.autoOk()) return;
+      if (!ai || tokened || !q || view !== 'results' || !settledOn(q)) return;
+      if (returned === q) {
+        returned = '';
+        if (ai.fits(q, isTitle(q))) askNow(q);
+      }
+      if (paused !== q || !ai.autoOk()) return;
       var it = ai.intent(q, isTitle(q));
       var item = questionOf(q);
       if (!it.wish || !it.ready || item.state !== 'new' || item.halted) return;
@@ -1605,6 +1617,7 @@
     /* *now*: what is in the field was put there whole, as by a press, and is not typed on. */
     function pauseOn(q, now) {
       clearTimeout(autoTimer);
+      returned = '';
       paused = now ? q : '';
       // Before the AI is known too: it may be by the time the person has paused.
       if (q && !now && ai) autoTimer = setTimeout(function () { paused = input.value.trim(); autoAsk(); }, AUTO_MS);
@@ -2310,6 +2323,9 @@
       var tmdb = c.tmdb;
       var cat = c.cat ? c.cat.state : 'ok';
       var all = gather(c);
+      // The title a name and its year ask for stands first, of the library or not.
+      var named = function (x) { return x && ai ? ai.ofYear(c.q, x.item) : 0; };
+      [all.lib, all.out].forEach(function (list) { list.sort(function (a, b) { return named(b) - named(a); }); });
       var tmdbQuiet = tmdb.state === 'unconfigured' || (tmdb.state === 'ok' && !tmdb.items.length);
       var settled = lib.state !== 'loading' && tmdb.state !== 'loading' && cat !== 'loading';
       var coming = downloadsFor(c.q);
@@ -2404,6 +2420,7 @@
         rows.push(plain('none', function () { return el('p', 'results-none', 'Nothing in your library matches'); }));
       }
 
+      var outAt = rows.length;
       if (libFirst) {
         // The outside results wait for the library, which heads them.
       } else if (tmdb.state === 'loading' && !tmdb.items) {
@@ -2426,6 +2443,7 @@
           rows.push(plain(NOTHING + c.q, function () { return meant(c, nothing(c.q, false)); }));
         }
       }
+      if (named(all.out[0]) > named(all.lib[0])) rows = rows.slice(outAt).concat(rows.slice(0, outAt));
       // Said once there is a library result to put it under.
       if (tmdb.state === 'unconfigured' && (all.lib.length || (settled && lib.state === 'ok'))) {
         rows.push(plain('hint', function () { return hint(data); }));
@@ -2891,9 +2909,12 @@
     if (window.ResizeObserver) {
       // In the next frame: it may change the meter's size itself.
       var sized = new window.ResizeObserver(function () { window.requestAnimationFrame(fitBetween); });
-      // The meter too, and the download chip beside it: either can take the meter's room inside an island that stays as wide.
-      [end, bar.querySelector('.brand'), bar, meter, bar.querySelector('.dl-chip-slot')].forEach(function (n) { if (n) sized.observe(n); });
+      // The meter too: it can lose its room inside an island that stays as wide.
+      [end, bar.querySelector('.brand'), bar, meter].forEach(function (n) { if (n) sized.observe(n); });
     }
+    // The Downloads control's word comes and goes: what was dropped to make room for it comes back.
+    var chip = bar.querySelector('.dl-chip');
+    if (chip && window.MutationObserver) new window.MutationObserver(fitAgain).observe(chip, { attributes: true, attributeFilter: ['class'] });
     bar.addEventListener('focusin', sync);
     bar.addEventListener('focusout', function () { setTimeout(sync); });
     // WebKit still has the old width as it tells of a resize.

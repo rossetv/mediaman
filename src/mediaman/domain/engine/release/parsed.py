@@ -22,7 +22,11 @@ from mediaman.domain.engine.release.parse_tv import (
     parse_series,
 )
 from mediaman.domain.engine.release.quality import Kind, Quality, Revision
-from mediaman.domain.engine.release.quality_parse import parse_quality, picture_flags
+from mediaman.domain.engine.release.quality_parse import (
+    is_release_tag,
+    parse_quality,
+    picture_flags,
+)
 
 
 def _tags(pattern: str) -> re.Pattern[str]:
@@ -50,6 +54,9 @@ _PASSWORD_ELSEWHERE = _tags(
     r"(?:password|pass|pw)[-_. :]+(?:is[-_. ]+)?in[-_. ]+(?:the[-_. ]+)?"
     r"(?:nfo|desc(?:ription)?|comments)"
 )
+# How posts carry the password itself, or say there is one, at the end of the name.
+_PASSWORD_IN_BRACES = re.compile(r"\{\{[^{}]+\}\}")
+_PASSWORD_SUFFIX = re.compile(r"-[a-z0-9]+\.password(?:\.nzb)?$", re.I)
 _PICTURE_OR_SOURCE = _tags(
     r"\d{3,4}[pi]|4k|uhd|web(?:[-_. ]?(?:dl|rip))?|[hp]dtv|sdtv|blu-?ray|b[dr]rip|dvd(?:rip)?"
     r"|hdrip|remux"
@@ -62,7 +69,12 @@ _EXTRAS = _tags(
     r"|interviews?|behind[-_. ]the[-_. ]scenes|deleted[-_. ]scenes|making[-_. ]of"
     r"|special[-_. ]features"
 )
-_PROGRAM = re.compile(r"\.(?:exe|scr|lnk|bat|msi)$", re.I)
+# Posters put a media ending, ".nzb" or a stray dot or space behind it.
+# What a name of no stated quality may still tell of a cinema recording.
+_CINEMA_HINT = _tags(
+    r"c[i1]nema|ts|tsrip|hd-?ts|pdvd|pre-?dvd(?:rip)?|(?:hd|hq)?-?cam(?:-?rip)?|hd-?tc|workprint|korsubs?|hc"
+)
+_PROGRAM = re.compile(r"\.(?:exe|scr|lnk|bat|msi)(?:\.(?:nzb|mkv|mp4|m4v|avi)|[ .])*$", re.I)
 _WORD_BEFORE = re.compile(r"([a-z0-9]+)[-_. ]+$", re.I)
 _INCLUDED = re.compile(r"[-_. ]*incl", re.I)
 # Not "PT.5.1", which is Portuguese audio.
@@ -188,10 +200,23 @@ def names_an_extra(episode: ParsedSeries, title: str) -> bool:
 def _is_locked(tail: str, *, episode: bool) -> bool:
     """Whether the post says that it needs a password. An episode's own title may hold the words,
     so there they count only behind what says the picture, where the name has that."""
-    if _PASSWORD_ELSEWHERE.search(tail):
+    if _PASSWORD_ELSEWHERE.search(tail) or _PASSWORD_IN_BRACES.search(tail):
+        return True
+    # A title may end so too, but none behind what says the picture.
+    if (mark := _PASSWORD_SUFFIX.search(tail)) and _PICTURE_OR_SOURCE.search(tail, 0, mark.start()):
         return True
     picture = _PICTURE_OR_SOURCE.search(tail) if episode else None
     return _LOCKED.search(tail, picture.end() if picture else 0) is not None
+
+
+def _says_no_upscale(tail: str, tag: re.Match[str], *, episode: bool) -> bool:
+    """Whether a tag of upscaling says the opposite, or is an episode's own title: there the bare
+    "Upscale" counts only behind what says the picture."""
+    before = _WORD_BEFORE.search(tail, 0, tag.start())
+    if before and before[1].lower() == "not":
+        return True
+    title = episode and tag[0].lower() == "upscale"
+    return title and _PICTURE_OR_SOURCE.search(tail, 0, tag.start()) is None
 
 
 def _unfit(tail: str, whole: str, series: ParsedSeries | None) -> Iterator[str]:
@@ -207,6 +232,8 @@ def _unfit(tail: str, whole: str, series: ParsedSeries | None) -> Iterator[str]:
         for tag in pattern.finditer(tail):
             # Of the 3D tags only the bare one is a word a title could hold.
             word = episode and (pattern is not _THREE_D or tag[0].lower() == "3d")
+            if pattern is _UPSCALED and _says_no_upscale(tail, tag, episode=episode):
+                continue
             if not (word and _in_episode_title(tail, tag, may_end_one=may_end_one)):
                 yield why
                 break
@@ -219,6 +246,31 @@ def _unfit(tail: str, whole: str, series: ParsedSeries | None) -> Iterator[str]:
         yield EXTRAS
     if series is not None and _PART_OF_SEASON.search(tail):
         yield PART_SEASON
+
+
+def _is_title_hint(tail: str, tag: re.Match[str]) -> bool:
+    """Whether a hint is a word of the episode's title: one that titles hold, beside another
+    word that is no tag."""
+    if tag[0].lower() not in ("cam", "cinema", "hc", "ts"):
+        return False
+    beside = (_NEXT_WORD.match(tail, tag.end()), _WORD_BEFORE.search(tail, 0, tag.start()))
+    return any(
+        word and reads_as_title_word(word[1].lower()) and not is_release_tag(word[1])
+        for word in beside
+    )
+
+
+def hints_at_cinema(release: ParsedRelease) -> bool:
+    """Whether a word behind the title says a cinema recording, which the quality read may miss."""
+    end = _title_end(release.name, release.title)
+    tail = _after_title(release.name, end, None)
+    # The group is no word of a title, so a title is looked for only before it.
+    titled = _after_title(release.name, end, release.release_group)
+    episode = release.series is not None and not release.series.is_full_season
+    return any(
+        not (episode and tag.end() <= len(titled) and _is_title_hint(titled, tag))
+        for tag in _CINEMA_HINT.finditer(tail)
+    )
 
 
 def unfits_after(release: ParsedRelease, title: str) -> Iterator[str]:
@@ -242,7 +294,7 @@ def parse_release(name: str, kind: Kind, series_type: str = "") -> ParsedRelease
         name = unescape_entities(name)
     if kind == "anime":  # type: ignore[comparison-overlap]
         kind, series_type = "tv", "anime"
-    quality = parse_quality(name, kind)
+    quality = parse_quality(name, kind, anime=series_type == "anime")
     series = parse_series(name, series_type or "standard") if kind == "tv" else None
     movie = None if kind == "tv" else parse_movie(name)
     parsed = series or movie

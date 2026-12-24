@@ -377,6 +377,26 @@ def test_the_preview_says_what_goes_and_deletes_nothing(conn, admin):
     assert _exists(conn, "m1") and _exists(conn, "m2")
 
 
+def test_the_question_says_so_where_a_link_elsewhere_means_nothing_comes_back(
+    conn, admin, tmp_path
+):
+    _films(conn, 1)
+    film = tmp_path / "film.mkv"
+    film.write_bytes(b"x" * 10)
+    os.link(film, tmp_path / "other-link.mkv")
+    conn.execute(
+        "UPDATE media_items SET tracked_files = ? WHERE id = 'm1'",
+        (json.dumps([{"path": str(film)}]),),
+    )
+    conn.commit()
+
+    result = library.delete(items=["m1"])
+
+    assert "Hardlinked: removing it frees no space" in _text(result)
+    assert "freeing" not in _text(result)
+    assert result.structured_content["space_freed_bytes"] == 0
+
+
 def test_the_code_deletes_once_and_is_recorded_through_claude(conn, admin):
     _films(conn, 1)
     code = library.delete(items=["m1"]).structured_content["code"]

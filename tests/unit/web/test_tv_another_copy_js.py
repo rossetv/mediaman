@@ -107,8 +107,9 @@ def test_a_file_plex_cannot_play_at_all_is_offered_the_swap_as_well() -> None:
     [
         ("waiting", "No other copy yet"),
         ("retry", "The server said so."),
-        ("limit", "Swapped as often as allowed"),
         ("not_in_arr", "The server said so."),
+        # One that only another version of mediaman has.
+        ("unheard_of", "See how it’s going on your phone or laptop."),
     ],
 )
 def test_each_end_of_the_swap_is_said_on_the_tv_with_only_the_way_back(step, said) -> None:
@@ -121,11 +122,6 @@ def test_a_retry_says_nothing_was_removed_unless_the_server_says_where_the_old_f
     assert "Nothing was removed." in _run("anotherCopyEnds", "retry")["says"]
     old = _run("anotherCopyEnds", "retry-old")["says"]
     assert "The old copy is still there." in old and "Nothing was removed" not in old
-
-
-def test_a_swap_done_at_the_most_replacements_opens_on_the_limit_not_the_offer() -> None:
-    out = _run("anotherCopyAtLimit")
-    assert "Swapped as often as allowed" in out["says"] and out["buttons"] == ["Back"]
 
 
 def test_the_wait_for_a_copy_names_dolby_vision_where_that_is_why_the_file_cannot_play() -> None:
@@ -166,7 +162,9 @@ def test_a_tv_with_nobody_chosen_sends_the_person_to_their_phone() -> None:
 def test_the_tv_says_the_swap_in_the_words_of_the_card_on_a_phone() -> None:
     card = (JS / "watch/another-copy.js").read_text()
     tv = (JS / "tv.js").read_text()
-    said = re.findall(r"(?:title|line|note): '([^']+)'", card.split("var ENDS")[1].split("};")[0])
+    # A limit on swaps is an end the TV has no words for.
+    ends = re.sub(r"\n *limit: .*", "", card.split("var ENDS")[1].split("};")[0])
+    said = re.findall(r"(?:title|line|note): '([^']+)'", ends)
     said += re.findall(r"lineDolby: '([^']+)'", card)
     said += re.findall(r"'([^']+)'", card.split("var STEPS = [")[1].split("]")[0])
     assert len(said) >= 10

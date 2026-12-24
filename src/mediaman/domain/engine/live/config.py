@@ -20,10 +20,11 @@ from typing import Any, NamedTuple
 
 from cryptography.exceptions import InvalidTag
 
-from mediaman.domain.engine import config_store, news_server
+from mediaman.domain.engine import config_store, news_server, nzbget_right
 from mediaman.domain.engine.api import EngineUnavailable
 from mediaman.domain.engine.clients.base import DownloadClientError
 from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetConfig
+from mediaman.domain.engine.clients.nzbget_setup import known_names
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.grab.grabber import WaitingFull
 from mediaman.domain.engine.indexers.newznab import NewznabClient, NewznabConfig
@@ -164,6 +165,8 @@ class DownloadSetup(NamedTuple):
     mapper: PathMapper
     #: The client's category for each kind of library.
     categories: Mapping[str, str]
+    #: False when the mapper may lack a folder, as a disk did not answer.
+    whole: bool = True
 
 
 def build_download_setup(conn: sqlite3.Connection, secret_key: str) -> DownloadSetup | None:
@@ -175,18 +178,17 @@ def build_download_setup(conn: sqlite3.Connection, secret_key: str) -> DownloadS
         row = config_store.get_client(conn, secret_key, listed["id"], with_secret=True)
         if row is None:
             continue
+        names = known_names(conn, row["id"])
         return DownloadSetup(
             client=NzbgetClient(
                 NzbgetConfig(row["url"], row["username"] or "", row["password"] or "")
             ),
             client_id=row["id"],
-            mapper=PathMapper(
-                (m["remote_prefix"], m["local_prefix"])
-                for m in config_store.list_path_mappings(conn, row["id"])
-            ),
+            mapper=PathMapper(names.pairs),
             categories={
                 kind: row[f"category_{kind}"] or name for kind, name in DEFAULT_CATEGORIES.items()
             },
+            whole=names.whole,
         )
     return None
 
@@ -199,7 +201,7 @@ KEEPS_NO_HISTORY = (
 
 class SavedClient:
     """The download client as it is saved now: read at each use, and built again only when its
-    row or the path mappings have changed. Safe to call from any thread."""
+    row, the path mappings or the library folders have changed. Safe to call from any thread."""
 
     def __init__(
         self,
@@ -225,6 +227,7 @@ class SavedClient:
             for sql in (
                 "SELECT * FROM engine_download_clients WHERE enabled ORDER BY id LIMIT 1",
                 "SELECT * FROM engine_remote_path_mappings ORDER BY id",
+                "SELECT path FROM engine_root_folders ORDER BY id",
             )
             for row in conn.execute(sql)
         ]
@@ -235,13 +238,15 @@ class SavedClient:
                 except (InvalidTag, CryptoInputError, ValueError):
                     logger.error("the download client cannot be used; enter its password again")
                     built = None
-                self._built = (rows, built)
+                # One that may lack a folder is made anew at the next use.
+                self._built = (rows if built is None or built.whole else [], built)
             return self._built[1]
 
     def send_to(self) -> DownloadSetup:
         """The setup a grab may be sent with; ``EngineUnavailable`` when there is none, or
-        its client keeps no history, and ``WaitingFull`` while its news server gives nothing. A
-        client that cannot be read now is let through."""
+        its client keeps no history, and ``WaitingFull`` while its news server gives nothing
+        or what it takes could not be filed yet. A client that cannot be read now is let
+        through."""
         setup = self.setup()
         if setup is None:
             raise EngineUnavailable("no download client is set up")
@@ -256,6 +261,8 @@ class SavedClient:
                 self._checked = setup
         if not news_server.may_send(self._connect(), self._clock()):
             raise WaitingFull(news_server.PROBLEM)
+        if waits_for := nzbget_right.holds():
+            raise WaitingFull(waits_for)
         return setup
 
 

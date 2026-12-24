@@ -88,11 +88,9 @@
 
 /* Who goes first: a card for each place, those in one card taking turns */
 .dlgo { max-width: 560px; }
-.dlgo-bar { position: sticky; top: -4px; z-index: 6; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; }
+.dlgo-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; }
 .dlgo-bar > .btn { margin-left: auto; }
-/* The list passes under the two buttons, which are solid; the bar itself lets presses through. */
-.dlgo-bar { pointer-events: none; }
-.setg-pg .dlgo-bar .btn { pointer-events: auto; background-color: var(--g-tip); }
+.dlgo-bar:not(:has(.btn:not([hidden]))) { display: none; }
 .dlgo-board { position: relative; }
 .dlgo-cap { display: flex; align-items: flex-end; min-height: 44px; margin: 0; padding: 0 4px 8px; font: 600 calc(13rem / 17)/1.3 var(--font-text); color: var(--t3); transition: translate var(--dur) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
 .dlgo-cap.is-under { opacity: 0; }
@@ -109,7 +107,10 @@
 .dlgo-s[hidden] { display: none; }
 .dlgo-row.is-off .dlgo-n { color: var(--t3); }
 .dlgo-grip { flex: none; display: grid; place-items: center; width: 48px; color: var(--t3); touch-action: none; cursor: grab; }
-.dlgo-grip i { width: 18px; height: 2px; border-radius: 1px; background: currentcolor; box-shadow: 0 -6px currentcolor, 0 6px currentcolor; }
+.dlgo-grip i { position: relative; width: 18px; height: 2px; }
+.dlgo-grip i, .dlgo-grip i::before, .dlgo-grip i::after { border-radius: 1px; background: currentcolor; }
+.dlgo-grip i::before, .dlgo-grip i::after { content: ""; position: absolute; inset: -6px 0 auto; height: 2px; }
+.dlgo-grip i::after { top: 6px; }
 @media (pointer: fine) { .dlgo-board .dlgo-main { cursor: grab; } }
 .dlgo-row { transition: background-color var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out); }
 /* Solid: in the sheet the grey steps are thin veils, and what lies under would show through. */
@@ -146,7 +147,7 @@
 @media (forced-colors: active) {
   .dlgo-bg, .dlgo-row.is-lifted { border: 1px solid CanvasText; }
   .dlgo-card.is-lit > .dlgo-bg, .dlgo-place.is-open-place { border: 2px solid Highlight; }
-  .dlgo-grip i { forced-color-adjust: none; background: CanvasText; box-shadow: 0 -6px CanvasText, 0 6px CanvasText; }
+  .dlgo-grip i, .dlgo-grip i::before, .dlgo-grip i::after { forced-color-adjust: none; background: CanvasText; }
 }
 
 /* Before the first read */

@@ -1,6 +1,5 @@
 """The top bar and what it opens, in real browsers, Chromium and WebKit: the panes under its right
-edge, the phone sheets alike, the fade under it once the page has scrolled, the edge under the
-downloads header."""
+edge, the phone sheets alike, the fade under it once the page has scrolled."""
 
 from __future__ import annotations
 
@@ -38,7 +37,11 @@ PHONES = {"402": (402, 874), "440": (440, 956)}
 
 
 def _open(
-    browser: Any, app: WatchApp, viewport: str, reduced: bool = False, path: str = "/"
+    browser: Any,
+    app: WatchApp,
+    viewport: str,
+    reduced: bool = False,
+    path: str = "/",
 ) -> Any:
     if viewport in PHONES:
         width, height = PHONES[viewport]
@@ -108,7 +111,7 @@ def _open_you(page: Any) -> None:
 
 def _open_downloads(page: Any) -> None:
     page.click(".dl-chip")
-    page.wait_for_selector(".dlp.is-open .dlp-row")
+    page.wait_for_selector(".dlp.is-open .la")
     capture.settle(page)
 
 
@@ -120,7 +123,7 @@ def test_top_bar_the_pane_and_the_downloads_panel_end_where_the_bar_ends(
     try:
         bar = page.evaluate(_RECT, ".nav-end")["right"]
         _open_downloads(page)
-        downloads = page.evaluate(_RECT, ".dlp__panel")["right"]
+        downloads = page.evaluate(_RECT, ".dlp .you__panel")["right"]
         page.keyboard.press("Escape")
         capture.settle(page)
         _open_you(page)
@@ -132,7 +135,7 @@ def test_top_bar_the_pane_and_the_downloads_panel_end_where_the_bar_ends(
         page.evaluate("() => document.querySelector('.you__close').click()")
         capture.settle(page)
         _open_downloads(page)
-        assert page.evaluate(_STYLE, [".dlp__panel", "borderTopLeftRadius"]) == "20px"
+        assert page.evaluate(_STYLE, [".dlp .you__panel", "borderTopLeftRadius"]) == "20px"
     finally:
         page.context.close()
 
@@ -165,13 +168,13 @@ def test_top_bar_the_phone_sheets_fill_the_width_and_sit_on_the_foot(
         width = page.evaluate("() => innerWidth")
         height = page.evaluate("() => innerHeight")
         _open_downloads(page)
-        sheet = page.evaluate(_RECT, ".dlp__panel")
-        corners = page.evaluate(_STYLE, [".dlp__panel", "borderTopLeftRadius"])
-        bottom_corners = page.evaluate(_STYLE, [".dlp__panel", "borderBottomLeftRadius"])
+        sheet = page.evaluate(_RECT, ".dlp .you__panel")
+        corners = page.evaluate(_STYLE, [".dlp .you__panel", "borderTopLeftRadius"])
+        bottom_corners = page.evaluate(_STYLE, [".dlp .you__panel", "borderBottomLeftRadius"])
         assert (sheet["left"], sheet["right"]) == (0, width)
         assert abs(sheet["bottom"] - height) < 0.5
         assert (corners, bottom_corners) == ("20px", "0px")
-        page.click(".dlp__x")
+        page.click(".dlp .you__close")
         capture.settle(page)
         _open_you(page)
         pane = page.evaluate(_RECT, ".you__panel")
@@ -219,39 +222,6 @@ def test_top_bar_fades_under_what_has_scrolled_and_is_gone_at_the_top(
         page.context.close()
 
 
-@pytest.mark.parametrize("reduced", [False, True])
-def test_top_bar_downloads_header_draws_an_edge_only_while_rows_are_under_it(
-    browser: Any, watch_state: WatchApp, reduced: bool
-) -> None:
-    page = _open(browser, watch_state, "1280", reduced)
-    try:
-        page.set_viewport_size({"width": 1280, "height": 520})
-        _open_downloads(page)
-        room = page.evaluate(
-            "() => { const l = document.querySelector('.dlp__body');"
-            " return l.scrollHeight - l.clientHeight; }"
-        )
-        assert room > 100
-
-        def edge() -> str:
-            """How much of the line under the header is drawn."""
-            return page.evaluate(
-                "() => getComputedStyle(document.querySelector('.dlp__head'), '::after').opacity"
-            )
-
-        assert edge() == "0"
-        page.evaluate("() => { document.querySelector('.dlp__body').scrollTop = 120; }")
-        page.wait_for_selector(".dlp.is-scrolled")
-        capture.settle(page)
-        assert edge() == "1"
-        page.evaluate("() => { document.querySelector('.dlp__body').scrollTop = 0; }")
-        page.wait_for_selector(".dlp:not(.is-scrolled)")
-        capture.settle(page)
-        assert edge() == "0"
-    finally:
-        page.context.close()
-
-
 @pytest.mark.frames
 @pytest.mark.parametrize("reduced", [False, True])
 def test_top_bar_downloads_sheet_has_a_handle_that_drags_it_shut_on_a_phone(
@@ -260,13 +230,13 @@ def test_top_bar_downloads_sheet_has_a_handle_that_drags_it_shut_on_a_phone(
     page = _open(browser, watch_state, "390", reduced)
     try:
         _open_downloads(page)
-        grab = page.locator(".dlp__grab")
+        grab = page.locator(".dlp .you__grab")
         assert grab.is_visible()
         box = grab.bounding_box()
         x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
         handle_top = box["y"]
         # At the sheet's top, inside its 1px edge.
-        assert abs(handle_top - page.evaluate(_RECT, ".dlp__panel")["top"]) <= 1
+        assert abs(handle_top - page.evaluate(_RECT, ".dlp .you__panel")["top"]) <= 1
         # A nudge leaves it open, where it was.
         page.mouse.move(x, y)
         page.mouse.down()
@@ -287,7 +257,7 @@ def test_top_bar_downloads_sheet_has_a_handle_that_drags_it_shut_on_a_phone(
             # Gone from where it was let go, on the first frame: never back at rest, nor fading.
             assert _drawn_after_shut(page) == []
             moving = page.evaluate(
-                "() => document.querySelector('.dlp__panel').getAnimations()"
+                "() => document.querySelector('.dlp .you__panel').getAnimations()"
                 ".filter(a => a.transitionProperty === 'transform').length"
             )
             assert moving == 0
@@ -296,7 +266,7 @@ def test_top_bar_downloads_sheet_has_a_handle_that_drags_it_shut_on_a_phone(
         # It opens again at rest, not where the drag left it.
         _open_downloads(page)
         assert abs(grab.bounding_box()["y"] - handle_top) < 1
-        assert page.evaluate(_STYLE, [".dlp__panel", "opacity"]) == "1"
+        assert page.evaluate(_STYLE, [".dlp .you__panel", "opacity"]) == "1"
     finally:
         page.context.close()
 
@@ -340,10 +310,10 @@ def test_top_bar_downloads_sheet_shut_with_reduced_motion_is_gone_at_once_and_le
     page = _open(browser, watch_state, "390", reduced=True)
     try:
         _open_downloads(page)
-        panel = page.evaluate(_RECT, ".dlp__panel")
+        panel = page.evaluate(_RECT, ".dlp .you__panel")
         page.evaluate(_WATCH_SHUT, ".dlp")
         if way == "close":
-            page.click(".dlp__x")
+            page.click(".dlp .you__close")
         elif way == "dim":
             page.wait_for_timeout(450)  # a person's next press
             page.touchscreen.tap(195, panel["top"] / 2)
@@ -398,7 +368,13 @@ _SHEETS = {
         ".profile-panel > .profile-handle",
         ".profile-panel",
     ),
-    "downloads": (".dl-chip", ".dlp.is-open", ".dlp__x", ".dlp__grab", ".dlp__panel"),
+    "downloads": (
+        ".dl-chip",
+        ".dlp.is-open",
+        ".dlp .you__close",
+        ".dlp .you__grab",
+        ".dlp .you__panel",
+    ),
 }
 
 
@@ -484,9 +460,7 @@ def test_top_bar_meter_gets_its_words_back_once_a_phone_search_is_left(
             page.touchscreen.tap(8, 830)
         page.wait_for_selector(".watch-search:not(.is-focus, .is-open, .is-shutting)")
         capture.settle(page)
-        page.evaluate(
-            "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
-        )
+        page.wait_for_timeout(100)  # past the next frames, however few the browser draws
         assert page.evaluate(_METER) == before
     finally:
         page.context.close()
@@ -538,7 +512,7 @@ def test_top_bar_stands_still_as_the_storage_figures_come_and_downloads_opens_fr
         page.wait_for_selector(".wbar.is-fit")
         page.evaluate("() => document.fonts.ready")
         # The rows put in by hand reach the chip after the page is drawn.
-        page.wait_for_selector(".dl-chip.is-going", state="attached")
+        page.wait_for_selector(".dl-chip.is-on", state="attached")
         page.wait_for_function(
             "() => !document.querySelector('.dl-chip').getAnimations({subtree: true})"
             ".some((a) => a.playState === 'running')"
@@ -560,10 +534,102 @@ def test_top_bar_stands_still_as_the_storage_figures_come_and_downloads_opens_fr
             assert after[part] == pytest.approx(place, abs=1), (part, before, after)
 
         _open_downloads(page)
-        panel = page.evaluate(_RECT, ".dlp__panel")
+        panel = page.evaluate(_RECT, ".dlp .you__panel")
         if phone:
             assert (panel["left"], panel["right"]) == (0, width)
         else:
             assert abs(panel["right"] - page.evaluate(_RECT, ".nav-end")["right"]) < 0.5
+    finally:
+        capture.close(page)
+
+
+# The bar's parts from left to right, those drawn; whether the control's word and count are; and
+# whether the meter's figure is all there, or null where it is not drawn.
+_HELD = """() => {
+  const drawn = (sel) => [...document.querySelectorAll('.nav-glass ' + sel)].filter((n) => n.offsetWidth);
+  const free = drawn('.space-meter__free')[0];
+  return {
+    parts: ['.brand', '.watch-search', '.space-meter', '.dl-chip', '.profile-btn'].flatMap(drawn)
+      .map((n) => { const r = n.getBoundingClientRect(); return [n.classList[0], r.left, r.right]; }),
+    says: drawn('.dl-chip__say').length === 1,
+    counts: drawn('.dl-chip__n').length === 1,
+    whole: free ? free.scrollWidth <= free.clientWidth + 1 : null,
+  };
+}"""
+
+
+def _mine(state: str) -> dict[str, Any]:
+    return {
+        "key": "movie-501",
+        "tmdb_ref": "tmdb-movie-501",
+        "kind": "movie",
+        "title": "Salt Lamp",
+        "href": "/movie/salt-lamp-501",
+        "poster_url": "",
+        "mine": True,
+        "state": state,
+    }
+
+
+# The header control at rest, with its longest time and a two-figure count, just ready, and with
+# all of it held: its look, and what the strip answers.
+_STANDS: list[tuple[str, dict[str, Any]]] = [
+    (".dl-chip:not(.has-say)", {}),
+    (
+        ".dl-chip.is-on",
+        {"rows": [{**MANY[0], "left": 10}, *MANY[1:]], "items": [_mine("downloading")]},
+    ),
+    (".dl-chip.is-ready", {"items": [_mine("ready")]}),
+    (".dl-chip.is-stopped", {"rows": MANY, "outage": "paused"}),
+]
+
+
+@pytest.mark.parametrize("person", ["amy", "bob"])
+@pytest.mark.parametrize("width", [320, 360, 390, 430, 460])
+def test_top_bar_on_a_phone_holds_the_control_the_meter_and_the_profile_button_whole(
+    browser: Any, watch_state: WatchApp, width: int, person: str
+) -> None:
+    context = browser.new_context(
+        viewport={"width": width, "height": 844}, is_mobile=True, has_touch=True
+    )
+    context.add_cookies(
+        [{"name": "session_token", "value": watch_state.token(person), "url": watch_state.url}]
+    )
+    told: dict[str, Any] = {}
+
+    def answer(route: Any) -> None:
+        body = route.fetch().json()
+        body.update(rows=told.get("rows", []), items=told.get("items", []), quiet=[], own=[])
+        body["chip"]["outage"] = told.get("outage", "")
+        route.fulfill(json=body)
+
+    context.route("**/api/downloads/strip*", answer)
+    page = context.new_page()
+    try:
+        page.goto(f"{watch_state.url}/")
+        if person == "amy":
+            page.wait_for_selector(".space-meter:not([aria-busy])")
+        meters = []
+        for look, says in _STANDS:
+            told.clear()
+            told.update(says)
+            page.evaluate("() => MM.downloading.now()")
+            page.wait_for_selector(look)
+            held = page.evaluate(_HELD)
+            parts = held["parts"]
+            assert all(a[2] <= b[1] + 0.5 for a, b in pairwise(parts)), (look, parts)
+            assert parts[0][1] >= 0 and parts[-1][2] <= width, (look, parts)
+            assert [p[0] for p in parts][-2:] == ["dl-chip", "profile-btn"]
+            if person == "amy":
+                # Never cut: under 390 the bar has no room for it, and the meter is its little bar.
+                assert held["whole"] is (True if width >= 390 else None), look
+                assert not held["says"] and not held["counts"], look
+                meters += [p[1:] for p in parts if p[0] == "space-meter"]
+            else:
+                # The narrowest phone has room for the ring alone, the next for no count.
+                assert held["says"] == (look != _STANDS[0][0] and width >= 340), look
+                assert held["counts"] == (look == ".dl-chip.is-on" and width >= 360), look
+        # It neither moves nor changes its width as the control's state does.
+        assert all(m == pytest.approx(meters[0], abs=0.5) for m in meters), meters
     finally:
         capture.close(page)

@@ -291,9 +291,9 @@ def test_the_people_hang_from_one_line_on_both_screens() -> None:
 
 def test_a_film_that_falters_as_it_starts_is_still_starting_not_waiting_for_the_network() -> None:
     out = _run("faltersAtStart")
-    assert not [said for said in out["seen"] if "Waiting for the network" in said]
+    assert not [said for said in out["seen"] if "Waiting for the picture" in said]
     assert "is starting it" in out["seen"][-1]
-    assert "Waiting for the network" not in out["now"]
+    assert "Waiting for the picture" not in out["now"]
 
 
 def test_a_film_is_played_from_its_place_and_reported() -> None:
@@ -868,7 +868,7 @@ def test_a_browser_that_stops_short_of_the_end_has_ended() -> None:
 def test_a_film_that_waits_says_so_and_goes_on() -> None:
     out = _run("stalls")
     assert (out["state"], out["after"]) == ("buffering", "playing")
-    assert "Waiting for the network" in out["said"]
+    assert "Waiting for the picture" in out["said"]
 
 
 def test_a_film_that_stops_for_a_moment_shows_nothing_new_over_it() -> None:
@@ -879,7 +879,7 @@ def test_a_film_that_stops_for_a_moment_shows_nothing_new_over_it() -> None:
 
 def test_a_short_wait_is_a_pill_over_the_films_own_picture_and_goes_quietly_when_it_ends() -> None:
     out = _run("waits", "3000")
-    assert (out["pill"]["pill"], out["pill"]["says"]) == ("nw on", "Waiting for the network")
+    assert (out["pill"]["pill"], out["pill"]["says"]) == ("nw on", "Waiting for the picture")
     # The picture stays, held as it was, and nothing darkens it.
     assert out["pill"]["dim"] == "wl" and out["pill"]["frame"] == "on"
     assert out["back"]["pill"] == "nw" and "Back online" not in out["back"]["says"]
@@ -941,20 +941,25 @@ def test_the_wait_over_a_film_moves_only_what_a_weak_tv_draws_smoothly_and_still
             assert reduced.get(selector, {}).get(kind) == "none", (selector, kind)
 
 
-def test_a_long_wait_blames_mediaman_only_where_its_address_answered() -> None:
-    assert "mediaman isn’t answering yet" in _run("waitLine", "proxy")
-    down = _run("waitLine", "down")
-    assert "mediaman" not in down and "Trying again by itself." in down
+@pytest.mark.parametrize(
+    ("how", "lost"),
+    # mediaman's own crash, even in bare words, is an answer: it is reached.
+    [("proxy", "Can’t reach mediaman"), ("down", "Can’t reach mediaman"), ("crash", None)],
+)
+def test_a_wait_says_mediaman_is_out_of_reach_only_once_it_lasts(how: str, lost) -> None:
+    waits = "Waiting for the picture"
+    by_itself = " Trying again by itself."
+    assert _run("waitLine", how) == [waits + by_itself, (lost or waits) + by_itself]
 
 
 @pytest.mark.parametrize("how", ["ok", "click", "back"])
 def test_a_long_wait_offers_a_way_out_to_the_ready_screen_that_keeps_the_place(how: str) -> None:
     out = _run("waitStop", how, "held")
     # Half a minute in there is no way out yet, and Back does nothing.
-    assert "<button" not in out["early"]["html"] and "Waiting" in out["early"]["back"]
+    assert "<button" not in out["early"]["html"] and "Can’t reach" not in out["early"]["back"]
     assert ">Stop</button>" in out["long"]["html"] and out["long"]["held"] == "b0"
     assert not out["long"]["hidden"]
-    assert out["stopped"]["src"] is None and "Waiting for the network" in out["stopped"]["says"]
+    assert out["stopped"]["src"] is None and "is ready" in out["stopped"]["says"]
     assert out["stopped"]["place"] == "p1 120"
     # Once mediaman answers, it hears where the film got to, then that it stopped; nothing reloads.
     assert out["reports"][0]["state"] == "paused" and round(out["reports"][0]["position_s"]) == 120
@@ -969,8 +974,16 @@ def test_a_film_stopped_through_a_long_wait_is_not_picked_up_after_a_restart() -
 
 def test_a_server_that_does_not_answer_shows_only_where_nothing_plays() -> None:
     out = _run("lost")
-    assert "answering" not in out["whilePlaying"]
-    assert "answering" in out["stuck"] and "answering" in out["idle"]
+    assert "Can’t reach" not in out["whilePlaying"]
+    assert "Can’t reach" not in out["stuck"] and "Waiting for the picture" in out["stuck"]
+    # A restart leaves the screen as it was; the TV asks nothing beside its poll meanwhile.
+    assert "is ready" in out["short"] and "Can’t reach" not in out["short"] and out["asked"] == 0
+    # Whose network is at fault is not known, so nothing says it until two minutes have passed.
+    assert "Can’t reach mediaman" in out["idle"] and "Trying again by itself." in out["idle"]
+    assert "online" not in out["idle"] and "network" not in out["idle"]
+    assert "If this lasts, check that this TV is online." in out["long"]
+    assert "This TV is offline." in out["offline"]
+    assert "Can’t reach mediaman" in out["again"] and "online" not in out["again"]
     assert out["kept"] == {"mm-tv": "old"} and "is ready" in out["back"]
 
 
@@ -1253,17 +1266,13 @@ def test_a_file_plex_cannot_play_says_why_and_offers_no_try_again() -> None:
     assert "Try again" in _run("failsWith", "unreachable")
 
 
-def test_a_file_plex_has_under_another_title_says_so_on_the_tv_with_no_try_again() -> None:
-    said = _run("failsWith", "another_title")
-    assert "Wrong title in Plex" in said and "Try again" not in said
-    assert "An admin can put it right in Plex with Fix Match" in said
+@pytest.mark.parametrize("who", ["another_title", "another_title:admin"])
+def test_a_file_of_another_title_says_so_and_sends_nobody_to_put_it_right(who: str) -> None:
+    said = _run("failsWith", who)
+    assert "Wrong file" in said and "The file here is not this title." in said
+    assert "Fix Match" not in said and "Try again" not in said
     # No other screen would play it.
     assert "play here" not in said
-
-
-def test_an_admin_at_the_tv_is_told_what_to_do_about_a_wrong_title_themselves() -> None:
-    said = _run("failsWith", "another_title:admin")
-    assert "Put it right in Plex with Fix Match" in said and "An admin" not in said
 
 
 def _declared(selector: str) -> dict[str, str]:

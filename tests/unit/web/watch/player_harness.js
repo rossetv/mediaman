@@ -358,12 +358,21 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
   const replies = [{ ok: { stream_id: 's1', playlist: '/p1', quality: 'best' } }];
   /* `stop` set to [] leaves stops unanswered; `answer` answers the starts no reply is set for;
      `light` is what becomes of light requests: 'answered', 'gateway' by a proxy, or 'silent';
-     `lights` is what was asked with. */
-  const held = { stop: null, answer: null, light: 'answered', lights: [] };
+     `lights` counts them. */
+  const held = { stop: null, answer: null, light: 'answered', lights: 0 };
   const api = {
     // As the real one does on a page that stays: the poll asks when it comes due.
     poll: (ask) => () => ask(),
+    // Like the real one, it tells core/reach.js what became of a request.
     post(url, body, opts) {
+      const sent = api.answer(url, body, opts);
+      sent.then(() => win.MM.reach.answered(), (err) => {
+        if (err && /^(network_error|http_50[234])$/.test(err.error)) win.MM.reach.failed();
+        else if (err && err.status) win.MM.reach.answered();
+      });
+      return sent;
+    },
+    answer(url, body, opts) {
       const call = { url: url, body: body };
       calls.push(call);
       if (held.stopFails && /\/stop$/.test(url)) return Promise.reject({ status: 0 });
@@ -414,11 +423,6 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
 
   /* The other pages: what each address answers, or 'hangs'. */
   const pages = Object.assign({}, firstPages);
-  function fetchLight(opts) {
-    held.lights.push(opts);
-    if (held.light !== 'silent') return Promise.resolve({ status: held.light === 'gateway' ? 504 : 200 });
-    return new Promise((r, reject) => opts.signal.addEventListener('abort', () => reject(new Error('aborted'))));
-  }
   /* A subtitle's cues, each window's own unless `held.vtt` answers otherwise. */
   function fetchSubtitle(url) {
     calls.push({ url: url, vtt: true });
@@ -432,7 +436,6 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
     });
   }
   function fetchPage(url, opts) {
-    if (url === '/healthz') return fetchLight(opts);
     if (/\.vtt(\?|$)/.test(url)) return fetchSubtitle(url);
     if (/\/api\/watch\/ratings\//.test(url)) {
       held.kept = { url: url, method: opts.method, body: opts.body, keepalive: opts.keepalive };
@@ -621,6 +624,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
   const ctx = vm.createContext(win);
   if (elsewhere) elsewhere.setup(win);
   const run = (f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx, { filename: f });
+  require('../js/fake_reach')(win, () => { held.lights++; return held.light === 'silent' ? null : held.light !== 'gateway'; }, true);
   ['core/dom.js', 'ratings.js', 'watch/tracks.js', 'watch/another-copy.js'].concat(more, elsewhere ? elsewhere.scripts : []).forEach(run);
   if (elsewhere && elsewhere.ready) elsewhere.ready(win);
   run('player.js');
@@ -3112,9 +3116,9 @@ const scenarios = {
     const fail = failingLoads(h, error);
     p.held.light = 'gateway';
     const out = {};
-    await failFor(p, 55000, fail);
+    await failFor(p, 45000, fail);
     out.before = messageState(p);
-    await failFor(p, 10000, fail);
+    await failFor(p, 55000, fail);
     out.message = messageState(p);
     out.mode = p.video.webkitPresentationMode;
     out.notice = !gone(p.q('[data-lost]'));
@@ -3124,10 +3128,7 @@ const scenarios = {
     out.triesUnderMessage = h.loads.length - loads;
     press(p.q('[data-retry]'));
     out.again = { loads: h.loads.length - loads, message: messageState(p) };
-    fail();
-    p.tick(400);
-    out.again.notice = !!noticeOf(p);
-    await failFor(p, 65000, fail);
+    await failFor(p, 5000, fail);
     out.messageAgain = messageState(p);
     loads = h.loads.length;
     p.online();
@@ -3139,23 +3140,36 @@ const scenarios = {
     return out;
   },
 
-  /* A drop that lasts while enough was loaded to play on. */
-  async dropped_playing_on(p) {
+  /* mediaman answers nothing for *seconds*, over a film with enough loaded to play on ('full') or
+     one that runs dry ('dry'); then it does again. */
+  async gap(p) {
+    const [seconds, loaded] = p.win.serverPlays.split(' ');
     await streamPlays(p, 100);
     playOn(p, 5);
     const h = p.hlsList[0];
-    const error = () => loadError('fragLoadError', 0);
-    // The whole connection drops: the server's light request goes unanswered too.
-    p.held.light = 'silent';
+    const error = () => loadError('fragLoadError', 502);
+    p.held.light = 'gateway';
+    if (loaded === 'dry') { p.video.readyState = 2; fire(p.video, 'waiting'); }
     h.emit('hlsError', error());
     const fail = failingLoads(h, error);
-    for (let i = 0; i < 90; i++) { playOn(p, 1); p.tick(1000); fail(); }
-    const playing = messageState(p);
-    fire(p.video, 'waiting');
-    await failFor(p, 50000, fail);
-    const waiting = messageState(p);
-    await failFor(p, 15000, fail);
-    return { playing: playing, waiting: waiting, late: !!messageState(p), starts: p.starts().length };
+    const said = [];
+    for (let i = 0; i < +seconds; i++) {
+      if (loaded === 'full') playOn(p, 1);
+      p.tick(1000);
+      fail();
+      await settle();
+      const words = (messageState(p) || {}).text || noticeOf(p);
+      if (words && !said.includes(words)) said.push(words);
+    }
+    const at = p.video.currentTime;
+    const loads = h.loads.length;
+    p.held.light = 'answered';
+    await pass(p, 8000);
+    const out = { said: said, tried: h.loads.length > loads, message: messageState(p) };
+    h.emit('hlsFragLoaded');
+    out.heard = !p.win.MM.reach.gap();
+    await pass(p, 1000);
+    return Object.assign(out, { notice: noticeOf(p), starts: p.starts().length, stayed: p.video.currentTime === at, paused: p.video.paused });
   },
 
   /* The person leaves while the picture plays on from what is buffered, the connection gone. */
@@ -3198,6 +3212,7 @@ const scenarios = {
     playOn(p, 5);
     const down = { err: p.win.serverPlays === 'gateway' ? { error: 'http_502', status: 502 } : NET.err };
     p.held.answer = () => down;
+    p.held.light = 'gateway';
     p.hlsList[0].emit('hlsError', loadError('fragLoadError', 410, { error: 'gone' }));
     await settle();
     p.tick(400);
@@ -3206,14 +3221,16 @@ const scenarios = {
     out.tries = p.starts().length - 1;
     out.waiting = messageState(p);
     p.held.answer = () => answer('1080p-8000');
+    p.held.light = 'answered';
     for (let i = 0; i < 20; i++) { p.tick(500); await settle(); }
     out.at = p.hlsList[p.hlsList.length - 1].config.startPosition;
     await streamPlays(p, 105);
     out.back = { message: messageState(p), notice: !gone(p.q('[data-lost]')), quality: p.storage['mediaman.watch.quality'] || null, toasts: p.toasts.length };
     playOn(p, 5);
     p.held.answer = () => down;
+    p.held.light = 'gateway';
     p.hlsList[p.hlsList.length - 1].emit('hlsError', loadError('fragLoadError', 410, { error: 'gone' }));
-    for (let i = 0; i < 140; i++) { await settle(); p.tick(500); }
+    for (let i = 0; i < 200; i++) { await settle(); p.tick(500); }
     await settle();
     out.late = messageState(p);
     out.frame = holdState(p).shown;
@@ -3239,7 +3256,7 @@ const scenarios = {
     h.emit('hlsError', loadError('fragLoadError', 0));
     const fail = failingLoads(h, () => loadError('fragLoadError', 0));
     const way = p.win.serverPlays;
-    if (way === 'message') await failFor(p, 65000, fail);
+    if (way === 'message') await failFor(p, 100000, fail);
     if (way === 'under way') p.tick(1000);
     p.sleep(HOURS);
     p.held.light = 'answered';
@@ -3264,11 +3281,13 @@ const scenarios = {
     const good = p.pages['/watch/play/502'];
     await streamPlays(p, 100);
     p.pages['/watch/play/502'] = 'offline';
+    p.held.light = 'gateway';
     click(p.q('[data-next-btn]'));
-    for (let i = 0; i < 130; i++) { await settle(); p.tick(500); }
+    for (let i = 0; i < 200; i++) { await settle(); p.tick(500); }
     p.sleep(3 * 60 * 60 * 1000);
     p.pages['/watch/play/502'] = good;
     p.held.answer = () => answer('1080p-8000');
+    p.held.light = 'answered';
     p.online();
     for (let i = 0; i < 4; i++) { await settle(); p.tick(500); }
     const out = { starts: p.starts().length, message: messageState(p) };
@@ -3284,17 +3303,19 @@ const scenarios = {
     const out = {};
     await streamPlays(p, 100);
     p.pages['/watch/play/502'] = 'offline';
+    p.held.light = 'gateway';
     click(p.q('[data-next-btn]'));
     await settle();
     p.tick(400);
     out.first = { message: messageState(p), notice: !gone(p.q('[data-lost]')), held: holdState(p).shown };
     if (p.win.serverPlays === 'long') {
-      for (let i = 0; i < 130; i++) { p.tick(500); await settle(); }
+      for (let i = 0; i < 200; i++) { p.tick(500); await settle(); }
       out.late = messageState(p);
       out.subtitle = p.q('.player-subtitle').textContent;
     }
     out.asked = asked();
     p.pages['/watch/play/502'] = good;
+    p.held.light = 'answered';
     p.replies.push(answer('1080p-8000'));
     if (p.win.serverPlays === 'long') p.online();
     for (let i = 0; i < 4; i++) { await settle(); p.tick(500); }
@@ -3341,12 +3362,13 @@ const scenarios = {
   async next_unknown_dropped(p) {
     const found = p.pages['/found'];
     p.pages['/watch/play/1'] = 'offline';
+    p.held.light = 'gateway';
     await streamPlays(p, 0);
     endsNow(p);
     await settle();
     p.tick(400);
     const out = { first: messageState(p), notice: !gone(p.q('[data-lost]')) };
-    for (let i = 0; i < 130; i++) { p.tick(500); await settle(); }
+    for (let i = 0; i < 200; i++) { p.tick(500); await settle(); }
     out.late = messageState(p);
     p.pages['/watch/play/1'] = found;
     p.online();
@@ -3495,13 +3517,6 @@ const scenarios = {
     return { notice: noticeOf(p), starts: p.starts().length };
   },
 
-  async light_request(p) {
-    await streamPlays(p, 100);
-    p.hlsList[0].emit('hlsError', Object.assign(loadError('fragLoadTimeOut'), { response: undefined }));
-    await settle();
-    return p.held.lights.map((o) => o.credentials);
-  },
-
   /* A wait that outlasts a refusal, or a drop, after a seek: nothing more comes, and nothing is said. */
   async seek_then_silent(p) {
     await streamPlays(p, 100);
@@ -3538,23 +3553,18 @@ const scenarios = {
     p.video.readyState = 2;
     fire(p.video, 'waiting');
     h.emit('hlsError', error());
-    await failFor(p, 65000, failingLoads(h, error));
+    await failFor(p, 100000, failingLoads(h, error));
     const out = { message: messageState(p) };
-    let asked = p.held.lights.length;
-    await pass(p, 91000);
-    out.asked = p.held.lights.length - asked;
     const loads = h.loads.length;
-    if (way === 'hidden') doc.visibilityState = 'hidden';
+    const seen = (on) => { doc.hidden = !on; doc.visibilityState = on ? 'visible' : 'hidden'; fire(doc, 'visibilitychange'); };
+    if (way === 'hidden') seen(false);
     if (way === 'left') p.leave();
-    if (way === 'again') press(p.q('[data-retry]'));
     if (way === 'asleep') p.sleep(3 * 3600000);
     p.held.light = 'answered';
-    asked = p.held.lights.length;
     await pass(p, 40000);
     out.then = { tried: h.loads.length - loads, message: messageState(p) };
-    out.askedThen = p.held.lights.length - asked;
     if (way !== 'hidden') return out;
-    doc.visibilityState = 'visible';
+    seen(true);
     await pass(p, 40000);
     out.seen = { tried: h.loads.length - loads, message: messageState(p) };
     return out;
@@ -3571,7 +3581,8 @@ const scenarios = {
     p.video.readyState = 2;
     fire(p.video, 'waiting');
     h.emit('hlsError', error());
-    await failFor(p, 65000, fail);
+    await failFor(p, 100000, fail);
+    const out = { gone: messageState(p) };
     p.held.light = 'answered';
     /* How often the message comes up anew in this long. */
     const comesUp = async (ms) => {
@@ -3601,7 +3612,6 @@ const scenarios = {
       }
       return times;
     };
-    const out = {};
     if (p.win.serverPlays === 'plays between') {
       out.before = await comesUp(100000);
       p.online();
@@ -3613,16 +3623,14 @@ const scenarios = {
       await failFor(p, 65000, fail);
       out.dropped = messageState(p);
     }
-    // A card that the video stopped loading stays up through the rounds: they are its loads.
-    const rounds = out.dropped && out.dropped.text === 'The video stopped loading.' ? resumes : comesUp;
-    Object.assign(out, { rounds: await rounds(600000), message: messageState(p) });
-    const asked = p.held.lights.length;
+    // The card stays up through the rounds: they are its loads.
+    Object.assign(out, { rounds: await resumes(600000), message: messageState(p) });
     const loads = h.loads.length;
-    out.later = [await comesUp(300000), p.held.lights.length - asked, h.loads.length - loads];
+    out.later = [await comesUp(300000), h.loads.length - loads];
     press(p.q('[data-retry]'));
     await settle();
     out.pressed = { tried: h.loads.length - loads, message: messageState(p) };
-    out.after = await comesUp(600000);
+    out.after = await resumes(600000);
     return out;
   },
 
@@ -3645,7 +3653,7 @@ const scenarios = {
     const before = tries();
     /* What says the start takes too long lets it go on. */
     const ended = () => { const m = messageState(p); return m && m.text !== START_SLOW ? m : null; };
-    for (let t = 14; t < 110 && !ended(); t++) {
+    for (let t = 14; t < 118 && !ended(); t++) {
       await pass(p, 1000);
       out.at = t;
       if (t === 40) out.tooLong = messageState(p);
@@ -3981,7 +3989,7 @@ const scenarios = {
         p.held.light = 'gateway';
         fire(p.video, 'waiting');
         h.emit('hlsError', segmentLost());
-        await failFor(p, 65000, failingLoads(h, segmentLost));
+        await failFor(p, 100000, failingLoads(h, segmentLost));
         press(p.q('[data-retry]'));
         gone();
       },
@@ -4039,10 +4047,10 @@ const scenarios = {
       async 'next by itself'() { endsNow(p); await later(); },
       async 'next by itself, online after a drop'() {
         await unreached();
-        await failFor(p, 70000, () => {});
+        await failFor(p, 100000, () => {});
         /* Found out of reach a second time, it is still one episode that began by itself. */
         p.online();
-        await failFor(p, 70000, () => {});
+        await failFor(p, 100000, () => {});
         if (p.sitting().count !== 1 || !messageState(p)) throw new Error('counted ' + p.sitting().count);
         p.pages['/watch/play/502'] = nextPage;
         p.online();
@@ -4053,7 +4061,7 @@ const scenarios = {
         p.pages['/watch/play/502'] = 'offline';
         press(p.q('[data-next-btn]'));
         pressedAt = p.win.Date.now();
-        await failFor(p, 70000, () => {});
+        await failFor(p, 100000, () => {});
         p.pages['/watch/play/502'] = nextPage;
         p.online();
       },
@@ -4147,7 +4155,7 @@ const scenarios = {
     if (way === 'lost') {
       p.hlsList[0].emit('hlsError', loadError('fragLoadError', 0));
       const fail = failingLoads(h, () => loadError('fragLoadError', 0));
-      await failFor(p, 65000, fail);
+      await failFor(p, 100000, fail);
       out.message = messageState(p);
       const loads = h.loads.length;
       p.online();
@@ -4259,7 +4267,7 @@ const scenarios = {
     const fail = failingLoads(h, lose);
     await failFor(p, 50000, fail);
     const out = { starts: p.starts().length, early: messageState(p) };
-    await failFor(p, 10000, fail);
+    await failFor(p, 50000, fail);
     return Object.assign(out, { message: messageState(p) });
   },
 
@@ -4344,7 +4352,7 @@ const scenarios = {
     p.replies.push(NET, { ok: new Promise((r, j) => { hung.reply = r; hung.fail = j; }) });
     p.hlsList[0].emit('hlsError', loadError('fragLoadError', 410, { error: 'gone' }));
     await settle();
-    for (let i = 0; i < (way === 'early' ? 20 : 130); i++) { p.tick(500); await settle(); }
+    for (let i = 0; i < (way === 'early' ? 20 : 220); i++) { p.tick(500); await settle(); }
     const out = { message: messageState(p) };
     const starts = p.starts().length;
     p.replies.push(answer('1080p-8000'));
@@ -5921,11 +5929,12 @@ const scenarios = {
     const out = {};
     await streamPlays(p, 0);
     p.pages['/watch/play/502'] = { offline: 'offline', hangs: 'hangs', refused: { status: 502, html: '<p>Bad gateway</p>' }, unopened: { html: '<p>Not here</p>' }, plex_down: { html: '<div id="watch-page" data-plex-unavailable></div>' } }[p.win.serverPlays];
+    if (/offline|hangs|refused/.test(p.win.serverPlays)) p.held.light = 'gateway';
     p.video.webkitPresentationMode = 'fullscreen';
     p.video.webkitSetPresentationMode = (m) => { p.video.webkitPresentationMode = m; };
     endsNow(p);
     p.tick(10000);
-    for (let i = 0; i < 200 && !message(); i++) { await settle(); p.tick(500); }
+    for (let i = 0; i < 300 && !message(); i++) { await settle(); p.tick(500); }
     await settle();
     out.message = message();
     out.text = p.q('[data-message-text]').textContent;
@@ -5934,6 +5943,7 @@ const scenarios = {
     out.href = p.win.location.href;
     out.goesOn = p.sitting().goes_on;
     p.pages['/watch/play/502'] = good;
+    p.held.light = 'answered';
     const starts = p.starts().length;
     p.replies.push(answer('1080p-8000'));
     press(p.q('[data-retry]'));
@@ -5965,10 +5975,12 @@ const scenarios = {
     await streamPlays(p, 100);
     const went = p.pages['/watch/play/502'];
     p.pages['/watch/play/502'] = 'offline';
+    p.held.light = 'gateway';
     click(p.q('[data-next-btn]'));
     out.asked = look();
-    for (let i = 0; i < 130; i++) { await settle(); p.tick(500); }
+    for (let i = 0; i < 200; i++) { await settle(); p.tick(500); }
     out.unreached = look();
+    p.held.light = 'answered';
     p.pages['/watch/play/502'] = went;
     click(p.q('[data-next-btn]'));
     p.leave();
@@ -6949,9 +6961,85 @@ const scenarios = {
   /* Whether the button is there, and what the sheet lists. */
   /* The start each way of the browser's own asks of the server from here. */
   async away_cast_ask(p) {
+    p.elsewhere.languages = true;
+    p.held.tracks = { remembered: false, defaults: { audio_lang: null, subtitle_lang: null } };
+    p.held.trackAnswer = { audio: '61', subtitle: '71', remembered: true };
     await streamPlays(p, 30);
-    await castPlays(p);
+    const way = await castPlays(p);
+    mediaPlays(way.media, 200);
+    await settle();
+    await pickTrack(p, '[data-subtitle="71"]');
+    p.tick(800);
+    await settle();
     return p.elsewhere.sent.filter((s) => /cast\/stream$/.test(s.post)).map((s) => s.body);
+  },
+  /* A Chromecast given the text subtitles as tracks, and one then picked. */
+  async away_cast_text(p) {
+    const drawn = { text_subtitles: ['71', '72'], text_subtitles_windowed: [], subtitle_vtt: null, subtitle_burned: false };
+    p.held.tracks = { remembered: false, defaults: { audio_lang: null, subtitle_lang: null } };
+    p.held.trackAnswer = { audio: '61', subtitle: '71', remembered: true };
+    await streamPlays(p, 30);
+    p.elsewhere.castFails.push(() => Promise.resolve(Object.assign({ stream_id: 'cx', url: '/api/cast/Tx/index.m3u8', duration_s: 3000, quality: 'auto' }, TRACKS, drawn)));
+    const way = await castPlays(p, true);
+    const shown = [];
+    way.play.retrack = (id) => { shown.push(id); return Promise.resolve(); };
+    mediaPlays(way.media, 200);
+    await settle();
+    await pickTrack(p, '[data-subtitle="71"]');
+    p.tick(800);
+    await settle();
+    const out = { given: [way.stream.text_subtitles, way.stream.text_subtitles_windowed, way.stream.subtitle_tracks.length], shown: shown,
+      starts: p.elsewhere.starts().length, loads: way.loads.length, kept: [way.kept.subtitle, way.kept.given.subtitle], said: p.toasts.map((t) => t.text) };
+    // The TV takes another stream than the one asked for, then this page is left.
+    way.play.load = (stream) => { stream.stream_id = 'burned'; return Promise.resolve(); };
+    way.play.retrack = () => null;
+    p.elsewhere.languages = true;
+    p.held.trackAnswer = { audio: '61', subtitle: '72', remembered: true };
+    await pickTrack(p, '[data-subtitle="72"]');
+    p.tick(800);
+    await settle();
+    p.held.trackAnswer = { audio: '62', subtitle: '72', remembered: true };
+    await pickTrack(p, '[data-audio="62"]');
+    p.tick(800);
+    await settle();
+    out.stopped = p.beacons.map((b) => b.url).filter((url) => /stop$/.test(url)).pop();
+    return out;
+  },
+  /* A subtitle picked, and saved only once a Chromecast is starting. */
+  async away_track_saved_while_starting(p) {
+    p.held.tracks = { remembered: false, defaults: { audio_lang: null, subtitle_lang: null } };
+    p.replies[0] = answer('best', TRACKS);
+    p.held.put = 'later';
+    await streamPlays(p, 30);
+    await pickTrack(p, '[data-subtitle="71"]');
+    const starts = () => p.calls.filter((c) => /\/api\/watch\/stream$/.test(c.url)).length;
+    const before = starts();
+    p.elsewhere.castFails.push(() => new Promise(() => {}));
+    const way = castWay(true);
+    p.win.MM.playOn.register(way);
+    await openSheet(p);
+    await pickRow(p, 'cast');
+    p.held.release();
+    await settle();
+    return { again: starts() - before, away: p.root.classList.contains('is-away') };
+  },
+  /* The player's own sheet while casting: the TV says which subtitles are its tracks, once it has
+     been told what the title has. */
+  async away_cast_sheet(p) {
+    p.held.tracks = { remembered: false, defaults: { audio_lang: null, subtitle_lang: null } };
+    p.replies[0] = answer('best', TRACKS);
+    await streamPlays(p, 30);
+    p.elsewhere.languages = true;
+    const way = castWay(true);
+    way.play.tracked = () => ({ text_subtitles: way.kept ? ['71', '72'] : [], subtitle_burned: !way.kept });
+    p.win.MM.playOn.register(way);
+    await openSheet(p);
+    await pickRow(p, 'cast');
+    mediaPlays(way.media, way.stream.position_s);
+    await settle();
+    click(p.q('[data-tracks]').querySelector('[data-av-btn]'));
+    await settle();
+    return chooserState(p).foot;
   },
   async away_air_ask(p) {
     await streamPlays(p, 30);
@@ -9538,27 +9626,6 @@ Object.assign(scenarios, {
     return out;
   },
 
-  /* The segments fail and so does every light request, at once (a proxy's 504) or unanswered:
-     when each light request went out, until the message comes. */
-  async segments_light_gone(p) {
-    await streamPlays(p, 100);
-    playOn(p, 5);
-    const h = p.hlsList[0];
-    const error = () => loadError('fragLoadError', 0);
-    p.held.light = p.win.serverPlays;
-    fire(p.video, 'waiting');
-    h.emit('hlsError', error());
-    const fail = failingLoads(h, error);
-    const asked = [];
-    let seen = p.held.lights.length;
-    for (let t = 100; t <= 59000; t += 100) {
-      p.tick(100);
-      fail();
-      await settle();
-      for (; seen < p.held.lights.length; seen++) asked.push(t);
-    }
-    return asked;
-  },
 });
 
 /* Web Audio, counting each context the page makes: the server levels the sound, never the page. */

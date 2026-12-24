@@ -159,7 +159,9 @@ _INVALID_GROUP_RE = re.compile(r"^([se]\d+|[0-9a-f]{8})$", _I)
 GROUP_NOISE_RE = re.compile(
     r"(-(RP|1|NZBGeek|Obfuscated|Obfuscation|Scrambled|sample|Pre|postbot|xpost|Rakuv[a-z0-9]*"
     r"|WhiteRev|BUYMORE|AsRequested|AlternativeToRequested|GEROV|Z0iDS3N|Chamele0n|4P|4Planet"
-    r"|AlteZachen|RePACKPOST))+$",
+    r"|AlteZachen|RePACKPOST)|[-._ ]REPOST|\.(?:mkv|mp4|avi|nzb)|[ ._]?\([1-9]\)"
+    # Site tags by name: any other bracket may say PROPER or a language.
+    r"|[ ._]?\[(?:rarbg|rartv|ettv|eztv[a-z.]*|TGx)\])+$",
     _I,
 )
 _EXCEPTION_GROUP_RE = re.compile(

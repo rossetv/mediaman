@@ -66,7 +66,8 @@ class WatchApp:
     def get_json(self, path: str, *, who: str | None = None) -> Any:
         status, body = self.get(path, who=who)
         if status != 200:
-            raise StateError(f"GET {path}: {status} {body.decode(errors='replace')[:500]}")
+            # The end of it: a traceback's cause is its last line.
+            raise StateError(f"GET {path}: {status} {body.decode(errors='replace')[-3000:]}")
         return json.loads(body)
 
     def _call(self, path: str, **params: object) -> dict[str, Any]:
@@ -102,6 +103,17 @@ class WatchApp:
         """Have Plex report *user* playing *title* (a film, or ``<show> · Season N``), beside
         anything already playing; ``play("")`` stops everything."""
         self._call("/_watch/play", title=title, user=user)
+
+    def add_season(self, show: str) -> None:
+        """One more season of *show*, which no page is told of."""
+        self._call("/_watch/season", show=show)
+
+    def hold_reading(self) -> None:
+        """Hold the next reading of the disks until ``release_reading``."""
+        self._call("/_watch/hold_reading")
+
+    def release_reading(self) -> None:
+        self._call("/_watch/release_reading")
 
     def stop_link(self, email: str, what: str = "weekly") -> str:
         """The address that a mail to *email* ends with, which stops the mails of *what*."""

@@ -1,21 +1,10 @@
 /* Quality & Files: finished downloads. */
 
-.stxl-map dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; font-size: calc(14rem / 17); line-height: 1.4; }
-.stxl-map dt { color: var(--t3); }
-.stxl-map dd { overflow-wrap: anywhere; }
-.stxl-map .conn-dot { margin-left: 8px; vertical-align: 1px; }
-.stxl-bad, .stxl-unread { margin-top: 8px; font-size: calc(13rem / 17); line-height: 1.4; color: var(--danger-text); }
-.stxl-unread { color: var(--g-warning-text); }
-.setg-pg .btn.stxl-del { margin-right: -10px; background: none; color: var(--t3); }
 .stxl-err { padding: 8px 0 10px; font-size: calc(13rem / 17); line-height: 1.4; color: var(--danger-text); overflow-wrap: anywhere; }
 .stxl-mapf__a { display: flex; justify-content: flex-end; margin-top: 14px; }
 .stxl-mapf .stxl-err { padding-bottom: 0; }
 .setg-pg .stxl-mapf .inp { min-height: 40px; }
-.stxl-act { margin-top: 14px; }
 
-@media (hover: hover) {
-  .setg-pg .btn.stxl-del:hover { color: var(--t1); background: var(--s3); }
-}
 @media (max-width: 699.98px), (pointer: coarse) {
   .setg-pg .stxl-mapf .inp { min-height: 44px; font-size: max(16px, calc(16rem / 17)); }
 }

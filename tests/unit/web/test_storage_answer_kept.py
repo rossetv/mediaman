@@ -1,14 +1,25 @@
-"""The storage figures every page asks for: kept a while, and never held by a slow disk."""
+"""The storage figures every page asks for: kept, given at once, and read anew aside."""
 
 from __future__ import annotations
 
+import contextlib
 import threading
+import time
+import tracemalloc
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+import mediaman
 from mediaman.web.routes import dashboard
 from mediaman.web.routes.dashboard import _one_read
-from tests.helpers.factories import insert_media_item, insert_settings
+from mediaman.web.routes.dashboard._data import Reading
+from tests.helpers.factories import insert_audit_log, insert_media_item, insert_settings
+
+URL = "/api/dashboard/stats"
 
 
 @pytest.fixture
@@ -19,70 +30,239 @@ def clock(monkeypatch):
 
 
 @pytest.fixture
-def ask(app_factory, authed_client, conn, db_path, monkeypatch):
-    """Asks for the figures; ``ask.reads`` counts the readings, whose number is the answer."""
-    reads = []
+def disks(app_factory, authed_client, conn, db_path, monkeypatch):
+    """The page's asks for the figures. ``answer`` is the number of the reading it shows, whether
+    a newer one is under way and whether it lacks the asker's last press; ``go`` cleared, every
+    reading hangs; ``fails`` set, it raises."""
+    reads: list[int] = []
+    go = threading.Event()
+    go.set()
+    state = SimpleNamespace(reads=reads, go=go, fails=False)
 
-    def read(_conn, _key):
-        reads.append(1)
-        return {"n": len(reads)}
+    def read(_conn, _key) -> Reading:
+        mine = len(reads) + 1
+        reads.append(mine)
+        assert go.wait(10)
+        if state.fails:
+            raise OSError("gone")
+        return Reading({"n": mine}, None, (frozenset(), frozenset()))
 
-    monkeypatch.setattr(dashboard, "space_stats", read)
+    monkeypatch.setattr(dashboard, "space_reading", read)
     app = app_factory(dashboard.router, conn=conn, state_extras={"db_path": str(db_path)})
     client = authed_client(app, conn)
 
-    def get():
-        return client.get("/api/dashboard/stats").json()["n"]
+    def answer():
+        got = client.get(URL)
+        body = got.json()
+        return (body["n"], body["reading"], body["outdated"]) if got.is_success else got.status_code
 
-    return get
+    def ended():
+        kept = app.state.storage_answer
+        with kept._changed:
+            assert kept._changed.wait_for(lambda: kept._began is None, 10)
+
+    state.answer, state.ended = answer, ended
+    state.reclaimable = lambda: client.get("/api/dashboard/reclaimable")
+    yield state
+    go.set()
+    if hasattr(app.state, "storage_answer"):
+        ended()
 
 
-def test_the_figures_are_read_once_in_half_a_minute(ask, clock):
-    answers = [ask(), ask()]
+def test_asks_of_a_reading_that_hangs_hold_nothing_each_and_one_waiting_still_gets_its_own(
+    monkeypatch,
+):
+    go = threading.Event()
+    plays = iter(["a film", "a show"])
+
+    def read() -> tuple[str, frozenset[str], str]:
+        assert go.wait(10)
+        playing = next(plays)
+        return "now", frozenset([playing]), playing
+
+    kept: _one_read.KeptRead[str, str] = _one_read.KeptRead(lambda answer: answer)
+
+    def ask(mark: str = "now", playing: str | None = None):
+        # what plays is a new object at each ask, as it is from a page's
+        what = None if playing is None else frozenset([playing])
+        return kept.get(mark, lambda _mark: True, read, plays=what)
+
+    def joined() -> bool:
+        with kept._changed:  # free only once the asker waits
+            return kept._next is not None
+
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(ask)
+        while not kept._began and not first.done():
+            time.sleep(0.001)
+        waiting = pool.submit(ask, playing="a show")
+        while not joined() and not waiting.done():
+            time.sleep(0.001)
+        monkeypatch.setattr(_one_read, "WAIT_S", 0)
+        tracemalloc.start()
+        before = tracemalloc.get_traced_memory()[0]
+        for n in range(3000):
+            with contextlib.suppress(TimeoutError):
+                # marks that move on meanwhile, and the figures' asks among the lists'
+                ask(f"mark {n}", ("a show", None)[n % 2])
+        with contextlib.suppress(TimeoutError):
+            ask()  # a figures ask last, with nothing playing and the mark of the reading
+        grown = tracemalloc.get_traced_memory()[0] - before
+        tracemalloc.stop()
+        go.set()
+
+        assert waiting.result(10)[0] == "a show"
+    assert grown < 100_000
+
+
+def test_a_list_is_told_apart_from_a_failed_reading_while_one_is_under_way(disks, monkeypatch):
+    monkeypatch.setattr(_one_read, "WAIT_S", 0.01)
+    disks.go.clear()
+    under_way = disks.reclaimable()
+    disks.fails = True
+    monkeypatch.setattr(_one_read, "WAIT_S", 5.0)
+    disks.go.set()
+    disks.ended()
+    failed = disks.reclaimable()
+
+    assert under_way.json()["detail"] == {"reading": True}
+    assert failed.status_code == 503 and isinstance(failed.json()["detail"], str)
+
+
+def _me(conn) -> str:
+    return conn.execute("SELECT username FROM admin_users").fetchone()[0]
+
+
+def test_kept_figures_are_given_at_once_while_one_new_reading_is_made_aside(
+    disks, clock, conn, monkeypatch
+):
+    monkeypatch.setattr(_one_read, "HOLD_S", float("inf"))  # which no wait takes: it would raise
+    assert disks.answer() == (1, False, False)
     clock[0] += 29
-    answers.append(ask())
+    assert disks.answer() == (1, False, False)
+    disks.go.clear()
     clock[0] += 2
-    assert [*answers, ask()] == [1, 1, 1, 2]
+    assert [disks.answer() for _ in range(3)] == [(1, True, False)] * 3
+    insert_audit_log(conn, action="evicted")
+    conn.commit()
+    assert disks.answer() == (1, True, False)
+    disks.go.set()
+    disks.ended()
+    # the line came while the second was read, so a third was read for it
+    assert (disks.answer(), len(disks.reads)) == ((3, False, False), 3)
 
 
-def test_a_title_that_came_or_went_and_a_changed_setting_are_read_at_once(ask, clock, conn):
+@pytest.mark.parametrize("press", ["delete", "setting"])
+def test_figures_asked_for_after_ones_own_press_show_it(disks, clock, conn, monkeypatch, press):
+    monkeypatch.setattr(_one_read, "HOLD_S", 10.0)
     insert_media_item(conn, id="a-film", file_size_bytes=5)
     conn.commit()
-    answers = [ask()]
-    insert_media_item(conn, id="another", file_size_bytes=5)
-    conn.commit()
-    answers.append(ask())
-    conn.execute("DELETE FROM media_items WHERE id = 'another'")
-    conn.commit()
-    answers.append(ask())
-    insert_settings(conn, keep_free_gb="30")
-    answers.append(ask())
-    insert_settings(conn, disk_thresholds='{"1": {"path": "/media/films"}}')
-    answers.append(ask())
-    assert answers == [1, 2, 3, 4, 5]
+    disks.answer()
+    if press == "delete":
+        conn.execute("DELETE FROM media_items WHERE id = 'a-film'")
+        insert_audit_log(conn, media_item_id="a-film", action="deleted", actor=_me(conn))
+        conn.commit()
+    else:
+        insert_settings(conn, keep_free_gb="30")
+    assert disks.answer() == (2, False, False)
 
 
-def test_a_disk_that_hangs_holds_nobody_and_is_read_by_one_alone(clock, monkeypatch):
+def test_a_press_that_no_reading_shows_in_time_is_told_as_missing_to_its_maker_alone(
+    disks, clock, conn, monkeypatch
+):
     monkeypatch.setattr(_one_read, "HOLD_S", 0.01)
-    release, reads = threading.Event(), []
-
-    def hangs():
-        reads.append(1)
-        release.wait(5)
-        return "new"
-
-    kept = _one_read.KeptRead[str]()
-    assert kept.get("key", lambda: "old", hangs) == "old"
-    clock[0] += 60
-    try:
-        assert [kept.get("key", hangs, hangs) for _ in range(3)] == ["old"] * 3
-        assert len(reads) == 1
-    finally:
-        release.set()
+    disks.answer()
+    disks.go.clear()
+    insert_audit_log(conn, action="kept", actor="somebody-else")
+    conn.commit()
+    assert disks.answer() == (1, True, False)
+    insert_audit_log(conn, action="sec:login.success", actor=_me(conn))
+    conn.commit()
+    assert disks.answer() == (1, True, False)
+    insert_audit_log(conn, action="kept", actor=_me(conn))
+    conn.commit()
+    assert disks.answer() == (1, True, True)
 
 
-def test_an_answer_long_past_is_not_told_as_the_last_one(clock):
-    kept = _one_read.KeptRead[str]()
-    kept.get("key", lambda: "old", lambda: "old")
+def test_the_first_figures_are_waited_for_only_so_long_and_come_by_themselves(
+    disks, clock, monkeypatch
+):
+    monkeypatch.setattr(_one_read, "WAIT_S", 0.01)
+    disks.go.clear()
+    assert [disks.answer(), disks.answer()] == [503, 503]
+    disks.go.set()
+    disks.ended()
+    assert (disks.answer(), len(disks.reads)) == ((1, False, False), 1)
+
+
+@pytest.mark.parametrize("fault", ["hangs", "fails"])
+def test_figures_no_reading_renews_are_told_for_a_minute_and_then_no_more(disks, clock, fault):
+    disks.answer()
     clock[0] += 3600
-    assert kept.get("key", lambda: "new", lambda: "aside") == "new"
+    if fault == "hangs":
+        disks.go.clear()
+    else:
+        disks.fails = True
+    assert disks.answer()[0] == 1
+    clock[0] += 59
+    assert disks.answer()[0] == 1
+    clock[0] += 1
+    assert disks.answer() == 503
+    disks.fails = False
+    disks.go.set()
+    disks.ended()
+    # Not the last reading begun: the answer may start another aside.
+    assert disks.answer()[0] > 1
+
+
+def test_a_failure_long_past_does_not_take_the_kept_figures_from_the_next_who_asks(disks, clock):
+    disks.answer()
+    clock[0] += 60
+    disks.fails = True
+    disks.answer()
+    disks.ended()
+    disks.fails = False
+    disks.go.clear()
+    clock[0] += 600
+    assert disks.answer() == (1, True, False)
+
+
+def test_figures_older_than_an_hour_are_told_as_outdated(disks, clock):
+    disks.answer()
+    disks.go.clear()
+    clock[0] += 3599
+    assert disks.answer() == (1, True, False)
+    clock[0] += 1
+    assert disks.answer() == (1, True, True)
+
+
+def test_the_next_day_is_read_for_at_once(disks, conn, monkeypatch):
+    monkeypatch.setattr(_one_read, "HOLD_S", 10.0)
+    now = [datetime(2026, 6, 1, 23, 59, 50, tzinfo=UTC)]
+    monkeypatch.setattr(dashboard, "now_utc", lambda: now[0])
+    insert_settings(conn, scan_timezone="UTC")
+    disks.answer()
+    now[0] += timedelta(seconds=20)
+    assert disks.answer() == (2, False, False)
+
+
+def test_more_allowed_by_another_admin_is_waited_for_by_all(disks, conn, monkeypatch):
+    monkeypatch.setattr(_one_read, "HOLD_S", 10.0)
+    disks.answer()
+    insert_audit_log(conn, action="eviction_allowed", actor="somebody-else")
+    conn.commit()
+    assert disks.answer() == (2, False, False)
+
+
+def test_nothing_but_what_is_shown_can_reach_the_kept_reading():
+    src = Path(mediaman.__file__).parent
+    names = ("storage_answer", "KeptRead", "kept-read")
+    users = {
+        str(path.relative_to(src))
+        for path in src.rglob("*.py")
+        if any(name in path.read_text(encoding="utf-8") for name in names)
+    }
+    assert users == {
+        "web/routes/dashboard/__init__.py",
+        "web/routes/dashboard/_one_read.py",
+    }

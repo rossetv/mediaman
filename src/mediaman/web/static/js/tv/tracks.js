@@ -29,7 +29,7 @@
     no_viewer: 'Choose who is watching first.',
     viewer_gone: 'Choose who is watching first.',
     refused: 'mediaman couldn’t change that just now. Try again.',
-    silent: 'mediaman isn’t answering. Try again in a moment.',
+    silent: TV.api.SILENT + ' Try again in a moment.',
   };
   /* Plex would not play the change, and what played goes on. */
   var KEPT = {

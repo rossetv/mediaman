@@ -16,7 +16,7 @@ const APP_MARKUP = template('tv.html').match(/<div id="tva".*?(?=\n\s*<script)/s
   .replace(/\{% include "([^"]+)" %\}/g, (all, name) => template(name)).replace(/\{#.*?#\}/gs, '');
 // The classes the page's root opens with.
 const ROOT_CLASS = (template('tv.html').match(/<html[^>]* class="([^"]*)"/) || ['', ''])[1];
-// The files of the TV's script bundle that run after tv.js, in its order.
+// The files of the TV's script bundle beside tv.js, in its order; core/reach.js runs before it.
 const APP_FILES = fs.readFileSync(path.join(WEB, '../bundles.py'), 'utf8')
   .match(/"tv\.js": \(([\s\S]*?)\),/)[1].match(/js\/[\w/-]+\.js/g).filter((f) => f !== 'js/tv.js');
 const { parse, appDocument } = require('./tv_dom');
@@ -206,7 +206,7 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
     VTTCue: cues ? class VTTCue { constructor(startTime, endTime, text) { Object.assign(this, { startTime, endTime, text }); } } : undefined,
     document, XMLHttpRequest, localStorage, Date: FixedDate, location: { protocol: 'https:', host: 'x', reload() { reloads.push(time); } },
     setTimeout: (fn, ms) => later(fn, ms), clearTimeout: (id) => { timers = timers.filter((t) => t.id !== id); },
-    setInterval: (fn, ms) => later(fn, ms, ms), unescape, encodeURIComponent, innerWidth: 1920, innerHeight: 1080,
+    setInterval: (fn, ms) => later(fn, ms, ms), unescape, encodeURIComponent, innerWidth: 1920, innerHeight: 1080, navigator: {},
   };
   ctx.window = ctx;
   // `media`: whether each media query matches, where the browser has matchMedia.
@@ -244,12 +244,14 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
     // `late`: the page's DOMContentLoaded waits for parsed(), as on a TV whose first poll is in before it.
     run({ late = false } = {}) {
       const context = vm.createContext(ctx);
+      if (!ctx.addEventListener) ctx.addEventListener = () => {};
+      vm.runInContext(fs.readFileSync(path.join(WEB, 'js/core/reach.js'), 'utf8'), context, { filename: 'js/core/reach.js' });
       vm.runInContext(SOURCE, context);
       if (!app) vm.runInContext(fs.readFileSync(path.join(WEB, 'js/tv/adapt.js'), 'utf8'), context, { filename: 'js/tv/adapt.js' });
       if (app) {
         // What a TV of 2016 lacks is taken away before the app's files run.
         if (app.old) vm.runInContext('delete Object.assign; delete Array.prototype.includes; delete Array.prototype.find; this.Promise = undefined; this.fetch = undefined;', context);
-        APP_FILES.filter((f) => f !== app.omit).forEach((f) => vm.runInContext(fs.readFileSync(path.join(WEB, f), 'utf8'), context, { filename: f }));
+        APP_FILES.filter((f) => f !== app.omit && f !== 'js/core/reach.js').forEach((f) => vm.runInContext(fs.readFileSync(path.join(WEB, f), 'utf8'), context, { filename: f }));
         if (app.script) vm.runInContext(app.script, context);
         if (!late) this.parsed();
       }
@@ -424,7 +426,7 @@ const SKIPS = {
     const t = await skipping({ auto_skip: how === 'tv' || how === 'calm' }, 15000, calm);
     if (how === 'phone' || how === 'seek') told(t, [{ id: 1, kind: 'seek', position_s: how === 'phone' ? 150 : 300 }]);
     const frame = () => t.node('fr').className;
-    const pill = () => ({ frame: frame(), pill: t.node('nw').className, words: /Waiting for the network/.test(t.text('nw')) });
+    const pill = () => ({ frame: frame(), pill: t.node('nw').className, words: /Waiting for the picture/.test(t.text('nw')) });
     // From the moment the picture starts to dip, to the jump.
     let dipped = null, waited = 0;
     for (let i = 0; i < 1600 && !jumped(t).length; i += 1) {
@@ -1162,17 +1164,16 @@ Object.assign(APP, {
       200: { ok: true, message: 'mediaman took it.', outcome: 'queued' }, 409: no(409, 'It has already been added', 'already_asked'),
       none: { ok: true, message: 'Season 3 is already on its way.', outcome: 'already_asked' },
       downloading: no(409, 'It has already been added', 'already_downloading'), repeat: no(429, 'Duplicate request', 'already_asked', { duplicate: true }),
-      429: no(429, 'Too many download requests — slow down', 'over_quota'), 502: no(502, 'mediaman said no', 'refused', { retry: false }), 0: [502, null],
+      429: no(429, 'Too many download requests — slow down', 'over_quota'),
+      limited: [429, { ok: false, error: 'rate_limited' }, '40'], unsaid: [500, { ok: false, error: 'internal_error' }], 502: no(502, 'mediaman said no', 'refused', { retry: false }), 0: [502, null],
     }[status];
     const t = await titled(MOVIE({ in_library: false, library_ref: null, play: null, cast: [], download: { tmdb_id: 77, request: { url: '/api/recommended/3/download' } }, now: NOW({ library_ref: null }) }));
     t.answers['app/request'] = answer;
     t.answers['app/title/movie-101/now'] = NOW({ library_ref: null });
     const before = t.labels();
     t.hit('Get this film');
-    await t.step(20);
-    const asked = t.dialog();
-    t.hit('Get it', '.tvx-btn');
     await t.step(50);
+    const asked = t.dialog();
     const focused = t.win.TV.focus.current();
     return { before, asked, bodies: t.bodies('app/request'), said: t.toast(), line: t.appDoc.querySelector('.tvt-note').textContent, after: t.labels(), focused: focused && focused.textContent };
   },
@@ -1484,13 +1485,6 @@ const PLAYER = {
     await cannotPlay(t, 'unplayable');
     return { says: t.says(), buttons: t.buttons() };
   },
-  // A film whose swap is done and has had the most replacements, and still cannot play: it opens on the limit.
-  async anotherCopyAtLimit() {
-    const t = await inApp({}, { id: 1, name: 'maren' });
-    t.answers['app/another-copy/101'] = { ok: true, step: 'done', spent: true, reason: 'The new copy is in.', tried: true };
-    await cannotPlay(t, 'unplayable_dolby_vision_5');
-    return { says: t.says().replace(/^mediaman /, ''), buttons: t.buttons() };
-  },
   // A swap the server ends as done with its own words, where the file was changed by someone else meanwhile.
   async anotherCopyDoneWhy() {
     const t = await inApp({}, { id: 1, name: 'maren' });
@@ -1756,7 +1750,7 @@ const HOME_ROWS = () => ({
     { id: 'continue', title: 'Continue watching', items: [cardOf('c1', { progress: 0.4 }), cardOf('c2', { progress: 0.75 })], after: null },
     { id: 'broken', title: 'Broken', items: 'no' },
     { id: 'nothing', title: 'Nothing', items: [] },
-    { id: 'downloading', title: 'Downloading', items: [cardOf('d1', { rating_key: null, state: 'downloading' })], after: null },
+    { id: 'downloading', title: 'Downloading', items: [cardOf('d1', { rating_key: null, state: 'downloading', download: { group: 'way', kind: 'film', state: 'downloading' } })], after: null },
     { id: 'films', title: 'Films', items: cardsOf('f', 30), after: null },
   ],
 });
@@ -2175,7 +2169,7 @@ const scenarios = {
     t.answers.ask = { ok: true };
     if (where === 'hidden') await t.step(10 * 1000);
     if (where === 'paused') { t.video.fire('pause'); t.now = film({ paused: true }); await t.step(100); }
-    if (where === 'buffering') { t.video.stuck = true; for (let i = 0; i < 60 && !t.says().includes('Waiting for the network'); i += 1) await t.step(100); }
+    if (where === 'buffering') { t.video.stuck = true; for (let i = 0; i < 60 && !t.says().includes('Waiting for the picture'); i += 1) await t.step(100); }
     const hiddenBefore = t.ov() === 'ov hide';
     t.video.calls.length = 0;
     const before = t.sent.length;
@@ -2979,9 +2973,9 @@ const scenarios = {
       seen.push([name, there(), t.entering(), t.left() !== '']);
     };
     t.video.stuck = true;
-    await next('waiting', 'Waiting for the network');
+    await next('waiting', 'Waiting for the picture');
     t.video.stuck = false;
-    await next('playing', 'Waiting for the network', true);
+    await next('playing', 'Waiting for the picture', true);
     t.now = film({ state: 'upnext', url: null, upnext_in_s: 9, next: { season: 1, episode: 5, title: 'Windfall' } });
     await next('next episode', 'Windfall');
     t.now = film({ state: 'ended', url: null });
@@ -4421,10 +4415,13 @@ const scenarios = {
   // nothing at all is reached.
   async waitLine(how) {
     const t = await playing();
-    t.answers.poll = how === 'proxy' ? [502, null] : [0, null];
+    t.answers.poll = { proxy: [502, null], down: [0, null], crash: [500, 'Internal Server Error'] }[how];
     t.video.stuck = true;
+    const said = () => t.node('nw').innerHTML.replace(/<[^>]+>/g, ' ').replace(/&rsquo;/g, '’').replace(/\s+/g, ' ').trim();
     await t.step(15000);
-    return t.node('nw').innerHTML.replace(/<[^>]+>/g, ' ').replace(/&rsquo;/g, '’').replace(/\s+/g, ' ').trim();
+    const out = [said()];
+    await t.step(how === 'crash' ? 130000 : 85000);
+    return out.concat(said());
   },
   // A film stopped through a long wait, by `how`: OK on its Stop, a pointer's click, or Back. As
   // mediaman answers again it still holds the film, or (`restart`) restarted meanwhile.
@@ -4464,12 +4461,24 @@ const scenarios = {
     u.answers.poll = ready();
     u.run();
     await u.step(1500);
-    u.answers.poll = [503, { ok: false }];
-    await u.step(15000);
+    u.answers.poll = [502, null];
+    await u.step(45000);
+    const short = u.says();
+    await u.step(55000);
     const idle = u.says();
+    await u.step(35000);
+    const long = u.says();
+    u.win.navigator = { onLine: false };
+    await u.step(10000);
+    const offline = u.says();
+    u.win.navigator = { onLine: true };
     u.answers.poll = ready();
     await u.step(4000);
-    return { whilePlaying, stuck, idle, kept: u.store, back: u.says() };
+    const back = u.says();
+    // Away again: the two minutes are counted afresh.
+    u.answers.poll = [502, null];
+    await u.step(100000);
+    return { asked: [...t.sent, ...u.sent].filter((c) => /healthz/.test(c.path)).length, whilePlaying, stuck, short, idle, long, offline, kept: u.store, back, again: u.says() };
   },
   // mediaman restarts between two polls, none of them failing: the polls from the first answer
   // from its new run on, and whether each said what the TV decodes.
@@ -6140,6 +6149,28 @@ Object.assign(APP, {
     await t.step(200);
     return { held, after: look() };
   },
+  // Presses at a row's end that come while the last nudge still glides back: each nudges from the
+  // item's own look, not from where it is on its way. Once at rest the look is read anew.
+  async nudgeGliding() {
+    const t = await opened();
+    let rest = 'matrix(1.06, 0, 0, 1.06, 0, 0)', gliding = false;
+    t.win.getComputedStyle = (el) => ({ transform: el.style.transform || (gliding ? 'matrix(1.06, 0, 0, 1.06, -6, 0)' : rest), transitionDuration: '0.2s' });
+    const look = () => t.appDoc.getElementById('h1').style.transform;
+    const looks = [];
+    for (let i = 0; i < 10; i++) {
+      t.key(LEFT);
+      await t.step(20);
+      looks.push(look());
+      await t.step(130);
+      gliding = true;
+    }
+    await t.step(1000);
+    gliding = false;
+    rest = 'matrix(1.1, 0, 0, 1.1, 0, 0)';
+    t.key(LEFT);
+    await t.step(20);
+    return { looks, later: look() };
+  },
   // At a row's start, and past the last row, the focused item nudges that way and back, over its own
   // look; with no transition of its transform (reduced motion, `calm`: none at all, or `colour`: a
   // fade of its colour alone) it stays still.
@@ -7153,6 +7184,124 @@ Object.assign(ADAPTING, {
     // The controls' own words are in the page while they are put away; they are not seen.
     const texts = [...new Set(seen.map((s) => (/ hide/.test(s.ov || '') ? '' : s.says)))];
     return { texts, steps: steps(t).map((s) => s.what), picture: t.node('fr').classes };
+  },
+});
+Object.assign(ADAPTING, {
+  // mediaman restarts with 20 s of the film still held by the TV, and its first answer has the film started again as
+  // a new play. `how`: 'on', nothing else happens; 'error', the old stream then fails; 'stuck', it freezes;
+  // 'seek', the phone seeks past what is held; 'picked', no restart, but a change made on a phone.
+  async restartHeld(how) {
+    let boot = 'a', commands = [];
+    const t = tv({ kept: 'old' });
+    t.answers.poll = () => ready({ play: t.now, boot, commands });
+    t.now = film();
+    t.run();
+    await t.step(50);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(10000);
+    const end = t.video.time + 20;
+    t.video.buffered = { length: 1, start: () => 0, end: () => end };
+    if (how !== 'picked') boot = 'b';
+    t.now = film({ play_id: 'p2', url: '/api/cast/t2/index.m3u8', start_s: 104 });
+    const seen = [];
+    let loadedAt = null, reported = null;
+    for (let i = 0; i < 300 && loadedAt === null; i += 1) {
+      await t.step(100);
+      if (i === 30 && how === 'error') { t.video.error = { code: 2 }; t.video.fire('error'); }
+      if (i === 30 && how === 'stuck') t.video.stuck = true;
+      if (i === 30 && how === 'seek') commands = [{ id: 1, kind: 'seek', position_s: 900 }];
+      if (t.video.attrs.src === t.now.url) loadedAt = t.video.sets[t.video.sets.length - 1];
+      else {
+        seen.push(t.ov());
+        const r = (t.last('poll').body || {}).report;
+        if (r && r.play_id === 'p2') reported = r.state;
+      }
+    }
+    return { held: Math.round(end - (loadedAt || 0)), loadedAt, waited: seen.length / 10, reported, controls: seen.some((c) => c === 'ov'), picture: t.node('fr').classes, errors: t.errors };
+  },
+});
+Object.assign(ADAPTING, {
+  // mediaman restarts with 20 s of the film still held by the TV, and its first answers have no play. `how`:
+  // 'later', the film is started again 5 s on; 'late', only once what is held has run out; 'never'; 'paused', it
+  // stood paused, and is started again 5 s on; 'refused', mediaman says it is not to go on; 'other', another title is
+  // started from a phone; 'stop', the TV's own Stop; 'stopafter', the same once mediaman answered that the film goes on; 'unpaired', the TV is no longer paired; 'stopped', mediaman did
+  // not restart: the film was stopped.
+  async restartUnsure(how) {
+    let boot = 'a';
+    const t = tv({ kept: 'old' });
+    const poll = () => ready({ play: t.now, boot, resume: t.now ? 'ticket-' + t.now.play_id : null });
+    t.answers.poll = poll;
+    t.answers.ask = (call) => (how === 'stopafter' ? { ok: true } : call.body.what === 'stop' || how === 'refused' ? [409, { ok: false, error: 'not_playing' }] : [503, { ok: false }]);
+    t.now = film({ rating_key: '101' });
+    t.run();
+    await t.step(50);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(10000);
+    if (how === 'paused') { t.video.pause(); t.video.fire('pause'); await t.step(1500); }
+    const own = t.now.url, lostAt = t.video.time, end = lostAt + 20;
+    // The picture stops where what is held ends.
+    t.video.buffered = { length: 1, start: () => 0, end: () => end };
+    const from = t.sent.length;
+    if (how !== 'stopped') boot = 'b';
+    t.now = null;
+    const seen = [];
+    let next = null, ended = null, took = null;
+    const again = { later: 50, paused: 50, late: 300 }[how];
+    for (let i = 0; i < 600 && took === null && ended === null; i += 1) {
+      if (i === 30 && how === 'other') t.now = next = film({ play_id: 'p9', rating_key: '202', url: '/api/cast/t9/index.m3u8', start_s: 0 });
+      if (i === 30 && (how === 'stop' || how === 'stopafter')) t.key(413);
+      if (i === 30 && how === 'unpaired') t.answers.poll = GONE;
+      if (i === again) t.now = next = film({ play_id: 'p2', rating_key: '101', url: '/api/cast/t2/index.m3u8', start_s: 105, paused: how === 'paused' });
+      await t.step(100);
+      if (t.video.attrs.src === own && t.video.time >= end) { t.video.time = end; t.video.stuck = true; }
+      if (!t.video.attrs.src) ended = i / 10;
+      else if (next && t.video.attrs.src === next.url) took = i / 10;
+      else seen.push(t.ov() || t.says());
+    }
+    const asks = t.sent.slice(from).filter((c) => c.path === 'ask' && c.body.what === 'resume').map((c) => c.body);
+    return {
+      took, ended, end, lostAt, at: took === null ? t.video.time : t.video.sets[t.video.sets.length - 1], paused: t.video.paused,
+      asks: asks.map((a) => [a.play_id, a.position_s, a.paused]), says: t.says(), pill: t.node('nw').className, errors: t.errors,
+    };
+  },
+  // hls.js plays, and mediaman restarts with 20 s held: what the page has it do as the film is started again, whether
+  // an old segment's refusal then ends anything, and how long a segment is waited for.
+  async restartHls() {
+    const t = tv({ kept: 'old', can: (type) => (/mpegurl/i.test(type) ? '' : 'probably') });
+    let boot = 'a';
+    const made = [];
+    class Hls {
+      constructor(config) { this.config = config; this.on_ = {}; this.did = []; made.push(this); }
+      on(e, fn) { this.on_[e] = fn; }
+      loadSource(url) { this.url = url; }
+      attachMedia(v) { v.attrs.src = 'blob:' + this.url; t.win.setTimeout(() => this.on_.parsed('parsed', {}), 10); }
+      stopLoad() { this.did.push('stopLoad'); }
+      destroy() { this.did.push('destroy'); }
+    }
+    Hls.Events = { ERROR: 'error', MANIFEST_PARSED: 'parsed' };
+    Hls.ErrorTypes = { MEDIA_ERROR: 'media', NETWORK_ERROR: 'network' };
+    t.win.Hls = Hls;
+    t.win.MediaSource = { isTypeSupported: () => true };
+    t.answers.poll = () => ready({ play: t.now, boot });
+    t.now = film({ rating_key: '101' });
+    t.run();
+    await t.step(50);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(10000);
+    const end = t.video.time + 20;
+    t.video.buffered = { length: 1, start: () => 0, end: () => end };
+    boot = 'b';
+    t.now = film({ play_id: 'p2', rating_key: '101', url: '/api/cast/t2/index.m3u8', start_s: 105 });
+    await t.step(3000);
+    const early = [...made[0].did];
+    made[0].on_.error('error', { fatal: true, type: 'network', response: { code: 404 } });
+    await t.step(3000);
+    const kept = made.length === 1;
+    await t.step(14000);
+    return { early, kept, then: made[0].did, streams: made.length, place: made[made.length - 1].config.startPosition, end, wait: made[0].config.fragLoadPolicy, errors: t.errors };
   },
 });
 scenarios.adapting = (name, arg) => ADAPTING[name](arg);

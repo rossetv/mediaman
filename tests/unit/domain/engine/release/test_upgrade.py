@@ -27,8 +27,11 @@ def _s(
     score: int = 0,
     group: str | None = None,
     sound: int = 1,
+    unknown_gives_way: bool = False,
 ) -> Standing:
-    return Standing(quality, revision, score, group, sound=sound)
+    return Standing(
+        quality, revision, score, group, sound=sound, unknown_gives_way=unknown_gives_way
+    )
 
 
 def test_no_current_file_takes_the_candidate() -> None:
@@ -53,6 +56,10 @@ def test_no_current_file_takes_the_candidate() -> None:
         (_s(q.REMUX_1080P), _s(q.REMUX_2160P), False),
         # unknown or off-ladder current counts as at the cutoff
         (_s(q.UNKNOWN), _s(q.REMUX_2160P), False),
+        # One taken knowing its quality was not stated gives way to any that states one, once.
+        (_s(q.UNKNOWN, unknown_gives_way=True), _s(q.HDTV_720P), True),
+        (_s(q.UNKNOWN, unknown_gives_way=True), _s(q.UNKNOWN, q.Revision(version=2)), False),
+        (_s(q.HDTV_720P, unknown_gives_way=True), _s(q.UNKNOWN), False),
         (_s(q.RAWHD), _s(q.WEBDL_1080P), False),
         # revisions at equal quality
         (_s(q.WEBDL_720P), _s(q.WEBRIP_720P, V2), True),
@@ -202,3 +209,14 @@ def test_movie_ladder_uses_its_own_order() -> None:
         p, _s(q.HDTV_1080P), _s(q.WEBDL_1080P)
     )  # 1080 web outranks 1080 hdtv for movies
     assert not is_upgrade(p, _s(q.BLURAY_2160P), _s(q.REMUX_2160P))
+
+
+@pytest.mark.parametrize(
+    ("candidate", "expected"),
+    [(q.DVD, False), (q.BLURAY_576P, False), (q.HDTV_720P, True), (q.WEBDL_1080P, True)],
+)
+def test_only_a_copy_of_720p_or_more_replaces_a_file_of_unnamed_quality(candidate, expected):
+    profile = _profile(min_quality=q.SDTV)
+    current = _s(q.UNKNOWN, unknown_gives_way=True)
+
+    assert is_upgrade(profile, current, _s(candidate)) is expected

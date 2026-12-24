@@ -107,9 +107,18 @@ class Server {
     this.calls = [];
     this.fail = {}; // url part: { status, error }
     this.heavy = {}; // kind: the heaviest titles it lists
+    this.question = null; // what the library holds as a Delete is pressed, when not what is listed
+    this.holding = null; // url part: its asks are answered only once \`release\` is called
+    this.held = [];
     this.deletes = []; // what each delete answers in turn: an error to refuse with, or nothing to go through
   }
   answer(url) {
+    if (url.startsWith('/api/dashboard/delete-question?')) {
+      if (this.question) return { items: this.question };
+      const of = decodeURIComponent(url.split('=')[1]);
+      const item = Object.values(this.heavy).flat().find((i) => i.media_ids.includes(of));
+      return { items: item ? item.media_ids.map((id, n) => ({ id, season: item.seasons ? n + 1 : null, bytes: item.size_bytes / item.media_ids.length })) : [] };
+    }
     if (url === '/api/dashboard/stats') return this.stats;
     if (url.startsWith('/api/dashboard/reclaimable')) return this.recl;
     if (url === '/api/dashboard/evicted') return this.evicted;
@@ -140,7 +149,11 @@ class Server {
     this.calls.push([method, url, body]);
     const failing = Object.keys(this.fail).find((k) => url.includes(k));
     if (failing) return Promise.reject(Object.assign(new Error('refused'), this.fail[failing]));
-    if (method === 'GET') return Promise.resolve(JSON.parse(JSON.stringify(this.answer(url))));
+    if (method === 'GET') {
+      const reply = () => JSON.parse(JSON.stringify(this.answer(url)));
+      if (this.holding && url.includes(this.holding)) return new Promise((resolve) => this.held.push(() => resolve(reply())));
+      return Promise.resolve(reply());
+    }
     if (/^\/api\/media\/.+\/delete$/.test(url)) {
       const refusal = this.deletes.shift();
       // The server lists a title no longer once it is gone.
@@ -162,6 +175,7 @@ class Server {
   }
 }
 
+const SEEN = { day: '2026-12-12', allowed_bytes: 0, allow_gb: 250 }; // what a limit notice was drawn with
 const KEPT = { action: 'protected', execute_at: '2027-01-11T12:30:00+00:00', kept_at: '2026-12-12T12:30:00+00:00', days: 30, label: '30 days' };
 
 function markup() {
@@ -330,10 +344,10 @@ const scenarios = {
     const p = await page((s) => { s.fail['/api/dashboard/stats'] = { status: 503 }; });
     const m = p.$('meter');
     const asks = () => p.server.calls.filter((c) => c[1] === '/api/dashboard/stats').length;
-    const next = () => p.waits().filter((ms) => ms >= 5000);
+    const next = () => p.waits().filter((ms) => ms >= 2000);
     const look = () => [m.className, m.getAttribute('aria-busy'), asks(), next()];
     const out = { missed: [look()] };
-    for (const ms of [5000, 15000, 60000]) { await p.run(ms); out.missed.push(look()); }
+    for (const ms of [2000, 5000, 15000, 60000]) { await p.run(ms); out.missed.push(look()); }
     p.doc.visibilityState = 'hidden';
     await p.run(60000);
     out.hidden = look();
@@ -343,6 +357,31 @@ const scenarios = {
     await settle();
     out.came = look();
     out.words = p.text('#meter');
+    return out;
+  },
+
+  // Kept figures come first, then the newest; then a delete the first answer does not show yet;
+  // then none that can be told.
+  async meterFollows() {
+    const p = await page((s) => { s.stats.reading = true; });
+    const asks = () => p.server.calls.filter((c) => c[1] === '/api/dashboard/stats').length;
+    const look = () => [p.text('#meter'), p.doc.documentElement.classList.contains('has-old-figures'), asks(), p.waits().filter((ms) => ms >= 2000)];
+    const tell = (free, reading, outdated) => Object.assign(p.server.stats, { reading, outdated }) && (p.server.stats.storage.available_bytes = free * 1024 ** 3);
+    const out = { kept: look() };
+    tell(500, false, false);
+    await p.run(2000);
+    out.newest = look();
+    tell(500, true, true);
+    p.doc.dispatchEvent({ type: 'mm:watch-admin', detail: { phase: 'done', action: 'delete', id: 'a' } });
+    await p.run(1000);
+    out.pressed = look();
+    tell(600, false, false);
+    await p.run(2000);
+    out.shown = look();
+    p.server.fail['/api/dashboard/stats'] = { status: 503 };
+    p.doc.dispatchEvent({ type: 'mm:watch-admin', detail: { phase: 'done', action: 'keep', id: 'b' } });
+    await p.run(1000);
+    out.silent = look();
     return out;
   },
 
@@ -386,6 +425,12 @@ const scenarios = {
   },
 
   // The line that says what makes up the figure, with free space under what the disks keep free.
+  async leaving() {
+    const p = await page((s) => { s.stats.storage.leaving_bytes = 12 * GB; });
+    await p.open();
+    return { stats: p.all('.space-stat').map((s) => s.textContent) };
+  },
+
   async shortOfKeepFree() {
     const p = await page((s) => {
       Object.assign(s.stats.storage, { above_keep_free_bytes: 0, short_of_keep_free_bytes: 15 * GB, reclaimable_bytes: 40 * GB, keep_free_bytes: 20 * GB, disks: [s.stats.storage.disks[0]] });
@@ -547,7 +592,7 @@ const scenarios = {
 
   async allow() {
     const p = await page((s) => {
-      s.stats.notices = [{ kind: 'limit', tabs: ['storage'], disk: '/media/tv', title: 'The Hollow Archive', need_bytes: 262 * GB, allow_bytes: 250 * GB, allow_gb: 250 }];
+      s.stats.notices = [{ kind: 'limit', tabs: ['storage'], disk: '/media/tv', title: 'The Hollow Archive', need_bytes: 262 * GB, allow_bytes: 250 * GB, allow_gb: 250, seen: SEEN }];
     });
     await p.open();
     const before = p.notices('storage');
@@ -555,6 +600,75 @@ const scenarios = {
     p.server.stats.notices = [];
     await p.refresh();
     return { before, posted: p.posts().map((c) => [c[1], c[2]]), after: p.notices('storage') };
+  },
+
+  // The figures that come after the press are still those from before it, its notice included.
+  async allowOutdated() {
+    const old = { kind: 'limit', tabs: ['storage'], disk: '/media/tv', title: 'The Hollow Archive', need_bytes: 262 * GB, allow_gb: 250, seen: SEEN };
+    const p = await page((s) => { s.stats.notices = [old]; });
+    await p.open();
+    Object.defineProperty(p.server.stats, 'notices', { enumerable: true, configurable: true, get: () => [old], set() {} });
+    Object.assign(p.server.stats, { reading: true, outdated: true });
+    const said = [];
+    const press = async () => { const b = p.one('[data-act="allow"]'); if (b) await p.click(b); said.push(p.notices('storage')); };
+    await press();
+    await press();
+    await p.run(2000);
+    await press();
+    Object.defineProperty(p.server.stats, 'notices', { enumerable: true, value: [] });
+    Object.assign(p.server.stats, { reading: false, outdated: false });
+    await p.run(2000);
+    await press();
+    return { said, posted: p.posts().length };
+  },
+
+  // The server allows nothing, as more was allowed since the notice was drawn.
+  async allowRefused() {
+    const refused = async (held) => {
+      const p = await page((s) => {
+        s.stats.notices = [{ kind: 'limit', tabs: ['storage'], disk: '/media/tv', title: 'The Hollow Archive', need_bytes: 262 * GB, allow_gb: 250, seen: SEEN }];
+      });
+      await p.open();
+      const now = { ...SEEN, allowed_bytes: 250 * GB, allow_gb: 500 };
+      p.server.fail['/api/eviction/allow'] = { status: 409, error: 'limit_changed', message: 'Nothing was allowed.', data: { held, seen: now } };
+      if (held) p.server.fail['/api/dashboard'] = { status: 500 }; else p.server.stats.notices = [];
+      await p.click(p.one('[data-act="allow"]'));
+      const out = { notices: p.notices('storage'), toasts: p.toasts.map((t) => t.message) };
+      p.server.fail = {};
+      const b = p.one('[data-act="allow"]');
+      if (b) await p.click(b);
+      out.sent = p.posts().map((c) => c[2].seen.allowed_bytes / GB);
+      return out;
+    };
+    return { held: await refused(true), free: await refused(false) };
+  },
+
+  // What the open panel asks for while nobody touches it, and while its tab is out of sight.
+  async quietPanel() {
+    const p = await page();
+    await p.open();
+    const during = async (go) => { const n = p.server.calls.length; await go(); return [...new Set(p.server.calls.slice(n).map((c) => c[1].split('?')[0].replace('/api/dashboard/', '')))].sort(); };
+    const out = { idle: await during(async () => { await p.later(15000); await p.later(15000); }) };
+    p.server.stats.reading = true;
+    out.reading = await during(async () => { await p.later(15000); await p.later(2000); });
+    Object.assign(p.server.stats, { reading: false, lines: 7 });
+    out.changed = await during(() => p.later(2000));
+    p.doc.visibilityState = 'hidden';
+    p.server.stats.lines = 8;
+    out.hidden = await during(async () => { await p.later(60000); await p.later(60000); });
+    out.seen = await during(async () => {
+      p.doc.visibilityState = 'visible';
+      p.doc.dispatchEvent({ type: 'visibilitychange' });
+      await settle();
+    });
+    // A list from before the reading that was on its way, which the figures already show.
+    p.server.recl.reading = true;
+    p.server.stats.lines = 9;
+    await p.later(15000);
+    delete p.server.recl.reading;
+    out.behind = await during(() => p.later(15000));
+    out.caughtUp = await during(() => p.later(15000));
+    return out;
   },
 
   async keep() {
@@ -843,6 +957,122 @@ scenarios.deleteShowAllGone = () => deleting({ kind: 'tv', items: SHOW,
   replies: [{ status: 409, error: 'delete_refused', data: { deleted: ['11', '12', '13'] }, message: 'Sonarr refused the delete.' }] });
 scenarios.deleteShowPartly = () => deleting({ kind: 'tv', items: SHOW,
   replies: [{ status: 409, error: 'delete_refused', data: { deleted: ['11'] }, message: 'Sonarr refused the delete.' }] });
+
+/* The library holds more of a show than its row says: the question and the delete are of that,
+   and until it has answered the row waits, taking no second press. */
+scenarios.deleteAsksWhatIsThereNow = async () => {
+  const p = await page((s) => {
+    s.heavy.tv = [heavyItem(11, 'Dockside', { kind: 'tv', ref: 'show-40', media_ids: ['11', '12'], seasons: 2, show_rating_key: '40' }),
+      heavyItem(21, 'Windward', { kind: 'tv', ref: 'show-41', media_ids: ['21'], seasons: 1 })];
+    s.question = ['11', '12', '13'].map((id, n) => ({ id, season: n + 1, bytes: 10 * GB }));
+    s.holding = 'delete-question';
+  });
+  await p.open();
+  await p.click(p.one('.space-cat[data-k="tv"]'));
+  await settled(p);
+  const [mine, other] = p.all('.space-heavy__del');
+  for (const b of [mine, mine, other]) await p.click(b);
+  const waiting = [p.all('.space-heavy__slot.is-deleting').length, p.asked.length,
+    p.server.calls.filter((c) => c[1].includes('delete-question')).map((c) => c[1])];
+  p.server.held.splice(0).forEach((go) => go());
+  await settle();
+  await settled(p);
+  return { waiting, asked: p.asked.map((a) => a.body), posts: p.posts().filter((c) => c[1].endsWith('/delete')) };
+};
+
+/* A poll draws the row again, under a new season's id, while the question is open. */
+scenarios.deleteConfirmedAfterTheRowWasDrawnAgain = async () => {
+  const show = (first, ids) => heavyItem(first, 'Dockside', { kind: 'tv', ref: 'show-40', media_ids: ids, seasons: ids.length });
+  const p = await page((s) => { s.heavy.tv = [show(11, ['11', '12'])]; });
+  let yes;
+  p.answers.push(new Promise((resolve) => { yes = resolve; }));
+  await p.open();
+  await p.click(p.one('.space-cat[data-k="tv"]'));
+  await settled(p);
+  const row = p.one('.space-heavy__slot');
+  await p.click(p.one('.space-heavy__del'));
+  p.server.heavy.tv = [show(13, ['13', '11', '12'])];
+  p.server.stats.lines = 2;
+  await p.later(15000);
+  await settled(p);
+  const redrawn = !row.isConnected;
+  yes(true);
+  await settle();
+  await settled(p);
+  return { redrawn, posts: p.posts().filter((c) => c[1].endsWith('/delete')).map((c) => [c[1], c[2].seasons, Object.keys(c[2].shown)]), toasts: p.toasts.map((t) => t.message) };
+};
+
+/* What the row then says, what was asked of the person and what was posted. */
+async function pressedInVain(setup, then = async () => {}) {
+  const p = await page((s) => { s.heavy.movie = [heavyItem(1, 'Sundial')]; });
+  await p.open();
+  await p.click(p.one('.space-cat[data-k="movie"]'));
+  await settled(p);
+  setup(p.server);
+  await p.click(p.one('.space-heavy__del'));
+  await then(p);
+  const line = p.one('.space-heavy__slot small');
+  return { row: line && line.textContent, dimmed: p.all('.space-heavy__slot.is-deleting').length, asked: p.asked.length, posts: p.posts().length };
+}
+
+scenarios.deleteQuestionFails = () => pressedInVain((s) => { s.fail['delete-question'] = { status: 500 }; });
+scenarios.deleteQuestionLate = () => pressedInVain((s) => { s.holding = 'delete-question'; }, async (p) => {
+  await p.later(5000);
+  p.server.held.splice(0).forEach((go) => go());
+  await settle();
+});
+scenarios.deleteQuestionGone = () => pressedInVain((s) => { s.question = []; });
+
+/* A first reading of the disks still under way when the lists are asked for, or one that failed. */
+async function slowLists(data) {
+  const slow = { status: 503, data };
+  const p = await page((s) => {
+    s.heavy.movie = [heavyItem(1, 'Sundial')];
+    s.fail['/api/dashboard/reclaimable'] = slow;
+    s.fail['/api/dashboard/heaviest'] = slow;
+  });
+  await p.open();
+  await p.click(p.one('.space-cat[data-k="movie"]'));
+  await settled(p);
+  const look = () => [p.text('#space-reclaimable').includes('Couldn’t load'), p.text('#space-storage').includes('Couldn’t load'),
+    p.line('/media/movies').length, p.all('.space-layer:not(.is-off) .space-heavy__row b').length];
+  const during = look();
+  p.server.fail = {};
+  await p.later(2000);
+  await settled(p);
+  return { during, after: look() };
+}
+
+scenarios.listsStillBeingRead = () => slowLists({ detail: { reading: true } });
+scenarios.listsNotRead = () => slowLists({ detail: 'The disks are not answering.' });
+
+/* Nothing at all is kept yet: the meter waits as it does while a page loads. */
+scenarios.firstReadingUnderWay = async () => {
+  const p = await page((s) => { s.fail['/api/dashboard/stats'] = { status: 503, data: { detail: { reading: true } } }; });
+  const during = [p.$('meter').getAttribute('aria-busy'), p.text('#meter').includes('Can’t load')];
+  p.server.fail = {};
+  await p.run(2000);
+  return { during, after: p.text('#meter') };
+};
+
+/* The tab is left and seen again while a press's refresh is on its way, and no figure has moved. */
+scenarios.refreshCutOff = async () => {
+  const p = await page();
+  await p.open('reclaimable');
+  p.server.recl.disks[0].items.shift();
+  p.server.holding = '/api/dashboard/reclaimable';
+  p.doc.dispatchEvent({ type: 'mm:watch-admin', detail: { phase: 'done', action: 'keep', id: '1' } });
+  await p.run(150);
+  p.server.holding = null;
+  p.doc.visibilityState = 'hidden';
+  p.doc.visibilityState = 'visible';
+  p.doc.dispatchEvent({ type: 'visibilitychange' });
+  await settle();
+  p.server.held.splice(0).forEach((go) => go());
+  await settle();
+  await p.run(1000);
+  return p.line('/media/movies');
+};
 
 /* A show's seasons all deleted at once, then two titles' deletes ending a moment apart: the figures are asked for once each time. */
 scenarios.deleteDoneAskedOnce = async () => {

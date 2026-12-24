@@ -13,9 +13,16 @@ import requests
 from defusedxml.ElementTree import ParseError
 from plexapi.exceptions import BadRequest, NotFound, Unauthorized
 
+from mediaman.domain.setup import plex_server
 from mediaman.platform.http import SafeHTTPError
 from mediaman.web.routes.settings.testers import test_plex as _test_plex
 from tests.helpers.plexapi_errors import raised_by_plexapi
+
+
+@pytest.fixture(autouse=True)
+def _plex_says_who_it_is(monkeypatch):
+    """What refuses or fails here is Plex: it gives its identity without a token."""
+    monkeypatch.setattr(plex_server, "server_at", lambda url: "made-up-id")
 
 
 class TestTestPlexStructuredResponse:

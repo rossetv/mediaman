@@ -136,7 +136,7 @@ class LibraryWaking(LibraryAway):
     """That disk has not answered yet, and may only be waking."""
 
 
-class LibraryAsks(LibraryAway):
+class LibraryShut(LibraryAway):
     """mediaman could not write to that folder when it was chosen."""
 
     def __init__(self, message: str, asks: Asks) -> None:
@@ -369,7 +369,7 @@ class Grabber:
             if presence.waking(folder):
                 raise LibraryWaking(presence.WAKING.format(folder=folder))
             if asks := asking.pages(conn).get(folder):
-                raise LibraryAsks(presence.why_away(conn, folder), asks)
+                raise LibraryShut(presence.why_away(conn, folder), asks)
             raise LibraryAway(presence.why_away(conn, folder))
 
         asked = asked or picked or origin == "press"
@@ -458,7 +458,9 @@ class Grabber:
             # A link may sit in an error this module did not raise, so only ours are kept.
             error = str(exc) if isinstance(exc, EngineError) else type(exc).__name__
             gone_everywhere = isinstance(exc, ReleaseGone)
-            self._fail(conn, grab_id, error, our_fault=not gone_everywhere, counted=False)
+            self._fail(
+                conn, grab_id, error, our_fault=not gone_everywhere, counted=False, served=False
+            )
             raise
         finally:
             for copy in gone:
@@ -703,9 +705,10 @@ class Grabber:
         *,
         our_fault: bool,
         counted: bool = True,
+        served: bool = True,
     ) -> None:
         """Fail a grab the client never took. Unless *counted*, the title's searches do not
-        count from it."""
+        count from it; unless *served*, the indexer handed nothing over."""
         # Only while sending: the watcher may already follow the grab in the client.
         failed = state.fail_sending_grab(
             conn, grab_id, self._now(), error=error, our_fault=our_fault
@@ -715,6 +718,10 @@ class Grabber:
             # between them go on, so what cannot be had is not asked for every few minutes.
             with state.own_transaction(conn):
                 conn.execute("DELETE FROM engine_grab_items WHERE grab_id = ?", (grab_id,))
+        if not served:
+            # No attempt: the indexer's share of downloads leaves it out.
+            with state.own_transaction(conn):
+                conn.execute("UPDATE engine_grabs SET attempt = 0 WHERE id = ?", (grab_id,))
 
     def _leave_out(
         self, conn: sqlite3.Connection, grab_id: int, unit: Unit, candidate: Candidate, why: str

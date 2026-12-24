@@ -130,5 +130,37 @@ def test_what_waits_goes_once_when_the_tab_is_hidden_and_its_undo_goes_with_it()
     assert _run("tabHidden") == {"shown": [], "hidden": [True], "gone": True, "after": [True]}
 
 
-def test_what_a_save_says_is_shown_but_for_a_folder_the_page_has_a_note_on() -> None:
-    assert _run("saidOfFolders") == ["One sentence. Another."]
+def test_a_save_says_every_folder_s_line_where_its_note_is_on_no_view_on_show() -> None:
+    assert _run("saidOfFolders") == [
+        "The library folder /media/tv isn’t connected. One sentence. Another."
+    ]
+
+
+def test_a_folder_that_takes_no_writing_can_be_tried_again_from_what_a_save_says() -> None:
+    got = _run("saidOfShutFolder")
+
+    assert got["said"] == 1 and got["sent"] == "/api/engine/roots/4/connected"
+    assert got["then"] == ["mediaman uses /media/films now."]
+
+
+def test_a_shut_password_box_says_nothing_and_keeps_the_change() -> None:
+    got = _run("cancelled")
+
+    assert got["result"] is False and got["toasts"] == 0
+    assert got["bar"][0] == "Unsaved changes"
+
+
+def test_a_save_that_hangs_says_saving_at_once_and_later_that_it_takes_longer() -> None:
+    got = _run("hangs")
+
+    assert got["at"][2] == "Saving…" and "longer" not in got["at"][1]
+    assert got["later"][0] == "Saving…" and "longer" in got["later"][1]
+
+
+def test_new_rules_a_title_did_not_get_are_said_and_the_next_try_gives_it_those() -> None:
+    got = _run("titleNotGiven")
+
+    assert (got["first"], got["second"]) == (False, True)
+    assert got["bar"][:2] == ["Not saved", "Still starting."]
+    assert got["sets"] == ["new-1", "20"]
+    assert got["given"] == [20, 20] and got["dirty"] is False

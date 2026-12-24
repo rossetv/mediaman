@@ -52,13 +52,18 @@ def test_tv_html_loads_every_app_file_after_tv_js_with_no_inline_script_or_style
     html = TEMPLATE.read_text()
     loaded = _run("files")
     assert sorted(loaded) == sorted([*SHARED_JS, *(f"js/tv/{f.name}" for f in APP_JS)])
-    assert loaded[:3] == ["js/tv/api.js", "js/tv/focus.js", "js/tv/shell.js"]
+    assert loaded[:4] == [
+        "js/core/reach.js",
+        "js/tv/api.js",
+        "js/tv/focus.js",
+        "js/tv/shell.js",
+    ]
     # The words are there before the screen that says them.
     assert [loaded.index(js) for js in [*SHARED_JS, "js/tv/title.js"]] == sorted(
         loaded.index(js) for js in [*SHARED_JS, "js/tv/title.js"]
     )
     files = loaded_files(html)
-    assert [f for f in files if f.endswith(".js")] == ["js/tv.js", *loaded]
+    assert [f for f in files if f.endswith(".js")] == [loaded[0], "js/tv.js", *loaded[1:]]
     sheets = ("tv", "tv-app", "tv-rows", "tv-title", "tv-search", "tv-people")
     assert [f for f in files if f.endswith(".css")] == [f"css/{css}.css" for css in sheets]
     assert "style=" not in html and not re.search(r"<script(?![^>]*\ssrc=)[^>]*>", html)
@@ -315,6 +320,13 @@ def test_a_press_with_nowhere_to_go_nudges_the_focus_that_way_and_back_over_its_
         "look": "translate(0px,12px) matrix(1.06, 0, 0, 1.06, 0, 0)",
     }
     assert out["errors"] == []
+
+
+def test_presses_at_a_rows_end_faster_than_the_glide_back_never_walk_the_item_away() -> None:
+    out = _run("nudgeGliding")
+
+    assert set(out["looks"]) == {"translate(-12px,0px) matrix(1.06, 0, 0, 1.06, 0, 0)"}
+    assert out["later"] == "translate(-12px,0px) matrix(1.1, 0, 0, 1.1, 0, 0)"
 
 
 def test_a_direction_held_at_a_rows_end_nudges_once_and_settles_back() -> None:

@@ -95,6 +95,7 @@ ACTION_BADGE_CLASS = {
     "search_stopped": "badge-action-deleted",
     "download_cancelled": "badge-action-deleted",
     "copy_given_up": "badge-action-deleted",
+    "plex_match_mended": "badge-action-scanned",
     "copy_chosen": "badge-action-downloaded",
     "unkept": "badge-action-unprotected",
     "unprotected": "badge-action-unprotected",
@@ -170,6 +171,7 @@ ACTION_LABELS = {
     "search_stopped": "stopped searching for",
     "download_cancelled": "download cancelled",
     "copy_given_up": "stopped waiting for room for a copy of",
+    "plex_match_mended": "put right in Plex",
     "copy_chosen": "chose a copy of",
 }
 

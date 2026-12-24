@@ -429,9 +429,11 @@ def make_daily_picks(conn: sqlite3.Connection, secret_key: str) -> int:
 
 
 def _look_for_silence(conn: sqlite3.Connection, secret_key: str) -> None:
-    """Note whether NZBGet, Plex and the indexers answer (``engine.on_fire``)."""
+    """Note whether NZBGet, Plex and the indexers answer (``engine.on_fire``), and mail the
+    admins about a fire that has lasted."""
     from mediaman.domain.engine import current, on_fire
     from mediaman.domain.engine.api import EngineError
+    from mediaman.domain.mail.on_fire import mail_on_fire
     from mediaman.shared.time import now_utc
 
     try:
@@ -439,6 +441,7 @@ def _look_for_silence(conn: sqlite3.Connection, secret_key: str) -> None:
     except EngineError:
         found = None
     on_fire.look(conn, secret_key, found, now_utc())
+    mail_on_fire(conn, secret_key, found, now_utc())
 
 
 def _look_for_plex(conn: sqlite3.Connection, secret_key: str) -> None:

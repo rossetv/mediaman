@@ -44,8 +44,8 @@ def test_words_already_written_for_people_are_shown_as_they_are():
 @pytest.mark.parametrize(
     ("kept", "words"),
     [
-        ("NewznabIndexerError: Example: HTTP 522 from the indexer", "site is down"),
-        ("NZB fetch failed: Example: HTTP 503 from the indexer", "site is down"),
+        ("NewznabIndexerError: Example: HTTP 522 from the indexer", "trouble of its own"),
+        ("NZB fetch failed: Example: HTTP 503 from the indexer", "trouble of its own"),
         ("timeout", "not answering"),
         ("NewznabIndexerError: Example: HTTP 0 from the indexer (timed out)", "not answering"),
         ("NewznabIndexerError: Example: HTTP 0 from the indexer (name not found)", "be found"),

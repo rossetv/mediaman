@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from mediaman.domain.engine import config_store as cs
+from mediaman.domain.engine import nzbget_right
 from mediaman.domain.engine.library import presence, store
 from mediaman.web.routes.settings import router
 
@@ -29,6 +30,7 @@ def _no_profiles_yet(conn):
 @pytest.fixture
 def api(app_factory, authed_client, conn, monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(nzbget_right, "look", lambda *_args, **_how: None)
     return authed_client(app_factory(router, conn=conn), conn, with_reauth=True)
 
 
@@ -47,7 +49,7 @@ def test_every_route_is_absent_while_the_engine_is_off(
 ):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
     client = authed_client(app_factory(router, conn=conn), conn)
-    assert client.delete("/api/engine/profiles/1").status_code == 404
+    assert client.get("/api/engine/roots").status_code == 404
     assert client.get("/api/engine/libraries").status_code == 404
 
 
@@ -57,26 +59,6 @@ def test_a_visitor_without_a_session_is_refused(app_factory, conn, monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     client = TestClient(app_factory(router, conn=conn))
     assert client.get("/api/engine/libraries").status_code == 401
-
-
-# --- deleting rules ---
-
-
-def test_a_profile_a_library_or_a_title_uses_is_not_deleted(api, conn):
-    for_library, for_title = _profile(conn), _profile(conn, name="Other")
-    cs.set_library_settings(conn, "1", kind="tv", profile_id=for_library)
-    store.add_series(conn, tmdb_id=1, title="Example Show", now=NOW, profile_id=for_title)
-    for pid in (for_library, for_title):
-        resp = api.delete(f"/api/engine/profiles/{pid}")
-        assert (resp.status_code, resp.json()["error"]) == (409, "in_use")
-        assert cs.get_profile(conn, pid) is not None
-
-
-def test_an_unused_profile_is_deleted(api, conn):
-    pid = _profile(conn)
-    assert api.delete(f"/api/engine/profiles/{pid}").status_code == 200
-    assert cs.get_profile(conn, pid) is None
-    assert api.delete(f"/api/engine/profiles/{pid}").status_code == 404
 
 
 # --- roots ---
@@ -218,6 +200,17 @@ def test_the_folder_nzbget_will_download_into_is_made_like_the_one_above(api, co
         assert made.stat().st_gid == media.stat().st_gid
 
 
+def test_nzbget_is_looked_at_as_soon_as_a_folder_is_told(api, conn, tmp_path, monkeypatch):
+    looks = []
+    monkeypatch.setattr(nzbget_right, "look", lambda _key, *, asked=False: looks.append(asked))
+
+    assert _map_to(api, conn, tmp_path / "nowhere").status_code == 400
+    assert looks == []
+
+    assert _map_to(api, conn, tmp_path).status_code == 201
+    assert looks == [True]
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root may write anywhere")
 def test_where_mediaman_cannot_make_the_folder_the_name_is_taken_with_a_line(api, conn, tmp_path):
     media = tmp_path / "films"
@@ -287,14 +280,6 @@ def test_root_folder_writes_are_rate_limited(api, tmp_path):
     ]
     assert codes[0] == 400 and codes[-1] == 429
     assert api.delete("/api/engine/roots/1").status_code == 429
-
-
-def test_deleting_rules_is_rate_limited(api, conn):
-    pid = _profile(conn)
-    for _ in range(25):
-        api.post("/api/engine/roots", json={"kind": "tv", "path": "nope"})
-    assert api.delete(f"/api/engine/profiles/{pid}").status_code == 429
-    assert cs.get_profile(conn, pid) is not None
 
 
 def test_adding_an_empty_root_folder_marks_it(api, tmp_path):

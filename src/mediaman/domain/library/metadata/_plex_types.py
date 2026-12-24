@@ -36,6 +36,20 @@ class PlexListedSeason(NamedTuple):
     updated_at: datetime | None
 
 
+class PlexMatched(NamedTuple):
+    """What a film or a show is matched to in Plex now, and its files as Plex names them."""
+
+    guid: str
+    title: str
+    year: int | None
+    #: As Plex writes them, such as ``tmdb://603``. For a moment after a change of the match they
+    #: are still those of the match before.
+    ids: frozenset[str]
+    files: frozenset[str]
+    #: Whether a person typed its title over the one of its match.
+    title_typed: bool
+
+
 class PlexTrackedFile(TypedDict):
     path: str
     size: int
