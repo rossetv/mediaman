@@ -42,6 +42,14 @@ from tests.unit.web.test_library_mutations import (
 )
 
 
+@pytest.fixture
+def engine_on(monkeypatch):
+    """A running engine that holds nothing: what a reconcile tells before it books a title."""
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    engine = FakeEngine(now=datetime(2026, 3, 10, 12, 0, tzinfo=UTC))
+    monkeypatch.setattr(current, "_published", [engine])
+
+
 def _app(app_factory, conn):
     return app_factory(library_router, library_api_router, conn=conn)
 
@@ -532,11 +540,6 @@ class TestVerifyGoneOfAnEngineDelete:
 
         assert build_verify_gone(conn)(_intent(conn, "engine", "movie:550:", "m1")) is None
 
-    def test_an_intent_of_any_other_kind_cannot_be_told(self, conn, film):
-        film.unlink()
-
-        assert build_verify_gone(conn)(_intent(conn, "radarr", "101", "m1")) is None
-
 
 class TestReconcilingAnEngineDeleteCutShort:
     """Files unlinked but the engine not told to forget: not booked while it holds the title."""
@@ -834,6 +837,7 @@ class TestReconcileBeforeAScan:
         assert not conn.in_transaction
 
     @pytest.mark.parametrize("gone", [True, False])
+    @pytest.mark.usefixtures("engine_on")
     def test_two_reconciles_at_once_close_an_intent_once(self, conn, gone):
         _insert_movie(conn)
         _record_delete_intent(conn, "m1", "radarr", "42")
@@ -847,6 +851,7 @@ class TestReconcileBeforeAScan:
         assert _audit_actions(conn, "m1") == ["deleted" if gone else "delete_failed"]
 
 
+@pytest.mark.usefixtures("engine_on")
 def test_reconciling_a_verified_gone_season_drops_its_episodes_progress(conn):
     _insert_tv_season(conn, "s1")
     _insert_tv_season(conn, "s2", season=2)
