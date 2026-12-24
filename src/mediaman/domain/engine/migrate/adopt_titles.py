@@ -843,7 +843,6 @@ def _adopt_series(
             tvdb_id=_positive(series.get("tvdbId")),
             imdb_id=_text(series.get("imdbId")),
             tvmaze_id=_positive(series.get("tvMazeId")),
-            sort_title=_text(series.get("sortTitle")),
             year=_positive(series.get("year")),
             original_language=_language_code(series.get("originalLanguage")),
             status=_text(series.get("status")),
@@ -1059,7 +1058,6 @@ def _adopt_movie(
         now=_time(movie.get("added")) or now,
         **_without_none(
             imdb_id=_text(movie.get("imdbId")),
-            sort_title=_text(movie.get("sortTitle")),
             year=_positive(movie.get("year")),
             original_language=_language_code(movie.get("originalLanguage")),
             runtime_minutes=_positive(movie.get("runtime")),

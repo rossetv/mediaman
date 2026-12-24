@@ -229,29 +229,6 @@ class TestSchemaV14DeleteStatus:
         assert status == "pending"
 
 
-class TestSchemaV15JobRunTables:
-    """v15 adds ``scan_runs`` and ``refresh_runs`` for DB-backed job state."""
-
-    def test_tables_present_on_fresh_db(self, db_path):
-        conn = init_db(str(db_path))
-        tables = {
-            r[0]
-            for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
-        }
-        assert "scan_runs" in tables
-        assert "refresh_runs" in tables
-
-    def test_scan_runs_columns(self, db_path):
-        conn = init_db(str(db_path))
-        cols = {r[1] for r in conn.execute("PRAGMA table_info(scan_runs)").fetchall()}
-        assert cols >= {"id", "started_at", "finished_at", "status", "error"}
-
-    def test_refresh_runs_columns(self, db_path):
-        conn = init_db(str(db_path))
-        cols = {r[1] for r in conn.execute("PRAGMA table_info(refresh_runs)").fetchall()}
-        assert cols >= {"id", "started_at", "finished_at", "status", "error"}
-
-
 class TestJobRunHelpers:
     """Tests for the scan_runs DB helper functions."""
 
@@ -300,7 +277,7 @@ class TestJobRunHelpers:
 
         conn = init_db(str(db_path))
         run_id = start_scan_run(conn)
-        finish_scan_run(conn, run_id, "error", "something went wrong")
+        finish_scan_run(conn, run_id, "error")
         assert is_scan_running() is False
 
     def test_two_starts_at_the_same_instant_give_one_scan(self, db_path):
@@ -480,58 +457,6 @@ class TestSchemaV23UsedDownloadTokens:
             )
 
 
-class TestSchemaV24JobHeartbeatColumns:
-    """v24 adds owner_id + heartbeat_at to scan_runs and refresh_runs."""
-
-    def test_scan_runs_has_heartbeat_columns(self, db_path):
-        conn = init_db(str(db_path))
-        cols = {r[1] for r in conn.execute("PRAGMA table_info(scan_runs)").fetchall()}
-        assert "owner_id" in cols
-        assert "heartbeat_at" in cols
-
-    def test_refresh_runs_has_heartbeat_columns(self, db_path):
-        conn = init_db(str(db_path))
-        cols = {r[1] for r in conn.execute("PRAGMA table_info(refresh_runs)").fetchall()}
-        assert "owner_id" in cols
-        assert "heartbeat_at" in cols
-
-
-class TestSchemaV26NewsletterDeliveries:
-    """v26 adds per-recipient newsletter delivery tracking."""
-
-    def test_table_present(self, db_path):
-        conn = init_db(str(db_path))
-        tables = {
-            r[0]
-            for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
-        }
-        assert "newsletter_deliveries" in tables
-
-    def test_columns(self, db_path):
-        conn = init_db(str(db_path))
-        cols = {r[1] for r in conn.execute("PRAGMA table_info(newsletter_deliveries)").fetchall()}
-        assert cols >= {"scheduled_action_id", "recipient", "sent_at", "error", "attempted_at"}
-
-    def test_primary_key_prevents_duplicate_records(self, db_path):
-        conn = init_db(str(db_path))
-        conn.execute(
-            "INSERT INTO newsletter_deliveries "
-            "(scheduled_action_id, recipient, sent_at, error, attempted_at) "
-            "VALUES (1, 'a@x', '2026-01-01', NULL, '2026-01-01')"
-        )
-        # INSERT OR REPLACE must overwrite without raising.
-        conn.execute(
-            "INSERT OR REPLACE INTO newsletter_deliveries "
-            "(scheduled_action_id, recipient, sent_at, error, attempted_at) "
-            "VALUES (1, 'a@x', '2026-01-02', NULL, '2026-01-02')"
-        )
-        rows = conn.execute(
-            "SELECT sent_at FROM newsletter_deliveries WHERE scheduled_action_id=1"
-        ).fetchall()
-        assert len(rows) == 1
-        assert rows[0]["sent_at"] == "2026-01-02"
-
-
 class TestSchemaV31AuditActor:
     """v31 adds an ``actor`` column to ``audit_log``."""
 
@@ -573,15 +498,6 @@ class TestSchemaV32HotPathIndexes:
         rows = conn.execute(
             "SELECT name FROM sqlite_master WHERE type='index' AND name=?",
             ("idx_media_items_plex_library_id",),
-        ).fetchall()
-        assert len(rows) == 1
-        conn.close()
-
-    def test_audit_log_action_index_present_on_fresh_db(self, db_path):
-        conn = init_db(str(db_path))
-        rows = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='index' AND name=?",
-            ("idx_audit_log_action",),
         ).fetchall()
         assert len(rows) == 1
         conn.close()

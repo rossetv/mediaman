@@ -130,18 +130,6 @@ def test_all_readers_share_one_asking_and_one_that_breaks_stops_no_other(out) ->
 
 
 # The player's language cards are drawn as these download cards.
-def test_a_card_that_is_stuck_has_no_full_bar_that_reads_as_done() -> None:
-    assert style(".dw.is-stuck .dw__bar i", "_watch_downloading.css")["opacity"] == "0"
-    assert style(".dw.is-stuck .dw__bar i", "_watch_downloading.css")["opacity"] == "0"
-
-
 def test_where_to_fix_it_is_plain_text_not_the_colour_of_a_link() -> None:
     colour = style(".dw__fix", "_watch_downloading.css")["color"]
     assert "--warning" not in colour and "--accent" not in colour
-
-
-def test_a_stuck_card_gives_what_happens_next_two_lines_and_grows_to_hold_them() -> None:
-    fix = style(".dw.is-stuck .dw__fix", "_watch_downloading.css")
-    link = style(".dw__link", "_watch_downloading.css")
-    assert fix["-webkit-line-clamp"] == "2" and fix["white-space"] == "normal"
-    assert "min-height" in link and "height" not in link

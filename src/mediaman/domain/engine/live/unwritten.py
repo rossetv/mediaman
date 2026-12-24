@@ -73,7 +73,6 @@ _temp_reads: DiskReads[int] = DiskReads(4, keeps=False)
 _way_reads: DiskReads[tuple[Way, ...]] = DiskReads(16, keeps=False)
 _part_reads: DiskReads[dict[str, int]] = DiskReads(16, keeps=False)
 _use_reads: DiskReads[bool] = DiskReads(32, keeps=False)
-_moves: DiskReads[bool] = DiskReads(16, keeps=False)
 #: Held while downloads are measured: a read found under way is then one that hangs, never one
 #: another caller began before this one read the free space.
 _measuring = threading.Lock()

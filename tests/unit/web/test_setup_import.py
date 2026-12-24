@@ -17,7 +17,7 @@ from mediaman.domain.engine import adopt_plex, config_store, state
 from mediaman.domain.engine.library import on_disk, presence, store, wanted
 from mediaman.domain.engine.migrate import adopt_titles, service
 from mediaman.domain.setup import adopt_run
-from mediaman.platform.db import connection, write_transaction
+from mediaman.platform.db import write_transaction
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes import setup as setup_routes
@@ -796,22 +796,6 @@ def test_once_setup_has_finished_no_import_starts_and_nothing_is_written(
     how, url, body = _starts(tmp_path)[which]
 
     resp = _send(client_for(), how, url, body)
-
-    assert (resp.status_code, resp.json()["error"]) == (409, "setup_done")
-    _nothing_written(conn)
-
-
-@pytest.mark.parametrize("which", range(3))
-def test_an_install_set_up_before_setup_was_saved_as_finished_starts_no_import(
-    client_for, conn, plex_set_up, tmp_path, which
-):
-    client = client_for()  # someone already has an account
-    conn.execute("DELETE FROM eviction_meta")
-    connection._finish_setup_once(conn)
-    conn.commit()
-    how, url, body = _starts(tmp_path)[which]
-
-    resp = _send(client, how, url, body)
 
     assert (resp.status_code, resp.json()["error"]) == (409, "setup_done")
     _nothing_written(conn)

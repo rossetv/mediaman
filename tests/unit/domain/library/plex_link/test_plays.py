@@ -12,7 +12,6 @@ from mediaman.domain.library.plex_link import history, repository, sync
 from mediaman.domain.library.plex_link.bounded import Pool, TooBusy, TookTooLong
 from mediaman.domain.library.plex_link.plex_tv import PlexIdentity
 from mediaman.platform.crypto import encrypt_value
-from mediaman.platform.db.connection import _add_missing_columns
 from tests.helpers.fake_plex import SERVER, SERVER_ID, FakePlex
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
@@ -548,21 +547,3 @@ def test_with_no_library_ticked_nothing_is_kept_or_counted_as_read(plex, conn, s
     sync.read_plays(conn, secret_key)
     assert titles(conn, "amy") == []
     assert repository.get_link(conn, "amy").last_read_at == read_at
-
-
-def test_plays_held_before_their_library_was_recorded_are_read_again(plex, conn, secret_key):
-    link(conn, "amy", 4242)
-    plex.history_rows = [row(1, ago=timedelta(days=90))]
-    sync.read_plays(conn, secret_key)
-    conn.execute("ALTER TABLE plex_links DROP COLUMN libraries")
-    conn.execute("ALTER TABLE plex_links DROP COLUMN last_tried_at")
-    conn.execute("ALTER TABLE plex_plays DROP COLUMN library_id")
-    conn.commit()
-    _add_missing_columns(conn)
-    plex.history_rows.append(row(2, ago=timedelta(days=99)))
-    sync.read_plays(conn, secret_key)
-    assert titles(conn, "amy") == ["Film 1", "Film 2"]
-    set_libraries(conn, '["1"]')
-    plex.answers["GET", f"{SERVER}/identity"] = (503, "")
-    sync.read_plays(conn, secret_key)
-    assert titles(conn, "amy") == ["Film 1", "Film 2"]

@@ -27,6 +27,7 @@ from mediaman.domain.engine.release.same import release_key
 from mediaman.domain.engine.search.context import load_context
 from mediaman.domain.engine.search.rss import RssLoop
 from mediaman.domain.engine.search.runner import SearchRunner
+from tests.helpers.failed_downloads import fail_a_download
 from tests.helpers.grabbers import grabber_for
 from tests.helpers.status_store import InMemoryStatusStore
 from tests.unit.domain.engine.test_dubbed_files import DANISH, _Dubs, _marked
@@ -480,7 +481,7 @@ def test_failures_set_back_since_are_not_taken_off_twice(show):
     show.dub()
     show.refused_before()
     state.reset_attempts(show.conn, "tv", show.old, ISO, season_number=1)
-    state.record_failure(show.conn, "tv", show.old, ISO, season_number=1)
+    fail_a_download(show.conn, "tv", show.old, ISO, season=1)
     assert show.lift() == 1
     assert show.attempts()[0] == 1
 

@@ -60,17 +60,17 @@ def _run_scheduled_scan(secret_key: str) -> None:
         return
 
     # Whatever ends the scan, its row is closed, or no later one could start.
-    status: str = "error"
-    error: str | None = "the scan was cut off"
+    status = "error"
     try:
         reconcile_before_scan(db_conn, secret_key)
-        status, error = scan_end(run_scan_from_db(db_conn, secret_key))
-    except Exception as exc:  # rationale: scheduler must survive a single bad row
-        error = str(exc)
+        status, said = scan_end(run_scan_from_db(db_conn, secret_key))
+        if said:
+            logger.warning("Scheduled scan ended as %s: %s", status, said)
+    except Exception:  # rationale: scheduler must survive a single bad row
         logger.exception("Scheduled scan failed")
     finally:
         _rollback_quietly(db_conn)
-        finish_scan_run(db_conn, run_id, status, error)
+        finish_scan_run(db_conn, run_id, status)
 
 
 def _mend_plex_matches(conn: sqlite3.Connection, secret_key: str) -> None:

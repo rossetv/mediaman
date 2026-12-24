@@ -266,16 +266,15 @@
      tall as the new come up into it, one above the other, so they are never in the same pixels. */
   function roll(node, words) {
     if (!node) return;
-    var want = typeof words === 'string' ? words : words.textContent;
     // What it says now is what it shows, or what it is rolling to; never a remembered string a
     // count has since written over.
     var rolling = !!node.__rollEnd && !!node.firstElementChild && node.firstElementChild.classList.contains('space-roll');
-    if ((rolling ? node.__rollTo : node.textContent) === want) return;
+    if ((rolling ? node.__rollTo : node.textContent) === words) return;
     if (node.__rollEnd) node.__rollEnd();
     var had = node.textContent.trim() !== '';
-    node.__said = want;
-    node.__rollTo = want;
-    var fresh = typeof words === 'string' ? text(words) : words;
+    node.__said = words;
+    node.__rollTo = words;
+    var fresh = text(words);
     if (!had || reduce() || !node.animate || !node.isConnected) {
       node.textContent = '';
       node.append(fresh);
@@ -1479,11 +1478,6 @@
         return { look: 'info', icon: 'i-circle-info', head: 'Automatic eviction is off.',
           rest: ' Nothing is evicted to make room, so a download that does not fit waits.',
           link: ['Open Cleanup settings', SETTINGS] };
-      case 'upgrade':
-        return { look: 'info', icon: 'i-circle-info', head: 'Cleanup works differently now.',
-          rest: ' Titles are no longer deleted on a date. They stay until a disk needs the room, and then the longest untouched are evicted first.',
-          more: (n.called_off ? plural(n.called_off, 'scheduled deletion') + (n.called_off === 1 ? ' was' : ' were') + ' called off. ' : '') + 'Kept titles are still kept.',
-          act: ['seen', 'Got it'] };
     }
     return null;
   }
@@ -1531,7 +1525,7 @@
     var out = [];
     var keys = {};
     stats.notices.forEach(function (n) {
-      if ((n.tabs || ['storage']).indexOf(where) < 0) return;
+      if (n.tabs.indexOf(where) < 0) return;
       var key = n.kind + ':' + (n.disk || '');
       if (stats.outdated && told[key]) return; // the notice from before the press it answers
       keys[key] = true;
@@ -1647,12 +1641,6 @@
     b.setAttribute('aria-disabled', 'true');
     b.setAttribute('aria-busy', 'true');
     function done() { b.removeAttribute('aria-disabled'); b.removeAttribute('aria-busy'); }
-    if (what === 'seen') {
-      told[key] = 'gone';
-      closeNotice(box);
-      MM.api.post('/api/eviction/upgrade-notice/seen').catch(function () {});
-      return;
-    }
     if (!n) { done(); return; }
     var url = what === 'allow' ? '/api/eviction/allow' : '/api/eviction/check-again';
     MM.api.post(url, { disk_key: n.disk, seen: n.seen }).then(function (data) {
@@ -2260,48 +2248,6 @@
     document.dispatchEvent(new CustomEvent('mm:watch-admin', { detail: { phase: phase, action: 'delete', id: String(id) }, bubbles: true }));
   }
 
-  var DELETE_PASSWORD = {
-    title: 'Confirm it’s you',
-    descText: 'Enter your mediaman password to go on deleting.',
-    confirmLabel: 'Confirm & delete',
-    confirmVariant: 'danger'
-  };
-
-  /* The password prompt or the second yes was turned down: nothing was deleted, and nothing is wrong. */
-  function backedOut(err) {
-    return !!err && (err.error === 'reauth_cancelled' || err.error === 'delete_declined');
-  }
-
-  /* One request deletes the title: the first of its seasons by the address, the rest in the body, so
-     a show counts once against the day's limits; *whole* says the show is meant, not its seasons, so
-     none that comes later is fetched. A few deletes in a day ask for the password again,
-     and a title that plays now is deleted only after a second yes. *shown* is what the question
-     named: the server deletes nothing once any of it is otherwise. */
-  function postDelete(ids, whole, shown) {
-    var url = '/api/media/' + encodeURIComponent(ids[0]) + '/delete';
-    var more = ids.slice(1).map(String);
-    function send(playing) {
-      var body = { shown: shown };
-      if (more.length) body.seasons = more;
-      if (whole) body.whole_show = true;
-      if (playing) body.even_if_playing = true;
-      var go = function () { return MM.api.post(url, body); };
-      return MM.reauth ? MM.reauth.run(go, DELETE_PASSWORD) : go();
-    }
-    return send(false).catch(function (err) {
-      if (!err || err.error !== 'playing') throw err;
-      return window.UIFeedback.confirm({
-        title: err.data && err.data.plex_unreadable ? 'Couldn’t check Plex' : 'Playing now',
-        body: MM.api.messageOf(err, 'It is playing now. Delete it anyway?'),
-        confirmLabel: 'Delete anyway',
-        confirmVariant: 'danger'
-      }).then(function (ok) {
-        if (!ok) throw new MM.api.APIError('delete_declined', 'Declined', 0);
-        return send(true);
-      });
-    });
-  }
-
   /* What a Delete of *item* would take, read now: its row may be older than the library.
      Rejects when that cannot be had in time. */
   function readQuestion(item) {
@@ -2368,8 +2314,6 @@
 
   function confirmDelete(k, item, slot, del, found) {
     var ids = found.map(function (f) { return f.id; });
-    var shown = {};
-    found.forEach(function (f) { shown[f.id] = { season: f.season, bytes: f.bytes }; });
     var seasons = found[0].season === null ? null : found.length;
     window.UIFeedback.confirm({
       title: 'Delete ' + item.title + '?',
@@ -2402,7 +2346,8 @@
         var layer = list && list.isConnected ? list.closest('.space-layer') : null;
         if (layer && drill === k) patchHeavy(layer, k);
       }
-      postDelete(ids, seasons > 0, shown).then(function (data) {
+      var shown = found.map(function (f) { return { id: f.id, number: f.season, bytes: f.bytes }; });
+      watch.admin.postDelete(ids[0], ids.slice(1).map(String), shown, seasons > 0).then(function (data) {
         leave();
         core.sayDeleted(item.title, data);
       }, function (err) {
@@ -2420,9 +2365,9 @@
         busyRow(slot, false);
         if (gone.length) forget(k, slot.__key);
         // Should the row go with the refresh, the focus passes on from it.
-        if (del && del.isConnected && (backedOut(err) || document.activeElement === document.body)) del.focus({ preventScroll: true });
+        if (del && del.isConnected && (watch.admin.backedOut(err) || document.activeElement === document.body)) del.focus({ preventScroll: true });
         if (slot.isConnected && document.activeElement === document.body) slot.querySelector('.space-heavy__row').focus({ preventScroll: true });
-        if (backedOut(err)) return;
+        if (watch.admin.backedOut(err)) return;
         // It may be to delete again, and too small now to be among the heaviest.
         var rest = ids.filter(function (id) { return gone.indexOf(String(id)) < 0; })[0];
         if (rest !== undefined) (undone[k] = undone[k] || []).push(rest);
@@ -2939,7 +2884,7 @@
       var dl = el('small', idle() ? 'is-idle' : '');
       dl.setAttribute('data-dline', d.key);
       var full = diskOf(d.key) || d;
-      add(dl, diskWords(Object.assign({}, full, { reclaimable_bytes: full.reclaimable_bytes }), false));
+      add(dl, diskWords(full, false));
       dl.__said = dl.textContent;
       sub.append(dl);
       pane.append(sub);
@@ -3205,17 +3150,6 @@
     });
   }
 
-  watch.keep.joinPanel({
-    kept: kept,
-    started: function () { keepsInFlight += 1; keepGen += 1; },
-    settled: function (saved) {
-      keepsInFlight -= 1;
-      keepGen += 1;
-      if (keepsInFlight > 0) return;
-      if (saved || refreshWaiting) refreshQuietly();
-    }
-  });
-
   /* ── Evicted: newest first, each group headed by when and what the room was for ── */
 
   var evictedShape = '';
@@ -3303,9 +3237,8 @@
   }
 
   function groupWords(g) {
-    var why = g.for_title ? 'for ' + g.for_title
+    return g.for_title ? 'for ' + g.for_title
       : g.keep_free_disk ? 'to keep ' + (g.keep_free_bytes ? size(g.keep_free_bytes) + ' free' : 'space free') + ' on ' + g.keep_free_disk : '';
-    return why;
   }
 
   function groupHead(g) {
@@ -3641,7 +3574,6 @@
   }) : null;
 
   function closeMenus() {
-    watch.keep.closeMenu(false);
     if (spaceMenu) spaceMenu.close(false);
   }
 

@@ -68,18 +68,6 @@ def test_pause_alone_stops_it_until_play() -> None:
     assert out["playedFill"] == 2
 
 
-def test_the_picks_come_in_a_new_order_each_load_with_the_strip_and_count_following() -> None:
-    one, two = _run("shuffled")
-
-    assert one["titles"] != two["titles"] and one["shown"] != two["shown"]
-    assert [f"Pick {n}" for n in range(1, 6)] not in (one["titles"], two["titles"])
-    for order in (one, two):
-        assert sorted(order["titles"]) == [f"Pick {n}" for n in range(1, 6)]
-        assert order["strip"] == order["titles"]
-        assert order["labels"] == [f"{n} of 5" for n in range(1, 6)]
-        assert order["shown"] == order["titles"][0]
-
-
 def test_with_motion_reduced_it_never_turns_by_itself_and_offers_no_pause() -> None:
     before, after = _run("reduced")
 

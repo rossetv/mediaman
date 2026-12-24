@@ -262,7 +262,7 @@ async function page(setup = () => {}) {
   };
   ctx.window = ctx;
   doc.dispatchEvent = (e) => (doc.listeners[e.type] || []).forEach((fn) => fn(e));
-  ctx.MM = { api: { poll: (fn) => fn,
+  ctx.MM = { reauth: { run: (fn) => fn() }, api: { poll: (fn) => fn,
     get: (url) => server.request('GET', url), post: (url, body) => server.request('POST', url, body),
     postForm: (url, body) => server.request('FORM', url, body), messageOf: (e, f) => (e && e.message !== 'refused' ? e.message : f),
     APIError: class extends Error { constructor(error, message, status) { super(message); this.error = error; this.status = status; } } } };
@@ -277,7 +277,7 @@ async function page(setup = () => {}) {
   address.name = ctx.MMWatch.address.name;
   address.path = ctx.MMWatch.address.path;
   ctx.MMWatch.address = address;
-  ['watch/keep.js', 'watch/space.js'].forEach(run);
+  ['watch/keep.js', 'watch/admin.js', 'watch/space.js'].forEach(run);
   ready.forEach((fn) => fn());
   await settle();
   const one = (sel) => doc.querySelector(sel);
@@ -1077,7 +1077,6 @@ scenarios.refreshCutOff = async () => {
 /* A show's seasons all deleted at once, then two titles' deletes ending a moment apart: the figures are asked for once each time. */
 scenarios.deleteDoneAskedOnce = async () => {
   const p = await page((s) => { s.heavy.tv = SHOW; s.deletes = []; });
-  p.ctx.MM.reauth = null;
   await p.open();
   await p.click(p.one('.space-cat[data-k="tv"]'));
   await settled(p);
@@ -1331,7 +1330,6 @@ scenarios.noticeFocus = async () => {
   return {
     allow: await pressed({ ...base, kind: 'limit', need_bytes: 262 * GB, allow_gb: 250 }, 'allow'),
     check: await pressed({ ...base, kind: 'stopped', reason: 'no_rise', waiting: [] }, 'check'),
-    seen: await pressed({ kind: 'upgrade', tabs: ['storage'] }, 'seen'),
   };
 };
 

@@ -2480,8 +2480,7 @@ def test_no_title_goes_beside_one_a_person_is_deleting(world, search):
     world.set_free(KEEP)
     assert search(6) == "no_space"
     world.conn.execute(
-        "INSERT INTO delete_intents (media_item_id, target_kind, target_id, started_at)"
-        " VALUES ('old2', 'engine', 'x', ?)",
+        "INSERT INTO delete_intents (media_item_id, target_id, started_at) VALUES ('old2', 'x', ?)",
         (ISO,),
     )
     world.conn.commit()

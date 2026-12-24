@@ -93,7 +93,6 @@ def test_a_viewer_s_page_has_no_meter_panel_script_or_size(app, viewer_client, c
         ("GET", "/api/dashboard/evicted"),
         ("POST", "/api/eviction/allow"),
         ("POST", "/api/eviction/check-again"),
-        ("POST", "/api/eviction/upgrade-notice/seen"),
         ("POST", "/api/media/100/keep"),
         ("POST", "/api/media/100/unprotect"),
     ],

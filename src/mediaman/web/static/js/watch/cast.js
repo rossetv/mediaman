@@ -182,17 +182,11 @@
     return b;
   }
 
-  function line(width) {
-    var s = el('span', 'skel skel--line');
-    s.style.width = width;
-    return s;
-  }
-
   function biography(p, state) {
     var f = state === 'full' ? known[p.id].person : null;
     var node = el('p', 'cast-card__bio in in--2', f ? f.biography || 'No biography yet.' : '');
     if (f && !f.biography) node.classList.add('is-none');
-    if (!f) ['100%', '72%'].forEach(function (w) { node.appendChild(line(w)); });
+    if (!f) ['100%', '72%'].forEach(function (w) { node.appendChild(core.skelLine(w)); });
     return node;
   }
 
@@ -252,7 +246,7 @@
     text.appendChild(el('p', 'cast-card__name', p.name));
     if (p.role) text.appendChild(el('p', 'cast-card__role', 'as ' + p.role));
     var years = el('p', 'cast-card__born', state === 'full' ? born(p) : '');
-    if (state === 'loading') years.appendChild(line('110px'));
+    if (state === 'loading') years.appendChild(core.skelLine('110px'));
     text.appendChild(years);
     head.appendChild(text);
     node.appendChild(head);

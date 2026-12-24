@@ -382,7 +382,7 @@ def test_the_number_of_a_night_being_downloaded_is_given_to_no_other(show, upto)
     show.ours = [of for of in show.ours if of[0] <= date(2026, 12, 18)]
     show.refresh()
     [monday] = [r for r in store.list_episodes(show.conn, show.id) if r["aired_on"] == str(MONDAY)]
-    assert (monday["episode_number"], monday["numbering_review"]) == (9, 0)
+    assert monday["episode_number"] == 9
     grab = state.begin_grab(
         show.conn, tracking_id="t", kind="tv", title_id=show.id, release_title="x",
         origin="backlog", now=NOW, episode_ids=[monday["id"]],

@@ -285,7 +285,6 @@ def test_the_detail_can_keep_and_delete_with_a_plain_wrapper_and_no_grid_open() 
         "pickSeasonDelete",
         "postDelete",
         "removeKeep",
-        "retireToast",
         "sizeOf",
     ]
     assert out["calls"] == [

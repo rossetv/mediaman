@@ -319,7 +319,7 @@ def _pick_each(records: Any, keys: tuple[str, ...]) -> list[dict[str, Any]]:
 
 
 _TITLE_KEYS = (
-    "id", "title", "year", "tvdbId", "tmdbId", "imdbId", "sortTitle", "runtime", "monitored",
+    "id", "title", "year", "tvdbId", "tmdbId", "imdbId", "runtime", "monitored",
     "added", "path", "rootFolderPath", "qualityProfileId", "profileId",
 )  # fmt: skip
 _SERIES_KEYS = (

@@ -523,7 +523,7 @@
 :is(.watch-badge--watched, .watch-badge--unwatched) > .ico { flex: none; font-size: 13px; }
 .watch-badge__word { overflow: hidden; text-overflow: ellipsis; }
 /* Watched is the last of them: watch/card-tools.js puts one that comes later in its place. */
-.watch-card__poster > :is(.watch-badge--state, .watch-badge--new) ~ .watch-badge--watched { top: 36px; }
+.watch-card__poster > .watch-badge--state ~ .watch-badge--watched { top: 36px; }
 /* Whom the person watches it with, on its Continue watching poster: a face and a name, on glass. */
 .watch-card__with {
   position: absolute;

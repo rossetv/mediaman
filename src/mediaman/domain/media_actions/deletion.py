@@ -320,7 +320,7 @@ def _begin(
     # One transaction, so a deletion pass cannot claim the item in between.
     with write_transaction(conn):
         _recheck(conn, media_id)
-        return _record_delete_intent(conn, media_id, "engine", target, files), files
+        return _record_delete_intent(conn, media_id, target, files), files
 
 
 def _look(paths: Iterable[str]) -> dict[str, os.stat_result]:

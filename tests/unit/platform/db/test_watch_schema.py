@@ -8,35 +8,6 @@ import pytest
 
 from mediaman.platform.db import init_db
 
-_OLD_ADMIN_USERS = """
-CREATE TABLE admin_users (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    username TEXT UNIQUE NOT NULL,
-    password_hash TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    must_change_password INTEGER NOT NULL DEFAULT 0,
-    email TEXT
-);
-"""
-
-
-def test_users_of_an_old_database_become_admins(tmp_path):
-    path = str(tmp_path / "old.db")
-    old = sqlite3.connect(path)
-    old.executescript(_OLD_ADMIN_USERS)
-    old.execute(
-        "INSERT INTO admin_users (username, password_hash, created_at) VALUES ('amy','h','2020')"
-    )
-    old.commit()
-    old.close()
-
-    conn = init_db(path)
-
-    assert (
-        conn.execute("SELECT role FROM admin_users WHERE username='amy'").fetchone()[0] == "admin"
-    )
-    conn.close()
-
 
 def test_progress_rows_are_per_user_and_item_and_leave_with_the_user(tmp_path):
     conn = init_db(str(tmp_path / "new.db"))

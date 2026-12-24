@@ -44,6 +44,8 @@ def test_each_card_is_ranked_the_first_set_apart_and_none_waits_to_load() -> Non
 def test_a_card_pointed_at_grows_into_its_preview_after_a_breath_and_closes_when_left() -> None:
     out = _run("hover")
     assert (out["before"], out["open"], out["left"]) == (False, True, False)
+    # The page's scroll is followed only while a preview is open.
+    assert out["listening"] == [0, 1, 0]
     assert (out["title"], out["why"], out["rank"]) == ("Pick 2", "Because 2", "Number 2")
     assert out["buttons"] == ["Get", "More info about Pick 2", "Mark as watched"]
     # The preview's picture is the backdrop at the smaller size, not the full one.

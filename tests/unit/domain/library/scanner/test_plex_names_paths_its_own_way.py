@@ -937,8 +937,8 @@ def test_the_record_of_a_delete_cut_short_goes_with_its_files(house):
         (STAMP, json.dumps({"paths": [raw], "bytes": 5, "sizes": {raw: 5}, "left": []})),
     )
     house.conn.execute(
-        "INSERT INTO delete_intents (media_item_id, target_kind, target_id, started_at, files)"
-        " VALUES ('a', 'engine', 'movie:1:', ?, ?)",
+        "INSERT INTO delete_intents (media_item_id, target_id, started_at, files)"
+        " VALUES ('a', 'movie:1:', ?, ?)",
         (STAMP, json.dumps({raw: {"size": 5}})),
     )
     house.conn.commit()

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-from mediaman.platform.db.connection import _add_missing_columns
 from mediaman.web.repository import tv as repo
 
 
@@ -49,11 +48,3 @@ def test_an_empty_user_agent_neither_clears_nor_replaces_a_mark(conn, tv_id):
 def test_an_empty_user_agent_leaves_an_unmarked_tv_unmarked(conn, tv_id):
     repo.mark_hevc_off(conn, tv_id, "")
     assert conn.execute("SELECT hevc_off_ua FROM tvs").fetchone()[0] is None
-
-
-def test_an_older_table_gains_both_columns(conn):
-    conn.execute("ALTER TABLE tvs DROP COLUMN adapt_quality")
-    conn.execute("ALTER TABLE tvs DROP COLUMN hevc_off_ua")
-    _add_missing_columns(conn)
-    cols = {r[1] for r in conn.execute("PRAGMA table_info(tvs)")}
-    assert {"adapt_quality", "hevc_off_ua"} <= cols

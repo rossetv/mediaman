@@ -571,7 +571,6 @@ class TestSharedFolder:
             plex_rating_key=media_id,
             media_type="season",
             season_number=number,
-            sonarr_id=7,
             file_path=str(path),
             file_size_bytes=size,
         )
@@ -786,9 +785,7 @@ class TestMissingTarget:
         if root_state == "empty":
             root.mkdir()
         monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(root))
-        insert_media_item(
-            conn, id="m", plex_rating_key="m", file_path=str(root / "M" / "M.mkv"), radarr_id=5
-        )
+        insert_media_item(conn, id="m", plex_rating_key="m", file_path=str(root / "M" / "M.mkv"))
         _track(conn, "m", root / "M" / "M.mkv")
         _due_row(conn, "m")
 
@@ -811,9 +808,7 @@ class TestMissingTarget:
         (root / "M").mkdir(parents=True)
         (root / "M" / "M.mkv").write_bytes(b"x")
         monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(root))
-        insert_media_item(
-            conn, id="m", plex_rating_key="m", file_path=str(root / "M" / "M.mkv"), radarr_id=5
-        )
+        insert_media_item(conn, id="m", plex_rating_key="m", file_path=str(root / "M" / "M.mkv"))
         _track(conn, "m", root / "M" / "M.mkv")
         _due_row(conn, "m")
         real_claim = deletions.claim_due_deletions_under
@@ -1367,7 +1362,7 @@ class TestKeepBetweenClaimAndRemoval:
         folder.mkdir(parents=True)
         (folder / "Movie.mkv").write_bytes(b"x")
         monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(root))
-        insert_media_item(conn, id="m1", plex_rating_key="m1", file_path=str(folder), radarr_id=1)
+        insert_media_item(conn, id="m1", plex_rating_key="m1", file_path=str(folder))
         _track(conn, "m1", folder / "Movie.mkv")
         _due_row(conn, "m1")
         return folder
@@ -1418,7 +1413,6 @@ class TestKeepBetweenClaimAndRemoval:
                 plex_rating_key=media_id,
                 media_type="season",
                 season_number=number,
-                sonarr_id=7,
                 file_path=str(show),
                 file_size_bytes=10,
             )
@@ -1453,7 +1447,6 @@ class TestKeepBetweenClaimAndRemoval:
             plex_rating_key=media_id,
             media_type="season",
             season_number=number,
-            sonarr_id=7,
             show_rating_key=show_key,
             file_path=str(folder),
         )

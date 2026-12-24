@@ -23,6 +23,7 @@ function load(opts = {}) {
   const timers = [];
   const shown = [];
   const resized = [];
+  const scrolls = new Set();
   const ctx = {
     document: Object.assign(doc, { dispatchEvent: () => {} }), CustomEvent: class {}, console, JSON, Array, Object, String, Promise,
     WeakMap, WeakSet, Date, Error, Map, Set, parseInt, parseFloat, encodeURIComponent, Math,
@@ -38,7 +39,8 @@ function load(opts = {}) {
         now: { setup: '', outage: null, item: null, copy: null, evicted: null, airs: null, seasons: [] } }),
       post: () => Promise.resolve({}), messageOf: (e, f) => f } },
     UIFeedback: { toast: () => {} },
-    addEventListener() {}, removeEventListener() {},
+    addEventListener: (type, fn) => { if (type === 'scroll') scrolls.add(fn); },
+    removeEventListener: (type, fn) => { if (type === 'scroll') scrolls.delete(fn); },
   };
   ctx.window = ctx;
   ctx.performance = ctx.performance || performance;
@@ -58,7 +60,7 @@ function load(opts = {}) {
   vm.runInContext(fs.readFileSync(path.join(JS, 'watch/top-picks.js'), 'utf8'), ctx);
   const box = ctx.MMWatch.topPicks.node(opts.items || [1, 2, 3, 4, 5, 6].map((n) => pick(n)),
     opts.plain ? undefined : { more: 'More picks', shown: (refs) => shown.push(refs) });
-  const p = { ctx, doc, box, timers, shown, resized };
+  const p = { ctx, doc, box, timers, shown, resized, scrolls };
   if (box) {
     doc.body.appendChild(box);
     p.scroller = box.querySelector('.watch-row__scroll');
@@ -112,7 +114,7 @@ const scenarios = {
   async grown() {
     const p = open({ grown: 290 });
     const first = (p.width(1000), refsOf(p));
-    p.box.relayout();
+    p.width(1000);
     return { first, again: refsOf(p) };
   },
 
@@ -123,11 +125,12 @@ const scenarios = {
     const link = p.scroller.querySelectorAll('.watch-card__link')[1];
     fire(p.doc, link, 'pointerover');
     const before = isOpen(p);
+    const idle = p.scrolls.size;
     const wait = p.timers[p.timers.length - 1].ms;
     run(p);
     const box = peek(p);
     const out = {
-      before, wait, open: isOpen(p),
+      before, wait, open: isOpen(p), listening: [idle, p.scrolls.size],
       title: box.querySelector('.rec-peek__title').textContent,
       why: box.querySelector('.rec-peek__why').textContent,
       buttons: box.querySelector('.rec-peek__acts').children.map(label),
@@ -137,6 +140,7 @@ const scenarios = {
     fire(p.doc, link, 'pointerout', { relatedTarget: p.doc.body });
     run(p);
     out.left = isOpen(p);
+    out.listening.push(p.scrolls.size);
     return out;
   },
 

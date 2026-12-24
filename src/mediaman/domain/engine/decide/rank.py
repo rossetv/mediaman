@@ -72,12 +72,9 @@ def merge_twins(candidates: Iterable[Candidate]) -> list[Candidate]:
 
 
 def fills_gaps(c: Candidate, ctx: TitleContext) -> bool:
-    """Whether *c* is a pack of which only part is brought in. Never one a person chose."""
-    # Imported here: specs leads back to this module.
-    from mediaman.domain.engine.decide.specs import chosen
-
+    """Whether *c* is a pack of which only part is brought in."""
     series = c.parsed.series
-    if series is None or not c.season_pack or chosen(c, ctx):
+    if series is None or not c.season_pack:
         return False
     held = set(c.episode_ids)
     return any(scene_season(e) in series.seasons and e.id not in held for e in ctx.episodes)
@@ -218,13 +215,13 @@ def _merge(group: list[Candidate]) -> Candidate:
 
 
 def _doubt(c: Candidate, ctx: TitleContext) -> tuple[int, bool]:
-    """How far the release may be another title's of the name, less than any for one a person
-    chose, and whether only the indexer's id says that it is not."""
+    """How far the release may be another title's of the name, and whether only the indexer's id
+    says that it is not."""
     # Imported here: specs leads back to this module.
-    from mediaman.domain.engine.decide.specs import chosen, says_not, unsure
+    from mediaman.domain.engine.decide.specs import says_not, unsure
 
     tagged = int(says_not(c, ctx))
-    return -1 if chosen(c, ctx) else _DOUBT.get(c.whose.says, tagged), unsure(c, ctx)
+    return _DOUBT.get(c.whose.says, tagged), unsure(c, ctx)
 
 
 def behind(c: Candidate, ctx: TitleContext) -> bool:
@@ -234,24 +231,18 @@ def behind(c: Candidate, ctx: TitleContext) -> bool:
 
 def _mostly_dead(c: Candidate, ctx: TitleContext) -> bool:
     """Whether most downloads of the group of *c* for the title never arrived; such a release goes
-    after a lesser one too. Never one a person chose."""
-    # Imported here: specs leads back to this module.
-    from mediaman.domain.engine.decide.specs import chosen
-
+    after a lesser one too."""
     record = _record(c, ctx)
-    if record is None or chosen(c, ctx):
+    if record is None:
         return False
     return record.dead >= _DEAD_PUTS_BEHIND and record.dead > record.came
 
 
 def _failed_here(c: Candidate, ctx: TitleContext) -> bool:
     """Whether a download of the group of *c* failed for one of what it brings: once says little
-    of the group, so only among releases of one quality. Never one a person chose."""
-    # Imported here: specs leads back to this module.
-    from mediaman.domain.engine.decide.specs import chosen
-
+    of the group, so only among releases of one quality."""
     record = _record(c, ctx)
-    if record is None or chosen(c, ctx):
+    if record is None:
         return False
     slots = c.episode_ids if ctx.unit.kind == "tv" else (ctx.unit.title_id,)
     return not record.failed.isdisjoint(slots)
@@ -259,12 +250,9 @@ def _failed_here(c: Candidate, ctx: TitleContext) -> bool:
 
 def left_out(c: Candidate, ctx: TitleContext) -> bool:
     """Whether so many downloads of the group of *c* never arrived that only what it posted after
-    the last of them is taken. Never one a person chose."""
-    # Imported here: specs leads back to this module.
-    from mediaman.domain.engine.decide.specs import chosen
-
+    the last of them is taken."""
     record = _record(c, ctx)
-    if record is None or record.died is None or chosen(c, ctx):
+    if record is None or record.died is None:
         return False
     if record.dead - record.came < _DEAD_LEAVES_OUT:
         return False

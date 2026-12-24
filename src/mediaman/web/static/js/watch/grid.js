@@ -1124,7 +1124,7 @@
     }
     toArray(now.list.node.querySelectorAll('.watch-card--skel')).forEach(function (n) {
       var r = n.getBoundingClientRect();
-      if (r.top < vh && r.bottom > 0) side(n, 0, 0, n.classList.contains('watch-card--skel') ? 0 : 120);
+      if (r.top < vh && r.bottom > 0) side(n, 0, 0, 0);
     });
     side(dom.back, 10, 0, 100);
     side(dom.count, -8, 0, 140);

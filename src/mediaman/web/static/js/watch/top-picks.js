@@ -8,7 +8,6 @@
  *   node(items, how)  the row of picks of /api/watch/recommended, best first, or null for none.
  *                how.shown(refs): told the pick refs the row shows, each time they change;
  *                how.more: the heading of what follows the row.
- *   stop(root)   the rows in *root*, about to be taken off the page, stop listening
  *
  * Its buttons are the spotlight's (watch/spotlight.js). Needs watch/core.js, watch/browse.js and
  * watch/spotlight.js; watch-rows.js, watch/detail.js and ratings.js where loaded.
@@ -32,15 +31,9 @@
   var PEEK_MAX = 440;
   var EDGE = 12; // px from the screen's edges the preview keeps
 
-  var live = []; // what each row on the page listens to, and how it stops
   var made = 0;
 
   function canHover() { return window.matchMedia('(hover: hover) and (pointer: fine)').matches; }
-
-  /* The rows within *root*, as it is emptied, stop following the page. */
-  function stop(root) {
-    live.filter(function (l) { return root.contains(l.node); }).forEach(function (l) { l.off(); });
-  }
 
   /* A button of the spotlight's, at this row's size. */
   function small(b) {
@@ -205,6 +198,8 @@
       peek.node.appendChild(preview(c.item, c.rank, link));
       peek.for = link;
       peek.keyboard = keyboard;
+      // Only while a preview is open, so a row taken off the page leaves nothing on the window.
+      window.addEventListener('scroll', scrolled, { passive: true });
       if (!peek.node.isConnected) document.body.appendChild(peek.node);
       var poster = link.querySelector('.watch-card__poster').getBoundingClientRect();
       var vw = document.documentElement.clientWidth;
@@ -230,6 +225,7 @@
       clearTimeout(peek.closing);
       if (!peek.for) return;
       peek.for = null;
+      window.removeEventListener('scroll', scrolled);
       peek.node.classList.remove('is-open');
       peek.node.setAttribute('inert', '');
     }
@@ -321,7 +317,6 @@
       });
     });
     function scrolled() {
-      if (!peek.for) return;
       if (peek.keyboard && document.activeElement === peek.for) {
         var link = peek.for;
         hide();
@@ -329,23 +324,11 @@
         peek.timer = setTimeout(function () { if (document.activeElement === link) show(link, true); }, 160);
       } else if (!peek.node.contains(document.activeElement)) hide();
     }
-    window.addEventListener('scroll', scrolled, { passive: true });
     // Laid out in the next frame: the cards it moves change the row's height, which it watches.
     var watching = window.ResizeObserver ? new window.ResizeObserver(function () { requestAnimationFrame(lay); }) : null;
     if (!watching) window.addEventListener('resize', lay);
     if (watching) watching.observe(scroller);
 
-    function off() {
-      hide();
-      if (watching) watching.disconnect();
-      window.removeEventListener('scroll', scrolled);
-      window.removeEventListener('resize', lay);
-      watch.spotlight.stop(peek.node);
-      peek.node.remove();
-      live = live.filter(function (l) { return l.node !== box; });
-    }
-    live.push({ node: box, off: off });
-    box.relayout = function () { shown = 0; lay(); };
     box.setMore = function (left) {
       if (!more) return;
       more.hidden = !(left > 0);
@@ -357,5 +340,5 @@
     return box;
   }
 
-  watch.topPicks = { node: node, stop: stop };
+  watch.topPicks = { node: node };
 })();

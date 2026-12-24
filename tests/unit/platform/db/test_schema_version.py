@@ -1,7 +1,8 @@
-"""init_db refuses a database last upgraded by a schema runner older than v36."""
+"""init_db refuses a database too old for it to step up, naming the images to start first."""
 
 from __future__ import annotations
 
+import re
 import sqlite3
 
 import pytest
@@ -9,13 +10,14 @@ import pytest
 from mediaman.platform.db import connection
 from tests.helpers.opened_dbs import close_opened_dbs  # noqa: F401
 
-# A v34/v35 database needs one pass of the last image that still shipped the
-# v36 runner; anything older needs the last pre-squash image first.
-_V36_RUNNER_IMAGE = "rossetv/mediaman:sha-8414ba2fff2979d5da43c5d37c4652057e9eecb6"
-_V34_RUNNER_IMAGE = "rossetv/mediaman:sha-7fc9dcbb787b841c02d3ded522f7fbf67f3e41f1"
+# In the order an old database has to go through them.
+_V34_IMAGE = "rossetv/mediaman:sha-7fc9dcbb787b841c02d3ded522f7fbf67f3e41f1"
+_V36_IMAGE = "rossetv/mediaman:sha-8414ba2fff2979d5da43c5d37c4652057e9eecb6"
+_LAST_V36_IMAGE = "ghcr.io/rossetv/mediaman:sha-04ad695443fb463900d94810cfba16f024f056d9"
 
 
 def _stamped_db(path, version: int) -> None:
+    """A database that lacks nearly all of today's tables."""
     conn = sqlite3.connect(path)
     conn.execute("CREATE TABLE admin_users (id INTEGER PRIMARY KEY, username TEXT)")
     conn.execute("INSERT INTO admin_users (username) VALUES ('admin')")
@@ -27,10 +29,13 @@ def _stamped_db(path, version: int) -> None:
 @pytest.mark.parametrize(
     ("version", "images"),
     [
-        (1, [_V34_RUNNER_IMAGE, _V36_RUNNER_IMAGE]),
-        (33, [_V34_RUNNER_IMAGE, _V36_RUNNER_IMAGE]),
-        (34, [_V36_RUNNER_IMAGE]),
-        (35, [_V36_RUNNER_IMAGE]),
+        (1, [_V34_IMAGE, _V36_IMAGE, _LAST_V36_IMAGE]),
+        (33, [_V34_IMAGE, _V36_IMAGE, _LAST_V36_IMAGE]),
+        (34, [_V36_IMAGE, _LAST_V36_IMAGE]),
+        (35, [_V36_IMAGE, _LAST_V36_IMAGE]),
+        # At the version it steps up from, or never stamped, but from before the last tables.
+        (36, [_LAST_V36_IMAGE]),
+        (0, [_LAST_V36_IMAGE]),
     ],
 )
 def test_an_old_database_is_refused_and_left_untouched(db_path, version, images):
@@ -42,10 +47,7 @@ def test_an_old_database_is_refused_and_left_untouched(db_path, version, images)
 
     message = str(excinfo.value)
     assert f"version {version}" in message
-    for image in images:
-        assert image in message
-    if version >= 34:
-        assert _V34_RUNNER_IMAGE not in message
+    assert re.findall(r"\S+:sha-\w+", message) == images
     assert db_path.read_bytes() == before
     assert sorted(p.name for p in db_path.parent.iterdir()) == ["mediaman.db"]
 
@@ -59,27 +61,31 @@ def test_an_empty_file_bootstraps(db_path):
     assert {"admin_users", "settings", "media_items"} <= tables
 
 
-@pytest.mark.parametrize("version", [36, 37])
-def test_a_database_at_or_past_v36_opens(db_path, version):
-    _stamped_db(db_path, version)
+def test_a_database_that_lacks_only_the_newest_column_is_refused(db_path):
+    conn = connection.init_db(str(db_path))
+    conn.execute("ALTER TABLE download_notifications RENAME COLUMN ready_sent_at TO gone")
+    conn.execute("PRAGMA user_version = 36")
+    conn.close()
 
+    with pytest.raises(connection.SchemaTooOldError, match="version 36"):
+        connection.check_schema_version(str(db_path))
+
+
+def test_a_database_of_a_later_version_opens_and_keeps_its_stamp(db_path):
+    conn = connection.init_db(str(db_path))
+    conn.execute(f"PRAGMA user_version = {connection.SCHEMA_VERSION + 1}")
+    conn.close()
+
+    connection.check_schema_version(str(db_path))
     conn = connection.init_db(str(db_path))
 
-    assert conn.execute("SELECT username FROM admin_users").fetchone()[0] == "admin"
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == version
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == connection.SCHEMA_VERSION + 1
 
 
 def test_check_schema_version_ignores_a_missing_file_and_creates_nothing(db_path):
     connection.check_schema_version(str(db_path))
 
     assert not db_path.exists()
-
-
-@pytest.mark.parametrize("version", [0, 36, 40])
-def test_check_schema_version_passes_version_zero_and_36_plus(db_path, version):
-    _stamped_db(db_path, version)
-
-    connection.check_schema_version(str(db_path))
 
 
 def test_check_schema_version_refuses_an_old_wal_database_without_changing_it(db_path):
@@ -101,10 +107,14 @@ def test_check_schema_version_refuses_an_old_wal_database_without_changing_it(db
 def _hot_journal_db(path, version: int) -> None:
     """Leave ``path`` as a crash would: a rollback-mode file with a hot -journal."""
     src = path.parent / "src.db"
+    if version == 0:
+        sqlite3.connect(src).executescript(connection.SCHEMA + connection.ENGINE_SCHEMA).close()
     conn = sqlite3.connect(src, isolation_level=None)
     conn.execute("PRAGMA journal_mode=DELETE")
-    conn.execute("CREATE TABLE admin_users (id INTEGER PRIMARY KEY, username TEXT)")
-    conn.execute("INSERT INTO admin_users (username) VALUES ('admin')")
+    conn.execute("CREATE TABLE IF NOT EXISTS admin_users (username, password_hash, created_at)")
+    conn.execute(
+        "INSERT INTO admin_users (username, password_hash, created_at) VALUES ('admin', '', '')"
+    )
     conn.execute(f"PRAGMA user_version={version}")
     conn.execute("PRAGMA cache_size=1")
     conn.execute("BEGIN")

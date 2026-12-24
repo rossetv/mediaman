@@ -4015,11 +4015,6 @@ scenarios.tonightHidden = async () => {
   await q.ctx.MMWatch.ask.load();
   q.press(); await settle();
   out.switchedBack = shown(q).card;
-  // A device that hid it before the account kept it: the account is told, and the device forgets.
-  const old = { 'mm.watch.no-tonight:a1': '1' };
-  const r = await asking(undefined, { stored: old });
-  r.press(); await settle();
-  out.carried = [shown(r).card, saved(r), { ...old }];
   return out;
 };
 

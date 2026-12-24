@@ -122,8 +122,6 @@ _TOLD = {
         "unnamed_packs",
         "no_space",
         "unsure_no_space",
-        "chosen_gone",
-        "chosen_over",
         "daily_limit",
         "unavailable",
         "client_busy",
@@ -147,8 +145,6 @@ _CAME_TO_NOTHING = frozenset(
         "none_found",
         "none_taken",
         "unnamed_packs",
-        "chosen_gone",
-        "chosen_over",
         "failed",
     }
 )

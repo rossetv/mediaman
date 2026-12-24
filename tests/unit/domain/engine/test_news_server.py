@@ -16,6 +16,7 @@ from mediaman.domain.engine.decide.search_state import claim_next, enqueue, wait
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing.watcher import MISSING, STALL_SECONDS, TIDY_SECONDS, Watcher
 from mediaman.domain.engine.library import store
+from tests.helpers.failed_downloads import fail_a_download
 
 START = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 NOW = START.isoformat()
@@ -173,7 +174,7 @@ def test_the_end_of_an_outage_forgives_no_failure_of_a_title_given_up(world):
     first, _ = world.dies("Alpha"), world.dies("Beta")
     film = _unit(world, first).title_id
     for _ in range(state.FAILURE_CAP):
-        state.record_failure(world.conn, "movie", film, NOW)
+        fail_a_download(world.conn, "movie", film, NOW)
 
     world.gets_an_article()
 

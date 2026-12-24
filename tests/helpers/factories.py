@@ -26,8 +26,6 @@ def make_media_item(
     season_number=None,
     plex_library_id=1,
     plex_rating_key="12345",
-    sonarr_id=None,
-    radarr_id=None,
     show_rating_key=None,
     added_at=None,
     file_path="/media/movies/Test Movie (2024)",
@@ -47,8 +45,6 @@ def make_media_item(
         "season_number": season_number,
         "plex_library_id": plex_library_id,
         "plex_rating_key": plex_rating_key,
-        "sonarr_id": sonarr_id,
-        "radarr_id": radarr_id,
         "show_rating_key": show_rating_key,
         "added_at": added_at.isoformat(),
         "file_path": file_path,
@@ -105,9 +101,9 @@ def insert_media_item(conn: sqlite3.Connection, **fields) -> str:
     conn.execute(
         "INSERT INTO media_items ("
         " id, title, media_type, show_title, season_number, plex_library_id,"
-        " plex_rating_key, sonarr_id, radarr_id, show_rating_key, added_at,"
+        " plex_rating_key, show_rating_key, added_at,"
         " file_path, file_size_bytes, poster_path, last_watched_at, last_scanned_at"
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             row["id"],
             row["title"],
@@ -116,8 +112,6 @@ def insert_media_item(conn: sqlite3.Connection, **fields) -> str:
             row["season_number"],
             row["plex_library_id"],
             row["plex_rating_key"],
-            row["sonarr_id"],
-            row["radarr_id"],
             row["show_rating_key"],
             row["added_at"],
             row["file_path"],

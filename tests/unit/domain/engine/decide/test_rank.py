@@ -245,15 +245,6 @@ def test_the_best_set_takes_episodes_that_do_not_overlap() -> None:
     assert _set([e1, e2, e2_again, multi], ctx) == [e1.name, e2.name]
 
 
-def test_a_pack_a_person_chose_is_not_put_behind_the_single_episodes() -> None:
-    there = {101: Standing(q.HDTV_720P)}
-    pack = _cand("Example.Show.S01.1080p.WEB-DL-GRP", ctx=_ctx(standings=there))
-    missing = replace(pack, episode_ids=(102, 103, 104))
-    singles = [_cand(f"Example.Show.S01E0{n}.1080p.WEB-DL-GRP") for n in (2, 3, 4)]
-    ctx = _ctx(standings=there, chosen=frozenset({(pack.indexer_id, pack.guid)}))
-    assert _set([missing, *singles], ctx) == [pack.name]
-
-
 def test_the_best_set_skips_what_holds_no_wanted_episode() -> None:
     ctx = _ctx(wanted=frozenset({102}))
     e1 = _cand("Example.Show.S01E01.1080p.WEB-DL-GRP")
