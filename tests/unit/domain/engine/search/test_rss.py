@@ -32,6 +32,7 @@ from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.search import rss
 from mediaman.domain.engine.search.rss import PAGE_SIZE, RssLoop, clamp_interval
 from mediaman.domain.engine.search.runner import take_query
+from tests.helpers.grabbers import grabber_for
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 ISO = NOW.isoformat()
@@ -142,7 +143,10 @@ class World:
 
     def loop(self, slots, *, clock=lambda: NOW, grabber_class=Grabber) -> RssLoop:
         pacer = HostPacer(clock=lambda: 0.0, sleep=lambda _s: None)
-        grabber = grabber_class(self.client, slots, self.status, pacer=pacer, clock=clock)
+        grabber = grabber_for(
+            self.client, slots, self.status,
+            grabber_class=grabber_class, pacer=pacer, clock=clock,
+        )  # fmt: skip
         return RssLoop(slots, self.status, grabber, connect=lambda: self.conn, clock=clock)
 
     def grabs(self):
@@ -371,7 +375,10 @@ def test_a_refused_grab_does_not_stop_the_others(world):
 
     slots = world.indexers(_Indexer(_item(E01, 0, ago=timedelta(minutes=5)), _item(E02, 0)))
     pacer = HostPacer(clock=lambda: 0.0, sleep=lambda _s: None)
-    grabber = _Gone(world.client, slots, world.status, pacer=pacer, clock=lambda: NOW)
+    grabber = grabber_for(
+        world.client, slots, world.status,
+        grabber_class=_Gone, pacer=pacer, clock=lambda: NOW,
+    )  # fmt: skip
     loop = RssLoop(slots, world.status, grabber, connect=lambda: world.conn, clock=lambda: NOW)
     assert loop.poll() == 1
     assert [a[0] for a in world.client.adds] == [E02]

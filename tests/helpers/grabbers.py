@@ -18,6 +18,7 @@ def grabber_for(
     categories: Any = DEFAULT_CATEGORIES,
     send_to: Any = None,
     look_in: Any = None,
+    grabber_class: type[Grabber] = Grabber,
     **options: Any,
 ) -> Grabber:
     """Sends to *client* and looks there, unless *send_to* or *look_in* say otherwise."""
@@ -27,7 +28,7 @@ def grabber_for(
         def send_to() -> Any:
             return fixed
 
-    return Grabber(
+    return grabber_class(
         indexers,
         status,
         send_to=send_to,
