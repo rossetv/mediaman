@@ -42,7 +42,7 @@ from mediaman.shared.time import now_utc, parse_iso_utc
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.kept import SeasonRow, fetch_keep, fetch_seasons_for_show
 from mediaman.web.repository.library_query import protection_label
-from mediaman.web.repository.watch_progress import kept_place, later, set_aside_last_watch
+from mediaman.web.repository.watch_progress import kept_place, later, set_aside_last_watches
 from mediaman.web.responses import not_found, respond_err, respond_ok
 from mediaman.web.routes.kept import _keep_reply
 from mediaman.web.routes.watch.catalog_api import REF_RE
@@ -141,7 +141,7 @@ def _last_watched_by(
     in the library, whose place set aside while it was away counts until the scan gives it back."""
     last = lib.last_watch_of(conn, film_key)
     place = kept_place(conn, username, film_key) if last and last[1] == username else None
-    aside = set_aside_last_watch(conn, tmdb_id) if tmdb_id else None
+    aside = set_aside_last_watches(conn, tmdb_id).get(tmdb_id) if tmdb_id else None
     if aside is not None and (last is None or later(aside[0], last[0]) == aside[0]):
         last = (aside[0], aside[1])
         place = aside[2] if aside[1] == username else None

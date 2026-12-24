@@ -316,7 +316,7 @@ def api_assist(request: Request, username: str = Depends(get_current_user)) -> J
             "provider": provider_name(conn),
             "history": repo.uses_history(conn, user_id),
             "records": _records(request, conn, user_id),
-            "recent": repo.recent_searches(conn, user_id, repo.RECENT_SHOWN),
+            "recent": [p for p, _ in repo.recent_searches_at(conn, user_id, repo.RECENT_SHOWN)],
             "personal": bool(phrases),
             "phrases": phrases or list(ai.FIXED_PHRASES),
             "min_words": MIN_WORDS,

@@ -133,10 +133,6 @@ def record_search(conn: sqlite3.Connection, user_id: int, text: str, now: dateti
     return cursor.rowcount > 0
 
 
-def recent_searches(conn: sqlite3.Connection, user_id: int, limit: int) -> list[str]:
-    return [phrase for phrase, _ in recent_searches_at(conn, user_id, limit)]
-
-
 def clear_searches(conn: sqlite3.Connection, user_id: int) -> None:
     """Forget the person's searches, and the phrases and answers made from them."""
     with conn:
@@ -158,7 +154,7 @@ def taste_of(
     named = conn.execute("SELECT username FROM admin_users WHERE id = ?", (user_id,)).fetchone()
     return Taste(
         portrait=portrait_prompt_block(conn, named["username"]) if named else "",
-        searches=recent_searches(conn, user_id, _TASTE_LIMIT),
+        searches=[phrase for phrase, _ in recent_searches_at(conn, user_id, _TASTE_LIMIT)],
         played=played[:_TASTE_LIMIT],
         liked=[r["title"] for r in rows if r["level"] > 0][:_TASTE_LIMIT],
         disliked=[r["title"] for r in rows if r["level"] < 0][:_TASTE_LIMIT],

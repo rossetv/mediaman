@@ -438,14 +438,9 @@ def set_aside_last_watches(
     return out
 
 
-def set_aside_last_watch(conn: sqlite3.Connection, tmdb_id: int) -> SetAsideWatch | None:
-    """The last watch set aside for the film with TMDB id *tmdb_id*, or None."""
-    return set_aside_last_watches(conn, tmdb_id).get(tmdb_id)
-
-
 def set_aside_film_watches(conn: sqlite3.Connection) -> dict[str, str]:
     """When each library film was last watched while it was away, by library id, in one read for
-    every film: the same watch as set_aside_last_watch says."""
+    every film: the same watch as set_aside_last_watches says."""
     aside = set_aside_last_watches(conn)
     films = conn.execute(
         "SELECT id, tmdb_id FROM media_items WHERE media_type = 'movie' AND tmdb_id IS NOT NULL"
