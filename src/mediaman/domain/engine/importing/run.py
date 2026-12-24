@@ -915,8 +915,7 @@ class Importer:
         when that cannot be read, None when it has none, or they hold other episodes too."""
         files = _old_files(conn, grab, ids)
         if any(
-            row is not None
-            and _other_show_state(row) not in (None, namesakes.KEPT, namesakes.DUBBED)
+            row is not None and _other_show_state(row) not in (None, namesakes.DUBBED)
             for row in (_file_row(conn, grab.kind, f) for f in files)
         ):
             # Another show's, or it may be, or a person has it replaced as it is wrong, be it for
@@ -1072,8 +1071,6 @@ class Importer:
             if Reason.UNKNOWN_RUNTIME in reasons and reasons <= _UNREAD:
                 raise _NothingToImport(UNREAD_RUNTIME, flagged)
             first = {f.reason: f.detail for f in reversed(flagged)}
-            if Reason.SPARED in first:
-                raise _Stop(first[Reason.SPARED])
             if Reason.OTHER_SHOW in first:
                 raise _NothingToImport(f"{state.OTHER_SHOW}{first[Reason.OTHER_SHOW]}", flagged)
             if whose := first.get(Reason.WHOSE) or first.get(Reason.TWICE):
@@ -1163,11 +1160,9 @@ class Importer:
         selection: Selection,
         chosen: Chosen,
     ) -> Left | None:
-        """*chosen* as left out, where the title's file there is not to go for it: a person keeps that
-        one, it is a good one that this is no better than, or nothing shows this to be the title's."""
+        """*chosen* as left out, where the title's file there is not to go for it: it is a good one
+        that this is no better than, or nothing shows this to be the title's."""
         for file_id in _old_files(conn, grab, ids):
-            if keeps := _spared(conn, grab, file_id):
-                return Left(chosen.file, Reason.SPARED, f"{state.FILE_STAYS}{keeps}")
             if not self._may_go_for(conn, grab, file_id):
                 return Left(chosen.file, Reason.DUPLICATE, "it is no better than the file there")
         why = self._strange(conn, grab, ids, chosen.seconds)
@@ -1462,8 +1457,6 @@ class Importer:
             for file_id in _old_files(conn, grab, episode_ids):
                 if grab.namesakes and not _weighed(conn, grab, file_id):
                     raise _Hold(_CAME_MEANWHILE, fail=True)
-                if why := _spared(conn, grab, file_id):
-                    raise _Stop(f"{state.FILE_STAYS}{why}")
             self._record(conn, grab, title, step, episode_ids)
             # Before the step ends: one cut short here is announced as it goes on.
             self._announce(conn, title, target)
@@ -1534,10 +1527,7 @@ class Importer:
         new = _file_row(conn, kind, row["replaced_by"])
         target = None if new is None else _file_path(conn, kind, new["id"])
         aside = posixpath.basename(path).startswith(ASIDE_PREFIX)
-        why = None if new is None else _spared(conn, grab, old_id)
-        if why or _still_current(conn, kind, old_id):
-            if why:
-                logger.warning("old file %s kept: %s", row["relative_path"], why)
+        if _still_current(conn, kind, old_id):
             with state.own_transaction(conn):
                 conn.execute(
                     f"UPDATE {_FILES[kind][1]} SET replaced_by = NULL WHERE id = ?", (old_id,)
@@ -2210,14 +2200,6 @@ def _still_current(conn: sqlite3.Connection, grab_kind: str, file_id: int) -> bo
     return (
         conn.execute(f"SELECT 1 FROM {table} WHERE file_id = ?", (file_id,)).fetchone() is not None
     )
-
-
-def _spared(conn: sqlite3.Connection, grab: GrabMatch, file_id: int) -> str | None:
-    """Why the title's file is not to go for what *grab* brings (namesakes.spared), or None."""
-    row, fetched = _file_row(conn, grab.kind, file_id), state.get_grab(conn, grab.grab_id)
-    if row is None or fetched is None or row["imported_from_grab_id"] == grab.grab_id:
-        return None  # what this import brought, recorded just before it was cut short
-    return namesakes.spared(row, asked=fetched["origin"] == "upgrade" and bool(fetched["asked"]))
 
 
 def _good_files(conn: sqlite3.Connection, grab: GrabMatch) -> dict[int, tuple[int, str | None]]:

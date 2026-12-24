@@ -232,7 +232,7 @@
     else if (what === 'admin-unkeep') {
       /* The dialog's Remove all clears the show's and every season's keep. */
       if (a.unkeep === 'dialog') admin.keep(a);
-      else admin.removeKeep(a, a.id);
+      else admin.removeKeep(a);
     } else if (!a['delete']) {
       // Kept while its menu was open.
       window.UIFeedback.toast(a.title + ' is kept now, so it can’t be deleted.');

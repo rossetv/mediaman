@@ -200,7 +200,6 @@ def _summary(selection):
     return (
         {c.file.relative: c.episode_ids or c.movie_id for c in selection.chosen},
         {f.file.relative: f.reason for f in selection.flagged},
-        {s.file.relative: s.reason for s in selection.skipped},
     )
 
 
@@ -213,6 +212,12 @@ def _taken(files, grab):
     }
     selection = select_files(found, grab, read=_reader(lengths))
     return set(_summary(selection)[0]), selection
+
+
+def _accounted_for(files):
+    """The files of a film's job that are chosen or flagged, and so not passed over."""
+    chosen, flagged = _summary(_taken(files, _film())[1])
+    return chosen.keys() | flagged.keys()
 
 
 # --- which file of a grab ---
@@ -228,7 +233,6 @@ def test_one_episode_takes_its_main_file_whatever_its_name_and_skips_the_sample(
     assert _summary(selection) == (
         {"a8f3k2.mkv": (100,)},
         {},
-        {"Sample/a8f3k2-sample.mkv": Reason.SAMPLE},
     )
 
 
@@ -239,7 +243,7 @@ def test_no_video_of_a_scrambled_pack_passes_for_the_one_episode_wanted_of_it():
         _tv("Example.Show.S01.1080p-GRP", _eps((1, 4))),
         read=_reader({}),
     )
-    assert _summary(selection) == ({}, dict.fromkeys(names, Reason.UNPARSED), {})
+    assert _summary(selection) == ({}, dict.fromkeys(names, Reason.UNPARSED))
 
 
 def test_the_one_video_of_a_season_of_one_episode_needs_no_name():
@@ -257,7 +261,7 @@ def test_the_only_file_is_flagged_when_its_name_says_another_episode():
         _tv("Example.Show.S01E04.1080p-GRP", _eps((1, 4))),
         read=_reader({}),
     )
-    assert _summary(selection) == ({}, {"Example.Show.S01E05.mkv": Reason.NOT_IN_GRAB}, {})
+    assert _summary(selection) == ({}, {"Example.Show.S01E05.mkv": Reason.NOT_IN_GRAB})
 
 
 def test_the_largest_file_of_a_one_episode_grab_is_flagged_when_its_name_says_another_episode():
@@ -288,7 +292,7 @@ def test_the_one_unnamed_file_of_an_episode_range_is_not_spread_over_the_range()
         _tv("[Grp] Example Anime - 01-13 [1080p]", _eps(*[(1, n) for n in range(1, 14)])),
         read=_reader({}),
     )
-    assert _summary(selection) == ({}, {"x9y8z7.mkv": Reason.UNPARSED}, {})
+    assert _summary(selection) == ({}, {"x9y8z7.mkv": Reason.UNPARSED})
 
 
 def test_a_season_pack_maps_each_file_by_its_own_name():
@@ -310,7 +314,6 @@ def test_a_season_pack_maps_each_file_by_its_own_name():
             "Example.Show.S01E02E03.mkv": Reason.SAME_EPISODE,
             "Example.Show.S01E03.mkv": Reason.SAME_EPISODE,
         },
-        {},
     )
 
 
@@ -319,7 +322,7 @@ def test_a_pack_for_one_wanted_episode_takes_only_the_file_named_for_it():
     selection = select_files(
         files, _tv("Example.Show.S01.1080p-GRP", _eps((1, 2))), read=_reader({})
     )
-    assert _summary(selection)[:2] == (
+    assert _summary(selection) == (
         {"Example.Show.S01E02.mkv": (100,)},
         {"Example.Show.S01E01.mkv": Reason.NOT_IN_GRAB},
     )
@@ -353,7 +356,7 @@ def test_when_nothing_is_chosen_the_samples_are_flagged_for_a_person():
         _tv("Example.Show.S01E04-GRP", _eps((1, 4), minutes=22)),
         read=_reader({"a8f3k2.mkv": SHORT}),
     )
-    assert _summary(selection) == ({}, {"a8f3k2.mkv": Reason.SAMPLE}, {})
+    assert _summary(selection) == ({}, {"a8f3k2.mkv": Reason.SAMPLE})
 
 
 @pytest.mark.parametrize(("quality", "sample"), [("480p", False), ("1080p", True)])
@@ -498,7 +501,7 @@ def test_what_names_a_wanted_episode_is_no_extra_beside_a_larger_other_one():
     }
     taken, selection = _taken(files, _tv("Show.S01-GRP", _eps((1, 1), (1, 2), (1, 3))))
     assert taken == set(files) - {"Show.S01E01-sample.mkv"}
-    assert _summary(selection)[2] == {"Show.S01E01-sample.mkv": Reason.SAMPLE}
+    assert "Show.S01E01-sample.mkv" not in _summary(selection)[1]
 
 
 def test_an_episode_said_to_be_a_part_is_whole_where_it_runs_most_of_its_runtime():
@@ -612,18 +615,18 @@ def test_two_halves_that_cannot_be_opened_are_not_told_by_a_runtime(tmp_path):
 def test_a_sample_or_an_extra_is_told_by_its_name_beside_a_far_larger_and_longer_video(name):
     beside = {"Example.Film.2020.mkv": (20000, 100)}
     taken, selection = _taken({name: (9000, 10)} | beside, _film())
-    assert taken == set(beside) and list(_summary(selection)[2]) == [name]
+    assert taken == set(beside) and _summary(selection)[1] == {}
     # As long as the other, it may be the film itself: it is never passed over as worthless.
-    assert _taken({name: (9000, 100)} | beside, _film())[1].skipped == ()
+    assert name in _accounted_for({name: (9000, 100)} | beside)
     assert _taken({name: (9000, 10)}, _film())[0] == {name}
     # Nor does one that is no video say anything of it.
     broken = {"Example.Film.2020.mkv": (20000, "bad")}
-    assert _taken({name: (9000, 50)} | broken, _film())[1].skipped == ()
+    assert name in _accounted_for({name: (9000, 50)} | broken)
 
 
 def test_a_title_that_merely_holds_the_word_is_not_taken_for_a_sample():
     files = {"sampler/The.Sampler.2020.mkv": (400, 10), "a.mkv": (1000, 100)}
-    assert _taken(files, _film())[1].skipped == ()
+    assert _accounted_for(files) == set(files)
 
 
 # --- copies ---
@@ -643,7 +646,7 @@ def test_a_title_that_merely_holds_the_word_is_not_taken_for_a_sample():
 def test_only_the_same_name_at_the_same_size_is_a_copy(other, reason, pack):
     episodes = _eps((1, 1), *([(1, 2)] if pack else []), minutes=45)
     files = [_file("Show.S01E01.mkv", 1000), _file(*other)]
-    chosen, flagged, _ = _summary(select_files(files, _tv("Show", episodes), read=_reader({})))
+    chosen, flagged = _summary(select_files(files, _tv("Show", episodes), read=_reader({})))
     assert chosen == {"Show.S01E01.mkv": (100,)}
     assert flagged == {other[0]: reason}
 
@@ -831,7 +834,7 @@ def test_a_file_named_by_its_day_is_that_days_episode_or_held(
     release, places, file, chosen, reason
 ):
     grab = replace(_tv(release, tuple(Episode(99 + n, 1, n) for n in places)), told=NIGHTS)
-    taken, flagged, _ = _summary(select_files([_file(f"{file}.mkv")], grab, read=_reader({})))
+    taken, flagged = _summary(select_files([_file(f"{file}.mkv")], grab, read=_reader({})))
     assert {i for ids in taken.values() for i in ids} == (chosen or set())
     assert list(flagged.values()) == ([reason] if reason else [])
 

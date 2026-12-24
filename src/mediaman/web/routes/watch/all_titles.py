@@ -771,7 +771,6 @@ def _admin_fields(
         "show_title": item["show_title_raw"],
         "title": item["title"],
         "kept": item["protected"],
-        "deletion": False,
         "keep": keep,
         "seasons": item["season_count"],
         "has_keeps": bool(item["protection_label"]),

@@ -54,7 +54,7 @@ def _wants_better(ctx: TitleContext, slot: int) -> bool:
     file = ctx.standings.get(slot)
     if file is None:
         return True
-    return not file.left_alone and is_below_cutoff(ctx.merged, file.quality)
+    return is_below_cutoff(ctx.merged, file.quality)
 
 
 def movie_query(ctx: TitleContext) -> SearchRequest:

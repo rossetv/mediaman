@@ -129,7 +129,6 @@ class PlexItem:
     duration_s: int
     library_section_id: str
     thumb: str | None  # Plex-relative path; never send it to a browser
-    subtitle_selected: bool
     index: int | None = None
     parent_index: int | None = None
     parent_rating_key: str | None = None
@@ -206,7 +205,6 @@ class PlexEpisode:
     duration_s: int
     thumb: str | None
     season_index: int | None = None
-    season_rating_key: str | None = None
     summary: str = ""
     aired: str | None = None  # ISO date
 
@@ -275,15 +273,6 @@ def _check_key(rating_key: str) -> str:
     if not _RATING_KEY_RE.fullmatch(key):
         raise PlexItemNotFound("Item not found in Plex")
     return key
-
-
-def _subtitle_selected(node: Element) -> bool:
-    part = node.find("Media/Part")
-    if part is None:
-        return False
-    return any(
-        s.get("streamType") == "3" and s.get("selected") == "1" for s in part.findall("Stream")
-    )
 
 
 def _plain_h264(video: Element) -> bool:
@@ -379,7 +368,6 @@ def _episode(node: Element, container: Element) -> PlexEpisode:
         duration_s=_seconds(node.get("duration")),
         thumb=node.get("thumb"),
         season_index=_int(node.get("parentIndex", container.get("parentIndex"))),
-        season_rating_key=node.get("parentRatingKey"),
         summary=node.get("summary", "").strip(),
         aired=iso_date(node.get("originallyAvailableAt")),
     )
@@ -501,7 +489,6 @@ class PlexWatch:
             duration_s=duration_s,
             library_section_id=node.get("librarySectionID", container.get("librarySectionID", "")),
             thumb=node.get("thumb"),
-            subtitle_selected=_subtitle_selected(node),
             index=_int(node.get("index")) if item_type in ("episode", "season") else None,
             parent_index=_int(node.get("parentIndex")) if is_episode else None,
             parent_rating_key=node.get("parentRatingKey") if is_episode else None,

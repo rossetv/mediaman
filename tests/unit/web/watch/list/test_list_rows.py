@@ -252,7 +252,7 @@ def test_a_movie_with_a_deletion_on_its_row_says_nothing_of_leaving(read, conn):
     (card,) = got["items"]
     assert "Leav" not in card["subtitle"] and "leaving" not in got["fact"]
     assert "leaving_days" not in card
-    assert (card["admin"]["kept"], card["admin"]["deletion"]) == (False, False)
+    assert card["admin"]["kept"] is False
     assert "Leav" not in card["admin"]["facts"]
 
 

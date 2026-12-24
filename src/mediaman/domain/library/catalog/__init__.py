@@ -39,9 +39,9 @@ from ._explore import (
     age,
     decades,
     explore_page,
-    genre_posters,
     people,
     person,
+    warm_genre_pages,
 )
 from ._gate import TmdbBusy, TmdbDown, TmdbUnavailable, gate
 from ._genres import GENRES, Genre
@@ -99,7 +99,6 @@ __all__ = [
     "film_collection",
     "folder_year",
     "gate",
-    "genre_posters",
     "held_details",
     "held_shelves",
     "held_tmdb_id_for_tvdb",
@@ -124,6 +123,7 @@ __all__ = [
     "tmdb_fields",
     "tmdb_id_for_tvdb",
     "tmdb_image_url",
+    "warm_genre_pages",
     "whole_status",
     "why_title_unplayed",
     "why_unplayed",

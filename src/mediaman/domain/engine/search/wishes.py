@@ -827,9 +827,6 @@ def _is_taken(
     if not offered or (may_fetch is not None and not may_fetch(unit, offered)):
         return False
     held = json.loads(row["parsed"] or "{}").get("episode_ids") or [title_id]
-    if _is_left_alone(conn, kind, held):
-        # Only the very release a person picked may take the place of such a file.
-        return chosen and bool(json.loads(row["parsed"])["picked"])
     if chosen:
         return True
     theirs = (
@@ -850,23 +847,6 @@ def _is_taken(
     return pressed or not allowance.held_back(
         conn, unit, tuple(held), row["size"], now, only_way=True
     )
-
-
-def _is_left_alone(conn: sqlite3.Connection, kind: str, slots: Collection[int]) -> bool:
-    """Whether a file of any of the film or episodes *slots* is one a person keeps."""
-    marks = ", ".join("?" for _ in slots)
-    titles, files = (
-        ("engine_movies", "engine_movie_files")
-        if kind == "movie"
-        else ("engine_episodes", "engine_episode_files")
-    )
-    row = conn.execute(
-        # rationale: only names of tables and "?" placeholders are interpolated
-        f"SELECT 1 FROM {titles} t JOIN {files} f ON f.id = t.file_id WHERE t.id IN ({marks})"  # nosec B608
-        " AND f.other_show_state = 'kept' LIMIT 1",
-        (*slots,),
-    ).fetchone()
-    return row is not None
 
 
 def _is_marked(conn: sqlite3.Connection, kind: str, slots: Collection[int]) -> bool:

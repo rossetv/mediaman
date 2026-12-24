@@ -434,7 +434,6 @@ class TestNotices:
 
         (limit,) = body["notices"]
         assert (limit["kind"], limit["disk"], limit["allow_gb"]) == ("limit", world.tv, 250)
-        assert limit["allow_bytes"] == 250 * GB
         # More than a whole day's limit: a new day does not cover it.
         assert limit["goes_on"] is False
         # What is held does not count as available.

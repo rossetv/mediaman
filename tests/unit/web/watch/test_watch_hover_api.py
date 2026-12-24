@@ -31,11 +31,11 @@ STOP = f"/api/watch/hover/{HOVER_ID}/stop"
 def _item(key: str) -> PlexItem:
     """1xx movies of a scanned library, 2xx a show, 3xx a movie elsewhere, else unknown."""
     if key.startswith("1"):
-        return PlexItem("movie", key, "Film", "", 2020, 6000, "1", None, True)
+        return PlexItem("movie", key, "Film", "", 2020, 6000, "1", None)
     if key.startswith("2"):
-        return PlexItem("show", key, "Show", "", None, 0, "1", None, False)
+        return PlexItem("show", key, "Show", "", None, 0, "1", None)
     if key.startswith("3"):
-        return PlexItem("movie", key, "Elsewhere", "", 2020, 6000, "9", None, False)
+        return PlexItem("movie", key, "Elsewhere", "", 2020, 6000, "9", None)
     raise PlexItemNotFound("Item not found in Plex")
 
 

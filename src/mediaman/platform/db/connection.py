@@ -89,41 +89,34 @@ def write_transaction(conn: sqlite3.Connection) -> Iterator[None]:
         yield
 
 
-# The version PRAGMA user_version holds. Raise it with each change to a table that exists, and
-# write the step that makes it in _step_up.
+# The version PRAGMA user_version holds. To change a table that exists: raise it, have init_db
+# step a database of the version before up to it, and let _refuse_old_schema pass that one too.
 SCHEMA_VERSION = 39
 
 # The last images that open a database of each age, and bring it on to what the next one opens:
-# below version 34, below 36, and at 36 or never stamped but without its newest columns.
+# below version 34, below 36, at 36 or never stamped, and below 39.
 _V34_IMAGE = "rossetv/mediaman:sha-7fc9dcbb787b841c02d3ded522f7fbf67f3e41f1"
 _V36_IMAGE = "rossetv/mediaman:sha-8414ba2fff2979d5da43c5d37c4652057e9eecb6"
 _LAST_V36_IMAGE = "ghcr.io/rossetv/mediaman:sha-04ad695443fb463900d94810cfba16f024f056d9"
-# Columns came to version 36 without a new number, at a start and in one order: a database with
-# these, one of a new table and the last of the added ones, has them all.
-_NEWEST_V36_COLUMNS = {("asks", "ended_at"), ("download_notifications", "ready_sent_at")}
+_V39_IMAGE = "ghcr.io/rossetv/mediaman:sha-35b3bffcbf6f68c10c37aa41e4b85c6c1e2d2ccb"
 
 
 class SchemaTooOldError(RuntimeError):
-    """The database is too old for this version to step up."""
+    """The database is too old for this version to open."""
 
 
-def _columns(conn: sqlite3.Connection) -> set[tuple[str, str]]:
-    rows = conn.execute(
-        "SELECT m.name, c.name FROM sqlite_master m JOIN pragma_table_info(m.name) c"
-        " WHERE m.type = 'table'"
-    )
-    return {(table, column) for table, column in rows}
-
-
-def _refuse_old_schema(conn: sqlite3.Connection, db_path: str) -> None:
-    (version,) = conn.execute("PRAGMA user_version").fetchone()
-    if version >= 37:
-        return
-    if version in (0, 36):
-        stored = _columns(conn)
-        if not stored or stored >= _NEWEST_V36_COLUMNS:
-            return
-    images = [_LAST_V36_IMAGE]
+def _refuse_old_schema(conn: sqlite3.Connection, db_path: str) -> int:
+    """The stored version; 0 only for a new or empty database."""
+    # One statement: another process may be creating the database at this moment.
+    version, has_tables = conn.execute(
+        "SELECT user_version, EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table')"
+        " FROM pragma_user_version"
+    ).fetchone()
+    if version >= SCHEMA_VERSION or (version == 0 and not has_tables):
+        return int(version)
+    images = [_V39_IMAGE]
+    if version <= 36:
+        images.insert(0, _LAST_V36_IMAGE)
     if 0 < version < 36:
         images.insert(0, _V36_IMAGE)
     if 0 < version < 34:
@@ -134,7 +127,7 @@ def _refuse_old_schema(conn: sqlite3.Connection, db_path: str) -> None:
         f" {', then '.join(images)} on the same data folder, stopping"
         f" {'each' if len(images) > 1 else 'it'} once it has finished starting up, then start this"
         " version again."
-        + (" The rossetv/mediaman images are for amd64 only." if len(images) > 1 else "")
+        + (" The rossetv/mediaman images are for amd64 only." if 0 < version < 36 else "")
     )
 
 
@@ -153,192 +146,6 @@ def check_schema_version(db_path: str) -> None:
         _refuse_old_schema(conn, db_path)
 
 
-#: Tables nothing uses any more; a table comes before the one it refers to.
-_GONE_TABLES = (
-    "activity_samples",
-    "arr_search_throttle",
-    "arr_searching_since",
-    "arr_import_retries",
-    "arr_care",
-    "arr_partial_stopped",
-    "pending_unmonitors",
-    "recent_downloads",
-    "refresh_runs",
-    "newsletter_deliveries",
-    "show_move_files",
-    "show_moves",
-    "engine_shadow_decisions",
-)
-
-
-def _drop_gone_tables(conn: sqlite3.Connection) -> None:
-    """At every start: an older version that runs again makes them anew."""
-    for table in _GONE_TABLES:
-        conn.execute(f"DROP TABLE IF EXISTS {table}")
-
-
-# What nothing uses of the tables that stay, dropped by the step to version 37.
-_V37_INDEXES = (
-    # Each is the start of another index.
-    "idx_scheduled_actions_token",
-    "idx_audit_log_action",
-    "idx_user_picks_user_batch",
-    "idx_engine_title_aliases_title",
-    # No query looks anything up by these.
-    "idx_admin_sessions_expires",
-    "idx_engine_wanted_attempts_next",
-    "idx_engine_plex_scans_requested_at",
-    "idx_engine_events_title",
-    # A column with an index cannot be dropped.
-    "idx_engine_series_added_by",
-    "idx_engine_movies_added_by",
-)
-_V37_COLUMNS = (
-    ("media_items", "sonarr_id"),
-    ("media_items", "radarr_id"),
-    ("tvs", "udn"),
-    ("title_swaps", "command_id"),
-    ("title_swap_marks", "sent"),
-    ("title_swap_marks", "sent_at"),
-    ("scan_runs", "error"),
-    ("scan_runs", "owner_id"),
-    ("scan_runs", "heartbeat_at"),
-    ("delete_intents", "target_kind"),
-    ("engine_series", "sort_title"),
-    ("engine_series", "added_by"),
-    ("engine_seasons", "evicted_by_audit_id"),
-    ("engine_movies", "sort_title"),
-    ("engine_movies", "added_by"),
-    ("engine_movies", "evicted_by_audit_id"),
-    ("engine_episodes", "numbering_review"),
-    ("engine_episodes", "review_set_by_refresh"),
-    ("engine_episodes", "source_season"),
-    ("engine_episodes", "source_episode"),
-    # Only in a database that ran one of the builds that had them.
-    ("engine_grabs", "in_doubt"),
-    ("engine_grabs", "used"),
-    ("engine_grabs", "kept_file"),
-)
-_V37_ROWS = (
-    "DELETE FROM settings WHERE key IN ('tmdb_api_key', 'plex_public_url',"
-    " 'openai_web_search_enabled', 'gone_libraries', 'nzbget_password')",
-    "DELETE FROM eviction_meta WHERE key = 'setup_finished_checked'",
-    # Without its schema_version an older version refuses to open the database, rather than
-    # fail on the columns it misses.
-    "DELETE FROM engine_meta WHERE key IN ('client_categories_in_use', 'schema_version')",
-)
-
-
-# What nothing uses, dropped by the step to version 39.
-_V39_COLUMNS = (
-    ("engine_wanted_attempts", "next_search_at"),
-    ("engine_episode_files", "length_stamp"),
-    ("download_notifications", "gave_up_sent_at"),
-    ("scheduled_actions", "token_hash"),
-)
-_V39_ROWS = (
-    "DELETE FROM eviction_meta WHERE key = 'upgrade_done'",
-    "DELETE FROM engine_meta WHERE key = 'give_ups_recounted'",
-)
-
-
-def _step_up(conn: sqlite3.Connection) -> None:
-    """Bring a database at version 36, 37 or 38, or a new one, to SCHEMA_VERSION, in the caller's
-    transaction: a start cut short leaves it as it was, and the next one does it again."""
-    # Read again under the write lock: another process may have done it meanwhile.
-    (version,) = conn.execute("PRAGMA user_version").fetchone()
-    if version >= SCHEMA_VERSION:
-        return
-    if version < 37:
-        _step_to_37(conn)
-    if version < 38:
-        _step_to_38(conn)
-    _step_to_39(conn)
-    conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-
-
-def _step_to_37(conn: sqlite3.Connection) -> None:
-    conn.execute("DROP TRIGGER IF EXISTS tv_people_handed_over")
-    for index in _V37_INDEXES:
-        conn.execute(f"DROP INDEX IF EXISTS {index}")
-    stored = _columns(conn)
-    for table, column in _V37_COLUMNS:
-        if (table, column) in stored:
-            conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
-    for statement in _V37_ROWS:
-        conn.execute(statement)
-    # Deletions booked by date, from before titles were only evicted for room: where one is due,
-    # evicting a title from the same folder would take its files along, which nobody chose now.
-    called_off = conn.execute(
-        "DELETE FROM scheduled_actions WHERE action = 'scheduled_deletion' AND NOT EXISTS"
-        " (SELECT 1 FROM eviction_meta WHERE key = 'evicting:' || scheduled_actions.id)"
-    ).rowcount
-    # What an older version held a download for may be nothing this one settles, and room could be
-    # made for it: each ends, is cleaned up after, and what it was for is searched for again.
-    conn.execute(
-        "UPDATE engine_grab_items SET active = 0"
-        " WHERE grab_id IN (SELECT id FROM engine_grabs WHERE state = 'held')"
-    )
-    given_up = conn.execute(
-        "UPDATE engine_grabs SET state = 'failed', our_fault = 0, state_since = ?1,"
-        " updated_at = ?1 WHERE state = 'held'",
-        (now_iso(),),
-    ).rowcount
-    logger.info(
-        "db.stepped_up version=37 deletions_called_off=%d downloads_given_up=%d",
-        called_off,
-        given_up,
-    )
-
-
-def _step_to_38(conn: sqlite3.Connection) -> None:
-    """What a new file replaced is written on the old file's row. Imports kept it in steps of their
-    own after the record: what those had still to delete is written there, and the steps end. All
-    but the new columns can go once no database is older."""
-    stored = _columns(conn)
-    for files, items in (
-        ("engine_movie_files", "engine_movies"),
-        ("engine_episode_files", "engine_episodes"),
-    ):
-        if (files, "replaced_by") not in stored:
-            conn.execute(f"ALTER TABLE {files} ADD COLUMN replaced_by INTEGER")
-        # A step without a target deletes one more old file of the one p with it, whose new file is
-        # recorded once there is a row of it, or the step says so.
-        conn.execute(
-            f"UPDATE {files} SET replaced_by = COALESCE(was.new, 0),"
-            " relative_path = COALESCE(was.aside, relative_path) FROM ("
-            "SELECT s.old_file_id AS old, n.id AS new, substr(s.temp_path,"
-            " length(p.target_path) - length(n.relative_path) + 1) AS aside"
-            " FROM engine_import_steps s"
-            " JOIN engine_grabs g ON g.id = s.grab_id AND (g.kind = 'movie') = ?"
-            " JOIN engine_import_steps p ON p.grab_id = s.grab_id AND p.step != 'failed'"
-            " AND p.source_path = s.source_path AND p.target_path IS NOT NULL"
-            f" LEFT JOIN {files} n ON n.imported_from_grab_id = g.id"
-            " AND substr(p.target_path, -length(n.relative_path) - 1) = '/' || n.relative_path"
-            " WHERE s.step != 'failed'"
-            " AND (n.id IS NOT NULL OR p.step IN ('recorded', 'old_removed', 'done'))) was"
-            " WHERE id = was.old AND id IS NOT was.new"
-            f" AND id NOT IN (SELECT file_id FROM {items} WHERE file_id IS NOT NULL)",
-            (items == "engine_movies",),
-        )
-    conn.execute("DELETE FROM engine_import_steps WHERE target_path IS NULL")
-    conn.execute(
-        "UPDATE engine_import_steps SET step = 'done' WHERE step IN ('recorded', 'old_removed')"
-    )
-
-
-def _step_to_39(conn: sqlite3.Connection) -> None:
-    conn.execute("DROP TABLE IF EXISTS keep_tokens_used")
-    # A column with an index cannot be dropped.
-    conn.execute("DROP INDEX IF EXISTS idx_scheduled_actions_token_hash")
-    stored = _columns(conn)
-    for table, column in _V39_COLUMNS:
-        if (table, column) in stored:
-            conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
-    for statement in _V39_ROWS:
-        conn.execute(statement)
-
-
 def _note_unnoted_plex_address(conn: sqlite3.Connection) -> None:
     """While no Plex server is noted, keep the address it was first at: a server at another
     address may not be the one the libraries were chosen on."""
@@ -352,27 +159,26 @@ def _note_unnoted_plex_address(conn: sqlite3.Connection) -> None:
 
 
 def init_db(db_path: str) -> sqlite3.Connection:
-    """Open the database, creating it if needed and stepping it up from version 36, 37 or 38.
+    """Open the database, creating it if needed.
 
     The full schema is run on every open via ``CREATE … IF NOT EXISTS``, so the
     call is idempotent on an existing database.
 
     Raises:
-        SchemaTooOldError: The database is older than this version can step up.
+        SchemaTooOldError: The database is older than this version can open.
             Nothing is written to it.
     """
     conn = sqlite3.connect(db_path)
     try:
         # Read before _configure_connection or the DDL, so a refused file is
         # not changed. Read-write, so a leftover rollback journal is replayed.
-        _refuse_old_schema(conn, db_path)
+        version = _refuse_old_schema(conn, db_path)
         _configure_connection(conn)
         _set_db_path(db_path)
-        # All of it or nothing: a new database cut short would be refused as one lacking tables.
-        conn.executescript(f"BEGIN IMMEDIATE;{SCHEMA}{ENGINE_SCHEMA}COMMIT;")
+        # A new database gets its stamp with its tables: tables without one are refused.
+        stamp = f"PRAGMA user_version = {SCHEMA_VERSION};" if version == 0 else ""
+        conn.executescript(f"BEGIN IMMEDIATE;{SCHEMA}{ENGINE_SCHEMA}{stamp}COMMIT;")
         with write_transaction(conn):
-            _drop_gone_tables(conn)
-            _step_up(conn)
             _note_unnoted_plex_address(conn)
             add_default_profiles(conn)
     except Exception:

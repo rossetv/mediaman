@@ -554,7 +554,7 @@
         }, ms(PICKED_MS));
       }
 
-      input.addEventListener('input', function () { draw(fold(input.value.trim())); });
+      input.addEventListener('input', function () { draw(fold((input.value || '').trim())); });
       clear.addEventListener('click', function (e) { e.stopPropagation(); input.value = ''; draw(''); input.focus(); });
       list.addEventListener('click', function (e) { var o = e.target.closest('.lp-opt'); if (o) { e.stopPropagation(); pick(o); } });
       list.addEventListener('keydown', function (e) {
@@ -588,10 +588,9 @@
         if (e.target === input || e.ctrlKey || e.metaKey || e.altKey) return;
         if ((e.key.length === 1 && e.key !== ' ') || (e.key === 'Backspace' && input.value)) input.focus();
       });
-      if (opts.q) input.value = opts.q;
       function fill() {
         order();
-        draw(fold((opts.q || input.value || '').trim()));
+        draw(fold((input.value || '').trim()));
       }
       fill();
       /* Each failure, the first or after Try again, leaves the way to try again. */
@@ -618,7 +617,7 @@
       if (!info) load(false);
       /* On a laptop the search takes the keyboard; on a phone the chosen language does, so no
          keyboard springs up over the list. */
-      (phone() && !opts.q ? (list.querySelector('.lp-opt[tabindex="0"]') || input) : input).setAttribute('data-first', '');
+      (phone() ? (list.querySelector('.lp-opt[tabindex="0"]') || input) : input).setAttribute('data-first', '');
       return {
         el: v, deep: true, label: subs ? 'Add subtitles' : 'Get another language',
         remake: function () { return langsView(mode, { chosen: chosen }); },

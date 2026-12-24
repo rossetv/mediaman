@@ -259,8 +259,6 @@ class Reason(StrEnum):
     WHOSE = "whose"
     #: It runs as long as two episodes, and as one of another show of the same name.
     TWICE = "twice"
-    #: What it would replace is to stay.
-    SPARED = "spared"
 
 
 @dataclass(frozen=True)
@@ -286,8 +284,6 @@ class Selection:
     chosen: tuple[Chosen, ...]
     #: Files left out that a person should look at.
     flagged: tuple[Left, ...]
-    #: Samples and extras, left out as they should be.
-    skipped: tuple[Left, ...]
     #: The files, chosen or not, that nothing shows to be a video.
     unchecked: frozenset[Path] = frozenset()
     #: The chosen files that may be another show's of the same name, for all their names and
@@ -1413,9 +1409,7 @@ def select_files(
         if f not in twice
     )
     if not chosen:
-        return Selection((), tuple(flagged + skipped), ())
+        return Selection((), tuple(flagged + skipped))
     unchecked = (f.path for f in best if videos.check(f) is SampleResult.UNCHECKED)
     unproved = (f.path for f in best if videos.unproved(f))
-    return Selection(
-        chosen, tuple(flagged), tuple(skipped), frozenset(unchecked), frozenset(unproved)
-    )
+    return Selection(chosen, tuple(flagged), frozenset(unchecked), frozenset(unproved))

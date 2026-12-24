@@ -1140,13 +1140,6 @@ def test_a_stop_holds_for_a_film_whose_file_is_another_films(conn, film, press):
     assert len(planner.wanted_lists(conn, NOW).missing) == 1
 
 
-def test_no_better_copy_is_looked_for_of_a_file_a_person_keeps(conn, film):
-    _upgradable(conn, film)
-    conn.execute("UPDATE engine_movie_files SET other_show_state = 'kept'")
-    conn.commit()
-    assert not _swept(conn) and _better_copy(conn) == {Reason.FILE_KEPT}
-
-
 @pytest.mark.parametrize("copies", [True, False], ids=["an admin", "a viewer"])
 def test_wanting_what_a_stopped_pack_was_to_bring_lets_that_pack_be_taken_again(
     conn, show, press, copies

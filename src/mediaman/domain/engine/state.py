@@ -38,8 +38,6 @@ _TRIED_ANOTHER_CLEARED = "tried another release, cleared"
 OTHER_SHOW = "the download is of another show: "
 #: The same where it may be.
 MAYBE_OTHER_SHOW = "the download may be of another show: "
-#: What follows it where nothing is said against the copy, but what is there is not to go for it.
-FILE_STAYS = "the file there stays: "
 #: What follows it where the file names a title, with that title.
 NAMES = "its name says "
 #: Why a download was stopped whose season's others, or release group's, were another show's.
@@ -1117,7 +1115,7 @@ _WRONG_COPIES_SQL = (
     f"{_BLOCKED_SQL} LEFT JOIN engine_meta m"
     " ON m.key = 'wrong_from:' || g.title_id || ':' || e.season_number"
     f" WHERE b.kind = 'tv' AND b.title_id = ? AND {_WRONG_SQL}"
-    f" AND b.reason NOT LIKE '{MAYBE_OTHER_SHOW}{FILE_STAYS}%' AND NOT {_UNLIKE_THE_FILE_SQL}"
+    f" AND NOT {_UNLIKE_THE_FILE_SQL}"
     # Not one a person said is the show's.
     " AND g.picked = 0 AND g.state != 'imported' AND b.created_at > COALESCE(m.value, '')"
     # Nor one of a day yet to come, as a clock that was wrong left it.

@@ -240,7 +240,6 @@ class TestRotateKeyCli:
 
 def test_a_database_too_old_to_step_up_exits_one_without_a_traceback(old_db, monkeypatch, capsys):
     conn = sqlite3.connect(old_db / "mediaman.db")
-    conn.execute("DROP TABLE asks")
     conn.execute("PRAGMA user_version = 36")
     conn.close()
     _env(monkeypatch, old_db, previous=OLD_KEY)

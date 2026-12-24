@@ -159,7 +159,8 @@ def _held_cards(
 
 
 def _genres(conn: sqlite3.Connection, client: TmdbClient | None) -> JSONResponse:
-    posters = catalog.genre_posters(client) if client is not None else {}
+    if client is not None:
+        catalog.warm_genre_pages(client)
     held = (
         catalog.library_people(conn)
         if client is not None
@@ -175,7 +176,6 @@ def _genres(conn: sqlite3.Connection, client: TmdbClient | None) -> JSONResponse
                     "short": g.short or g.name,
                     "aliases": list(g.aliases),
                     "types": g.types,
-                    "poster_urls": posters.get(g.id, []),
                     "actors": held.actors.get(g.id, []),
                 }
                 for g in catalog.GENRES.values()

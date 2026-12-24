@@ -49,7 +49,7 @@ function recommended(opts = {}) {
   const batches = opts.batches || BATCHES;
   const out = { ok: true, enabled: opts.enabled !== false, batch: opts.batch || (batches.length ? batches[0].id : null),
     batches: opts.enabled === false ? [] : batches,
-    items: opts.items || [card('rec-7', { rec_id: 7, reason: 'Because' }), card('rec-8', { rec_id: 8 })] };
+    items: opts.items || [card('rec-7', { reason: 'Because' }), card('rec-8')] };
   if (opts.enabled === false) out.items = [];
   out.my_refresh = opts.mine || { available: false, reason: 'not_enough_plays', next_available_at: null, running: false };
   if (opts.admin) out.refresh = opts.refresh || { available: true, next_available_at: null, running: false };
@@ -150,8 +150,6 @@ function load(opts = {}) {
   ctx.window = ctx;
   ctx.performance = ctx.performance || performance;
   ctx.MM.downloading = { importing, label, left };
-  const went = [];
-  ctx.MM.you = { go: (to) => went.push(to) };
   const checkins = [];
   if (opts.checkin) ctx.MMTaste = { openCheckin: (o) => checkins.push(o) };
   // The sign-in address as the real api.js builds it from the page's place.
@@ -163,7 +161,7 @@ function load(opts = {}) {
   vm.createContext(ctx);
   ['core/dom.js', 'watch/core.js', 'watch/address.js', 'watch/keep.js', 'watch/search.js', 'watch/rows-load.js', 'watch/grid.js', 'watch/expand.js', 'watch/making.js', 'watch/spotlight.js', 'watch/browse.js', 'watch/top-picks.js', 'watch-rows.js']
     .forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));
-  return { ctx, doc, toasts, timers, beats, calls, asked, bodies, routes, replaced, pushed, scrolls, went, checkins };
+  return { ctx, doc, toasts, timers, beats, calls, asked, bodies, routes, replaced, pushed, scrolls, checkins };
 }
 
 /* Run the timers due now (the poll), in order, once each. */
@@ -1015,11 +1013,11 @@ const scenarios = {
   // The way to What you like promises picks of one's own only where they can be made now.
   async tasteWords() {
     const at = async (mine, opts = {}) => {
-      const p = load({ mine, ...opts });
+      const p = load({ mine, checkin: true, ...opts });
       await settle();
       const taste = rec(p.doc).querySelector('.rec-line__taste');
       click(p.doc, taste);
-      return { words: text(taste), went: p.went, icon: taste.querySelector('.rec-line__taste-ico use').getAttribute('href') };
+      return { words: text(taste), checkins: p.checkins, icon: taste.querySelector('.rec-line__taste-ico use').getAttribute('href') };
     };
     return {
       ready: await at(MINE.ready),

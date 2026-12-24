@@ -91,7 +91,6 @@
     var lead = null; // the card that leads the screen, kept there over a resize
     var width = window.innerWidth;
     var loader = null;
-    var status = null;
     var waiting = !!opts.waiting; // what stands is not yet known to be all there is
     var marks = new Map(); // where each card taken out stood: a mark in its place, by it
 
@@ -99,15 +98,6 @@
     var grid = host.querySelector('.watch-grid') || host.appendChild(el('div', 'watch-grid'));
     var tail = host.querySelector('.grid-tail') || host.appendChild(el('div', 'grid-tail'));
     grid.setAttribute('tabindex', '-1');
-
-    function say(text) {
-      if (opts.say) { opts.say(text); return; }
-      if (!status) {
-        status = host.appendChild(el('p', 'sr-only'));
-        status.setAttribute('role', 'status');
-      }
-      status.textContent = text;
-    }
 
     function cards() { return toArray(grid.children).filter(isCard); }
 
@@ -183,9 +173,9 @@
         // A page given in parts is said whole with its first.
         var n = count === undefined ? added.length : count;
         var what = added.length < cards().length ? 'more title' : 'title';
-        if (count === 0) { if (done) say('That is everything.'); }
-        else if (n) say(core.plural(n, what) + ' loaded.' + (done ? ' That is everything.' : ''));
-        else if (done) say('That is everything.');
+        if (count === 0) { if (done) opts.say('That is everything.'); }
+        else if (n) opts.say(core.plural(n, what) + ' loaded.' + (done ? ' That is everything.' : ''));
+        else if (done) opts.say('That is everything.');
       }
     };
 
@@ -1530,7 +1520,6 @@
     setBar: setBar,
     rest: function () { settle(); },
     shows: function (id) { return now && now.opts.id === id && !(move && move.to === 'rows') ? { sort: now.value, filter: now.filter } : null; },
-    setTotal: function (n) { if (now) setTotal(n); },
     isOpen: function () { return !!now && !(move && move.to === 'rows'); },
     moving: function () { return !!move; }
   };

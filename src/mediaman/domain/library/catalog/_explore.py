@@ -10,7 +10,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from datetime import date
-from typing import Any, cast
+from typing import Any
 
 import requests
 
@@ -48,7 +48,6 @@ _PLACE_MAX = 40
 _TOP_RATED_VOTES = {"movie": 300, "tv": 200}
 _NEWEST_VOTES = 10
 
-_TILE_POSTERS = 2
 # A list is asked for no more often than this, also when the cache cannot keep it.
 _TILES_PAUSE_S = 10 * 60.0
 _clock = time.monotonic
@@ -300,30 +299,13 @@ def _released(item: Mapping[str, Any]) -> str:
     return str(item.get("release_date") or item.get("first_air_date") or "")
 
 
-def genre_posters(client: TmdbClient) -> dict[str, list[str]]:
-    """Up to two posters of each genre, from popular titles already cached and none on two
-    genres. Lists not cached are fetched in the background for the next call, until one
-    fails: the rest would wait a thread out in turn."""
-    used: set[str] = set()
-    found: dict[str, list[str]] = {}
+def warm_genre_pages(client: TmdbClient) -> None:
+    """Fetch the first popular page of each genre that is not cached, in the background, so a
+    category opens at once. Once one fails no more are asked: each would wait a thread out in
+    turn."""
     failed = threading.Event()
-    for genre in GENRES.values():
-        media_type = genre.types[0]
-        genre_id = genre.tmdb_id(media_type)
-        assert genre_id is not None
-        key, fetch = _page_entry(client, media_type, genre_id, "popular", None, 1)
-        page = _held_page(client, key, fetch, failed)
-        urls = [tmdb_image_url(i.get("poster_path"), "w185") for i in page["items"]] if page else []
-        picked = [u for u in dict.fromkeys(urls) if u and u not in used][:_TILE_POSTERS]
-        used.update(picked)
-        found[genre.id] = picked
-    return found
 
-
-def _held_page(
-    client: TmdbClient, key: str, fetch: Callable[[], Any], failed: threading.Event
-) -> dict[str, Any] | None:
-    def fetch_until_one_fails() -> Any:
+    def fetch_until_one_fails(key: str, fetch: Callable[[], Any]) -> Any:
         try:
             if failed.is_set():
                 raise TmdbUnavailable("not asked")
@@ -337,26 +319,21 @@ def _held_page(
             failed.set()
             raise
 
-    now = _clock()
-    page: dict[str, Any] | None
-    if now - _tiles_asked.get(key, -_TILES_PAUSE_S) >= _TILES_PAUSE_S:
-        _tiles_asked[key] = now
-        page = _discover._cache().peek(key, 6 * _HOUR, 7 * _DAY, fetch_until_one_fails, brief=True)
-        return page
-    try:
-        page = cast(
-            "dict[str, Any]",
-            _discover._cache().get_or_fetch(
-                key, 7 * _DAY, 7 * _DAY, _not_asked, allow_fetch=lambda: False
-            ),
-        )
-    except (TmdbUnavailable, disk_cache.Refused):
-        return None
-    return page
-
-
-def _not_asked() -> Any:
-    raise TmdbUnavailable("not asked")
+    for genre in GENRES.values():
+        media_type = genre.types[0]
+        genre_id = genre.tmdb_id(media_type)
+        assert genre_id is not None
+        key, fetch = _page_entry(client, media_type, genre_id, "popular", None, 1)
+        now = _clock()
+        if now - _tiles_asked.get(key, -_TILES_PAUSE_S) >= _TILES_PAUSE_S:
+            _tiles_asked[key] = now
+            _discover._cache().peek(
+                key,
+                6 * _HOUR,
+                7 * _DAY,
+                functools.partial(fetch_until_one_fails, key, fetch),
+                brief=True,
+            )
 
 
 def people(found: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:

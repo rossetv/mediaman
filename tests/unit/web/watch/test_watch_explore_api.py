@@ -260,17 +260,17 @@ class TestExplore:
 
 
 class TestGenres:
-    def test_the_categories_come_with_the_posters_already_held(self, viewer, tmdb, monkeypatch):
-        monkeypatch.setattr(explore_api, "_EXPLORE_LIMITER", RateLimiter(1, 60, key="actor"))
-        tmdb["/discover/tv"] = 500
-        tmdb["/discover/movie"] = {"results": [{"id": 1, "poster_path": "/p.jpg"}]}
-        viewer.get(EXPLORE)
+    def test_listing_the_categories_reads_their_first_pages_ahead(self, viewer, tmdb):
+        tmdb["/discover/movie"] = {"results": [{"id": 1, "title": "Plain"}]}
+        tmdb["/discover/tv"] = {"results": []}
 
         body = viewer.get(EXPLORE).json()
+        tmdb["/discover/movie"] = tmdb["/discover/tv"] = 500
+        horror = viewer.get(EXPLORE, params={"genre": "horror"}).json()
 
         first = body["genres"][0]
         assert (first["id"], first["types"]) == ("action", ["movie", "tv"])
-        assert first["poster_urls"] == ["/api/watch/img/tmdb/w185/p.jpg"]
+        assert [item["ref"] for item in horror["items"]] == ["tmdb-movie-1"]
         assert body["decades"][-1] == "1930s"
 
     def test_without_tmdb_they_are_still_listed(self, viewer, no_tmdb):

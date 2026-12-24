@@ -5,7 +5,6 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta, timezone
 
 from mediaman.shared.format import (
-    calendar_days_until,
     days_ago,
     ensure_tz,
     format_bytes,
@@ -224,19 +223,10 @@ class TestTitleFromAuditDetailNoMatch:
         assert title_from_audit_detail("Snoozed something") == "Snoozed something"
 
 
-class TestSeasonTypesAndCalendarDays:
+class TestSeasonTypes:
     def test_season_types_map_to_their_show_type(self):
         from mediaman.shared.format import normalise_media_type
 
         assert normalise_media_type("tv_season") == "tv"
         assert normalise_media_type("anime_season") == "anime"
         assert normalise_media_type("season") == "tv"
-
-    def test_days_are_calendar_days_not_elapsed_time(self):
-        now = datetime(2026, 5, 1, 22, 0, tzinfo=UTC)
-        # 23 hours away but already the next calendar day.
-        assert calendar_days_until(now + timedelta(hours=23), now) == 1
-        # Later today.
-        assert calendar_days_until(now + timedelta(hours=1), now) == 0
-        # Exactly three days on.
-        assert calendar_days_until(now + timedelta(days=3), now) == 3

@@ -5,7 +5,7 @@
  *  to get to know them instead: what they put on, titles they loved, what to skip, and a note; so
  *  does someone whose portrait came from too few plays for picks, when the invitation brought them,
  *  as their answers are what their first picks are made from.
- *  Opened through MMTasteCheckin.open({from, at}); watch/you.js loads it on demand. Once closed, the
+ *  Opened through MMTasteCheckin.open({from}); watch/you.js loads it on demand. Once closed, the
  *  portrait it showed counts as seen, on every device. Requires: core/api.js (MM.api), core/dom.js
  *  (MM.dom); modal-a11y.js (MM.inertPage), ui-feedback.js (UIFeedback), watch/you.js (MM.you) and
  *  watch/ask.js (MMWatch.ask), where loaded.
@@ -816,7 +816,7 @@
     // The page behind stands still: WebKit would scroll it on Space and Page Down.
     dlg.letPageGo = MM.dom.holdPage();
     if (MM.inertPage) MM.inertPage.hold(dlg);
-    show(deck === 'portrait' && !data.updating ? startAt(opts.at) : 0);
+    show(0);
     var mine = dlg;
     if (calm.matches) mine.classList.add('is-open');
     else requestAnimationFrame(function () { requestAnimationFrame(function () { mine.classList.add('is-open'); }); });
@@ -834,7 +834,7 @@
     });
   }
 
-  /* opts: {from: 'auto' | 'invite' | 'link' | 'button', at: a style's key, 'avoid' or 'say'}. */
+  /* opts: {from: 'auto' | 'invite' | 'link' | 'button'}. */
   function open(opts) {
     opts = opts || {};
     if (dlg || opening) return Promise.resolve(false);

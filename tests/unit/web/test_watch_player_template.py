@@ -214,7 +214,7 @@ def test_without_a_next_episode_none_is_offered(name):
 
 
 def test_an_item_without_media_details_offers_original_and_the_three_basic_qualities():
-    item = PlexItem("episode", "501", "Low Water", "", None, 3000, "2", None, False)
+    item = PlexItem("episode", "501", "Low Water", "", None, 3000, "2", None)
     _, page = _render({**EPISODE, "qualities": quality_rows(item)})
     offered = json.loads(page.player()["data-qualities"])
     assert [r["id"] for r in offered] == ["original", "best", "medium", "low"]

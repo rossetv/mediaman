@@ -713,15 +713,13 @@
     var line = el('p', 'rec-intro');
     line.appendChild(core.aiLabel('Only you see these'));
     line.appendChild(el('span', 'rec-intro__text'));
-    var you = window.MM.you;
-    if (window.MMTaste || (you && you.go)) {
+    if (window.MMTaste) {
       var taste = line.appendChild(el('button', 'rec-intro__taste'));
       taste.type = 'button';
       taste.appendChild(el('span', null, 'What you like'));
       taste.appendChild(icon('i-chevron-right'));
       taste.addEventListener('click', function () {
-        if (window.MMTaste) window.MMTaste.openCheckin({ from: 'link' });
-        else you.go('profile/taste');
+        window.MMTaste.openCheckin({ from: 'link' });
       });
     }
     return line;
@@ -822,16 +820,14 @@
     var text = el('span', 'rec-line__text');
     text.setAttribute('role', 'status');
     line.appendChild(text);
-    var you = window.MM.you;
-    if (window.MMTaste || (you && you.go)) {
+    if (window.MMTaste) {
       var taste = el('button', 'rec-line__taste');
       taste.type = 'button';
       taste.appendChild(icon('i-sliders', 'rec-line__taste-ico'));
       taste.appendChild(el('span', 'rec-line__taste-word', 'What you like'));
       taste.appendChild(icon('i-chevron-right', 'rec-line__taste-chev'));
       taste.addEventListener('click', function () {
-        if (window.MMTaste) window.MMTaste.openCheckin({ from: 'link' });
-        else you.go('profile/taste');
+        window.MMTaste.openCheckin({ from: 'link' });
       });
       line.appendChild(taste);
     }
@@ -1253,7 +1249,7 @@
   }
 
   function loadRecommended() {
-    return visit().then(function (payload) { return payload; }, recFailed);
+    return visit().catch(recFailed);
   }
 
   /* Put a newer answer into the row that is there, without moving it. */

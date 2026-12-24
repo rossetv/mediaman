@@ -16,8 +16,6 @@ from mediaman.domain.library.scanner.repository import (
 )
 from mediaman.domain.library.scanner.repository.rekeyed import keeps_under_another_key
 from mediaman.shared.evicted import NOT_EVICTED as NOT_EVICTED
-from mediaman.shared.library_selected import LIBRARY_SELECTED
-from mediaman.shared.removed_files import FILES_GONE
 from mediaman.shared.time import now_iso
 from mediaman.web.repository.library_query._display import Keep, _shape_rows, lapse_key
 from mediaman.web.repository.library_query._match import TitleSearch
@@ -31,8 +29,6 @@ VALID_SORTS = {
     "size_asc",
     "watched_desc",
     "watched_asc",
-    "deletion_asc",
-    "deletion_desc",
 }
 VALID_TYPES = {"movie", "tv", "anime", "kept"}
 
@@ -110,20 +106,6 @@ _SHOW_KEPT_SQL = """EXISTS(
             )"""
 
 
-# The soonest pending deletion of a media item that is neither begun nor already removed, in
-# the scanned libraries; NULL when none is lined up.
-_ITEM_DELETION_SQL = f"""(
-                SELECT MIN(sa.execute_at) FROM scheduled_actions sa
-                JOIN media_items mi ON mi.id = sa.media_item_id
-                WHERE sa.media_item_id = filtered.id
-                AND sa.action = 'scheduled_deletion'
-                AND sa.token_used = 0
-                AND (sa.delete_status IS NULL OR sa.delete_status = 'pending')
-                AND NOT {FILES_GONE}
-                AND {LIBRARY_SELECTED}
-            )"""
-
-
 def _build_cte_sql(where_sql: str, sort: str) -> tuple[str, str]:
     """Build the CTE SQL block and the ORDER BY expression.
 
@@ -142,9 +124,6 @@ def _build_cte_sql(where_sql: str, sort: str) -> tuple[str, str]:
         "size_asc": "file_size_bytes ASC",
         "watched_desc": "COALESCE(last_watched_at, '1970-01-01') DESC",
         "watched_asc": "COALESCE(last_watched_at, '1970-01-01') ASC",
-        # Rows with nothing scheduled go last in either direction.
-        "deletion_asc": "deletion_at IS NULL, deletion_at ASC, title COLLATE NOCASE ASC",
-        "deletion_desc": "deletion_at IS NULL, deletion_at DESC, title COLLATE NOCASE ASC",
     }
     order = _CTE_SORT.get(sort, _CTE_SORT["added_desc"])
 
@@ -163,8 +142,7 @@ def _build_cte_sql(where_sql: str, sort: str) -> tuple[str, str]:
             plex_rating_key, added_at, file_size_bytes, last_watched_at,
             show_rating_key, show_title, NULL AS season_count,
             year, 0 AS has_rating_key, id AS item_ids,
-            {_ITEM_KEPT_SQL} AS is_kept,
-            {_ITEM_DELETION_SQL} AS deletion_at
+            {_ITEM_KEPT_SQL} AS is_kept
         FROM filtered WHERE media_type = 'movie'
 
         UNION ALL
@@ -183,8 +161,7 @@ def _build_cte_sql(where_sql: str, sort: str) -> tuple[str, str]:
             MIN(year) AS year,
             MAX(COALESCE(show_rating_key, '') != '') AS has_rating_key,
             GROUP_CONCAT(id, char(31)) AS item_ids,
-            (MAX({_SHOW_KEPT_SQL}) OR MAX({_ITEM_KEPT_SQL})) AS is_kept,
-            MIN({_ITEM_DELETION_SQL}) AS deletion_at
+            (MAX({_SHOW_KEPT_SQL}) OR MAX({_ITEM_KEPT_SQL})) AS is_kept
         FROM filtered
         WHERE media_type IN ('tv_season', 'anime_season', 'season', 'tv', 'anime')
         GROUP BY COALESCE(show_rating_key, show_title)

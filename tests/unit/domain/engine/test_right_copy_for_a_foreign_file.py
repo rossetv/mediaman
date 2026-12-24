@@ -345,9 +345,8 @@ def test_a_copy_that_runs_as_the_other_shows_episode_is_refused_for_a_dub_too(sh
     [
         {},
         {"other_show_why": namesakes.DUBBED},
-        {"other_show_state": namesakes.KEPT, "other_show_why": namesakes.DUBBED},
     ],
-    ids=["a good one", "a dub nobody has replaced", "one a person keeps"],
+    ids=["a good one", "a dub nobody has replaced"],
 )
 def test_a_copy_nothing_tells_of_never_goes_in_for_a_file_that_counts(show, mark):
     show.set(show.video("old", 1), quality_name="HDTV-720p", **mark)
@@ -462,7 +461,6 @@ def test_a_refusal_for_a_good_file_beside_the_dub_is_not_lifted(show):
     [
         state.REFUSED,
         f"{state.MAYBE_OTHER_SHOW}it runs 55 minutes, and the file there 23",
-        f"{state.MAYBE_OTHER_SHOW}{state.FILE_STAYS}a person keeps it",
         f"{failures.NOTHING_TO_IMPORT}: it runs 55 minutes, not the 23 listed",
         failures.NOT_A_VIDEO,
     ],
