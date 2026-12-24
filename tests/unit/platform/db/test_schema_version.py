@@ -1,4 +1,4 @@
-"""init_db refuses a database too old for it to step up, naming the images to start first."""
+"""init_db refuses a database too old for it to open, naming the images to start first."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from tests.helpers.opened_dbs import close_opened_dbs  # noqa: F401
 _V34_IMAGE = "rossetv/mediaman:sha-7fc9dcbb787b841c02d3ded522f7fbf67f3e41f1"
 _V36_IMAGE = "rossetv/mediaman:sha-8414ba2fff2979d5da43c5d37c4652057e9eecb6"
 _LAST_V36_IMAGE = "ghcr.io/rossetv/mediaman:sha-04ad695443fb463900d94810cfba16f024f056d9"
+_V39_IMAGE = "ghcr.io/rossetv/mediaman:sha-" + "0" * 40
 
 
 def _stamped_db(path, version: int) -> None:
@@ -29,13 +30,15 @@ def _stamped_db(path, version: int) -> None:
 @pytest.mark.parametrize(
     ("version", "images"),
     [
-        (1, [_V34_IMAGE, _V36_IMAGE, _LAST_V36_IMAGE]),
-        (33, [_V34_IMAGE, _V36_IMAGE, _LAST_V36_IMAGE]),
-        (34, [_V36_IMAGE, _LAST_V36_IMAGE]),
-        (35, [_V36_IMAGE, _LAST_V36_IMAGE]),
-        # At the version it steps up from, or never stamped, but from before the last tables.
-        (36, [_LAST_V36_IMAGE]),
-        (0, [_LAST_V36_IMAGE]),
+        (1, [_V34_IMAGE, _V36_IMAGE, _LAST_V36_IMAGE, _V39_IMAGE]),
+        (33, [_V34_IMAGE, _V36_IMAGE, _LAST_V36_IMAGE, _V39_IMAGE]),
+        (34, [_V36_IMAGE, _LAST_V36_IMAGE, _V39_IMAGE]),
+        (35, [_V36_IMAGE, _LAST_V36_IMAGE, _V39_IMAGE]),
+        (36, [_LAST_V36_IMAGE, _V39_IMAGE]),
+        (37, [_V39_IMAGE]),
+        (38, [_V39_IMAGE]),
+        # Never stamped, and not empty.
+        (0, [_LAST_V36_IMAGE, _V39_IMAGE]),
     ],
 )
 def test_an_old_database_is_refused_and_left_untouched(db_path, version, images):
@@ -47,7 +50,10 @@ def test_an_old_database_is_refused_and_left_untouched(db_path, version, images)
 
     message = str(excinfo.value)
     assert f"version {version}" in message
+    assert "has not been changed" in message
     assert re.findall(r"\S+:sha-\w+", message) == images
+    with pytest.raises(connection.SchemaTooOldError):
+        connection.check_schema_version(str(db_path))
     assert db_path.read_bytes() == before
     assert sorted(p.name for p in db_path.parent.iterdir()) == ["mediaman.db"]
 
@@ -59,16 +65,19 @@ def test_an_empty_file_bootstraps(db_path):
 
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"admin_users", "settings", "media_items"} <= tables
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 39
 
 
-def test_a_database_that_lacks_only_the_newest_column_is_refused(db_path):
-    conn = connection.init_db(str(db_path))
-    conn.execute("ALTER TABLE download_notifications RENAME COLUMN ready_sent_at TO gone")
-    conn.execute("PRAGMA user_version = 36")
-    conn.close()
+def test_a_first_start_cut_short_after_the_tables_opens_at_the_next(db_path, monkeypatch):
+    def fail() -> str:
+        raise OSError("disk full")
 
-    with pytest.raises(connection.SchemaTooOldError, match="version 36"):
-        connection.check_schema_version(str(db_path))
+    monkeypatch.setattr(connection, "now_iso", fail)
+    with pytest.raises(OSError, match="disk full"):
+        connection.init_db(str(db_path))
+    monkeypatch.undo()
+
+    connection.init_db(str(db_path))
 
 
 def test_a_database_of_a_later_version_opens_and_keeps_its_stamp(db_path):
@@ -107,7 +116,7 @@ def test_check_schema_version_refuses_an_old_wal_database_without_changing_it(db
 def _hot_journal_db(path, version: int) -> None:
     """Leave ``path`` as a crash would: a rollback-mode file with a hot -journal."""
     src = path.parent / "src.db"
-    if version == 0:
+    if version == connection.SCHEMA_VERSION:
         sqlite3.connect(src).executescript(connection.SCHEMA + connection.ENGINE_SCHEMA).close()
     conn = sqlite3.connect(src, isolation_level=None)
     conn.execute("PRAGMA journal_mode=DELETE")
@@ -128,8 +137,8 @@ def _hot_journal_db(path, version: int) -> None:
     conn.close()
 
 
-def test_a_version_zero_database_with_a_hot_journal_opens(db_path):
-    _hot_journal_db(db_path, 0)
+def test_a_current_database_with_a_hot_journal_opens(db_path):
+    _hot_journal_db(db_path, connection.SCHEMA_VERSION)
     assert (db_path.parent / f"{db_path.name}-journal").stat().st_size > 0
 
     conn = connection.init_db(str(db_path))

@@ -33,7 +33,7 @@ Back up, then:
 docker compose pull && docker compose up -d
 ```
 
-If your database is too old, mediaman does not start, and the log names the image to run first.
+If your database is too old, mediaman does not start, and the log names the images to run first.
 
 ## Go back
 
