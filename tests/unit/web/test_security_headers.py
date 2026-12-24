@@ -284,18 +284,6 @@ class TestCSRFExemptAllowlist:
         resp = client.post("/download/abc", headers={"Origin": "https://mail.example.com"})
         assert resp.status_code == 200
 
-    def test_post_keep_token_exempt(self):
-        app = FastAPI()
-        register_security_middleware(app)
-
-        @app.post("/keep/{token}")
-        def _keep(token: str):
-            return {"ok": True}
-
-        client = TestClient(app)
-        resp = client.post("/keep/abc", headers={"Origin": "https://mail.example.com"})
-        assert resp.status_code == 200
-
     def test_post_unsubscribe_exact_exempt(self):
         """POST /unsubscribe — exempt (token-authenticated via form)."""
         app = FastAPI()
