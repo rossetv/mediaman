@@ -14,6 +14,7 @@ from mediaman.domain.downloads import card_words
 from mediaman.domain.engine.api import TitleKey
 from mediaman.domain.engine.library import store
 from mediaman.domain.library import catalog
+from mediaman.domain.library.catalog import _discover
 from mediaman.shared.time import now_utc
 from mediaman.web.routes.watch import title_now
 from tests.helpers.node_batch import run_node
@@ -83,6 +84,23 @@ def test_the_card_of_a_title_not_out_yet_says_when_in_the_short_words_of_its_pag
     assert search is not None
     cinema = "In cinemas from " if key.kind == "movie" else "Out "
     assert search["comes"] == says["text"].replace(named, cinema)
+
+
+def test_the_card_of_a_film_still_in_cinemas_says_when_it_is_at_home(monkeypatch):
+    out, home = now_utc().date() - timedelta(days=20), now_utc().date() + timedelta(days=40)
+    monkeypatch.setattr(
+        _discover, "held_details", lambda *_a: {"home_date": home.isoformat(), "poster_url": None}
+    )
+
+    card = catalog.tmdb_card(
+        {"id": FILM.tmdb_id, "media_type": "movie", "release_date": out.isoformat()},
+        catalog.LibraryIndex(),
+        catalog.download_view(),
+    )
+
+    assert card is not None
+    assert card["comes"] == card_words.date_words("movie", home, at_home=True)
+    assert card["release_date"] == home.isoformat()
 
 
 @pytest.mark.parametrize(

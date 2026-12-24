@@ -25,6 +25,7 @@ from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.idle_pool import IdlePool
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.storage import disk_cache
+from mediaman.shared.time import now_utc
 
 from ._dedupe import LibraryIndex
 from ._gate import TmdbBusy, TmdbDown, TmdbUnavailable, gate
@@ -532,13 +533,18 @@ def tmdb_card(
         download_pct=pct,
         says=view.says(kind, tmdb_id, listed=library_ref is not None),
     )
-    if isinstance(released, str) and is_still_to_air(released):
-        card["release_date"] = released
-        # Imported where used: the downloads' words are built on this catalogue.
-        from mediaman.domain.downloads.card_words import date_words
+    if isinstance(released, str):
+        home = None
+        # Only a recent film can still be waiting to come home; older ones are not looked up.
+        if kind == "movie" and year and year >= now_utc().year - 1:
+            home = (held_details(kind, tmdb_id) or {}).get("home_date")
+        coming = is_still_to_air(released)
+        if coming or is_still_to_air(home):
+            card["release_date"] = released if coming else home
+            # Imported where used: the downloads' words are built on this catalogue.
+            from mediaman.domain.downloads.card_words import date_words
 
-        home = (held_details(kind, tmdb_id) or {}).get("home_date") if kind == "movie" else None
-        card["comes"] = date_words(kind, home or released, at_home=bool(home))
+            card["comes"] = date_words(kind, home or released, at_home=bool(home))
     # What tells it from another of its title and year, where there is one.
     original = str(item.get("original_title") or item.get("original_name") or "")
     if original and original != title:
