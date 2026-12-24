@@ -140,10 +140,12 @@
   var pressed = '';
   document.addEventListener('pointerdown', function (e) { pressed = e.pointerType; }, true);
 
-  /* Whether the click *e* is a finger's. WebKit calls a tap's click a mouse's, so the press
-     before it is asked too; a key's click has no count, whatever was pressed last. */
+  function tap(type) { return type === 'touch' || type === 'pen'; }
+
+  /* Whether the click *e* is a finger's or a pen's. WebKit calls a tap's click a mouse's, so the
+     press before it is asked too; a key's click has no count, whatever was pressed last. */
   function touched(e) {
-    return e.pointerType === 'touch' || (e.detail > 0 && pressed === 'touch');
+    return tap(e.pointerType) || (e.detail > 0 && tap(pressed));
   }
 
   document.addEventListener('click', function (e) {

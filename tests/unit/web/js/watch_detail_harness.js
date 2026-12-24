@@ -2757,6 +2757,26 @@ scenarios.footPressedWhileGrowing = async () => {
   return out;
 };
 
+// A click that asks for a new tab or window asks for it of a moving page too.
+scenarios.modifiedPressWhileGrowing = async () => {
+  const out = {};
+  for (const key of ['metaKey', 'ctrlKey', 'shiftKey']) {
+    const p = atTheFoot();
+    try {
+      await openCard(p, 'show-300');
+      const opened = [];
+      let followed = 0;
+      p.ctx.open = (...args) => opened.push(args);
+      p.foot.click = () => { followed += 1; };
+      p.under = [p.foot.querySelector('.watch-lead__pic')];
+      press(p, p.ttl(), 300, 590, { [key]: true, pointerType: 'mouse', detail: 1 });
+      await settle();
+      out[key] = { opened, followed, title: p.text('#ttl-title') };
+    } finally { p.end(); }
+  }
+  return out;
+};
+
 // A search suggestion row, a strip of words, is no card to grow out of: its title fades in and out as before.
 scenarios.growNotFromARow = async () => {
   const p = growing();

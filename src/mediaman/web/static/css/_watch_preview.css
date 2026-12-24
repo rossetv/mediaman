@@ -177,7 +177,7 @@ video.pv__frame { object-fit: cover; }
 .pv__head > * { transition: opacity var(--dur-fast) var(--ease-out) var(--dur-fast); }
 .pv .pv__head > .is-covered { opacity: 0; transition-delay: 0s; }
 .pv__eye[aria-pressed="true"] { --eye-open: none; --eye-seen: inline; background: var(--t1); color: var(--bg); }
-.pv__eye[aria-busy="true"] { opacity: .55; cursor: progress; }
+.pv__eye[aria-busy="true"], .pv__trailerbtn[aria-busy="true"] { opacity: .55; cursor: progress; }
 .pv__said { padding: 0; color: var(--t2); }
 .pv__said[hidden] { display: block !important; visibility: hidden; }
 
