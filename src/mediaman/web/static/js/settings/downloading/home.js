@@ -51,18 +51,6 @@
 
   function part(name) { return view.body.querySelector('[data-' + name + ']'); }
 
-  /* Writes *html* where it differs, keeping the focus on the same button or link. */
-  function set(el, html) {
-    if (el.dlgHtml === html) return;
-    var had = el.contains(document.activeElement) ? document.activeElement : null;
-    var name = had && ['data-act', 'data-you-go'].filter(function (a) { return had.hasAttribute(a); })[0];
-    el.dlgHtml = html;
-    el.innerHTML = html;
-    if (!name) return;
-    var again = el.querySelector('[' + name + '="' + had.getAttribute(name) + '"]');
-    if (again) again.focus({ preventScroll: true });
-  }
-
   function say(text) {
     var el = part('say');
     if (el) el.textContent = text;
@@ -197,24 +185,17 @@
   function leadCard(data, p) {
     var key = keyOf(p);
     var words = W.problem(p, data, { again: tried[key] });
-    var acts = words.acts;
-    var todo = words.todo;
-    // NZBGet took the Resume and is paused all the same.
-    if (p.code === 'nzbget_paused' && tried[key]) {
-      todo = 'NZBGet is still paused. Resume it there; its settings may hold an error.';
-      acts = [['visit', 'Open NZBGet', 'primary'], ['check:nzbget', 'Check again', 'ghost']];
-    }
     var form = words.form;
     return {
       // A field stays while the problem changes under it, as long as it is the same one.
       key: form ? [p.about, p.id, form.field, form.label].join('|') : key,
-      head: headHtml(words.lead, words.title, [words.text, todo, busy && busy.note], said && said.key === key ? said.text : ''),
+      head: headHtml(words.lead, words.title, [words.text, words.todo, busy && busy.note], said && said.key === key ? said.text : ''),
       fix: form && {
         id: 'dlg-fix', field: form.field, label: form.label, value: form.value, help: form.help, submit: form.submit,
         scheme: form.save === 'nzbget_url' ? 'http' : form.save === 'indexer_url' ? 'https' : null,
         send: function (value) { return send(p, form, value); }
       },
-      acts: acts
+      acts: words.acts
     };
   }
 
@@ -292,11 +273,11 @@
         part('fix').appendChild(form);
       }
     }
-    set(part('head'), card.head);
+    D.put(part('head'), card.head);
     setMarks(now.querySelector('.dlg-route'), card.marks || marks(D.data));
     if (card.more) card.more(part('more'), fresh);
-    set(part('acts'), actsHtml(card.acts));
-    set(part('rows'), card.rows || '');
+    D.put(part('acts'), actsHtml(card.acts));
+    D.put(part('rows'), card.rows || '');
     if (before) grow(now, was);
     var title = now.querySelector('.dlg-now__t');
     // What was focused has gone with its part of the card: the card's title takes over.
@@ -440,7 +421,7 @@
   function paint(take) {
     if (!view || !D.data) return;
     paintCard(cardOf(D.data), take);
-    set(part('groups'), groupsHtml(D.data));
+    D.put(part('groups'), groupsHtml(D.data));
   }
 
   /* ── Presses ── */

@@ -31,7 +31,6 @@
   var T = MM.title = MM.title || {};
   var el = MM.dom.el;
   var ID = 'title-sheet';
-  var HEAD = 54;       // what the view's height leaves for the title
   var TURN_MS = 260;
   var DRAG_AWAY = 90;  // px down that let go of the sheet
 

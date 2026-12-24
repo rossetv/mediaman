@@ -136,13 +136,23 @@
     return MM.reauth.run(request, words).then(function (answer) {
       // A press starts the minute over.
       asked = 0;
-      // Overview's setup list reads again what is set up.
-      document.dispatchEvent(new CustomEvent('mm:records-changed'));
       // Most routes answer with their own record, not with the whole page.
       if (!answer || !answer.problems) return load().then(function () { return answer; });
       paint(answer);
       return answer;
     });
+  }
+
+  /* Writes *html* where it differs, keeping the focus on the same button or link. */
+  function put(el, html) {
+    if (el.dlgHtml === html) return;
+    var had = el.contains(document.activeElement) ? document.activeElement : null;
+    var name = had && ['data-act', 'data-you-go'].filter(function (a) { return had.hasAttribute(a); })[0];
+    el.dlgHtml = html;
+    el.innerHTML = html;
+    if (!name) return;
+    var again = el.querySelector('[' + name + '="' + had.getAttribute(name) + '"]');
+    if (again) again.focus({ preventScroll: true });
   }
 
   /* Whether *q* still concerns the folder *path*; another folder's trouble is no refusal. */
@@ -258,6 +268,7 @@
   }
 
   Object.assign(D, {
+    put: put,
     removed: removed,
     init: init,
     reload: load,

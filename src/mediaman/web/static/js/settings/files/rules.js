@@ -11,7 +11,6 @@
   var F = window.MM.settings.files;
   var MINUTES = { movie: 120, tv: 45 };
   var CHIPS = 12;
-  var SHOWN = 6;
   var MOST_WORDS = 100;
   var DEFAULTS = { movie: '1080p films', tv: '1080p TV' }; // the server's names for each kind's own
   var LANGUAGES = [['ar', 'Arabic'], ['yue', 'Cantonese'], ['zh', 'Chinese'], ['cs', 'Czech'], ['da', 'Danish'],
