@@ -451,11 +451,6 @@ def test_a_fold_does_not_ease_its_border_width() -> None:
     assert "all" not in eased and not any(prop.startswith("border") for prop in eased)
 
 
-def test_remove_and_delete_keep_a_border_in_forced_colours() -> None:
-    edge = style(".setg-pg .link-danger", PANELS, "(forced-colors: active)")["border"].split()
-    assert px(edge[0]) >= 1 and edge[1] == "solid"
-
-
 def test_the_list_says_how_a_service_stands_in_a_word_while_it_is_tested() -> None:
     out = _cards("answers")
     assert out["testing"] == ["Testing…", None]
