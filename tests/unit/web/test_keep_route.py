@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 
 import mediaman.web
 from mediaman.config import Config
-from mediaman.platform.crypto import generate_keep_token, validate_poster_token
+from mediaman.platform.crypto import validate_poster_token
 from mediaman.platform.db import set_connection
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
@@ -23,7 +23,7 @@ from mediaman.web.routes.keep import (
     _KEEP_GET_LIMITER,
 )
 from mediaman.web.routes.keep import router as keep_router
-from tests.helpers.factories import insert_media_item, insert_scheduled_action
+from tests.helpers.factories import insert_media_item, insert_scheduled_action, make_keep_token
 
 # Keep tokens in this file are minted with an isolated SECRET (not the
 # conftest's ``secret_key``) so the test seam stays orthogonal to the rest
@@ -59,7 +59,7 @@ def _insert_action(
 def _make_keep_token(conn: sqlite3.Connection, media_id: str, action_id: int) -> str:
     import time
 
-    token = generate_keep_token(
+    token = make_keep_token(
         media_item_id=media_id,
         action_id=action_id,
         expires_at=int(time.time()) + 86400 * 180,
@@ -154,7 +154,7 @@ class TestKeepPage:
 
     def test_a_link_past_its_time_says_nothing_leaves_on_a_date(self, conn):
         _insert_media_item(conn)
-        token = generate_keep_token(
+        token = make_keep_token(
             media_item_id="mi1", action_id=1, expires_at=1_700_000_000, secret_key=SECRET
         )
 

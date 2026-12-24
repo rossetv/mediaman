@@ -163,6 +163,13 @@ def test_a_later_version_only_gets_what_came_after_it(tmp_path, version):
         ("download_notifications", "gave_up_sent_at"),
     ):
         new.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
+    new.execute("ALTER TABLE scheduled_actions ADD COLUMN token_hash TEXT")
+    new.execute(
+        "CREATE UNIQUE INDEX idx_scheduled_actions_token_hash ON scheduled_actions(token_hash)"
+    )
+    insert_media_item(new, id="a")
+    kept = insert_scheduled_action(new, media_item_id="a", action="protected_forever")
+    new.execute("UPDATE scheduled_actions SET token_hash = 'h'")
     new.execute("INSERT INTO eviction_meta (key, value) VALUES ('upgrade_done', '1')")
     new.execute("INSERT INTO engine_meta (key, value) VALUES ('give_ups_recounted', '1')")
     if version == 37:
@@ -174,6 +181,7 @@ def test_a_later_version_only_gets_what_came_after_it(tmp_path, version):
     stepped = init_db(path)
 
     assert (_version(stepped), _shape(stepped)) == (39, shape)
+    assert [row[0] for row in stepped.execute("SELECT id FROM scheduled_actions")] == [kept]
     markers = "('upgrade_done', 'give_ups_recounted')"
     for table in ("eviction_meta", "engine_meta"):
         assert not stepped.execute(f"SELECT 1 FROM {table} WHERE key IN {markers}").fetchone()

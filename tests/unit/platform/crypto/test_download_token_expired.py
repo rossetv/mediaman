@@ -7,8 +7,8 @@ import pytest
 from mediaman.platform.crypto import (
     download_token_expired,
     generate_download_token,
-    generate_keep_token,
 )
+from tests.helpers.factories import make_keep_token
 
 _KEY = "0123456789abcdef" * 4
 
@@ -44,7 +44,7 @@ def test_a_past_token_signed_with_another_key_is_not_expired() -> None:
 
 
 def test_a_past_token_of_another_kind_is_not_expired() -> None:
-    keep = generate_keep_token(media_item_id="1", action_id=1, expires_at=1, secret_key=_KEY)
+    keep = make_keep_token(media_item_id="1", action_id=1, expires_at=1, secret_key=_KEY)
 
     assert download_token_expired(keep, _KEY) is False
 
