@@ -4,7 +4,6 @@ files."""
 
 from __future__ import annotations
 
-import json
 from dataclasses import replace
 from datetime import timedelta
 from types import SimpleNamespace
@@ -388,24 +387,6 @@ def test_no_title_goes_for_a_chosen_copy_once_another_was_taken(chosen, how):
     assert "g" not in chosen.indexer.fetched
     [end] = [e for e in chosen.engine().events() if e.ref == ref]
     assert (end.kind, end.reason) == (EventKind.CANCELLED, ANOTHER_COPY)
-
-
-@pytest.mark.parametrize("picked", [False, True])
-def test_no_title_goes_for_a_copy_of_a_file_kept_since_but_the_very_one_a_person_picked(
-    chosen, picked
-):
-    """Another copy, which mediaman chose, is refused the place of a file a person keeps."""
-    conn = chosen.world.conn
-    chosen.pick()
-    conn.execute(
-        "UPDATE engine_release_candidates SET parsed = json_set(parsed, '$.picked', json(?))",
-        (json.dumps(picked),),
-    )
-    conn.commit()
-    assert len(chosen.engine().wishes()) == 1
-    conn.execute("UPDATE engine_movie_files SET other_show_state = 'kept'")
-    conn.commit()
-    assert len(chosen.engine().wishes()) == int(picked)
 
 
 @pytest.mark.parametrize("newer", ["", "one episode", "one episode comes"])

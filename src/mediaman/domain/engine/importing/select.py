@@ -259,8 +259,6 @@ class Reason(StrEnum):
     WHOSE = "whose"
     #: It runs as long as two episodes, and as one of another show of the same name.
     TWICE = "twice"
-    #: What it would replace is to stay.
-    SPARED = "spared"
 
 
 @dataclass(frozen=True)

@@ -749,8 +749,6 @@ def _against_the_file(
         if slot in ctx.dubbed and _cannot_tell(candidate, ctx):
             yield Reason.MAY_BE_ANOTHER, untold
         return
-    if current.left_alone:
-        yield Reason.FILE_KEPT, "a person keeps the file there"
     if slot in ctx.stopped:
         yield Reason.COPY_STOPPED, "a better copy was stopped before, so the file there stays"
     if name_key(current.release_name or "") == name_key(candidate.name):
@@ -799,10 +797,10 @@ def _is_of_the_file(candidate: Candidate, ctx: TitleContext, slot: int) -> bool:
 
 def in_doubt(candidate: Candidate, ctx: TitleContext) -> bool:
     """Whether the release would take the place of a file though nothing would show it to be this
-    title's, or though a person keeps that file."""
+    title's."""
     there = [s for slot in _slots(candidate, ctx) if (s := ctx.standings.get(slot))]
     good = bool(there) or not ctx.dubbed.isdisjoint(candidate.episode_ids)
-    return any(s.left_alone for s in there) or (good and _cannot_tell(candidate, ctx))
+    return good and _cannot_tell(candidate, ctx)
 
 
 def _cannot_tell(candidate: Candidate, ctx: TitleContext) -> bool:

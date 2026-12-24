@@ -38,7 +38,8 @@ _TRIED_ANOTHER_CLEARED = "tried another release, cleared"
 OTHER_SHOW = "the download is of another show: "
 #: The same where it may be.
 MAYBE_OTHER_SHOW = "the download may be of another show: "
-#: What follows it where nothing is said against the copy, but what is there is not to go for it.
+#: What follows it on record where nothing is said against the copy, but what is there is not to go
+#: for it; nothing writes it any more.
 FILE_STAYS = "the file there stays: "
 #: What follows it where the file names a title, with that title.
 NAMES = "its name says "

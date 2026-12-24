@@ -345,9 +345,8 @@ def test_a_copy_that_runs_as_the_other_shows_episode_is_refused_for_a_dub_too(sh
     [
         {},
         {"other_show_why": namesakes.DUBBED},
-        {"other_show_state": namesakes.KEPT, "other_show_why": namesakes.DUBBED},
     ],
-    ids=["a good one", "a dub nobody has replaced", "one a person keeps"],
+    ids=["a good one", "a dub nobody has replaced"],
 )
 def test_a_copy_nothing_tells_of_never_goes_in_for_a_file_that_counts(show, mark):
     show.set(show.video("old", 1), quality_name="HDTV-720p", **mark)
