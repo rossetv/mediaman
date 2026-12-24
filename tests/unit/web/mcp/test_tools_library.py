@@ -25,6 +25,7 @@ from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.web.mcp import confirm, registry
 from mediaman.web.mcp.caller import McpCaller, reset_caller, set_caller
 from mediaman.web.mcp.tools import _shared, library
+from mediaman.web.repository.library_query import fetch_library
 from mediaman.web.routes.library_api import _KEEP_LIMITER
 from tests.helpers.factories import insert_media_item, insert_scheduled_action
 from tests.helpers.fake_engine import FakeEngine
@@ -1086,3 +1087,60 @@ def test_a_huge_number_is_a_plain_tool_error_not_a_database_error(conn, admin, w
     assert result["isError"]
     text = result["content"][0]["text"].lower()
     assert "less than or equal" in text
+
+
+# --- what the library list narrows and pages by ----------------------------------------
+
+
+def _movie(conn, mid, year, size, added):
+    insert_media_item(conn, id=mid, title=f"Movie {mid}", file_size_bytes=size, added_at=added)
+    conn.execute("UPDATE media_items SET year = ? WHERE id = ?", (year, mid))
+
+
+def _library(conn, **kw):
+    items, total = fetch_library(conn, **kw)
+    return sorted(i["title"] for i in items), total
+
+
+def test_year_size_and_age_bounds_narrow_the_library(conn):
+    _movie(conn, "a", 1990, 100, "2020-01-01T00:00:00+00:00")
+    _movie(conn, "b", 2005, 500, "2022-01-01T00:00:00+00:00")
+    _movie(conn, "c", 2020, 900, "2024-01-01T00:00:00+00:00")
+    assert _library(conn)[1] == 3
+    assert _library(conn, year_from=2000, year_to=2010) == (["Movie b"], 1)
+    assert _library(conn, min_bytes=500)[0] == ["Movie b", "Movie c"]
+    assert _library(conn, max_bytes=500)[0] == ["Movie a", "Movie b"]
+    assert _library(conn, added_after="2023-01-01")[0] == ["Movie c"]
+    assert _library(conn, added_before="2021-01-01")[0] == ["Movie a"]
+
+
+def test_a_show_meets_the_bounds_as_a_whole(conn):
+    for n, (year, size) in enumerate([(2010, 300), (2012, 400)]):
+        insert_media_item(
+            conn,
+            id=f"s{n}",
+            title=f"S{n}",
+            media_type="tv_season",
+            show_title="Show",
+            show_rating_key="sk",
+            season_number=n + 1,
+            file_size_bytes=size,
+        )
+        conn.execute("UPDATE media_items SET year = ? WHERE id = ?", (year, f"s{n}"))
+    assert _library(conn, min_bytes=600)[1] == 1
+    assert _library(conn, min_bytes=800)[1] == 0
+    assert _library(conn, year_to=2010)[1] == 1
+    assert _library(conn, year_from=2011)[1] == 0
+
+
+def test_the_library_pages_are_one_to_a_hundred_long(conn, admin):
+    for m in range(101):
+        _movie(conn, f"m{m}", 2000, 1, "2026-01-01T00:00:00+00:00")
+    conn.commit()
+
+    def listed(**kw):
+        return library.library_list(**kw).structured_content
+
+    assert len(listed(per_page=500)["items"]) == 100
+    assert len(listed(per_page=-1)["items"]) == 1
+    assert listed(page=-4)["total"] == 101
