@@ -10,7 +10,6 @@
   'use strict';
 
   var setup = window.MM.setup, ui = setup.ui, el = window.MM.dom.el;
-  var TILES = { plex: 'plex', tmdb: 'tmdb', library: 'library', nzbget: 'nzbget', indexer: 'indexer' };
 
   var ctx = setup.context('setup');
   var rows = {}, open = null, title = null, parts = null;
@@ -155,7 +154,7 @@
     var panel = list.querySelector('.fs-need'), off = ctx.state.mode === 'off';
     ['plex', 'tmdb', 'library', 'nzbget', 'indexer'].forEach(function (name) {
       if (off && (name === 'nzbget' || name === 'indexer')) return;
-      var row = new setup.Row({ name: name, tile: ui.tile(TILES[name]), onPress: function (byPointer) { press(name, byPointer); } });
+      var row = new setup.Row({ name: name, onPress: function (byPointer) { press(name, byPointer); } });
       rows[name] = row;
       panel.appendChild(row.el);
     });

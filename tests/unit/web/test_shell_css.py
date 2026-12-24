@@ -28,10 +28,8 @@ def test_white_text_keeps_aa_on_a_primary_button_under_the_pointer() -> None:
             assert contrast(WHITE, fill) >= 4.5, button + state
 
 
-def test_blue_and_purple_text_keep_aa_on_their_tints_over_every_surface_a_pill_sits_on() -> None:
+def test_blue_text_keeps_aa_on_its_tint_over_every_surface_a_button_sits_on() -> None:
     wearers = {
-        ".pill--tv": "--accent-text",
-        ".pill--anime": "--purple-text",
         ".btn--accent-soft": "--accent-text",
     }
     for selector, colour in wearers.items():

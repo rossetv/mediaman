@@ -4,9 +4,8 @@
    library pills, the library path card (`.dt-*`), the recipient
    picker (`.recipient-*`), the users
    list (`.usr-*`), the inline forms (add user / change password /
-   delete confirm), the password strength meter scoped to the
-   settings page, and the `.link-danger` ghost button used by user
-   rows. The chrome/primitives (section list,
+   delete confirm), and the password strength meter scoped to the
+   settings page. The chrome/primitives (section list,
    save bar, card, row, input, field, toggle, conn, btn-test,
    reauth-sheet) live in _settings_pg.css. */
 
@@ -653,21 +652,6 @@
   .setg-pg .setg-fold { transition: none; }
 }
 
-/* A text-only danger button, sized as a small .btn. */
-.setg-pg .link-danger {
-  display: inline-flex; align-items: center; justify-content: center;
-  min-height: 32px;
-  font-size: calc(12rem / 17); color: var(--danger-text);
-  background: transparent; padding: 0 12px; border-radius: var(--r-pill);
-  transition: background var(--dur-fast) var(--ease-out);
-}
-@media (hover: hover) {
-  .setg-pg .link-danger:hover { background: var(--rgba-danger-bg-soft); }
-}
-/* In forced colours a button with no border reads as plain text. */
-@media (forced-colors: active) {
-  .setg-pg .link-danger { border: 1px solid ButtonText; }
-}
 
 /* A pressed button that is working keeps the focus, so it is dimmed instead of disabled. */
 .setg-pg .tv-li .btn[aria-disabled="true"],
@@ -726,7 +710,6 @@
 @media (max-width: 699.98px), (pointer: coarse) {
   .setg-pg .btn--sm,
   .setg-pg .recipient-toggles .btn { min-height: 44px; }
-  .setg-pg .link-danger { min-height: 44px; }
 }
 
 /* Wide enough for "Test saved" and "Select recipients", so the label changing moves nothing. */

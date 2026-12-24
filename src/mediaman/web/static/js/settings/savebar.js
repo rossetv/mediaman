@@ -447,15 +447,6 @@
     paintTests();
   }
 
-  // Plain wording for the codes the settings route sends without a message.
-  var SAVE_ERROR_WORDS = {
-    ssrf_blocked: 'One of the addresses points somewhere mediaman may not connect to.',
-    invalid_url: 'One of the addresses is not a valid http or https URL.',
-    url_too_long: 'One of the addresses is too long.',
-    too_many_requests: 'That’s a lot at once. Wait a minute, then try again.',
-    settings_decrypt_failed: 'Saved secrets couldn’t be read — check the secret key.',
-  };
-
   // What to do about one field, matched on what the server says of it; the field's
   // name from the page goes in front, and {unit} is the one that name ends in.
   var FIELD_ERROR_WORDS = [
@@ -539,7 +530,7 @@
     }
     if (data && typeof data.detail === 'string') return data.detail;
     if (data && data.message) return data.message;
-    if (data && data.error) return SAVE_ERROR_WORDS[data.error] || 'Save failed — try again.';
+    // A proxy's 429 comes with no words of ours.
     if (statusCode === 429) return 'That’s a lot at once. Wait a minute, then try again.';
     return 'Save failed — try again.';
   }

@@ -42,19 +42,11 @@
     });
   }
 
-  // Marks the pane's root as wired by `name`; false where it already was.
-  function mount(root, name) {
-    var on = (root.getAttribute('data-mounted') || '').split(' ').filter(Boolean);
-    if (on.indexOf(name) >= 0) return false;
-    root.setAttribute('data-mounted', on.concat(name).join(' '));
-    return true;
-  }
-
   function start() {
     var dialog = byId('pic-dialog');
     var opener = byId('pic-open');
     var root = dialog && dialog.closest('[data-you-group="profile"]');
-    if (!opener || !root || !mount(root, 'picture')) return;
+    if (!opener || !root || !MM.dom.mount(root, 'picture')) return;
     var now = byId('pic-now');
     var errorBox = byId('pic-error');
     var fileInput = byId('pic-file');

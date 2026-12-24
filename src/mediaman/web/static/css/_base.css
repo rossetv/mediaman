@@ -212,16 +212,6 @@ main:focus { outline: none; }
   letter-spacing: -.02em;
 }
 
-.eyebrow {
-  font-size: calc(11rem / 17);
-  font-weight: 600;
-  color: var(--t3);
-  text-transform: uppercase;
-  letter-spacing: .12em;
-  margin-bottom: 10px;
-}
-
-.divider,
 .hr {
   height: 1px;
   background: var(--hair);

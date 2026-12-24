@@ -19,7 +19,7 @@
   var AT = { waits: -1, search: 0, none: 0, download: 1, stuck: 1, file: 2, ready: 4 };
   var BAR = { waits: 0, search: 0.04, none: 0.04, stuck: 0.2, file: 0.5, ready: 1 };
   /* How the last search can end with nothing to show for it. */
-  var NOTHING = ['none_found', 'none_taken', 'none_better', 'no_space', 'daily_limit', 'unavailable', 'failed'];
+  var NOTHING = ['none_found', 'none_taken', 'no_space', 'daily_limit', 'unavailable', 'failed'];
   var MOVING_MS = 5000, IDLE_MS = 30000, TYPING_MS = 300, STALLED_MS = 180000, SHOWN = 6;
 
   /* The parts downloading still needs: never entered, or saved and not working. */

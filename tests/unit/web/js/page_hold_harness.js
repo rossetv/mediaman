@@ -25,6 +25,7 @@ const ctx = vm.createContext({
   document: doc, navigator: { platform: 'Linux' }, innerWidth: 1280, setTimeout() {}, clearTimeout() {}, requestAnimationFrame() {},
   Array, Math, Date, performance, WeakMap, parseFloat, Promise, TypeError,
   getComputedStyle: () => ({ transitionDuration: '0s', transitionDelay: '0s' }),
+  ModalA11y: { register() {}, onOpened() {}, onClosed() {} },
   MM: { api: { APIError: Error }, modal: { setupDetail: (_el, o) => { const close = () => o.onClose(); closers.push(close); return { open() {}, close }; } } },
 });
 ctx.window = ctx;

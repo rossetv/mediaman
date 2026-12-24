@@ -174,7 +174,7 @@ def test_a_selected_library_shows_in_forced_colours() -> None:
 
 def test_touch_screens_of_any_width_get_the_phone_targets() -> None:
     for sheet, targets in (
-        ("_settings_pg_panels.css", (".btn--sm", ".link-danger")),
+        ("_settings_pg_panels.css", (".btn--sm",)),
         (
             "_settings_pg.css",
             (".inp", ".lib-pill", ".fpill", ".reauth-actions .btn"),
@@ -296,10 +296,7 @@ def test_the_search_field_is_16px_at_every_width() -> None:
 
 
 def test_the_share_link_field_and_the_years_select_are_16px_where_touch_would_zoom() -> None:
-    for sheet, field in (
-        ("_watch_detail.css", r"\.ttl-share__input"),
-        ("_watch_explore.css", r"\.explore-years__select"),
-    ):
+    for sheet, field in (("_watch_explore.css", r"\.explore-years__select"),):
         css = _strip(sheet)
         pattern = (
             r"@media \(max-width: 639\.98px\), \(pointer: coarse\) \{\s*"

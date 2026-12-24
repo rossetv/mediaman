@@ -950,7 +950,7 @@
     markSeen();
     // With no AI to ask, the choices count as they are and wait for the next portrait.
     if (walk && data.available) rewriteOnLeave();
-    document.dispatchEvent(new CustomEvent('mm:taste-seen', { detail: { state: null } }));
+    document.dispatchEvent(new CustomEvent('mm:taste-seen'));
     if (how === 'auto' && deck === 'know' && k !== 'kdone') toast('It won’t open by itself again. It waits here, in Recommended.', 'info');
     setTimeout(function () {
       if (n.open) n.close();

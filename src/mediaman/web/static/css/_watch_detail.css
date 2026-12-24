@@ -503,13 +503,6 @@ html.has-ttl:not(.has-player, .has-tv-rem) .ui-toast--error:not(.is-leaving, :ha
 @media (hover: hover) { :is(.ttl__actions, .rec-spot__actions) > .btn.mk-title[aria-pressed="true"]:hover { background: color-mix(in srgb, var(--accent) 34%, transparent); } }
 .mk-title[aria-pressed="true"] .mk-eye { opacity: 0; transform: scale(.6); }
 .mk-title[aria-pressed="true"] .mk-check { opacity: 1; transform: none; }
-/* Keep is a grey button as the others are, and green once the title is kept: its see-through green
-   lies on a dark floor, so the word holds over the glass on a light page. */
-.watch-btn--keep { background: color-mix(in srgb, var(--t1) 14%, transparent); color: var(--t1); min-height: 44px; padding-inline: 20px; font-size: calc(16rem / 17); }
-@media (hover: hover) { .watch-btn--keep:hover { background: color-mix(in srgb, var(--t1) 22%, transparent); } }
-.watch-btn--keep.is-kept { background: var(--rgba-success-bg); background-image: var(--g-chip-floor); background-repeat: no-repeat; color: var(--success); }
-@media (hover: hover) { .watch-btn--keep.is-kept:hover { background-color: color-mix(in srgb, var(--success) 22%, transparent); } }
-.watch-btn--keep .watch-keep__chev { font-size: 10px; }
 /* Titles like this one, found by the AI: its violet, and its sparkle twinkling once as it comes and
    as it is pointed at; a sparkle that goes on twinkling is the AI thinking. */
 .ttl__like { background-image: linear-gradient(100deg, color-mix(in srgb, var(--purple) 30%, transparent), color-mix(in srgb, var(--pink) 22%, transparent)), var(--g-chip-floor); color: var(--ai-pill-text); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--purple) 32%, transparent); }
@@ -521,7 +514,6 @@ html.has-ttl:not(.has-player, .has-tv-rem) .ui-toast--error:not(.is-leaving, :ha
   .ttl__like { transition: var(--btn-moves), box-shadow var(--dur) var(--ease-out); }
   .ttl__like.is-twinkle > .ico { --ai-twinkle-lg: ai-twinkle-big .9s ease-in-out 1; --ai-twinkle-sm: ai-twinkle-small .9s ease-in-out 1; }
 }
-.watch-btn--keep:focus-visible,
 .ttl__actions .btn:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
 
 .ttl__progress { display: flex; align-items: center; gap: 12px; min-height: 1lh; font-size: calc(13rem / 17); color: var(--t2); }
@@ -639,25 +631,11 @@ html.has-ttl:not(.has-player, .has-tv-rem) .ui-toast--error:not(.is-leaving, :ha
 /* Lit only while it has something to do. */
 .season-pick__all[aria-disabled="true"] { color: var(--t3); opacity: .6; cursor: default; }
 .season-pick__all:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 4px; border-radius: var(--r-xs); }
-/* One width in every state, Queued and Downloading's included, so its left edge never moves. */
-/* Seasons brought back: the button says their way back, in the colours of a download's state,
-   and fills as they come in. It keeps room for its widest words, so it never twitches. */
-/* To its own opacity, which is less while nothing is picked. */
-@keyframes season-go-in { from { opacity: 0; transform: translateY(4px); } }
-/* Once what is below has made room for them. */
 /* In its place at once, the room it takes opening below as it comes: never a blank line meanwhile. */
 .ttl__under > .fade-in { animation-duration: var(--dur-fast); }
 /* A line that opens room waits for what is below to move out of its way (watch/detail.js). */
 .ttl__under > .ttl__error { scroll-margin: 80px 0 16px; }
 
-/* Share link shown to copy by hand when the clipboard is refused. */
-.ttl-share { display: flex; flex-direction: column; gap: 6px; max-width: 520px; }
-.ttl-share__label { font-size: calc(13rem / 17); color: var(--t2); }
-.ttl-share__input { min-height: 44px; font-size: calc(14rem / 17); }
-@media (max-width: 639.98px), (pointer: coarse) {
-  /* 16px stops iOS zooming the page when a field is focused */
-  .ttl-share__input { font-size: max(16px, calc(16rem / 17)); }
-}
 
 /* ── Admin facts (admins only) ── */
 /* The labels' column is as wide as the longest of them, which are the same before and after the

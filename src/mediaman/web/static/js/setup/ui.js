@@ -511,7 +511,7 @@
     this.state = null;
     this.el = el('section', 'fs-item');
     this.el.innerHTML = '<h' + level + ' class="fs-item__h"><button type="button" class="fs-item__hd" aria-expanded="false" aria-controls="fs-row-' + o.name + '">' +
-      (o.tile || tile(o.name)) + '<span class="fs-item__t"><span class="fs-item__n"></span><span class="fs-item__s"></span></span><span class="fs-item__st"></span></button></h' + level + '>' +
+      tile(o.name) + '<span class="fs-item__t"><span class="fs-item__n"></span><span class="fs-item__s"></span></span><span class="fs-item__st"></span></button></h' + level + '>' +
       '<div class="fs-fold" id="fs-row-' + o.name + '"><div class="fs-fold__in"><div class="fs-body setg-pg"></div></div></div>';
     this.hd = this.el.querySelector('.fs-item__hd');
     this.fold = this.el.querySelector('.fs-fold');

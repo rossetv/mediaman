@@ -9,17 +9,11 @@
  *   - On close, focus returns to the element that was focused when the
  *     modal opened (the trigger)
  *
- * A modal is considered open when either:
- *   - the element has the class .is-visible or .active, OR
- *   - its [hidden] attribute is absent
- *
  * Integration:
  *   ModalA11y.register('delete-modal', closeDeleteModal);
- *   ModalA11y.open('delete-modal');
- *   ModalA11y.close('delete-modal');
  *
- * If the codebase already toggles the class directly, you can call
- * `ModalA11y.onOpened('delete-modal')` after adding the class to fire
+ * The caller shows and hides the modal itself. It calls
+ * `ModalA11y.onOpened('delete-modal')` after showing it to fire
  * the focus trap and initial focus, and `ModalA11y.onClosed('delete-modal')`
  * to restore focus to the trigger. Something with a focus of its own calls
  * `MM.inertPage.hold(node[, spare])` as it opens and `MM.inertPage.release(node)` as it closes,
@@ -208,18 +202,6 @@
   /* After the page's own keydown handlers: a menu gives the focus back to its button first. */
   global.addEventListener('keydown', function (e) {
     if (topModal()) trapTab(e, topModal());
-  });
-
-  /* Wire data-close-modal buttons (replaces hardcoded onclick="closeModal()").
-     Delegates to the registered close function for the nearest ancestor modal. */
-  document.addEventListener('click', function (e) {
-    var btn = e.target.closest('[data-close-modal]');
-    if (!btn) return;
-    /* Walk up DOM to find the modal id */
-    var modal = btn.closest('[id][role="dialog"]');
-    if (modal && registry[modal.id] && typeof registry[modal.id].closeFn === 'function') {
-      registry[modal.id].closeFn();
-    }
   });
 
   function register(id, closeFn) {
