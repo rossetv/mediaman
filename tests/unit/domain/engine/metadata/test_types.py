@@ -4,7 +4,6 @@ import pytest
 
 from mediaman.domain.engine.metadata.types import (
     AltTitle,
-    Dispute,
     EpisodeInfo,
     MovieInfo,
     SeasonInfo,
@@ -49,9 +48,3 @@ def test_movie_and_alt_title_validation():
         AltTitle(title="", source="tmdb")
     with pytest.raises(ValueError):
         AltTitle(title="Other", source="tmdb", season_number=-1)
-
-
-def test_dispute_is_for_regular_seasons_only():
-    assert Dispute(season_number=1, episode_number=None, reason="count").episode_number is None
-    with pytest.raises(ValueError):
-        Dispute(season_number=0, episode_number=1, reason="title")

@@ -235,7 +235,7 @@ def refresh_title(
     sources.retry_at.pop(key, None)
     if isinstance(read, _Series):
         return read.plan
-    return RefreshPlan(episodes=(), disputes=())
+    return RefreshPlan(episodes=())
 
 
 def _failed(sources: RefreshSources, key: tuple[str, int], at: datetime, why: str) -> None:
@@ -447,9 +447,6 @@ def _read_series(
     tracked_so = row["series_type"] == "anime"
     anime = tracked_so or series_type_of(info, library) == "anime"
     source = row["numbering_source"]
-    group = (
-        tmdb.episode_group(source.partition(":")[2]) if source.startswith("tmdb_group:") else None
-    )
     xem: tuple[EpisodeInfo, ...] = ()
     xem_mapped = None
     awaits_xem = False
@@ -478,7 +475,6 @@ def _read_series(
         plan_refresh,
         info,
         source,
-        group=group,
         tvmaze=listing,
         absolute_group=absolute_group,
         stored=stored,

@@ -8,7 +8,7 @@ import pytest
 
 from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.metadata.anime_lists import AnimeEntry
-from mediaman.domain.engine.metadata.numbering import plan_refresh
+from mediaman.domain.engine.metadata.numbering import cross_check, plan_refresh
 from mediaman.domain.engine.metadata.tmdb import EpisodeGroup, GroupedEpisode
 from mediaman.domain.engine.metadata.types import EpisodeInfo, SeasonInfo, SeriesInfo
 
@@ -43,8 +43,12 @@ def _group(*entries, group_id="abc123"):
 
 
 def _by_place(plan):
-    """The plan's items by place; an episode the group leaves out has none."""
+    """The plan's items by place."""
     return {(i["season_number"], i["episode_number"]): i for i in plan.episodes}
+
+
+def _disputed(plan):
+    return {place for place, item in _by_place(plan).items() if item["disputed"]}
 
 
 def _two_seasons(**dates):
@@ -63,7 +67,6 @@ def test_sources_that_agree_within_a_day_raise_no_dispute():
     tmdb = _series(*_two_seasons())
     tvmaze = _seasons(*_two_seasons(s1e2="2020-01-09T02:00:00+00:00"))
     plan = plan_refresh(tmdb, "tmdb", tvmaze=tvmaze)
-    assert plan.disputes == ()
     assert not any(i["disputed"] for i in plan.episodes)
 
 
@@ -71,9 +74,7 @@ def test_an_air_date_more_than_a_day_off_disputes_that_episode_only():
     plan = plan_refresh(
         _series(*_two_seasons()), "tmdb", tvmaze=_seasons(*_two_seasons(s1e2="2020-01-15"))
     )
-    assert [(d.season_number, d.episode_number) for d in plan.disputes] == [(1, 2)]
-    disputed = {p for p, i in _by_place(plan).items() if i["disputed"]}
-    assert disputed == {(1, 2)}
+    assert _disputed(plan) == {(1, 2)}
 
 
 def test_an_episode_tvmaze_lacks_is_disputed_and_one_only_tvmaze_has_is_reported():
@@ -81,8 +82,8 @@ def test_an_episode_tvmaze_lacks_is_disputed_and_one_only_tvmaze_has_is_reported
     tvmaze = _seasons(_ep(1, 1, air="2020-01-01"), _ep(2, 1, air="2021-01-01"),
                      _ep(2, 2, air="2021-01-08"))  # fmt: skip
     plan = plan_refresh(tmdb, "tmdb", tvmaze=tvmaze)
-    assert {(d.season_number, d.episode_number) for d in plan.disputes} == {(1, 2), (2, 2)}
-    assert {p for p, i in _by_place(plan).items() if i["disputed"]} == {(1, 2)}
+    assert cross_check([e for s in tmdb.seasons for e in s.episodes], tvmaze) == {(1, 2), (2, 2)}
+    assert _disputed(plan) == {(1, 2)}
 
 
 def test_a_split_season_disputes_every_episode_that_moved():
@@ -98,7 +99,7 @@ def test_two_episodes_swapped_on_one_day_are_both_disputed():
     tvmaze = _seasons(_ep(1, 1, air="2020-01-01", title="The Tower"),
                       _ep(1, 2, air="2020-01-01", title="The Lake"))  # fmt: skip
     plan = plan_refresh(tmdb, "tmdb", tvmaze=tvmaze)
-    assert {(d.season_number, d.episode_number) for d in plan.disputes} == {(1, 1), (1, 2)}
+    assert _disputed(plan) == {(1, 1), (1, 2)}
 
 
 def test_titles_that_differ_harmlessly_raise_no_dispute():
@@ -107,13 +108,13 @@ def test_titles_that_differ_harmlessly_raise_no_dispute():
               ("TBA", "TBA"), ("TBA", "The Reveal")]  # fmt: skip
     tmdb = _series(*(_ep(1, n, air="2020-01-01", title=a) for n, (a, _) in enumerate(titles, 1)))
     tvmaze = _seasons(*(_ep(1, n, air="2020-01-01", title=b) for n, (_, b) in enumerate(titles, 1)))
-    assert plan_refresh(tmdb, "tmdb", tvmaze=tvmaze).disputes == ()
+    assert not _disputed(plan_refresh(tmdb, "tmdb", tvmaze=tvmaze))
 
 
 @pytest.mark.parametrize("tvmaze", [None, (), _seasons(_ep(0, 1))])
 def test_without_a_tvmaze_listing_nothing_is_disputed_and_nothing_counts_as_checked(tvmaze):
     plan = plan_refresh(_series(*_two_seasons()), "tmdb", tvmaze=tvmaze)
-    assert plan.disputes == ()
+    assert not _disputed(plan)
     assert {i["disputed"] for i in plan.episodes} == {None}
 
 
@@ -126,81 +127,7 @@ def test_specials_are_never_cross_checked():
     tmdb = _series(_ep(0, 1, air="2019-01-01"), _ep(0, 2), _ep(1, 1, air="2020-01-01"))
     tvmaze = _seasons(_ep(0, 1, air="2015-05-05"), _ep(1, 1, air="2020-01-01"))
     plan = plan_refresh(tmdb, "tmdb", tvmaze=tvmaze)
-    assert plan.disputes == ()
-
-
-def test_an_admin_picked_group_is_cross_checked_too():
-    plan = plan_refresh(
-        _series(*_two_seasons()),
-        "tmdb_group:abc123",
-        group=_group((101, 1, 0), (102, 1, 1), (201, 2, 0)),
-        tvmaze=_seasons(_ep(1, 1, air="2020-01-01")),
-    )
-    assert {(d.season_number, d.episode_number) for d in plan.disputes} == {(1, 2), (2, 1)}
-
-
-@pytest.mark.parametrize("bad", ["tvdb", "tmdb_group:", "tmdb_group:a b", ""])
-def test_an_unknown_numbering_source_is_refused(bad):
-    with pytest.raises(ValueError):
-        plan_refresh(_series(_ep(1, 1)), bad)
-
-
-def test_an_admin_picked_group_numbers_the_episodes_by_its_order():
-    tmdb = _series(
-        _ep(0, 1, tmdb=1),
-        _ep(1, 1, tvdb_episode_id=9001, title="One", air="2020-01-01"),
-        _ep(1, 2),
-        _ep(2, 1),
-        _ep(2, 2),
-    )
-    group = _group((1, 0, 0), (201, 1, 0), (102, 2, 1), (101, 2, 0))
-    plan = plan_refresh(tmdb, "tmdb_group:abc123", group=group)
-    items = _by_place(plan)
-    assert {p: i["tmdb_episode_id"] for p, i in items.items()} == {
-        (0, 1): 1, (1, 1): 201, (2, 1): 101, (2, 2): 102,
-    }  # fmt: skip
-    assert (items[(2, 1)]["tvdb_episode_id"], items[(2, 1)]["title"]) == (9001, "One")
-    assert [e.tmdb_episode_id for e in plan.unmatched] == [202]
-
-
-def test_a_special_the_group_leaves_out_at_a_number_it_gives_another_is_reported(conn):
-    tmdb = _series(_ep(0, 1, tmdb=1), _ep(0, 2, tmdb=2), _ep(1, 1))
-    group = _group((2, 0, 0), (101, 1, 0))
-    plan = plan_refresh(tmdb, "tmdb_group:abc123", group=group)
-    assert [e.tmdb_episode_id for e in plan.unmatched] == [1]
-    sid = store.add_series(conn, tmdb_id=1, title="Example Show", now=NOW)
-    store.refresh_episodes(conn, sid, plan_refresh(tmdb, "tmdb").episodes, NOW)
-    conn.execute("UPDATE engine_series SET numbering_source = 'tmdb_group:abc123'")
-    conn.commit()
-    store.refresh_episodes(conn, sid, plan.episodes, NOW)
-    at_s00e01 = [r for r in store.list_episodes(conn, sid) if (r["season_number"],
-                 r["episode_number"]) == (0, 1) and r["gone_from_source_at"] is None]  # fmt: skip
-    assert [r["tmdb_episode_id"] for r in at_s00e01] == [2]
-
-
-def test_a_picked_group_lacking_the_newest_episode_keeps_its_row(conn):
-    episodes = [_ep(1, 1, air="2020-01-01"), _ep(1, 2, air="2020-01-08"),
-                _ep(1, 3, air="2020-01-15")]  # fmt: skip
-    sid = store.add_series(conn, tmdb_id=1, title="Example Show", now=NOW)
-    store.refresh_episodes(conn, sid, plan_refresh(_series(*episodes), "tmdb").episodes, NOW)
-    conn.execute("UPDATE engine_series SET numbering_source = 'tmdb_group:abc123'")
-    conn.commit()
-    plan = plan_refresh(_series(*episodes), "tmdb_group:abc123",
-                        group=_group((101, 1, 0), (102, 1, 1)))  # fmt: skip
-    store.refresh_episodes(conn, sid, plan.episodes, NOW)
-    rows = store.list_episodes(conn, sid)
-    assert [r["tmdb_episode_id"] for r in rows] == [101, 102, 103]
-
-
-@pytest.mark.parametrize("group", [None, _group((101, 1, 0), group_id="other1")])
-def test_a_group_source_needs_that_groups_order(group):
-    with pytest.raises(ValueError):
-        plan_refresh(_series(_ep(1, 1)), "tmdb_group:abc123", group=group)
-
-
-def test_an_episode_with_no_id_is_left_out():
-    tmdb = _series(_ep(1, 1), EpisodeInfo(1, 2))
-    assert list(_by_place(plan_refresh(tmdb, "tmdb"))) == [(1, 1)]
+    assert not _disputed(plan)
 
 
 # --- scene and absolute numbers -------------------------------------------------
@@ -319,7 +246,7 @@ def test_an_absolute_number_two_episodes_would_share_is_flagged_not_written():
     items = _by_place(plan)
     assert _absolutes(plan) == {(1, 1): 1, (1, 2): None, (2, 1): None}
     assert [p for p, i in items.items() if i["disputed"]] == [(1, 2), (2, 1)]
-    assert {(d.season_number, d.episode_number) for d in plan.disputes} == {(1, 2), (2, 1)}
+    assert _disputed(plan) == {(1, 2), (2, 1)}
 
 
 def test_xem_absolute_numbers_go_only_to_episodes_tvmaze_confirms():
@@ -411,7 +338,6 @@ def test_a_frozen_series_keeps_its_numbers_matching_by_tvdb_id_then_air_date_and
     assert (items[(1, 1)]["tvdb_episode_id"], items[(1, 1)]["title"]) == (501, "New Name")
     assert items[(2, 1)]["tvdb_episode_id"] == 777
     assert [(e.season_number, e.episode_number) for e in plan.unmatched] == [(4, 1)]
-    assert plan.disputes == ()
 
 
 def test_a_frozen_split_keeps_both_rows_and_names_neither():
@@ -670,7 +596,7 @@ def test_a_date_stays_a_date_without_tvmaze_or_where_the_sources_dispute_the_day
         _ep(1, 1, air="2020-01-05T03:30:00+00:00"), _ep(1, 2, air="2020-01-19T20:00:00+00:00")
     )
     plan = plan_refresh(tmdb, "tmdb", tvmaze=apart)
-    assert [d.episode_number for d in plan.disputes] == [2]
+    assert [number for _, number in _disputed(plan)] == [2]
     items = _by_place(plan)
     assert items[(1, 1)]["air_date_utc"] == "2020-01-05T03:30:00+00:00"
     assert items[(1, 2)]["air_date_utc"] == "2020-01-12"
@@ -766,7 +692,7 @@ def _by_year(count):
 def test_sources_that_share_no_season_dispute_no_number_and_pair_by_the_night():
     tmdb, tvmaze = _by_year(3)
     plan = plan_refresh(tmdb, "tmdb", tvmaze=tvmaze)
-    assert plan.disputes == ()
+    assert not _disputed(plan)
     assert [i["disputed"] for i in plan.episodes] == [False] * 3
     assert _by_place(plan)[5, 1]["air_date_utc"] == "2020-01-07T05:35:00+00:00"
 
@@ -775,7 +701,7 @@ def test_sources_that_share_one_season_still_dispute_the_rest():
     tmdb, tvmaze = _by_year(3)
     shared = replace(_night(5, 1, "2020-01-06"), after_midnight=False)
     plan = plan_refresh(tmdb, "tmdb", tvmaze=(*_seasons(shared), *tvmaze))
-    assert {(d.season_number, d.episode_number) for d in plan.disputes} >= {(5, 2), (5, 3)}
+    assert _disputed(plan) >= {(5, 2), (5, 3)}
 
 
 @pytest.mark.parametrize("series_type", ["standard", "anime"])
@@ -795,7 +721,7 @@ def test_a_season_the_sources_number_otherwise_is_disputed_unless_one_goes_by_th
           for at, n in enumerate(range(first, first + 3)))
     )  # fmt: skip
     plan = plan_refresh(tmdb, "tmdb", tvmaze=tvmaze, series_type=series_type)
-    assert {(d.season_number, d.episode_number) for d in plan.disputes} >= {
+    assert _disputed(plan) >= {
         (ours, 1), (ours, 2), (ours, 3)
     }  # fmt: skip
     assert [i["disputed"] for i in plan.episodes] == [True] * 3
