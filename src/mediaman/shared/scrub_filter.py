@@ -237,7 +237,7 @@ class _Scrubbed:
 
 _REDACTED_TOKEN = "***"
 # Emailed links carry their credential in the path (/keep/<token>,
-# /download/<token>, /api/keep/<token>/forever), as a TV's stream address does
+# /download/<token>), as a TV's stream address does
 # (/api/cast/<ticket>/...) and a TV's photo of a person (/api/tv/device/avatar/<tv>/<key>) and of what plays (/api/tv/device/art/<play id>),
 # or in a query value (/unsubscribe?token=..., /api/poster/<key>?sig=...).
 # Slash runs and case are ignored because the credential is still usable

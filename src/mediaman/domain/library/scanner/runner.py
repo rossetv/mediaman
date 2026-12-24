@@ -1,8 +1,7 @@
-"""Shared scan execution logic.
+"""Scan execution logic.
 
-Extracts the "build everything from DB settings and run a scan" logic so it
-can be called from both the manual trigger route (scan.py) and the scheduled
-lifespan job (main.py) without duplication.
+Builds everything a scan needs from the DB settings and runs it, for the
+scheduled job in :mod:`mediaman.bootstrap.scan_jobs`.
 """
 
 from __future__ import annotations
@@ -65,6 +64,8 @@ SCAN_FAILED_PLEX_UNREACHABLE = (
 )
 SCAN_FAILED_PLEX_REFUSED = "Plex refused the token — check the Plex token in Settings"
 SCAN_FAILED_SETTINGS_UNREADABLE = "saved settings couldn’t be read — check the secret key"
+
+
 def plex_failure(exc: BaseException) -> str | None:
     """Return why Plex could not be used, from what building or asking it raised.
 
