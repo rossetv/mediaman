@@ -69,7 +69,6 @@
 .btn > .ico { font-size: 13px; }
 
 .btn.is-error { background: var(--rgba-danger-bg); color: var(--danger-text); }
-.btn.is-success { background: var(--rgba-success-bg); color: var(--success); }
 
 /* Legacy aliases .btn-keep, .btn-danger, .btn-ghost removed.
    ui-feedback.js now emits `.btn.btn--accent-soft` / `.btn.btn--danger`
@@ -89,13 +88,7 @@
   text-overflow: ellipsis;
   vertical-align: middle;
 }
-.pill--movie  { background: var(--rgba-orange-bg); color: var(--orange); }
-.pill--tv     { background: var(--rgba-accent-chip); color: var(--accent-text); }
-.pill--anime  { background: var(--rgba-purple-bg); color: var(--purple-text); }
 .pill--kept   { background: var(--rgba-success-chip); color: var(--success); }
-.pill--stale  { background: var(--rgba-danger-chip); color: var(--danger-text); }
-.pill--queued { background: var(--rgba-warning-bg); color: var(--warning); }
-.pill--neutral{ background: var(--rgba-overlay-md); color: var(--t2); }
 
 .pill-row { display: flex; gap: 6px; flex-wrap: wrap; }
 
@@ -121,11 +114,6 @@
 }
 
 .fpill.on { background: var(--t1); color: #000; }
-.fpill--movie.on { background: var(--orange); color: #1a0d00; }
-.fpill--tv.on    { background: var(--accent); color: var(--color-on-accent); }
-.fpill--anime.on { background: var(--purple); color: #1a0025; }
-.fpill--kept.on  { background: var(--success); color: #002210; }
-.fpill--stale.on { background: var(--danger); color: #2a0706; }
 
 /* Touch targets: 44px on every button up to the width where the bottom nav
    gives way to the top nav. */
