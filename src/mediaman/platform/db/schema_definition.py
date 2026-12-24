@@ -425,7 +425,6 @@ CREATE TABLE IF NOT EXISTS scheduled_actions (
     action TEXT NOT NULL,
     scheduled_at TEXT NOT NULL,
     execute_at TEXT,
-    -- token is NULL once the row carries its token_hash; lookups read token_hash.
     token TEXT UNIQUE,
     token_used INTEGER NOT NULL DEFAULT 0,
     snoozed_at TEXT,
@@ -433,7 +432,6 @@ CREATE TABLE IF NOT EXISTS scheduled_actions (
     notified INTEGER NOT NULL DEFAULT 0,
     is_reentry INTEGER NOT NULL DEFAULT 0,
     delete_status TEXT NOT NULL DEFAULT 'pending',
-    token_hash TEXT,
     -- JSON {"paths": [...], "bytes": n}: what earlier passes of this deletion removed.
     removed_files TEXT
 );
@@ -1061,7 +1059,6 @@ CREATE TABLE IF NOT EXISTS eviction_meta (
 
 CREATE INDEX IF NOT EXISTS idx_scheduled_actions_media ON scheduled_actions(media_item_id);
 CREATE INDEX IF NOT EXISTS idx_scheduled_actions_execute ON scheduled_actions(execute_at);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_scheduled_actions_token_hash ON scheduled_actions(token_hash) WHERE token_hash IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_scheduled_actions_unique_active_deletion ON scheduled_actions(media_item_id) WHERE action='scheduled_deletion' AND token_used=0 AND (delete_status IS NULL OR delete_status='pending');
 -- === Claude (MCP) connections: an OAuth authorisation server for public clients ===
 -- Every token and code is stored only as its SHA-256 hash.

@@ -18,7 +18,6 @@ from mediaman.platform.crypto import (
     encrypt_value,
     generate_device_token,
     generate_download_token,
-    generate_keep_token,
     generate_poll_token,
     generate_poster_token,
     generate_tv_resume_ticket,
@@ -41,6 +40,7 @@ from mediaman.platform.crypto import rotation as rotation_mod
 from mediaman.platform.crypto import tokens as tokens_mod
 from mediaman.platform.crypto.tokens import generate_tmdb_image_token
 from mediaman.platform.db import init_db
+from tests.helpers.factories import make_keep_token
 
 OLD_KEY = "0123456789abcdef" * 4
 NEW_KEY = "fedcba9876543210" * 4
@@ -479,7 +479,7 @@ def _tokens_under(secret: str) -> dict[str, tuple[str, object]]:
     exp = int(time.time()) + 3600
     return {
         "keep": (
-            generate_keep_token(media_item_id="1", action_id=2, expires_at=exp, secret_key=secret),
+            make_keep_token(media_item_id="1", action_id=2, expires_at=exp, secret_key=secret),
             validate_keep_token,
         ),
         "download": (

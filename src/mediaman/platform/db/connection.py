@@ -234,6 +234,7 @@ _V39_COLUMNS = (
     ("engine_wanted_attempts", "next_search_at"),
     ("engine_episode_files", "length_stamp"),
     ("download_notifications", "gave_up_sent_at"),
+    ("scheduled_actions", "token_hash"),
 )
 _V39_ROWS = (
     "DELETE FROM eviction_meta WHERE key = 'upgrade_done'",
@@ -328,6 +329,8 @@ def _step_to_38(conn: sqlite3.Connection) -> None:
 
 def _step_to_39(conn: sqlite3.Connection) -> None:
     conn.execute("DROP TABLE IF EXISTS keep_tokens_used")
+    # A column with an index cannot be dropped.
+    conn.execute("DROP INDEX IF EXISTS idx_scheduled_actions_token_hash")
     stored = _columns(conn)
     for table, column in _V39_COLUMNS:
         if (table, column) in stored:

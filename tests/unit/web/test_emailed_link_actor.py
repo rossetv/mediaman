@@ -12,12 +12,12 @@ from fastapi.templating import Jinja2Templates
 
 import mediaman.web
 from mediaman.domain.engine import current
-from mediaman.platform.crypto import generate_download_token, generate_keep_token
+from mediaman.platform.crypto import generate_download_token
 from mediaman.shared.time import now_utc
 from mediaman.web.routes.download.submit import _DOWNLOAD_LIMITER_POST
 from mediaman.web.routes.download.submit import router as submit_router
 from mediaman.web.routes.keep import router as keep_router
-from tests.helpers.factories import insert_media_item, insert_scheduled_action
+from tests.helpers.factories import insert_media_item, insert_scheduled_action, make_keep_token
 from tests.helpers.fake_engine import FakeEngine
 
 
@@ -36,7 +36,7 @@ def _keep_token(conn, secret_key):
     action = insert_scheduled_action(
         conn, media_item_id="mi1", execute_at=(now_utc() + timedelta(days=7)).isoformat()
     )
-    token = generate_keep_token(
+    token = make_keep_token(
         media_item_id="mi1",
         action_id=action,
         expires_at=int(time.time()) + 86400,

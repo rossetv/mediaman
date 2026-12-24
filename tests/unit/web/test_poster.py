@@ -12,6 +12,7 @@ from tests.helpers.factories import (
     insert_audit_log,
     insert_media_item,
     insert_settings,
+    make_keep_token,
 )
 
 
@@ -142,9 +143,9 @@ class TestPosterSignature:
         """A keep-token must not validate as a poster-token even if the HMAC looks right."""
         import time
 
-        from mediaman.platform.crypto import generate_keep_token, validate_poster_token
+        from mediaman.platform.crypto import validate_poster_token
 
-        keep = generate_keep_token(
+        keep = make_keep_token(
             media_item_id="12345",
             action_id=1,
             expires_at=int(time.time()) + 3600,

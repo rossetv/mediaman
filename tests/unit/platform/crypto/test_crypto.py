@@ -15,7 +15,6 @@ from mediaman.platform.crypto import (
     CryptoInputError,
     decrypt_value,
     encrypt_value,
-    generate_keep_token,
     generate_session_token,
     is_canary_valid,
     validate_keep_token,
@@ -33,7 +32,7 @@ from mediaman.platform.crypto._aes_key import (
 )
 from mediaman.platform.db import init_db
 from mediaman.shared.audit import security_event
-from tests.helpers.factories import insert_settings
+from tests.helpers.factories import insert_settings, make_keep_token
 
 
 def _make_canary_audit_callback(conn: sqlite3.Connection):
@@ -223,7 +222,7 @@ class TestCanaryRewriteOnKeyChange:
 
 class TestKeepTokens:
     def test_generate_and_validate(self, secret_key, freezer):
-        token = generate_keep_token(
+        token = make_keep_token(
             media_item_id="12345",
             action_id=42,
             expires_at=int(time.time()) + 3600,
@@ -235,7 +234,7 @@ class TestKeepTokens:
 
     def test_expired_token_rejected(self, secret_key, freezer):
         frozen_now = int(time.time())
-        token = generate_keep_token(
+        token = make_keep_token(
             media_item_id="12345",
             action_id=42,
             expires_at=frozen_now - 1,
@@ -244,7 +243,7 @@ class TestKeepTokens:
         assert validate_keep_token(token, secret_key) is None
 
     def test_tampered_token_rejected(self, secret_key, freezer):
-        token = generate_keep_token(
+        token = make_keep_token(
             media_item_id="12345",
             action_id=42,
             expires_at=int(time.time()) + 3600,
@@ -254,7 +253,7 @@ class TestKeepTokens:
         assert validate_keep_token(tampered, secret_key) is None
 
     def test_wrong_key_rejected(self, secret_key, freezer):
-        token = generate_keep_token(
+        token = make_keep_token(
             media_item_id="12345",
             action_id=42,
             expires_at=int(time.time()) + 3600,
@@ -566,11 +565,10 @@ class TestValidatePayloadCap:
     def test_normal_token_still_validates(self, secret_key, freezer):
         """Regression: tokens within the cap must still round-trip."""
         from mediaman.platform.crypto import (
-            generate_keep_token,
             validate_keep_token,
         )
 
-        token = generate_keep_token(
+        token = make_keep_token(
             media_item_id="12345",
             action_id=42,
             expires_at=int(time.time()) + 3600,
@@ -759,9 +757,9 @@ class TestTokenDomainSeparation:
     """A token signed for one purpose must NOT validate as another purpose."""
 
     def test_keep_token_not_valid_as_download(self, freezer):
-        from mediaman.platform.crypto import generate_keep_token, validate_download_token
+        from mediaman.platform.crypto import validate_download_token
 
-        keep = generate_keep_token(
+        keep = make_keep_token(
             media_item_id="999",
             action_id=1,
             expires_at=int(time.time()) + 3600,
@@ -1067,13 +1065,16 @@ class TestSaltVanishedAfterFirstRunInsert:
             _load_or_create_salt(proxy)  # type: ignore[arg-type]
 
 
-def test_keep_token_for_fixed_inputs_is_pinned():
+def test_a_mailed_keep_token_still_validates(freezer):
     """Keep links already mailed must go on opening, so the format must not drift."""
-    expires_at = 1772409600
-
-    assert generate_keep_token(
-        media_item_id="mi1", action_id=7, expires_at=expires_at, secret_key="0123456789abcdef" * 4
-    ) == (
+    freezer.move_to("2026-03-01")
+    mailed = (
         "eyJtZWRpYV9pdGVtX2lkIjoibWkxIiwiYWN0aW9uX2lkIjo3LCJleHAiOjE3NzI0MDk2MDB9"
         ".bg-c1slWLSIa5DnD9V4rl57Ix9P4-KfQCkIiNpEgKFs"
     )
+
+    assert validate_keep_token(mailed, "0123456789abcdef" * 4) == {
+        "media_item_id": "mi1",
+        "action_id": 7,
+        "exp": 1772409600,
+    }

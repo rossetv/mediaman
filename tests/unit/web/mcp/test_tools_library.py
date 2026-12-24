@@ -986,9 +986,9 @@ def test_a_keep_changed_between_the_check_and_the_write_is_not_overwritten(conn,
 
     def another_admin_keeps_first(conn_, item, duration, **kwargs):
         conn_.execute(
-            "INSERT INTO scheduled_actions (media_item_id, action, scheduled_at, execute_at, token_hash,"
+            "INSERT INTO scheduled_actions (media_item_id, action, scheduled_at, execute_at,"
             " snoozed_at, snooze_duration) VALUES (?, 'snoozed', '2026-01-01T00:00:00+00:00', '2999-01-01T00:00:00+00:00',"
-            " 'h', '2026-01-01T00:00:00+00:00', '90 days')",
+            " '2026-01-01T00:00:00+00:00', '90 days')",
             (item,),
         )
         conn_.commit()
@@ -1007,9 +1007,9 @@ def test_a_timed_keep_does_not_overwrite_a_forever_keep_set_after_it_was_read(co
 
     def another_admin_keeps_forever_first(conn_, item, duration, **kwargs):
         conn_.execute(
-            "INSERT INTO scheduled_actions (media_item_id, action, scheduled_at, execute_at, token_hash,"
+            "INSERT INTO scheduled_actions (media_item_id, action, scheduled_at, execute_at,"
             " snoozed_at, snooze_duration) VALUES (?, 'protected_forever', '2026-01-01T00:00:00+00:00', NULL,"
-            " 'h', '2026-01-01T00:00:00+00:00', 'forever')",
+            " '2026-01-01T00:00:00+00:00', 'forever')",
             (item,),
         )
         conn_.commit()
