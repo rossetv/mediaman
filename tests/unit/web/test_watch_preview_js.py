@@ -3,20 +3,17 @@ fake clock."""
 
 from __future__ import annotations
 
-import json
 import re
+from functools import partial
 from pathlib import Path
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "watch_preview_harness.js"
 CSS = Path(__file__).resolve().parents[3] / "src/mediaman/web/static/css/_watch_preview.css"
 
 
-def _run(scenario: str):
-    result = run_node(HARNESS, scenario)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS)
 
 
 def test_passing_over_many_cards_asks_nothing_and_opens_nothing() -> None:

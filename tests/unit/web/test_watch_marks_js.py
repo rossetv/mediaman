@@ -4,22 +4,20 @@ DOM."""
 from __future__ import annotations
 
 import json
+from functools import partial
 from html.parser import HTMLParser
 from pathlib import Path
 
 import jinja2
 import pytest
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 TEMPLATES = Path(__file__).resolve().parents[3] / "src/mediaman/web/templates"
 HARNESS = Path(__file__).parent / "js" / "watch_marks_harness.js"
 
 
-def _run(scenario: str, *args: str):
-    result = run_node(HARNESS, scenario, *args)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS)
 
 
 def test_a_malformed_title_hash_in_an_undo_leaves_details_without_throwing() -> None:
