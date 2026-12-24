@@ -127,29 +127,6 @@ const scenarios = {
     await settle();
     return p.shown();
   },
-  // The press at the limit is answered with it, and is said.
-  async failedAtTheLimit() {
-    const p = page({ gets: [done], post: at('limit') });
-    p.open({ failed: true });
-    await settle();
-    p.press('Get another copy');
-    await settle();
-    return p.shown();
-  },
-  // A title whose swap is done and has had the most replacements, found by a failed play, opens on the
-  // limit; the second swap finishing under the eyes of a card that watched it is still the ready card.
-  async spentDone() {
-    const spent = { step: 'done', reason: 'The new copy is in.', tried: true, spent: true };
-    const p = page({ gets: [spent] });
-    p.open({ failed: true });
-    await settle();
-    const opened = { ...p.shown(), waiting: p.waiting() };
-    const q = page({ gets: [at('replacing'), spent] });
-    q.open({ failed: true });
-    await settle();
-    await q.tick();
-    return { opened, finished: q.shown() };
-  },
   // What the offer promises: a copy without Dolby Vision for a file whose Dolby Vision is why it cannot
   // play, and only a different copy for any other.
   async offerNotes() {
@@ -265,7 +242,7 @@ const scenarios = {
   },
   async end() {
     const out = {};
-    for (const step of ['waiting', 'retry', 'limit', 'not_in_arr']) {
+    for (const step of ['waiting', 'retry', 'not_in_arr']) {
       const p = page({ gets: [at(step)] });
       p.open();
       await settle();
@@ -286,7 +263,7 @@ const scenarios = {
   },
   // The press's own answer says an end at once, with no wait for the next ask.
   async pressAnsweredAtOnce() {
-    const p = page({ gets: [idle], post: at('limit') });
+    const p = page({ gets: [idle], post: at('waiting') });
     p.open();
     await settle();
     p.press('Get another copy');

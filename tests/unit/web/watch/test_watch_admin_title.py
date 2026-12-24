@@ -359,7 +359,6 @@ def test_an_evicted_film_says_its_size_then_and_when_it_was_evicted(admin, libra
     body = _facts(admin, "tmdb-movie-77")
 
     assert (body["size_bytes"], body["last_watched"]) == (14 * GIB, "2026-11-21T20:00:00+00:00")
-    assert (body["last_watched_by_you"], body["last_watched_place"]) == (True, 2460)
     assert body["evicted"]["at"]
     assert (body["cleanup"], body["actions"]["delete"], body["actions"]["keep_wrapper"]) == (
         None,
@@ -384,7 +383,6 @@ def test_a_film_watched_in_a_plex_app_says_when_plex_saw_it(admin, library):
     body = _facts(admin, "movie-100")
 
     assert body["last_watched"] == "2026-11-30T20:00:00+00:00"
-    assert body["last_watched_by_you"] is False
 
 
 def test_the_later_of_plexs_date_and_the_saved_progress_is_the_last_watched(admin, library):
@@ -396,16 +394,9 @@ def test_the_later_of_plexs_date_and_the_saved_progress_is_the_last_watched(admi
     library.commit()
     newer = _facts(admin, "movie-100")
 
-    # Plex's later date is nobody's in particular: neither "by you" nor a place goes with it.
-    assert (older["last_watched"], older["last_watched_by_you"], older["last_watched_place"]) == (
+    assert (older["last_watched"], newer["last_watched"]) == (
         "2026-11-30T20:00:00+00:00",
-        False,
-        None,
-    )
-    assert (newer["last_watched"], newer["last_watched_by_you"], newer["last_watched_place"]) == (
         "2026-12-02T20:00:00+00:00",
-        True,
-        2460,
     )
 
 
@@ -419,21 +410,16 @@ def _set_aside(conn, username, position_s, updated_at, *, tmdb_id=77, watched=0)
     conn.commit()
 
 
-def test_a_returned_film_says_who_last_watched_it_and_how_far_from_the_place_set_aside(
-    admin, library
-):
+def test_a_returned_film_s_last_watch_counts_the_place_set_aside(admin, library):
     library.execute("UPDATE media_items SET tmdb_id = 77 WHERE id = '100'")
     _set_aside(library, "admin", 2460, "2026-11-21T20:00:00+00:00")
 
     body = _facts(admin, "movie-100")
 
     assert body["last_watched"] == "2026-11-21T20:00:00+00:00"
-    assert (body["last_watched_by_you"], body["last_watched_place"]) == (True, 2460)
 
 
-def test_a_returned_film_names_another_viewer_who_left_a_place_without_giving_theirs(
-    admin, library
-):
+def test_a_returned_film_s_last_watch_counts_another_viewer_s_place_set_aside(admin, library):
     library.execute("UPDATE media_items SET tmdb_id = 77 WHERE id = '100'")
     library.commit()
     insert_admin_user(library, username="bob", role="viewer")
@@ -442,7 +428,6 @@ def test_a_returned_film_names_another_viewer_who_left_a_place_without_giving_th
     body = _facts(admin, "movie-100")
 
     assert body["last_watched"] == "2026-11-21T20:00:00+00:00"
-    assert (body["last_watched_by_you"], body["last_watched_place"]) == (False, None)
 
 
 def test_a_watch_after_the_place_was_set_aside_is_the_last_one_of_a_returned_film(admin, library):
@@ -455,7 +440,6 @@ def test_a_watch_after_the_place_was_set_aside_is_the_last_one_of_a_returned_fil
     body = _facts(admin, "movie-100")
 
     assert body["last_watched"] == "2026-12-12T20:00:00+00:00"
-    assert (body["last_watched_by_you"], body["last_watched_place"]) == (True, 600)
 
 
 def test_a_place_set_aside_for_another_film_is_not_a_returned_film_s_last_watch(admin, library):

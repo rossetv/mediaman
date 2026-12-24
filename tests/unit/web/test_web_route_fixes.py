@@ -10,8 +10,6 @@ Covers:
 from __future__ import annotations
 
 import sqlite3
-import time
-from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -19,9 +17,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from mediaman.config import Config
-from mediaman.domain.scheduled_actions import token_hash
 from mediaman.main import create_app
-from mediaman.platform.crypto import generate_keep_token, generate_unsubscribe_token
+from mediaman.platform.crypto import generate_unsubscribe_token
 from mediaman.platform.db import init_db, set_connection
 from mediaman.web.routes.kept_show import _KEEP_SHOW_LIMITER
 from mediaman.web.routes.kept_show import router as kept_show_router
@@ -29,15 +26,10 @@ from mediaman.web.routes.newsletter import _UNSUB_LIMITER
 from tests.helpers.factories import (
     insert_admin_user,
     insert_media_item,
-    insert_scheduled_action,
     insert_suggestion,
 )
 
 _SECRET = "a" * 64
-
-
-def _now_plus_days(n: int) -> str:
-    return (datetime.now(UTC) + timedelta(days=n)).isoformat()
 
 
 def _kept_show_app(conn: sqlite3.Connection) -> TestClient:
@@ -92,40 +84,6 @@ def _insert_season(
         file_path="/p",
         file_size_bytes=1,
     )
-
-
-def _insert_deletion_action(conn: sqlite3.Connection, media_id: str = "mi1") -> int:
-    insert_media_item(
-        conn,
-        id=media_id,
-        title="Film",
-        plex_rating_key=f"rk-{media_id}",
-        file_path="/f",
-        file_size_bytes=1,
-    )
-    return insert_scheduled_action(
-        conn,
-        media_item_id=media_id,
-        token="placeholder",
-        execute_at=_now_plus_days(7),
-        action="scheduled_deletion",
-        delete_status="pending",
-    )
-
-
-def _make_keep_token(conn: sqlite3.Connection, media_id: str, action_id: int) -> str:
-    token = generate_keep_token(
-        media_item_id=media_id,
-        action_id=action_id,
-        expires_at=int(time.time()) + 86400 * 180,
-        secret_key=_SECRET,
-    )
-    conn.execute(
-        "UPDATE scheduled_actions SET token=?, token_hash=? WHERE id=?",
-        (token, token_hash(token), action_id),
-    )
-    conn.commit()
-    return token
 
 
 class TestKeepShowRateLimited:

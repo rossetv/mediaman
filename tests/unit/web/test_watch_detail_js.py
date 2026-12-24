@@ -6,20 +6,18 @@ from __future__ import annotations
 
 import json
 import re
+from functools import partial
 from pathlib import Path
 
 import jinja2
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness, run_node
 
 HARNESS = Path(__file__).parent / "js" / "watch_detail_harness.js"
 TEMPLATES = Path(__file__).parents[3] / "src" / "mediaman" / "web" / "templates"
 
 
-def _run(scenario: str) -> dict:
-    result = run_node(HARNESS, scenario)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS)
 
 
 def test_play_on_a_tv_stands_beside_play_only_where_there_is_something_to_play_and_a_way() -> None:
@@ -425,8 +423,6 @@ def test_a_viewer_never_asks_for_admin_facts() -> None:
     out = _run("viewerNoAdmin")
     assert not any("/admin/" in g for g in out["gets"])
     assert out["facts"] is False
-    # A viewer has no Keep.
-    assert out["keep"] is False
 
 
 def test_a_title_that_arrives_moves_neither_its_name_nor_its_buttons() -> None:
@@ -598,14 +594,6 @@ def test_a_persons_card_goes_with_the_title_it_stands_on() -> None:
     assert out["closed"] == [True, False]
 
 
-SECOND = ["3020", "Keep Brightwater, Season 2", "Season 2 leaves in 9 days."]
-THIRD = ["3030", "Keep Brightwater, Season 3", "Season 3 leaves in 2 days."]
-
-
-def _keeps(shown: list) -> list:
-    return [*shown[:2], shown[2] and shown[2].split(" Keep")[0]]
-
-
 def test_the_director_leads_to_their_titles_and_back() -> None:
     assert _run("directorLink") == {
         "text": "DirectorAda Rimmington",
@@ -752,7 +740,6 @@ def test_a_page_drawn_from_an_early_reply_opens_up_to_date_after_a_change_made_w
 ):
     assert _run("changedWhileDrawn") == {
         "mm:watch-marked": "true",
-        "mm:watch-kept": "true",
         "mm:title-changed": "true",
         "own": 1,
     }

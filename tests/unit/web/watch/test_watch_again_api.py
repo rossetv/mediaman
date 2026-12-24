@@ -62,25 +62,23 @@ def test_only_the_titles_asked_after_are_answered_and_one_the_library_holds_is_n
     ]
 
 
-def test_a_season_removed_under_its_show_s_tvdb_id_is_found_by_the_show_s_tmdb_id(client, conn):
+def test_a_season_asked_after_by_its_tvdb_id_names_its_show_s_tmdb_id(client, conn):
     _evict(conn, "20", "Long Coast", tvdb_id=7, season=2)
     _evict(conn, "21", "Long Coast", tvdb_id=7, season=3)
 
-    by_show = client.get("/api/watch/again?show=55").json()["titles"]
-    by_tvdb = client.get("/api/watch/again?tvdb=7").json()["titles"]
+    got = client.get("/api/watch/again?tvdb=7").json()["titles"]
 
-    assert sorted((t["tmdb_id"], t["tvdb_id"], t["season"]) for t in by_show) == [
+    assert sorted((t["tmdb_id"], t["tvdb_id"], t["season"]) for t in got) == [
         (55, 7, 2),
         (55, 7, 3),
     ]
-    assert sorted(t["season"] for t in by_tvdb) == [2, 3]
 
 
 @pytest.mark.parametrize(
     "query",
     [
         "movie=abc",
-        "show=-1",
+        "movie=-1",
         "tvdb=1,,2",
         "movie=" + ",".join(["1"] * 201),
         "movie=" + "9" * 5000,
@@ -115,7 +113,7 @@ def test_a_title_an_admin_deleted_since_its_eviction_reads_gone_not_back(client,
     _evict(conn, "20", "Long Coast", tvdb_id=7, season=2)
     _evict(conn, "20", "Long Coast", tvdb_id=7, season=2, action="deleted")
 
-    got = client.get("/api/watch/again?movie=42&show=55").json()["titles"]
+    got = client.get("/api/watch/again?movie=42&tvdb=7").json()["titles"]
 
     assert sorted((t["tmdb_id"], t["season"], t["step"]) for t in got) == [
         (42, None, "gone"),
@@ -153,22 +151,12 @@ def test_a_title_not_arriving_does_not_bring_the_library_sync_forward(client, co
     ahead.assert_not_called()
 
 
-def test_a_show_the_engine_cannot_tie_to_a_tvdb_id_is_named_unresolved(client, conn):
-    # Show 55 is tracked under TVDB id 7; show 56 is not tracked, so nothing says it is back.
-    _evict(conn, "20", "Long Coast", tvdb_id=9, season=2)
-
-    got = client.get("/api/watch/again?show=55,56&tvdb=9").json()
-
-    assert got["unresolved"] == [56]
-    assert [(t["tvdb_id"], t["season"]) for t in got["titles"]] == [(9, 2)]
-
-
 @pytest.mark.parametrize("state", ["queued", "downloading"])
 def test_a_season_waiting_in_the_queue_reads_queued_as_downloads_says(client, conn, arr, state):
     arr.show(55, tvdb_id=7, seasons={2: state})
     _evict(conn, "20", "Long Coast", tvdb_id=7, season=2)
 
-    (title,) = client.get("/api/watch/again?show=55&tvdb=7").json()["titles"]
+    (title,) = client.get("/api/watch/again?tvdb=7").json()["titles"]
 
     assert title["step"] == state
 
@@ -208,6 +196,6 @@ def test_an_evicted_season_reads_searching_only_while_a_search_runs(
     arr.searched(TitleKey("tv", 55), 2, looking=running)
     _evict(conn, "20", "Long Coast", tvdb_id=7, season=2)
 
-    (title,) = client.get("/api/watch/again?show=55&tvdb=7").json()["titles"]
+    (title,) = client.get("/api/watch/again?tvdb=7").json()["titles"]
 
     assert title["step"] == step

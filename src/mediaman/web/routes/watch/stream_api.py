@@ -733,7 +733,6 @@ def _start(
             "subtitle_window_s": _window_of(plan.drawable.get(pick.subtitle or ""))
             if pick.drawn
             else None,
-            "subtitle_why": "subtitle_unreadable" if plan.unreadable else None,
             "audio_tracks": plan.audio,
             "subtitle_tracks": plan.subtitles,
             "loud": loud,

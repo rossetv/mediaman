@@ -339,47 +339,28 @@ def cancel(
     digest: str | None = None,
     before: Callable[[], None] | None = None,
 ) -> dict[str, object]:
-    """Stop the engine wanting a download that is stuck searching, or has not come out yet, and note who did it. With the *digest* of a
-    preview, only while it is still in the state the
+    """Stop the engine wanting a download that is stuck searching, or has not come out yet, and
+    note who did it. A series that is stuck loses all of its stuck seasons; one not out yet, all
+    of it; a download held for want of room, the episodes it holds that are not here. The
+    library's files stay. With the *digest* of a preview, only while it is still in the state the
     preview read. *before* runs once every check has passed, and just before the engine is
     asked, so that whatever it spends is spent only on a cancel that is tried. Raises gone when
     it is no longer listed, changed when it is not in that state, not_cancellable when it
     started downloading, failed when the engine did not take it."""
     _require_admin(role)
     item = _lookup(conn, secret_key, job_ref)
-    return cancel_item(conn, item, user=user, via=via, digest=digest, before=before)
-
-
-def cancel_item(
-    conn: sqlite3.Connection,
-    item: dict[str, object],
-    *,
-    user: str,
-    via: str,
-    digest: str | None = None,
-    seasons: list[int] | None = None,
-    before: Callable[[], None] | None = None,
-) -> dict[str, object]:
-    """Cancel *item*, a download already found in the queue, by the way of *via*. A series
-    that is stuck takes *seasons*, or all of its stuck seasons where none are given; of one not
-    out yet, all of it; of a download held for want of room, the episodes it holds that are not
-    here. The library's files stay. The caller has checked that the user may cancel.
-    *before* runs after every check that can refuse, and before the engine is asked."""
     _check_cancellable(item)
     stuck = _stuck_seasons(item)
     movie = item.get("kind") == "movie"
     if digest is not None and digest != _digest(item, [] if movie else stuck):
         raise JobError("changed", "It has changed since you looked. Look again before cancelling.")
-    chosen = stuck if seasons is None else seasons
     key = key_of(item)
     if key is None:
         raise JobError("invalid", "The download engine doesn’t track it.")
     held = bool(item.get("held_for_room"))
     whole = movie or held or item.get("state") == "upcoming"
-    if not whole and not chosen:
+    if not whole and not stuck:
         raise JobError("invalid", "Choose at least one season.")
-    if not whole and not set(chosen) <= set(stuck):
-        raise JobError("invalid", "Choose only seasons it is still looking for.")
     engine = _engine()
     if before is not None:
         before()
@@ -397,8 +378,8 @@ def cancel_item(
         elif download is not None and download.replaces_existing and download.asked:
             _drop_copies(engine, [download])
         else:
-            engine.set_wanted(key, False, None if whole else frozenset(chosen))
-        pressed = None if whole else chosen
+            engine.set_wanted(key, False, None if whole else frozenset(stuck))
+        pressed = None if whole else stuck
         if download is not None and not movie:
             pressed = [e.season for e in download.episodes]
         close_stopped(conn, engine, key, user, pressed)
@@ -414,7 +395,7 @@ def cancel_item(
     forget_built()
     copy = download is not None and download.replaces_existing
     cancelled.note(conn, engine, key, user, pressed, via=via, copy=copy)
-    done = [0] if key.kind == "movie" else [] if whole else sorted(chosen)
+    done = [0] if key.kind == "movie" else [] if whole else sorted(stuck)
     return {"kind": "movie" if movie else "series", "succeeded": done, "failed": []}
 
 

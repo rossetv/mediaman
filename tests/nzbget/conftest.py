@@ -26,6 +26,9 @@ def _as_new(rig: Rig) -> None:
     rig.nzbget.hold.unlink(missing_ok=True)
     for post in rig.usenet.posts.values():
         post.slow = 0.0
+    rig.plex.watching.clear()
     rig.nzbget.call("resumedownload")
+    if rig.app.process.poll() is None and rig.app.how:
+        rig.app.kill()
     if rig.app.process.poll() is not None:
         rig.app.start()

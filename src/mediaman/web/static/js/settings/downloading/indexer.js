@@ -196,7 +196,7 @@
 
   /* ── The view's own answer ── */
 
-  /* Draws what came of a check or a save, which also has Overview read again. */
+  /* Draws what came of a check or a save. */
   S.show = function (data) { return D.act(function () { return Promise.resolve(data); }); };
 
   S.failed = function (err) {
@@ -208,18 +208,6 @@
     var status = v.body.querySelector('[data-say]');
     var title = v.body.querySelector('[data-own] .dlg-now__t');
     if (status && title) status.textContent = title.textContent;
-  }
-
-  /* Writes *html* where it differs, keeping the focus on the same button. */
-  function put(el, html) {
-    if (el.dlgHtml === html) return;
-    var had = el.contains(document.activeElement) ? document.activeElement : null;
-    var name = had && ['data-act', 'data-you-go'].filter(function (a) { return had.hasAttribute(a); })[0];
-    el.dlgHtml = html;
-    el.innerHTML = html;
-    if (!name) return;
-    var again = el.querySelector('[' + name + '="' + had.getAttribute(name) + '"]');
-    if (again) again.focus({ preventScroll: true });
   }
 
   function actHtml(v, act) {
@@ -264,11 +252,11 @@
     title.textContent = a.title;
     var why = v.said && v.said.key === v.lead ? v.said.text : '';
     var text = (a.text || []).concat(v.busy && v.busy.note).filter(Boolean);
-    put(box.querySelector('[data-text]'), text.map(function (line) { return '<p>' + esc(line) + '</p>'; }).join('') +
+    D.put(box.querySelector('[data-text]'), text.map(function (line) { return '<p>' + esc(line) + '</p>'; }).join('') +
       (why ? '<p class="fld-sub is-err" role="alert">' + esc(why) + '</p>' : ''));
-    put(box.querySelector('[data-acts]'), a.acts && a.acts.length
+    D.put(box.querySelector('[data-acts]'), a.acts && a.acts.length
       ? '<div class="dlg-acts">' + a.acts.map(function (act) { return actHtml(v, act); }).join('') + '</div>' : '');
-    put(box.querySelector('[data-side]'), a.side
+    D.put(box.querySelector('[data-side]'), a.side
       ? '<button type="button" class="btn-test" data-act="' + esc(a.side[0]) + '">' + esc(a.side[1]) + '</button>' : '');
     if (had && !box.contains(document.activeElement)) title.focus({ preventScroll: true });
   };
@@ -277,27 +265,20 @@
   S.fromProblem = function (v, p) {
     var key = keyOf(p);
     var words = W.problem(p, D.data, { again: v.tried[key] });
-    var todo = words.todo;
-    var acts = words.acts;
     var form = words.form;
-    // NZBGet took the Resume and is paused all the same.
-    if (p.code === 'nzbget_paused' && v.tried[key]) {
-      todo = 'NZBGet is still paused. Resume it there; its settings may hold an error.';
-      acts = [['visit', 'Open NZBGet', 'primary'], ['check:nzbget', 'Check again', 'ghost']];
-    }
     v.lead = key;
     return {
       key: form ? [p.about, p.id, form.field, form.label].join('|') : key,
       tone: W.tone(p),
       title: words.title,
-      text: [words.text, todo],
+      text: [words.text, words.todo],
       form: form && {
         id: 'dlgf-fix-' + v.name + '-' + v.arg, field: form.field, label: form.label, value: form.value,
         help: form.help, submit: form.submit,
         scheme: form.save === 'nzbget_url' ? 'http' : form.save === 'indexer_url' ? 'https' : null,
         send: function (value) { return send(v, p, form, value); }
       },
-      acts: acts.slice()
+      acts: words.acts.slice()
     };
   };
 

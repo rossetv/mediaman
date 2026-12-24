@@ -13,7 +13,6 @@
 
   var JOBS = '/api/setup/import';
   var ELSEWHERE_MS = 4000;
-  var SHOWN = 5;
   /* What the library of each kind of app holds: an app is told of by what it brings. */
   var BRINGS = { radarr: 'films', sonarr: 'series' };
   var PHASES = { sync: 'Reading your Plex libraries', adopt: 'Adding titles from Plex' };

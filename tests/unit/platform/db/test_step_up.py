@@ -1,4 +1,4 @@
-"""The step from version 36 to 37: the schema of a new database, with every row it held."""
+"""The steps up from version 36: the schema of a new database, with every row it held."""
 
 from __future__ import annotations
 
@@ -12,9 +12,11 @@ from pathlib import Path
 import pytest
 
 from mediaman.domain.engine import current
+from mediaman.domain.engine.importing.run import Importer, Result
 from mediaman.domain.library.scanner.deletions import DeletionExecutor
 from mediaman.domain.library.scanner.repository.scheduled_actions import schedule_eviction
 from mediaman.platform.db import connection, init_db
+from mediaman.platform.storage import delete_tracked_files
 from mediaman.shared.time import now_iso
 from tests.helpers.factories import insert_media_item, insert_scheduled_action
 from tests.helpers.fake_engine import FakeEngine
@@ -61,6 +63,10 @@ _ONLY = {
     ("scheduled_actions", "action"): "snoozed",
     ("engine_grabs", "state"): "imported",
 }
+
+
+# The tables with a column that is new, and empty.
+_MARKED = ("engine_episode_files", "engine_movie_files")
 
 
 def _value(table: str, column: str, sql_type: str, default: str | None, row: int) -> object:
@@ -141,7 +147,46 @@ def test_a_stepped_up_database_has_the_schema_of_a_new_one(old, tmp_path):
     stepped, new = init_db(str(old)), init_db(str(tmp_path / "new.db"))
 
     assert _shape(stepped) == _shape(new)
-    assert _version(stepped) == _version(new) == 37
+    assert _version(stepped) == _version(new) == 39
+
+
+@pytest.mark.parametrize("version", [37, 38])
+def test_a_later_version_only_gets_what_came_after_it(tmp_path, version):
+    path = str(tmp_path / "new.db")
+    new = init_db(path)
+    shape = _shape(new)
+    _grab(new, "held")
+    new.execute("CREATE TABLE keep_tokens_used (token_hash TEXT PRIMARY KEY, used_at TEXT)")
+    for table, column in (
+        ("engine_wanted_attempts", "next_search_at"),
+        ("engine_episode_files", "length_stamp"),
+        ("download_notifications", "gave_up_sent_at"),
+    ):
+        new.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
+    new.execute("ALTER TABLE scheduled_actions ADD COLUMN token_hash TEXT")
+    new.execute(
+        "CREATE UNIQUE INDEX idx_scheduled_actions_token_hash ON scheduled_actions(token_hash)"
+    )
+    insert_media_item(new, id="a")
+    kept = insert_scheduled_action(new, media_item_id="a", action="protected_forever")
+    new.execute("UPDATE scheduled_actions SET token_hash = 'h'")
+    new.execute("INSERT INTO eviction_meta (key, value) VALUES ('upgrade_done', '1')")
+    new.execute("INSERT INTO engine_meta (key, value) VALUES ('give_ups_recounted', '1')")
+    if version == 37:
+        for table in _MARKED:
+            new.execute(f"ALTER TABLE {table} DROP COLUMN replaced_by")
+    new.execute(f"PRAGMA user_version = {version}")
+    new.commit()
+
+    stepped = init_db(path)
+
+    assert (_version(stepped), _shape(stepped)) == (39, shape)
+    assert [row[0] for row in stepped.execute("SELECT id FROM scheduled_actions")] == [kept]
+    markers = "('upgrade_done', 'give_ups_recounted')"
+    for table in ("eviction_meta", "engine_meta"):
+        assert not stepped.execute(f"SELECT 1 FROM {table} WHERE key IN {markers}").fetchone()
+    # The step before gives up what is held: it is not made again.
+    assert stepped.execute("SELECT state FROM engine_grabs").fetchone()[0] == "held"
 
 
 def test_the_step_keeps_every_row_of_the_tables_that_stay(old):
@@ -153,6 +198,7 @@ def test_the_step_keeps_every_row_of_the_tables_that_stay(old):
     after = _rows(conn)
     assert set(before) - set(after) == {
         "engine_shadow_decisions",
+        "keep_tokens_used",
         "newsletter_deliveries",
         "pending_unmonitors",
         "recent_downloads",
@@ -161,7 +207,8 @@ def test_the_step_keeps_every_row_of_the_tables_that_stay(old):
         "show_moves",
     }
     for table, rows in after.items():
-        kept = [{name: row[name] for name in rows[0]} for row in before[table]]
+        new = {"replaced_by": None} if table in _MARKED else {}
+        kept = [{name: (new | row)[name] for name in rows[0]} for row in before[table]]
         assert rows == kept, table
         assert len(rows) == 2, table
     assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
@@ -212,7 +259,7 @@ def test_a_step_that_fails_or_is_killed_half_way_leaves_version_36_whole(
         with closing(sqlite3.connect(path)) as conn:
             assert _version(conn) == 36
             assert (_shape(conn), _rows(conn)) == before
-        assert _version(init_db(str(path))) == 37
+        assert _version(init_db(str(path))) == 39
 
 
 @pytest.fixture
@@ -321,3 +368,121 @@ def test_the_step_gives_up_a_held_download_once_and_leaves_the_others(empty, tmp
     conn.commit()
     again = init_db(path)
     assert [row[1] for row in again.execute(grabs)] == ["failed", "held"]
+
+
+class _Show:
+    """A show of two episodes in the library of version 36, each with a file of its own that a
+    release holding both is replacing."""
+
+    def __init__(self, conn: sqlite3.Connection, tmp_path: Path) -> None:
+        self.conn, self.season = conn, tmp_path / "tv" / "Show" / "Season 1"
+        self.season.mkdir(parents=True)
+        (tmp_path / "in").mkdir()
+        self.target, self.aside = self.season / "both.mkv", self.season / ".mediaman-old-0"
+        conn.executescript(
+            f"""
+            INSERT INTO engine_root_folders (id, kind, path, added_at)
+                VALUES (1, 'tv', '{tmp_path / "tv"}', '2026');
+            INSERT INTO engine_series (id, tmdb_id, title, root_folder_id, path, added_at)
+                VALUES (1, 1, 'Show', 1, 'Show', '2026');
+            INSERT INTO engine_seasons (series_id, season_number) VALUES (1, 1);
+            """
+        )
+        for n in (1, 2):
+            self.file(n, f"old {n}.mkv", None)
+            conn.execute(
+                "INSERT INTO engine_episodes (id, series_id, season_number, episode_number, file_id)"
+                " VALUES (?1, 1, 1, ?1, ?1)",
+                (n,),
+            )
+        conn.execute(
+            "INSERT INTO engine_grabs (id, tracking_id, kind, title_id, release_title, origin,"
+            " state, state_since, created_at, updated_at) VALUES (1, 'trk', 'tv', 1,"
+            " 'Show.S01E01E02.1080p.WEB-DL-GRP', 'press', 'importing', ?1, ?1, ?1)",
+            (_AT,),
+        )
+        conn.execute("INSERT INTO engine_grab_items (grab_id, episode_id) VALUES (1, 1), (1, 2)")
+
+    def file(self, file_id: int, name: str, grab: int | None) -> None:
+        (self.season / name).write_bytes(name.encode())
+        self.conn.execute(
+            "INSERT INTO engine_episode_files (id, series_id, relative_path, size_bytes, added_at,"
+            " imported_from_grab_id) VALUES (?, 1, ?, ?, ?, ?)",
+            (file_id, f"Season 1/{name}", len(name), _AT, grab),
+        )
+
+    def replaced(self, first: str, second: str, *, same_name: bool, recorded: bool) -> None:
+        """The steps of the import, the second one only to delete the second old file, as the new
+        file is in place."""
+        if same_name:
+            (self.season / "old 1.mkv").rename(self.aside)
+            self.conn.execute(
+                "UPDATE engine_episode_files SET relative_path = 'Season 1/both.mkv' WHERE id = 1"
+            )
+        if recorded:
+            self.file(3, "both.mkv", 1)
+            self.conn.execute("UPDATE engine_episodes SET file_id = 3")
+        else:
+            self.target.write_bytes(b"both.mkv")
+        self.conn.executemany(
+            "INSERT INTO engine_import_steps (grab_id, source_path, target_path, temp_path,"
+            " old_file_id, size_bytes, step, updated_at) VALUES (1, ?, ?, ?, ?, 8, ?, ?)",
+            [
+                (_SOURCE, str(self.target), str(self.aside) if same_name else None, 1, first, _AT),
+                (_SOURCE, None, None, 2, second, _AT),
+            ],
+        )
+        self.conn.commit()
+
+
+_AT = "2026-01-01T12:00:00+00:00"
+_SOURCE = "/in/Show.S01E01E02.1080p.WEB-DL-GRP.mkv"
+
+
+@pytest.mark.parametrize("same_name", [True, False], ids=["same name", "new name"])
+@pytest.mark.parametrize(
+    ("first", "second", "recorded"),
+    [
+        ("transferring", "planned", False),
+        ("verified", "planned", False),
+        ("verified", "planned", True),
+        ("recorded", "planned", True),
+        ("recorded", "recorded", True),
+        ("old_removed", "planned", True),
+        ("done", "recorded", True),
+    ],
+)
+def test_an_import_the_version_before_was_at_ends_with_the_new_file_alone(
+    empty, tmp_path, monkeypatch, first, second, recorded, same_name
+):
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
+    show = _Show(empty, tmp_path)
+    show.replaced(first, second, same_name=same_name, recorded=recorded)
+    if first in ("old_removed", "done"):
+        (show.aside if same_name else show.season / "old 1.mkv").unlink()
+    deleted: list[str] = []
+
+    def delete(files, **kw):
+        deleted.extend(f["path"] for f in files if Path(f["path"]).exists())
+        return delete_tracked_files(files, **kw)
+
+    conn = init_db(str(tmp_path / "empty.db"))
+    if recorded:
+        waits = conn.execute(
+            "SELECT relative_path, replaced_by FROM engine_episode_files WHERE id < 3"
+        )
+        at = show.aside.name if same_name else "old 1.mkv"
+        assert [tuple(w) for w in waits] == [(f"Season 1/{at}", 3), ("Season 1/old 2.mkv", 3)]
+    importer = Importer(lambda: conn, clock=lambda: _AT, delete=delete)
+    for grab, _ in importer.unfinished():
+        assert importer.resume(grab).result is Result.IMPORTED
+    importer.sweep_leftovers()
+    importer.sweep_leftovers()
+
+    assert [(p.name, p.read_bytes()) for p in show.season.iterdir()] == [("both.mkv", b"both.mkv")]
+    assert len(deleted) == len(set(deleted)) == (1 if first in ("old_removed", "done") else 2)
+    files = conn.execute("SELECT relative_path FROM engine_episode_files").fetchall()
+    assert [f[0] for f in files] == ["Season 1/both.mkv"]
+    steps = conn.execute("SELECT step, old_file_id FROM engine_import_steps").fetchall()
+    assert [tuple(s) for s in steps] == [("done", 1)]
+    assert conn.execute("SELECT state FROM engine_grabs").fetchone()[0] == "imported"

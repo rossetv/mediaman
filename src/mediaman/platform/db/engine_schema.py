@@ -166,8 +166,9 @@ CREATE TABLE IF NOT EXISTS engine_episode_files (
     other_show_why TEXT,
     -- How long the file runs, read once where that may tell two shows of one name apart.
     length_seconds REAL,
-    -- The size and the time of the last change of the file whose length that is.
-    length_stamp TEXT
+    -- The file that took this one's place, which then waits to be deleted; 0 where none is left
+    -- that did.
+    replaced_by INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_engine_episode_files_series_id
     ON engine_episode_files(series_id);
@@ -282,7 +283,9 @@ CREATE TABLE IF NOT EXISTS engine_movie_files (
     -- state from before a person answered: what was known of it, whatever is done about it.
     other_show TEXT,
     other_show_state TEXT,
-    other_show_why TEXT
+    other_show_why TEXT,
+    -- As of an episode's file.
+    replaced_by INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_engine_movie_files_movie_id ON engine_movie_files(movie_id);
 CREATE INDEX IF NOT EXISTS idx_engine_movie_files_grab
@@ -496,7 +499,8 @@ CREATE TABLE IF NOT EXISTS engine_import_steps (
     source_path TEXT NOT NULL,
     temp_path TEXT,
     target_path TEXT,
-    -- The file this import replaces; an episode or a movie file as the grab's kind says.
+    -- The file this import replaces, the first of several; an episode or a movie file as the
+    -- grab's kind says.
     old_file_id INTEGER,
     step TEXT NOT NULL DEFAULT 'planned',
     error TEXT,
@@ -524,7 +528,7 @@ CREATE INDEX IF NOT EXISTS idx_engine_blocklist_indexer_id ON engine_blocklist(i
 CREATE INDEX IF NOT EXISTS idx_engine_blocklist_title ON engine_blocklist(kind, title_id);
 CREATE INDEX IF NOT EXISTS idx_engine_blocklist_release_title ON engine_blocklist(release_title);
 
--- How often searching for a title or season has failed and when to try next.
+-- How often searching for a title or season has failed.
 -- season_number is -1 for a movie.
 CREATE TABLE IF NOT EXISTS engine_wanted_attempts (
     kind TEXT NOT NULL CHECK (kind IN ('movie', 'tv')),
@@ -532,7 +536,6 @@ CREATE TABLE IF NOT EXISTS engine_wanted_attempts (
     season_number INTEGER NOT NULL DEFAULT -1,
     failures INTEGER NOT NULL DEFAULT 0,
     last_search_at TEXT,
-    next_search_at TEXT,
     gave_up_at TEXT,
     reset_at TEXT,
     PRIMARY KEY (kind, title_id, season_number)

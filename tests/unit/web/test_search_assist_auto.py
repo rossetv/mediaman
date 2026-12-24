@@ -128,7 +128,6 @@ class TestSwitch:
 class TestQuestions:
     def test_a_question_of_two_words_is_asked(self, amy, model):
         assert amy.post(f"{BASE}/ask", json={"q": "netflix originals"}).status_code == 202
-        assert amy.get(BASE).json()["min_words"] == 2
 
     def test_an_answer_says_its_heading(self, amy, model):
         model.items = [_title("Alibi"), {"kind": "heading", "text": "Heists that go wrong"}]

@@ -74,9 +74,7 @@
   var WITH_TWICE_MS = 400; // within which a second press on one of its buttons is the first one's bounce
   var WITH_ASKED = 'mm-tv-with'; // what this page asked it of by itself already
   var WITH_ASKED_MAX = 12;
-  /* Cuts in the bar for chapters stay at least this many pixels apart, and from its ends; a chapter
-     this near the edge of an intro or the credits is cut on that edge. */
-  var GAP_APART_PX = 8;
+  var FLUSH_PX = 8; // an intro or credits this near an end of the seek bar is drawn up to it
   var DISMISSED = 'mm.tv.dismissed';
   var ASKED_MS = 5000; // while a TV asks for words, to see the ask end
   var APP_MS = 1500; // while a TV shows the app, so that its ask shows here as it comes
@@ -1096,7 +1094,6 @@
           { rating_key: what().rating_key, position_s: what().position_s });
       },
       on: function () { return !play() || ['ended', 'failed'].indexOf(play().state) !== -1 ? null : isCast() ? CAST : 'tv-' + tv.id; },
-      title: function () { return titleOf(about()); },
       self: function () {
         var phone = device();
         return {
@@ -1872,36 +1869,7 @@
     var key = [p.play_id, d, width].join();
     if (key === marksOf || !width) return;
     marksOf = key;
-    els.marks.textContent = '';
-    if (!d) return;
-    function mark(cls, from, to) {
-      var el = document.createElement('span');
-      el.className = cls;
-      el.style.left = from / d * 100 + '%';
-      if (to) el.style.width = (to - from) / d * 100 + '%';
-      els.marks.appendChild(el);
-    }
-    (p.markers || []).forEach(function (x) {
-      mark('player-band' + (x.start_s / d * width < GAP_APART_PX ? ' is-first' : '') +
-        ((d - x.end_s) / d * width < GAP_APART_PX ? ' is-last' : ''), x.start_s, x.end_s);
-    });
-    var edges = [];
-    (p.markers || []).forEach(function (x) { edges.push(x.start_s / d * width, x.end_s / d * width); });
-    var last = 0;
-    var mask = '#000 0';
-    (p.chapters || []).forEach(function (c) {
-      var at = c.start_s / d * width;
-      var x = at;
-      var off = GAP_APART_PX;
-      edges.forEach(function (e) { if (Math.abs(e - at) < off) { off = Math.abs(e - at); x = e; } });
-      if (x - last < GAP_APART_PX || width - x < GAP_APART_PX) return;
-      last = x;
-      mask += ', #000 ' + (x - 1).toFixed(1) + 'px, transparent ' + (x - 1).toFixed(1) + 'px ' + (x + 1).toFixed(1) + 'px, #000 ' + (x + 1).toFixed(1) + 'px';
-    });
-    // Cut out of each layer of the bar, so that the glass shows through on both sides of the thumb.
-    var track = els.marks.parentNode;
-    track.style.setProperty('--cuts', last ? 'linear-gradient(90deg, ' + mask + ')' : 'none');
-    track.style.setProperty('--seek-w', width + 'px');
+    MM.tracks.seekMarks(els.marks, p.markers || [], p.chapters || [], d, width, FLUSH_PX);
   }
   global.addEventListener('resize', function () {
     if (grown) placeCard(grown);

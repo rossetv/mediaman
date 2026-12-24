@@ -34,7 +34,6 @@ from mediaman.domain.eviction.disks import answering_roots
 from mediaman.domain.eviction.removed import note_removal, removals
 from mediaman.domain.eviction.removing import DiskHangs, Note, hanging_rows, remove
 from mediaman.domain.library.scanner import repository
-from mediaman.domain.library.scanner._eligibility import INACTIVITY_DAYS
 from mediaman.domain.library.scanner.removal import (
     RemovalItem,
     RemovalPlan,
@@ -796,7 +795,7 @@ class _Title(NamedTuple):
         )
 
 
-def _title(conn: sqlite3.Connection, media_id: str, inactivity_days: int) -> _Title | None:
+def _title(conn: sqlite3.Connection, media_id: str) -> _Title | None:
     title = fetch_title(conn, media_id)
     if title is None:
         return None
@@ -806,7 +805,7 @@ def _title(conn: sqlite3.Connection, media_id: str, inactivity_days: int) -> _Ti
         set(map(os.path.normpath, title_files(title))),
         repository.is_protected(conn, media_id)
         or repository.is_show_kept_pure(conn, title["show_rating_key"]),
-        is_watched_lately(conn, media_id, inactivity_days),
+        is_watched_lately(conn, media_id),
     )
 
 
@@ -923,7 +922,7 @@ class DeletionExecutor:
         self._gone_libraries = {str(library) for library in gone_libraries}
         self._gone_titles = self._titles_of(gone_libraries)
         self._import_dates = import_dates
-        self._held_files = files_held_for_gone_titles(self._conn, INACTIVITY_DAYS)
+        self._held_files = files_held_for_gone_titles(self._conn)
 
     def may_remove(self, action_id: int) -> DeletionRow | None:
         """The deletion *action_id*, by what was taken up; None where a pass would hold it back
@@ -977,7 +976,7 @@ class DeletionExecutor:
 
     def _titles_of(self, libraries: Iterable[int]) -> list[_Title]:
         ids = repository.fetch_ids_in_libraries(self._conn, list(libraries))
-        titles = (_title(self._conn, media_id, INACTIVITY_DAYS) for media_id in ids)
+        titles = (_title(self._conn, media_id) for media_id in ids)
         return [title for title in titles if title is not None]
 
     def _execute_live(self, rows: list[DeletionRow], now: datetime) -> DeletionResult:
@@ -1085,7 +1084,7 @@ class DeletionExecutor:
     def _twins(self, row: DeletionRow, titles: list[_Title]) -> list[_Title]:
         if not titles:
             return []
-        own = _title(self._conn, row.media_item_id, INACTIVITY_DAYS)
+        own = _title(self._conn, row.media_item_id)
         return [title for title in titles if own is not None and own.may_be(title)]
 
     def _why_it_waits(self, row: DeletionRow) -> str:

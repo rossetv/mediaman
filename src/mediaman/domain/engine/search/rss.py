@@ -192,10 +192,7 @@ def _load_cursor(conn: sqlite3.Connection, indexer_id: int) -> _Cursor | None:
         at = parse_iso_utc(stored["at"])
         if at is None:
             return None
-        posts = (
-            stored["posts"] if "posts" in stored else dict.fromkeys(stored["guids"], at.isoformat())
-        )
-        kept = {g: parse_iso_utc(d) or at for g, d in posts.items()}
+        kept = {g: parse_iso_utc(d) or at for g, d in stored["posts"].items()}
         return _Cursor(at, kept, int(stored.get("pages", 1)))
     except (ValueError, KeyError, TypeError, AttributeError):
         logger.warning("the stored RSS cursor of indexer %s cannot be read", indexer_id)

@@ -94,10 +94,7 @@ def _download_states(rows: list[dict[str, object]]) -> None:
     for r in rows:
         tmdb_id = r.get("tmdb_id")
         if tmdb_id and isinstance(tmdb_id, int):
-            state, pct = view.state(str(r["media_type"]), tmdb_id)
-            r["download_state"] = state
-            if pct is not None:
-                r["download_pct"] = pct
+            r["download_state"] = view.state(str(r["media_type"]), tmdb_id)[0]
 
 
 def search(
@@ -106,25 +103,21 @@ def search(
     q: str,
     *,
     user: str,
-    page: int | None = None,
 ) -> list[dict[str, object]]:
-    """TMDB movies and shows matching *q*, with download state and OMDb ratings. Without
-    *page*, TMDB's pages 1 and 2 are read together for up to 40 rows; with it, that one page.
+    """Up to 40 TMDB movies and shows matching *q*, from TMDB's pages 1 and 2 read together,
+    with download state and OMDb ratings.
     """
-    if page is not None and page < 1:
-        raise BrowseError("bad_request", "page must be 1 or more")
     _admit(user, "search.query_throttled")
     if len(q) < _MIN_QUERY_LEN:
         return []
     q = q[: _enrichment._MAX_QUERY_LEN]
     client = _client(conn, config)
-    pages = (1, 2) if page is None else (page,)
     try:
         with (
             watch_catalog.gate.asking(client.token),
-            ThreadPoolExecutor(max_workers=len(pages)) as pool,
+            ThreadPoolExecutor(max_workers=2) as pool,
         ):
-            futures = [pool.submit(client.search_multi_paged, q, n) for n in pages]
+            futures = [pool.submit(client.search_multi_paged, q, n) for n in (1, 2)]
             fetched = [future.result() for future in futures]
     except watch_catalog.TmdbBusy:
         raise BrowseError("too_many_requests") from None

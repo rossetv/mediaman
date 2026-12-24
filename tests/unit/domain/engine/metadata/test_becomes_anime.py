@@ -73,7 +73,7 @@ class Sources:
         return ()
 
     def episode_groups(self, _tmdb_id):
-        return (EpisodeGroupSummary("abs", "Absolute", 2, 1, 9),) if self.counted else ()
+        return (EpisodeGroupSummary("abs", "Absolute", 2, 1),) if self.counted else ()
 
     def episode_group(self, group_id):
         regular = [e for s in self.info.seasons if s.season_number for e in s.episodes]

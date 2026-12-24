@@ -11,7 +11,6 @@ from urllib.parse import quote
 
 import pytest
 
-from mediaman.web.repository.library_query import _query
 from mediaman.web.repository.watch_progress import MarkTarget, mark_watched
 from tests.helpers.factories import (
     insert_kept_show,
@@ -55,21 +54,6 @@ def test_a_show_s_delete_carries_no_season_id(admin_of, conn, show_rating_key):
     _insert_show(conn, show_rating_key)
 
     assert admin_of()["delete"] == {"show_rk": show_rating_key or "Breaking Bad"}
-
-
-def test_a_show_s_delete_ignores_the_label_wording(admin_of, conn, monkeypatch):
-    real = _query._shape_rows
-
-    def reworded(*args, **kwargs):
-        items = real(*args, **kwargs)
-        for item in items:
-            item["type_label"] = "1 season"
-        return items
-
-    monkeypatch.setattr(_query, "_shape_rows", reworded)
-    _insert_show(conn, "show-rk")
-
-    assert "id" not in admin_of()["delete"]
 
 
 @pytest.mark.parametrize("type_", ["", "tv"])

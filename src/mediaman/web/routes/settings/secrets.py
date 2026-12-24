@@ -16,10 +16,7 @@ from mediaman.web.repository.settings import (
     SECRET_PLACEHOLDER as SECRET_PLACEHOLDER,
 )
 
-#: Saved secrets the settings no longer show or write; they stay encrypted in the database.
-_KEPT_SECRETS = frozenset({"sonarr_api_key", "radarr_api_key", "nzbget_password"})
-
-ALL_KEYS: frozenset[str] = (SECRET_FIELDS - _KEPT_SECRETS) | frozenset(
+ALL_KEYS: frozenset[str] = SECRET_FIELDS | frozenset(
     {
         "plex_url",
         "plex_libraries",

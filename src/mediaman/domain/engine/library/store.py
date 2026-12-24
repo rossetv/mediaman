@@ -77,6 +77,13 @@ _FILE_FIELDS = (
 )
 
 
+#: By the kind of a file: its table, that of what it is the file of, and the kind of its grabs.
+_FILE_TABLES = {
+    "episode": ("engine_episode_files", "engine_episodes", "tv"),
+    "movie": ("engine_movie_files", "engine_movies", "movie"),
+}
+
+
 class TitleEvicted(Exception):
     """The movie, or a season of the episodes, a file is for was evicted."""
 
@@ -645,6 +652,39 @@ def is_evicted(
     return False
 
 
+def _mark_replaced(conn: sqlite3.Connection, kind: str, old: Collection[int], file_id: int) -> None:
+    """Have the files *old* that nothing has as its current one any more wait to be deleted, for
+    the one that took their place."""
+    files, titles, _ = _FILE_TABLES[kind]
+    conn.executemany(
+        f"UPDATE {files} SET replaced_by = ?1 WHERE id = ?2 AND id != ?1"
+        f" AND NOT EXISTS (SELECT 1 FROM {titles} WHERE file_id = ?2)",
+        [(file_id, old_id) for old_id in old],
+    )
+
+
+def _step_naming(
+    conn: sqlite3.Connection, kind: str, file_id: int, but: int | None = None
+) -> int | None:
+    """The open import step, *but* one, that is to replace the file."""
+    row = conn.execute(
+        "SELECT s.id FROM engine_import_steps s JOIN engine_grabs g ON g.id = s.grab_id"
+        f" WHERE s.old_file_id = ? AND g.kind = ? AND s.id IS NOT ? AND s.step IN {IMPORT_STEPS[:-1]}",
+        (file_id, _FILE_TABLES[kind][2], but),
+    ).fetchone()
+    return None if row is None else int(row["id"])
+
+
+def let_go(conn: sqlite3.Connection, kind: str, file_id: int, step_id: int) -> None:
+    """Have a file an eviction no longer tracks wait to be deleted, unless an open import step
+    but *step_id* is to replace it."""
+    with write_transaction(conn):
+        if _step_naming(conn, kind, file_id, but=step_id) is None:
+            conn.execute(
+                f"UPDATE {_FILE_TABLES[kind][0]} SET replaced_by = 0 WHERE id = ?", (file_id,)
+            )
+
+
 def _recorded_before(
     conn: sqlite3.Connection, table: str, relative_path: str, fields: Mapping[str, Any]
 ) -> int | None:
@@ -665,10 +705,13 @@ def record_episode_file(
     episode_ids: Iterable[int],
     relative_path: str,
     now: str,
+    *,
+    old: Collection[int] = (),
     **fields: Any,
 ) -> int:
     """Record an imported file for its episodes, as add_episode_file does, in a transaction
-    of its own that is committed when this returns.
+    of its own that is committed when this returns. The files *old* it took the place of then
+    wait to be deleted (``_mark_replaced``).
 
     Raises TitleEvicted, writing nothing, when the season of any of the episodes is
     evicted, and OpenTransactionError when the caller has a transaction open. Recording
@@ -681,16 +724,24 @@ def record_episode_file(
             raise TitleEvicted("a season of this file's episodes was evicted")
         found = _recorded_before(conn, "engine_episode_files", relative_path, fields)
         if found is None:
-            return _store_episode_file(conn, ids, relative_path, now, fields)
-        _episode_series(conn, ids)
-        conn.executemany(
-            "UPDATE engine_episodes SET file_id = ? WHERE id = ?", [(found, e) for e in ids]
-        )
+            found = _store_episode_file(conn, ids, relative_path, now, fields)
+        else:
+            _episode_series(conn, ids)
+            conn.executemany(
+                "UPDATE engine_episodes SET file_id = ? WHERE id = ?", [(found, e) for e in ids]
+            )
+        _mark_replaced(conn, "episode", old, found)
         return found
 
 
 def record_movie_file(
-    conn: sqlite3.Connection, movie_id: int, relative_path: str, now: str, **fields: Any
+    conn: sqlite3.Connection,
+    movie_id: int,
+    relative_path: str,
+    now: str,
+    *,
+    old: Collection[int] = (),
+    **fields: Any,
 ) -> int:
     """Record an imported file for the movie: record_episode_file's rules, for a movie."""
     with own_transaction(conn):
@@ -698,8 +749,10 @@ def record_movie_file(
             raise TitleEvicted(f"movie {movie_id} was evicted")
         found = _recorded_before(conn, "engine_movie_files", relative_path, fields)
         if found is None:
-            return _store_movie_file(conn, movie_id, relative_path, now, fields)
-        conn.execute("UPDATE engine_movies SET file_id = ? WHERE id = ?", (found, movie_id))
+            found = _store_movie_file(conn, movie_id, relative_path, now, fields)
+        else:
+            conn.execute("UPDATE engine_movies SET file_id = ? WHERE id = ?", (found, movie_id))
+        _mark_replaced(conn, "movie", old, found)
         return found
 
 
@@ -714,27 +767,24 @@ def get_movie_file(conn: sqlite3.Connection, file_id: int) -> sqlite3.Row | None
 def remove_file(conn: sqlite3.Connection, kind: str, file_id: int) -> None:
     """Delete a file row (kind ``"episode"`` or ``"movie"``) once it is no longer current.
 
-    A replaced file's row stays until the import has deleted the file on disk; this is
-    the call that then drops the row. A file still linked as current is refused, and so
-    is one an import that has not yet removed it still names as the file it replaces.
+    A replaced file's row stays until the file is deleted on disk; this is the call that
+    then drops the row. A file still linked as current is refused, and so is one an import
+    not yet through still names as the file it replaces. What it replaced itself and is not
+    deleted yet then waits for the file that replaced this one, if any.
     """
-    if kind == "episode":
-        files, titles, grab_kind = "engine_episode_files", "engine_episodes", "tv"
-    elif kind == "movie":
-        files, titles, grab_kind = "engine_movie_files", "engine_movies", "movie"
-    else:
+    if kind not in _FILE_TABLES:
         raise ValueError(f"unknown file kind: {kind!r}")
+    files, titles, _ = _FILE_TABLES[kind]
     with write_transaction(conn):
         if conn.execute(f"SELECT 1 FROM {titles} WHERE file_id = ?", (file_id,)).fetchone():
             raise ValueError(f"file {file_id} is still the current file")
-        open_steps = ", ".join(f"'{s}'" for s in IMPORT_STEPS[: IMPORT_STEPS.index("old_removed")])
-        held = conn.execute(
-            "SELECT s.id FROM engine_import_steps s JOIN engine_grabs g ON g.id = s.grab_id"
-            f" WHERE s.old_file_id = ? AND g.kind = ? AND s.step IN ({open_steps})",
-            (file_id, grab_kind),
-        ).fetchone()
-        if held is not None:
-            raise ValueError(f"file {file_id} is still named by import step {held['id']}")
+        if (step := _step_naming(conn, kind, file_id)) is not None:
+            raise ValueError(f"file {file_id} is still named by import step {step}")
+        conn.execute(
+            f"UPDATE {files} SET replaced_by = COALESCE("
+            f"(SELECT replaced_by FROM {files} WHERE id = ?1), 0) WHERE replaced_by = ?1",
+            (file_id,),
+        )
         conn.execute(f"DELETE FROM {files} WHERE id = ?", (file_id,))
 
 
@@ -883,6 +933,13 @@ def _by_number(
         size = (file["quality_resolution"] or 0, file["size_bytes"] or 0) if file else (0, 0)
         return file is not None, *size, row["id"] in held, bool(row["monitored"])
 
+    # Its step names one file alone of those it replaces: no other is lost track of meanwhile.
+    importing = _one(
+        conn,
+        "SELECT 1 FROM engine_import_steps s JOIN engine_grabs g ON g.id = s.grab_id"
+        f" WHERE g.kind = 'tv' AND g.title_id = ? AND s.step IN {IMPORT_STEPS[:-1]}",
+        series_id,
+    )
     at: dict[tuple[int, int], sqlite3.Row] = {}
     for row in sorted(rows, key=worth, reverse=True):
         best = at.setdefault(_place(row), row)
@@ -895,8 +952,8 @@ def _by_number(
             (row["id"], best["id"]),
         )
         _take_over(conn, row["id"], best["id"])
-        if row["file_id"] is not None:
-            # Refused where another number has it too, or an import is still to delete it.
+        if row["file_id"] is not None and importing is None:
+            # Refused where another number has it too.
             with contextlib.suppress(ValueError):
                 remove_file(conn, "episode", row["file_id"])
     return rows, at

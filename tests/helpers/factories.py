@@ -16,6 +16,14 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
 
+from mediaman.platform.crypto.tokens import _TOKEN_PURPOSE_KEEP, _encode_signed
+
+
+def make_keep_token(*, media_item_id: str, action_id: int, expires_at: int, secret_key: str) -> str:
+    """A token as the keep links in mails already sent carry it."""
+    payload = {"media_item_id": media_item_id, "action_id": action_id, "exp": expires_at}
+    return _encode_signed(payload, secret_key, _TOKEN_PURPOSE_KEEP)
+
 
 def make_media_item(
     *,
@@ -137,10 +145,6 @@ def insert_scheduled_action(conn: sqlite3.Connection, **fields) -> int:
     library 1, the one media items default to, is ticked unless the test
     saved a selection of its own.
     """
-    # rationale: scheduled_actions.token_hash stores SHA-256(token); the
-    # factory must compute the same value to produce realistic DB fixtures.
-    from mediaman.domain.auth._token_hashing import hash_token
-
     defaults = {**make_scheduled_action(), "delete_status": "pending"}
     row = {**defaults, **fields}
     if row["action"] == "scheduled_deletion":
@@ -150,16 +154,15 @@ def insert_scheduled_action(conn: sqlite3.Connection, **fields) -> int:
         )
     cursor = conn.execute(
         "INSERT INTO scheduled_actions ("
-        " media_item_id, action, scheduled_at, execute_at, token, token_hash,"
+        " media_item_id, action, scheduled_at, execute_at, token,"
         " token_used, notified, is_reentry, delete_status"
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             row["media_item_id"],
             row["action"],
             row["scheduled_at"],
             row["execute_at"],
             row["token"],
-            hash_token(row["token"]),
             int(row["token_used"]),
             int(row["notified"]),
             int(row["is_reentry"]),

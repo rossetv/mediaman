@@ -135,7 +135,7 @@ def test_four_of_a_title_are_fetched_at_a_time_and_the_rest_waits_its_turn(home)
     # looked for, has failed or was searched for in vain.
     for season in (1, 2, 3):
         told = search_state.search_progress(home.conn, Unit("tv", show, season))
-        assert (told.in_line, told.looking, told.outcome) == (True, False, "in_line")
+        assert (told.looking, told.outcome) == (False, "in_line")
     assert planner.due_searches(home.conn, home.now + timedelta(hours=1)) == []
 
     assert _all_arrive(home) == 4
@@ -315,7 +315,7 @@ def test_a_download_not_yet_filed_keeps_its_place_and_one_held_does_not(home):
 
 @pytest.mark.parametrize(
     ("steps", "freed"),
-    [(("planned",), 4), (("recorded", "planned"), 4), (("transferring", "planned"), 0)],
+    [(("planned",), 4), (("done",), 4), (("transferring", "planned"), 0)],
     ids=["waits to go in", "waits to delete the old file", "being copied"],
 )
 def test_an_import_that_waits_for_a_viewer_holds_no_place(home, steps, freed):
@@ -559,7 +559,7 @@ def test_the_feed_sends_four_and_queues_a_search_for_the_rest(home):
 
     assert len(_under_way(home)) == 4
     told = search_state.search_progress(home.conn, Unit("tv", show, 1))
-    assert (told.in_line, told.looking) == (True, False)
+    assert (told.outcome, told.looking) == ("in_line", False)
     assert _all_arrive(home) == 4
     assert _files(home) == 8
 

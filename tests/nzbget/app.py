@@ -11,7 +11,9 @@ from __future__ import annotations
 import os
 import signal
 import socket
+import stat
 import sys
+import time
 from datetime import timedelta
 from urllib.parse import urlsplit
 
@@ -79,11 +81,66 @@ def _die_before_clearing() -> None:
     sys.addaudithook(heard)
 
 
+def _slow_copy() -> None:
+    """Take a second over each large read, as a copy between slow disks does."""
+    read = os.read
+
+    def slowly(fd: int, size: int) -> bytes:
+        if size >= 1 << 20:
+            time.sleep(1)
+        return read(fd, size)
+
+    os.read = slowly
+
+
+def _stall_after_rename() -> None:
+    """Hang as a folder of a library is synced, which a file that has just taken its name in it
+    waits for: the file is in place, and nothing is written of it yet."""
+    fsync = os.fsync
+    libraries = tuple(f"{root}/" for root in os.environ["MEDIAMAN_DELETE_ROOTS"].split(":"))
+
+    def stall(fd: int) -> None:
+        folder = stat.S_ISDIR(os.fstat(fd).st_mode)
+        if folder and os.readlink(f"/proc/self/fd/{fd}").startswith(libraries):
+            time.sleep(600)
+        fsync(fd)
+
+    os.fsync = stall
+
+
+def _die_at_delete(name: str, *, after: bool) -> None:
+    """End as killed just before, or just after, the file called *name* is deleted."""
+    unlink = os.unlink
+
+    def die(path: str, *, dir_fd: int | None = None) -> None:
+        if os.path.basename(os.fsdecode(path)) != name:
+            unlink(path, dir_fd=dir_fd)
+            return
+        if after:
+            unlink(path, dir_fd=dir_fd)
+        os.kill(os.getpid(), signal.SIGKILL)
+
+    os.unlink = die
+
+
 def main() -> None:
     _stay_here(sys.argv[1])
     _hurry()
-    if sys.argv[2:] == ["die-before-clearing"]:
-        _die_before_clearing()
+    match sys.argv[2:]:
+        case ["die-before-clearing"]:
+            _die_before_clearing()
+        case ["slow-copy"]:
+            _slow_copy()
+        case ["stall-after-rename"]:
+            _stall_after_rename()
+        case ["die-before-delete", name]:
+            _die_at_delete(name, after=False)
+        case ["die-after-delete", name]:
+            _die_at_delete(name, after=True)
+        case []:
+            pass
+        case how:
+            raise SystemExit(f"no such way to run: {how}")
     from mediaman.main import cli_main
 
     del sys.argv[1:]

@@ -1495,22 +1495,18 @@ const scenarios = {
     return p.doc.querySelectorAll('.mk').map((b) => b.style['--delay'] || '');
   },
 
-  // What stands beside a pressed mark changes with it: its episodes' rows step back and its seasons'
-  // pills take a check, and each goes back as it was if the change fails.
+  // What stands beside a pressed mark changes with it: its episodes' rows step back, and go back as
+  // they were if the change fails.
   async pressFillsBeside() {
     const mk = (cls, mark) => ['button', { class: 'mk ' + cls, 'data-mark-toggle': mark, 'data-mark-name': mark, 'data-mark-ref': 'show-3', 'aria-pressed': 'false' }];
-    const pill = (n, watched) => ['button', { class: 'watch-pill', 'data-season': String(n), 'data-season-mark': 'season/3' + n,
-      ...(watched ? { 'aria-label': 'Season ' + n + ', watched' } : {}) }, 'Season ' + n, ...(watched ? [['svg', { class: 'watch-pill__mark' }]] : [])];
     const ep = (key) => ['li', { class: 'watch-eprow' }, ['a', { class: 'watch-ep' }, ['span', { class: 'watch-ep__title' }, 'Ep ' + key]], mk('mk-ep', 'episode/' + key)];
     const answers = {};
     const answer = (key) => new Promise((resolve, reject) => { answers[key] = { resolve, reject }; });
     const p = load(['div', { id: 'watch-page' }, ['div', { id: 'ttl', class: 'ttl' }, mk('mk-title', 'show/3'),
-      ['div', { class: 'watch-seasons' }, pill(1, false), pill(2, true), pill(3, false)],
       ['div', { class: 'ttl__season' }, mk('mk-season', 'season/31'), ['ol', {}, ep('311'), ep('312')]]]],
     { api: { 'POST /api/watch/watched/season/31': answer('season'), 'POST /api/watch/watched/show/3': answer('show') } });
     const looks = () => ({
       rows: p.doc.querySelectorAll('.watch-ep').map((a) => [a.classList.contains('watch-ep--watched'), a.textContent]),
-      pills: p.doc.querySelectorAll('.watch-pill').map((b) => [!!b.querySelector('.watch-pill__mark'), b.getAttribute('aria-label')]),
     });
     const at = (mark) => p.doc.querySelector('[data-mark-toggle="' + mark + '"]');
     click(p.doc, at('season/31'));

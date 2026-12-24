@@ -2,20 +2,18 @@
 
 from __future__ import annotations
 
-import json
-import subprocess
 from pathlib import Path
 
 import pytest
+
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "settings_test_typed_harness.js"
 
 
 @pytest.fixture(scope="module")
 def out() -> dict:
-    result = subprocess.run(["node", str(HARNESS)], capture_output=True, text=True, check=False)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    return run_harness(HARNESS)
 
 
 def test_typed_values_are_sent_and_the_button_says_test(out) -> None:

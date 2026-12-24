@@ -634,7 +634,7 @@
       tools = el('div', 'card-tools');
       tools.setAttribute('role', 'toolbar');
       tools.setAttribute('aria-label', title);
-      card.insertBefore(tools, card.querySelector('.watch-keep'));
+      card.appendChild(tools);
     }
     var b = el('button', 'card-tool card-tool--' + kind);
     b.type = 'button';
@@ -733,8 +733,8 @@
     return b;
   }
 
-  /* Beside the marks of a title page: an episode's row steps back once it is watched, and a
-     season's pill takes a check, each saying so to a screen reader. */
+  /* Beside the marks of a title page: an episode's row steps back once it is watched, saying so
+     to a screen reader. */
   function rowWatched(row, watched) {
     var a = row.querySelector('.watch-ep');
     var title = a && a.querySelector('.watch-ep__title');
@@ -743,27 +743,6 @@
     var said = title.querySelector('.sr-only');
     if (watched && !said) title.appendChild(el('span', 'sr-only', ', watched'));
     else if (!watched && said) said.remove();
-  }
-
-  function pillWatched(pill, watched) {
-    var check = pill.querySelector('.watch-pill__mark');
-    if (watched && !check) {
-      pill.setAttribute('aria-label', pill.textContent + ', watched');
-      pill.appendChild(window.MM.dom.icon('i-check-draw', 'watch-pill__mark'));
-    } else if (!watched && check) {
-      check.remove();
-      pill.removeAttribute('aria-label');
-    }
-  }
-
-  /* The season pills mark *b* covers: a show's, all of them; a season's, its own. */
-  function pillsOf(b) {
-    var mark = b.getAttribute('data-mark-toggle') || '';
-    var ttl = b.closest('.ttl');
-    if (!ttl || !/^(show|season)\//.test(mark)) return [];
-    return toArray(ttl.querySelectorAll('.watch-pill')).filter(function (p) {
-      return /^show\//.test(mark) || p.getAttribute('data-season-mark') === mark;
-    });
   }
 
   /* An episode's: an empty ring, filled with the check once watched. */
@@ -881,23 +860,43 @@
     o.area.addEventListener('touchcancel', touchEnd);
   }
 
-  /* "Season 2", "Seasons 2–3", "Seasons 1–2, 5": the season numbers *numbers*, in runs. */
-  function seasonsText(numbers) {
-    var list = numbers.slice().sort(function (a, b) { return a - b; });
-    if (!list.length) return '';
-    var runs = [];
-    list.forEach(function (n) {
-      var last = runs[runs.length - 1];
-      if (last && n === last[1] + 1) last[1] = n;
-      else if (!last || n !== last[1]) runs.push([n, n]);
-    });
-    var said = runs.map(function (r) { return r[0] === r[1] ? String(r[0]) : r[0] + '–' + r[1]; }).join(', ');
-    return (list.length === 1 || (runs.length === 1 && runs[0][0] === runs[0][1]) ? 'Season ' : 'Seasons ') + said;
+  function button(cls, text) {
+    var b = el('button', cls, text);
+    b.type = 'button';
+    return b;
+  }
+
+  /* Where a picture is put where it goes, with nothing animated. */
+  function plain() {
+    return reduceMotion() || window.matchMedia('(forced-colors: active)').matches || window.innerWidth < 700 || window.innerHeight <= 500;
+  }
+
+  /* A click with nothing held, which the page may answer in place of the link. */
+  function plainClick(e) {
+    return !(e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey);
+  }
+
+  /* ── A trailer, in YouTube's own player ── */
+
+  var TRAILER_ORIGIN = 'https://www.youtube-nocookie.com';
+  var YOUTUBE_KEY_RE = /^[A-Za-z0-9_-]{11}$/;
+
+  function trailerKey(d) {
+    return d && d.trailer_key && YOUTUBE_KEY_RE.test(d.trailer_key) ? d.trailer_key : null;
+  }
+
+  function tellTrailer(frame, message) {
+    if (frame.contentWindow) frame.contentWindow.postMessage(JSON.stringify(message), TRAILER_ORIGIN);
   }
 
   window.MMWatch = window.MMWatch || {};
   window.MMWatch.core = {
-    seasonsText: seasonsText,
+    button: button,
+    plain: plain,
+    plainClick: plainClick,
+    TRAILER_ORIGIN: TRAILER_ORIGIN,
+    trailerKey: trailerKey,
+    tellTrailer: tellTrailer,
     sheetPull: sheetPull,
     markOf: markOf,
     sameById: sameById,
@@ -918,8 +917,6 @@
     markButton: markButton,
     markWords: markWords,
     rowWatched: rowWatched,
-    pillWatched: pillWatched,
-    pillsOf: pillsOf,
     byId: byId,
     pageData: pageData,
     skelLine: skelLine,
@@ -938,13 +935,10 @@
     toast: toast,
     sayDeleted: sayDeleted,
     sayNotDeleted: sayNotDeleted,
-    mailLine: mailLine,
     takenLine: takenLine,
     clearErrors: clearErrors,
     settingsUrl: SETTINGS_URL,
-    toastQueuedAgain: toastQueuedAgain,
     toastQueuedAgainAsking: toastQueuedAgainAsking,
-    queuedAgainOpts: queuedAgainOpts,
     viewerRefusal: viewerRefusal,
     askRequest: askRequest,
     reduceMotion: reduceMotion,

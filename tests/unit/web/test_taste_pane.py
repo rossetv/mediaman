@@ -88,23 +88,6 @@ def test_a_person_sees_their_portrait_when_it_was_made_and_their_note(app, authe
     assert body["note"] == "More documentaries"
 
 
-@pytest.mark.parametrize("played", [False, True])
-def test_someone_without_a_portrait_is_told_whether_mediaman_has_seen_them_play(
-    app, authed_client, conn, played
-):
-    client = authed_client(app, conn, username="amy")
-    if played:
-        conn.execute(
-            "INSERT INTO played_titles (username, media_type, title, played_at)"
-            " VALUES ('amy', 'movie', 'Salt Harbour', '2026-12-01T10:00:00+00:00')"
-        )
-        conn.commit()
-
-    body = _portrait_json(client)
-
-    assert body["portrait"] is None and body["has_history"] is played
-
-
 def test_no_one_else_sees_a_persons_portrait_not_even_an_admin(app, authed_client, conn):
     viewer = authed_client(app, conn, username="amy")
     conn.execute("UPDATE admin_users SET role = 'viewer' WHERE username = 'amy'")
@@ -350,7 +333,6 @@ def test_a_persons_portrait_comes_as_data_with_what_moved_since_the_last(
         "ok": True,
         "available": True,
         "filling": False,
-        "has_history": True,
         "updating": False,
         "updating_by": None,
         "held": None,
@@ -410,7 +392,7 @@ def test_someone_with_no_portrait_has_none_in_the_data(app, authed_client, conn)
 
     body = _portrait_json(client)
 
-    assert (body["portrait"], body["has_history"], body["seen_made_at"]) == (None, False, None)
+    assert (body["portrait"], body["seen_made_at"]) == (None, None)
 
 
 def test_a_note_newer_than_the_portrait_says_why_its_update_waits_and_until_when(

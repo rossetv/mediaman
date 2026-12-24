@@ -441,8 +441,6 @@
     menu: makeMenu,
     fromRow: keepFromRow,
     foldAway: foldAway,
-    growIn: growIn,
-    growCard: growCard,
-    closeMenu: noop // the title's page still asks; no menu of this file's own is left to close
+    growIn: growIn
   };
 })();

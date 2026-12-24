@@ -744,8 +744,8 @@ const scenarios = {
     const picks = await load({ url: '/?all=recommended', server: [], grid: { id: 'recommended', total: null, next: null } });
     await picks.settle();
     let fail = true;
-    const failed = await load({ url: '/?all=popular_movies', server: [], grid: { id: 'popular_movies', total: null, next: null },
-      routes: { '/api/watch/discover': () => { if (fail) throw Object.assign(new Error('no'), { status: 502 }); return { rows: [{ id: 'popular_movies', items: [tmdb(7)], next_page: null }] }; } } });
+    const failed = await load({ url: '/?all=trending', server: [], grid: { id: 'trending', total: null, next: null },
+      routes: { '/api/watch/discover': () => { if (fail) throw Object.assign(new Error('no'), { status: 502 }); return { rows: [{ id: 'trending', items: [tmdb(7)], next_page: null }] }; } } });
     await failed.settle();
     const tail = failed.grid().tail;
     fail = false;

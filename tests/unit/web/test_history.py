@@ -16,7 +16,7 @@ from mediaman.domain.auth.session_store import create_session
 from mediaman.shared.audit import log_audit, security_event
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository.history import GROUPS
-from mediaman.web.routes.history import _PER_PAGE_DEFAULT, _PER_PAGE_MAX, ACTION_BADGE_CLASS
+from mediaman.web.routes.history import _PER_PAGE_DEFAULT, _PER_PAGE_MAX
 from mediaman.web.routes.history import router as history_router
 from tests.helpers.factories import insert_audit_log, insert_kept_show, insert_media_item
 from tests.unit.web._css import px, rules, style
@@ -354,7 +354,6 @@ class TestDeleteFailedAction:
         assert body["total"] == 1
         item = body["items"][0]
         assert item["action_label"] == "delete failed"
-        assert item["badge_class"] == "badge-action-deleted"
 
     def test_delete_failed_filter_includes_permanent_failures(
         self, app_factory, authed_client, conn
@@ -430,14 +429,6 @@ class TestSchedulerAndMaintenanceActions:
     def test_a_page_past_any_count_is_refused(self, app_factory, authed_client, conn):
         client = authed_client(app_factory(history_router, conn=conn), conn)
         assert client.get("/api/history", params={"page": "9" * 20}).status_code == 422
-
-    def test_delete_root_recovery_is_not_badged_as_an_alarm(self, app_factory, authed_client, conn):
-        client = authed_client(app_factory(history_router, conn=conn), conn)
-        _insert_audit_row(conn, action="delete_root_available")
-        item = client.get("/api/history").json()["items"][0]
-        assert item["badge_class"] != "badge-action-deleted"
-        assert item["badge_class"] in ACTION_BADGE_CLASS.values()
-        assert "delete_root_available" in ACTION_BADGE_CLASS
 
     def test_delete_root_row_shows_folder_as_title(self, app_factory, authed_client, conn):
         client = authed_client(app_factory(history_router, conn=conn), conn)
@@ -540,7 +531,6 @@ def test_a_library_left_out_is_named_with_what_to_check(
         "kids' films / shorts",
         summary,
     )
-    assert item["badge_class"] == "badge-action-deleted"
 
 
 def test_a_library_whose_disk_could_not_be_read_says_it_was_scanned_anyway(

@@ -6,7 +6,7 @@ Four private modules, one concept each:
   ``TV_SEASON_TYPES``, ``ANIME_SEASON_TYPES``, ``ALL_SEASON_TYPES``)
   plus the core paginated query pipeline
   (``fetch_library`` and its private helpers).
-* `._display` — display-formatting helpers (``days_ago``, ``type_css``,
+* `._display` — display-formatting helpers (``days_ago``,
   ``protection_label``, ``title_ref``, ``_shape_rows``) that convert raw DB values into
   Jinja-template-ready strings and dicts.
 * `._match` — how a title is compared with what a person typed (``TitleSearch``,
@@ -25,7 +25,6 @@ from mediaman.web.repository.library_query._display import (
     days_ago,
     protection_label,
     title_ref,
-    type_css,
 )
 from mediaman.web.repository.library_query._match import (
     FORGIVEN,
@@ -82,6 +81,5 @@ __all__ = [
     "shape_display_rows",
     "title_distance",
     "title_ref",
-    "type_css",
     "without_article",
 ]

@@ -9,10 +9,10 @@ from pathlib import Path
 from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
-from mediaman.platform.crypto import generate_keep_token, validate_keep_token
+from mediaman.platform.crypto import validate_keep_token
 from mediaman.platform.db import init_db
 from mediaman.web.routes.keep import router as keep_router
-from tests.helpers.factories import insert_media_item, insert_scheduled_action
+from tests.helpers.factories import insert_media_item, insert_scheduled_action, make_keep_token
 
 
 def _templates_state() -> dict[str, object]:
@@ -35,7 +35,7 @@ class TestKeepFlow:
             file_size_bytes=5_000_000_000,
         )
 
-        token = generate_keep_token(
+        token = make_keep_token(
             media_item_id="999",
             action_id=1,
             expires_at=int(time.time()) + 86400,
@@ -83,7 +83,7 @@ class TestKeepSignatureEnforcement:
             file_path="/media/Test",
             file_size_bytes=1000,
         )
-        token = generate_keep_token(
+        token = make_keep_token(
             media_item_id="999",
             action_id=1,
             expires_at=int(time.time()) + 86400,

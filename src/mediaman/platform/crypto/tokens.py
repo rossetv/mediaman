@@ -392,17 +392,6 @@ def _encode_signed(payload: Mapping[str, object], secret_key: str, purpose: byte
     return f"{_b64encode(payload_bytes)}.{_b64encode(sig)}"
 
 
-def generate_keep_token(
-    *,
-    media_item_id: str,
-    action_id: int,
-    expires_at: int,
-    secret_key: str,
-) -> str:
-    payload = {"media_item_id": media_item_id, "action_id": action_id, "exp": expires_at}
-    return _encode_signed(payload, secret_key, _TOKEN_PURPOSE_KEEP)
-
-
 def validate_keep_token(token: str, secret_key: str) -> KeepTokenPayload | None:
     result = _validate_signed(token, secret_key, _TOKEN_PURPOSE_KEEP)
     return cast(KeepTokenPayload, result) if result is not None else None

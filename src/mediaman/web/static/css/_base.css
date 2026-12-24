@@ -3,13 +3,6 @@
    .setg-row — label + control, 1fr auto columns, 16 px × 20 px padding, --gap-row apart.
    Do NOT create a second variant — extend it or add a modifier instead. */
 
-/* FLEX UTILITIES
-   Minimal display-flex helpers. Add these to elements in templates rather
-   than writing inline styles or duplicating flex rules across components.
-   These are intentionally narrow — do not expand this set without a second
-   concrete use case. */
-.flex     { display: flex; }
-
 *,
 *::before,
 *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -192,31 +185,6 @@ main:focus { outline: none; }
   max-width: 1320px;
   margin: 0 auto;
   padding: 0 var(--pad);
-}
-
-.section { margin-top: var(--section); }
-
-/* Page header */
-.ph { padding: 48px 0 28px; }
-
-.ph h1 {
-  font-size: clamp(calc(36rem / 17), 5.6vw, calc(56rem / 17));
-  font-weight: 600;
-  letter-spacing: -.035em;
-  line-height: 1.04;
-}
-.ph p {
-  color: var(--t2);
-  margin-top: 10px;
-  font-size: 1rem;
-  letter-spacing: -.02em;
-}
-
-.hr {
-  height: 1px;
-  background: var(--hair);
-  margin: var(--section) 0;
-  border: 0;
 }
 
 .page-bottom-spacer { height: 96px; }

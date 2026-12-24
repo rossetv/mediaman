@@ -124,11 +124,10 @@ class PlexFetcher:
         ``plex_rating_key`` values that were SKIPPED because their watch
         history could not be fetched.
 
-        **Fails closed on watch-history errors**. Substituting an empty
-        list for a failed per-item history fetch would, via
-        ``check_inactivity([], …) == True``, let a transient Plex 500
-        reclassify the item as "never watched" and make it eligible for
-        deletion the next run. The offending item is excluded from ``items`` AND its key is
+        **Fails closed on watch-history errors**. An empty list put in place
+        of a failed per-item history fetch would read as "never watched", so a
+        transient Plex 500 would make the item eligible for deletion the next
+        run. The offending item is excluded from ``items`` AND its key is
         recorded in ``skipped_keys`` so the engine can protect it from
         orphan pruning — a history-fetch failure means the item is still
         in Plex, just not evaluable this scan. A retry on the next scan

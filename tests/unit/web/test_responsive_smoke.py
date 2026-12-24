@@ -67,7 +67,6 @@ def test_design_tokens_defined():
         "--r-pill",
         # Layout
         "--pad",
-        "--section",
         "--nav-h",
         # Shadow (single allowed)
         "--shadow-card",
@@ -98,21 +97,6 @@ def test_legacy_tokens_removed():
     )
     for token in legacy:
         assert token not in css, f"legacy token must be removed: {token}"
-
-
-def test_fluid_type_uses_clamp():
-    """Headlines and stat numbers scale fluidly between viewports."""
-    css = _css()
-    # Each primitive must use clamp() for its font-size — catches silent
-    # reverts to fixed px.
-    fluid_selectors = (
-        ".ph h1 {",  # page headline — standalone rule, no trailing comma
-    )
-    for sel in fluid_selectors:
-        idx = css.find(sel)
-        assert idx >= 0, f"selector not found: {sel}"
-        block = css[idx : idx + 600]
-        assert "clamp(" in block, f"expected clamp() near {sel!r}"
 
 
 def test_nav_surfaces_present():

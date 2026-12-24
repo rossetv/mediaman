@@ -134,8 +134,8 @@ const scenarios = {
   /* An earlier swap that is over, however it ended, is no answer to a new press. */
   async again() {
     const said = {};
-    for (const step of ['done', 'waiting', 'limit']) {
-      const p = page({ gets: [at(step, { spent: step === 'limit' })] });
+    for (const step of ['done', 'waiting']) {
+      const p = page({ gets: [at(step)] });
       await p.open();
       p.press(p.rows()[1]);
       await settle();
@@ -146,7 +146,7 @@ const scenarios = {
 
   /* What the press itself was answered, where there is nothing to get. */
   async none() {
-    const p = page({ gets: [at(null)], posted: at('limit', { reason: 'It was replaced twice.' }) });
+    const p = page({ gets: [at(null)], posted: at('waiting', { reason: 'Nothing found that plays.' }) });
     await p.open();
     p.press(p.rows()[1]);
     await settle();

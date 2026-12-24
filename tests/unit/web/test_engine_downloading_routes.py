@@ -630,8 +630,16 @@ def test_a_check_of_everything_gets_round_to_every_silent_indexer(
 
 
 def test_what_a_check_did_not_get_to_is_named(api, working, net, monkeypatch):
-    monkeypatch.setattr(engine_downloading, "_CHECK_S", 0.1)
     net.hanging.add("one.example")
+    wait_for = engine_downloading.wait
+
+    def deadline(futures, timeout):
+        # The check's time is up once all but the indexer, asked first, have answered.
+        assert timeout == engine_downloading._CHECK_S
+        wait_for(futures[1:], timeout=10)
+        return wait_for(futures, timeout=0)
+
+    monkeypatch.setattr(engine_downloading, "wait", deadline)
     body = _check(api)
     assert body["unchecked"] == [f"indexer-{working['indexer']}"]
 
@@ -730,10 +738,17 @@ def test_a_resume_that_hangs_holds_no_page(api, working, net, fake_http, monkeyp
 
     fake_http.handler(hang)
     started = time.monotonic()
-    refused = api.post("/api/engine/downloading/resume")
-    assert (refused.status_code, refused.json()["error"]) == (504, "nzbget_slow")
-    assert "Check again" in refused.json()["message"]
-    assert time.monotonic() - started < 2
+    try:
+        refused = api.post("/api/engine/downloading/resume")
+        assert (refused.status_code, refused.json()["error"]) == (504, "nzbget_slow")
+        assert "Check again" in refused.json()["message"]
+        assert time.monotonic() - started < 2
+    finally:
+        # The call left behind ends here, while the network is still stood in for.
+        net.release.set()
+        for thread in threading.enumerate():
+            if thread.name == "engine-health-probe":
+                thread.join(10)
 
 
 def test_paused_post_processing_is_told_apart_as_a_resume_cannot_end_it(api, working, net):
@@ -924,7 +939,10 @@ def _add_indexer(api, host="two.example", **body):
 
 
 def _saved(conn, secret_key):
-    return config_store.list_indexers(conn, secret_key, with_secret=True)
+    return [
+        config_store.get_indexer(conn, secret_key, row["id"], with_secret=True)
+        for row in config_store.list_indexers(conn, secret_key)
+    ]
 
 
 def test_a_wrong_key_saves_nothing_and_a_retry_leaves_one_indexer(api, conn, secret_key, net):

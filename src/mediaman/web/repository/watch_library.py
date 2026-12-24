@@ -552,20 +552,6 @@ def search_library(
     return ranked[:limit], len(ranked)
 
 
-def season_item_id(
-    conn: sqlite3.Connection, libraries: list[str], show_key: str, season_number: int
-) -> str | None:
-    """The ``media_items.id`` of one season of a show, if that season was synced."""
-    lib_sql, params = _in_libraries(libraries)
-    # rationale: only the fixed library filter and "?" placeholders are interpolated
-    row = conn.execute(  # nosec B608
-        f"SELECT id FROM media_items WHERE {lib_sql}"
-        " AND show_rating_key = ? AND season_number = ? ORDER BY id LIMIT 1",
-        (*params, show_key, season_number),
-    ).fetchone()
-    return row["id"] if row else None
-
-
 def _removal_of(row: sqlite3.Row) -> tuple[object, ...]:
     """What a removal was of: a film by its TMDB id, a season by its show's id and its number,
     by the title where no id was stored."""
@@ -971,7 +957,6 @@ __all__ = [
     "row_page",
     "scanned_library_ids",
     "search_library",
-    "season_item_id",
     "seen_films",
     "seen_refs",
     "show_seen",

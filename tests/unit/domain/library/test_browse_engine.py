@@ -60,8 +60,8 @@ def test_search_results_carry_the_engine_state(conn, config, tmdb, fake):
     fake.add_title(FILM)
     tmdb.pages = {1: [_movie(FILM.tmdb_id, "Paper Lanterns", 2024), _movie(77, "Other", 2020)]}
     rows = browse.search(conn, config, "paper", user="amy")
-    states = {r["tmdb_id"]: (r["download_state"], r.get("download_pct")) for r in rows}
-    assert states == {FILM.tmdb_id: ("queued", 0), 77: (None, None)}
+    states = {r["tmdb_id"]: r["download_state"] for r in rows}
+    assert states == {FILM.tmdb_id: "queued", 77: None}
 
 
 def test_search_results_have_no_state_while_the_engine_starts(conn, config, tmdb):

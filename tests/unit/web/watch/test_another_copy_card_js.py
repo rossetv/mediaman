@@ -96,7 +96,6 @@ def test_each_end_says_what_happened_and_only_offers_the_way_back() -> None:
         "checks again daily" in said["waiting"][1] and "Nothing was removed" in said["waiting"][1]
     )
     assert "finish" in said["retry"][0] and "tries again daily" in said["retry"][1]
-    assert "as many times as mediaman allows" in said["limit"][1]
     assert "nowhere to get another copy" in said["not_in_arr"][1]
     for v in out.values():
         assert v["shown"]["buttons"] == ["Back"] and v["waiting"] == 0
@@ -136,7 +135,7 @@ def test_a_server_that_cannot_be_asked_still_lets_the_swap_be_offered() -> None:
 
 def test_the_press_own_answer_says_an_end_with_no_wait_for_the_next_ask() -> None:
     out = _run("pressAnsweredAtOnce")
-    assert out["shown"]["title"] == "Swapped as often as allowed" and out["waiting"] == 0
+    assert out["shown"]["title"] == "No other copy yet" and out["waiting"] == 0
 
 
 def test_an_end_the_server_explains_is_said_in_its_words_and_the_general_ones_go() -> None:
@@ -173,11 +172,6 @@ def test_a_done_swap_is_the_ready_card_where_no_play_has_failed() -> None:
     assert _run("doneNotFailed")["title"] == "Another copy is ready"
 
 
-def test_the_second_press_at_the_limit_is_said_to_be_the_limit() -> None:
-    out = _run("failedAtTheLimit")
-    assert out["title"] == "Swapped as often as allowed" and out["buttons"] == ["Back"]
-
-
 def test_a_download_is_asked_about_every_thirty_seconds_and_the_rest_every_three() -> None:
     assert _run("cadence") == {"looking": 3000, "downloading": 30000, "replacing": 3000}
 
@@ -187,15 +181,6 @@ def test_a_step_the_server_no_longer_has_is_not_left_standing() -> None:
     assert out["before"] == "Getting another copy"
     assert out["shown"]["title"] == "This file can’t play here"
     assert out["shown"]["buttons"] == ["Get another copy", "Back"] and out["waiting"] == 0
-
-
-def test_a_title_at_the_most_replacements_opens_on_the_limit_but_a_swap_just_finished_is_ready() -> (
-    None
-):
-    out = _run("spentDone")
-    assert out["opened"]["title"] == "Swapped as often as allowed"
-    assert out["opened"]["buttons"] == ["Back"] and out["opened"]["waiting"] == 0
-    assert out["finished"]["title"] == "Another copy is ready"
 
 
 def test_the_offer_promises_a_copy_without_dolby_vision_only_for_a_dolby_vision_file() -> None:

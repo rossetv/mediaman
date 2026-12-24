@@ -263,22 +263,14 @@ def _row_to_deletion_row(row: sqlite3.Row) -> DeletionRow:
 
 
 def fetch_stuck_deletions(conn: sqlite3.Connection) -> list[DeletionRow]:
-    """Return rows still marked ``deleting``, or whose removal has no recorded outcome.
-
-    Returns an empty list if the ``delete_status`` column has not been
-    migrated yet (older DB schemas).
-    """
-    try:
-        # rationale: the interpolated column list is a fixed string
-        rows = conn.execute(  # nosec B608
-            f"SELECT {_DELETION_COLUMNS} "
-            "FROM scheduled_actions sa "
-            "LEFT JOIN media_items mi ON sa.media_item_id = mi.id "
-            f"WHERE sa.delete_status = 'deleting' OR {_HAS_INTENT}"
-        ).fetchall()
-    except sqlite3.OperationalError:
-        # delete_status column not yet migrated — nothing to do.
-        return []
+    """Return rows still marked ``deleting``, or whose removal has no recorded outcome."""
+    # rationale: the interpolated column list is a fixed string
+    rows = conn.execute(  # nosec B608
+        f"SELECT {_DELETION_COLUMNS} "
+        "FROM scheduled_actions sa "
+        "LEFT JOIN media_items mi ON sa.media_item_id = mi.id "
+        f"WHERE sa.delete_status = 'deleting' OR {_HAS_INTENT}"
+    ).fetchall()
     return [_row_to_deletion_row(row) for row in rows]
 
 

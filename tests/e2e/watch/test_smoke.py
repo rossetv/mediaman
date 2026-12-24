@@ -448,11 +448,7 @@ def test_smoke_a_returned_film_keeps_its_last_watch_and_one_year(watch_app: Watc
     key = _api(watch_app, "/api/watch/title/tmdb-movie-6001")["library_ref"]
     page = _api(watch_app, f"/api/watch/title/{key}")
     after = _api(watch_app, f"/api/watch/admin/title/{key}")
-    assert (after["last_watched"], after["last_watched_by_you"], after["last_watched_place"]) == (
-        before["last_watched"],
-        True,
-        41 * 60,
-    )
+    assert after["last_watched"] == before["last_watched"]
     assert page["year"] == _api(watch_app, "/api/watch/title/tmdb-movie-6001")["year"] == 2019
     home = _api(watch_app, "/api/watch/library/library/row?limit=60")["items"]
     assert [c["subtitle"] for c in home if c["title"] == "The Lantern Keepers"] == ["Movie · 2019"]

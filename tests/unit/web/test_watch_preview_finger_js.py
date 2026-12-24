@@ -3,13 +3,12 @@ and a fake clock. One node run gives every scenario's outcome."""
 
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 
 import pytest
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "watch_preview_finger_harness.js"
 CSS = Path(__file__).resolve().parents[3] / "src/mediaman/web/static/css/_watch_cards.css"
@@ -18,9 +17,7 @@ PREVIEW_CSS = CSS.with_name("_watch_preview.css")
 
 @pytest.fixture(scope="module")
 def out() -> dict:
-    result = run_node(HARNESS)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    return run_harness(HARNESS)
 
 
 def test_a_held_finger_opens_a_phone_wide_preview_that_stays_without_its_trailer(out) -> None:

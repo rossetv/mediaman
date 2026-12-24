@@ -11,66 +11,13 @@ const { makeDocument, build } = require('./fake_dom');
 const PAD = 20;
 const GAP = 8;
 
-/* A line of season pills of these widths in a view *view* wide, which snaps to the nearest pill's
-   start as a touch screen's does. */
-function line(widths, view) {
-  const doc = makeDocument();
-  doc.body.appendChild(build(doc, ['div', { id: 'watch-page' }, ['div', { class: 'watch-row__viewport' },
-    ['nav', { class: 'watch-row__scroll' }, ...widths.map((w, i) => ['a', { class: 'watch-pill' }, 'Season ' + (i + 1)])]]]));
-  const scroller = doc.querySelector('.watch-row__scroll');
-  const pills = doc.querySelectorAll('.watch-pill');
-  let at = PAD;
-  pills.forEach((p, i) => {
-    Object.defineProperty(p, 'offsetLeft', { value: at });
-    Object.defineProperty(p, 'offsetWidth', { value: widths[i] });
-    at += widths[i] + GAP;
-  });
-  scroller.clientWidth = view;
-  scroller.scrollWidth = at - GAP + PAD;
-  scroller.scrollLeft = 0;
-  const max = scroller.scrollWidth - view;
-  const stops = [...pills.map((p) => Math.min(max, p.offsetLeft - PAD)), max];
-  scroller.scrollTo = (o) => {
-    scroller.scrollLeft = stops.reduce((best, s) => (Math.abs(s - o.left) < Math.abs(best - o.left) ? s : best));
-  };
-  const ctx = {
-    document: doc, Array, Math, WeakMap, WeakSet, parseFloat,
-    getComputedStyle: () => ({ paddingLeft: PAD + 'px', paddingRight: PAD + 'px' }),
-    matchMedia: () => ({ matches: true }),
-    requestAnimationFrame: (fn) => fn(),
-    MutationObserver: class { observe() {} disconnect() {} },
-    addEventListener() {},
-    MM: { dom: { icon: () => doc.createElement('svg') } },
-  };
-  ctx.window = ctx;
-  vm.createContext(ctx);
-  vm.runInContext(fs.readFileSync(path.join(JS, 'watch-rows.js'), 'utf8'), ctx);
-  return {
-    max,
-    at: () => scroller.scrollLeft,
-    page(to) { doc.querySelector('.watch-row__arrow--' + to).listeners.click.forEach((fn) => fn()); },
-    whole: () => pills.map((p, i) => [i + 1, p.offsetLeft - scroller.scrollLeft])
-      .filter(([n, left]) => left >= PAD && left + widths[n - 1] <= view - PAD).map(([n]) => n),
-  };
-}
-
-/* The seasons in full view at each stop, to the end and back. */
-function thereAndBack(widths, view) {
-  const l = line(widths, view);
-  const there = [l.whole()];
-  for (let i = 0; i < 20 && l.at() < l.max; i++) { l.page('next'); there.push(l.whole()); }
-  const back = [l.whole()];
-  for (let i = 0; i < 20 && l.at() > 0; i++) { l.page('prev'); back.push(l.whole()); }
-  return { there, back };
-}
-
-/* A row of *count* cards, three whole in view; each has a link, More and (*keep*) a Keep. The focus
+/* A row of *count* cards, three whole in view; each has a link, More and (*eye*) an eye. The focus
    moves as a browser's does, and says so to the row. */
-function row(count, { keep = false, skeleton = false, reduced = true } = {}) {
+function row(count, { eye = false, skeleton = false, reduced = true } = {}) {
   const doc = makeDocument();
   const card = (n) => build(doc, ['article', { class: 'watch-card' },
     ['a', { class: 'watch-card__link', href: '/watch/movie/' + n }, 'Film ' + n],
-    ['button', { class: 'watch-more' }], ...(keep ? [['button', { class: 'watch-keep' }]] : [])]);
+    ['button', { class: 'watch-more' }], ...(eye ? [['button', { class: 'card-tool--eye' }]] : [])]);
   const attrs = skeleton ? { class: 'watch-row__scroll' } : { class: 'watch-row__scroll', tabindex: '0' };
   doc.body.appendChild(build(doc, ['div', { id: 'watch-page' },
     ['div', { class: 'watch-row__viewport' }, ['div', attrs]], ['a', { id: 'after', href: '/' }]]));
@@ -137,7 +84,7 @@ function row(count, { keep = false, skeleton = false, reduced = true } = {}) {
   };
   const changed = (gone) => { wire(); place(); observers.forEach((fn) => fn([{ removedNodes: gone ? [gone] : [] }])); };
   const name = (n) => (n === scroller ? 'row' : n.id || (n.closest('.watch-card') ?
-    n.className.replace('watch-card__', '').replace('watch-', '') + ' ' + n.closest('.watch-card').textContent.slice(5) : n.tagName));
+    n.className.replace('watch-card__', '').replace('watch-', '').replace('card-tool--', '') + ' ' + n.closest('.watch-card').textContent.slice(5) : n.tagName));
   return {
     scroller,
     at: () => name(doc.activeElement),
@@ -229,7 +176,7 @@ const scenarios = {
   },
 
   keys() {
-    const r = row(6, { keep: true });
+    const r = row(6, { eye: true });
     r.enter();
     const along = r.keys('ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowLeft');
     const left = r.scroller.scrollLeft;
@@ -244,7 +191,7 @@ const scenarios = {
 
   // A button a touch screen does not draw (a card's, beside its thumb) is passed over by the keys.
   downPastUndrawn() {
-    const r = row(2, { keep: true });
+    const r = row(2, { eye: true });
     r.enter();
     r.scroller.querySelector('.watch-more').getClientRects = () => [];
     return r.keys('ArrowDown', 'ArrowUp');
@@ -368,11 +315,6 @@ const scenarios = {
     (doc.listeners.load || []).forEach((fn) => fn({ target: img }));
     return { before, lateAfterLoad: shown(late), fades: page.classList.contains('has-poster-fade') };
   },
-
-  seasons: () => ({
-    phone: thereAndBack([92, 94, 94, 94, 94, 94, 94, 94, 94, 102], 320),
-    wide: thereAndBack([94, 94, 94, 400, 94, 94], 320),
-  }),
 };
 
 process.stdout.write(JSON.stringify(scenarios[process.argv[2]]()));

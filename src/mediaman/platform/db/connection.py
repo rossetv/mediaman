@@ -91,7 +91,7 @@ def write_transaction(conn: sqlite3.Connection) -> Iterator[None]:
 
 # The version PRAGMA user_version holds. Raise it with each change to a table that exists, and
 # write the step that makes it in _step_up.
-SCHEMA_VERSION = 37
+SCHEMA_VERSION = 39
 
 # The last images that open a database of each age, and bring it on to what the next one opens:
 # below version 34, below 36, and at 36 or never stamped but without its newest columns.
@@ -117,7 +117,7 @@ def _columns(conn: sqlite3.Connection) -> set[tuple[str, str]]:
 
 def _refuse_old_schema(conn: sqlite3.Connection, db_path: str) -> None:
     (version,) = conn.execute("PRAGMA user_version").fetchone()
-    if version >= SCHEMA_VERSION:
+    if version >= 37:
         return
     if version in (0, 36):
         stored = _columns(conn)
@@ -229,13 +229,35 @@ _V37_ROWS = (
 )
 
 
+# What nothing uses, dropped by the step to version 39.
+_V39_COLUMNS = (
+    ("engine_wanted_attempts", "next_search_at"),
+    ("engine_episode_files", "length_stamp"),
+    ("download_notifications", "gave_up_sent_at"),
+    ("scheduled_actions", "token_hash"),
+)
+_V39_ROWS = (
+    "DELETE FROM eviction_meta WHERE key = 'upgrade_done'",
+    "DELETE FROM engine_meta WHERE key = 'give_ups_recounted'",
+)
+
+
 def _step_up(conn: sqlite3.Connection) -> None:
-    """Bring a database at version 36, or a new one, to SCHEMA_VERSION, in the caller's
+    """Bring a database at version 36, 37 or 38, or a new one, to SCHEMA_VERSION, in the caller's
     transaction: a start cut short leaves it as it was, and the next one does it again."""
     # Read again under the write lock: another process may have done it meanwhile.
     (version,) = conn.execute("PRAGMA user_version").fetchone()
     if version >= SCHEMA_VERSION:
         return
+    if version < 37:
+        _step_to_37(conn)
+    if version < 38:
+        _step_to_38(conn)
+    _step_to_39(conn)
+    conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+
+def _step_to_37(conn: sqlite3.Connection) -> None:
     conn.execute("DROP TRIGGER IF EXISTS tv_people_handed_over")
     for index in _V37_INDEXES:
         conn.execute(f"DROP INDEX IF EXISTS {index}")
@@ -262,13 +284,59 @@ def _step_up(conn: sqlite3.Connection) -> None:
         " updated_at = ?1 WHERE state = 'held'",
         (now_iso(),),
     ).rowcount
-    conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     logger.info(
-        "db.stepped_up version=%d deletions_called_off=%d downloads_given_up=%d",
-        SCHEMA_VERSION,
+        "db.stepped_up version=37 deletions_called_off=%d downloads_given_up=%d",
         called_off,
         given_up,
     )
+
+
+def _step_to_38(conn: sqlite3.Connection) -> None:
+    """What a new file replaced is written on the old file's row. Imports kept it in steps of their
+    own after the record: what those had still to delete is written there, and the steps end. All
+    but the new columns can go once no database is older."""
+    stored = _columns(conn)
+    for files, items in (
+        ("engine_movie_files", "engine_movies"),
+        ("engine_episode_files", "engine_episodes"),
+    ):
+        if (files, "replaced_by") not in stored:
+            conn.execute(f"ALTER TABLE {files} ADD COLUMN replaced_by INTEGER")
+        # A step without a target deletes one more old file of the one p with it, whose new file is
+        # recorded once there is a row of it, or the step says so.
+        conn.execute(
+            f"UPDATE {files} SET replaced_by = COALESCE(was.new, 0),"
+            " relative_path = COALESCE(was.aside, relative_path) FROM ("
+            "SELECT s.old_file_id AS old, n.id AS new, substr(s.temp_path,"
+            " length(p.target_path) - length(n.relative_path) + 1) AS aside"
+            " FROM engine_import_steps s"
+            " JOIN engine_grabs g ON g.id = s.grab_id AND (g.kind = 'movie') = ?"
+            " JOIN engine_import_steps p ON p.grab_id = s.grab_id AND p.step != 'failed'"
+            " AND p.source_path = s.source_path AND p.target_path IS NOT NULL"
+            f" LEFT JOIN {files} n ON n.imported_from_grab_id = g.id"
+            " AND substr(p.target_path, -length(n.relative_path) - 1) = '/' || n.relative_path"
+            " WHERE s.step != 'failed'"
+            " AND (n.id IS NOT NULL OR p.step IN ('recorded', 'old_removed', 'done'))) was"
+            " WHERE id = was.old AND id IS NOT was.new"
+            f" AND id NOT IN (SELECT file_id FROM {items} WHERE file_id IS NOT NULL)",
+            (items == "engine_movies",),
+        )
+    conn.execute("DELETE FROM engine_import_steps WHERE target_path IS NULL")
+    conn.execute(
+        "UPDATE engine_import_steps SET step = 'done' WHERE step IN ('recorded', 'old_removed')"
+    )
+
+
+def _step_to_39(conn: sqlite3.Connection) -> None:
+    conn.execute("DROP TABLE IF EXISTS keep_tokens_used")
+    # A column with an index cannot be dropped.
+    conn.execute("DROP INDEX IF EXISTS idx_scheduled_actions_token_hash")
+    stored = _columns(conn)
+    for table, column in _V39_COLUMNS:
+        if (table, column) in stored:
+            conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+    for statement in _V39_ROWS:
+        conn.execute(statement)
 
 
 def _note_unnoted_plex_address(conn: sqlite3.Connection) -> None:
@@ -284,7 +352,7 @@ def _note_unnoted_plex_address(conn: sqlite3.Connection) -> None:
 
 
 def init_db(db_path: str) -> sqlite3.Connection:
-    """Open the database, creating it if needed and stepping it up from version 36.
+    """Open the database, creating it if needed and stepping it up from version 36, 37 or 38.
 
     The full schema is run on every open via ``CREATE … IF NOT EXISTS``, so the
     call is idempotent on an existing database.

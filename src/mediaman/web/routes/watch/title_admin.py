@@ -42,7 +42,7 @@ from mediaman.shared.time import now_utc, parse_iso_utc
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.kept import SeasonRow, fetch_keep, fetch_seasons_for_show
 from mediaman.web.repository.library_query import protection_label
-from mediaman.web.repository.watch_progress import kept_place, later, set_aside_last_watches
+from mediaman.web.repository.watch_progress import later, set_aside_last_watches
 from mediaman.web.responses import not_found, respond_err, respond_ok
 from mediaman.web.routes.kept import _keep_reply
 from mediaman.web.routes.watch.catalog_api import REF_RE
@@ -129,41 +129,27 @@ def _never_evictable(conn: sqlite3.Connection, kind: str, facts: lib.TitleFacts)
     return None
 
 
-def _last_watched_by(
+def _last_watched(
     conn: sqlite3.Connection,
     film_key: str,
-    username: str,
     plex_last: str | None = None,
     tmdb_id: int | None = None,
-) -> dict[str, Any]:
-    """When the film was last watched, and where, when *username* was the one. *plex_last*
-    is the library's own record, which covers watching in a Plex app. *tmdb_id* is of a film
-    in the library, whose place set aside while it was away counts until the scan gives it back."""
+) -> str | None:
+    """When the film was last watched. *plex_last* is the library's own record, which covers
+    watching in a Plex app. *tmdb_id* is of a film in the library, whose place set aside while it
+    was away counts until the scan gives it back."""
     last = lib.last_watch_of(conn, film_key)
-    place = kept_place(conn, username, film_key) if last and last[1] == username else None
     aside = set_aside_last_watches(conn, tmdb_id).get(tmdb_id) if tmdb_id else None
-    if aside is not None and (last is None or later(aside[0], last[0]) == aside[0]):
-        last = (aside[0], aside[1])
-        place = aside[2] if aside[1] == username else None
-    when = last[0] if last else None
-    # Who watched in a Plex app is not known: a date only Plex has is nobody's in particular.
-    ours = bool(last and last[1] == username and later(when, plex_last) == when)
-    return {
-        "last_watched": later(when, plex_last),
-        "last_watched_by_you": ours,
-        "last_watched_place": int(place) if ours and place is not None else None,
-    }
+    return later(later(last[0] if last else None, aside[0] if aside else None), plex_last)
 
 
-def _evicted_facts(conn: sqlite3.Connection, e: lib.Evicted, username: str) -> dict[str, Any]:
-    """An evicted film's facts, from its eviction: no scan holds it now. When it was last
-    watched says whether *username* did, and where they left it."""
-    last_watched = _last_watched_by(conn, e.media_key, username)
+def _evicted_facts(conn: sqlite3.Connection, e: lib.Evicted) -> dict[str, Any]:
+    """An evicted film's facts, from its eviction: no scan holds it now."""
     return {
         "size": format_bytes(e.size_bytes) if e.size_bytes else None,
         "size_bytes": e.size_bytes,
         "added": lib.item_added_at(conn, e.media_key),
-        **last_watched,
+        "last_watched": _last_watched(conn, e.media_key),
         "deletion": None,
         "deletions": [],
         "keep": None,
@@ -192,21 +178,19 @@ def _evicted_film(
     )
 
 
-def facts_of(
-    conn: sqlite3.Connection, libraries: list[str], ref: str, admin: str
-) -> dict[str, Any] | None:
-    """The facts of the library or evicted title *ref* as *admin* is shown them; None for
+def facts_of(conn: sqlite3.Connection, libraries: list[str], ref: str) -> dict[str, Any] | None:
+    """The facts of the library or evicted title *ref* as an admin is shown them; None for
     a title that has none."""
     if ref.startswith("tmdb-movie-"):
         gone = _evicted_film(conn, libraries, int(ref.removeprefix("tmdb-movie-")))
-        return _evicted_facts(conn, gone, admin) if gone else None
+        return _evicted_facts(conn, gone) if gone else None
     if not ref.startswith(("movie-", "show-")):
         return None
     kind, _, key = ref.partition("-")
     if kind == "movie" and (
         gone := _evicted_film(conn, libraries, lib.film_tmdb_id(conn, key), key)
     ):
-        return _evicted_facts(conn, gone, admin)
+        return _evicted_facts(conn, gone)
     now = now_utc()
     # Read before what the page shows, so a keep made between the two is never taken for the one shown.
     read = fetch_keep(conn, key) if kind == "movie" else None
@@ -226,15 +210,9 @@ def facts_of(
         "size": format_bytes(facts.size_bytes),
         "size_bytes": facts.size_bytes,
         "added": facts.added_at,
-        **(
-            _last_watched_by(conn, key, admin, facts.last_watched_at, lib.film_tmdb_id(conn, key))
-            if kind == "movie"
-            else {
-                "last_watched": facts.last_watched_at,
-                "last_watched_by_you": False,
-                "last_watched_place": None,
-            }
-        ),
+        "last_watched": _last_watched(conn, key, facts.last_watched_at, lib.film_tmdb_id(conn, key))
+        if kind == "movie"
+        else facts.last_watched_at,
         # Nothing is deleted on a date any more.
         "deletion": None,
         "deletions": [],
@@ -263,8 +241,6 @@ _NO_FACTS: dict[str, Any] = {
     "size_bytes": None,
     "added": None,
     "last_watched": None,
-    "last_watched_by_you": False,
-    "last_watched_place": None,
     "deletion": None,
     "deletions": [],
     "keep": None,
@@ -492,7 +468,7 @@ def card_of(conn: sqlite3.Connection, ref: str, admin: str) -> dict[str, Any] | 
     title = tracked_title(conn, engine, ref) if engine else None
     if engine and title and not ref.startswith("tmdb-"):
         _catch_up(conn, engine, title, ref)
-    facts = facts_of(conn, lib.scanned_library_ids(conn), ref, admin)
+    facts = facts_of(conn, lib.scanned_library_ids(conn), ref)
     if facts is None and not (ref.startswith("tmdb-") and engine_mode() == "on"):
         return None
     out = dict(_NO_FACTS if facts is None else facts)

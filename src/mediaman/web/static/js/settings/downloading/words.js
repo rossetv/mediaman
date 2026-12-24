@@ -569,6 +569,11 @@
   function problem(p, data, opts) {
     var make = Object.prototype.hasOwnProperty.call(PROBLEMS, p.code) ? PROBLEMS[p.code] : unknown;
     var words = make(p, data, opts || {});
+    // NZBGet took the Resume and is paused all the same.
+    if (p.code === 'nzbget_paused' && opts && opts.again) {
+      words.todo = 'NZBGet is still paused. Resume it there; its settings may hold an error.';
+      words.acts = [['visit', 'Open NZBGet', 'primary'], ['check:nzbget', 'Check again', 'ghost']];
+    }
     return Object.assign({
       text: '', todo: '', brief: '', nav: words.title, form: null, acts: [], to: placeOf(p),
       tone: tone(p),

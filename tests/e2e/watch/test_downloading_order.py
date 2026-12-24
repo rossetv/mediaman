@@ -7,6 +7,7 @@ The indexers are made up and answered to the browser in place of the app.
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -276,8 +277,11 @@ def test_the_keyboard_alone_makes_every_move(browser: Any, watch_state: WatchApp
         page.keyboard.press("Enter")
         assert _places(page) == [["Harbor"], ["Beacon"], ["Copper"]]
         expect(undo).to_be_hidden()
-        page.wait_for_timeout(900)
-        assert saved[-1] == [["Harbor"], ["Beacon"], ["Copper"]]
+        order = [["Harbor"], ["Beacon"], ["Copper"]]
+        deadline = time.monotonic() + 30
+        while saved[-1:] != [order] and time.monotonic() < deadline:
+            page.wait_for_timeout(50)
+        assert saved[-1] == order
 
 
 @pytest.mark.parametrize("size", ["360", "laptop"])

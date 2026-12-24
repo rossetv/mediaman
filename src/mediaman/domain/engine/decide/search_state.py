@@ -59,7 +59,7 @@ AT_ONCE = 4
 #: is on its way in, and one is still to go in or to take an old file's place.
 _IMPORT_STANDS_SQL = (
     "g.state = 'importing' AND EXISTS (SELECT 1 FROM engine_import_steps s WHERE s.grab_id = g.id"
-    " AND s.step IN ('planned', 'recorded', 'old_removed')) AND NOT EXISTS (SELECT 1"
+    " AND s.step IN ('planned', 'done')) AND NOT EXISTS (SELECT 1"
     " FROM engine_import_steps s WHERE s.grab_id = g.id AND s.step IN ('transferring', 'verified'))"
 )
 #: How a search ends that found a release only want of room kept out.
@@ -106,8 +106,6 @@ class SearchProgress:
     unanswered: bool = False
     #: The latest grab or reset of failures, from when these searches count; None before any.
     counted_from: datetime | None = None
-    #: What is missing waits its turn behind the title's downloads under way: nothing looks.
-    in_line: bool = False
     #: The outcome is ``ALL_LEFT_OUT``, which ``outcome`` tells as "none_taken".
     all_left_out: bool = False
 
@@ -233,19 +231,6 @@ def mark_in_line(conn: sqlite3.Connection, job_ids: Collection[int]) -> None:
             "UPDATE engine_search_jobs SET outcome = ? WHERE id = ? AND started_at IS NULL"
             " AND finished_at IS NULL",
             [(IN_LINE, job_id) for job_id in job_ids],
-        )
-
-
-def end_wait(conn: sqlite3.Connection, unit: Unit, outcome: str) -> None:
-    """The last search of the unit, which found something that waited for room, ended as *outcome*
-    after all."""
-    with own_transaction(conn):
-        conn.execute(
-            "UPDATE engine_search_jobs SET outcome = ? WHERE outcome = ? AND id = (SELECT MAX(id)"
-            " FROM engine_search_jobs WHERE kind = ? AND title_id = ? AND season_number IS ?"
-            # A copy a person chose, kept beside the searches, never ran.
-            " AND started_at IS NOT NULL AND finished_at IS NOT NULL)",
-            (outcome, NO_SPACE, unit.kind, unit.title_id, _season_param(unit)),
         )
 
 
@@ -810,6 +795,5 @@ def progress_of_jobs(
         unnamed_packs=last == UNNAMED_PACKS,
         unanswered=last in (UNAVAILABLE, "not_fetched"),
         counted_from=start,
-        in_line=in_line,
         all_left_out=all_left_out,
     )

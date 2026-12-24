@@ -14,9 +14,6 @@
  * whether a page is on its way, and check(), for a view the loader cannot see
  * moving.
  *
- * MMWatch.rowsLoad.add(viewport, card) takes in a card that came some other way,
- * so that no page brings its title again; false when the row holds it already.
- *
  * Cards laid out otherwise than in a sideways strip come with opts.view:
  *   scroller        the node that holds the cards
  *   near()          whether the last card is near the screen
@@ -358,13 +355,7 @@
         if (state === 'idle') load();
         return state === 'loading';
       },
-      check: schedule,
-      add: function (card) {
-        if (!isNew(card)) return false;
-        cards.add(card);
-        awake.add(card);
-        return true;
-      }
+      check: schedule
     };
     rows.set(viewport, row);
     settle(next === null ? 'done' : 'idle');
@@ -378,10 +369,5 @@
     if (row) row.forward();
   }
 
-  function add(viewport, card) {
-    var row = rows.get(viewport);
-    return !row || row.add(card);
-  }
-
-  window.MMWatch.rowsLoad = { start: start, forward: forward, add: add, keyOf: keyOf, onlyNew: onlyNew, unload: unload, reload: reload };
+  window.MMWatch.rowsLoad = { start: start, forward: forward, keyOf: keyOf, onlyNew: onlyNew, unload: unload, reload: reload };
 })();

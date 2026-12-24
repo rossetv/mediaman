@@ -771,8 +771,8 @@
   }
 
   /* A title page's mark changes as it is pressed, and with it what it covers there: a season its
-     episodes, a show all of it, each a moment after the one before, and the episodes' rows and the
-     seasons' pills beside them. Returns what puts them back. */
+     episodes, a show all of it, each a moment after the one before, and the episodes' rows beside
+     them. Returns what puts them back. */
   var FILL_STEP_MS = 28;
   var FILL_STEPS = 12;
 
@@ -782,9 +782,6 @@
     var covers = /^season\//.test(mark) ? button.closest('.ttl__season') : /^show\//.test(mark) ? button.closest('.ttl') : null;
     var all = [button].concat(covers ? toArray(covers.querySelectorAll('.mk')).filter(function (b) { return b !== button; }) : []);
     var was = all.map(function (b) { return b.getAttribute('aria-pressed') === 'true'; });
-    // By season: the pills may be drawn anew before the answer comes.
-    var pillsWere = {};
-    core.pillsOf(button).forEach(function (p) { pillsWere[p.getAttribute('data-season')] = !!p.querySelector('.watch-pill__mark'); });
     function rows() {
       all.forEach(function (b) {
         var row = b.classList.contains('mk-ep') && b.closest('.watch-eprow');
@@ -796,7 +793,6 @@
       setToggle(b, watched);
     });
     rows();
-    core.pillsOf(button).forEach(function (p) { core.pillWatched(p, watched); });
     // A delay left on a mark kept by the next draw would hold back a later change of it.
     setTimeout(function () { all.forEach(function (b) { b.style.removeProperty('--delay'); }); }, FILL_STEPS * FILL_STEP_MS + 400);
     return function () {
@@ -806,10 +802,6 @@
         setToggle(b, was[i]);
       });
       rows();
-      core.pillsOf(button).forEach(function (p) {
-        var before = pillsWere[p.getAttribute('data-season')];
-        if (before !== undefined) core.pillWatched(p, before);
-      });
     };
   }
 
@@ -1245,5 +1237,5 @@
     }
   });
 
-  window.MMWatch.marks = { paint: paint, adopt: adopt, continues: continues, showInRow: showInRow, canRate: canRate, likeRef: likeRef };
+  window.MMWatch.marks = { paint: paint, adopt: adopt, continues: continues, canRate: canRate, likeRef: likeRef };
 })();

@@ -16,7 +16,6 @@
 
   var MM = window.MM, setup = MM.setup, ui = setup.ui, esc = ui.esc, el = MM.dom.el;
   var ORDER = ['plex', 'tmdb', 'library', 'nzbget', 'indexer', 'email', 'address', 'delete'];
-  var CONNECTED = ['plex', 'tmdb', 'nzbget', 'indexer'];
   var CARDS = [['left', 'Before you can download'], ['on', 'Connected'], ['more', 'When you like']];
   var ACT = { plex: 'Connect', tmdb: 'Connect', library: 'Open', nzbget: 'Connect', indexer: 'Add', email: 'Set up', address: 'Set up', delete: 'Show how' };
   var NO_ANSWER = 'mediaman didn’t answer. Try again.';

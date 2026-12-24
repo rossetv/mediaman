@@ -50,7 +50,6 @@
   var ENDS = {
     waiting: { title: 'No other copy yet', line: 'No copy that plays here is available yet. Nothing was removed.', lineDolby: 'No copy without Dolby Vision is available yet. Nothing was removed.', note: 'mediaman checks again daily and swaps it in when one appears.' },
     retry: { title: 'Couldn’t finish getting a copy', line: 'mediaman found a copy but couldn’t finish. The file you have is untouched.', note: 'mediaman tries again daily.', says: true },
-    limit: { title: 'Swapped as often as allowed', line: 'This title has had its copy swapped as many times as mediaman allows. Nothing changed.' },
     not_in_arr: { title: 'This can’t be swapped', line: 'mediaman has nowhere to get another copy of this title from. Nothing changed.', says: true },
   };
   var NOT_EITHER = 'The new copy didn’t play here either.';
@@ -104,7 +103,7 @@
       var changed = data.reason && !/^The new copy is in\.?$/.test(data.reason);
       v.line = changed ? data.reason : 'The new copy is in.';
       v.short = 'The new copy is in';
-    } else if (v.name === 'limit' || v.name === 'waiting') {
+    } else if (v.name === 'waiting') {
       v.line = POOR.none;
       v.short = 'There’s no other copy right now';
     } else v.short = v.name === 'retry' ? 'It couldn’t finish. It tries again daily' : v.title;
@@ -136,8 +135,7 @@
       if (!heard) { heard = true; old = Boolean(o.failed) && data.step === 'done'; }
       else if (data.step && data.step !== 'done') old = false;
       if (data.step !== 'done' || !(old || quiet && oldAtPress)) return data;
-      // The copy that did not play is the last the title may have where the server says so.
-      return data.spent ? { step: 'limit' } : { step: null, reason: data.reason, again: true };
+      return { step: null, reason: data.reason, again: true };
     }
 
     function emit(data, error) {

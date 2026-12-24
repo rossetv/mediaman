@@ -3,21 +3,18 @@ node run gives every scenario's outcome."""
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "watch_preview_back_harness.js"
 
 
 @pytest.fixture(scope="module")
 def out() -> dict:
-    result = run_node(HARNESS)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    return run_harness(HARNESS)
 
 
 def test_a_preview_opened_by_a_finger_takes_one_history_entry(out) -> None:

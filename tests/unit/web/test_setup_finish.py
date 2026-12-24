@@ -17,7 +17,6 @@ from mediaman.domain.setup import adopt_run, code, guard
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes import setup as setup_routes
 from mediaman.web.routes import setup_import
-from mediaman.web.routes.auth import _limiter
 from tests.helpers.factories import insert_settings
 from tests.unit.domain.setup import test_adopt_run as plex_fakes
 
@@ -26,7 +25,6 @@ FIXTURES = json.loads(
 )
 _HOME = ("10.0.0.5", 50000)
 _BASE = "http://10.0.0.2:8282"
-_HTTPS = "https://10.0.0.2:8282"
 
 
 @pytest.fixture(autouse=True)
@@ -99,16 +97,6 @@ def test_only_an_admin_is_told_more_than_whether_an_account_can_be_made(client_f
     for name, made_up in FIXTURES["state"].items():
         if made_up.get("admin"):
             assert set(made_up) | {"source"} == set(told), name
-
-
-# An install already in use
-
-
-def _sign_in(client, username):
-    _limiter.reset()
-    return client.post(
-        "/login", data={"username": username, "password": "password1234"}, follow_redirects=False
-    ).headers["location"]
 
 
 # The setup code

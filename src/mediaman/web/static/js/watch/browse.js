@@ -37,8 +37,6 @@
   var REC_TITLE = 'Recommended for you';
   var PICKS_MOST = 100; // the newest picks the grid shows, as the server does
   var DISCOVER_ROWS = [['trending', 'Trending this week']];
-  // Rows no longer on the page whose grids an old address still opens.
-  var DISCOVER_GRIDS = DISCOVER_ROWS.concat([['popular_movies', 'Popular movies'], ['popular_tv', 'Popular TV']]);
   var REF_RE = /^(movie|show)-[0-9]{1,18}$|^tmdb-(movie|tv)-[0-9]{1,10}$|^(rec|pick)-[0-9]{1,10}$/;
   var PICK_RE = /^(rec|pick)-[0-9]{1,10}$/;
   var GRID_PAGE = 60;
@@ -364,7 +362,7 @@
   }
 
   watch.expand.source('recent', libraryGrid);
-  DISCOVER_GRIDS.forEach(function (r) { watch.expand.source(r[0], discoverGrid); });
+  DISCOVER_ROWS.forEach(function (r) { watch.expand.source(r[0], discoverGrid); });
 
   /* ── Recommended for you ── */
 

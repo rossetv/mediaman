@@ -3,20 +3,17 @@ fake clock."""
 
 from __future__ import annotations
 
-import json
 import re
+from functools import partial
 from pathlib import Path
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "watch_preview_harness.js"
 CSS = Path(__file__).resolve().parents[3] / "src/mediaman/web/static/css/_watch_preview.css"
 
 
-def _run(scenario: str):
-    result = run_node(HARNESS, scenario)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS)
 
 
 def test_passing_over_many_cards_asks_nothing_and_opens_nothing() -> None:
@@ -555,8 +552,8 @@ def test_a_card_a_view_puts_under_a_mouse_at_rest_opens_nothing_until_it_moves()
 
 def test_a_card_of_a_season_that_is_not_leaving_offers_no_keep_of_another() -> None:
     out = _run("seasonsLeaving")
-    assert out["onAnother"] == [None, None, None, None]
-    assert out["keptSeason"] == [None, None, None, None]
+    assert out["onAnother"] == [None, None]
+    assert out["keptSeason"] == [None, None]
 
 
 def test_a_preview_stays_under_the_header_of_an_open_grid() -> None:

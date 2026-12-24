@@ -549,10 +549,12 @@ class TestPostersOfAList:
     def test_a_full_queue_skips_the_lookups_and_gives_its_places_back(self, cache, monkeypatch):
         monkeypatch.setattr(_discover, "_POSTER_QUEUE", threading.BoundedSemaphore(1))
         gate = threading.Event()
+        started = threading.Event()
         asked = []
 
         def details(media_type, tmdb_id):
             asked.append(tmdb_id)
+            started.set()
             gate.wait(5)
             return {"id": tmdb_id, "title": "T", "poster_path": "/p.jpg"}
 
@@ -560,6 +562,7 @@ class TestPostersOfAList:
         items = [{"id": n, "title": "T"} for n in (1, 2, 3)]
         try:
             catalog.similar(self._client(items, details), "movie", 7)
+            assert started.wait(5)
             assert asked == [1]
         finally:
             gate.set()

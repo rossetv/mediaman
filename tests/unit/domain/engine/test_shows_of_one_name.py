@@ -19,6 +19,7 @@ from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.decide.whose import Show, Told
 from mediaman.domain.engine.importing.run import Folder, Importer, Result
+from mediaman.domain.engine.importing.transfer import transfer
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService
@@ -658,6 +659,31 @@ def test_a_file_named_for_two_episodes_is_imported_as_both(world):
     assert done.result is Result.IMPORTED
 
 
+@pytest.mark.parametrize("came", [False, True], ids=["both there before", "one came meanwhile"])
+def test_a_file_of_two_episodes_replaces_only_the_files_it_was_weighed_against(world, came):
+    world.add_newer()
+    folder = world.folder(world.old)
+    for n, name in enumerate(("old 1.mkv", "old 2.mkv")):
+        world.file(world.old, [world.eps[n]], RIGHT_SILENT, name=name, quality="WEBDL-1080p")
+
+    def move(src, dest, **kw):
+        if came:
+            (folder / "third.mkv").write_bytes(b"what came")
+            later = (NOW + timedelta(minutes=1)).isoformat()
+            store.add_episode_file(world.conn, world.eps[1], "third.mkv", later)
+        return transfer(src, dest, **kw)
+
+    release = "Harbour.Lights.2005.S01E01E02.2160p.WEB-GRP"
+    done, _ = world.download(
+        release, f"{release}.mkv", episodes=world.eps[:2], minutes=46, there=23, origin="upgrade",
+        picked=True, move=move,
+    )  # fmt: skip
+
+    assert done.result is (Result.HELD if came else Result.IMPORTED)
+    there = {p.name for p in folder.iterdir() if p.is_file()}
+    assert there >= {"old 1.mkv", "third.mkv"} if came else not there & {"old 1.mkv", "old 2.mkv"}
+
+
 # --- Files the library has already --------------------------------------------
 
 
@@ -796,7 +822,7 @@ def test_an_import_cut_short_as_its_file_was_recorded_goes_on(world, monkeypatch
     advance = state.advance_import_step
 
     def stops(conn, step_id, step, *args, **kw):
-        if step == "recorded":
+        if step == "done":
             raise KeyboardInterrupt
         return advance(conn, step_id, step, *args, **kw)
 

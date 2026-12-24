@@ -850,5 +850,47 @@
     };
   }
 
-  MM.tracks = { create: create, said: said, describe: describe, nameIn: nameIn, langWords: langWords, fadeEnds: fadeEnds };
+  /* Cuts in a seek bar for chapters stay at least this many pixels apart, and from its ends; a
+     chapter this near the edge of an intro or the credits is cut on that edge. */
+  var GAP_APART_PX = 8;
+
+  /* Draws into *marks*, over a seek bar *width* pixels wide and *d* seconds long, the intro and
+     credits bands, and cuts the bar where the chapters begin. A band that ends within *flush*
+     pixels of an end of the bar is marked as reaching it. */
+
+  function seekMarks(marks, markers, chapters, d, width, flush) {
+    marks.textContent = '';
+    if (!(d > 0)) return;
+    var px = function (s) { return (s / d) * width; };
+    var edges = [];
+    markers.forEach(function (m) {
+      var band = document.createElement('span');
+      band.className = 'player-band' + (px(m.start_s) < flush ? ' is-first' : '') + (px(d - m.end_s) < flush ? ' is-last' : '');
+      band.style.left = (m.start_s / d) * 100 + '%';
+      if (m.end_s) band.style.width = ((m.end_s - m.start_s) / d) * 100 + '%';
+      marks.appendChild(band);
+      edges.push(px(m.start_s), px(m.end_s));
+    });
+    var last = 0;
+    var mask = '#000 0';
+    chapters.forEach(function (c) {
+      var at = px(c.start_s);
+      var x = at;
+      var near = GAP_APART_PX;
+      edges.forEach(function (e) {
+        if (Math.abs(e - at) >= near) return;
+        near = Math.abs(e - at);
+        x = e;
+      });
+      if (x - last < GAP_APART_PX || width - x < GAP_APART_PX) return;
+      last = x;
+      mask += ', #000 ' + (x - 1).toFixed(1) + 'px, transparent ' + (x - 1).toFixed(1) + 'px ' + (x + 1).toFixed(1) + 'px, #000 ' + (x + 1).toFixed(1) + 'px';
+    });
+    /* Cut out of each layer of the bar, so that what is behind shows through on both sides of the thumb. */
+    var track = marks.parentNode;
+    track.style.setProperty('--cuts', last ? 'linear-gradient(90deg, ' + mask + ')' : 'none');
+    track.style.setProperty('--seek-w', width + 'px');
+  }
+
+  MM.tracks = { seekMarks: seekMarks, create: create, said: said, describe: describe, nameIn: nameIn, langWords: langWords, fadeEnds: fadeEnds };
 })(window);

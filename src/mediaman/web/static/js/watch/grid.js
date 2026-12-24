@@ -71,9 +71,6 @@
     });
   }
 
-  function plainClick(e) {
-    return !(e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey);
-  }
 
   function animate(node, frames, opts) {
     return node.animate(frames, Object.assign({ easing: core.token('--ease-out', 'ease-out') }, opts));
@@ -586,7 +583,7 @@
     });
     all.addEventListener('click', function (e) {
       var chip = e.target.closest && e.target.closest('[data-grid-filter]');
-      if (chip && plainClick(e) && now && now.opts.filter) {
+      if (chip && core.plainClick(e) && now && now.opts.filter) {
         e.preventDefault();
         var id = chip.getAttribute('data-grid-filter');
         // The link of an empty filter goes with it.
@@ -597,7 +594,7 @@
         return;
       }
       var link = e.target.closest && e.target.closest('.watch-all__back, [data-grid-back]');
-      if (!link || !plainClick(e) || !now) return;
+      if (!link || !core.plainClick(e) || !now) return;
       e.preventDefault();
       now.opts.back();
     });
@@ -747,13 +744,6 @@
 
   function filterNow() {
     return now.opts.filter && now.opts.filter.options.filter(function (o) { return o.id === now.filter; })[0];
-  }
-
-  /* What to choose from, once it is known. */
-  function setSort(sort) {
-    now.opts.sort = sort;
-    now.value = sort.value;
-    drawHead();
   }
 
   /* The order a filter always comes in, whatever is chosen (sort.fixed, by filter), or none. */
@@ -1541,7 +1531,6 @@
     rest: function () { settle(); },
     shows: function (id) { return now && now.opts.id === id && !(move && move.to === 'rows') ? { sort: now.value, filter: now.filter } : null; },
     setTotal: function (n) { if (now) setTotal(n); },
-    setSort: function (sort) { if (now) setSort(sort); },
     isOpen: function () { return !!now && !(move && move.to === 'rows'); },
     moving: function () { return !!move; }
   };

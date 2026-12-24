@@ -11,7 +11,6 @@ from tests.unit.web._css import _within, contrast, px, rgb, rules, style, text, 
 
 TV = "tv.css"
 REDUCED = "(prefers-reduced-motion: reduce)"
-BLACK = (0.0, 0.0, 0.0)
 
 
 def _brightest_page() -> tuple[float, ...]:

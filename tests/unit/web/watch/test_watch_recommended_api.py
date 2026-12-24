@@ -313,7 +313,6 @@ class TestCards:
 
         (item,) = _get(viewer)["items"]
 
-        assert item["rec_id"] is None
         assert item["ref"] == f"pick-{rec_id}"
         assert item["reason"] == "Because you like quiet sci-fi"
         assert item["kind"] == "movie"

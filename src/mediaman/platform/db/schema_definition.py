@@ -425,7 +425,6 @@ CREATE TABLE IF NOT EXISTS scheduled_actions (
     action TEXT NOT NULL,
     scheduled_at TEXT NOT NULL,
     execute_at TEXT,
-    -- token is NULL once the row carries its token_hash; lookups read token_hash.
     token TEXT UNIQUE,
     token_used INTEGER NOT NULL DEFAULT 0,
     snoozed_at TEXT,
@@ -433,7 +432,6 @@ CREATE TABLE IF NOT EXISTS scheduled_actions (
     notified INTEGER NOT NULL DEFAULT 0,
     is_reentry INTEGER NOT NULL DEFAULT 0,
     delete_status TEXT NOT NULL DEFAULT 'pending',
-    token_hash TEXT,
     -- JSON {"paths": [...], "bytes": n}: what earlier passes of this deletion removed.
     removed_files TEXT
 );
@@ -874,11 +872,9 @@ CREATE TABLE IF NOT EXISTS download_notifications (
     username TEXT,
     -- When the "still looking" mail was claimed for the row; it goes once.
     looking_sent_at TEXT,
-    -- When auto-abandon gave the title up, closing the row; the seasons it gave up, as JSON;
-    -- when the "couldn't find it" mail was claimed.
+    -- When auto-abandon gave the title up, closing the row; the seasons it gave up, as JSON.
     gave_up_at TEXT,
     gave_up_seasons TEXT,
-    gave_up_sent_at TEXT,
     -- Of a note whose ask the engine may not have taken: the seasons asked, as JSON, null for all.
     unread_ask TEXT,
     -- When the "ready" mail was written down as sent, just before it went; it goes once.
@@ -944,11 +940,6 @@ CREATE TABLE IF NOT EXISTS arr_id_map (
     arr_id INTEGER NOT NULL,
     engine_id INTEGER NOT NULL,
     PRIMARY KEY (service, arr_kind, arr_id)
-);
-
-CREATE TABLE IF NOT EXISTS keep_tokens_used (
-    token_hash TEXT PRIMARY KEY,
-    used_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS used_download_tokens (
@@ -1068,7 +1059,6 @@ CREATE TABLE IF NOT EXISTS eviction_meta (
 
 CREATE INDEX IF NOT EXISTS idx_scheduled_actions_media ON scheduled_actions(media_item_id);
 CREATE INDEX IF NOT EXISTS idx_scheduled_actions_execute ON scheduled_actions(execute_at);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_scheduled_actions_token_hash ON scheduled_actions(token_hash) WHERE token_hash IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_scheduled_actions_unique_active_deletion ON scheduled_actions(media_item_id) WHERE action='scheduled_deletion' AND token_used=0 AND (delete_status IS NULL OR delete_status='pending');
 -- === Claude (MCP) connections: an OAuth authorisation server for public clients ===
 -- Every token and code is stored only as its SHA-256 hash.

@@ -339,7 +339,7 @@ def shape_display_rows(
 # rationale: a repository may return ``list[dict]`` at a documented
 # template-feeding boundary. All titles puts these display-ready dicts on its cards and the
 # Claude connector reads them; the keys are display-shaped
-# (``type_label``, ``protection_label``, ...) and a dataclass would add ceremony
+# (``protection_label``, ...) and a dataclass would add ceremony
 # without removing that coupling.
 def fetch_library(
     conn: sqlite3.Connection,

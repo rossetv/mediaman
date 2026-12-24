@@ -202,7 +202,7 @@ def _notes(conn, library, noted):
     )
 
 
-@pytest.mark.parametrize("noted", ["empty", "said_unmarked"])
+@pytest.mark.parametrize("noted", ["empty", "unmarked"])
 def test_a_folder_never_used_before_is_taken_when_it_is_named_and_no_other_is(conn, library, noted):
     _notes(conn, library, noted)
     films = library.with_name("films")

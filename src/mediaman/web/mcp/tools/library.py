@@ -15,7 +15,7 @@ from pydantic import Field
 from mediaman.domain.auth.oauth import store
 from mediaman.domain.auth.reauth import reauth_window_seconds
 from mediaman.domain.eviction.kept import a_keep_could_reach
-from mediaman.domain.library import browse, personal
+from mediaman.domain.library import browse
 from mediaman.domain.media_actions import deletion
 from mediaman.domain.media_actions import requests as media_requests
 from mediaman.domain.media_actions.deletion import DeletePlan, DeleteRefused
@@ -29,7 +29,7 @@ from mediaman.web.mcp.registry import ok, plural, refusal, tool
 from mediaman.web.mcp.tools import _shared
 from mediaman.web.middleware.rate_limit import refusal as wait_words
 from mediaman.web.repository.kept import KeepRow, fetch_keep, fetch_seasons_for_show
-from mediaman.web.repository.library_query import VALID_SORTS, VALID_TYPES
+from mediaman.web.repository.library_query import VALID_SORTS, VALID_TYPES, fetch_library
 from mediaman.web.routes._ids import ID_MAX, TMDB_ID_MAX
 from mediaman.web.routes.library_api import _KEEP_LIMITER
 from mediaman.web.routes.library_api.delete import _DELETE_LIMITER
@@ -195,7 +195,6 @@ def library_list(
     (dates such as 2024-01-31), q for words in the name. sort is one of added_desc, added_asc,
     name_asc, name_desc, size_desc, size_asc, watched_desc, watched_asc. Each title carries the
     item id that keep and delete take; for a show, item ids are those of its seasons."""
-    caller = current_caller()
     if sort not in VALID_SORTS:
         return refusal(f"sort must be one of {', '.join(sorted(VALID_SORTS))}.")
     if kind is not None and kind not in VALID_TYPES:
@@ -206,24 +205,20 @@ def library_list(
         return refusal(str(exc))
     per_page = max(1, min(per_page, 100))
     conn = get_db()
-    try:
-        rows, total = personal.admin_library(
-            conn,
-            role=caller.role,
-            q=q,
-            kind=kind or "",
-            year_from=year_from,
-            year_to=year_to,
-            min_bytes=None if min_gb is None else int(min_gb * 1024**3),
-            max_bytes=None if max_gb is None else int(max_gb * 1024**3),
-            added_after=after,
-            added_before=before,
-            sort=sort,
-            page=max(1, page),
-            per_page=per_page,
-        )
-    except personal.NotAllowed:
-        return refusal()
+    rows, total = fetch_library(
+        conn,
+        q=q,
+        media_type=kind or "",
+        sort=sort,
+        page=max(1, page),
+        per_page=per_page,
+        year_from=year_from,
+        year_to=year_to,
+        min_bytes=None if min_gb is None else int(min_gb * 1024**3),
+        max_bytes=None if max_gb is None else int(max_gb * 1024**3),
+        added_after=after,
+        added_before=before,
+    )
     years = _years(conn, [str(r["id"]) for r in rows])
     items: list[dict[str, Any]] = []
     could_reach = a_keep_could_reach(conn)

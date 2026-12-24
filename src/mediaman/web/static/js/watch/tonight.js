@@ -53,7 +53,7 @@
     var list = out.appendChild(el('div'));
     var foot = out.appendChild(el('div', 'tn__foot'));
     var told = foot.appendChild(el('span'));
-    var more = opts.option(button('txt', ''), 'tonight-more');
+    var more = opts.option(core.button('txt', ''), 'tonight-more');
     foot.appendChild(more);
     foot.hidden = true;
     var away = out.appendChild(el('div')); // the titles the library does not have
@@ -65,7 +65,7 @@
     var next = null; // how far the other titles are, or null: there are none
 
     var times = TIMES.map(function (t, i) {
-      var b = opts.option(button('', t.name), 'tonight-' + i);
+      var b = opts.option(core.button('', t.name), 'tonight-' + i);
       if (t.short) b.setAttribute('data-short', t.short);
       b.setAttribute('aria-checked', 'false');
       b.addEventListener('click', function () { choose(i, 0); });
@@ -83,7 +83,7 @@
     }
     more.addEventListener('click', function () { if (next !== null) choose(at, next); });
     // After the times, so the first arrow down lands on a time; its place is beside the title.
-    var close = head.appendChild(opts.option(button('tn__x', ''), 'tonight-hide'));
+    var close = head.appendChild(opts.option(core.button('tn__x', ''), 'tonight-hide'));
     close.setAttribute('aria-label', 'Hide this');
     close.appendChild(MM.dom.icon('i-xmark'));
     close.addEventListener('click', hide);
@@ -92,7 +92,7 @@
     var box = folding(node);
     var note = el('div', 'tn-note');
     note.appendChild(el('span', '', 'Tonight is hidden'));
-    var undo = note.appendChild(opts.option(button('txt', 'Undo'), 'tonight-undo'));
+    var undo = note.appendChild(opts.option(core.button('txt', 'Undo'), 'tonight-undo'));
     undo.setAttribute('aria-label', 'Undo: show Tonight again');
     undo.addEventListener('click', show);
     var noteBox = folding(note);
@@ -152,11 +152,6 @@
       opts.say('Tonight is back');
     }
 
-    function button(className, text) {
-      var b = el('button', className, text);
-      b.type = 'button';
-      return b;
-    }
 
     function choose(i, from) {
       var mine = ++turn;
@@ -281,7 +276,7 @@
       var p = el('p', 'tn__none', text);
       if (label) {
         p.appendChild(el('br'));
-        var b = opts.option(button('chip', label), 'tonight-way');
+        var b = opts.option(core.button('chip', label), 'tonight-way');
         b.addEventListener('click', act);
         p.appendChild(b);
       }

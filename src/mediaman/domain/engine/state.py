@@ -48,7 +48,7 @@ _BLOCKS_SQL = (
     f"(title_id = ? OR (COALESCE(reason, '') NOT LIKE '{OTHER_SHOW}%'"
     f" AND COALESCE(reason, '') NOT LIKE '{MAYBE_OTHER_SHOW}%'))"
 )
-IMPORT_STEPS = ("planned", "transferring", "verified", "recorded", "old_removed", "done")
+IMPORT_STEPS = ("planned", "transferring", "verified", "done")
 IMPORT_FAILED = "failed"
 # 'sending' is a scan claimed by the sender; a new request then plans a fresh scan.
 # A claim left by a crash goes back to 'planned'.
@@ -1086,8 +1086,7 @@ def _count_failure(
         "INSERT INTO engine_wanted_attempts (kind, title_id, season_number, failures,"
         " last_search_at) VALUES (?, ?, ?, 1, ?)"
         " ON CONFLICT (kind, title_id, season_number) DO UPDATE SET"
-        " failures = failures + 1, last_search_at = excluded.last_search_at,"
-        " next_search_at = NULL",
+        " failures = failures + 1, last_search_at = excluded.last_search_at",
         (kind, title_id, season_number, now),
     )
     if before is not None and before[0]:
@@ -1172,7 +1171,7 @@ def reset_attempts(
 RESET_ATTEMPTS_SQL = (
     "INSERT INTO engine_wanted_attempts (kind, title_id, season_number, failures, reset_at)"
     " VALUES (?, ?, ?, 0, ?) ON CONFLICT (kind, title_id, season_number) DO UPDATE SET"
-    " failures = 0, gave_up_at = NULL, next_search_at = NULL, reset_at = excluded.reset_at"
+    " failures = 0, gave_up_at = NULL, reset_at = excluded.reset_at"
 )
 
 

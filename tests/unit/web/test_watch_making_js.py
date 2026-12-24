@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import json
 import re
-import subprocess
 from pathlib import Path
 from typing import Any
 
 import pytest
+
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "watch_making_harness.js"
 CSS = Path(__file__).resolve().parents[3] / "src/mediaman/web/static/css/_watch_making.css"
@@ -16,9 +16,7 @@ CSS = Path(__file__).resolve().parents[3] / "src/mediaman/web/static/css/_watch_
 
 @pytest.fixture(scope="module")
 def out() -> dict[str, Any]:
-    result = subprocess.run(["node", str(HARNESS)], capture_output=True, text=True, check=False)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    return run_harness(HARNESS)
 
 
 def test_the_lines_are_many_and_each_is_there_once_and_fits_two_lines_of_a_phone(
