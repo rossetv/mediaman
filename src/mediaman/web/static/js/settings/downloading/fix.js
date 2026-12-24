@@ -3,14 +3,11 @@
  * there: a key, a password, an address or a folder.
  *
  *   D.fix(spec) → the <form>, ready to put in the card
- *   spec = {id, field: 'secret'|'url'|'path', label, value, help, submit, scheme, check, send}
+ *   spec = {id, field: 'secret'|'url'|'path', label, value, help, submit, scheme, send}
  *
  * send(value) returns a Promise: of nothing once accepted, which clears the field, or of the
  * words for why not, which keeps what was typed. A rejection is said the same way, except a
- * password box that was closed. check(value) returns such words before anything is sent.
- *
- *   D.fix.split(address, whole) → {base_url, api_path, api_key} of a pasted API address, or
- *   null for an address to keep as it is; with `whole` any path is taken apart.
+ * password box that was closed.
  *
  * Load after core.js; connect.js, which reads addresses, is used once a field is sent.
  */
@@ -22,12 +19,10 @@
 
   var esc = D.esc;
 
-  function split(address, whole) { return MM.settings.downloadingConnect.split(address, whole); }
-
   var CHECKS = {
     url: function (value) {
       // A pasted API address is taken apart as it is sent, its query with it.
-      var parts = split(value);
+      var parts = MM.settings.downloadingConnect.split(value);
       return MM.settings.downloadingConnect.badUrl(parts ? parts.base_url : value);
     },
     secret: function (value) { return value ? '' : 'It’s empty. Type or paste it here.'; },
@@ -105,7 +100,7 @@
       // Here too: what was carried over into the field has had no change of its own.
       addScheme();
       var value = input.value.trim();
-      var why = (spec.check || CHECKS[spec.field])(value);
+      var why = CHECKS[spec.field](value);
       if (why) { say(why); return; }
       unsay();
       wait(true);
@@ -122,6 +117,5 @@
     return form;
   }
 
-  fix.split = split;
   D.fix = fix;
 })();

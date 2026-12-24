@@ -20,6 +20,7 @@
   'use strict';
 
   var TV = window.TV = window.TV || {};
+  var element = TV.element;
   var REST_MS = 600;       // typing at rest this long looks beyond the library too
   var FAR_MIN = 3;         // and only for a query of so many characters
   var ASK_EVERY_MS = 1500; // an AI answer in the making is asked after again
@@ -57,12 +58,6 @@
   var missed = 0;          // how many times in a row it has not come since
   var missedAt = 0;        // the status of the last time: 0 where nothing answered
 
-  function element(tag, className, text) {
-    var node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text) node.textContent = text;
-    return node;
-  }
   function move(node, how) { node.style.webkitTransform = node.style.transform = how; }
   function within(node, box) { return Boolean(node) && box.contains(node); }
   function known(n) { return typeof n === 'number' && isFinite(n); }

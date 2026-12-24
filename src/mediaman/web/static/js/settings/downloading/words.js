@@ -3,7 +3,7 @@
  * gives: a problem's, a row's state. Text only, no page and no request,
  * so another page can load it alone. A code it does not know shows the server's own words.
  *
- *   W.problem(p, data, {again})  → {title, text, todo, brief, nav, short, tone, lead: [tone, word],
+ *   W.problem(p, data, {again})  → {title, text, todo, brief, nav, tone, lead: [tone, word],
  *                                   form, acts: [[verb:arg, label, look]], to}
  *   W.tone(p)                    → the colour of a problem wherever it shows
  *   W.indexerLine(indexer, data), W.nzbgetLine(data), W.libraryLine(library, data) → [tone, text]
@@ -167,7 +167,6 @@
     var sound = ['ok', 'new', 'indexer_expiring', 'indexer_expired'].indexOf(it.row.state) !== -1;
     return {
       title: it.name + ' ' + words.charAt(0).toLowerCase() + words.slice(1),
-      short: words,
       nav: days < 0 ? 'An indexer has run out' : 'An indexer runs out soon',
       text: days < 0 ? (sound ? 'It still answers, but may stop at any time. ' : 'It may stop at any time. ') +
         'Renew it on their site first.'
@@ -329,13 +328,13 @@
       // A bare 401 or 403 comes from a wrong address as well as from a wrong key.
       return alone(it.name + ' refuses your key', p.worked ? 'It took this key before. The key was probably changed there.'
         : 'Check the address, and copy the whole key.',
-        { short: 'Refuses your key', form: keyForm(p, data, 'New API key') });
+        { form: keyForm(p, data, 'New API key') });
     },
     indexer_key_unreadable: function (p, data) {
       var it = idx(p, data);
       return alone(it.name + ' needs its key again',
         it.row.has_key === false ? 'No key is saved for it.' : 'mediaman can no longer open the one it saved.',
-        { short: 'Needs its key again', form: keyForm(p, data, 'API key') });
+        { form: keyForm(p, data, 'API key') });
     },
     indexer_address: function (p, data) {
       var it = idx(p, data);
@@ -571,7 +570,7 @@
     var make = Object.prototype.hasOwnProperty.call(PROBLEMS, p.code) ? PROBLEMS[p.code] : unknown;
     var words = make(p, data, opts || {});
     return Object.assign({
-      text: '', todo: '', brief: '', short: '', nav: words.title, form: null, acts: [], to: placeOf(p),
+      text: '', todo: '', brief: '', nav: words.title, form: null, acts: [], to: placeOf(p),
       tone: tone(p),
       lead: lead(p, data)
     }, words);
@@ -606,14 +605,14 @@
     if (state === 'indexer_key') return [its, 'Refuses your key'];
     if (state === 'indexer_key_unreadable') return [its, 'Needs its key again'];
     if (state === 'indexer_address') {
-      return p.what === 'refused' ? [its, 'mediaman may not connect to it', 'Blocked address']
-        : [its, p.what === 'path' ? 'Nothing at this address' : 'No site at this address', 'Wrong address'];
+      return p.what === 'refused' ? [its, 'mediaman may not connect to it']
+        : [its, p.what === 'path' ? 'Nothing at this address' : 'No site at this address'];
     }
     if (state === 'indexer_never') return [its, ownTrouble(p) ? 'Has trouble of its own' : 'Has never answered'];
     if (state === 'indexer_down') return [its, 'Not answering' + (until ? '. Next try at ' + clock(until) : '')];
     if (state === 'indexer_fault') return [its, 'Isn’t working'];
     // What keeps it from being asked is said before how long it is paid for.
-    if (state === 'indexer_limited') return [its, 'At its limit' + (until ? ' until ' + clock(until) : ''), 'At its limit'];
+    if (state === 'indexer_limited') return [its, 'At its limit' + (until ? ' until ' + clock(until) : '')];
     if (state === 'indexer_used_up') return [its, 'Used up for today' + (until ? ', goes on ' + at(until, data.now) : '')];
     if (soon(row.expires_in)) return ['care', ranOut(row.expires_in)];
     if (state === 'new' || (state === 'ok' && !row.searched_at)) return ['ok', 'Not searched yet'];
@@ -636,9 +635,6 @@
       return ['bad', 'Not answering' + (down && down.since ? ' since ' + since(down.since, data.now) : '')];
     }
     if (state === 'nzbget_news_unproven') return ['care', 'Not proven yet'];
-    // What a tile has no room to say in full.
-    var brief = { nzbget_news_server: 'News server fails', nzbget_address: 'Wrong address',
-      nzbget_password_unreadable: 'Needs password' }[state];
     var words = {
       nzbget_never: 'Has never answered', nzbget_address: 'mediaman can’t reach this address',
       nzbget_login: 'Refuses the login', nzbget_paused: 'Paused',
@@ -646,7 +642,7 @@
       nzbget_no_news: 'Has no news server yet',
       nzbget_news_server: 'Gets nothing from its news server'
     }[state];
-    return ['bad', words || saidBy(data, state, 'nzbget'), brief];
+    return ['bad', words || saidBy(data, state, 'nzbget')];
   }
 
   // A library that is away may show the disk under its empty mount point as full.

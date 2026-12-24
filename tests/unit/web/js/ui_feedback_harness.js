@@ -10,6 +10,7 @@ const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 /* ui-feedback.js and the helper its confirm needs, in a page's context. */
 const load = (ctx) => {
   if (typeof ctx.clearTimeout !== 'function') ctx.clearTimeout = () => {};
+  ctx.ModalA11y = ctx.ModalA11y || { register() {}, onOpened() {}, onClosed() {} };
   ['core/dom.js', 'ui-feedback.js'].forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));
 };
 

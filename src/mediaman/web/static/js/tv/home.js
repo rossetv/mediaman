@@ -16,6 +16,7 @@
   'use strict';
 
   var TV = window.TV = window.TV || {};
+  var element = TV.element;
   var HERO_REST_MS = 300;
   var FADE_MS = 300;             // as long as the hero's cross-fade in tv-rows.css
   var IDLE_MS = 600000;
@@ -39,12 +40,6 @@
   // After a Get or a Stop, until Home reads its Downloads row: the refs of each title got.
   var due = null;
 
-  function element(tag, className, text) {
-    var node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text) node.textContent = text;
-    return node;
-  }
   function move(node, how) { node.style.webkitTransform = node.style.transform = how; }
   var raf = window.requestAnimationFrame || window.webkitRequestAnimationFrame || function (fn) { return setTimeout(fn, 16); };
 

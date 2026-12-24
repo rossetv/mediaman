@@ -483,7 +483,7 @@
     if (form.save === 'indexer_key') {
       write = put(indexerUrl, { api_key: value });
     } else if (form.save === 'indexer_url') {
-      var pasted = D.fix.split(value, p.what === 'path');
+      var pasted = MM.settings.downloadingConnect.split(value, p.what === 'path');
       var body = { base_url: pasted ? pasted.base_url : value };
       if (pasted && (pasted.api_path || p.what === 'path')) body.api_path = pasted.api_path || '/api';
       if (pasted && pasted.api_key) body.api_key = pasted.api_key;

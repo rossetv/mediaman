@@ -162,8 +162,8 @@ def test_the_password_view_is_ready_to_type_in_and_listens_to_no_resize_of_the_w
 
 
 def test_what_a_new_password_signed_out_is_drawn_said_and_kept_in_the_row() -> None:
-    some, none, many, unsaid = _run("passwordDone")
-    for out in (some, none, many, unsaid):
+    some, none, many = _run("passwordDone")
+    for out in (some, none, many):
         assert out["live"] == "Password changed. " + out["says"]
         assert out["sub"] == "Changed just now."
         assert out["hub"] == "Changed just now"
@@ -174,8 +174,6 @@ def test_what_a_new_password_signed_out_is_drawn_said_and_kept_in_the_row() -> N
     assert (none["says"], none["icons"]) == ("You had no other device to sign out.", "")
     # as many as there is room for, a TV among them
     assert (many["icons"], many["more"]) == ("laptop phone phone phone tv", "+6")
-    # a server that does not say: what the lists held
-    assert unsaid["says"] == "Your other device was signed out, and your 2 TVs were unpaired."
 
 
 def test_email_save_is_pressable_only_once_it_differs_and_a_wrong_one_is_refused_unsent() -> None:

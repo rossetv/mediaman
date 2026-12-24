@@ -16,6 +16,7 @@
   'use strict';
 
   var TV = window.TV = window.TV || {};
+  var element = TV.element;
   if (!window.MMTV || !TV.screen) return;
 
   var WHO = 'mm-tv-who';
@@ -44,12 +45,6 @@
     } catch (e) { /* It is forgotten on the next reload. */ }
   }
 
-  function element(tag, className, text) {
-    var node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text) node.textContent = text;
-    return node;
-  }
   function button(className, text, go) {
     var node = element('button', className, text);
     node.setAttribute('type', 'button');

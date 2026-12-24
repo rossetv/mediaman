@@ -5,7 +5,6 @@
  *
  *   MM.setup.overview.answer(parts, state) → [tone, words]: the line over the rows ('ok', 'warn',
  *     'off', or 'checking' while Plex, TMDB or NZBGet is asked)
- *   MM.setup.overview.place(name, parts, state) → 'left', 'on', 'more', or null for no row
  *   MM.setup.overview.mount(box)   draws into *box*; done at load for [data-ov-setup]
  *
  * The address settings/overview/<row> opens that row.
@@ -19,7 +18,6 @@
   var ORDER = ['plex', 'tmdb', 'library', 'nzbget', 'indexer', 'email', 'address', 'delete'];
   var CONNECTED = ['plex', 'tmdb', 'nzbget', 'indexer'];
   var CARDS = [['left', 'Before you can download'], ['on', 'Connected'], ['more', 'When you like']];
-  var TILES = { delete: 'delete' };
   var ACT = { plex: 'Connect', tmdb: 'Connect', library: 'Open', nzbget: 'Connect', indexer: 'Add', email: 'Set up', address: 'Set up', delete: 'Show how' };
   var NO_ANSWER = 'mediaman didn’t answer. Try again.';
   var MINUTE_MS = 60000;
@@ -253,7 +251,7 @@
           return;
         }
         var row = rows[name] = rows[name] || new setup.Row({
-          name: name, level: 4, tile: ui.tile(TILES[name] || name),
+          name: name, level: 4,
           onPress: function () {
             if (open === name) shut();
             else if (name === 'nzbget' && unanswered()) wanted = name;
@@ -411,7 +409,7 @@
     document.addEventListener('visibilitychange', function () { if (!document.hidden) read(true); });
   }
 
-  setup.overview = { answer: answer, place: place, mount: mount };
+  setup.overview = { answer: answer, mount: mount };
   var box = document.querySelector('[data-ov-setup]');
   if (box) mount(box);
 })();

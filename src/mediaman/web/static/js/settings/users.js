@@ -45,10 +45,6 @@
       // The password dialog is worded one way wherever it asks.
       var YOURS = { title: 'Confirm it’s you' };
 
-      function reducedMotion() {
-        return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      }
-
       function loadUsers() {
         return MM.api.get('/api/users')
           .then(function (data) {
@@ -206,7 +202,7 @@
         m.menu.classList.remove('is-open');
         if (refocus || had) m.btn.focus({ preventScroll: true });
         clearTimeout(m.hiding);
-        m.hiding = setTimeout(function () { if (openMenu !== m) m.menu.hidden = true; }, reducedMotion() ? 0 : MENU_FADE_MS);
+        m.hiding = setTimeout(function () { if (openMenu !== m) m.menu.hidden = true; }, MM.dom.reducedMotion() ? 0 : MENU_FADE_MS);
       }
 
       // Under its button, or over it where the room is: the section scrolls, and a menu past its end would be cut off.
@@ -337,7 +333,7 @@
           MM.api.delete('/api/users/' + user.id + '/plex-link').then(unlinked, function (err) {
             // Already unlinked elsewhere.
             if (err && err.status === 404) { unlinked(); return; }
-            var there = rows.stillAt(btn, btn);
+            var there = MM.dom.stillAt(btn, btn);
             working(btn, user, '');
             if (there) btn.focus({ preventScroll: true });
             window.UIFeedback.error(MM.api.messageOf(err, 'Couldn’t unlink. Try again.'));
@@ -428,7 +424,7 @@
           }).catch(function (err) {
             setBusy(save, false);
             if (err && err.error === 'reauth_cancelled') { say(''); return; }
-            var there = rows.stillAt(msg, form);
+            var there = MM.dom.stillAt(msg, form);
             say(MM.api.messageOf(err, 'Couldn’t save. Try again.'), 'err');
             if (there) MM.dom.refuse(input, msg);
           });
@@ -441,24 +437,6 @@
             toggle(!rows.isOpen(form));
           },
         };
-      }
-
-      /* The clipboard API needs a secure page; a Mediaman reached over plain http on a
-         home network is not one, so fall back to a selected hidden textarea. */
-      function copyText(text) {
-        if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
-        return new Promise(function (resolve, reject) {
-          var ta = document.createElement('textarea');
-          ta.value = text;
-          ta.setAttribute('readonly', '');
-          ta.className = 'sr-only';
-          document.body.appendChild(ta);
-          ta.select();
-          var ok = false;
-          try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
-          ta.remove();
-          if (ok) resolve(); else reject(new Error('copy failed'));
-        });
       }
 
       // The temporary password, in the row of whose it is, until Done forgets it.
@@ -494,7 +472,7 @@
           rows.close(panel);
         }
         copy.addEventListener('click', function () {
-          copyText(input.value).then(function () {
+          MM.dom.copyText(input.value).then(function () {
             window.UIFeedback.success('Copied the temporary password.');
           }, function () {
             input.focus();
@@ -541,7 +519,7 @@
             working(btn, user, '');
             temp.show(res.password);
           }).catch(function (err) {
-            var there = rows.stillAt(btn, btn);
+            var there = MM.dom.stillAt(btn, btn);
             working(btn, user, '');
             if (there) btn.focus({ preventScroll: true });
             if (err && err.error === 'reauth_cancelled') return;
@@ -602,7 +580,7 @@
           if (err && err.error === 'reauth_cancelled') return;
           window.UIFeedback.error(MM.api.messageOf(err, 'Couldn’t change role'));
         }).then(function () {
-          var there = rows.stillAt(btn, btn);
+          var there = MM.dom.stillAt(btn, btn);
           setBusy(btn, false);
           paintRole(user.username, m, isAdmin(user) ? 'admin' : 'viewer');
           if (there) btn.focus({ preventScroll: true });
@@ -639,7 +617,7 @@
             });
             window.UIFeedback.success('Deleted ' + user.username);
           }).catch(function (err) {
-            var there = rows.stillAt(btn, btn);
+            var there = MM.dom.stillAt(btn, btn);
             working(btn, user, '');
             if (there) btn.focus({ preventScroll: true });
             if (err && err.error === 'reauth_cancelled') return;
@@ -768,7 +746,7 @@
       function refused(password, err) {
         pw.free();
         if (err && err.error === 'reauth_cancelled') return;
-        var there = rows.stillAt(btnSubmitAddUser, addUserForm);
+        var there = MM.dom.stillAt(btnSubmitAddUser, addUserForm);
         var text = MM.api.messageOf(err, 'Something went wrong. Try again.');
         if (err && err.issues && err.issues.length) {
           pw.refuseNew(password, text, err.issues, err.data && err.data.rules, !there);

@@ -1337,7 +1337,7 @@ const scenarios = {
 
   // A send the server runs in the background is followed to its end, which a toast then tells.
   async newsletterFollows() {
-    const run = async (statuses, started = { ok: true, status: 'started' }, lasts = []) => {
+    const run = async (statuses, started = { ok: true, status: 'started', send_id: 's1' }, lasts = []) => {
       const h = build();
       h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/integrations.js'); h.load('settings/newsletter.js');
         const toggle = h.add('button', { id: 'btn-send-newsletter' });
@@ -2112,9 +2112,9 @@ const scenarios = {
     const read = (pills) => pills.querySelectorAll('.lib-pill').map((p) => [p.textContent, p.getAttribute('aria-pressed')]);
     const down = await open(() => Promise.reject({}));
     const up = await open(() => Promise.resolve({ libraries: [{ id: 1, title: 'Films' }] }));
-    const out = { down: read(down.pills), kept: down.libs.getSelectedLibs(), up: read(up.pills) };
+    const out = { down: read(down.pills), kept: down.libs.state().libs, up: read(up.pills) };
     up.pills.querySelector('[data-lib-id="9"]').fire('click');
-    return Object.assign(out, { unticked: read(up.pills), sent: up.libs.getSelectedLibs() });
+    return Object.assign(out, { unticked: read(up.pills), sent: up.libs.state().libs });
   },
 
   // A test reads the saved settings, which its button says while its card holds other values.
@@ -2206,7 +2206,7 @@ const scenarios = {
     const unsaved = bar.classList.contains('on');
     discard.fire('click');
     await h.flush();
-    return { sent, bases, unsaved, discarded: Array.from(m.diskThresholds.getSelectedLibs()) };
+    return { sent, bases, unsaved, discarded: Array.from(m.diskThresholds.state().libs) };
   },
 
   // Two libraries on one folder ask the disk once, and a folder asked again later is asked again.
@@ -2315,7 +2315,7 @@ const scenarios = {
     return out;
   },
 
-  // A changed folder goes with the threshold stored for it, which nothing reads.
+  // A changed folder goes alone: the number an older entry holds is not sent back.
   async keptThreshold() {
     const p = await openLibraries(plexLists(1), { selectedLibs: ['1'], diskThresholds: { 1: { path: '/a', threshold: 80 } } });
     p.type(1, '/new');
@@ -3624,7 +3624,7 @@ const scenarios = {
   // then rests; a close begun meanwhile is not cut short.
   async openInViewRests() {
     const h = build();
-    h.load('settings/rows.js');
+    h.load('core/dom.js'); h.load('settings/rows.js');
     const page = h.add('div', { className: 'setg-pg' });
     const panel = h.add('div', { id: 'p', className: 'setg-fold', hidden: true }, page);
     const rows = h.ctx.MM.settings.rows;
@@ -3689,7 +3689,7 @@ const scenarios = {
   // Opening an integration card folds its body open instead of popping it.
   async integrationFold() {
     const h = build();
-    h.load('settings/rows.js'); h.load('settings/toggles.js');
+    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/toggles.js');
     const page = h.add('div', { className: 'setg-pg' });
     const card = h.add('div', { className: 'intg-card is-collapsed' }, page);
     const hd = h.add('div', { className: 'intg-card-hd' }, card);
