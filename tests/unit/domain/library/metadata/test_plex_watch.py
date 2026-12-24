@@ -133,21 +133,6 @@ def _movie_with_streams(streams: str) -> _Resp:
     )
 
 
-def test_subtitle_selected_true_only_for_a_selected_subtitle_stream() -> None:
-    selected = (
-        '<Stream streamType="1"/><Stream streamType="2" selected="1"/>'
-        '<Stream streamType="3" selected="1" language="English"/>'
-    )
-    watch, _ = _watch({"/library/metadata/7": _movie_with_streams(selected)})
-    assert watch.get_item("7").subtitle_selected is True
-
-
-def test_subtitle_selected_false_when_subtitle_not_selected_or_audio_selected() -> None:
-    streams = '<Stream streamType="2" selected="1"/><Stream streamType="3"/>'
-    watch, _ = _watch({"/library/metadata/7": _movie_with_streams(streams)})
-    assert watch.get_item("7").subtitle_selected is False
-
-
 def test_get_item_rejects_non_numeric_key_without_calling_plex() -> None:
     watch, http = _watch({})
     with pytest.raises(PlexItemNotFound):

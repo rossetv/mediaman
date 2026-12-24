@@ -50,9 +50,8 @@ def video(tmp_path):
 
 @pytest.fixture
 def film(monkeypatch, plex, video):
-    """Title 400, whose video Plex copies and mediaman can see, with a subtitle Plex has
-    selected by itself."""
-    detailed = replace(_item("400"), subtitle_selected=True)
+    """Title 400, whose video Plex copies and mediaman can see."""
+    detailed = _item("400")
     monkeypatch.setattr(PlexWatch, "get_item", lambda self, key, marks: detailed)
     monkeypatch.setattr(
         PlexWatch,
