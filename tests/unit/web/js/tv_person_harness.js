@@ -67,7 +67,7 @@ const SCENARIOS = {
     return { first: on(secs[0]), second: on(secs[1]) };
   }),
   // A short name of wide letters, which wraps at the big size.
-  wraps: () => person({ person: { name: '浜辺美波 ・ 長澤まさみ ・ 広瀬すず', job: 'Acting' }, total: 0, items: [] }, true),
+  wraps: () => person({ person: { name: '架空花子 ・ 見本まどか ・ 例示すず', job: 'Acting' }, total: 0, items: [] }, true),
 };
 
 SCENARIOS[process.argv[2]]().then((out) => process.stdout.write(JSON.stringify(out)),
