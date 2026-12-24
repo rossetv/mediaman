@@ -146,7 +146,7 @@ const scenarios = {
 
   /* What the press itself was answered, where there is nothing to get. */
   async none() {
-    const p = page({ gets: [at(null)], posted: at('waiting') });
+    const p = page({ gets: [at(null)], posted: at('waiting', { reason: 'Nothing found that plays.' }) });
     await p.open();
     p.press(p.rows()[1]);
     await settle();
