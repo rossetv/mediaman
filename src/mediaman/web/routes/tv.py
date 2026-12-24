@@ -2357,11 +2357,11 @@ def watch_together(
     conn = get_db()
     title = _title_key(play.about, play.rating_key)
     if body.on:
-        changed = together.add(conn, tv_id, play.user, person_id, title, now_utc())
+        changed = together.add(conn, play.user, person_id, title, now_utc())
         if changed:
             _give_place(play, body.person)
     else:
-        changed = together.remove(conn, tv_id, play.user, person_id, title)
+        changed = together.remove(conn, play.user, person_id, title)
     # Two who say the same at once change it once, and history says it once.
     if changed:
         security_event(

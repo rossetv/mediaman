@@ -13,8 +13,6 @@ from datetime import datetime
 from mediaman.platform.db import write_transaction
 from mediaman.web.repository.watch_progress import _utc_iso
 
-_PAIRED = "tvs.kind = 'page'"
-
 # Those tied to a person for a title, with that person's name and the title bound first.
 _PARTNERS = (
     "SELECT u.id, u.username FROM admin_users me"
@@ -35,8 +33,7 @@ def partners_on_tv(
     as they are; nobody where they are not paired with it themselves."""
     rows = conn.execute(
         f"{_PARTNERS}"  # nosec B608 - fixed strings; every value is bound
-        " AND EXISTS (SELECT 1 FROM tv_people p JOIN tvs ON tvs.id = p.tv_id"
-        f" WHERE p.tv_id = ? AND p.user_id = me.id AND {_PAIRED})"
+        " AND EXISTS (SELECT 1 FROM tv_people p WHERE p.tv_id = ? AND p.user_id = me.id)"
         " AND EXISTS (SELECT 1 FROM tv_people p WHERE p.tv_id = ? AND p.user_id = u.id)"
         " ORDER BY u.username COLLATE NOCASE, u.id",
         (username, title_key, tv_id, tv_id),
@@ -46,7 +43,6 @@ def partners_on_tv(
 
 def add(
     conn: sqlite3.Connection,
-    tv_id: int,
     username: str,
     person_id: int,
     title_key: str,
@@ -69,9 +65,7 @@ def add(
         return done.rowcount > 0
 
 
-def remove(
-    conn: sqlite3.Connection, tv_id: int, username: str, person_id: int, title_key: str
-) -> bool:
+def remove(conn: sqlite3.Connection, username: str, person_id: int, title_key: str) -> bool:
     """Have the person *person_id* no longer watch the title with *username*, whose play it is.
     Whether that changed anything.
 
@@ -97,7 +91,6 @@ def shared_titles(conn: sqlite3.Connection, username: str) -> dict[str, list[tup
         " JOIN admin_users u ON u.id = CASE WHEN w.user_id = me.id THEN w.with_id ELSE w.user_id END"
         " WHERE me.username = ? AND EXISTS ("
         "SELECT 1 FROM tv_people mine JOIN tv_people theirs ON theirs.tv_id = mine.tv_id"
-        f" JOIN tvs ON tvs.id = mine.tv_id AND {_PAIRED}"  # nosec B608 - a fixed string
         " WHERE mine.user_id = me.id AND theirs.user_id = u.id)"
         " ORDER BY u.username COLLATE NOCASE, u.id",
         (username,),
