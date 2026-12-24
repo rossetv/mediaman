@@ -363,7 +363,7 @@ _ROUTINE_REQUEST_RE = re.compile(
     r"POST /api/tv/device/poll"
     r"|HEAD /.*"
     r"|GET /(?:healthz|readyz|static/.*|api/downloads/strip|api/tvs/[^/]+|api/tv/device/img/.*"
-    r"|api/(?:cast|watch/stream)/[^/]+/seg/[^/]+)"
+    r"|api/(?:cast|watch/stream|watch/hover)/[^/]+/seg/[^/]+)"
 )
 
 

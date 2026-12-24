@@ -172,6 +172,7 @@ _WATCH_JS = (
     *_TITLE_JS,
     "js/watch/detail.js",
     "js/watch/carry.js",
+    "js/watch/hover-play.js",
     "js/watch/preview.js",
 )
 _WATCH_ADMIN_JS = (

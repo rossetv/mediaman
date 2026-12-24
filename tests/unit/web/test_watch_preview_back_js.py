@@ -45,6 +45,11 @@ def test_the_player_opened_from_it_takes_the_previews_entry_so_back_and_forward_
     assert out["toThePlayer"] == {"entries": ["/watch", "/watch/play/1?from=%2Fwatch"], "index": 1}
 
 
+def test_a_playing_preview_keeps_its_picture_while_a_tap_takes_it_to_the_player(out) -> None:
+    kept = ["/watch/play/1", True, 1]
+    assert out["toThePlayerPlaying"] == {"resume": kept, "picture": kept}
+
+
 @pytest.mark.parametrize("how", ["tapOutside", "escape", "scrolled"])
 def test_closing_the_preview_another_way_leaves_no_entry_behind(out, how) -> None:
     assert (out[how]["open"], out[how]["index"]) == (False, 0)

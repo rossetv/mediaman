@@ -86,6 +86,9 @@
     return isBannerOf(banner, ref) ? banner : null;
   }
 
+  /* The cards of *ref* in the Up next at the foot of *banner*. */
+  function upNext(banner, ref) { return banner ? withAttr(banner, 'data-lead-dismiss', ref) : []; }
+
   /* What the title of *done* can be changed from, for the focus: the card it was
      changed from, else its Continue watching card or its banner's Dismiss, by where
      the change came from, else (*any*) another card of it. The rows stand hidden
@@ -96,6 +99,7 @@
     var cards = controlsOf(continueCards(document, ref));
     var all = controlsOf(done.card ? [done.card] : []).concat(done.fromBanner ? buttons.concat(cards) : cards.concat(buttons));
     if (any) all = all.concat(controlsOf(cardsOf(function (card) { return refOf(card) === ref; })));
+    all = all.concat(upNext(bannerNow(), ref).map(function (card) { return card.querySelector('.watch-lead__go'); }));
     return all.filter(canFocus)[0];
   }
 
@@ -484,10 +488,14 @@
 
   function playOf(banner) { return banner.querySelector('.watch-btn--play').getAttribute('href'); }
 
-  function replaceBanner(banner, fresh, done) {
-    if (fresh && banner && playOf(fresh) === playOf(banner)) return;
+  /* *redrawn*: even with the same title leading, for what is at its foot. */
+  function replaceBanner(banner, fresh, done, redrawn) {
+    if (!redrawn && fresh && banner && playOf(fresh) === playOf(banner)) return;
     var lost = banner && focusLost(banner);
-    if (fresh) fresh = document.importNode(fresh, true);
+    if (fresh) {
+      fresh = document.importNode(fresh, true);
+      if (window.MMWatch.lead) window.MMWatch.lead.name(fresh);
+    }
     if (!banner) {
       var browse = byId('watch-browse');
       browse.insertBefore(fresh, browse.children[0] || null);
@@ -562,7 +570,11 @@
     var banner = bannerNow();
     var fresh = doc.querySelector('.watch-banner');
     var own = isBannerOf(banner, ref) && (whole || now || !here.length);
-    if (own || isBannerOf(fresh, ref)) replaceBanner(banner, fresh, done);
+    var held = upNext(banner, ref).length > 0;
+    // Undone after the lead that lost it was replaced: only the server's has it at its foot.
+    var missing = done.undone && !held && upNext(fresh, ref).length > 0;
+    // One put back at the foot takes no lead it did not have.
+    if (own || missing || (isBannerOf(fresh, ref) && !(done.undone && held))) replaceBanner(banner, fresh, done, missing);
     if (done.seek && focusLost(null)) refocus(controlOf(ref, done, true));
   }
 
@@ -932,6 +944,7 @@
     started(ref);
     MM.api.post(DISMISSED_URL + ref).then(function () {
       changes += 1;
+      if (!fromBanner) leaveUpNext(ref, done);
       leaveContinue(ref, done);
       tell(ref, 'Dismissed ' + name + ' from Continue watching.', {
         variant: 'success',
@@ -944,6 +957,15 @@
         : 'Couldn’t dismiss ' + name + '. Try again.'), { variant: 'error' });
       setBusy(ref, false);
     });
+  }
+
+  /* Dismissed from elsewhere than the lead, whose own Dismiss brings the server's lead whole. */
+  function leaveUpNext(ref, done) {
+    var lead = window.MMWatch.lead;
+    var taken = lead && lead.leave(bannerNow(), ref);
+    if (!taken) return;
+    done.undos.push(taken.undo);
+    if (taken.beside && focusLost(null)) core.focusSoftly(taken.beside);
   }
 
   function undoDismiss(ref, name, done) {
