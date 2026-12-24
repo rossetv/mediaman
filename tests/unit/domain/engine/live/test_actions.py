@@ -542,6 +542,17 @@ def test_forgetting_a_movies_files_returns_them_drops_their_rows_and_stops_its_d
     assert state.get_grab(conn, gid)["last_error"] == "the title was evicted"
 
 
+def test_forgetting_a_movie_whose_upgrade_only_waits_leaves_no_row_of_its_file(conn, film, press):
+    old = store.add_movie_file(conn, film, "f.mkv", STAMP)
+    gid = _grab(conn, "movie", film, "t1", "importing")
+    begin_step(conn, gid, "/in/a.mkv", STAMP, target_path="/lib/a.mkv", old_file_id=old)
+
+    actions.forget_files(conn, FILM, gone={f.path for f in reads.files_of(conn, FILM)}, now=NOW)
+
+    assert _state(conn, gid) == "cancelled"
+    assert store.get_movie_file(conn, old) is None
+
+
 def test_forgetting_one_season_leaves_the_others_and_forgets_only_its_files(conn, show, press):
     eps = store.list_episodes(conn, show)
     for ep in eps:

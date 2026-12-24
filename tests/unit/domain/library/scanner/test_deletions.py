@@ -724,25 +724,26 @@ class TestSharedFolder:
     def test_keep_on_a_co_located_due_item_during_removal_is_refused(
         self, conn, db_path, tmp_path, monkeypatch
     ):
-        from mediaman.domain.scheduled_actions import apply_keep_forever
-
         _, show = self._show(tmp_path, monkeypatch)
         self._season(conn, "s1", show, 1)
         self._season(conn, "s2", show, 2)
         _due_row(conn, "s1")
         _due_row(conn, "s2")
         other = init_db(str(db_path))
-        s2 = other.execute(
-            "SELECT id, execute_at FROM scheduled_actions WHERE media_item_id='s2'"
-        ).fetchone()
+        s2 = other.execute("SELECT id FROM scheduled_actions WHERE media_item_id='s2'").fetchone()
         kept = []
         real_delete = deletions.delete_tracked_files
 
         def keep_then_delete(tracked, **kwargs):
-            # Timed at s2's own deadline so only the pass's claim can refuse it.
-            keep_time = datetime.fromisoformat(s2["execute_at"])
+            # A keep that takes only a row the pass has not claimed.
             with other:
-                kept.append(apply_keep_forever(other, s2["id"], keep_time))
+                kept.append(
+                    other.execute(
+                        "UPDATE scheduled_actions SET action='protected_forever'"
+                        " WHERE id=? AND delete_status='pending'",
+                        (s2["id"],),
+                    ).rowcount
+                )
             return real_delete(tracked, **kwargs)
 
         monkeypatch.setattr(deletions, "delete_tracked_files", keep_then_delete)

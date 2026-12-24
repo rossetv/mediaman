@@ -147,22 +147,36 @@ def test_a_stepped_up_database_has_the_schema_of_a_new_one(old, tmp_path):
     stepped, new = init_db(str(old)), init_db(str(tmp_path / "new.db"))
 
     assert _shape(stepped) == _shape(new)
-    assert _version(stepped) == _version(new) == 38
+    assert _version(stepped) == _version(new) == 39
 
 
-def test_a_database_at_version_37_only_gets_what_came_after_it(tmp_path):
+@pytest.mark.parametrize("version", [37, 38])
+def test_a_later_version_only_gets_what_came_after_it(tmp_path, version):
     path = str(tmp_path / "new.db")
     new = init_db(path)
     shape = _shape(new)
     _grab(new, "held")
-    for table in _MARKED:
-        new.execute(f"ALTER TABLE {table} DROP COLUMN replaced_by")
-    new.execute("PRAGMA user_version = 37")
+    new.execute("CREATE TABLE keep_tokens_used (token_hash TEXT PRIMARY KEY, used_at TEXT)")
+    for table, column in (
+        ("engine_wanted_attempts", "next_search_at"),
+        ("engine_episode_files", "length_stamp"),
+        ("download_notifications", "gave_up_sent_at"),
+    ):
+        new.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
+    new.execute("INSERT INTO eviction_meta (key, value) VALUES ('upgrade_done', '1')")
+    new.execute("INSERT INTO engine_meta (key, value) VALUES ('give_ups_recounted', '1')")
+    if version == 37:
+        for table in _MARKED:
+            new.execute(f"ALTER TABLE {table} DROP COLUMN replaced_by")
+    new.execute(f"PRAGMA user_version = {version}")
     new.commit()
 
     stepped = init_db(path)
 
-    assert (_version(stepped), _shape(stepped)) == (38, shape)
+    assert (_version(stepped), _shape(stepped)) == (39, shape)
+    markers = "('upgrade_done', 'give_ups_recounted')"
+    for table in ("eviction_meta", "engine_meta"):
+        assert not stepped.execute(f"SELECT 1 FROM {table} WHERE key IN {markers}").fetchone()
     # The step before gives up what is held: it is not made again.
     assert stepped.execute("SELECT state FROM engine_grabs").fetchone()[0] == "held"
 
@@ -176,6 +190,7 @@ def test_the_step_keeps_every_row_of_the_tables_that_stay(old):
     after = _rows(conn)
     assert set(before) - set(after) == {
         "engine_shadow_decisions",
+        "keep_tokens_used",
         "newsletter_deliveries",
         "pending_unmonitors",
         "recent_downloads",
@@ -236,7 +251,7 @@ def test_a_step_that_fails_or_is_killed_half_way_leaves_version_36_whole(
         with closing(sqlite3.connect(path)) as conn:
             assert _version(conn) == 36
             assert (_shape(conn), _rows(conn)) == before
-        assert _version(init_db(str(path))) == 38
+        assert _version(init_db(str(path))) == 39
 
 
 @pytest.fixture

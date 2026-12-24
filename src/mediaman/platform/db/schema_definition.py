@@ -874,11 +874,9 @@ CREATE TABLE IF NOT EXISTS download_notifications (
     username TEXT,
     -- When the "still looking" mail was claimed for the row; it goes once.
     looking_sent_at TEXT,
-    -- When auto-abandon gave the title up, closing the row; the seasons it gave up, as JSON;
-    -- when the "couldn't find it" mail was claimed.
+    -- When auto-abandon gave the title up, closing the row; the seasons it gave up, as JSON.
     gave_up_at TEXT,
     gave_up_seasons TEXT,
-    gave_up_sent_at TEXT,
     -- Of a note whose ask the engine may not have taken: the seasons asked, as JSON, null for all.
     unread_ask TEXT,
     -- When the "ready" mail was written down as sent, just before it went; it goes once.
@@ -944,11 +942,6 @@ CREATE TABLE IF NOT EXISTS arr_id_map (
     arr_id INTEGER NOT NULL,
     engine_id INTEGER NOT NULL,
     PRIMARY KEY (service, arr_kind, arr_id)
-);
-
-CREATE TABLE IF NOT EXISTS keep_tokens_used (
-    token_hash TEXT PRIMARY KEY,
-    used_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS used_download_tokens (

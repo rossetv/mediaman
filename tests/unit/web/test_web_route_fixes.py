@@ -10,7 +10,6 @@ Covers:
 from __future__ import annotations
 
 import sqlite3
-import time
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
@@ -19,9 +18,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from mediaman.config import Config
-from mediaman.domain.scheduled_actions import token_hash
 from mediaman.main import create_app
-from mediaman.platform.crypto import generate_keep_token, generate_unsubscribe_token
+from mediaman.platform.crypto import generate_unsubscribe_token
 from mediaman.platform.db import init_db, set_connection
 from mediaman.web.routes.kept_show import _KEEP_SHOW_LIMITER
 from mediaman.web.routes.kept_show import router as kept_show_router
@@ -111,21 +109,6 @@ def _insert_deletion_action(conn: sqlite3.Connection, media_id: str = "mi1") -> 
         action="scheduled_deletion",
         delete_status="pending",
     )
-
-
-def _make_keep_token(conn: sqlite3.Connection, media_id: str, action_id: int) -> str:
-    token = generate_keep_token(
-        media_item_id=media_id,
-        action_id=action_id,
-        expires_at=int(time.time()) + 86400 * 180,
-        secret_key=_SECRET,
-    )
-    conn.execute(
-        "UPDATE scheduled_actions SET token=?, token_hash=? WHERE id=?",
-        (token, token_hash(token), action_id),
-    )
-    conn.commit()
-    return token
 
 
 class TestKeepShowRateLimited:

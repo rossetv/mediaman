@@ -73,7 +73,7 @@ class _Film:
     def row(self, file_id=None):
         return store.get_movie_file(self.conn, file_id or self.old_id)
 
-    def tidy(self, plays=False):
+    def tidy(self, plays=False, **parts):
         """One tidy, a day later; *plays* is whether someone watches the film, None where Plex
         does not say."""
         on = frozenset({"f1"} if plays else ())
@@ -81,6 +81,7 @@ class _Film:
             lambda: self.conn,
             clock=lambda: NOW,
             playing=lambda _conn: PlayingNow(on, frozenset(), plays is not None, on),
+            **parts,
         )
         importer._watching._began = parse_iso_utc("2025-12-31T12:00:00+00:00")
         importer.sweep_leftovers()
@@ -190,6 +191,19 @@ def test_a_replaced_file_waits_while_it_may_not_go_and_goes_once_it_may(
         state.advance_import_step(film.conn, step, "failed", NOW)
     film.tidy()
     assert not film.old.exists() and film.row() is None
+    assert not adopt_plex.being_imported(film.conn, "movie", film.id)
+
+
+def test_a_replaced_file_goes_though_the_new_one_was_remuxed_while_it_waited(film):
+    film.new.write_bytes(b"the new film, remuxed")
+    # Not while it is being written, or was cut short.
+    film.tidy(read=lambda _path: None)
+    assert film.old.exists()
+
+    film.tidy(read=lambda _path: 3000.0)
+
+    assert not film.old.exists() and film.row() is None
+    assert film.new.read_bytes() == b"the new film, remuxed"
     assert not adopt_plex.being_imported(film.conn, "movie", film.id)
 
 

@@ -12,7 +12,6 @@ from fastapi.templating import Jinja2Templates
 
 import mediaman.web
 from mediaman.domain.engine import current
-from mediaman.domain.scheduled_actions import token_hash
 from mediaman.platform.crypto import generate_download_token, generate_keep_token
 from mediaman.shared.time import now_utc
 from mediaman.web.routes.download.submit import _DOWNLOAD_LIMITER_POST
@@ -43,9 +42,7 @@ def _keep_token(conn, secret_key):
         expires_at=int(time.time()) + 86400,
         secret_key=secret_key,
     )
-    conn.execute(
-        "UPDATE scheduled_actions SET token = ?, token_hash = ?", (token, token_hash(token))
-    )
+    conn.execute("UPDATE scheduled_actions SET token = ?", (token,))
     conn.commit()
     return token
 

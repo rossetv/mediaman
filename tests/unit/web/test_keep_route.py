@@ -15,11 +15,6 @@ from fastapi.testclient import TestClient
 
 import mediaman.web
 from mediaman.config import Config
-from mediaman.domain.scheduled_actions import (
-    VerifiedKeepAction,
-    lookup_verified_action,
-    token_hash,
-)
 from mediaman.platform.crypto import generate_keep_token, validate_poster_token
 from mediaman.platform.db import set_connection
 from mediaman.shared.audit import log_audit
@@ -71,8 +66,8 @@ def _make_keep_token(conn: sqlite3.Connection, media_id: str, action_id: int) ->
         secret_key=SECRET,
     )
     conn.execute(
-        "UPDATE scheduled_actions SET token=?, token_hash=? WHERE id=?",
-        (token, token_hash(token), action_id),
+        "UPDATE scheduled_actions SET token=? WHERE id=?",
+        (token, action_id),
     )
     conn.commit()
     return token
@@ -90,119 +85,6 @@ def _shown(html: str) -> str:
     return " ".join(re.sub(r"</?time\b[^>]*>", "", html).split())
 
 
-class TestLookupVerifiedAction:
-    def test_valid_token_returns_row(self, conn):
-        _insert_media_item(conn)
-        action_id = _insert_action(conn)
-        token = _make_keep_token(conn, "mi1", action_id)
-
-        row = lookup_verified_action(conn, token, SECRET)
-
-        assert row is not None
-        assert row.media_item_id == "mi1"
-
-    def test_invalid_hmac_returns_none(self, conn):
-        _insert_media_item(conn)
-        action_id = _insert_action(conn)
-        _make_keep_token(conn, "mi1", action_id)
-
-        row = lookup_verified_action(conn, "tampered_token", SECRET)
-
-        assert row is None
-
-    def test_missing_db_row_returns_none(self, conn):
-        """Token validates but no matching scheduled_actions row exists."""
-        _insert_media_item(conn)
-        action_id = _insert_action(conn)
-        token = _make_keep_token(conn, "mi1", action_id)
-        # Delete the action so DB lookup fails
-        conn.execute("DELETE FROM scheduled_actions WHERE id=?", (action_id,))
-        conn.commit()
-
-        row = lookup_verified_action(conn, token, SECRET)
-
-        assert row is None
-
-    def test_payload_mismatch_rejected(self, conn):
-        """Token with wrong action_id in payload is rejected even if HMAC is valid."""
-        import time
-
-        _insert_media_item(conn)
-        _insert_media_item(conn, "mi2")
-        action_id_1 = _insert_action(conn, "mi1", "placeholder1")
-        action_id_2 = _insert_action(conn, "mi2", "placeholder2")
-        # Build a token for action_id_1 but point it at action_id_2's row
-        token_for_1 = generate_keep_token(
-            media_item_id="mi1",
-            action_id=action_id_1,
-            expires_at=int(time.time()) + 86400,
-            secret_key=SECRET,
-        )
-        # Store action_id_2's token in action_id_1's DB row — payload and row disagree
-        token_for_2 = generate_keep_token(
-            media_item_id="mi2",
-            action_id=action_id_2,
-            expires_at=int(time.time()) + 86400,
-            secret_key=SECRET,
-        )
-        conn.execute("UPDATE scheduled_actions SET token=? WHERE id=?", (token_for_2, action_id_1))
-        conn.commit()
-
-        # Looking up token_for_1 finds the row (stored token differs) → None
-        row = lookup_verified_action(conn, token_for_1, SECRET)
-
-        assert row is None
-
-    def test_wrong_secret_returns_none(self, conn):
-        _insert_media_item(conn)
-        action_id = _insert_action(conn)
-        token = _make_keep_token(conn, "mi1", action_id)
-
-        row = lookup_verified_action(conn, token, "b" * 64)
-
-        assert row is None
-
-    def test_returns_verified_keep_action_with_all_join_fields(self, conn):
-        """lookup_verified_action returns a VerifiedKeepAction carrying both the
-        scheduled_actions columns and the joined media_items display columns."""
-        insert_media_item(
-            conn,
-            id="mi1",
-            title="Some Show",
-            media_type="tv",
-            show_title="Some Show",
-            season_number=2,
-            plex_rating_key="rk-xyz",
-            poster_path="/posters/abc.jpg",
-            file_path="/f",
-            file_size_bytes=1234,
-        )
-        action_id = _insert_action(conn)
-        token = _make_keep_token(conn, "mi1", action_id)
-
-        row = lookup_verified_action(conn, token, SECRET)
-
-        assert isinstance(row, VerifiedKeepAction)
-        # scheduled_actions side
-        assert row.id == action_id
-        assert row.media_item_id == "mi1"
-        assert row.action == "scheduled_deletion"
-        assert row.execute_at is not None
-        assert row.token == token
-        assert row.token_used == 0
-        assert row.delete_status == "pending"
-        assert row.token_hash == token_hash(token)
-        # media_items side (the JOIN columns the route/template rely on)
-        assert row.title == "Some Show"
-        assert row.media_type == "tv"
-        assert row.show_title == "Some Show"
-        assert row.season_number == 2
-        assert row.poster_path == "/posters/abc.jpg"
-        assert row.file_size_bytes == 1234
-        assert row.plex_rating_key == "rk-xyz"
-        assert row.added_at  # NOT NULL in schema — always populated
-
-
 def _client(conn: sqlite3.Connection) -> TestClient:
     app = FastAPI()
     app.include_router(keep_router)
@@ -213,19 +95,7 @@ def _client(conn: sqlite3.Connection) -> TestClient:
     return TestClient(app, raise_server_exceptions=True)
 
 
-_HTML = {"accept": "text/html,application/xhtml+xml"}
 _RETIRED = "This link no longer keeps anything"
-
-
-def _unchanged(conn: sqlite3.Connection, action_id: int) -> bool:
-    """Whether the row is as it was made, its token unused and nothing audited."""
-    row = conn.execute(
-        "SELECT action, token_used, snooze_duration FROM scheduled_actions WHERE id = ?",
-        (action_id,),
-    ).fetchone()
-    used = conn.execute("SELECT COUNT(*) FROM keep_tokens_used").fetchone()[0]
-    audited = conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0]
-    return tuple(row) == ("scheduled_deletion", 0, None) and used == 0 and audited == 0
 
 
 class TestKeepPage:
@@ -358,63 +228,3 @@ class TestKeepPage:
 
         assert resp.status_code == 429
         assert resp.headers["Retry-After"] == "60"
-
-
-class TestKeepTokenHash:
-    """Token hash helpers and insert-only-hash logic."""
-
-    def test_lookup_verified_action_returns_row_when_token_matches(self, conn):
-        """lookup_verified_action must return the row when HMAC is valid and conditions are met."""
-        _insert_media_item(conn)
-        action_id = _insert_action(conn)
-        token = _make_keep_token(conn, "mi1", action_id)
-
-        row = lookup_verified_action(conn, token, SECRET)
-        assert row is not None
-        assert row.id == action_id
-
-    def test_lookup_verified_action_returns_verified_keep_action_with_join_fields(self, conn):
-        """lookup_verified_action returns a VerifiedKeepAction whose media_items display
-        columns are populated via the JOIN."""
-        insert_media_item(
-            conn,
-            id="mi1",
-            title="Joined Title",
-            media_type="movie",
-            plex_rating_key="rk-join",
-            poster_path="/p/join.jpg",
-            file_path="/f",
-            file_size_bytes=999,
-        )
-        action_id = _insert_action(conn)
-        token = _make_keep_token(conn, "mi1", action_id)
-
-        row = lookup_verified_action(conn, token, SECRET)
-
-        assert isinstance(row, VerifiedKeepAction)
-        assert row.id == action_id
-        assert row.media_item_id == "mi1"
-        assert row.token_hash == token_hash(token)
-        # media_items columns attached by the JOIN
-        assert row.title == "Joined Title"
-        assert row.media_type == "movie"
-        assert row.poster_path == "/p/join.jpg"
-        assert row.file_size_bytes == 999
-        assert row.plex_rating_key == "rk-join"
-
-    def test_lookup_verified_action_returns_none_for_wrong_secret(self, conn):
-        import time as _time
-
-        from mediaman.platform.crypto import generate_keep_token
-
-        _insert_media_item(conn)
-        action_id = _insert_action(conn)
-        # Mint a token with a different secret — HMAC check must reject it
-        wrong_token = generate_keep_token(
-            media_item_id="mi1",
-            action_id=action_id,
-            expires_at=int(_time.time()) + 86400,
-            secret_key="b" * 64,
-        )
-        row = lookup_verified_action(conn, wrong_token, SECRET)
-        assert row is None

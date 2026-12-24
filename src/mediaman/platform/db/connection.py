@@ -91,7 +91,7 @@ def write_transaction(conn: sqlite3.Connection) -> Iterator[None]:
 
 # The version PRAGMA user_version holds. Raise it with each change to a table that exists, and
 # write the step that makes it in _step_up.
-SCHEMA_VERSION = 38
+SCHEMA_VERSION = 39
 
 # The last images that open a database of each age, and bring it on to what the next one opens:
 # below version 34, below 36, and at 36 or never stamped but without its newest columns.
@@ -229,8 +229,20 @@ _V37_ROWS = (
 )
 
 
+# What nothing uses, dropped by the step to version 39.
+_V39_COLUMNS = (
+    ("engine_wanted_attempts", "next_search_at"),
+    ("engine_episode_files", "length_stamp"),
+    ("download_notifications", "gave_up_sent_at"),
+)
+_V39_ROWS = (
+    "DELETE FROM eviction_meta WHERE key = 'upgrade_done'",
+    "DELETE FROM engine_meta WHERE key = 'give_ups_recounted'",
+)
+
+
 def _step_up(conn: sqlite3.Connection) -> None:
-    """Bring a database at version 36 or 37, or a new one, to SCHEMA_VERSION, in the caller's
+    """Bring a database at version 36, 37 or 38, or a new one, to SCHEMA_VERSION, in the caller's
     transaction: a start cut short leaves it as it was, and the next one does it again."""
     # Read again under the write lock: another process may have done it meanwhile.
     (version,) = conn.execute("PRAGMA user_version").fetchone()
@@ -238,7 +250,9 @@ def _step_up(conn: sqlite3.Connection) -> None:
         return
     if version < 37:
         _step_to_37(conn)
-    _step_to_38(conn)
+    if version < 38:
+        _step_to_38(conn)
+    _step_to_39(conn)
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
@@ -312,6 +326,16 @@ def _step_to_38(conn: sqlite3.Connection) -> None:
     )
 
 
+def _step_to_39(conn: sqlite3.Connection) -> None:
+    conn.execute("DROP TABLE IF EXISTS keep_tokens_used")
+    stored = _columns(conn)
+    for table, column in _V39_COLUMNS:
+        if (table, column) in stored:
+            conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+    for statement in _V39_ROWS:
+        conn.execute(statement)
+
+
 def _note_unnoted_plex_address(conn: sqlite3.Connection) -> None:
     """While no Plex server is noted, keep the address it was first at: a server at another
     address may not be the one the libraries were chosen on."""
@@ -325,7 +349,7 @@ def _note_unnoted_plex_address(conn: sqlite3.Connection) -> None:
 
 
 def init_db(db_path: str) -> sqlite3.Connection:
-    """Open the database, creating it if needed and stepping it up from version 36 or 37.
+    """Open the database, creating it if needed and stepping it up from version 36, 37 or 38.
 
     The full schema is run on every open via ``CREATE … IF NOT EXISTS``, so the
     call is idempotent on an existing database.

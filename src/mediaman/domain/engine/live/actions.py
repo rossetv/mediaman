@@ -647,6 +647,8 @@ def forget_files(
         grabs = wanted.evict_series(conn, row["id"], stamp, files=unlink)
     else:
         grabs = wanted.mark_evicted(conn, "series", row["id"], season, stamp, files=unlink)
+    # Before the files: an import that only waits names the one it was to replace until it stops.
+    _stop_grabs(conn, grabs, stamp, "the title was evicted")
     forgotten = []
     for file_id, file in files.items():
         try:
@@ -657,7 +659,6 @@ def forget_files(
             logger.info("the file %s is kept: it is still in use", file_id)
             continue
         forgotten.append(file)
-    _stop_grabs(conn, grabs, stamp, "the title was evicted")
     return tuple(sorted(forgotten, key=lambda f: f.path))
 
 
