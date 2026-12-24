@@ -11,19 +11,19 @@ from tests.helpers.node_batch import run_harness
 HARNESS = Path(__file__).parent / "js" / "watch_detail_day_limit_harness.js"
 
 
-_run = partial(run_harness, HARNESS, env={"LC_ALL": "en_US.UTF-8", "LANG": "en_US.UTF-8"})
+_run = partial(run_harness, HARNESS)
 
 
 def test_a_used_up_day_says_when_the_lookups_come_back() -> None:
     out = _run("soon")
     assert out["line"] == "Today’s lookups are used up"
-    assert re.fullmatch(r"Back at (2:30\s?PM|14:30)\.", out["why"]), out["why"]
+    assert out["why"] == "Back at 14:30."
     assert out["retry"] is True
 
 
 def test_a_wait_of_more_than_half_a_day_names_the_day() -> None:
     out = _run("tomorrow")
-    assert re.fullmatch(r"Back Wednesday,? (at )?(6:00\s?PM|18:00)\.", out["why"]), out["why"]
+    assert re.fullmatch(r"Back Wednesday,? (at )?18:00\.", out["why"]), out["why"]
 
 
 def test_a_used_up_day_without_a_time_does_not_invent_one() -> None:
