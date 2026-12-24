@@ -41,9 +41,7 @@ class Ticker:
     """Runs jobs on one thread. ``clock`` returns seconds on a steady clock; it times the
     jobs only, never the waits, which are real."""
 
-    def __init__(
-        self, jobs: Sequence[Job] = (), clock: Callable[[], float] = time.monotonic
-    ) -> None:
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self._clock = clock
         self._lock = threading.Lock()
         #: Each job with the clock time it runs next.
@@ -51,8 +49,6 @@ class Ticker:
         self._stopping = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
-        for job in jobs:
-            self.register(job.name, job.every_s, job.fn)
 
     def register(self, name: str, every_s: float, fn: Callable[[], object]) -> None:
         """Add a job, first run at once; one name is one job."""
