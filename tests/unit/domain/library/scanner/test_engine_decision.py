@@ -12,7 +12,11 @@ from mediaman.domain.engine import current
 from mediaman.domain.library.scanner.deletions import DeletionExecutor
 from mediaman.platform.db import init_db
 from mediaman.platform.storage import TrackedFilesResult
-from tests.helpers.factories import insert_media_item, insert_scheduled_action
+from tests.helpers.factories import (
+    insert_media_item,
+    insert_scheduled_action,
+    scheduled_ids,
+)
 from tests.helpers.fake_engine import FakeEngine
 
 
@@ -65,28 +69,6 @@ class TestExecute:
             token_used=False,
         )
 
-    def test_dry_run_does_not_delete_files(self, conn, freezer):
-        """dry_run=True logs dry_run_skip but does not delete or remove the action row."""
-        now = datetime.now(UTC)
-        past = (now - timedelta(seconds=1)).isoformat()
-
-        self._insert_item(conn, "700", "Dry Run Movie")
-        self._insert_scheduled_deletion(conn, "700", past)
-
-        with patch("mediaman.domain.library.scanner.deletions.delete_tracked_files") as mock_delete:
-            executor = DeletionExecutor(conn=conn, dry_run=True, cleanup_snoozes=False)
-            result = executor.execute()
-
-        mock_delete.assert_not_called()
-        assert result["deleted"] == 0
-
-        row = conn.execute("SELECT * FROM scheduled_actions WHERE media_item_id='700'").fetchone()
-        assert row is not None
-
-        log = conn.execute("SELECT * FROM audit_log WHERE media_item_id='700'").fetchone()
-        assert log is not None
-        assert log["action"] == "dry_run_skip"
-
     def test_execute_deletes_past_due_items(self, conn, monkeypatch, tmp_path, freezer):
         """Items whose execute_at has passed are deleted and the action row removed."""
         now = datetime.now(UTC)
@@ -102,7 +84,7 @@ class TestExecute:
             return_value=_removed(2_000_000),
         ) as mock_delete:
             executor = DeletionExecutor(conn=conn)
-            result = executor.execute()
+            result = executor.execute(only=scheduled_ids(conn))
 
         mock_delete.assert_called_once()
         assert [entry["path"] for entry in mock_delete.call_args.args[0]] == [path]
@@ -128,7 +110,7 @@ class TestExecute:
 
         with patch("mediaman.domain.library.scanner.deletions.delete_tracked_files") as mock_delete:
             executor = DeletionExecutor(conn=conn)
-            result = executor.execute()
+            result = executor.execute(only=scheduled_ids(conn))
 
         mock_delete.assert_not_called()
         assert result["deleted"] == 0
@@ -152,7 +134,7 @@ class TestExecute:
         with patch("mediaman.domain.library.scanner.deletions.delete_tracked_files") as mock_delete:
             executor = DeletionExecutor(conn=conn)
             with caplog.at_level("ERROR", logger="mediaman"):
-                result = executor.execute()
+                result = executor.execute(only=scheduled_ids(conn))
 
         mock_delete.assert_not_called()
         assert result["deleted"] == 0
@@ -192,7 +174,7 @@ class TestExecute:
             side_effect=fake_delete,
         ):
             executor = DeletionExecutor(conn=conn)
-            result = executor.execute()
+            result = executor.execute(only=scheduled_ids(conn))
 
         assert result["deleted"] == 1
 
@@ -207,7 +189,7 @@ class TestExecute:
         )
 
         executor = DeletionExecutor(conn=conn)
-        executor.execute()
+        executor.execute(only=scheduled_ids(conn))
 
         row = conn.execute("SELECT * FROM scheduled_actions WHERE media_item_id='940'").fetchone()
         assert row is None
@@ -223,7 +205,7 @@ class TestExecute:
         )
 
         executor = DeletionExecutor(conn=conn)
-        executor.execute()
+        executor.execute(only=scheduled_ids(conn))
 
         row = conn.execute("SELECT * FROM scheduled_actions WHERE media_item_id='950'").fetchone()
         assert row is not None

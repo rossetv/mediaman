@@ -17,7 +17,12 @@ from mediaman.platform.storage import deletion as storage
 from mediaman.web.repository import seen_titles, watch_library
 from mediaman.web.repository.ratings import RatedTitle, find_user_id
 from mediaman.web.repository.watch_progress import MarkTarget, mark_watched
-from tests.helpers.factories import insert_admin_user, insert_media_item, insert_scheduled_action
+from tests.helpers.factories import (
+    insert_admin_user,
+    insert_media_item,
+    insert_scheduled_action,
+    scheduled_ids,
+)
 from tests.helpers.fake_engine import FakeEngine
 
 NOW = datetime(2026, 1, 25, 12, 0, tzinfo=UTC)
@@ -92,7 +97,7 @@ def _pass_with_cd2_stuck(conn, cd2, monkeypatch):
 
     with monkeypatch.context() as patch:
         patch.setattr(storage, "_unlink_regular_file", unlink)
-        return DeletionExecutor(conn=conn).execute()
+        return DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
 
 class TestRemovalOverTwoPasses:
@@ -103,7 +108,7 @@ class TestRemovalOverTwoPasses:
         _pass_with_cd2_stuck(conn, cd2, monkeypatch)
         assert not cd1.exists() and _status(conn) == "pending"
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert not cd2.exists()
         assert result["deleted"] == 1
@@ -115,7 +120,7 @@ class TestRemovalOverTwoPasses:
     ):
         _, cd2 = two_parts
         first = _pass_with_cd2_stuck(conn, cd2, monkeypatch)
-        second = DeletionExecutor(conn=conn).execute()
+        second = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert (first["reclaimed_bytes"], second["reclaimed_bytes"]) == (4, 1)
         assert [r["space_reclaimed_bytes"] for r in _actions(conn, "deleted")] == [5]
@@ -141,12 +146,12 @@ class TestRemovalOverTwoPasses:
         with monkeypatch.context() as patch:
             patch.setattr(storage, "_unlink_regular_file", unlink)
             patch.setattr(Path, "resolve", resolve)
-            DeletionExecutor(conn=conn).execute()
+            DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert not cd1.exists() and cd2.exists()
         assert _actions(conn, "delete_failed_permanent") == []
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert _status(conn) is None
         assert [r["space_reclaimed_bytes"] for r in _actions(conn, "deleted")] == [5]
@@ -163,7 +168,7 @@ class TestFolderCleanupFailure:
             "mediaman.domain.library.scanner.deletions.remove_empty_folders", broken
         )
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert result == {"deleted": 1, "reclaimed_bytes": 5}
         assert _status(conn) is None
@@ -230,12 +235,12 @@ class TestCrashAfterRemoval:
         with monkeypatch.context() as patch:
             patch.setattr(DeletionExecutor, "_settle", crash)
             with pytest.raises(_Crash):
-                DeletionExecutor(conn=conn).execute()
+                DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
         # The process dies: whatever it had not committed is lost.
         conn.rollback()
         assert not cd1.exists() and not cd2.exists()
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert _status(conn) is None
         assert [r["space_reclaimed_bytes"] for r in _actions(conn, "deleted")] == [5]
@@ -245,7 +250,7 @@ def _crash_before_booking(conn, monkeypatch):
     with monkeypatch.context() as m:
         m.setattr(DeletionExecutor, "_settle", lambda *a, **k: (_ for _ in ()).throw(_Crash))
         with pytest.raises(_Crash):
-            DeletionExecutor(conn=conn).execute()
+            DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
     conn.rollback()
 
 
@@ -282,7 +287,7 @@ class TestNewCopyAfterAnUnbookedRemoval:
         film.parent.mkdir(exist_ok=True)
         film.write_bytes(b"a new copy")
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         self._assert_booked_and_spared(conn, film)
 
@@ -294,7 +299,7 @@ class TestNewCopyAfterAnUnbookedRemoval:
         self._track(conn, new_copy)
         recover_stuck_deletions(conn, book=False)
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         self._assert_booked_and_spared(conn, new_copy)
 
@@ -309,7 +314,7 @@ class TestNewCopyAfterAnUnbookedRemoval:
             return real(*args)
 
         monkeypatch.setattr(deletions, "claim_due_deletion", claimed)
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert film.read_bytes() == b"a new copy"
         assert _status(conn) == "pending"
@@ -326,8 +331,8 @@ class TestNewCopyAfterAnUnbookedRemoval:
             return real(self, row, now_iso)
 
         monkeypatch.setattr(DeletionExecutor, "_cancel_if_kept", claimed)
-        DeletionExecutor(conn=conn).execute()
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         self._assert_booked_and_spared(conn, film)
 
@@ -353,7 +358,7 @@ class TestNewCopyAfterAnUnbookedRemoval:
         )
         conn.commit()
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         self._assert_booked_and_spared(conn, film)
 
@@ -386,7 +391,7 @@ def test_what_a_person_marked_watched_outlives_the_deletion_of_the_title(
     )
     conn.commit()
 
-    DeletionExecutor(conn=conn).execute()
+    DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
     assert not film.exists()
     repository.save_pruned_progress(conn, {"m1"})

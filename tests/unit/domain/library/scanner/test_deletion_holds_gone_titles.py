@@ -21,6 +21,7 @@ from tests.helpers.factories import (
     insert_kept_show,
     insert_media_item,
     insert_scheduled_action,
+    scheduled_ids,
 )
 from tests.helpers.fake_engine import FakeEngine
 
@@ -155,6 +156,7 @@ class _GoneLibrary:
             unread_libraries=engine._left_out,
             gone_libraries=gone,
             import_dates=engine._import_dates,
+            only=scheduled_ids(self.conn),
         )
 
     def _scan_until_pruned(self):

@@ -15,7 +15,7 @@ from mediaman.domain.downloads.space import Space
 from mediaman.domain.engine import api as engine_api
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineError, TitleKey
-from mediaman.domain.eviction import removed, run
+from mediaman.domain.eviction import playing, removed, run
 from mediaman.domain.eviction.config import EvictionConfig
 from mediaman.domain.eviction.copies import CopyResult
 from mediaman.domain.eviction.disks import NO_ANSWER, LibraryDisk, known_disks
@@ -462,6 +462,21 @@ def test_a_title_that_starts_playing_after_the_line_was_read_is_not_evicted(conn
     assert not os.path.exists(older) and not os.path.exists(newer)
 
 
+def test_a_film_playing_on_mediamans_own_player_is_not_evicted(conn, disk, monkeypatch):
+    disk.base = 5 * GB
+    film = _movie(conn, disk, "film", days_untouched=300)
+
+    class _Players:
+        def playing_keys(self):
+            return {"film"}
+
+    monkeypatch.setattr(playing, "get_players", lambda: _Players())
+
+    _pass(conn)
+
+    assert os.path.exists(film)
+
+
 def test_a_pass_remembers_the_disks_it_read_for_a_page_that_must_not_read_them(conn, disk):
     _pass(conn)
 
@@ -552,16 +567,13 @@ def test_the_stopped_notice_names_a_season_with_its_show(conn, disk, fields, nam
 
 
 @pytest.mark.parametrize("mode", ["off", "trial"])
-def test_a_stopped_disk_stays_stopped_through_a_restart_and_a_mode_change(conn, disk, mode):
-    from mediaman.bootstrap.scan_jobs import _prepare_eviction_at_boot
-
+def test_a_stopped_disk_stays_stopped_through_a_mode_change(conn, disk, mode):
     disk.rises = False
     _movie(conn, disk, "first", days_untouched=300)
     second = _movie(conn, disk, "second", days_untouched=200)
     _pass(conn)
     _pass(conn, now=AFTER)
 
-    _prepare_eviction_at_boot(conn)
     _mode(conn, mode)
     _pass(conn, now=AFTER)
     _mode(conn, "on")
@@ -923,6 +935,16 @@ def test_off_does_nothing_and_clears_the_notices(conn, disk):
 
     assert os.path.exists(film)
     assert conn.execute("SELECT COUNT(*) FROM eviction_notices").fetchone()[0] == 0
+
+
+def test_with_no_mode_stored_eviction_is_off_and_nothing_is_deleted(conn, disk):
+    conn.execute("DELETE FROM settings WHERE key = 'eviction_mode'")
+    film = _movie(conn, disk, "film", days_untouched=900)
+
+    _pass(conn)
+
+    assert os.path.exists(film)
+    assert _audits(conn, "evicted") == []
 
 
 def test_nothing_is_evicted_when_plex_cannot_say_what_plays_at_the_moment(conn, disk):

@@ -31,10 +31,8 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypedDict
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable
 from mediaman.domain.eviction.disks import answering_roots
-from mediaman.domain.eviction.playing import PlayingNow, playing_now
 from mediaman.domain.eviction.removed import note_removal, removals
 from mediaman.domain.eviction.removing import DiskHangs, Note, hanging_rows, remove
-from mediaman.domain.library.activity.sources import PlexSession
 from mediaman.domain.library.scanner import repository
 from mediaman.domain.library.scanner.removal import (
     RemovalItem,
@@ -70,7 +68,6 @@ from mediaman.domain.library.scanner.repository.scheduled_actions import (
     clear_removal_intent,
     fetch_deletion,
     fetch_due_deletions_under,
-    fetch_eviction_ids,
     fetch_media_held_outside_pass,
     is_claimed_deletion,
     is_fully_removed,
@@ -95,7 +92,6 @@ from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.audit import log_audit
 from mediaman.shared.delete_root_state import read_delete_root_state, write_delete_root_state
-from mediaman.shared.settings_reader import plex_is_configured
 from mediaman.shared.time import now_utc
 
 if TYPE_CHECKING:
@@ -258,8 +254,8 @@ def recover_stuck_deletions(
 ) -> list[DeletionRow]:
     """Reconcile ``scheduled_actions`` rows left in the ``deleting`` state.
 
-    Runs at the start of each eviction pass, of a live ``DeletionExecutor.execute`` (never under
-    dry-run) and at scheduler startup. A row whose disk does not answer is left for
+    Runs at the start of each eviction pass, of ``DeletionExecutor.execute`` and at scheduler
+    startup. A row whose disk does not answer is left for
     a later run, and its title's path added to *silent*. Per row, by what is on disk:
 
     * No tracked files recorded, or any file it had to remove still present: reset
@@ -277,14 +273,14 @@ def recover_stuck_deletions(
       but its bookkeeping was never committed. Audit the recorded bytes and drop
       the row; folders holding only artwork do not count as files. If a keep or
       snooze was written over the row meanwhile, the keep stands: reset to
-      ``pending`` and the live pass books it.
+      ``pending`` and the next pass books it.
 
     Before any of that, a row whose removal has no recorded outcome counts files gone from their folder as
     removed by it, and is cancelled if its files are not those that were due
     (_settle_intent).
 
     With *book* False a row that would be booked goes back to ``pending`` with
-    its record kept, so the next live pass books it and has the engine forget
+    its record kept, so the next pass books it and has the engine forget
     it; startup recovery does not wait for the engine.
 
     Idempotent and deletes no media files. Each row is committed before the next row's disk checks, so a
@@ -385,7 +381,7 @@ def recover_stuck_deletions(
         elif not book:
             logger.warning(
                 "engine.delete.recover id=%s path=%r — files already gone; reverting status "
-                "to 'pending' for the next live pass to book",
+                "to 'pending' for the next pass to book",
                 row.id,
                 row.file_path,
             )
@@ -826,39 +822,22 @@ class _MayNotGo(Exception):
 
 
 class DeletionExecutor:
-    """Executes pending deletions whose grace period has elapsed.
+    """Removes the titles of the pending deletions it is given.
 
-    Runs the deletion loop:
-    allowlist read, stuck-state recovery, two-phase on-disk rm, audit
-    logging, and
-    the record of delete roots or folders found missing or empty.
+    Runs the deletion loop: allowlist read, stuck-state recovery, two-phase on-disk rm,
+    audit logging, and the record of delete roots or folders found missing or empty.
+    It does not ask what is playing: the evictor does, before it names a row.
 
     Args:
         conn: Open SQLite connection.
-        dry_run: When True, skip the on-disk rm (and the row deletion +
-            audit-log entry that would normally follow). A
-            ``dry_run_skip`` audit row is written instead so an operator
-            can see what *would* have been deleted; the record of roots or
-            folders found missing or empty is still refreshed. Snooze cleanup is
-            controlled separately via ``cleanup_snoozes``.
-        cleanup_snoozes: When True (default), expired snoozes are
-            removed so the items re-enter the scan pipeline. Set to
-            False when the caller is performing a true dry-run preview
-            and must not mutate ``scheduled_actions``.
         inactivity_days: Days without a watch before the scan schedules a title.
-        read_sessions: Reads what plays on Plex now; raises when Plex cannot say.
-            Without it, a Plex that is set up cannot be read, so the scheduled
-            pass deletes nothing.
     """
 
     def __init__(
         self,
         *,
         conn: sqlite3.Connection,
-        dry_run: bool = False,
-        cleanup_snoozes: bool = True,
         inactivity_days: int = 30,
-        read_sessions: Callable[[], Sequence[PlexSession]] | None = None,
         roots: list[str] | None = None,
         folders: Collection[str] = (),
     ) -> None:
@@ -867,13 +846,6 @@ class DeletionExecutor:
         self._folders = folders
         # The folders files may go from, those of the settings unless given.
         self._roots = roots
-        self._read_sessions = read_sessions
-        # What plays now, read once by the scheduled pass; None in a pass run for the evictor.
-        self._playing: PlayingNow | None = None
-        # The rows the evictor lined up, which the scheduled pass leaves to it.
-        self._evicting: frozenset[int] = frozenset()
-        self._dry_run = dry_run
-        self._cleanup_snoozes = cleanup_snoozes
         self._inactivity_days = inactivity_days
         # Action row id -> the folder found missing or empty that holds it back.
         self._waiting: dict[int, str] = {}
@@ -887,21 +859,19 @@ class DeletionExecutor:
         self._import_dates: ImportDates | None = None
         # The files held for titles removed from the library: True by a keep, False by a watch.
         self._held_files: dict[str, bool] = {}
-        # The download engine, resolved at the start of each live pass.
+        # The download engine, resolved at the start of each pass.
         self._engine: Engine
 
     def execute(
         self,
         *,
+        only: Collection[int],
         unread_libraries: Collection[str] = (),
         gone_libraries: Collection[int] = (),
         import_dates: ImportDates | None = None,
-        only: Collection[int] | None = None,
     ) -> DeletionResult:
-        """Run the deletion pass; the items of *unread_libraries* (Plex ids) wait.
-
-        With *only*, the pass takes no due row but those of these ids; the evictor
-        removes one title at a time and reads the disk between them.
+        """Run the deletion pass on the due rows of ids *only*; the items of
+        *unread_libraries* (Plex ids) wait.
 
         So does an item that may be one of *gone_libraries*, those with items stored
         that Plex does not list: while their items are stored, what keeps them
@@ -912,59 +882,37 @@ class DeletionExecutor:
         since it was scheduled.
 
         Returns a dict with ``deleted`` count and ``reclaimed_bytes``
-        total. Cleans up expired snoozes before returning unless
-        ``cleanup_snoozes`` was set to ``False`` at construction, ensuring
-        a real dry-run preview never mutates ``scheduled_actions``.
+        total. Cleans up expired snoozes before returning.
 
         Pipeline:
-        1. Recover stuck rows (skipped in dry-run — preview mutates nothing).
-        2. Dry-run: write a ``dry_run_skip`` audit per pending row not kept,
-           record which roots or folders would hold rows back, and stop.
-        3. Live: load allowlist (fail closed if unset), then for each row
+        1. Recover stuck rows.
+        2. Load allowlist (fail closed if unset), then for each row
            mark 'deleting', delete its tracked files, commit the audit.
-        4. Live: record which roots or folders held rows back, for the storage panel.
-        5. Clean up expired snoozes unless dry-run.
+        3. Record which roots or folders held rows back, for the storage panel.
+        4. Clean up expired snoozes.
 
         Raises ``DiskHangs`` when the disk stops answering while files go: their rows stay
         ``deleting`` until recovery can tell what went.
 
-        A live pass removes each title's files once the engine has forgotten them; while
+        Each title's files are removed once the engine has forgotten them; while
         downloads are switched off, the engine is not running yet, or a library is being
         brought in, it deletes nothing.
         """
         now = now_utc()
-        if not self._dry_run:
-            if library_still_in_arr(self._conn):
-                logger.warning(
-                    "engine.delete.import_running — a library is being brought in; deleting nothing"
-                )
-                return {"deleted": 0, "reclaimed_bytes": 0}
-            try:
-                self._engine = current.engine()
-            except EngineUnavailable as exc:
-                logger.warning(
-                    "engine.delete.engine_unavailable — %s Deleting nothing this pass", exc
-                )
-                return {"deleted": 0, "reclaimed_bytes": 0}
-        self.take_up(unread_libraries, gone_libraries, import_dates)
-        rows = self._recover_then_fetch_pending(now)
-        if only is not None:
-            rows = [row for row in rows if row.id in only]
-        elif rows:
-            # The evictor checks what plays and whether the disk needs room before it removes.
-            self._evicting = frozenset(fetch_eviction_ids(self._conn))
-            rows = [row for row in rows if row.id not in self._evicting]
-            self._playing = playing_now(self._conn, self._plex_sessions)
-            if not self._playing.readable:
-                logger.warning(
-                    "engine.delete.playing_unknown — what plays on Plex cannot be read; "
-                    "deleting nothing this pass"
-                )
-                return {"deleted": 0, "reclaimed_bytes": 0}
-        if self._dry_run:
-            self._preview(rows, now)
+        if library_still_in_arr(self._conn):
+            logger.warning(
+                "engine.delete.import_running — a library is being brought in; deleting nothing"
+            )
             return {"deleted": 0, "reclaimed_bytes": 0}
-        return self._execute_live(rows, now)
+        try:
+            self._engine = current.engine()
+        except EngineUnavailable as exc:
+            logger.warning("engine.delete.engine_unavailable — %s Deleting nothing this pass", exc)
+            return {"deleted": 0, "reclaimed_bytes": 0}
+        self.take_up(unread_libraries, gone_libraries, import_dates)
+        self._forget_booked(recover_stuck_deletions(self._conn))
+        due = repository.fetch_pending_deletions(self._conn, now.isoformat())
+        return self._execute_live([row for row in due if row.id in only], now)
 
     def take_up(
         self,
@@ -978,8 +926,6 @@ class DeletionExecutor:
         self._gone_titles = self._titles_of(gone_libraries)
         self._import_dates = import_dates
         self._held_files = files_held_for_gone_titles(self._conn, self._inactivity_days)
-        self._playing = None
-        self._evicting = frozenset()
 
     def may_remove(self, action_id: int) -> DeletionRow | None:
         """The deletion *action_id*, by what was taken up; None where a pass would hold it back
@@ -1031,74 +977,10 @@ class DeletionExecutor:
             self._conn, row.media_item_id, row.file_path or "", now_iso
         )
 
-    def _plex_sessions(self) -> Sequence[PlexSession]:
-        if self._read_sessions is not None:
-            return self._read_sessions()
-        if plex_is_configured(self._conn):
-            raise LookupError("no way to read what plays on Plex was given")
-        return []
-
-    def _plays(self, row: DeletionRow) -> bool:
-        playing = self._playing
-        return playing is not None and (
-            row.media_item_id in playing.media_ids or row.show_rating_key in playing.show_keys
-        )
-
     def _titles_of(self, libraries: Iterable[int]) -> list[_Title]:
         ids = repository.fetch_ids_in_libraries(self._conn, list(libraries))
         titles = (_title(self._conn, media_id, self._inactivity_days) for media_id in ids)
         return [title for title in titles if title is not None]
-
-    def _preview(self, rows: list[DeletionRow], now: datetime) -> None:
-        """Record what *would* be deleted and which folders would hold rows back.
-
-        Mutates no deletion: only ``dry_run_skip`` rows, why a row waits past its
-        notice and the record of unavailable folders, which the storage panel would
-        otherwise keep showing from the last live pass however long the passes stay
-        dry runs. A wait that starts and ends in dry runs must still end the notice.
-        """
-        allowed_roots = repository.read_delete_allowed_roots_setting(self._conn)
-        held = {row.id: self._held_back(row, now.isoformat()) for row in rows}
-        due = [
-            row
-            for row in rows
-            if row.library_selected
-            and not held[row.id]
-            and not was_held_since_scheduled(self._conn, row.id, _ENDS_NOTICE)
-            and not is_kept_deletion(self._conn, row.id, now.isoformat())
-        ]
-        # Read the disk before writing anything, so a hung mount cannot hold the lock.
-        waiting: dict[str, list[int]] = {}
-        for row in due:
-            if allowed_roots and (folder := _unavailable_for(row, allowed_roots)) is not None:
-                waiting.setdefault(folder, []).append(row.id)
-        for row in rows:
-            if not row.library_selected:
-                _audit_once(
-                    self._conn,
-                    row,
-                    "delete_awaiting_scan",
-                    f"Not deleted yet: {row.title} — {_UNSELECTED}",
-                )
-            elif held[row.id]:
-                self._say_it_waits(row, held[row.id])
-        for row in due:
-            log_audit(self._conn, row.media_item_id, "dry_run_skip", f"Would delete: {row.title}")
-        _record_folders_unavailable(self._conn, waiting)
-        self._conn.commit()
-
-    def _recover_then_fetch_pending(self, now: datetime) -> list[DeletionRow]:
-        """Recover stuck rows (live only) and return the pending-deletion set.
-
-        Recovery commits real state changes, so a dry-run preview must NOT
-        run it: the periodic 30-min library sync is a dry-run and
-        genuine crash recovery already runs at boot via the scheduler and at
-        the start of every live deletion pass below. Guarding here keeps the
-        documented "dry-run mutates nothing" contract honest.
-        """
-        if not self._dry_run:
-            self._forget_booked(recover_stuck_deletions(self._conn))
-        return repository.fetch_pending_deletions(self._conn, now.isoformat())
 
     def _execute_live(self, rows: list[DeletionRow], now: datetime) -> DeletionResult:
         """Delete each eligible row from disk, fail-closed on an empty allowlist."""
@@ -1142,8 +1024,7 @@ class DeletionExecutor:
         for row_id, folder in self._waiting.items():
             by_folder.setdefault(folder, []).append(row_id)
         _record_folders_unavailable(self._conn, by_folder)
-        if self._cleanup_snoozes:
-            repository.cleanup_expired_snoozes(self._conn, now.isoformat())
+        repository.cleanup_expired_snoozes(self._conn, now.isoformat())
         self._conn.commit()
         return {"deleted": deleted_count, "reclaimed_bytes": reclaimed_bytes}
 
@@ -1158,9 +1039,7 @@ class DeletionExecutor:
         Or while a file of it is held for a title removed from the library.
         """
         return (
-            row.id in self._evicting
-            or self._plays(row)
-            or row.library_id in self._unread_libraries
+            row.library_id in self._unread_libraries
             or self._date_unknown()
             or bool(self._gone_twins(row))
             or self._is_file_held(row)
@@ -1213,8 +1092,6 @@ class DeletionExecutor:
 
     def _why_it_waits(self, row: DeletionRow) -> str:
         """Say which title or library Plex does not list holds *row* back, and for how long."""
-        if self._plays(row):
-            return "it is playing now; the deletion waits until it is not"
         if self._date_unknown():
             return (
                 "its added date could not be read in this scan; the deletion waits for "

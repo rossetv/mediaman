@@ -13,7 +13,11 @@ from mediaman.domain.library.scanner import repository
 from mediaman.domain.library.scanner.deletions import DeletionExecutor
 from mediaman.platform.db import init_db
 from mediaman.platform.storage import DeletionRefused, TrackedFilesResult
-from tests.helpers.factories import insert_media_item, insert_scheduled_action
+from tests.helpers.factories import (
+    insert_media_item,
+    insert_scheduled_action,
+    scheduled_ids,
+)
 from tests.helpers.fake_engine import FakeEngine
 
 
@@ -143,7 +147,7 @@ class TestTwoPhaseDelete:
             side_effect=fake_delete,
         ):
             executor = DeletionExecutor(conn=conn)
-            result = executor.execute()
+            result = executor.execute(only=scheduled_ids(conn))
 
         assert seen["status_during_rm"] == "deleting"
         assert result["deleted"] == 1
@@ -163,7 +167,7 @@ class TestTwoPhaseDelete:
             side_effect=DeletionRefused("outside allowed roots"),
         ) as removal:
             executor = DeletionExecutor(conn=conn)
-            executor.execute()
+            executor.execute(only=scheduled_ids(conn))
 
         removal.assert_called_once()
 

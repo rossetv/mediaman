@@ -7,7 +7,12 @@ from datetime import UTC, datetime, timedelta
 from fastapi.testclient import TestClient
 
 from mediaman.web.routes.kept import router as kept_router
-from tests.helpers.factories import insert_kept_show, insert_media_item, insert_scheduled_action
+from tests.helpers.factories import (
+    insert_kept_show,
+    insert_media_item,
+    insert_scheduled_action,
+    scheduled_ids,
+)
 
 
 def _insert_protection(conn, media_item_id: str, action: str = "protected_forever") -> None:
@@ -563,7 +568,7 @@ class TestKeepShowCoversUnlistedSeasons:
         resp = client.post(
             "/api/show/show1/keep", json={"duration": "forever", "season_ids": ["s1"]}
         )
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert resp.status_code == 200
         assert all(folder.exists() for folder in folders)

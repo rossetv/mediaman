@@ -15,7 +15,7 @@ from mediaman.domain.library.scanner import deletions
 from mediaman.domain.library.scanner.deletions import DeletionExecutor, recover_stuck_deletions
 from mediaman.domain.library.scanner.engine import ScanEngine
 from mediaman.domain.library.scanner.repository import (
-    clear_pending_deletions,
+    delete_actions_for_media_items,
     delete_show_scheduled_deletions,
 )
 from mediaman.platform.db import init_db, start_scan_run
@@ -28,7 +28,12 @@ from mediaman.web.repository.library_api import (
     apply_keep_in_tx,
     finalise_delete_in_tx,
 )
-from tests.helpers.factories import insert_kept_show, insert_media_item, insert_scheduled_action
+from tests.helpers.factories import (
+    insert_kept_show,
+    insert_media_item,
+    insert_scheduled_action,
+    scheduled_ids,
+)
 from tests.helpers.fake_engine import FakeEngine
 from tests.helpers.plex_library import PlexLibrary
 
@@ -106,7 +111,7 @@ def _die_before_booking(conn, monkeypatch):
     with monkeypatch.context() as m:
         m.setattr(deletions, "_remove_bare_folders", MagicMock(side_effect=_Died))
         with pytest.raises(_Died):
-            DeletionExecutor(conn=conn).execute()
+            DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
     conn.rollback()
 
 
@@ -121,7 +126,7 @@ def _remove_all_but(conn, monkeypatch, suffix):
 
     with monkeypatch.context() as m:
         m.setattr(storage, "_unlink_regular_file", unlink)
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
 
 def _scan(conn, root, *, radarr=None, listed=()):
@@ -164,7 +169,7 @@ def _scan(conn, root, *, radarr=None, listed=()):
 def _scan_then_delete(conn, root):
     """Run a scan, which prunes what Plex lists no more, and then the deletion pass."""
     _scan(conn, root).run_scan()
-    DeletionExecutor(conn=conn).execute()
+    DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
 
 def _booked(conn, media_id="m1"):
@@ -256,7 +261,7 @@ class TestRecordWriteFails:
             real(*args, **kwargs)
 
         monkeypatch.setattr(deletions, "record_removed_files", flaky)
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert _booked(conn) == [4]
 
@@ -277,7 +282,7 @@ def _lose_the_record(conn, monkeypatch):
             MagicMock(side_effect=sqlite3.OperationalError("disk I/O error")),
         )
         with pytest.raises(sqlite3.OperationalError):
-            DeletionExecutor(conn=conn).execute()
+            DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
     conn.rollback()
 
 
@@ -285,7 +290,7 @@ def _die_at_the_removal(conn, monkeypatch):
     with monkeypatch.context() as m:
         m.setattr(deletions, "delete_tracked_files", MagicMock(side_effect=_Died))
         with pytest.raises(_Died):
-            DeletionExecutor(conn=conn).execute()
+            DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
     conn.rollback()
 
 
@@ -324,7 +329,7 @@ class TestRemovalWithNoRecordedOutcome:
         conn.commit()
 
         for _ in range(2):
-            DeletionExecutor(conn=conn).execute()
+            DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert new_copy.exists()
         assert _action(conn) is None
@@ -340,14 +345,14 @@ class TestRemovalWithNoRecordedOutcome:
         film.write_bytes(b"data")
         os.utime(film, ns=(old.st_atime_ns, old.st_mtime_ns))
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert film.exists()
 
     def test_a_removal_is_booked(self, conn, film, monkeypatch):
         _lose_the_record(conn, monkeypatch)
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert _booked(conn) == [4]
         assert _action(conn) is None
@@ -370,7 +375,7 @@ class TestRemovalWithNoRecordedOutcome:
             conn.commit()
 
         for _ in range(2):
-            DeletionExecutor(conn=conn).execute()
+            DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert film.exists()
         assert _booked(conn) == []
@@ -387,7 +392,7 @@ class TestRemovalWithNoRecordedOutcome:
         else:
             new = film.rename(film.with_name("Film [1080p].mkv"))
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert _booked(conn) == []
         assert _action(conn) == ("scheduled_deletion", "pending")
@@ -398,7 +403,7 @@ class TestRemovalWithNoRecordedOutcome:
         )
         conn.commit()
         for _ in range(2):
-            DeletionExecutor(conn=conn).execute()
+            DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert new.exists()
         assert _booked(conn) == []
@@ -431,7 +436,7 @@ class TestRemovalWithNoRecordedOutcome:
         _die_at_the_removal(conn, monkeypatch)
         assert film.exists()
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert not film.exists()
         assert _booked(conn) == [4]
@@ -441,7 +446,7 @@ class TestRemovalWithNoRecordedOutcome:
         _die_at_the_removal(conn, monkeypatch)
         cd1.unlink()
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert not cd2.exists()
         assert _booked(conn) == [4]
@@ -461,10 +466,10 @@ class TestRemovalWithNoRecordedOutcome:
         film.write_bytes(b"data")
         with monkeypatch.context() as m:
             m.setattr(deletions, "recover_stuck_deletions", lambda conn: [])
-            DeletionExecutor(conn=conn).execute()
+            DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
         assert film.exists()
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert film.exists()
         assert _action(conn) is None
@@ -479,7 +484,7 @@ class TestRemovalWithNoRecordedOutcome:
         inner.parent.mkdir(exist_ok=True)
         inner.write_bytes(b"data")
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert inner.exists()
         assert _action(conn, "m2") is None
@@ -491,11 +496,11 @@ class TestRemovalWithNoRecordedOutcome:
             m.setattr(
                 deletions, "delete_tracked_files", MagicMock(side_effect=DeletionRefused("no"))
             )
-            DeletionExecutor(conn=conn).execute()
+            DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
         film.unlink()
         film.write_bytes(b"more")
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert _booked(conn) == [4]
 
@@ -511,9 +516,9 @@ class TestRemovalWithNoRecordedOutcome:
             m.setattr(
                 deletions, "delete_tracked_files", MagicMock(side_effect=DeletionRefused("no"))
             )
-            DeletionExecutor(conn=conn).execute()
+            DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert _booked(conn) == [3 + 4]
 
@@ -523,7 +528,7 @@ class TestRemovalWithNoRecordedOutcome:
         monkeypatch.setattr(
             deletions, "delete_tracked_files", MagicMock(side_effect=DeletionRefused("no"))
         )
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert conn.execute("SELECT removed_files FROM scheduled_actions").fetchone()[0] is None
 
@@ -547,9 +552,7 @@ class TestRemovalWithNoRecordedOutcome:
         assert len(locked) >= 3
         assert not any(locked)
 
-    @pytest.mark.parametrize(
-        "lost", ["pruned", "cleared", "show kept", "unticked", "kept", "parked"]
-    )
+    @pytest.mark.parametrize("lost", ["pruned", "show kept", "unticked", "kept", "parked"])
     def test_one_dropped_with_its_row_is_told(self, conn, root, film, monkeypatch, lost):
         _die_at_the_removal(conn, monkeypatch)
         film.unlink()
@@ -557,8 +560,6 @@ class TestRemovalWithNoRecordedOutcome:
         recover_stuck_deletions(conn)
         if lost == "pruned":
             _scan(conn, root).sync_library()
-        elif lost == "cleared":
-            clear_pending_deletions(conn)
         elif lost == "show kept":
             conn.execute("UPDATE media_items SET show_rating_key = 'show'")
             delete_show_scheduled_deletions(conn, "show")
@@ -571,7 +572,7 @@ class TestRemovalWithNoRecordedOutcome:
                 conn.execute("UPDATE media_items SET show_rating_key = 'show'")
                 insert_kept_show(conn, show_rating_key="show", action="protected_forever")
             conn.commit()
-            DeletionExecutor(conn=conn).execute()
+            DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert _action(conn) is None
         assert _lost(conn) == 1
@@ -615,7 +616,7 @@ class TestRemovalWithNoRecordedOutcome:
         elif lost == "snooze ran out":
             conn.execute("UPDATE scheduled_actions SET action = 'snoozed', token_used = 0")
             conn.commit()
-            DeletionExecutor(conn=conn).execute()
+            DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
         else:
             _keep_item(conn)
             action_id = conn.execute("SELECT id FROM scheduled_actions").fetchone()[0]
@@ -690,7 +691,7 @@ class TestRemovalWithNoRecordedOutcome:
         if not copy_back:
             cd1.unlink()
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert _booked(conn) == [4]
         assert _lost(conn) == 1
@@ -722,7 +723,7 @@ class TestRemovalWithNoRecordedOutcome:
         cd2.unlink()
         cd2.parent.rmdir()
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert _booked(conn) == [4]
         assert _cut_off(conn) == ["Removal cut off"]
@@ -743,17 +744,18 @@ class TestRemovalWithNoRecordedOutcome:
     @pytest.mark.parametrize("ticked", [True, False])
     def test_a_row_dropped_with_no_removal_begun_is_not_told(self, conn, film, ticked):
         if ticked:
-            clear_pending_deletions(conn)
+            with conn:
+                delete_actions_for_media_items(conn, ["m1"])
         else:
             conn.execute("DELETE FROM settings WHERE key = 'plex_libraries'")
             conn.commit()
-            DeletionExecutor(conn=conn).execute()
+            DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert _action(conn) is None
         assert _lost(conn) == 0
 
     @pytest.mark.parametrize("scan", ["running", "died", "none"])
-    def test_a_removal_cleared_as_it_began_is_told_as_lost_unless_a_scan_is_running(
+    def test_a_removal_dropped_as_it_began_is_told_as_lost_unless_a_scan_is_running(
         self, conn, film, monkeypatch, scan
     ):
         if scan != "none":
@@ -763,20 +765,21 @@ class TestRemovalWithNoRecordedOutcome:
             conn.execute("UPDATE scan_runs SET heartbeat_at = '2020-01-01T00:00:00+00:00'")
             conn.commit()
 
-        clear_pending_deletions(conn)
+        with conn:
+            delete_actions_for_media_items(conn, ["m1"])
 
         assert _action(conn) is None
         assert _lost(conn) == (0 if scan == "running" else 1)
 
-    def test_a_removal_cleared_as_it_began_is_not_lost_while_an_eviction_pass_runs(
+    def test_a_removal_dropped_as_it_began_is_not_lost_while_an_eviction_pass_runs(
         self, conn, film, monkeypatch
     ):
         from mediaman.domain.eviction.run import PASS_LOCK
 
         _die_at_the_removal(conn, monkeypatch)
 
-        with PASS_LOCK:
-            clear_pending_deletions(conn)
+        with PASS_LOCK, conn:
+            delete_actions_for_media_items(conn, ["m1"])
 
         assert _lost(conn) == 0
 
@@ -796,7 +799,7 @@ class TestRemovalWithNoRecordedOutcome:
 
         for _ in range(2):
             caplog.clear()
-            DeletionExecutor(conn=conn).execute()
+            DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         about = [r for r in caplog.records if r.getMessage().startswith("engine.delete")]
         assert len(about) == 1
@@ -816,7 +819,7 @@ def test_a_file_changed_after_the_claim_is_left_and_told_once(conn, film, monkey
     monkeypatch.setattr(deletions, "_stamps", stamps)
     for _ in range(2):
         caplog.clear()
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
     assert film.exists()
     assert _action(conn) == ("scheduled_deletion", "pending")
@@ -836,7 +839,7 @@ class TestNothingLeftToRemove:
         insert_media_item(conn, id="m2", plex_rating_key="m2", file_path=str(folder / "new.mkv"))
         conn.commit()
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert _booked(conn) == [4]
         assert _action(conn) is None
@@ -848,7 +851,7 @@ class TestNothingLeftToRemove:
         conn.execute(f"UPDATE media_items SET {lost}")
         conn.commit()
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert _booked(conn) == [4]
         assert _action(conn) is None
@@ -862,7 +865,7 @@ class TestNothingLeftToRemove:
         (other := tmp_path / "tv").mkdir()
         monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(other) if roots_left else "")
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert _booked(conn) == [4]
         assert _action(conn) is None
@@ -885,7 +888,7 @@ class TestNothingLeftToRemove:
         (other := tmp_path / "tv").mkdir()
         monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(other))
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert _booked(conn) == []
         assert two_parts[1].exists()
@@ -901,7 +904,7 @@ class TestKeptBeforeBooked:
         insert_kept_show(conn, show_rating_key="show", action="protected_forever")
         conn.commit()
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert _booked(conn) == [4]
         assert _action(conn) is None
@@ -947,7 +950,7 @@ class TestKeptOnceFilesAreGone:
         recover_stuck_deletions(conn, book=False)
 
         keep(conn)
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert _booked(conn) == [4]
 
@@ -958,7 +961,7 @@ class TestKeptOnceFilesAreGone:
         _remove_all_but(conn, monkeypatch, "cd2.mkv")
 
         keep(conn)
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert _booked(conn) == [4]
         assert two_parts[1].exists()
@@ -968,7 +971,7 @@ class TestKeptOnceFilesAreGone:
         recover_stuck_deletions(conn, book=False)
 
         _keep_item(conn)
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert _action(conn) == ("protected_forever", "pending")
 
@@ -982,7 +985,7 @@ class TestKeptOnceFilesAreGone:
     ):
         self._kept_while_removed(conn, monkeypatch)
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert _booked(conn) == [4]
         assert _action(conn) == ("protected_forever", "pending")
@@ -1001,92 +1004,6 @@ class TestKeptOnceFilesAreGone:
 
         _scan_then_delete(conn, root)
 
-        assert _booked(conn) == [4]
-
-    def test_a_clear_leaves_the_keep_alone(self, conn, film, monkeypatch):
-        self._kept_while_removed(conn, monkeypatch)
-
-        assert clear_pending_deletions(conn) == (0, 0)
-
-        assert _action(conn) == ("protected_forever", "pending")
-
-
-class TestClear:
-    @pytest.mark.parametrize("status", ["pending", "deleting"])
-    def test_a_fully_removed_item_is_not_cleared_but_left_to_be_booked(
-        self, conn, film, monkeypatch, status
-    ):
-        _die_before_booking(conn, monkeypatch)
-        conn.execute("UPDATE scheduled_actions SET delete_status = ?", (status,))
-        conn.commit()
-
-        assert clear_pending_deletions(conn) == (0, 1)
-        DeletionExecutor(conn=conn).execute()
-
-        assert _booked(conn) == [4]
-
-    @pytest.mark.parametrize(("status", "counts"), [("pending", (1, 0)), ("deleting", (0, 1))])
-    def test_a_partly_removed_item_is_cleared_and_books_what_went(
-        self, conn, two_parts, monkeypatch, status, counts
-    ):
-        _remove_all_but(conn, monkeypatch, "cd2.mkv")
-        conn.execute("UPDATE scheduled_actions SET delete_status = ?", (status,))
-        conn.commit()
-
-        assert clear_pending_deletions(conn) == counts
-        DeletionExecutor(conn=conn).execute()
-
-        assert two_parts[1].exists()
-        assert _booked(conn) == [4]
-        assert _action(conn) is None
-
-    @pytest.mark.usefixtures("removal_on_this_thread")
-    def test_a_clear_during_the_last_removal_credits_each_byte_once(
-        self, conn, db_path, two_parts, monkeypatch
-    ):
-        _remove_all_but(conn, monkeypatch, "cd2.mkv")
-        other, real = init_db(str(db_path)), storage._unlink_regular_file
-
-        def unlink(path, roots):
-            clear_pending_deletions(other)
-            return real(path, roots)
-
-        monkeypatch.setattr(storage, "_unlink_regular_file", unlink)
-        DeletionExecutor(conn=conn).execute()
-
-        assert _booked(conn) == [4, 4]
-
-    @pytest.mark.usefixtures("removal_on_this_thread")
-    def test_a_clear_during_a_removal_that_partly_fails_books_what_went(
-        self, conn, db_path, two_parts, monkeypatch
-    ):
-        other, real = init_db(str(db_path)), storage._unlink_regular_file
-
-        def unlink(path, roots):
-            clear_pending_deletions(other)
-            if path == two_parts[1]:
-                raise PermissionError("read-only")
-            return real(path, roots)
-
-        monkeypatch.setattr(storage, "_unlink_regular_file", unlink)
-        DeletionExecutor(conn=conn).execute()
-
-        assert _booked(conn) == [4]
-        assert _action(conn) is None
-
-    def test_a_clear_once_a_part_removal_is_recorded_credits_its_bytes_once(
-        self, conn, db_path, two_parts, monkeypatch
-    ):
-        other, real = init_db(str(db_path)), deletions._remove_bare_folders
-
-        def clear_then_remove(*args):
-            clear_pending_deletions(other)
-            real(*args)
-
-        monkeypatch.setattr(deletions, "_remove_bare_folders", clear_then_remove)
-        _remove_all_but(conn, monkeypatch, "cd2.mkv")
-
-        assert two_parts[1].exists()
         assert _booked(conn) == [4]
 
 
@@ -1110,7 +1027,7 @@ class TestRowsSharingAFolder:
             return real(path, roots)
 
         monkeypatch.setattr(storage, "_unlink_regular_file", unlink)
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert not inner2.exists()
         assert _booked(conn, "m1") == [8]
