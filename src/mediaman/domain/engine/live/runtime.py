@@ -366,7 +366,6 @@ class Runtime:
 
         def lift() -> None:
             conn, now = self._connect(), self._clock().isoformat()
-            failures.recount_give_ups(conn, now)
             namesakes.replace_wrong(conn, now)
             failures.lift_refusals(conn, now)
 
