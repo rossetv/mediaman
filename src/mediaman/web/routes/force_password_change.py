@@ -26,7 +26,6 @@ from mediaman.domain.auth.password_hash._change_password import change_lock, is_
 from mediaman.domain.auth.password_policy import password_issues, policy_summary
 from mediaman.domain.auth.return_path import safe_return_path
 from mediaman.domain.auth.session_store import remembered_until
-from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
 from mediaman.shared.audit import security_event
 from mediaman.web.cookies import is_request_secure, read_session_token, set_session_cookie
@@ -50,17 +49,6 @@ _FORCE_CHANGE_LIMITER = RateLimiter(max_attempts=5, window_seconds=60, max_per_d
 _FORCE_CHANGE_IP_LIMITER = RateLimiter(
     max_attempts=5, window_seconds=60, max_per_day=20, key="actor"
 )
-
-
-def _resolve_session(request: Request) -> tuple[str, None] | tuple[None, RedirectResponse]:
-    """Return (username, None) for a valid session, or (None, RedirectResponse) when the caller
-    must be redirected.
-    """
-    resolved = resolve_page_session(request)
-    if isinstance(resolved, RedirectResponse):
-        return None, resolved
-    username, _conn = resolved
-    return username, None
 
 
 class _Refusal(NamedTuple):
@@ -101,9 +89,10 @@ def _render(
 def force_change_page(
     request: Request, next_page: str = Query(default="", alias="next")
 ) -> Response:
-    username, redirect = _resolve_session(request)
-    if redirect is not None:
-        return redirect
+    resolved = resolve_page_session(request)
+    if isinstance(resolved, RedirectResponse):
+        return resolved
+    username, _conn = resolved
 
     return _render(request, username, _Refusal(), next_page)
 
@@ -202,14 +191,11 @@ def force_change_submit(
     confirm_password: str = Form(default=""),
     next_page: str = Query(default="", alias="next"),
 ) -> Response:
-    username, redirect = _resolve_session(request)
-    if redirect is not None:
-        return redirect
-    # _resolve_session returns (str, None) | (None, Response); the early return
-    # above leaves username as str, but mypy cannot narrow through union tuples.
-    username = cast(str, username)
+    resolved = resolve_page_session(request)
+    if isinstance(resolved, RedirectResponse):
+        return resolved
+    username, conn = resolved
 
-    conn = get_db()
     client_ip = get_client_ip(request)
 
     def refuse(refusal: _Refusal) -> HTMLResponse:
