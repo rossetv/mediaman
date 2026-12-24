@@ -42,12 +42,3 @@ There are no version numbers. Each build is tagged with its date (`2026.12.19`) 
 ```yaml
     image: ghcr.io/rossetv/mediaman:sha-<commit>
 ```
-
-If a library folder still holds a hidden `.mediaman-deleted` folder, delete it yourself: older builds leave it there.
-
-## Coming from a version that downloaded through other apps
-
-1. Let any "another copy" swap finish before you update.
-2. Add the [NZBGet categories](downloads.md#1-set-up-nzbget).
-3. Stop those apps, so they do not download again what mediaman deletes.
-4. Their library is [brought over](downloads.md#coming-from-another-app) only during first-time setup, not by an update.
