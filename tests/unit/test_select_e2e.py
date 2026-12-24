@@ -100,6 +100,21 @@ def test_a_part_the_failed_pictures_are_seen_in_runs_their_test(changed):
     assert f"{E2E}watch/test_broken_pictures.py" in select_e2e.select([changed])
 
 
+@pytest.mark.parametrize(
+    "changed",
+    [
+        f"{W}static/js/watch/preview.js",
+        f"{W}static/js/watch/carry.js",
+        f"{W}static/css/_watch_preview.css",
+        f"{W}static/js/watch/hover-play.js",
+        f"{W}routes/watch/hover_api.py",
+        "src/mediaman/domain/library/metadata/plex_hover.py",
+    ],
+)
+def test_a_part_of_a_cards_hover_runs_its_test(changed):
+    assert f"{E2E}watch/test_up_next_hover.py" in select_e2e.select([changed])
+
+
 def test_the_player_runs_every_watch_test_and_its_own():
     got = select_e2e.select([f"{W}static/js/player.js"])
     assert f"{E2E}test_player.py" in got and f"{E2E}watch/test_search.py" in got

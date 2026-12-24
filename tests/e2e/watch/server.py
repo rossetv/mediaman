@@ -37,6 +37,10 @@ Seams, all in this process and none in the app:
 - search: a question asked of the AI in search is answered at once with made-up titles in
   rows, and the person's own phrases are made-up ones, without the model
   (``_install_search_answer``).
+- streams: Plex's transcoder answers any start with the one film segment over and over
+  (``tests.e2e.fake_transcode``). ``GET /_watch/hovers`` lists the light streams a card's hover
+  started (title key, offset in seconds, whether stopped); after ``/_watch/refuse_streams``
+  every start is refused, until the next state.
 - control: ``GET /_watch/state/<name>``, ``/_watch/step`` and
   ``/_watch/download?title=&stage=&percent=`` switch state, take a timed step, and move a
   download along; each answers what it did as JSON. ``/_watch/stop_link?site=&email=&what=`` answers
@@ -66,6 +70,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import requests
 
+from tests.e2e import fake_transcode
 from tests.e2e import server as base
 from tests.e2e.watch import library as lib
 from tests.e2e.watch import states, states_setup, tmdb
@@ -78,6 +83,27 @@ ROLES = {"amy": "admin", "bob": "viewer"}
 
 world = states.World()
 _control = threading.Lock()
+# The film is as long as the longest title, so that a stream can start wherever one was left.
+_SEGMENTS = 2000
+# The light streams a card's hover started: by Plex session, in the order they began.
+_hovers: dict[str, dict[str, Any]] = {}
+_streams_refused = threading.Event()
+
+
+def _transcode(url: str, params: dict[str, str]) -> requests.Response | None:
+    path = urlsplit(url).path
+    if path == f"{fake_transcode.TRANSCODE}/decision" and _streams_refused.is_set():
+        return base._answer(500, "", "application/xml")
+    # Only a hover asks for segments this short; a full play is not listed.
+    if path == f"{fake_transcode.TRANSCODE}/start.m3u8" and params.get("secondsPerSegment") == "2":
+        _hovers[params["session"]] = {
+            "key": params["path"].rsplit("/", 1)[1],
+            "offset": int(params["offset"]),
+            "stopped": False,
+        }
+    if path == f"{fake_transcode.TRANSCODE}/stop" and params["session"] in _hovers:
+        _hovers[params["session"]]["stopped"] = True
+    return fake_transcode.answer(url, params, _SEGMENTS)
 
 
 def _install_clock() -> None:
@@ -368,7 +394,19 @@ def _plex_node(key: str) -> str | None:
                 f' summary="{_summary(s.title)}" {pics}/></MediaContainer>'
             )
         for n in s.seasons:
-            if states.season_key(j, n) == key:
+            season = states.season_key(j, n)
+            if len(key) == len(season) + 2 and key.startswith(season):
+                e = int(key[len(season) :])
+                return (
+                    f'<MediaContainer librarySectionID="{section}"><Video type="episode"'
+                    f' ratingKey="{key}" parentRatingKey="{season}"'
+                    f' grandparentRatingKey="{states.show_key(j)}" index="{e}" parentIndex="{n}"'
+                    f' title="Episode {e}" grandparentTitle="{_xml(s.title)}" duration="2700000"'
+                    f' {pics}><Media><Part id="{key}"><Stream id="1" streamType="1" codec="h264"/>'
+                    '<Stream id="2" streamType="2" selected="1" displayTitle="English"/></Part>'
+                    "</Media></Video></MediaContainer>"
+                )
+            if season == key:
                 return (
                     f'<MediaContainer librarySectionID="{section}"><Directory type="season"'
                     f' ratingKey="{key}" parentRatingKey="{states.show_key(j)}" index="{n}"'
@@ -684,7 +722,7 @@ def _install_fakes(log: Path) -> None:
         def request(
             self, method: str, url: str, *, params: dict[str, Any] | None = None, **_kwargs: object
         ) -> requests.Response:
-            return dispatch(None, method, url, params=params)
+            return _transcode(url, params or {}) or dispatch(None, method, url, params=params)
 
         def close(self) -> None:
             pass
@@ -770,6 +808,8 @@ def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
             _finish_requests()
             _finish_portraits()
             states.apply(conn, world, name, secret_key)
+            _hovers.clear()
+            _streams_refused.clear()
             _seed_posters(conn, db_path)
             clear_library_index()
             return {}
@@ -807,6 +847,15 @@ def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
 
         return run(go)
 
+    def hovers() -> JSONResponse:
+        return JSONResponse(list(_hovers.values()))  # not through run(), which forgets caches
+
+    def refuse_streams() -> JSONResponse:
+        _streams_refused.set()
+        return JSONResponse({})
+
+    app.add_api_route("/_watch/hovers", hovers, methods=["GET"])
+    app.add_api_route("/_watch/refuse_streams", refuse_streams, methods=["GET"])
     app.add_api_route("/_watch/state/{name}", state, methods=["GET"])
     app.add_api_route("/_watch/step", step, methods=["GET"])
 

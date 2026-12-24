@@ -161,7 +161,12 @@ AREAS: tuple[tuple[tuple[str, ...], str | tuple[str, ...]], ...] = (
             f"{W}static/css/_watch_preview.css",
             f"{W}routes/watch/preview_api.py",
         ),
-        (f"{E2E}watch/test_carry_foot.py",),
+        (f"{E2E}watch/test_carry_foot.py", f"{E2E}watch/test_up_next_hover.py"),
+    ),
+    # The stream a card's hover plays, which no test of the pages' own would otherwise take in.
+    (
+        ("src/mediaman/domain/library/metadata/plex_hover.py",),
+        (f"{E2E}watch/test_up_next_hover.py",),
     ),
     (
         (
