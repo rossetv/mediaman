@@ -421,7 +421,7 @@
         // Set before it closes, so the exit timing read below is the slower one.
         if (result && opts.leave) overlay.setAttribute('data-leave', '');
         overlay.classList.add('is-leaving');
-        if (window.ModalA11y) window.ModalA11y.onClosed(id);
+        window.ModalA11y.onClosed(id);
         // The caller gets its answer once the history is in line; the dialog fades out behind it.
         release(function () { resolve(result); });
         overlay.classList.remove('is-visible');
@@ -438,16 +438,8 @@
       confirmBtn.addEventListener('click', function () { cleanup(true); });
       overlay.addEventListener('click', function (e) { if (e.target === overlay) cancel(); });
 
-      if (window.ModalA11y) {
-        window.ModalA11y.register(id, cancel);
-        window.ModalA11y.onOpened(id);
-      } else {
-        // Fallback focus + Escape
-        setTimeout(function () { cancelBtn.focus(); }, 0);
-        overlay.addEventListener('keydown', function (e) {
-          if (e.key === 'Escape') cancel();
-        });
-      }
+      window.ModalA11y.register(id, cancel);
+      window.ModalA11y.onOpened(id);
       // Animate in
       requestAnimationFrame(function () { overlay.classList.add('is-visible'); });
     });
