@@ -407,6 +407,20 @@ def test_presses_sent_too_often_are_refused_with_how_long_to_wait(admin, limiter
     assert reply.json()["retry_after"] > 0
 
 
+def test_the_copies_left_out_of_a_long_list_are_first_those_that_cannot_be_chosen(
+    home, admin, monkeypatch
+):
+    monkeypatch.setattr(downloads_copies, "_MOST", 1)
+    key = _show(home, ((1, 1),))
+    sample = "Example.Show.S01E01.1080p.WEB-DL.sample.H.264-GRP"
+    refused = "Example.Show.S01E01.480p.WEB-DL.H.264-GRP"
+    home.indexer(post(sample, gb=0.01), post(refused))
+
+    body = _look(admin, key, season=1).json()
+
+    assert ([c["release"] for c in body["copies"]], body["left_out"]) == ([refused], 1)
+
+
 def test_a_chosen_copy_is_on_record_and_so_is_its_failing(home, conn, engine, admin):
     key = _film(home)
     home.indexer(post(WEB), post(OTHER, hours=48))

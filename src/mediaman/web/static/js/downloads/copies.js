@@ -31,6 +31,7 @@
   }
   function picture(p) { return p === '2160p' ? '4K' : p; }
   function plural(n, one, many) { return n === 1 ? one : n + ' ' + many; }
+  function canChoose(c) { return c.can_choose; }
   function button(className, content, onClick, attrs) {
     var b = el('button', className, content, attrs);
     b.type = 'button';
@@ -177,6 +178,7 @@
   /* ── The list ── */
 
   function summary(copies) {
+    if (!copies.some(canChoose)) return copies.length === 1 ? 'One copy, and it can’t be chosen.' : copies.length + ' copies, and none can be chosen.';
     var fit = copies.filter(function (c) { return c.fits; }).length;
     var words = plural(copies.length, 'One copy', 'copies') +
       (fit ? ', ' + fit + (fit === 1 ? ' fits' : ' fit') + ' your rules.' : ', none fits your rules.');
@@ -256,8 +258,10 @@
     function pass(c) { return (!pane.why || refusedAs(c, pane.why)) && (!pane.pic || c.picture === pane.pic); }
     var copies = pane.answer.copies;
     var fit = copies.filter(function (c) { return c.fits && pass(c); });
-    var not = copies.filter(function (c) { return !c.fits && c.can_choose && pass(c); });
-    var never = copies.filter(function (c) { return !c.fits && !c.can_choose; });
+    // Those that can't be chosen stand behind a button, unless there is nothing else to show.
+    var some = copies.some(canChoose);
+    var not = copies.filter(function (c) { return !c.fits && (c.can_choose || !some) && pass(c); });
+    var never = copies.filter(function (c) { return some && !c.can_choose; });
     function group(list) { return el('ul', 'cp-list', list.map(function (c) { return row(c, pane); })); }
     pane.results.textContent = '';
     function add(node) { pane.results.appendChild(node); }
@@ -331,7 +335,8 @@
     pane.results = el('div', 'cp-results');
     pane.body.appendChild(el('p', 'cp-sum', words));
     notes(answer).forEach(function (note) { pane.body.appendChild(note); });
-    var others = copies.filter(function (c) { return !c.fits && c.can_choose; });
+    var some = copies.some(canChoose);
+    var others = copies.filter(function (c) { return !c.fits && (c.can_choose || !some); });
     if (copies.length > FEW) pane.body.appendChild(tools(pane, others));
     pane.body.appendChild(pane.results);
     draw(pane);

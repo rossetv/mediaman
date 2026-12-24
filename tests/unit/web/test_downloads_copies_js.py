@@ -99,6 +99,21 @@ def test_only_a_copy_that_can_be_chosen_has_a_press_and_names_are_text() -> None
     assert told["tail"] == "1080p.WEB-DL-GROUP1"
 
 
+def test_where_no_copy_can_be_chosen_the_line_says_so_and_all_of_them_stand_below_it() -> None:
+    told = _run("never")
+    assert told["one"] == {
+        "sum": "One copy, and it can’t be chosen.", "shown": ["c1"], "more": [],
+    }  # fmt: skip
+    assert told["three"] == {
+        "sum": "3 copies, and none can be chosen.", "shown": ["c1", "c2", "c3"], "more": [],
+    }  # fmt: skip
+    assert told["many"]["pills"] == ["All", "Too large 7", "Failed before 2"]
+    assert (len(told["many"]["shown"]), told["many"]["filtered"]) == (9, ["c8", "c9"])
+    assert told["mixed"] == {
+        "sum": "2 copies, none fits your rules.", "shown": ["c1"], "more": ["1 more can’t be chosen"],
+    }  # fmt: skip
+
+
 def test_a_pack_that_brings_nothing_new_stands_with_what_cannot_be_chosen() -> None:
     assert _run("nothingNew") == {
         "first": 1,

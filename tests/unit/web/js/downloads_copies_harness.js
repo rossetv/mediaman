@@ -99,6 +99,24 @@ const scenarios = {
     return out;
   },
 
+  // Where no copy can be chosen, and where some can.
+  async never() {
+    const of = async (copies) => {
+      const p = page();
+      p.server.get = () => found(copies);
+      await p.open();
+      const ids = () => p.all('.cp').map((li) => li.getAttribute('data-id'));
+      const out = { sum: p.words('.cp-sum')[0], shown: ids(), more: p.words('.cp-dead') };
+      const pill = p.byWords('.fpill', 'Failed before');
+      if (pill) { out.pills = p.words('.fpill'); await p.press(pill); out.filtered = ids(); }
+      return out;
+    };
+    const dead = (n, reasons) => not(n, reasons || [BROKEN], { can_choose: false });
+    const many = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => dead(n, n > 7 ? [BROKEN] : [BIG]));
+    return { one: await of([dead(1)]), three: await of([dead(1), dead(2), dead(3)]), many: await of(many),
+      mixed: await of([not(1, [BIG]), dead(2)]) };
+  },
+
   // A season pack that would bring nothing.
   async nothingNew() {
     const p = page();

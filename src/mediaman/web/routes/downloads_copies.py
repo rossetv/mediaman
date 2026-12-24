@@ -92,8 +92,9 @@ def copies(
         return respond_err("no_answer", status=503, message=said)
     coming = [q for q in queue if q.status is not QueueStatus.SEARCHING]
     looks = [q.next_search_at for q in queue if q.next_search_at is not None]
-    # Those that fit first; each part keeps the engine's order, best first.
-    releases = sorted(offers.releases, key=lambda r: bool(r.rejections))
+    # Those that fit first, and those that can't be chosen last, so that they are what is left
+    # out of a long list; each part keeps the engine's order, best first.
+    releases = sorted(offers.releases, key=lambda r: (bool(r.rejections), not r.can_choose))
     refs = {q.release_name: q.ref for q in coming}
     return respond_ok(
         {
