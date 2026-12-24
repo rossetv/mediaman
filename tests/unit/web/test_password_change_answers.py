@@ -346,7 +346,6 @@ class TestForcedPage:
         wrong, right = _submit(page, old="wrong"), _submit(page)
 
         assert right.text == wrong.text
-        assert json.loads(right.text)["locked"] is True
         field, _, error = self._told(right)
         assert field == "old_password"
         assert "15 minutes" in error

@@ -17,13 +17,10 @@
  *
  * Exposes:
  *   MM.settings.ai.init()
- *   MM.settings.ai.inUse() — the provider that answers now, as saved; '' with no key
- *   MM.settings.ai.name(provider)
  *   MM.settings.ai.conn(tone, label) — integrations.js: how the provider in use answered its check
  *   MM.settings.ai.saved(keys) — integrations.js: the settings a save has just stored
  *   MM.settings.ai.sync(all) — savebar.js: the values were put back; `all` for a Discard
  *   MM.settings.ai.showField(field) — savebar.js: a field a save refused is brought into view
- *   MM.settings.ai.monthly(model, job, effort, most) — the estimate of a month's cost, or its most
  *   MM.settings.ai.estimate() — ai_options.js: a month's cost of each job, as the card now stands
  */
 (function () {
@@ -129,18 +126,21 @@
     var n = parseInt(($(id) || {}).value, 10);
     return isNaN(n) || n < 0 ? USE[id] : n;
   }
+  function counted(name) {
+    return parseInt(($('aio') || { getAttribute: function () { return ''; } }).getAttribute(name), 10);
+  }
   function people() {
-    var n = parseInt(($('aio') || { getAttribute: function () { return ''; } }).getAttribute('data-people'), 10);
+    var n = counted('data-people');
     return n > 0 ? n : 1;
   }
   // Who picks are made for; everyone who can sign in on a page that does not say.
   function picksPeople() {
-    var n = parseInt(($('aio') || { getAttribute: function () { return ''; } }).getAttribute('data-picks-people'), 10);
+    var n = counted('data-picks-people');
     return n >= 0 ? n : people();
   }
   // Who used mediaman lately; everyone who can sign in on a page that does not say.
   function activePeople() {
-    var n = parseInt(($('aio') || { getAttribute: function () { return ''; } }).getAttribute('data-active-people'), 10);
+    var n = counted('data-active-people');
     return n >= 0 ? n : people();
   }
 
@@ -666,10 +666,6 @@
 
   MM.settings.ai = {
     init: init,
-    inUse: inUse,
-    name: function (p) { return NAMES[p] || ''; },
-    monthly: monthly,
-
     estimate: function () {
       if (!root) return null;
       var picks = jobOf(shown, 'picks');

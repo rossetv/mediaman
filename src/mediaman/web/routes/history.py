@@ -42,7 +42,7 @@ from mediaman.web.history_text import (
     scrub_control,
     shown_detail,
 )
-from mediaman.web.models import ACTION_PROTECTED_FOREVER, ACTION_SCHEDULED_DELETION, ACTION_SNOOZED
+from mediaman.web.models import ACTION_SCHEDULED_DELETION, ACTION_SNOOZED
 from mediaman.web.repository import history as repo
 from mediaman.web.repository.activity import Outcome
 from mediaman.web.repository.avatars import avatar_url
@@ -116,13 +116,9 @@ _GROUP_COVERING = {
 }
 
 ACTION_BADGE_CLASS = {
-    "scanned": "badge-action-scanned",
-    "scheduled": "badge-action-scheduled",
     ACTION_SCHEDULED_DELETION: "badge-action-scheduled",
     ACTION_SNOOZED: "badge-action-protected",
     "kept": "badge-action-protected",
-    "protected": "badge-action-protected",
-    ACTION_PROTECTED_FOREVER: "badge-action-protected",
     "deleted": "badge-action-deleted",
     "delete_failed": "badge-action-deleted",
     "downloaded": "badge-action-downloaded",
@@ -130,14 +126,11 @@ ACTION_BADGE_CLASS = {
     "import_retried": "badge-action-redownloaded",
     "import_renamed": "badge-action-redownloaded",
     "import_imported": "badge-action-redownloaded",
-    "import_stopped": "badge-action-deleted",
-    "import_not_upgrade": "badge-action-scanned",
     "search_stopped": "badge-action-deleted",
     "download_cancelled": "badge-action-deleted",
     "copy_given_up": "badge-action-deleted",
     "plex_match_mended": "badge-action-scanned",
     "copy_chosen": "badge-action-downloaded",
-    "unkept": "badge-action-unprotected",
     "unprotected": "badge-action-unprotected",
     "kept_show": "badge-action-protected",
     "removed_show_keep": "badge-action-unprotected",
@@ -150,10 +143,6 @@ ACTION_BADGE_CLASS = {
     "delete_incomplete": "badge-action-deleted",
     "delete_folders_failed": "badge-action-deleted",
     "delete_awaiting_scan": "badge-action-scanned",
-    "media_missing": "badge-action-scanned",
-    "unmonitor_skipped": "badge-action-scanned",
-    "delete_unmonitored": "badge-action-scanned",
-    "delete_unlisted": "badge-action-scanned",
     "library_left_out": "badge-action-deleted",
     "library_disk_unread": "badge-action-deleted",
     "evicted": "badge-action-deleted",
@@ -170,8 +159,6 @@ ACTION_BADGE_CLASS = {
 ACTION_LABELS = {
     # A snooze is recorded when an admin or viewer keeps an item for a while.
     ACTION_SNOOZED: "kept",
-    "protected": "kept",
-    ACTION_PROTECTED_FOREVER: "kept",
     "unprotected": "keep removed",
     "unkept": "keep removed",
     ACTION_SCHEDULED_DELETION: "scheduled",
@@ -182,10 +169,6 @@ ACTION_LABELS = {
     "delete_failed_permanent": "delete failed",
     "delete_refused": "delete refused",
     "delete_replaced": "deleted for another copy",
-    "media_missing": "media missing",
-    "unmonitor_skipped": "unmonitor skipped",
-    "delete_unmonitored": "unmonitored",
-    "delete_unlisted": "no longer listed",
     "library_left_out": "library not scanned",
     "library_disk_unread": "library scanned anyway",
     "delete_root_unavailable": "delete root unavailable",
@@ -206,8 +189,6 @@ ACTION_LABELS = {
     "import_retried": "blocklisted and searched again for",
     "import_renamed": "renamed files so it could import",
     "import_imported": "imported by hand",
-    "import_stopped": "stopped trying to download",
-    "import_not_upgrade": "skipped, not an upgrade",
     "search_stopped": "stopped searching for",
     "download_cancelled": "download cancelled",
     "copy_given_up": "stopped waiting for room for a copy of",
@@ -242,10 +223,7 @@ SECURITY_EVENT_LABELS = {
     "session.destroy": "Session ended",
     "session.revoke_one": "Device signed out",
     "session.revoke_all": "All sessions ended",
-    "tv.added": "Older TV added",
-    "tv.moved": "Older TV found at a new address",
     "tv.paired": "TV paired",
-    "tv.removed": "Older TV removed",
     "tv.taken_over": "TV taken over",
     "tv.unpaired": "TV unpaired",
     "tv.pairing_locked": "TV pairing paused after many wrong codes",
@@ -254,7 +232,6 @@ SECURITY_EVENT_LABELS = {
     "tv.together_ended": "Stopped watching a title together on a TV",
     "tv.app.play": "Played from a TV",
     "tv.app.viewer": "Picked as who is watching on a TV",
-    "tv.app.keep": "Kept from a TV",
     "tv.app.request": "Asked for from a TV",
     "mcp.play": "Played on a TV via Claude",
     "settings.write": "Settings changed",
@@ -519,10 +496,11 @@ def history_page(request: Request) -> Response:
     except ValueError:
         page = 1
 
-    per_page = _PER_PAGE_DEFAULT
     event = params.get("event", "")
-    listing = history(conn, viewer, page=page, per_page=per_page, filters=filters, event=event)
-    total_pages = pages(listing.total, per_page)
+    listing = history(
+        conn, viewer, page=page, per_page=_PER_PAGE_DEFAULT, filters=filters, event=event
+    )
+    total_pages = pages(listing.total, _PER_PAGE_DEFAULT)
 
     avatars = _avatars(conn, viewer)
     action = filters.action
@@ -549,7 +527,6 @@ def history_page(request: Request) -> Response:
                 action, ACTION_LABELS.get(action, action.replace("_", " "))
             ),
             "page": listing.page,
-            "per_page": per_page,
             "total": listing.total,
             "total_pages": total_pages,
             "next_cursor": listing.next_cursor,

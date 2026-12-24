@@ -66,7 +66,6 @@
     unheard: 'The place that had a copy didn’t answer. mediaman asks it again by itself.',
     not_fetched: 'A copy was found but couldn’t be fetched. It tries again by itself.',
     failed: 'The last copy failed. Another is looked for when its turn comes.',
-    none_better: 'The copy you have is the best there is right now.',
     another: 'Looking for another copy.',
     turn: 'It’s looked for by itself when its turn comes.',
     news_server: 'NZBGet gets nothing from its news server. This goes on by itself once the server answers.'
@@ -199,15 +198,6 @@
     var out = { when: when, sub: sub, pct: null, live: false, soft: true };
     for (var key in more) out[key] = more[key];
     return out;
-  }
-
-  /* Which episodes of one season come, as [season, number] in their order: "S3 E1", "S3 E1–4", or
-     "S3, 4 episodes" where they are no run. */
-  function numbered(season, episodes) {
-    var name = season === 0 ? 'Specials' : 'S' + season;
-    var first = episodes[0][1], last = episodes[episodes.length - 1][1];
-    if (episodes.length === 1) return name + ' E' + first;
-    return last - first === episodes.length - 1 ? name + ' E' + first + '–' + last : name + ', ' + episodes.length + ' episodes';
   }
 
   /* "Searches are used up until 00:00", by an answer's *stops*; '' where they are not. */

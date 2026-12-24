@@ -41,7 +41,6 @@ from mediaman.platform.db import get_db
 from mediaman.platform.storage import deletion as storage
 from mediaman.shared.audit import log_audit
 from mediaman.shared.time import now_iso
-from mediaman.web.repository.dashboard import fetch_reclaimed_chart
 from mediaman.web.repository.delete_intents import (
     build_verify_gone,
     reconcile_pending_delete_intents,
@@ -785,7 +784,10 @@ def _refuse_unlink_of(monkeypatch, stuck: str) -> None:
 
 
 def _reclaimed(conn) -> int:
-    return sum(w.reclaimed_bytes for w in fetch_reclaimed_chart(conn, limit=12))
+    return conn.execute(
+        "SELECT SUM(space_reclaimed_bytes) FROM audit_log "
+        "WHERE action IN ('deleted', 'evicted', 'delete_failed')"
+    ).fetchone()[0]
 
 
 def test_a_delete_that_fails_half_way_says_what_went_and_lists_what_stayed(world, monkeypatch):

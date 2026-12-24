@@ -120,7 +120,6 @@
     function escapeTaken(e) { if (e.key === 'Escape') e.preventDefault(); }
     document.addEventListener('keydown', escapeTaken, true);
     var modal = MM.modal.setupDetail(backdrop, {
-      manageBodyOverflow: false, /* _ui_feedback.css holds the page */
       useModalA11y: false,
       onClose: function () {
         if (closed) return;

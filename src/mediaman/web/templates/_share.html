@@ -29,11 +29,6 @@
 {%- endmacro %}
 
 
-{% macro tick() -%}
-<svg class="share-tick" viewBox="0 0 52 52" aria-hidden="true" focusable="false"><circle cx="26" cy="26" r="24"/><path d="M15 27l8 8 15-17"/></svg>
-{%- endmacro %}
-
-
 {% macro mark(name) -%}
 <svg class="share-note__mark{% if name == "count" %} is-count{% endif %}" viewBox="0 0 64 64" aria-hidden="true" focusable="false">
 {%- if name == "count" %}<circle cx="32" cy="32" r="29" stroke-opacity=".18"/>{% endif -%}

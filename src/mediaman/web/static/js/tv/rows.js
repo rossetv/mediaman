@@ -29,6 +29,7 @@
   'use strict';
 
   var TV = window.TV = window.TV || {};
+  var element = TV.element;
   var LIVE = 10;
   var MORE_AHEAD = 6;            // cards from the end at which the next page is asked for
   var RETRY_MS = 30000;          // after a page that did not come
@@ -72,12 +73,6 @@
     return now.pct === null || now.text.indexOf('%') >= 0 ? now.text : Math.floor(now.pct) + '% · ' + now.text;
   }
 
-  function element(tag, className, text) {
-    var node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text) node.textContent = text;
-    return node;
-  }
   function move(node, how) { node.style.webkitTransform = node.style.transform = how; }
 
   // The site's icons that the app draws (templates/_icons.html): a TV of 2016 draws no <use>
