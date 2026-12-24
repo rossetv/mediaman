@@ -190,16 +190,19 @@ def _save(
     new = current is None
     row = {"id": 0, "username": "", **(current or {}), **fields}
     saved = None if current is None else _saved_password(conn, secret_key, current["id"])
+    moved = current is not None and place(row["url"]) != place(current["url"])
     asked = (
         current is None
         or password not in (None, saved)
-        or place(row["url"]) != place(current["url"])
+        or moved
         or (row["username"] or "") != (current["username"] or "")
     )
     if asked:
         # An id of its own: no other call's answer, given to another password, counts as this one's.
         row |= {"id": object(), "enabled": True, "password": password or saved}
-        until = time.monotonic() + (_RESTART_S if nzbget_right.setting() else 0)
+        # Of another address nothing is known.
+        restarts = nzbget_right.setting() and not moved
+        until = time.monotonic() + (_RESTART_S if restarts else 0)
         while True:
             # The check of the Downloading page, with its time limit.
             got = _ask_all(row, lambda: [], [])[0]
@@ -208,7 +211,7 @@ def _save(
                 break
             time.sleep(0.5)
         if answer != "ok":
-            if answer == "silent" and nzbget_right.setting():
+            if answer == "silent" and restarts and nzbget_right.setting():
                 return not_working("url", _RESTARTING, new)
             # Only where it answered in time, so that one more try does not wait again.
             if got is not None and answer == "silent" and (said := _stranger(row)):

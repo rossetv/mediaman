@@ -150,3 +150,18 @@ def test_a_password_to_be_saved_is_tried_itself_while_the_page_asks_with_the_old
     assert (saved.status_code, saved.json().get("field")) == (422, "password")
     kept = config_store.get_client(conn, secret_key, client, with_secret=True)
     assert kept["password"] == "pw"
+
+
+def test_an_address_that_does_not_answer_is_not_blamed_on_the_restart(api, nzbget, monkeypatch):
+    clock = _Clock()
+    monkeypatch.setattr(engine_clients, "time", clock)
+    client = _connected(api, nzbget, "reload")
+    nzbget._down = 10**6
+    began = clock.now
+
+    saved = api.put(f"{CLIENTS}/{client}", json={"url": "http://other.example.invalid:6789"})
+
+    nzbget._down = 0
+    assert saved.status_code == 422
+    assert "restarting" not in saved.json()["message"]
+    assert clock.now == began
