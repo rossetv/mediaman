@@ -89,6 +89,7 @@ from mediaman.domain.engine.importing import cleanup, naming
 from mediaman.domain.engine.importing.sample import (
     NotAVideo,
     RuntimeReader,
+    is_all_there,
     is_cut_short,
     read_parts,
     read_runtime,
@@ -1549,9 +1550,9 @@ class Importer:
         size = _size(target) if target else None
         whole = new is None or size == new["size_bytes"]
         if new and target and size and not whole and _still_current(conn, kind, new["id"]):
-            # One remuxed since is whole again where all of it can be read.
+            # One remuxed since is whole again once all of it is written and can be read.
             with contextlib.suppress(NotAVideo):
-                whole = bool(self._read(Path(target)))
+                whole = is_all_there(Path(target)) and bool(self._read(Path(target)))
         if not whole:
             logger.warning("old file %s kept for now: the new one is not whole", path)
             return

@@ -194,17 +194,35 @@ def test_a_replaced_file_waits_while_it_may_not_go_and_goes_once_it_may(
     assert not adopt_plex.being_imported(film.conn, "movie", film.id)
 
 
+def _mkv(says: bytes, holds: int) -> bytes:
+    """A Matroska file whose header gives *says* for its length, and that holds *holds* bytes."""
+    return b"\x1a\x45\xdf\xa3\x84mkv!\x18\x53\x80\x67\x01" + says + b"\0" * holds
+
+
 def test_a_replaced_file_goes_though_the_new_one_was_remuxed_while_it_waited(film):
-    film.new.write_bytes(b"the new film, remuxed")
-    # Not while it is being written, or was cut short.
+    remuxed = _mkv((300).to_bytes(7, "big"), 300)
+    film.new.write_bytes(remuxed)
+    # Not where its length cannot be read.
     film.tidy(read=lambda _path: None)
     assert film.old.exists()
 
     film.tidy(read=lambda _path: 3000.0)
 
     assert not film.old.exists() and film.row() is None
-    assert film.new.read_bytes() == b"the new film, remuxed"
+    assert film.new.read_bytes() == remuxed
     assert not adopt_plex.being_imported(film.conn, "movie", film.id)
+
+
+@pytest.mark.parametrize(
+    "says",
+    [b"\xff" * 7, bytes(7), (400).to_bytes(7, "big")],
+    ids=["no length yet", "a length of none yet", "more than there is"],
+)
+def test_a_replaced_file_stays_while_a_remux_of_the_new_one_is_written(film, says):
+    film.new.write_bytes(_mkv(says, 300))
+    # The runtime is in the header from the start.
+    film.tidy(read=lambda _path: 3000.0)
+    assert film.old.exists() and film.row()["replaced_by"] == film.new_id
 
 
 def test_a_file_a_person_came_to_keep_stays_with_its_row(film):
