@@ -867,6 +867,13 @@ def _asked_by_viewer(conn: sqlite3.Connection, world: World, title: str) -> None
     requested.record(conn, "bob", key.kind, key.tmdb_id, world.now())
 
 
+def _notice_key(title: str) -> str:
+    """The title of a download as an eviction notice stores it."""
+    from mediaman.domain.eviction.incoming import notice_key
+
+    return notice_key(_engine_key(title)[0])
+
+
 # --- the states -------------------------------------------------------------------------------
 
 
@@ -897,6 +904,7 @@ def _notice(
             detail,
             need=None if need_gb is None else int(need_gb * GB),
             for_title=for_title,
+            for_key=None if for_title is None else _notice_key(for_title),
             held=held,
             free=free,
         )
@@ -981,6 +989,7 @@ def _room_steps(world: World, first: int) -> list[Callable[[sqlite3.Connection],
                     f"for:{landing}",
                     need=max(int((gb - freed) * GB), 0),
                     for_title=landing,
+                    for_key=_notice_key(landing),
                 )
             title, n = lib.MAKING_ROOM[k]
             return f"evicted {title} · Season {n}"
@@ -1048,7 +1057,16 @@ def _stopped(conn: sqlite3.Connection, world: World) -> None:
         at=stopped_at.isoformat(),
         for_title=f"{title} · {_season_title(n)}",
         action="eviction_stopped",
-        held=json.dumps([{"title": landing, "kind": "waiting", "need": int(gb * GB)}]),
+        held=json.dumps(
+            [
+                {
+                    "title": landing,
+                    "key": _notice_key(landing),
+                    "kind": "waiting",
+                    "need": int(gb * GB),
+                }
+            ]
+        ),
         free=free[1],
         evicted_title=f"{title} · {_season_title(n)}",
     )
@@ -1069,6 +1087,7 @@ def _stopped(conn: sqlite3.Connection, world: World) -> None:
                 f"for:{landing}",
                 need=int(gb * GB) - size,
                 for_title=landing,
+                for_key=_notice_key(landing),
             )
         return f"{title} · Season {n} freed its space; making room again"
 
