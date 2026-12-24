@@ -519,10 +519,11 @@ def history_page(request: Request) -> Response:
     except ValueError:
         page = 1
 
-    per_page = _PER_PAGE_DEFAULT
     event = params.get("event", "")
-    listing = history(conn, viewer, page=page, per_page=per_page, filters=filters, event=event)
-    total_pages = pages(listing.total, per_page)
+    listing = history(
+        conn, viewer, page=page, per_page=_PER_PAGE_DEFAULT, filters=filters, event=event
+    )
+    total_pages = pages(listing.total, _PER_PAGE_DEFAULT)
 
     avatars = _avatars(conn, viewer)
     action = filters.action
@@ -549,7 +550,6 @@ def history_page(request: Request) -> Response:
                 action, ACTION_LABELS.get(action, action.replace("_", " "))
             ),
             "page": listing.page,
-            "per_page": per_page,
             "total": listing.total,
             "total_pages": total_pages,
             "next_cursor": listing.next_cursor,

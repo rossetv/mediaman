@@ -16,13 +16,12 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
 from starlette.responses import Response
 
-from mediaman.domain.auth.middleware import get_current_admin, get_optional_user_from_token
+from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.platform.crypto import sign_poster_url, validate_keep_token
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
 from mediaman.shared.format import normalise_media_type
 from mediaman.shared.title_path import title_path
-from mediaman.web.cookies import read_session_token
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository.library_query import title_ref
 from mediaman.web.responses import respond_err
@@ -40,11 +39,6 @@ _RETIRED = "This link no longer keeps anything."
 __all__ = [
     "router",
 ]
-
-
-def _signed_in(request: Request) -> bool:
-    token = read_session_token(request)
-    return get_optional_user_from_token(token, request=request) is not None
 
 
 def _item(conn: sqlite3.Connection, media_item_id: str) -> sqlite3.Row | None:
@@ -71,13 +65,12 @@ def _item(conn: sqlite3.Connection, media_item_id: str) -> sqlite3.Row | None:
 def _context(request: Request, token: str) -> dict[str, object]:
     """The page of the link *token*: "retired", naming its title where the link is genuine and
     the title known, else "invalid"."""
-    signed_in = _signed_in(request)
     payload = validate_keep_token(token, request.app.state.config.secret_key)
     if payload is None:
-        return {"state": "invalid", "item": None, "signed_in": signed_in}
+        return {"state": "invalid", "item": None}
     row = _item(get_db(), payload["media_item_id"])
     if row is None:
-        return {"state": "retired", "item": None, "signed_in": signed_in}
+        return {"state": "retired", "item": None}
     kind = normalise_media_type(row["media_type"])
     heading = (row["show_title"] if kind != "movie" else None) or row["title"]
     # Only what the page says: whoever holds the link may read it.
@@ -99,7 +92,6 @@ def _context(request: Request, token: str) -> dict[str, object]:
         "item": item,
         "poster_url": poster_url,
         "watch_href": title_path(ref, heading) if ref else "",
-        "signed_in": signed_in,
     }
 
 
@@ -109,7 +101,7 @@ def _page(request: Request, context: Mapping[str, object], status: int = 200) ->
 
 
 def _limited(request: Request) -> HTMLResponse:
-    page = _page(request, {"state": "limited", "item": None, "signed_in": _signed_in(request)}, 429)
+    page = _page(request, {"state": "limited", "item": None}, 429)
     page.headers["Retry-After"] = "60"
     return page
 
@@ -127,7 +119,7 @@ def keep_page(request: Request, token: str) -> HTMLResponse:
     if not _KEEP_GET_LIMITER.check(get_client_ip(request)):
         return _limited(request)
     if len(token) > 4096:
-        return _page(request, {"state": "invalid", "item": None, "signed_in": _signed_in(request)})
+        return _page(request, {"state": "invalid", "item": None})
     return _page(request, _context(request, token))
 
 
@@ -143,7 +135,7 @@ def keep_submit(request: Request, token: str) -> Response:
     if not _wants_html_form(request):
         return respond_err("keep_retired", status=410, message=_RETIRED)
     if len(token) > 4096:
-        context = {"state": "invalid", "item": None, "signed_in": _signed_in(request)}
+        context = {"state": "invalid", "item": None}
         return _page(request, context, 410)
     return _page(request, _context(request, token), 410)
 
