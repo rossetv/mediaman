@@ -271,7 +271,7 @@ def test_what_the_page_no_longer_shows_is_neither_answered_nor_lost(client, conn
     for key in ("radarr_api_key", "nzbget_password"):
         insert_settings(conn, **{key: "cipher"}, encrypted=1)
 
-    assert client.put("/api/settings", json={"grace_days": 9}).status_code == 200
+    assert client.put("/api/settings", json={"keep_free_gb": 9}).status_code == 200
 
     stored = client.get("/api/settings").json()
     gone = {"sonarr_url", "nzbget_username", "radarr_api_key", "nzbget_password"}

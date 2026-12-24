@@ -7,15 +7,9 @@ from datetime import UTC, datetime
 import pytest
 
 from mediaman.domain.engine import current
-from mediaman.domain.library.scanner import deletions, engine
+from mediaman.domain.library.scanner import deletions
 from tests.helpers.fake_engine import FakeEngine
 from tests.helpers.plex_library import PlexLibrary
-
-
-@pytest.fixture
-def prune_gone_libraries(monkeypatch):
-    """Let a scan and a sync remove the items of a library Plex lists no more, which is off."""
-    monkeypatch.setattr(engine, "_PRUNE_GONE_LIBRARIES", True)
 
 
 @pytest.fixture

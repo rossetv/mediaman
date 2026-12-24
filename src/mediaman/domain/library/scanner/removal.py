@@ -1,5 +1,5 @@
-"""What a delete removes, worked out once before anything goes: a person's, the evictor's and the
-scheduled pass's alike.
+"""What a delete removes, worked out once before anything goes: a person's and the evictor's
+alike.
 
 ``plan_removal`` reads the library, the download engine's record and the disk, and names each file
 that goes, with its size. Only a title's own files go: those Plex lists for it, and those the

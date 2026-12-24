@@ -31,10 +31,10 @@ from mediaman.domain.engine.indexers.newznab import NewznabClient, NewznabConfig
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatus
 from mediaman.domain.engine.library.store import list_root_folders
-from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.platform.crypto import CryptoInputError
 from mediaman.platform.db import get_db
 from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
+from mediaman.platform.storage import configured_delete_roots
 from mediaman.shared.settings_reader import get_setting
 from mediaman.shared.time import now_utc
 
@@ -302,7 +302,7 @@ def media_roots(conn: sqlite3.Connection) -> list[str]:
     """The folders that hold the owner's media: the engine's root folders, the folders scheduled
     deletion may delete from, and the folder of each library under Libraries & Paths."""
     roots: list[Any] = [r["path"] for r in list_root_folders(conn)]
-    roots += read_delete_allowed_roots_setting(conn, quiet=True)
+    roots += configured_delete_roots()
     thresholds = get_setting(conn, "disk_thresholds", default={})
     if isinstance(thresholds, dict):
         for cfg in thresholds.values():

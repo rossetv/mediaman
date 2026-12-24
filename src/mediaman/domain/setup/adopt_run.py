@@ -154,7 +154,7 @@ def _folders_here(conn: sqlite3.Connection, paths: Iterable[str]) -> dict[str, b
     """Whether each of *paths* is a folder here; None for one whose disk does not answer. All
     are looked at together, so that hung disks hold the caller no longer than one of them would.
     """
-    facts = quality_files._look(conn, paths)
+    facts = quality_files._look(paths)
     return {path: None if found is None else found["exists"] for path, found in facts.items()}
 
 

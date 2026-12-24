@@ -176,6 +176,11 @@ def insert_scheduled_action(conn: sqlite3.Connection, **fields) -> int:
     return int(cursor.lastrowid)
 
 
+def scheduled_ids(conn: sqlite3.Connection) -> set[int]:
+    """Every ``scheduled_actions`` id, for a deletion pass that is to take each due row."""
+    return {row[0] for row in conn.execute("SELECT id FROM scheduled_actions")}
+
+
 def insert_settings(conn: sqlite3.Connection, **fields) -> None:
     """Persist one or more rows to the ``settings`` table.
 

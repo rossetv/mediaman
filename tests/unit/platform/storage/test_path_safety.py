@@ -1,78 +1,90 @@
-"""Tests for path_safety helpers (unified delete-roots parser)."""
+"""``MEDIAMAN_DELETE_ROOTS``: the folders mediaman may delete from."""
 
 from __future__ import annotations
 
-from mediaman.platform.storage.path_safety import parse_delete_roots_env
+import logging
+
+import pytest
+
+from mediaman.platform.storage import (
+    configured_delete_roots,
+    path_safety,
+    path_within_delete_roots,
+)
 
 
-class TestParseDeleteRootsEnv:
-    """parse_delete_roots_env must behave identically to the deletion code path."""
-
-    def test_empty_string_returns_empty_list(self):
-        assert parse_delete_roots_env("") == []
-
-    def test_colon_separated_paths(self):
-        result = parse_delete_roots_env("/media/movies:/media/tv")
-        assert result == ["/media/movies", "/media/tv"]
-
-    def test_comma_separated_paths(self):
-        """Legacy comma separator is accepted (with warning)."""
-        result = parse_delete_roots_env("/media/movies,/media/tv")
-        assert result == ["/media/movies", "/media/tv"]
-
-    def test_mixed_separators(self):
-        """Mixed separators are accepted for robustness (with error log)."""
-        result = parse_delete_roots_env("/media/movies:/media/tv,/data")
-        assert set(result) == {"/media/movies", "/media/tv", "/data"}
-
-    def test_whitespace_around_paths_stripped(self):
-        result = parse_delete_roots_env("  /media/movies  :  /media/tv  ")
-        assert result == ["/media/movies", "/media/tv"]
-
-    def test_single_path_no_separator(self):
-        result = parse_delete_roots_env("/media/movies")
-        assert result == ["/media/movies"]
-
-    def test_trailing_separator_ignored(self):
-        """A trailing ':' should not produce an empty-string entry."""
-        result = parse_delete_roots_env("/media/movies:")
-        assert result == ["/media/movies"]
-
-    def test_colon_only_returns_empty_list(self):
-        assert parse_delete_roots_env(":") == []
-
-    def test_comma_only_returns_empty_list(self):
-        assert parse_delete_roots_env(",") == []
-
-    def test_consistent_with_deletion_parser(self):
-        """Colon and comma inputs yield identical path lists (same parser)."""
-        colon_result = parse_delete_roots_env("/data/movies:/data/tv")
-        comma_result = parse_delete_roots_env("/data/movies,/data/tv")
-        assert colon_result == comma_result
+@pytest.fixture(autouse=True)
+def _nothing_said_yet(monkeypatch):
+    monkeypatch.setattr(path_safety, "_said", False)
 
 
-class TestQuietParse:
-    def test_quiet_parses_the_same_but_logs_nothing(self, caplog):
-        assert parse_delete_roots_env("/a:/b,/c", quiet=True) == ["/a", "/b", "/c"]
-        assert caplog.records == []
-
-    def test_default_still_warns_on_comma_separator(self, caplog):
-        parse_delete_roots_env("/a,/b")
-        assert any("deprecated" in r.message for r in caplog.records)
+@pytest.fixture
+def folders(tmp_path):
+    films, shows = tmp_path / "films", tmp_path / "shows"
+    films.mkdir()
+    shows.mkdir()
+    return str(films), str(shows)
 
 
-def test_the_conventional_roots_are_resolved_like_configured_ones(monkeypatch, tmp_path):
-    from mediaman.platform.storage import path_safety
+def _may_delete(folder: str) -> bool:
+    return path_within_delete_roots(f"{folder}/title.mkv", configured_delete_roots())
 
-    real = tmp_path / "media"
-    real.mkdir()
-    link = tmp_path / "media-link"
-    link.symlink_to(real, target_is_directory=True)
-    monkeypatch.setattr(path_safety, "_CONVENTIONAL_ROOTS", (str(link),))
+
+@pytest.mark.parametrize("value", [None, "", ":", "  "])
+def test_an_empty_or_missing_value_allows_nothing(folders, monkeypatch, value):
     monkeypatch.delenv("MEDIAMAN_DELETE_ROOTS", raising=False)
-    monkeypatch.delenv("MEDIAMAN_DATA_DIR", raising=False)
+    if value is not None:
+        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", value)
 
-    roots = path_safety.disk_usage_allowed_roots()
+    assert configured_delete_roots() == []
+    assert not _may_delete(folders[0])
 
-    assert real.resolve() in roots
-    assert link not in roots
+
+def test_each_folder_between_colons_is_allowed_and_no_other(folders, tmp_path, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", f" {folders[0]} : {folders[1]} :")
+
+    assert configured_delete_roots() == list(folders)
+    assert _may_delete(folders[0])
+    assert _may_delete(folders[1])
+    assert not _may_delete(str(tmp_path / "other"))
+
+
+@pytest.mark.parametrize("bad", ["films", "/"])
+def test_a_relative_folder_or_the_whole_disk_refuses_everything(folders, monkeypatch, bad):
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", f"{folders[0]}:{bad}")
+
+    assert not _may_delete(folders[0])
+
+
+def test_a_comma_does_not_separate_folders(folders, monkeypatch):
+    value = ",".join(folders)
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", value)
+
+    assert configured_delete_roots() == [value]
+    assert not _may_delete(folders[0])
+    assert not _may_delete(folders[1])
+
+
+def test_a_comma_is_logged_as_an_error_once(folders, monkeypatch, caplog):
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", ",".join(folders))
+
+    with caplog.at_level(logging.ERROR, logger="mediaman"):
+        configured_delete_roots()
+        configured_delete_roots()
+
+    [message] = [r.getMessage() for r in caplog.records]
+    assert "':'" in message and "','" in message
+
+
+@pytest.mark.parametrize(("value", "level"), [(None, logging.INFO), (":", logging.ERROR)])
+def test_that_nothing_may_be_deleted_is_said_once(monkeypatch, caplog, value, level):
+    monkeypatch.delenv("MEDIAMAN_DELETE_ROOTS", raising=False)
+    if value is not None:
+        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", value)
+
+    with caplog.at_level(logging.INFO, logger="mediaman"):
+        configured_delete_roots()
+        configured_delete_roots()
+
+    assert [r.levelno for r in caplog.records] == [level]
+    assert "MEDIAMAN_DELETE_ROOTS" in caplog.records[0].getMessage()

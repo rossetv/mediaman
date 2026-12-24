@@ -1,6 +1,6 @@
 """Delete-root allowlist validation — "is this allowlist safe to delete under?".
 
-This module owns the path-safety exception hierarchy and every check that
+This module owns the path-safety exception and every check that
 runs *before* a deletion touches the filesystem: resolving each configured
 root to its canonical form, refusing forbidden top-level paths, and the
 atomic ``O_NOFOLLOW`` symlink check that closes the TOCTOU window. The
@@ -11,9 +11,7 @@ Threat model: a buggy or compromised Plex part-path must never be able to
 escalate a routine cleanup into a system-wide ``rmtree``. The first line of
 defence is refusing to even *start* a deletion when the allowlist of delete
 folders is malformed — empty, relative, a symlink, or pointing at a forbidden
-system directory. A person sets it with ``MEDIAMAN_DELETE_ROOTS``; a
-``delete_allowed_roots`` settings row is read too if someone wrote one by
-hand, since nothing in mediaman writes it.
+system directory. A person sets it with ``MEDIAMAN_DELETE_ROOTS``.
 """
 
 from __future__ import annotations
@@ -25,26 +23,15 @@ import stat as _stat
 from pathlib import Path
 
 
-class PathSafetyError(Exception):
-    """Base class for any path-safety refusal raised by this module.
-
-    Raised when the allowlist is malformed (e.g. an entry is empty,
-    relative, a symlink, or matches a forbidden top-level path), or when
-    a deletion target violates the strict-descendant / same-device /
-    no-symlink rules. Distinct from ``ValueError`` so a generic
-    ``except ValueError`` cannot catch a security refusal — callers that
-    want to surface a refusal in the UI must catch this type explicitly.
-    """
-
-
-class DeletionRefused(PathSafetyError):
+class DeletionRefused(Exception):
     """Raised by the deletion helpers when a deletion is refused.
 
     Used uniformly for every safety check during the deletion path:
     invalid allowlist, target not under any allowed root, target is a
     symlink, cross-device descent, missing-root re-check, etc. Catch this
     in the deletion executor to roll the row back to ``pending`` rather
-    than ``deleted``.
+    than ``deleted``. Distinct from ``ValueError`` so a generic
+    ``except ValueError`` cannot catch a security refusal.
     """
 
 

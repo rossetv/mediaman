@@ -507,20 +507,6 @@ class TestNotices:
 
         assert [n["kind"] for n in get("/api/dashboard/stats")["notices"]] == ["off"]
 
-    def test_what_changed_with_the_upgrade_is_shown_until_it_is_marked_seen(
-        self, get, post, conn, world
-    ):
-        conn.execute("INSERT INTO eviction_meta VALUES ('upgrade_notice', 'pending')")
-        log_audit(conn, "_upgrade", "deletions_called_off", "15")
-        conn.commit()
-
-        (upgrade,) = get("/api/dashboard/stats")["notices"]
-        assert (upgrade["kind"], upgrade["called_off"]) == ("upgrade", 15)
-
-        assert post("/api/eviction/upgrade-notice/seen").json() == {"ok": True, "seen": True}
-        assert get("/api/dashboard/stats")["notices"] == []
-        assert post("/api/eviction/upgrade-notice/seen").json()["seen"] is False
-
     def test_the_foot_names_the_state_of_eviction(self, get, conn, world):
         assert get("/api/dashboard/stats")["foot"] == {"state": "idle", "disk": None}
         _notice(conn, world.movies, "waiting", "for:X", 1, "X")

@@ -66,22 +66,6 @@ def credited_since(conn: sqlite3.Connection, since: str) -> set[str]:
     return {row[0] for row in rows}
 
 
-def last_watched_by_media_item(
-    conn: sqlite3.Connection, media_ids: Sequence[str]
-) -> dict[str, datetime]:
-    """Return the stored ``last_watched_at`` of each of *media_ids* that has one.
-
-    It outlives the plays it came from: a deleted person's plays go with
-    them, and Plex may stop returning an old watch.
-    """
-    return _times_by_media_item(
-        conn,
-        "SELECT id, last_watched_at AS at FROM media_items"
-        " WHERE id IN ({placeholders}) AND last_watched_at IS NOT NULL",
-        media_ids,
-    )
-
-
 def keep_credited_plays(conn: sqlite3.Connection, username: str) -> None:
     """Fold *username*'s credited plays into ``media_items.last_watched_at``.
 

@@ -31,7 +31,6 @@ It is always Saturday 12 December 2026.
 | `limit`, `limit_allowed` | A download held by the daily limit; then Allow pressed |
 | `untrusted` | /media/tv is empty, so it is not trusted |
 | `off`, `trial` | Eviction off; `trial` is an old value that now means off |
-| `upgrade` | The notice that scheduled deletions were called off |
 | **Home and downloads** | |
 | `searching` | A title searched 20 times without luck, and two coming out later |
 | `home` | amy is part way through four films, with two on their way |

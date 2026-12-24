@@ -69,7 +69,7 @@ from mediaman.domain.eviction.removed import note_removal
 from mediaman.domain.library.metadata.build import build_plex_from_db
 from mediaman.domain.media_actions.releases import engine_in_place_of
 from mediaman.platform.db import get_db, write_transaction
-from mediaman.platform.storage import path_within_delete_roots
+from mediaman.platform.storage import configured_delete_roots, path_within_delete_roots
 from mediaman.shared.audit import log_audit
 from mediaman.shared.time import now_utc, parse_iso_utc
 
@@ -655,14 +655,6 @@ def _deleted(conn: sqlite3.Connection, swap: Swap) -> bool:
     return row is not None
 
 
-def _delete_roots(conn: sqlite3.Connection) -> list[str]:
-    from mediaman.domain.library.scanner.repository.settings import (
-        read_delete_allowed_roots_setting,
-    )
-
-    return read_delete_allowed_roots_setting(conn, quiet=True)
-
-
 def _let_go(conn: sqlite3.Connection, link: str | None) -> None:
     if not link:
         return
@@ -738,7 +730,7 @@ def _put_back(
     if newer := _newer_copy(path, kind, since):
         logger.warning("swap: %s is not put back from %s: %s is there", path, link, newer)
         return False
-    roots = _delete_roots(conn)
+    roots = configured_delete_roots()
     if not (path_within_delete_roots(link, roots) and path_within_delete_roots(path, roots)):
         logger.error(
             "swap: %s is not put back from %s: outside the folders mediaman may delete from",
@@ -1450,7 +1442,7 @@ def _let_go_of_spare_links(
     left, as it may be making one it has not noted as held yet. Returns the library section and
     folder of each file put back."""
     back = []
-    roots = _delete_roots(conn)
+    roots = configured_delete_roots()
     held = {
         os.path.realpath(row["safety_link"])
         for row in conn.execute(

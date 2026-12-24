@@ -114,7 +114,6 @@ def watch_library(
     try:
         found = browse.watch_library(
             get_db(),
-            _shared.config(),
             user=caller.username,
             q=q or None,
             kind=None if kind is None else "movie" if kind == "movie" else "show",

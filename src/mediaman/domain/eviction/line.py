@@ -51,8 +51,8 @@ from mediaman.domain.library.scanner.repository.media_items import read_history_
 from mediaman.domain.library.scanner.repository.scheduled_actions import (
     fetch_ids_without_own_files,
 )
-from mediaman.domain.library.scanner.repository.settings import read_delete_allowed_roots_setting
 from mediaman.domain.media_actions.swap import UNDER_WAY
+from mediaman.platform.storage import configured_delete_roots
 from mediaman.platform.storage.deletion import ASIDE, paths_deletable
 from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.shared.arr_move import library_still_in_arr
@@ -197,11 +197,7 @@ def limit_stopped(
         "SELECT 1 FROM eviction_notices WHERE disk_key = ? AND kind = 'limit'", (disk_key,)
     ).fetchone():
         return True
-    row = conn.execute(
-        "SELECT evicted_bytes, allowed_bytes FROM eviction_days WHERE disk_key = ? AND day = ?",
-        (disk_key, eviction_day(now, scan_zone(conn))),
-    ).fetchone()
-    return row is not None and row[0] >= cfg.daily_limit_gb * GB + row[1]
+    return left_today(conn, disk_key, cfg, now) == 0
 
 
 def _int(value: object) -> int | None:
@@ -465,10 +461,10 @@ def line_for(
                 queue = None
     replacing = _replacing(conn)
     if may is None:
-        may = paths_deletable((p for r in rows for p in _files(r)), answering_roots(conn))
+        may = paths_deletable((p for r in rows for p in _files(r)), answering_roots())
     within = _within_roots(rows, may)
     lost = _lost(conn, rows)
-    roots = read_delete_allowed_roots_setting(conn, quiet=True)
+    roots = configured_delete_roots()
     # An untrusted disk's files are not read: its titles can go nowhere.
     linked = (
         linked_titles(

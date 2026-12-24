@@ -24,37 +24,11 @@ from mediaman.domain.setup import plex_server
 from mediaman.platform.db import write_transaction
 from mediaman.platform.http import SafeHTTPError, SSRFRefused
 from mediaman.shared.audit import log_audit
-from mediaman.shared.settings_reader import ConfigDecryptError, get_int_setting
+from mediaman.shared.settings_reader import ConfigDecryptError
 from mediaman.shared.time import now_iso
 
 if TYPE_CHECKING:
     from mediaman.domain.library.metadata.plex import PlexClient
-
-
-# Lowest and highest value each cleanup day setting may take. The Settings
-# page and its API enforce these on input; readers clamp to them as well, so
-# a value stored before the bounds existed cannot drive a scan or a query.
-DAY_SETTING_RANGES: dict[str, tuple[int, int]] = {
-    "min_age_days": (1, 365),
-    "inactivity_days": (1, 365),
-    "grace_days": (1, 90),
-}
-
-# Value used when a day setting is missing or cannot be read.
-DAY_SETTING_DEFAULTS: dict[str, int] = {
-    "min_age_days": 30,
-    "inactivity_days": 30,
-    "grace_days": 14,
-}
-
-
-def get_day_setting(conn: sqlite3.Connection, key: str, *, default: int) -> int:
-    """Return a cleanup day setting held to its allowed range.
-
-    The stored row is never changed; only the value handed back is clamped.
-    """
-    low, high = DAY_SETTING_RANGES[key]
-    return max(low, min(high, get_int_setting(conn, key, default=default)))
 
 
 SCAN_SKIPPED_NO_PLEX = "Plex not configured"
@@ -226,35 +200,6 @@ def _load_library_ids(conn: sqlite3.Connection) -> list[str]:
     except json.JSONDecodeError:
         logger.warning("plex_libraries setting contains invalid JSON — scanning no libraries")
         return []
-
-
-class DiskThreshold(NamedTuple):
-    path: str
-    percent: int
-
-
-def read_disk_threshold(cfg: object) -> DiskThreshold | None:
-    """Return a library's entry of ``disk_thresholds``, or None when it has no limit.
-
-    Raises ValueError when the entry cannot be read.
-    """
-    if not cfg:
-        return None
-    if not isinstance(cfg, dict):
-        raise ValueError("not an object")
-    path, threshold = cfg.get("path"), cfg.get("threshold")
-    if not path or not threshold:
-        return None
-    try:
-        percent = int(threshold)
-    except (TypeError, OverflowError) as exc:
-        raise ValueError("not a percentage") from exc
-    if percent <= 0:
-        return None
-    # No disk has a path with a null byte.
-    if not isinstance(path, str) or "\0" in path:
-        raise ValueError("not a path")
-    return DiskThreshold(path, percent)
 
 
 def _left_out_note(lib_id: str, reason: str, lib_titles: Mapping[str, str]) -> str:

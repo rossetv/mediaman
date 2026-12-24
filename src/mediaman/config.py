@@ -327,9 +327,9 @@ class Config:
     on most distros — operators must set ``MEDIAMAN_DATA_DIR`` to a
     directory the runtime user can write.
 
-    ``MEDIAMAN_DELETE_ROOTS`` is read directly by the deletion-time call
-    site in mediaman.domain.library.scanner.repository (it is not threaded
-    through this dataclass). Adding a stale ``delete_roots`` field here
+    ``MEDIAMAN_DELETE_ROOTS`` is read by
+    ``mediaman.platform.storage.configured_delete_roots`` when needed (it is not
+    threaded through this dataclass). Adding a stale ``delete_roots`` field here
     would imply a single source of truth that does not exist in practice
     and risks divergence between this snapshot and the live env var on
     each deletion.
@@ -414,8 +414,8 @@ def load_config() -> Config:
     _check_trusted_proxy_widths(trusted_proxies)
 
     # ``MEDIAMAN_DELETE_ROOTS`` is intentionally not snapshotted here —
-    # it is read on demand at deletion time in
-    # mediaman.domain.library.scanner.repository. See the Config docstring.
+    # it is read on demand by
+    # mediaman.platform.storage.configured_delete_roots. See the Config docstring.
 
     return Config(
         secret_key=secret_key,

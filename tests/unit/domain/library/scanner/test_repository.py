@@ -1,9 +1,9 @@
 """Tests for mediaman.domain.library.scanner.repository.
 
 Covers: upsert_media_item, update_last_watched, count_items_in_libraries,
-fetch_ids_in_libraries, delete_media_items, is_protected, is_already_scheduled,
-is_show_kept, cleanup_expired_show_snoozes,
-read_delete_allowed_roots_setting, cleanup_expired_snoozes.
+fetch_ids_in_libraries, delete_media_items, is_protected,
+is_show_kept_pure, cleanup_expired_show_snoozes,
+cleanup_expired_snoozes.
 """
 
 from __future__ import annotations
@@ -419,56 +419,20 @@ class TestIsProtected:
         assert repository.is_protected(conn, "m1") is False
 
 
-class TestIsAlreadyScheduled:
-    def test_pending_deletion_returns_true(self, conn):
-        _insert_item(conn)
-        _insert_action(conn, action="scheduled_deletion", token_used=0)
-        assert repository.is_already_scheduled(conn, "m1") is True
-
-    def test_used_token_returns_false(self, conn):
-        _insert_item(conn)
-        _insert_action(conn, action="scheduled_deletion", token_used=1)
-        assert repository.is_already_scheduled(conn, "m1") is False
-
-    def test_no_action_returns_false(self, conn):
-        _insert_item(conn)
-        assert repository.is_already_scheduled(conn, "m1") is False
-
-
 class TestIsShowKept:
     def test_none_rating_key_returns_false(self, conn):
-        assert repository.is_show_kept(conn, None) is False
+        assert repository.is_show_kept_pure(conn, None) is False
 
     def test_protected_forever_returns_true(self, conn):
         insert_kept_show(conn, show_rating_key="rk1", show_title="Show", action="protected_forever")
-        assert repository.is_show_kept(conn, "rk1") is True
+        assert repository.is_show_kept_pure(conn, "rk1") is True
 
     def test_active_snooze_returns_true(self, conn):
         future = (datetime.now(UTC) + timedelta(days=7)).isoformat()
         insert_kept_show(
             conn, show_rating_key="rk2", show_title="Show", action="snoozed", execute_at=future
         )
-        assert repository.is_show_kept(conn, "rk2") is True
-
-    def test_expired_snooze_returns_false_and_cleans_up(self, conn):
-        """``is_show_kept`` reports ``False`` for an expired snoozed keep
-        and sweeps the row away as part of the same call.
-
-        The read and the cleanup are expressed as two separate helpers
-        (``is_show_kept_pure`` and ``cleanup_expired_show_snoozes``); this
-        top-level function composes them so the legacy "ask + clean" contract
-        observed by the scan engine still holds.
-        """
-        past = (datetime.now(UTC) - timedelta(days=1)).isoformat()
-        insert_kept_show(
-            conn, show_rating_key="rk3", show_title="Show", action="snoozed", execute_at=past
-        )
-        result = repository.is_show_kept(conn, "rk3")
-        assert result is False
-        # Expired row was swept out by the wrapper.
-        assert (
-            conn.execute("SELECT id FROM kept_shows WHERE show_rating_key='rk3'").fetchone() is None
-        )
+        assert repository.is_show_kept_pure(conn, "rk2") is True
 
     def test_pure_read_helper_does_not_mutate(self, conn):
         """``is_show_kept_pure`` is side-effect-free — it never touches the DB
@@ -486,139 +450,7 @@ class TestIsShowKept:
         )
 
     def test_unknown_show_returns_false(self, conn):
-        assert repository.is_show_kept(conn, "unknown-rk") is False
-
-
-class TestReadDeleteAllowedRoots:
-    @pytest.fixture(autouse=True)
-    def _deletion_off_not_yet_said(self, monkeypatch):
-        import mediaman.domain.library.scanner.repository.settings as roots_settings
-
-        monkeypatch.setattr(roots_settings, "_said_deletion_off", False)
-
-    def test_reads_json_from_db(self, conn, monkeypatch):
-        monkeypatch.delenv("MEDIAMAN_DELETE_ROOTS", raising=False)
-        conn.execute(
-            "INSERT OR REPLACE INTO settings (key, value, encrypted, updated_at) "
-            "VALUES ('delete_allowed_roots', ?, 0, '2026-01-01')",
-            (json.dumps(["/media/movies", "/media/tv"]),),
-        )
-        conn.commit()
-        roots = repository.read_delete_allowed_roots_setting(conn)
-        assert roots == ["/media/movies", "/media/tv"]
-
-    def test_reads_colon_separated_env_var(self, conn, monkeypatch):
-        conn.execute("DELETE FROM settings WHERE key='delete_allowed_roots'")
-        conn.commit()
-        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", "/media/movies:/media/tv")
-        roots = repository.read_delete_allowed_roots_setting(conn)
-        assert roots == ["/media/movies", "/media/tv"]
-
-    def test_empty_when_nothing_configured(self, conn, monkeypatch):
-        conn.execute("DELETE FROM settings WHERE key='delete_allowed_roots'")
-        conn.commit()
-        monkeypatch.delenv("MEDIAMAN_DELETE_ROOTS", raising=False)
-        roots = repository.read_delete_allowed_roots_setting(conn)
-        assert roots == []
-
-    def test_nothing_configured_is_said_as_information_naming_both_places(
-        self, conn, monkeypatch, caplog
-    ):
-        import logging
-
-        conn.execute("DELETE FROM settings WHERE key='delete_allowed_roots'")
-        conn.commit()
-        monkeypatch.delenv("MEDIAMAN_DELETE_ROOTS", raising=False)
-        with caplog.at_level(
-            logging.DEBUG, logger="mediaman.domain.library.scanner.repository.settings"
-        ):
-            roots = repository.read_delete_allowed_roots_setting(conn)
-        assert roots == []
-        assert [r.levelno for r in caplog.records] == [logging.INFO]
-        message = caplog.records[0].getMessage()
-        assert "MEDIAMAN_DELETE_ROOTS" in message
-        assert "delete_allowed_roots" in message
-
-    def test_deletion_off_is_said_once_however_often_the_roots_are_read(
-        self, conn, monkeypatch, caplog
-    ):
-        import logging
-
-        conn.execute("DELETE FROM settings WHERE key='delete_allowed_roots'")
-        conn.commit()
-        monkeypatch.delenv("MEDIAMAN_DELETE_ROOTS", raising=False)
-        with caplog.at_level(
-            logging.DEBUG, logger="mediaman.domain.library.scanner.repository.settings"
-        ):
-            repository.read_delete_allowed_roots_setting(conn)
-            roots = repository.read_delete_allowed_roots_setting(conn)
-        assert roots == []
-        assert [r.levelno for r in caplog.records] == [logging.INFO]
-
-    def test_an_env_var_with_no_valid_root_is_an_error_and_not_called_unset(
-        self, conn, monkeypatch, caplog
-    ):
-        import logging
-
-        conn.execute("DELETE FROM settings WHERE key='delete_allowed_roots'")
-        conn.commit()
-        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", ":")
-        with caplog.at_level(
-            logging.DEBUG, logger="mediaman.domain.library.scanner.repository.settings"
-        ):
-            roots = repository.read_delete_allowed_roots_setting(conn)
-        assert roots == []
-        own = [
-            r
-            for r in caplog.records
-            if r.name == "mediaman.domain.library.scanner.repository.settings"
-        ]
-        assert [r.levelno for r in own] == [logging.ERROR]
-        assert "delete_allowed_roots" in own[0].getMessage()
-
-    def test_quiet_read_logs_nothing_and_still_fails_closed(self, conn, monkeypatch, caplog):
-        import logging
-
-        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", ",:")
-        conn.execute(
-            "INSERT OR REPLACE INTO settings (key, value, encrypted, updated_at) "
-            "VALUES ('delete_allowed_roots', '{bad json', 0, '2026-01-01')"
-        )
-        conn.commit()
-        with caplog.at_level(
-            logging.DEBUG, logger="mediaman.domain.library.scanner.repository.settings"
-        ):
-            roots = repository.read_delete_allowed_roots_setting(conn, quiet=True)
-        assert roots == []
-        assert caplog.records == []
-
-    def test_corrupt_json_logs_warning_and_returns_empty(self, conn, monkeypatch, caplog):
-        """Corrupt JSON in the DB row must emit a WARNING and
-        still return [] so the caller's fail-closed behaviour is unchanged.
-        """
-        monkeypatch.delenv("MEDIAMAN_DELETE_ROOTS", raising=False)
-        conn.execute(
-            "INSERT OR REPLACE INTO settings (key, value, encrypted, updated_at) "
-            "VALUES ('delete_allowed_roots', ?, 0, '2026-01-01')",
-            ("{bad json",),
-        )
-        conn.commit()
-        import logging
-
-        with caplog.at_level(
-            logging.WARNING, logger="mediaman.domain.library.scanner.repository.settings"
-        ):
-            roots = repository.read_delete_allowed_roots_setting(conn)
-
-        assert roots == []
-        warning_records = [
-            r
-            for r in caplog.records
-            if r.levelno == logging.WARNING
-            and r.name == "mediaman.domain.library.scanner.repository.settings"
-        ]
-        assert warning_records, "Expected a WARNING from the corrupt-JSON path; none was emitted"
-        assert "scanner.delete_roots.invalid_json" in warning_records[0].message
+        assert repository.is_show_kept_pure(conn, "unknown-rk") is False
 
 
 class TestCleanupExpiredSnoozes:
@@ -785,7 +617,6 @@ class TestDeletionRowShape:
             media_item_id="m1",
             action="scheduled_deletion",
             file_path="/m/x.mkv",
-            file_size_bytes=10,
             title="X",
             plex_rating_key="rk",
             season_number=None,
@@ -794,33 +625,6 @@ class TestDeletionRowShape:
             row.title = "mutated"  # type: ignore[misc]
         # slots=True — no __dict__.
         assert not hasattr(row, "__dict__")
-
-
-class TestCountPendingDeletions:
-    def test_counts_only_unused_scheduled_deletions(self, conn):
-        _insert_item(conn, media_id="m1")
-        _insert_item(conn, media_id="m2")
-        _insert_item(conn, media_id="m3")
-        _insert_action(conn, media_id="m1", action="scheduled_deletion", token="t1", token_used=0)
-        _insert_action(conn, media_id="m2", action="scheduled_deletion", token="t2", token_used=0)
-        # token_used=1 must NOT count.
-        _insert_action(conn, media_id="m3", action="scheduled_deletion", token="t3", token_used=1)
-        assert repository.count_pending_deletions(conn) == 2
-
-    def test_zero_when_no_pending(self, conn):
-        _insert_item(conn)
-        assert repository.count_pending_deletions(conn) == 0
-
-    def test_count_matches_clear_return_value(self, conn):
-        """``count_pending_deletions`` returns exactly what
-        ``clear_pending_deletions`` reports it removed."""
-        _insert_item(conn, media_id="m1")
-        _insert_item(conn, media_id="m2")
-        _insert_action(conn, media_id="m1", action="scheduled_deletion", token="t1")
-        _insert_action(conn, media_id="m2", action="scheduled_deletion", token="t2")
-        counted = repository.count_pending_deletions(conn)
-        cleared = repository.clear_pending_deletions(conn).cleared
-        assert counted == cleared == 2
 
 
 class TestBatchedGuardSetParity:

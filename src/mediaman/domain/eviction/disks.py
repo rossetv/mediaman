@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from mediaman.domain.eviction.removing import hanging_folders
-from mediaman.domain.library.scanner.repository.settings import read_delete_allowed_roots_setting
+from mediaman.platform.storage import configured_delete_roots
 from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.platform.storage.disk_usage import is_same_disk
 from mediaman.platform.storage.mounts import disk_key
@@ -156,10 +156,10 @@ def frees_now(disk_key: str, paths: Sequence[str]) -> int | None:
     return _read_of(_now_reads, disk_key, paths, read)
 
 
-def answering_roots(conn: sqlite3.Connection) -> list[str]:
+def answering_roots() -> list[str]:
     """The folders mediaman may delete from but those that hang: every one of them is looked at
     before a file goes from any, so that one would hold up the evictor on all the disks."""
-    roots = read_delete_allowed_roots_setting(conn, quiet=True)
+    roots = configured_delete_roots()
     # One that is missing answers too; what lies below it is refused as ever.
     answers = _root_reads.read_all(dict.fromkeys(roots), lambda root: os.path.isdir(root) or True)
     return [root for root in roots if answers[root]]

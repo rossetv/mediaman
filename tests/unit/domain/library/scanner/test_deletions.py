@@ -1,6 +1,6 @@
 """Tests for mediaman.domain.library.scanner.deletions.
 
-Covers: DeletionExecutor.execute (dry_run, no allowed roots, actual delete
+Covers: DeletionExecutor.execute (no allowed roots, actual delete
 path, stuck-state recovery) and recover_stuck_deletions.
 """
 
@@ -20,6 +20,7 @@ from tests.helpers.factories import (
     insert_kept_show,
     insert_media_item,
     insert_scheduled_action,
+    scheduled_ids,
 )
 
 pytestmark = pytest.mark.usefixtures("engine_on")
@@ -79,67 +80,9 @@ def _insert_pending_deletion(conn, *, media_id="m1", execute_at=None):
     )
 
 
-class TestDryRun:
-    def test_dry_run_does_not_delete_file(self, conn, tmp_path):
-        real_file = tmp_path / "film.mkv"
-        real_file.write_bytes(b"data")
-
-        _insert_media(conn, file_path=str(real_file))
-        _insert_pending_deletion(conn)
-
-        executor = DeletionExecutor(conn=conn, dry_run=True)
-        result = executor.execute()
-
-        assert result["deleted"] == 0
-        assert real_file.exists()
-
-    def test_dry_run_writes_audit_entry(self, conn, tmp_path):
-        real_file = tmp_path / "film.mkv"
-        real_file.write_bytes(b"data")
-
-        _insert_media(conn, file_path=str(real_file))
-        _insert_pending_deletion(conn)
-
-        DeletionExecutor(conn=conn, dry_run=True).execute()
-
-        row = conn.execute("SELECT action FROM audit_log WHERE media_item_id='m1'").fetchone()
-        assert row is not None
-        assert row["action"] == "dry_run_skip"
-
-    @pytest.mark.parametrize("keep", ["forever", "show"])
-    def test_dry_run_leaves_a_kept_item_out_of_the_preview_and_cancels_nothing(
-        self, conn, tmp_path, keep
-    ):
-        insert_media_item(conn, id="kept", title="Kept", file_path=str(tmp_path / "k.mkv"))
-        insert_media_item(conn, id="due", title="Due", file_path=str(tmp_path / "d.mkv"))
-        _insert_pending_deletion(conn, media_id="kept")
-        _insert_pending_deletion(conn, media_id="due")
-        if keep == "show":
-            conn.execute("UPDATE media_items SET show_rating_key = 'show1' WHERE id = 'kept'")
-            insert_kept_show(conn, show_rating_key="show1", action="protected_forever")
-        else:
-            insert_scheduled_action(
-                conn, media_item_id="kept", action="protected_forever", token="tok-keep"
-            )
-        conn.commit()
-
-        DeletionExecutor(conn=conn, dry_run=True, cleanup_snoozes=False).execute()
-
-        previews = conn.execute(
-            "SELECT media_item_id FROM audit_log WHERE action = 'dry_run_skip'"
-        ).fetchall()
-        assert [r["media_item_id"] for r in previews] == ["due"]
-        assert conn.execute(
-            "SELECT 1 FROM scheduled_actions WHERE media_item_id = 'kept' "
-            "AND action = 'scheduled_deletion' AND delete_status = 'pending'"
-        ).fetchone()
-
-
 class TestNoAllowedRoots:
     def test_skips_deletion_when_roots_not_configured(self, conn, tmp_path, monkeypatch):
-        # Ensure no roots in DB or env.
-        conn.execute("DELETE FROM settings WHERE key='delete_allowed_roots'")
-        conn.commit()
+        # Ensure no roots are configured.
         monkeypatch.delenv("MEDIAMAN_DELETE_ROOTS", raising=False)
 
         real_file = tmp_path / "film.mkv"
@@ -148,7 +91,7 @@ class TestNoAllowedRoots:
         _insert_media(conn, file_path=str(real_file))
         _insert_pending_deletion(conn)
 
-        result = DeletionExecutor(conn=conn, dry_run=False).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert result["deleted"] == 0
         assert real_file.exists()
@@ -164,7 +107,7 @@ class TestSuccessfulDeletion:
         _insert_media(conn, file_path=str(real_file))
         _insert_pending_deletion(conn)
 
-        result = DeletionExecutor(conn=conn, dry_run=False).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert result["deleted"] == 1
         assert not real_file.exists()
@@ -178,7 +121,7 @@ class TestSuccessfulDeletion:
         _insert_media(conn, file_path=str(real_file))
         _insert_pending_deletion(conn)
 
-        result = DeletionExecutor(conn=conn, dry_run=False).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         # The bytes that left the disk, not the 1000000 stored on the row.
         assert result["reclaimed_bytes"] == 1_000
@@ -192,7 +135,7 @@ class TestSuccessfulDeletion:
         _insert_media(conn, file_path=str(real_file))
         _insert_pending_deletion(conn)
 
-        DeletionExecutor(conn=conn, dry_run=False).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         row = conn.execute("SELECT action FROM audit_log WHERE media_item_id='m1'").fetchone()
         assert row is not None
@@ -208,7 +151,7 @@ class TestSuccessfulDeletion:
         _insert_media(conn, file_path=str(real_file))
         _insert_pending_deletion(conn, execute_at=future)
 
-        result = DeletionExecutor(conn=conn, dry_run=False).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert result["deleted"] == 0
         assert real_file.exists()
@@ -292,7 +235,6 @@ class TestRecoverStuckDeletions:
             recover_stuck_deletions(conn)
 
         text = " ".join(r.getMessage() for r in caplog.records)
-        assert "delete_allowed_roots" in text
         assert "MEDIAMAN_DELETE_ROOTS" in text
 
     @pytest.mark.parametrize("root_state", ["missing", "empty"])
@@ -423,7 +365,7 @@ class TestPlexCraftedRootPath:
         _insert_media(conn, file_path=str(root))
         _insert_pending_deletion(conn)
 
-        result = DeletionExecutor(conn=conn, dry_run=False).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         # Nothing was deleted, nothing was lost.
         assert result["deleted"] == 0
@@ -449,7 +391,7 @@ class TestPlexCraftedRootPath:
         _insert_media(conn, file_path=str(outside / "important.txt"))
         _insert_pending_deletion(conn)
 
-        result = DeletionExecutor(conn=conn, dry_run=False).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert result["deleted"] == 0
         assert (outside / "important.txt").exists()
@@ -471,7 +413,7 @@ class TestEmptyFilePathParking:
         _insert_media(conn, media_id="empty1", file_path="")
         _insert_pending_deletion(conn, media_id="empty1")
 
-        result = DeletionExecutor(conn=conn, dry_run=False).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert result["deleted"] == 0
         # Action parked — no scheduled_actions row remains to cycle.
@@ -492,7 +434,7 @@ class TestEmptyFilePathParking:
         _insert_media(conn, media_id="ws1", file_path="   ")
         _insert_pending_deletion(conn, media_id="ws1")
 
-        DeletionExecutor(conn=conn, dry_run=False).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         remaining = conn.execute(
             "SELECT id FROM scheduled_actions WHERE media_item_id='ws1'"
@@ -501,47 +443,6 @@ class TestEmptyFilePathParking:
         audit = conn.execute("SELECT action FROM audit_log WHERE media_item_id='ws1'").fetchone()
         assert audit is not None
         assert audit["action"] == "delete_failed_permanent"
-
-
-class TestDryRunDoesNotRecover:
-    def test_dry_run_does_not_mutate_stuck_deletions(self, conn, tmp_path, monkeypatch):
-        """A dry-run preview must mutate nothing — including not running
-        stuck-deletion recovery, which commits real state changes and audit
-        rows.
-
-        A row left in the 'deleting' state must be untouched after a dry-run
-        execute; only a live pass may reconcile it.
-        """
-        root = tmp_path / "library"
-        root.mkdir()
-        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(root))
-        # File absent but within roots — a LIVE recovery would complete the
-        # cleanup (drop the row + write a 'deleted' audit). Dry-run must not.
-        missing = str(root / "gone.mkv")
-        _insert_media(conn, media_id="stuck1", file_path=missing)
-        insert_scheduled_action(
-            conn,
-            media_item_id="stuck1",
-            action="scheduled_deletion",
-            token="tok-stuck1",
-            execute_at="2020-01-01",
-            token_used=False,
-            delete_status="deleting",
-        )
-
-        DeletionExecutor(conn=conn, dry_run=True, cleanup_snoozes=False).execute()
-
-        # Row untouched — still 'deleting', not reconciled.
-        row = conn.execute(
-            "SELECT delete_status FROM scheduled_actions WHERE media_item_id='stuck1'"
-        ).fetchone()
-        assert row is not None
-        assert row["delete_status"] == "deleting"
-        # No 'deleted' audit fabricated by a recovery that should not have run.
-        audit = conn.execute(
-            "SELECT action FROM audit_log WHERE media_item_id='stuck1' AND action='deleted'"
-        ).fetchone()
-        assert audit is None
 
 
 def _due_row(conn, media_id):
@@ -591,12 +492,6 @@ def _keep_forever(other, media_id):
     )
 
 
-def _clear_scheduled(other, media_id):
-    from mediaman.domain.library.scanner.repository import clear_pending_deletions
-
-    clear_pending_deletions(other)
-
-
 def _keep_show(other, media_id):
     from mediaman.web.repository.kept import set_protected_state
 
@@ -612,10 +507,17 @@ def _keep_show(other, media_id):
         )
 
 
+def _drop_row(other, media_id):
+    from mediaman.domain.library.scanner.repository import delete_actions_for_media_items
+
+    with other:
+        delete_actions_for_media_items(other, [media_id])
+
+
 class TestChangeDuringPass:
     @pytest.mark.usefixtures("removal_on_this_thread")
-    @pytest.mark.parametrize("change", [_keep_forever, _clear_scheduled, _keep_show])
-    def test_keep_or_clear_made_mid_pass_wins(self, conn, db_path, tmp_path, monkeypatch, change):
+    @pytest.mark.parametrize("change", [_keep_forever, _keep_show])
+    def test_a_keep_made_mid_pass_wins(self, conn, db_path, tmp_path, monkeypatch, change):
         root = tmp_path / "movies"
         root.mkdir()
         first, second = root / "A.mkv", root / "B.mkv"
@@ -639,7 +541,7 @@ class TestChangeDuringPass:
 
         monkeypatch.setattr(storage, "_unlink_regular_file", unlink)
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert not first.exists()
         assert second.exists()
@@ -698,7 +600,7 @@ class TestSharedFolder:
                 token_used=other_action == "protected_forever",
             )
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert (show / "Show - s02e01.mkv").exists()
         assert (show / "Show - s01e01.mkv").exists()
@@ -718,7 +620,7 @@ class TestSharedFolder:
         self._season(conn, "s3", extras, 3)
         _due_row(conn, "s1")
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert (extras / "Show - s03e01.mkv").exists()
         assert _audits(conn, "s1") == ["delete_refused"]
@@ -732,7 +634,7 @@ class TestSharedFolder:
         self._season(conn, "n1", neighbour, 1)
         _due_row(conn, "s1")
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert not (show / "Show - s01e01.mkv").exists()
         assert (show / "Show - s02e01.mkv").exists()
@@ -750,7 +652,7 @@ class TestSharedFolder:
         _due_row(conn, "s1")
         _due_row(conn, "s2")
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert not show.exists()
         assert result == {"deleted": 2, "reclaimed_bytes": 2}
@@ -777,7 +679,7 @@ class TestSharedFolder:
         for media_id in (first, "s1" if first == "s2" else "s2"):
             _due_row(conn, media_id)
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert not show.exists()
         assert result == {"deleted": 2, "reclaimed_bytes": 3}
@@ -812,7 +714,7 @@ class TestSharedFolder:
         for media_id in (first, "s1" if first == "s2" else "s2"):
             _due_row(conn, media_id)
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert not show.exists()
         assert result == {"deleted": 2, "reclaimed_bytes": 3}
@@ -846,7 +748,7 @@ class TestSharedFolder:
 
         monkeypatch.setattr(deletions, "delete_tracked_files", keep_then_delete)
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert kept == [0]
         assert not show.exists()
@@ -868,7 +770,7 @@ class TestSharedFolder:
 
         monkeypatch.setattr(deletions, "delete_tracked_files", refuse)
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert result["deleted"] == 0
         statuses = conn.execute("SELECT DISTINCT delete_status FROM scheduled_actions").fetchall()
@@ -890,7 +792,7 @@ class TestMissingTarget:
         _track(conn, "m", root / "M" / "M.mkv")
         _due_row(conn, "m")
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert result == {"deleted": 0, "reclaimed_bytes": 0}
         row = conn.execute(
@@ -925,7 +827,7 @@ class TestMissingTarget:
 
         monkeypatch.setattr(deletions, "claim_due_deletions_under", claim_then_unmount)
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert result == {"deleted": 0, "reclaimed_bytes": 0}
         row = conn.execute(
@@ -946,7 +848,7 @@ class TestMissingTarget:
         _track(conn, "m", root / "tv" / "nas" / "Show" / "Show - s01e01.mkv")
         _due_row(conn, "m")
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert result == {"deleted": 0, "reclaimed_bytes": 0}
         row = conn.execute(
@@ -964,7 +866,7 @@ class TestMissingTarget:
         _track(conn, "m", root / "M" / "M.mkv")
         _due_row(conn, "m")
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert result == {"deleted": 0, "reclaimed_bytes": 0}
         row = conn.execute(
@@ -998,8 +900,8 @@ class TestRootUnavailableAudit:
         _track(conn, "m", folder / "Dune.mkv")
         _due_row(conn, "m")
 
-        DeletionExecutor(conn=conn).execute()
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         audits = self._audit_rows(conn, "m")
         assert len(audits) == 1
@@ -1023,8 +925,8 @@ class TestRootUnavailableAudit:
         _track(conn, "m", tmp_path / "old" / "M" / "M.mkv")
         _due_row(conn, "m")
 
-        DeletionExecutor(conn=conn).execute()
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert _audits(conn, "m") == ["delete_refused"]
         row = conn.execute(
@@ -1052,7 +954,7 @@ class TestRootUnavailableAudit:
 
         recover_stuck_deletions(conn)
         audits = self._audit_rows(conn, "m")
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert len(audits) == 1
         assert str(folder) in audits[0]["detail"]
@@ -1106,7 +1008,7 @@ class TestSharedFolderPathSpelling:
             token_used=True,
         )
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert (show / "Show - s02e01.mkv").exists()
         assert result["deleted"] == 0
@@ -1120,7 +1022,7 @@ class TestSharedFolderPathSpelling:
         self._season(conn, "s2", spelling.format(root=root), 2)
         _due_row(conn, "s1")
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert (show / "Show - s02e01.mkv").exists()
         assert result["deleted"] == 0
@@ -1138,7 +1040,7 @@ class TestSharedFolderPathSpelling:
         self._season(conn, "s2", f"{show}/link/../../ep", 2)
         _due_row(conn, "s1")
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert (show / "ep").exists()
         assert result["deleted"] == 0
@@ -1152,7 +1054,7 @@ class TestSharedFolderPathSpelling:
         _due_row(conn, "s1")
         _due_row(conn, "s2")
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert not show.exists()
         assert result == {"deleted": 2, "reclaimed_bytes": 2}
@@ -1192,7 +1094,7 @@ class TestDiskChecksOutsideWriteLock:
         seen = []
         self._record_transaction_state(monkeypatch, conn, seen)
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert seen and not any(seen)
 
@@ -1246,14 +1148,14 @@ class TestRefusalAudit:
     def test_a_row_refused_on_every_pass_is_audited_once(self, conn, tmp_path, monkeypatch):
         self._flat_show(conn, tmp_path, monkeypatch, kept=[2])
 
-        DeletionExecutor(conn=conn).execute()
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert _audits(conn, "s1") == ["delete_refused"]
 
     def test_a_refusal_for_a_new_reason_is_audited_again(self, conn, tmp_path, monkeypatch):
         show = self._flat_show(conn, tmp_path, monkeypatch, kept=[2])
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
         (show / "Show - s03e01.mkv").write_bytes(b"x")
         insert_media_item(
             conn,
@@ -1265,7 +1167,7 @@ class TestRefusalAudit:
             file_path=str(show),
         )
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert _audits(conn, "s1") == ["delete_refused", "delete_refused"]
 
@@ -1279,8 +1181,8 @@ class TestSafetyRefusalAudit:
         _insert_media(conn, file_path=str(root))
         _insert_pending_deletion(conn)
 
-        DeletionExecutor(conn=conn).execute()
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         rows = conn.execute(
             "SELECT action, detail FROM audit_log WHERE media_item_id='m1'"
@@ -1323,7 +1225,7 @@ class TestKeepAndClearAroundARemoval:
 
         with monkeypatch.context() as patch:
             patch.setattr("mediaman.domain.library.scanner.deletions.delete_tracked_files", fail)
-            DeletionExecutor(conn=conn).execute()
+            DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
         return calls
 
     @pytest.mark.parametrize("keep", [_keep_forever, _keep_show], ids=["library", "show"])
@@ -1335,7 +1237,7 @@ class TestKeepAndClearAroundARemoval:
         self._failing_pass(
             conn, monkeypatch, PermissionError("read-only"), during=lambda: keep(other, "m1")
         )
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert movie.exists()
         assert self._row(conn) == ("protected_forever", "pending")
@@ -1357,7 +1259,7 @@ class TestKeepAndClearAroundARemoval:
 
         monkeypatch.setattr(deletions, "delete_tracked_files", remove)
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert seen == {"row": ("protected_forever", "deleting")}
         assert not movie.exists()
@@ -1378,7 +1280,7 @@ class TestKeepAndClearAroundARemoval:
         assert _audits(conn, "m1") == ["delete_failed_permanent"]
         assert movie.exists()
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert not movie.exists()
         assert self._row(conn) is None
@@ -1387,46 +1289,10 @@ class TestKeepAndClearAroundARemoval:
         self._failing_pass(conn, monkeypatch, PermissionError("read-only"))
 
         _keep_forever(conn, "m1")
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert movie.exists()
         assert self._row(conn) == ("protected_forever", "pending")
-        assert "deleted" not in _audits(conn, "m1")
-
-    def test_clear_during_a_removal_that_fails_cancels_it_and_counts_it_apart(
-        self, conn, db_path, monkeypatch, movie
-    ):
-        from mediaman.domain.library.scanner.repository import clear_pending_deletions
-
-        insert_media_item(conn, id="later", plex_rating_key="later", file_path=f"{movie}2")
-        _insert_pending_deletion(
-            conn, media_id="later", execute_at=(datetime.now(UTC) + timedelta(days=3)).isoformat()
-        )
-        other = init_db(str(db_path))
-        seen = {}
-
-        def clear():
-            seen["result"] = clear_pending_deletions(other)
-
-        self._failing_pass(conn, monkeypatch, PermissionError("read-only"), during=clear)
-        DeletionExecutor(conn=conn).execute()
-
-        assert movie.exists()
-        assert self._row(conn) is None
-        assert "deleted" not in _audits(conn, "m1")
-        assert _actions(conn, "later") == []
-        assert seen["result"] == (1, 1)
-
-    def test_clear_after_a_failed_removal_cancels_the_retry(self, conn, monkeypatch, movie):
-        from mediaman.domain.library.scanner.repository import clear_pending_deletions
-
-        self._failing_pass(conn, monkeypatch, PermissionError("read-only"))
-
-        assert clear_pending_deletions(conn) == (1, 0)
-        DeletionExecutor(conn=conn).execute()
-
-        assert movie.exists()
-        assert self._row(conn) is None
         assert "deleted" not in _audits(conn, "m1")
 
     def test_a_kept_row_whose_files_are_gone_is_only_booked_as_deleted_and_stays(
@@ -1455,7 +1321,7 @@ class TestKeepAndClearAroundARemoval:
         )
         _record_removed(conn, "m1", root / "Gone.mkv", size=500)
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert self._row(conn) == ("protected_forever", "pending")
         audits = conn.execute(
@@ -1464,6 +1330,7 @@ class TestKeepAndClearAroundARemoval:
         assert [tuple(a) for a in audits] == [("deleted", 500)]
 
 
+@pytest.mark.usefixtures("removal_on_this_thread")
 class TestKeepBetweenClaimAndRemoval:
     """A keep landing while the pass checks the disk after its claim must stop the removal."""
 
@@ -1513,7 +1380,7 @@ class TestKeepBetweenClaimAndRemoval:
         other = init_db(str(db_path))
         done = self._change_once_claimed(monkeypatch, other, folder / "Movie.mkv", "m1", keep)
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert done == ["m1"]
         assert (folder / "Movie.mkv").exists()
@@ -1524,11 +1391,9 @@ class TestKeepBetweenClaimAndRemoval:
     def test_clear_after_the_claim_leaves_the_media(self, conn, db_path, tmp_path, monkeypatch):
         folder = self._movie(conn, tmp_path, monkeypatch)
         other = init_db(str(db_path))
-        done = self._change_once_claimed(
-            monkeypatch, other, folder / "Movie.mkv", "m1", _clear_scheduled
-        )
+        done = self._change_once_claimed(monkeypatch, other, folder / "Movie.mkv", "m1", _drop_row)
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert done == ["m1"]
         assert (folder / "Movie.mkv").exists()
@@ -1564,7 +1429,7 @@ class TestKeepBetweenClaimAndRemoval:
             monkeypatch, other, show / "Show - s01e01.mkv", "s2", _keep_forever
         )
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert done == ["s2"]
         assert (show / "Show - s01e01.mkv").exists()
@@ -1574,7 +1439,7 @@ class TestKeepBetweenClaimAndRemoval:
         assert self._row(conn, "s2") == ("protected_forever", "pending")
         assert "deleted" not in _audits(conn, "s1") + _audits(conn, "s2")
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert (show / "Show - s02e01.mkv").exists()
         assert self._row(conn, "s1") == ("scheduled_deletion", "pending")
@@ -1613,7 +1478,7 @@ class TestKeepBetweenClaimAndRemoval:
             monkeypatch, other, folder / "Show - s02e01.mkv", "s2", self._keep_whole_show
         )
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert done == ["s2"]
         assert (folder / "Show - s02e01.mkv").exists()
@@ -1621,7 +1486,7 @@ class TestKeepBetweenClaimAndRemoval:
         assert self._row(conn, "s2") == ("scheduled_deletion", "pending")
         assert "deleted" not in _audits(conn, "s2")
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert (folder / "Show - s02e01.mkv").exists()
         assert self._row(conn, "s2") is None
@@ -1641,7 +1506,7 @@ class TestKeepBetweenClaimAndRemoval:
             monkeypatch, other, show / "Show - s01e01.mkv", "s2", self._keep_whole_show
         )
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert done == ["s2"]
         assert (show / "Show - s01e01.mkv").exists()
@@ -1653,7 +1518,7 @@ class TestKeepBetweenClaimAndRemoval:
         assert _audits(conn, "s2") == ["delete_refused"]
         assert "deleted" not in _audits(conn, "s1")
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert (show / "Show - s02e01.mkv").exists()
         assert self._row(conn, "s1") == ("scheduled_deletion", "pending")
@@ -1708,7 +1573,7 @@ class TestKeptItemIsNotDeleted:
                 execute_at=None if keep == "forever" else later,
             )
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert folder.exists()
         assert result == {"deleted": 0, "reclaimed_bytes": 0}
@@ -1726,7 +1591,7 @@ class TestKeptItemIsNotDeleted:
                 conn, media_item_id="s1", action="snoozed", token="tok-keep", execute_at=earlier
             )
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert not folder.exists()
         assert result["deleted"] == 1
@@ -1741,7 +1606,7 @@ class TestKeptItemIsNotDeleted:
         conn.execute("UPDATE media_items SET show_rating_key = 'other' WHERE id = 's1'")
         self._keep_show(conn, execute_at=None)
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert (show / "Show - s01e01.mkv").exists()
         assert (show / "Show - s02e01.mkv").exists()
@@ -1793,7 +1658,7 @@ class TestTrackedFiles:
         self._season(conn, folder)
         _track(conn, "s1", folder / "Show - s01e01.mkv")
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert sorted(p.name for p in folder.iterdir()) == [
             "Show - s01e02.mkv",
@@ -1821,7 +1686,7 @@ class TestTrackedFiles:
         _insert_media(conn, file_path=str(folder / "Movie.mkv"))
         _insert_pending_deletion(conn)
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert not folder.exists()
         assert (root / "Other" / "Other.mkv").exists()
@@ -1846,11 +1711,11 @@ class TestTrackedFiles:
             return unlink(path, roots)
 
         monkeypatch.setattr(storage, "_unlink_regular_file", sidecar_fails)
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
         assert self._status(conn, "m1") == ("scheduled_deletion", "pending")
 
         monkeypatch.setattr(storage, "_unlink_regular_file", unlink)
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert not folder.exists()
         assert result["deleted"] == 1
@@ -1874,13 +1739,13 @@ class TestTrackedFiles:
             return unlink(path, roots)
 
         monkeypatch.setattr(storage, "_unlink_regular_file", sidecar_fails)
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
         monkeypatch.setattr(storage, "_unlink_regular_file", unlink)
         away = tmp_path / "unmounted"
         mount.rename(away)
         mount.mkdir()
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert result["deleted"] == 0
         assert self._status(conn, "m1") == ("scheduled_deletion", "pending")
@@ -1888,7 +1753,7 @@ class TestTrackedFiles:
 
         mount.rmdir()
         away.rename(mount)
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert not folder.exists()
         assert result["deleted"] == 1
@@ -1903,7 +1768,7 @@ class TestTrackedFiles:
         _insert_pending_deletion(conn)
         _insert_media(conn, media_id="other", file_path=str(root / "Movie.en.srt"))
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert not (root / "Movie.mkv").exists()
         assert (root / "Movie.en.srt").exists()
@@ -1919,7 +1784,7 @@ class TestTrackedFiles:
         _insert_media(conn, media_id="other", file_path=str(root / "Other"))
         _track(conn, "other", root / "Movie" / "Movie.mkv")
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert (root / "Movie" / "Movie.mkv").exists()
         assert result == {"deleted": 0, "reclaimed_bytes": 0}
@@ -1948,7 +1813,7 @@ class TestTrackedFiles:
 
         monkeypatch.setattr(storage, "_unlink_regular_file", unlink)
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert (locked / "Movie - cd2.mkv").exists()
         assert result == {"deleted": 0, "reclaimed_bytes": 4}
@@ -1969,8 +1834,8 @@ class TestTrackedFiles:
         _track(conn, "s1", *episodes)
         renamed = old.rename(root / "Show" / "Season 01")
 
-        first = DeletionExecutor(conn=conn).execute()
-        DeletionExecutor(conn=conn).execute()
+        first = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert first == {"deleted": 0, "reclaimed_bytes": 0}
         assert sorted(p.name for p in renamed.iterdir()) == [e.name for e in episodes]
@@ -1993,7 +1858,7 @@ class TestTrackedFiles:
         _track(conn, "m1", folder / "Movie - cd1.mkv", folder / "Movie - cd2.mkv")
         _insert_pending_deletion(conn)
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert result == {"deleted": 0, "reclaimed_bytes": 10}
         assert not (folder / "Movie - cd1.mkv").exists()
@@ -2009,8 +1874,8 @@ class TestTrackedFiles:
         (folder / "Show - s01e01.mkv").write_bytes(b"x")
         self._season(conn, folder)
 
-        first = DeletionExecutor(conn=conn).execute()
-        DeletionExecutor(conn=conn).execute()
+        first = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert first == {"deleted": 0, "reclaimed_bytes": 0}
         assert (folder / "Show - s01e01.mkv").exists()
@@ -2029,7 +1894,7 @@ class TestTrackedFiles:
         self._season(conn, show, "s2", 2)
         _track(conn, "s1", show / "Show - s01e01.mkv")
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert result["deleted"] == 1
         assert (show / "Show - s02e01.mkv").exists()
@@ -2046,7 +1911,7 @@ class TestTrackedFiles:
         conn.execute("UPDATE media_items SET tmdb_id = 11, tvdb_id = 22 WHERE id = 's2'")
         conn.commit()
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         audit_id = conn.execute(
             "SELECT id FROM audit_log WHERE media_item_id='s2' AND action='deleted'"
@@ -2096,20 +1961,3 @@ class TestTrackedFiles:
         assert [tuple(r) for r in self._deleted_media(conn)] == [
             (audit["id"], "season", None, 5, 1, "Show")
         ]
-
-    def test_dry_run_touches_nothing(self, conn, tmp_path, monkeypatch):
-        root = self._root(tmp_path, monkeypatch, "movies")
-        folder = root / "Movie"
-        folder.mkdir()
-        (folder / "Movie.mkv").write_bytes(b"x")
-        (folder / "Movie.en.srt").write_bytes(b"x")
-        _insert_media(conn, file_path=str(folder / "Movie.mkv"))
-        _insert_pending_deletion(conn)
-
-        result = DeletionExecutor(conn=conn, dry_run=True).execute()
-
-        assert result == {"deleted": 0, "reclaimed_bytes": 0}
-        assert sorted(p.name for p in folder.iterdir()) == ["Movie.en.srt", "Movie.mkv"]
-        assert self._status(conn, "m1") == ("scheduled_deletion", "pending")
-        assert _audits(conn, "m1") == ["dry_run_skip"]
-        assert self._deleted_media(conn) == []

@@ -23,20 +23,17 @@ Package layout
 --------------
 The package is split into:
 
-* ``_delete_roots`` — the path-safety exception hierarchy
-  (``PathSafetyError``, ``DeletionRefused``), ``_FORBIDDEN_ROOTS``,
-  and the allowlist *validation* helpers.
+* ``_delete_roots`` — the path-safety exception
+  (``DeletionRefused``), ``_FORBIDDEN_ROOTS``, and the allowlist
+  *validation* helpers.
 * ``deletion`` — the destructive operations: ``delete_tracked_files`` (an
   item's own files and their sidecars only) and ``remove_empty_folders``
   (folders those removals left bare), ``set_aside`` and ``remove_set_aside``
   (what a delete put aside), and ``still_on_disk``.
-* ``disk_usage`` — the read-only queries ``get_aggregate_disk_usage``
-  and ``get_directory_size``.
+* ``disk_usage`` — the read-only query ``get_aggregate_disk_usage``.
 * ``disk_reads`` — the deadline a request thread puts on such a read.
 
-This module is the public barrel: every name, including the private helpers
-and constants the tests reach for, is importable from
-``mediaman.platform.storage`` itself.
+This module is the public barrel.
 
 Lives under ``platform/`` because it is shared plumbing that every
 domain package depends on; it must not grow business logic.
@@ -44,16 +41,9 @@ domain package depends on; it must not grow business logic.
 
 from __future__ import annotations
 
-import logging
-
 from mediaman.platform.storage._delete_roots import (
     _FORBIDDEN_ROOTS,
     DeletionRefused,
-    PathSafetyError,
-    _check_symlink_via_nofollow,
-    _resolve_root_candidate,
-    _validate_delete_roots,
-    _validate_single_root,
 )
 from mediaman.platform.storage.deletion import (
     Stamp,
@@ -74,38 +64,25 @@ from mediaman.platform.storage.deletion import (
 )
 from mediaman.platform.storage.disk_usage import (
     get_aggregate_disk_usage,
-    get_directory_size,
-    get_disk_usage_for_paths,
-    is_same_disk,
 )
 from mediaman.platform.storage.path_safety import (
+    configured_delete_roots,
     disk_usage_allowed_roots,
-    parse_delete_roots_env,
     resolve_safe_readonly_path,
 )
-
-logger = logging.getLogger(__name__)
 
 __all__ = [
     "_FORBIDDEN_ROOTS",
     "DeletionRefused",
-    "PathSafetyError",
     "Stamp",
     "TrackedFilesResult",
-    "_check_symlink_via_nofollow",
-    "_resolve_root_candidate",
-    "_validate_delete_roots",
-    "_validate_single_root",
+    "configured_delete_roots",
     "delete_state",
     "delete_tracked_files",
     "disk_usage_allowed_roots",
     "file_stamp",
     "folded",
     "get_aggregate_disk_usage",
-    "get_directory_size",
-    "get_disk_usage_for_paths",
-    "is_same_disk",
-    "parse_delete_roots_env",
     "path_on_delete_root_device",
     "path_within_delete_roots",
     "remove_empty_folders",

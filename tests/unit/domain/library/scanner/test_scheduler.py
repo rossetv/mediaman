@@ -490,41 +490,6 @@ def test_sync_eviction_and_the_title_fill_do_not_start_in_the_same_second(mock_c
     assert abs((fill.start_date - evict.start_date).total_seconds()) >= 10
 
 
-def _with_upgrade(monkeypatch, run_upgrade):
-    import sys
-    import types
-
-    module = types.ModuleType("mediaman.domain.eviction.upgrade")
-    module.run_upgrade = run_upgrade  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "mediaman.domain.eviction.upgrade", module)
-
-
-def test_eviction_starts_once_the_setup_is_carried_over_and_stopped_disks_stay_stopped(
-    conn, monkeypatch
-):
-    from mediaman.bootstrap.scan_jobs import _prepare_eviction_at_boot
-
-    upgraded = []
-    _with_upgrade(monkeypatch, upgraded.append)
-    conn.execute("INSERT INTO eviction_notices (disk_key, kind) VALUES ('/m', 'stopped')")
-    conn.commit()
-
-    assert _prepare_eviction_at_boot(conn) is True
-    assert upgraded == [conn]
-    assert [r[0] for r in conn.execute("SELECT kind FROM eviction_notices")] == ["stopped"]
-
-
-def test_no_eviction_runs_when_the_setup_could_not_be_carried_over(conn, monkeypatch):
-    from mediaman.bootstrap.scan_jobs import _prepare_eviction_at_boot
-
-    def fails(conn):
-        raise sqlite3.OperationalError("database is locked")
-
-    _with_upgrade(monkeypatch, fails)
-
-    assert _prepare_eviction_at_boot(conn) is False
-
-
 def test_the_library_sync_is_brought_forward_once_a_couple_of_minutes(monkeypatch):
     from unittest.mock import MagicMock
 

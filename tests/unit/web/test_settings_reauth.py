@@ -49,10 +49,6 @@ class TestSensitiveKeySetMembership:
         for key in MAIL_SETTING_KEYS:
             assert key in SENSITIVE_KEYS, f"{key!r} missing from SENSITIVE_KEYS"
 
-    def test_deletion_settings_are_sensitive(self):
-        for key in ("grace_days", "min_age_days", "inactivity_days", "dry_run"):
-            assert key in SENSITIVE_KEYS, f"{key!r} missing from SENSITIVE_KEYS"
-
     def test_eviction_settings_are_sensitive(self):
         from mediaman.web.routes.settings.secrets import ALL_KEYS
 

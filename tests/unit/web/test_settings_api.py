@@ -473,7 +473,7 @@ class TestDiskUsageAPI:
     ):
         media = tmp_path / "media"
         (media / "movies").mkdir(parents=True)
-        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", f"{media},{media / 'movies'}")
+        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", f"{media}:{media / 'movies'}")
         monkeypatch.setenv("MEDIAMAN_DATA_DIR", str(tmp_path))
         _on_other_device(monkeypatch, media / "movies")
         client = _client(app_factory, authed_client, conn)
@@ -586,15 +586,11 @@ class TestSettingsPutPersistsEveryDeclaredKey:
         "scan_time": "03:00",
         "scan_timezone": "Europe/London",
         "library_sync_interval": 30,
-        "min_age_days": 30,
-        "inactivity_days": 60,
-        "grace_days": 7,
         "eviction_mode": "off",
         "keep_free_gb": 40,
         "daily_limit_gb": 100,
         "daily_limit_on": False,
         "evict_only_recoverable": True,
-        "dry_run": True,
         "suggestions_enabled": False,
         "openai_model": "gpt-6-luna",
         "ai_questions_per_day": 35,
@@ -750,7 +746,7 @@ class TestSettingsPutPersistsEveryDeclaredKey:
         assert merged["plex_libraries"] == ["1", "4", "2"]
         assert merged["disk_thresholds"] == {"4": anime, "1": movies}
         # whatever was saved
-        other = client.put("/api/settings", json={"grace_days": 20}).json()
+        other = client.put("/api/settings", json={"keep_free_gb": 20}).json()
         assert other["plex_libraries"] == merged["plex_libraries"]
         assert other["disk_thresholds"] == merged["disk_thresholds"]
 
@@ -783,10 +779,10 @@ class TestSettingsPutPersistsEveryDeclaredKey:
         insert_settings(conn, disk_thresholds=json.dumps({"1": {"path": gone, "threshold": 80}}))
         client = _client(app_factory, authed_client, conn)
 
-        assert client.put("/api/settings", json={"grace_days": 20}).status_code == 200
+        assert client.put("/api/settings", json={"keep_free_gb": 20}).status_code == 200
         empty = {"2": {"path": "", "threshold": 0}, "3": {"threshold": 0}}
         assert client.put("/api/settings", json={"disk_thresholds": empty}).status_code == 200
-        assert client.get("/api/settings").json()["grace_days"] == 20
+        assert client.get("/api/settings").json()["keep_free_gb"] == 20
 
     @staticmethod
     def _put_thresholds(client):
@@ -808,7 +804,7 @@ class TestSettingsPutPersistsEveryDeclaredKey:
         both = put({"2": anime})
         assert both == {"1": movies, "2": anime}
         assert put({}) == both
-        assert put(None, grace_days=20) == both
+        assert put(None, keep_free_gb=20) == both
 
     def test_a_library_folder_that_cannot_be_read_is_refused_and_not_saved(
         self, app_factory, authed_client, conn, tmp_path, monkeypatch
@@ -898,20 +894,6 @@ class TestSettingsPutPersistsEveryDeclaredKey:
         )
         assert resp.status_code == 422
 
-    def test_put_out_of_range_day_setting_names_field_and_range(
-        self, app_factory, authed_client, conn
-    ):
-        """The Settings page shows the 422 detail as the reason a save failed,
-        so it must say which setting is wrong and what range it accepts."""
-        client = _client(app_factory, authed_client, conn)
-        resp = client.put("/api/settings", json={"grace_days": 0})
-        assert resp.status_code == 422
-        (error,) = resp.json()["detail"]
-        assert error["loc"] == ["body", "grace_days"]
-        assert "Grace period" in error["msg"]
-        assert "1 and 90" in error["msg"]
-        assert conn.execute("SELECT 1 FROM settings WHERE key = 'grace_days'").fetchone() is None
-
     def test_put_rejects_openai_model_outside_allowlist(self, app_factory, authed_client, conn):
         """openai_model must reject anything outside the fixed allowlist (HTTP 422).
 
@@ -993,14 +975,14 @@ class TestSettingsPutPersistsEveryDeclaredKey:
 
         resp = client.put(
             "/api/settings",
-            json={"scan_day": "", "scan_time": "", "smtp_username": "media", "grace_days": 14},
+            json={"scan_day": "", "scan_time": "", "smtp_username": "media", "keep_free_gb": 14},
         )
 
         assert resp.status_code == 200
         data = client.get("/api/settings").json()
         assert data["scan_time"] == "07:15"
         assert data["smtp_username"] == "media"
-        assert data["grace_days"] == 14
+        assert data["keep_free_gb"] == 14
 
     @pytest.mark.parametrize(("key", "value"), [("scan_time", "25:99"), ("scan_day", "monday")])
     def test_put_refuses_a_schedule_value_the_scheduler_cannot_parse(
@@ -1074,7 +1056,7 @@ class TestSettingsPutReschedulesRunningScheduler:
         client = _client(app_factory, authed_client, conn)
         before = scheduler.get_job("weekly_scan")
 
-        resp = client.put("/api/settings", json={"grace_days": 14})
+        resp = client.put("/api/settings", json={"keep_free_gb": 14})
 
         assert resp.status_code == 200
         assert scheduler.get_job("weekly_scan").trigger is before.trigger
@@ -1088,7 +1070,7 @@ class TestSettingsPutReschedulesRunningScheduler:
             "scan_time": "09:00",
             "scan_timezone": "UTC",
             "library_sync_interval": "30",
-            "grace_days": 14,
+            "keep_free_gb": 14,
         }
         assert client.put("/api/settings", json=page_payload).status_code == 200
         next_sync = scheduler.get_job("library_sync").next_run_time

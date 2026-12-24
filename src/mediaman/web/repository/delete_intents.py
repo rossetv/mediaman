@@ -26,10 +26,14 @@ from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.library.scanner.removal import RemovalItem, engine_targets, forget_gone
 from mediaman.domain.library.scanner.repository import (
     audit_lost_removals,
-    read_delete_allowed_roots_setting,
 )
 from mediaman.platform.db import write_transaction
-from mediaman.platform.storage import Stamp, saw_it_go, unavailable_folder
+from mediaman.platform.storage import (
+    Stamp,
+    configured_delete_roots,
+    saw_it_go,
+    unavailable_folder,
+)
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_utc
 from mediaman.web.repository.library_api import _parse_tracked_files
@@ -210,7 +214,7 @@ def build_verify_gone(conn: sqlite3.Connection) -> VerifyGone:
     """
 
     def engine_gone(media_item_id: str) -> bool | None:
-        roots = read_delete_allowed_roots_setting(conn, quiet=True)
+        roots = configured_delete_roots()
         row = conn.execute(
             "SELECT tracked_files FROM media_items WHERE id = ?", (media_item_id,)
         ).fetchone()
@@ -508,7 +512,7 @@ def reconcile_before_scan(conn: sqlite3.Connection, secret_key: str = "") -> Non
             conn,
             verify_gone=build_verify_gone(conn),
             started_before=(now_utc() - _IN_FLIGHT).isoformat(),
-            delete_roots=read_delete_allowed_roots_setting(conn),
+            delete_roots=configured_delete_roots(),
             secret_key=secret_key,
         )
     except Exception:

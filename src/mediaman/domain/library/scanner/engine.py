@@ -30,7 +30,6 @@ import logging
 import os
 import sqlite3
 from collections.abc import Collection, Iterable, Mapping
-from datetime import timedelta
 from typing import TYPE_CHECKING
 from xml.etree.ElementTree import ParseError
 
@@ -80,14 +79,13 @@ from mediaman.domain.library.scanner.import_dates import ImportDates
 from mediaman.domain.library.scanner.phases.delete import remove_orphans
 from mediaman.domain.library.scanner.phases.upsert import upsert_item as _phase_upsert_item
 from mediaman.domain.library.scanner.repository.rekeyed import title_files
-from mediaman.domain.library.scanner.repository.scheduled_actions import fetch_gone_library_ids
 from mediaman.domain.mail.newsletter import NewsletterConfigError
 from mediaman.domain.mail.newsletter import send_newsletter as _send_newsletter
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.shared.settings_reader import get_bool_setting as _get_bool_setting
 from mediaman.shared.settings_reader import get_setting as _get_setting
-from mediaman.shared.time import now_iso, now_utc
+from mediaman.shared.time import now_iso
 from mediaman.shared.time import parse_iso_utc as _parse_iso_utc
 
 logger = logging.getLogger(__name__)
@@ -102,14 +100,6 @@ _FETCH_ERRORS = (
 )
 
 __all__ = ["ScanEngine"]
-
-# Settings key holding when each library with items that Plex no longer lists was first found gone.
-_GONE_LIBRARIES_KEY = "gone_libraries"
-# How long after it was first found gone a run must begin to confirm it: every run in a short
-# spell may ask a Plex that has just started and does not list all its libraries yet.
-_GONE_FOR = timedelta(hours=1)
-# Off: what it would do to the file of a kept copy is not yet certain.
-_PRUNE_GONE_LIBRARIES = False
 
 _gone_reads: DiskReads[bool] = DiskReads(8)
 
@@ -326,9 +316,6 @@ class ScanEngine:
         for read in reads.values():
             self._listed_keys.update(read.listed)
         self._import_dates.ensure_loaded()
-        begin_write(self._conn)
-        repository.carry_stranded_keeps(self._conn)
-        self._conn.commit()
         new_marks = {lib_id: marks[lib_id] for lib_id in self._library_ids if lib_id in marks}
         for lib_id, read in reads.items():
             try:
@@ -355,7 +342,7 @@ class ScanEngine:
                 self._conn, read.listed, lib_set, listed_since=self._started_at
             )
             self._conn.commit()
-        summary["removed"] += self._remove_items_of_gone_libraries()
+        begin_write(self._conn)
         repository.restore_progress(self._conn)
         self._settle_keeps()
         begin_write(self._conn)
@@ -496,9 +483,6 @@ class ScanEngine:
         answer for is left out: nothing of it is pruned in this run.
         """
         self._place_paths()
-        begin_write(self._conn)
-        repository.carry_stranded_keeps(self._conn)
-        self._conn.commit()
         seen_by_lib: dict[str, set[str]] = {}
         stored: list[PlexItemFetch] = []
         for lib_id in self._library_ids:
@@ -585,7 +569,7 @@ class ScanEngine:
             summary["removed"] += remove_orphans(
                 self._conn, seen, lib_set, listed_since=self._started_at
             )
-        summary["removed"] += self._remove_items_of_gone_libraries()
+        begin_write(self._conn)
         repository.restore_progress(self._conn)
         self._conn.commit()
 
@@ -634,69 +618,3 @@ class ScanEngine:
             # Half-configured email raises NewsletterConfigError or ValueError;
             # neither may fail a scan whose library is already stored.
             logger.exception("Newsletter sending failed — scan results unaffected")
-
-    def _remove_items_of_gone_libraries(self) -> int:
-        """Record when each library Plex does not list was first found gone, and prune those.
-
-        Pruned, while _PRUNE_GONE_LIBRARIES is on, are the items of each that Plex
-        still does not list an hour later. No scan of a listed library would, and
-        while they are stored they hold back the deletion of what is at their
-        paths. One look is not enough, however few the items: an answer may lack
-        a library that is there. An empty list of libraries says nothing, and one
-        Plex failed to give ends the run before it starts. A library that is only
-        unticked in Settings keeps its items.
-        """
-        if not self._library_types:
-            return 0
-        begin_write(self._conn)
-        before = self._read_gone_since()
-        ids = fetch_gone_library_ids(self._conn, self._library_types)
-        gone = {lib_id: before.get(lib_id) or now_iso() for lib_id in ids}
-        if gone != before:
-            logger.warning("engine.gone_libraries now=%s before=%s", gone, before)
-            self._conn.execute(
-                "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) "
-                "ON CONFLICT(key) DO UPDATE SET value = excluded.value, "
-                "updated_at = excluded.updated_at",
-                (_GONE_LIBRARIES_KEY, json.dumps(gone), now_iso()),
-            )
-        if not _PRUNE_GONE_LIBRARIES:
-            return 0
-        removed = 0
-        for lib_id, since in gone.items():
-            if not self._began_after(since, _GONE_FOR):
-                continue
-            listed = self._listed_keys.intersection(
-                repository.fetch_ids_in_libraries(self._conn, [lib_id])
-            )
-            removed += remove_orphans(
-                self._conn, listed, {lib_id}, listed_since=self._started_at, confirmed=True
-            )
-        return removed
-
-    def _read_gone_since(self) -> dict[int, str]:
-        """Return when each library was first found gone; a record that cannot be read is none."""
-        try:
-            stored = json.loads(repository.read_setting(self._conn, _GONE_LIBRARIES_KEY) or "{}")
-        except ValueError:
-            return {}
-        if not isinstance(stored, dict):
-            return {}
-        return {
-            int(lib_id): since
-            for lib_id, since in stored.items()
-            if lib_id.isdecimal() and self._is_past(since)
-        }
-
-    @staticmethod
-    def _is_past(moment: object) -> bool:
-        parsed = _parse_iso_utc(moment) if isinstance(moment, str) else None
-        return parsed is not None and parsed <= now_utc()
-
-    def _began_after(self, moment: str, delay: timedelta) -> bool:
-        """Return True if the current run began at least *delay* after *moment*.
-
-        What it lists was read after it began, so it is a look of its own.
-        """
-        began, earlier = _parse_iso_utc(self._started_at), _parse_iso_utc(moment)
-        return began is not None and earlier is not None and began - earlier >= delay

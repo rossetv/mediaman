@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import logging
 import os
-import re
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -18,38 +17,34 @@ logger = logging.getLogger(__name__)
 #: Conventional mount points in Docker deployments, resolved like configured roots.
 _CONVENTIONAL_ROOTS = ("/media", "/data")
 
+# The roots are read several times each scan; what is wrong with them is said once.
+_said = False
 
-def parse_delete_roots_env(env_val: str, *, quiet: bool = False) -> list[str]:
-    """Parse ``MEDIAMAN_DELETE_ROOTS`` using the canonical colon/comma rules.
 
-    The canonical separator is ``':'`` (PATH-style).  A ``','`` separator
-    is accepted with a deprecation warning.  Mixed separators are accepted
-    but logged as an error because they almost always indicate a
-    misconfiguration.
+def configured_delete_roots() -> list[str]:
+    """The folders mediaman may delete from: ``MEDIAMAN_DELETE_ROOTS``, split on ``':'``.
 
-    Returns the list of non-empty stripped path strings.  An empty list means
-    the env var was set but yielded no usable paths.
-
-    Single source of truth for separator handling — both the disk-usage
-    path and the deletion path go through here.
-
-    ``quiet=True`` skips the separator warnings for read-only callers.
+    An empty list means nothing is deleted. Nothing is checked here: see ``_delete_roots``.
     """
-    if not env_val:
-        return []
-    has_colon = ":" in env_val
-    has_comma = "," in env_val
-    if has_comma and not quiet:
-        logger.warning(
-            "MEDIAMAN_DELETE_ROOTS uses ',' separator — this is deprecated. "
-            "Use ':' (PATH-style) instead; see .env.example."
-        )
-    if has_comma and has_colon and not quiet:
-        logger.error(
-            "MEDIAMAN_DELETE_ROOTS contains both ':' and ',' separators — "
-            "this is almost certainly a mistake.  Pick one (':' preferred) and retry."
-        )
-    return [r.strip() for r in re.split(r"[:,]", env_val) if r.strip()]
+    global _said
+    value = os.environ.get("MEDIAMAN_DELETE_ROOTS", "")
+    roots = [r.strip() for r in value.split(":") if r.strip()]
+    if not _said and (not roots or "," in value):
+        _said = True
+        if "," in value:
+            logger.error(
+                "MEDIAMAN_DELETE_ROOTS has a ',' in it: only ':' separates folders, so ',' "
+                "is read as part of a folder's name. Its value: %r",
+                value,
+            )
+        elif value:
+            logger.error("MEDIAMAN_DELETE_ROOTS names no folder, so nothing is deleted: %r", value)
+        else:
+            logger.info(
+                "Scheduled deletion is off until MEDIAMAN_DELETE_ROOTS is set (the folders "
+                "it may delete from, separated by ':')."
+            )
+    return roots
 
 
 def disk_usage_allowed_roots() -> list[Path]:
@@ -57,8 +52,7 @@ def disk_usage_allowed_roots() -> list[Path]:
 
     Roots are sourced from:
 
-    * ``MEDIAMAN_DELETE_ROOTS`` — colon-separated list of paths (same env var
-      used by the scanner; commas accepted for legacy installs with a warning).
+    * ``configured_delete_roots``.
     * ``MEDIAMAN_DATA_DIR`` — the container data directory.
     * ``/media`` and ``/data`` — conventional mount points in Docker
       deployments.
@@ -75,7 +69,7 @@ def disk_usage_allowed_roots() -> list[Path]:
             return
         roots.append(p)
 
-    for token in parse_delete_roots_env(os.environ.get("MEDIAMAN_DELETE_ROOTS") or ""):
+    for token in configured_delete_roots():
         _try_add(token)
 
     _try_add(os.environ.get("MEDIAMAN_DATA_DIR", ""))

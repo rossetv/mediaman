@@ -32,7 +32,6 @@ from mediaman.domain.ai.models import (
 )
 from mediaman.domain.ai.options import OPTIONS as AI_OPTIONS
 from mediaman.domain.ai.options import PICKS_EVERY_DAYS
-from mediaman.domain.library.scanner.runner import DAY_SETTING_RANGES
 from mediaman.domain.mail.ses import ACCESS_KEY_ID_RE
 from mediaman.domain.mail.smtp import SMTP_HOST_RE
 from mediaman.platform.http.url_safety import AWS_REGION_PATTERN
@@ -74,17 +73,6 @@ def _validate_url(v: str | None) -> str | None:
         raise ValueError("URL must include a host")
     return v
 
-
-# Field -> (label on the Settings page, lowest, highest), matching the min and
-# max the page's inputs offer.
-_DAY_SETTING_LABELS = {
-    "min_age_days": "Minimum age",
-    "inactivity_days": "Watch inactivity",
-    "grace_days": "Grace period",
-}
-_DAY_SETTING_BOUNDS: dict[str, tuple[str, int, int]] = {
-    key: (label, *DAY_SETTING_RANGES[key]) for key, label in _DAY_SETTING_LABELS.items()
-}
 
 #: How a refusal names each AI option, as the AI features card does.
 _AI_OPTION_LABELS = {
@@ -190,10 +178,6 @@ class SettingsUpdate(BaseModel):
     # ComodRivadavia``).  64 is a generous cap.
     scan_timezone: Annotated[str | None, Field(max_length=64)] = None
     library_sync_interval: int | None = None
-    min_age_days: int | None = None
-    inactivity_days: int | None = None
-    grace_days: int | None = None
-    dry_run: bool | None = None
     eviction_mode: Literal["on", "off"] | None = None
     keep_free_gb: Annotated[int | None, Field(ge=1, le=1000)] = None
     daily_limit_gb: Annotated[int | None, Field(ge=10, le=10000)] = None
@@ -448,30 +432,6 @@ class SettingsUpdate(BaseModel):
         if not (0 <= iv <= 1440):
             raise ValueError("library_sync_interval must be between 0 and 1440 minutes")
         return iv
-
-    @field_validator(*_DAY_SETTING_BOUNDS, mode="before")
-    @classmethod
-    def emptied_day_setting_names_its_range(cls, v: object, info: ValidationInfo) -> object:
-        """An emptied field is refused with the range it takes, not as a number that cannot be read."""
-        if isinstance(v, str) and not v.strip():
-            label, low, high = _DAY_SETTING_BOUNDS[info.field_name or ""]
-            raise ValueError(f"{label} must be between {low} and {high} days")
-        return v
-
-    @field_validator(*_DAY_SETTING_BOUNDS, mode="after")
-    @classmethod
-    def validate_day_settings(cls, v: int | None, info: ValidationInfo) -> int | None:
-        """Bound the cleanup day settings to the range the Settings page offers.
-
-        The message names the setting and its range because the page shows it
-        as the reason a save was refused.
-        """
-        if v is None:
-            return v
-        label, low, high = _DAY_SETTING_BOUNDS[info.field_name or ""]
-        if not (low <= v <= high):
-            raise ValueError(f"{label} must be between {low} and {high} days")
-        return v
 
     @field_validator(*DAILY_LIMITS, mode="after")
     @classmethod

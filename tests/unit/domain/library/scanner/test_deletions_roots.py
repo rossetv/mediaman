@@ -10,7 +10,11 @@ import pytest
 from mediaman.domain.library.scanner.deletions import DeletionExecutor, recover_stuck_deletions
 from mediaman.platform.db import init_db
 from mediaman.shared.delete_root_state import read_delete_root_state
-from tests.helpers.factories import insert_media_item, insert_scheduled_action
+from tests.helpers.factories import (
+    insert_media_item,
+    insert_scheduled_action,
+    scheduled_ids,
+)
 
 pytestmark = pytest.mark.usefixtures("engine_on")
 
@@ -108,34 +112,13 @@ class TestRootState:
             path = root / name / f"{name}.mkv"
             _item(conn, name, file_path=path, files=[path])
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert read_delete_root_state(conn) == {str(root): 2}
         assert _status(conn, "a") == "pending"
 
         (root / "keep.txt").write_text("mounted")
-        DeletionExecutor(conn=conn).execute()
-
-        assert read_delete_root_state(conn) == {}
-
-    def test_a_dry_run_refreshes_the_state_and_touches_nothing_else(
-        self, conn, tmp_path, monkeypatch
-    ):
-        root = tmp_path / "movies"
-        root.mkdir()
-        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(root))
-        path = root / "a" / "a.mkv"
-        _item(conn, "a", file_path=path, files=[path])
-        dry_run = DeletionExecutor(conn=conn, dry_run=True, cleanup_snoozes=False)
-
-        dry_run.execute()
-
-        assert read_delete_root_state(conn) == {str(root): 1}
-        assert _status(conn, "a") == "pending"
-        assert _audit(conn, "a", "delete_root_unavailable") == []
-
-        (root / "keep.txt").write_text("mounted")
-        dry_run.execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert read_delete_root_state(conn) == {}
 
@@ -150,8 +133,8 @@ class TestRootState:
             path = root / name / f"{name}.mkv"
             _item(conn, name, file_path=path, files=[path])
 
-        DeletionExecutor(conn=conn).execute()
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         details = [
             r["detail"]
@@ -176,12 +159,12 @@ class TestRootState:
         _item(conn, "a", file_path=path, files=[path])
         mounted = root / "keep.txt"
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
         mounted.write_text("mounted")
-        DeletionExecutor(conn=conn).execute()
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
         mounted.unlink()
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         rows = conn.execute(
             "SELECT action, detail FROM audit_log WHERE media_item_id = ? ORDER BY id",
@@ -202,11 +185,11 @@ class TestRootState:
         monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(root))
         path = root / "a" / "a.mkv"
         _item(conn, "a", file_path=path, files=[path])
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
         conn.execute("DELETE FROM scheduled_actions WHERE media_item_id = 'a'")
         conn.commit()
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         [detail] = _audit(conn, f"_delete_root:{root}", "delete_root_available")
         assert str(root) in detail
@@ -232,7 +215,7 @@ class TestRootState:
             season_number=1,
         )
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert read_delete_root_state(conn) == {str(mount): 1}
         assert _status(conn, "s1") == "pending"
@@ -249,7 +232,7 @@ class TestRootState:
         conn.execute("UPDATE media_items SET tracked_files = NULL WHERE id = 'a'")
         conn.commit()
 
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert read_delete_root_state(conn) == {str(root): 1}
 
@@ -300,14 +283,14 @@ class TestSeasonFolderBoundary:
             season_number=1,
         )
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert result["deleted"] == 1
         assert not show.exists()
         assert (root / "tv").is_dir()
 
     def test_a_bare_season_folder_takes_its_bare_show_folder_with_it(self, conn, tmp_path, season):
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert not season.parent.parent.exists()
         assert (tmp_path / "tv").is_dir()
@@ -334,7 +317,7 @@ class TestSeasonFolderBoundary:
             season_number=1,
         )
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert result["deleted"] == 1
         assert not folder.exists()
@@ -363,7 +346,7 @@ class TestSeasonFolderBoundary:
                 season_number=number,
             )
 
-        result = DeletionExecutor(conn=conn).execute()
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert result["deleted"] == 2
         assert not folder.exists()
