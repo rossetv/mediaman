@@ -419,13 +419,6 @@ def api_dismiss_notice(
     return respond_ok({"moved_at": repository.moved_at(conn, username)})
 
 
-@router.get("/api/users/plex-links")
-def api_list_links(admin: str = Depends(get_current_admin)) -> JSONResponse:
-    """Who else has linked a Plex account, since when; never which account or what they played."""
-    links = [link for link in repository.linked_users(get_db()) if link["username"] != admin]
-    return respond_ok({"links": links})
-
-
 @router.delete("/api/users/{user_id}/plex-link")
 def api_admin_unlink(
     user_id: RowId, request: Request, admin: str = Depends(get_current_admin)
