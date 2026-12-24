@@ -674,7 +674,7 @@ import sys, threading
 from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing.workers import ImportWorkers
-from mediaman.domain.engine.indexers.search import IndexerSlot, SearchRequest, search_many
+from mediaman.domain.engine.indexers.search import IndexerSlot, SearchRequest, search_calls
 from mediaman.domain.engine.live.runtime import Runtime
 from mediaman.domain.engine.search.runner import SearchRunner
 from mediaman.platform.db import init_db
@@ -710,8 +710,8 @@ workers.hand_over(
 engine = Runtime("k" * 64, sys.argv[2])
 engine.runner = runner
 engine._retry_soon(Unit("movie", 2))
-asked = threading.Thread(target=search_many, daemon=True, args=(
-    [IndexerSlot(id=1, name="stuck", client=Stuck())], [SearchRequest(kind="search", query="x")]
+asked = threading.Thread(target=search_calls, daemon=True, args=(
+    [(SearchRequest(kind="search", query="x"), IndexerSlot(id=1, name="stuck", client=Stuck()))],
 ), kwargs={"may_send": lambda _slot: True, "deadline_s": 0.2, "per_indexer_s": 0.2})
 asked.start()
 busy.wait()

@@ -50,12 +50,13 @@ from mediaman.domain.engine.indexers.newznab import (
     NewznabRateLimitedError,
 )
 from mediaman.domain.engine.indexers.search import IndexerSlot
-from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
+from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import presence, store, wanted
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.release import quality as q
 from mediaman.domain.engine.release.profile import QualityProfile
 from tests.helpers.factories import insert_media_item
+from tests.helpers.status_store import InMemoryStatusStore
 
 NOW = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
 ISO = NOW.isoformat()

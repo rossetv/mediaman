@@ -21,9 +21,10 @@ from mediaman.domain.engine.grab.nzb_fetch import HostPacer
 from mediaman.domain.engine.importing.run import Importer, Result
 from mediaman.domain.engine.indexers.newznab import NewznabIndexerError, NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
-from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
+from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.search.context import load_context
+from tests.helpers.status_store import InMemoryStatusStore
 from tests.unit.domain.engine.grab.test_grabber import ISO, NOW
 
 NAMES = 80

@@ -21,13 +21,14 @@ from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
 from mediaman.domain.engine.importing.run import Importer
 from mediaman.domain.engine.indexers.newznab import NewznabItem
-from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
+from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.live import ticker
 from mediaman.domain.engine.release.same import release_key
 from mediaman.domain.engine.search.context import load_context
 from mediaman.domain.engine.search.rss import RssLoop
 from mediaman.domain.engine.search.runner import SearchRunner
+from tests.helpers.status_store import InMemoryStatusStore
 from tests.unit.domain.engine.test_dubbed_files import DANISH, _Dubs, _marked
 from tests.unit.domain.engine.test_shows_of_one_name import ISO, NOW
 

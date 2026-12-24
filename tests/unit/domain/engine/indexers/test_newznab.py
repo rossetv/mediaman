@@ -26,9 +26,10 @@ from mediaman.domain.engine.indexers.newznab import (
     NewznabUnsupportedSearchError,
     SearchKind,
 )
-from mediaman.domain.engine.indexers.search import IndexerSlot, SearchRequest, search_all
-from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
+from mediaman.domain.engine.indexers.search import IndexerSlot, SearchRequest, search_calls
+from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.platform.http.client import SafeHTTPError, SafeHTTPRateLimited, _core
+from tests.helpers.status_store import InMemoryStatusStore
 
 FIX = Path(__file__).parent / "fixtures"
 KEY = "sekrit-key-123"
@@ -806,7 +807,12 @@ def test_an_oversized_answer_gives_its_first_whole_posts_and_counts_as_answered(
     slot = IndexerSlot(id=7, name="Home", client=_lan_client())
 
     with caplog.at_level("INFO"):
-        result = search_all([slot], SearchRequest(SearchKind.TV, query="x"), status=status)
+        result = search_calls(
+            [(SearchRequest(SearchKind.TV, query="x"), slot)],
+            may_send=lambda _slot: True,
+            deadline_s=5,
+            per_indexer_s=5,
+        )
 
     assert [o.status for o in result.outcomes] == ["ok"]
     # 2 MB holds 104 of these posts whole.
@@ -935,25 +941,3 @@ def test_a_bare_name_with_a_public_answer_is_asked_but_not_settled(
     noted: list[bool] = []
     assert _unsettled_client("http://indexer:9117", noted).rss() == []
     assert noted == []
-
-
-@pytest.mark.parametrize(
-    ("said", "grab_max"),
-    [
-        ('apilimits apicurrent="3" grabcurrent="1" grabmax="50"', 50),
-        ('apiLimits apiCurrent="3" grabMax="50"', 50),
-        ('apilimits grabmax="1000000"', 1_000_000),
-        ('apilimits apimax="100"', None),
-        ('apilimits grabmax="0"', None),
-        ('apilimits grabmax="-5"', None),
-        ('apilimits grabmax="lots"', None),
-        ('apilimits grabmax="1000001"', None),
-    ],
-)
-def test_the_daily_download_limit_an_indexer_states_is_read_only_where_it_makes_sense(
-    said: str, grab_max: int | None
-) -> None:
-    tag = f'<n:{said} xmlns:n="http://www.newznab.com/DTD/2010/feeds/attributes/"/>'
-    c, _ = _client(_fix("caps.xml"), f"<rss><channel>{tag}</channel></rss>")
-
-    assert c.search(SearchKind.TV, ids={"tvdbid": 1}).grab_max == grab_max

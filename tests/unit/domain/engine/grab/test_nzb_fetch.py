@@ -21,9 +21,10 @@ from mediaman.domain.engine.indexers.newznab import (
     NewznabRedirectRefusedError,
 )
 from mediaman.domain.engine.indexers.search import IndexerSlot
-from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
+from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.release.parsed import parse_release
 from mediaman.platform.http.client import SafeHTTPRateLimited
+from tests.helpers.status_store import InMemoryStatusStore
 
 NOW = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
 NZB = b"<nzb></nzb>"

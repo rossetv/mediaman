@@ -42,7 +42,7 @@ from mediaman.domain.engine.importing.watcher import (
 )
 from mediaman.domain.engine.indexers.newznab import NewznabItem, NewznabNotNzbError
 from mediaman.domain.engine.indexers.search import IndexerSlot
-from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
+from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.live import reads, unwritten
 from mediaman.domain.engine.live.engine import LiveEngine
@@ -63,6 +63,7 @@ from mediaman.platform.storage.deletion import delete_tracked_files
 from tests.helpers.factories import insert_media_item, insert_settings
 from tests.helpers.fake_engine import FakeEngine
 from tests.helpers.mountinfo import container_mounts
+from tests.helpers.status_store import InMemoryStatusStore
 
 NOW = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
 ISO = NOW.isoformat()

@@ -37,7 +37,7 @@ from mediaman.domain.engine.indexers.newznab import (
     NewznabItem,
 )
 from mediaman.domain.engine.indexers.search import IndexerSlot
-from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
+from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.live import actions, unwritten
 from mediaman.domain.engine.search import runner as runner_module
@@ -46,6 +46,7 @@ from mediaman.domain.engine.search.runner import SearchRunner
 from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.platform.db import get_db
 from tests.helpers.factories import insert_media_item
+from tests.helpers.status_store import InMemoryStatusStore
 
 from ..grab.test_nzb_names import HASHES
 from ..grab.test_nzb_names import _nzb as scrambled_nzb

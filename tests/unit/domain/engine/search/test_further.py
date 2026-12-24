@@ -23,12 +23,13 @@ from mediaman.domain.engine.indexers.newznab import (
     NewznabUnsupportedSearchError,
 )
 from mediaman.domain.engine.indexers.search import IndexerSlot
-from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
+from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.live import engine, ticker
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.search.runner import SearchRunner, take_query
 from mediaman.platform.db import get_db
+from tests.helpers.status_store import InMemoryStatusStore
 
 from .test_runner import _Client
 
