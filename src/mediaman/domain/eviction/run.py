@@ -671,7 +671,7 @@ class _Pass:
 
     @cached_property
     def roots(self) -> list[str]:
-        return answering_roots(self.conn)
+        return answering_roots()
 
     @cached_property
     def guards(self) -> _Guards | None:

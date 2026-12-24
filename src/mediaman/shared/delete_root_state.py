@@ -15,9 +15,7 @@ from mediaman.shared.time import now_iso
 STATE_KEY = "delete_root_unavailable"
 
 
-def write_delete_root_state(
-    conn: sqlite3.Connection, roots: dict[str, int], *_temporary: object
-) -> None:
+def write_delete_root_state(conn: sqlite3.Connection, roots: dict[str, int]) -> None:
     """Record *roots* (root or folder -> items waiting); an empty dict removes the row."""
     if not roots:
         conn.execute("DELETE FROM settings WHERE key = ?", (STATE_KEY,))

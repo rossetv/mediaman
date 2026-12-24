@@ -299,7 +299,7 @@ def recover_stuck_deletions(
         return booked
     # Read the allowlist once so the file-absent branch can confirm the
     # stored paths were ever deletable before crediting freed bytes.
-    allowed_roots = answering_roots(conn)
+    allowed_roots = answering_roots()
 
     for row in rows:
         settled = _settle_intent(conn, row, allowed_roots)

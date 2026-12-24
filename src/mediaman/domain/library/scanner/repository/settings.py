@@ -19,10 +19,3 @@ def read_setting(conn: sqlite3.Connection, key: str) -> str | None:
         return None
     value = row["value"]
     return None if value is None else str(value)
-
-
-# Temporary, until the last caller has moved.
-def read_delete_allowed_roots_setting(conn: sqlite3.Connection, quiet: bool = False) -> list[str]:
-    from mediaman.platform.storage import configured_delete_roots
-
-    return configured_delete_roots()

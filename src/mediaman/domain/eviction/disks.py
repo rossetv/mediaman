@@ -156,7 +156,7 @@ def frees_now(disk_key: str, paths: Sequence[str]) -> int | None:
     return _read_of(_now_reads, disk_key, paths, read)
 
 
-def answering_roots(conn: sqlite3.Connection) -> list[str]:
+def answering_roots() -> list[str]:
     """The folders mediaman may delete from but those that hang: every one of them is looked at
     before a file goes from any, so that one would hold up the evictor on all the disks."""
     roots = configured_delete_roots()

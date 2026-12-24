@@ -461,7 +461,7 @@ def line_for(
                 queue = None
     replacing = _replacing(conn)
     if may is None:
-        may = paths_deletable((p for r in rows for p in _files(r)), answering_roots(conn))
+        may = paths_deletable((p for r in rows for p in _files(r)), answering_roots())
     within = _within_roots(rows, may)
     lost = _lost(conn, rows)
     roots = configured_delete_roots()
