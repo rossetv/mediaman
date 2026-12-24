@@ -235,11 +235,14 @@ def test_a_slow_double_click_does_not_answer_the_question_it_asked(
         page.clock.run_for(gap)
         page.mouse.down(click_count=2)
         page.mouse.up(click_count=2)
+        # The answer itself comes later, so the question still being open is what tells.
+        assert page.locator(".ui-confirm-overlay:not(.is-leaving)").count() == 1
         page.clock.run_for(100)
-        assert page.evaluate("() => window.said") is None
 
         page.mouse.down()
         page.mouse.up()
+        # The answer waits for a timer, which the held clock only runs when moved on.
+        page.clock.run_for(100)
         page.wait_for_function("() => window.said === true")
     finally:
         capture.close(page)
