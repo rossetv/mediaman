@@ -3,19 +3,15 @@ and the server: AirPlay and Play on."""
 
 from __future__ import annotations
 
-import json
+from functools import partial
 from pathlib import Path
-from typing import Any
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "watch_player_harness.js"
 
 
-def _run(scenario: str) -> Any:
-    result = run_node(HARNESS, scenario)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS)
 
 
 def test_an_airplay_tv_refused_during_a_restart_asks_again_until_the_server_answers() -> None:

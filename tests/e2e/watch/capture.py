@@ -27,17 +27,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-import pytest
 from PIL import Image, ImageChops
 from playwright.sync_api import Error as PlaywrightError
 
 from tests.e2e.watch import library as lib
-
-# For a test that judges single animation frames in real time.
-steady_frames = pytest.mark.skipif(
-    bool(os.environ.get("CI")),
-    reason="a shared runner draws frames too unevenly to judge them one by one",
-)
 
 # Name: (width, height). The TV is a desktop-sized screen seen from the sofa.
 VIEWPORTS = {
@@ -47,7 +40,7 @@ VIEWPORTS = {
     "1920": (1920, 1080),
     "tv": (1920, 1080),
 }
-BROWSERS = ("chromium", "webkit")
+
 FRAMES_ENV = "WATCH_FRAMES_DIR"
 
 # CSS properties whose change moves something, rather than fading or recolouring it.

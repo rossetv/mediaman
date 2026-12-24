@@ -16,7 +16,7 @@ from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.importing.run import ROOT_MARKER, Importer, Result
 from mediaman.domain.engine.importing.transfer import Failed, Failure, transfer
 from mediaman.domain.engine.library import store, wanted
-from mediaman.domain.engine.live import actions, reads
+from mediaman.domain.engine.live import actions
 from mediaman.domain.eviction.playing import playing_now
 from mediaman.domain.library.activity.sources import PlexSession
 from tests.helpers.factories import insert_media_item
@@ -556,16 +556,3 @@ def test_a_stop_gives_the_old_file_of_the_same_name_its_name_back(
     else:
         assert name.read_bytes() == b"new" and not open_step
         assert {p.name for p in home.season.iterdir()} == files
-
-
-# --- a copy kept in doubt that an admin says is the title's ---------------------------------------
-
-
-def _asked(home):
-    return reads.kept_copy(home.conn, state.get_grab(home.conn, home.grab))
-
-
-def _another_file(home, n):
-    """A file comes in for episode *n* from elsewhere."""
-    (home.season / f"came {n}.mkv").write_bytes(b"came")
-    return store.add_episode_file(home.conn, [home.eps[n - 1]], f"Season 1/came {n}.mkv", NOW)

@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import threading
-import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -817,16 +816,6 @@ def test_each_allow_adds_one_more_daily_limit_to_today_only(conn, disk):
 
     rows = conn.execute("SELECT day, allowed_bytes FROM eviction_days ORDER BY day").fetchall()
     assert [tuple(r) for r in rows] == [("2026-06-01", 20 * GB), ("2026-06-02", 10 * GB)]
-
-
-@pytest.fixture
-def utc_process(monkeypatch):
-    """A process whose own zone is UTC, as in a slim container with no system zone data."""
-    monkeypatch.setenv("TZ", "UTC")
-    time.tzset()
-    yield
-    monkeypatch.undo()
-    time.tzset()
 
 
 def test_an_evicted_title_is_counted_on_the_day_of_the_scan_time_zone(conn, disk, utc_process):

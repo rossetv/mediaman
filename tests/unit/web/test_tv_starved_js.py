@@ -4,20 +4,17 @@ when the picture itself does not play on."""
 
 from __future__ import annotations
 
-import json
+from functools import partial
 from pathlib import Path
 
 import pytest
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "tv_starved_harness.js"
 
 
-def _run(what: str, held: str):
-    result = run_node(HARNESS, what, held, node_args=("--expose-internals",), timeout=60)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS, node_args=("--expose-internals",), timeout=60)
 
 
 def test_an_original_starved_of_its_stream_is_started_again_as_it_is_never_converted() -> None:

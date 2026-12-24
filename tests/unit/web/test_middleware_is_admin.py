@@ -24,7 +24,6 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
-import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.responses import RedirectResponse
@@ -37,29 +36,6 @@ from mediaman.domain.auth.middleware import (
     resolve_page_session,
 )
 from mediaman.web.cookies import HOST_SESSION_COOKIE
-
-
-def _make_mock_request(
-    *,
-    session_token: str | None = None,
-    user_agent: str | None = None,
-    client_ip: str | None = None,
-) -> MagicMock:
-    """Build a minimal mock `starlette.requests.Request`.
-
-    Only the attributes consulted by the auth-middleware callables are
-    populated; everything else is left as a ``MagicMock`` default.
-    """
-    req = MagicMock()
-    req.cookies = {HOST_SESSION_COOKIE: session_token} if session_token else {}
-    req.headers = {}
-    if user_agent is not None:
-        req.headers["user-agent"] = user_agent
-    # ``req.headers.get(...)`` must delegate to the dict.
-    req.headers.get = lambda key, default=None: (
-        req.headers.get(key, default) if isinstance(req.headers, dict) else default
-    )
-    return req
 
 
 def _real_request(
@@ -147,32 +123,6 @@ class TestIsAdmin:
 
 class TestGetCurrentAdmin:
     """Strict FastAPI dependency — returns username or raises HTTP 401."""
-
-    def _make_authed_app(self, conn) -> tuple[FastAPI, TestClient]:
-        """Build a minimal app whose single route uses ``get_current_admin``."""
-        from mediaman.domain.auth.password_hash import create_user
-        from mediaman.domain.auth.session_store import create_session
-        from mediaman.platform.db import set_connection
-
-        app = FastAPI()
-        set_connection(conn)
-        create_user(conn, "admin", "password1234", enforce_policy=False)
-        token = create_session(conn, "admin")
-
-        @app.get("/me")
-        def _me(username: str = pytest.approx(get_current_admin)):  # type: ignore[assignment]
-            return {"username": username}
-
-        # Wire the dependency manually via Depends so TestClient resolves it.
-        from fastapi import Depends
-
-        @app.get("/who")
-        def _who(username: str = Depends(get_current_admin)):
-            return {"username": username}
-
-        client = TestClient(app, raise_server_exceptions=False)
-        client.cookies.set(HOST_SESSION_COOKIE, token)
-        return app, client, token
 
     def test_valid_session_returns_username(self, conn):
         """A request with a valid session_token cookie must return the username."""

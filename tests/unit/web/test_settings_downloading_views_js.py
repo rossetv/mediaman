@@ -6,14 +6,12 @@ The real scripts run under node against a small fake DOM.
 
 from __future__ import annotations
 
-import json
-import os
-import subprocess
 from pathlib import Path
 
 import pytest
 
 from mediaman.web.routes.settings.engine_indexers import _Indexer, _IndexerNew
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "settings_downloading_views_harness.js"
 HOME = "settings/downloading"
@@ -21,16 +19,7 @@ HOME = "settings/downloading"
 
 @pytest.fixture(scope="module")
 def seen():
-    result = subprocess.run(
-        ["node", str(HARNESS)],
-        capture_output=True,
-        text=True,
-        check=False,
-        env={**os.environ, "TZ": "UTC"},
-        timeout=30,
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    return run_harness(HARNESS)
 
 
 def test_a_saved_key_reads_as_saved_and_only_the_changed_field_is_sent(seen) -> None:

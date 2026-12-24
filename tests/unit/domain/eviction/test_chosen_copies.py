@@ -31,7 +31,7 @@ from mediaman.domain.engine.indexers.newznab import (
     NewznabError,
     NewznabIndexerError,
 )
-from mediaman.domain.engine.library import namesakes, store
+from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.search import wishes
@@ -57,7 +57,6 @@ from tests.unit.domain.eviction.test_room_for_downloads import (  # noqa: F401 -
 )
 
 FILM = TitleKey("movie", 77)
-NO_ROOM_LEFT = "no_room: 9 bytes needed, 1 free"
 
 
 class _Offers(_Episodes):
@@ -699,49 +698,6 @@ def test_a_picked_copy_whose_download_failed_is_not_tried_from_another_indexer(c
     )
     chosen.look()
     assert chosen.engine().queue() == () and world.engine.wishes() == ()
-
-
-def _another_quiet_engines(conn) -> None:
-    store.add_series(conn, tmdb_id=901, title="Quiet Engines", year=2024, now=ISO)
-    namesakes.link(conn)
-    conn.commit()
-
-
-def _others_alone(had: _Episodes, a_page: int):
-    """Offers other shows' posts alone, so many on every page there is."""
-    offers = _Episodes({"S01E01": 1}).search
-
-    def pages(kind, *, offset=0, **_):
-        [post] = offers(kind)
-        return [
-            replace(post, title=f"Other.Show.{offset + n}.S01E01.1080p", guid=f"{offset + n}")
-            for n in range(a_page)
-        ]
-
-    return pages
-
-
-def _came(world, hunt, episodes: int, *, marked: str | None = None, looks: bool = True) -> None:  # noqa: F811
-    """A file of each of the first *episodes* came another way, and the choices are looked
-    through."""
-    conn = world.conn
-    for n, episode in enumerate(store.list_episodes(conn, hunt.unit.title_id)[:episodes], 1):
-        if episode["file_id"] is not None:
-            continue
-        store.record_episode_file(conn, (episode["id"],), f"{n}.mkv", ISO, size_bytes=UNIT)
-        world.listed(world.library / "Quiet Engines" / f"{n}.mkv", 1)
-    conn.execute("UPDATE engine_episode_files SET other_show_state = ?", (marked,))
-    conn.commit()
-    world.set_free(10)
-    if looks:
-        wishes.search_again(conn, world.now)
-
-
-SILENT = "gone, and the first queries never get an answer"
-
-
-def _no_answer(*_args, **_kwargs):
-    raise NewznabError("no answer")
 
 
 # --- A film with no file: nothing is there to play while the choice waits ---------------------

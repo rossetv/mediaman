@@ -2,23 +2,18 @@
 
 from __future__ import annotations
 
-import json
 import re
-import subprocess
+from functools import partial
 from pathlib import Path
 
 import mediaman.web
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "reauth_harness.js"
 _CSS = Path(mediaman.web.__file__).parent / "static" / "css"
 
 
-def _run(scenario: str) -> dict:
-    result = subprocess.run(
-        ["node", str(HARNESS), scenario], capture_output=True, text=True, check=False
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS)
 
 
 def test_a_refusal_and_an_empty_password_fade_the_message_in() -> None:

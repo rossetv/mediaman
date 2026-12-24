@@ -11,20 +11,12 @@ from mediaman.domain.engine import failures, news_server, state
 from mediaman.domain.engine.api import Reason, TitleKey, Unheard
 from mediaman.domain.engine.grab.grabber import GONE
 from mediaman.domain.engine.search import wishes
-from tests.unit.domain.engine.search.everyday_home import Home, post
+from tests.unit.domain.engine.search.everyday_home import post
 
 GOOD = "Example.Film.2019.1080p.WEB-DL.H.264-GRP"
 LESS = "Example.Film.2019.720p.WEB-DL.H.264-GRP"
 LARGE = "Example.Film.2019.DV.2160p.BluRay.x265-GRP"
 ODD = "Example.Film.2019.1080p.WEB-DL.<b>&amp;-GRP"
-
-
-@pytest.fixture
-def home(conn, monkeypatch, tmp_path):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    made = Home(conn, monkeypatch, tmp_path)
-    yield made
-    made.close()
 
 
 def _film(home):

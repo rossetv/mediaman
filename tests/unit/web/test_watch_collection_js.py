@@ -3,19 +3,16 @@ and the dialog that asks for those that are missing."""
 
 from __future__ import annotations
 
-import json
+from functools import partial
 from pathlib import Path
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "watch_collection_harness.js"
 
 
-def _run(scenario: str) -> dict:
-    # Fourteen hours ahead of UTC, where a release date read as an instant falls on the next day.
-    result = run_node(HARNESS, scenario, env={"TZ": "Pacific/Kiritimati"}, timeout=60)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+# Fourteen hours ahead of UTC, where a release date read as an instant falls on the next day.
+_run = partial(run_harness, HARNESS, env={"TZ": "Pacific/Kiritimati"}, timeout=60)
 
 
 def test_the_row_comes_once_it_is_known_with_the_film_on_show_marked() -> None:

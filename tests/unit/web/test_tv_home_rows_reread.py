@@ -4,20 +4,17 @@ lands on what that row's place already shows."""
 
 from __future__ import annotations
 
-import json
+from functools import partial
 from pathlib import Path
 
 import pytest
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "tv_home_fresh_harness.js"
 
 
-def _run(scenario: str, *args: str):
-    result = run_node(HARNESS, scenario, *args, node_args=("--expose-internals",), timeout=60)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS, node_args=("--expose-internals",), timeout=60)
 
 
 @pytest.mark.parametrize("net", ["added", "removed"])

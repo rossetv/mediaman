@@ -4,22 +4,15 @@ have asked it says why. Run under node against a fake DOM."""
 
 from __future__ import annotations
 
-import json
-import subprocess
+from functools import partial
 from pathlib import Path
+
+from tests.helpers.node_batch import run_harness
 
 JS = Path(__file__).parent / "js"
 
 
-def _run(scenario: str) -> dict:
-    result = subprocess.run(
-        ["node", str(JS / "watch_search_harness.js"), scenario],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, JS / "watch_search_harness.js")
 
 
 def test_the_answer_lands_where_its_outlines_stood_and_keeps_the_cards_already_drawn() -> None:

@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import json
 import re
-from functools import cache
+from functools import cache, partial
 from pathlib import Path
 
 import jinja2
 import pytest
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "tv_remote_harness.js"
 TEMPLATES = Path(__file__).resolve().parents[3] / "src/mediaman/web/templates"
@@ -22,10 +21,7 @@ def _template() -> str:
     return env.get_template("_tv_remote.html").render()
 
 
-def _run(scenario: str, *args: str):
-    result = run_node(HARNESS, scenario, *args, input=_template())
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS, input=_template())
 
 
 def test_a_page_asks_once_and_no_more_while_nothing_plays() -> None:

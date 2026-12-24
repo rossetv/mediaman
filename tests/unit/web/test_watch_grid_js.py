@@ -3,12 +3,12 @@ against a fake DOM with a small layout."""
 
 from __future__ import annotations
 
-import json
+from functools import partial
 from pathlib import Path
 
 import pytest
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "watch_grid_harness.js"
 
@@ -16,10 +16,7 @@ OPEN = {"browse": False, "all": True, "moving": False, "open": True}
 ROWS = {"browse": True, "all": False, "moving": False, "open": False}
 
 
-def _run(scenario: str) -> dict:
-    result = run_node(HARNESS, scenario)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS)
 
 
 def _state(out: dict) -> dict:

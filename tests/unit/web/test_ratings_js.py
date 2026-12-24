@@ -3,24 +3,18 @@ server whose answers come when the scenario says."""
 
 from __future__ import annotations
 
-import json
 import re
-import subprocess
+from functools import partial
 from pathlib import Path
-from typing import Any
 
+from tests.helpers.node_batch import run_harness
 from tests.unit.web._css import token
 
 HARNESS = Path(__file__).parent / "js" / "ratings_harness.js"
 CSS = Path(__file__).resolve().parents[3] / "src/mediaman/web/static/css/_ratings.css"
 
 
-def _run(scenario: str) -> Any:
-    result = subprocess.run(
-        ["node", str(HARNESS), scenario], capture_output=True, text=True, check=False
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS)
 
 
 def _rules() -> list[tuple[str, str, str]]:

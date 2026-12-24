@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-import json
 import re
-import subprocess
+from functools import partial
 from pathlib import Path
 from time import monotonic
 from unittest.mock import MagicMock, patch
@@ -17,6 +16,7 @@ from mediaman.domain.ai import client as openai_client
 from mediaman.shared.time import now_utc
 from mediaman.web.routes.settings import router
 from tests.helpers.factories import insert_settings
+from tests.helpers.node_batch import run_harness
 from tests.helpers.templates import with_app_globals
 
 HARNESS = Path(__file__).parent / "js" / "settings_ai_need_harness.js"
@@ -62,12 +62,7 @@ def test_a_key_openai_refused_is_named_by_the_switch(client, conn, monkeypatch) 
     assert _line(client) == (True, REFUSED, ["#intg-ai"])
 
 
-def _run(scenario: str) -> dict:
-    result = subprocess.run(
-        ["node", str(HARNESS), scenario], capture_output=True, text=True, check=False
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS)
 
 
 def test_the_line_follows_the_switch_as_it_is_flipped_and_put_back() -> None:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import time
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -663,16 +662,6 @@ def test_a_stop_names_the_title_whose_eviction_freed_no_space(client, conn):
         " something else may have used it"
     )
     assert _fields(stopped)["Why"] == stopped["summary"]
-
-
-@pytest.fixture
-def utc_process(monkeypatch):
-    """A process whose own zone is UTC, as in a slim container with no system zone data."""
-    monkeypatch.setenv("TZ", "UTC")
-    time.tzset()
-    yield
-    monkeypatch.undo()
-    time.tzset()
 
 
 def test_the_day_a_title_was_evicted_is_told_in_the_scan_time_zone(client, conn, utc_process):

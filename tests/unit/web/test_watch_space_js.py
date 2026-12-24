@@ -11,16 +11,14 @@ from typing import Any
 
 import pytest
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "watch_space_harness.js"
 
 
 @cache
 def _run(scenario: str) -> Any:
-    result = run_node(HARNESS, scenario)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    return run_harness(HARNESS, scenario)
 
 
 def _plain(scenario: str) -> Any:

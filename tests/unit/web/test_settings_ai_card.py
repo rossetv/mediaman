@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 from html.parser import HTMLParser
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
 
 from mediaman.app import _TEMPLATE_DIR
+from tests.helpers.node_batch import run_harness
 from tests.helpers.templates import with_app_globals
 
 HARNESS = Path(__file__).parent / "js" / "settings_ai_harness.js"
@@ -55,15 +55,7 @@ class _Spec(HTMLParser):
 def _run(scenario: str, settings: dict) -> dict:
     parser = _Spec()
     parser.feed(_card(settings))
-    result = subprocess.run(
-        ["node", str(HARNESS), scenario],
-        input=json.dumps(parser.root),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    return run_harness(HARNESS, scenario, input=json.dumps(parser.root))
 
 
 OPENAI_IN_USE = {"openai_api_key": "****", "ai_provider": "openai"}

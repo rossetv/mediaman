@@ -4,25 +4,15 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import UTC, datetime
 
 import pytest
 
-from mediaman.domain.engine import current
 from mediaman.domain.library.scanner.deletions import DeletionExecutor, recover_stuck_deletions
 from mediaman.platform.db import init_db
 from mediaman.shared.delete_root_state import read_delete_root_state
 from tests.helpers.factories import insert_media_item, insert_scheduled_action
-from tests.helpers.fake_engine import FakeEngine
 
-
-@pytest.fixture(autouse=True)
-def _engine_on(monkeypatch):
-    """A delete needs the running engine; this one holds no title, so only Plex's files go."""
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(
-        current, "_published", [FakeEngine(now=datetime(2026, 3, 10, 12, 0, tzinfo=UTC))]
-    )
+pytestmark = pytest.mark.usefixtures("engine_on")
 
 
 @pytest.fixture
@@ -85,21 +75,6 @@ def _status(conn, media_id):
 
 
 @pytest.fixture
-def movie(conn, tmp_path, monkeypatch):
-    """A due movie at <root>/Film (2020)/film.mkv with TMDB id 603."""
-    root = tmp_path / "movies"
-    folder = root / "Film (2020)"
-    folder.mkdir(parents=True)
-    (root / "Other").mkdir()
-    (root / "Other" / "other.mkv").write_bytes(b"x")
-    video = folder / "film.mkv"
-    video.write_bytes(b"data")
-    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(root))
-    _item(conn, "m1", file_path=video, files=[video], tmdb_id=603)
-    return video
-
-
-@pytest.fixture
 def season(conn, tmp_path, monkeypatch):
     """Due season 1 at <root>/Show/Season 1 with TVDB id 81189."""
     root = tmp_path / "tv"
@@ -123,14 +98,6 @@ def season(conn, tmp_path, monkeypatch):
 
 
 class TestRootState:
-    def _drop_mount(self, root):
-        """Empty *root* as an unmounted mount point leaves it."""
-        for dirpath, dirnames, filenames in os.walk(root, topdown=False):
-            for name in filenames:
-                os.remove(os.path.join(dirpath, name))
-            for name in dirnames:
-                os.rmdir(os.path.join(dirpath, name))
-
     def test_items_waiting_on_an_empty_root_are_counted_and_cleared_when_it_returns(
         self, conn, tmp_path, monkeypatch
     ):

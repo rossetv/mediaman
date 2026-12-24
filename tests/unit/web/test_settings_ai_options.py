@@ -5,12 +5,12 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
 
 from mediaman.app import _TEMPLATE_DIR
+from tests.helpers.node_batch import run_harness
 from tests.helpers.templates import with_app_globals
 from tests.unit.web.test_settings_ai_card import _Spec
 
@@ -27,15 +27,7 @@ def _section(settings: dict, picks_people: int = 2) -> str:
 def _run(scenario: str, settings: dict | None = None, picks_people: int = 2) -> dict:
     parser = _Spec()
     parser.feed(_section(settings or {}, picks_people))
-    result = subprocess.run(
-        ["node", str(HARNESS), scenario],
-        input=json.dumps(parser.root),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    return run_harness(HARNESS, scenario, input=json.dumps(parser.root))
 
 
 def _tag(html: str, element_id: str) -> str:

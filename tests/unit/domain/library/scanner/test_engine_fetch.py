@@ -8,22 +8,11 @@ import pytest
 
 from mediaman.domain.library.scanner.engine import ScanEngine
 from mediaman.platform.db import init_db
-from tests.helpers.plex_library import PlexLibrary
 
 
 @pytest.fixture
 def conn(db_path):
     return init_db(str(db_path))
-
-
-@pytest.fixture
-def mock_plex():
-    client = PlexLibrary()
-    client.get_movie_items.return_value = []
-    client.get_show_seasons.return_value = []
-    client.get_watch_history.return_value = []
-    client.get_season_watch_history.return_value = []
-    return client
 
 
 class TestScanEngine:

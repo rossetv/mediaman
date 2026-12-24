@@ -12,7 +12,7 @@ import threading
 
 import anyio
 import anyio.to_thread
-import httpx
+import httpx2
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -122,8 +122,8 @@ class TestReadyzInRealApp:
         from mediaman.main import create_app
 
         async def ask() -> int:
-            transport = httpx.ASGITransport(create_app())
-            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            transport = httpx2.ASGITransport(create_app())
+            async with httpx2.AsyncClient(transport=transport, base_url="http://test") as client:
                 # FastAPI builds every route's state on the first request, synchronously
                 # on the loop; under coverage on a busy runner that alone can pass the
                 # deadline, so it is paid before the clock starts.
@@ -146,8 +146,8 @@ class TestReadyzInRealApp:
         together = threading.Barrier(5, timeout=5)
 
         async def burst_then_ask() -> int:
-            transport = httpx.ASGITransport(create_app())
-            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            transport = httpx2.ASGITransport(create_app())
+            async with httpx2.AsyncClient(transport=transport, base_url="http://test") as client:
                 before = set(threading.enumerate())
                 async with anyio.create_task_group() as group:
                     for _ in range(together.parties):

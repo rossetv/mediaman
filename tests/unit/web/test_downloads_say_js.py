@@ -7,16 +7,14 @@ import re
 from functools import cache
 from pathlib import Path
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "downloads_say_harness.js"
 
 
 @cache
 def _run(scenario: str, *node_args: str):
-    result = run_node(HARNESS, scenario, node_args=node_args)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    return run_harness(HARNESS, scenario, node_args=node_args)
 
 
 def _whens(scenario: str) -> dict[str, str]:

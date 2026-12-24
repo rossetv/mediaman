@@ -17,22 +17,11 @@ from mediaman.domain.library.scanner.engine import ScanEngine
 from mediaman.platform.db import init_db
 from mediaman.platform.http import SafeHTTPError
 from tests.helpers.factories import insert_kept_show, insert_media_item, insert_scheduled_action
-from tests.helpers.plex_library import PlexLibrary
 
 
 @pytest.fixture
 def conn(db_path):
     return init_db(str(db_path))
-
-
-@pytest.fixture
-def mock_plex():
-    client = PlexLibrary()
-    client.get_movie_items.return_value = []
-    client.get_show_seasons.return_value = []
-    client.get_watch_history.return_value = []
-    client.get_season_watch_history.return_value = []
-    return client
 
 
 class TestShowLevelKeep:

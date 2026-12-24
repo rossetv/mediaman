@@ -2,24 +2,21 @@
 
 from __future__ import annotations
 
-import json
 import re
+from functools import partial
 from hashlib import sha256
 from pathlib import Path
 
 import pytest
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 from tests.unit.web._css import contrast, px, rgb, rules, style
 
 HARNESS = Path(__file__).parent / "js" / "tv_harness.js"
 STATIC = Path(__file__).resolve().parents[3] / "src/mediaman/web/static"
 
 
-def _run(scenario: str, *args: str):
-    result = run_node(HARNESS, scenario, *args, node_args=("--expose-internals",), timeout=60)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS, node_args=("--expose-internals",), timeout=60)
 
 
 def test_what_the_tv_runs_is_es5() -> None:

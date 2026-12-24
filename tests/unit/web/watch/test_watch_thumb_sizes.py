@@ -19,16 +19,9 @@ from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.watch import browse_api, pages
 from tests.helpers.factories import insert_admin_user, insert_settings
 
+pytestmark = pytest.mark.usefixtures("fresh_disk_cache")
+
 THUMB = "/library/metadata/511/thumb/1"
-
-
-@pytest.fixture(autouse=True)
-def cache(tmp_path, monkeypatch):
-    monkeypatch.setattr(disk_cache, "_root", None)
-    monkeypatch.setattr(disk_cache, "_failed", {})
-    monkeypatch.setattr(disk_cache, "_inflight", {})
-    monkeypatch.setattr(disk_cache, "sync", True)
-    disk_cache.init(tmp_path)
 
 
 @pytest.fixture

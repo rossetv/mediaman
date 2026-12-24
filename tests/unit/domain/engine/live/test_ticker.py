@@ -179,15 +179,6 @@ def _waiting_titles(conn):
     return [r[0] for r in rows]
 
 
-def _started_ago(conn, movie_id, ago):
-    conn.execute(
-        "INSERT INTO engine_search_jobs (kind, title_id, reason, created_at, started_at,"
-        " finished_at, outcome) VALUES ('movie', ?, 'backlog', ?, ?, ?, 'none_found')",
-        (movie_id, NOW.isoformat(), (NOW - ago).isoformat(), (NOW - ago).isoformat()),
-    )
-    conn.commit()
-
-
 def test_an_engine_that_is_on_queues_every_due_search(conn, movies, monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     assert ticker.queue_due(conn, NOW) == len(movies)

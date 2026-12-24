@@ -3,20 +3,17 @@ where an admin's card stands, under node over a fake DOM."""
 
 from __future__ import annotations
 
-import json
+from functools import partial
 from pathlib import Path
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "title_page_harness.js"
 FILM = {"media_type": "movie", "tmdb_id": 77, "title": "Meridian"}
 SHOW = {"media_type": "tv", "tmdb_id": 90, "title": "Meridian"}
 
 
-def _run(scenario: str):
-    result = run_node(HARNESS, scenario)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS)
 
 
 def test_get_asks_once_and_the_same_button_then_says_how_it_stands() -> None:

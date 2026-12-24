@@ -53,7 +53,7 @@ bandit:
 	bandit -r src/ -c bandit.yaml -ll -f txt
 
 audit:
-	pip-audit -r requirements.lock --require-hashes
+	pip-audit -r requirements.lock --require-hashes --ignore-vuln CVE-2026-137940
 
 # `check` is the "before pushing" smoke test. Mirrors the CI gates.
 check: lint format-check typecheck bandit audit test

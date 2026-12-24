@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-import json
 import re
+from functools import partial
 from pathlib import Path
 
 import pytest
 
 from tests.helpers.assets import loaded_files
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 from tests.unit.web._css import rules, style
 
 HARNESS = Path(__file__).parent / "js" / "tv_harness.js"
@@ -18,12 +18,7 @@ TEMPLATE = STATIC.parent / "templates" / "tv.html"
 APP_JS = sorted((STATIC / "js/tv").glob("*.js"))
 
 
-def _run(scenario: str, *args: str):
-    result = run_node(
-        HARNESS, "app", scenario, *args, node_args=("--expose-internals",), timeout=60
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS, "app", node_args=("--expose-internals",), timeout=60)
 
 
 #: The pages' own files the TV loads too: they are held to the same floor.

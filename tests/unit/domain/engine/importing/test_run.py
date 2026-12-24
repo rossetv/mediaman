@@ -31,7 +31,6 @@ from mediaman.domain.engine.importing.run import (
 from mediaman.domain.engine.importing.sample import NotAVideo
 from mediaman.domain.engine.importing.transfer import Failed, Failure, transfer
 from mediaman.domain.engine.library import presence, store, wanted
-from mediaman.domain.engine.live import reads
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.eviction.removed import removals
 from mediaman.platform.storage import TrackedFilesResult, delete_tracked_files
@@ -1658,11 +1657,6 @@ def test_every_whole_episode_of_a_pack_is_imported_whatever_its_name(conn, lib, 
     assert result.result is Result.IMPORTED
     placed = {n: _current(conn, e) for n, e in ((1, pilot), (2, second))}
     assert {n: row and row["size_bytes"] // 1024 // 1024 for n, row in placed.items()} == taken
-
-
-def _asked(conn, tracking="trk-1"):
-    grab = conn.execute("SELECT * FROM engine_grabs WHERE tracking_id = ?", (tracking,)).fetchone()
-    return reads.kept_copy(conn, grab)
 
 
 @pytest.fixture

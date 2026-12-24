@@ -20,13 +20,6 @@ def _short(name: str, count: int) -> Seed:
     return Seed({"kind": name}, lambda _page: ([f"{name}-{i}" for i in range(count)], None))
 
 
-def _failing(name: str) -> Seed:
-    def read(_page: int):
-        raise catalog.TmdbUnavailable(name)
-
-    return Seed({"kind": name}, read)
-
-
 def _accept(item, reason):
     return {"id": item, "kind": reason["kind"]}
 

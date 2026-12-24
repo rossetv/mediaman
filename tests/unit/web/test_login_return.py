@@ -22,6 +22,7 @@ from mediaman.web.routes.auth import _limiter
 from mediaman.web.routes.auth import router as auth_router
 from mediaman.web.routes.kept import router as kept_router
 from tests.helpers.factories import insert_settings
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "api_login_harness.js"
 JUMP_HARNESS = Path(__file__).parent / "js" / "login_jump_harness.js"
@@ -145,14 +146,7 @@ def test_signing_in_never_follows_an_address_outside_the_pages_of_this_app(
 
 
 def _run(harness: Path = HARNESS, **location: str) -> str:
-    result = subprocess.run(
-        ["node", str(harness), json.dumps(location)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)["href"]
+    return run_harness(harness, json.dumps(location))["href"]
 
 
 def test_a_session_that_ends_on_an_open_page_keeps_its_address_and_hash():

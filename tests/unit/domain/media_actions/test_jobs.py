@@ -57,10 +57,6 @@ def _ref(conn, title="Dune"):
     return next(i["job_ref"] for i in items if i["title"] == title)
 
 
-def _wanted(engine, key):
-    return engine.states([key])[key].status.value
-
-
 def _download(engine):
     engine.offer(Release(DUNE, "g", 1, "Indexer A", "Dune.1080p", "1080p", 1000, 1))
     engine.run_searches()

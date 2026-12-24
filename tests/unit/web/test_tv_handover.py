@@ -4,22 +4,17 @@ tv.js and the app's files, under node, against a fake mediaman."""
 
 from __future__ import annotations
 
-import json
+from functools import partial
 from pathlib import Path
 
 import pytest
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "tv_harness.js"
 
 
-def _run(scenario: str, *args: str):
-    result = run_node(
-        HARNESS, "handover", scenario, *args, node_args=("--expose-internals",), timeout=60
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS, "handover", node_args=("--expose-internals",), timeout=60)
 
 
 def test_a_restart_mid_play_picks_up_the_tvs_own_play_with_its_place_and_tracks() -> None:

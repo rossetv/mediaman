@@ -6,23 +6,18 @@ the page ends up showing, not how the scripts are written.
 
 from __future__ import annotations
 
-import json
-import subprocess
+from functools import partial
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
 
 from mediaman.app import _TEMPLATE_DIR
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "settings_sections_harness.js"
 
 
-def _run(scenario: str, *args: str):
-    result = subprocess.run(
-        ["node", str(HARNESS), scenario, *args], capture_output=True, text=True, check=False
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS)
 
 
 def test_a_library_is_a_button_that_says_whether_it_is_chosen() -> None:

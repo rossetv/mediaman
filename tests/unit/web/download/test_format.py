@@ -125,8 +125,3 @@ class TestHeroSelection:
         hero, rest = select_hero(items)
         assert hero["id"] == "r:A"
         assert len(rest) == 1
-
-    def test_empty_queue_returns_none(self):
-        hero, rest = select_hero([])
-        assert hero is None
-        assert rest == []

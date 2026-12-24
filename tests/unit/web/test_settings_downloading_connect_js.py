@@ -6,28 +6,18 @@ The real script runs under node with no page.
 
 from __future__ import annotations
 
-import json
-import os
-import subprocess
 from pathlib import Path
 
 import pytest
+
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "settings_downloading_connect_harness.js"
 
 
 @pytest.fixture(scope="module")
 def seen():
-    result = subprocess.run(
-        ["node", str(HARNESS)],
-        capture_output=True,
-        text=True,
-        check=False,
-        env={**os.environ, "TZ": "UTC"},
-        timeout=30,
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    return run_harness(HARNESS)
 
 
 def test_a_pasted_api_address_is_added_as_its_parts_under_a_name_of_its_own(seen) -> None:

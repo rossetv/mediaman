@@ -1109,19 +1109,6 @@ def test_a_held_download_needs_attention_with_the_reason(world):
     assert _status(engine, FILM) is TitleStatus.NEEDS_ATTENTION
 
 
-_ONE = frozenset({EpisodeRef(1, 1)})
-
-
-def _switch_off(engine: Engine, _driver: Driver) -> None:
-    engine.set_episodes_wanted(SHOW, _ONE, False)
-
-
-def _get_the_next(engine: Engine, driver: Driver) -> str:
-    release = _pack(1, [1], "c")
-    driver.offer(release)
-    return engine.grab(release, replace_existing=True, pressed=True)
-
-
 def test_a_search_that_finds_nothing_is_counted_on_the_searching_item(world):
     engine, driver = world
     engine.add_title(FILM)

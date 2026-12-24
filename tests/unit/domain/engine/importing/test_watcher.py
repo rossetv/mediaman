@@ -3324,51 +3324,6 @@ def _hold_many(conn, films, root, held_for):
         films.client.finished.append(_done(folder, tracking=name, category="mm-movies"))
 
 
-def _waiting(conn, title, at=NOW, *, kind="movie", through=("completed", "held")):
-    """A finished download that waits to be imported, which the client lists no more."""
-    if kind == "movie":
-        what = {"title_id": (movie := store.add_movie(conn, tmdb_id=9000, title="Waits", now=NOW))}
-        what["movie_id"] = movie
-    else:
-        what = {"title_id": (show := store.add_series(conn, tmdb_id=9000, title="Waits", now=NOW))}
-        what["episode_ids"] = [store.add_episode(conn, show, 1, 1)]
-    gid = state.begin_grab(
-        conn, tracking_id="waits", kind=kind, release_title=title, origin="press", now=at, **what
-    )
-    for step in through:
-        state.set_grab_state(conn, gid, step, at)
-    return gid
-
-
-@pytest.fixture
-def unplugged(conn, lib, tmp_path):
-    """Takes away the disk of the library, which mediaman has seen there, and leaves *bare* of it;
-    what it answers puts the disk back."""
-    root, away = lib[0], tmp_path / "unplugged"
-    (root / "Some Film").mkdir()
-    store.add_root_folder(conn, "movie", str(root), NOW)
-    presence.note_seen(conn, mark_root)
-
-    def unplug(bare):
-        root.rename(away)
-        if bare != "nothing":
-            (root / ".mediaman-incoming" / "mm-movies" if bare == "its folders" else root).mkdir(
-                parents=True
-            )
-
-        def plug():
-            shutil.rmtree(root, ignore_errors=True)
-            away.rename(root)
-
-        return plug
-
-    return unplug
-
-
-def _raises():
-    raise DownloadClientError("no answer")
-
-
 def _stopped(films):
     """A finished download a person stopped, whose files are still in the library's folder."""
     folder = films.download()

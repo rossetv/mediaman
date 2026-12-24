@@ -36,10 +36,6 @@ def test_forced_colours_paint_a_watched_mark_s_ring_and_not_all_it_takes_to_pres
     assert "color: Highlight" in _of('.mk-season[aria-pressed="true"] .mk-check', FORCED)
 
 
-def _background(selector: str) -> str:
-    return re.split(r"--badge-bg:|background:", _of(selector), maxsplit=1)[1].split(";")[0].strip()
-
-
 BROWSE = SHEET.with_name("_watch_browse.css")
 
 
@@ -411,7 +407,6 @@ def test_a_category_tile_s_drawing_takes_the_system_colour_in_forced_colours() -
 
 
 BAR = SHEET.with_name("_watch_search.css")
-CONTROLS = ":is(a, button, input, select, textarea, [tabindex])"
 
 
 def test_a_focus_in_what_holds_still_over_the_page_gets_no_room_that_would_scroll_it() -> None:

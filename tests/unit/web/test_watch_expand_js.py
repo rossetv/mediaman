@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-import json
 import re
-import subprocess
+from functools import partial
 from pathlib import Path
+
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "watch_expand_harness.js"
 BROWSE = (
@@ -13,12 +14,7 @@ BROWSE = (
 ).read_text(encoding="utf-8")
 
 
-def _run(scenario: str):
-    result = subprocess.run(
-        ["node", str(HARNESS), scenario], capture_output=True, text=True, check=False
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS)
 
 
 def test_a_row_s_heading_opens_its_grid_which_goes_on_from_the_row_and_back_returns() -> None:

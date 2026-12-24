@@ -360,36 +360,6 @@ def insert_user_pick(conn: sqlite3.Connection, username: str, **fields) -> int:
     return int(cursor.lastrowid)
 
 
-def insert_recent_download(conn: sqlite3.Connection, **fields) -> int:
-    """Persist a ``recent_downloads`` row; return the assigned id.
-
-    Defaults to a minimal completed movie download.
-    """
-    row: dict = {
-        "dl_id": "nzbget-12345",
-        "title": "Test Movie",
-        "media_type": "movie",
-        "poster_url": "",
-        "completed_at": datetime.now(UTC).isoformat(),
-        **fields,
-    }
-    if isinstance(row.get("completed_at"), datetime):
-        row["completed_at"] = row["completed_at"].isoformat()
-    cursor = conn.execute(
-        "INSERT INTO recent_downloads (dl_id, title, media_type, poster_url, completed_at)"
-        " VALUES (?, ?, ?, ?, ?)",
-        (
-            row["dl_id"],
-            row["title"],
-            row["media_type"],
-            row["poster_url"],
-            row["completed_at"],
-        ),
-    )
-    conn.commit()
-    return int(cursor.lastrowid)
-
-
 def insert_download_notification(conn: sqlite3.Connection, **fields) -> int:
     """Persist a ``download_notifications`` row; return the assigned id.
 

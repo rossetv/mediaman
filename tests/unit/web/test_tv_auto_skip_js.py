@@ -4,7 +4,6 @@ Profile's switch for it (profile-playback.js)."""
 
 from __future__ import annotations
 
-import json
 import re
 from functools import cache
 from pathlib import Path
@@ -12,7 +11,7 @@ from pathlib import Path
 import jinja2
 import pytest
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 from tests.unit.web._css import rules
 
 JS = Path(__file__).parent / "js"
@@ -20,9 +19,7 @@ TEMPLATES = Path(__file__).resolve().parents[3] / "src/mediaman/web/templates"
 
 
 def _run(harness: str, name: str, *args: str, **kwargs) -> dict:
-    result = run_node(JS / harness, "skip", name, *args, timeout=60, **kwargs)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    return run_harness(JS / harness, "skip", name, *args, timeout=60, **kwargs)
 
 
 def _tv(name: str, *args: str) -> dict:

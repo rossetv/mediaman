@@ -5,20 +5,18 @@ from __future__ import annotations
 
 import json
 import re
+from functools import partial
 from pathlib import Path
 
 import jinja2
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 STATIC = Path(__file__).parents[3] / "src" / "mediaman" / "web" / "static"
 HARNESS = Path(__file__).parent / "js" / "watch_browse_harness.js"
 
 
-def _run(scenario: str, *args: str) -> dict:
-    result = run_node(HARNESS, scenario, *args)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS)
 
 
 def test_the_skeleton_gives_way_to_the_discover_rows_with_their_badges() -> None:

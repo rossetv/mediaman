@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -15,6 +14,7 @@ import mediaman.web
 from mediaman.domain.auth.password_hash import create_user
 from mediaman.web.routes.auth import _limiter
 from mediaman.web.routes.auth import router as auth_router
+from tests.helpers.node_batch import run_harness
 
 _WEB = Path(mediaman.web.__file__).parent
 HARNESS = Path(__file__).parent / "js" / "login_harness.js"
@@ -31,15 +31,7 @@ def client(app_factory, conn):
 
 
 def _run(scenario: str, **opts) -> dict:
-    result = subprocess.run(
-        ["node", str(HARNESS), scenario, json.dumps(opts)],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=30,
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    return run_harness(HARNESS, scenario, json.dumps(opts))
 
 
 def _message(html: str) -> str:

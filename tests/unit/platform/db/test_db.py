@@ -228,11 +228,6 @@ class TestSchemaV14DeleteStatus:
         ).fetchone()[0]
         assert status == "pending"
 
-    def test_migration_idempotent(self, db_path):
-        """Running init_db twice must not raise on the v14 step."""
-        init_db(str(db_path)).close()
-        init_db(str(db_path)).close()
-
 
 class TestSchemaV15JobRunTables:
     """v15 adds ``scan_runs`` and ``refresh_runs`` for DB-backed job state."""
@@ -255,10 +250,6 @@ class TestSchemaV15JobRunTables:
         conn = init_db(str(db_path))
         cols = {r[1] for r in conn.execute("PRAGMA table_info(refresh_runs)").fetchall()}
         assert cols >= {"id", "started_at", "finished_at", "status", "error"}
-
-    def test_migration_idempotent(self, db_path):
-        init_db(str(db_path)).close()
-        init_db(str(db_path)).close()
 
 
 class TestJobRunHelpers:
@@ -384,10 +375,6 @@ class TestSchemaV18KeepTokensUsed:
             "INSERT OR IGNORE INTO keep_tokens_used (token_hash, used_at) VALUES ('abc', ?)", (now,)
         )
         assert cursor.rowcount == 0, "Duplicate insert must be ignored"
-
-    def test_migration_idempotent(self, db_path):
-        init_db(str(db_path)).close()
-        init_db(str(db_path)).close()  # must not raise
 
 
 class TestSchemaV25UniqueActiveDeletion:
@@ -577,11 +564,6 @@ class TestSchemaV31AuditActor:
         assert len(rows) == 1
         conn.close()
 
-    def test_migration_idempotent(self, db_path):
-        """Running init_db twice must not raise on the v31 step."""
-        init_db(str(db_path)).close()
-        init_db(str(db_path)).close()
-
 
 class TestSchemaV32HotPathIndexes:
     """v32 adds two indexes for previously full-scan WHERE clauses."""
@@ -603,11 +585,6 @@ class TestSchemaV32HotPathIndexes:
         ).fetchall()
         assert len(rows) == 1
         conn.close()
-
-    def test_migration_idempotent(self, db_path):
-        """Running init_db twice must not raise on the v32 step."""
-        init_db(str(db_path)).close()
-        init_db(str(db_path)).close()
 
 
 class TestSchemaV33AuditLogTamperEvidence:

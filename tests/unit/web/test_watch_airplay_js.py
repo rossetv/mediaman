@@ -3,19 +3,15 @@ the TV starts the stream."""
 
 from __future__ import annotations
 
-import json
+from functools import partial
 from pathlib import Path
-from typing import Any
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "watch_airplay_harness.js"
 
 
-def _run(scenario: str) -> Any:
-    result = run_node(HARNESS, scenario)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS)
 
 
 def test_a_tv_that_begins_from_the_start_is_sent_to_the_last_place_once() -> None:
