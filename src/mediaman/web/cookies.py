@@ -63,9 +63,7 @@ SESSION_COOKIE_MAX_AGE: int = 86400  # 24 hours
 HOST_SESSION_COOKIE = "__Host-session_token"
 
 #: The session cookie's name while ``MEDIAMAN_FORCE_SECURE_COOKIES=false``.  A browser refuses
-#: a ``__Host-`` cookie without ``Secure``, so plain http keeps the unprefixed name.  It is also
-#: the name every session cookie had before the prefix, so a Secure deployment still meets it
-#: once per browser after the upgrade.
+#: a ``__Host-`` cookie without ``Secure``, so plain http keeps the unprefixed name.
 PLAIN_SESSION_COOKIE = "session_token"
 
 
@@ -81,7 +79,6 @@ def read_session_token(request: Request) -> str | None:
     ``session_token`` alongside it is never taken as the session: anyone who can set a
     cookie for a sibling subdomain, or on an http:// page of this host, can plant that one,
     and accepting it would sign the victim into the planter's account (session fixation).
-    `LegacySessionCookieMiddleware` expires it instead.
     """
     return request.cookies.get(session_cookie_name(secure=is_request_secure(request))) or None
 
@@ -133,8 +130,8 @@ def clear_session_cookie(response: Response, *, secure: bool) -> None:
 
     A deletion Set-Cookie matches by (name, domain, path), so the attributes are pinned to
     the ones `set_session_cookie` writes.  Clearing the other name too means signing out
-    leaves no session cookie behind after the operator has switched ``Secure`` on or off,
-    and takes the pre-prefix cookie with it.  The ``__Host-`` deletion must itself be
+    leaves no session cookie behind after the operator has switched ``Secure`` on or off.
+    The ``__Host-`` deletion must itself be
     ``Secure``, or the browser ignores it.
     """
     response.delete_cookie(
@@ -172,24 +169,6 @@ def set_device_cookie(response: Response, token: str, *, secure: bool, max_age: 
         samesite="strict",
         max_age=max_age,
         secure=secure,
-    )
-
-
-def carries_unused_plain_cookie(request: Request) -> bool:
-    """True when *request* carries a plain ``session_token`` that cookies being ``Secure``
-    means it cannot use."""
-    return PLAIN_SESSION_COOKIE in request.cookies and is_request_secure(request)
-
-
-def expire_plain_session_cookie(response: Response) -> None:
-    """Expire a plain ``session_token`` on *response*, with the attributes it was set with.
-
-    Only for while cookies are ``Secure``: the cookie was written ``Secure`` then too.  A
-    copy planted with a ``Domain`` of a parent domain is not removed by this (its
-    (name, domain, path) differs), but it is ignored all the same.
-    """
-    response.delete_cookie(
-        PLAIN_SESSION_COOKIE, path="/", samesite="strict", secure=True, httponly=True
     )
 
 

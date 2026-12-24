@@ -1,12 +1,10 @@
-"""Tests for `mediaman.web.cookies` and the middleware that expires the plain cookie.
+"""Tests for `mediaman.web.cookies`.
 
 Covers the public surface of the cookies module:
   - ``SESSION_COOKIE_MAX_AGE`` — constant sanity
   - ``set_session_cookie`` — name and attributes, Secure and not
   - ``read_session_token`` — which name counts, Secure and not
   - ``clear_session_cookie`` — both names cleared
-  - ``LegacySessionCookieMiddleware`` — a plain ``session_token`` is ignored and expired
-    while cookies are Secure, and left alone while they are not
   - no module outside ``web/cookies.py`` spells the cookie's name
 
 ``is_request_secure`` and ``_secure_cookie_override`` are exercised by
@@ -36,7 +34,6 @@ from mediaman.web.cookies import (
     session_cookie_name,
     set_session_cookie,
 )
-from mediaman.web.middleware.legacy_session_cookie import LegacySessionCookieMiddleware
 
 
 @pytest.fixture
@@ -112,7 +109,7 @@ class TestSetSessionCookie:
 
 
 def _app() -> FastAPI:
-    """A bare app that says which token it was given, behind the expiring middleware."""
+    """A bare app that says which token it was given."""
     app = FastAPI()
 
     @app.get("/token")
@@ -125,7 +122,6 @@ def _app() -> FastAPI:
         clear_session_cookie(resp, secure=is_request_secure(request))
         return resp
 
-    app.add_middleware(LegacySessionCookieMiddleware)
     return app
 
 
@@ -149,23 +145,6 @@ class TestWhileSecure:
     def test_a_plain_cookie_beside_the_host_cookie_does_not_win(self):
         resp = _client({HOST_SESSION_COOKIE: "good", PLAIN_SESSION_COOKIE: "planted"}).get("/token")
         assert resp.text == "good"
-
-    def test_a_plain_cookie_is_expired_on_the_response(self):
-        resp = _client({PLAIN_SESSION_COOKIE: "old"}).get("/token")
-        value, attrs = _set_cookies(resp)[PLAIN_SESSION_COOKIE]
-        assert value in ("", '""')
-        assert attrs["max-age"] == "0"
-        assert attrs["path"] == "/"
-        assert "domain" not in attrs
-        assert "secure" in attrs
-
-    def test_the_host_cookie_is_left_alone_while_the_plain_one_is_expired(self):
-        resp = _client({HOST_SESSION_COOKIE: "good", PLAIN_SESSION_COOKIE: "old"}).get("/token")
-        assert set(_set_cookies(resp)) == {PLAIN_SESSION_COOKIE}
-
-    def test_without_a_plain_cookie_nothing_is_expired(self):
-        resp = _client({HOST_SESSION_COOKIE: "good"}).get("/token")
-        assert resp.headers.get_list("set-cookie") == []
 
     def test_signing_out_clears_both_names_once_each(self):
         resp = _client({HOST_SESSION_COOKIE: "good", PLAIN_SESSION_COOKIE: "old"}).post("/out")
@@ -205,10 +184,6 @@ class TestWhileNotSecure:
 
     def test_a_host_cookie_is_not_read(self):
         assert _client({HOST_SESSION_COOKIE: "other"}).get("/token").text == "none"
-
-    def test_the_plain_cookie_is_not_expired(self):
-        resp = _client({PLAIN_SESSION_COOKIE: "good"}).get("/token")
-        assert resp.headers.get_list("set-cookie") == []
 
     def test_signing_out_clears_both_names(self):
         resp = _client({PLAIN_SESSION_COOKIE: "good"}).post("/out")
