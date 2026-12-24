@@ -69,3 +69,9 @@ def test_anything_else_after_the_group_is_another_release(kind: str, tail: str) 
 )
 def test_a_name_that_only_starts_like_another_is_another_release(one: str, other: str) -> None:
     assert release_key(one) != release_key(other)
+
+
+def test_names_with_no_latin_letter_are_keyed_and_told_apart() -> None:
+    one, other = release_key("Тихий сад"), release_key("Белый дом")
+    assert one != other
+    assert release_key("・・・") != release_key("！！！")

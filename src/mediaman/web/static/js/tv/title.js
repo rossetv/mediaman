@@ -123,6 +123,7 @@
       var top = section.offsetTop || 0, end = top + (section.offsetHeight || 0);
       if (end + y > VIEW_BOTTOM) y = VIEW_BOTTOM - end;
       if (top + y < VIEW_TOP) y = Math.min(0, VIEW_TOP - top);
+      if (this.slack && end - VIEW_BOTTOM <= this.slack) y = Math.min(0, VIEW_BOTTOM - end);
     }
     if (y === this.y) return;
     this.y = y;
