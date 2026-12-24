@@ -232,7 +232,7 @@
     var total = 0;
     var asked = 0;         // numbers each question, so a late answer to an older one is dropped
     var asking = null;     // the question under way
-    var listed = '';       // the first page listed, for whether a newer one is another
+    var listed = '';       // the first page listed, for whether a newer one is another; null where none is
     var loadingMore = false;
     var typed = null;      // the timer of the search being typed
     var typing = false;    // the address's step is already this search's
@@ -681,12 +681,13 @@
 
     /* The newest again, in silence: a reader further down, or in a row, is left where they are. */
     function freshen() {
-      if (asking || opened || pageAt || !scrollEl || scrollEl.scrollTop > 100 || q('.hist[open]', list)) return;
+      function read() { return scrollEl.scrollTop > 100 || !!q('.hist[open]', list) || list.contains(document.activeElement); }
+      if (asking || opened || pageAt || !scrollEl || read()) return;
       var me = ask();
       MM.api.get(query(), { signal: me.signal }).then(function (res) {
         if (me.n !== asked) return;
         asking = null;
-        if (signOf(res.items) !== listed && !q('.hist[open]', list)) show({ items: res.items, cursor: res.next_cursor, total: res.total, page: res.page });
+        if (signOf(res.items) !== listed && !read()) show({ items: res.items, cursor: res.next_cursor, total: res.total, page: res.page });
         else near();
       }, function () { if (me.n === asked) asking = null; });
     }
@@ -737,6 +738,7 @@
 
     function skeleton() {
       emptyList();
+      listed = null;
       empty(more);
       list.classList.remove('is-old');
       list.setAttribute('aria-busy', 'true');
@@ -747,6 +749,7 @@
 
     function failed() {
       emptyList();
+      listed = null;
       empty(more);
       cursor = null;
       list.classList.remove('is-old');
@@ -841,6 +844,8 @@
     }
 
     function near() {
+      // Put away, nothing has a place: the end would always seem near.
+      if (!shown()) return;
       var sc = scroller();
       var bottom = sc ? sc.getBoundingClientRect().bottom : window.innerHeight;
       if (cursor && more.getBoundingClientRect().top < bottom + 300) loadMore(false);
@@ -1572,7 +1577,11 @@
       if (counted()) showPicked(false);
     });
     document.addEventListener('mm:you-hidden', function (e) {
-      if (e.detail && e.detail.group === 'history') closeMenu(false);
+      if (!e.detail || e.detail.group !== 'history') return;
+      window.clearTimeout(typed);
+      input.value = F.q;
+      search.classList.toggle('has-q', !!F.q);
+      closeMenu(false);
     });
 
     at = here();

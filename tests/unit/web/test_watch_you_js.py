@@ -198,12 +198,12 @@ def test_each_group_and_each_asset_loads_once_styles_then_scripts_in_order() -> 
         "/static/css/password.css?v=1",
         "/static/js/reauth.js?v=1",
         "/static/js/account.js?v=1",
-        "/static/js/activity.js?v=1",
+        "/static/js/history.js?v=1",
     ]
     assert out["loaded"] == [
         "/static/js/reauth.js?v=1",
         "/static/js/account.js?v=1",
-        "/static/js/activity.js?v=1",
+        "/static/js/history.js?v=1",
     ]
 
 

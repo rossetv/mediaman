@@ -851,7 +851,7 @@ def _seconds(value: object) -> float | None:
 # --- what came of the requests ---
 
 
-def _read_outcomes(conn: sqlite3.Connection, viewer: Viewer, filters: Filters) -> list[Outcome]:
+def read_outcomes(conn: sqlite3.Connection, viewer: Viewer, filters: Filters) -> list[Outcome]:
     """The outcomes *filters* match, the newest first: mediaman's own doing for an admin, and
     anyone else's own."""
     if filters.action not in ("", "downloads"):
@@ -900,8 +900,10 @@ def history_page(
     *,
     cursor: str | None = None,
     per_page: int = 25,
+    came: Sequence[Outcome] | None = None,
 ) -> Page:
-    """A page of what *viewer* may see, the newest first.
+    """A page of what *viewer* may see, the newest first. *came*: the outcomes *filters* match,
+    where a walk over several pages has read them already.
 
     Raises BadCursor. New rows sort before every cursor, so they move no row between pages. A
     title played again between two pages moves to its new time, before the cursor: if its page
@@ -914,7 +916,8 @@ def history_page(
         for where in _event_sources(conn, viewer, filters)
     ]
     sources.append(list(_read_plays(conn, viewer, filters, after, per_page + 1)))
-    came = _read_outcomes(conn, viewer, filters)
+    if came is None:
+        came = read_outcomes(conn, viewer, filters)
     place = (after.at, after.rank, after.ref) if after else None
     rest: list[Entry] = [o for o in came if place is None or _order(o) < place]
     sources.append(rest[: per_page + 1])
@@ -982,7 +985,7 @@ def user_counts(
         who = Who("account", row["k1"])
         counts[who] = counts.get(who, 0) + row["n"]
     theirs = SYSTEM if viewer.is_admin else Who("account", viewer.username)
-    counts[theirs] = counts.get(theirs, 0) + len(_read_outcomes(conn, viewer, filters))
+    counts[theirs] = counts.get(theirs, 0) + len(read_outcomes(conn, viewer, filters))
     return [(who, counts.get(who, 0)) for who in people(conn, viewer)]
 
 
@@ -995,7 +998,7 @@ def action_counts(conn: sqlite3.Connection, viewer: Viewer, filters: Filters) ->
         group = group_of(row["k1"])
         if group in counts:
             counts[group] += row["n"]
-    counts["downloads"] += len(_read_outcomes(conn, viewer, filters))
+    counts["downloads"] += len(read_outcomes(conn, viewer, filters))
     counts[PLAYS] = sum(r["n"] for r in _tally_plays(conn, viewer, filters, "username"))
     return counts
 
@@ -1038,7 +1041,7 @@ def title_counts(
             continue
         counts[key] = counts.get(key, 0) + row["n"]
         names.setdefault(key, row["k1"])
-    for outcome in _read_outcomes(conn, viewer, filters):
+    for outcome in read_outcomes(conn, viewer, filters):
         key = _ascii_lower(outcome.title)
         if _ascii_lower(find) in key:
             counts[key] = counts.get(key, 0) + 1

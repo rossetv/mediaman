@@ -191,6 +191,18 @@ def test_shown_again_the_list_is_brought_up_to_date_unless_a_reader_is_in_it() -
     assert out["failed"]["ids"] == ["5", "6"]
 
 
+def test_a_pane_put_away_asks_for_no_more_pages_until_it_is_shown_again() -> None:
+    assert _run("putAway") == {"away": ["/api/history"], "back": ["/api/history?cursor=b"]}
+
+
+def test_what_was_typed_as_the_pane_was_put_away_is_not_searched_for() -> None:
+    assert _run("typedAway") == [[], 0, ""]
+
+
+def test_a_list_that_failed_comes_back_and_one_being_read_stays() -> None:
+    assert _run("freshenAfter") == {"failed": 0, "back": ["5", "6"], "read": ["5", "6"]}
+
+
 def test_a_play_says_how_far_it_went_or_how_long_it_is() -> None:
     out = _run("plays")
     assert out["subs"] == [

@@ -151,7 +151,8 @@ def pages(total: int, per_page: int) -> int:
 def read_page(
     conn: sqlite3.Connection, viewer: repo.Viewer, filters: repo.Filters, page: int, per_page: int
 ) -> Listing:
-    found = repo.history_page(conn, viewer, filters, per_page=per_page)
+    came = repo.read_outcomes(conn, viewer, filters)
+    found = repo.history_page(conn, viewer, filters, per_page=per_page, came=came)
     total = found.total or 0
     if page == 1:
         return Listing(1, total, found.entries, found.next_cursor)
@@ -159,11 +160,13 @@ def read_page(
     skip = (page - 2) * per_page
     while cursor and skip:
         step = min(skip, repo.PER_PAGE_MAX)
-        cursor = repo.history_page(conn, viewer, filters, cursor=cursor, per_page=step).next_cursor
+        cursor = repo.history_page(
+            conn, viewer, filters, cursor=cursor, per_page=step, came=came
+        ).next_cursor
         skip -= step
     if cursor is None:
         return Listing(page, total, [], None)
-    found = repo.history_page(conn, viewer, filters, cursor=cursor, per_page=per_page)
+    found = repo.history_page(conn, viewer, filters, cursor=cursor, per_page=per_page, came=came)
     return Listing(page, total, found.entries, found.next_cursor)
 
 
@@ -182,11 +185,14 @@ def _page_of_event(
     if since is None:
         return None
     from_then = replace(filters, since=since)
-    before = repo.history_page(conn, viewer, from_then, per_page=1).total or 0
+    came = repo.read_outcomes(conn, viewer, from_then)
+    before = repo.history_page(conn, viewer, from_then, per_page=1, came=came).total or 0
     # Less what shares the event's moment and is listed from it on.
     cursor: str | None = repo.cursor_of(event)
     while cursor:
-        rest = repo.history_page(conn, viewer, from_then, cursor=cursor, per_page=repo.PER_PAGE_MAX)
+        rest = repo.history_page(
+            conn, viewer, from_then, cursor=cursor, per_page=repo.PER_PAGE_MAX, came=came
+        )
         before -= len(rest.entries)
         cursor = rest.next_cursor
     return before // per_page + 1
@@ -206,8 +212,8 @@ def history(
     only. A page past the last reads the last.
 
     *filters*: the caller's own, in place of the scope's; the role check holds with them, and
-    the repository shows a non-admin only their own rows whatever the filters say. *event*: an event's id, to read the page that holds it when there is
-    one."""
+    the repository shows a non-admin only their own rows whatever the filters say. *event*: an
+    event's id, to read the page that holds it when there is one."""
     page = max(1, page)
     per_page = max(1, min(per_page, repo.PER_PAGE_MAX))
     if scope == "everyone" and not viewer.is_admin:

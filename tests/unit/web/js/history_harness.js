@@ -208,6 +208,46 @@ const scenarios = {
       return [r.querySelector('.hx-l1').textContent, sub ? sub.textContent : '', /hx-act--(\w+)/.exec(r.querySelector('.hx-act').getAttribute('class'))[1]];
     });
   },
+  // Put away while an answer is on its way, where nothing has a place: no page follows it.
+  putAway: async () => {
+    const h = open({ cursor: 'a', total: 9 });
+    h.show(false);
+    h.show(true);
+    h.show(false);
+    h.more.getBoundingClientRect = () => ({ top: 0 });
+    h.asked[0].resolve(page([7, 5], 'b', 9));
+    await settle();
+    const away = h.asked.map((a) => a.url);
+    h.show(true);
+    return { away, back: h.asked.slice(away.length).map((a) => a.url) };
+  },
+  // Typed and put away at once: nothing is searched for, and the field says what the list is of.
+  typedAway: () => {
+    const h = open();
+    h.type('abc');
+    h.show(false);
+    h.tick();
+    return [h.steps, h.asked.length, h.input.value];
+  },
+  // The list failed under a filter and comes back the same as it last was; one read meanwhile stays.
+  freshenAfter: async () => {
+    const h = open();
+    h.pick('action', 'kept');
+    h.asked.pop().reject(new Error('x'));
+    await settle();
+    const failed = h.ids().length;
+    h.show(false);
+    h.show(true);
+    h.asked[h.asked.length - 1].resolve(page([5, 6]));
+    await settle();
+    const read = open();
+    read.show(false);
+    read.show(true);
+    read.scroller.scrollTop = 350;
+    read.asked[0].resolve(page([7, 5]));
+    await settle();
+    return { failed, back: h.ids(), read: read.ids() };
+  },
   // The pane is shown again: what is newest now, the same or not, and where nothing is asked.
   freshen: async () => {
     const again = (opts, before) => {
