@@ -5,7 +5,8 @@
    Everything that goes both ways is a transition, so a change of mind turns round
    from where it is. */
 
-.watch-card__link.is-previewed .watch-card__poster { transform: scale(1.03); }
+.watch-card__link.is-previewed .watch-card__poster,
+.watch-lead__go.is-previewed .watch-lead__pic { transform: scale(1.03); }
 
 /* A card cut by the window's edge opens from, and folds to, past it: that must not scroll the page. */
 .pv-layer { position: absolute; top: 0; left: 0; width: 100%; height: 0; overflow-x: clip; }
@@ -73,7 +74,7 @@
   transition: transform var(--dur) var(--ease-out), opacity .12s linear .05s;
 }
 .pv.is-open .pv__poster { transform: var(--pv-poster-to); opacity: 0; transition: transform var(--pv-grow) var(--ease-out), opacity .17s linear .03s; }
-.pv__poster > .watch-card__poster { transform: none; box-shadow: none; transition: none; }
+.pv__poster > :is(.watch-card__poster, .watch-lead__pic) { transform: none; box-shadow: none; transition: none; }
 .pv__poster img { opacity: 1; }
 
 /* Picture. The trailer fades in over it, and nothing lies over the trailer. */
@@ -94,6 +95,8 @@
 .pv__whole { inset: 14px 0; height: calc(100% - 28px); object-fit: contain; }
 .pv__frame { opacity: 0; pointer-events: none; background: var(--scrim); transition: opacity .1s linear; }
 .pv.is-playing .pv__frame { opacity: 1; transition: opacity var(--dur-slow) var(--ease-out); }
+/* A title's own picture fills the box as its still does; a trailer's is YouTube's to frame. */
+video.pv__frame { object-fit: cover; }
 
 /* Words */
 .pv__body {
@@ -174,7 +177,7 @@
 .pv__head > * { transition: opacity var(--dur-fast) var(--ease-out) var(--dur-fast); }
 .pv .pv__head > .is-covered { opacity: 0; transition-delay: 0s; }
 .pv__eye[aria-pressed="true"] { --eye-open: none; --eye-seen: inline; background: var(--t1); color: var(--bg); }
-.pv__eye[aria-busy="true"] { opacity: .55; cursor: progress; }
+.pv__eye[aria-busy="true"], .pv__trailerbtn[aria-busy="true"] { opacity: .55; cursor: progress; }
 .pv__said { padding: 0; color: var(--t2); }
 .pv__said[hidden] { display: block !important; visibility: hidden; }
 
@@ -233,7 +236,8 @@
   .pv.is-open > .pv__shell { clip-path: inset(0 0 round var(--r-lg)); }
   .pv__poster { display: none; }
   .pv .pv__body { opacity: 1; transform: none; }
-  .watch-card__link.is-previewed .watch-card__poster { transform: none; }
+  .watch-card__link.is-previewed .watch-card__poster,
+  .watch-lead__go.is-previewed .watch-lead__pic { transform: none; }
   .pv__head > * { transition-delay: 0s; }
 }
 @media (forced-colors: active) {

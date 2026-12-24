@@ -510,11 +510,6 @@ def test_a_third_language_copy_is_offered_for_a_person_to_pick() -> None:
     assert release.takeable(replace_existing=True, picked=True)
 
 
-def test_a_persons_pick_in_a_third_language_is_taken() -> None:
-    ctx = _tv(original_language="ja", chosen=frozenset({(3, "guid-1")}))
-    assert _judge("Example.Show.S01E02.GERMAN.1080p.WEB-DL-GRP", ctx).accepted
-
-
 _COPIES = ("", "ENGLISH.", "FRENCH.", "FRENCH.ENGLISH.", "MULTi.", "DUAL.", "GERMAN.")
 
 
@@ -640,13 +635,8 @@ def test_the_homes_own_limit_takes_the_place_of_ours(limit, per_minute) -> None:
     assert _sized(EPISODE, per_minute * 40, profile=own, merged=own).accepted
 
 
-@pytest.mark.parametrize(
-    "changes",
-    [{"runtime_minutes": None}, {"chosen": frozenset({(3, "guid-1")})}],
-    ids=["no running time", "a persons pick"],
-)
-def test_a_size_is_not_judged_without_a_time_or_over_a_persons_pick(changes) -> None:
-    assert _sized(EPISODE, 40, **changes).accepted
+def test_a_size_is_not_judged_without_a_time() -> None:
+    assert _sized(EPISODE, 40, runtime_minutes=None).accepted
 
 
 def test_a_release_of_no_stated_size_or_a_special_is_not_judged() -> None:
@@ -997,8 +987,6 @@ def test_a_web_or_disc_name_long_before_the_home_date_is_refused(name, days_off,
     verdict = _judge(name, _movie(home_at=home_at, read_at=_IN_2014))
 
     assert (Reason.BEFORE_HOME in _reasons(verdict)) is early
-    picked = _movie(home_at=home_at, read_at=_IN_2014, chosen=frozenset({(3, "guid-1")}))
-    assert Reason.BEFORE_HOME not in _reasons(_judge(name, picked))
 
 
 @pytest.mark.parametrize(
@@ -1075,9 +1063,6 @@ def test_a_name_that_states_no_quality_is_taken_only_as_a_home_saying_any_can_tr
     verdict = _judge(name, ctx, size=mb * MB)
 
     assert _reasons(verdict) == ({reason} if reason else set())
-    picked = replace(ctx, chosen=frozenset({(3, "guid-1")}))
-    if reason and ctx.merged is _ANY:
-        assert _judge(name, picked, size=mb * MB).accepted
 
 
 @pytest.mark.parametrize(

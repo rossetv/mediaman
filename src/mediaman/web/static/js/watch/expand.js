@@ -56,11 +56,6 @@
 
   function own(map, key) { return Object.prototype.hasOwnProperty.call(map, key); }
 
-  function pageData() {
-    var island = core.byId('watch-page-data');
-    try { return JSON.parse(island ? island.textContent : '{}') || {}; } catch (e) { return {}; }
-  }
-
   function rowOf(id) {
     return toArray(browse.querySelectorAll('[data-row-id]')).filter(function (s) {
       return s.getAttribute('data-row-id') === id;
@@ -343,7 +338,7 @@
   }
 
   function start() {
-    var data = pageData();
+    var data = core.pageData();
     titles = data.grids || {};
     away = elsewhere(new URLSearchParams(address.location().search));
     admin = data.is_admin === true;
@@ -376,14 +371,11 @@
     });
   }
 
-  function plainClick(e) {
-    return !(e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey);
-  }
 
   document.addEventListener('click', function (e) {
     if (!e.target.closest) return;
     var opener = e.target.closest('[data-row-open]');
-    if (opener && plainClick(e) && (opener.tagName !== 'A' || opener.hasAttribute('href'))) {
+    if (opener && core.plainClick(e) && (opener.tagName !== 'A' || opener.hasAttribute('href'))) {
       var id = opener.getAttribute('data-row-open');
       if (!own(titles, id)) return;
       e.preventDefault();

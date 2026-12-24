@@ -857,3 +857,140 @@ def test_a_title_kept_before_setup_is_finished_is_not_said_to_have_failed() -> N
     [said] = _run("downloadKept")
     assert "asked for already" in said and "searched for yet" in said
     assert "Couldn’t" not in said
+
+
+def test_a_card_of_up_next_grows_into_a_preview_that_plays_its_title_muted() -> None:
+    assert _run("footPlays") == {
+        "title": "Fieldwork",
+        "meta": "1 h 10 min left · Drama",
+        "pct": 40,
+        "first": ["Resume", "/watch/play/1?resume=1&from=/"],
+        "picture": "/watch/play/1?resume=1&from=/",
+        "streams": ["/watch/play/1?resume=1&from=/"],
+        "iframe": False,
+        "before": [False, "Play preview"],
+        "playing": [True, "Turn sound on"],
+        "on": [False, "Turn sound off"],
+        "off": True,
+        "still": [1, False, False],
+        "next": ["Play", "Drama"],
+    }
+
+
+def test_a_mouse_passing_along_up_next_begins_no_stream() -> None:
+    assert _run("footPassed") == {"grown": ["Fieldwork", 0], "after": 0}
+
+
+def test_a_newly_added_card_at_the_leads_foot_is_an_ordinary_card() -> None:
+    assert _run("footNewlyAdded") == {
+        "title": "Fieldwork",
+        "streams": 0,
+        "iframe": True,
+        "first": "Play",
+    }
+
+
+def test_a_finger_held_on_a_card_of_up_next_opens_a_preview_that_plays_it_muted() -> None:
+    out = _run("footFinger")
+    assert out["held"] == ["Fieldwork", True, ["/watch/play/1?resume=1&from=/"], True]
+    assert out["playing"] == [True, "Turn sound on"]
+    assert out["sound"] == [True, "Turn sound off"]
+    assert out["tapOutside"] == [None, True]
+    assert (out["menuByFinger"], out["menuByMouse"]) == (True, False)
+    assert out["newlyAdded"] == ["Fieldwork", 0, False]
+    for quiet in ("reduced", "saving", "off"):
+        assert out[quiet] == ["Fieldwork", 0, 1], quiet
+
+
+def test_a_tap_a_swipe_or_a_scroll_from_a_card_of_up_next_opens_and_streams_nothing() -> None:
+    assert _run("footFingerLet") == {how: [None, 0] for how in ("tap", "swipe", "scroll")}
+
+
+def test_a_held_card_of_up_next_that_can_have_no_preview_gets_a_tap_not_a_play() -> None:
+    assert _run("footFingerNoPreview") == [None, [["click", "touch", True, True]]]
+
+
+def test_the_stream_stops_when_its_preview_the_page_or_a_full_play_ends_the_hover() -> None:
+    out = _run("footStops")
+    assert out == dict.fromkeys(out, True)
+    assert len(out) == 9
+
+
+def test_only_a_press_that_leaves_the_page_for_the_player_keeps_the_picture() -> None:
+    kept = [True, 1, True, "Turn sound on"]
+    still = [True, 0, False, "Play preview"]
+    assert _run("footPressed") == {
+        "resume": kept,
+        "picture": kept,
+        "card": kept,
+        "middle": still,
+        "newTab": still,
+        "tv": still,
+        "heldBack": [False, 1, True, "Turn sound on"],
+    }
+
+
+def test_a_page_left_while_the_preview_folds_stops_its_stream_at_once() -> None:
+    assert _run("footHidesWhileFolding") == [1, True]
+
+
+def test_a_card_pressed_before_the_preview_stands_grown_begins_no_stream() -> None:
+    assert _run("footPlayPressedEarly") == 0
+
+
+def test_a_stream_that_fails_leaves_the_still_and_a_button_but_no_trailer() -> None:
+    assert _run("footGone") == {
+        "after": [False, "Play preview"],
+        "title": "Fieldwork",
+        "iframe": False,
+        "tried": 1,
+        "again": 2,
+        "nextHover": 3,
+        "late": ["A field.", 1],
+    }
+
+
+def test_a_title_plays_by_its_button_alone_where_nothing_should_start_by_itself() -> None:
+    assert _run("footNotByItself") == {
+        "reduced": [0, 1, False],
+        "saving": [0, 1, False],
+        "off": [0, 1, False],
+        "switched": [True, "off"],
+    }
+
+
+def test_dismiss_in_an_up_next_preview_takes_that_title_out_of_up_next() -> None:
+    assert _run("footDismiss") == {
+        "items": ["dismiss", "details"],
+        "pressed": [["movie-1", "Fieldwork", True]],
+        "faded": [True, True],
+        "stopped": True,
+    }
+
+
+def test_a_pressed_play_preview_is_busy_until_the_stream_plays_or_fails() -> None:
+    assert _run("footBusy") == {
+        "before": False,
+        "pressed": True,
+        "playing": False,
+        "failed": False,
+        "byItself": False,
+        "pressedWhileLoading": True,
+        "trailer": False,
+    }
+
+
+def test_up_next_offers_no_preview_button_where_no_stream_can_play() -> None:
+    assert _run("footNoPlayer") == {
+        "at": ["Fieldwork", False, 0, False],
+        "late": ["Fieldwork", False, 1, False],
+    }
+
+
+def test_a_preview_fading_or_handed_over_ends_its_stream_as_the_page_is_left_or_played() -> None:
+    ways = ("fadingLeft", "handedLeft", "fadingPlayed", "handedPlayed")
+    assert _run("footGoingOut") == {how: [False, True] for how in ways}
+
+
+def test_a_preview_scrolled_open_keeps_its_stream_until_the_page_has_its_picture() -> None:
+    assert _run("footScrolled") == {"moved": [True, False, "/api/poster/1"], "after": True}

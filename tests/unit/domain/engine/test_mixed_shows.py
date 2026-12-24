@@ -164,7 +164,7 @@ def test_a_title_is_proof_whatever_the_file_runs(alike, minutes):
         "x", 2, season=2, release="", name="harbour.lights.s02e02.the.long.ebb.1080p.web-grp"
     )
     namesakes.look_over(alike.conn, read=lambda _path: minutes and minutes * 60.0)
-    assert _marks(alike) == {theirs: namesakes.LACKS}
+    assert _marks(alike) == {theirs: namesakes.WRONG}
     assert ours not in _marks(alike)
 
 
@@ -190,7 +190,7 @@ def test_a_file_with_the_other_shows_title_is_not_cleared_by_what_runs_alike_bes
     for n in (2, 3, 4):
         alike.video("x", n, season=2)
     _look(alike)
-    assert _marks(alike) == {file: namesakes.LACKS}
+    assert _marks(alike) == {file: namesakes.WRONG}
 
 
 @pytest.mark.parametrize("proof", [True, False])
@@ -210,7 +210,7 @@ def test_a_file_named_as_one_show_is_never_filed_against_a_third(alike, proof):
     _look(alike)
     row = store.get_episode_file(alike.conn, file)
     assert row["other_show"] == NEWER
-    assert row["other_show_state"] == (namesakes.LACKS if proof else namesakes.UNSURE)
+    assert row["other_show_state"] == (namesakes.WRONG if proof else namesakes.DOUBT)
 
     # The same file, on its way in, is refused as that show's or as a doubt.
     alike.conn.execute("UPDATE engine_episodes SET file_id = NULL WHERE file_id = ?", (file,))
@@ -232,13 +232,13 @@ def test_a_file_named_as_one_show_is_never_filed_against_a_third(alike, proof):
 @pytest.mark.parametrize(
     ("release", "name", "how"),
     [
-        ("Slack.Water", "cafe.rouge", namesakes.TORN),
-        ("Cafe.Rouge", "slack.water", namesakes.TORN),
-        ("Slack.Water.2024", "", namesakes.TORN),
-        ("Slack.Water", "2024", namesakes.TORN),
-        ("Cafe.Rouge.2005", "", namesakes.TORN),
-        ("Cafe.Rouge.2024", "", namesakes.LACKS),
-        ("Cafe.Rouge", "cafe.rouge", namesakes.LACKS),
+        ("Slack.Water", "cafe.rouge", namesakes.DOUBT),
+        ("Cafe.Rouge", "slack.water", namesakes.DOUBT),
+        ("Slack.Water.2024", "", namesakes.DOUBT),
+        ("Slack.Water", "2024", namesakes.DOUBT),
+        ("Cafe.Rouge.2005", "", namesakes.DOUBT),
+        ("Cafe.Rouge.2024", "", namesakes.WRONG),
+        ("Cafe.Rouge", "cafe.rouge", namesakes.WRONG),
         ("Slack.Water", "slack.water", None),
     ],
 )
@@ -292,7 +292,7 @@ def _sign(home, n, more="") -> int:
 @pytest.mark.parametrize(
     # Two of the ten both have titles for may be by chance.
     ("alike_ones", "how"),
-    [(0, namesakes.LACKS), (2, namesakes.LACKS), (3, namesakes.UNSURE)],
+    [(0, namesakes.WRONG), (2, namesakes.WRONG), (3, namesakes.DOUBT)],
 )
 def test_a_title_is_no_sign_between_shows_that_call_their_episodes_alike(untitled, alike_ones, how):
     for n in range(2, 8):
@@ -354,9 +354,9 @@ def test_one_title_on_many_files_does_not_make_a_season_anothers(untitled):
 @pytest.mark.parametrize(
     ("minutes", "older", "newer", "how", "folder"),
     [
-        (42, 30, 43, namesakes.UNSURE, Folder.MAY_GO),
+        (42, 30, 43, namesakes.DOUBT, Folder.MAY_GO),
         (23, 23, 55, None, None),
-        (55, 23, 55, namesakes.LACKS, Folder.MAY_GO),
+        (55, 23, 55, namesakes.WRONG, Folder.MAY_GO),
     ],
 )
 @pytest.mark.parametrize("ours", ["Episode 2", "Into Dark Woods"])
@@ -408,9 +408,9 @@ def test_a_remake_whose_guide_has_no_titles_gives_no_right_file_away(alike, year
     _look(alike)
     # A year of the show whose title it is agrees with that; one of the other's contradicts it.
     asks = (
-        {"": namesakes.LACKS, ".2005": namesakes.TORN, ".2024": namesakes.LACKS}
+        {"": namesakes.WRONG, ".2005": namesakes.DOUBT, ".2024": namesakes.WRONG}
         if swapped
-        else {".2024": namesakes.TORN}
+        else {".2024": namesakes.DOUBT}
     )
     assert alike.state_of(file) == asks.get(year)
 
@@ -442,7 +442,7 @@ def test_a_download_with_a_title_only_the_other_show_has_is_refused(untitled, mi
 
 
 @pytest.mark.parametrize(
-    ("minutes", "newer", "how"), [(33, 55, None), (33, 33, None), (55, 55, namesakes.RUNS)]
+    ("minutes", "newer", "how"), [(33, 55, None), (33, 33, None), (55, 55, namesakes.DOUBT)]
 )
 def test_a_title_of_this_show_clears_its_file_unless_that_runs_as_the_other_does(
     alike, minutes, newer, how
@@ -471,7 +471,7 @@ def test_a_file_cleared_by_such_a_title_does_not_vouch_for_one_beside_it(alike):
         alike.video("x", n, season=2, release=release)
     file = alike.video("x", 5, season=2)
     _look(alike, 50)
-    assert alike.state_of(file) == namesakes.LACKS
+    assert alike.state_of(file) == namesakes.WRONG
 
 
 AIRED = {"older": "2006-03-01", "newer": "2025-03-01"}
@@ -567,7 +567,7 @@ def test_a_file_stays_the_others_as_those_beside_it_go(alike):
         alike.conn.execute("DELETE FROM engine_episode_files WHERE id = ?", (files[n],))
     alike.conn.commit()
     _look(alike)
-    assert _marks(alike) == dict.fromkeys((files[5], files[6]), namesakes.LACKS)
+    assert _marks(alike) == dict.fromkeys((files[5], files[6]), namesakes.WRONG)
 
 
 def test_files_marked_for_their_group_do_not_vouch_for_one_beside_them(alike):
@@ -587,12 +587,12 @@ def test_files_marked_for_their_group_do_not_vouch_for_one_beside_them(alike):
     alike.conn.commit()
     _look(alike)
     _look(alike)
-    assert alike.state_of(file) == namesakes.LACKS
+    assert alike.state_of(file) == namesakes.WRONG
 
 
 @pytest.mark.parametrize(
     ("minutes", "how"),
-    [(23, None), (55, namesakes.LACKS), (42, namesakes.LACKS)],
+    [(23, None), (55, namesakes.WRONG), (42, namesakes.WRONG)],
 )
 def test_this_shows_own_pilot_and_finale_are_not_the_others_that_has_them_too(alike, minutes, how):
     """Five files of the other show lie beside them. Its guide and this one are far apart, so that
@@ -671,10 +671,10 @@ def test_a_release_group_speaks_louder_than_a_length_that_fits_this_show(alike, 
 @pytest.mark.parametrize(
     ("there", "said", "more", "how"),
     [
-        ("Finale", "S02E01.Finale", "", namesakes.UNSURE),
+        ("Finale", "S02E01.Finale", "", namesakes.DOUBT),
         ("Finale (2)", "S02E01.Finale", "", None),  # it is not the whole of it
-        ("Finale", "2005.S02E01.Finale", "", namesakes.TORN),
-        ("Finale", "2005.S02E01", "s02e01.finale", namesakes.TORN),
+        ("Finale", "2005.S02E01.Finale", "", namesakes.DOUBT),
+        ("Finale", "2005.S02E01", "s02e01.finale", namesakes.DOUBT),
     ],
 )
 def test_such_a_title_is_weighed_as_any_sign_is(alike, there, said, more, how):
@@ -709,7 +709,7 @@ def test_such_a_title_does_not_count_among_those_that_outweigh_a_length(alike):
     )  # fmt: skip
     alike.conn.commit()
     _look(alike)
-    assert _marks(alike) == {files[n]: namesakes.LENGTH for n in range(1, 5)}
+    assert _marks(alike) == {files[n]: namesakes.DOUBT for n in range(1, 5)}
 
 
 @pytest.mark.parametrize("title", ["Finale", "Auditions #1", "Up"])
@@ -726,7 +726,7 @@ def test_a_title_many_shows_use_leans_only_at_that_very_number(alike, title):
     assert (done.result, done.folder) == (Result.FAILED, Folder.MAY_GO)
     file = alike.video("x", 1, season=2, release=release)
     _look(alike)
-    assert _marks(alike) == {file: namesakes.UNSURE}
+    assert _marks(alike) == {file: namesakes.DOUBT}
 
     # Its other number says nothing of it, nor does it where this show has a title of its own.
     _call(alike, alike.new, 1, "Slack Tide")
@@ -776,7 +776,7 @@ def test_a_title_the_other_guide_may_lack_replaces_no_right_file(reused):
 
 
 @pytest.mark.parametrize(
-    ("minutes", "how"), [(23, None), (36, namesakes.TORN), (55, namesakes.TORN)]
+    ("minutes", "how"), [(23, None), (36, namesakes.DOUBT), (55, namesakes.DOUBT)]
 )
 def test_a_show_whose_guide_lacks_a_title_it_uses_again_keeps_its_right_files(alike, minutes, how):
     """The other show's title, and this one's year: its length may clear it, and nothing moves it."""
@@ -802,8 +802,8 @@ def test_a_show_whose_guide_lacks_a_title_it_uses_again_keeps_its_right_files(al
         ("Tell All", "Tell All (2)", "Tell All", None),
         ("Up", "Up", "Up", None),
         ("The Long Ebb", "Up", "Up", None),
-        ("The Long Swim", "The Long Swim", "The Long Swim", namesakes.UNSURE),
-        ("The Long Swim", "The Long Swim", "The Long Swim Again", namesakes.UNSURE),
+        ("The Long Swim", "The Long Swim", "The Long Swim", namesakes.DOUBT),
+        ("The Long Swim", "The Long Swim", "The Long Swim Again", namesakes.DOUBT),
     ],
 )
 def test_only_a_title_that_tells_marks_a_file(alike, elsewhere, there, said, how):
@@ -821,7 +821,7 @@ def test_the_year_in_the_name_a_file_was_filed_with_is_no_sign_against_a_title(a
         "x", 1, season=2, release="", name="Harbour Lights (2005) - S02E01 - Café Rouge WEBDL-1080p"
     )
     _look(alike)
-    assert alike.state_of(file) == namesakes.LACKS
+    assert alike.state_of(file) == namesakes.WRONG
 
 
 @pytest.mark.parametrize(
@@ -864,7 +864,7 @@ def test_a_doubt_stays_when_the_other_shows_files_have_gone(alike):
     alike.video("x", 6, season=2)
     foreign.append(_named(alike, 3, "Two Storms (1)"))
     _look(alike)
-    assert _marks(alike) == {**dict.fromkeys(foreign, namesakes.LACKS), file: namesakes.BESIDE}
+    assert _marks(alike) == {**dict.fromkeys(foreign, namesakes.WRONG), file: namesakes.BESIDE}
     for gone in foreign:
         alike.conn.execute("UPDATE engine_episodes SET file_id = NULL WHERE file_id = ?", (gone,))
         alike.conn.execute("DELETE FROM engine_episode_files WHERE id = ?", (gone,))
@@ -887,14 +887,14 @@ def test_files_of_a_season_that_is_mostly_anothers_do_not_vouch_for_one_beside_t
         _named(alike, n, title)
     _named(alike, 4, "Two Storms (2)")
     _look(alike)
-    assert alike.state_of(file) == namesakes.LACKS
+    assert alike.state_of(file) == namesakes.WRONG
 
 
 def test_files_with_this_shows_titles_vouch_for_one_beside_them(alike):
     alike.lengths(90, 45)
     file = alike.video("x", 1, season=2)
     _look(alike)
-    assert alike.state_of(file) == namesakes.LACKS
+    assert alike.state_of(file) == namesakes.WRONG
     for n, title in ((2, "The.Long.Ebb"), (3, "Moonrise.Part.1")):
         release = f"Harbour.Lights.S02E{n:02d}.{title}.1080p.WEB-GRP"
         alike.video("x", n, season=2, release=release)
@@ -919,7 +919,7 @@ def test_files_with_titles_of_the_other_show_do_not_vouch_for_one_beside_them(al
     for n, title in enumerate(titles, 6):
         _named(alike, n, title)
     _look(alike)
-    assert alike.state_of(file) == namesakes.LACKS
+    assert alike.state_of(file) == namesakes.WRONG
 
 
 def test_the_name_mediaman_gave_a_file_is_no_proof_that_it_is_this_shows(home):
@@ -927,7 +927,7 @@ def test_the_name_mediaman_gave_a_file_is_no_proof_that_it_is_this_shows(home):
     home.add_newer()
     file = home.video("new", 1)
     home.look_over()
-    assert home.state_of(file) == namesakes.LACKS
+    assert home.state_of(file) == namesakes.WRONG
 
 
 @pytest.mark.parametrize("minutes", [23, 42, 55])
@@ -1307,6 +1307,21 @@ def test_a_chosen_release_loses_a_mark_that_holds_no_more(home):
     assert store.get_episode_file(home.conn, ours)["other_show_state"] is None
 
 
+def test_a_file_a_person_moved_here_is_never_the_show_it_came_from_whatever_its_guide_says(home):
+    home.outside()
+    file = home.video("new", 1)
+    home.conn.execute(
+        "UPDATE engine_episode_files SET other_show = ?, other_show_why = 'moved' WHERE id = ?",
+        (NEWER, file),
+    )
+    home.conn.commit()
+
+    assert home.look_over() == 0
+    assert namesakes.replace_wrong(home.conn) == 0
+    row = store.get_episode_file(home.conn, file)
+    assert (row["other_show_state"], row["other_show_why"]) == (None, "moved")
+
+
 def _without_its_guide(home):
     """The newer show is in the library, and its episodes are yet to be read."""
     home.add_newer()
@@ -1352,4 +1367,4 @@ def test_a_chosen_release_keeps_its_mark_while_the_other_shows_guide_is_not_in(h
 
     home.look_over()
 
-    assert store.get_episode_file(home.conn, ours)["other_show_state"] == namesakes.OUTSIDE
+    assert store.get_episode_file(home.conn, ours)["other_show_state"] == namesakes.WRONG

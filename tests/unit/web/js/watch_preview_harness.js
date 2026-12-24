@@ -86,6 +86,17 @@ const CARDS = [
   card('ownPick', 'Mine', { ref: 'pick-8' }),
 ];
 
+/* A card at the lead's foot: with *play* one of Up next, which plays; else one newly added. */
+function footCard(id, ref, title, line, over = {}) {
+  return ['article', { class: 'watch-card watch-lead__th', id, ...(over.dismiss ? { 'data-lead-dismiss': over.dismiss } : {}) },
+    ['a', { class: 'watch-lead__go', href: over.play || '/watch#title=' + ref, ...(over.play ? { 'data-play': over.play } : {}), 'data-title-ref': ref, 'data-kind': 'movie' },
+      ['span', { class: 'watch-lead__pic' }, ['img', { src: '/api/poster/1?kind=art&w=640' }],
+        ...(over.pct ? [['progress', { class: 'watch-bar', value: String(over.pct) }]] : [])],
+      ['span', { class: 'watch-lead__text' }, ['b', {}, title], ['span', {}, line]]]];
+}
+
+const FILM_PLAYS = '/watch/play/1?resume=1&from=/';
+
 /* A page at rest. *opts*: api (ref to its answer: data, a status or nothing yet), reduced, forced, coarse, saveData.
    The title's page is a stand-in, and so is the drawing of what is on its way to it. */
 function load(opts = {}) {
@@ -164,6 +175,7 @@ function load(opts = {}) {
     requestAnimationFrame: (fn) => at(16, () => fn(clock)),
     cancelAnimationFrame: drop,
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
+    PointerEvent: class { constructor(type, init) { Object.assign(this, init, { type }); } },
     getComputedStyle: () => ({ getPropertyValue: () => '', display: 'block', paddingTop: '0' }),
     matchMedia: (q) => ({ matches: /reduced-motion/.test(q) ? !!opts.reduced : /forced-colors/.test(q) ? !!opts.forced : !opts.coarse }),
     navigator: { connection: { saveData: !!opts.saveData } },
@@ -195,8 +207,24 @@ function load(opts = {}) {
     if (f === 'watch/carry.js') ctx.MMWatch.carry.stage = () => { if (opts.stageThrows) throw new Error('staged'); return ({ draw: (place) => { if (!places.length) clock += opts.busy || 0; places.push(place); }, end: () => steps.push('end'), heroFoot: 500 }); };
   });
 
+  doc.querySelector('.watch-row__scroll').appendChild(build(doc, footCard('resume', 'movie-1', 'Fieldwork', '1 h 10 min left', { play: FILM_PLAYS, pct: 40, dismiss: 'movie-1' })));
+  doc.querySelector('.watch-row__scroll').appendChild(build(doc, footCard('next', 'movie-2', 'Orbit', 'Movie', { play: '/watch/play/2?from=/' })));
+  doc.querySelector('.watch-row__scroll').appendChild(build(doc, footCard('fresh', 'movie-3', 'Third', 'Drama')));
+  /* The small player (watch/hover-play.js), as far as the preview knows it. */
+  const streams = [];
+  ctx.MMWatch.hoverPlay = {
+    can: () => !opts.noPlayer && !h.lacks,
+    start(media, o) {
+      const video = media.appendChild(doc.createElement('video'));
+      video.className = o.cls;
+      const s = { href: o.href, muted: true, stopped: false, playing: o.onPlaying, gone: () => { s.stopped = true; video.remove(); o.onGone(); } };
+      streams.push(s);
+      return { mute: (on) => { s.muted = on; }, freeze: () => { s.stopped = true; }, stop: () => { s.stopped = true; video.remove(); } };
+    },
+  };
+
   const h = {
-    doc, ctx, ttl, steps, places, gets, nows, aborted, posts, rates, waiting, toasts, details, origins, store, fire, answers,
+    doc, ctx, ttl, streams, steps, places, gets, nows, aborted, posts, rates, waiting, toasts, details, origins, store, fire, answers,
     winFire: (type, e) => (winListeners[type] || []).forEach((fn) => fn(e || {})),
     /* Press *key*, from the document down to *target* and back up to the window. */
     key(key, target, over) {
@@ -220,10 +248,10 @@ function load(opts = {}) {
       }
       clock = Math.max(clock, end);
     },
-    link: (id) => doc.querySelector('#' + id + ' .watch-card__link'),
+    link: (id) => doc.querySelector('#' + id + ' .watch-card__link') || doc.querySelector('#' + id + ' .watch-lead__go'),
     x: 0,
     // On a card's picture, unless it is said to be on its caption.
-    over(target, e) { h.x += 7; if (target.matches && target.matches('.watch-card__link')) target = target.querySelector('.watch-card__poster'); fire(doc, 'pointermove', { target, pointerType: 'mouse', clientX: h.x, clientY: 5, buttons: 0, ...e }); },
+    over(target, e) { h.x += 7; if (target.matches && target.matches('.watch-card__link, .watch-lead__go')) target = target.querySelector('.watch-card__poster') || target.querySelector('.watch-lead__pic'); fire(doc, 'pointermove', { target, pointerType: 'mouse', clientX: h.x, clientY: 5, buttons: 0, ...e }); },
     /* Two close moves, then stillness: the mouse comes to rest. */
     async rest(id, ms) { h.over(h.link(id)); h.over(h.link(id), { clientX: h.x - 6 }); await h.pass(ms === undefined ? 600 : ms); },
     /* What an observer of the page is told of a change made to it. */
@@ -271,7 +299,292 @@ function rateLook(h) {
 }
 function pressRate(h) { h.pv().querySelectorAll('button').filter((n) => n.getAttribute('aria-label') === 'Rate')[0].click(); }
 
+/* The preview of a card at the lead's foot, stood grown. */
+async function foot(id, opts) {
+  const h = load(opts);
+  await h.rest(id, 1200);
+  return h;
+}
+
+/* A finger come down on a card's picture and held still, the preview stood grown if it opens. */
+async function held(id, opts = {}) {
+  const h = load({ coarse: true, ...opts });
+  const pic = h.link(id).querySelector('.watch-lead__pic');
+  h.pic = pic;
+  h.fire(h.doc, 'pointerdown capture', { target: pic, pointerType: 'touch', isPrimary: true, pointerId: 3, clientX: 9, clientY: 9 });
+  await h.pass(1500);
+  return h;
+}
+
+const soundButton = (h) => h.pv().querySelector('.pv__trailerbtn');
+const footLook = (h) => [h.pv().classList.contains('is-playing'), soundButton(h).getAttribute('aria-label')];
+
 const scenarios = {
+  async footNoPlayer() {
+    const look = (h) => [h.title(), !!soundButton(h), h.streams.length, !!h.frame()];
+    const h = await foot('resume', { noPlayer: true });
+    /* Learnt only from the player that was asked. */
+    const late = await foot('resume');
+    late.lacks = true;
+    late.streams[0].gone();
+    return { at: look(h), late: look(late) };
+  },
+  async footPlays() {
+    const h = await foot('resume');
+    const first = h.pv().querySelector('.pv__first');
+    const out = {
+      title: h.title(), meta: h.pv().querySelectorAll('.pv__meta')[1].textContent, pct: h.pv().querySelector('.pv__progress').value,
+      first: [first.textContent, first.getAttribute('href')], picture: h.pv().querySelector('.pv__picture').getAttribute('href'),
+      streams: h.streams.map((s) => s.href), iframe: !!h.frame(), before: footLook(h),
+    };
+    h.streams[0].playing();
+    out.playing = footLook(h);
+    soundButton(h).click();
+    out.on = [h.streams[0].muted, footLook(h)[1]];
+    soundButton(h).click();
+    out.off = h.streams[0].muted;
+    await h.pass(10000);
+    out.still = [h.streams.length, h.streams[0].stopped, !!h.frame()];
+    const next = await foot('next');
+    out.next = [next.pv().querySelector('.pv__first').textContent, next.pv().querySelectorAll('.pv__meta')[1].textContent];
+    return out;
+  },
+  /* A card passed over, or left while it grows, begins no stream; nor does one already grown before it stands. */
+  async footPassed() {
+    const h = load();
+    for (const id of ['resume', 'next', 'resume']) { h.over(h.link(id)); await h.pass(120); }
+    h.away();
+    await h.pass(1000);
+    await h.rest('resume', 500);
+    const grown = [h.title(), h.streams.length];
+    h.away();
+    await h.pass(1500);
+    return { grown, after: h.streams.length };
+  },
+  async footNewlyAdded() {
+    const h = await foot('fresh');
+    await h.pass(1500);
+    return { title: h.title(), streams: h.streams.length, iframe: !!h.frame(), first: h.pv().querySelector('.pv__first').textContent };
+  },
+  /* What a finger held on a card of the row gets, and what keeps the title from starting by itself. */
+  async footFinger() {
+    const h = await held('resume');
+    const menuKeptOff = (pointerType) => {
+      let kept = false;
+      h.fire(h.doc, 'contextmenu', { target: h.pic, pointerType, preventDefault() { kept = true; } });
+      return kept;
+    };
+    const out = {
+      held: [h.title(), h.pv().classList.contains('pv--finger'), h.streams.map((s) => s.href), h.streams.every((s) => s.muted)],
+      menuByFinger: menuKeptOff('touch'),
+    };
+    h.streams[0].playing();
+    out.playing = footLook(h);
+    soundButton(h).click();
+    out.sound = footLook(h);
+    h.fire(h.doc, 'pointerup capture', { target: h.pic, pointerType: 'touch', pointerId: 3 });
+    h.fire(h.doc, 'pointerdown capture', { target: h.doc.body, pointerType: 'touch', isPrimary: true, pointerId: 4, clientX: 1, clientY: 1 });
+    await h.pass(400);
+    out.tapOutside = [h.title(), h.streams[0].stopped];
+    out.menuByMouse = menuKeptOff('mouse');
+    const fresh = await held('fresh');
+    out.newlyAdded = [fresh.title(), fresh.streams.length, !!fresh.frame()];
+    for (const [name, opts] of Object.entries({ reduced: { reduced: true }, saving: { saveData: true }, off: { store: { 'mm.watch.hover-trailers': 'off' } } })) {
+      const q = await held('resume', opts);
+      const own = q.streams.length;
+      soundButton(q).click();
+      out[name] = [q.title(), own, q.streams.length];
+    }
+    return out;
+  },
+  /* A finger that leaves before the hold is up, or takes the row with it. */
+  async footFingerLet() {
+    const out = {};
+    for (const [name, leave] of Object.entries({
+      tap: (h, pic) => h.fire(h.doc, 'pointerup capture', { target: pic, pointerType: 'touch', pointerId: 3 }),
+      swipe: (h, pic) => h.fire(h.doc, 'pointermove', { target: pic, pointerType: 'touch', pointerId: 3, clientX: 60, clientY: 9 }),
+      scroll: (h) => h.fire(h.doc, 'scroll', { target: h.doc.querySelector('.watch-row__scroll') }),
+    })) {
+      const h = load({ coarse: true });
+      const pic = h.link('resume').querySelector('.watch-lead__pic');
+      h.fire(h.doc, 'pointerdown capture', { target: pic, pointerType: 'touch', isPrimary: true, pointerId: 3, clientX: 9, clientY: 9 });
+      await h.pass(100);
+      leave(h, pic);
+      await h.pass(2000);
+      out[name] = [h.title(), h.streams.length];
+    }
+    return out;
+  },
+  /* With no preview to be had, a card of the row gets a tap, never a click that plays. */
+  async footFingerNoPreview() {
+    const h = load({ coarse: true, api: { 'movie-1': 500 } });
+    const link = h.link('resume');
+    const got = [];
+    link.dispatchEvent = (e) => got.push([e.type, e.pointerType, !!e.bubbles, !!e.cancelable]);
+    link.click = () => got.push(['click()']);
+    h.fire(h.doc, 'pointerdown capture', { target: link.querySelector('.watch-lead__pic'), pointerType: 'touch', isPrimary: true, pointerId: 3, clientX: 9, clientY: 9 });
+    await h.pass(2000);
+    return [h.title(), got];
+  },
+  async footStops() {
+    const run = async (how, opts) => {
+      const h = await foot('resume', opts);
+      h.streams[0].playing();
+      how(h);
+      await h.pass(250);
+      return h.streams.every((s) => s.stopped);
+    };
+    const press = (sel) => (h) => h.pv().querySelector(sel).click();
+    return {
+      away: await run((h) => h.away()),
+      hidden: await run((h) => { h.doc.hidden = true; h.fire(h.doc, 'visibilitychange', {}); }),
+      pagehide: await run((h) => h.winFire('pagehide')),
+      folding: await run((h) => { h.away(); h.ctx.MMWatch.preview.close(); h.winFire('pagehide'); }),
+      resume: await run(press('.pv__first')),
+      picture: await run(press('.pv__picture')),
+      card: await run((h) => h.link('resume').click()),
+      newTab: await run((h) => h.fire(h.doc, 'auxclick', { target: h.pv().querySelector('.pv__first'), button: 1 })),
+      tv: await run(press('[data-play-on]'), { tvs: true }),
+    };
+  },
+  /* What a press on the playing card leaves of it, and whether the server's stream has ended. */
+  async footPressed() {
+    const run = async (how, opts) => {
+      const h = await foot('resume', opts);
+      h.streams[0].playing();
+      how(h);
+      await h.pass(250);
+      return [h.streams[0].stopped, h.pv().querySelectorAll('video').length, ...footLook(h)];
+    };
+    const press = (sel) => (h) => h.pv().querySelector(sel).click();
+    const on = (type, over) => (h) => h.fire(h.doc, type, { target: h.pv().querySelector('.pv__first'), button: 0, ...over });
+    return {
+      resume: await run(press('.pv__first')),
+      picture: await run(press('.pv__picture')),
+      card: await run((h) => h.link('resume').click()),
+      middle: await run(on('auxclick', { button: 1 })),
+      newTab: await run(on('click', { metaKey: true })),
+      // As a finger's tap that puts the card in the lead is: it plays nothing.
+      heldBack: await run(on('click', { defaultPrevented: true })),
+      tv: await run(press('[data-play-on]'), { tvs: true }),
+    };
+  },
+  /* Leaving the page stops it there and then, also while it folds back. */
+  async footHidesWhileFolding() {
+    const h = await foot('resume');
+    h.away();
+    await h.pass(120);
+    const folding = h.doc.querySelectorAll('.pv').length;
+    h.winFire('pagehide');
+    return [folding, h.streams[0].stopped];
+  },
+  /* A card on its way out has its stream a moment longer: leaving, or a full play, ends it too. */
+  async footGoingOut() {
+    const run = async (out, then) => {
+      const h = await foot('resume');
+      h.streams[0].playing();
+      out(h);
+      const early = h.streams[0].stopped;
+      then(h);
+      return [early, h.streams[0].stopped];
+    };
+    const fade = (h) => h.winFire('resize');
+    const hand = (h) => { h.pv().querySelector('[data-preview-more]').click(); h.doc.querySelector('.pv-menu [data-act="details"]').click(); };
+    const leave = (h) => h.winFire('pagehide');
+    const play = (h) => h.link('resume').click();
+    return {
+      fadingLeft: await run(fade, leave),
+      handedLeft: await run(hand, leave),
+      fadingPlayed: await run(fade, play),
+      handedPlayed: await run(hand, play),
+    };
+  },
+  async footPlayPressedEarly() {
+    const h = load();
+    await h.rest('resume', 500);
+    h.link('resume').click();
+    await h.pass(2000);
+    return h.streams.length;
+  },
+  async footGone() {
+    const h = await foot('resume');
+    h.streams[0].playing();
+    h.streams[0].gone();
+    await h.pass(5000);
+    const out = { after: footLook(h), title: h.title(), iframe: !!h.frame(), tried: h.streams.length };
+    soundButton(h).click();
+    out.again = h.streams.length;
+    h.away();
+    await h.pass(1000);
+    await h.rest('resume', 1200);
+    out.nextHover = h.streams.length;
+    // It fails before the reply is there, which draws the preview's buttons anew.
+    const late = await foot('resume', { api: { 'movie-1': undefined } });
+    late.streams[0].gone();
+    late.waiting['movie-1'](FILM);
+    await late.pass(500);
+    out.late = [late.text('.pv__text'), late.streams.length];
+    return out;
+  },
+  async footNotByItself() {
+    const out = {};
+    for (const [name, opts] of Object.entries({ reduced: { reduced: true }, saving: { saveData: true }, off: { store: { 'mm.watch.hover-trailers': 'off' } } })) {
+      const h = await foot('resume', opts);
+      const own = h.streams.length;
+      soundButton(h).click();
+      out[name] = [own, h.streams.length, !!h.frame()];
+    }
+    const h = await foot('resume');
+    h.pv().querySelector('[data-preview-more]').click();
+    h.doc.querySelector('.pv-menu [data-act="trailers"]').click();
+    out.switched = [h.streams[0].stopped, h.store['mm.watch.hover-trailers']];
+    return out;
+  },
+  async footDismiss() {
+    const h = await foot('resume');
+    const pressed = [];
+    h.doc.body.addEventListener('click', (e) => { const b = e.target.closest('[data-watch-dismiss]'); if (b) pressed.push([b.getAttribute('data-watch-dismiss'), b.getAttribute('data-mark-name'), b.hasAttribute('data-up-next')]); });
+    h.pv().querySelector('[data-preview-more]').click();
+    const items = h.doc.querySelectorAll('.pv-menu [data-act]').map((b) => b.getAttribute('data-act'));
+    const node = h.pv();
+    h.doc.querySelector('.pv-menu [data-act="dismiss"]').click();
+    /* Where it stands: its card is about to go, so there is none to fold into. */
+    const faded = ['is-fading', 'is-open'].map((c) => node.classList.contains(c));
+    await h.pass(500);
+    return { items: items.filter((i) => i !== 'trailers'), pressed, faded, stopped: h.streams[0].stopped };
+  },
+  async footBusy() {
+    const busy = (h) => soundButton(h).getAttribute('aria-busy') === 'true';
+    const h = await foot('resume', { reduced: true });
+    const out = { before: busy(h) };
+    soundButton(h).click();
+    out.pressed = busy(h);
+    h.streams[0].playing();
+    out.playing = busy(h);
+    const failed = await foot('resume', { reduced: true });
+    soundButton(failed).click();
+    failed.streams[0].gone();
+    out.failed = busy(failed);
+    const own = await foot('resume');
+    out.byItself = busy(own);
+    soundButton(own).click();
+    out.pressedWhileLoading = busy(own);
+    const film = await trailer();
+    soundButton(film).click();
+    out.trailer = busy(film);
+    return out;
+  },
+  /* Scrolled open: its stream goes along, and ends once the page has its own picture. */
+  async footScrolled() {
+    const h = await foot('resume');
+    h.streams[0].playing();
+    await h.scroll([40, 40, 40, 40]);
+    for (let i = 0; i < 400 && !h.steps.includes('open'); i++) await h.pass(4);
+    const moved = [h.steps.includes('open'), h.streams[0].stopped, h.origins[0].poster];
+    h.fire(h.ttl.querySelector('.ttl__hero'), 'load');
+    await h.pass(400);
+    return { moved, after: h.streams[0].stopped };
+  },
   async playOn() {
     const on = async (id, opts) => {
       const h = load(opts);

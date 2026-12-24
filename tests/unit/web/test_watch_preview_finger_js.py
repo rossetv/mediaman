@@ -94,9 +94,14 @@ def test_a_page_staged_under_the_preview_is_ended_when_its_motion_cannot_be_made
 def test_the_phones_callout_and_text_selection_are_kept_off_cards_by_touch() -> None:
     css = CSS.read_text()
     blocks = css.split("@media (hover: none), (pointer: coarse) {")[1:]
-    rules = [line for b in blocks for line in b[: b.index("\n}\n")].splitlines()]
-    link = [r for r in rules if r.strip().startswith(".watch-card__link {")]
-    assert link and "-webkit-touch-callout: none" in link[0] and "user-select: none" in link[0]
+    rules = [r for b in blocks for r in re.findall(r"([^{}]+)\{([^}]*)\}", b[: b.index("\n}\n")])]
+    for card in (".watch-card__link", ".watch-lead__go"):
+        [rule] = [
+            body
+            for selectors, body in rules
+            if card in [s.strip() for s in selectors.split(",")] and "touch-callout" in body
+        ]
+        assert "-webkit-touch-callout: none" in rule and "user-select: none" in rule
 
 
 def test_card_titles_keep_their_own_look_over_the_poster_in_forced_colours() -> None:

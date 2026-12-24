@@ -99,24 +99,6 @@ def test_a_video_as_long_as_the_others_was_that_night_is_not_taken(world, length
         assert done.result is Result.IMPORTED and file is not None
 
 
-@pytest.mark.parametrize(
-    ("has", "sure", "state"),
-    [
-        (THEIRS, True, namesakes.HAS_OWN),
-        (OURS, True, namesakes.LACKS),
-        # The day may be one off, and so may the episode it would go for.
-        (THEIRS, False, namesakes.LACKS),
-    ],
-)
-def test_the_other_show_has_its_own_only_where_it_is_of_that_very_night(world, has, sure, state):
-    world.add_ours()
-    world.add_other(LONG_THAT_NIGHT, sure=sure)
-    world.file(world.new, [world.new_eps[has - 1]], None, name="own.mkv")
-    file = world.file(world.old, [world.eps[OURS - 1]], _name())
-    world.look(minutes=60)
-    assert world.state_of(file) == state
-
-
 def _off_that_night(world):
     """The other show was not on that night, and what it showed the night before may be posted
     under it."""
@@ -153,7 +135,7 @@ def test_a_night_the_other_show_was_not_on_is_no_reason_to_replace_a_file(world,
     world.file(world.new, [before], None, name="own.mkv")
     file = world.file(world.old, [world.eps[OURS - 1]], _name())
     world.look(minutes=60)
-    assert world.state_of(file) == namesakes.LACKS
+    assert world.state_of(file) == namesakes.WRONG
     assert world.search(_name(rest="Ada.Example"), reason="backlog") == []
 
 

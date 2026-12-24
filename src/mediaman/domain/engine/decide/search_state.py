@@ -71,10 +71,6 @@ UNSURE_NO_SPACE = "unsure_no_space"
 UNHEARD = "unheard"
 #: How a search ends that no indexer answered.
 UNAVAILABLE = "unavailable"
-#: How a search ends that brought nothing and showed that the release a person chose is gone.
-CHOSEN_GONE = "chosen_gone"
-#: The same of one that can be taken no more, as what it was for came another way, say.
-CHOSEN_OVER = "chosen_over"
 #: The ``engine_meta`` key of the turns the indexers owe, as [indexer id, unit, since when].
 _OWED_KEY = "owed_searches"
 #: What the ``engine_meta`` keys of the backlog's last ask by a name start with, one a unit.

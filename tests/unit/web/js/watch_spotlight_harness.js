@@ -22,12 +22,6 @@ function pick(n, extra = {}) {
     reason: 'Because ' + n, trailer_key: 'dQw4w9WgXcQ', tmdb_ref: 'tmdb-movie-' + n, tmdb_id: n, ...extra };
 }
 
-/* A random of its own, the same every run for one seed; with none it leaves the picks in order. */
-function seeded(seed) {
-  let n = seed;
-  return () => { n = (n * 1103515245 + 12345) % 2147483648; return n / 2147483648; };
-}
-
 /* A title's `now`: nothing of it wanted, unless *over* says otherwise. */
 const nowOf = (over = {}) => ({ library_ref: null, tracked: false, follows: false, setup: '', outage: null, mail: 'on', mailed: false,
   item: null, copy: null, evicted: null, airs: null, seasons: [], ...over });
@@ -52,7 +46,6 @@ function load(opts = {}) {
     document: Object.assign(doc, { dispatchEvent: (e) => { told.push(e.detail); (doc.listeners[e.type] || []).forEach((fn) => fn(e)); } }),
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } }, console, JSON, Array, Object, String, Promise,
     WeakMap, WeakSet, Date, Error, Map, Set, parseInt, parseFloat, encodeURIComponent,
-    Math: Object.assign(Object.create(Math), { random: opts.seed ? seeded(opts.seed) : () => 0.999999 }),
     setTimeout: () => 0, clearTimeout: () => {},
     getComputedStyle: () => ({ getPropertyValue: () => '' }),
     matchMedia: (q) => ({ matches: !!opts.reduce && /reduce/.test(q), addEventListener() {}, removeEventListener() {} }),
@@ -74,7 +67,7 @@ function load(opts = {}) {
   ['core/dom.js', 'downloads/say.js', 'title/words.js', 'watch/core.js', 'watch/spotlight.js'].forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));
   const opened = [];
   ctx.MMWatch.detail = { open: (ref) => opened.push(ref) };
-  const box = ctx.MMWatch.spotlight.node(opts.items || [pick(1), pick(2), pick(3)]);
+  const box = ctx.MMWatch.spotlight.node(opts.items || [pick(1), pick(2), pick(3)], {});
   if (box) doc.body.appendChild(box);
   return { ctx, doc, box, observers, watching, sights, asked, opened, toasts, posts, told };
 }
@@ -307,24 +300,6 @@ const scenarios = {
     filled(p);
     out.playedFill = state(p).at;
     return out;
-  },
-
-  // The picks come in an order of their own on each load: every one once, the strip and the
-  // count following the order shown.
-  async shuffled() {
-    const items = [1, 2, 3, 4, 5].map((n) => pick(n));
-    const order = (seed) => {
-      const p = load({ items, seed });
-        const slides = p.box.querySelectorAll('.rec-spot__slide');
-      const tabs = p.box.querySelectorAll('.rec-spot__tab');
-      return {
-        titles: slides.map((s) => s.querySelector('.rec-spot__title').textContent),
-        labels: slides.map((s) => s.getAttribute('aria-label')),
-        strip: tabs.map((t) => t.querySelector('.rec-spot__name').textContent),
-        shown: p.box.querySelector('.rec-spot__slide.is-on .rec-spot__title').textContent,
-      };
-    };
-    return [order(7), order(2024)];
   },
 
   // With motion to be reduced, it never turns by itself and offers no Pause.

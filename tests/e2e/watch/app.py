@@ -99,6 +99,15 @@ class WatchApp:
             params["seasons"] = ",".join(str(n) for n in seasons)
         self._call("/_watch/download", **params)
 
+    def hovers(self) -> list[dict[str, Any]]:
+        """The light streams a card's hover started since the state was put in, oldest first."""
+        started: list[dict[str, Any]] = self.get_json("/_watch/hovers")
+        return started
+
+    def refuse_streams(self) -> None:
+        """Have Plex refuse every stream's start until the next state."""
+        self._call("/_watch/refuse_streams")
+
     def play(self, title: str, user: str = "bob") -> None:
         """Have Plex report *user* playing *title* (a film, or ``<show> · Season N``), beside
         anything already playing; ``play("")`` stops everything."""

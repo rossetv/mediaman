@@ -6,7 +6,7 @@ const path = require('path');
 const vm = require('vm');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
-const { Node, makeDocument, build, click, settle } = require('./fake_dom');
+const { Node, makeDocument, build, click, fire, settle } = require('./fake_dom');
 
 // As in a browser, a node taken off the page loses the focus.
 ['remove', 'replaceWith'].forEach((name) => {
@@ -17,6 +17,8 @@ const { Node, makeDocument, build, click, settle } = require('./fake_dom');
     if (this.contains(doc.activeElement) && !doc.body.contains(this)) doc.activeElement = doc.body;
   };
 });
+
+Object.defineProperty(Node.prototype, 'content', { get() { return this; } });
 
 Object.defineProperty(Node.prototype, 'hidden', {
   get() { return this.hasAttribute('hidden'); },
@@ -118,7 +120,7 @@ function load(page, opts = {}) {
     clearTimeout(id) { if (opts.clock) opts.clock.drop(id); else if (id) held[id - 1] = null; },
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
     getComputedStyle: () => ({ getPropertyValue: () => '', display: 'block', paddingTop: '0', transform: opts.drawn || 'none' }),
-    matchMedia: (query) => ({ matches: opts.motion && /reduced-motion/.test(query) ? false : /coarse/.test(query) ? !!opts.touch : !(opts.touch && /hover/.test(query)) }),
+    matchMedia: (query) => ({ matches: opts.motion && /reduced-motion/.test(query) ? false : /coarse|hover: none/.test(query) ? !!opts.touch : !(opts.touch && /hover/.test(query)) }),
     requestAnimationFrame: (fn) => fn(),
     performance: { now: () => 1e6 + (opts.clock ? opts.clock.now : 0) },
     IntersectionObserver: class { constructor(fn, o) { this.fn = fn; this.margin = o && o.rootMargin; this.seen = new Set(); seers.push(this); nears = (cards) => fn(cards.filter((c) => this.seen.has(c)).map((target) => ({ target, isIntersecting: true })), this); } observe(c) { this.seen.add(c); } unobserve(c) { this.seen.delete(c); } disconnect() { this.seen.clear(); } },
@@ -149,6 +151,7 @@ function load(page, opts = {}) {
   ctx.window = ctx;
   vm.createContext(ctx);
   ['core/dom.js', 'watch/core.js', 'watch/keep.js', 'ratings.js', 'watch/card-tools.js', 'watch/marks.js']
+    .concat(opts.lead ? ['watch/lead.js'] : [])
     .forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
   const cards = (id) => doc.querySelectorAll('.watch-card').filter((c) => !id || c.closest('#' + id));
   const started = [];
@@ -173,6 +176,59 @@ function load(page, opts = {}) {
     banner: () => doc.querySelectorAll('.watch-banner__title').map((t) => t.textContent),
     focus: () => { const a = doc.activeElement; const c = a.closest('.watch-card'); return c ? c.getAttribute('data-mark') : a.className || a.tagName; },
   };
+  return p;
+}
+
+/* The home's lead with *titles* at its foot, the first the one shown: [ref, title] each. */
+function leadPage(titles, shown = titles[0]) {
+  const body = ([ref, title]) => ['div', { class: 'watch-banner__body' }, ['h1', { class: 'watch-banner__title' }, title],
+    ['a', { class: 'watch-btn--play', href: '/play/' + ref }, 'Resume'],
+    ['button', { 'data-watch-dismiss': ref, 'data-mark-name': title }, 'Dismiss']];
+  return watchPage([['section', { class: 'watch-banner watch-lead', 'data-lead-dock': '', 'data-dismiss-ref': shown[0] }, body(shown),
+    ['div', { class: 'watch-lead__dock' }, ['p', { class: 'watch-lead__count' }, titles.length + ' you’re in the middle of'],
+      ['div', { class: 'watch-row__scroll' }, ...titles.map(([ref, title], i) => ['article', { class: 'watch-card watch-lead__th', 'data-lead-dismiss': ref },
+        ['a', { class: 'watch-lead__go', href: '/play/' + ref, 'data-play': '/play/' + ref, 'data-lead': String(i), 'data-title-ref': ref,
+          'data-title': title, 'data-said': title, 'aria-label': 'Resume ' + title, ...(ref === shown[0] ? { 'aria-current': 'true' } : {}) }, title],
+        ['button', { class: 'watch-lead__show', 'aria-label': ref === shown[0] ? title + ', in the lead' : 'Show ' + title + ' in the lead',
+          ...(ref === shown[0] ? { 'aria-disabled': 'true' } : {}) }]])],
+      ...titles.map(([ref], i) => ['template', { 'data-lead-of': String(i), 'data-dismiss': ref }, body(titles[i])])]]]);
+}
+
+const NEXT = [['movie-1', 'Fieldwork'], ['show-2', 'Brightwater'], ['movie-3', 'Salt']];
+
+/* What the lead shows and what stands at its foot. */
+function leadNow(p) {
+  const lead = p.doc.querySelector('.watch-lead');
+  const links = lead.querySelectorAll('.watch-lead__go');
+  const count = lead.querySelector('.watch-lead__count');
+  return {
+    lead: lead.querySelector('.watch-banner__title').textContent,
+    foot: links.map((a) => a.textContent),
+    current: links.filter((a) => a.getAttribute('aria-current') === 'true').map((a) => a.textContent),
+    count: count ? count.textContent : null,
+  };
+}
+
+/* A click on the foot's card *at*, after a pointer of *down* went down on it: whether the link was
+   held back, and the lead after. */
+function clickFoot(at, { down, ...click_ }) {
+  const p = load(leadPage(NEXT), { lead: true });
+  const link = p.doc.querySelectorAll('.watch-lead__go')[at];
+  let held = false;
+  if (down) fire(p.doc, link, 'pointerdown', { pointerType: down });
+  click(p.doc, link, { ...click_, preventDefault() { held = true; this.defaultPrevented = true; } });
+  return { held, ...leadNow(p), label: link.getAttribute('aria-label') };
+}
+
+/* What each card's button at the foot is named, and whether it says a press does nothing. */
+function showButtons(p) {
+  return p.doc.querySelectorAll('.watch-lead__show').map((b) => [b.getAttribute('aria-label'), b.getAttribute('aria-disabled') === 'true']);
+}
+
+async function dismissedFromFoot(titles, ref, opts) {
+  const p = load(leadPage(titles), { lead: true, ...opts });
+  p.dismissed(ref);
+  await settle();
   return p;
 }
 
@@ -1615,6 +1671,107 @@ const scenarios = {
     const gone = { banner: p.banner(), marks: p.marks(), focus: p.focus(), calls: p.calls.slice() };
     await p.undo();
     return { gone, back: { banner: p.banner(), marks: p.marks() } };
+  },
+
+  async leadPresses() {
+    return {
+      mouse: clickFoot(1, { pointerType: 'mouse', detail: 1, down: 'mouse' }),
+      pen: clickFoot(1, { pointerType: 'pen', detail: 1, down: 'pen' }),
+      key: clickFoot(1, { pointerType: '', detail: 0, down: 'touch' }),
+      finger: clickFoot(1, { pointerType: 'touch', detail: 1, down: 'touch' }),
+      fingerAgain: clickFoot(0, { pointerType: 'touch', detail: 1, down: 'touch' }),
+      webkit: clickFoot(1, { pointerType: 'mouse', detail: 1, down: 'touch' }),
+      webkitPen: clickFoot(1, { pointerType: 'mouse', detail: 1, down: 'pen' }),
+      untyped: clickFoot(1, { detail: 1, down: 'touch' }),
+      newTab: clickFoot(1, { pointerType: 'touch', detail: 1, metaKey: true }),
+    };
+  },
+  async leadShow() {
+    const p = load(leadPage(NEXT), { lead: true });
+    const press = (at) => click(p.doc, p.doc.querySelectorAll('.watch-lead__show')[at]);
+    press(0);
+    const own = { ...leadNow(p), buttons: showButtons(p) };
+    press(1);
+    return { own, taken: { ...leadNow(p), buttons: showButtons(p) } };
+  },
+  // Each card's name as loaded, and again under the server's lead after a Dismiss in it.
+  async leadNames() {
+    const names = (p) => p.doc.querySelectorAll('.watch-lead__go').map((a) => a.getAttribute('aria-label'));
+    const out = {};
+    for (const touch of [true, false]) {
+      const p = load(leadPage(NEXT), { lead: true, touch, next: () => leadPage([NEXT[1], NEXT[2]], NEXT[2]) });
+      const before = names(p);
+      click(p.doc, p.doc.querySelector('[data-watch-dismiss]'));
+      await settle();
+      out[touch ? 'touch' : 'mouse'] = { before, replaced: names(p) };
+    }
+    return out;
+  },
+  /* What is said of a Dismiss and its Undo, from the Up next preview and from a card elsewhere. */
+  async dockDismissSaid() {
+    const out = {};
+    for (const [from, attrs] of Object.entries({ upNext: { 'data-up-next': '' }, elsewhere: {} })) {
+      const p = load(leadPage(NEXT), { lead: true });
+      click(p.doc, p.doc.body.appendChild(build(p.doc, ['button', { 'data-watch-dismiss': 'show-2', 'data-mark-name': 'Orbit', ...attrs }])));
+      await settle();
+      await p.undo(0);
+      out[from] = p.toasts.map((t) => t.message);
+    }
+    return out;
+  },
+  async dockDismiss() {
+    const p = await dismissedFromFoot(NEXT, 'show-2');
+    const gone = { ...leadNow(p), focus: p.doc.activeElement.textContent, fetched: p.fetched.length };
+    p.doc.activeElement = p.doc.body;
+    await p.undo(0);
+    return { gone, back: leadNow(p), focus: p.doc.activeElement.textContent };
+  },
+  async dockDismissShown() {
+    const p = await dismissedFromFoot(NEXT, 'movie-1');
+    const gone = leadNow(p);
+    await p.undo(0);
+    return { gone, back: leadNow(p) };
+  },
+  async dockDismissOnly() {
+    const only = NEXT.slice(0, 1);
+    // The Undo's read of the page never comes back.
+    const p = await dismissedFromFoot(only, 'movie-1', { next: (n) => (n === 1 ? leadPage([], ['movie-9', 'Other']) : new Promise(() => {})) });
+    const gone = p.banner();
+    await p.undo(0);
+    return { gone, back: leadNow(p) };
+  },
+  // Every title dismissed, which empties the foot, then each brought back.
+  async dockDismissAll() {
+    const orders = { first: [0, 1, 2], last: [2, 1, 0] };
+    const out = {};
+    for (const [name, order] of Object.entries(orders)) {
+      const p = await dismissedFromFoot(NEXT, 'movie-1', { next: () => new Promise(() => {}) });
+      for (const [ref] of NEXT.slice(1)) { p.dismissed(ref); await settle(); }
+      const steps = [];
+      for (const n of order) {
+        await p.undo(n);
+        const last = p.toasts[p.toasts.length - 1];
+        steps.push({ foot: leadNow(p).foot, said: last.message });
+      }
+      out[name] = { steps, end: leadNow(p) };
+    }
+    return out;
+  },
+  // The lead was replaced since, by the server's after its own Dismiss.
+  async dockUndoAfterAnotherLead() {
+    const sent = [leadPage([NEXT[2]]), leadPage([NEXT[1], NEXT[2]], NEXT[2])];
+    const p = await dismissedFromFoot(NEXT, 'show-2', { next: () => sent.shift() });
+    click(p.doc, p.doc.querySelector('[data-watch-dismiss]'));
+    await settle();
+    const between = leadNow(p);
+    await p.undo(0);
+    return { between, back: leadNow(p) };
+  },
+  // The server would lead with the one dismissed: the lead shown stays.
+  async dockUndoKeepsTheLead() {
+    const p = await dismissedFromFoot(NEXT, 'show-2', { next: () => leadPage(NEXT, NEXT[1]) });
+    await p.undo(0);
+    return { fetched: p.fetched.length, back: leadNow(p) };
   },
 
   // Dismissed in the banner by a press that gives its button no focus.

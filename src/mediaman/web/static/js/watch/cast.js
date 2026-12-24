@@ -182,17 +182,11 @@
     return b;
   }
 
-  function line(width) {
-    var s = el('span', 'skel skel--line');
-    s.style.width = width;
-    return s;
-  }
-
   function biography(p, state) {
     var f = state === 'full' ? known[p.id].person : null;
     var node = el('p', 'cast-card__bio in in--2', f ? f.biography || 'No biography yet.' : '');
     if (f && !f.biography) node.classList.add('is-none');
-    if (!f) ['100%', '72%'].forEach(function (w) { node.appendChild(line(w)); });
+    if (!f) ['100%', '72%'].forEach(function (w) { node.appendChild(core.skelLine(w)); });
     return node;
   }
 
@@ -252,7 +246,7 @@
     text.appendChild(el('p', 'cast-card__name', p.name));
     if (p.role) text.appendChild(el('p', 'cast-card__role', 'as ' + p.role));
     var years = el('p', 'cast-card__born', state === 'full' ? born(p) : '');
-    if (state === 'loading') years.appendChild(line('110px'));
+    if (state === 'loading') years.appendChild(core.skelLine('110px'));
     text.appendChild(years);
     head.appendChild(text);
     node.appendChild(head);
@@ -552,7 +546,7 @@
     if (!stream || !stream.mine) return;
     if (e.cancelable) e.preventDefault();
     if (stream.done || !live) return;
-    if (plain()) {
+    if (core.plain()) {
       // Nothing moves to show it is under way: a notch, its own scroll, is enough.
       if (stream.sum >= watch.carry.OPENS || stream.notches) arrive(live);
       return;
@@ -565,9 +559,6 @@
   }
 
   /* It opens without following the hand where that is asked not to move, or is not drawn. */
-  function plain() {
-    return core.reduceMotion() || window.matchMedia('(forced-colors: active)').matches || window.innerWidth < 700 || window.innerHeight <= 500;
-  }
 
   /* The card rises and grows about its own middle with the scroll, *at* of the way to their page.
      The scale is about the scroller's corner and takes the card's place with it, so the translate
@@ -733,7 +724,7 @@
      the air: no frame shows neither. Its copy keeps each part as it is on screen, so that nothing
      in it moves but the fade. Says the copy, if there is one. */
   function fadeAround(held) {
-    if (plain() || !isShown() || !card.animate) return null;
+    if (core.plain() || !isShown() || !card.animate) return null;
     var faces = toArray(card.querySelectorAll('.cast-face'));
     var MOVING = '.in, .is-arriving, .is-new, .is-old';
     var moving = toArray(card.querySelectorAll(MOVING));

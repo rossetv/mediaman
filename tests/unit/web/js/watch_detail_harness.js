@@ -143,7 +143,8 @@ const LIB_MOVIE = base({
    broken-poster.js does it. */
 function settlePicture(img, how) {
   if (how !== 'wide') img.setAttribute('data-broken', '');
-  (how === 'failed' ? img.onerror : img.onload)();
+  const heard = how === 'failed' ? img.onerror : img.onload;
+  if (heard) heard(); // none on a picture only standing in
 }
 function hero(p) {
   const look = (name) => { const n = p.q('[data-ttl-part="' + name + '"]'); return n.hidden ? null : n.getAttribute('src'); };
@@ -211,7 +212,7 @@ function load(opts = {}) {
   const card = (ref, title) => ['article', { class: 'watch-card', 'data-keep-id': '' },
     ['a', { class: 'watch-card__link', href: '/watch/movie/1', 'data-title-ref': ref },
       ['span', { class: 'watch-card__poster' }, ['span', { class: 'watch-card__title' }, title]]],
-    ['button', { class: 'watch-keep', 'data-watch-keep': '999', 'aria-label': 'Keep ' + title }, 'Keep']];
+    ['button', { class: 'card-tool', 'aria-label': 'Rate ' + title }]];
 
   const page = build(doc, ['div', { class: 'watch-page', id: 'watch-page' },
     ['input', { id: 'watch-search' }],
@@ -343,7 +344,7 @@ function load(opts = {}) {
     if (e.detail.phase === 'done' && ctx.MM.title.page && ctx.MM.title.page.ref()) ctx.MM.title.page.refresh();
   });
   const run = () => {
-    ['core/dom.js', 'modal-a11y.js'].concat(opts.thumbs ? 'ratings.js' : [], 'watch/core.js', 'watch/address.js', 'watch/keep.js', 'watch/cast.js', opts.collection ? 'watch/collection.js' : [], opts.playOn ? ['watch/another-copy.js', 'watch/play-on.js'] : [], 'core/later.js', 'downloads/say.js', 'title/words.js', 'title/now.js', 'title/go.js', 'title/sheet.js').concat(opts.manage ? ['watch/admin.js', 'core/quality-words.js', 'title/manage.js'] : [], 'title/episodes.js', 'title/seasons.js', 'watch/detail.js')
+    ['core/dom.js', 'modal-a11y.js'].concat(opts.thumbs ? 'ratings.js' : [], 'watch/core.js', 'watch/address.js', 'watch/keep.js', 'watch/cast.js', opts.collection ? 'watch/collection.js' : [], opts.playOn ? ['watch/another-copy.js', 'watch/play-on.js'] : [], 'core/later.js', 'downloads/say.js', 'title/words.js', 'title/now.js', 'title/go.js', 'title/sheet.js').concat(opts.manage ? ['watch/admin.js', 'core/quality-words.js', 'title/manage.js'] : [], 'title/episodes.js', 'title/seasons.js', opts.lead ? 'watch/lead.js' : [], 'watch/detail.js')
       .forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));
     explore();
     ctx.MMWatch.address.start();
@@ -474,11 +475,11 @@ const scenarios = {
     return { failed, then: { line: p.text('.ttl__failed-line'), director: p.text('.ttl__credit') } };
   },
 
-  // Marked, kept or queued elsewhere while it is drawn from what was asked ahead: it opens as the server says now.
+  // Marked or queued elsewhere while it is drawn from what was asked ahead: it opens as the server says now.
   // Its own download state, told to the page as it is drawn, asks nothing again.
   async changedWhileDrawn() {
     const out = {};
-    for (const name of ['mm:watch-marked', 'mm:watch-kept', 'mm:title-changed']) {
+    for (const name of ['mm:watch-marked', 'mm:title-changed']) {
       let watched = false;
       const p = carried({ routes: { '/api/watch/title/movie-120': () => Promise.resolve(Object.assign({}, LIB_MOVIE, { mark_kind: 'movie', mark_key: '120', watched })) } });
       p.detail.ahead('movie-120');
@@ -600,14 +601,24 @@ const scenarios = {
     return { oneAtATime, once, most, changed: asked() };
   },
 
+  // An Up next card: a link that plays, which only a finger opens here.
+  async playCard() {
+    const p = load({ lead: true, routes: { '/api/watch/title/tmdb-movie-77': MOVIE_DL } });
+    p.run();
+    const link = p.doc.body.appendChild(build(p.doc, ['a', { href: '/watch/play/1', 'data-play': '/watch/play/1', 'data-title-ref': 'tmdb-movie-77' }, 'Meridian']));
+    const press = (extra) => { click(p.doc, link, extra); return !p.ttl().hidden; };
+    const followed = [press({ pointerType: 'mouse', detail: 1 }), press({ pointerType: '', detail: 0 })];
+    const touched = press({ pointerType: 'touch', detail: 1 });
+    return { followed, touched };
+  },
+
   async openFromCard() {
     const p = load({ routes: { '/api/watch/title/tmdb-movie-77': MOVIE_DL } });
     p.run();
     const link = p.doc.querySelector('[data-title-ref="tmdb-movie-77"]');
     const e = { target: link, button: 0, metaKey: true, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
     (p.doc.listeners.click || []).forEach((fn) => fn(e));
-    const keepClick = p.doc.querySelector('.watch-card .watch-keep');
-    click(p.doc, keepClick);
+    click(p.doc, p.doc.querySelector('.watch-card .card-tool'));
     const afterModifiers = { hidden: p.ttl().hidden, gets: p.gets.length };
     click(p.doc, link);
     const loading = { hidden: p.ttl().hidden, title: p.text('#ttl-title'), busy: p.ttl().getAttribute('aria-busy'),
@@ -1679,7 +1690,7 @@ const scenarios = {
     p.run();
     p.ctx.MMWatch.detail.open('movie-120', {});
     await settle();
-    return { gets: p.gets, facts: !!p.q('.ttl-facts'), keep: !!p.q('[data-watch-keep="120"]') };
+    return { gets: p.gets, facts: !!p.q('.ttl-facts') };
   },
 
   // What stands where before and after a title arrives.
@@ -2398,7 +2409,8 @@ function growing(opts = {}) {
   p.anims = anims;
   p.boxes = boxes;
   p.ctx.CSS = { supports: () => true };
-  p.ctx.getComputedStyle = (n) => ({ getPropertyValue: () => '', display: 'block', borderTopLeftRadius: n.classList.contains('watch-card__poster') ? '8px' : '12px',
+  const pictureOf = (n) => n.classList.contains('watch-card__poster') || n.classList.contains('watch-lead__pic');
+  p.ctx.getComputedStyle = (n) => ({ getPropertyValue: () => '', display: 'block', borderTopLeftRadius: pictureOf(n) ? '8px' : '12px',
     transform: 'matrix(0.5, 0, 0, 0.5, 10, 20)', clipPath: 'inset(1px 2px 3px 4px)', opacity: '0.6' });
   Node.prototype.animate = function (frames, o) {
     const a = { node: this, frames, o, onfinish: null, cancelled: false, cancel() { this.cancelled = true; } };
@@ -2407,7 +2419,7 @@ function growing(opts = {}) {
   };
   Node.prototype.getBoundingClientRect = function () {
     const link = this.parentNode && this.parentNode.getAttribute && this.parentNode.getAttribute('data-title-ref');
-    const b = this.classList.contains('watch-card__poster') && boxes[link];
+    const b = pictureOf(this) && boxes[link];
     if (b) return { ...b, right: b.left + b.width, bottom: b.top + b.height };
     const s = p.sheet;
     if (this.classList.contains('ttl__sheet')) return { ...s, right: s.left + s.width, bottom: s.top + s.height };
@@ -2510,9 +2522,9 @@ scenarios.growInterrupted = async () => {
 
 /* A click at *x*,*y* on *target* as a browser runs it: the listeners that capture from the document down,
    then those that bubble back up, until one stops it. */
-function press(p, target, x = 300, y = 590) {
+function press(p, target, x = 300, y = 590, over = {}) {
   const e = { type: 'click', target, button: 0, detail: 1, clientX: x, clientY: y, defaultPrevented: false, stopped: false,
-    preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; } };
+    preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; }, ...over };
   const up = [];
   for (let a = target; a && a !== p.doc; a = a.parentNode) up.push(a);
   const run = (listeners, capture) => {
@@ -2539,7 +2551,7 @@ scenarios.pressWhileGrowing = async () => {
   p = growing();
   try {
     await openCard(p, 'tmdb-movie-77');
-    p.under = [p.doc.querySelector('.watch-keep')];
+    p.under = [p.doc.querySelector('.card-tool')];
     const keepMenu = p.doc.getElementById('watch-keep-menu');
     press(p, p.ttl());
     press(p, p.q('[data-ttl-close]'));
@@ -2687,6 +2699,81 @@ scenarios.growStandInLoadsLate = async () => {
     await settle();
     return { waiting, come: primary(p) && primary(p).text };
   } finally { p.end(); }
+};
+
+/* The page of growing() with Meridian's card swapped for one at the lead's foot that plays. */
+function atTheFoot(opts) {
+  const p = growing({ lead: true, ...opts });
+  p.doc.querySelector('[data-title-ref="tmdb-movie-77"]').closest('.watch-card').remove();
+  p.foot = p.doc.querySelector('.watch-rows').appendChild(build(p.doc, ['article', { class: 'watch-card watch-lead__th' },
+    ['a', { class: 'watch-lead__go', href: '/watch/play/1', 'data-play': '/watch/play/1', 'data-title-ref': 'tmdb-movie-77' },
+      ['span', { class: 'watch-lead__pic' }, ['img', { src: '/api/poster/77?kind=art&w=640' }]]]])).querySelector('a');
+  Object.assign(p.foot.querySelector('img'), { complete: true, naturalWidth: 640 });
+  return p;
+}
+
+// Opened by a finger from a card at the lead's foot: it grows out of that card's picture, which stands where
+// the title's wide one comes, and closed it shrinks back into it.
+scenarios.growsFromTheFoot = async () => {
+  let answer;
+  const p = atTheFoot({ pictures: 'pending', routes: { '/api/watch/title/tmdb-movie-77': () => new Promise((r) => { answer = r; }) } });
+  try {
+    click(p.doc, p.foot, { pointerType: 'touch', detail: 1 });
+    await settle();
+    const grow = p.moves()[0];
+    const growing = grow && grow.frames[0].transform;
+    const standing = hero(p);
+    answer(JSON.parse(JSON.stringify({ ...MOVIE_DL, backdrop_url: '/img/wide.jpg' })));
+    await settle();
+    const coming = hero(p);
+    grow.onfinish();
+    p.ctx.history.back();
+    await settle();
+    const shrink = p.moves()[1];
+    return { growing, standing, coming, shrinking: shrink && shrink.frames[shrink.frames.length - 1].transform };
+  } finally { p.end(); }
+};
+
+// While a title is still on the move, a press on a card that plays does what it does at rest.
+scenarios.footPressedWhileGrowing = async () => {
+  const out = {};
+  Node.prototype.click = function () { click(this.ownerDocument, this, { detail: 0 }); };
+  try {
+    for (const pointerType of ['mouse', 'touch']) {
+      const p = atTheFoot();
+      try {
+        await openCard(p, 'show-300');
+        const followed = [];
+        p.doc.addEventListener('click', (e) => { if (e.target === p.foot && !e.defaultPrevented) followed.push(e.target.getAttribute('href').split('?')[0]); });
+        p.under = [p.foot.querySelector('.watch-lead__pic')];
+        p.doc.listeners.pointerdown.forEach((fn) => fn({ pointerType, target: p.ttl() }));
+        press(p, p.ttl(), 300, 590, { pointerType });
+        await settle();
+        out[pointerType] = { followed, title: p.text('#ttl-title') };
+      } finally { p.end(); }
+    }
+  } finally { delete Node.prototype.click; }
+  return out;
+};
+
+// A click that asks for a new tab or window asks for it of a moving page too.
+scenarios.modifiedPressWhileGrowing = async () => {
+  const out = {};
+  for (const key of ['metaKey', 'ctrlKey', 'shiftKey']) {
+    const p = atTheFoot();
+    try {
+      await openCard(p, 'show-300');
+      const opened = [];
+      let followed = 0;
+      p.ctx.open = (...args) => opened.push(args);
+      p.foot.click = () => { followed += 1; };
+      p.under = [p.foot.querySelector('.watch-lead__pic')];
+      press(p, p.ttl(), 300, 590, { [key]: true, pointerType: 'mouse', detail: 1 });
+      await settle();
+      out[key] = { opened, followed, title: p.text('#ttl-title') };
+    } finally { p.end(); }
+  }
+  return out;
 };
 
 // A search suggestion row, a strip of words, is no card to grow out of: its title fades in and out as before.

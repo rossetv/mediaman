@@ -1361,7 +1361,7 @@ def watch_shell(
     ]
     asked_waiting = has_any(conn, username, libraries, index, continuing)
     later = [_ASKED_ROW, *([_RECOMMENDED_ROW] if picks_on else [])] + (
-        [(shelf[0], shelf[1]) for shelf in catalog.SHELVES] if tmdb_configured else []
+        [catalog.SHELVES[0][:2]] if tmdb_configured else []
     )
     # What ?all= may name. Not set up, the page has no row of its own to open, but an admin still
     # has what the scans found.
@@ -1922,6 +1922,26 @@ def _kept_place(
     return place.position_s if place is not None and resumable(place) else None
 
 
+def start_place(
+    conn: sqlite3.Connection,
+    username: str,
+    item: PlexItem,
+    film_tmdb_id: int | None,
+    show: lib.LibraryShow | None,
+    progress: WatchProgress | None,
+    resume: bool,
+) -> float:
+    """Where a play of *item* starts for *username*, whose *progress* of it this is; *resume*
+    is for a place too near the start to be offered by itself."""
+    if progress is None:
+        return _kept_place(conn, username, item, film_tmdb_id, show) or 0
+    # A reload or Back reopens the bare address and must not restart the video and overwrite
+    # the place already saved.
+    if not progress.watched and (resume or resumable(progress)):
+        return progress.position_s
+    return 0
+
+
 @router.get("/watch/play/{rating_key}", response_class=HTMLResponse)
 def play_page(
     request: Request,
@@ -2002,14 +2022,7 @@ def play_page(
 
     back_href = origin or back_href
     progress = get_progress(conn, username, [rating_key]).get(rating_key)
-    kept = _kept_place(conn, username, item, film_tmdb_id, listed) if progress is None else None
-    # A reload or Back reopens the bare address and must not restart the video and overwrite
-    # the place already saved.
-    start_s = (
-        progress.position_s
-        if progress is not None and not progress.watched and (resume == "1" or resumable(progress))
-        else kept or 0
-    )
+    start_s = start_place(conn, username, item, film_tmdb_id, listed, progress, resume == "1")
     # Where the title plays somewhere else it is gone on with from there, however far that is.
     place_s = progress.position_s if progress is not None and progress.played else None
     return _render(

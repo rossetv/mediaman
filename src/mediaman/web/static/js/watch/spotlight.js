@@ -4,9 +4,8 @@
  * strip of them under the one shown, which turns on by itself until the person takes it over.
  * On MMWatch.spotlight:
  *
- *   node(items)  the hero of cards of /api/watch/recommended, the spotlight first, or null for none
- *   node(items, {act})  the hero of other titles, in their own order: any title ref will do, and
- *                act(item, title) may give the button that stands in Get's place
+ *   node(items, {act})  the hero of *items*, in their own order, or null for none: any title ref
+ *                will do, and act(item, title) may give the button that stands in Get's place
  *   stop(root)   the heroes in *root*, about to be taken off the page, stop listening
  *   parts        its buttons and links, for Recommended's row of top picks (watch/top-picks.js)
  *
@@ -23,9 +22,7 @@
   var icon = window.MM.dom.icon;
   var safePath = core.safePath;
 
-  var PICK_RE = /^(rec|pick)-[0-9]{1,10}$/;
   var REF_RE = /^(movie|show)-[0-9]{1,18}$|^tmdb-(movie|tv)-[0-9]{1,10}$|^(rec|pick)-[0-9]{1,10}$/;
-  var YOUTUBE_KEY_RE = /^[A-Za-z0-9_-]{11}$/;
   var TMDB_RE = /^tmdb-(movie|tv)-[0-9]{1,10}$/;
   var PREVIEW_URL = '/api/watch/preview/';
   var MOST = 5;
@@ -117,12 +114,7 @@
   var LOOKS = { play: 'watch-btn--play', get: 'btn--primary', off: 'btn--primary', way: 'watch-btn--grey', stuck: 'watch-btn--grey' };
   var DOWNLOADS = '/?dl=1';
 
-  function isAdmin() {
-    var node = document.getElementById('watch-page-data');
-    try { return !!JSON.parse(node ? node.textContent : '{}').is_admin; } catch (e) { return false; }
-  }
-
-  function standOf(d) { return d.now ? window.MM.title.words.stand(d, d.now, isAdmin()) : null; }
+  function standOf(d) { return d.now ? window.MM.title.words.stand(d, d.now, core.isAdmin()) : null; }
 
   /* *b* made to look and to say what *stand* does, in *text*; *own* and *inner* are the classes
      of the place it stands in. */
@@ -148,7 +140,7 @@
 
   /* The line under it, or null; *get*(seasons) is the press some lines offer. */
   function lineOf(d, cls, get) {
-    var line = d.now && window.MM.title.words.line(d, d.now, isAdmin());
+    var line = d.now && window.MM.title.words.line(d, d.now, core.isAdmin());
     if (!line) return null;
     var words = el('span', null, line.text);
     var link = line.link;
@@ -207,7 +199,7 @@
       // A 4xx but 429 is final: no try again, and a viewer is not told which service refused.
       var final = err.status >= 400 && err.status < 500 && err.status !== 429;
       var why = core.viewerRefusal(err) ||
-        (final && !isAdmin() && err.status !== 403 ? 'It can’t be added right now.' : MM.api.messageOf(err, final ? '' : 'Try again.'));
+        (final && !core.isAdmin() && err.status !== 403 ? 'It can’t be added right now.' : MM.api.messageOf(err, final ? '' : 'Try again.'));
       core.toast('Couldn’t add ' + d.title + '.' + (why ? ' ' + why : ''), { variant: 'error', duration: setup ? 10000 : 0 });
       return { asked: false };
     });
@@ -344,7 +336,7 @@
   /* ── The rest ── */
 
   function trailer(item, title) {
-    if (!YOUTUBE_KEY_RE.test(item.trailer_key || '') || !watch.detail) return null;
+    if (!core.trailerKey(item) || !watch.detail) return null;
     var b = button('btn btn--lg watch-btn--grey rec-spot__trailer', 'Trailer', 'i-film');
     b.addEventListener('click', function () {
       watch.detail.open(item.pick_ref, { origin: title, title: item.title, kind: item.kind,
@@ -485,18 +477,10 @@
   }
 
   function node(items, how) {
-    var refs = how ? REF_RE : PICK_RE;
     var list = (items || []).filter(function (item) {
-      return item && refs.test(item.pick_ref || '') && item.title;
+      return item && REF_RE.test(item.pick_ref || '') && item.title;
     }).slice(0, MOST);
     if (!list.length) return null;
-    // A new order on each load, so the same pick does not always lead. Others come best first.
-    for (var k = how ? 0 : list.length - 1; k > 0; k--) {
-      var j = Math.floor(Math.random() * (k + 1));
-      var swap = list[k];
-      list[k] = list[j];
-      list[j] = swap;
-    }
     var ids = 'rec-spot-' + (++made) + '-';
     var many = list.length > 1;
     var box = el('section', 'rec-spot' + (many ? ' rec-spot--deck' : ''));
@@ -506,7 +490,7 @@
     var parts = list.map(function (item, i) {
       var art = picture(item);
       arts.appendChild(art.node);
-      var s = slide(item, i, list.length, ids, how && how.act);
+      var s = slide(item, i, list.length, ids, how.act);
       s.node.id = ids + 'slide-' + i;
       slides.appendChild(s.node);
       return { item: item, art: art, slide: s };

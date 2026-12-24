@@ -53,6 +53,7 @@ STATES = (
     "picks",  # amy's own picks, some made since her last visit, and an older shared batch
     "picks_pool",  # ... and older ones, 44 in all over four batches: the row shows the newest 40
     "home",  # as picks, amy part way through films, some left long ago, an ask come in, two on their way
+    "home_next",  # as home, amy having watched a show's first episode, so its second is up next
     "taste",  # Claude keyed as in ai_anthropic; amy has a taste portrait and a note, bob none
     "taste_updating",  # ... and a new one of amy's being made from a note she just wrote
     "taste_held",  # ... and a note of amy's that waits for its update until the hour is up
@@ -88,6 +89,7 @@ _TABLES = (
     "kept_shows",
     "copy_checks",
     "watch_progress",
+    "watch_dismissed",
     "pruned_progress",
     "pruned_watches",
     "deleted_media",
@@ -865,6 +867,13 @@ def _asked_by_viewer(conn: sqlite3.Connection, world: World, title: str) -> None
     requested.record(conn, "bob", key.kind, key.tmdb_id, world.now())
 
 
+def _notice_key(title: str) -> str:
+    """The title of a download as an eviction notice stores it."""
+    from mediaman.domain.eviction.incoming import notice_key
+
+    return notice_key(_engine_key(title)[0])
+
+
 # --- the states -------------------------------------------------------------------------------
 
 
@@ -895,6 +904,7 @@ def _notice(
             detail,
             need=None if need_gb is None else int(need_gb * GB),
             for_title=for_title,
+            for_key=None if for_title is None else _notice_key(for_title),
             held=held,
             free=free,
         )
@@ -979,6 +989,7 @@ def _room_steps(world: World, first: int) -> list[Callable[[sqlite3.Connection],
                     f"for:{landing}",
                     need=max(int((gb - freed) * GB), 0),
                     for_title=landing,
+                    for_key=_notice_key(landing),
                 )
             title, n = lib.MAKING_ROOM[k]
             return f"evicted {title} · Season {n}"
@@ -1046,7 +1057,16 @@ def _stopped(conn: sqlite3.Connection, world: World) -> None:
         at=stopped_at.isoformat(),
         for_title=f"{title} · {_season_title(n)}",
         action="eviction_stopped",
-        held=json.dumps([{"title": landing, "kind": "waiting", "need": int(gb * GB)}]),
+        held=json.dumps(
+            [
+                {
+                    "title": landing,
+                    "key": _notice_key(landing),
+                    "kind": "waiting",
+                    "need": int(gb * GB),
+                }
+            ]
+        ),
         free=free[1],
         evicted_title=f"{title} · {_season_title(n)}",
     )
@@ -1067,6 +1087,7 @@ def _stopped(conn: sqlite3.Connection, world: World) -> None:
                 f"for:{landing}",
                 need=int(gb * GB) - size,
                 for_title=landing,
+                for_key=_notice_key(landing),
             )
         return f"{title} · Season {n} freed its space; making room again"
 
@@ -1189,15 +1210,7 @@ def _off(conn: sqlite3.Connection, world: World) -> None:
 
 
 def _setup_partial(conn: sqlite3.Connection, world: World) -> None:
-    """Plex and the libraries are saved; no download client, email or address is.
-
-    A new install, already checked at its first start, so it is not taken for an older one
-    that finished setup before it was saved as finished.
-    """
-    conn.execute(
-        "INSERT OR IGNORE INTO eviction_meta (key, value) VALUES ('setup_finished_checked', ?)",
-        (lib.NOW,),
-    )
+    """Plex and the libraries are saved; no download client, email or address is."""
     conn.execute("DELETE FROM settings WHERE key = 'setup_finished'")
     _set(conn, "setup_skipped", '["apps", "email"]')
 
@@ -1503,6 +1516,21 @@ def _found(*titles: str) -> list[dict[str, Any]]:
 
 def _style(key: str, name: str, *anchors: str) -> dict[str, Any]:
     return {"key": key, "name": name, "anchors": list(anchors), "found": _found(*anchors)}
+
+
+def _home_next(conn: sqlite3.Connection, world: World) -> None:
+    """amy's home, and she watched Signal Fires' first episode yesterday, so its second, not
+    started, is up next."""
+    _home(conn, world)
+    titles = keys()
+    _progress(
+        conn,
+        titles["Signal Fires · Season 1"] + "01",
+        titles["Signal Fires"],
+        "2026-12-11T22:00:00",
+        done=1,
+        watched=True,
+    )
 
 
 def _taste(conn: sqlite3.Connection, world: World) -> None:
@@ -1978,6 +2006,7 @@ _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
     "picks": _picks,
     "picks_pool": _picks_pool,
     "home": _home,
+    "home_next": _home_next,
     "taste": _taste,
     "taste_updating": _taste_updating,
     "taste_held": _taste_held,

@@ -29,7 +29,6 @@
  *   started(tv)   optional: a TV plays it, or the way {id, name}
  *   startWay(way) optional: plays it by a way of the browser's; a promise. Without it a way plays
  *                 it by itself, with no page to follow it
- *   title()       optional: the title's name, as a question about it says it
  *   here()        optional: bring it back to this device
  *   self()        optional: {name, icon, sub} of this device's row, which then comes last, below the
  *                 TVs; its sub is shown while something plays elsewhere. "Here" is then this device, so
@@ -1076,9 +1075,7 @@
       /* What else on the page ends with Escape may have taken the dialog's own. */
       if (e.key === 'Escape') {
         e.preventDefault();
-        // A question asked in the sheet is answered no, back to what asked it.
-        if (say && say.question) say.question.no();
-        else close();
+        close();
       }
     });
     node.addEventListener('close', closed);

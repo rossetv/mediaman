@@ -398,12 +398,15 @@ html.is-grid-moving .card-tool { pointer-events: none; }
 @keyframes bar-away { to { opacity: 0; } }
 @keyframes bar-end { from { transform: scaleX(var(--from)); } }
 
-/* A finger held on a poster opens its preview (watch/preview.js), not the phone's menu of the
-   link, a drag of its picture or a selection of its words. */
+/* A finger held on a poster, or on a card of Up next, opens its preview (watch/preview.js), not
+   the phone's menu of the link, a drag of its picture or a selection of its words. */
 @media (hover: none), (pointer: coarse) {
-  .watch-card__link { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
   .watch-card__link,
-  .watch-card__link img { -webkit-user-drag: none; }
+  .watch-lead__go { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+  .watch-card__link,
+  .watch-card__link img,
+  .watch-lead__go,
+  .watch-lead__go img { -webkit-user-drag: none; }
 }
 
 @media (forced-colors: active) {

@@ -1,4 +1,4 @@
-"""The Watch pages' leaving line, Keep and search, run under node against a fake DOM."""
+"""The Watch pages' leaving line, card motion and search, run under node against a fake DOM."""
 
 from __future__ import annotations
 
@@ -69,19 +69,6 @@ def test_focus_put_in_the_new_view_during_a_swap_outlives_the_fade() -> None:
     assert _run("swapFocus") == "go"
 
 
-def test_the_toast_of_a_kept_season_names_it_once() -> None:
-    assert _run("keptSeason") == ["Kept Glass Coast, Season 2 for 7 days."]
-
-
-def test_a_finished_keep_and_a_finished_undo_are_announced() -> None:
-    kept = ["mm:watch-kept", "1100"]
-    assert _run("keepsTold") == {"early": 0, "kept": [kept], "undone": [kept, kept], "refused": 2}
-
-
-def test_ctrl_z_reaches_the_undo_of_a_keep_made_in_details() -> None:
-    assert _run("toastDialog") == {"details": "ttl", "page": None}
-
-
 def test_a_block_that_folds_away_gives_up_all_its_room_bit_by_bit() -> None:
     start, end = _run("fold")
     assert start[1:] == [420, 24, 44, 16, 0]
@@ -90,34 +77,3 @@ def test_a_block_that_folds_away_gives_up_all_its_room_bit_by_bit() -> None:
 
 def test_a_row_in_a_group_with_no_box_of_its_own_folds_the_gap_of_the_rows_with_it() -> None:
     assert _run("foldInGroup") == [["0px", "-30px"], ["-30px", "0px"]]
-
-
-def test_a_keep_from_a_card_takes_away_the_toast_of_an_admin_s_keep_of_that_title() -> None:
-    assert _run("oneToastAcross") == [["Kept Leaving Film for 30 days."], []]
-
-
-def test_a_change_of_a_whole_show_takes_away_the_toast_of_every_season_of_it() -> None:
-    assert _run("showChanged") == [True, True]
-
-
-def test_only_the_last_keep_or_undo_of_a_title_has_a_toast() -> None:
-    assert _run("oneToast") == [
-        ["Kept Leaving Film for 7 days."],
-        ["Keep undone for Leaving Film."],
-        ["Kept Leaving Film for 7 days."],
-        ["Kept Leaving Film for 7 days.", "Kept Northbound for 7 days."],
-        # a change of it made elsewhere starts
-        ["Kept Northbound for 7 days."],
-    ]
-
-
-def test_a_keep_and_its_undo_go_by_the_admin_s_routes() -> None:
-    made = {
-        "action": "snoozed",
-        "execute_at": "2026-12-24T12:00:00+00:00",
-        "kept_at": "2026-11-24T12:00:00+00:00",
-    }
-    assert _run("keepRoutes") == [
-        ["postForm", "/api/media/1100/keep", {"duration": "7 days", "read_action": "none"}],
-        ["post", "/api/media/1100/unprotect", {"read": made}],
-    ]

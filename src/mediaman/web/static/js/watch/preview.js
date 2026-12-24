@@ -2,14 +2,16 @@
  * title. It works from what every poster card carries
  * (.watch-card__link, data-title-ref or a Continue watching card's
  * data-dismiss-ref), so a row or grid that draws cards needs nothing more; a downloading
- * card (.dw__link) opens one the same way.
- * A finger held still on a poster opens it too, as wide as a phone allows; it stays once the
+ * card (.dw__link) opens one the same way, and so does a card at the lead's foot
+ * (.watch-lead__go). One of those that plays (data-play) shows the title itself from the
+ * saved place (watch/hover-play.js), where the others show a trailer.
+ * A finger held still on a card opens it too, as wide as a phone allows; it stays once the
  * finger lifts, and a tap outside it, a scroll or Escape closes it. A keyboard or a screen
  * reader has what is in it from the card and the title detail. Find more like this is in the
  * detail alone, which a Continue watching card, as it plays, does not open.
  * A scroll down over it opens it into the title's page, which follows the hand.
  * Needs watch/core.js, watch/keep.js, watch/card-tools.js, watch/marks.js, watch/spotlight.js (whose
- * Get button it draws), watch/detail.js, watch/carry.js and ratings.js.
+ * Get button it draws), watch/detail.js, watch/carry.js, watch/hover-play.js and ratings.js.
  */
 (function () {
   'use strict';
@@ -22,12 +24,12 @@
   var icon = window.MM.dom.icon;
   var safePath = core.safePath;
 
-  var LINK = '.watch-card__link, .dw__link';
+  var LINK = '.watch-card__link, .dw__link, .watch-lead__go'; // what a mouse rests on and a finger holds
+  var PICTURE = '.watch-card__poster, .watch-lead__pic';
+  var PLAYS = 'a[href^="/watch/play/"], [data-play-on]';
   var REF_RE = /^[a-z]+(-[a-z]+)?-[0-9]{1,18}$/;
   var PICK_RE = /^(rec|pick)-[0-9]{1,10}$/;
   var LIBRARY_RE = /^(?:movie|show)-([0-9]+)$/;
-  var YOUTUBE_KEY_RE = /^[A-Za-z0-9_-]{11}$/;
-  var TRAILER_ORIGIN = 'https://www.youtube-nocookie.com';
   var TRAILERS_OFF = 'mm.watch.hover-trailers';
   var SCROLLED = 'mm.watch.preview-scrolled'; // one was scrolled open, so the hint is not needed
 
@@ -42,6 +44,7 @@
   var TRAILER_AFTER_MS = 1200;
   var TRAILER_STUCK_MS = 4000; // without its player moving on
   var LISTEN_MS = 250;
+  var FADE_MS = 100;        // the stream's picture gives way to the still (_watch_preview.css)
   var HOLD_MS = 1500;       // how long the detail keeps the preview's picture, at most
   var FAILED_FOR_MS = 60000;
   var KEPT_FOR_MS = 300000; // what a title says of its progress and download goes stale
@@ -76,6 +79,7 @@
   var badTrailers = new Map();
   var carried = null;  // the preview on its way to its title's page, or back: { p, motion, stage }
   var held = null;     // the one whose picture stays over the page it became
+  var shown = [];      // every one on the page, those fading or handed over with it
   var swallow = false; // the click of a press that hurried it
   var telling = false; // this preview is saying that its title was asked for
   var stream = null;   // the scroll under way: see ownerOf
@@ -106,10 +110,10 @@
 
   /* What it grows out of: a downloading card's link is its picture, whole. */
   function posterOf(link) {
-    return link.querySelector('.watch-card__poster') || (link.classList.contains('dw__link') ? link : null);
+    return link.querySelector(PICTURE) || (link.classList.contains('dw__link') ? link : null);
   }
 
-  function onPicture(link, target) { return link === posterOf(link) || !!target.closest('.watch-card__poster'); }
+  function onPicture(link, target) { return link === posterOf(link) || !!target.closest(PICTURE); }
 
   /* A card of Recommended's top row, which grows into a preview of its own (watch/top-picks.js). */
   function ownPreview(link) { return !!link.closest('.rec-top__card'); }
@@ -139,17 +143,23 @@
     var bar = poster.querySelector('progress');
     var img = poster.querySelector('img');
     var ref = refOf(link);
-    var sub = textOf(link, '.watch-card__sub');
+    var sub = textOf(link, '.watch-card__sub, .watch-lead__text span');
     var season = /^(?:Season (\d+)$|S(\d+) · E)/.exec(sub);
+    var src = img && !img.hasAttribute('data-broken') ? img.getAttribute('src') : '';
+    // The picture of a card at the lead's foot is a wide one: the title's poster is its own.
+    var library = link.classList.contains('watch-lead__go') && LIBRARY_RE.exec(ref);
+    var stream = link.getAttribute('data-play') || '';
     return {
       ref: ref,
-      title: textOf(link, '.watch-card__title, .dw__title'),
+      title: textOf(link, '.watch-card__title, .dw__title, .watch-lead__text b'),
       href: link.getAttribute('href'),
-      plays: !link.hasAttribute('data-title-ref'), // Continue watching: the card is a play link
+      stream: stream, // what its preview plays
+      plays: !!stream || !link.hasAttribute('data-title-ref'), // the card is a play link
       sub: sub,
       season: season ? Number(season[1] || season[2]) : null,
       pct: bar ? bar.value : 0,
-      poster: img && !img.hasAttribute('data-broken') ? img.getAttribute('src') : '',
+      poster: src,
+      upright: library ? '/api/poster/' + library[1] : src,
       pick: pickOf(link),
       why: link.getAttribute('data-ai-why') || link.getAttribute('data-why') || '', // what the AI said of it, where a search's AI picked it
       // Why Watch next shows it, where that is not the AI: its words and icon.
@@ -295,7 +305,7 @@
       armed = null;
       if (open(link, data, finger)) return;
       if (!data) forget();
-      if (finger) link.click();
+      if (finger) tapped(link);
     }
     waitTimer = setTimeout(function () { go(null); }, WAIT_MS);
     ask(askedOf(link)).then(function (data) {
@@ -305,9 +315,16 @@
       // It stays a lifted card, as if it had never been rested on.
       if (armed === link) {
         disarm();
-        if (finger) link.click();
+        if (finger) tapped(link);
       } else if (live && live.link === link && !live.data) close(live);
     });
+  }
+
+  /* What a tap on *link* does. A card of Up next asks its click whose it was (watch/lead.js),
+     and follows any other to the player. */
+  function tapped(link) {
+    if (link.classList.contains('watch-lead__go')) link.dispatchEvent(new PointerEvent('click', { bubbles: true, cancelable: true, pointerType: 'touch' }));
+    else link.click();
   }
 
   /* ── Opening ── */
@@ -358,7 +375,7 @@
     picture.setAttribute('draggable', 'false');
     if (p.card.poster) picture.appendChild(image('pv__still', p.card.poster));
     // Its card's stand-in, until a wide picture comes.
-    var box = link.querySelector('.watch-card__poster[data-tint]');
+    var box = link.querySelector('.watch-card__poster[data-tint], .watch-lead__pic[data-tint]');
     if (box && !p.card.poster) {
       ['data-tint', 'data-tv'].forEach(function (name) { if (box.hasAttribute(name)) picture.setAttribute(name, box.getAttribute(name)); });
       picture.setAttribute('data-noart', '');
@@ -441,7 +458,9 @@
     var box = room();
     var w = finger ? Math.min(FINGER_W, box.right - box.left) : width();
     var r = posterOf(link).getBoundingClientRect();
-    if (!halfShown(r, box) || w > box.right - box.left) return false;
+    // A finger held on an Up next card meant it, and on a phone the row's next card is mostly off its side.
+    var meant = finger && link.classList.contains('watch-lead__go');
+    if ((!meant && !halfShown(r, box)) || w > box.right - box.left) return false;
     var p = layer(link, w, finger);
     content(p, data);
     layerNode.appendChild(p.n);
@@ -457,6 +476,7 @@
     p.shell.style.height = p.h + 'px'; // what arrives later never moves it
     fold(p);
     link.classList.add('is-previewed');
+    shown.push(p);
     setLive(p);
     // Back closes what a finger opened.
     if (finger && watch.address) watch.address.push('preview', watch.address.url({}));
@@ -483,11 +503,13 @@
 
   function unfold(p) {
     p.closing = false;
+    p.spent = false; // its stream failed, or gave way to a full play: not begun again by itself
     p.n.classList.add('is-open');
     later(p, growMs(), function () {
       p.n.classList.add('is-settled');
       p.settledAt = now();
       askFilm(p);
+      if (p.card.stream) planTrailer(p);
     });
   }
 
@@ -539,6 +561,7 @@
     closeMenus(p);
     clearTimeout(p.trailerTimer);
     tell(p, 'mute');
+    if (p.player) p.trailerTimer = setTimeout(function () { stopTrailer(p); }, FADE_MS);
     p.n.classList.remove('is-playing', 'is-settled');
     p.link.classList.remove('is-previewed');
     if (how === 'cut') {
@@ -563,6 +586,7 @@
     stopTrailer(p);
     if (p.rating) p.rating.destroy();
     p.n.remove();
+    shown = shown.filter(function (q) { return q !== p; });
   }
 
   /* Back on the card before it has folded up: it opens again from where it is. */
@@ -651,7 +675,7 @@
   function where(p, d) {
     var line = el('div', 'pv__meta');
     var left = '';
-    if (p.card.plays) left = p.card.sub.replace(/^(Movie|TV) · /, '').replace(/ · ([^·]* left)$/, ', $1');
+    if (p.card.plays) left = p.card.sub.replace(/^(Movie|TV)( · |$)/, '').replace(/ · ([^·]* left)$/, ', $1');
     else if (d.play && d.play.minutes_left) left = dur(d.play.minutes_left) + ' left';
     else if (d.play) left = d.play.label.replace(/^\S+ ?/, ''); // "Resume S2 · E4"
     addPart(line, 'pv__grow', [left, (d.genres || []).slice(0, 3).join(', ')].filter(Boolean).join(' · '));
@@ -789,7 +813,7 @@
       p.actions.appendChild(p.playOn);
     }
     p.trailerButton = null;
-    if (d && trailerKey(d)) {
+    if (p.card.stream ? watch.hoverPlay.can() : d && core.trailerKey(d)) {
       p.trailerButton = p.actions.appendChild(round('', 'i-film'));
       p.trailerButton.classList.add('pv__trailerbtn');
       p.trailerButton.addEventListener('click', function () { pressTrailer(p); });
@@ -1115,13 +1139,18 @@
 
   function seen(p) { return !!posterOf(p.link).querySelector('.watch-badge--watched'); }
 
+  /* The title a Dismiss on this card takes out of Up next, or null. */
+  function dismissOf(card) {
+    return card && (card.getAttribute('data-dismiss-ref') || card.getAttribute('data-lead-dismiss'));
+  }
+
   function fillMenu() {
     menuNode.textContent = '';
     if (!live) return;
     var card = cardOf(live.link);
     menuNode.setAttribute('aria-label', 'More for ' + live.card.title);
     if (watch.marks && watch.marks.likeRef(live.card.ref, live.link)) item('like', 'i-sparkles', 'Find more like this');
-    if (card && card.hasAttribute('data-dismiss-ref')) item('dismiss', 'i-xmark', 'Dismiss');
+    if (dismissOf(card)) item('dismiss', 'i-xmark', 'Dismiss');
     item('details', 'i-circle-info', 'Details');
     menuNode.appendChild(el('hr', 'pv-menu__line'));
     var trailers = item('trailers', 'i-check', 'Play trailers on hover');
@@ -1151,11 +1180,15 @@
       if (on) planTrailer(p);
       else stopTrailer(p);
     } else if (act === 'dismiss') {
-      close(p);
-      press({ 'data-watch-dismiss': card.getAttribute('data-dismiss-ref'), 'data-mark-name': p.card.title });
+      var upNext = card.hasAttribute('data-lead-dismiss');
+      // An Up next card goes at once, which would leave it nothing to fold back into.
+      close(p, upNext ? 'fade' : undefined);
+      var said = { 'data-watch-dismiss': dismissOf(card), 'data-mark-name': p.card.title };
+      if (upNext) said['data-up-next'] = '';
+      press(said);
     } else if (act === 'like') {
       close(p);
-      watch.search.like(watch.marks.likeRef(p.card.ref, p.link), p.card.title, p.card.poster);
+      watch.search.like(watch.marks.likeRef(p.card.ref, p.link), p.card.title, p.card.upright);
     } else if (act === 'details') {
       openDetail(p);
     }
@@ -1189,34 +1222,63 @@
 
   /* ── Trailer ──
      YouTube's own player, muted, only once the preview has been looked at. Nothing
-     lies over it: the player fades in over the art once it says it plays. */
-
-  function trailerKey(d) {
-    return d.trailer_key && YOUTUBE_KEY_RE.test(d.trailer_key) ? d.trailer_key : null;
-  }
+     lies over it: the player fades in over the art once it says it plays. A card
+     that plays has its title's own stream in the trailer's place. */
 
   function planTrailer(p) {
     clearTimeout(p.trailerTimer);
-    // A finger's has its still until the trailer is asked for.
-    if (p.finger || !p.data || !trailerKey(p.data) || !trailersOn() || badTrailers.has(p.card.ref) || core.reduceMotion() || saving()) return;
+    // A finger's has its still until the trailer is asked for; a title of its own plays by itself.
+    if ((p.finger && !p.card.stream) || !trailersOn() || core.reduceMotion() || saving()) return;
+    if (p.card.stream) {
+      // Once it stands grown, so that a mouse passing along the row begins none.
+      if (p.settledAt && !p.spent && watch.hoverPlay.can()) startTrailer(p);
+      return;
+    }
+    if (!p.data || !core.trailerKey(p.data) || badTrailers.has(p.card.ref)) return;
     p.trailerTimer = setTimeout(function () { if (live === p && !carried) startTrailer(p); }, TRAILER_AFTER_MS);
   }
 
   function saving() { return !!(window.navigator.connection && window.navigator.connection.saveData); }
 
-  function say(frame, message) {
-    if (frame.contentWindow) frame.contentWindow.postMessage(JSON.stringify(message), TRAILER_ORIGIN);
+  function tell(p, func) {
+    if (p.player) p.player.mute(func === 'mute');
+    else if (p.frame) core.tellTrailer(p.frame, { event: 'command', func: func, args: [] });
   }
 
-  function tell(p, func) {
-    if (p.frame) say(p.frame, { event: 'command', func: func, args: [] });
+  function startStream(p) {
+    p.muted = true;
+    p.player = watch.hoverPlay.start(p.media, {
+      href: p.card.stream,
+      cls: 'pv__frame',
+      onPlaying: function () {
+        if (p.closing) return;
+        p.n.classList.add('is-playing');
+        faceTrailer(p);
+      },
+      onGone: function () {
+        p.player = null;
+        p.spent = true;
+        p.n.classList.remove('is-playing');
+        // hls.js, come since the button was made, may say it cannot play here.
+        if (p.trailerButton && !watch.hoverPlay.can()) {
+          p.trailerButton.remove();
+          p.trailerButton = null;
+        }
+        faceTrailer(p);
+        if (held === p) melt();
+      }
+    });
   }
 
   function startTrailer(p) {
-    if (p.frame) return;
+    if (p.frame || p.player) return;
     clearTimeout(p.trailerTimer);
+    if (p.card.stream) {
+      startStream(p);
+      return;
+    }
     var frame = p.frame = el('iframe', 'pv__frame');
-    frame.setAttribute('src', TRAILER_ORIGIN + '/embed/' + trailerKey(p.data) +
+    frame.setAttribute('src', core.TRAILER_ORIGIN + '/embed/' + core.trailerKey(p.data) +
       '?autoplay=1&mute=1&playsinline=1&controls=0&rel=0&enablejsapi=1&origin=' + encodeURIComponent(window.location.origin));
     frame.setAttribute('title', 'Trailer: ' + p.card.title);
     frame.setAttribute('tabindex', '-1');
@@ -1226,8 +1288,8 @@
     // YouTube's player reports its state only to a page that has asked, and only once it listens.
     frame.addEventListener('load', function () {
       if (p.frame !== frame) return;
-      p.listen = setInterval(function () { say(frame, { event: 'listening' }); }, LISTEN_MS);
-      say(frame, { event: 'listening' });
+      p.listen = setInterval(function () { core.tellTrailer(frame, { event: 'listening' }); }, LISTEN_MS);
+      core.tellTrailer(frame, { event: 'listening' });
     });
     p.state = null;
     waitForTrailer(p);
@@ -1245,9 +1307,13 @@
     clearTimeout(p.stuck);
     clearInterval(p.listen);
     p.listen = null;
-    if (!p.frame) return;
-    p.frame.remove();
-    p.frame = null;
+    if (p.player) {
+      p.player.stop();
+      p.player = null;
+    } else if (p.frame) {
+      p.frame.remove();
+      p.frame = null;
+    } else return;
     p.n.classList.remove('is-playing');
     faceTrailer(p);
   }
@@ -1259,26 +1325,29 @@
   }
 
   function pressTrailer(p) {
-    if (!p.frame) {
-      startTrailer(p);
-      return;
+    // A stream can be seconds in coming: the button says so until it plays or fails.
+    p.awaited = !!p.card.stream;
+    if (!p.frame && !p.player) startTrailer(p);
+    else if (p.n.classList.contains('is-playing')) {
+      p.muted = !p.muted;
+      tell(p, p.muted ? 'mute' : 'unMute');
     }
-    if (!p.n.classList.contains('is-playing')) return;
-    p.muted = !p.muted;
-    tell(p, p.muted ? 'mute' : 'unMute');
     faceTrailer(p);
   }
 
   function faceTrailer(p) {
     if (!p.trailerButton) return;
     var playing = p.n.classList.contains('is-playing');
+    if (playing || !p.player) p.awaited = false;
+    if (p.awaited) p.trailerButton.setAttribute('aria-busy', 'true');
+    else p.trailerButton.removeAttribute('aria-busy');
     window.MM.dom.setIcon(p.trailerButton.querySelector('svg'), !playing ? 'i-film' : p.muted ? 'i-volume-xmark' : 'i-volume-high');
-    name(p.trailerButton, !playing ? 'Play trailer' : p.muted ? 'Turn sound on' : 'Turn sound off');
+    name(p.trailerButton, !playing ? p.card.stream ? 'Play preview' : 'Play trailer' : p.muted ? 'Turn sound on' : 'Turn sound off');
   }
 
   window.addEventListener('message', function (e) {
     var p = live || held;
-    if (!p || !p.frame || e.source !== p.frame.contentWindow || e.origin !== TRAILER_ORIGIN) return;
+    if (!p || !p.frame || e.source !== p.frame.contentWindow || e.origin !== core.TRAILER_ORIGIN) return;
     var m;
     try { m = JSON.parse(e.data); } catch (err) { return; }
     if (!m) return;
@@ -1473,7 +1542,7 @@
         s.owner = 'row';
         return;
       }
-      if (plain() || detailOpen()) {
+      if (core.plain() || detailOpen()) {
         // Nothing moves to show it is under way: a notch, its own scroll, is enough. A card of the open detail leads on within it.
         if (s.sum < watch.carry.OPENS && !s.notches) return;
         openPlainly(s);
@@ -1497,9 +1566,6 @@
   }
 
   /* It opens without following the hand: what it would follow with is asked not to move, or is not drawn. */
-  function plain() {
-    return core.reduceMotion() || window.matchMedia('(forced-colors: active)').matches || window.innerWidth < 700 || window.innerHeight <= 500;
-  }
 
   /* What is left of the push that opened the page stops at its top. A fresh one, or a finger that
      does not slow down, reads on: a momentum loses a third of its speed every 130 ms. Neither is
@@ -1646,7 +1712,7 @@
     var tmdb = cardOf(p.link).getAttribute('data-tmdb-ref');
     var drawn = watch.detail.draw(p.card.ref, {
       origin: p.link, title: p.card.title, kind: p.link.getAttribute('data-kind'), pick: p.card.pick, why: p.card.why,
-      preview: p.data, poster: p.card.poster, noWide: !!p.media.querySelector('.pv__standin'), watched: seen(p), tmdbRef: tmdb || p.card.ref
+      preview: p.data, poster: p.card.upright, noWide: !!p.media.querySelector('.pv__standin'), watched: seen(p), tmdbRef: tmdb || p.card.ref
     });
     if (!drawn) return false;
     clearTimeout(closeTimer);
@@ -1717,20 +1783,20 @@
   }
 
   /* What it shows lies on under the page's words: a trailer that plays until the person goes on,
-     a picture until the page's own has come. */
+     a picture, or the title's own stream, until the page's own has come. */
   function keepOver(p, foot) {
     held = p;
     p.n.classList.add('is-held');
     page().style.setProperty('--ttl-hero', foot - 1 + 'px');
     page().classList.add('is-film');
-    p.heldTimer = setTimeout(function () { if (!playing(p)) melt(); }, HOLD_MS);
-    p.whenShown = function () { if (held === p && !playing(p)) melt(); };
+    p.heldTimer = setTimeout(function () { if (!staysOn(p)) melt(); }, HOLD_MS);
+    p.whenShown = function () { if (held === p && !staysOn(p)) melt(); };
     // One already there comes over it as it does once it loads, from where it is not yet drawn.
     if (page().querySelector('.ttl__art.is-loaded, .ttl__fill.is-loaded')) window.requestAnimationFrame(function () { window.requestAnimationFrame(p.whenShown); });
     else page().querySelector('.ttl__hero').addEventListener('load', p.whenShown, true);
   }
 
-  function playing(p) { return p.n.classList.contains('is-playing'); }
+  function staysOn(p) { return !p.player && p.n.classList.contains('is-playing'); }
 
   /* The page's own picture comes over it. */
   function melt() {
@@ -1816,13 +1882,16 @@
     fadeLive();
     letGo();
   });
+  /* A finger's preview goes to the player by a step back in the history: that step closes nothing. */
+  function handingOn() { return !!live && live.finger && !!live.frozen; }
+
   window.addEventListener('popstate', function () {
     // Back from a finger's preview: the address closes it, back into its card.
     if (live && live.finger && !carried && watch.address && watch.address.value('preview') !== null) {
       letTouchGo();
       disarm();
       letGo();
-    } else viewChanged();
+    } else if (!handingOn()) viewChanged();
     core.toArray(document.querySelectorAll('.pv__held')).forEach(function (n) { n.remove(); });
   });
   document.addEventListener('input', function (e) {
@@ -1838,7 +1907,28 @@
     disarm();
     if (live) close(live, 'cut');
     letGo();
+    // One folding, fading or handed over has its stream until its timers run, which a page left may never do.
+    shown.forEach(function (p) { if (p.player) remove(p); });
   }
+
+  /* A full play begun from the page ends the preview's stream at once, not only as the page is
+     left. Where this page goes to the player, the picture stands as it is until it has gone. */
+  function playBegun(e) {
+    if (e.button === 2 || !e.target.closest || !e.target.closest(PLAYS)) return;
+    var leaves = !e.button && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && !!e.target.closest('a[href^="/watch/play/"]');
+    // Held back, it goes nowhere: what goes instead is a press of its own.
+    if (leaves && e.defaultPrevented) return;
+    shown.forEach(function (p) {
+      if (!p.card.stream) return;
+      p.spent = true;
+      if (leaves && p.player) {
+        p.player.freeze();
+        p.frozen = true;
+      } else stopTrailer(p);
+    });
+  }
+  document.addEventListener('click', playBegun);
+  document.addEventListener('auxclick', playBegun);
 
   /* Esc is the preview's before the search box's, the grid's or the panel's under it, but not
      before that of a menu or a dialog over it, nor one a layer over it has already taken. */
@@ -1944,7 +2034,7 @@
       // Forward to a preview that is gone: on through.
       open: function () { if (!live) watch.address.back('preview'); },
       close: function () {
-        if (live && live.finger) close(live);
+        if (live && live.finger && !handingOn()) close(live);
         return true; // the page stays where the person left it
       }
     });

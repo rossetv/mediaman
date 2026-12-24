@@ -28,12 +28,7 @@
   var DURATIONS = [['7 days', 'Keep 7 days'], ['30 days', 'Keep 30 days'], ['90 days', 'Keep 90 days'], ['forever', 'Keep forever']];
   var WORKING = { keep: 'Keeping…', show: 'Keeping…', unkeep: 'Removing…', 'delete': 'Deleting…' };
 
-  function pageData() {
-    var island = core.byId('watch-page-data');
-    try { return JSON.parse(island ? island.textContent : '{}') || {}; } catch (e) { return {}; }
-  }
-
-  var data = pageData();
+  var data = core.pageData();
   var isAdmin = data.is_admin === true;
 
   /* ── Cards ── */

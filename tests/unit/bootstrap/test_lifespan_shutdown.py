@@ -73,8 +73,8 @@ def test_startup_caps_the_threads_sync_routes_may_use_at_once(monkeypatch):
     assert seen == [40]
 
 
-def test_shutdown_saves_the_places_then_stops_the_reaper_then_every_live_stream(monkeypatch):
-    from mediaman.domain.library.metadata import plex_stream
+def test_shutdown_saves_the_places_then_stops_each_reaper_before_ending_its_streams(monkeypatch):
+    from mediaman.domain.library.metadata import plex_hover, plex_stream
 
     order: list[str] = []
     manager = SimpleNamespace(
@@ -82,17 +82,33 @@ def test_shutdown_saves_the_places_then_stops_the_reaper_then_every_live_stream(
         tidy_orphans=lambda: 0,
         stop_all=lambda: order.append("streams stopped"),
     )
-    monkeypatch.setattr(plex_stream, "init_stream_manager", lambda *a, **k: manager)
-    monkeypatch.setattr(app_factory, "_tidy_stream_orphans", lambda tidy: None)
-    monkeypatch.setattr(
-        app_factory, "_start_stream_reaper", lambda reap, interval: lambda: order.append("reaper")
+    hovers = SimpleNamespace(
+        reap=lambda: 0,
+        close=lambda: order.append("hovers ended"),
+        wait=lambda budget: order.append("hover stops waited for"),
     )
+    monkeypatch.setattr(plex_stream, "init_stream_manager", lambda *a, **k: manager)
+    monkeypatch.setattr(plex_hover, "init_hover_streams", lambda manager: hovers)
+    monkeypatch.setattr(app_factory, "_tidy_stream_orphans", lambda tidy: None)
 
+    def start_reaper(reap, interval):
+        name = "hover reaper" if reap is hovers.reap else "stream reaper"
+        return lambda: order.append(name)
+
+    monkeypatch.setattr(app_factory, "_start_stream_reaper", start_reaper)
     monkeypatch.setattr(tv, "save_places", lambda: order.append("places"))
 
     app_factory._start_watch_streams("k")()
 
-    assert order == ["places", "reaper", "streams stopped"]
+    # The waiting comes last, so that a slow Plex does not put off ending the streams.
+    assert order == [
+        "places",
+        "stream reaper",
+        "hover reaper",
+        "hovers ended",
+        "streams stopped",
+        "hover stops waited for",
+    ]
 
 
 def test_the_stream_manager_saves_a_tv_s_place_as_a_page_s_save_does(monkeypatch):

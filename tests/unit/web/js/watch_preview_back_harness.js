@@ -31,11 +31,17 @@ function card(id, ref) {
     ['div', { class: 'card-tools' }, ['button', { class: 'card-tool' }]]];
 }
 
+/* A card of Up next, which plays its title. */
+const UP_NEXT = ['article', { class: 'watch-card', id: 'next' },
+  ['a', { class: 'watch-lead__go', href: '/watch/play/1?from=/', 'data-play': '/watch/play/1?from=/', 'data-title-ref': 'movie-3', 'data-kind': 'movie' },
+    ['span', { class: 'watch-lead__pic' }, ['img', { src: '/api/poster/1' }]],
+    ['span', { class: 'watch-lead__text' }, ['b', {}, 'Fieldwork'], ['span', {}, 'Movie']]]];
+
 /* A phone's page at rest. *opts*: width, height, motionThrows, fail (the reply fails). */
 function load(opts = {}) {
   const doc = makeDocument();
   doc.createElement = ((make) => (tag) => { const n = make(tag); n.style.setProperty = (name, value) => { n.style[name] = value; }; return n; })(doc.createElement);
-  doc.body.appendChild(build(doc, ['div', { id: 'watch-page' }, ['div', { class: 'watch-row__scroll' }, card('film', 'movie-1'), card('other', 'movie-2')], ['p', { id: 'elsewhere' }, 'Words']]));
+  doc.body.appendChild(build(doc, ['div', { id: 'watch-page' }, ['div', { class: 'watch-row__scroll' }, card('film', 'movie-1'), card('other', 'movie-2'), UP_NEXT], ['p', { id: 'elsewhere' }, 'Words']]));
   const ttl = doc.body.appendChild(build(doc, ['div', { id: 'ttl', hidden: '' }, ['div', { class: 'ttl__hero' }]]));
   ttl.style.removeProperty = () => {};
   doc.documentElement.clientWidth = opts.width || 390;
@@ -105,7 +111,17 @@ function load(opts = {}) {
         },
       },
     },
-    MMWatch: {},
+    MMWatch: {
+      // The small player, as far as the preview knows it.
+      hoverPlay: {
+        can: () => true,
+        start(media, o) {
+          const video = media.appendChild(doc.createElement('video'));
+          o.onPlaying();
+          return { mute() {}, freeze() {}, stop: () => video.remove() };
+        },
+      },
+    },
   };
   ctx.window = ctx;
   vm.createContext(ctx);
@@ -219,6 +235,22 @@ const scenarios = {
     h.tap(h.pv().querySelector('.watch-btn--play'));
     await h.pass(600);
     return { entries: h.tab.entries.map((e) => e.url), index: h.tab.index };
+  },
+  /* A tap on a playing card of Up next, the player's page not yet come. */
+  async toThePlayerPlaying() {
+    const out = {};
+    for (const [name, part] of [['resume', '.watch-btn--play'], ['picture', '.pv__picture']]) {
+      const h = load();
+      const pic = h.doc.querySelector('#next .watch-lead__pic');
+      h.down(pic);
+      await h.pass(1500);
+      h.up(pic);
+      h.tap(pic); // the lift.s own click, which opens nothing
+      h.tap(h.pv().querySelector(part));
+      await h.pass(600);
+      out[name] = [h.tab.entries[h.tab.index].url.split('?')[0], !!h.pv(), h.doc.querySelectorAll('.pv video').length];
+    }
+    return out;
   },
   async tapOutside() {
     const h = load();

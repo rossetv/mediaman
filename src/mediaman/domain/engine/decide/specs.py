@@ -196,8 +196,7 @@ def _identity(candidate: Candidate, ctx: TitleContext) -> Refusal | None:
         return Refusal(_PROFILE, "it is another title", Reason.WRONG_TITLE)
     # How long it runs may show that one that only starts with the other's title is this one.
     whose = candidate.whose
-    said = whose.sign and chosen(candidate, ctx)  # a person knows better than a guide
-    if (other := whose.other) and ctx.show and not whose.loose and not said:
+    if (other := whose.other) and ctx.show and not whose.loose:
         return Refusal(_PROFILE, f"it is {other.label}, not {ctx.show.label}", Reason.WRONG_TITLE)
     if ctx.unit.kind == "movie":
         return None
@@ -221,31 +220,23 @@ def by_id_alone(candidate: Candidate, ctx: TitleContext) -> bool:
     )
 
 
-def chosen(candidate: Candidate, ctx: TitleContext) -> bool:
-    """Whether a person said that this very release is the title's."""
-    if not ctx.chosen:
-        return False
-    return any((c.indexer_id, c.guid) in ctx.chosen for c in (candidate, *candidate.fallbacks))
-
-
 def unsure(candidate: Candidate, ctx: TitleContext) -> bool:
-    """Whether the release's name leaves open that it is another title's, and no person said that it
-    is not."""
-    return bool(doubt_of(candidate, ctx)) and not chosen(candidate, ctx)
+    """Whether the release's name leaves open that it is another title's."""
+    return bool(doubt_of(candidate, ctx))
 
 
 def says_not(candidate: Candidate, ctx: TitleContext) -> bool:
     """Whether the release's name does not say which of the titles of that name it is of, whatever
-    id it is tagged with, and no person did."""
+    id it is tagged with."""
     whose = candidate.whose
-    return bool(whose.among) and not whose.sign and not chosen(candidate, ctx)
+    return bool(whose.among) and not whose.sign
 
 
 def a_surer_may_come(candidate: Candidate, ctx: TitleContext) -> bool:
     """Whether another release may say what this one's name leaves open: its quality, or whose it
     is (``says_not``), of which none of a film says more than its year."""
     film = candidate.parsed.movie
-    if candidate.quality == UNKNOWN and not chosen(candidate, ctx):
+    if candidate.quality == UNKNOWN:
         return True  # one that states its quality
     return says_not(candidate, ctx) and not (film and film.year)
 
@@ -480,7 +471,7 @@ def _takes_unnamed(profile: QualityProfile) -> bool:
 
 def _unnamed_quality(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     """What a home that takes any quality still asks of a name that states none."""
-    if candidate.quality != UNKNOWN or not _takes_unnamed(ctx.merged) or chosen(candidate, ctx):
+    if candidate.quality != UNKNOWN or not _takes_unnamed(ctx.merged):
         return []
     posted = parse_iso_utc(candidate.published_at)
     early = posted and ctx.home_at and posted < ctx.home_at and not _reissued(ctx)
@@ -536,7 +527,7 @@ def _size(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     that side; ``QualityProfile.refusal`` holds the release to it."""
     per_minute = _mb_per_minute(candidate, ctx)
     bounds = _SIZE_BOUNDS.get(candidate.quality.resolution)
-    if per_minute is None or bounds is None or chosen(candidate, ctx):
+    if per_minute is None or bounds is None:
         return []
     low, high = bounds
     remux = candidate.quality.modifier is Modifier.REMUX
@@ -572,7 +563,7 @@ def awkward(candidate: Candidate, ctx: TitleContext) -> str:
 def _language(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     """A release holding neither the title's own language nor the one asked for is of no use."""
     languages = list(candidate.languages)
-    if ctx.merged.sound(languages, ctx.original_language) < 2 or chosen(candidate, ctx):
+    if ctx.merged.sound(languages, ctx.original_language) < 2:
         return []
     held = [(e.season, e.number) for e in ctx.episodes if e.id in candidate.episode_ids]
     # A pack's name carries no episode's title.
@@ -668,8 +659,6 @@ def _reissued(ctx: TitleContext) -> bool:
 def _too_early(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     """A post from before there could be any copy, or a name that says a source there cannot be
     yet."""
-    if chosen(candidate, ctx):
-        return []
     # A special's date is too often wrong to hold a post to it.
     dates = [e.aired_at for e in ctx.episodes if e.id in candidate.episode_ids and e.season]
     posted = parse_iso_utc(candidate.published_at)
@@ -720,7 +709,7 @@ def _upgrade(candidate: Candidate, ctx: TitleContext, *, every: bool) -> list[Re
         third=ctx.merged.is_third(list(candidate.languages), ctx.original_language),
         release_group=candidate.parsed.release_group,
     )
-    only_alone = "" if chosen(candidate, ctx) else awkward(candidate, ctx)
+    only_alone = awkward(candidate, ctx)
     found = (
         why
         for slot in _slots(candidate, ctx)
@@ -749,7 +738,7 @@ def _against_the_file(
 ) -> Iterator[tuple[Reason, str]]:
     """Why the release does not take the place of the file at *slot*, the weightiest first."""
     wrong_colours = ""
-    if picture(candidate, ctx) < 0 and not chosen(candidate, ctx):
+    if picture(candidate, ctx) < 0:
         wrong_colours = "it has Dolby Vision alone, wrong in colour on a screen without it"
     untold = "it may be a different film or show, and there would be no way to tell"
     current = ctx.standings.get(slot)

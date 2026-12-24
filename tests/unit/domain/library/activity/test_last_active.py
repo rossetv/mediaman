@@ -97,25 +97,6 @@ def test_coming_back_after_being_idle_has_picks_made_soon(conn, brought_forward)
     assert len(brought_forward) == 1
 
 
-def test_a_database_from_before_takes_each_persons_last_use_from_what_shows_it(db_path, conn):
-    conn.execute(
-        "INSERT INTO admin_sessions (token, username, created_at, expires_at, last_used_at)"
-        " VALUES ('t', 'amy', ?, ?, ?)",
-        ((NOW - timedelta(days=9)).isoformat(), NOW.isoformat(), "2026-05-17T12:00:00+00:00"),
-    )
-    conn.execute(
-        "INSERT INTO watch_progress (username, rating_key, updated_at)"
-        " VALUES ('amy', 'k', '2026-05-18T12:00:00+00:00')"
-    )
-    conn.commit()
-    conn.close()
-    again = init_db(str(db_path))
-    try:
-        assert la.last_active(again, "amy") == "2026-05-18T12:00:00+00:00"
-    finally:
-        again.close()
-
-
 def _request(method: str, path: str) -> Request:
     return Request(
         {

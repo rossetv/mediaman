@@ -376,14 +376,10 @@ def test_the_feed_brings_nothing_of_the_others(world, name):
     assert world.feed(name) == []
 
 
-def test_the_feed_brings_none_in_doubt_while_one_a_person_chose_waits(world):
+def test_the_feed_takes_a_release_matched_by_id_alone(world):
     world.tags = {"tvdbid": 7901}
     by_id_alone = f"BBC.{RIGHT_SILENT}"
     assert world.feed(by_id_alone) == [by_id_alone]
-    chosen = {"season": 1, "episodes": world.eps[:1], "copies": [(1, "another")]}
-    state._set_chosen(world.conn, "tv", world.old, [chosen])
-    world.conn.commit()
-    assert world.feed(by_id_alone) == [] and world.feed(RIGHT) == [RIGHT]
 
 
 def test_the_feed_still_brings_the_shows_own(world):
@@ -694,14 +690,14 @@ def test_a_file_of_two_episodes_replaces_only_the_files_it_was_weighed_against(w
 @pytest.mark.parametrize(
     ("release", "name", "how"),
     [
-        (SILENT, "old.mkv", namesakes.HAS_OWN),
+        (SILENT, "old.mkv", namesakes.WRONG),
         # The title it was filed with is this show's, whatever it is: that leaves a doubt.
-        (None, f"{FILED}.mkv", namesakes.RUNS),
-        (None, f"{YEAR_AFTER}.mkv", namesakes.HAS_OWN),
+        (None, f"{FILED}.mkv", namesakes.DOUBT),
+        (None, f"{YEAR_AFTER}.mkv", namesakes.WRONG),
         # Read in from its files, which are named by the show they were filed under.
-        (FILED, f"{FILED}.mkv", namesakes.RUNS),
+        (FILED, f"{FILED}.mkv", namesakes.DOUBT),
         # Its release has the year of this show, and its length disagrees.
-        ("Harbour.Lights.2005.S01E01.1080p.WEB-DL.x264-GRP", "old.mkv", namesakes.RUNS),
+        ("Harbour.Lights.2005.S01E01.1080p.WEB-DL.x264-GRP", "old.mkv", namesakes.DOUBT),
     ],
 )
 def test_a_file_whose_name_does_not_give_it_away_is_found_by_its_length(world, release, name, how):
@@ -773,9 +769,9 @@ def test_a_look_told_to_stop_ends_between_two_files(world):
 @pytest.mark.parametrize(
     ("older", "newer", "runs", "how"),
     [
-        (23, 55, 23, namesakes.LENGTH),
-        (45, 45, 45, namesakes.UNSURE),
-        (None, 55, 23, namesakes.UNSURE),
+        (23, 55, 23, namesakes.DOUBT),
+        (45, 45, 45, namesakes.DOUBT),
+        (None, 55, 23, namesakes.DOUBT),
         (23, 55, None, None),  # it could not be read: a later look does
     ],
 )
@@ -912,7 +908,7 @@ def test_no_file_goes_by_itself_for_a_show_the_library_lacks(world, release):
     world.conn.commit()
     file = world.file(world.old, [world.eps[0]], release)
     world.look()
-    assert world.state_of(file) == namesakes.OUTSIDE
+    assert world.state_of(file) == namesakes.WRONG
     assert world.eps[0] not in world.missing()
 
 
@@ -942,7 +938,7 @@ def test_a_file_whose_length_is_this_shows_is_not_replaced_by_itself(world):
     world.file(world.new, [world.new_eps[0]], None)
     doubted = world.file(world.old, [world.eps[0]], YEAR_AFTER)
     world.look(minutes=23)
-    assert world.state_of(doubted) == namesakes.LENGTH
+    assert world.state_of(doubted) == namesakes.DOUBT
     assert world.eps[0] not in world.missing()
 
 
@@ -985,11 +981,11 @@ def test_while_the_disk_of_the_other_show_is_away_its_files_are_neither_read_nor
     world.file(world.new, [world.new_eps[0]], None)
     wrong = world.file(world.old, [world.eps[0]], YEAR_AFTER)
     world.look()
-    assert world.state_of(wrong) == namesakes.HAS_OWN
+    assert world.state_of(wrong) == namesakes.WRONG
 
     away.rename(away.with_name("elsewhere"))
     world.look()
-    assert world.state_of(wrong) == namesakes.HAS_OWN
+    assert world.state_of(wrong) == namesakes.WRONG
 
 
 # --- What it costs ------------------------------------------------------------

@@ -220,6 +220,25 @@ def _scanned_library_ids(conn: sqlite3.Connection) -> list[str]:
     return [str(v) for v in libs] if isinstance(libs, list) else []
 
 
+def playable_here(conn: sqlite3.Connection, item: PlexItem) -> bool:
+    """Whether *item* is a movie or episode of the scanned libraries, which alone play."""
+    return item.type in ("movie", "episode") and is_in_libraries(item, _scanned_library_ids(conn))
+
+
+def refuse_another_title(
+    conn: sqlite3.Connection, rating_key: str, item: PlexItem, node: Element
+) -> None:
+    """Raise ``OfAnotherTitle`` where *node*'s file is one mediaman fetched for another title."""
+    part = node.find("Media/Part")
+    path = part.get("file") if part is not None else None
+    if path:
+        # Imported where used: an app that starts with downloads off loads no engine code.
+        from mediaman.domain.engine.library import plex_match
+
+        if plex_match.plays_another_title(conn, item.parent_rating_key or rating_key, path):
+            raise OfAnotherTitle("Plex has the file under another title")
+
+
 def stream_gone() -> Response:
     return respond_err("gone", status=410)
 
@@ -500,21 +519,12 @@ def plan_start(
     """
     mark = manager.selection_mark()
     item = plex.get_item(rating_key, marks=True)
-    if item.type not in ("movie", "episode") or not is_in_libraries(
-        item, _scanned_library_ids(conn)
-    ):
+    if not playable_here(conn, item):
         return None
     if found is not None:
         found(item)
     node, audio, subtitles = title_tracks(conn, plex, rating_key)
-    part = node.find("Media/Part")
-    path = part.get("file") if part is not None else None
-    if path:
-        # Imported where used: an app that starts with downloads off loads no engine code.
-        from mediaman.domain.engine.library import plex_match
-
-        if plex_match.plays_another_title(conn, item.parent_rating_key or rating_key, path):
-            raise OfAnotherTitle("Plex has the file under another title")
+    refuse_another_title(conn, rating_key, item, node)
     if (audio_id is not None and audio_id not in {t["id"] for t in audio}) or (
         subtitle not in (None, "off") and subtitle not in {t["id"] for t in subtitles}
     ):

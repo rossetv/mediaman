@@ -643,12 +643,6 @@
     ].filter(Boolean).join(', ');
   }
 
-  function line(width) {
-    var s = el('span', 'skel skel--line');
-    s.style.width = width;
-    return s;
-  }
-
   /* A title they are known for, as a card of a Watch row: the library's own where it has it. */
   function knownCard(t) {
     return watch.search.tmdbCard(Object.assign({}, t, { ref: t.library_ref || t.ref }));
@@ -690,8 +684,8 @@
     f.head.appendChild(story);
     // In the heading: beside who they are where there is room, under them where not.
     f.head.appendChild(known);
-    years.appendChild(line('130px'));
-    ['100%', '96%', '64%'].forEach(function (w) { bio.appendChild(line(w)); });
+    years.appendChild(core.skelLine('130px'));
+    ['100%', '96%', '64%'].forEach(function (w) { bio.appendChild(core.skelLine(w)); });
     for (var i = 0; i < 4; i++) posters.appendChild(outlineCard());
     if (watch.rows) watch.rows.init(viewport);
     more.classList.add('is-unknown');

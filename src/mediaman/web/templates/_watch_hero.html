@@ -54,17 +54,22 @@
 </div>
 {%- endmacro %}
 
-{# A title at the lead's foot: pressed, it takes the lead; pressed again, it opens. Its picture is
-   the title's backdrop at the narrowest width the route serves. #}
-{% macro dock_item(item, i, current, behind) -%}
-<article class="watch-card watch-lead__th">
-  <a class="watch-lead__go" href="{{ item.href }}" data-lead="{{ i }}" data-title-ref="{{ item.ref }}" data-title="{{ item.title }}"{% if item.kind %} data-kind="{{ item.kind }}"{% endif %}{% if current %} aria-current="true"{% endif %} aria-label="{{ item.title }}{% if item.dock_line %}, {{ item.dock_line }}{% endif %}{{ ', in the lead' if current else ', show it in the lead' }}">
+{# A title at the lead's foot. A touch puts it in the lead and, pressed again, opens it; a mouse
+   plays an Up next one (watch/lead.js). Its picture is the title's backdrop at the narrowest
+   width the route serves. #}
+{% macro dock_item(item, i, current, behind, up_next=false) -%}
+{% set play = item.primary.href if up_next and not item.primary.opens else '' %}
+{% set dismiss = dismissing(item) if up_next else '' %}
+<article class="watch-card watch-lead__th"{% if dismiss %} data-lead-dismiss="{{ dismiss }}"{% endif %}>
+  <a class="watch-lead__go" href="{{ play or item.href }}"{% if play %} data-play="{{ play }}"{% endif %} data-lead="{{ i }}" data-title-ref="{{ item.ref }}" data-title="{{ item.title }}"{% if item.kind %} data-kind="{{ item.kind }}"{% endif %}{% if current %} aria-current="true"{% endif %}{% set said = item.title ~ (', ' ~ item.dock_line if item.dock_line else '') %} data-said="{{ said }}" aria-label="{% if play %}{{ item.primary.label }} {% endif %}{{ said }}">
     <span class="watch-lead__pic" data-tint="{{ tint(item.title) }}">
       {% if item.backdrop_url %}{% set at = item.backdrop_url ~ ('&' if '?' in item.backdrop_url else '?') %}<img src="{{ at }}w=640" srcset="{{ at }}w=640 640w, {{ at }}w=960 960w" sizes="(max-width: 599.98px) 64vw, clamp(200px, 17vw, 280px)" alt=""{% if behind or i > 1 %} loading="lazy"{% endif %} decoding="async" data-broken-on-error>{% endif %}
       {% if item.progress_pct %}<progress class="watch-bar" max="100" value="{{ item.progress_pct }}" aria-hidden="true"></progress>{% endif %}
     </span>
     <span class="watch-lead__text"><b>{{ item.title }}</b>{% if item.dock_line %}<span>{{ item.dock_line }}</span>{% endif %}</span>
   </a>
+  {# An Up next card plays, and Dismiss and Details are the lead's: this is the way there without a finger. #}
+  {% if up_next %}<button type="button" class="watch-lead__show"{% if current %} aria-label="{{ item.title }}, in the lead" aria-disabled="true"{% else %} aria-label="Show {{ item.title }} in the lead"{% endif %}>{{ icon("i-arrow-up") }}</button>{% endif %}
 </article>
 {%- endmacro %}
 
@@ -73,12 +78,12 @@
   {{ pictures(banner, behind) }}
   <div class="watch-banner__body">{{ lead_body(banner) }}</div>
   {% if dock %}
-  <div class="watch-lead__dock">
+  <div class="watch-lead__dock" data-hls="/static/vendor/hls/hls.min.js?v={{ asset_v('vendor/hls/hls.min.js') }}" data-hls-worker="/static/vendor/hls/hls.worker.js?v={{ asset_v('vendor/hls/hls.worker.js') }}">
     <div class="watch-lead__head"><h2 class="watch-lead__name">{{ dock_title }}</h2><p class="watch-lead__count">{% if dock_title == "Up next" %}{{ dock|length }} you’re in the middle of{% else %}new in the library this month{% endif %}</p></div>
     <div class="watch-row watch-lead__row" data-row-id="lead">
       <div class="watch-row__viewport">
         <div class="watch-row__scroll" tabindex="0" role="region" aria-label="{{ dock_title }}">
-          {% for item in dock %}{{ dock_item(item, loop.index0, item.ref == banner.ref, behind) }}{% endfor %}
+          {% for item in dock %}{{ dock_item(item, loop.index0, item.ref == banner.ref, behind, dock_title == "Up next") }}{% endfor %}
         </div>
       </div>
     </div>

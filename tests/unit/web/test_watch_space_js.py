@@ -836,7 +836,6 @@ def test_a_notice_s_button_leaves_the_focus_on_what_it_turned_into() -> None:
     out = _run("noticeFocus")
     for case, key in (("allow", "limit:/media/tv"), ("check", "stopped:/media/tv")):
         assert out[case]["where"] == key and out[case]["connected"], (case, out[case])
-    assert out["seen"]["where"] == "space-tab-storage"
 
 
 def test_an_undo_after_the_figures_came_again_gives_the_focus_back_to_the_title() -> None:

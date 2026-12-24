@@ -683,9 +683,7 @@ def fail_release(
         return [
             season
             for kind, title_id, season in units
-            if _count_failure(
-                conn, kind, title_id, season, now, None, grab_id=grab_id, reason=error
-            )
+            if _count_failure(conn, kind, title_id, season, now, grab_id=grab_id, reason=error)
         ]
 
 
@@ -1064,242 +1062,7 @@ def waiting_choices(conn: sqlite3.Connection, now: datetime) -> dict[int, Waitin
     return found
 
 
-# === Releases a person chose before they were downloaded ===
-
-#: What the ``engine_meta`` keys of a title's choices start with. One stands until its release goes
-#: to the download client, is refused or is offered no more, so it outlives a restart and the
-#: searches made meanwhile.
-_CHOSEN = "chosen:"
-#: Searches further apart than this, as while mediaman was off, tell nothing of the time between.
-UNWATCHED = timedelta(days=8)
-#: How long a release a person chose is looked for that no search sees any more, and none can tell
-#: to be gone; and how long room is kept wanted for one that nothing at all is heard of.
-CHOICE_LASTS = timedelta(days=14)
-#: How long after a search first missed such a release another must miss it too for it to be gone: a
-#: title is searched for at most daily, or weekly, once its first searches are over, so the next
-#: one tells.
-GONE_AFTER = timedelta(hours=6)
-
-
-def chosen_releases(conn: sqlite3.Connection, kind: str, title_id: int) -> list[dict[str, Any]]:
-    """The releases a person said are the title's, each as its ``season`` (of the search that found
-    it), the ``episodes`` it is to bring, ``of`` how many it was chosen for, ``pack``, whether it is
-    a season's, ``copies``, the
-    (indexer id, guid) of each post of it, ``ways``, of each the queries that brought it, and
-    ``wish``, all it takes to wait for its room whatever later searches find; one an earlier version
-    kept lacks the last two. ``looked``, ``missing``, since when each post is, ``gone``, whether it
-    is, ``tried``, the queries answered without it since it was last missed or seen, ``seen``, when
-    a search last saw one, and ``told``, when one last told of any, are kept by ``look_for_chosen``;
-    ``silent``, when each query last got no answer, by ``note_silent``."""
-    row = _one(conn, "SELECT value FROM engine_meta WHERE key = ?", f"{_CHOSEN}{kind}:{title_id}")
-    return [
-        {**one, "copies": [(i, g) for i, g in one["copies"]]}
-        for one in json.loads(row["value"] if row else "[]")
-    ]
-
-
-def titles_chosen_for(conn: sqlite3.Connection) -> list[tuple[str, int]]:
-    """The kind and id of each title a person chose a release for."""
-    rows = conn.execute("SELECT key FROM engine_meta WHERE key LIKE ?", (f"{_CHOSEN}%",)).fetchall()
-    return [(kind, int(title_id)) for r in rows for _, kind, title_id in [r["key"].split(":")]]
-
-
-def add_post(
-    conn: sqlite3.Connection, kind: str, title_id: int, ref: str, post: Mapping[str, Any], way: str
-) -> None:
-    """The chosen release that waits as *ref* has another *post* too, which the query *way* brought."""
-    with own_transaction(conn):
-        chosen = chosen_releases(conn, kind, title_id)
-        for one in chosen:
-            if one.get("wish", {}).get("ref") != ref:
-                continue
-            had = len(one["copies"])
-            for part, first, its in (
-                ("ways", [], [way]),
-                ("missing", None, None),
-                ("gone", False, False),
-                ("tried", {}, {}),
-            ):
-                one[part] = [*(one.get(part) or [first] * had), its]
-            one["copies"].append((post["indexer_id"], post["guid"]))
-            one["wish"]["posts"].append({k: post[k] for k in _POST})
-        _set_chosen(conn, kind, title_id, chosen)
-
-
-class Look(NamedTuple):
-    """What a search told of one post of a chosen release."""
-
-    #: The queries that brought it.
-    seen: frozenset[str] = frozenset()
-    #: Those answered without it, each with whether the answer was read to its end.
-    missed: Mapping[str, bool] = {}
-    #: All that have to be answered so for the post to be missed, over as many searches as it takes.
-    needs: frozenset[str] = frozenset()
-    #: Its indexer answered all it was asked: the time since the search before counts.
-    heard: bool = False
-
-
-def look_for_chosen(
-    conn: sqlite3.Connection,
-    kind: str,
-    title_id: int,
-    posts: Sequence[tuple[int | None, str]],
-    now: datetime,
-    looks: Sequence[Look],
-) -> list[bool]:
-    """Which of *posts*, of one choice, are gone, by *looks*, what the search made *now* told of each.
-    One is gone as every query that brings it was answered without it, and was so before: where all
-    were read to their end ``GONE_AFTER`` before, else ``CHOICE_LASTS``. The time before a search its
-    indexer did not answer, or that came long after the one before, does not count."""
-    of, gone = set(posts), [False] * len(posts)
-    seen = any(look.seen for look in looks)
-    with own_transaction(conn):
-        chosen = chosen_releases(conn, kind, title_id)
-        for one in chosen:
-            if of != set(one["copies"]):
-                continue
-            looked = parse_iso_utc(one.get("looked"))
-            gap = max(now - looked, timedelta(0)) if looked else timedelta(0)
-            missing = one.get("missing") or [None] * len(posts)
-            ways, gone = one.get("ways") or [[] for _ in posts], one.get("gone") or gone
-            tried = one.get("tried") or [{} for _ in posts]
-            for n, look in enumerate(looks):
-                if look.seen:
-                    ways[n] = sorted({*ways[n], *look.seen})
-                    missing[n], gone[n], tried[n] = None, False, {}
-                    continue
-                since = parse_iso_utc(missing[n])
-                if since and (gap > UNWATCHED or not look.heard):
-                    since += gap
-                if not (look.heard or seen):
-                    gone[n] = False  # it may be back
-                tried[n] |= look.missed
-                all_told = bool(look.needs) and look.needs <= tried[n].keys()
-                # Where it is not known how it was found, any miss makes it doubtful.
-                if since is None and (all_told or (look.missed and not ways[n])):
-                    since = now
-                if since and all_told:
-                    ended = ways[n] and all(tried[n][way] for way in look.needs)
-                    gone[n] = gone[n] or now - since >= (GONE_AFTER if ended else CHOICE_LASTS)
-                    tried[n] = {}
-                missing[n] = since.isoformat() if since else None
-            one |= {
-                "looked": now.isoformat(), "ways": ways, "missing": missing, "gone": gone,
-                "tried": tried,
-            }  # fmt: skip
-            if seen or not one.get("seen"):
-                one["seen"] = now.isoformat()
-            if seen or any(look.missed for look in looks):
-                one["told"] = now.isoformat()
-        _set_chosen(conn, kind, title_id, chosen)
-    return gone
-
-
-def note_silent(
-    conn: sqlite3.Connection,
-    kind: str,
-    title_id: int,
-    posts: Collection[tuple[int | None, str]],
-    queries: Iterable[str],
-    now: datetime,
-) -> None:
-    """None of the *queries* (``silent_key``) asked for the choice of *posts* got an answer *now*."""
-    with own_transaction(conn):
-        chosen = chosen_releases(conn, kind, title_id)
-        for one in chosen:
-            if set(posts) == set(one["copies"]):
-                one["silent"] = one.get("silent", {}) | dict.fromkeys(queries, now.isoformat())
-        _set_chosen(conn, kind, title_id, chosen)
-
-
-def silent_key(indexer_id: int, way: str) -> str:
-    """What a query is kept under in the ``silent`` of a choice."""
-    return f"{indexer_id} {way}"
-
-
-def put_off_chosen(
-    conn: sqlite3.Connection, kind: str, title_id: int, ref: str, *, tries: int, after: str
-) -> None:
-    """No search is to be made for the chosen release that waits as *ref* until *after*, *tries*
-    having been made with room for it."""
-    with own_transaction(conn):
-        chosen = chosen_releases(conn, kind, title_id)
-        for one in chosen:
-            if one.get("wish", {}).get("ref") == ref:
-                one["wish"] |= {"tries": tries, "after": after}
-        _set_chosen(conn, kind, title_id, chosen)
-
-
-def narrow_chosen(
-    conn: sqlite3.Connection,
-    kind: str,
-    title_id: int,
-    posts: Collection[tuple[int | None, str]],
-    episodes: Sequence[int],
-) -> None:
-    """The choice of *posts* stands for these of its *episodes* alone, as the others came."""
-    with own_transaction(conn):
-        chosen = chosen_releases(conn, kind, title_id)
-        for one in chosen:
-            if set(posts) == set(one["copies"]):
-                one["episodes"] = list(episodes)
-        _set_chosen(conn, kind, title_id, chosen)
-
-
-def forget_chosen(
-    conn: sqlite3.Connection,
-    kind: str,
-    title_id: int,
-    posts: Iterable[tuple[int | None, str]],
-) -> None:
-    """The choices any of *posts* is a copy of stand no longer."""
-    with own_transaction(conn):
-        chosen = chosen_releases(conn, kind, title_id)
-        left = _without(chosen, posts)
-        if len(left) != len(chosen):
-            _set_chosen(conn, kind, title_id, left)
-
-
-#: What tells a post of a release from another.
-_POST = ("guid", "indexer_id", "release_title", "published_at")
-
-
-def _without(
-    chosen: Iterable[dict[str, Any]], posts: Iterable[tuple[int | None, str]]
-) -> list[dict[str, Any]]:
-    gone = set(posts)
-    return [one for one in chosen if gone.isdisjoint(one["copies"])]
-
-
-def _set_chosen(
-    conn: sqlite3.Connection, kind: str, title_id: int, chosen: list[dict[str, Any]]
-) -> None:
-    key = f"{_CHOSEN}{kind}:{title_id}"
-    if chosen:
-        conn.execute(
-            "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)",
-            (key, json.dumps(chosen)),
-        )
-    else:
-        conn.execute("DELETE FROM engine_meta WHERE key = ?", (key,))
-
-
 # === Search failures ===
-
-
-def record_failure(
-    conn: sqlite3.Connection,
-    kind: str,
-    title_id: int,
-    now: str,
-    *,
-    season_number: int = -1,
-    next_search_at: str | None = None,
-) -> bool:
-    """Count a failed search; True only on the call that reaches the cap and gives up."""
-    _check(kind, _KINDS, "kind")
-    with own_transaction(conn):
-        return _count_failure(conn, kind, title_id, season_number, now, next_search_at)
 
 
 def _count_failure(
@@ -1308,10 +1071,9 @@ def _count_failure(
     title_id: int,
     season_number: int,
     now: str,
-    next_search_at: str | None,
     *,
-    grab_id: int | None = None,
-    reason: str = "",
+    grab_id: int,
+    reason: str,
 ) -> bool:
     row = (kind, title_id, season_number)
     before = _one(
@@ -1322,11 +1084,11 @@ def _count_failure(
     )
     conn.execute(
         "INSERT INTO engine_wanted_attempts (kind, title_id, season_number, failures,"
-        " last_search_at, next_search_at) VALUES (?, ?, ?, 1, ?, ?)"
+        " last_search_at) VALUES (?, ?, ?, 1, ?)"
         " ON CONFLICT (kind, title_id, season_number) DO UPDATE SET"
         " failures = failures + 1, last_search_at = excluded.last_search_at,"
-        " next_search_at = excluded.next_search_at",
-        (kind, title_id, season_number, now, next_search_at),
+        " next_search_at = NULL",
+        (kind, title_id, season_number, now),
     )
     if before is not None and before[0]:
         return False
@@ -1525,41 +1287,25 @@ def _gave_up_event(
     title_id: int,
     season: int,
     now: str,
-    grab_id: int | None,
+    grab_id: int,
     reason: str,
 ) -> None:
     title = _title(conn, kind, title_id)
     if title is None:
         return
-    grab = (
-        None if grab_id is None else _one(conn, "SELECT * FROM engine_grabs WHERE id = ?", grab_id)
-    )
-    if grab is None:
-        suffix = "" if season < 0 else f"-s{season}"
-        ref, release_name, quality, episodes = (
-            f"search-{kind}-{title['tmdb_id']}{suffix}",
-            "",
-            "",
-            [],
-        )
-    else:
-        ref, release_name, quality = (
-            grab["tracking_id"],
-            grab["release_title"],
-            grab["quality_name"] or "",
-        )
-        episodes = [e for e in _grab_episodes(conn, grab["id"]) if e[0] == season]
+    grab = _one(conn, "SELECT * FROM engine_grabs WHERE id = ?", grab_id)
+    assert grab is not None  # its failure is what is counted
     _insert_event(
         conn,
         "gave_up",
         now,
-        ref=ref,
+        ref=grab["tracking_id"],
         grab_id=grab_id,
         title_kind=kind,
         title=title,
-        episodes=episodes,
-        release_name=release_name,
-        quality=quality,
+        episodes=[e for e in _grab_episodes(conn, grab_id) if e[0] == season],
+        release_name=grab["release_title"],
+        quality=grab["quality_name"] or "",
         reason=reason,
     )
 

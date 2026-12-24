@@ -785,6 +785,18 @@ class StreamManager:
         self._writes = 0
         # Places of ended streams a TV read on past their page's last save, still to be saved.
         self._unsaved: list[tuple[str, StreamInfo, float, float, bool]] = []
+        #: Held while a start of the rating key opens: the hover streams' register has them
+        #: make way for it, and says whether one of that item has only just ended.
+        self.giving_way: Callable[[str], contextlib.AbstractContextManager[bool]] = (
+            lambda rating_key: contextlib.nullcontext(False)
+        )
+
+    def new_session_id(self) -> str:
+        """A Plex session id of mediaman's own, which the startup tidy leaves alone."""
+        session_id = SESSION_PREFIX + secrets.token_urlsafe(16)
+        with self._lock:
+            self._issued.add(session_id)
+        return session_id
 
     def now(self) -> float:
         """The time on the manager's clock, in seconds from no set moment."""
@@ -864,11 +876,12 @@ class StreamManager:
 
         A failed start is retried once with a fresh session, since Plex intermittently refuses
         a start right after another one for the same item. An original that Plex would not copy
-        or could not start is retried as the *fallback* quality. The user's other streams of the
-        same item are stopped first, since the player starts a new one on a quality change or
-        restart; they count as replaced unless nothing could be started in their place. Of two
-        starts of one item at the same time the later wins, and the other's id is returned as
-        one already replaced.
+        or could not start is retried as the *fallback* quality; where a hover of the item has
+        only just ended, one Plex could not start is first tried once more as it is. The user's
+        other streams of the same item are stopped first, since the player starts a new one on a
+        quality change or restart; they count as replaced unless nothing could be started in
+        their place. Of two starts of one item at the same time the later wins, and the other's
+        id is returned as one already replaced.
         With *tv* the audio is converted to what any TV plays, and the video too unless the
         quality is the original. An original whose *tv* or *tracks* names a container is
         packaged so, with a TV's sound. A track *tv* or
@@ -912,23 +925,25 @@ class StreamManager:
             dropped = {} if tv is not None else self._replace_same_item(user, rating_key, order)
             self._opening[(item, order)] = (page or "", asked)
         try:
-            for session_id in dropped.values():
-                self._call_quietly("stop", session_id)
-            return self._start_new(
-                creds,
-                user,
-                rating_key,
-                quality,
-                burn_subtitles,
-                info,
-                fallback,
-                order,
-                tv,
-                tracks,
-                level,
-                deadline,
-                hevc,
-            )
+            with self.giving_way(rating_key) as hovered:
+                for session_id in dropped.values():
+                    self._call_quietly("stop", session_id)
+                return self._start_new(
+                    creds,
+                    user,
+                    rating_key,
+                    quality,
+                    burn_subtitles,
+                    info,
+                    fallback,
+                    order,
+                    tv,
+                    tracks,
+                    level,
+                    deadline,
+                    hevc,
+                    hovered,
+                )
         finally:
             with self._lock:
                 del self._opening[(item, order)]
@@ -965,6 +980,7 @@ class StreamManager:
         level: bool,
         deadline: float | None,
         hevc: bool,
+        hovered: bool,
     ) -> str:
         asked = quality
         base, token = creds
@@ -977,10 +993,11 @@ class StreamManager:
             deadline = self._clock() + START_DEADLINE_SECONDS
         refused = False
         why = ""
-        for attempt in range(2):
-            session_id = SESSION_PREFIX + secrets.token_urlsafe(16)
-            with self._lock:
-                self._issued.add(session_id)
+        # Plex may refuse the original only because of the hover: it gets one more try first.
+        spare = hovered and quality == ORIGINAL and fallback is not None
+        retried = False
+        while True:
+            session_id = self.new_session_id()
             try:
                 child_path, levellable, starts, sound_copied = self._open_session(
                     base,
@@ -1005,8 +1022,13 @@ class StreamManager:
                     raise HevcNotTranscoded from exc
                 why = str(exc)
                 self._call_quietly("stop", session_id)
-                if attempt == 1 or self._clock() >= deadline:
+                if retried or self._clock() >= deadline:
                     raise
+                if spare and not refused:
+                    spare = False
+                    logger.info("plex_stream: start failed after a hover, trying it again")
+                    continue
+                retried = True
                 logger.info("plex_stream: start failed, retrying once")
                 if quality == ORIGINAL and fallback is not None:
                     quality = fallback
@@ -1502,7 +1524,7 @@ class StreamManager:
 
     def copies_video(self, rating_key: str, file: str, user: str = "") -> bool:
         """Whether Plex would send this item's video as it is to *user*, remembered per *file*
-        for a while.
+        for a while. Asked on the way to a real start: the hovers give way before Plex is.
 
         A restart of *user*'s viewing keeps the answer it has, however old. Only asks Plex for
         its decision, and stops the session the question named. When Plex cannot say, its
@@ -1518,9 +1540,9 @@ class StreamManager:
             restart = viewing is not None and now - viewing.touched <= IDLE_TIMEOUT_SECONDS
             if now <= held.until or (held.known and restart):
                 return held.copied
-        session_id = SESSION_PREFIX + secrets.token_urlsafe(16)
-        try:
-            base, token = self._creds()
+
+        def decide() -> tuple[str, bytes]:
+            session_id = SESSION_PREFIX + secrets.token_urlsafe(16)
             body = self._get(
                 base,
                 token,
@@ -1531,6 +1553,18 @@ class StreamManager:
                 max_bytes=_PLAYLIST_MAX_BYTES,
                 timeout=_QUIET_TIMEOUT,
             )
+            return session_id, body
+
+        try:
+            base, token = self._creds()
+            with self.giving_way(rating_key) as hovered:
+                try:
+                    session_id, body = decide()
+                except PlexError as exc:
+                    if not hovered or not isinstance(exc, _Answered):
+                        raise
+                    # Plex may refuse only because of the hover: it is asked once more.
+                    session_id, body = decide()
         except PlexError:
             known = held is not None and held.known
             until = self._clock() + COPY_FAILURE_KEEP_SECONDS
@@ -1901,17 +1935,7 @@ class StreamManager:
                 raise _Unservable("Plex would not copy the video")
             if action == "decision" and chosen is not None:
                 _check_tracks(body, chosen)
-        variant = next(
-            (
-                line.strip()
-                for line in body.decode("utf-8", "replace").splitlines()
-                if line.strip() and not line.startswith("#")
-            ),
-            "",
-        )
-        if not _VARIANT_RE.fullmatch(variant):
-            raise _Unservable("Plex sent a start playlist without a usable variant")
-        child_path = f"{_TRANSCODE}/{variant}"
+        child_path = _child_path(body)
         # Plex answers 404 for every segment until the child playlist has been read once.
         playlist = self._get(
             base, token, child_path, op="playlist", max_bytes=_PLAYLIST_MAX_BYTES, deadline=deadline
@@ -2313,8 +2337,9 @@ class StreamManager:
         finally:
             _reading.read = read
 
-    def _call_quietly(self, action: str, session_id: str) -> bool:
-        """Call *action* on Plex, never raising; return whether Plex answered 404 for the session."""
+    def _call_quietly(self, action: str, session_id: str, op: str = "") -> bool:
+        """Call *action* on Plex, never raising, logged as *op* where given; return whether Plex
+        answered 404 for the session."""
         if action == "stop":
             with self._lock:
                 self._issued.discard(session_id)
@@ -2326,7 +2351,7 @@ class StreamManager:
                 base,
                 token,
                 f"{_TRANSCODE}/{action}",
-                op=action,
+                op=op or action,
                 params={"session": session_id},
                 max_bytes=_PLAYLIST_MAX_BYTES,
                 timeout=_QUIET_TIMEOUT,
@@ -2419,10 +2444,10 @@ class StreamManager:
             ):
                 return response, go_on
             response.close()
-            # A ping for a session Plex let expire is an end, which the reaper logs once.
-            level = (
-                logging.INFO if op == "ping" and response.status_code == 404 else logging.WARNING
-            )
+            # A ping for a session Plex let expire is an end, which the reaper logs once; a
+            # hover's stop may name a session Plex has not opened.
+            unknown = response.status_code == 404 and op in ("ping", "hover stop")
+            level = logging.INFO if unknown else logging.WARNING
             logger.log(level, "plex_stream: %s answered HTTP %s", op, response.status_code)
             raise _Answered(f"Plex answered HTTP {response.status_code}", response.status_code)
         # Outside the handler, so that what is raised here does not hold the requests error.
@@ -2702,6 +2727,21 @@ def segment_type(name: str) -> str:
     if not _SEGMENT_NAME_RE.fullmatch(name):
         raise ValueError("not a segment name")
     return _CONTENT_TYPES[name.rsplit(".", 1)[1]]
+
+
+def _child_path(master: bytes) -> str:
+    """Where the media playlist of a start's answer is on Plex."""
+    variant = next(
+        (
+            line.strip()
+            for line in master.decode("utf-8", "replace").splitlines()
+            if line.strip() and not line.startswith("#")
+        ),
+        "",
+    )
+    if not _VARIANT_RE.fullmatch(variant):
+        raise _Unservable("Plex sent a start playlist without a usable variant")
+    return f"{_TRANSCODE}/{variant}"
 
 
 def _rewrite_playlist(text: str, init: bool = False) -> str:

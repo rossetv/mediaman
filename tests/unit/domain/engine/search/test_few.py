@@ -4,7 +4,6 @@ at a time, and what becomes of a release group whose posts fail."""
 from __future__ import annotations
 
 import threading
-from dataclasses import replace
 from datetime import timedelta
 
 import pytest
@@ -969,7 +968,7 @@ def test_the_search_asks_on_by_name_when_what_it_found_is_of_a_group_that_failed
     assert world.grabber.names == [other]
 
 
-def test_a_dead_post_posted_again_is_refused_unless_a_person_picks_it(home):
+def test_a_dead_post_posted_again_is_refused_as_a_guess(home):
     indexer = home.indexer(_copy(1, 1, "ALPHA", gb=2.0))
     show = home.show()
     home.press(Unit("tv", show, 1))
@@ -982,8 +981,7 @@ def test_a_dead_post_posted_again_is_refused_unless_a_person_picks_it(home):
     bad = failures.bad_uploads(home.conn, "tv", show)
 
     assert failures.is_blocked(home.conn, ctx, candidate, bad)
-    picked = replace(ctx, chosen=frozenset({(item.indexer_id, item.guid)}))
-    assert not failures.is_blocked(home.conn, picked, candidate, bad)
+    assert not failures.is_blocked(home.conn, ctx, candidate, bad, guesses=False)
 
 
 def test_a_press_on_a_film_starts_the_count_of_its_dead_posts_anew(home):

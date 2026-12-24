@@ -73,8 +73,7 @@ function page(doc, opts) {
   const skelRow = ['div', { class: 'watch-row watch-row--skel' },
     ['div', { class: 'watch-row__viewport' }, ['div', { class: 'watch-row__scroll' }, ['div', { class: 'watch-card--skel' }]]]];
   const leaving = (id, title) => ['article', { class: 'watch-card', 'data-keep-id': id },
-    ['a', { class: 'watch-card__link', href: '/watch/movie/' + id, 'data-title-ref': 'movie-' + id }, ['span', { class: 'watch-card__poster' }, title]],
-    ['button', { class: 'watch-keep', 'data-watch-keep': id, 'aria-label': 'Keep ' + title }, 'Keep']];
+    ['a', { class: 'watch-card__link', href: '/watch/movie/' + id, 'data-title-ref': 'movie-' + id }, ['span', { class: 'watch-card__poster' }, title]]];
   doc.body.appendChild(build(doc, ['div', { class: 'watch-page', id: 'watch-page' },
     ['input', { id: 'watch-search' }],
     ['div', { id: 'watch-browse' }, ['div', { class: 'watch-rows' },
