@@ -547,23 +547,17 @@ DOT_LEADS = """() => [...document.querySelectorAll('.ck-tile__in')].filter((tail
 def test_a_choice_taken_in_keeps_its_mark_beside_what_was_asked_at_every_size(
     browser: Any, watch_state: WatchApp, size: str
 ) -> None:
+    chosen = {"slow-burn-coastal-drama": 1, "gentle-period-comedy": -1}
     with taste_data.db(watch_state) as conn:
-        made_at = conn.execute(
-            "SELECT made_at FROM taste_portraits t JOIN admin_users u ON u.id = t.user_id"
-            " WHERE u.username = 'amy'"
-        ).fetchone()[0]
         conn.executemany(
             "INSERT INTO user_style_choices (user_id, key, name, anchors, choice, chosen_at)"
             " SELECT id, ?, ?, '[]', ?, ? FROM admin_users WHERE username = 'amy'",
-            [
-                (
-                    key,
-                    key,
-                    choice,
-                    (datetime.fromisoformat(made_at) - timedelta(hours=1)).isoformat(),
-                )
-                for key, choice in (("slow-burn-coastal-drama", 1), ("gentle-period-comedy", -1))
-            ],
+            [(key, key, choice, lib.NOW) for key, choice in chosen.items()],
+        )
+        conn.execute(
+            "UPDATE taste_portraits SET portrait = json_set(portrait, '$.chosen', json(?))"
+            " WHERE user_id = (SELECT id FROM admin_users WHERE username = 'amy')",
+            (json.dumps(chosen),),
         )
     page = _open(browser, watch_state, size)
     try:
