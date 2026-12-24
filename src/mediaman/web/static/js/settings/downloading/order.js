@@ -123,8 +123,7 @@
     var at = placeOf(levels, id);
     var level = levels[at];
     if (level.length === 1) return ordinal(at + 1) + ', on its own';
-    var whole = levels.length === 1 ? 'all take turns' : ordinal(at + 1) + ', taking turns with ' + others(data, level, id);
-    return whole;
+    return levels.length === 1 ? 'all take turns' : ordinal(at + 1) + ', taking turns with ' + others(data, level, id);
   }
 
   /* What letting go, or a step, would do. */
