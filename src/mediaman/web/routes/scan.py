@@ -54,7 +54,7 @@ router = APIRouter()
 
 
 @router.post("/api/scan/trigger", response_model=None)
-@rate_limit(_SCAN_TRIGGER_LIMITER, key="actor")
+@rate_limit(_SCAN_TRIGGER_LIMITER)
 def trigger_scan(
     request: Request, admin: str = Depends(get_current_admin)
 ) -> Response | dict[str, object]:

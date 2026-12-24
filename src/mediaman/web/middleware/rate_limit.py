@@ -20,29 +20,21 @@ eliminates the repetitive boilerplate:
 
 Usage
 -----
-Actor key (authenticated admin routes)::
+::
 
     @router.post("/api/something")
-    @rate_limit(_MY_LIMITER, key="actor")
+    @rate_limit(_MY_LIMITER)
     def my_handler(request: Request, admin: str = Depends(get_current_admin)) -> Response:
         ...
 
-IP key (unauthenticated or public routes)::
-
-    @router.get("/public/thing")
-    @rate_limit(_MY_LIMITER, key="ip")
-    def public_handler(request: Request) -> Response:
-        ...
-
-Both cases expect the wrapped function to receive a ``request: Request``
-positional-or-keyword argument so client-IP resolution works without
-re-importing request from elsewhere.
+The wrapped function takes a ``request: Request`` and the signed-in person as
+``username`` or ``admin``; the limit is keyed on that person.
 
 Logging
 -------
 Throttle events are logged at WARNING level as::
 
-    rate_limit.throttled scope=<key> actor=<actor_or_ip>
+    rate_limit.throttled scope=actor actor=<actor>
 
 Every throttle uses this one canonical shape, so log aggregators can
 filter on it uniformly.
@@ -57,10 +49,7 @@ import math
 from collections.abc import Callable
 from typing import Any
 
-from fastapi import Request
-
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
-from mediaman.platform.rate_limit.ip_resolver import get_client_ip
 from mediaman.platform.rate_limit.limiters import RateLimiter
 from mediaman.web.responses import respond_err
 
@@ -96,81 +85,51 @@ def refusal(limiter: RateLimiter, key: str) -> str:
 # wrapped function is also handler-dependent (JSONResponse, Response,
 # HTMLResponse, ...), so the outer return type stays ``Any`` for the
 # same reason.
-def rate_limit(
-    limiter: RateLimiter,
-    *,
-    key: str = "actor",
-) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+def rate_limit(limiter: RateLimiter) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """Decorate a FastAPI route handler with an inline rate-limit check.
 
-    Args:
-        limiter: A `mediaman.platform.rate_limit.limiters.RateLimiter`
-                 instance to check before calling the handler.
-        key:     ``"actor"`` (default) — keyed on the signed-in person: the
-                 ``username`` parameter (``Depends(get_current_user)``) or,
-                 on admin-only routes, the ``admin`` parameter
-                 (``Depends(get_current_admin)``).
-                 ``"ip"`` — keyed on the client IP from the ``request``
-                 parameter.
-
-    Returns:
-        A decorator that wraps the route function.
+    The limit is keyed on the signed-in person: the ``username`` parameter
+    (``Depends(get_current_user)``) or, on admin-only routes, the ``admin``
+    parameter (``Depends(get_current_admin)``).
 
     Raises:
-        ValueError: At decoration time if *key* is not ``"actor"`` or
-                    ``"ip"``, or if the required parameter is absent from
-                    the function signature.
+        ValueError: At decoration time if the handler lacks ``request``, or has
+                    neither or both of ``username`` and ``admin``.
     """
-    if key not in ("actor", "ip"):
-        raise ValueError(f"rate_limit key must be 'actor' or 'ip', got {key!r}")
 
     def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
         sig = inspect.signature(fn)
         params = set(sig.parameters)
 
-        if key == "actor" and {"username", "admin"} <= params:
+        if {"username", "admin"} <= params:
             raise ValueError(
-                f"rate_limit(key='actor') is ambiguous: {fn.__qualname__} has both"
+                f"rate_limit is ambiguous: {fn.__qualname__} has both"
                 " 'username' and 'admin' parameters"
             )
         actor_param = "username" if "username" in params else "admin"
-        if key == "actor" and actor_param not in params:
+        if actor_param not in params:
             raise ValueError(
-                f"rate_limit(key='actor') requires a 'username' or 'admin' parameter"
-                f" on {fn.__qualname__}"
+                f"rate_limit requires a 'username' or 'admin' parameter on {fn.__qualname__}"
             )
         if "request" not in params:
             raise ValueError(f"rate_limit requires a 'request' parameter on {fn.__qualname__}")
 
         @functools.wraps(fn)
         def wrapper(*args: Any, **kwargs: Any) -> Any:
-            # Resolve the limiter key value from the call arguments.
-            # FastAPI passes Depends-resolved values as keyword arguments,
-            # so both the actor and ``request`` should always be in kwargs
-            # after dependency injection resolves them.
+            # FastAPI passes Depends-resolved values as keyword arguments.
             bound = sig.bind_partial(*args, **kwargs)
             bound.apply_defaults()
-            arguments = bound.arguments
+            actor: str = bound.arguments[actor_param]
 
-            if key == "actor":
-                limited: str = arguments[actor_param]
-                log_actor = _sanitise_log_field(limited)
-            else:
-                request_obj: Request = arguments["request"]
-                limited = get_client_ip(request_obj)
-                log_actor = limited
-            check_result = limiter.check(limited)
-
-            if not check_result:
+            if not limiter.check(actor):
                 logger.warning(
-                    "rate_limit.throttled scope=%s actor=%s",
-                    key,
-                    log_actor,
+                    "rate_limit.throttled scope=actor actor=%s",
+                    _sanitise_log_field(actor),
                 )
                 return respond_err(
                     "too_many_requests",
                     status=429,
-                    message=refusal(limiter, limited),
+                    message=refusal(limiter, actor),
                 )
 
             return fn(*args, **kwargs)

@@ -63,7 +63,7 @@ _SESSION_SAFE_KEYS = (
 
 
 @router.get("/api/users/sessions")
-@rate_limit(_SESSIONS_LIST_LIMITER, key="actor")
+@rate_limit(_SESSIONS_LIST_LIMITER)
 def api_list_sessions(
     request: Request,
     username: str = Depends(get_current_user),

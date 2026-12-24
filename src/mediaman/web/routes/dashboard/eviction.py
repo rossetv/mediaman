@@ -46,7 +46,7 @@ class _AllowBody(_DiskBody):
 
 
 @router.post("/api/eviction/allow")
-@rate_limit(_ALLOW_LIMITER, key="actor")
+@rate_limit(_ALLOW_LIMITER)
 def api_eviction_allow(
     request: Request, body: _AllowBody, admin: str = Depends(get_current_admin)
 ) -> JSONResponse:
@@ -86,7 +86,7 @@ _CHECK_LIMITER = RateLimiter(max_attempts=5, window_seconds=60, max_per_day=50, 
 
 
 @router.post("/api/eviction/check-again")
-@rate_limit(_CHECK_LIMITER, key="actor")
+@rate_limit(_CHECK_LIMITER)
 def api_eviction_check_again(
     request: Request, body: _DiskBody, admin: str = Depends(get_current_admin)
 ) -> JSONResponse:
