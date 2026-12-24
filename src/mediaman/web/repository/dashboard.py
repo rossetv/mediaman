@@ -355,15 +355,6 @@ def fetch_media_type_sizes(conn: sqlite3.Connection) -> dict[str, int]:
     return {r["media_type"]: int(r["total"] or 0) for r in rows}
 
 
-def sum_reclaimed_bytes(conn: sqlite3.Connection) -> int:
-    # A failed delete holds the bytes of the files that went before it failed.
-    row = conn.execute(
-        "SELECT SUM(space_reclaimed_bytes) AS total FROM audit_log "
-        "WHERE action IN ('deleted', 'evicted', 'delete_failed')"
-    ).fetchone()
-    return int(row["total"] or 0)
-
-
 @dataclass(frozen=True)
 class ReclaimedWeek:
     week: str
@@ -421,5 +412,4 @@ __all__ = [
     "mark_upgrade_notice_seen",
     "read_meta",
     "storage_mark",
-    "sum_reclaimed_bytes",
 ]

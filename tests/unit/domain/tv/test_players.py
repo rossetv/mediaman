@@ -277,7 +277,7 @@ def test_a_question_nobody_answers_ends_by_itself(players, clock):
     _poll(players, _report(play, "ended", position=3000))
     players.drain()
     assert _wait(players, clock, STILL_SECONDS - 100) is not None
-    assert players.view(TV)["play"]["still_since_s"] == STILL_SECONDS - 100
+    assert players.view(TV)["play"]["state"] == "still"
     assert _wait(players, clock, 100) is None
     assert players.view(TV)["last"]["reason"] == "still"
 

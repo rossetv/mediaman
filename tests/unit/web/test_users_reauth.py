@@ -73,7 +73,7 @@ class TestCreateUserRequiresReauth:
 
         resp = client.post(
             "/api/users",
-            json={"username": "newadmin", "password": "ValidPass!99"},
+            json={"username": "newadmin", "password": "ValidPass!99", "role": "admin"},
         )
         assert resp.status_code == 403
         body = resp.json()
@@ -87,7 +87,7 @@ class TestCreateUserRequiresReauth:
 
         resp = client.post(
             "/api/users",
-            json={"username": "newadmin", "password": "ValidPass!99"},
+            json={"username": "newadmin", "password": "ValidPass!99", "role": "admin"},
         )
         assert resp.status_code == 200
         assert resp.json()["ok"] is True
@@ -347,7 +347,7 @@ class TestCreateUserAuditInTransaction:
 
         resp = client.post(
             "/api/users",
-            json={"username": "ghostadmin", "password": "ValidPass!99"},
+            json={"username": "ghostadmin", "password": "ValidPass!99", "role": "admin"},
         )
         assert resp.status_code == 500
         # And the user MUST NOT exist — the create rolled back with the

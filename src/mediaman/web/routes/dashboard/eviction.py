@@ -41,8 +41,7 @@ class _LimitSeen(BaseModel):
 
 
 class _AllowBody(_DiskBody):
-    #: The limit notice's own ``seen``; a page that sends none was drawn by an older version.
-    seen: _LimitSeen | None = None
+    seen: _LimitSeen
 
 
 @router.post("/api/eviction/allow")
@@ -61,11 +60,11 @@ def api_eviction_allow(
         )
     if body.disk_key not in {d.disk_key for d in library_disks(conn)}:
         return respond_err("unknown_disk", status=404, message="No library disk has that path.")
-    seen = LimitState(**body.seen.model_dump()) if body.seen else None
-    allowed = allow_more_today(conn, body.disk_key, seen=seen, actor=admin) if seen else None
+    seen = LimitState(**body.seen.model_dump())
+    allowed = allow_more_today(conn, body.disk_key, seen=seen, actor=admin)
     if allowed is None:
         now = limit_states(conn)[body.disk_key]
-        more = seen is not None and seen.day == now.day and now.allowed_bytes > seen.allowed_bytes
+        more = seen.day == now.day and now.allowed_bytes > seen.allowed_bytes
         return respond_err(
             "limit_changed",
             status=409,

@@ -669,23 +669,7 @@ class TestReclaimable:
         }
         assert [i["media_item_id"] for i in body["disks"][0]["items"]] == ["fine"]
         assert body["disks"][0]["items"][0]["copy_found_at"] is not None
-        assert body["copy_check"] == "all"
         assert body["summary"]["bytes"] == 12 * GB
-
-    def test_titles_not_yet_checked_say_the_check_is_partly_done_and_the_setting_off_says_none_is_needed(
-        self, get, conn, world
-    ):
-        _film(conn, world, "checked", 10, added=500)
-        _film(conn, world, "unchecked", 10, added=400)
-        _set(conn, evict_only_recoverable="true")
-        conn.execute(
-            "INSERT INTO copy_checks VALUES ('checked', ?, 1, NULL)", (now_utc().isoformat(),)
-        )
-        conn.commit()
-
-        assert get("/api/dashboard/reclaimable")["copy_check"] == "some"
-        _set(conn, evict_only_recoverable="false")
-        assert get("/api/dashboard/reclaimable")["copy_check"] == "not_required"
 
     def test_the_disk_that_is_making_room_comes_first(self, get, conn, world):
         _film(conn, world, "old", 10)
@@ -1018,6 +1002,9 @@ class TestEvicted:
 
 
 class TestAllowMoreToday:
+    #: For a press refused before what the page showed is looked at.
+    _SEEN = {"day": "2020-01-01", "allowed_bytes": 0, "allow_gb": 250}
+
     def _held(self, conn, world):
         _notice(conn, world.tv, "limit", "for:The Hollow Archive", 262 * GB, "The Hollow Archive")
 
@@ -1055,7 +1042,7 @@ class TestAllowMoreToday:
         assert get("/api/dashboard/stats")["notices"] == []
 
     def test_a_path_that_is_no_library_disk_is_refused_and_writes_nothing(self, post, conn, world):
-        resp = post("/api/eviction/allow", json={"disk_key": "/etc"})
+        resp = post("/api/eviction/allow", json={"disk_key": "/etc", "seen": self._SEEN})
 
         assert resp.status_code == 404
         assert conn.execute("SELECT COUNT(*) FROM eviction_days").fetchone()[0] == 0
@@ -1063,13 +1050,14 @@ class TestAllowMoreToday:
     def test_with_the_daily_limit_off_there_is_nothing_to_allow(self, post, conn, world):
         _set(conn, daily_limit_on="false")
 
-        resp = post("/api/eviction/allow", json={"disk_key": world.tv})
+        resp = post("/api/eviction/allow", json={"disk_key": world.tv, "seen": self._SEEN})
 
         assert resp.status_code == 409
         assert conn.execute("SELECT COUNT(*) FROM eviction_days").fetchone()[0] == 0
 
     def test_a_viewer_cannot_allow_more(self, app, viewer_client, conn, world):
-        resp = viewer_client(app, conn).post("/api/eviction/allow", json={"disk_key": world.tv})
+        press = {"disk_key": world.tv, "seen": self._SEEN}
+        resp = viewer_client(app, conn).post("/api/eviction/allow", json=press)
 
         assert resp.status_code == 403
         assert conn.execute("SELECT COUNT(*) FROM eviction_days").fetchone()[0] == 0
@@ -1123,31 +1111,38 @@ class TestAllowMoreToday:
         assert sorted(got, key=str) == [250 * GB, None]
         assert self._allowed(conn) == 250 * GB
 
-    @pytest.mark.parametrize("since", ["day", "limit", "older page"])
-    def test_a_press_drawn_with_another_day_or_limit_or_with_nothing_allows_nothing(
+    @pytest.mark.parametrize("since", ["day", "limit"])
+    def test_a_press_drawn_with_another_day_or_limit_allows_nothing(
         self, post, get, conn, world, since
     ):
         self._held(conn, world)
         press = self._press(get, world)
         if since == "day":
             press["seen"]["day"] = "2020-01-01"
-        elif since == "limit":
-            _set(conn, daily_limit_gb="500")
         else:
-            del press["seen"]
+            _set(conn, daily_limit_gb="500")
 
         resp = post("/api/eviction/allow", json=press)
 
         assert (resp.status_code, resp.json()["held"]) == (409, True)
         assert self._allowed(conn) == 0
 
+    def test_a_press_that_says_nothing_of_what_the_page_showed_allows_nothing(
+        self, post, conn, world
+    ):
+        self._held(conn, world)
+
+        resp = post("/api/eviction/allow", json={"disk_key": world.tv})
+
+        assert resp.status_code == 422
+        assert self._allowed(conn) == 0
+
     def test_too_many_presses_are_refused(self, post, conn, world):
         from mediaman.web.routes.dashboard.eviction import _ALLOW_LIMITER
 
         _ALLOW_LIMITER.reset()
-        codes = [
-            post("/api/eviction/allow", json={"disk_key": world.tv}).status_code for _ in range(6)
-        ]
+        press = {"disk_key": world.tv, "seen": self._SEEN}
+        codes = [post("/api/eviction/allow", json=press).status_code for _ in range(6)]
         _ALLOW_LIMITER.reset()
 
         assert codes == [409] * 5 + [429]

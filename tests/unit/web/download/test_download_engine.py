@@ -14,12 +14,8 @@ from mediaman.platform.crypto import generate_download_token
 from mediaman.platform.db import get_db
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
-from mediaman.web.routes.download import (
-    confirm,
-    reset_download_caches,
-)
+from mediaman.web.routes.download import confirm, reset_download_caches
 from mediaman.web.routes.download import status as status_routes
-from mediaman.web.routes.download._tokens import reset_used_tokens
 from mediaman.web.routes.download.confirm import router as confirm_router
 from mediaman.web.routes.download.submit import _DOWNLOAD_LIMITER_POST
 from mediaman.web.routes.download.submit import router as submit_router
@@ -36,7 +32,6 @@ SHOW = TitleKey("tv", 601)
 
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
-    reset_used_tokens()
     reset_download_caches()
     _DOWNLOAD_LIMITER_POST.reset()
     monkeypatch.setattr(current, "_published", [None])

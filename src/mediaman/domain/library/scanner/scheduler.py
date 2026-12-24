@@ -451,6 +451,17 @@ def _look_for_plex(conn: sqlite3.Connection, secret_key: str) -> None:
     on_fire.look_for_plex(conn, secret_key, now_utc())
 
 
+def _sweep_expired(conn: sqlite3.Connection) -> None:
+    """Delete the expired OAuth rows and used download links."""
+    from mediaman.domain.auth.oauth.store import sweep as sweep_oauth
+    from mediaman.shared.time import now_utc
+    from mediaman.web.repository.download import purge_expired_download_tokens
+
+    sweep_oauth(conn)
+    # An hour's grace: a press checked just before its link expired may not have claimed it yet.
+    purge_expired_download_tokens(conn, now_iso=(now_utc() - timedelta(hours=1)).isoformat())
+
+
 def _register_maintenance_jobs(
     scheduler: BackgroundScheduler,
     *,
@@ -468,7 +479,6 @@ def _register_maintenance_jobs(
     from apscheduler.triggers.date import DateTrigger
     from apscheduler.triggers.interval import IntervalTrigger
 
-    from mediaman.domain.auth.oauth.store import sweep as sweep_oauth
     from mediaman.domain.downloads.request_updates import mail_request_updates
     from mediaman.domain.library.catalog import fill_title_meta
     from mediaman.domain.library.plex_link.sync import read_plays
@@ -489,9 +499,9 @@ def _register_maintenance_jobs(
         misfire_grace_time=_DEFAULT_MISFIRE_GRACE_SECONDS,
     )
     scheduler.add_job(
-        lambda: sweep_oauth(_open_db_for_job()),
+        lambda: _sweep_expired(_open_db_for_job()),
         IntervalTrigger(minutes=10),
-        id="sweep_oauth",
+        id="sweep_expired",
         replace_existing=True,
         max_instances=1,
         coalesce=True,

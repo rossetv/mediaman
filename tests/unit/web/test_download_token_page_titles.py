@@ -10,14 +10,12 @@ from fastapi.testclient import TestClient
 
 from mediaman.app import _TEMPLATE_DIR
 from mediaman.platform.crypto import generate_download_token
-from mediaman.web.routes.download import _tokens as _download_tokens
 from mediaman.web.routes.download import confirm as _download_confirm
 from mediaman.web.routes.download import router as download_router
 
 
 @pytest.fixture
 def client(app_factory, conn):
-    _download_tokens._USED_TOKENS.clear()
     _download_confirm._DOWNLOAD_LIMITER_GET.reset()
     app = app_factory(
         download_router,

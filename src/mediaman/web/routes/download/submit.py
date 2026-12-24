@@ -459,9 +459,7 @@ def _claim_token(token: str, exp_value: float) -> JSONResponse | None:
     try:
         claimed = _mark_token_used(token, int(exp_value))
     except sqlite3.Error:
-        # The token persistence layer already logs CRITICAL with a
-        # traceback; here we only need to translate the failure into a
-        # retryable response to the client.
+        logger.critical("download token claim failed; refusing the link", exc_info=True)
         return respond_failure("Service temporarily unavailable, please retry", status=503)
     if not claimed:
         return respond_failure("This download link has already been used", status=409)

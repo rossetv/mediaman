@@ -41,7 +41,7 @@ from mediaman.platform.db import get_db
 from mediaman.platform.storage import deletion as storage
 from mediaman.shared.audit import log_audit
 from mediaman.shared.time import now_iso
-from mediaman.web.repository.dashboard import sum_reclaimed_bytes
+from mediaman.web.repository.dashboard import fetch_reclaimed_chart
 from mediaman.web.repository.delete_intents import (
     build_verify_gone,
     reconcile_pending_delete_intents,
@@ -785,6 +785,10 @@ def _refuse_unlink_of(monkeypatch, stuck: str) -> None:
     monkeypatch.setattr(storage, "_unlink_regular_file", unlink)
 
 
+def _reclaimed(conn) -> int:
+    return sum(w.reclaimed_bytes for w in fetch_reclaimed_chart(conn, limit=12))
+
+
 def test_a_delete_that_fails_half_way_says_what_went_and_lists_what_stayed(world, monkeypatch):
     show = world.show(11, "Salt Road")
     files = [world.episode(show, 1, number) for number in (1, 2, 3)]
@@ -796,14 +800,14 @@ def test_a_delete_that_fails_half_way_says_what_went_and_lists_what_stayed(world
     assert "2 of 3 files were deleted" in said and "S01E02" in said
     assert world.listed("s1") == (100, [files[1]])
     assert world.held() == [files[1]]
-    assert sum_reclaimed_bytes(world.conn) == 200
+    assert _reclaimed(world.conn) == 200
     [season] = world.engine.states([SHOW])[SHOW].seasons
     assert season.evicted and season.with_file == 1
 
     press(world.conn, "s1")
 
     assert not os.path.exists(files[1]) and world.listed("s1") is None and world.held() == []
-    assert sum_reclaimed_bytes(world.conn) == 300
+    assert _reclaimed(world.conn) == 300
 
 
 def test_a_refusal_among_several_seasons_names_the_season_and_leaves_the_title_to_be_said(world):

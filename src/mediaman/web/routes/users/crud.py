@@ -90,9 +90,7 @@ def _email_kept() -> Response:
 
 
 class _CreateUserBody(CreateUserBody):
-    # The API default stays admin so existing callers keep minting admins; the
-    # Settings form always sends the role it shows (Viewer preselected).
-    role: Literal["admin", "viewer"] = "admin"
+    role: Literal["admin", "viewer"]
 
 
 class _UpdateRoleBody(BaseModel):

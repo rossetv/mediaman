@@ -3,8 +3,7 @@
 Covers the per-route SQL that backs:
 
 * ``used_download_tokens`` — the persistent single-use store backing
-  `mediaman.web.routes.download._tokens` (the in-memory LRU cache
-  itself stays in the route module — it is process state, not SQL).
+  `mediaman.web.routes.download._tokens`.
 * ``suggestions`` — the per-suggestion enrichment fields fetched when the
   confirm page renders a previously-suggested item.
 """

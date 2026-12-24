@@ -54,7 +54,7 @@ function stats(over) {
     notices: [],
     foot: { state: 'idle', disk: null },
     last_evicted: { title: 'Windward', at: '2026-12-12T04:40:00+00:00', size_bytes: 20 * GB, keep_free_bytes: 20 * GB, for_title: null, keep_free_disk: '/media/movies' },
-    reclaimed_total_bytes: 0, reclaimed_total: '0 B', plex_configured: true, show_storage: true,
+    show_storage: true,
     ...over,
   };
 }
@@ -67,7 +67,7 @@ function lineItem(id, title, gb, over) {
 
 function reclaimable() {
   return {
-    mode: 'on', would_be: false, copy_check: 'all', summary: { titles: 43, bytes: 1189 * GB, size: '1.2 TB' },
+    mode: 'on', would_be: false, summary: { titles: 43, bytes: 1189 * GB, size: '1.2 TB' },
     disks: [
       { key: '/media/movies', path: '/media/movies', state: 'ok', free_bytes: 25 * GB, reclaimable_bytes: 488 * GB, evictable_bytes: 488 * GB, titles: 23, more: 18,
         items: [lineItem('1', 'Brass Sparrow', 6), lineItem('2', 'Fourteen Summers', 9), lineItem('3', 'Midnight at the Orchard', 11, { last_watched_at: null })] },
@@ -75,7 +75,7 @@ function reclaimable() {
         items: [lineItem('41', 'Dockside · Season 2', 11, { kind: 'tv', show_title: 'Dockside', ref: 'show-40' }),
           lineItem('42', 'Dockside · Season 1', 12, { kind: 'tv', show_title: 'Dockside', ref: 'show-40', after_season: 2 })] },
     ],
-    not_reclaimable: [], not_reclaimable_total: 0,
+    not_reclaimable: [],
   };
 }
 
@@ -418,7 +418,7 @@ const scenarios = {
 
   // With Plex not set up the pane says so and sends an admin to set it up.
   async plexNotSetUp() {
-    const p = await page((s) => { s.stats.show_storage = false; s.stats.plex_configured = false; });
+    const p = await page((s) => { s.stats.show_storage = false; });
     await p.open();
     const link = p.all('.space-empty a')[0];
     return { words: p.text('.space-empty p'), link: link && [link.textContent, link.href] };

@@ -1050,7 +1050,7 @@ def test_a_renamed_indexer_keeps_all_that_is_held_about_it_and_is_not_asked(
     renamed = api.put(f"/api/engine/indexers/{indexer_id}", json={"name": "  My <b>one</b>  "})
 
     assert renamed.status_code == 200, renamed.text
-    assert renamed.json()["indexer"]["name"] == "My <b>one</b>"
+    assert config_store.get_indexer(conn, secret_key, indexer_id)["name"] == "My <b>one</b>"
     assert _kept(conn, secret_key, indexer_id) == before
     assert net.asked == []
 

@@ -32,7 +32,6 @@ PLAY = {
     "next": None,
     "upnext_in_s": None,
     "still_in_s": None,
-    "still_since_s": None,
     "error": None,
     "rating_key": "9001",
     "position_s": 1200,

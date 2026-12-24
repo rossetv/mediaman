@@ -42,7 +42,6 @@ from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import asked
 from mediaman.web.routes import downloads_act
 from mediaman.web.routes.download import submit
-from mediaman.web.routes.download._tokens import reset_used_tokens
 from mediaman.web.routes.search import download as search_download
 from mediaman.web.routes.watch import manage_api
 from tests.helpers.factories import insert_download_notification
@@ -63,7 +62,6 @@ def fake(monkeypatch):
         clear_library_index()
         forget_built()
         reset()
-        reset_used_tokens()
         media_requests._reset_download_dedup_for_tests()
         submit._DOWNLOAD_LIMITER_POST.reset()
         downloads_act._done.clear()

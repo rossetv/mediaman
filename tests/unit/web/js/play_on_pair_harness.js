@@ -32,7 +32,7 @@ async function loaded(extra, answer) {
     if (url === '/api/tvs/pair') { tv.paired = true; return { tv }; }
     if (url === '/api/cast/stream') {
       return {
-        stream_id: 'st1', url: '/api/cast/t/index.m3u8', master_url: '/api/cast/t/master.m3u8', duration_s: 60,
+        stream_id: 'st1', url: '/api/cast/t/index.m3u8', duration_s: 60,
         subtitle: '35', subtitle_vtt: '/api/cast/t/subtitles/35.vtt', text_subtitles: ['35'], text_subtitles_windowed: ['35'],
       };
     }

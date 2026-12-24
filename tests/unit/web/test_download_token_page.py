@@ -96,7 +96,6 @@ def _remove(conn, action: str, actor: str | None = None) -> None:
 class TestDownloadPageGet:
     @pytest.fixture(autouse=True)
     def _clear_state(self):
-        _download_tokens._USED_TOKENS.clear()
         _download_confirm._DOWNLOAD_LIMITER_GET.reset()
         _download_submit_limiter.reset()
 
@@ -155,7 +154,6 @@ class TestDownloadPageGet:
 class TestRedownloadLink:
     @pytest.fixture(autouse=True)
     def _clear_state(self):
-        _download_tokens.reset_used_tokens()
         _download_submit_limiter.reset()
 
     def _redownload(self, app_factory, conn, secret_key, templates_stub):
@@ -619,7 +617,6 @@ class TestLinkPreview:
     def test_a_chat_that_fetches_it_leaves_the_link_unspent(self, app_factory, conn, secret_key):
         _download_confirm._DOWNLOAD_LIMITER_GET.reset()
         _download_submit_limiter.reset()
-        _download_tokens.reset_used_tokens()
         client = TestClient(_app_with_real_templates(app_factory, conn))
         token = _valid_token(secret_key)
         before = list(conn.iterdump())
@@ -869,10 +866,6 @@ class TestDownloadPageOfAnOwnPick:
 class TestUsedLink:
     """A used link whose title cannot be read offers no download."""
 
-    @pytest.fixture(autouse=True)
-    def _clear_state(self):
-        _download_tokens.reset_used_tokens()
-
     def _page(self, app_factory, conn, token):
         return (
             TestClient(_app_with_real_templates(app_factory, conn)).get(f"/download/{token}").text
@@ -882,8 +875,6 @@ class TestUsedLink:
         app_factory(download_router, conn=conn)
         token = _valid_token(secret_key)
         assert _download_tokens._mark_token_used(token, 4102444800)
-        # As after a restart.
-        _download_tokens.reset_used_tokens()
         return token
 
     def test_a_used_link_whose_title_nothing_holds_says_so_and_offers_nothing(

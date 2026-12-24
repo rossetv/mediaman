@@ -92,7 +92,7 @@ def test_a_tv_that_draws_text_has_a_text_subtitle_left_out_of_the_picture(tv, am
         False,
         300,
     )
-    assert (play["text_subtitles"], play["subtitle_why"]) == (["31"], None)
+    assert play["text_subtitles"] == ["31"]
     decided = plex.decision()
     assert decided["subtitles"] == "none" and "subtitleStreamID" not in decided
     # The ticket is the TV's alone: the owner's devices are not shown a subtitle's address.

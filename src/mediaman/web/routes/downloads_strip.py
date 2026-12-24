@@ -105,8 +105,7 @@ def payload_for(
     row's cards have them, and as /api/downloads gives them, as title_ref and scores. Each
     item says whether *username* asked for it (mine) and when (asked_at), for the top bar and
     the row, which show only those: all of them, however many others there are. A viewer is
-    told of their own alone. Each poster comes also as small_poster_url, for the small
-    drawings of it."""
+    told of their own alone."""
     asked = requested.mine(conn, username, answer.strip.items)
     admin = get_user_role(conn, username) == "admin"
     shown = strip.payload(
@@ -123,7 +122,6 @@ def payload_for(
         item["asked_at"] = at.isoformat() if at else None
         rated = "rt" in item or "imdb" in item
         item.update(
-            small_poster_url=small_poster(item["poster_url"]),
             title_ref=item["ref"],
             scores={"rt": item.get("rt"), "imdb": item.get("imdb")} if rated else None,
         )
@@ -304,11 +302,6 @@ def sized_poster(url: str, drawn: int) -> str:
     return url
 
 
-def small_poster(url: str) -> str:
-    """*url*, a poster sized_poster gave, as small_poster_url: at SMALL_DRAWN_WIDTH."""
-    return sized_poster(url.partition("?w=")[0], SMALL_DRAWN_WIDTH)
-
-
 def _with_title(
     item: StripItem, index: catalog.LibraryIndex, view: catalog.DownloadView, *, shown: bool
 ) -> StripItem:
@@ -356,20 +349,6 @@ def held_ref(
     if kind == "movie" and index.tmdb_of.get(held or "", tmdb_id) != tmdb_id:
         held = None  # a film is held under its own TMDB id; library_ref checks a show's
     return held or library_title(index, kind, tmdb_id, title, view=view)
-
-
-def title_ref(
-    index: catalog.LibraryIndex,
-    view: catalog.DownloadView,
-    kind: str,
-    tmdb_id: int | None,
-    title: str,
-) -> str | None:
-    """The ref a download's title sheet opens at, as the row's cards have it: the library's
-    title where it is held, else TMDB's; None without a TMDB id."""
-    if tmdb_id is None or not is_tmdb_id(tmdb_id):
-        return None
-    return held_ref(index, view, kind, tmdb_id, title) or f"tmdb-{kind}-{tmdb_id}"
 
 
 def library_title(

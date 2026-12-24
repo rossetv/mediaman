@@ -268,7 +268,6 @@ def test_a_title_with_no_picture_gets_those_tmdb_told_of(engine, viewer, asked):
         "/api/watch/img/tmdb/w342/a.jpg",
         "/art/b.jpg",
     )
-    assert ember["small_poster_url"] == "/api/watch/img/tmdb/w185/a.jpg"
 
 
 def test_a_title_the_library_holds_has_the_library_s_poster_though_tmdb_told_of_one(
@@ -582,11 +581,6 @@ def _held_harbour(engine, viewer, conn) -> dict:
 def test_a_library_poster_in_the_strip_is_asked_at_its_largest_drawing(engine, viewer, conn):
     # The Downloading page draws the strip's poster as a whole card, up to 170 CSS px wide.
     assert _held_harbour(engine, viewer, conn)["poster_url"] == "/api/poster/900?w=360"
-
-
-def test_a_library_poster_in_the_strip_is_also_given_at_its_smallest_drawings(engine, viewer, conn):
-    # The top bar's list and the Downloading row draw it 36 to 52 CSS px wide.
-    assert _held_harbour(engine, viewer, conn)["small_poster_url"] == "/api/poster/900?w=200"
 
 
 def test_a_library_backdrop_in_the_strip_is_asked_at_the_narrower_width(engine, viewer, conn):

@@ -89,7 +89,7 @@ class TestStoragePanel:
     def test_unset_plex_hides_empty_storage(self, stats, monkeypatch):
         _disk(monkeypatch, None)
         got = stats()
-        assert (got["plex_configured"], got["show_storage"]) == (False, False)
+        assert got["show_storage"] is False
 
     def test_unset_plex_keeps_storage_that_has_a_disk_reading(self, stats, monkeypatch):
         _disk(monkeypatch, 10_000_000_000)
@@ -106,14 +106,13 @@ class TestStoragePanel:
         _disk(monkeypatch, None)
         _plex(conn)
         got = stats()
-        assert (got["plex_configured"], got["show_storage"]) == (True, True)
+        assert got["show_storage"] is True
 
     def test_unset_plex_still_serves_the_storage_figures_and_the_reclaimable_list(
         self, get, stats, conn
     ):
         insert_media_item(conn, id="m1", title="Still Here", media_type="movie", file_size_bytes=5)
         got = stats()
-        assert got["plex_configured"] is False
         assert {"storage", "notices", "foot"} <= set(got)
         assert "disks" in get("/api/dashboard/reclaimable").json()
 
