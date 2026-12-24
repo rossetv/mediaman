@@ -49,3 +49,4 @@ def test_the_person_is_dimmed_only_when_scrolled_away_not_by_the_move_that_fits_
     out = _run("scrolled")
     assert out["first"] == {"moved": "translateY(-23px)", "deep": False}
     assert out["second"]["deep"] is True
+    assert out["back"] == out["first"]
