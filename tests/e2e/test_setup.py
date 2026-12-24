@@ -323,7 +323,8 @@ def test_before_setup_is_finished_the_overview_says_one_thing(browser, tmp_path)
 
 # --- read with large text -----------------------------------------------------------------------
 
-_LARGE = "html { font-size: 212.5% !important }"
+# As a style sheet would be refused by the page's rules, it is set on the element.
+_LARGE = "() => { document.documentElement.style.fontSize = '212.5%'; }"
 _WIDTHS = [390, 1280]
 _NAMES = ["Marrow Field", "Northern Bakery", "The Unposted", "Harrow Lane", "Low Tide", "Signal"]
 
@@ -380,7 +381,14 @@ def test_the_first_title_card_splits_no_word_at_large_text(browser, tmp_path, wi
         {"kind": "movie", "title": name, "year": 2001, "ref": f"movie-{n}", "poster_url": None}
         for n, name in enumerate(_NAMES, start=900)
     ]
+
+    def read(route) -> None:
+        state = route.fetch().json()
+        state["library"]["read"] = True
+        route.fulfill(json=state)
+
     for app, page in _part_way(browser, tmp_path, "setup_library", width):
+        page.route("**/api/setup/state", read)
         rows = {"rows": [{"id": "popular_movies", "items": items}]}
         page.route("**/api/watch/discover", lambda route, rows=rows: route.fulfill(json=rows))
         page.goto(f"{app.url}/setup")
@@ -388,7 +396,7 @@ def test_the_first_title_card_splits_no_word_at_large_text(browser, tmp_path, wi
         assert page.eval_on_selector(".fs-titles", _COLUMNS) == 3
         _shot(page, f"title-{width}")
 
-        page.add_style_tag(content=_LARGE)
+        page.evaluate(_LARGE)
 
         assert page.evaluate(_SPLIT) == []
         wider, under_icon = page.eval_on_selector(".fs-find .inp", _SEARCH)
@@ -404,7 +412,7 @@ _AWAY = (
 
 def _save_libraries(app: WatchApp, page) -> None:
     page.goto(f"{app.url}/setup#plex")
-    page.add_style_tag(content=_LARGE)
+    page.evaluate(_LARGE)
     _press(page, "#fs-row-plex button[type=submit]")
     password = page.locator(".reauth-sheet input")
     password.or_(page.locator('[aria-controls="fs-row-plex"][aria-expanded="false"]')).or_(
