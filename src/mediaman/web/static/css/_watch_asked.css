@@ -53,32 +53,6 @@
   transition: clip-path calc(var(--dur-slow) * 2) var(--ease-out);
 }
 
-/* Play, at the poster's foot: the card's width gives the poster's height at every size. */
-.asked-play {
-  position: absolute;
-  z-index: 3;
-  top: 0;
-  right: 8px;
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  margin-top: calc(150% - 42px);
-  border-radius: 50%;
-  background: var(--t1);
-  color: var(--bg);
-  font-size: calc(13rem / 17);
-  box-shadow: var(--shadow-card);
-  transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
-}
-.asked-play::after { content: ""; position: absolute; inset: -5px; }
-.asked-play:active { transform: scale(.94); }
-.asked-play:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
-@media (hover: hover) { .asked-play:hover { background: color-mix(in srgb, var(--t1) 84%, var(--bg)); transform: scale(1.06); } }
-.asked-play.is-new { animation: asked-play var(--dur-slow) var(--ease-out) backwards; }
-@keyframes asked-play { from { opacity: 0; transform: translateY(8px) scale(.6); } }
-.watch-card--asked.is-playable .watch-card__title { padding-right: 36px; }
-
 /* Just arrived: a lit edge round the poster, and the word. */
 .asked-new {
   left: 8px;
@@ -134,9 +108,6 @@
 }
 @media (max-width: 599.98px) {
   .asked-new { left: 6px; }
-  .asked-play { right: 6px; width: 30px; height: 30px; margin-top: calc(150% - 36px); font-size: calc(11rem / 17); }
-  .asked-play::after { inset: -7px; }
-  .watch-card--asked.is-playable .watch-card__title { padding-right: 30px; }
   .asked-skel .watch-row__title-skel { font-size: 1rem; }
   .asked-skel .watch-card--skel::after { margin-bottom: 1px; }
 }
@@ -144,18 +115,14 @@
 @media (prefers-reduced-motion: reduce) {
   .asked-arriving .watch-card__poster,
   .asked-arriving .asked-state,
-  .asked-play.is-new,
   .asked-sweep { animation: none; }
   .watch-card--asked .asked-colour,
   .watch-card--asked .watch-card__poster::before,
   .asked-edge { transition: none !important; }
-  .asked-play:active { transform: none; }
 }
-@media (prefers-reduced-motion: reduce) and (hover: hover) { .asked-play:hover { transform: none; } }
 @media (forced-colors: active) {
   .asked-new { color: CanvasText; background: Canvas; outline: 1px solid CanvasText; outline-offset: -1px; }
   .watch-card--asked[data-asked-state="new"] .watch-card__poster::before { outline: 2px solid Highlight; outline-offset: -2px; }
-  .asked-play { border: 1px solid ButtonText; }
   .asked-edge::after { background: Highlight; }
   .asked-state__dot { background: CanvasText; }
 }

@@ -66,7 +66,6 @@ def test_a_row_opens_in_place_one_at_a_time_and_shows_the_season_s_numbers() -> 
     assert seen["notes"] == ["All ready around 18:50 · Mia asked · 1 of 13 GB"]
     assert seen["poster"] == "Play episode 1, Northern Desk"
     assert (seen["closed"], seen["one"], seen["none"]) == ([], ["tv-201"], [])
-    assert seen["atKey"] == ["movie-102"]
     # The episodes are asked for only while the panel is open.
     assert seen["asked"] == "/api/downloads/strip?panel=1"
     assert seen["shut"] == "/api/downloads/strip"

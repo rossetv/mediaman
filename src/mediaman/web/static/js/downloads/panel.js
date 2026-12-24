@@ -5,10 +5,10 @@
  * that the browser's Back shuts it and stays on the page; the copies of a title stand on another.
  * On MM.downloads.panel:
  *
- *   open(chip, admin, from, key)
+ *   open(chip, admin, from)
  *                        *chip* gets aria-expanded; shut by the keyboard, the focus goes back to
  *                        *from* (the link that was pressed) while that shows, else to the chip,
- *                        else to where it was. *key* is a title to open it at.
+ *                        else to where it was.
  *   close(returnFocus)
  *   isOpen()
  *   returnTo(fn)         told once as the panel has gone, for what it was opened over
@@ -422,7 +422,7 @@
   // Loaded again on the panel's entry, which the panel is no longer on.
   window.addEventListener('pageshow', function () { if (!isOpen() && onEntry()) leave(); });
 
-  function open(fromChip, asAdmin, from, key) {
+  function open(fromChip, asAdmin, from) {
     if (!root) build();
     if (isOpen()) return;
     onward = false;
@@ -434,7 +434,7 @@
     seen = {};
     done = {};
     errors = {};
-    openKey = key || null;
+    openKey = null;
     all = false;
     quietOpen = false;
     root.inert = false;
@@ -461,8 +461,6 @@
       page.classList.add('has-nav-sheet');
     }
     parts.title.focus({ preventScroll: true });
-    var at = key && Array.prototype.filter.call(parts.main.querySelectorAll('.la'), function (li) { return li.getAttribute('data-key') === key; })[0];
-    if (at) at.scrollIntoView({ block: 'nearest' });
     // Shown with the page, its own address is not yet settled.
     if (parsed) enter();
     else document.addEventListener('DOMContentLoaded', function () { if (isOpen()) enter(); });
