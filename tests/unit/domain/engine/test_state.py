@@ -363,6 +363,7 @@ _WRITES = {
 _JOINING = {
     "count_anew": lambda c: state.count_anew(c, 1, 1, NOW),
     "forget_failure": lambda c: state.forget_failure(c, {}),
+    "add_scan": lambda c: state.add_scan(c, "1", "/tv", NOW),
 }
 
 

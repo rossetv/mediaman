@@ -21,7 +21,7 @@ import posixpath
 import sqlite3
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, NamedTuple
 from urllib.parse import quote_plus
@@ -31,6 +31,7 @@ from plexapi.exceptions import PlexApiException
 
 from mediaman.domain.engine import state
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.library import on_disk, plex_paths
 from mediaman.platform.http import SSRFRefused
 
 if TYPE_CHECKING:
@@ -94,6 +95,42 @@ def section_for(sections: dict[str, Section], folder: str) -> str | None:
 
 def _iso(seconds: float) -> str:
     return datetime.fromtimestamp(seconds, UTC).isoformat()
+
+
+def plan_removed(
+    conn: sqlite3.Connection, media_type: str, file_path: str | None, files: Iterable[object]
+) -> None:
+    """Plan a scan of each folder a removed film or season had its *files* in, or by the item's
+    *file_path* where none is recorded, as part of the caller's transaction. Never fails it."""
+    folders = {posixpath.dirname(path) for path in files if isinstance(path, str) and path}
+    if not folders and file_path:
+        # A film's path is its file, a season's its folder.
+        folders = {posixpath.dirname(file_path) if media_type == "movie" else file_path}
+    try:
+        to_plex = plex_paths.ToPlex(lambda: conn)
+        roots = {root for found in plex_paths.library_folders(conn).values() for root in found}
+        for folder in sorted({_still_there(f, roots) for f in folders}):
+            if posixpath.isabs(folder):
+                state.add_scan(
+                    conn,
+                    _UNKNOWN_SECTION,
+                    posixpath.normpath(to_plex.map(posixpath.normpath(folder))),
+                    _iso(time.time()),
+                )
+    except (ValueError, sqlite3.Error) as exc:
+        # Plex finds the files gone at its own next scan all the same.
+        logger.warning("plex scan of removed files not planned: %s", exc)
+
+
+def _still_there(folder: str, roots: set[str]) -> str:
+    """*folder*, or where it is gone the nearest one above it that is not, short of a library's
+    own: Plex may do nothing with a folder that is not there, and a library's own is a scan of
+    the library."""
+    chain = [posixpath.normpath(folder)]
+    while any(posixpath.dirname(chain[-1]).startswith(r.rstrip("/") + "/") for r in roots):
+        chain.append(posixpath.dirname(chain[-1]))
+    found = on_disk.folders(chain)
+    return next((f for f in chain if f in found), folder)
 
 
 class PlexScanner:

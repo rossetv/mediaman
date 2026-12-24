@@ -1655,20 +1655,26 @@ def _gave_up_event(
 def plan_scan(conn: sqlite3.Connection, section_id: str, folder: str, now: str) -> int:
     """Ask for a scan of a folder; a request for one still planned is the same request."""
     with own_transaction(conn):
-        row = _one(
-            conn,
-            "SELECT id FROM engine_plex_scans WHERE section_id = ? AND folder = ?"
-            " AND state = 'planned'",
-            section_id,
-            folder,
-        )
-        if row is not None:
-            return int(row["id"])
-        cur = conn.execute(
-            "INSERT INTO engine_plex_scans (section_id, folder, requested_at, state)"
-            " VALUES (?, ?, ?, 'planned')",
-            (section_id, folder, now),
-        )
+        return add_scan(conn, section_id, folder, now)
+
+
+def add_scan(conn: sqlite3.Connection, section_id: str, folder: str, now: str) -> int:
+    """``plan_scan`` as part of the caller's transaction."""
+    if not conn.in_transaction:
+        raise OpenTransactionError("plan the scan inside the transaction of what removed the files")
+    row = _one(
+        conn,
+        "SELECT id FROM engine_plex_scans WHERE section_id = ? AND folder = ? AND state = 'planned'",
+        section_id,
+        folder,
+    )
+    if row is not None:
+        return int(row["id"])
+    cur = conn.execute(
+        "INSERT INTO engine_plex_scans (section_id, folder, requested_at, state)"
+        " VALUES (?, ?, ?, 'planned')",
+        (section_id, folder, now),
+    )
     return int(cur.lastrowid or 0)
 
 

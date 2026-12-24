@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from mediaman.domain.engine import current
+from mediaman.domain.engine.importing.plex_scan import plan_removed
 from mediaman.domain.eviction import aside
 from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.library.scanner.removal import RemovalItem, engine_targets, forget_gone
@@ -309,7 +310,7 @@ def _reconcile_one_intent(
     last_error = intent["last_error"]
     item = conn.execute(
         "SELECT title, media_type, tmdb_id, tvdb_id, season_number, file_size_bytes, "
-        "tracked_files FROM media_items WHERE id = ?",
+        "file_path, tracked_files FROM media_items WHERE id = ?",
         (media_item_id,),
     ).fetchone()
     if item is None:
@@ -388,6 +389,10 @@ def _reconcile_one_intent(
                     season_number=item["season_number"],
                     title=item["title"],
                 )
+                if not on_disk:
+                    plan_removed(
+                        conn, item["media_type"], item["file_path"], intent_files(intent) or ()
+                    )
                 if on_disk:
                     # A new copy came since, or may have, so the item and its keeps stay;
                     # only the old copy's schedule is over.
