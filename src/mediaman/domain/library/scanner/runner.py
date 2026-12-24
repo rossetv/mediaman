@@ -65,17 +65,6 @@ SCAN_FAILED_PLEX_UNREACHABLE = (
 )
 SCAN_FAILED_PLEX_REFUSED = "Plex refused the token — check the Plex token in Settings"
 SCAN_FAILED_SETTINGS_UNREADABLE = "saved settings couldn’t be read — check the secret key"
-#: What a failed scan may say of itself: each names no address, token or exception text.
-SCAN_FAILURE_REASONS = frozenset(
-    {
-        SCAN_FAILED_NO_LIBRARY,
-        SCAN_FAILED_PLEX_UNREACHABLE,
-        SCAN_FAILED_PLEX_REFUSED,
-        SCAN_FAILED_SETTINGS_UNREADABLE,
-    }
-)
-
-
 def plex_failure(exc: BaseException) -> str | None:
     """Return why Plex could not be used, from what building or asking it raised.
 
@@ -92,14 +81,6 @@ def plex_failure(exc: BaseException) -> str | None:
         return "unreachable"
     return None
 
-
-#: Reasons a scan run stored in earlier wording, as they are said now.
-SCAN_EARLIER_REASONS = {
-    "couldn't reach Plex — check the Plex URL in Settings and that the server is running": (
-        SCAN_FAILED_PLEX_UNREACHABLE
-    ),
-    "saved settings could not be read — check the secret key": SCAN_FAILED_SETTINGS_UNREADABLE,
-}
 
 _PLEX_FAILED_REASONS = {
     "refused": SCAN_FAILED_PLEX_REFUSED,

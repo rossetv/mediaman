@@ -49,12 +49,6 @@ SETTINGS_AUTO_TEST_LIMITER = RateLimiter(
     max_attempts=40, window_seconds=60, max_per_day=400, key="actor"
 )
 
-# Manual-scan trigger limiter for /api/scan/trigger and the related
-# admin-initiated scan operations. Manual scans are heavy (Plex
-# round-trips and engine reads), so a much tighter cap than the
-# settings limiter: 3 per minute, 20 per day per actor.
-SCAN_TRIGGER_LIMITER = RateLimiter(max_attempts=3, window_seconds=60, max_per_day=20, key="actor")
-
 # IP-bucketed limiters for the unauthenticated poster path, per /24 (IPv4) or /64
 # (IPv6). A request without a valid signature gets 60 a minute, so the path cannot be
 # scraped. A validly signed one was issued by mediaman for one rating key, and one
@@ -67,7 +61,6 @@ __all__ = [
     "NEWSLETTER_LIMITER",
     "POSTER_PUBLIC_LIMITER",
     "POSTER_SIGNED_LIMITER",
-    "SCAN_TRIGGER_LIMITER",
     "SETTINGS_AUTO_TEST_LIMITER",
     "SETTINGS_TEST_LIMITER",
     "SETTINGS_UNTICKETED_LIMITER",
