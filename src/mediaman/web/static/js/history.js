@@ -225,11 +225,7 @@
     /* The pane's own keys of the address, as a URLSearchParams. */
     function params() {
       var place = MM.history && MM.history.address;
-      var read = place ? place.read() : null;
-      if (!read || typeof read === 'string' || read instanceof URLSearchParams) return new URLSearchParams(read || '');
-      var p = new URLSearchParams();
-      Object.keys(read).forEach(function (k) { if (read[k] != null && read[k] !== '') p.set(k, read[k]); });
-      return p;
+      return new URLSearchParams(place ? place.read() : '');
     }
 
     function here() { return params().toString(); }
@@ -1139,8 +1135,6 @@
       var known = titlesOf && titlesOf.question === query() ? titlesOf.options : [];
       var wait = null;
       none.setAttribute('role', 'status');
-
-      function rows() { return MM.dom.qa('.hx-opt', scroll); }
 
       function show(options) {
         var active = document.activeElement;

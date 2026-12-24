@@ -25,7 +25,6 @@ from mediaman.domain.eviction.disks import (
     libraries_without_folder,
 )
 from mediaman.domain.eviction.line import (
-    GB,
     KINDS,
     Candidate,
     DiskFigures,
@@ -427,7 +426,6 @@ def _disk_notices(
                     title=title,
                     need_bytes=need,
                     next_bytes=n.next_bytes if n else None,
-                    allow_bytes=cfg.daily_limit_gb * GB,
                     allow_gb=cfg.daily_limit_gb,
                     left_bytes=left_today(conn, key, cfg, now_utc()),
                     # Sent back with the press, which allows nothing once it has changed.

@@ -72,6 +72,7 @@ from mediaman.shared.time import now_utc, parse_iso_strict_utc
 from mediaman.web.cookies import require_session_token
 from mediaman.web.repository import track_choices
 from mediaman.web.repository.tv import adapt_quality, hevc_allowed, is_paired, mark_hevc_off
+from mediaman.web.repository.watch_library import scanned_library_ids
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes.poster import _serve_poster
 from mediaman.web.routes.watch.pages import open_plex
@@ -81,7 +82,6 @@ from mediaman.web.routes.watch.stream_api import (
     _guarded_start,
     _progress_info,
     _read_segment,
-    _scanned_library_ids,
     _StartRequest,
     _StreamRoute,
     _window_of,
@@ -684,7 +684,7 @@ def _start_again(request: Request, user: str, recipe: Recipe) -> str | None:
     plex = open_plex(request, conn, timeout=ITEM_TIMEOUT)
     item = plex.get_item(recipe.rating_key, marks=True)
     if item.type not in ("movie", "episode") or not is_in_libraries(
-        item, _scanned_library_ids(conn)
+        item, scanned_library_ids(conn)
     ):
         return None
     chosen = Pick(recipe.audio, recipe.subtitle)

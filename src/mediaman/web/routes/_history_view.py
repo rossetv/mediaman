@@ -857,7 +857,6 @@ def play_item(
         "started_at": play.started_at,
         "episodes": episodes,
         "progress": progress,
-        "runtime_s": runtime,
         "runtime_text": _duration(runtime) if runtime else None,
         "year": play.year,
     }

@@ -12,8 +12,7 @@
  * the title (a card, the detail) updates itself in place.
  *
  * A wrapper is the title's `actions.keep_wrapper` object ({id, is_tv, show_rk, has_rk,
- * show_title, keep, seasons}) with `season_id`, the season the Keep dialog opens for ('' or
- * none for none).
+ * show_title, keep, seasons}).
  */
 (function () {
   'use strict';
@@ -29,7 +28,7 @@
      press on the same item sends nothing. */
   var _busy = {};
 
-  /* picked: the ids of the seasons to open with ticked beside the kept ones, or null for none. */
+  /* picked: the ids of the seasons ticked when they are read again, or null at the opening. */
   var _keepDialogState = { showRk: '', hasRk: false, showKept: null, seasons: [], picked: null, showTitle: '', seasonId: '', duration: '30 days', expected: 2 };
   var _keepDialogModal = null;
   var _seasonDeleteModal = null;
@@ -60,8 +59,7 @@
       kept: !!w.kept,
       keep: w.keep || null,
       hasKeeps: !!w.has_keeps,
-      seasons: typeof w.seasons === 'number' ? w.seasons : 2,
-      seasonId: w.season_id === undefined ? null : w.season_id
+      seasons: typeof w.seasons === 'number' ? w.seasons : 2
     };
   }
 
@@ -244,9 +242,9 @@
 
   /* opts.undo: say what may become of it now, with an Undo that keeps it again, never for less long
      than it was kept. */
-  function removeKeep(wrapper, mediaId, opts) {
+  function removeKeep(wrapper, opts) {
     var w = info(wrapper);
-    var id = mediaId == null ? w.id : String(mediaId);
+    var id = w.id;
     if (!id || _busy[id]) return Promise.resolve(false);
     /* Nor while a keep from the dialog is still saving for this show. */
     if (w.isTv && _keepChains[chainKeyFor(w.showRk, w.showTitle)]) {
@@ -467,7 +465,7 @@
     _keepDialogState.hasRk = w.hasRk;
     _keepDialogState.showTitle = w.showTitle;
     _keepDialogState.seasonId = w.id;
-    _keepDialogState.picked = w.seasonId === null ? null : w.seasonId ? [w.seasonId] : [];
+    _keepDialogState.picked = null;
     _keepDialogState.duration = duration || '30 days';
     _keepDialogState.expected = w.seasons;
     byId('keep-season-list').classList.toggle('has-keeps', w.hasKeeps);
@@ -584,11 +582,6 @@
       (keep.action === 'protected_forever' ? keep.kept_at === showKept.kept_at : keep.execute_at === showKept.execute_at);
   }
 
-  /* The seasons the dialog opens for. */
-  function pickedSeasons() {
-    return _keepDialogState.picked || [];
-  }
-
   /* A keep there is changes only by this button, so that a tick alone never
      shortens one. */
   function setButton(id, name) {
@@ -614,7 +607,7 @@
     var list = byId('keep-season-list');
     seasonsIn(list);
     list.style.minHeight = '';
-    var picked = pickedSeasons();
+    var picked = _keepDialogState.picked || [];
 
     /* A tick that goes takes the change to its keep with it. */
     function row(className, cb, labelText, set) {
@@ -662,7 +655,7 @@
     }
 
     /* A lone season is all a show row can mean. */
-    var lone = seasons.length === 1 && !_keepDialogState.picked && !picked.length && !showKept && !seasons[0].kept;
+    var lone = seasons.length === 1 && !_keepDialogState.picked && !showKept && !seasons[0].kept;
     if (lone) allCb.checked = true;
 
     seasons.forEach(function (s) {
@@ -1085,7 +1078,7 @@
   function keepOneSeason(id, title, n, number) {
     var s = onPage(id);
     var wrapper = { id: id, title: seasonName({ season_number: number }) + ' of ' + title, kept: !!(s && s.keep), keep: s && s.keep };
-    return (n ? keep(wrapper, days(n)) : removeKeep(wrapper, null, { undo: true })).then(function (ok) { return ok ? DONE : REFUSED; });
+    return (n ? keep(wrapper, days(n)) : removeKeep(wrapper, { undo: true })).then(function (ok) { return ok ? DONE : REFUSED; });
   }
 
   function keepWhole(rk, title, duration, data, read, detail) {

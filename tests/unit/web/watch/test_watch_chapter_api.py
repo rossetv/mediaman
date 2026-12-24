@@ -56,7 +56,6 @@ _ITEM = PlexItem(
     duration_s=100,
     library_section_id="1",
     thumb=None,
-    subtitle_selected=False,
     chapter_thumbs=THUMBS,
     media=PlexMedia(part_id="7", part_size="1000"),
 )

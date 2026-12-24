@@ -109,7 +109,7 @@ _CARD_WIDTH = 300
 _WIDE_WIDTH = 480
 # A film's page draws its poster 400 px wide on that stage.
 _FILM_POSTER_WIDTH = 400
-_POSTER_KEYS = frozenset({"poster", "poster_url", "poster_urls", "poster_path"})
+_POSTER_KEYS = frozenset({"poster", "poster_url", "poster_path"})
 # The app draws a 1920 px stage, scaled to the screen: a smaller screen is sent smaller pictures.
 _STAGE_WIDTH = 1920
 _LEAST_SCALE = 0.25
@@ -118,7 +118,6 @@ _PICTURE_KEYS = frozenset(
     {
         "poster",
         "poster_url",
-        "poster_urls",
         "poster_path",
         "backdrop_url",
         "profile_url",
@@ -585,7 +584,7 @@ def _found(
             if film and film[1] == "movie":
                 held = catalog.held_details("movie", int(film[2])) or {}
                 if home := held.get("home_date"):
-                    told["release_date"], told["at_home"] = home, True
+                    told["release_date"] = home
                     told["comes"] = card_words.date_words("movie", home, at_home=True)
         # Held, and not listed by Plex: the web's card of it says why.
         says = raw.get("download_says")

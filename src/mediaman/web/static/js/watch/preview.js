@@ -171,7 +171,7 @@
   /* ── The reply ──
      One request at a time. A card left before its reply drops it. */
 
-  function drop(error) { return Promise.reject(error || new Error('not asked')); }
+  function drop() { return Promise.reject(new Error('not asked')); }
 
   function ask(ref) {
     var had = kept.get(ref);

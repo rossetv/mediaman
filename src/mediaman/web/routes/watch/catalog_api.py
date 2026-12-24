@@ -473,7 +473,7 @@ def api_watch_discover(
     conn = get_db()
     client = _tmdb_client(request, conn)
     if client is None:
-        return respond_ok({"tmdb_configured": False, "stale": False, "rows": []})
+        return respond_ok({"tmdb_configured": False, "rows": []})
     if row is not None:
         return _discover_page(conn, client, row, page, username)
     try:
@@ -491,7 +491,7 @@ def api_watch_discover(
         }
         for (shelf_id, title, _), row_cards in zip(shelves, cards, strict=True)
     ]
-    return respond_ok({"tmdb_configured": True, "stale": False, "rows": rows})
+    return respond_ok({"tmdb_configured": True, "rows": rows})
 
 
 def held_fields(

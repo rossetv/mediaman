@@ -30,11 +30,11 @@ from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository import track_choices
 from mediaman.web.repository.track_choices import Defaults
+from mediaman.web.repository.watch_library import scanned_library_ids
 from mediaman.web.responses import rate_limited, respond_err, respond_ok
 from mediaman.web.routes.watch.pages import open_plex
 from mediaman.web.routes.watch.stream_api import (
     ITEM_TIMEOUT,
-    _scanned_library_ids,
     pick_tracks,
     plex_failure,
     title_key,
@@ -112,7 +112,7 @@ def _title(
         plex = open_plex(request, conn, timeout=ITEM_TIMEOUT)
         item = plex.get_item(rating_key)
         if item.type not in ("movie", "episode") or not is_in_libraries(
-            item, _scanned_library_ids(conn)
+            item, scanned_library_ids(conn)
         ):
             return respond_err("not_found", status=404)
         _, audio, subtitles = title_tracks(conn, plex, rating_key)

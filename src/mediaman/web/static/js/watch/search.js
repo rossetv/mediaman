@@ -112,11 +112,6 @@
     return card;
   }
 
-  /* One found by its category, in the library; *said*: among others that are not, it says so. */
-  function buildHeldCard(item, said) {
-    return buildTmdbCard(item, !said);
-  }
-
   /* A title TMDB knows, in the library or not; *plain*: its heading says which. */
   function buildTmdbCard(item, plain) {
     var card = el('article', 'watch-card');
@@ -645,7 +640,6 @@
     var address = window.MMWatch.address;
     var explore = window.MMWatch.explore;
     var data = core.pageData();
-    var can = data.can_download || {};
     var outTitle = 'Not in your library';
 
     var view = results.hidden ? 'browse' : 'results'; // what stands under the bar: browse, results or page
@@ -1386,7 +1380,6 @@
       results.insertBefore(host, ordinary);
       results.insertBefore(top, host);
       asking = ai.view(host, {
-        can: can,
         admin: data.is_admin === true,
         ask: fillAsk,
         plain: fill,
@@ -1687,7 +1680,6 @@
       var host = node.appendChild(el('section', 'ask'));
       host.setAttribute('aria-label', 'More like ' + name);
       var place = ai.view(host, {
-        can: can,
         admin: data.is_admin === true,
         ask: fillAsk,
         stopped: function () { ai.keepLike({ ref: ref, name: name, poster: poster, asked: false }); },
@@ -2239,7 +2231,8 @@
           if (seen.has(key) || seen.has(item.ref)) return;
           seen.add(key).add(item.ref);
           if (isHeld(item)) {
-            lib.push({ item: item, key: key, build: buildHeldCard });
+            // Found by its category, in the library: its heading says so.
+            lib.push({ item: item, key: key, build: function (x) { return buildTmdbCard(x, true); } });
             // One of the library's that matches by name too is among those found and not shown.
             if (!item.in_library || folded(item.title).indexOf(folded(c.q)) === -1) total++;
           } else out.push({ item: item, key: key, build: buildTmdbCard });
@@ -3053,5 +3046,5 @@
     setTimeout(function () { if (view === 'results' && !live && !current) show('browse'); });
   }
 
-  window.MMWatch.search = { init: initSearch, card: libraryCard, tmdbCard: buildTmdbCard, heldCard: buildHeldCard, glide: glide, isHeld: isHeld, composing: composing };
+  window.MMWatch.search = { init: initSearch, card: libraryCard, tmdbCard: buildTmdbCard, glide: glide, isHeld: isHeld, composing: composing };
 })();

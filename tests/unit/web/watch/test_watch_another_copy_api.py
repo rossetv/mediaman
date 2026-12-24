@@ -42,12 +42,12 @@ def _item(key: str) -> PlexItem:
     # 201 and 202 are episodes 7 and 8 of the show's first season.
     if key in ("201", "202"):
         index = 7 if key == "201" else 8
-        return PlexItem("episode", key, "Ep", "", None, 1500, "1", None, False,
+        return PlexItem("episode", key, "Ep", "", None, 1500, "1", None,
                         index=index, parent_index=1, parent_rating_key="210",
                         grandparent_rating_key="199", grandparent_title="Show", media=DV5)  # fmt: skip
     # 404 is in a library this person cannot see.
     library = "9" if key == "404" else "1"
-    return PlexItem("movie", key, "Film", "", 2020, 6000, library, None, False, media=DV5)
+    return PlexItem("movie", key, "Film", "", 2020, 6000, library, None, media=DV5)
 
 
 @pytest.fixture

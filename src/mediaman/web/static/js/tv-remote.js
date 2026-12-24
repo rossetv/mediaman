@@ -2086,13 +2086,9 @@
       els.cardPic.hidden = true;
       if (nx.season != null && nx.rating_key) els.cardPic.src = thumbUrl(nx.rating_key, SMALL_W);
     }
-    // A button that waits keeps the width it had, so that nothing beside it moves.
-    var widths = Array.prototype.map.call(els.cardActions.children, function (b) { return b.offsetWidth; });
     els.cardActions.textContent = '';
     card.acts.forEach(function (a, i) {
       var btn = act(a[0], a[1], i, card.counting);
-      btn.disabled = !!a[2];
-      if (a[2] && widths[i]) btn.style.minWidth = widths[i] + 'px';
       els.cardActions.appendChild(btn);
     });
     if (card.upnext) countDown(p);
@@ -2688,7 +2684,7 @@
     MM.api.put('/api/account/playback', { reduce_loud: on }).then(function () {
       loudBusy = false;
       loudSaved = on;
-      if (!tv || tv.id !== id || !canStart(p)) { delete starting[id]; render(); return; }
+      if (!tv || tv.id !== id) { delete starting[id]; render(); return; }
       // Waited for until its new play shows, and then until it plays.
       loudStart = { id: id, from: p.play_id, at: now(), timer: setTimeout(loudStartLate, LOUD_START_MS) };
       render();
@@ -2706,9 +2702,6 @@
       global.UIFeedback.error(LOUD_UNSAVED);
     });
   }
-
-  // Another person's play is not started again by the server.
-  function canStart(p) { return p.mine !== false; }
 
   /* Over someone else's play the TV changes their setting and starts their play again itself; the
      switch is busy as over one's own, until the new play plays. */

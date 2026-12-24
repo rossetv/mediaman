@@ -134,9 +134,9 @@ class FakePlex:
 def _item(key: str) -> PlexItem:
     """Plex items by key: 1xx movies, 2xx episodes of season 200 of show 199, 3xx elsewhere."""
     if key == "199":
-        return PlexItem("show", key, "Show", "", None, 0, "1", None, False)
+        return PlexItem("show", key, "Show", "", None, 0, "1", None)
     if key.startswith("1"):
-        return PlexItem("movie", key, "Film", "", 2020, 6000, "1", None, True)
+        return PlexItem("movie", key, "Film", "", 2020, 6000, "1", None)
     if key == "400":
         return PlexItem(
             "movie",
@@ -147,7 +147,6 @@ def _item(key: str) -> PlexItem:
             6000,
             "1",
             None,
-            False,
             media=PlexMedia(1920, 800, "1080", 11000, True, PART_ID, "987654321", True),
             markers=(PlexMarker("intro", 5.0, 65.5, False),),
             chapters=(PlexChapter("One", 0.0, 600.0),),
@@ -162,12 +161,11 @@ def _item(key: str) -> PlexItem:
             1500,
             "1",
             None,
-            False,
             parent_rating_key="200",
             grandparent_rating_key="199",
         )
     if key.startswith("3"):
-        return PlexItem("movie", key, "Elsewhere", "", 2020, 6000, "9", None, False)
+        return PlexItem("movie", key, "Elsewhere", "", 2020, 6000, "9", None)
     if key.startswith("5"):
         raise PlexUnavailable("Plex could not be reached")
     raise PlexItemNotFound("Item not found in Plex")

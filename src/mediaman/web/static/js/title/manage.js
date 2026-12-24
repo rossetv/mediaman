@@ -345,7 +345,7 @@
     else if (isShow()) saved = admin.keepShow(wrapper().show_rk, title, value, null, b);
     else {
       var w = Object.assign({}, wrapper(), { title: title, kept: isKept() });
-      saved = (value ? admin.keep(w, value === 'forever' ? value : value + ' days') : admin.removeKeep(w, null, { undo: true }))
+      saved = (value ? admin.keep(w, value === 'forever' ? value : value + ' days') : admin.removeKeep(w, { undo: true }))
         .then(function (ok) { return { ok: ok }; });
     }
     sheet.render();

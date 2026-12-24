@@ -86,7 +86,6 @@ class FakePlex:
             duration_s=6000,
             library_section_id=section,
             thumb=f"/library/metadata/{key}/thumb/1",
-            subtitle_selected=False,
         )
 
     def add_show(
@@ -117,7 +116,6 @@ class FakePlex:
                     duration_s=3000,
                     thumb=f"/library/metadata/{ep_key}/thumb/1",
                     season_index=number,
-                    season_rating_key=season_key,
                 )
                 self.episodes[season_key].append(episode)
                 self._order.append((key, episode))
@@ -130,7 +128,6 @@ class FakePlex:
                     duration_s=3000,
                     library_section_id=section,
                     thumb=episode.thumb,
-                    subtitle_selected=False,
                     index=index,
                     parent_index=number,
                     parent_rating_key=season_key,

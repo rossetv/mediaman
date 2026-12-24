@@ -36,10 +36,10 @@ STREAMS = {
 
 def _item(key: str) -> PlexItem:
     if key in STREAMS:
-        return PlexItem("episode", key, "Ep", "", None, 1500, "1", None, False,
+        return PlexItem("episode", key, "Ep", "", None, 1500, "1", None,
                         grandparent_rating_key="199")  # fmt: skip
     if key == "301":
-        return PlexItem("movie", key, "Elsewhere", "", 2020, 6000, "9", None, False)
+        return PlexItem("movie", key, "Elsewhere", "", 2020, 6000, "9", None)
     raise PlexItemNotFound("Item not found in Plex")
 
 

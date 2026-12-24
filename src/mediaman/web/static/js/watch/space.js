@@ -340,16 +340,16 @@
   }
 
   /* *node* goes, and what is below closes up over its place. */
-  function collapse(node, done) {
+  function collapse(node) {
     node.inert = true;
-    if (reduce() || !node.animate) { node.remove(); if (done) done(); return; }
+    if (reduce() || !node.animate) { node.remove(); return; }
     var cs = getComputedStyle(node);
     node.style.overflow = 'hidden';
     after(node.animate([
       { height: node.offsetHeight + 'px', minHeight: '0px', opacity: cs.opacity, paddingTop: cs.paddingTop, paddingBottom: cs.paddingBottom, marginTop: cs.marginTop, marginBottom: cs.marginBottom },
       { opacity: 0, offset: 0.4 },
       { height: '0px', minHeight: '0px', opacity: 0, paddingTop: '0px', paddingBottom: '0px', marginTop: '0px', marginBottom: '0px' }
-    ], { duration: slow() + 150, easing: core.token('--ease-out', 'ease-out'), fill: 'forwards' }), function () { node.remove(); if (done) done(); });
+    ], { duration: slow() + 150, easing: core.token('--ease-out', 'ease-out'), fill: 'forwards' }), function () { node.remove(); });
   }
 
   /* *node* comes, and what is below makes room for it as it grows. */
@@ -386,7 +386,6 @@
   var keepsInFlight = 0;
   var keepGen = 0;
   var refreshSeq = 0;
-  var refreshWaiting = false;
   var listsFrom = ''; // the figures the lists on show were asked for with
   var listsStale = false; // a list has not come, or newer ones were on their way
   var stillReading = false; // the server had nothing to tell yet, and said it is reading the disks
@@ -411,8 +410,7 @@
      server's latest, false when a newer refresh does; rejects when it could not be had.
      *figures*: the figures, and the lists only if those say they may have changed. */
   function refresh(figures) {
-    if (keepsInFlight > 0) { refreshWaiting = true; return Promise.resolve(false); }
-    refreshWaiting = false;
+    if (keepsInFlight > 0) return Promise.resolve(false);
     var seq = ++refreshSeq;
     var gen = keepGen;
     var lists = isOpen && !figures;
@@ -1659,7 +1657,7 @@
       if (err && err.error === 'limit_changed') {
         if (err.data.held) {
           var gb = err.data.seen.allow_gb;
-          Object.assign(n, { seen: err.data.seen, allow_gb: gb, allow_bytes: gb * GIB });
+          Object.assign(n, { seen: err.data.seen, allow_gb: gb });
           core.toast(err.message, { variant: 'info' });
         } else {
           stats.notices = stats.notices.filter(function (x) { return x.kind + ':' + (x.disk || '') !== key; });
@@ -2130,7 +2128,7 @@
   }
 
   /* A place that goes closes up, and one that comes opens, so the rest slide to where they belong. */
-  function slotLeaves(slot, fn) {
+  function slotLeaves(slot) {
     slot.__going = true;
     slot.inert = true;
     var h = slot.offsetHeight;
@@ -2139,7 +2137,7 @@
       { height: h + 'px', opacity: 1, transform: 'none' },
       { opacity: 0, transform: 'scale(.98)', offset: 0.45 },
       { height: '0px', opacity: 0, transform: 'scale(.98)' }
-    ], slow() + 60, { easing: core.token('--ease-push', 'ease-in-out') }), function () { slot.remove(); if (fn) fn(); });
+    ], slow() + 60, { easing: core.token('--ease-push', 'ease-in-out') }), function () { slot.remove(); });
   }
 
   function slotComes(slot, delay) {
