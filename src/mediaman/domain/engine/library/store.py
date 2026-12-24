@@ -933,6 +933,13 @@ def _by_number(
         size = (file["quality_resolution"] or 0, file["size_bytes"] or 0) if file else (0, 0)
         return file is not None, *size, row["id"] in held, bool(row["monitored"])
 
+    # Its step names one file alone of those it replaces: no other is lost track of meanwhile.
+    importing = _one(
+        conn,
+        "SELECT 1 FROM engine_import_steps s JOIN engine_grabs g ON g.id = s.grab_id"
+        f" WHERE g.kind = 'tv' AND g.title_id = ? AND s.step IN {IMPORT_STEPS[:-1]}",
+        series_id,
+    )
     at: dict[tuple[int, int], sqlite3.Row] = {}
     for row in sorted(rows, key=worth, reverse=True):
         best = at.setdefault(_place(row), row)
@@ -945,8 +952,8 @@ def _by_number(
             (row["id"], best["id"]),
         )
         _take_over(conn, row["id"], best["id"])
-        if row["file_id"] is not None:
-            # Refused where another number has it too, or an import is still to delete it.
+        if row["file_id"] is not None and importing is None:
+            # Refused where another number has it too.
             with contextlib.suppress(ValueError):
                 remove_file(conn, "episode", row["file_id"])
     return rows, at
