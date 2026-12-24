@@ -123,7 +123,7 @@ def may_air_at(value: str | None) -> datetime | None:
 def wanted_lists(conn: sqlite3.Connection, now: datetime) -> WantedLists:
     """The missing and cutoff-unmet units, a unit with anything missing in the first only.
 
-    An episode, or a film, whose file a person has replaced as another title's is missing.
+    An episode, or a film, whose file is being replaced as wrong is missing.
     An episode that has not aired by ``now``, or has no air date, is not missing yet.
     """
     episodes_active, movies_active = _active_slots(conn, now)

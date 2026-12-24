@@ -94,7 +94,7 @@ def write_transaction(conn: sqlite3.Connection) -> Iterator[None]:
 SCHEMA_VERSION = 39
 
 # The last images that open a database of each age, and bring it on to what the next one opens:
-# below version 34, below 36, below 36 or never stamped, and below 39.
+# below version 34, below 36, at 36 or never stamped, and below 39.
 _V34_IMAGE = "rossetv/mediaman:sha-7fc9dcbb787b841c02d3ded522f7fbf67f3e41f1"
 _V36_IMAGE = "rossetv/mediaman:sha-8414ba2fff2979d5da43c5d37c4652057e9eecb6"
 _LAST_V36_IMAGE = "ghcr.io/rossetv/mediaman:sha-04ad695443fb463900d94810cfba16f024f056d9"
