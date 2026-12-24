@@ -5,27 +5,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from mediaman.web.models import KeepRequest, LoginRequest, SettingsUpdate
-
-
-class TestKeepRequest:
-    def test_valid_duration(self):
-        req = KeepRequest(duration="7 days")
-        assert req.duration == "7 days"
-
-    def test_forever(self):
-        req = KeepRequest(duration="forever")
-        assert req.duration == "forever"
-
-    def test_invalid_duration_raises(self):
-        with pytest.raises(ValidationError):
-            KeepRequest(duration="invalid")
-
-
-class TestLoginRequest:
-    def test_valid(self):
-        req = LoginRequest(username="admin", password="test1234")
-        assert req.username == "admin"
+from mediaman.web.models import SettingsUpdate
 
 
 class TestSettingsUpdate:

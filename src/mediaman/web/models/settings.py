@@ -1,8 +1,7 @@
 """Settings-update payload models.
 
 ``SettingsUpdate`` is the canonical schema for the admin settings page
-— every key the UI can persist must be declared here.  ``DiskThresholds``
-is a smaller helper used for the per-path scanner thresholds.
+— every key the UI can persist must be declared here.
 
 ``_validate_url`` lives here because ``SettingsUpdate`` is its only
 caller; if a future model needs URL validation it should be promoted
@@ -127,33 +126,6 @@ _RETIRED_KEYS = frozenset(
 def _ai_option_range(key: str) -> str:
     _, low, high = AI_OPTIONS[key]
     return f"{_AI_OPTION_LABELS[key]} must be between {low} and {high}"
-
-
-class DiskThresholds(BaseModel):
-    """Per-path disk-space warning thresholds, expressed as integer percentages.
-
-    Keys are filesystem paths (e.g. ``"/media"``); values are the usage
-    percentage (0–100) at which a warning should be surfaced.
-
-    ``max_length=64`` on the ``thresholds`` dict caps the number of
-    libraries an admin can configure in one request — an admin
-    typically tracks 5–10 libraries; 64 is a generous bound that still
-    refuses a payload of millions of bogus paths designed to OOM the
-    JSON parser.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    thresholds: dict[str, int] = Field(default_factory=dict, max_length=64)
-
-    @field_validator("thresholds")
-    @classmethod
-    def validate_thresholds(cls, v: dict[str, int]) -> dict[str, int]:
-        for path, pct in v.items():
-            _reject_crlf(path)
-            if not isinstance(pct, int) or not (0 <= pct <= 100):
-                raise ValueError(f"threshold for {path!r} must be an integer in 0–100, got {pct!r}")
-        return v
 
 
 class SettingsUpdate(BaseModel):
