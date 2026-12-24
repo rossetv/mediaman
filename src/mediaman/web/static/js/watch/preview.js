@@ -1323,19 +1323,22 @@
   }
 
   function pressTrailer(p) {
-    if (!p.frame && !p.player) {
-      startTrailer(p);
-      return;
+    // A stream can be seconds in coming: the button says so until it plays or fails.
+    p.awaited = !!p.card.stream;
+    if (!p.frame && !p.player) startTrailer(p);
+    else if (p.n.classList.contains('is-playing')) {
+      p.muted = !p.muted;
+      tell(p, p.muted ? 'mute' : 'unMute');
     }
-    if (!p.n.classList.contains('is-playing')) return;
-    p.muted = !p.muted;
-    tell(p, p.muted ? 'mute' : 'unMute');
     faceTrailer(p);
   }
 
   function faceTrailer(p) {
     if (!p.trailerButton) return;
     var playing = p.n.classList.contains('is-playing');
+    if (playing || !p.player) p.awaited = false;
+    if (p.awaited) p.trailerButton.setAttribute('aria-busy', 'true');
+    else p.trailerButton.removeAttribute('aria-busy');
     window.MM.dom.setIcon(p.trailerButton.querySelector('svg'), !playing ? 'i-film' : p.muted ? 'i-volume-xmark' : 'i-volume-high');
     name(p.trailerButton, !playing ? p.card.stream ? 'Play preview' : 'Play trailer' : p.muted ? 'Turn sound on' : 'Turn sound off');
   }

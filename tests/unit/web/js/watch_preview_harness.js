@@ -519,6 +519,27 @@ const scenarios = {
     await h.pass(500);
     return { items: items.filter((i) => i !== 'trailers'), pressed, stopped: h.streams[0].stopped };
   },
+  async footBusy() {
+    const busy = (h) => soundButton(h).getAttribute('aria-busy') === 'true';
+    const h = await foot('resume', { reduced: true });
+    const out = { before: busy(h) };
+    soundButton(h).click();
+    out.pressed = busy(h);
+    h.streams[0].playing();
+    out.playing = busy(h);
+    const failed = await foot('resume', { reduced: true });
+    soundButton(failed).click();
+    failed.streams[0].gone();
+    out.failed = busy(failed);
+    const own = await foot('resume');
+    out.byItself = busy(own);
+    soundButton(own).click();
+    out.pressedWhileLoading = busy(own);
+    const film = await trailer();
+    soundButton(film).click();
+    out.trailer = busy(film);
+    return out;
+  },
   /* Scrolled open: its stream goes along, and ends once the page has its own picture. */
   async footScrolled() {
     const h = await foot('resume');

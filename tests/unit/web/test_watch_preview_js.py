@@ -967,5 +967,17 @@ def test_dismiss_in_an_up_next_preview_takes_that_title_out_of_up_next() -> None
     }
 
 
+def test_a_pressed_play_preview_is_busy_until_the_stream_plays_or_fails() -> None:
+    assert _run("footBusy") == {
+        "before": False,
+        "pressed": True,
+        "playing": False,
+        "failed": False,
+        "byItself": False,
+        "pressedWhileLoading": True,
+        "trailer": False,
+    }
+
+
 def test_a_preview_scrolled_open_keeps_its_stream_until_the_page_has_its_picture() -> None:
     assert _run("footScrolled") == {"moved": [True, False, "/api/poster/1"], "after": True}
