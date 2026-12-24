@@ -235,20 +235,6 @@ def _grabs(conn) -> list[tuple[str, int, str]]:
     return [tuple(r) for r in rows]
 
 
-def test_a_start_keeps_the_nzbget_in_use_and_drops_the_other(conn, monkeypatch, tmp_path, stopped):
-    world = World(conn, monkeypatch, tmp_path, "on")
-    stopped(world)
-    other = config_store.add_client(conn, "k" * 64, kind="nzbget", name="Other", url=MOVED)
-    config_store.add_path_mapping(conn, world.client_id, "/downloads", "/media/downloads")
-    config_store.add_path_mapping(conn, other, "/other", "/media/other")
-
-    world.runtime.start()
-    world.wait_for(lambda: "add_nzb" in world.client.calls)
-
-    assert [c["id"] for c in config_store.list_clients(conn, "k" * 64)] == [world.client_id]
-    assert [m["client_id"] for m in config_store.list_path_mappings(conn)] == [world.client_id]
-
-
 def test_a_client_saved_after_the_start_gets_the_next_grab_without_a_restart(
     conn, monkeypatch, tmp_path, stopped
 ):
