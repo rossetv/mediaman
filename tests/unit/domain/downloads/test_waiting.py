@@ -537,3 +537,5 @@ def test_a_better_copy_that_waits_for_whoever_watches_says_so(conn, people):
     going = _waited(conn, coming).quiet
 
     assert [q.get("step") for q in (*quiet, *going)] == ["watched", None]
+    # One part here and another on its way: the better file is not here yet.
+    assert "step" not in _waited(conn, here, coming).quiet[0]

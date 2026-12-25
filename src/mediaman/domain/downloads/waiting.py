@@ -519,7 +519,7 @@ def _quiet(row: Row, item: Item, parts: Sequence[Part], outage: str) -> QuietCop
         "percent": _percent(row, parts, outage),
         "left": _left(parts, outage),
     }
-    if any(p.download and p.download.waits for p in parts):
+    if all(p.download and p.download.waits for p in parts):
         made["step"] = "watched"
     return made
 
