@@ -158,10 +158,6 @@ html.has-you .you.dlp { z-index: calc(var(--z-modal) + 1); }
 /* The last steps say which one, over the bar. */
 .sh__step { position: absolute; z-index: 1; bottom: 17px; left: 6px; max-width: calc(100% - 12px); overflow: hidden; padding: 3px 8px; border-radius: var(--r-pill); font-size: calc(11rem / 17); font-weight: 600; line-height: 1.3; color: #fff; background: rgb(0 0 0 / .72); box-shadow: 0 0 0 1px rgb(255 255 255 / .14); text-overflow: ellipsis; white-space: nowrap; }
 
-/* The bar goes on between two answers, which come every 5 seconds. */
-.dl-bar.is-moving::-webkit-progress-value, .dl-ep__bar::-webkit-progress-value { transition: width 5s linear; }
-.dl-bar.is-moving::-moz-progress-bar, .dl-ep__bar::-moz-progress-bar { transition: width 5s linear; }
-
 .tr__say { font-size: calc(14rem / 17); line-height: 1.4; color: var(--t1); text-wrap: pretty; }
 .tr .tr__sub + .tr__say { margin-top: -2px; }
 .tr__title + .tr__say { margin-top: -4px; }
@@ -200,7 +196,8 @@ html.has-you .you.dlp { z-index: calc(var(--z-modal) + 1); }
 
 /* Keyboard: the ring stands clear of the open poster's own. */
 .sh__b:focus-visible { outline: 0; }
-.sh__b:focus-visible .sh__pic { box-shadow: 0 0 0 2px var(--g-opaque), 0 0 0 5px var(--g-focus); }
+.sh__b:focus-visible .sh__pic { outline: 2px solid var(--g-focus); outline-offset: 2px; }
+.sh.is-open .sh__b:focus-visible .sh__pic { outline-offset: 6px; }
 
 @media (prefers-reduced-motion: reduce) {
   .dl-fold, .dl-fold.is-open, .sh__pic, .sh__play, .tr__act, .dl-ep.is-there, .dl-bar::-webkit-progress-value, .dl-bar::-moz-progress-bar, .tr-ring__fill, .you.dlp .you__panel, .you.dlp.is-open .you__panel { transition: none; }

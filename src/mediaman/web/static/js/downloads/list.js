@@ -79,7 +79,7 @@
     if (!says.bar) return null;
     // What is at its last steps is all here.
     var percent = row.state === 'placing' && !says.still ? 100 : Math.max(0, Math.min(100, row.percent || 0));
-    var more = says.still ? ' is-still' : row.state === 'placing' ? ' is-placing' : row.state === 'downloading' ? ' is-moving' : '';
+    var more = says.still ? ' is-still' : row.state === 'placing' ? ' is-placing' : '';
     return el('progress', 'watch-bar dl-bar' + more, null,
       { max: '100', value: String(percent), 'aria-label': row.title + ', ' + Math.round(percent) + ' percent', 'data-key': 'bar' });
   }
