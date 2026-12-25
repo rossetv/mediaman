@@ -87,6 +87,72 @@ def test_a_film_plex_stopped_sending_says_so_while_it_tries_again_and_gives_up_i
     assert out["blamed"] is None
 
 
+PLEX_STOPPED = "Plex stopped sending the picture Your place is kept. Trying again by itself."
+
+
+# "broken": the TV saw the stream break before mediaman said it had ended.
+@pytest.mark.parametrize("how", ["playing", "broken"])
+def test_a_film_whose_stream_ends_on_the_server_waits_over_its_last_picture_and_plays_on(
+    how,
+) -> None:
+    out = _run("goneMidFilm", how)
+    # From the ask to the new stream, one wait: not a start, nor an error that mends itself.
+    assert out["said"] == [PLEX_STOPPED]
+    # Taken once, while the video still had it.
+    assert (out["frames"], out["taken"]) == (["on"], 1)
+    assert out["asks"] == [{"play_id": "p1", "what": "again", "paused": False}]
+    assert out["back"] == {"pill": "nw on", "frame": ""}
+    assert out["after"]["pill"] == "nw" and "Pause" in out["after"]["says"]
+
+
+def test_a_paused_film_whose_stream_ends_on_the_server_waits_and_stays_paused() -> None:
+    out = _run("goneMidFilm", "paused")
+    assert (out["said"], out["frames"]) == (["Waiting for the picture"], ["on"])
+    assert out["asks"] == [{"play_id": "p1", "what": "again", "paused": True}]
+    assert "Paused" in out["after"]["says"]
+    # Minutes later too: a paused film is not one that stopped coming.
+    assert "Paused" in out["late"] and out["paused"]
+
+
+def test_a_pause_as_the_ended_stream_is_waited_for_is_kept_by_the_new_one() -> None:
+    out = _run("goneMidFilm", "pauses")
+    assert out["said"] == [PLEX_STOPPED]
+    assert "Paused" in out["after"]["says"] and out["paused"]
+    # Minutes later too: its new stream came, so it did not stop coming.
+    assert "Paused" in out["late"]
+
+
+def test_a_start_again_that_brings_no_new_stream_ends_the_wait_with_try_again() -> None:
+    [waited, ended] = _run("goneMidFilm", "nothing")["said"]
+    assert waited == PLEX_STOPPED
+    assert "It stopped on the server" in ended and "Try again" in ended
+
+
+def test_a_start_again_that_is_refused_ends_the_wait_with_why_and_try_again() -> None:
+    out = _run("goneMidFilm", "refused")
+    [waited, ended] = out["said"]
+    assert waited == PLEX_STOPPED
+    assert "couldn’t reach Plex" in ended and "Try again" in ended
+    assert out["late"] == ended
+
+
+def test_the_stop_key_as_the_ended_stream_is_waited_for_stops_the_film() -> None:
+    out = _run("goneMidFilm", "stops")
+    assert [ask["what"] for ask in out["asks"]] == ["again", "stop"]
+    assert "Glass Orchard" not in out["after"]["says"] and out["paused"]
+
+
+def test_a_film_whose_stream_ends_before_its_picture_played_is_still_starting() -> None:
+    out = _run("goneMidFilm", "never")
+    assert out["said"][0] == "Starting" and "maren is starting it" in out["said"][-1]
+    assert not any("Plex" in said for said in out["said"])
+
+
+def test_a_film_stopped_as_its_ended_stream_is_waited_for_tells_mediaman_where_it_got_to() -> None:
+    out = _run("goneStop")
+    assert out["told"]["state"] == "paused" and abs(out["told"]["at"] - out["at"]) <= 2
+
+
 def test_a_film_plex_stopped_sending_is_never_blamed_on_the_tv_as_it_starts_again() -> None:
     out = _run("nativeCut")
     assert out["kept"] is None and "tv" not in out["errors"]
@@ -96,6 +162,12 @@ def test_a_film_plex_stopped_sending_is_never_blamed_on_the_tv_as_it_starts_agai
 def test_a_restart_that_plays_a_moment_before_failing_again_still_says_plex_stopped() -> None:
     out = _run("nativeCutBlip")
     assert out["says"].startswith("Plex stopped sending the picture")
+
+
+def test_a_film_paused_as_it_comes_back_from_the_wait_for_plex_stays_paused() -> None:
+    out = _run("nativeCutBlip", "pause")
+    assert out["waiting"].startswith("Plex stopped sending the picture")
+    assert "Paused" in out["says"] and out["errors"] == []
 
 
 def test_the_controls_title_makes_way_for_the_wait_s_pill_in_its_corner_and_comes_back() -> None:

@@ -3616,6 +3616,78 @@ const scenarios = {
     await t.step(100);
     return { byItself, held, pressed: t.video.calls };
   },
+  // A film's stream ends on the server, and the TV asks for it again by itself: what the screen says
+  // from then until the new stream comes, how often the last picture was taken, and what follows.
+  // `how`: 'playing' or 'paused' as it ended, 'never' (its picture had not played), 'broken' (the TV
+  // saw it break first), 'pauses' or 'stops' (Pause or Stop pressed in the wait), 'nothing' (the yes
+  // brings no new play), 'refused' (the ask is answered with a no).
+  async goneMidFilm(how) {
+    const t = tv({ kept: 'old' });
+    let taken = 0;
+    t.node('fr').getContext = () => ({ drawImage() { taken += 1; } });
+    t.answers.poll = () => ready({ play: t.now });
+    t.now = film();
+    t.run();
+    await t.step(50);
+    t.video.fire('loadedmetadata');
+    if (how === 'never') t.video.stuck = true; else t.video.fire('playing');
+    await t.step(5000);
+    if (how === 'paused') { t.key(19); await t.step(1000); }
+    // No stream plays from here till the new one does.
+    t.video.stuck = true;
+    if (how === 'broken') {
+      await t.step(4000);
+      t.video.error = { code: 2 };
+      t.video.fire('error');
+      t.video.error = null;
+      // Loaded anew, its size is known, and no picture of it has come.
+      t.video.inert = true;
+      await t.step(1500);
+      t.video.fire('loadedmetadata');
+    }
+    let stopped = false;
+    t.answers.ask = (c) => {
+      if (c.body.what === 'stop') { stopped = true; t.now = null; return { ok: true }; }
+      if (how === 'refused') return [503, { ok: false, error: 'unreachable' }, null, 300];
+      // A Stop calls off the start on its way.
+      if (how !== 'nothing') t.win.setTimeout(() => { if (!stopped) t.now = film({ play_id: 'p2', url: '/api/cast/u/index.m3u8', start_s: 104, paused: how === 'paused' }); }, 300);
+      return [200, { ok: true }, null, 300];
+    };
+    t.now = film({ state: 'failed', error: 'gone', url: null });
+    while (!t.paths('ask').length) await t.step(10);
+    if (how === 'pauses') t.key(19);
+    if (how === 'stops') t.key(413);
+    const said = [], frames = [];
+    for (let i = 0; i < 100; i += 1) {
+      if (said[said.length - 1] !== t.says()) said.push(t.says());
+      if (frames[frames.length - 1] !== t.node('fr').className) frames.push(t.node('fr').className);
+      await t.step(20);
+    }
+    t.video.stuck = t.video.inert = false;
+    t.video.fire('loadedmetadata');
+    if (!t.video.paused) t.video.fire('playing');
+    await t.step(4000);
+    const back = { pill: t.node('nw').className, frame: t.node('fr').className };
+    await t.step(3000);
+    const after = { pill: t.node('nw').className, says: t.says() };
+    await t.step(240000);
+    return { said, frames, taken, back, after, late: t.says(), paused: t.video.paused, asks: asks(t) };
+  },
+  // Stopped on the long wait's page, as Plex is slow to start the film whose stream ended again:
+  // what mediaman is told of where it got to.
+  async goneStop() {
+    const t = await playing({}, 5000);
+    const at = Math.round(t.video.time);
+    t.now = film({ state: 'failed', error: 'gone', url: null });
+    await t.step(1500);
+    t.now = film({ play_id: 'p2', state: 'starting', url: null, start_s: 104 });
+    await t.step(61000);
+    t.key(OK);
+    t.now = film({ play_id: 'p2', start_s: 104 });
+    await t.step(2000);
+    const { play_id, state, position_s } = t.last('poll').body.report;
+    return { at, told: { play_id, state, at: Math.round(position_s) } };
+  },
   // Its picture fails to decode, and no converted copy is to be had.
   async tries() {
     const t = await playing();
@@ -3690,8 +3762,9 @@ const scenarios = {
     const reports = t.paths('poll').map((c) => c.body.report).filter(Boolean);
     return { errors: reports.map((r) => r.error).filter(Boolean), kept: t.store['mm-tv-failed'] || null, says: t.says() };
   },
-  // As nativeCut, but its restart plays a moment before Plex fails it again: what it says then.
-  async nativeCutBlip() {
+  // As nativeCut, but its restart plays a moment before Plex fails it again, or (`then` 'pause')
+  // before Pause is pressed under the pill, and four minutes pass: what it says then.
+  async nativeCutBlip(then) {
     const t = tv({ kept: 'old', can: HEVC_TV });
     t.answers.poll = () => ready({ play: t.now });
     t.answers.ask = { ok: true };
@@ -3718,6 +3791,12 @@ const scenarios = {
     t.video.fire('loadedmetadata');
     t.video.fire('playing');
     await t.step(1000);
+    if (then === 'pause') {
+      const waiting = t.says();
+      t.key(19);
+      await t.step(240000);
+      return { waiting, says: t.says(), errors: t.paths('poll').map((c) => c.body.report && c.body.report.error).filter(Boolean) };
+    }
     t.video.stuck = true;
     await t.step(4000);
     return { says: t.says(), pill: t.text('nw'), top: (t.style('tp') || {}).opacity };
