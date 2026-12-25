@@ -918,6 +918,24 @@ def test_each_person_who_joins_a_tv_is_told_and_pairing_it_again_tells_nobody(tv
     assert [m["to"] for m in mails] == ["amy", "bob"]
 
 
+def test_the_mail_hears_of_the_name_given_after_pairing_while_the_tv_is_still_theirs(
+    tv, amy, mails
+):
+    paired = tv.pair(amy)
+    name = mails[0]["name"]
+    assert name() is None
+    assert amy.patch(f"/api/tvs/{paired}", json={"name": "Den"}).status_code == 200
+    assert name() == "Den"
+    assert amy.delete(f"/api/tvs/{paired}").status_code == 200
+    assert name() is None
+
+
+def test_the_mail_has_at_once_a_name_the_tv_was_paired_or_joined_with(tv, amy, bob, mails):
+    tv.pair(amy, name="Den")
+    tv.pair(bob)
+    assert [m["name"]() for m in mails] == ["Den", "Den"]
+
+
 def test_a_tv_already_paired_stays_paired_from_anywhere(tv, home):
     tv.client = TestClient(tv.client.app, client=ELSEWHERE)
     assert tv.poll()["state"] == "ready"

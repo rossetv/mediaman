@@ -2046,6 +2046,19 @@ def pair_stop(request: Request, body: _CodeBody, username: _Username) -> Respons
     return respond_ok()
 
 
+def _name_to_mail(paired: repo.Tv, username: str, *, given: bool) -> Callable[[], str | None]:
+    """The name of *paired* as it stands when asked: None while nobody has named it, or once it
+    is no longer the person's. *given* says it had a name when it was paired."""
+
+    def look() -> str | None:
+        held = repo.find(get_db(), paired.id)
+        if held is None or not repo.is_member(get_db(), paired.id, username):
+            return None
+        return held.name if given or held.name != paired.name else None
+
+    return look
+
+
 @router.post("/api/tvs/pair")
 def pair_tv(request: Request, body: _PairBody, username: _Username) -> Response:
     """Pair the TV that shows the code with the person."""
@@ -2108,8 +2121,7 @@ def pair_tv(request: Request, body: _PairBody, username: _Username) -> Response:
     if again is None or joins:
         mail_tv_paired(
             username,
-            # A TV new here has no name but the one given with its code.
-            name=None if again is None and body.name is None else paired.name,
+            name=_name_to_mail(paired, username, given=joins or body.name is not None),
             came_from=asked.seen,
             elsewhere=numbered,
             secret_key=request.app.state.config.secret_key,

@@ -59,10 +59,22 @@ def mailer(monkeypatch, conn):
     return fake
 
 
+@pytest.fixture(autouse=True)
+def pauses(monkeypatch) -> list[float]:
+    """The waits for a TV's name, taken in no time."""
+    taken: list[float] = []
+    monkeypatch.setattr(tv_paired, "_sleep", taken.append)
+    return taken
+
+
 def _mail(username="bob", name="Lounge", came_from=FROM, elsewhere=False) -> threading.Thread:
     before = set(threading.enumerate())
     tv_paired.mail_tv_paired(
-        username, name=name, came_from=came_from, elsewhere=elsewhere, secret_key="secret"
+        username,
+        name=name if callable(name) else lambda: name,
+        came_from=came_from,
+        elsewhere=elsewhere,
+        secret_key="secret",
     )
     (thread,) = set(threading.enumerate()) - before
     return thread
@@ -89,11 +101,25 @@ def test_a_tv_with_no_name_and_no_known_address_is_said_to_be_so(mailer):
     assert "The TV was on another network, or mediaman could not tell." in html
 
 
-def test_pairing_does_not_wait_for_the_mail(mailer):
-    mailer.hold.clear()
-    thread = _mail()
+def test_a_tv_named_soon_after_pairing_is_named_in_the_mail(mailer, pauses):
+    _mail(name=lambda: "Kitchen" if len(pauses) >= 2 else None).join(5)
+    assert "You paired a TV, Kitchen, on" in mailer.sent[0]["html"]
+    assert len(pauses) == 2
+
+
+def test_a_tv_given_no_name_is_mailed_about_after_about_a_minute(mailer, pauses):
+    _mail(name=None).join(5)
+    assert "a TV, not named yet, on" in mailer.sent[0]["html"]
+    assert 50 <= sum(pauses) <= 70
+
+
+def test_pairing_does_not_wait_for_the_name_or_the_mail(mailer, monkeypatch):
+    named = threading.Event()
+    monkeypatch.setattr(tv_paired, "_sleep", lambda seconds: named.wait(5))
+    thread = _mail(name=lambda: "Kitchen" if named.is_set() else None)
+    assert thread.daemon
     assert mailer.sent == []
-    mailer.hold.set()
+    named.set()
     thread.join(5)
     assert len(mailer.sent) == 1
 
