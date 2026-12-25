@@ -138,7 +138,9 @@ def test_a_film_not_out_at_home_is_later_everywhere_until_its_day(
     tracked.title = replace(tracked.title, release_date=now_utc().date())
 
     row, _ = _glance(conn)
-    assert (row["state"], row["none"], row["out"]) == ("looking", "nothing", None)
+    assert (row["state"], row["none"], row["out"]) == ("looking", "", None)
+    (seen,) = titles.glance(conn, KEY, "amy", admin=True)["rows"]
+    assert (seen["state"], seen["none"]) == ("looking", "nothing")
     assert [s.key for s in request_updates.sought(fake, now_utc().date())] == [FILM]
 
 

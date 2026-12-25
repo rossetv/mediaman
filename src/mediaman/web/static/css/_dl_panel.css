@@ -100,7 +100,7 @@ html.has-you .you.dlp { z-index: calc(var(--z-modal) + 1); }
 .sh__word.is-ready { color: var(--success); }
 .sh__word.is-care { color: var(--g-warning-text); }
 .sh__word > small { font-size: calc(11rem / 17); font-weight: 500; color: var(--t3); }
-.sh__play { position: absolute; top: 6px; right: 6px; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; font-size: 11px; color: #000; background: #fff; box-shadow: 0 2px 8px rgb(0 0 0 / .4); transition: transform var(--dur-fast) var(--ease-out); }
+.sh__play { position: absolute; top: 6px; right: 6px; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; font-size: calc(11rem / 17); color: #000; background: #fff; box-shadow: 0 0 8px rgb(0 0 0 / .4); transition: transform var(--dur-fast) var(--ease-out); }
 .sh__play::after { content: ""; position: absolute; inset: -7px; }
 .sh__play > .ico { transform: translateX(1px); }
 .sh.is-open .sh__pic { box-shadow: 0 0 0 2px var(--g-opaque), 0 0 0 4px var(--t1); }
