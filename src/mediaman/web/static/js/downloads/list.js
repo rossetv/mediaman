@@ -525,7 +525,8 @@
 
   /* The posters in sight, to hold the page still while what stands over them changes: what is
      nearest the middle first, the open title's poster and tray counting as one. That title is
-     *mine*, the one being looked at, while more than half of it is in sight. */
+     *mine*, the one being looked at, while more than half of it is in sight, or fills more than
+     half of a view it is taller than. */
   function inSight(box) {
     if (!box.scrollTop) return [];
     var view = box.getBoundingClientRect();
@@ -537,7 +538,7 @@
       var end = open ? tray.getBoundingClientRect().bottom : r.bottom;
       var shown = Math.min(end, view.bottom) - Math.max(r.top, view.top);
       return { key: n.getAttribute('data-row'), group: n.parentNode.getAttribute('data-key'), y: r.top,
-        mine: open && shown > (end - r.top) / 2,
+        mine: open && shown > Math.min(end - r.top, view.bottom - view.top) / 2,
         seen: shown > 0, far: Math.max(0, r.top - middle, middle - end) - (open ? 0.5 : 0) };
     }).filter(function (n) { return n.seen; }).sort(function (a, b) { return a.far - b.far; });
   }

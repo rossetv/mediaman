@@ -90,8 +90,9 @@
     var node = b.node;
     var dx = a.x - b.x, dy = a.y - b.y;
     if (Math.abs(dx) + Math.abs(dy) > 1) {
-      var far = is(node, 'sh') && a.group !== b.group;
-      if (far) node.style.zIndex = '3';
+      // A tray takes its poster's time to another group, so that they go together, but stays under it.
+      var far = a.group !== b.group;
+      if (far && is(node, 'sh')) node.style.zIndex = '3';
       var run = animate(node, [{ transform: 'translate(' + dx + 'px,' + dy + 'px)' }, { transform: 'none' }], far ? FAR_MS : MOVE_MS, PUSH);
       node._move = run;
       run.onfinish = function () { node.style.zIndex = ''; };
