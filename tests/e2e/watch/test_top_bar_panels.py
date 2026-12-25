@@ -101,7 +101,7 @@ def _open_you(page: Any) -> None:
 
 def _open_downloads(page: Any) -> None:
     page.click(".dl-chip")
-    page.wait_for_selector(".dlp.is-open .la")
+    page.wait_for_selector(".dlp.is-open .sh")
     capture.settle(page)
 
 
