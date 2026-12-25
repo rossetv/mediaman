@@ -16,6 +16,13 @@ def in_library(rig: Rig, film: bytes) -> bool:
     return film in rig.library(rig.films).values()
 
 
+def unpacking(rig: Rig, title: str) -> int | None:
+    """How far Downloads says the title is unpacked."""
+    rows = rig.ok(rig.app.get("/api/downloads?panel=1"))["rows"]
+    row = next((r for r in rows if r["title"] == title), {})
+    return row.get("step_percent") if row.get("step") == "unpacking" else None
+
+
 def test_a_film_asked_for_is_fetched_unpacked_and_put_in_the_library(rig: Rig):
     ids = rig.usenet.film(101, "Quiet Kettle", 2019, 90)
     name = "Quiet.Kettle.2019.1080p.BluRay.x264-MADEUP"
@@ -100,9 +107,12 @@ def test_a_download_nzbget_was_stopped_in_the_middle_of_unpacking_is_not_fetched
     name = "Rusty.Almanac.2015.1080p.BluRay.x264-MADEUP"
     film = video(90, "beige")
     rig.usenet.post(Post(name, ids, {f"{name}.7z": packed({f"{name}.mkv": film})}))
-    rig.nzbget.hold.touch()
+    # NZBGet reads how far an unpacker is from a percentage after a backspace.
+    rig.nzbget.hold.write_bytes(b"\b 40%")
     rig.get_film(105, "Rusty Almanac")
     wait_until("it to unpack", lambda: (rig.nzbget.queue(name) or {}).get("Status") == "UNPACKING")
+    wait_until("the step to be told", lambda: unpacking(rig, "Rusty Almanac") == 40)
+    assert rig.nzbget.queue(name)["PostStageProgress"] == 400
 
     rig.nzbget.stop()
     rig.nzbget.hold.unlink()
