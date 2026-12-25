@@ -4,7 +4,7 @@
 
 Open mediaman's address with `/tv` on the end, such as `https://mediaman.example.com/tv`. Rename or unpair your TVs on your Profile. Two people can watch one TV together, and each keeps their place.
 
-If the phone and the TV are on different networks, or mediaman cannot tell, the phone also asks for a two-digit number that the TV shows. When you pair a new TV you get an email about it, if mediaman can send email and has your address.
+If the phone and the TV seem to be on different networks, or mediaman cannot tell, the phone also asks for a two-digit number that the TV shows. When you pair a new TV you get an email about it, if mediaman can send email and has your address.
 
 ![The TV’s home page: Midnight at the Orchard to go on with, and a row of titles you are in the middle of.](images/tv.webp)
 
