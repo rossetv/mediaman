@@ -807,7 +807,8 @@
     play = next;
     if (!next) {
       pickUpKey = null;
-      cutAt = cutSeen = cutTries = 0;
+      cutAt = cutSeen = cutTries = goneHeard = 0;
+      goneOf = null;
       clearTimeout(againTimer);
       againTimer = null;
       if (was) {
@@ -864,12 +865,25 @@
     // Nothing is passed over by itself, a count over the credits included.
     if (upCard && next.missing) upCard.until = 0;
     if (kept) takeLettered();
+    // Over once the new play has come, or a poll sent after the yes still finds the old one.
+    if (goneOf && (next.play_id !== goneOf || goneHeard && polledAt > goneHeard)) goneOf = null;
+    var goneAgain = next.state === 'failed' && next.error === 'gone' && triedPlay !== next.play_id && tries < 2;
+    // The film goes on, so its last picture is held, and its place, before the video is let go.
+    if (goneAgain && begunOf === next.play_id) {
+      place = position();
+      // Loaded anew and not playing yet, the video has no picture, and the one before is held already.
+      if (ready) still();
+      goneOf = next.play_id;
+      goneHeard = 0;
+      // Not for a paused film: a cut is given up on in time, and only playing ends it.
+      if (wanted && !cutAt) cutAt = now();
+    }
     if (next.url && loaded !== next.play_id) load(lastPlace(next));
     else if (!next.url && loaded) unload();
     else if (reloadDue) { reloadDue = false; load(position()); }
     else if (was && loaded === next.play_id && lettering(was) !== lettering(next)) takeLettered();
     if (ranOut === next.play_id && next.state === 'upnext' && endsAt && asked !== next.play_id && now() >= autoAt) ask('auto');
-    if (next.state === 'failed' && next.error === 'gone' && triedPlay !== next.play_id && tries < 2) {
+    if (goneAgain) {
       triedPlay = next.play_id;
       tries += 1;
       ask('again', true);
@@ -951,6 +965,10 @@
       if (status === 422 && wish.report) { delete wish.report; send('ask', token, wish, wait, answered); return; }
       var same = play && play.play_id === id;
       if (retryOf === id && !retryHeard) retryHeard = now();
+      if (byItself && goneOf === id) {
+        if (status === 200) goneHeard = now();
+        else goneOf = null;
+      }
       // Gone on from credits counted down here, it waits for the next episode, not their card.
       if (asked === id && !(status === 200 && ranOut === id)) asked = null;
       if (what === 'auto') autoAt = now() + 5000;
@@ -1686,6 +1704,8 @@
   var cutOffOf = null;       // the play given up on as its stream stopped coming, not for its picture
   var cutAt = 0;             // when Plex stopped sending a film that had played, through its starts again by itself
   var cutSeen = 0;           // when such a film's stream stopped, till a poll sent since says mediaman answers
+  var goneOf = null;         // the play whose stream ended on the server once its picture had played, asked for again by itself
+  var goneHeard = 0;         // when that ask was answered with a yes
   var heldOut = false;       // a stream that stopped coming, played on to the end of what the TV holds of it
   var onOld = false;         // the video still plays the stream from before mediaman restarted, to the end of what it holds
   var againTimer = null;     // the next start again of a film Plex stopped sending
@@ -1953,6 +1973,8 @@
   function tick() {
     var at = now(), since = Math.min(2000, Math.max(0, at - lastTick));
     lastTick = at;
+    // A film paused once its new stream has come is not one that stopped coming, however long the pause.
+    if (cutAt && ready && !wanted && described === loaded && loadedAt > cutAt) cutAt = cutTries = 0;
     // hls.js asks for a segment again for half a minute before it gives up, and each start again
     // by itself has three of those: past this long, the film is said to have stopped coming.
     if (cutAt && play && loaded === play.play_id && !broken && asked !== play.play_id && at - cutAt > CUT_MS) {
@@ -2833,11 +2855,11 @@
 
   function which() {
     if (play && token && mode !== 'taken') {
-      var state = play.state;
+      var state = play.state, gone = goneOf === play.play_id;
       if (away && shown !== 'buf' && !pickingUp && !(loaded && ready && !broken && overAt === null)) return 'lost';
       // A step asked for leaves the page as it is: nothing says it is being taken.
-      if (asked === play.play_id && stepFlying !== play.play_id) return shown === 'buf' ? 'buf' : 'soon';
-      if (state === 'failed') return 'err';
+      if (asked === play.play_id && stepFlying !== play.play_id) return shown === 'buf' || gone ? 'buf' : 'soon';
+      if (state === 'failed') return gone ? 'buf' : 'err';
       if (state === 'upnext') return 'next';
       if (state === 'still' || state === 'ended') return state;
       if (broken || overAt !== null) return 'soon';
@@ -3347,7 +3369,7 @@
   /* Play or Pause for a film still on its way, which it takes as it comes. */
   function playWhenHere(key) {
     // Gone on from, what comes is another play; else it is this one.
-    var another = shown === 'soon' && asked === play.play_id;
+    var another = shown === 'soon' && asked === play.play_id || goneOf === play.play_id;
     var on = key === 'play' || (key === 'both' && (another ? pauseNext : !wanted));
     if (another) pauseNext = !on;
     else if (!loaded) wanted = on;
@@ -3363,7 +3385,7 @@
     var toggles = key === 'play' || key === 'pause' || key === 'both';
     if (shown === 'next' && endsAt && (key === 'pause' || key === 'both')) { holdCount(); return; }
     if ((shown === 'next' || shown === 'still') && (key === 'play' || key === 'both')) { act('k'); return; }
-    if (play && key === 'stop' && /^(load|step|soon|next|still|ended)$/.test(shown)) { act('s'); return; }
+    if (play && key === 'stop' && (/^(load|step|soon|next|still|ended)$/.test(shown) || (shown === 'buf' && !ready))) { act('s'); return; }
     if (play && toggles && (shown === 'load' || shown === 'step' || shown === 'soon' || (shown === 'buf' && !ready))) { playWhenHere(key); return; }
     if (!play || !loaded || !ready || (shown !== 'play' && shown !== 'pause' && shown !== 'buf' && shown !== 'credits')) return;
     if (key === 'stop') act('s');
