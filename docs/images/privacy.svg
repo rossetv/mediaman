@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="830" height="517" viewBox="0 0 830 517" role="img" aria-labelledby="t d">
 <title id="t">What stays home, and what leaves</title>
-<desc id="d">Your films and shows, passwords, your Plex token and the secret key stay at home, and Plex is never told what you watch in mediaman. With an AI key, what you ask, watch and rate goes to OpenAI or Anthropic. With email set up, your provider gets each email and who it is for. With Chromecast on, Google gets the film’s title and your internet address. TMDB, TVmaze and XEM are asked about titles, and your indexers are asked for the title you want.</desc>
+<desc id="d">Your films and shows, passwords, your Plex token and the secret key stay at home, and Plex keeps no history of what you watch in mediaman: it is told only that a film or an episode is playing or paused. With an AI key, what you ask, watch and rate goes to OpenAI or Anthropic. With email set up, your provider gets each email and who it is for. With Chromecast on, Google gets the film’s title and your internet address. TMDB, TVmaze and XEM are asked about titles, and your indexers are asked for the title you want.</desc>
 <style>
 svg{--bg:#ffffff;--card:#f7f8fa;--line:#d9dee4;--ink:#1d1d1f;--soft:#5b6470;--arrow:#8b95a1;--blue:#0071e3;--tint:#e9f3ff;--bluet:#0058b0;--green:#1f9d4d;--gtint:#e8f7ed;--greent:#17753a;--amber:#d98200;--atint:#fff5e2;--ambert:#8f5600;--red:#d93a30;--rtint:#fdecea;--redt:#b42a21;--rail:#e3e7ec;--white:#ffffff}
 @media (prefers-color-scheme:dark){svg{--bg:#0d1117;--card:#161b22;--line:#30363d;--ink:#f0f3f6;--soft:#a3adb8;--arrow:#768390;--blue:#409cff;--tint:#12253d;--bluet:#79b8ff;--green:#3fcf6e;--gtint:#10291a;--greent:#5fdd8a;--amber:#ffb340;--atint:#2e2310;--ambert:#ffc766;--red:#ff6961;--rtint:#331614;--redt:#ff9a94;--rail:#2b323a;--white:#0d1117}}
@@ -40,8 +40,8 @@ svg{--bg:#ffffff;--card:#f7f8fa;--line:#d9dee4;--ink:#1d1d1f;--soft:#5b6470;--ar
 <path class="icg" transform="translate(52 328) scale(0.8333333333333334)" d="M5 12.500l4.500 4.500L19 7.500"/>
 <text class="s ink" x="84" y="343" textLength="92.0" lengthAdjust="spacingAndGlyphs">The secret key</text>
 <path class="line" d="M52 396 H312"/>
-<text class="b " x="52" y="430" textLength="107.4" lengthAdjust="spacingAndGlyphs">Plex is never told</text>
-<text class="s " x="52" y="452" textLength="184.7" lengthAdjust="spacingAndGlyphs">what you watch in mediaman.</text>
+<text class="b " x="52" y="430" textLength="134.4" lengthAdjust="spacingAndGlyphs">Plex keeps no history</text>
+<text class="s " x="52" y="452" textLength="201.0" lengthAdjust="spacingAndGlyphs">of what you watch in mediaman.</text>
 <rect class="some" x="412" y="96" width="386" height="65" rx="12"/>
 <path class="ic" transform="translate(432 117) scale(1)" d="M12 4c.8 4.800 3.200 7.200 8 8-4.800.8-7.200 3.200-8 8-.8-4.800-3.200-7.200-8-8 4.800-.8 7.200-3.200 8-8z"/>
 <text class="n " x="472" y="124" textLength="146.0" lengthAdjust="spacingAndGlyphs">OpenAI or Anthropic</text>
