@@ -15,11 +15,16 @@ import sys
 import threading
 from pathlib import Path
 from types import TracebackType
+from typing import cast
+
+from uvicorn._types import ASGI3Application, ASGIReceiveCallable, ASGISendCallable, Scope
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from mediaman.app import create_app
 from mediaman.bootstrap.validators import enforce_single_worker, sanitise_trusted_proxies
 from mediaman.config import ConfigError, load_config
 from mediaman.platform.db.connection import SchemaTooOldError, check_schema_version
+from mediaman.platform.rate_limit.ip_resolver import SOCKET_PEER
 from mediaman.shared.scrub_filter import install_root_filter
 
 logger = logging.getLogger(__name__)
@@ -78,20 +83,20 @@ def cli_main() -> None:
     bind_host = config.bind_host or _resolve_bind_host()
     trusted_proxies = sanitise_trusted_proxies(config.trusted_proxies)
 
-    # Uvicorn's ``proxy_headers`` machinery rewrites BOTH
+    # Uvicorn's proxy headers machinery rewrites BOTH
     # ``request.url.scheme`` and ``request.client.host`` whenever the
-    # direct peer is in ``forwarded_allow_ips``. The second rewrite is a
-    # rate-limit-bypass footgun, so only enable proxy_headers when the
+    # direct peer is one it trusts. The second rewrite is a
+    # rate-limit-bypass footgun, so only apply it when the
     # operator has EXPLICITLY set ``MEDIAMAN_TRUSTED_PROXIES`` to a
     # non-wildcard value (see mediaman.bootstrap.validators.sanitise_trusted_proxies).
+    # Applied here rather than by uvicorn.run, so that who really connected is kept first.
     # The app logs each request itself, with its time (see RequestTimingMiddleware).
     # No route speaks WebSocket, so ws="none" keeps the websockets library from loading.
     uvicorn.run(
-        app,
+        behind_proxies(app, trusted_proxies) if trusted_proxies else app,
         host=bind_host,
         port=config.port,
-        forwarded_allow_ips=trusted_proxies or None,
-        proxy_headers=bool(trusted_proxies),
+        proxy_headers=False,
         ws="none",
         server_header=False,
         date_header=False,
@@ -99,6 +104,19 @@ def cli_main() -> None:
         log_config=None,
         timeout_graceful_shutdown=_GRACEFUL_SHUTDOWN_SECONDS,
     )
+
+
+def behind_proxies(app: object, trusted: str) -> ASGI3Application:
+    """*app* behind uvicorn's proxy headers for the *trusted* peers, with the real socket peer
+    kept in the scope under ``SOCKET_PEER``."""
+    forwarded = ProxyHeadersMiddleware(cast(ASGI3Application, app), trusted_hosts=trusted)
+
+    async def keep_peer(scope: Scope, receive: ASGIReceiveCallable, send: ASGISendCallable) -> None:
+        if scope["type"] != "lifespan":
+            cast(dict[str, object], scope)[SOCKET_PEER] = scope.get("client")
+        await forwarded(scope, receive, send)
+
+    return keep_peer
 
 
 def _set_up_logging() -> None:
