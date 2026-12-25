@@ -147,7 +147,7 @@
     if (play) out.push({ act: 'open', key: 'play', words: 'Play', icon: 'i-play', href: play.href, main: 'play' });
     var copies = view.admin && view.copies && row.copies && !says.done && row.state !== 'later'
       ? { act: 'copies', words: look ? 'See the copies' : 'Other copies', icon: 'i-list' } : null;
-    var now = view.admin && row.look && look ? { act: 'look', words: 'Look now', icon: 'i-magnifying-glass', busy: lookingNow(row, view) } : null;
+    var now = view.admin && look && (row.look || lookingNow(row, view)) ? { act: 'look', words: 'Look now', icon: 'i-magnifying-glass', busy: lookingNow(row, view) } : null;
     var main = null;
     if (look && !says.done) {
       if (row.none === 'rules' || row.hand_broken || row.hand_unfetched) main = copies;

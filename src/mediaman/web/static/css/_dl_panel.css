@@ -134,6 +134,8 @@ html.has-you .you.dlp { z-index: calc(var(--z-modal) + 1); }
   .tr__act.is-play:hover { background: rgb(255 255 255 / .85); }
   .tr__act.is-stop:hover { background: color-mix(in srgb, var(--danger) 24%, transparent); }
 }
+/* Busy, the main button stays the main one. */
+.tr__act.is-do[aria-disabled="true"] { color: var(--t1); background: var(--accent-cta); }
 /* What is going stands outside its grid while it goes (move.js): as it did inside. */
 .dl-main > li { --across: 4; list-style: none; }
 @media (max-width: 699.98px) { .sh-grid, .dl-main > li { --across: 3; } }

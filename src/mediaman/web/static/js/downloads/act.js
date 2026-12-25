@@ -6,7 +6,8 @@
  *   MM.downloads.stopCopy(one)          one of its `quiet`: the copy alone ends
  *   MM.downloads.look(row, host, stops) looks for it now; *stops* as the last answer had them
  *
- * *host* is the panel: {failed(key, why), finished(row), busy(key, on), returned(key), refocus()}.
+ * *host* is the panel: {failed(key, why), finished(row), busy(key, on), looked(key),
+ * returned(key), refocus()}.
  * Needs core/api.js, downloading.js, say.js and ui-feedback.js. It is told to the page as
  * mediaman:poll:now, for all that shows the title to read again.
  */
@@ -113,9 +114,11 @@
     host.busy(row.key, true);
     window.MM.api.post(address(row, 'look'), {}).then(function (answer) {
       var spent = D.usedUp(answer.stops);
-      host.busy(row.key, false);
-      // The title says itself that it is looked for.
-      if (spent) window.UIFeedback.toast(spent + '. It goes on by itself.');
+      // The title says itself that it is looked for; no search made, it is done with at once.
+      if (spent) {
+        host.busy(row.key, false);
+        window.UIFeedback.toast(spent + '. It goes on by itself.');
+      } else host.looked(row.key);
       changed();
     }, function (err) {
       host.busy(row.key, false);

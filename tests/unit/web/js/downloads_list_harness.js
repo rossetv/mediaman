@@ -385,6 +385,8 @@ const scenarios = {
     await p.press(button());
     answer({ stops: [] });
     await settle();
+    out.answered = button().textContent;
+    await p.advance(30000);
     out.after = [button().textContent, p.sent.toasts, p.sent.posted.length];
     const spent = await page({ name: 'quota' }).open();
     await spent.act('movie-102', 'row');
@@ -633,6 +635,44 @@ const scenarios = {
     await p.advance(30000);
     out.after = told();
     out.toasts = p.sent.toasts;
+    return out;
+  },
+
+  // Pressed, then mediaman looks: what stands from the press until the lists say otherwise.
+  async looks() {
+    const [before, during] = process.argv.slice(3).map((a) => JSON.parse(a));
+    const start = async () => {
+      const p = await page({ more: { rows: [before] }, copies: true }).open();
+      const [key] = p.keys();
+      p.server.post = () => ({ stops: [] });
+      return { p, key, tiles: () => p.buttons(key), main: () => p.main(key) };
+    };
+    const { p, key, tiles, main } = await start();
+    const out = { before: tiles(), main: main() };
+    await p.act(key, 'look');
+    out.answered = tiles();
+    p.server.rows = [during];
+    await p.advance(30000);
+    const look = () => p.tray(key).querySelector('[data-act="look"]');
+    out.looking = tiles();
+    out.held = [main(), look().getAttribute('aria-disabled')];
+    await p.press(look());
+    out.posted = p.sent.posted.length;
+    p.server.rows = [before];
+    await p.advance(30000);
+    out.done = tiles();
+    // The list cannot be read: nothing is left busy.
+    const failing = await start();
+    await failing.p.act(failing.key, 'look');
+    failing.p.server.status = 500;
+    await failing.p.advance(120000);
+    out.unread = failing.tiles();
+    // Refused, the reason is said at once and the button is back.
+    const refused = await start();
+    refused.p.server.post = () => Promise.reject(Object.assign(new Error('no'), { message: 'Not now.' }));
+    await refused.p.act(refused.key, 'look');
+    out.refused = [refused.tiles(),
+      refused.p.tray(refused.key).querySelector('.tr__error').textContent];
     return out;
   },
 

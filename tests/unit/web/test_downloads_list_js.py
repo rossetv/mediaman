@@ -177,6 +177,22 @@ def test_what_comes_by_itself_is_one_line_that_opens_to_the_episode_and_its_stop
     assert seen["said"] == ["Stopped. The one you have stays."]
 
 
+def test_look_now_keeps_its_place_until_a_list_says_the_look_is_over() -> None:
+    before = _row("movie-1", none="rules")
+    seen = _given("looks", before, _row("movie-1", none="rules", now=True, look=False))
+    idle = ["See the copies", "Look now", "Open the film", "Stop looking"]
+    busy = ["See the copies", "Looking…", "Open the film", "Stop looking"]
+    assert seen["before"] == idle
+    assert seen["answered"] == busy
+    assert seen["looking"] == busy
+    assert seen["held"] == [seen["main"], "true"]
+    assert seen["posted"] == 1
+    assert seen["done"] == idle
+    assert seen["unread"] == idle
+    assert seen["refused"][0] == idle
+    assert seen["refused"][1] == "Not now."
+
+
 def test_many_waiting_their_turn_fold_into_one_row() -> None:
     seen = _run("fold")
     assert seen == {"rows": 5, "more": "15 more, waiting their turn", "all": 20}
@@ -185,6 +201,7 @@ def test_many_waiting_their_turn_fold_into_one_row() -> None:
 def test_look_now_is_pressed_once_and_never_claimed_with_no_searches_left() -> None:
     seen = _run("look")
     assert seen["busy"] == "Looking…"
+    assert seen["answered"] == "Looking…"
     assert seen["after"] == ["Look now", [], 1]
     assert seen["spent"] == [["Searches are used up until 02:00. It goes on by itself."], 0]
 

@@ -41,6 +41,7 @@
   var chosen = {}; // by key, those a copy was just chosen of, until the next answer
   var errors = {}; // by key, why a press failed
   var busy = {}; // by key, those being looked for since a press
+  var answered = {}; // of those, the ones whose press is answered, until the next list
   var openKey = null; // the open title; null until one is pressed
   var season = {}; // by key, the season shown of several
   var all = false; // those waiting their turn are unfolded
@@ -86,6 +87,11 @@
     state = news;
     if (!news.lost) asOf = news.at || Date.now();
     if (fresh) chosen = {};
+    // Only the next list says whether it is still looked for; one that cannot be read says nothing.
+    if (fresh || news.lost) {
+      Object.keys(answered).forEach(function (key) { delete busy[key]; });
+      answered = {};
+    }
     if (!isOpen()) return;
     (news.rows || []).forEach(function (row) {
       delete done[row.key];
@@ -185,6 +191,7 @@
     // Too late to stop, it is watched for again: an answer will say it is here.
     finished: function (row) { seen[row.key] = row; draw(); },
     busy: function (key, on) { busy[key] = on; draw(); },
+    looked: function (key) { answered[key] = true; },
     returned: function (key) { openKey = key; draw(); },
     /* Undo goes with its message, and the keyboard would be left on nothing. */
     refocus: function () {
