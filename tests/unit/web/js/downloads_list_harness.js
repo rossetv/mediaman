@@ -339,6 +339,18 @@ const scenarios = {
     return out;
   },
 
+  // The tray that stays for a line's next show takes none of the last one's bars along.
+  async swap() {
+    const [rows] = process.argv.slice(3).map((a) => JSON.parse(a));
+    const p = await page({ more: { rows } }).open();
+    const [first, second] = rows.map((r) => r.key);
+    await p.act(first, 'row');
+    const drawn = (key) => [...p.tray(key).querySelectorAll('progress'), ...p.tray(key).querySelectorAll('.tr-ring__fill')];
+    const before = drawn(first);
+    await p.act(second, 'row');
+    return { drawn: before.length, kept: drawn(second).filter((n) => before.includes(n)).length };
+  },
+
   async refusedCopy() {
     const made = moment('fix').quiet[0];
     const p = await page({ name: 'fix', more: { quiet: [{ ...made, key: 'tv-202:copy' }] } }).open();

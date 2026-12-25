@@ -394,6 +394,15 @@ def test_a_better_copy_that_is_here_says_it_waits_for_whoever_watches() -> None:
     assert seen["rows"][0].endswith("It takes the old one’s place once nobody is watching.")
 
 
+def test_the_next_show_s_tray_starts_from_its_own_progress() -> None:
+    eps = [{"season": 1, "n": 1, "name": "", "state": "arriving", "play": None, "percent": 80}]
+    step = {"state": "placing", "step": "unpacking", "step_percent": 40}
+    for state in ({"state": "downloading", "percent": 50}, step):
+        rows = [_row(key, kind="show", eps=eps, seasons=[1], **state) for key in ("tv-1", "tv-2")]
+        seen = _given("swap", rows)
+        assert seen["drawn"] and seen["kept"] == 0, state
+
+
 def test_a_refused_stop_of_a_better_file_is_said() -> None:
     (said,) = _run("refusedCopy")
     assert "NZBGet said no." in said

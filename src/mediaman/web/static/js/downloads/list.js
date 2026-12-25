@@ -103,7 +103,7 @@
             { max: '100', value: String(percent), 'aria-hidden': 'true', 'data-key': 'bar' })
         ].filter(Boolean), { title: name + ', ' + said });
       return el('li', '', tile, { 'data-key': 'ep' + e.n });
-    }), { 'aria-label': 'Episodes of ' + (number ? 'season ' + number : 'the specials'), 'data-key': 'eps' + number });
+    }), { 'aria-label': 'Episodes of ' + (number ? 'season ' + number : 'the specials'), 'data-key': 'eps' + number + '-' + row.key });
   }
 
   /* A show's episodes, of several seasons one at a time. */
@@ -252,7 +252,7 @@
         el('span', '', one.words),
         right ? el('small', '', right) : null
       ].filter(Boolean), { 'data-key': 'step' + i, 'aria-current': one.is === 'now' ? 'step' : null });
-    }), { 'data-key': 'steps', 'aria-label': 'What is left to do' });
+    }), { 'data-key': 'steps-' + row.key, 'aria-label': 'What is left to do' });
   }
 
   /* What of a show's episodes is at a last step, comes now and comes next. */
