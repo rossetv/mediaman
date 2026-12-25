@@ -1056,6 +1056,7 @@ def main() -> None:
             "MEDIAMAN_BIND_HOST": "127.0.0.1",
             "MEDIAMAN_ENGINE": "on",
             "MEDIAMAN_ALLOWED_HOSTS": "127.0.0.1,localhost",
+            "MEDIAMAN_TRUSTED_PROXIES": base.TRUSTED_PEER,
             "MEDIAMAN_DELETE_ROOTS": f"{lib.MOVIES_DISK}:{lib.TV_DISK}",
             # Plain http: WebKit keeps no Secure cookie from it.
             "MEDIAMAN_FORCE_SECURE_COOKIES": "false",
@@ -1089,6 +1090,7 @@ def main() -> None:
     import uvicorn
 
     from mediaman import app as mediaman_app
+    from mediaman.main import behind_proxies
 
     # No scans or jobs: the state is the library, and a scan would rewrite it.
     if first in states.FRESH:
@@ -1098,7 +1100,13 @@ def main() -> None:
     app = mediaman_app.create_app()
     app.add_middleware(base.ServingMarker)
     _routes(app, db_path, secret_key)
-    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+    uvicorn.run(
+        behind_proxies(app, base.TRUSTED_PEER),
+        host="127.0.0.1",
+        port=port,
+        log_level="warning",
+        proxy_headers=False,
+    )
 
 
 if __name__ == "__main__":
