@@ -40,8 +40,7 @@
   var done = {}; // by key, those that finished
   var chosen = {}; // by key, those a copy was just chosen of, until the next answer
   var errors = {}; // by key, why a press failed
-  var busy = {}; // by key, those being looked for since a press
-  var answered = {}; // of those, the ones whose press is answered, until the next list
+  var pressed = {}; // by key, those being looked for since a press: the row as it stood, and whether that is answered
   var openKey = null; // the open title; null until one is pressed
   var season = {}; // by key, the season shown of several
   var all = false; // those waiting their turn are unfolded
@@ -87,10 +86,12 @@
     state = news;
     if (!news.lost) asOf = news.at || Date.now();
     if (fresh) chosen = {};
-    // Only the next list says whether it is still looked for; one that cannot be read says nothing.
+    // Answered, a press stands while lists say its title is being found; one that cannot be read says nothing.
     if (fresh || news.lost) {
-      Object.keys(answered).forEach(function (key) { delete busy[key]; });
-      answered = {};
+      Object.keys(pressed).forEach(function (key) {
+        var row = withKey(news.rows || [], key);
+        if (pressed[key].answered && (news.lost || !row || row.state !== 'finding')) delete pressed[key];
+      });
     }
     if (!isOpen()) return;
     (news.rows || []).forEach(function (row) {
@@ -111,7 +112,9 @@
   /* The rows in their places: those that were there first, then the new ones. */
   function placed() {
     var rows = ((state && state.rows) || []).map(function (row) {
-      return chosen[row.key] ? Object.assign({}, row, { state: 'finding', percent: 0, left: null, hand: true }) : row;
+      if (chosen[row.key]) return Object.assign({}, row, { state: 'finding', percent: 0, left: null, hand: true });
+      // A pressed look starts the title's searches over, so while it runs the list calls it one being found.
+      return row.state === 'finding' && pressed[row.key] ? pressed[row.key].row : row;
     });
     Object.keys(done).forEach(function (key) { if (!withKey(rows, key)) rows.push(done[key]); });
     rows.forEach(function (row) { if (order.indexOf(row.key) < 0) order.push(row.key); });
@@ -163,7 +166,7 @@
       all: all,
       quietOpen: quietOpen,
       season: season,
-      busy: busy,
+      busy: pressed,
       errors: errors,
       copies: !!(D.copies && D.copies.open)
     };
@@ -190,8 +193,12 @@
     },
     // Too late to stop, it is watched for again: an answer will say it is here.
     finished: function (row) { seen[row.key] = row; draw(); },
-    busy: function (key, on) { busy[key] = on; draw(); },
-    looked: function (key) { answered[key] = true; },
+    busy: function (key, on) {
+      if (on) pressed[key] = { row: rowShown(key) };
+      else delete pressed[key];
+      draw();
+    },
+    looked: function (key) { if (pressed[key]) pressed[key].answered = true; },
     returned: function (key) { openKey = key; draw(); },
     /* Undo goes with its message, and the keyboard would be left on nothing. */
     refocus: function () {
@@ -232,6 +239,7 @@
       // Chosen, it is on its way, and first.
       chosen: function () {
         chosen[key] = true;
+        delete pressed[key];
         order = [key].concat(order.filter(function (k) { return k !== key; }));
         window.MM.downloading.now();
         draw();
@@ -329,6 +337,7 @@
       else {
         // Gone by a press, it is not one that finished.
         delete seen[key];
+        delete pressed[key];
         openKey = '';
         D.stop(row, host);
       }

@@ -640,39 +640,55 @@ const scenarios = {
 
   // Pressed, then mediaman looks: what stands from the press until the lists say otherwise.
   async looks() {
-    const [before, during] = process.argv.slice(3).map((a) => JSON.parse(a));
+    const [before, during, nothing, found] = process.argv.slice(3).map((a) => JSON.parse(a));
     const start = async () => {
       const p = await page({ more: { rows: [before] }, copies: true }).open();
       const [key] = p.keys();
       p.server.post = () => ({ stops: [] });
-      return { p, key, tiles: () => p.buttons(key), main: () => p.main(key) };
+      const stands = () => ({ groups: p.groups().map(([words, , keys]) => [words, keys]), tiles: p.buttons(key), when: p.told(key).when });
+      const read = async (row) => { p.server.rows = [row]; await p.advance(30000); return stands(); };
+      return { p, key, stands, read };
     };
-    const { p, key, tiles, main } = await start();
-    const out = { before: tiles(), main: main() };
+    const { p, key, stands, read } = await start();
+    const out = { before: stands(), main: p.main(key) };
     await p.act(key, 'look');
-    out.answered = tiles();
-    p.server.rows = [during];
-    await p.advance(30000);
-    const look = () => p.tray(key).querySelector('[data-act="look"]');
-    out.looking = tiles();
-    out.held = [main(), look().getAttribute('aria-disabled')];
-    await p.press(look());
+    out.answered = stands();
+    out.looking = await read(during);
+    out.still = await read(during);
+    const look = p.tray(key).querySelector('[data-act="look"]');
+    out.held = [p.main(key), look.getAttribute('aria-disabled')];
+    await p.press(look);
     out.posted = p.sent.posted.length;
-    p.server.rows = [before];
-    await p.advance(30000);
-    out.done = tiles();
+    out.nothing = await read(nothing);
+    // Done with: found being looked for again, by itself, it says so.
+    out.later = await read(during);
+    const success = await start();
+    await success.p.act(success.key, 'look');
+    await success.read(during);
+    out.found = await success.read(found);
+    // The list is ahead of the press's answer.
+    const slow = await start();
+    slow.p.server.post = () => new Promise(() => {});
+    await slow.p.act(slow.key, 'look');
+    out.unanswered = await slow.read(during);
+    // Stopped meanwhile, and refused: the title is back as the list has it.
+    const stopped = await start();
+    await stopped.p.act(stopped.key, 'look');
+    await stopped.read(during);
+    stopped.p.server.post = () => Promise.reject(Object.assign(new Error('no'), { message: 'Not now.' }));
+    await stopped.p.act(stopped.key, 'stop');
+    out.stopped = [stopped.p.sent.posted[1][0], stopped.stands()];
     // The list cannot be read: nothing is left busy.
     const failing = await start();
     await failing.p.act(failing.key, 'look');
     failing.p.server.status = 500;
     await failing.p.advance(120000);
-    out.unread = failing.tiles();
+    out.unread = failing.stands();
     // Refused, the reason is said at once and the button is back.
     const refused = await start();
     refused.p.server.post = () => Promise.reject(Object.assign(new Error('no'), { message: 'Not now.' }));
     await refused.p.act(refused.key, 'look');
-    out.refused = [refused.tiles(),
-      refused.p.tray(refused.key).querySelector('.tr__error').textContent];
+    out.refused = [await refused.read(during), refused.p.tray(refused.key).querySelector('.tr__error').textContent];
     return out;
   },
 

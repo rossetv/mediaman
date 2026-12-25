@@ -178,18 +178,33 @@ def test_what_comes_by_itself_is_one_line_that_opens_to_the_episode_and_its_stop
 
 
 def test_look_now_keeps_its_place_until_a_list_says_the_look_is_over() -> None:
-    before = _row("movie-1", none="rules")
-    seen = _given("looks", before, _row("movie-1", none="rules", now=True, look=False))
+    before = _row("movie-1", none="rules", next_look="2030-01-01T10:00:00+00:00")
+    # A pressed look starts the title's searches over, so the list calls it one being found.
+    during = _row("movie-1", "finding")
+    nothing = {**before, "next_look": "2030-02-02T10:00:00+00:00"}
+    seen = _given("looks", before, during, nothing, _row("movie-1", "downloading", percent=40))
     idle = ["See the copies", "Look now", "Open the film", "Stop looking"]
-    busy = ["See the copies", "Looking…", "Open the film", "Stop looking"]
-    assert seen["before"] == idle
-    assert seen["answered"] == busy
-    assert seen["looking"] == busy
+    finding = ["Other copies", "Open the film", "Stop"]
+    place = [["None fits your rules", ["movie-1"]]]
+    busy = {
+        "groups": place,
+        "tiles": ["See the copies", "Looking…", "Open the film", "Stop looking"],
+        "when": "Looking…",
+    }
+    assert seen["before"]["groups"] == place
+    assert seen["before"]["tiles"] == idle
+    assert seen["answered"] == seen["looking"] == seen["still"] == seen["unanswered"] == busy
     assert seen["held"] == [seen["main"], "true"]
     assert seen["posted"] == 1
-    assert seen["done"] == idle
-    assert seen["unread"] == idle
-    assert seen["refused"][0] == idle
+    assert (seen["nothing"]["groups"], seen["nothing"]["tiles"]) == (place, idle)
+    assert seen["nothing"]["when"] not in (seen["before"]["when"], "Looking…")
+    assert seen["later"]["tiles"] == finding
+    assert seen["found"]["groups"] == [["On the way", ["movie-1"]]]
+    path, stopped = seen["stopped"]
+    assert path == "/api/downloads/movie-1/stop"
+    assert stopped["tiles"] == finding
+    assert seen["unread"]["tiles"] == idle
+    assert seen["refused"][0]["tiles"] == finding
     assert seen["refused"][1] == "Not now."
 
 
