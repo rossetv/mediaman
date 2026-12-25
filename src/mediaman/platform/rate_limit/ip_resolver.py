@@ -25,9 +25,10 @@ import ipaddress
 import logging
 import os
 import threading
-from collections.abc import Mapping
 from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network
-from typing import Protocol
+from typing import NamedTuple, Protocol
+
+from starlette.requests import Request
 
 
 class _AddressLike(Protocol):
@@ -35,22 +36,28 @@ class _AddressLike(Protocol):
     def host(self) -> str: ...
 
 
+class _HeaderLines(Protocol):
+    def __contains__(self, name: object, /) -> bool: ...
+
+    def getlist(self, key: str) -> list[str]: ...
+
+
 class _HasClientAndHeaders(Protocol):
     """Minimal structural interface for an HTTP request object.
 
-    ``get_client_ip`` only ever reads ``request.client.host`` and calls
-    ``request.headers.get(...)``; this Protocol captures exactly that
-    surface so the function stays decoupled from any specific web
-    framework at static-analysis time.  FastAPI's ``Request``, Starlette's
-    ``Request``, and any test double with the same shape all satisfy it
-    structurally.
+    ``get_client_ip`` only ever reads ``request.client.host``, asks whether a
+    header is there and calls ``request.headers.getlist(...)``; this Protocol
+    captures exactly that surface so the function stays decoupled from any
+    specific web framework at static-analysis time.  FastAPI's ``Request``,
+    Starlette's ``Request``, and any test double with the same shape all
+    satisfy it structurally.
     """
 
     @property
     def client(self) -> _AddressLike | None: ...
 
     @property
-    def headers(self) -> Mapping[str, str]: ...
+    def headers(self) -> _HeaderLines: ...
 
 
 logger = logging.getLogger(__name__)
@@ -58,6 +65,15 @@ logger = logging.getLogger(__name__)
 # Sentinel returned when no peer address could be determined. Centralised
 # so callers comparing against it don't sprinkle a magic string.
 _UNKNOWN_PEER = "unknown"
+
+#: Where the server keeps who really connected, before proxy headers replace ``request.client``.
+SOCKET_PEER = "mediaman.socket_peer"
+_FORWARDING_HEADERS = ("x-forwarded-for", "forwarded", "x-real-ip", "cf-connecting-ip")
+# Not ``is_private``, which is also true for loopback, link-local and documentation ranges.
+_HOME_NETWORKS = tuple(
+    ipaddress.ip_network(net)
+    for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")
+)
 
 
 def _unmap_network(net: IPv4Network | IPv6Network) -> IPv4Network | IPv6Network:
@@ -71,6 +87,20 @@ def _unmap_network(net: IPv4Network | IPv6Network) -> IPv4Network | IPv6Network:
         if mapped is not None:
             return IPv4Network((mapped, net.prefixlen - 96))
     return net
+
+
+def both_spellings(trusted: str) -> list[str]:
+    """The comma-separated *trusted* networks, each IPv4 one also in its IPv4-mapped form.
+
+    For uvicorn, which compares a peer with the list as it arrives.
+    """
+    spellings: list[str] = []
+    for token in trusted.split(","):
+        net = _unmap_network(ipaddress.ip_network(token))
+        spellings.append(str(net))
+        if isinstance(net, IPv4Network):
+            spellings.append(f"::ffff:{net.network_address}/{96 + net.prefixlen}")
+    return spellings
 
 
 def trusts_every_address(net: IPv4Network | IPv6Network) -> bool:
@@ -344,6 +374,12 @@ def peer_is_trusted(peer: str | None, trusted: list[IPv4Network | IPv6Network]) 
     return _ip_in_networks(peer, trusted)
 
 
+def _only_line(headers: _HeaderLines, name: str) -> str:
+    """The header *name*, or "" where it came on several lines: which to believe is unknown."""
+    lines = headers.getlist(name)
+    return lines[0] if len(lines) == 1 else ""
+
+
 # rationale: the function
 # is a single security decision tree: peer trust check → CF header → XFF
 # chain → X-Real-IP → peer fallback. Splitting individual header checks
@@ -372,7 +408,7 @@ def get_client_ip(
     # *Cloudflare* allowlist — see module docstring for the security
     # rationale. An empty MEDIAMAN_CLOUDFLARE_PROXIES means the header is
     # never trusted, regardless of MEDIAMAN_TRUSTED_PROXIES.
-    cf_ip = request.headers.get("cf-connecting-ip")
+    cf_ip = _only_line(request.headers, "cf-connecting-ip")
     if cf_ip:
         cf_networks = cloudflare_proxies()
         if peer_is_trusted(peer, cf_networks):
@@ -387,7 +423,8 @@ def get_client_ip(
                     peer,
                 )
 
-    forwarded = request.headers.get("x-forwarded-for", "")
+    # A proxy may add its own line rather than append to one already there.
+    forwarded = ",".join(request.headers.getlist("x-forwarded-for"))
     if forwarded:
         raw_entries = [part.strip() for part in forwarded.split(",") if part.strip()]
         valid_entries: list[str] = []
@@ -424,7 +461,7 @@ def get_client_ip(
             )
         return peer or _UNKNOWN_PEER
 
-    x_real = request.headers.get("x-real-ip")
+    x_real = _only_line(request.headers, "x-real-ip")
     if x_real:
         x_real = x_real.strip()
         try:
@@ -438,3 +475,52 @@ def get_client_ip(
             )
 
     return peer or _UNKNOWN_PEER
+
+
+class Seen(NamedTuple):
+    """An address that is a device's own, as far as this server can know."""
+
+    address: IPv4Address | IPv6Address
+    #: It connected to mediaman itself, through no proxy.
+    direct: bool
+
+
+def _address(value: str | None) -> IPv4Address | IPv6Address | None:
+    try:
+        return unmap_ipv4(ipaddress.ip_address((value or "").strip()))
+    except ValueError:
+        return None
+
+
+def seen_address(request: Request) -> Seen | None:
+    """The caller's address, or None where it may be a proxy's or a gateway's, or anyone's say-so.
+
+    Stricter than ``get_client_ip``, which answers with the best address it has.
+    """
+    client = request.scope.get(SOCKET_PEER, request.scope.get("client"))
+    peer = client[0] if client else None
+    trusted = trusted_proxies()
+    if peer_is_trusted(peer, trusted):
+        used = _address(get_client_ip(request, quiet=True))
+        if used is None or not used.is_global:
+            return None
+        # A proxy's own address: no header named one past it.
+        if _ip_in_networks(str(used), [*trusted, *cloudflare_proxies()]):
+            return None
+        # Disagreement means there is a hop that the address used does not see past.
+        cloudflare = request.headers.getlist("cf-connecting-ip")
+        if cloudflare and [_address(line) for line in cloudflare] != [used]:
+            return None
+        return Seen(used, direct=False)
+    if any(header in request.headers for header in _FORWARDING_HEADERS):
+        return None
+    address = _address(peer)
+    if address is None:
+        return None
+    if address.is_global:
+        return Seen(address, direct=True)
+    if not any(address in net for net in _HOME_NETWORKS):
+        return None
+    if str(address) == _default_gateway() or str(address) in _local_network_addresses():
+        return None
+    return Seen(address, direct=True)

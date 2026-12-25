@@ -110,3 +110,30 @@ def test_this_device_chosen_while_a_tv_does_not_answer_its_start_waits_seconds_n
     # What the TV may begin without this page is stopped before the player opens.
     assert out["asked"] == {"went": None, "stopped": [{"kind": "stop"}]}
     assert out["went"] == "/watch/play/9001?resume=1"
+
+
+def test_a_tv_on_another_network_is_paired_only_by_a_press_with_both_digits() -> None:
+    out = _run("number")
+    assert "another network" in out["text"] and out["focus"] == "match"
+    assert out["one"] == "true"
+    assert out["two"] == {"disabled": "false", "value": "47"}
+    assert out["unsent"] == []
+    assert out["sent"] == [["/api/tvs/pair", {"code": "482916", "match": "47"}]]
+    assert out["named"] is True
+
+
+def test_a_number_step_that_ends_unpaired_asks_for_a_code_again_and_says_why() -> None:
+    out = _run("ended")
+    for case, words in (("wrong_match", "wasn’t the number"), ("wrong_code", "ran out")):
+        assert out[case]["boxes"] == 6 and out[case]["red"] is True
+        assert words in out[case]["said"]
+    assert "ran out" in out["time"]["said"] and out["time"]["boxes"] == 6
+    assert out["time"]["sent"] == []
+
+
+def test_leaving_the_number_step_stops_the_code() -> None:
+    out = _run("left")
+    stop = [["/api/tvs/pair/stop", {"code": "482916"}]]
+    assert [out[way]["sent"] for way in ("match-stop", "back", "close")] == [stop] * 3
+    assert out["match-stop"]["boxes"] == 6 and out["match-stop"]["red"] is False
+    assert "Nothing was paired" in out["match-stop"]["said"]

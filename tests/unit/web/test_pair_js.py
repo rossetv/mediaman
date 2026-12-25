@@ -6,6 +6,8 @@ import re
 from functools import partial
 from pathlib import Path
 
+import pytest
+
 from tests.helpers.node_batch import run_harness
 
 HINT = "You already have a TV with this name. You can still use it."
@@ -13,6 +15,11 @@ HARNESS = Path(__file__).parent / "js" / "pair_harness.js"
 
 
 _run = partial(run_harness, HARNESS, timeout=60)
+
+
+@pytest.fixture(scope="module")
+def refused() -> dict:
+    return _run("numberRefused")
 
 
 def test_a_code_from_a_qr_code_pairs_nothing_until_the_person_agrees() -> None:
@@ -157,10 +164,102 @@ def test_a_list_arriving_after_a_rescan_changes_nothing() -> None:
 
 def test_each_step_of_pairing_comes_in_and_at_once_under_reduced_motion() -> None:
     css = (HARNESS.parents[4] / "src/mediaman/web/static/css/_pair.css").read_text()
-    step = r"\.pair form, #pair-done \{ animation: ([^;]+);"
+    step = r"\.pair form, #pair-done, #pair-stopped \{ animation: ([^;]+);"
     moves = re.findall(step, css)
     assert "var(--dur)" in moves[0] and moves[1] == "none"
     assert "prefers-reduced-motion" in css[: css.rindex("animation: none")]
+
+
+def test_on_the_same_network_a_link_takes_one_press_once_the_server_has_answered() -> None:
+    out = _run("sameNetwork")
+    assert out["before"] == ["true", "482916"]
+    assert out["early"] == 0
+    assert out["after"] == [None, ["pair-form"]]
+    assert out["opened"] == ["482916"]
+    assert out["sent"] == [["/api/tvs/pair", {"code": "482916"}]]
+
+
+def test_a_tv_on_another_network_is_paired_only_with_both_digits_and_a_press() -> None:
+    out = _run("farLink")
+    assert out["step"] == {
+        "shown": ["pair-match-form"],
+        "focused": "pair-match",
+        "go": "true",
+        "says": "You have one try.",
+        "waits": [240000],
+    }
+    assert out["one"] == ["4", "true", 0]
+    # digits only, two at most, and the second one sends nothing
+    assert out["two"] == ["47", "false", 0]
+    # while it is sent neither button acts, and the answer decides, not the clock
+    assert out["sending"] == ["Pairing…", "true", ["pair-match-form"], 1]
+    assert out["sent"][0] == ["/api/tvs/pair", {"code": "482916", "match": "47"}]
+    assert (out["shown"], out["left"]) == (["pair-name-form"], "")
+
+
+def test_a_typed_code_opens_the_number_step_and_it_closes_as_the_code_runs_out() -> None:
+    out = _run("farTyped")
+    assert out["step"] == [["pair-match-form"], "pair-match", [90000], 0]
+    assert (out["shown"], out["bad"], out["boxes"], out["left"]) == (["pair-form"], True, "", "")
+    assert out["says"][0] == "pair__why bad" and out["says"][1].startswith("The code ran out")
+    assert out["focused"] == "pair-code"
+
+
+@pytest.mark.parametrize(
+    ("error", "words"),
+    [
+        ("wrong_match", "That wasn’t the number"),
+        ("wrong_code", "The code ran out"),
+        ("too_many_tries", "Wait five minutes"),
+        ("too_many_tvs", "Unpair one"),
+        ("network_error", "Something went wrong. Try again."),
+    ],
+)
+def test_a_refused_number_goes_back_to_typing_a_code_and_says_why(
+    refused: dict, error: str, words: str
+) -> None:
+    out = refused[error]
+    assert (out["shown"], out["bad"], out["left"], out["waits"]) == (["pair-form"], True, "", [])
+    assert words in out["says"][1]
+
+
+def test_i_didnt_start_this_ends_the_code_and_says_so_without_waiting() -> None:
+    out = _run("stop")
+    assert out["sent"] == [["/api/tvs/pair/stop", {"code": "482916"}]]
+    assert (out["shown"], out["focused"]) == (["pair-stopped"], "pair-stopped-ok")
+    assert (out["left"], out["waits"]) == ("", [])
+
+
+def test_a_link_the_server_does_not_answer_about_can_still_be_pressed() -> None:
+    out = _run("openUnanswered")
+    assert out["after"] == {
+        "shown": ["pair-form"],
+        "boxes": "482916",
+        "off": None,
+        "agree": True,
+        "says": ["pair__why bad", "Something went wrong. Try again."],
+    }
+    assert out["sent"] == [["/api/tvs/pair", {"code": "482916"}]]
+
+
+def test_a_link_the_server_refuses_says_why() -> None:
+    wrong, tries, tvs = _run("openRefused")
+    for out, words in ((wrong, "isn’t right"), (tries, "five minutes"), (tvs, "Unpair one")):
+        assert out[0] == ["pair-form"] and out[1] is True and words in out[2] and out[3] == ""
+
+
+def test_a_link_opened_again_starts_over_from_any_step() -> None:
+    step, stopped, late = _run("linkedAgain")
+    for out in (step, stopped):
+        assert (out["shown"], out["boxes"], out["waits"], out["left"]) == (
+            ["pair-form"],
+            "111222",
+            [],
+            "",
+        )
+        assert out["opened"] == ["482916", "111222"]
+    # an answer about the earlier link changes nothing
+    assert late == {"shown": ["pair-form"], "boxes": "111222"}
 
 
 def test_a_password_to_change_first_sends_the_person_to_change_it() -> None:

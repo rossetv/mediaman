@@ -30,6 +30,7 @@ from typing import Any
 from PIL import Image, ImageChops
 from playwright.sync_api import Error as PlaywrightError
 
+from tests.e2e.server import AT_HOME
 from tests.e2e.watch import library as lib
 
 # Name: (width, height). The TV is a desktop-sized screen seen from the sofa.
@@ -265,6 +266,7 @@ def new_context(
     video: Path | None = None,
     clock: bool = True,
     scripts: bool = True,
+    scale: int = 3,
 ) -> Any:
     """A browser context at *viewport*, signed in with the session *token* when given, its
     pages' scripts run unless *scripts* is off.
@@ -279,7 +281,7 @@ def new_context(
         "java_script_enabled": scripts,
     }
     if viewport == "390":
-        options.update(device_scale_factor=3, is_mobile=True, has_touch=True)
+        options.update(device_scale_factor=scale, is_mobile=True, has_touch=True)
     if video is not None:
         options.update(
             record_video_dir=str(video), record_video_size={"width": width, "height": height}
@@ -409,6 +411,8 @@ def timed_frames(
 def tv_context(browser: Any, app: Any, *, who: str = "amy", reduced: bool = False) -> Any:
     """A context whose /tv is a TV *who* paired and chose themselves on, at the TV's size."""
     context = new_context(browser, app.url, viewport="tv", reduced=reduced)
+    # One network for the TV and whoever pairs it, so that one step pairs them.
+    context.set_extra_http_headers(AT_HOME)
     api = context.request
     asked = api.post(f"{app.url}/api/tv/device/code", data={}, headers={"X-TV-Token": "new"})
     token = asked.json()["token"]

@@ -99,6 +99,8 @@ _VIEWER_MAY_REACH = {
     ("GET", "/tv"),
     ("GET", "/pair"),
     ("POST", "/api/tvs/pair"),
+    ("POST", "/api/tvs/pair/open"),
+    ("POST", "/api/tvs/pair/stop"),
     ("GET", "/api/tvs"),
     ("GET", "/api/tvs/{tv_id}"),
     ("PATCH", "/api/tvs/{tv_id}"),

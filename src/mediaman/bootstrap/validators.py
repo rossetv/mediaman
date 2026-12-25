@@ -200,8 +200,8 @@ def sanitise_trusted_proxies(raw: str) -> str:
       (single IPs are accepted because ``ip_network('10.0.0.1')`` is a
       valid /32 network); log a WARNING per dropped entry so a typo is
       visible.
-    * Return the surviving entries comma-joined; uvicorn accepts that
-      shape unchanged.
+    * Return the surviving entries comma-joined, each network in its
+      normal form (``10.0.0.5/8`` becomes ``10.0.0.0/8``).
 
     Empty/whitespace input returns the empty string — caller treats that
     as "no proxy trust configured".
@@ -240,5 +240,6 @@ def sanitise_trusted_proxies(raw: str) -> str:
                 token,
             )
             continue
-        cleaned.append(token)
+        # uvicorn reads a network only without host bits.
+        cleaned.append(str(net) if "/" in token else token)
     return ",".join(cleaned)

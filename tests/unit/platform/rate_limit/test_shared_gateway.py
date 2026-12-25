@@ -6,6 +6,7 @@ import logging
 from types import SimpleNamespace
 
 import pytest
+from starlette.datastructures import Headers
 
 from mediaman.platform.rate_limit import ip_resolver
 from mediaman.platform.rate_limit.ip_resolver import clear_cache, get_client_ip
@@ -18,7 +19,7 @@ ENOUGH = ip_resolver._SHARED_LOOKUPS
 
 def _request(host: str, forwarded: str | None = None) -> SimpleNamespace:
     headers = {"x-forwarded-for": forwarded} if forwarded else {}
-    return SimpleNamespace(client=SimpleNamespace(host=host), headers=headers)
+    return SimpleNamespace(client=SimpleNamespace(host=host), headers=Headers(headers))
 
 
 @pytest.fixture(autouse=True)

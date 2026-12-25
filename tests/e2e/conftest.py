@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 
 from mediaman.web.cookies import HOST_SESSION_COOKIE
+from tests.e2e.server import AT_HOME
 
 # Without Playwright, as in the unit tests' job, none of the browser tests is even imported: one
 # that imports Playwright at its top would otherwise stop the whole collection.
@@ -237,8 +238,9 @@ class Tv:
 @pytest.fixture
 def unpaired(browser, server):
     """A new TV's page, not yet opened. Whatever the test did, nothing it did may have left this
-    machine, nor any script on the page have failed."""
-    context = browser.new_context(viewport=VIEWPORT)
+    machine, nor any script on the page have failed. The TV and whoever pairs it are on one
+    network."""
+    context = browser.new_context(viewport=VIEWPORT, extra_http_headers=AT_HOME)
     held = Tv(server, None)
     held.watch(context.new_page())
     escaped = len(server.escaped())

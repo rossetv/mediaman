@@ -13,7 +13,7 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from mediaman.platform.rate_limit.ip_resolver import unmap_ipv4
+from mediaman.platform.rate_limit.ip_resolver import Seen, unmap_ipv4
 
 CODE_SECONDS = 300.0
 MAX_OPEN = 100
@@ -29,7 +29,20 @@ class Asked:
     tv_id: int | None
     #: The block of addresses it asked from, within the wider one a single line may hold.
     block: tuple[str, str]
+    #: Its own address, where that is known.
+    seen: Seen | None
     expires: float
+
+
+@dataclass(frozen=True)
+class Needed:
+    """The pairing needs the number the TV shows."""
+
+    expires_in_s: int
+
+
+class WrongNumber:
+    """The number was not the TV's, and the code has ended."""
 
 
 def _block(address: str) -> tuple[str, str]:
@@ -55,6 +68,10 @@ class PairingCodes:
         self._claimed: set[str] = set()
         # Those of them whose TV stopped showing them meanwhile: they end should the pairing fail.
         self._dropped: set[str] = set()
+        # The number a TV shows, by its code; kept as long as the code.
+        self._numbers: dict[str, str] = {}
+        # By token: why the code of a TV was ended from a phone, until it would have run out.
+        self._ended: dict[str, tuple[str, float]] = {}
         # Tokens a TV asked for with a code that joined a person to it, which it goes on without.
         self._joined: dict[str, float] = {}
 
@@ -66,8 +83,12 @@ class PairingCodes:
         self._open = {
             key: a for key, a in self._open.items() if a.expires > now or key in self._claimed
         }
+        self._numbers = {k: n for k, n in self._numbers.items() if k in self._open}
+        self._ended = {t: e for t, e in self._ended.items() if e[1] > now}
 
-    def issue(self, token_hash: str, tv_id: int | None, address: str) -> str:
+    def issue(
+        self, token_hash: str, tv_id: int | None, address: str, seen: Seen | None = None
+    ) -> str:
         """Return a new code for the TV; a paired TV's last one ends.
 
         Past the limit the oldest code of the block of addresses that has the most open, within the
@@ -98,7 +119,9 @@ class PairingCodes:
                 key = self._hash(code)
                 if key not in self._open:
                     break
-            self._open[key] = Asked(token_hash, tv_id, block, self._clock() + CODE_SECONDS)
+            self._numbers.pop(key, None)
+            expires = self._clock() + CODE_SECONDS
+            self._open[key] = Asked(token_hash, tv_id, block, seen, expires)
         return code
 
     def look(self, code: str) -> Asked | None:
@@ -109,14 +132,82 @@ class PairingCodes:
         self._prune()
         return None if key in self._claimed else self._open.get(key)
 
-    def claim(self, code: str) -> Asked | None:
-        """As ``look``, for one alone, until ``end`` or ``release``; to its TV it stays open."""
+    def open_for(self, code: str, *, near: bool) -> Needed | int | None:
+        """What a phone that opened the code is told: the number is needed, or else how long the
+        code still works; None where there is no such code. A needed number is made here."""
         with self._lock:
             key = self._hash(code)
             asked = self._unclaimed(key)
-            if asked is not None:
-                self._claimed.add(key)
+            if asked is None:
+                return None
+            if self._make_number(key, near=near) is None:
+                return self._left(asked)
+            return Needed(self._left(asked))
+
+    def claim(
+        self, code: str, *, match: str | None, near: bool
+    ) -> Asked | Needed | WrongNumber | None:
+        """As ``look``, for one alone, until ``end`` or ``release``; to its TV it stays open.
+
+        Away from the TV's network, or once the code has a number, *match* must be that number;
+        any other ends the code. Checked and ended in one step, so a code has one try.
+        """
+        with self._lock:
+            key = self._hash(code)
+            asked = self._unclaimed(key)
+            if asked is None:
+                return None
+            number = self._numbers.get(key)
+            if number is not None or not near:
+                if match is None:
+                    self._make_number(key, near=near)
+                    return Needed(self._left(asked))
+                if number is None or not secrets.compare_digest(
+                    match.encode(errors="replace"), number.encode()
+                ):
+                    self._end_from_phone(key, asked, "wrong")
+                    return WrongNumber()
+            self._claimed.add(key)
             return asked
+
+    def stop(self, code: str) -> bool:
+        """End the code, as the person at the phone did not start this pairing."""
+        with self._lock:
+            key = self._hash(code)
+            asked = self._unclaimed(key)
+            if asked is None:
+                return False
+            self._end_from_phone(key, asked, "stopped")
+            return True
+
+    def number_of(self, token_hash: str) -> str | None:
+        """The number the TV that holds the token is to show, where its code has one."""
+        with self._lock:
+            self._prune()
+            for key, asked in self._open.items():
+                if asked.token_hash == token_hash and key in self._numbers:
+                    return self._numbers[key]
+        return None
+
+    def why_ended(self, token_hash: str) -> str | None:
+        """``wrong`` or ``stopped`` where a phone ended the code of the TV that holds the token."""
+        with self._lock:
+            self._prune()
+            ended = self._ended.get(token_hash)
+        return None if ended is None else ended[0]
+
+    def _make_number(self, key: str, *, near: bool) -> str | None:
+        if not near and key not in self._numbers:
+            self._numbers[key] = str(10 + secrets.randbelow(90))
+        return self._numbers.get(key)
+
+    def _left(self, asked: Asked) -> int:
+        return max(1, math.ceil(asked.expires - self._clock()))
+
+    def _end_from_phone(self, key: str, asked: Asked, why: str) -> None:
+        del self._open[key]
+        self._numbers.pop(key, None)
+        self._ended[asked.token_hash] = (why, asked.expires)
 
     def end(self, code: str) -> None:
         with self._lock:
@@ -124,6 +215,7 @@ class PairingCodes:
             self._claimed.discard(key)
             self._dropped.discard(key)
             self._open.pop(key, None)
+            self._numbers.pop(key, None)
 
     def drop(self, token_hash: str) -> None:
         """End the code of the TV that holds the token, as it stops showing it; one being paired
@@ -164,7 +256,7 @@ class PairingCodes:
             self._prune()
             for asked in self._open.values():
                 if asked.token_hash == token_hash:
-                    return max(1, math.ceil(asked.expires - self._clock()))
+                    return self._left(asked)
         return None
 
 

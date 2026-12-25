@@ -353,7 +353,7 @@
   /* ── what this TV is ── */
 
   var token = null;          // the paired TV's
-  var pending = null;        // the code shown: {token, code, until, ranOut}
+  var pending = null;        // the code shown: {token, code, until, ranOut, match}
   var me = null;             // {name, owner, people, avatars}
   var play = null;           // as the last poll gave it
   var cutOff = null;         // whose film ended as this TV's token was refused
@@ -370,6 +370,7 @@
   var pairings = 0;          // counts up as this TV is paired or unpairs itself
   var pairingInApp = false;  // whether the code shown was asked for in the app
 
+  /* `ranOut`: whether the last code ended, or why it did where the poll says: 'wrong' or 'stopped'. */
   function newCode(ranOut) {
     if (asking) return;
     if (ranOut && codes >= MAX_CODES) { pending = null; mode = 'press'; show(); return; }
@@ -382,7 +383,7 @@
         // Left before it came, by Back, Unpair or a film: it is not shown, and not left to pair anyone.
         if (token && mode !== 'code') { send('code/drop', got.token, {}, 15000, function () {}); show(); return; }
         var old = pending;
-        var fresh = pending = { token: got.token, code: got.code, until: now() + got.expires_in_s * 1000, ranOut: Boolean(ranOut) };
+        var fresh = pending = { token: got.token, code: got.code, until: now() + got.expires_in_s * 1000, ranOut: ranOut };
         waitUntil = 0;
         if (mode !== 'conn' && mode !== 'taken') mode = 'code';
         pollPending(fresh);
@@ -423,7 +424,9 @@
         if (status === 200) heard();
         if (status === 200 && got.state === 'ready') { paired(mine, got); return; }
         if (status === 200 && got.state === 'joined') { joined(); return; }
-        if (status === 404) { codeGone(); return; }
+        if (status === 404) { codeGone(got && got.why); return; }
+        // A number to type, once a phone that asks for one has opened the code.
+        if (status === 200 && (got.match || '') !== (mine.match || '')) { mine.match = got.match; show(); }
         // Unpaired, or paired anew and about to be told so: the code is good either way.
         if (status === 200 && mode === 'boot' && !token) { mode = 'code'; show(); }
         if (status === 0 || status >= 500) missed(false);
@@ -433,9 +436,9 @@
     }, mine.gap || 2000);
   }
 
-  function codeGone() {
+  function codeGone(why) {
     pending = null;
-    if (mode === 'code') newCode(true);
+    if (mode === 'code') newCode(why || true);
     else if (mode === 'boot' && !token) signedOut();
     show();
   }
@@ -2600,6 +2603,9 @@
   }
   function codeLine() {
     var left = clock((pending.until - now()) / 1000);
+    if (pending.match) return 'This number works for ' + left + '.';
+    if (pending.ranOut === 'wrong') return 'The number typed was wrong. This is a new code. It works for ' + left + '.';
+    if (pending.ranOut === 'stopped') return 'Pairing was stopped. This is a new code. It works for ' + left + '.';
     return pending.ranOut ? 'The last code ran out. This one works for ' + left + '.' : 'This code works for ' + left + '.';
   }
   /* Minutes while there are more than one, then seconds by fives: the page is drawn anew only as
@@ -2759,6 +2765,12 @@
         '<div class="sm" id="cd"></div>' + offer([['New code', 'n']].concat(leave())) + '</div>' +
         '<div class="rc">' + (picture && picture + '<div class="cap">Or point your phone&rsquo;s camera here.<br>Check the code matches.</div>') + '</div></div>');
     },
+    match: function () {
+      return page('<div class="mid match">' + BRAND + '<div class="h">Type this number</div>' +
+        '<div class="l">Your phone or computer asks for it.</div>' +
+        '<div class="big">' + esc(pending.match) + '</div>' +
+        '<div class="sm" id="cd"></div>' + offer([['New code', 'n']].concat(leave())) + '</div>');
+    },
     press: function () { return page(middle(codeHead(), 'The last code ran out.<br>Press OK for another.', [['New code', 'n']].concat(leave()))); },
     slow: function () { return page(middle('Too many codes', 'A new one comes by itself in ' + waitLeft() + '.', leave(), SPIN)); },
     conn: function () {
@@ -2875,6 +2887,7 @@
     var bare = mode === 'boot' || (mode === 'idle' || mode === 'conn' || mode === 'unpair') && !me;
     // What stands stays till it is said; a page with nothing yet has only its wait to tell of.
     if (away && mode !== 'old' && (bare || window.MM.reach.lost())) return 'lost';
+    if (mode === 'code' && pending && pending.match) return 'match';
     return bare ? 'boot' : mode;
   }
 
@@ -3162,7 +3175,7 @@
 
   var BRIGHT = { play: 1, buf: 1, load: 1, step: 1, soon: 1, next: 1, credits: 1, still: 1, resuming: 1 };
   // Where a press meant for the light would start a film, ask for a code, unpair or leave the page.
-  var LIGHT_FIRST = { idle: 1, code: 1, unpair: 1, ended: 1, err: 1, out: 1, press: 1, old: 1, conn: 1 };
+  var LIGHT_FIRST = { idle: 1, code: 1, match: 1, unpair: 1, ended: 1, err: 1, out: 1, press: 1, old: 1, conn: 1 };
   var stirredAt = now();
   var litUntil = 0;          // a click until then belongs to the pointer's move that woke the page
   var litByDown = false;
@@ -3245,6 +3258,8 @@
       if (shown === 'idle') pairingInApp = inApp();
       codes = 0;
       mode = 'code';
+      // A number on show ends with its code, at once: nobody is left to type it.
+      if (shown === 'match' && pending) { send('code/drop', pending.token, {}, 15000, function () {}); pending = null; }
       newCode(false);
     }
     else if (what === 'a') { begin(); }
@@ -3336,7 +3351,7 @@
     if ((shown === 'play' || shown === 'pause') && app()) { if (!stopping) backToApp(false); return true; }
     if (shown === 'play') { wake(); return true; }
     if (shown === 'still') { act('k'); return true; }
-    if (shown === 'unpair' || (token && (shown === 'code' || shown === 'press' || shown === 'slow'))) { act('i'); return true; }
+    if (shown === 'unpair' || (token && (shown === 'code' || shown === 'match' || shown === 'press' || shown === 'slow'))) { act('i'); return true; }
     if (shown === 'next') { act('c'); return true; }
     if (shown === 'credits') { act('w'); return true; }
     if (shown === 'err' || shown === 'ended') { act('s'); return true; }

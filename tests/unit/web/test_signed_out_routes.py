@@ -102,6 +102,8 @@ _BEARER = {("GET", "/mcp")}
 #: These bodies are checked before the session, so each needs one that passes.
 _BODIES = {
     ("POST", "/api/tvs/pair"): {"code": "x"},
+    ("POST", "/api/tvs/pair/open"): {"code": "x"},
+    ("POST", "/api/tvs/pair/stop"): {"code": "x"},
     ("PATCH", "/api/tvs/{tv_id}"): {"name": "x"},
     ("POST", "/api/tvs/{tv_id}/play"): {"rating_key": "1"},
     ("POST", "/api/tvs/{tv_id}/commands"): {"kind": "pause"},

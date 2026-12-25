@@ -129,7 +129,7 @@ def test_a_stop_waits_only_so_long_for_open_responses(data_dir, uvicorn_run, mon
     main.cli_main()
 
     (call,) = uvicorn_run
-    assert call["proxy_headers"] is bool(proxies)
+    assert call["proxy_headers"] is False
     assert call["timeout_graceful_shutdown"] == main._GRACEFUL_SHUTDOWN_SECONDS
 
 

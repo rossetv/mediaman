@@ -5,6 +5,8 @@ import threading
 import time
 
 import pytest
+from starlette.datastructures import Headers
+from starlette.requests import Request
 
 from mediaman.platform.rate_limit import (
     RateLimiter,
@@ -276,6 +278,15 @@ class TestRateLimiterSlidingDay:
         assert set(limiter._daily) == {"still-here"}
 
 
+class _Fake:
+    """Gives the dict a case declares the shape of a real request's headers."""
+
+    headers: dict[str, str]
+
+    def __init__(self) -> None:
+        self.headers = Headers(type(self).headers)
+
+
 class TestCatchAllTrustedProxy:
     @pytest.mark.parametrize(
         "entry", ["*", "0.0.0.0/0", "::/0", "::ffff:0.0.0.0/96", "0.0.0.0/0.0.0.0", "::0/0"]
@@ -284,7 +295,7 @@ class TestCatchAllTrustedProxy:
         monkeypatch.setenv("MEDIAMAN_TRUSTED_PROXIES", f"10.0.0.0/8,{entry}")
         assert trusted_proxies() == []
 
-        class FakeRequest:
+        class FakeRequest(_Fake):
             headers = {"x-forwarded-for": "1.2.3.4", "x-real-ip": "5.6.7.8"}
             client = type("C", (), {"host": "10.0.0.1"})()
 
@@ -304,7 +315,7 @@ class TestGetClientIp:
     def test_ignores_forwarded_headers_when_no_trusted_proxy(self, monkeypatch):
         monkeypatch.delenv("MEDIAMAN_TRUSTED_PROXIES", raising=False)
 
-        class FakeRequest:
+        class FakeRequest(_Fake):
             headers = {"x-forwarded-for": "1.2.3.4", "x-real-ip": "5.6.7.8"}
             client = type("C", (), {"host": "10.0.0.1"})()
 
@@ -314,7 +325,7 @@ class TestGetClientIp:
         """Walks XFF from the right, skipping trusted-proxy hops."""
         monkeypatch.setenv("MEDIAMAN_TRUSTED_PROXIES", "10.0.0.0/8")
 
-        class FakeRequest:
+        class FakeRequest(_Fake):
             headers = {"x-forwarded-for": "1.2.3.4, 10.0.0.1"}
             client = type("C", (), {"host": "10.0.0.1"})()
 
@@ -328,7 +339,7 @@ class TestGetClientIp:
         # with a forged leftmost value. The trusted proxy appends its own
         # identity. Walking right-to-left, we skip 10.0.0.1 (trusted) and
         # should return 198.51.100.7, NOT the forged 1.2.3.4.
-        class FakeRequest:
+        class FakeRequest(_Fake):
             headers = {"x-forwarded-for": "1.2.3.4, 198.51.100.7, 10.0.0.1"}
             client = type("C", (), {"host": "10.0.0.1"})()
 
@@ -337,7 +348,7 @@ class TestGetClientIp:
     def test_trusts_x_real_ip_when_no_forwarded_for(self, monkeypatch):
         monkeypatch.setenv("MEDIAMAN_TRUSTED_PROXIES", "10.0.0.0/8")
 
-        class FakeRequest:
+        class FakeRequest(_Fake):
             headers = {"x-real-ip": "5.6.7.8"}
             client = type("C", (), {"host": "10.0.0.1"})()
 
@@ -346,7 +357,7 @@ class TestGetClientIp:
     def test_prefers_forwarded_for_over_real_ip(self, monkeypatch):
         monkeypatch.setenv("MEDIAMAN_TRUSTED_PROXIES", "10.0.0.0/8")
 
-        class FakeRequest:
+        class FakeRequest(_Fake):
             headers = {"x-forwarded-for": "1.2.3.4", "x-real-ip": "5.6.7.8"}
             client = type("C", (), {"host": "10.0.0.1"})()
 
@@ -356,7 +367,7 @@ class TestGetClientIp:
         """Spoofed forwarded headers from an untrusted peer must be ignored."""
         monkeypatch.setenv("MEDIAMAN_TRUSTED_PROXIES", "10.0.0.0/8")
 
-        class FakeRequest:
+        class FakeRequest(_Fake):
             headers = {"x-forwarded-for": "1.2.3.4"}
             client = type("C", (), {"host": "192.168.1.100"})()
 
@@ -365,7 +376,7 @@ class TestGetClientIp:
     def test_returns_unknown_when_no_client(self, monkeypatch):
         monkeypatch.delenv("MEDIAMAN_TRUSTED_PROXIES", raising=False)
 
-        class FakeRequest:
+        class FakeRequest(_Fake):
             headers = {}
             client = None
 
@@ -382,7 +393,7 @@ class TestGetClientIpProxyChain:
         """
         monkeypatch.setenv("MEDIAMAN_TRUSTED_PROXIES", "10.0.0.2")
 
-        class FakeRequest:
+        class FakeRequest(_Fake):
             headers = {"x-forwarded-for": "203.0.113.1, 198.51.100.7, 10.0.0.2"}
             client = type("C", (), {"host": "10.0.0.2"})()
 
@@ -399,7 +410,7 @@ class TestGetClientIpProxyChain:
         """
         monkeypatch.setenv("MEDIAMAN_TRUSTED_PROXIES", "10.0.0.0/8")
 
-        class FakeRequest:
+        class FakeRequest(_Fake):
             headers = {"x-forwarded-for": "1.2.3.4, 5.6.7.8"}
             client = type("C", (), {"host": "203.0.113.99"})()  # NOT in 10/8
 
@@ -409,7 +420,7 @@ class TestGetClientIpProxyChain:
         """A non-IP X-Real-IP must be silently discarded; peer is returned."""
         monkeypatch.setenv("MEDIAMAN_TRUSTED_PROXIES", "10.0.0.0/8")
 
-        class FakeRequest:
+        class FakeRequest(_Fake):
             headers = {"x-real-ip": "not-an-ip-address"}
             client = type("C", (), {"host": "10.0.0.1"})()
 
@@ -421,7 +432,7 @@ class TestGetClientIpProxyChain:
         """Sanity: a well-formed X-Real-IP from a trusted proxy is accepted."""
         monkeypatch.setenv("MEDIAMAN_TRUSTED_PROXIES", "10.0.0.0/8")
 
-        class FakeRequest:
+        class FakeRequest(_Fake):
             headers = {"x-real-ip": "198.51.100.42"}
             client = type("C", (), {"host": "10.0.0.1"})()
 
@@ -431,7 +442,7 @@ class TestGetClientIpProxyChain:
         """An empty (or absent) XFF header must fall through to peer."""
         monkeypatch.setenv("MEDIAMAN_TRUSTED_PROXIES", "10.0.0.0/8")
 
-        class FakeRequest:
+        class FakeRequest(_Fake):
             headers = {"x-forwarded-for": ""}
             client = type("C", (), {"host": "10.0.0.1"})()
 
@@ -448,7 +459,7 @@ class TestGetClientIpProxyChain:
         """
         monkeypatch.setenv("MEDIAMAN_TRUSTED_PROXIES", "10.0.0.0/8")
 
-        class FakeRequest:
+        class FakeRequest(_Fake):
             headers = {"x-forwarded-for": "10.0.0.3, 10.0.0.2, 10.0.0.1"}
             client = type("C", (), {"host": "10.0.0.1"})()
 
@@ -468,7 +479,7 @@ class TestGetClientIpCloudflare:
         monkeypatch.setenv("MEDIAMAN_TRUSTED_PROXIES", "10.0.0.0/8")
         monkeypatch.setenv("MEDIAMAN_CLOUDFLARE_PROXIES", "10.0.0.0/8")
 
-        class FakeRequest:
+        class FakeRequest(_Fake):
             headers = {"cf-connecting-ip": "198.51.100.5"}
             client = type("C", (), {"host": "10.0.0.1"})()
 
@@ -485,7 +496,7 @@ class TestGetClientIpCloudflare:
         # generic trusted list but NOT in the Cloudflare list.
         monkeypatch.setenv("MEDIAMAN_CLOUDFLARE_PROXIES", "172.16.0.0/12")
 
-        class FakeRequest:
+        class FakeRequest(_Fake):
             # Attacker (the trusted proxy itself) attempts to spoof a
             # client IP via cf-connecting-ip. They also send an XFF so
             # the function has something to fall through to.
@@ -503,7 +514,7 @@ class TestGetClientIpCloudflare:
         monkeypatch.setenv("MEDIAMAN_TRUSTED_PROXIES", "10.0.0.0/8")
         monkeypatch.delenv("MEDIAMAN_CLOUDFLARE_PROXIES", raising=False)
 
-        class FakeRequest:
+        class FakeRequest(_Fake):
             headers = {
                 "cf-connecting-ip": "1.1.1.1",
                 "x-forwarded-for": "198.51.100.7, 10.0.0.1",
@@ -518,7 +529,7 @@ class TestGetClientIpCloudflare:
         monkeypatch.setenv("MEDIAMAN_TRUSTED_PROXIES", "10.0.0.0/8")
         monkeypatch.setenv("MEDIAMAN_CLOUDFLARE_PROXIES", "203.0.113.0/24")
 
-        class FakeRequest:
+        class FakeRequest(_Fake):
             headers = {"cf-connecting-ip": "1.1.1.1"}
             client = type("C", (), {"host": "192.0.2.5"})()  # not in trusted
 
@@ -532,7 +543,7 @@ class TestGetClientIpXffValidation:
     def test_non_ip_xff_entry_is_skipped(self, monkeypatch, caplog):
         monkeypatch.setenv("MEDIAMAN_TRUSTED_PROXIES", "10.0.0.0/8")
 
-        class FakeRequest:
+        class FakeRequest(_Fake):
             # First entry is rubbish. Right-to-left walk skips 10.0.0.1
             # (trusted) and 'garbage' (non-IP), then returns the real IP.
             headers = {"x-forwarded-for": "garbage, 198.51.100.7, 10.0.0.1"}
@@ -549,7 +560,7 @@ class TestGetClientIpXffValidation:
         """If every XFF entry is invalid, fall back to peer (and warn)."""
         monkeypatch.setenv("MEDIAMAN_TRUSTED_PROXIES", "10.0.0.0/8")
 
-        class FakeRequest:
+        class FakeRequest(_Fake):
             headers = {"x-forwarded-for": "junk, more-junk"}
             client = type("C", (), {"host": "10.0.0.1"})()
 
@@ -619,7 +630,7 @@ class TestXffRightmostWalk:
         """If every XFF entry is a trusted proxy, fall back to the direct peer."""
         monkeypatch.setenv("MEDIAMAN_TRUSTED_PROXIES", "10.0.0.0/8")
 
-        class FakeRequest:
+        class FakeRequest(_Fake):
             headers = {"x-forwarded-for": "10.0.0.1, 10.0.0.2"}
             client = type("C", (), {"host": "10.0.0.2"})()
 
@@ -633,7 +644,7 @@ class TestCfConnectingIp:
         monkeypatch.setenv("MEDIAMAN_TRUSTED_PROXIES", "10.0.0.0/8")
         monkeypatch.setenv("MEDIAMAN_CLOUDFLARE_PROXIES", "10.0.0.0/8")
 
-        class FakeRequest:
+        class FakeRequest(_Fake):
             headers = {
                 "cf-connecting-ip": "198.51.100.7",
                 "x-forwarded-for": "1.2.3.4, 10.0.0.1",
@@ -650,7 +661,7 @@ class TestCfConnectingIp:
         monkeypatch.setenv("MEDIAMAN_TRUSTED_PROXIES", "10.0.0.0/8")
         monkeypatch.delenv("MEDIAMAN_CLOUDFLARE_PROXIES", raising=False)
 
-        class FakeRequest:
+        class FakeRequest(_Fake):
             headers = {
                 "cf-connecting-ip": "198.51.100.7",
                 "x-forwarded-for": "1.2.3.4, 10.0.0.1",
@@ -663,12 +674,46 @@ class TestCfConnectingIp:
         monkeypatch.delenv("MEDIAMAN_TRUSTED_PROXIES", raising=False)
         monkeypatch.delenv("MEDIAMAN_CLOUDFLARE_PROXIES", raising=False)
 
-        class FakeRequest:
+        class FakeRequest(_Fake):
             headers = {"cf-connecting-ip": "1.1.1.1"}
             client = type("C", (), {"host": "203.0.113.99"})()
 
         # Untrusted peer → ignore any forwarded header, return the peer.
         assert get_client_ip(FakeRequest()) == "203.0.113.99"
+
+
+def _from_proxy(*lines: tuple[str, str]) -> Request:
+    """A request from 10.0.0.1 carrying *lines* as its headers, in order."""
+    headers = [(name.encode(), value.encode()) for name, value in lines]
+    return Request({"type": "http", "client": ("10.0.0.1", 1), "headers": headers})
+
+
+class TestSeveralHeaderLines:
+    @pytest.fixture(autouse=True)
+    def _proxy(self, monkeypatch):
+        monkeypatch.setenv("MEDIAMAN_TRUSTED_PROXIES", "10.0.0.0/8")
+        monkeypatch.setenv("MEDIAMAN_CLOUDFLARE_PROXIES", "10.0.0.0/8")
+
+    def test_every_forwarded_for_line_is_read_in_order(self):
+        request = _from_proxy(
+            ("x-forwarded-for", "1.1.1.1"), ("x-forwarded-for", "9.9.9.9, 10.0.0.2")
+        )
+
+        assert get_client_ip(request) == "9.9.9.9"
+
+    def test_a_cf_connecting_ip_on_several_lines_is_not_used(self):
+        request = _from_proxy(
+            ("cf-connecting-ip", "1.1.1.1"),
+            ("cf-connecting-ip", "8.8.8.8"),
+            ("x-forwarded-for", "9.9.9.9"),
+        )
+
+        assert get_client_ip(request) == "9.9.9.9"
+
+    def test_an_x_real_ip_on_several_lines_is_not_used(self):
+        request = _from_proxy(("x-real-ip", "1.1.1.1"), ("x-real-ip", "9.9.9.9"))
+
+        assert get_client_ip(request) == "10.0.0.1"
 
 
 class TestIpv4MappedClients:
@@ -697,7 +742,7 @@ class TestIpv4MappedClients:
     def test_mapped_peer_matches_an_ipv4_trusted_proxy(self, monkeypatch):
         monkeypatch.setenv("MEDIAMAN_TRUSTED_PROXIES", "10.0.0.0/8")
 
-        class FakeRequest:
+        class FakeRequest(_Fake):
             headers = {"x-forwarded-for": "1.2.3.4"}
             client = type("C", (), {"host": "::ffff:10.0.0.1"})()
 
@@ -706,7 +751,7 @@ class TestIpv4MappedClients:
     def test_mapped_xff_hop_matches_an_ipv4_trusted_proxy(self, monkeypatch):
         monkeypatch.setenv("MEDIAMAN_TRUSTED_PROXIES", "10.0.0.0/8")
 
-        class FakeRequest:
+        class FakeRequest(_Fake):
             headers = {"x-forwarded-for": "1.2.3.4, ::ffff:10.0.0.2"}
             client = type("C", (), {"host": "10.0.0.1"})()
 
@@ -715,7 +760,7 @@ class TestIpv4MappedClients:
     def test_mapped_peer_outside_the_trusted_range_is_not_trusted(self, monkeypatch):
         monkeypatch.setenv("MEDIAMAN_TRUSTED_PROXIES", "10.0.0.0/8")
 
-        class FakeRequest:
+        class FakeRequest(_Fake):
             headers = {"x-forwarded-for": "1.2.3.4"}
             client = type("C", (), {"host": "::ffff:192.0.2.1"})()
 
@@ -727,7 +772,7 @@ class TestIpv4MappedClients:
     ):
         monkeypatch.setenv("MEDIAMAN_TRUSTED_PROXIES", "::ffff:10.0.0.0/104")
 
-        class FakeRequest:
+        class FakeRequest(_Fake):
             headers = {"x-forwarded-for": "1.2.3.4"}
             client = type("C", (), {"host": peer})()
 
@@ -736,7 +781,7 @@ class TestIpv4MappedClients:
     def test_mapped_form_trusted_proxy_entry_does_not_match_outside_its_range(self, monkeypatch):
         monkeypatch.setenv("MEDIAMAN_TRUSTED_PROXIES", "::ffff:10.0.0.0/104")
 
-        class FakeRequest:
+        class FakeRequest(_Fake):
             headers = {"x-forwarded-for": "1.2.3.4"}
             client = type("C", (), {"host": "192.0.2.1"})()
 
