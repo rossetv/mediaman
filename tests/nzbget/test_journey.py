@@ -18,7 +18,7 @@ def in_library(rig: Rig, film: bytes) -> bool:
 
 def unpacking(rig: Rig, title: str) -> int | None:
     """How far Downloads says the title is unpacked."""
-    rows = rig.ok(rig.app.get("/api/downloads?panel=1"))["rows"]
+    rows = rig.ok(rig.app.get("/api/downloads/strip?panel=1"))["rows"]
     row = next((r for r in rows if r["title"] == title), {})
     return row.get("step_percent") if row.get("step") == "unpacking" else None
 
