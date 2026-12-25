@@ -51,7 +51,7 @@ function page({ name = 'one', who = 'admin', phone = false, more = {}, copies = 
     constructor(...a) { if (a.length) super(...a); else super(clock); }
     static now() { return clock; }
   }
-  const sent = { got: [], posted: [], toasts: [], undos: [], errors: [], copies: [] };
+  const sent = { got: [], posted: [], toasts: [], undos: [], errors: [], copies: [], held: 0 };
   const server = { rows: [], quiet: [], ...moment(name, who), items: [], chip: CHIPS[name] || {}, rate: 61000000, status: 200, post: () => ({}), ...more };
   const setTimeout = (fn, ms) => { timers.push({ fn, at: clock + (ms || 0) }); return timers.length; };
   const clearTimeout = (id) => { if (id) timers[id - 1] = null; };
@@ -104,6 +104,9 @@ function page({ name = 'one', who = 'admin', phone = false, more = {}, copies = 
   }
   ['core/dom.js', 'downloading.js', 'downloads/say.js', 'downloads/list.js', 'downloads/act.js', 'downloads/panel.js']
     .forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
+  // How often the presses were held back, as a title that goes does.
+  const moving = win.MM.dom.moving;
+  win.MM.dom.moving = (...args) => { sent.held += 1; return moving(...args); };
   if (copies) {
     win.MM.downloads.copies = {
       open: (row, host) => { sent.copies.push({ row, host }); host.wide(true); },
@@ -112,6 +115,10 @@ function page({ name = 'one', who = 'admin', phone = false, more = {}, copies = 
   }
   const q = (s) => doc.body.querySelector(s);
   const text = (node, s) => { const n = node && node.querySelector(s); return n ? n.textContent : ''; };
+  // What the word under a poster says, apart from how many of a show are ready.
+  const word = (node) => (node ? node.childNodes.filter((n) => n.tagName !== 'SMALL').map((n) => n.textContent).join('') : '');
+  const live = (s) => doc.body.querySelectorAll(s).filter((n) => !n._gone);
+  const of = (s, key) => live(s).find((n) => n.getAttribute('data-row') === key);
   const p = {
     doc, server, sent, q, lose, history, panel: win.MM.downloads.panel,
     async advance(ms) {
@@ -134,17 +141,34 @@ function page({ name = 'one', who = 'admin', phone = false, more = {}, copies = 
       await p.advance(0);
       return p;
     },
-    row: (key) => doc.body.querySelectorAll('.la').find((li) => li.getAttribute('data-key') === key),
-    keys: (list = '.la-list') => doc.body.querySelectorAll(list + ' .la').map((li) => li.getAttribute('data-key')),
-    openRows: () => doc.body.querySelectorAll('.la.is-open').map((li) => li.getAttribute('data-key')),
+    // A title's poster, and its tray while that is open.
+    tile: (key) => of('.sh', key),
+    tray: (key) => of('.tr', key),
+    keys: (group) => live('.sh').filter((li) => !group || li.parentNode.getAttribute('data-key') === group).map((li) => li.getAttribute('data-row')),
+    openRows: () => live('.sh.is-open').map((li) => li.getAttribute('data-row')),
+    trays: () => live('.tr').map((t) => t.getAttribute('data-row')),
     async press(node) { click(doc, node); await settle(); },
-    act: (key, act) => p.press(p.row(key).querySelector('[data-act="' + act + '"]')),
-    buttons: (key) => p.row(key).querySelectorAll('.la__acts .btn').map((b) => b.textContent),
+    // The poster itself for 'row', else a button of the title's tray.
+    act: (key, act) => p.press((act === 'row' ? p.tile(key) : p.tray(key)).querySelector('[data-act="' + act + '"]')),
+    buttons: (key) => p.tray(key).querySelectorAll('.tr__act').map((b) => b.textContent),
+    main: (key) => p.tray(key).querySelectorAll('.tr__act').filter((b) => /is-do|is-play/.test(b.className)).map((b) => b.textContent),
     told: (key) => {
-      const r = p.row(key);
-      return r && { title: text(r, '.la__title'), when: text(r, '.la__when'), sub: text(r, '.la__sub'), notes: r.querySelectorAll('.dl-note').map((n) => n.textContent) };
+      const tile = p.tile(key);
+      const tray = p.tray(key);
+      return tile && {
+        title: text(tile, '.sh__title'), when: word(tile.querySelector('.sh__word')), ready: text(tile, '.sh__word small'),
+        sub: text(tray, '.tr__sub'), notes: tray ? tray.querySelectorAll('.dl-note').filter((n) => !n.classList.contains('tr__sub')).map((n) => n.textContent) : [],
+      };
     },
-    all: (s) => doc.body.querySelectorAll(s).map((n) => n.textContent),
+    // Each heading with what stands at its right, and the titles under it.
+    groups: () => live('.sh-grid').map((ul) => {
+      const head = ul.previousElementSibling;
+      return [head.querySelector('span').textContent, text(head, 'small'), ul.querySelectorAll('.sh').map((li) => li.getAttribute('data-row'))];
+    }),
+    // What the posters and the tray of each line stand like, in the order they are read.
+    order: (group) => live('.sh-grid').find((ul) => ul.getAttribute('data-key') === group).children
+      .filter((n) => !n._gone).map((n) => (n.classList.contains('tr') ? 'tray:' : '') + n.getAttribute('data-row')),
+    all: (s) => live(s).map((n) => n.textContent),
   };
   return p;
 }
@@ -155,16 +179,16 @@ const scenarios = {
     for (const name of Object.keys(MADE.moments)) {
       for (const who of ['admin', 'member']) {
         const p = await page({ name, who }).open();
+        const open = p.openRows();
         out[name + '/' + who] = {
-          rows: p.keys().map((k) => { const t = p.told(k); return [t.title, t.when, t.sub].join('|'); }),
-          open: p.openRows(),
-          chevrons: p.doc.body.querySelectorAll('.la').filter((li) => li.querySelector('.la__chev')).map((li) => p.told(li.getAttribute('data-key')).title),
-          heads: p.all('.yo-group__head'),
+          rows: p.keys().map((k) => { const t = p.told(k); return [t.title, t.when].join('|'); }),
+          groups: p.groups().map(([words, right]) => [words, right]),
+          open,
           notes: p.all('.dl-stop h3'),
           empty: p.all('.dl-none h3'),
           quiet: p.all('.dl-quiet__head'),
-          speed: p.all('.dl-speed'),
-          buttons: p.doc.body.querySelectorAll('.la.is-open .la__acts .btn').map((b) => b.textContent),
+          speed: p.all('.dl-speed').concat(p.all('.dl-head small').filter((t) => t !== 'Looks again')),
+          buttons: open.length ? p.buttons(open[0]) : [],
         };
       }
     }
@@ -190,11 +214,11 @@ const scenarios = {
 
   async inside() {
     const p = await page({ name: 'season' }).open();
-    const row = p.row('tv-201');
+    const row = p.tray('tv-201');
     const out = {
       tiles: row.querySelectorAll('.dl-ep').map((t) => t.className.replace('dl-ep is-', '') + (t.getAttribute('href') ? ' plays' : '')),
       notes: p.told('tv-201').notes, buttons: p.buttons('tv-201'),
-      poster: row.querySelector('.la__pic').getAttribute('aria-label'), asked: p.sent.got.slice(-1)[0],
+      poster: p.tile('tv-201').querySelector('.sh__play').getAttribute('aria-label'), asked: p.sent.got.slice(-1)[0],
     };
     p.panel.close();
     await p.advance(60000);
@@ -217,8 +241,13 @@ const scenarios = {
       { ...row, hand: true, why: 'person_copy' },
       { ...lost, hand_broken: false, hand_unfetched: true },
     ];
-    const p = await page({ more: { rows } }).open(lost.key);
-    return rows.map((r) => [p.told(r.key).sub, ...p.told(r.key).notes]);
+    const p = await page({ more: { rows } }).open();
+    const out = [];
+    for (const r of rows) {
+      if (!p.tray(r.key)) await p.act(r.key, 'row');
+      out.push([p.told(r.key).sub, ...p.told(r.key).notes]);
+    }
+    return out;
   },
 
   // With nothing coming, the panel is still read for while it is looked at.
@@ -235,7 +264,8 @@ const scenarios = {
   async kept() {
     const p = await page({ name: 'three' }).open();
     const [first, second, third] = p.keys();
-    const node = p.row(second);
+    await p.act(second, 'row');
+    const node = p.tile(second);
     node.querySelector('[data-act="row"]').focus();
     const focused = p.doc.activeElement;
     const rows = p.server.rows;
@@ -245,9 +275,11 @@ const scenarios = {
     p.server.items = [landed(first, '/watch/play/5')];
     await p.advance(30000);
     const out = {
-      before: [first, second, third], after: p.keys(), same: p.row(second) === node, focus: p.doc.activeElement === focused,
-      done: [p.told(first).when, p.row(first).querySelector('.la__pic').getAttribute('href'), p.buttons(first)],
+      before: [first, second, third], after: p.keys(), same: p.tile(second) === node, focus: p.doc.activeElement === focused,
+      open: p.trays(), done: [p.told(first).when, p.tile(first).querySelector('.sh__play').getAttribute('href')],
     };
+    await p.act(first, 'row');
+    out.done.push(p.buttons(first), p.main(first));
     p.panel.close();
     await p.open();
     out.again = p.keys();
@@ -273,7 +305,7 @@ const scenarios = {
       await settle();
       await p.advance(2000);
       out.said = p.sent.toasts.concat(p.sent.errors);
-      out.row = p.row(key) ? p.told(key).when : null;
+      out.row = p.tile(key) ? p.told(key).when : null;
       out.posted = p.sent.posted[0];
       if (p.sent.undos[0]) {
         p.server.post = () => ({});
@@ -321,7 +353,7 @@ const scenarios = {
     let answer;
     p.server.post = () => new Promise((resolve) => { answer = resolve; });
     await p.act('movie-102', 'look');
-    const button = () => p.row('movie-102').querySelector('[data-act="look"]');
+    const button = () => p.tray('movie-102').querySelector('[data-act="look"]');
     const out = { busy: button().textContent };
     await p.press(button());
     answer({ stops: [] });
@@ -345,12 +377,114 @@ const scenarios = {
     fire(p.doc, p.doc.activeElement, 'keydown', { key: 'Escape' });
     await settle();
     out.back = [p.q('.you__title').textContent, root.classList.contains('is-wide'), p.panel.isOpen(), p.doc.activeElement.textContent, p.sent.copies[1]];
+    out.onTray = !!p.doc.activeElement.closest('.tr');
     await p.act('tv-201', 'copies');
     p.sent.copies[2].host.chosen({});
     p.sent.copies[2].host.back();
     await settle();
-    out.chosen = [p.told('tv-201').when, p.q('.you__title').textContent];
+    out.chosen = [p.told('tv-201').when, p.q('.you__title').textContent, p.doc.activeElement === p.tray('tv-201').querySelector('[data-act="copies"]')];
     out.without = (await page({ name: 'season' }).open()).buttons('tv-201');
+    return out;
+  },
+
+  // Where the tray stands, at four across and at three, and what another press does with it.
+  async tray() {
+    const [rows, phone] = process.argv.slice(3).map((a) => JSON.parse(a));
+    const p = await page({ more: { rows }, phone }).open();
+    const out = { closed: p.trays(), orders: [] };
+    const node = () => p.q('.tr');
+    for (const key of ['movie-1', 'movie-2', 'movie-5', 'movie-6']) {
+      const before = node();
+      await p.act(key, 'row');
+      out.orders.push({ key, order: p.order('come'), trays: p.trays(), same: node() === before, expanded: p.tile(key).querySelector('.sh__b').getAttribute('aria-expanded'), controls: p.tile(key).querySelector('.sh__b').getAttribute('aria-controls') });
+    }
+    const held = p.sent.held;
+    await p.act('movie-6', 'row');
+    out.shut = [p.trays(), p.tile('movie-6').querySelector('.sh__b').getAttribute('aria-controls')];
+    out.held = p.sent.held - held;
+    // A title that is gone is another matter.
+    p.server.rows = p.server.rows.filter((r) => r.key !== 'movie-2');
+    await p.advance(30000);
+    out.gone = p.sent.held - held;
+    return out;
+  },
+
+  // A poll moves the open title: down a line, then to another group.
+  async moves() {
+    const [rows] = process.argv.slice(3).map((a) => JSON.parse(a));
+    const p = await page({ more: { rows }, copies: true }).open();
+    await p.act('movie-2', 'row');
+    p.tray('movie-2').querySelector('[data-act="stop"]').focus();
+    const at = () => ({ order: p.order('come'), focus: p.doc.activeElement.textContent, inTray: !!p.doc.activeElement.closest('.tr') });
+    // Looked for, then downloading.
+    const sought = p.server.rows.find((r) => r.key === 'movie-9');
+    await p.act('movie-9', 'row');
+    p.tray('movie-9').querySelector('[data-act="stop"]').focus();
+    Object.assign(sought, { state: 'downloading', percent: 5, left: 900, none: '', next_look: null });
+    await p.advance(30000);
+    return { moved: at(), openRows: p.openRows() };
+  },
+
+  // What comes above is held still, so that the page does not shift under the person.
+  async stays() {
+    const [rows] = process.argv.slice(3).map((a) => JSON.parse(a));
+    const p = await page({ more: { rows } }).open();
+    await p.act('movie-3', 'row');
+    const box = p.q('.dl-main');
+    box.scrollTop = 100;
+    box.getBoundingClientRect = () => ({ top: 0, bottom: 600 });
+    let push = 0;
+    Node.prototype.getBoundingClientRect = function () {
+      return { top: (this.getAttribute && this.getAttribute('data-row') === 'movie-3' ? 200 : 0) + push, bottom: 260 + push, left: 0, right: 20, width: 20, height: 20 };
+    };
+    const before = box.scrollTop;
+    p.server.rows = p.server.rows.concat({ ...rows[0], key: 'movie-77', title: 'Late One' });
+    // The new poster pushes what is under it down by a line.
+    const insert = Node.prototype.insertBefore;
+    Node.prototype.insertBefore = function (c, ref) { if (this.isConnected && c.nodeType === 1 && c.getAttribute('data-row') === 'movie-77') push = 150; return insert.call(this, c, ref); };
+    await p.advance(30000);
+    return { before, after: box.scrollTop };
+  },
+
+  // An opened tray that reaches under the foot is scrolled up to, its poster staying in sight.
+  async brought() {
+    const [rows] = process.argv.slice(3).map((a) => JSON.parse(a));
+    const p = await page({ more: { rows } }).open();
+    const box = p.q('.dl-main');
+    const by = [];
+    box.scrollBy = (o) => by.push(o.top);
+    const tops = { view: { top: 0, bottom: 600 }, tray: { top: 500, bottom: 700 }, tile: { top: 300, bottom: 480 } };
+    box.getBoundingClientRect = () => tops.view;
+    Node.prototype.getBoundingClientRect = function () { return this.classList.contains('tr') ? tops.tray : tops.tile; };
+    const press = async (key, next) => { Object.assign(tops, next); await p.act(key, 'row'); await p.advance(1000); };
+    await press('movie-1', {});
+    // Too tall for the view: no further than keeps the poster in it.
+    await press('movie-5', { tray: { top: 500, bottom: 1400 } });
+    // The poster above the view, as after another tray closed over it.
+    await press('movie-2', { tray: { top: 100, bottom: 300 }, tile: { top: -50, bottom: 130 } });
+    return by;
+  },
+
+  // One season at a time, the earliest that lacks an episode first, and what is said of the missing.
+  async seasons() {
+    const [rows, who] = process.argv.slice(3).map((a) => JSON.parse(a));
+    const p = await page({ who, more: { rows } }).open();
+    const tray = () => p.tray(rows[0].key);
+    const shown = () => ({
+      pills: tray().querySelectorAll('.dl-seasons .fpill').map((b) => [b.textContent, b.getAttribute('aria-pressed')]),
+      episodes: tray().querySelectorAll('.dl-ep').length, note: tray().querySelectorAll('.dl-note').map((n) => n.textContent).filter((t) => /^Episode/.test(t)),
+    });
+    const out = { first: shown() };
+    const other = tray().querySelectorAll('.dl-seasons .fpill')[0];
+    if (other) {
+      await p.press(other);
+      await p.advance(30000);
+      out.other = shown();
+      out.sameNode = tray().querySelectorAll('.dl-seasons .fpill')[0] === other;
+      p.panel.close();
+      await p.open();
+      out.again = shown();
+    }
     return out;
   },
 
@@ -381,15 +515,27 @@ const scenarios = {
     for (const answer of answers) {
       Object.assign(p.server, answer);
       await p.advance(30000);
-      const li = p.doc.body.querySelectorAll('.la');
-      out.push(li.map((row) => {
-        const key = row.getAttribute('data-key');
-        const pic = row.querySelector('a.la__pic');
+      out.push(p.keys().map((key) => {
+        const pic = p.tile(key).querySelector('.sh__play');
         const t = p.told(key);
-        const tiles = row.querySelectorAll('.dl-ep').map((e) => e.getAttribute('href') || e.className);
+        const tray = p.tray(key);
+        const tiles = tray ? tray.querySelectorAll('.dl-ep').map((e) => e.getAttribute('href') || e.className) : [];
         return { key, tiles, when: t.when, sub: t.sub, notes: t.notes, play: pic && pic.getAttribute('href'), said: p.q('.dlp__said').textContent };
       }));
     }
+    return out;
+  },
+
+  // Every title's buttons and which is the main one, on the made-up rows given.
+  async presses() {
+    const [who, rows] = process.argv.slice(3).map((a) => JSON.parse(a));
+    const p = await page({ who, more: { rows }, copies: true }).open();
+    const out = {};
+    for (const key of p.keys()) {
+      if (!p.tray(key)) await p.act(key, 'row');
+      out[key] = { buttons: p.buttons(key), main: p.main(key) };
+    }
+    out.groups = p.groups();
     return out;
   },
 

@@ -110,15 +110,15 @@ function load(who, items) {
     // Each card's line, by key.
     cards: () => Object.fromEntries(doc.body.querySelectorAll('.watch-card').map((c) => [c.getAttribute('data-asked'),
       text(c.querySelector('.asked-state__text'))])),
-    // Each row's time, or state, by key, with those folded away unfolded.
+    // Each poster's time, or state, by key, with those folded away unfolded; of one looked for, none.
     async rows() {
       const more = doc.body.querySelector('[data-act="all"]');
       if (more) { click(doc, more); await settle(); }
-      return Object.fromEntries(doc.body.querySelectorAll('li.la').map((li) => {
-        const when = li.querySelector('.la__when');
+      return Object.fromEntries(doc.body.querySelectorAll('li.sh').map((li) => {
+        const when = li.querySelector('.sh__word');
         const seen = when.querySelector('[aria-hidden]');
-        const read = when.querySelector('.sr-only');
-        return [li.getAttribute('data-key'), text(seen && !seen.classList.contains('la__chev') ? seen : read || when)];
+        const said = when.childNodes.filter((n) => n.tagName !== 'SMALL').map(text).join('');
+        return [li.getAttribute('data-row'), seen ? text(seen) : said.replace('Looks again ', '')];
       }));
     },
   };

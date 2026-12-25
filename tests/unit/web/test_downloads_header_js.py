@@ -33,8 +33,10 @@ def test_header_card_and_panel_say_the_same_word_of_the_same_title() -> None:
     assert len(moments) == 32
     cards = heads = 0
     for name, seen in moments.items():
+        states = {key: state for key, state, _ in seen["states"]}
         for key, line in seen["cards"].items():
-            if key in seen["rows"]:
+            # A poster looked for says when, and its heading says why.
+            if key in seen["rows"] and states.get(key) not in ("looking", "later"):
                 assert _word(line) == seen["rows"][key], (name, key)
                 cards += 1
         coming = [key for key, state, _ in seen["states"] if state not in ("looking", "later")]

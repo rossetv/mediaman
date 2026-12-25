@@ -1,6 +1,6 @@
 /* The Downloads panel: the app's pane (_you.css), at the side or as a sheet on a phone. It asks
  * for nothing itself: it draws what downloading.js last heard, as the header does, so that both
- * always say the same. While it is open the order of its rows stays, and one that finishes says
+ * always say the same. While it is open the order of its titles stays, and one that finishes says
  * Ready until it is shut. Open, it stands on a history entry of its own at the page's address, so
  * that the browser's Back shuts it and stays on the page; the copies of a title stand on another.
  * On MM.downloads.panel:
@@ -41,7 +41,8 @@
   var chosen = {}; // by key, those a copy was just chosen of, until the next answer
   var errors = {}; // by key, why a press failed
   var busy = {}; // by key, those being looked for since a press
-  var openKey = null; // the open row; null until one is pressed
+  var openKey = null; // the open title; null until one is pressed
+  var season = {}; // by key, the season shown of several
   var all = false; // those waiting their turn are unfolded
   var quietOpen = false;
   var copying = ''; // the key whose copies are shown
@@ -140,6 +141,8 @@
     if (setup && !notes.length && rows.some(looked)) notes = [{ title: 'Not looking yet', line: setup }];
     var quiet = admin && !signedOut ? (state && state.quiet) || [] : [];
     var moving = quiet.length || rows.some(function (row) { return row.state === 'downloading'; });
+    // The only one is open from the start, and stays so as more come.
+    if (openKey === null && rows.length === 1) openKey = rows[0].key;
     return {
       come: rows.filter(function (row) { return !looked(row); }),
       look: rows.filter(looked),
@@ -150,10 +153,10 @@
       speed: admin && !over.stopped && moving && state.rate > 0 ? window.MM.dom.rate(state.rate) : '',
       signedOut: signedOut,
       loading: (!state || state.unread) && !outage,
-      // The only one is open from the start.
-      open: openKey === null && rows.length === 1 ? rows[0].key : openKey,
+      open: openKey,
       all: all,
       quietOpen: quietOpen,
+      season: season,
       busy: busy,
       errors: errors,
       copies: !!(D.copies && D.copies.open)
@@ -164,7 +167,7 @@
     if (!isOpen()) return;
     view = viewOf();
     view.come.concat(view.look).forEach(function (row) { if (row.state !== 'ready') seen[row.key] = row; });
-    // A row that went had the keyboard.
+    // A title that went had the keyboard.
     if (!D.draw(parts.main, view, quiet)) parts.title.focus({ preventScroll: true });
   }
 
@@ -234,7 +237,13 @@
     root.classList.remove('is-wide');
     step(false);
     var from = parts.main.querySelectorAll('[data-act="copies"]');
-    var button = Array.prototype.filter.call(from, function (b) { return b.closest('.la').getAttribute('data-key') === key; })[0];
+    var button = Array.prototype.filter.call(from, function (b) { return b.closest('[data-row]').getAttribute('data-row') === key; })[0];
+    // A title that offers its copies no longer: its poster it is.
+    if (!button) {
+      button = Array.prototype.filter.call(parts.main.querySelectorAll('[data-act="row"]'), function (b) {
+        return b.closest('[data-row]').getAttribute('data-row') === key;
+      })[0];
+    }
     (button || parts.title).focus({ preventScroll: true });
   }
 
@@ -279,8 +288,8 @@
     var button = target.closest('[data-act]');
     if (!button || button.getAttribute('aria-disabled') === 'true') return;
     var act = button.getAttribute('data-act');
-    var li = button.closest('.la');
-    var key = li && li.getAttribute('data-key');
+    var of = button.closest('[data-row]');
+    var key = of && of.getAttribute('data-row');
     var row = key && rowShown(key);
     if (act === 'search') search();
     else if (act === 'reach') {
@@ -289,6 +298,9 @@
       else window.MM.downloading.now();
     } else if (act === 'row') {
       openKey = view.open === key ? '' : key;
+      draw();
+    } else if (act === 'season') {
+      season[key] = Number(button.getAttribute('data-season'));
       draw();
     } else if (act === 'all') {
       all = true;
@@ -435,6 +447,7 @@
     done = {};
     errors = {};
     openKey = null;
+    season = {};
     all = false;
     quietOpen = false;
     root.inert = false;
