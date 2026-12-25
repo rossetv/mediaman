@@ -1,6 +1,8 @@
 # Privacy
 
-![Your films, passwords, Plex token and secret key stay at home, and Plex is never told what you watch in mediaman. An AI, email and Chromecast each send something out, but only once you turn them on. TMDB, TVmaze, XEM and your indexers are asked about titles.](images/privacy.svg)
+![Your films, passwords, Plex token and secret key stay at home, and Plex keeps no history of what you watch in mediaman. An AI, email and Chromecast each send something out, but only once you turn them on. TMDB, TVmaze, XEM and your indexers are asked about titles.](images/privacy.svg)
+
+While a film or an episode plays, mediaman tells Plex only that it is playing or paused, so it shows in Plex's Now Playing. Plex is never told your place: its watched marks, resume places and history stay as they were.
 
 ## The AI
 

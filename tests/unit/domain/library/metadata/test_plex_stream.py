@@ -54,6 +54,7 @@ from mediaman.domain.library.metadata.plex_watch import (
 PLEX_URL = "http://plex.test:32400"
 TOKEN = "SECRET-TOKEN-123"
 TRANSCODE = "/video/:/transcode/universal"
+TIMELINE = "/:/timeline"
 
 CHILD_PLAYLIST = (
     "#EXTM3U\n"
@@ -114,6 +115,9 @@ class FakePlex:
         self.fail_segments = 0
         #: The status Plex answers a ping with.
         self.ping_status = 200
+        #: The statuses it answers a stop and a report of how a session is doing with.
+        self.stop_status = 200
+        self.report_status = 200
 
     def metadata(self) -> bytes:
         streams = "".join(
@@ -177,8 +181,12 @@ class FakePlex:
             return FakeResponse(200, master.encode())
         if path == f"{TRANSCODE}/ping" and self.ping_status != 200:
             return FakeResponse(self.ping_status)
-        if path in (f"{TRANSCODE}/ping", f"{TRANSCODE}/stop"):
+        if path == f"{TRANSCODE}/ping":
             return FakeResponse(200)
+        if path == f"{TRANSCODE}/stop":
+            return FakeResponse(self.stop_status)
+        if method == "GET" and path == TIMELINE:
+            return FakeResponse(self.report_status)
         if path == "/transcode/sessions":
             return FakeResponse(
                 200, json.dumps({"MediaContainer": {"TranscodeSession": self.sessions}}).encode()
@@ -882,7 +890,9 @@ def test_tidy_orphans_still_warns_of_a_plex_address_that_is_not_http(plex, caplo
     assert caplog.records
 
 
-def test_whole_lifecycle_writes_nothing_and_sends_the_token_only_in_a_header(manager, plex, clock):
+def test_whole_lifecycle_tells_plex_no_place_and_sends_the_token_only_in_a_header(
+    manager, plex, clock
+):
     plex.sessions = [{"key": "mediaman-old"}]
     stream_id = _start(manager)
     manager.playlist(stream_id, "alice")
@@ -895,9 +905,11 @@ def test_whole_lifecycle_writes_nothing_and_sends_the_token_only_in_a_header(man
     for call in plex.calls:
         assert call["method"] == "GET"
         path = urlsplit(call["url"]).path
-        assert "/:/timeline" not in path
-        assert "/:/scrobble" not in path
-        assert "/library/parts" not in path
+        if path == TIMELINE:
+            assert set(call["params"]) == {"ratingKey", "key", "state", "time"}
+            assert call["params"]["time"] == "0"
+        else:
+            assert path.startswith((f"{TRANSCODE}/", "/transcode/sessions"))
         assert TOKEN not in call["url"]
         assert TOKEN not in json.dumps(call["params"])
         assert call["headers"]["X-Plex-Token"] == TOKEN
@@ -2980,6 +2992,10 @@ def _replace(manager, stream_id, clock):
     _start(manager, level=True)
 
 
+def _replace_on_tv(manager, stream_id, clock):
+    _start(manager, tv=plex_stream.TvTracks())
+
+
 def _stop_all(manager, stream_id, clock):
     manager.stop_all()
 
@@ -3740,3 +3756,263 @@ def test_an_init_section_is_refused_in_a_playlist_that_is_not_hevc(manager, plex
 
     with pytest.raises(PlexUnavailable):
         manager.playlist(stream_id, "alice")
+
+
+def _reports(plex: FakePlex) -> list[tuple[str, str]]:
+    """The session and state of each report sent to Plex, in order."""
+    return [
+        (c["headers"]["X-Plex-Session-Identifier"], c["params"]["state"])
+        for c in plex.calls
+        if urlsplit(c["url"]).path == TIMELINE
+    ]
+
+
+def _told_stream(manager: StreamManager, plex: FakePlex, clock: Clock, **kwargs) -> tuple[str, str]:
+    """A stream the reaper told Plex of once, and its Plex session."""
+    stream_id = _start(manager, **kwargs)
+    session = plex.calls_to("decision")[-1]["params"]["session"]
+    manager.reap(clock.now)
+    assert _reports(plex)[-1] == (session, "playing")
+    return stream_id, session
+
+
+def test_a_report_names_the_session_the_item_and_the_player_and_never_a_place(
+    manager, plex, clock, estimates
+):
+    plex.child_playlist = _ten_second_segments(100)
+    stream_id = _start(manager, tv=plex_stream.TvTracks())
+    manager.note_saved("alice", manager.get(stream_id, "alice"), 600.0, 600.0)
+    clock.now += 120
+    _tv_reads(manager, stream_id, "00070.ts")
+
+    manager.reap()
+    manager.stop(stream_id, "alice")
+
+    session = _session_of(plex, 0)
+    reports = [c for c in plex.calls if urlsplit(c["url"]).path == TIMELINE]
+    assert [c["params"] for c in reports] == [
+        {"ratingKey": "123", "key": "/library/metadata/123", "state": state, "time": "0"}
+        for state in ("playing", "stopped")
+    ]
+    started = plex.calls_to("start.m3u8")[0]["headers"]
+    for report in reports:
+        headers = report["headers"]
+        assert report["method"] == "GET"
+        assert headers["X-Plex-Session-Identifier"] == session
+        assert headers["X-Plex-Client-Identifier"] == started["X-Plex-Client-Identifier"]
+        assert headers["X-Plex-Device-Name"] == "mediaman"
+        assert report["timeout"][1] <= 5
+
+
+@pytest.mark.parametrize("by_tv", [False, True])
+def test_a_stream_plays_until_five_minutes_after_its_last_segment_and_is_then_paused(
+    manager, plex, clock, by_tv
+):
+    stream_id = _start(manager, tv=plex_stream.TvTracks() if by_tv else None)
+
+    def state_after(seconds: float) -> str:
+        clock.now += seconds
+        # Its page saves on while paused, which is no sign of playing.
+        manager.get(stream_id, "alice")
+        manager.reap()
+        return _reports(plex)[-1][1]
+
+    assert state_after(300) == "playing"
+    assert state_after(1) == "paused"
+    read = SegmentRead(stream_id, "alice", by_tv=by_tv)
+    _whole(manager, read, "00001.ts")
+    assert state_after(300) == "playing"
+    assert state_after(1) == "paused"
+
+
+def test_a_session_plex_no_longer_has_is_told_stopped_once_and_nothing_else(manager, plex, clock):
+    _, session = _told_stream(manager, plex, clock)
+    plex.ping_status = 404
+
+    manager.reap(clock.now)
+    manager.reap(clock.now)
+
+    assert _reports(plex) == [(session, "playing"), (session, "stopped")]
+
+
+def _end(manager, stream_id, clock):
+    manager.end(stream_id, "alice")
+
+
+def _refuse(manager, stream_id, clock):
+    manager.allow(stream_id, "alice", lambda: False)
+    assert manager.reap() == 1
+
+
+def _crowd_out(manager, stream_id, clock):
+    others = [_start(manager, rating_key=str(k + 1)) for k in range(MAX_STREAMS_PER_USER - 1)]
+    clock.now += plex_stream.REPLACEABLE_AFTER_SECONDS + 1
+    for kept in others:
+        manager.get(kept, "alice")
+    _start(manager, rating_key="99")
+
+
+@pytest.mark.parametrize("told", [True, False])
+@pytest.mark.parametrize(
+    "way_out", [_stop, _end, _reap, _refuse, _replace, _replace_on_tv, _crowd_out, _stop_all]
+)
+def test_a_session_plex_was_told_of_is_told_stopped_once_after_its_stop_and_no_other_is(
+    manager, plex, clock, way_out, told
+):
+    if told:
+        stream_id, session = _told_stream(manager, plex, clock)
+    else:
+        stream_id, session = _start(manager), _session_of(plex, 0)
+
+    way_out(manager, stream_id, clock)
+
+    ends = [
+        urlsplit(c["url"]).path
+        for c in plex.calls
+        if (c["params"].get("session") == session and c["url"].endswith("/stop"))
+        or c["params"].get("state") == "stopped"
+    ]
+    assert ends == [f"{TRANSCODE}/stop", *([TIMELINE] if told else [])]
+    assert _reports(plex) == ([(session, "playing"), (session, "stopped")] if told else [])
+    # Nothing of an ended session is kept.
+    assert manager._told == {}
+
+
+def test_failed_starts_and_copy_questions_are_never_reported(manager, plex, clock):
+    manager.copies_video("123", "/films/a.mkv")
+    plex.fail_decisions = 2
+    with pytest.raises(PlexUnavailable):
+        _start(manager)
+
+    manager.reap(clock.now)
+
+    assert len(plex.calls_to("stop")) == 3
+    assert _reports(plex) == []
+
+
+def test_a_stop_that_cannot_reach_plex_is_not_followed_by_a_report(manager, plex, clock):
+    stream_id, session = _told_stream(manager, plex, clock)
+    plex.unreachable = True
+
+    manager.stop(stream_id, "alice")
+
+    assert _reports(plex) == [(session, "playing")]
+    assert manager._told == {}
+
+
+def test_a_stop_plex_answers_with_an_error_is_still_followed_by_a_report(manager, plex, clock):
+    stream_id, session = _told_stream(manager, plex, clock)
+    plex.stop_status = 404
+
+    manager.stop(stream_id, "alice")
+
+    assert _reports(plex) == [(session, "playing"), (session, "stopped")]
+
+
+@pytest.mark.parametrize("failure", ["timeout", 400, 404, 500])
+def test_a_report_that_fails_keeps_the_stream_and_the_round_going_and_names_nothing(
+    manager, plex, clock, caplog, failure
+):
+    streams = [_start(manager, rating_key=key) for key in ("1", "2")]
+
+    def hang(path):
+        if path == TIMELINE:
+            raise requests.ReadTimeout(f"{PLEX_URL}{path}?X-Plex-Token={TOKEN}")
+
+    if failure == "timeout":
+        plex.on_call = hang
+    else:
+        plex.report_status = failure
+
+    with caplog.at_level(logging.DEBUG):
+        assert manager.reap(clock.now) == 0
+
+    assert len(_reports(plex)) == 2
+    for stream_id in streams:
+        manager.get(stream_id, "alice")
+    assert "timeline" in caplog.text
+    for secret in ("plex.test", TOKEN, _session_of(plex, 0)):
+        assert secret not in caplog.text
+
+
+@pytest.mark.parametrize("slow", ["/ping", TIMELINE])
+def test_a_slow_plex_is_sent_no_ping_or_report_once_the_round_is_over(manager, plex, clock, slow):
+    for key in ("1", "2", "3"):
+        _start(manager, rating_key=key)
+    began = clock.now
+    sent_at = []
+
+    def answer_slowly(path):
+        sent_at.append(clock.now)
+        if path.endswith(slow):
+            clock.now += 40
+
+    plex.on_call = answer_slowly
+
+    manager.reap(clock.now)
+
+    assert max(sent_at) - began <= plex_stream.REAP_PING_BUDGET_SECONDS
+
+
+def test_slow_reports_keep_no_stream_from_being_pinged(manager, plex, clock):
+    for key in range(MAX_STREAMS_TOTAL):
+        _start(manager, user=f"user{key}")
+
+    def answer_slowly(path):
+        if path == TIMELINE:
+            clock.now += 5
+
+    plex.on_call = answer_slowly
+
+    manager.reap(clock.now)
+
+    assert len(plex.calls_to("ping")) == MAX_STREAMS_TOTAL
+    assert _reports(plex)
+
+
+def test_a_stream_stopped_as_it_is_pinged_is_not_reported(manager, plex, clock):
+    stream_id = _start(manager)
+    plex.on_call = lambda path: manager.stop(stream_id, "alice") if path.endswith("/ping") else None
+
+    manager.reap(clock.now)
+
+    assert _reports(plex) == []
+
+
+def test_a_stream_stopped_as_it_is_reported_is_told_stopped_last_and_once(manager, plex, clock):
+    stream_id = _start(manager)
+    session = _session_of(plex, 0)
+    seen_while_reporting = []
+
+    def stop_meanwhile(path):
+        if path == TIMELINE and not seen_while_reporting:
+            seen_while_reporting.append(True)
+            manager.stop(stream_id, "alice")
+            # The report still on its way must not be overtaken.
+            seen_while_reporting.append(_reports(plex))
+
+    plex.on_call = stop_meanwhile
+
+    manager.reap(clock.now)
+
+    assert seen_while_reporting[1] == [(session, "playing")]
+    assert _reports(plex) == [(session, "playing"), (session, "stopped")]
+
+
+def test_stop_all_gives_up_waiting_on_a_hung_report(manager, plex, clock):
+    _told_stream(manager, plex, clock)
+    release = threading.Event()
+    finished = []
+
+    def hang(path):
+        if path == TIMELINE:
+            release.wait(10)
+            finished.append(True)
+
+    plex.on_call = hang
+
+    manager.stop_all(budget=0.2)
+    still_held = not finished
+    release.set()
+
+    assert still_held

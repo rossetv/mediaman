@@ -1,7 +1,8 @@
 """mediaman only reads from Plex: every request its Plex clients send is checked against what reads look like.
 
 The one write allowed is selecting the audio and subtitle tracks of a part, which a stream start
-does for the moment Plex decides and then puts back. The match of an item Plex has under another title
+does for the moment Plex decides and then puts back. A stream also tells Plex whether it plays,
+is paused or has stopped, always at place 0, of which Plex keeps nothing on the account. The match of an item Plex has under another title
 is changed by the library sync's mending alone, which none of these does.
 """
 
@@ -53,6 +54,7 @@ _READS = [
         re.escape(TRANSCODE) + r"/session/[\w-]+/base/[\w.-]+",
     )
 ]
+TIMELINE = "/:/timeline"
 _TRACK_PARAMS = {"audioStreamID", "subtitleStreamID"}
 
 _MOVIE = (
@@ -207,10 +209,30 @@ def _stream(manager: StreamManager, user: str, **tracks: Tracks) -> str:
     return stream_id
 
 
+def _reports_no_place(path: str, params: dict[str, str]) -> bool:
+    key = params.get("ratingKey", "")
+    return (
+        path == TIMELINE
+        and key.isdecimal()
+        and params.get("state") in ("playing", "paused", "stopped")
+        and params
+        == {
+            "ratingKey": key,
+            "key": f"/library/metadata/{key}",
+            "state": params["state"],
+            "time": "0",
+        }
+    )
+
+
 def _writes_outside_track_selection(calls) -> list[tuple[str, str, dict[str, str]]]:
     wrong = []
     for method, path, params, has_body in calls:
-        read = method == "GET" and not has_body and any(p.fullmatch(path) for p in _READS)
+        read = (
+            method == "GET"
+            and not has_body
+            and (any(p.fullmatch(path) for p in _READS) or _reports_no_place(path, params))
+        )
         selects = (
             method == "PUT"
             and not has_body
@@ -257,9 +279,7 @@ def test_scan_watch_stream_and_cast_send_plex_only_reads_and_track_selections(pl
     assert plex.selection == {"audioStreamID": "6", "subtitleStreamID": "0"}
 
 
-def test_reaping_shutdown_put_back_and_given_up_starts_send_plex_only_reads_and_track_selections(
-    plex, conn
-):
+def test_reaping_shutdown_put_back_and_given_up_starts_send_no_place_and_no_other_write(plex, conn):
     now = [1000.0]
     held_selections.save(conn, "123", "55", {"audioStreamID": "7", "subtitleStreamID": "9"})
     manager = StreamManager(
@@ -281,3 +301,26 @@ def test_reaping_shutdown_put_back_and_given_up_starts_send_plex_only_reads_and_
     assert _writes_outside_track_selection(plex.calls) == []
     asked = {path for _method, path, _params, _ in plex.calls}
     assert {"/library/parts/55", f"{TRANSCODE}/ping", f"{TRANSCODE}/stop"} <= asked
+    states = [params["state"] for _, path, params, _ in plex.calls if path == TIMELINE]
+    assert states == ["playing", "stopped"]
+
+
+@pytest.mark.parametrize(
+    ("path", "changed"),
+    [
+        (TIMELINE, {"time": "600000"}),
+        (TIMELINE, {"duration": "6000000"}),
+        (TIMELINE, {"state": "buffering"}),
+        ("/:/scrobble", {}),
+        ("/:/progress", {}),
+    ],
+)
+def test_the_check_refuses_a_place_and_every_other_report(path, changed):
+    report = {
+        "ratingKey": "123",
+        "key": "/library/metadata/123",
+        "state": "playing",
+        "time": "0",
+    }
+    assert _writes_outside_track_selection([("GET", TIMELINE, report, False)]) == []
+    assert _writes_outside_track_selection([("GET", path, report | changed, False)]) != []

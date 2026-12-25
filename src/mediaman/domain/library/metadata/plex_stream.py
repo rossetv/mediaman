@@ -1,8 +1,10 @@
 """Plex universal-transcoder streams, proxied through mediaman and bound to the user who started them.
 
 Only transcode sessions are touched on Plex (decision, start, playlist and segment reads, ping,
-stop). Nothing is ever reported back to the account: no timeline, no scrobble, no settings, so
-watched marks and resume positions on Plex stay as they were. The one write is a title's
+stop). Plex is told that a session is playing, paused or stopped, since it ends one it hears
+nothing of, but never a place: every report says 0, which Plex keeps nothing of. With no scrobble
+and no settings either, watched marks and resume positions on Plex stay as they were: its one
+account here is shared by everyone who watches. The one write is a title's
 selected audio and subtitle tracks, for the moment of a start's decision only, since Plex plays
 the selected tracks and ignores the ones a session asks for; what was selected is put back.
 Plex's API does not tell a selection it made by itself (from the account's languages) from one
@@ -73,12 +75,17 @@ logger = logging.getLogger(__name__)
 SESSION_PREFIX = "mediaman-"
 IDLE_TIMEOUT_SECONDS = 180.0
 # A paused TV asks for nothing, and the phone that started it may be asleep.
-# Plex keeps the session as long as the reaper pings it.
+# Plex may end the session sooner, by its own limit on how long one is paused.
 TV_IDLE_TIMEOUT_SECONDS = 2 * 3600.0
+#: How long after its last segment read a stream still counts as playing. A player holds some of
+#: the film ahead and reads nothing for a while as it plays. Calling a paused stream playing for
+#: a few minutes more costs nothing, but one called paused as it plays may be ended by Plex.
+PLAYING_WINDOW_SECONDS = 300.0
 
 _CLIENT_IDENTIFIER = "mediaman-watch"
 _USER_AGENT = f"mediaman/{__version__}"
 _TRANSCODE = "/video/:/transcode/universal"
+_TIMELINE = "/:/timeline"
 _TIMEOUT: tuple[float, float] = (5.0, 30.0)
 # Stop and ping only nudge Plex, so a hung Plex must not hold them for the full read timeout.
 _QUIET_TIMEOUT: tuple[float, float] = (5.0, 5.0)
@@ -92,7 +99,8 @@ ADD_SUBTITLE_SECONDS = 30.0
 #: How long an add that had not settled is watched by the reaper, Plex finishing it late.
 ADD_WATCH_SECONDS = 600.0
 _ADD_POLL_SECONDS = 1.0
-# One reaper round stops pinging once it has run this long, so idle streams are stopped on time.
+# One reaper round stops pinging and reporting once it has run this long, so idle streams are
+# stopped on time.
 REAP_PING_BUDGET_SECONDS = 60.0
 SHUTDOWN_BUDGET_SECONDS = 5.0
 _SEGMENT_MAX_BYTES = 32 * 1024 * 1024
@@ -592,6 +600,8 @@ class _Stream:
     #: A TV has read its playlist or a segment: of one started for a TV, or by a ticket, as an
     #: AirPlay TV reads a player's stream, and its player has read neither since.
     tv_read: bool = False
+    #: When a segment was last asked for, by any player; at first, when the stream started.
+    read_at: float = float("-inf")
     #: Whether a TV may go on reading; asked by the reaper, without the lock.
     allowed: Callable[[], bool] | None = None
     #: As ``StreamInfo.loud`` and ``StreamInfo.sound_copied``.
@@ -750,6 +760,11 @@ class StreamManager:
         # Plex session ids handed out and not yet stopped, including ones whose Plex session is
         # still opening and so not yet in ``_streams``; the startup tidy must leave them alone.
         self._issued: set[str] = set()
+        # Plex session id -> the rating key it plays, of each session Plex was told of and not yet
+        # told is stopped.
+        self._told: dict[str, str] = {}
+        # The session the reaper is reporting now, until that is through or the session stops.
+        self._reporting = ""
         # (user, rating_key) -> the viewing.
         self._viewings: dict[tuple[str, str], _Viewing] = {}
         # stream id -> (when it was reaped, the stream), kept as long as a viewing.
@@ -1085,6 +1100,7 @@ class StreamManager:
                         session_id=session_id,
                         child_path=child_path,
                         last_access=now,
+                        read_at=now,
                         viewing_started=viewing.began,
                         info=dict(info or {}),
                         order=order,
@@ -1205,6 +1221,7 @@ class StreamManager:
             # Plex names the fragments of an fMP4 play like MPEG-TS ones.
             content_type = _CONTENT_TYPES["mp4"]
         with self._lock:
+            stream.read_at = stream.last_access
             if _INIT_NAME_RE.fullmatch(name):
                 start = before = None
             else:
@@ -1730,10 +1747,11 @@ class StreamManager:
                 )
 
     def reap(self, now: float | None = None) -> int:
-        """Stop streams idle past their timeout or no longer allowed, and ping the rest; return
-        how many stopped.
+        """Stop streams idle past their timeout or no longer allowed, and ping the rest and tell
+        Plex whether each plays or is paused; return how many stopped.
 
-        mediaman sends Plex no timeline updates, so the ping is what keeps a paused session alive.
+        Plex counts a session it is told nothing of as paused, however often it is pinged, and
+        ends one paused for longer than its own limit.
         """
         now = self._clock() if now is None else now
         with self._lock:
@@ -1760,11 +1778,19 @@ class StreamManager:
             self._call_quietly("stop", stream.session_id)
         began = self._clock()
         expired: list[tuple[str, str]] = []
+        kept: list[tuple[str, str]] = []
         for stream_id, session_id in live:
             if self._clock() - began > REAP_PING_BUDGET_SECONDS:
                 break
             if self._call_quietly("ping", session_id):
                 expired.append((stream_id, session_id))
+            else:
+                kept.append((stream_id, session_id))
+        # Only once all are pinged: slow reports must not keep a stream from its ping.
+        for stream_id, session_id in kept:
+            if self._clock() - began > REAP_PING_BUDGET_SECONDS:
+                break
+            self._report(stream_id, session_id)
         if expired:
             with self._lock:
                 # Pings ran unlocked: a stream stopped or replaced since is not this one.
@@ -1773,7 +1799,7 @@ class StreamManager:
                     for sid, session_id in expired
                     if (s := self._streams.get(sid)) is not None and s.session_id == session_id
                 ]
-                self._end(gone, self._clock())
+                dropped = self._end(gone, self._clock())
             if gone:
                 logger.info(
                     "plex_stream: %d stream(s) no longer on Plex were dropped, their session"
@@ -1781,6 +1807,8 @@ class StreamManager:
                     len(gone),
                 )
             self._save_places()
+            for stream in dropped:
+                self._say_stopped(stream.session_id)
         self.watch_adds()
         return len(stopped)
 
@@ -2339,10 +2367,73 @@ class StreamManager:
 
     def _call_quietly(self, action: str, session_id: str, op: str = "") -> bool:
         """Call *action* on Plex, never raising, logged as *op* where given; return whether Plex
-        answered 404 for the session."""
+        answered 404 for the session. A stop also tells Plex that the session is stopped, where
+        it was told of it."""
         if action == "stop":
             with self._lock:
                 self._issued.discard(session_id)
+        status = self._ask_quietly(f"{_TRANSCODE}/{action}", op or action, {"session": session_id})
+        if action == "stop":
+            if status is None:
+                # Plex hangs or is away: a request thread must not wait for it a second time.
+                with self._lock:
+                    self._told.pop(session_id, None)
+            else:
+                self._say_stopped(session_id)
+        return status == 404
+
+    def _report(self, stream_id: str, session_id: str) -> None:
+        """Tell Plex whether the stream plays or is paused, unless it has ended meanwhile."""
+        with self._lock:
+            stream = self._streams.get(stream_id)
+            if stream is None:
+                return
+            playing = self._clock() - stream.read_at <= PLAYING_WINDOW_SECONDS
+            self._told[session_id] = stream.rating_key
+            self._reporting = session_id
+        self._tell(session_id, stream.rating_key, "playing" if playing else "paused")
+        with self._lock:
+            stopped = self._reporting != session_id
+            self._reporting = ""
+        if stopped:
+            self._say_stopped(session_id)
+
+    def _say_stopped(self, session_id: str) -> None:
+        """Tell Plex once that the session is stopped, if it was ever told of it: until then it
+        lists the session as playing for minutes."""
+        with self._lock:
+            if self._reporting == session_id:
+                # A report on its way would reach Plex after this one and list the session again,
+                # so the reaper says it once that report is through.
+                self._reporting = ""
+                return
+            rating_key = self._told.pop(session_id, None)
+        if rating_key is not None:
+            self._tell(session_id, rating_key, "stopped")
+
+    def _tell(self, session_id: str, rating_key: str, state: str) -> None:
+        self._ask_quietly(
+            _TIMELINE,
+            "timeline",
+            {
+                "ratingKey": rating_key,
+                "key": f"/library/metadata/{rating_key}",
+                "state": state,
+                # Never a place: Plex would keep it as the resume place of its one account.
+                "time": "0",
+            },
+            {"X-Plex-Session-Identifier": session_id, "X-Plex-Device-Name": "mediaman"},
+        )
+
+    def _ask_quietly(
+        self,
+        path: str,
+        op: str,
+        params: Mapping[str, str],
+        extra_headers: Mapping[str, str] | None = None,
+    ) -> int | None:
+        """Ask for *path* on Plex, never raising, a failure logged as *op*; return the status Plex
+        answered, None where it gave no answer."""
         # A start that is given up must still be able to give its session back.
         read, _reading.read = getattr(_reading, "read", None), None
         try:
@@ -2350,22 +2441,25 @@ class StreamManager:
             self._get(
                 base,
                 token,
-                f"{_TRANSCODE}/{action}",
-                op=op or action,
-                params={"session": session_id},
+                path,
+                op=op,
+                params=params,
+                extra_headers=extra_headers,
                 max_bytes=_PLAYLIST_MAX_BYTES,
                 timeout=_QUIET_TIMEOUT,
             )
         except PlexError as exc:
-            if isinstance(exc, _Answered) and exc.status == 404:
-                return True
-            logger.warning("plex_stream: %s failed (%s)", action, exc)
+            status = exc.status if isinstance(exc, _Answered) else None
+            if status != 404:
+                logger.warning("plex_stream: %s failed (%s)", op, exc)
+            return status
         except Exception as exc:
             # Best effort: a failing cleanup must not replace the error that led to it.
-            logger.warning("plex_stream: %s failed (%s)", action, type(exc).__name__)
+            logger.warning("plex_stream: %s failed (%s)", op, type(exc).__name__)
+            return None
         finally:
             _reading.read = read
-        return False
+        return 200
 
     def _send(
         self,
