@@ -413,6 +413,10 @@
   function children(from, to, motion, open) {
     var keyed = {};
     Array.prototype.forEach.call(from.childNodes, function (n) { if (keyOf(n) && !n._gone) keyed[keyOf(n)] = n; });
+    var coming = {};
+    Array.prototype.forEach.call(to.childNodes, function (n) { if (keyOf(n)) coming[keyOf(n)] = true; });
+    // What goes leaves first: left to the end, what follows it would be moved past it.
+    Object.keys(keyed).forEach(function (key) { if (!coming[key]) leave(keyed[key], motion, open); });
     var at = from.firstChild;
     var after = function (node) {
       var next = node.nextSibling;
@@ -437,10 +441,9 @@
     });
     while (at) {
       var next = after(at);
-      if (!(keyOf(at) && keyed[keyOf(at)])) at.remove();
+      at.remove();
       at = next;
     }
-    Object.keys(keyed).forEach(function (key) { leave(keyed[key], motion, open); });
   }
 
   function isTray(node) { return node.nodeType === 1 && node.classList.contains('tr'); }
@@ -578,6 +581,8 @@
     }
     if (opened) {
       var tray = all(box, '.tr')[0];
+      // Its buttons may come under a finger: the second tap of a double tap is not theirs.
+      window.MM.dom.placed(tray, 'mine');
       if (was && was.line === is.line) show(box, tray, motion);
       else openUp(box, tray, motion);
     }

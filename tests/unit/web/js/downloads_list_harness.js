@@ -539,6 +539,57 @@ const scenarios = {
     return out;
   },
 
+  // A double tap on a poster of a later line: the second tap comes down on the new tray's Stop.
+  async double() {
+    const [rows] = process.argv.slice(3).map((a) => JSON.parse(a));
+    const p = await page({ more: { rows } }).open();
+    await p.act('movie-1', 'row');
+    await p.advance(2000);
+    const tap = async (node, detail) => {
+      fire(p.doc, node, 'pointerdown');
+      click(p.doc, node, { detail });
+      await settle();
+    };
+    await tap(p.tile('movie-5').querySelector('[data-act="row"]'), 1);
+    await p.advance(150);
+    await tap(p.tray('movie-5').querySelector('[data-act="stop"]'), 2);
+    const out = { double: p.sent.posted.length };
+    await p.advance(2000);
+    if (p.tray('movie-5')) await tap(p.tray('movie-5').querySelector('[data-act="stop"]'), 1);
+    out.later = p.sent.posted.length;
+    return out;
+  },
+
+  // A tray folding shut stays where it was, and the lines after it are not taken out and put back.
+  async closing() {
+    const [rows] = process.argv.slice(3).map((a) => JSON.parse(a));
+    const p = await page({ more: { rows } }).open();
+    await p.act('movie-1', 'row');
+    Node.prototype.animate = () => ({});
+    const moved = [];
+    const insert = Node.prototype.insertBefore;
+    Node.prototype.insertBefore = function (c, ref) { if (c.nodeType === 1 && c.isConnected) moved.push(c.getAttribute('data-row')); return insert.call(this, c, ref); };
+    await p.act('movie-1', 'row');
+    const grid = p.q('.sh-grid').children.map((n) => (n.classList.contains('tr') ? 'tray:' : '') + n.getAttribute('data-row'));
+    return { grid, moved: moved.filter(Boolean) };
+  },
+
+  // A press that fails: its title's tray says why, also where the press had shut it.
+  async failed() {
+    const p = await page({ name: 'one' }).open();
+    const [key] = p.keys();
+    p.server.post = () => { throw Object.assign(new Error('NZBGet didn’t answer.'), {}); };
+    await p.act(key, 'stop');
+    await p.advance(2000);
+    const error = () => (p.tray(key) ? p.all('.tr .dl-error') : null);
+    const out = { open: p.trays(), error: error() };
+    p.server.post = () => new Promise(() => {});
+    await p.act(key, 'stop');
+    await p.advance(2000);
+    out.next = p.all('.tr .dl-error');
+    return out;
+  },
+
   // No read has answered: refused, then signed out, then answered at last.
   async refused() {
     const p = page({ more: { status: 429 } });

@@ -176,6 +176,8 @@
   var host = {
     failed: function (key, why) {
       errors[key] = why;
+      // The reason is said in the title's tray: with none open, as after a Stop, it opens.
+      if (!openKey) openKey = key;
       // With the panel shut the row cannot say it.
       if (!isOpen()) window.UIFeedback.error(why);
       draw();

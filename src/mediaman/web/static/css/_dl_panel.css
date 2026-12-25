@@ -130,7 +130,7 @@ html.has-you .you.dlp { z-index: calc(var(--z-modal) + 1); }
   .tr__act:hover { background: var(--s5); }
   .tr__act.is-do:hover { background: var(--accent-cta-hover); }
   .tr__act.is-play:hover { background: rgb(255 255 255 / .85); }
-  .tr__act.is-stop:hover { background: rgb(255 69 58 / .24); }
+  .tr__act.is-stop:hover { background: color-mix(in srgb, var(--danger) 24%, transparent); }
 }
 @media (max-width: 699.98px) { .sh-grid { --across: 3; } }
 

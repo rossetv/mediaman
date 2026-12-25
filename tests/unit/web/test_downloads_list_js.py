@@ -330,3 +330,26 @@ def test_missing_episodes_are_not_said_to_be_unmade_where_no_copy_fits_the_rules
     old = "Episodes 8–22 aren’t out there yet; mediaman keeps looking."
     assert note("admin", run, none="nothing") == [old]
     assert note("member", run, none="rules") == [old]
+
+
+_LINES = [_row(f"movie-{n}", "downloading", percent=5) for n in range(1, 7)]
+
+
+def test_the_second_tap_of_a_double_tap_presses_nothing_in_the_tray_it_brought() -> None:
+    assert _given("double", _LINES) == {"double": 0, "later": 1}
+
+
+def test_a_closing_tray_stays_put_and_the_posters_after_it_are_not_moved() -> None:
+    assert _given("closing", _LINES) == {
+        "grid": [
+            "movie-1", "movie-2", "movie-3", "movie-4", "tray:movie-1", "movie-5", "movie-6",
+        ],
+        "moved": [],
+    }  # fmt: skip
+
+
+def test_a_failed_stop_reopens_the_tray_with_why_and_the_next_press_clears_it() -> None:
+    seen = _run("failed")
+    assert seen["open"] == ["movie-101"]
+    assert seen["error"] == ["NZBGet didn’t answer."]
+    assert seen["next"] == []
