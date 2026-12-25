@@ -285,8 +285,8 @@ def in_library(
 
 # CSS px of the strip's poster at its widest: the Downloading page's card in a touch screen's row.
 STRIP_DRAWN_WIDTH = 170
-# CSS px of the widest small poster: the Downloading row's; the top bar's list draws 36 to 40.
-SMALL_DRAWN_WIDTH = 52
+# CSS px of the widest small poster: the Downloads panel's shelf, three across on a 430 px phone.
+SMALL_DRAWN_WIDTH = 126
 _TMDB_POSTER = "/api/watch/img/tmdb/w342/"
 _TMDB_SMALL_POSTER = "/api/watch/img/tmdb/w185/"
 
