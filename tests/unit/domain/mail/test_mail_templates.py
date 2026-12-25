@@ -169,6 +169,12 @@ MAILS = {
     "ai-full": lambda site=SITE: _admin("ai_budget.html", site, level="cap", percent=100),
     "indexers": lambda site=SITE: _admin("indexer_expiry.html", site),
     "changed": lambda site=SITE: _admin("email_changed.html", site),
+    "tv-paired": lambda site=SITE: _admin(
+        "tv_paired.html",
+        site,
+        said="You paired a TV, Den, on 1 April 2027 at 09:00 UTC, from 203.0.113.9.",
+        elsewhere=True,
+    ),
     # These two are made only with a web address: one holds a link, the other is made of them.
     "confirm": lambda: _admin("email_confirm.html"),
     "weekly": _weekly,
@@ -262,6 +268,7 @@ def test_nothing_from_outside_is_read_as_markup(name: str) -> None:
         "ai-full": lambda: _admin("ai_budget.html", until=hostile, level="cap"),
         "confirm": lambda: _admin("email_confirm.html", email=hostile),
         "changed": lambda: _admin("email_changed.html", email=hostile),
+        "tv-paired": lambda: _admin("tv_paired.html", said=hostile, elsewhere=True),
     }
     file = {"ready": "download_ready", "looking": "still_looking"}
     given = _title(

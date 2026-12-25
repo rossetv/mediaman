@@ -32,6 +32,11 @@ FAKE_HOSTS = {
     "api.themoviedb.org": "93.184.215.14",
     "image.tmdb.org": "93.184.215.14",
 }
+# Every visitor here comes from loopback, which says nothing of where they are, so the servers
+# trust it as a proxy and each browser names its address. Public ones: no other kind counts.
+TRUSTED_PEER = "127.0.0.1"
+AT_HOME = {"X-Forwarded-For": "1.1.1.1"}
+ELSEWHERE = {"X-Forwarded-For": "9.9.9.9"}
 MOVIES = 40
 SHOWS = 24
 # Plex's own copies are this big; its photo transcoder answers at the size it is asked for.
@@ -325,6 +330,7 @@ def main() -> None:
             "MEDIAMAN_BIND_HOST": "127.0.0.1",
             "MEDIAMAN_ENGINE": "off",
             "MEDIAMAN_ALLOWED_HOSTS": "127.0.0.1",
+            "MEDIAMAN_TRUSTED_PROXIES": TRUSTED_PEER,
         }
     )
     escaped = data_dir / "escaped.log"
@@ -337,12 +343,19 @@ def main() -> None:
     import uvicorn
 
     from mediaman import app as mediaman_app
+    from mediaman.main import behind_proxies
 
     # No scans or jobs: the library is seeded, and they would only add requests to count.
     mediaman_app.bootstrap_scheduling = lambda _app, _config: False
     app = mediaman_app.create_app()
     app.add_middleware(ServingMarker)
-    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+    uvicorn.run(
+        behind_proxies(app, TRUSTED_PEER),
+        host="127.0.0.1",
+        port=port,
+        log_level="warning",
+        proxy_headers=False,
+    )
 
 
 if __name__ == "__main__":

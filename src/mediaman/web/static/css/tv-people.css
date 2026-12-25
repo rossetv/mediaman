@@ -151,6 +151,14 @@ html.tv-wait .tva-bar { visibility: hidden; }
   .code .n .big { background: var(--g-solid); border-color: var(--g-edge); border-top-color: var(--g-lit); }
   .code .cap { color: var(--g-t3); }
 }
+/* The number a phone asks for, far bigger than the code: it is read from across the room. */
+.match .big { margin: 44px 0 0; padding: 18px 76px 26px; border-radius: 48px; font-size: 280px; line-height: 296px; letter-spacing: 16px; text-indent: 16px;
+  background: rgba(28, 28, 32, .94); border: 1px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3); }
+.match .h { font-size: 64px; line-height: 76px; }
+.mid.match .bs { margin-top: 44px; }
+@supports (--a: 0) {
+  .match .big { background: var(--g-solid); border-color: var(--g-edge); border-top-color: var(--g-lit); }
+}
 
 /* ── one who says they watch what plays too ── */
 

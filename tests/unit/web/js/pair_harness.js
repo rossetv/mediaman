@@ -14,25 +14,40 @@ let held = null;
 const cancelled = new Set();
 const runHeld = () => { held.splice(0).forEach(([id, fn]) => { if (!cancelled.has(id)) fn(); }); };
 
-function page(hash, answers, yes = true, owned = Promise.resolve({ tvs: [] })) {
+function page(hash, answers, yes = true, owned = Promise.resolve({ tvs: [] }), opens = []) {
   const doc = makeDocument();
   const input = (id) => ['input', { id }];
   doc.body.appendChild(build(doc, ['main', {},
     ['form', { id: 'pair-form' }, ['p', { id: 'pair-ask' }], ['ol', { id: 'pair-steps' }],
       ['div', { id: 'pair-boxes' }, ['i', {}], ['i', {}], ['i', {}], ['i', {}], ['i', {}], ['i', {}], input('pair-code')],
       ['p', { id: 'pair-why' }, 'Only pair a TV you can see.'], ['button', { id: 'pair-agree' }]],
+    ['form', { id: 'pair-match-form' },
+      ['div', { id: 'pair-match-boxes' }, ['i', {}], ['i', {}], input('pair-match')],
+      ['p', { id: 'pair-match-why' }], ['button', { id: 'pair-match-go' }], ['button', { id: 'pair-stop' }]],
+    ['div', { id: 'pair-stopped' }, ['p', { id: 'pair-stopped-ok', tabindex: '-1' }]],
     ['form', { id: 'pair-name-form' }, ['p', { id: 'pair-ok', tabindex: '-1' }],
       ['button', { class: 'fpill' }, 'Living room'], ['button', { class: 'fpill' }, 'Bedroom TV'],
       input('pair-name'), ['p', { id: 'pair-name-why' }], ['button', { id: 'pair-save' }]],
     ['div', { id: 'pair-done' }, ['p', { id: 'pair-ready', tabindex: '-1' }], ['span', { id: 'pair-ready-name' }],
       ['ul', { id: 'pair-people' }], ['p', { id: 'pair-people-say' }]]]));
   const $ = (id) => doc.getElementById(id);
-  ['pair-agree', 'pair-name-form', 'pair-done', 'pair-ask'].forEach((id) => { $(id).hidden = true; });
+  ['pair-agree', 'pair-name-form', 'pair-done', 'pair-ask', 'pair-match-form', 'pair-stopped'].forEach((id) => { $(id).hidden = true; });
   ['pair-form', 'pair-steps'].forEach((id) => { $(id).hidden = false; });
-  $('pair-code').value = $('pair-name').value = '';
+  $('pair-code').value = $('pair-name').value = $('pair-match').value = '';
   const sent = [];
   const asked = [];
+  const opened = [];
+  // The first call about a link's code: answered at once, "no number", unless a scenario says how.
+  const open = (body) => {
+    opened.push(body.code);
+    const next = opens.shift();
+    if (!next) return { then: (ok) => ok({ match_needed: false }) };
+    if (next.then) return next;
+    return next.error ? Promise.reject(next) : Promise.resolve(next);
+  };
+  const later = new Map();
   const answer = (url, body) => {
+    if (url === '/api/tvs/pair/open') return open(body);
     sent.push([url, body]);
     const next = answers.shift();
     return next.error ? Promise.reject(next) : Promise.resolve(next);
@@ -44,13 +59,15 @@ function page(hash, answers, yes = true, owned = Promise.resolve({ tvs: [] })) {
     document: doc, location, history: { replaceState: (a, b, url) => { replaced.push(url); location.hash = ''; } },
     MM: { api: { get: () => (Array.isArray(owned) ? owned.shift() : owned), post: answer, patch: answer, messageOf: (e, d) => (e && e.words) || d } },
     UIFeedback: { confirm: (o) => { asked.push(o.body); return Promise.resolve(yes); } },
-    setTimeout: (fn) => {
+    setTimeout: (fn, ms) => {
       const id = ++timerId;
-      if (held) held.push([id, fn]);
+      // A code running out is minutes away: a scenario lets that time pass itself.
+      if (ms > 1000) later.set(id, [fn, ms]);
+      else if (held) held.push([id, fn]);
       else Promise.resolve().then(() => { if (!cancelled.has(id)) fn(); });
       return id;
     },
-    clearTimeout: (id) => { cancelled.add(id); },
+    clearTimeout: (id) => { cancelled.add(id); later.delete(id); },
     window: { addEventListener: (t, fn) => { listeners[t] = fn; } },
   });
   ctx.window.MM = ctx.MM;
@@ -58,19 +75,130 @@ function page(hash, answers, yes = true, owned = Promise.resolve({ tvs: [] })) {
   vm.runInContext(fs.readFileSync(FILE, 'utf8'), ctx);
   const fire = (id, type) => $(id).listeners[type].forEach((fn) => fn({ preventDefault() {} }));
   return {
-    $, sent, asked, replaced, fire, location,
+    $, sent, opened, asked, replaced, fire, location,
+    waits: () => [...later.values()].map(([, ms]) => ms),
+    elapse: async () => { const due = [...later.values()]; later.clear(); due.forEach(([fn]) => fn()); await settle(); },
+    number: async (text) => { $('pair-match').value = text; fire('pair-match', 'input'); await settle(); },
+    press: async (id, type) => { fire(id, type); await settle(); },
+    go: () => $('pair-match-go').getAttribute('aria-disabled'),
+    agreeOff: () => $('pair-agree').getAttribute('aria-disabled'),
+    bad: () => $('pair-boxes').classList.contains('is-bad'),
     scan(h) { location.hash = h; listeners.hashchange(); },
     type: async (text) => { $('pair-code').value = text; fire('pair-code', 'input'); await settle(); },
     say: () => [$('pair-why').className, $('pair-why').textContent],
     boxes: () => $('pair-boxes').querySelectorAll('i').map((b) => b.textContent).join(''),
     pills: () => doc.querySelectorAll('.fpill').map((b) => b.getAttribute('aria-pressed')),
-    shown: () => ['pair-form', 'pair-name-form', 'pair-done'].filter((id) => !$(id).hidden),
+    shown: () => ['pair-form', 'pair-match-form', 'pair-stopped', 'pair-name-form', 'pair-done'].filter((id) => !$(id).hidden),
     focused: () => doc.activeElement.id,
   };
 }
 const TV = { tv: { id: 7, name: 'TV' } };
 
+const FAR = { match_needed: true, expires_in_s: 240 };
+// An answer that waits until the scenario gives it.
+function deferred() {
+  let land;
+  let fail;
+  const promise = new Promise((resolve, reject) => { land = resolve; fail = reject; });
+  return [promise, land, fail];
+}
+const linked = (answers, opens) => page('#482916', answers, true, undefined, opens);
+
 const scenarios = {
+  async sameNetwork() {
+    const [wait, land] = deferred();
+    const p = linked([TV], [wait]);
+    const before = [p.agreeOff(), p.boxes()];
+    await p.press('pair-form', 'submit');
+    const early = p.sent.length;
+    land({ match_needed: false, expires_in_s: 240 });
+    await settle();
+    const after = [p.agreeOff(), p.shown()];
+    await p.press('pair-form', 'submit');
+    return { before, early, after, opened: p.opened, sent: p.sent };
+  },
+  async farLink() {
+    const [wait, land] = deferred();
+    const p = linked([wait], [FAR]);
+    await settle();
+    const step = { shown: p.shown(), focused: p.focused(), go: p.go(), says: p.$('pair-match-why').textContent, waits: p.waits() };
+    await p.number('a4');
+    await p.press('pair-match-form', 'submit');
+    const one = [p.$('pair-match').value, p.go(), p.sent.length];
+    await p.number(' 4 71');
+    const two = [p.$('pair-match').value, p.go(), p.sent.length];
+    await p.press('pair-match-form', 'submit');
+    await p.press('pair-match-form', 'submit');
+    await p.press('pair-stop', 'click');
+    await p.elapse();
+    const sending = [p.$('pair-match-why').textContent, p.go(), p.shown(), p.sent.length];
+    land(TV);
+    await settle();
+    return { step, one, two, sending, sent: p.sent, shown: p.shown(), left: p.$('pair-match').value };
+  },
+  async farTyped() {
+    const p = page('', [{ error: 'match_needed', data: { expires_in_s: 90 } }]);
+    await p.type('482916');
+    const step = [p.shown(), p.focused(), p.waits(), p.opened.length];
+    await p.number('4');
+    await p.elapse();
+    return { step, shown: p.shown(), bad: p.bad(), says: p.say(), boxes: p.boxes(), focused: p.focused(), left: p.$('pair-match').value };
+  },
+  async numberRefused() {
+    const out = {};
+    for (const error of ['wrong_match', 'wrong_code', 'too_many_tries', 'too_many_tvs', 'network_error']) {
+      const p = linked([{ error }], [FAR]);
+      await settle();
+      await p.number('47');
+      await p.press('pair-match-form', 'submit');
+      out[error] = { shown: p.shown(), bad: p.bad(), says: p.say(), left: p.$('pair-match').value, waits: p.waits() };
+    }
+    return out;
+  },
+  async stop() {
+    const [wait] = deferred();
+    const p = linked([wait], [FAR]);
+    await settle();
+    await p.number('4');
+    await p.press('pair-stop', 'click');
+    return { sent: p.sent, shown: p.shown(), focused: p.focused(), left: p.$('pair-match').value, waits: p.waits() };
+  },
+  async openUnanswered() {
+    const p = linked([TV], [{ error: 'network_error', words: 'No answer' }]);
+    await settle();
+    const after = { shown: p.shown(), boxes: p.boxes(), off: p.agreeOff(), agree: !p.$('pair-agree').hidden, says: p.say() };
+    await p.press('pair-form', 'submit');
+    return { after, sent: p.sent };
+  },
+  async openRefused() {
+    const out = [];
+    for (const error of ['wrong_code', 'too_many_tries', 'too_many_tvs']) {
+      const p = linked([], [{ error }]);
+      await settle();
+      out.push([p.shown(), p.bad(), p.say()[1], p.boxes()]);
+    }
+    return out;
+  },
+  async linkedAgain() {
+    const out = [];
+    for (const leave of ['step', 'stopped']) {
+      const p = linked([{ ok: true }], [FAR]);
+      await settle();
+      await p.number('4');
+      if (leave === 'stopped') await p.press('pair-stop', 'click');
+      p.scan('#111222');
+      await settle();
+      out.push({ shown: p.shown(), boxes: p.boxes(), waits: p.waits(), left: p.$('pair-match').value, opened: p.opened });
+    }
+    // The answer about the link before comes late.
+    const [wait, land] = deferred();
+    const p = linked([], [wait]);
+    p.scan('#111222');
+    land(FAR);
+    await settle();
+    out.push({ shown: p.shown(), boxes: p.boxes() });
+    return out;
+  },
   async fromQr() {
     const p = page('#482916', [TV, { tv: { id: 7, name: 'Bedroom TV' } }]);
     await settle();

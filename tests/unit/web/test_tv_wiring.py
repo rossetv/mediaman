@@ -16,6 +16,7 @@ from mediaman.web.repository import tv as repo
 from tests.helpers.assets import loaded_files
 from tests.unit.web.test_cast import ORIGIN
 from tests.unit.web.test_tv import (  # noqa: F401
+    PHONE_AT,
     Tv,
     _lives,
     _play,
@@ -45,8 +46,8 @@ def amy(whole, conn):
         " VALUES ('amy', 'x', '2026-01-01', 'viewer')"
     )
     conn.commit()
-    phone = TestClient(whole, headers={"User-Agent": "a phone", **ORIGIN})
-    session = create_session(conn, "amy", user_agent="a phone", client_ip="testclient")
+    phone = TestClient(whole, headers={"User-Agent": "a phone", **ORIGIN}, client=PHONE_AT)
+    session = create_session(conn, "amy", user_agent="a phone", client_ip=PHONE_AT[0])
     phone.cookies.set(HOST_SESSION_COOKIE, session)
     return phone
 
@@ -145,6 +146,8 @@ def test_a_tv_whose_cookie_is_of_someone_who_must_change_their_password_goes_on(
     "path",
     [
         "/api/tvs/pair",
+        "/api/tvs/pair/open",
+        "/api/tvs/pair/stop",
         "/api/tvs/1/play",
         "/api/tvs/1/commands",
         "/api/tv/device/poll/",
