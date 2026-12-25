@@ -339,6 +339,15 @@ const scenarios = {
     return out;
   },
 
+  async refusedCopy() {
+    const made = moment('fix').quiet[0];
+    const p = await page({ name: 'fix', more: { quiet: [{ ...made, key: 'tv-202:copy' }] } }).open();
+    p.server.post = () => { throw new Error('NZBGet said no.'); };
+    await p.press(p.q('.dl-quiet__head'));
+    await p.press(p.q('.dl-quiet__row .yo-mini'));
+    return p.sent.errors;
+  },
+
   async watched() {
     const made = moment('fix').quiet[0];
     const p = await page({ name: 'fix', more: { quiet: [{ ...made, step: 'watched' }] } }).open();

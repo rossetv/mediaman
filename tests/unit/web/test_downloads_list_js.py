@@ -392,3 +392,8 @@ def test_a_better_copy_that_is_here_says_it_waits_for_whoever_watches() -> None:
     seen = _run("watched")
     assert seen["head"] == ["A better file for Harbour Lights is here and waits"]
     assert seen["rows"][0].endswith("It takes the old one’s place once nobody is watching.")
+
+
+def test_a_refused_stop_of_a_better_file_is_said() -> None:
+    (said,) = _run("refusedCopy")
+    assert "NZBGet said no." in said

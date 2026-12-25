@@ -3,7 +3,7 @@
  * what it stopped.
  *
  *   MM.downloads.stop(row, host)        *row* as GET /api/downloads/strip has it in `rows`
- *   MM.downloads.stopCopy(one, host)    one of its `quiet`: the copy alone ends
+ *   MM.downloads.stopCopy(one)          one of its `quiet`: the copy alone ends
  *   MM.downloads.look(row, host, stops) looks for it now; *stops* as the last answer had them
  *
  * *host* is the panel: {failed(key, why), finished(row), busy(key, on), returned(key), refocus()}.
@@ -92,12 +92,14 @@
     });
   };
 
-  D.stopCopy = function (one, host) {
+  D.stopCopy = function (one) {
     var body = {
       seasons: one.parts.map(function (p) { return p.season; }).filter(function (n, i, all) { return all.indexOf(n) === i; }),
       episodes: one.parts.map(function (p) { return [p.season, p.n]; })
     };
-    send(one, 'quiet:' + one.key, address(one, 'stop'), body, host, function () {
+    // It stands at the panel's foot, with no tray to say a failure in.
+    var foot = { failed: function (key, why) { window.UIFeedback.error(one.title + ': ' + why); } };
+    send(one, 'quiet:' + one.key, address(one, 'stop'), body, foot, function () {
       window.UIFeedback.toast('Stopped. The one you have stays.');
     });
   };

@@ -312,7 +312,7 @@
       draw();
     } else if (act === 'quietstop') {
       var one = withKey(view.quiet, button.getAttribute('data-title-key'));
-      if (one) D.stopCopy(one, host);
+      if (one) D.stopCopy(one);
     } else if (row && act === 'copies') {
       delete errors[key];
       openCopies(key);
