@@ -81,6 +81,36 @@ def test_a_code_that_ran_out_is_renewed_and_a_tv_nobody_stands_at_stops() -> Non
     assert out["after"] == 13 and "111 111" in out["now"]
 
 
+@pytest.mark.parametrize(
+    ("why", "line"),
+    [
+        ("wrong", "The number typed was wrong. This is a new code. It works for "),
+        ("stopped", "Pairing was stopped. This is a new code. It works for "),
+        ("ranOut", "The last code ran out. This one works for "),
+    ],
+)
+def test_the_number_a_phone_asks_for_is_shown_and_the_next_code_says_why(
+    why: str, line: str
+) -> None:
+    out = _run("numberShown", why)
+    assert "Type this number" in out["shown"] and " 47 " in out["shown"]
+    assert "482 916" not in out["shown"]
+    assert out["line"].startswith("This number works for 4:5")
+    assert "716 048" in out["now"] and out["left"].startswith(line)
+
+
+def test_new_code_while_a_number_shows_ends_the_old_code_at_once() -> None:
+    out = _run("numberShown", "again")
+    assert out["dropped"] == ["code1"] and out["polledOld"] == 0
+    assert "716 048" in out["now"] and out["left"].startswith("This code works for ")
+
+
+def test_back_from_a_number_on_a_paired_tv_ends_its_code() -> None:
+    out = _run("numberShown", "back")
+    assert "Type this number" in out["shown"] and "is ready" in out["now"]
+    assert out["dropped"] == ["code1"] and out["polledOld"] == 0
+
+
 def test_a_tv_that_asked_for_too_many_codes_waits_as_long_as_it_is_told() -> None:
     out = _run("tooManyCodes")
     assert out["asked"] == 1 and "4 minutes" in out["first"] and "seconds" in out["said"]

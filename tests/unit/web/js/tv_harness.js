@@ -2206,6 +2206,41 @@ const scenarios = {
     await t.step(1000);
     return { asked, said, after: t.paths('code').length, now: t.says() };
   },
+  // A phone that asks for a number has opened the code: the TV shows it. `then`: 'again', New code
+  // is pressed; 'back', Back on a paired TV; else the poll says the code ended, and why.
+  async numberShown(then) {
+    const paired = then === 'back';
+    const t = tv(paired ? { kept: 'old' } : {});
+    let codes = 0, number = null, over = null;
+    t.answers.code = () => {
+      codes += 1;
+      return { ok: true, code: ['482916', '716048'][codes - 1], token: 'code' + codes, expires_in_s: 300 };
+    };
+    t.answers['code/drop'] = { ok: true };
+    t.answers.poll = (c) => {
+      if (c.token === 'old') return ready();
+      if (over && c.token === 'code1') return [404, { ok: false, ...over }];
+      return { ok: true, state: 'pairing', match: c.token === 'code1' ? number : null, poll_ms: 2000 };
+    };
+    t.run();
+    await t.step(1500);
+    if (paired) t.key(OK);
+    await t.step(3000);
+    number = '47';
+    await t.step(2500);
+    const shown = t.says();
+    const line = t.text('cd');
+    const from = t.sent.length;
+    if (then === 'again') t.key(OK);
+    else if (then === 'back') t.key(BACK);
+    else over = then === 'ranOut' ? {} : { why: then };
+    await t.step(10000);
+    return {
+      shown, line, now: t.says(), left: t.node('cd') && t.text('cd'),
+      dropped: t.paths('code/drop').map((c) => c.token),
+      polledOld: t.sent.slice(from).filter((c) => c.path === 'poll' && c.token === 'code1').length,
+    };
+  },
   async codeRanOut() {
     const t = tv();
     t.answers.code = () => ({ ok: true, code: '111111', token: 'tok', expires_in_s: 300 });
