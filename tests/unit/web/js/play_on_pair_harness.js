@@ -73,8 +73,8 @@ async function loaded(extra, answer) {
   return { win, doc, calls, open };
 }
 
-async function paired(answer) {
-  const { doc, calls, open, win } = await loaded({}, answer);
+async function paired(answer, extra = {}) {
+  const { doc, calls, open, win } = await loaded(extra, answer);
   await open();
   const $ = (sel) => doc.querySelector('.play-on ' + sel);
   click(doc, $('[data-key="pair"]'));
@@ -86,6 +86,38 @@ async function paired(answer) {
   return { doc, $, calls, win };
 }
 
+const NEAR_ENOUGH = { refuse: { status: 409, error: 'match_needed', data: { expires_in_s: 240 } } };
+
+/* A code typed for a TV on another network; `second` answers the number, where it is not to pair. */
+async function atNumber(second, extra) {
+  const timers = [];
+  const out = await paired((method, url, body) => {
+    if (url !== '/api/tvs/pair') return null;
+    return body.match === undefined ? NEAR_ENOUGH : second || null;
+  }, { setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, ...extra });
+  const { $, doc } = out;
+  const type = async (value) => {
+    const input = $('[data-key="match"]');
+    input.value = value;
+    input.listeners.input.forEach((fn) => fn({ target: input }));
+    await settle();
+  };
+  const press = async (key) => {
+    click(doc, $('[data-key="' + key + '"]'));
+    await settle();
+  };
+  return { ...out, timers, type, press };
+}
+
+/* What is sent for pairing, past the first code. */
+const sentPairing = (calls) => calls.filter((c) => c[1].startsWith('/api/tvs/pair')).slice(1).map((c) => c.slice(1));
+
+/* The six boxes and the line under them. */
+function six($) {
+  const why = $('.play-on__why');
+  return { boxes: $('.play-on__code').querySelectorAll('i').length, said: why.textContent, red: why.classList.contains('is-bad') };
+}
+
 /* What a person reads under the TV's row, and the buttons there. */
 function said($) {
   const box = $('.play-on__say');
@@ -93,6 +125,48 @@ function said($) {
 }
 
 const scenarios = {
+  // The number step: two digits and no more, sent only by the press.
+  async number() {
+    const { $, doc, calls, type, press } = await atNumber();
+    const go = () => $('[data-key="match-go"]').getAttribute('aria-disabled');
+    const out = { text: $('.play-on__pair').textContent, focus: doc.activeElement.getAttribute('data-key') };
+    await type('4');
+    out.one = go();
+    await press('match-go');
+    await type('4x71');
+    out.two = { disabled: go(), value: $('[data-key="match"]').value };
+    out.unsent = sentPairing(calls);
+    await press('match-go');
+    out.sent = sentPairing(calls);
+    out.named = !!$('[data-key="name"]');
+    return out;
+  },
+  // What ends the number step without pairing: a wrong number, a code gone, and its time.
+  async ended() {
+    const out = {};
+    for (const error of ['wrong_match', 'wrong_code']) {
+      const { $, type, press } = await atNumber({ refuse: { status: 409, error } });
+      await type('48');
+      await press('match-go');
+      out[error] = six($);
+    }
+    const { $, timers, calls } = await atNumber();
+    timers.filter((t) => t.ms === 240000).forEach((t) => t.fn());
+    await settle();
+    out.time = { ...six($), sent: sentPairing(calls) };
+    return out;
+  },
+  // Leaving the number step unpaired stops the code: by its own button, the arrow and closing.
+  async left() {
+    const out = {};
+    for (const key of ['match-stop', 'back', 'close']) {
+      const { $, calls, press } = await atNumber();
+      await press(key);
+      out[key] = { sent: sentPairing(calls) };
+      if (key === 'match-stop') Object.assign(out[key], six($));
+    }
+    return out;
+  },
   // A TV refused a file that cannot play: the swap is offered, a press starts it with nothing asked
   // first, its steps are said where the refusal was, and Play starts the title again at the end.
   async swap() {

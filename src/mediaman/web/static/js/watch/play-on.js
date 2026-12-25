@@ -68,7 +68,11 @@
     wrong_code: 'That code isn’t right, or it has run out. Type the one on the TV now.',
     too_many_tries: 'Too many wrong codes. Wait five minutes, then use a new code.',
     too_many_tvs: 'You have as many TVs as you can. Unpair one in your Profile, then try again.',
+    wrong_match: 'That wasn’t the number, so nothing was paired. The TV shows a new code: type it to try again.',
   };
+  var RAN_OUT = 'The code ran out, so nothing was paired. The TV shows a new one: type it to try again.';
+  var STOPPED = 'Stopped. Nothing was paired. If somebody sent you a link or a code, don’t use another one from them.';
+  var LATER = 'Something went wrong. Try again.';
   var LIMIT = ['You’re watching on three screens', 'That’s the most at once. Stop one, then try again.'];
   var UNCHANGED = ' Nothing changed here.';
   /* What a TV says while it has a title. */
@@ -791,6 +795,7 @@
   function pairing(body) {
     var p = sheet.pairing;
     body.appendChild(head('Pair a TV', function () {
+      if (p.match) stopMatch(p);
       sheet.pairing = null;
       draw();
       focusKey('pair');
@@ -798,6 +803,7 @@
     var box = el('div', 'play-on__pair');
     body.appendChild(box);
     if (p.tv) { naming(box, p); return; }
+    if (p.match) { matching(box, p); return; }
 
     var steps = el('ol');
     steps.setAttribute('role', 'list');
@@ -844,7 +850,7 @@
     input.addEventListener('input', function () {
       input.value = input.value.replace(/\D/g, '').slice(0, 6);
       p.code = input.value;
-      if (p.bad) {
+      if (p.why) {
         p.bad = false;
         p.why = '';
         code.classList.remove('is-bad');
@@ -865,18 +871,116 @@
     }
   }
 
+  /* The TV is on another network, or it cannot be told: only who sees the number it shows goes on. */
+  function matching(box, p) {
+    var far = el('p', 'play-on__far');
+    far.id = 'play-on-far';
+    far.appendChild(MM.dom.icon('i-triangle-exclamation'));
+    far.appendChild(document.createTextNode('This TV seems to be on another network'));
+    box.appendChild(far);
+    var warn = el('p', '', 'If the TV isn’t in front of you, stop: somebody else could watch as you.');
+    warn.id = 'play-on-warn';
+    box.appendChild(warn);
+    box.appendChild(el('p', 'play-on__match', 'Type the number the TV shows now'));
+    var code = el('div', 'play-on__code play-on__code--two');
+    var boxes = [el('i'), el('i')];
+    boxes.forEach(function (b) {
+      b.setAttribute('aria-hidden', 'true');
+      code.appendChild(b);
+    });
+    var input = el('input');
+    input.setAttribute('inputmode', 'numeric');
+    input.setAttribute('autocomplete', 'off');
+    input.setAttribute('maxlength', '4');
+    input.setAttribute('aria-label', 'The two numbers on the TV');
+    input.setAttribute('aria-describedby', 'play-on-far play-on-warn play-on-why');
+    input.setAttribute('data-key', 'match');
+    input.value = p.match.number;
+    input.readOnly = p.busy;
+    code.appendChild(input);
+    box.appendChild(code);
+    var why = el('p', 'play-on__why', p.busy ? 'Pairing…' : 'You have one try.');
+    why.id = 'play-on-why';
+    why.setAttribute('role', 'status');
+    box.appendChild(why);
+    function send() {
+      if (p.match && p.match.number.length === 2) pair(p, p.confirm);
+    }
+    var go = addKeyed(box, 'match-go', 'btn btn--primary', 'Pair this TV', send);
+    addKeyed(box, 'match-stop', 'btn btn--secondary', 'I didn’t start this', function () {
+      if (p.busy) return;
+      stopMatch(p);
+      p.code = '';
+      p.why = STOPPED;
+      draw();
+      focusKey('code');
+    });
+
+    function paint() {
+      boxes.forEach(function (b, i) {
+        b.textContent = input.value.charAt(i);
+        b.classList.toggle('at', i === input.value.length && !input.readOnly);
+      });
+      go.setAttribute('aria-disabled', String(p.busy || input.value.length < 2));
+    }
+    paint();
+    input.addEventListener('input', function () {
+      input.value = input.value.replace(/\D/g, '').slice(0, 2);
+      p.match.number = input.value;
+      paint();
+    });
+    input.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' || e.isComposing) return;
+      e.preventDefault();
+      send();
+    });
+  }
+
+  function leaveMatch(p) {
+    if (p.match) clearTimeout(p.match.timer);
+    p.match = null;
+  }
+
+  /* Ends the code, so that its number is of no more use. Whatever the answer, the step is left. */
+  function stopMatch(p) {
+    MM.api.post(TVS + '/pair/stop', { code: p.code }).catch(function () { /* it runs out by itself */ });
+    leaveMatch(p);
+  }
+
+  /* The number lives no longer than its code. While it is being sent, the answer says. */
+  function ranOut(p) {
+    if (!sheet || sheet.pairing !== p || !p.match || p.busy) return;
+    leaveMatch(p);
+    p.code = '';
+    p.why = RAN_OUT;
+    p.bad = true;
+    draw();
+    focusKey('code');
+  }
+
   function pair(p, confirm) {
     if (p.busy) return;
+    var sent = p.match;
+    var body = { code: p.code };
+    if (confirm) body.confirm = true;
+    if (sent) body.match = sent.number;
+    p.confirm = confirm;
     p.busy = true;
     p.take = p.bad = false;
     p.why = '';
     draw();
-    MM.api.post(TVS + '/pair', confirm ? { code: p.code, confirm: true } : { code: p.code }).then(function (data) {
+    MM.api.post(TVS + '/pair', body).then(function (data) {
+      leaveMatch(p);
       p.tv = data.tv;
       p.freshUntil = now() + FRESH_MS;
       look();
     }, function (err) {
       var kind = err && err.error;
+      leaveMatch(p);
+      if (kind === 'match_needed') {
+        p.match = { number: '', forS: err.data.expires_in_s };
+        return;
+      }
       if (kind === 'in_use') {
         p.take = true;
         p.why = 'Someone else has this TV. Pairing it with you unpairs them' +
@@ -884,14 +988,21 @@
         return;
       }
       p.bad = true;
-      p.why = PAIR_ERRORS[kind] || MM.api.messageOf(err, 'Something went wrong. Try again.');
+      if (sent) {
+        /* As on the pairing page: an empty code, and a code that is gone has run out. */
+        p.why = kind === 'wrong_code' ? RAN_OUT : PAIR_ERRORS[kind] || LATER;
+        p.code = '';
+        return;
+      }
+      p.why = PAIR_ERRORS[kind] || MM.api.messageOf(err, LATER);
       /* A code that may still be good is kept, its last number typed again to send it. */
       p.code = PAIR_ERRORS[kind] ? '' : p.code.slice(0, 5);
     }).then(function () {
       p.busy = false;
       if (!sheet || sheet.pairing !== p) return;
+      if (p.match) p.match.timer = setTimeout(function () { ranOut(p); }, p.match.forS * 1000);
       draw();
-      focusKey(p.tv ? 'name' : p.take ? 'unsay' : 'code');
+      focusKey(p.tv ? 'name' : p.match ? 'match' : p.take ? 'unsay' : 'code');
       /* The name is a suggestion: what is typed takes its place. */
       if (p.tv) sheet.node.querySelector('[data-key="name"]').select();
     });
@@ -1118,6 +1229,7 @@
     if (!was || was.node.open) return;
     sheet = null;
     say = null;
+    if (was.pairing && was.pairing.match) stopMatch(was.pairing);
     endSwap();
     clearInterval(poll);
     global.removeEventListener('resize', place);
