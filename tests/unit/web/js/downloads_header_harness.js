@@ -77,7 +77,7 @@ function load(who, items) {
   });
   const lose = require('./fake_reach')(ctx);
   const run = (f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx);
-  ['core/dom.js', 'downloads/say.js', 'downloads/list.js', 'downloads/act.js', 'downloads/panel.js', 'downloads/chip.js', 'watch/core.js'].forEach(run);
+  ['core/dom.js', 'downloads/say.js', 'downloads/move.js', 'downloads/list.js', 'downloads/act.js', 'downloads/panel.js', 'downloads/chip.js', 'watch/core.js'].forEach(run);
   const watch = window.MMWatch;
   watch.browse = { card: (i) => build(doc, ['article', { class: 'watch-card' }, ['a', { class: 'watch-card__link', href: i.href },
     ['span', { class: 'watch-card__poster' }], ['span', { class: 'watch-card__sub' }, 'Movie']]]) };

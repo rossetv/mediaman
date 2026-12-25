@@ -313,8 +313,10 @@
     } else if (act === 'quietstop') {
       var one = withKey(view.quiet, button.getAttribute('data-title-key'));
       if (one) D.stopCopy(one, host);
-    } else if (row && act === 'copies') openCopies(key);
-    else if (row && (act === 'stop' || act === 'look')) {
+    } else if (row && act === 'copies') {
+      delete errors[key];
+      openCopies(key);
+    } else if (row && (act === 'stop' || act === 'look')) {
       delete errors[key];
       if (act === 'look') D.look(row, host, ((state && state.chip) || {}).stops);
       else {

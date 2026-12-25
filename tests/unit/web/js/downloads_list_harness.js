@@ -102,7 +102,7 @@ function page({ name = 'one', who = 'admin', phone = false, more = {}, copies = 
     data.id = 'watch-page-data';
     data.textContent = JSON.stringify({ downloading: drawn });
   }
-  ['core/dom.js', 'downloading.js', 'downloads/say.js', 'downloads/list.js', 'downloads/act.js', 'downloads/panel.js']
+  ['core/dom.js', 'downloading.js', 'downloads/say.js', 'downloads/move.js', 'downloads/list.js', 'downloads/act.js', 'downloads/panel.js']
     .forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
   // How often the presses were held back, as a title that goes does.
   const moving = win.MM.dom.moving;
@@ -157,7 +157,7 @@ function page({ name = 'one', who = 'admin', phone = false, more = {}, copies = 
       const tray = p.tray(key);
       return tile && {
         title: text(tile, '.sh__title'), when: word(tile.querySelector('.sh__word')), ready: text(tile, '.sh__word small'),
-        sub: text(tray, '.tr__sub'), notes: tray ? tray.querySelectorAll('.dl-note').filter((n) => !n.classList.contains('tr__sub')).map((n) => n.textContent) : [],
+        sub: text(tray, '.tr__sub'), say: text(tray, '.tr__say'), notes: tray ? tray.querySelectorAll('.dl-note').filter((n) => !n.classList.contains('tr__sub')).map((n) => n.textContent) : [],
       };
     },
     // Each heading with what stands at its right, and the titles under it.
@@ -245,7 +245,7 @@ const scenarios = {
     const out = [];
     for (const r of rows) {
       if (!p.tray(r.key)) await p.act(r.key, 'row');
-      out.push([p.told(r.key).sub, ...p.told(r.key).notes]);
+      out.push([p.told(r.key).say, ...p.told(r.key).notes]);
     }
     return out;
   },
@@ -337,6 +337,12 @@ const scenarios = {
     out.posted = p.sent.posted[0];
     out.said = p.sent.toasts;
     return out;
+  },
+
+  async watched() {
+    const made = moment('fix').quiet[0];
+    const p = await page({ name: 'fix', more: { quiet: [{ ...made, step: 'watched' }] } }).open();
+    return { head: p.all('.dl-quiet__head'), rows: p.all('.dl-quiet__row p') };
   },
 
   async fold() {
@@ -588,6 +594,57 @@ const scenarios = {
     await p.advance(2000);
     out.next = p.all('.tr .dl-error');
     return out;
+  },
+
+  // Looked for by a press, and nothing found.
+  async nothing() {
+    const [rows, answer] = process.argv.slice(3).map((a) => JSON.parse(a));
+    const p = await page({ more: { rows } }).open();
+    const [key] = p.keys();
+    const told = () => [p.told(key).when, p.told(key).say, !!p.tile(key).querySelector('.sh__mark')];
+    let done;
+    p.server.post = () => new Promise((resolve) => { done = resolve; });
+    await p.act(key, 'look');
+    const out = { busy: told() };
+    p.server.rows = [Object.assign({}, p.server.rows[0], answer)];
+    done({ stops: [] });
+    await settle();
+    await p.advance(30000);
+    out.after = told();
+    out.toasts = p.sent.toasts;
+    return out;
+  },
+
+  // What the tray of each given row shows.
+  async states() {
+    const [who, rows] = process.argv.slice(3).map((a) => JSON.parse(a));
+    const p = await page({ who, more: { rows } }).open();
+    const out = {};
+    for (const key of p.keys()) {
+      if (!p.tray(key)) await p.act(key, 'row');
+      const tray = p.tray(key);
+      const tile = p.tile(key);
+      const pill = tile.querySelector('.sh__step');
+      out[key] = {
+        pill: pill ? pill.textContent : '', marked: !!tile.querySelector('.sh__mark'),
+        steps: tray.querySelectorAll('.tr-step').map((s) => [s.className.replace('tr-step is-', ''), s.textContent]),
+        said: tray.querySelectorAll('.tr__say').map((s) => s.textContent),
+        tiles: tray.querySelectorAll('.dl-ep').map((t) => t.className.replace('dl-ep is-', '') + (t.querySelector('progress') ? ' ' + t.querySelector('progress').getAttribute('value') : '')),
+        agenda: tray.querySelectorAll('.tr-now > div').map((d) => d.childNodes.map((n) => n.textContent).join('|')),
+        notes: p.told(key).notes,
+      };
+    }
+    return out;
+  },
+
+  // A title that goes is drawn while it fades, and leaves nothing behind.
+  async goes() {
+    const [rows] = process.argv.slice(3).map((a) => JSON.parse(a));
+    const p = await page({ more: { rows } }).open();
+    await p.act('movie-1', 'row');
+    p.server.rows = p.server.rows.slice(1);
+    await p.advance(30000);
+    return { titles: p.q('.dl-main').querySelectorAll('.sh').length, trays: p.q('.dl-main').querySelectorAll('.tr').length };
   },
 
   // No read has answered: refused, then signed out, then answered at last.

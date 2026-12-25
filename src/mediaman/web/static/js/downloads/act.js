@@ -112,7 +112,8 @@
     window.MM.api.post(address(row, 'look'), {}).then(function (answer) {
       var spent = D.usedUp(answer.stops);
       host.busy(row.key, false);
-      window.UIFeedback.toast(spent ? spent + '. It goes on by itself.' : 'Looking for ' + row.title + ' now.');
+      // The title says itself that it is looked for.
+      if (spent) window.UIFeedback.toast(spent + '. It goes on by itself.');
       changed();
     }, function (err) {
       host.busy(row.key, false);

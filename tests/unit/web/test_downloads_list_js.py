@@ -81,16 +81,17 @@ def test_a_member_is_told_of_no_copies_no_speed_and_not_what_comes_by_itself() -
 
 def test_a_copy_chosen_by_hand_is_named_so_and_one_never_fetched_is_not_called_broken() -> None:
     coming, lost = _run("hand")
-    assert coming[0].startswith("The copy you chose")
-    assert "Another copy" not in coming[0]
-    assert "couldn’t be fetched" in " ".join(lost[1:])
+    assert coming[0].startswith("Downloading.")
+    assert coming[1].split(" · ")[2:4] == ["The copy you chose", "The old one still plays"]
+    assert "Another copy" not in " ".join(coming)
+    assert "couldn’t be fetched" in lost[0]
     assert not any("broken" in words for words in lost)
 
 
 def test_a_poster_opens_its_tray_one_at_a_time_and_shows_the_season_s_numbers() -> None:
     seen = _run("inside")
     assert seen["tiles"] == ["there plays"] * 3 + ["arriving"] * 6
-    assert seen["notes"] == ["All ready around 18:50 · Mia asked · 1 of 13 GB"]
+    assert seen["notes"] == ["All ready around 18:50 · 1 of 13 GB · Mia asked"]
     assert seen["poster"] == "Play episode 1, Northern Desk"
     assert (seen["closed"], seen["one"], seen["none"]) == ([], ["tv-201"], [])
     # The episodes are asked for only while the panel is open.
@@ -184,7 +185,7 @@ def test_many_waiting_their_turn_fold_into_one_row() -> None:
 def test_look_now_is_pressed_once_and_never_claimed_with_no_searches_left() -> None:
     seen = _run("look")
     assert seen["busy"] == "Looking…"
-    assert seen["after"] == ["Look now", ["Looking for Copper Orchard now."], 1]
+    assert seen["after"] == ["Look now", [], 1]
     assert seen["spent"] == [["Searches are used up until 02:00. It goes on by itself."], 0]
 
 
@@ -321,7 +322,7 @@ def test_missing_episodes_are_not_said_to_be_unmade_where_no_copy_fits_the_rules
 
     rules = note("admin", run, none="rules", next_look=later)
     assert rules == [
-        "Episodes 8 to 22: no copy fits your rules; mediaman looks again on 1 January 2030."
+        "Episodes 8–22: no copy fits your rules; mediaman looks again on 1 January 2030."
     ]
     assert note("admin", [(2, 8, "missing")], none="rules") == [
         "Episode 8: no copy fits your rules; mediaman keeps looking."
@@ -353,3 +354,41 @@ def test_a_failed_stop_reopens_the_tray_with_why_and_the_next_press_clears_it() 
     assert seen["open"] == ["movie-101"]
     assert seen["error"] == ["NZBGet didn’t answer."]
     assert seen["next"] == []
+
+
+def test_look_now_shows_that_it_looks_and_then_that_nothing_was_found() -> None:
+    row = _row("movie-1", none="rules", since="2026-01-01T00:00:00+00:00")
+    seen = _given("nothing", [row], {"last_look": "2100-01-01T00:00:00+00:00"})
+    assert seen["busy"] == ["Looking…", "Looking for a copy now.", True]
+    assert seen["after"] == ["Still looking", "Looked just now: still none that fits.", False]
+    assert seen["toasts"] == []
+
+
+def test_the_tray_shows_the_step_and_what_each_episode_does_and_a_viewer_no_sizes() -> None:
+    size = {"done": 10 * 1073741824, "total": 14 * 1073741824}
+    film = _row("movie-1", "placing", percent=100, step="unpacking", step_percent=63, size=size)
+    show = _show((1, 1, "there"), (1, 2, "arriving"), (1, 3, "waiting"), state="downloading")
+    show["eps"][1].update(percent=57, left=360, batch=0)
+    admin = _given("states", "admin", [film, show])
+    assert admin["movie-1"]["pill"] == "Unpacking"
+    assert admin["movie-1"]["steps"] == [
+        ["done", "Downloaded14 GB"], ["now", "Unpacking the files63%"],
+        ["next", "Add it to your library"], ["next", "Show it in Plex"],
+    ]  # fmt: skip
+    assert admin["tv-1"]["tiles"] == ["there", "arriving 57", "waiting"]
+    assert admin["tv-1"]["agenda"] == ["Now|Episode 2|6 min", "Next|Episode 3"]
+    viewer = _given("states", "member", [{**film, "size": None}])["movie-1"]
+    assert viewer["steps"][0] == ["done", "Downloaded"]
+    old = _given("states", "admin", [_row("movie-2", "placing", percent=100)])["movie-2"]
+    assert (old["pill"], old["steps"]) == ("", [])
+    assert old["said"] == ["Downloaded. It’s being put in its place."]
+
+
+def test_a_title_that_goes_leaves_no_node_behind() -> None:
+    assert _given("goes", _LINES[:3]) == {"titles": 2, "trays": 0}
+
+
+def test_a_better_copy_that_is_here_says_it_waits_for_whoever_watches() -> None:
+    seen = _run("watched")
+    assert seen["head"] == ["A better file for Harbour Lights is here and waits"]
+    assert seen["rows"][0].endswith("It takes the old one’s place once nobody is watching.")

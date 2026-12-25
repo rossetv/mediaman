@@ -39,6 +39,7 @@ _SIGNED_IN = {
     "js/core/later.js",
     "js/core/reauth.js",
     "js/downloads/say.js",
+    "js/downloads/move.js",
     "js/downloads/list.js",
     "js/downloads/act.js",
     "js/downloads/panel.js",

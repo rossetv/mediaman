@@ -11,7 +11,7 @@ from pathlib import Path
 HARNESS = Path(__file__).parent / "js" / "downloads_header_harness.js"
 
 # What the header and a card have no room for in full.
-_IN_FULL = {"Finding…": "Finding it…", "Waiting": "Waiting its turn"}
+_IN_FULL = {"Finding…": "Finding it…"}
 
 
 @cache
