@@ -79,6 +79,30 @@ def test_a_caller_behind_a_trusted_proxy(headers, known):
     assert _seen(PROXY, headers) == known
 
 
+def test_a_cloudflare_header_on_several_lines_leaves_the_caller_unknown():
+    headers = [
+        (b"x-forwarded-for", b"1.1.1.1"),
+        (b"cf-connecting-ip", b"1.1.1.1"),
+        (b"cf-connecting-ip", b"9.9.9.9"),
+    ]
+    scope = {"type": "http", "client": (PROXY, 1), "headers": headers}
+    assert seen_address(Request(scope)) is None
+
+
+@pytest.mark.parametrize(
+    ("trusted", "peer"),
+    [("::ffff:10.0.0.0/104", PROXY), (PROXY, f"::ffff:{PROXY}")],
+)
+def test_behind_proxies_trusts_a_peer_in_either_ipv4_spelling(trusted, peer):
+    async def app(scope, receive, send):
+        answer = {"client": scope["client"][0], "scheme": scope["scheme"]}
+        await JSONResponse(answer)(scope, receive, send)
+
+    headers = {"X-Forwarded-For": "1.1.1.1", "X-Forwarded-Proto": "https"}
+    got = TestClient(behind_proxies(app, trusted), client=(peer, 1)).get("/", headers=headers)
+    assert got.json() == {"client": "1.1.1.1", "scheme": "https"}
+
+
 def test_a_proxy_on_a_public_address_is_never_taken_for_the_caller(monkeypatch):
     monkeypatch.setenv("MEDIAMAN_TRUSTED_PROXIES", "1.1.1.1")
     ip_resolver.clear_cache()
