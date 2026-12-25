@@ -566,7 +566,7 @@
     var one = numbers.length === 1;
     var why = admin && row.none === 'rules' ? ': no copy fits your rules'
       : admin && (row.failed || row.hand_broken || row.hand_unfetched) ? (one ? ' is' : ' are') + ' still missing'
-        : (one ? ' isn’t' : ' aren’t') + ' out there yet';
+        : (one ? ' isn’t' : ' aren’t') + (admin && row.none === 'nothing' ? ' out there yet' : ' here yet');
     return (one ? 'Episode ' : 'Episodes ') + D.numbers(numbers) + why + '; mediaman ' + (again ? 'looks again ' + again : 'keeps looking') + '.';
   };
 

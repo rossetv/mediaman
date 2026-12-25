@@ -164,6 +164,20 @@ def test_a_show_is_one_row_that_tells_what_comes_and_which_episodes_are_not_foun
     assert "eps" not in _answer(conn, "mia", admin=False, panel=False)["rows"][0]
 
 
+def test_why_episodes_are_missing_is_told_to_an_admin_while_another_one_comes(conn, people, fake):
+    fake.add_title(SHOW, frozenset({1, 2}))
+    release = _release(SHOW, "S1E1", episodes=[EpisodeRef(1, 1)])
+    fake.offer(release)
+    fake.progress(fake.grab(release), 1000, bytes_per_second=10)
+    fake.searched(SHOW, 2, outcome="none_taken")
+    _ask(conn, "mia", SHOW)
+
+    (row,) = _answer(conn)["rows"]
+    (seen,) = _answer(conn, "mia", admin=False)["rows"]
+
+    assert (row["state"], row["none"], seen["none"]) == ("downloading", "rules", "")
+
+
 @pytest.mark.parametrize(
     ("times", "outcome", "state", "none", "episode"),
     [

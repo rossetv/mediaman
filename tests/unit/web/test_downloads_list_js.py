@@ -327,10 +327,14 @@ def test_missing_episodes_are_not_said_to_be_unmade_where_no_copy_fits_the_rules
     assert note("admin", [(2, 8, "missing")], none="rules") == [
         "Episode 8: no copy fits your rules; mediaman keeps looking."
     ]
-    # Where nobody offers it, or for a viewer, the old words stand.
-    old = "Episodes 8–22 aren’t out there yet; mediaman keeps looking."
-    assert note("admin", run, none="nothing") == [old]
-    assert note("member", run, none="rules") == [old]
+    assert note("admin", run, none="nothing") == [
+        "Episodes 8–22 aren’t out there yet; mediaman keeps looking."
+    ]
+    # Where the reason is not known, or not told, nothing is claimed of what is out.
+    here = "Episodes 8–22 aren’t here yet; mediaman keeps looking."
+    assert note("admin", run) == [here]
+    assert note("member", run, none="rules") == [here]
+    assert note("member", run, none="nothing") == [here]
 
 
 _LINES = [_row(f"movie-{n}", "downloading", percent=5) for n in range(1, 7)]

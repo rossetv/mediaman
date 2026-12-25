@@ -97,8 +97,8 @@ class WaitRow(TypedDict):
     hand: bool
     hand_broken: bool
     hand_unfetched: NotRequired[bool]
-    #: Of one being looked for: whether copies exist and none fits, or none is offered; "" while
-    #: no search has ended.
+    #: An admin's, of what is looked for, also while more of it comes: whether copies exist and
+    #: none fits, or none is offered; "" while no search has ended.
     none: Literal["", "rules", "nothing"]
     since: str | None
     next_look: str | None
@@ -467,7 +467,7 @@ def _row(
         "hand": False,
         "hand_broken": False,
         "none": ("rules" if told & _NONE_FITS else "nothing" if "none_found" in told else "")
-        if state == "looking"
+        if admin
         else "",
         "since": min((p.since.isoformat() for p in looked if p.since), default=None),
         "next_look": min((p.next_look.isoformat() for p in looked if p.next_look), default=None),
