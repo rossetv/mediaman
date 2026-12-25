@@ -79,6 +79,12 @@ MEDIA = """<Media><Part id="7"><Stream id="11" streamType="1"/>
  <Stream id="31" streamType="3" displayTitle="English"/></Part></Media>"""
 
 
+#: A phone and a TV on one home network, and a public address that is not on it.
+PHONE_AT = ("192.168.1.20", 50000)
+TV_AT = ("192.168.1.30", 50000)
+ELSEWHERE = ("9.9.9.9", 50000)
+
+
 @pytest.fixture
 def clock() -> Clock:
     return Clock()
@@ -176,7 +182,7 @@ def person(app, conn):
                 (name, role),
             )
             conn.commit()
-        client = TestClient(app)
+        client = TestClient(app, client=PHONE_AT)
         client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, name))
         return client
 
@@ -196,8 +202,8 @@ def bob(person):
 class Tv:
     """A TV's page: what it holds, and the calls it makes."""
 
-    def __init__(self, app) -> None:
-        self.client = TestClient(app)
+    def __init__(self, app, at=TV_AT) -> None:
+        self.client = TestClient(app, client=at)
         self.token = "new"
         self.ack = 0
 
@@ -761,6 +767,160 @@ def test_the_audit_log_says_which_tv_and_whose(tv, amy, bob, person, conn):
         {"device": "Den", "user": "amy"},
         {"device": "Den", "user": "bob"},
     ]
+
+
+# ── pairing from another network ──
+
+
+@pytest.fixture
+def mails(monkeypatch) -> list[dict]:
+    sent: list[dict] = []
+    monkeypatch.setattr(
+        tv_routes, "mail_tv_paired", lambda user, **said: sent.append({"to": user, **said})
+    )
+    return sent
+
+
+@pytest.fixture
+def far(app) -> Tv:
+    return Tv(app, at=ELSEWHERE)
+
+
+def _send(person, code, route="pair", **body) -> tuple[int, dict]:
+    path = "/api/tvs/pair" if route == "pair" else f"/api/tvs/pair/{route}"
+    resp = person.post(path, json={"code": code, **body})
+    return resp.status_code, resp.json()
+
+
+def _shown(tv, token) -> str | None:
+    return tv.post("poll", token=token).json()["match"]
+
+
+def _other_than(number: str) -> str:
+    return "11" if number != "11" else "12"
+
+
+def test_on_one_network_a_code_alone_pairs_and_no_number_is_shown(tv, amy, mails):
+    code, token = tv.code()
+    assert _shown(tv, token) is None
+    assert _send(amy, code, "open") == (
+        200,
+        {"ok": True, "match_needed": False, "expires_in_s": 300},
+    )
+    assert _shown(tv, token) is None
+    assert _send(amy, code, match="47")[0] == 200
+    assert [(m["to"], m["elsewhere"]) for m in mails] == [("amy", False)]
+
+
+def test_from_another_network_a_code_alone_pairs_nothing(far, amy, conn, mails):
+    code, token = far.code()
+    assert _shown(far, token) is None
+    status, said = _send(amy, code)
+    assert (status, said["error"], said["expires_in_s"]) == (409, "match_needed", 300)
+    assert repo.find_by_token(conn, tv_routes.hash_token(token)) is None
+    assert re.fullmatch("[1-9][0-9]", _shown(far, token))
+    assert mails == []
+
+
+def test_the_number_the_tv_shows_pairs_it_and_the_phone_is_never_told_it(far, amy, mails):
+    code, token = far.code()
+    status, opened = _send(amy, code, "open")
+    assert (status, opened) == (200, {"ok": True, "match_needed": True, "expires_in_s": 300})
+    number = _shown(far, token)
+    assert _send(amy, code, "open")[1] == opened
+    assert _shown(far, token) == number
+    status, paired = _send(amy, code, match=number)
+    assert status == 200
+    assert far.post("poll", token=token).json()["state"] == "ready"
+    assert [(m["to"], m["elsewhere"], str(m["came_from"].address)) for m in mails] == [
+        ("amy", True, "9.9.9.9")
+    ]
+
+
+@pytest.mark.parametrize("sent", ["another", "4", "abc", "\u0664\u0667", ""])
+def test_a_wrong_number_pairs_nothing_and_ends_the_code(far, amy, mails, sent):
+    code, token = far.code()
+    _send(amy, code, "open")
+    number = _shown(far, token)
+    match = _other_than(number) if sent == "another" else sent
+    assert _send(amy, code, match=match) == (409, {"ok": False, "error": "wrong_match"})
+    ended = far.post("poll", token=token)
+    assert (ended.status_code, ended.json()["why"]) == (404, "wrong")
+    assert _send(amy, code, match=number)[0] == 404
+    assert mails == []
+
+
+def test_a_number_sent_before_the_tv_has_shown_one_is_wrong(far, amy):
+    code, _ = far.code()
+    assert _send(amy, code, match="47")[1]["error"] == "wrong_match"
+    assert _send(amy, code)[0] == 404
+
+
+def test_a_code_that_has_a_number_needs_it_from_the_tvs_own_network_too(tv, amy):
+    code, token = tv.code()
+    away = TestClient(amy.app, client=ELSEWHERE, cookies=amy.cookies)
+    assert _send(away, code, "open")[1]["match_needed"] is True
+    number = _shown(tv, token)
+    assert _send(amy, code, "open")[1]["match_needed"] is True
+    assert _send(amy, code)[1]["error"] == "match_needed"
+    assert _send(amy, code, match=number)[0] == 200
+
+
+def test_a_code_stopped_on_the_phone_pairs_nothing(far, amy, mails):
+    code, token = far.code()
+    assert _send(amy, code, "stop") == (200, {"ok": True})
+    ended = far.post("poll", token=token)
+    assert (ended.status_code, ended.json()["why"]) == (404, "stopped")
+    assert _send(amy, code)[0] == 404
+    assert mails == []
+
+
+def test_a_number_runs_out_with_its_code(far, amy, clock):
+    code, token = far.code()
+    _send(amy, code, "open")
+    number = _shown(far, token)
+    clock.now += CODE_SECONDS
+    assert _send(amy, code, match=number)[1]["error"] == "wrong_code"
+    assert "why" not in far.post("poll", token=token).json()
+
+
+@pytest.mark.parametrize("route", ["open", "stop"])
+def test_unknown_codes_opened_or_stopped_count_as_guesses(tv, amy, route):
+    for _ in range(10):
+        assert _send(amy, "x", route)[1]["error"] == "wrong_code"
+    code, _ = tv.code()
+    assert _send(amy, code, route)[1]["error"] == "too_many_tries"
+    assert _send(amy, code)[1]["error"] == "too_many_tries"
+
+
+def test_a_wrong_number_counts_as_a_guess_and_asking_for_one_does_not(app, amy):
+    for _ in range(12):
+        assert _send(amy, Tv(app, at=ELSEWHERE).code()[0])[1]["error"] == "match_needed"
+    for _ in range(10):
+        assert _send(amy, Tv(app, at=ELSEWHERE).code()[0], match="x")[1]["error"] == "wrong_match"
+    assert _send(amy, Tv(app).code()[0])[1]["error"] == "too_many_tries"
+
+
+def test_opening_a_code_says_there_are_too_many_tvs_before_a_number_is_asked(
+    app, far, amy, monkeypatch
+):
+    monkeypatch.setattr(tv_routes.repo, "MAX_TVS_PER_PERSON", 1)
+    Tv(app).pair(amy)
+    code, token = far.code()
+    assert _send(amy, code, "open")[1]["error"] == "too_many_tvs"
+    assert _shown(far, token) is None
+
+
+def test_each_person_who_joins_a_tv_is_told_and_pairing_it_again_tells_nobody(tv, amy, bob, mails):
+    tv.pair(amy)
+    tv.pair(amy)
+    tv.pair(bob)
+    assert [m["to"] for m in mails] == ["amy", "bob"]
+
+
+def test_a_tv_already_paired_stays_paired_from_anywhere(tv, home):
+    tv.client = TestClient(tv.client.app, client=ELSEWHERE)
+    assert tv.poll()["state"] == "ready"
 
 
 # ── one TV, several people ──

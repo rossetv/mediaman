@@ -2,7 +2,8 @@
 
 The TV's own routes are under ``/api/tv/device``. They read no cookie: a token in a header, which
 no other site can send, is all that counts, and it opens those routes alone. Whatever a token is
-refused for, the answer is the same 404 (429 once an address fails too often). A person's routes
+refused for, the answer is the same 404 (429 once an address fails too often), which says why
+only of a code that a phone ended. A person's routes
 are under ``/api/tvs``; a TV of someone else's is answered as one that never was.
 """
 
@@ -53,9 +54,11 @@ from mediaman.domain.library.metadata.plex_watch import (
     PlexWatch,
     is_in_libraries,
 )
+from mediaman.domain.mail.tv_paired import mail_tv_paired
 from mediaman.domain.tv import control
 from mediaman.domain.tv.cast.tickets import TICKET_SECONDS
-from mediaman.domain.tv.codes import CODE_SECONDS, get_codes
+from mediaman.domain.tv.codes import CODE_SECONDS, Needed, WrongNumber, get_codes
+from mediaman.domain.tv.network import same_network
 from mediaman.domain.tv.players import (
     Broke,
     Choice,
@@ -75,6 +78,7 @@ from mediaman.platform.crypto import generate_tv_resume_ticket, validate_tv_resu
 from mediaman.platform.db import close_db, get_db
 from mediaman.platform.idle_pool import IdlePool
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
+from mediaman.platform.rate_limit.ip_resolver import seen_address
 from mediaman.platform.storage import disk_cache
 from mediaman.shared.audit import security_event
 from mediaman.shared.time import now_utc
@@ -300,10 +304,15 @@ class _Ask(_Body):
     report: _ReportIn | None = None
 
 
-class _Pair(_Body):
+class _Code(_Body):
     code: str = Field(max_length=20)
+
+
+class _Pair(_Code):
     confirm: bool = False
     name: _Name | None = None
+    #: The number the TV shows, where the pairing needs it.
+    match: str | None = Field(default=None, max_length=20)
 
 
 class _Rename(_Body):
@@ -405,6 +414,7 @@ def _read[B: _Body](
 _PollBody = Annotated[_Poll, Depends(_read(_Poll))]
 _AskBody = Annotated[_Ask, Depends(_read(_Ask))]
 _PairBody = Annotated[_Pair, Depends(_read(_Pair))]
+_CodeBody = Annotated[_Code, Depends(_read(_Code))]
 _NameBody = Annotated[_Rename, Depends(_read(_Rename))]
 _PlayBody = Annotated[_PlayOn, Depends(_read(_PlayOn))]
 _CommandBody = Annotated[_Command, Depends(_read(_Command))]
@@ -574,7 +584,8 @@ def device_code(request: Request, x_tv_token: _Token = "") -> Response:
         return _too_many(_CODE_LIMITER.retry_after(address))
     held = _paired(x_tv_token)
     token = secrets.token_urlsafe(32)
-    code = get_codes().issue(hash_token(token), held.id if held is not None else None, address)
+    tv_id = held.id if held is not None else None
+    code = get_codes().issue(hash_token(token), tv_id, address, seen_address(request))
     return respond_ok({"code": code, "token": token, "expires_in_s": int(CODE_SECONDS)})
 
 
@@ -609,6 +620,10 @@ def device_poll(
         if left is None and get_codes().was_joined(key):
             # Its code joined someone to it: it goes on under the token it holds.
             return respond_ok({"state": "joined", "poll_ms": _POLL_MS["pairing"]})
+        if left is None and (why := get_codes().why_ended(key)) is not None:
+            if not _POLL_LIMITER.check(key):
+                return _too_many(_POLL_LIMITER.retry_after(key))
+            return respond_err("not_found", status=404, why=why)
         if left is None:
             # It may have been paired since the first look.
             held = _paired(x_tv_token)
@@ -618,7 +633,12 @@ def device_poll(
         if not _POLL_LIMITER.check(key):
             return _too_many(_POLL_LIMITER.retry_after(key))
         return respond_ok(
-            {"state": "pairing", "expires_in_s": left, "poll_ms": _POLL_MS["pairing"]}
+            {
+                "state": "pairing",
+                "expires_in_s": left,
+                "match": get_codes().number_of(key),
+                "poll_ms": _POLL_MS["pairing"],
+            }
         )
     if not _POLL_LIMITER.check(key):
         return _too_many(_POLL_LIMITER.retry_after(key))
@@ -1935,49 +1955,129 @@ def _note_all_wrong_tripped(username: str, address: str) -> None:
     )
 
 
+class _Guess:
+    """A code a person sent, counted as a wrong one until it proves right."""
+
+    def __init__(self, request: Request, username: str) -> None:
+        self._counted: list[tuple[RateLimiter, str, float]] = []
+        #: The answer where no more codes are taken from them.
+        self.refusal: Response | None = None
+        address = get_client_ip(request)
+        limits: tuple[tuple[RateLimiter, str], ...] = (
+            (_WRONG_LIMITER, username),
+            (_WRONG_ADDRESS_LIMITER, address),
+            (_ALL_WRONG_LIMITER, "all"),
+        )
+        for limiter, who in limits:
+            at = limiter.reserve(who)
+            if at is None:
+                self.uncount()
+                if limiter is _ALL_WRONG_LIMITER:
+                    _note_all_wrong_tripped(username, address)
+                self.refusal = _too_many(limiter.retry_after(who), "too_many_tries")
+                return
+            self._counted.append((limiter, who, at))
+            if limiter is _ALL_WRONG_LIMITER:
+                _ALL_WRONG_NOTED.reset()
+
+    def uncount(self) -> None:
+        for limiter, who, at in self._counted:
+            limiter.release(who, at)
+
+
+def _digits(code: str) -> str | None:
+    """The six digits of a code as typed; None where it is none."""
+    code = "".join(code.split())
+    return code if _CODE_RE.fullmatch(code) else None
+
+
+def _wrong_code() -> Response:
+    return respond_err("wrong_code", status=404)
+
+
+def _at_limit(conn: sqlite3.Connection, again: repo.Tv | None, username: str) -> bool:
+    """True where pairing would give the person one TV too many."""
+    if again is not None and repo.is_member(conn, again.id, username):
+        return False
+    return len(repo.owned(conn, username)) >= repo.MAX_TVS_PER_PERSON
+
+
+def _match_needed(needed: Needed) -> Response:
+    return respond_err("match_needed", status=409, expires_in_s=needed.expires_in_s)
+
+
+@router.post("/api/tvs/pair/open")
+def pair_open(request: Request, body: _CodeBody, username: _Username) -> Response:
+    """Say, before anything is paired, whether this code's TV needs its number."""
+    _session(request, username)
+    guess = _Guess(request, username)
+    if guess.refusal is not None:
+        return guess.refusal
+    code = _digits(body.code)
+    asked = get_codes().look(code) if code else None
+    if code is None or asked is None:
+        return _wrong_code()
+    conn = get_db()
+    again = repo.find(conn, asked.tv_id) if asked.tv_id is not None else None
+    if _at_limit(conn, again, username):
+        guess.uncount()
+        return respond_err("too_many_tvs", status=409)
+    near = same_network(asked.seen, seen_address(request))
+    opened = get_codes().open_for(code, near=near)
+    if opened is None:
+        return _wrong_code()
+    guess.uncount()
+    if isinstance(opened, Needed):
+        return respond_ok({"match_needed": True, "expires_in_s": opened.expires_in_s})
+    return respond_ok({"match_needed": False, "expires_in_s": opened})
+
+
+@router.post("/api/tvs/pair/stop")
+def pair_stop(request: Request, body: _CodeBody, username: _Username) -> Response:
+    """End a code the person did not ask a TV for, pairing nothing."""
+    _session(request, username)
+    guess = _Guess(request, username)
+    if guess.refusal is not None:
+        return guess.refusal
+    code = _digits(body.code)
+    if code is None or not get_codes().stop(code):
+        return _wrong_code()
+    guess.uncount()
+    return respond_ok()
+
+
 @router.post("/api/tvs/pair")
 def pair_tv(request: Request, body: _PairBody, username: _Username) -> Response:
     """Pair the TV that shows the code with the person."""
     session_hash = _session(request, username)
     address = get_client_ip(request)
-    limits: tuple[tuple[RateLimiter, str], ...] = (
-        (_WRONG_LIMITER, username),
-        (_WRONG_ADDRESS_LIMITER, address),
-        (_ALL_WRONG_LIMITER, "all"),
-    )
-    counted: list[tuple[RateLimiter, str, float]] = []
-
-    def uncount() -> None:
-        for limiter, who, at in counted:
-            limiter.release(who, at)
-
-    for limiter, who in limits:
-        at = limiter.reserve(who)
-        if at is None:
-            uncount()
-            if limiter is _ALL_WRONG_LIMITER:
-                _note_all_wrong_tripped(username, address)
-            return _too_many(limiter.retry_after(who), "too_many_tries")
-        counted.append((limiter, who, at))
-        if limiter is _ALL_WRONG_LIMITER:
-            _ALL_WRONG_NOTED.reset()
-    wrong = respond_err("wrong_code", status=404)
-    code = "".join(body.code.split())
-    asked = get_codes().look(code) if _CODE_RE.fullmatch(code) else None
-    if asked is None:
-        return wrong
-    uncount()
+    guess = _Guess(request, username)
+    if guess.refusal is not None:
+        return guess.refusal
+    code = _digits(body.code)
+    asked = get_codes().look(code) if code else None
+    if code is None or asked is None:
+        return _wrong_code()
     conn, players = get_db(), get_players()
     again = repo.find(conn, asked.tv_id) if asked.tv_id is not None else None
     joins = again is not None and not repo.is_member(conn, again.id, username)
     too_many = respond_err("too_many_tvs", status=409)
-    if (again is None or joins) and len(repo.owned(conn, username)) >= repo.MAX_TVS_PER_PERSON:
+    if _at_limit(conn, again, username):
+        guess.uncount()
         return too_many
-    claimed = get_codes().claim(code)
+    near = same_network(asked.seen, seen_address(request))
+    claimed = get_codes().claim(code, match=body.match, near=near)
+    if isinstance(claimed, WrongNumber):
+        # It stays counted, as a wrong code does.
+        return respond_err("wrong_match", status=409)
+    guess.uncount()
+    if isinstance(claimed, Needed):
+        return _match_needed(claimed)
     if claimed != asked:
         if claimed is not None:
             get_codes().release(code)
-        return wrong
+        return _wrong_code()
+    numbered = get_codes().number_of(asked.token_hash) is not None
     try:
         paired = repo.pair(
             conn,
@@ -1999,12 +2099,21 @@ def pair_tv(request: Request, body: _PairBody, username: _Username) -> Response:
     # Only now: until it is stored, the TV is to go on waiting.
     get_codes().end(code)
     if paired is None:
-        return wrong
+        return _wrong_code()
     if again is not None and paired.token_hash != asked.token_hash:
         get_codes().joined(asked.token_hash)
     elif again is not None:
         players.forget(again.token_hash or "", "stopped")
         _carry_out(players)
+    if again is None or joins:
+        mail_tv_paired(
+            username,
+            # A TV new here has no name but the one given with its code.
+            name=None if again is None and body.name is None else paired.name,
+            came_from=asked.seen,
+            elsewhere=numbered,
+            secret_key=request.app.state.config.secret_key,
+        )
     people = repo.people(conn, paired.id)
     return respond_ok(
         {

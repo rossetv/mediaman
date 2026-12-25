@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
+import secrets
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 
 from mediaman.domain.tv import codes
-from mediaman.domain.tv.codes import CODE_SECONDS, PairingCodes
+from mediaman.domain.tv.codes import CODE_SECONDS, Needed, PairingCodes
 
 HOME = "192.0.2.7"
 
@@ -27,13 +32,17 @@ def store(clock) -> PairingCodes:
     return PairingCodes(clock=clock)
 
 
+def _claim(store, code, match=None, near=True):
+    return store.claim(code, match=match, near=near)
+
+
 def test_a_code_is_used_up_by_the_first_who_takes_it(store):
     code = store.issue("hash", None, HOME)
     assert store.look(code) is not None
-    assert store.claim(code) is not None
-    assert store.claim(code) is None
+    assert _claim(store, code) is not None
+    assert _claim(store, code) is None
     store.end(code)
-    assert store.claim(code) is None
+    assert _claim(store, code) is None
     assert store.seconds_left("hash") is None
 
 
@@ -42,7 +51,7 @@ def test_a_code_being_paired_is_nobody_elses_and_neither_runs_out_nor_gives_way(
 ):
     monkeypatch.setattr(codes, "MAX_OPEN", 2)
     code = store.issue("hash", 7, HOME)
-    store.claim(code)
+    _claim(store, code)
     assert store.look(code) is None
     store.issue("again", 7, HOME)
     for n in range(3):
@@ -55,9 +64,9 @@ def test_a_code_being_paired_is_nobody_elses_and_neither_runs_out_nor_gives_way(
 
 def test_a_code_given_back_can_be_taken_again(store):
     code = store.issue("hash", None, HOME)
-    store.claim(code)
+    _claim(store, code)
     store.release(code)
-    assert store.claim(code) is not None
+    assert _claim(store, code) is not None
 
 
 def test_a_code_runs_out(store, clock):
@@ -66,7 +75,7 @@ def test_a_code_runs_out(store, clock):
     assert store.seconds_left("hash") == 1
     clock.now += 1
     assert store.look(code) is None
-    assert store.claim(code) is None
+    assert _claim(store, code) is None
     assert store.seconds_left("hash") is None
 
 
@@ -151,14 +160,14 @@ def test_a_dropped_code_no_longer_pairs_and_others_stay(store):
 
 def test_a_code_being_paired_is_not_dropped_under_the_person_entering_it(store):
     code = store.issue("hash", 4, HOME)
-    assert store.claim(code) is not None
+    assert _claim(store, code) is not None
     store.drop("hash")
     assert store.seconds_left("hash") is not None
 
 
 def test_a_code_dropped_while_being_paired_ends_if_that_pairing_fails(store):
     code = store.issue("hash", 4, HOME)
-    store.claim(code)
+    _claim(store, code)
     store.drop("hash")
     store.release(code)
     assert store.look(code) is None and store.seconds_left("hash") is None
@@ -166,6 +175,43 @@ def test_a_code_dropped_while_being_paired_ends_if_that_pairing_fails(store):
 
 def test_a_released_code_its_tv_still_shows_pairs_again(store):
     code = store.issue("hash", 4, HOME)
-    store.claim(code)
+    _claim(store, code)
     store.release(code)
     assert store.look(code) is not None
+
+
+def test_a_code_has_one_number_from_10_to_99_made_only_away_from_its_network(store):
+    code = store.issue("hash", None, HOME)
+    assert store.open_for(code, near=True) == CODE_SECONDS
+    assert store.number_of("hash") is None
+    assert isinstance(store.open_for(code, near=False), Needed)
+    number = store.number_of("hash")
+    assert 10 <= int(number) <= 99
+    assert _claim(store, code, near=False) == Needed(int(CODE_SECONDS))
+    assert store.number_of("hash") == number
+
+
+def test_why_a_code_ended_is_kept_only_as_long_as_it_would_have_lived(store, clock):
+    store.stop(store.issue("hash", None, HOME))
+    assert store.why_ended("hash") == "stopped"
+    clock.now += CODE_SECONDS
+    assert store.why_ended("hash") is None
+
+
+def test_a_wrong_and_a_right_number_at_once_get_one_try_between_them(store, monkeypatch):
+    code = store.issue("hash", None, HOME)
+    store.open_for(code, near=False)
+    number = store.number_of("hash")
+    both = threading.Barrier(2)
+    compare = secrets.compare_digest
+
+    def meet(a, b):
+        # Lets two comparisons overlap, should the store allow two.
+        with contextlib.suppress(threading.BrokenBarrierError):
+            both.wait(timeout=0.2)
+        return compare(a, b)
+
+    monkeypatch.setattr(codes.secrets, "compare_digest", meet)
+    with ThreadPoolExecutor(2) as pool:
+        got = list(pool.map(lambda match: _claim(store, code, match, near=False), [number, "x"]))
+    assert len([answer for answer in got if answer is not None]) == 1
