@@ -523,8 +523,9 @@
     return { node: node, row: node.getAttribute('data-row'), line: group.getAttribute('data-key') + ':' + Math.ceil(before / across()) };
   }
 
-  /* The posters in sight, to hold the page still while what stands over them changes: the open
-     title first, its poster and tray counting as one, then what is nearest the middle. */
+  /* The posters in sight, to hold the page still while what stands over them changes: what is
+     nearest the middle first, the open title's poster and tray counting as one. That title is
+     *mine*, the one being looked at, while more than half of it is in sight. */
   function inSight(box) {
     if (!box.scrollTop) return [];
     var view = box.getBoundingClientRect();
@@ -534,21 +535,25 @@
       var r = n.getBoundingClientRect();
       var open = !!tray && n.getAttribute('data-row') === tray.getAttribute('data-row');
       var end = open ? tray.getBoundingClientRect().bottom : r.bottom;
-      return { key: n.getAttribute('data-row'), group: n.parentNode.getAttribute('data-key'), y: r.top, open: open,
-        seen: end > view.top && r.top < view.bottom, far: open ? -1 : Math.max(0, r.top - middle, middle - end) };
+      var shown = Math.min(end, view.bottom) - Math.max(r.top, view.top);
+      return { key: n.getAttribute('data-row'), group: n.parentNode.getAttribute('data-key'), y: r.top,
+        mine: open && shown > (end - r.top) / 2,
+        seen: shown > 0, far: Math.max(0, r.top - middle, middle - end) - (open ? 0.5 : 0) };
     }).filter(function (n) { return n.seen; }).sort(function (a, b) { return a.far - b.far; });
   }
 
-  /* The open title is followed to another group; any other that leaves its own is not. */
+  /* The title being looked at is followed to another group; else what is held is the first that
+     has kept its own. */
   function stay(box, seen) {
-    for (var i = 0; i < seen.length; i++) {
-      var now = titleOf(box, seen[i].key);
-      if (now && (seen[i].open || now.parentNode.getAttribute('data-key') === seen[i].group)) {
-        var by = now.getBoundingClientRect().top - seen[i].y;
-        if (by) box.scrollTop += by;
-        return;
-      }
-    }
+    var moved = function (n) {
+      var now = titleOf(box, n.key);
+      return !!now && now.parentNode.getAttribute('data-key') !== n.group;
+    };
+    var held = seen.filter(function (n) { return n.mine && moved(n); })[0] ||
+      seen.filter(function (n) { return titleOf(box, n.key) && !moved(n); })[0];
+    if (!held) return;
+    var by = titleOf(box, held.key).getBoundingClientRect().top - held.y;
+    if (by) box.scrollTop += by;
   }
 
   /* Brings an opened tray into sight, as far as that is needed, its poster staying in it. */

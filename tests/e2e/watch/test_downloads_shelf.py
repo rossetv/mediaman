@@ -466,6 +466,50 @@ def test_what_is_open_scrolled_to_and_focused_stays_as_news_comes_in(
         capture.close(page)
 
 
+# The poster at the panel's middle, the first of its line.
+_MIDDLE = """() => {
+  const box = document.querySelector('.dlp .dl-main').getBoundingClientRect();
+  const middle = (box.top + box.bottom) / 2;
+  const far = n => {
+    const r = n.getBoundingClientRect();
+    return Math.max(0, r.top - middle, middle - r.bottom);
+  };
+  return [...document.querySelectorAll('.dlp .sh')].sort((a, b) => far(a) - far(b))[0].dataset.row;
+}"""
+
+
+@pytest.mark.parametrize("edge", ["top", "foot"])
+def test_an_open_title_nearly_out_of_sight_does_not_take_the_page_with_it(
+    browser: Any, watch_state: WatchApp, edge: str
+) -> None:
+    rows = shelf(30)
+    page, feed = _open(browser, watch_state, rows, "390")
+    key = "movie-514"
+    try:
+        _poster(page, key).click()
+        expect(_tray(page, key)).to_be_visible()
+        capture.settle(page)
+        half = page.locator(".dlp .dl-main").bounding_box()["height"] / 2
+        # A little of its tray left at the panel's top, or of its poster at the foot.
+        if edge == "top":
+            _scroll_to(page, key, "tray", round(20 - half))
+        else:
+            _scroll_to(page, key, "poster", round(half - 40))
+        read = page.evaluate(_MIDDLE)
+        was = _poster(page, read).bounding_box()
+
+        started = {**rows[13], "state": "downloading", "percent": 5, "left": 720, "press": "stop"}
+        feed.rows = [*rows[:13], started, *rows[14:]]
+        _read(page)
+        come = page.locator(f'.dlp [data-key="come"] > .tr[data-row="{key}"]')
+        expect(come).to_have_count(1, timeout=_READ)
+        capture.settle(page)
+
+        assert _poster(page, read).bounding_box()["y"] == pytest.approx(was["y"], abs=2)
+    finally:
+        capture.close(page)
+
+
 def test_a_double_tap_on_a_later_line_presses_nothing_in_the_tray_it_brings(
     browser: Any, watch_state: WatchApp
 ) -> None:
