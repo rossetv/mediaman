@@ -51,7 +51,7 @@ _PRUNE_EVERY_SECONDS = 3600.0
 # A planned scan's section is found when it is sent; until then it is stored as this.
 _UNKNOWN_SECTION = ""
 
-_PLEX_ERRORS = (PlexApiException, http_requests.RequestException, SSRFRefused, OSError)
+PLEX_ERRORS = (PlexApiException, http_requests.RequestException, SSRFRefused, OSError)
 
 PlexFor = Callable[[sqlite3.Connection], "PlexClient | None"]
 
@@ -60,10 +60,13 @@ class Section(NamedTuple):
     id: str
     locations: tuple[str, ...]
     refreshing: bool
+    #: "movie" or "show" for a library an import can land in.
+    type: str = ""
 
 
 def read_sections(plex: Any) -> dict[str, Section]:
-    """Every library Plex has now, with the folders it holds and whether it is refreshing."""
+    """Every library Plex has now, with the folders it holds, whether it is refreshing and its
+    type."""
     root = plex.server.query("/library/sections")
     found: dict[str, Section] = {}
     if root is None:
@@ -75,7 +78,8 @@ def read_sections(plex: Any) -> dict[str, Section]:
         locations = tuple(
             posixpath.normpath(path) for loc in node.iter("Location") if (path := loc.get("path"))
         )
-        found[key] = Section(key, locations, node.get("refreshing") == "1")
+        refreshing = node.get("refreshing") == "1"
+        found[key] = Section(key, locations, refreshing, node.get("type") or "")
     return found
 
 
@@ -194,7 +198,7 @@ class PlexScanner:
                 if plex is None:
                     return False
                 sections = read_sections(plex)
-            except _PLEX_ERRORS as exc:
+            except PLEX_ERRORS as exc:
                 logger.warning("plex scan not sent: %s", type(exc).__name__)
                 self._last_sent = now
                 return False
@@ -243,7 +247,7 @@ class PlexScanner:
     ) -> bool:
         try:
             plex.server.query(f"/library/sections/{section_id}/refresh?path={quote_plus(folder)}")
-        except _PLEX_ERRORS as exc:
+        except PLEX_ERRORS as exc:
             attempts = self._attempts.get(scan_id, 0) + 1
             logger.warning(
                 "plex scan of section %s failed (try %d): %s",

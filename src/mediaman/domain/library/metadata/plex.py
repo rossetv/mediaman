@@ -19,7 +19,7 @@ from urllib.parse import urlencode
 import defusedxml
 import defusedxml.ElementTree as ET
 import requests as http_requests
-from plexapi.exceptions import NotFound, PlexApiException
+from plexapi.exceptions import BadRequest, NotFound, PlexApiException
 from plexapi.server import PlexServer
 
 # Replace the stdlib XML modules with their defusedxml shims so any
@@ -580,6 +580,28 @@ class PlexClient:
         self.server.query(  # type: ignore[no-untyped-call]  # rationale: plexapi has no stubs
             f"/library/metadata/{int(key)}/match?{asked}", method=self._safe_session.put
         )
+
+    def items_of_file(self, library_id: str, path: str, *, shows: bool) -> list[tuple[str, str]]:
+        """The key and the guid of each film, or episode, of a library that has the file *path*."""
+        # Plex lists every item whose path contains it.
+        listed = self._listing(library_id, {"type": 4 if shows else 1, "file": path})
+        return [
+            (key, item.get("guid") or "")
+            for item in listed
+            if (key := item.get("ratingKey"))
+            and any(part.get("file") == path for part in item.iter("Part"))
+        ]
+
+    def ask_for_credits(self, key: str) -> None:
+        """Have Plex look for the credits of the film or episode *key*, unless it has them."""
+        try:
+            self.server.query(  # type: ignore[no-untyped-call]  # rationale: plexapi has no stubs
+                f"/library/metadata/{int(key)}/credits?force=0", method=self._safe_session.put
+            )
+        except BadRequest as exc:
+            # Plex answers 202 once the work is queued, which plexapi takes for an error.
+            if not str(exc).startswith("(202)"):
+                raise
 
     def _ask(self, path: str) -> Any:
         found = self.server.query(path)  # type: ignore[no-untyped-call]  # rationale: plexapi has no stubs

@@ -33,6 +33,7 @@ ENGINE_TABLES = {
     "engine_blocklist",
     "engine_wanted_attempts",
     "engine_plex_scans",
+    "engine_plex_credits",
     "engine_events",
     "engine_meta",
 }

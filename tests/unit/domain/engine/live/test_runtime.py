@@ -1057,6 +1057,29 @@ def test_files_are_judged_again_soon_after_something_that_judges_them_changed(
     assert looks == ["whose", "language"]
 
 
+def test_a_file_an_import_put_in_the_library_is_asked_of_plex_in_a_later_round(
+    conn, monkeypatch, tmp_path, stopped
+):
+    importers = []
+    real = runtime.ImportWorkers
+    monkeypatch.setattr(
+        runtime, "ImportWorkers", lambda importer: (importers.append(importer), real(importer))[1]
+    )
+    monkeypatch.setattr(Ticker, "start", lambda self: None)
+    world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
+    world.runtime.start()
+    ask = world.runtime.ticker._due["plex-credits"][0].fn
+
+    importers[0]._note_credits("/films/Example Film/film.mkv")
+    ask()
+    assert world.plex_asked == []
+
+    world.runtime._clock = lambda: NOW + timedelta(minutes=3)
+    ask()
+    assert len(world.plex_asked) == 1
+
+
 def test_refusals_are_lifted_before_the_searches_are_queued(conn, monkeypatch, tmp_path, stopped):
     did = []
     monkeypatch.setattr(failures, "lift_refusals", lambda *_a: did.append("lifted"))

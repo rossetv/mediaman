@@ -1554,18 +1554,33 @@ def test_a_download_that_failed_part_way_through_its_import_has_its_open_step_cl
     assert _steps(conn, gid) == ["failed"] and not target.exists()
 
 
-def test_a_scan_request_that_fails_on_the_database_leaves_the_import_recorded(conn, lib, show):
+@pytest.mark.parametrize("request_", ["request_scan", "note_credits"])
+def test_a_request_to_plex_that_fails_on_the_database_leaves_the_import_recorded(
+    conn, lib, show, request_
+):
     _, job = lib
     _, eps = show
     _video(job / f"{RELEASE}.mkv")
     gid = _grab(conn, [eps[0]])
 
-    def locked(_folder):
+    def locked(_path):
         raise sqlite3.OperationalError("database is locked")
 
-    result = _importer(conn, request_scan=locked).import_job(_job(), str(job))
+    result = _importer(conn, **{request_: locked}).import_job(_job(), str(job))
     assert result.result is Result.IMPORTED
     assert _steps(conn, gid) == ["done"]
+
+
+def test_an_import_hands_over_its_new_file_for_its_credits(conn, lib, show):
+    root, job = lib
+    _, eps = show
+    _video(job / f"{RELEASE}.mkv", b"new video")
+    _grab(conn, [eps[0]])
+    noted: list[str] = []
+    result = _importer(conn, note_credits=noted.append).import_job(_job(), str(job))
+    assert result.result is Result.IMPORTED
+    assert [Path(file).read_bytes() for file in noted] == [b"new video"]
+    assert Path(noted[0]).parent == root / "Example Show" / "Season 1"
 
 
 # --- the whole of what was asked for ---

@@ -654,6 +654,7 @@ class Importer:
         connect: Callable[[], sqlite3.Connection],
         *,
         request_scan: Callable[[str], Any] | None = None,
+        note_credits: Callable[[str], Any] | None = None,
         clock: Callable[[], str] = now_iso,
         next_release: failures.NextRelease | None = None,
         read: RuntimeReader = read_runtime,
@@ -670,6 +671,7 @@ class Importer:
         self._connect = connect
         self._next_release = next_release
         self._request_scan = request_scan
+        self._note_credits = note_credits
         self._clock = clock
         self._read = read
         self._move = move
@@ -1465,7 +1467,8 @@ class Importer:
                 self._settle_aside(conn, aside)
 
     def _announce(self, conn: sqlite3.Connection, title: _Title, target: str) -> None:
-        """Have the library sync read the title again and Plex scan the new file's folder."""
+        """Have the library sync read the title again, and Plex scan the new file's folder and
+        look for its credits."""
         self._mark_for_reread(conn, title)
         if self._request_scan is not None:
             try:
@@ -1473,6 +1476,12 @@ class Importer:
             except sqlite3.Error as exc:
                 # The file is recorded already; Plex finds it at its next scan.
                 logger.warning("plex scan of %s not planned: %s", target, exc)
+        if self._note_credits is not None:
+            try:
+                self._note_credits(target)
+            except sqlite3.Error as exc:
+                # The file is recorded already; Plex looks for its credits at night.
+                logger.warning("plex credits of %s not noted: %s", target, exc)
 
     def _mark_for_reread(self, conn: sqlite3.Connection, title: _Title) -> None:
         """Have mediaman's own library sync read the title again: Plex dates no change when a
