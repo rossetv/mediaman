@@ -552,6 +552,12 @@ CREATE TABLE IF NOT EXISTS engine_plex_scans (
 );
 CREATE INDEX IF NOT EXISTS idx_engine_plex_scans_state ON engine_plex_scans(state);
 
+-- A file just imported whose credits Plex is still to be asked for, by its path as Plex names it.
+CREATE TABLE IF NOT EXISTS engine_plex_credits (
+    file TEXT PRIMARY KEY,
+    noted_at TEXT NOT NULL
+);
+
 -- What happened to each download, one row per change worth showing, written in the
 -- transaction of the change. id is the sequence number readers resume from: AUTOINCREMENT
 -- never reuses one, even after old rows are pruned. A row stands alone (no foreign keys):

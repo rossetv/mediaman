@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import io
 import tracemalloc
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import defusedxml.ElementTree as ET
 import pytest
 import requests as http_requests
+from plexapi.exceptions import PlexApiException
 from plexapi.library import Library
 
 from mediaman.domain.library.metadata import _plex_session as plex_session
@@ -531,6 +533,69 @@ class TestPlexClientUrlValidation:
         assert isinstance(captured["session"], _SafePlexSession)
         # PlexClient holds a reference too, for visibility from tests.
         assert client._safe_session is captured["session"]
+
+
+class TestCreditsOfAFile:
+    """What asking for a file's credits takes, through plexapi's own reading of the answers."""
+
+    FILE = "/media/tv/Example Show/Season 1/Example & Show.mkv"
+
+    @pytest.fixture
+    def plex(self, monkeypatch):
+        """A client, the answer Plex gives it next, and what it asked of Plex."""
+        state = SimpleNamespace(status=200, body="<MediaContainer/>", asked=[])
+
+        def request(_session, method, url, **_kwargs):
+            state.asked.append((method.upper(), urlsplit(url)))
+            response = http_requests.Response()
+            response.status_code, response.url = state.status, url
+            response.raw = io.BytesIO(state.body.encode())
+            return response
+
+        monkeypatch.setattr(http_requests.Session, "request", request)
+        state.client = PlexClient("http://plex:32400", "test-token")
+        state.asked.clear()
+        return state
+
+    @pytest.mark.parametrize(("shows", "kind"), [(True, "4"), (False, "1")])
+    def test_only_the_items_of_that_very_file_are_given(self, plex, shows, kind):
+        def video(key, guid, file):
+            return (
+                f'<Video ratingKey="{key}"{guid}><Media><Part file="/media/other.mkv"/></Media>'
+                f'<Media><Part file="{file}"/></Media></Video>'
+            )
+
+        file = self.FILE.replace("&", "&amp;")
+        plex.body = (
+            "<MediaContainer>"
+            + video("1", ' guid="plex://episode/a"', file)
+            + video("2", ' guid="plex://episode/b"', file + ".old.mkv")
+            + video("3", "", file)
+            + "</MediaContainer>"
+        )
+
+        items = plex.client.items_of_file("2", self.FILE, shows=shows)
+
+        assert items == [("1", "plex://episode/a"), ("3", "")]
+        [(method, url)] = plex.asked
+        assert (method, url.path) == ("GET", "/library/sections/2/all")
+        assert parse_qs(url.query) == {"type": [kind], "file": [self.FILE]}
+
+    def test_the_credits_are_asked_for_and_plexs_accepted_is_no_error(self, plex):
+        plex.status, plex.body = 202, ""
+
+        plex.client.ask_for_credits("77")
+
+        [(method, url)] = plex.asked
+        assert (method, url.path) == ("PUT", "/library/metadata/77/credits")
+        assert parse_qs(url.query) == {"force": ["0"]}
+
+    @pytest.mark.parametrize("status", [400, 404])
+    def test_a_refusal_to_look_for_the_credits_is_raised(self, plex, status):
+        plex.status, plex.body = status, "(202)"
+
+        with pytest.raises(PlexApiException, match=rf"^\({status}\)"):
+            plex.client.ask_for_credits("77")
 
 
 class TestSafePlexSession:

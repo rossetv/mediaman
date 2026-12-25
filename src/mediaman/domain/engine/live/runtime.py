@@ -36,7 +36,7 @@ from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import Grabber
-from mediaman.domain.engine.importing import cleanup
+from mediaman.domain.engine.importing import cleanup, plex_credits
 from mediaman.domain.engine.importing.plex_scan import PlexScanner
 from mediaman.domain.engine.importing.run import Importer, mark_root
 from mediaman.domain.engine.importing.watcher import Watcher
@@ -81,6 +81,7 @@ QUEUE_EVERY_S = 300.0
 REFRESH_EVERY_S = 300.0
 SETTINGS_EVERY_S = 300.0
 LIBRARIES_EVERY_S = 300.0
+CREDITS_EVERY_S = 60.0
 PRUNE_EVERY_S = 3600.0
 #: The anime list fetches itself only when a week old, so a daily ask is enough.
 ANIME_LIST_EVERY_S = 86400.0
@@ -233,14 +234,18 @@ class Runtime:
                 " until one is"
             )
         mapper, categories = SavedPaths(saved), SavedCategories(saved)
+        to_plex = plex_paths.ToPlex(self._connect)
         scanner = PlexScanner(
             self._connect,
             lambda c: build_plex_from_db(c, self._secret_key),
-            to_plex=plex_paths.ToPlex(self._connect),
+            to_plex=to_plex,
         )
         importer = Importer(
             self._connect,
             request_scan=scanner.request,
+            note_credits=lambda file: plex_credits.note(
+                self._connect(), to_plex, file, self._clock()
+            ),
             next_release=self._retry_soon,
             renamed_alike=lambda job: (
                 None if (client := client_for()) is None else client.renamed_alike(job)
@@ -418,6 +423,11 @@ class Runtime:
         def show_asked() -> None:
             show_what_was_asked_for(self._connect(), self._clock())
 
+        def ask_for_credits() -> None:
+            plex_credits.ask_due(
+                self._connect(), lambda c: build_plex_from_db(c, self._secret_key), self._clock()
+            )
+
         # At the start and after a file is marked, by whoever; before what queues, for its search.
         tk.register("lift-refusals", QUEUE_EVERY_S, lift)
         # Queueing runs before the search tick: jobs run in the order they are registered.
@@ -431,6 +441,7 @@ class Runtime:
         tk.register("prune-events", PRUNE_EVERY_S, prune)
         tk.register("judge-again", SEARCH_EVERY_S, judge_again)
         tk.register("show-asked", SEARCH_EVERY_S, show_asked)
+        tk.register("plex-credits", CREDITS_EVERY_S, ask_for_credits)
         tk.register("settings", SETTINGS_EVERY_S, reload_indexers)
         tk.register("nzbget", SETTINGS_EVERY_S, lambda: nzbget_right.look(self._secret_key))
 
