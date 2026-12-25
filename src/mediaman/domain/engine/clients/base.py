@@ -87,6 +87,9 @@ class DownloadJob:
     client_paused: bool = False
     #: Downloaded, and being checked, repaired or unpacked. Queue only.
     finishing: bool = False
+    #: Which part of that it is at, and how far in percent; "" and None where not known. Queue only.
+    step: str = ""
+    step_percent: int | None = None
     #: Removing the job makes the client delete the folder it wrote the job into, files and
     #: all. History only.
     removal_deletes_files: bool = False

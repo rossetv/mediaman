@@ -135,6 +135,8 @@ class RuntimeParts:
     categories: Mapping[str, str] = field(default_factory=lambda: DEFAULT_CATEGORIES)
     reload_indexers: Callable[[], None] = _nothing
     reread_tmdb: Callable[[], None] = _nothing
+    #: The bytes done and in all of the copy an import of a tracking id waits for.
+    copying: Callable[[str], tuple[int, int] | None] = lambda _tracking_id: None
     #: The indexers' failures, rests and counts, as the searches keep them.
     indexer_status: IndexerStatusService = field(
         default_factory=lambda: IndexerStatusService(DbStatusStore())
@@ -309,6 +311,7 @@ class Runtime:
             mapper=mapper,
             slots=slots,
             categories=categories,
+            copying=workers.copying,
             reload_indexers=reload_indexers,
             indexer_status=status,
             reread_tmdb=lambda: self._read_tmdb(self._connect()),

@@ -223,26 +223,35 @@ def _tracking_id(item: dict[str, object]) -> str | None:
     return None
 
 
-# A group's ``Status`` once it is downloaded and NZBGet is still working on it.
-_FINISHING = frozenset(
-    {
-        "PP_QUEUED",
-        "LOADING_PARS",
-        "VERIFYING_SOURCES",
-        "REPAIRING",
-        "VERIFYING_REPAIRED",
-        "RENAMING",
-        "UNPACKING",
-        "MOVING",
-        "POST_UNPACK_RENAMING",
-        "POST_DOWNLOAD_RENAMING",
-        "EXECUTING_SCRIPT",
-        "PP_FINISHED",
-        # Its own scripts run first.
-        "QS_QUEUED",
-        "QS_EXECUTING",
-    }
-)
+# A group's ``Status`` once it is downloaded and NZBGet is still working on it, and the step of the
+# work each is.
+_STEPS = {
+    # Its own scripts run first.
+    **dict.fromkeys(("PP_QUEUED", "QS_QUEUED", "QS_EXECUTING"), "queued"),
+    **dict.fromkeys(
+        (
+            "RENAMING",
+            "POST_DOWNLOAD_RENAMING",
+            "LOADING_PARS",
+            "VERIFYING_SOURCES",
+            "VERIFYING_REPAIRED",
+        ),
+        "checking",
+    ),
+    "REPAIRING": "repairing",
+    "UNPACKING": "unpacking",
+    **dict.fromkeys(
+        ("MOVING", "POST_UNPACK_RENAMING", "EXECUTING_SCRIPT", "PP_FINISHED"), "finishing"
+    ),
+}
+# The steps NZBGet says how far it is in.
+_TIMED = frozenset({"checking", "repairing", "unpacking"})
+
+
+def _step_percent(group: Mapping[str, object], step: str) -> int | None:
+    # Per thousand; NZBGet says 0 both at a step's start and where it cannot tell.
+    done = _count(group.get("PostStageProgress")) if step in _TIMED else 0
+    return min(done // 10, 100) if done > 0 else None
 
 
 def _past_repair(group: Mapping[str, object]) -> bool:
@@ -395,6 +404,7 @@ class NzbgetClient:
                 remaining -= paused
                 idle = not g.get("ActiveDownloads") and remaining != 0
                 job_status = JobStatus.QUEUED if idle else JobStatus.DOWNLOADING
+            step = _STEPS.get(str(g.get("Status")), "")
             jobs.append(
                 DownloadJob(
                     client_id=str(g.get("NZBID")),
@@ -406,7 +416,9 @@ class NzbgetClient:
                     remaining_bytes=remaining,
                     in_history=False,
                     client_paused=globally_paused,
-                    finishing=g.get("Status") in _FINISHING,
+                    finishing=bool(step),
+                    step=step,
+                    step_percent=_step_percent(g, step),
                     message="deleted HEALTH" if job_status is JobStatus.FAILED else "",
                     nothing_downloaded=g.get("SuccessArticles") == 0,
                     articles_got=_count(g.get("SuccessArticles")),

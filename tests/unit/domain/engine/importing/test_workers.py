@@ -278,6 +278,9 @@ def test_a_rename_onto_a_disk_is_not_held_up_by_a_copy_onto_it(connect, library,
         near = workers.hand_over(_job("trk-near"), str(library["trk-near"][1]))
         assert near.result(_WAIT).result is Result.IMPORTED
         assert not far.done() and _grab_steps(connect, far_grab) == ["transferring"]
+        # The file's own size stands in until its copy reports.
+        assert workers.copying("trk-far") == (0, 5000)
+        assert workers.copying("trk-near") is None
         copier.gate.set()
         assert far.result(_WAIT).result is Result.IMPORTED
         assert _grab_steps(connect, far_grab) == ["done"]
@@ -306,6 +309,7 @@ def test_stop_ends_a_running_copy_and_a_restart_finishes_it(connect, library, tm
     stopper.join(_WAIT)
     assert not stopper.is_alive()
     assert far.cancelled()
+    assert workers.copying("trk-far") is None and not workers._copies
     assert _placed(tmp_path) == ([], [])
     assert _grab_steps(connect, far_grab) == ["transferring"]
 
@@ -337,6 +341,31 @@ def test_a_copy_that_fails_holds_the_grab_and_is_not_tried_again(connect, librar
         assert _grab_steps(connect, far_grab) == ["failed"]
         assert len(given) == 1
     finally:
+        workers.stop()
+
+
+def test_how_far_a_copy_is_can_be_asked_until_it_has_ended_in_failure_too(connect, library):
+    reported, gate = threading.Event(), threading.Event()
+
+    def fails_part_way(src, dest, *, keep_source, progress, aside):
+        progress(2000, 5000)
+        reported.set()
+        assert gate.wait(_WAIT)
+        return Failed(Failure.NO_ROOM, "full")
+
+    workers = _real_workers(connect, fails_part_way)
+    workers.start()
+    try:
+        far = workers.hand_over(_job("trk-far"), str(library["trk-far"][1]))
+        assert reported.wait(_WAIT)
+        # The disk's worker takes the next import only once it has queued this one's copy.
+        workers.hand_over(_job("trk-near"), str(library["trk-near"][1])).result(_WAIT)
+        assert workers.copying("trk-far") == (2000, 5000)
+        gate.set()
+        assert far.result(_WAIT).result is Result.HELD
+        assert workers.copying("trk-far") is None and not workers._copies
+    finally:
+        gate.set()
         workers.stop()
 
 

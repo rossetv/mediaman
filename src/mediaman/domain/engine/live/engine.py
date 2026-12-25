@@ -865,6 +865,7 @@ class LiveEngine:
             job = jobs.get(g["tracking_id"])
             held = episodes[g["id"]]
             status = self._status(g, job)
+            step, step_percent = self._step(g, job, status)
             unit = (g["kind"], g["title_id"])
             away = disk_is_away(g["state"], g["last_error"])
             attention = ""
@@ -878,6 +879,8 @@ class LiveEngine:
                     status=status,
                     finishing=status is QueueStatus.IMPORTING and bool(job and job.finishing),
                     waits=g["id"] in waits,
+                    step=step,
+                    step_percent=step_percent,
                     episodes=tuple(e for e, _ in held),
                     episode_titles=tuple(t for _, t in held),
                     release_name=g["release_title"],
@@ -894,6 +897,21 @@ class LiveEngine:
                 )
             )
         return items
+
+    def _step(
+        self, grab: sqlite3.Row, job: DownloadJob | None, status: QueueStatus
+    ) -> tuple[str, int | None]:
+        """The step an import is at and how far, as ``QueueItem`` has them."""
+        if status is not QueueStatus.IMPORTING:
+            return "", None
+        if job is not None and job.finishing:
+            return job.step, job.step_percent
+        if grab["state"] not in ("completed", "importing"):
+            return "", None
+        copied = self._parts.copying(grab["tracking_id"])
+        if copied is None or copied[1] <= 0:
+            return "adding", None
+        return "adding", min(copied[0] * 100 // copied[1], 100)
 
     def _status(self, grab: sqlite3.Row, job: DownloadJob | None) -> QueueStatus:
         shown = _SHOWN[grab["state"]]

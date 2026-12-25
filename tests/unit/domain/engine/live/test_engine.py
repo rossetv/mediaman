@@ -1035,6 +1035,41 @@ def test_a_download_being_checked_and_unpacked_shows_as_importing(conn, finishin
     assert (item.status, item.asked, item.stoppable) == (status, True, True)
 
 
+@pytest.mark.parametrize(
+    ("grab_state", "finishing", "copied", "told"),
+    [
+        ("downloading", True, None, ("unpacking", 40)),
+        ("completed", False, None, ("adding", None)),
+        ("importing", False, (1_000, 4_000), ("adding", 25)),
+        ("downloading", False, (1_000, 4_000), ("", None)),
+    ],
+)
+def test_an_import_says_which_step_it_is_at(conn, grab_state, finishing, copied, told):
+    movie = _film(conn)
+    grab = state.begin_grab(
+        conn, tracking_id="ref-1", kind="movie", title_id=movie, release_title="x",
+        origin="press", now=_at(3), movie_id=movie, size_bytes=4_000,
+    )  # fmt: skip
+    reached = ["downloading", "completed", "importing"]
+    for passed in reached[: reached.index(grab_state) + 1]:
+        state.set_grab_state(conn, grab, passed, _at(2))
+    job = DownloadJob(
+        "1", "ref-1", "x", JobStatus.DOWNLOADING, "mm-movies", 4_000, 0, False,
+        finishing=finishing, step="unpacking" if finishing else "",
+        step_percent=40 if finishing else None,
+    )  # fmt: skip
+    parts = RuntimeParts(
+        connect=lambda: conn, runner=_Runner(), grabber=None,  # type: ignore[arg-type]
+        watcher=_Watcher(([job], NOW.timestamp())),  # type: ignore[arg-type]
+        client_for=lambda: None, mapper=PathMapper([]), slots={},
+        copying={"ref-1": copied}.get,
+    )  # fmt: skip
+
+    (item,) = LiveEngine(parts, clock=lambda: NOW).queue()
+
+    assert (item.step, item.step_percent) == told
+
+
 @pytest.mark.parametrize("step", ["planned", "transferring"])
 def test_an_import_can_be_stopped_only_while_it_waits(conn, step):
     movie = _film(conn)
