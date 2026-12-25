@@ -523,8 +523,8 @@
     return { node: node, row: node.getAttribute('data-row'), line: group.getAttribute('data-key') + ':' + Math.ceil(before / across()) };
   }
 
-  /* The posters in sight, to hold the page still while what stands over them changes: what is
-     nearest the middle first, the open title's poster and tray counting as one. */
+  /* The posters in sight, to hold the page still while what stands over them changes: the open
+     title first, its poster and tray counting as one, then what is nearest the middle. */
   function inSight(box) {
     if (!box.scrollTop) return [];
     var view = box.getBoundingClientRect();
@@ -535,7 +535,7 @@
       var open = !!tray && n.getAttribute('data-row') === tray.getAttribute('data-row');
       var end = open ? tray.getBoundingClientRect().bottom : r.bottom;
       return { key: n.getAttribute('data-row'), group: n.parentNode.getAttribute('data-key'), y: r.top, open: open,
-        seen: end > view.top && r.top < view.bottom, far: Math.max(0, r.top - middle, middle - end) - (open ? 0.5 : 0) };
+        seen: end > view.top && r.top < view.bottom, far: open ? -1 : Math.max(0, r.top - middle, middle - end) };
     }).filter(function (n) { return n.seen; }).sort(function (a, b) { return a.far - b.far; });
   }
 

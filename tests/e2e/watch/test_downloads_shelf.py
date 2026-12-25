@@ -403,20 +403,27 @@ def test_the_tray_opens_under_the_pressed_posters_line_and_can_be_seen_whole(
         capture.close(page)
 
 
-def _scroll_to(page: Any, key: str, from_middle: int) -> None:
-    """Scroll the panel so that *key*'s poster starts *from_middle* pixels below its middle."""
+def _scroll_to(page: Any, key: str, edge: str, from_middle: int) -> None:
+    """Scroll the panel until the *edge* of *key*'s poster or tray (*edge* is "poster" or "tray":
+    the poster's top, the tray's bottom) is *from_middle* pixels below the panel's middle."""
     page.evaluate(
-        "([key, by]) => { const main = document.querySelector('.dlp .dl-main');"
+        "([key, edge, by]) => { const main = document.querySelector('.dlp .dl-main');"
         " const box = main.getBoundingClientRect();"
-        " const tile = main.querySelector('.sh[data-row=\"' + key + '\"]');"
-        " main.scrollTop += tile.getBoundingClientRect().top - (box.top + box.bottom) / 2 - by; }",
-        [key, from_middle],
+        " const of = s => main.querySelector(s + '[data-row=\"' + key + '\"]').getBoundingClientRect();"
+        " const at = edge === 'tray' ? of('.tr').bottom : of('.sh').top;"
+        " main.scrollTop += at - (box.top + box.bottom) / 2 - by; }",
+        [key, edge, from_middle],
     )
     capture.settle(page)
 
 
+# Where the open title stands as its news comes in: across the panel's middle, or wholly above it,
+# so that other posters are nearer the middle.
+@pytest.mark.parametrize(
+    ("edge", "from_middle"), [("poster", -100), ("tray", -20)], ids=["at-the-middle", "above-it"]
+)
 def test_what_is_open_scrolled_to_and_focused_stays_as_news_comes_in(
-    browser: Any, watch_state: WatchApp
+    browser: Any, watch_state: WatchApp, edge: str, from_middle: int
 ) -> None:
     rows = shelf(16)
     page, feed = _open(browser, watch_state, rows, "390")
@@ -426,7 +433,7 @@ def test_what_is_open_scrolled_to_and_focused_stays_as_news_comes_in(
         stop = _tray(page, key).get_by_role("button", name="Stop looking")
         expect(stop).to_be_visible()
         capture.settle(page)
-        _scroll_to(page, key, -100)
+        _scroll_to(page, key, edge, from_middle)
         stop.focus()
         stood = _tray(page, key).element_handle()
         was = _poster(page, key).bounding_box()
@@ -452,7 +459,9 @@ def test_what_is_open_scrolled_to_and_focused_stays_as_news_comes_in(
         capture.settle(page)
 
         expect(_poster(page, key)).to_be_in_viewport()
-        expect(come.get_by_role("button", name="Stop", exact=True)).to_be_focused()
+        stop = come.get_by_role("button", name="Stop", exact=True)
+        expect(stop).to_be_focused()
+        expect(stop).to_be_in_viewport(ratio=_WHOLE)
     finally:
         capture.close(page)
 
@@ -468,7 +477,7 @@ def test_a_double_tap_on_a_later_line_presses_nothing_in_the_tray_it_brings(
         _poster(page, first).tap()
         expect(_tray(page, first)).to_be_visible()
         capture.settle(page)
-        _scroll_to(page, later, -150)
+        _scroll_to(page, later, "poster", -150)
         box = _poster(page, later).bounding_box()
         where = (box["x"] + box["width"] / 2, box["y"] + box["height"] * 0.75)
         # From here the page's time passes only as the test moves it on, however slow the machine.
