@@ -1,6 +1,7 @@
 /**
  * Pair a TV: the six numbers the TV shows, typed or from its QR code, then the TV's name.
  * A code from a QR code is only filled in; the person agrees to it.
+ * Where the server says the TV is on another network, the number the TV shows is asked for too.
  *
  * Requires: core/api.js (MM.api), core/dom.js (MM.dom), ui-feedback.js (UIFeedback).
  */
@@ -10,6 +11,8 @@
   var LATER = 'Something went wrong. Try again.';
   var WHY = {
     wrong_code: 'That code isn’t right, or it has run out. Type the one on the TV now.',
+    wrong_match: 'That wasn’t the number, so nothing was paired. The TV shows a new code: type it to try again.',
+    ran_out: 'The code ran out, so nothing was paired. The TV shows a new one: type it to try again.',
     too_many_tries: 'Too many wrong codes. Wait five minutes, then use a new code.',
     too_many_tvs: 'You have as many TVs as you can. Unpair one in your Profile, then try again.',
   };
@@ -33,6 +36,17 @@
   var others = [];
   var touched = false;
   var fromQr = false;
+  var matching = document.getElementById('pair-match-form');
+  var matchBoxes = document.getElementById('pair-match-boxes');
+  var match = document.getElementById('pair-match');
+  var matchWhy = document.getElementById('pair-match-why');
+  var matchGo = document.getElementById('pair-match-go');
+  var stopped = document.getElementById('pair-stopped');
+  var farCode = '';
+  var ranOut = null;
+  // A link's code is being asked about; `asks` tells a late answer about an earlier link from this one's.
+  var opening = false;
+  var asks = 0;
 
   // Refused for a password the person must change first: the answer names that page.
   function sentAway(err) {
@@ -91,8 +105,71 @@
     paint();
   }
 
+  function paintMatch() {
+    [].forEach.call(matchBoxes.querySelectorAll('i'), function (box, n) {
+      box.textContent = match.value.charAt(n);
+      box.classList.toggle('at', n === match.value.length && !match.readOnly);
+    });
+    matchGo.setAttribute('aria-disabled', String(busy || match.value.length < 2));
+  }
+
+  function setSending(on) {
+    busy = match.readOnly = on;
+    if (on) say(matchWhy, 'Pairing…');
+    paintMatch();
+  }
+
+  function leaveMatch() {
+    clearTimeout(ranOut);
+    match.value = farCode = '';
+    matching.hidden = true;
+  }
+
+  function back(text) {
+    leaveMatch();
+    form.hidden = false;
+    refuse(text);
+  }
+
+  function askMatch(typed, seconds) {
+    farCode = typed;
+    form.hidden = true;
+    matching.hidden = false;
+    match.value = '';
+    say(matchWhy, 'You have one try.');
+    paintMatch();
+    match.focus({ preventScroll: true });
+    clearTimeout(ranOut);
+    // Once the number is sent, the answer says what became of the code.
+    ranOut = setTimeout(function () { if (!busy) back(WHY.ran_out); }, seconds * 1000);
+  }
+
+  function setOpening(on) {
+    opening = on;
+    if (on) agree.setAttribute('aria-disabled', 'true');
+    else agree.removeAttribute('aria-disabled');
+  }
+
+  // A link's code: whether the number is needed is the server's to say, before the press.
+  function open(asked) {
+    var mine = ++asks;
+    setOpening(true);
+    MM.api.post('/api/tvs/pair/open', { code: asked }).then(function (data) {
+      if (mine !== asks) return;
+      setOpening(false);
+      if (data.match_needed) askMatch(asked, data.expires_in_s);
+    }, function (err) {
+      if (mine !== asks || sentAway(err)) return;
+      setOpening(false);
+      var kind = err && err.error;
+      if (WHY[kind]) refuse(WHY[kind]);
+      // Not answered: the code stays, and pairing it checks again.
+      else say(why, LATER, true, true);
+    });
+  }
+
   function pair() {
-    if (busy) return;
+    if (busy || opening) return;
     var typed = code.value;
     setBusy(true);
     MM.api.post('/api/tvs/pair', { code: typed }).then(function (data) {
@@ -102,7 +179,9 @@
       if (sentAway(err)) return;
       setBusy(false);
       var kind = err && err.error;
-      if (kind === 'wrong_code' || kind === 'too_many_tries' || kind === 'too_many_tvs') {
+      if (kind === 'match_needed') {
+        askMatch(typed, err.data.expires_in_s);
+      } else if (kind === 'wrong_code' || kind === 'too_many_tries' || kind === 'too_many_tvs') {
         refuse(WHY[kind]);
       } else {
         // The code may still be good: one press sends it again. A phone's number pad has no Go key,
@@ -215,6 +294,35 @@
     if (code.value.length === 6) pair();
   });
 
+  match.addEventListener('input', function () {
+    if (busy) return;
+    match.value = match.value.replace(/\D/g, '').slice(0, 2);
+    paintMatch();
+  });
+  matching.addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (busy || match.value.length < 2) return;
+    setSending(true);
+    MM.api.post('/api/tvs/pair', { code: farCode, match: match.value }).then(function (data) {
+      setSending(false);
+      leaveMatch();
+      paired(data.tv);
+    }, function (err) {
+      if (sentAway(err)) return;
+      setSending(false);
+      var kind = err && err.error;
+      // A code gone at this step ran out, or the TV made another.
+      back(kind === 'wrong_code' ? WHY.ran_out : WHY[kind] || MM.api.messageOf(err, LATER));
+    });
+  });
+  document.getElementById('pair-stop').addEventListener('click', function () {
+    if (busy) return;
+    MM.api.post('/api/tvs/pair/stop', { code: farCode }).catch(sentAway);
+    leaveMatch();
+    stopped.hidden = false;
+    document.getElementById('pair-stopped-ok').focus({ preventScroll: true });
+  });
+
   pills.forEach(function (pill) {
     pill.addEventListener('click', function () {
       name.value = pill.textContent.trim();
@@ -263,10 +371,14 @@
   window.addEventListener('hashchange', function () {
     var asked = fromAddress();
     if (!asked || busy) return;
-    naming.hidden = done.hidden = true;
+    leaveMatch();
+    naming.hidden = done.hidden = stopped.hidden = true;
     form.hidden = false;
     show(asked);
+    open(asked);
   });
 
-  show(fromAddress());
+  var first = fromAddress();
+  show(first);
+  if (first) open(first);
 })();
