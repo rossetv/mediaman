@@ -651,5 +651,10 @@ def test_a_show_says_which_episodes_are_almost_there_which_come_now_and_which_ne
         ["Now", "Season 2, episode 5", "4 min"],
         ["Next", "Season 2, episodes 6 and 7 and 2 more", ""],
     ]
+    # Two packs: what follows the first is counted in episodes.
+    packs = _agenda(
+        _eps(1, "arriving", 1, 2, 3, 4, 5, batch=0) + _eps(2, "arriving", 1, 2, 3, 4, 5, 6, batch=1)
+    )
+    assert packs == [["Now", "Season 1, episodes 1–5 together and 6 more", ""]]
     # A server that tells no batch and no time: the episodes stand on one line.
     assert _agenda(_eps(1, "arriving", 1, 2)) == [["Now", "Episodes 1 and 2", ""]]

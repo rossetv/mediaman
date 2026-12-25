@@ -595,7 +595,11 @@
     }
     var last = groups.filter(function (g) { return STEPS[g[0].step]; });
     var now = groups.filter(function (g) { return !STEPS[g[0].step]; });
-    var more = function (list) { return list.length > 1 ? ' and ' + (list.length - 1) + ' more' : ''; };
+    // The episodes of the groups after the first, which is named.
+    var more = function (list) {
+      var rest = list.slice(1).reduce(function (sum, g) { return sum + g.length; }, 0);
+      return rest ? ' and ' + rest + ' more' : '';
+    };
     var out = [];
     if (last.length) out.push({ key: 'last', label: 'Almost', words: called(last[0], many) + more(last), right: STEPS[last[0][0].step][0] });
     if (now.length) {
