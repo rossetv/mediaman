@@ -1,0 +1,140 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="612" viewBox="0 0 830 612" role="img" aria-label="A player reads segments from mediaman. Every 30 seconds mediaman’s reaper pings each session on Plex and, new, says if it is playing or paused, always with place 0. When a stream ends it says stopped, once, and Plex takes it off Now Playing at once. Plex keeps no resume place, watched mark or history."><style>:root{--page:#ffffff;--edge:#d9dee4;--ink:#1d1d1f;--quiet:#5b6470;--line:#8b95a1;--shade:#1f23280f;--grey-tint:#f7f8fa;--grey-edge:#d9dee4;--grey-ink:#5b6470;--grey-solid:#6e7781;--blue-tint:#e9f3ff;--blue-edge:#0071e3;--blue-ink:#0058b0;--blue-solid:#0071e3;--orange-tint:#fff1e5;--orange-edge:#ffcfa3;--orange-ink:#bc4c00;--orange-solid:#d4622a;--purple-tint:#fbefff;--purple-edge:#e2c5ff;--purple-ink:#8250df;--purple-solid:#8250df;--green-tint:#e6fbeb;--green-edge:#9fe3b0;--green-ink:#1a7f37;--green-solid:#1f883d;--yellow-tint:#fff8d6;--yellow-edge:#ecd47e;--yellow-ink:#7d4e00;--yellow-solid:#bf8700;--pink-tint:#ffeff7;--pink-edge:#ffadda;--pink-ink:#a8388c;--pink-solid:#bf3989;--teal-tint:#d9f5f1;--teal-edge:#8bd6cc;--teal-ink:#0b6660;--teal-solid:#0d857c;--red-tint:#ffebe9;--red-edge:#ffc1bc;--red-ink:#cf222e;--red-solid:#cf222e}@media (prefers-color-scheme:dark){:root{--page:#0d1117;--edge:#30363d;--ink:#f0f3f6;--quiet:#a3adb8;--line:#768390;--shade:#00000000;--grey-tint:#161b22;--grey-edge:#30363d;--grey-ink:#a3adb8;--grey-solid:#656c76;--blue-tint:#12253d;--blue-edge:#409cff;--blue-ink:#79b8ff;--blue-solid:#2f81e0;--orange-tint:#241810;--orange-edge:#70401d;--orange-ink:#ffa657;--orange-solid:#bd561d;--purple-tint:#1d1530;--purple-edge:#4b3480;--purple-ink:#d2a8ff;--purple-solid:#8957e5;--green-tint:#11231a;--green-edge:#245c35;--green-ink:#56d364;--green-solid:#238636;--yellow-tint:#211b0c;--yellow-edge:#5f4a14;--yellow-ink:#e3b341;--yellow-solid:#9e6a03;--pink-tint:#2a1322;--pink-edge:#6e2d53;--pink-ink:#f778ba;--pink-solid:#bf4b8a;--teal-tint:#0b2321;--teal-edge:#1d5a54;--teal-ink:#5fd6c9;--teal-solid:#127a71;--red-tint:#2a1517;--red-edge:#6e2b2e;--red-ink:#f85149;--red-solid:#da3633}}
+.f-title{font:700 22px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-sub{font:500 14px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-head{font:650 15px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-bold{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-text{font:400 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-small{font:400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-label{font:600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-code{font:600 13px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}.f-file{font:500 12px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}
+.c-ink{fill:var(--ink)}.c-quiet{fill:var(--quiet)}.c-white{fill:#fff}.s-ink{stroke:var(--ink)}.s-quiet{stroke:var(--quiet)}.s-white{stroke:#fff}.page,.card{fill:var(--page);stroke:var(--edge)}.shade{fill:var(--shade)}.on-page{fill:var(--page)}
+.tint-grey{fill:var(--grey-tint);stroke:var(--grey-edge)}.c-grey{fill:var(--grey-ink)}.s-grey{stroke:var(--grey-ink)}.solid-grey{fill:var(--grey-solid)}.l-grey{stroke:var(--grey-solid)}.tint-blue{fill:var(--blue-tint);stroke:var(--blue-edge)}.c-blue{fill:var(--blue-ink)}.s-blue{stroke:var(--blue-ink)}.solid-blue{fill:var(--blue-solid)}.l-blue{stroke:var(--blue-solid)}.tint-orange{fill:var(--orange-tint);stroke:var(--orange-edge)}.c-orange{fill:var(--orange-ink)}.s-orange{stroke:var(--orange-ink)}.solid-orange{fill:var(--orange-solid)}.l-orange{stroke:var(--orange-solid)}.tint-purple{fill:var(--purple-tint);stroke:var(--purple-edge)}.c-purple{fill:var(--purple-ink)}.s-purple{stroke:var(--purple-ink)}.solid-purple{fill:var(--purple-solid)}.l-purple{stroke:var(--purple-solid)}.tint-green{fill:var(--green-tint);stroke:var(--green-edge)}.c-green{fill:var(--green-ink)}.s-green{stroke:var(--green-ink)}.solid-green{fill:var(--green-solid)}.l-green{stroke:var(--green-solid)}.tint-yellow{fill:var(--yellow-tint);stroke:var(--yellow-edge)}.c-yellow{fill:var(--yellow-ink)}.s-yellow{stroke:var(--yellow-ink)}.solid-yellow{fill:var(--yellow-solid)}.l-yellow{stroke:var(--yellow-solid)}.tint-pink{fill:var(--pink-tint);stroke:var(--pink-edge)}.c-pink{fill:var(--pink-ink)}.s-pink{stroke:var(--pink-ink)}.solid-pink{fill:var(--pink-solid)}.l-pink{stroke:var(--pink-solid)}.tint-teal{fill:var(--teal-tint);stroke:var(--teal-edge)}.c-teal{fill:var(--teal-ink)}.s-teal{stroke:var(--teal-ink)}.solid-teal{fill:var(--teal-solid)}.l-teal{stroke:var(--teal-solid)}.tint-red{fill:var(--red-tint);stroke:var(--red-edge)}.c-red{fill:var(--red-ink)}.s-red{stroke:var(--red-ink)}.solid-red{fill:var(--red-solid)}.l-red{stroke:var(--red-solid)}
+.marked{stroke:var(--blue-solid);stroke-width:1.5}.icon{fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.line{fill:none;stroke:var(--line);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.dash{stroke-dasharray:5 4}.hot{fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}.ring{fill:none;stroke-width:2.2}.halo{opacity:.2}.play{opacity:0;animation:8.5s linear infinite}
+@keyframes k0{0%,5.88%{opacity:0;stroke-dashoffset:110}6.12%{opacity:1;stroke-dashoffset:110}10%,13.53%{opacity:1;stroke-dashoffset:0}17.06%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k1{0%,5.88%{transform:translate(184px,182px);opacity:0}6.24%{transform:translate(184px,182px);opacity:1}10%{transform:translate(294px,182px);opacity:1}12.35%,100%{transform:translate(294px,182px);opacity:0}}@keyframes k2{0%,10%{opacity:0}12.35%,14.71%{opacity:1}17.06%,100%{opacity:0}}@keyframes k3{0%,13.53%{opacity:0;stroke-dashoffset:140}13.76%{opacity:1;stroke-dashoffset:140}17.65%,21.18%{opacity:1;stroke-dashoffset:0}24.71%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k4{0%,13.53%{transform:translate(506px,124px);opacity:0}13.88%{transform:translate(506px,124px);opacity:1}17.65%{transform:translate(646px,124px);opacity:1}20%,100%{transform:translate(646px,124px);opacity:0}}@keyframes k5{0%,17.65%{opacity:0;stroke-dashoffset:140}17.88%{opacity:1;stroke-dashoffset:140}22.94%,26.47%{opacity:1;stroke-dashoffset:0}30%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k6{0%,17.65%{transform:translate(506px,192px);opacity:0}18%{transform:translate(506px,192px);opacity:1}22.94%{transform:translate(646px,192px);opacity:1}25.29%,100%{transform:translate(646px,192px);opacity:0}}@keyframes k7{0%,22.94%{opacity:0}25.29%,34.71%{opacity:1}37.06%,100%{opacity:0}}@keyframes k8{0%,38.24%{opacity:0}40.59%,42.94%{opacity:1}45.29%,100%{opacity:0}}@keyframes k9{0%,41.76%{opacity:0;stroke-dashoffset:140}42%{opacity:1;stroke-dashoffset:140}45.88%,49.41%{opacity:1;stroke-dashoffset:0}52.94%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k10{0%,41.76%{transform:translate(506px,124px);opacity:0}42.12%{transform:translate(506px,124px);opacity:1}45.88%{transform:translate(646px,124px);opacity:1}48.24%,100%{transform:translate(646px,124px);opacity:0}}@keyframes k11{0%,45.88%{opacity:0;stroke-dashoffset:140}46.12%{opacity:1;stroke-dashoffset:140}51.18%,54.71%{opacity:1;stroke-dashoffset:0}58.24%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k12{0%,45.88%{transform:translate(506px,192px);opacity:0}46.24%{transform:translate(506px,192px);opacity:1}51.18%{transform:translate(646px,192px);opacity:1}53.53%,100%{transform:translate(646px,192px);opacity:0}}@keyframes k13{0%,51.18%{opacity:0}53.53%,62.94%{opacity:1}65.29%,100%{opacity:0}}@keyframes k14{0%,66.47%{opacity:0}68.82%,71.18%{opacity:1}73.53%,100%{opacity:0}}@keyframes k15{0%,70%{opacity:0;stroke-dashoffset:140}70.24%{opacity:1;stroke-dashoffset:140}75.29%,78.82%{opacity:1;stroke-dashoffset:0}82.35%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k16{0%,70%{transform:translate(506px,250px);opacity:0}70.35%{transform:translate(506px,250px);opacity:1}75.29%{transform:translate(646px,250px);opacity:1}77.65%,100%{transform:translate(646px,250px);opacity:0}}@keyframes k17{0%,75.29%{opacity:0}77.65%,81.18%{opacity:1}83.53%,100%{opacity:0}}@keyframes k18{0%,80%{opacity:0}82.35%,91.76%{opacity:1}94.12%,100%{opacity:0}}@keyframes k19{0%,5.88%{opacity:0}8.24%,34.71%{opacity:1}37.06%,100%{opacity:0}}@keyframes k20{0%,38.24%{opacity:0}40.59%,62.94%{opacity:1}65.29%,100%{opacity:0}}@keyframes k21{0%,66.47%{opacity:0}68.82%,91.76%{opacity:1}94.12%,100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.play{animation:none}}</style>
+<rect x=".5" y=".5" width="829" height="611" rx="16" class="page"/>
+<text x="24" y="40" textLength="409.3" class="f-title c-ink">mediaman now tells Plex what is playing</text>
+<text x="24" y="63" textLength="544.2" class="f-sub c-quiet">Told nothing, Plex counts a film as paused, and by default ends it after 30 minutes.</text>
+<circle cx="29" cy="85.8" r="4" class="solid-blue"/>
+<g class="play" style="animation-name:k19">
+<circle cx="29" cy="85.8" r="7.5" class="ring l-blue"/>
+</g>
+<text x="43" y="90" textLength="68.4" class="f-label c-blue">A film plays</text>
+<circle cx="142.4" cy="85.8" r="4" class="solid-blue"/>
+<g class="play" style="animation-name:k20">
+<circle cx="142.4" cy="85.8" r="7.5" class="ring l-blue"/>
+</g>
+<text x="156.4" y="90" textLength="67.9" class="f-label c-blue">It is paused</text>
+<circle cx="255.3" cy="85.8" r="4" class="solid-blue"/>
+<g class="play" style="animation-name:k21">
+<circle cx="255.3" cy="85.8" r="7.5" class="ring l-blue"/>
+</g>
+<text x="269.3" y="90" textLength="40.3" class="f-label c-blue">It ends</text>
+<g transform="translate(0 28)">
+<rect x="24" y="93.5" width="160" height="180" rx="10" class="shade"/>
+<rect x="24" y="92" width="160" height="180" rx="10" class="card"/>
+<rect x="38" y="108" width="30" height="30" rx="15" class="solid-grey"/>
+<g transform="translate(43.4 113.4) scale(0.8)" class="icon s-white"><circle cx="12" cy="7.8" r="4"/><path d="M4.4 20.4a7.6 7.6 0 0 1 15.2 0"/></g>
+<text x="78" y="128" textLength="59.2" class="f-head c-ink">A player</text>
+<text x="38" y="160" textLength="103.4" class="f-small c-quiet">A browser or a TV.</text>
+<text x="38" y="182.5" textLength="110.2" class="f-small c-quiet">Reads the film from</text>
+<text x="38" y="199" textLength="114.4" class="f-small c-quiet">mediaman, segment</text>
+<text x="38" y="215.5" textLength="69.7" class="f-small c-quiet">by segment.</text>
+<rect x="294" y="93.5" width="212" height="180" rx="10" class="shade"/>
+<rect x="294" y="92" width="212" height="180" rx="10" class="card marked"/>
+<rect x="308" y="108" width="30" height="30" rx="15" class="solid-blue"/>
+<g transform="translate(313.4 113.4) scale(0.8)" class="icon s-white"><circle cx="12" cy="12" r="8.6"/><path d="M12 7v5.2l3.4 2"/></g>
+<text x="348" y="128" textLength="75.4" class="f-head c-ink">mediaman</text>
+<text x="308" y="160" textLength="102.9" class="f-label c-ink">The reaper, every</text>
+<text x="308" y="176.5" textLength="68.6" class="f-label c-ink">30 seconds</text>
+<text x="308" y="199" textLength="166.9" class="f-small c-quiet">Pings each session, then tells</text>
+<text x="308" y="215.5" textLength="164.9" class="f-small c-quiet">Plex if it is playing or paused.</text>
+<rect x="646" y="93.5" width="160" height="180" rx="10" class="shade"/>
+<rect x="646" y="92" width="160" height="180" rx="10" class="card"/>
+<rect x="660" y="108" width="30" height="30" rx="15" class="solid-grey"/>
+<g transform="translate(665.4 113.4) scale(0.8)" class="icon s-white"><ellipse cx="12" cy="6.4" rx="7.6" ry="2.9"/><path d="M4.4 6.4v11.2c0 1.6 3.4 2.9 7.6 2.9s7.6-1.3 7.6-2.9V6.4M4.4 12c0 1.6 3.4 2.9 7.6 2.9s7.6-1.3 7.6-2.9"/></g>
+<text x="700" y="128" textLength="30.6" class="f-head c-ink">Plex</text>
+<text x="660" y="160" textLength="114.9" class="f-small c-quiet">Transcodes the film.</text>
+<text x="660" y="182.5" textLength="107.5" class="f-small c-quiet">Lists the session in</text>
+<text x="660" y="199" textLength="72.8" class="f-small c-quiet">Now Playing.</text>
+<text x="660" y="221.5" textLength="83.8" class="f-small c-quiet">Ends a session</text>
+<text x="660" y="238" textLength="116.9" class="f-small c-quiet">paused past its limit.</text>
+<path d="M184 182L294 182" class="line"/>
+<path d="M289.2 178.4L294 182L289.2 185.6" class="line"/>
+<text x="239" y="173" text-anchor="middle" textLength="90.2" class="f-small c-quiet">reads segments</text>
+<path d="M506 124L646 124" class="line"/>
+<path d="M641.2 120.4L646 124L641.2 127.6" class="line"/>
+<text x="576" y="115" text-anchor="middle" textLength="24.6" class="f-small c-quiet">ping</text>
+<path d="M506 192H646M640 187.5L646 192L640 196.5" class="hot l-blue"/>
+<text x="576" y="159" text-anchor="middle" textLength="104" class="f-small c-blue">playing or paused,</text>
+<text x="576" y="175" text-anchor="middle" textLength="82.6" class="f-small c-blue">place always 0</text>
+<path d="M506 250H646M640 245.5L646 250L640 254.5" class="hot l-blue"/>
+<text x="576" y="233" text-anchor="middle" textLength="81.1" class="f-small c-blue">stopped, once</text>
+<text x="24" y="311" textLength="355" class="f-head c-ink">What mediaman says to Plex, and what Plex does</text>
+<rect x="24" y="331.5" width="246" height="146" rx="10" class="shade"/>
+<rect x="24" y="330" width="246" height="146" rx="10" class="tint-blue marked"/>
+<text x="40" y="358" textLength="83.7" class="f-head c-ink">A film plays</text>
+<text x="40" y="379" textLength="185.4" class="f-small c-quiet">The player read a segment in the</text>
+<text x="40" y="395.5" textLength="82.8" class="f-small c-quiet">last 5 minutes.</text>
+<text x="40" y="420" textLength="140.9" class="f-code c-blue">“playing, place 0”</text>
+<text x="40" y="442" textLength="166.8" class="f-small c-quiet">Plex keeps the session going.</text>
+<rect x="292" y="331.5" width="246" height="146" rx="10" class="shade"/>
+<rect x="292" y="330" width="246" height="146" rx="10" class="tint-blue marked"/>
+<text x="308" y="358" textLength="83" class="f-head c-ink">It is paused</text>
+<text x="308" y="379" textLength="150.1" class="f-small c-quiet">No segment for 5 minutes.</text>
+<text x="308" y="420" textLength="133.1" class="f-code c-blue">“paused, place 0”</text>
+<text x="308" y="442" textLength="179.6" class="f-small c-quiet">Plex counts the pause and ends</text>
+<text x="308" y="458.5" textLength="179.8" class="f-small c-quiet">the session only at its own limit.</text>
+<rect x="560" y="331.5" width="246" height="146" rx="10" class="shade"/>
+<rect x="560" y="330" width="246" height="146" rx="10" class="tint-blue marked"/>
+<text x="576" y="358" textLength="49.3" class="f-head c-ink">It ends</text>
+<text x="576" y="379" textLength="101.9" class="f-small c-quiet">The stream stops.</text>
+<text x="576" y="420" textLength="117.4" class="f-code c-blue">“stopped”, once</text>
+<text x="576" y="442" textLength="159.8" class="f-small c-quiet">Plex takes it off Now Playing</text>
+<text x="576" y="458.5" textLength="45.6" class="f-small c-quiet">at once.</text>
+<rect x="24" y="499.5" width="782" height="62" rx="10" class="shade"/>
+<rect x="24" y="498" width="782" height="62" rx="10" class="tint-grey"/>
+<rect x="36" y="514" width="30" height="30" rx="15" class="solid-grey"/>
+<g transform="translate(41.4 519.4) scale(0.8)" class="icon s-white"><rect x="5" y="10.8" width="14" height="9.6" rx="2.2"/><path d="M8.2 10.8V7.7a3.8 3.8 0 0 1 7.6 0v3.1M12 14.6v2.2"/></g>
+<text x="76" y="525.3" textLength="421.3" class="f-bold c-ink">Plex keeps nothing: no resume place, no watched mark, no history.</text>
+<text x="76" y="541.8" textLength="524.3" class="f-small c-quiet">Everyone who watches in mediaman shares one Plex account, so the real place is never sent.</text>
+<path d="M184 182L294 182" stroke-dasharray="110" class="play hot l-grey" style="animation-name:k0"/>
+<g class="play" style="animation-name:k1"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k2">
+<rect x="293" y="91" width="214" height="182" rx="11" class="ring l-blue"/>
+</g>
+<path d="M506 124L646 124" stroke-dasharray="140" class="play hot l-grey" style="animation-name:k3"/>
+<g class="play" style="animation-name:k4"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<path d="M506 192L646 192" stroke-dasharray="140" class="play hot l-blue" style="animation-name:k5"/>
+<g class="play" style="animation-name:k6"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k7">
+<rect x="23" y="329" width="248" height="148" rx="11" class="ring l-blue"/>
+</g>
+<g class="play" style="animation-name:k8">
+<rect x="293" y="91" width="214" height="182" rx="11" class="ring l-blue"/>
+</g>
+<path d="M506 124L646 124" stroke-dasharray="140" class="play hot l-grey" style="animation-name:k9"/>
+<g class="play" style="animation-name:k10"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<path d="M506 192L646 192" stroke-dasharray="140" class="play hot l-blue" style="animation-name:k11"/>
+<g class="play" style="animation-name:k12"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k13">
+<rect x="291" y="329" width="248" height="148" rx="11" class="ring l-blue"/>
+</g>
+<g class="play" style="animation-name:k14">
+<rect x="293" y="91" width="214" height="182" rx="11" class="ring l-blue"/>
+</g>
+<path d="M506 250L646 250" stroke-dasharray="140" class="play hot l-blue" style="animation-name:k15"/>
+<g class="play" style="animation-name:k16"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k17">
+<rect x="645" y="91" width="162" height="182" rx="11" class="ring l-grey"/>
+</g>
+<g class="play" style="animation-name:k18">
+<rect x="559" y="329" width="248" height="148" rx="11" class="ring l-blue"/>
+</g>
+<rect x="414.9" y="81" width="77.1" height="22" rx="11" class="on-page"/>
+<text x="424.9" y="96.2" textLength="51" class="f-label c-blue">changed</text>
+<rect x="552.4" y="181" width="47.1" height="22" rx="11" class="on-page"/>
+<text x="562.4" y="196.2" textLength="24.2" class="f-label c-blue">new</text>
+<rect x="552.4" y="239" width="47.1" height="22" rx="11" class="on-page"/>
+<text x="562.4" y="254.2" textLength="24.2" class="f-label c-blue">new</text>
+<rect x="208.9" y="319" width="47.1" height="22" rx="11" class="on-page"/>
+<text x="218.9" y="334.2" textLength="24.2" class="f-label c-blue">new</text>
+<rect x="476.9" y="319" width="47.1" height="22" rx="11" class="on-page"/>
+<text x="486.9" y="334.2" textLength="24.2" class="f-label c-blue">new</text>
+<rect x="744.9" y="319" width="47.1" height="22" rx="11" class="on-page"/>
+<text x="754.9" y="334.2" textLength="24.2" class="f-label c-blue">new</text>
+</g>
+</svg>
