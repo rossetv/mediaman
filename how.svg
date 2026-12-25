@@ -1,0 +1,190 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="802" viewBox="0 0 830 802" role="img" aria-label="How a new download gets its skip credits. mediaman files the download, asks Plex to scan the folder and, new, notes the file. Plex looks for credits too early and finds none. From two minutes on, mediaman asks Plex every minute whether the file is matched; once it is, it asks Plex once to look for the credits, and skip credits is there when you press play. Not matched after 6 hours, mediaman forgets the file and Plex's nightly task looks for the credits."><style>:root{--page:#ffffff;--edge:#d1d9e0;--ink:#1f2328;--quiet:#59636e;--line:#6e7781;--shade:#1f23280f;--grey-tint:#f6f8fa;--grey-edge:#d1d9e0;--grey-ink:#59636e;--grey-solid:#6e7781;--blue-tint:#ddf4ff;--blue-edge:#a5d8ff;--blue-ink:#0969da;--blue-solid:#0969da;--orange-tint:#fff1e5;--orange-edge:#ffcfa3;--orange-ink:#bc4c00;--orange-solid:#d4622a;--purple-tint:#fbefff;--purple-edge:#e2c5ff;--purple-ink:#8250df;--purple-solid:#8250df;--green-tint:#e6fbeb;--green-edge:#9fe3b0;--green-ink:#1a7f37;--green-solid:#1f883d;--yellow-tint:#fff8d6;--yellow-edge:#ecd47e;--yellow-ink:#7d4e00;--yellow-solid:#bf8700;--pink-tint:#ffeff7;--pink-edge:#ffadda;--pink-ink:#a8388c;--pink-solid:#bf3989;--teal-tint:#d9f5f1;--teal-edge:#8bd6cc;--teal-ink:#0b6660;--teal-solid:#0d857c;--red-tint:#ffebe9;--red-edge:#ffc1bc;--red-ink:#cf222e;--red-solid:#cf222e}@media (prefers-color-scheme:dark){:root{--page:#0d1117;--edge:#3d444d;--ink:#f0f6fc;--quiet:#9198a1;--line:#7d8590;--shade:#00000000;--grey-tint:#151b23;--grey-edge:#3d444d;--grey-ink:#9198a1;--grey-solid:#656c76;--blue-tint:#121d2f;--blue-edge:#25487a;--blue-ink:#79c0ff;--blue-solid:#1f6feb;--orange-tint:#241810;--orange-edge:#70401d;--orange-ink:#ffa657;--orange-solid:#bd561d;--purple-tint:#1d1530;--purple-edge:#4b3480;--purple-ink:#d2a8ff;--purple-solid:#8957e5;--green-tint:#11231a;--green-edge:#245c35;--green-ink:#56d364;--green-solid:#238636;--yellow-tint:#211b0c;--yellow-edge:#5f4a14;--yellow-ink:#e3b341;--yellow-solid:#9e6a03;--pink-tint:#2a1322;--pink-edge:#6e2d53;--pink-ink:#f778ba;--pink-solid:#bf4b8a;--teal-tint:#0b2321;--teal-edge:#1d5a54;--teal-ink:#5fd6c9;--teal-solid:#127a71;--red-tint:#2a1517;--red-edge:#6e2b2e;--red-ink:#f85149;--red-solid:#da3633}}
+.f-title{font:700 22px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-sub{font:500 14px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-head{font:650 15px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-bold{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-text{font:400 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-small{font:400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-label{font:600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-code{font:600 13px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}.f-file{font:500 12px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}
+.c-ink{fill:var(--ink)}.c-quiet{fill:var(--quiet)}.c-white{fill:#fff}.s-ink{stroke:var(--ink)}.s-quiet{stroke:var(--quiet)}.s-white{stroke:#fff}.page,.card{fill:var(--page);stroke:var(--edge)}.shade{fill:var(--shade)}.on-page{fill:var(--page)}
+.tint-grey{fill:var(--grey-tint);stroke:var(--grey-edge)}.c-grey{fill:var(--grey-ink)}.s-grey{stroke:var(--grey-ink)}.solid-grey{fill:var(--grey-solid)}.l-grey{stroke:var(--grey-solid)}.tint-blue{fill:var(--blue-tint);stroke:var(--blue-edge)}.c-blue{fill:var(--blue-ink)}.s-blue{stroke:var(--blue-ink)}.solid-blue{fill:var(--blue-solid)}.l-blue{stroke:var(--blue-solid)}.tint-orange{fill:var(--orange-tint);stroke:var(--orange-edge)}.c-orange{fill:var(--orange-ink)}.s-orange{stroke:var(--orange-ink)}.solid-orange{fill:var(--orange-solid)}.l-orange{stroke:var(--orange-solid)}.tint-purple{fill:var(--purple-tint);stroke:var(--purple-edge)}.c-purple{fill:var(--purple-ink)}.s-purple{stroke:var(--purple-ink)}.solid-purple{fill:var(--purple-solid)}.l-purple{stroke:var(--purple-solid)}.tint-green{fill:var(--green-tint);stroke:var(--green-edge)}.c-green{fill:var(--green-ink)}.s-green{stroke:var(--green-ink)}.solid-green{fill:var(--green-solid)}.l-green{stroke:var(--green-solid)}.tint-yellow{fill:var(--yellow-tint);stroke:var(--yellow-edge)}.c-yellow{fill:var(--yellow-ink)}.s-yellow{stroke:var(--yellow-ink)}.solid-yellow{fill:var(--yellow-solid)}.l-yellow{stroke:var(--yellow-solid)}.tint-pink{fill:var(--pink-tint);stroke:var(--pink-edge)}.c-pink{fill:var(--pink-ink)}.s-pink{stroke:var(--pink-ink)}.solid-pink{fill:var(--pink-solid)}.l-pink{stroke:var(--pink-solid)}.tint-teal{fill:var(--teal-tint);stroke:var(--teal-edge)}.c-teal{fill:var(--teal-ink)}.s-teal{stroke:var(--teal-ink)}.solid-teal{fill:var(--teal-solid)}.l-teal{stroke:var(--teal-solid)}.tint-red{fill:var(--red-tint);stroke:var(--red-edge)}.c-red{fill:var(--red-ink)}.s-red{stroke:var(--red-ink)}.solid-red{fill:var(--red-solid)}.l-red{stroke:var(--red-solid)}
+.marked{stroke:var(--blue-solid);stroke-width:1.5}.icon{fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.line{fill:none;stroke:var(--line);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.dash{stroke-dasharray:5 4}.hot{fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}.ring{fill:none;stroke-width:2.2}.halo{opacity:.2}.play{opacity:0;animation:8.8s linear infinite}
+@keyframes k0{0%,5.68%{opacity:0}7.95%,9.66%{opacity:1}11.93%,100%{opacity:0}}@keyframes k1{0%,8.52%{opacity:0;stroke-dashoffset:40}8.75%{opacity:1;stroke-dashoffset:40}11.36%,14.77%{opacity:1;stroke-dashoffset:0}18.18%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k2{0%,8.52%{transform:translate(282px,216px);opacity:0}8.86%{transform:translate(282px,216px);opacity:1}11.36%{transform:translate(282px,256px);opacity:1}13.64%,100%{transform:translate(282px,256px);opacity:0}}@keyframes k3{0%,11.36%{opacity:0}13.64%,15.34%{opacity:1}17.61%,100%{opacity:0}}@keyframes k4{0%,14.2%{opacity:0;stroke-dashoffset:164}14.43%{opacity:1;stroke-dashoffset:164}17.05%,20.45%{opacity:1;stroke-dashoffset:0}23.86%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k5{0%,14.2%{transform:translate(410px,158px);opacity:0}14.55%{transform:translate(410px,158px);opacity:1}17.05%{transform:translate(574px,158px);opacity:1}19.32%,100%{transform:translate(574px,158px);opacity:0}}@keyframes k6{0%,17.05%{opacity:0}19.32%,21.02%{opacity:1}23.3%,100%{opacity:0}}@keyframes k7{0%,19.89%{opacity:0;stroke-dashoffset:40}20.11%{opacity:1;stroke-dashoffset:40}22.73%,26.14%{opacity:1;stroke-dashoffset:0}29.55%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k8{0%,19.89%{transform:translate(282px,338px);opacity:0}20.23%{transform:translate(282px,338px);opacity:1}22.73%{transform:translate(282px,378px);opacity:1}25%,100%{transform:translate(282px,378px);opacity:0}}@keyframes k9{0%,22.73%{opacity:0}25%,26.7%{opacity:1}28.98%,100%{opacity:0}}@keyframes k10{0%,25.57%{opacity:0;stroke-dashoffset:438.2}25.8%{opacity:1;stroke-dashoffset:438.2}28.41%,31.82%{opacity:1;stroke-dashoffset:0}35.23%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k11{0%,25.57%{transform:translate(410px,418px);opacity:0}25.91%{transform:translate(410px,418px);opacity:1}27.23%{transform:translate(641px,418px);opacity:1}27.27%{transform:translate(647.8px,415.8px);opacity:1}27.31%{transform:translate(650px,409px);opacity:1}28.41%{transform:translate(650px,216px);opacity:1}30.68%,100%{transform:translate(650px,216px);opacity:0}}@keyframes k12{0%,28.41%{opacity:0;stroke-dashoffset:558.2}28.64%{opacity:1;stroke-dashoffset:558.2}31.25%,34.66%{opacity:1;stroke-dashoffset:0}38.07%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k13{0%,28.41%{transform:translate(730px,216px);opacity:0}28.75%{transform:translate(730px,216px);opacity:1}29.8%{transform:translate(730px,449px);opacity:1}29.83%{transform:translate(727.8px,455.8px);opacity:1}29.85%{transform:translate(721px,458px);opacity:1}31.25%{transform:translate(410px,458px);opacity:1}33.52%,100%{transform:translate(410px,458px);opacity:0}}@keyframes k14{0%,31.25%{opacity:0;stroke-dashoffset:40}31.48%{opacity:1;stroke-dashoffset:40}34.09%,37.5%{opacity:1;stroke-dashoffset:0}40.91%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k15{0%,31.25%{transform:translate(282px,494px);opacity:0}31.59%{transform:translate(282px,494px);opacity:1}34.09%{transform:translate(282px,534px);opacity:1}36.36%,100%{transform:translate(282px,534px);opacity:0}}@keyframes k16{0%,34.09%{opacity:0}36.36%,38.07%{opacity:1}40.34%,100%{opacity:0}}@keyframes k17{0%,36.93%{opacity:0;stroke-dashoffset:164}37.16%{opacity:1;stroke-dashoffset:164}39.77%,43.18%{opacity:1;stroke-dashoffset:0}46.59%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k18{0%,36.93%{transform:translate(410px,585px);opacity:0}37.27%{transform:translate(410px,585px);opacity:1}39.77%{transform:translate(574px,585px);opacity:1}42.05%,100%{transform:translate(574px,585px);opacity:0}}@keyframes k19{0%,39.77%{opacity:0}42.05%,43.75%{opacity:1}46.02%,100%{opacity:0}}@keyframes k20{0%,42.61%{opacity:0;stroke-dashoffset:42}42.84%{opacity:1;stroke-dashoffset:42}45.45%,48.86%{opacity:1;stroke-dashoffset:0}52.27%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k21{0%,42.61%{transform:translate(690px,636px);opacity:0}42.95%{transform:translate(690px,636px);opacity:1}45.45%{transform:translate(690px,678px);opacity:1}47.73%,100%{transform:translate(690px,678px);opacity:0}}@keyframes k22{0%,45.45%{opacity:0}47.73%,51.14%{opacity:1}53.41%,100%{opacity:0}}@keyframes k23{0%,54.55%{opacity:0}56.82%,58.52%{opacity:1}60.8%,100%{opacity:0}}@keyframes k24{0%,57.39%{opacity:0;stroke-dashoffset:68.5}57.61%{opacity:1;stroke-dashoffset:68.5}61.93%,65.34%{opacity:1;stroke-dashoffset:0}68.75%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k25{0%,57.39%{transform:translate(154px,398px);opacity:0}57.73%{transform:translate(154px,398px);opacity:1}58.4%{transform:translate(143px,398px);opacity:1}58.84%{transform:translate(136.3px,400.3px);opacity:1}59.27%{transform:translate(134px,407px);opacity:1}60.39%{transform:translate(134px,425px);opacity:1}60.82%{transform:translate(136.3px,431.8px);opacity:1}61.26%{transform:translate(143px,434px);opacity:1}61.93%{transform:translate(154px,434px);opacity:1}64.2%,100%{transform:translate(154px,434px);opacity:0}}@keyframes k26{0%,61.93%{opacity:0}64.2%,65.91%{opacity:1}68.18%,100%{opacity:0}}@keyframes k27{0%,64.77%{opacity:0;stroke-dashoffset:40}65%{opacity:1;stroke-dashoffset:40}67.61%,71.02%{opacity:1;stroke-dashoffset:0}74.43%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k28{0%,64.77%{transform:translate(282px,494px);opacity:0}65.11%{transform:translate(282px,494px);opacity:1}67.61%{transform:translate(282px,534px);opacity:1}69.89%,100%{transform:translate(282px,534px);opacity:0}}@keyframes k29{0%,67.61%{opacity:0}69.89%,73.3%{opacity:1}75.57%,100%{opacity:0}}@keyframes k30{0%,76.7%{opacity:0}78.98%,80.68%{opacity:1}82.95%,100%{opacity:0}}@keyframes k31{0%,79.55%{opacity:0;stroke-dashoffset:270.2}79.77%{opacity:1;stroke-dashoffset:270.2}85.23%,88.64%{opacity:1;stroke-dashoffset:0}92.05%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k32{0%,79.55%{transform:translate(154px,474px);opacity:0}79.89%{transform:translate(154px,474px);opacity:1}81.09%{transform:translate(93px,474px);opacity:1}81.23%{transform:translate(86.3px,476.3px);opacity:1}81.38%{transform:translate(84px,483px);opacity:1}85.23%{transform:translate(84px,678px);opacity:1}87.5%,100%{transform:translate(84px,678px);opacity:0}}@keyframes k33{0%,85.23%{opacity:0}87.5%,92.05%{opacity:1}94.32%,100%{opacity:0}}@keyframes k34{0%,5.68%{opacity:0}7.95%,51.14%{opacity:1}53.41%,100%{opacity:0}}@keyframes k35{0%,54.55%{opacity:0}56.82%,73.3%{opacity:1}75.57%,100%{opacity:0}}@keyframes k36{0%,76.7%{opacity:0}78.98%,92.05%{opacity:1}94.32%,100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.play{animation:none}}</style>
+<rect x=".5" y=".5" width="829" height="801" rx="14" class="page"/>
+<text x="24" y="40" textLength="343.6" class="f-title c-ink">Skip credits, the day a film arrives</text>
+<text x="24" y="63" textLength="528.6" class="f-sub c-quiet">Once Plex has matched a new file, mediaman asks it once to look for the credits.</text>
+<circle cx="29" cy="85.8" r="4" class="solid-grey"/>
+<g class="play" style="animation-name:k34">
+<circle cx="29" cy="85.8" r="7.5" class="ring l-grey"/>
+</g>
+<text x="43" y="90" textLength="161.9" class="f-label c-grey">The usual case: asked once</text>
+<circle cx="235.9" cy="85.8" r="4" class="solid-grey"/>
+<g class="play" style="animation-name:k35">
+<circle cx="235.9" cy="85.8" r="7.5" class="ring l-grey"/>
+</g>
+<text x="249.9" y="90" textLength="165.2" class="f-label c-grey">Not matched yet: look again</text>
+<circle cx="446.1" cy="85.8" r="4" class="solid-grey"/>
+<g class="play" style="animation-name:k36">
+<circle cx="446.1" cy="85.8" r="7.5" class="ring l-grey"/>
+</g>
+<text x="460.1" y="90" textLength="188.4" class="f-label c-grey">Never matched: the nightly task</text>
+<g transform="translate(0 28)">
+<rect x="154" y="101.5" width="256" height="116" rx="10" class="shade"/>
+<rect x="154" y="100" width="256" height="116" rx="10" class="tint-grey"/>
+<rect x="166" y="143" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(171.4 148.4) scale(0.8)" class="icon s-white"><path d="M3.4 6h6l2 2.4h9.2v10.8H3.4z"/></g>
+<text x="206" y="137.8" textLength="115.1" class="f-bold c-ink">mediaman, import</text>
+<text x="206" y="154.3" textLength="152" class="f-small c-quiet">Files the download into the</text>
+<text x="206" y="170.8" textLength="160.6" class="f-small c-quiet">library and asks Plex to scan</text>
+<text x="206" y="187.3" textLength="52.7" class="f-small c-quiet">its folder.</text>
+<rect x="574" y="101.5" width="232" height="116" rx="10" class="shade"/>
+<rect x="574" y="100" width="232" height="116" rx="10" class="tint-grey"/>
+<rect x="586" y="143" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(591.4 148.4) scale(0.8)" class="icon s-white"><circle cx="10.6" cy="10.6" r="6.4"/><path d="M15.4 15.4l5 5"/></g>
+<text x="626" y="121.3" textLength="112.3" class="f-bold c-ink">Plex, adds the file</text>
+<text x="626" y="137.8" textLength="147.6" class="f-small c-quiet">Adds the file and looks for</text>
+<text x="626" y="154.3" textLength="128.6" class="f-small c-quiet">its credits at once. Too</text>
+<text x="626" y="170.8" textLength="107.8" class="f-small c-quiet">early: the file is not</text>
+<text x="626" y="187.3" textLength="150.9" class="f-small c-quiet">matched to a title yet, so it</text>
+<text x="626" y="203.8" textLength="62.8" class="f-small c-quiet">finds none.</text>
+<rect x="154" y="257.5" width="256" height="82" rx="10" class="shade"/>
+<rect x="154" y="256" width="256" height="82" rx="10" class="tint-blue marked"/>
+<rect x="166" y="282" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(171.4 287.4) scale(0.8)" class="icon s-white"><ellipse cx="12" cy="6.4" rx="7.6" ry="2.9"/><path d="M4.4 6.4v11.2c0 1.6 3.4 2.9 7.6 2.9s7.6-1.3 7.6-2.9V6.4M4.4 12c0 1.6 3.4 2.9 7.6 2.9s7.6-1.3 7.6-2.9"/></g>
+<text x="206" y="285" textLength="101.6" class="f-bold c-ink">mediaman, note</text>
+<text x="206" y="301.5" textLength="164.9" class="f-small c-quiet">Notes the file in its database,</text>
+<text x="206" y="318" textLength="132" class="f-small c-quiet">so a restart loses none.</text>
+<rect x="154" y="379.5" width="256" height="116" rx="10" class="shade"/>
+<rect x="154" y="378" width="256" height="116" rx="10" class="tint-blue marked"/>
+<rect x="166" y="421" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(171.4 426.4) scale(0.8)" class="icon s-white"><circle cx="12" cy="12" r="8.6"/><path d="M12 7v5.2l3.4 2"/></g>
+<text x="206" y="407.5" textLength="155.2" class="f-bold c-ink">mediaman, every minute</text>
+<text x="206" y="424" textLength="152.6" class="f-small c-quiet">From two minutes after the</text>
+<text x="206" y="440.5" textLength="171.9" class="f-small c-quiet">import, asks Plex which film or</text>
+<text x="206" y="457" textLength="138.2" class="f-small c-quiet">episode has the file, and</text>
+<text x="206" y="473.5" textLength="125.6" class="f-small c-quiet">whether it is matched.</text>
+<rect x="154" y="535.5" width="256" height="102" rx="10" class="shade"/>
+<rect x="154" y="534" width="256" height="102" rx="10" class="tint-blue marked"/>
+<rect x="166" y="570" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(171.4 575.4) scale(0.8)" class="icon s-white"><path d="M20.6 3.4L3.4 10.2l6.8 3.6 3.6 6.8zM10.2 13.8l4.4-4.4"/></g>
+<text x="206" y="573" textLength="136.2" class="f-bold c-ink">mediaman, asks once</text>
+<text x="206" y="589.5" textLength="136.4" class="f-small c-quiet">Asks Plex to look for the</text>
+<text x="206" y="606" textLength="160.5" class="f-small c-quiet">credits, then forgets the file.</text>
+<rect x="574" y="535.5" width="232" height="102" rx="10" class="shade"/>
+<rect x="574" y="534" width="232" height="102" rx="10" class="tint-grey"/>
+<rect x="586" y="570" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(591.4 575.4) scale(0.8)" class="icon s-white"><circle cx="10.6" cy="10.6" r="6.4"/><path d="M15.4 15.4l5 5"/></g>
+<text x="626" y="556.5" textLength="78.3" class="f-bold c-ink">Plex, credits</text>
+<text x="626" y="573" textLength="143.2" class="f-small c-quiet">Takes the marker from its</text>
+<text x="626" y="589.5" textLength="122.7" class="f-small c-quiet">online source within a</text>
+<text x="626" y="606" textLength="136" class="f-small c-quiet">second, or searches the</text>
+<text x="626" y="622.5" textLength="51.2" class="f-small c-quiet">file itself.</text>
+<rect x="24" y="679.5" width="386" height="72" rx="10" class="shade"/>
+<rect x="24" y="678" width="386" height="72" rx="10" class="tint-blue marked"/>
+<rect x="36" y="699" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(41.4 704.4) scale(0.8)" class="icon s-white"><path d="M6.8 6.8l10.4 10.4M17.2 6.8L6.8 17.2"/></g>
+<text x="76" y="702" textLength="126.1" class="f-bold c-ink">mediaman, gives up</text>
+<text x="76" y="718.5" textLength="279.9" class="f-small c-quiet">Not matched after 6 hours: mediaman forgets the</text>
+<text x="76" y="735" textLength="270.4" class="f-small c-quiet">file, and Plex's nightly task looks for the credits.</text>
+<rect x="574" y="679.5" width="232" height="72" rx="10" class="shade"/>
+<rect x="574" y="678" width="232" height="72" rx="10" class="tint-grey"/>
+<rect x="586" y="699" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(591.4 704.4) scale(0.8)" class="icon s-white"><path d="M5.2 12.6l4.4 4.4 9.2-9.8"/></g>
+<text x="626" y="702" textLength="39.8" class="f-bold c-ink">Result</text>
+<text x="626" y="718.5" textLength="145.8" class="f-small c-quiet">Skip credits is there when</text>
+<text x="626" y="735" textLength="84.1" class="f-small c-quiet">you press play.</text>
+<path d="M410 158L574 158" class="line"/>
+<path d="M569.2 154.4L574 158L569.2 161.6" class="line"/>
+<text x="492" y="149" text-anchor="middle" textLength="87" class="f-small c-quiet">scan this folder</text>
+<path d="M282 216L282 256" class="line"/>
+<path d="M278.4 251.2L282 256L285.6 251.2" class="line"/>
+<text x="294" y="240" textLength="77.4" class="f-small c-quiet">the file's path</text>
+<path d="M282 338L282 378" class="line"/>
+<path d="M278.4 373.2L282 378L285.6 373.2" class="line"/>
+<text x="294" y="362" textLength="85.5" class="f-small c-quiet">after 2 minutes</text>
+<path d="M410 418L641 418Q650 418 650 409L650 216" class="line"/>
+<path d="M646.4 220.8L650 216L653.6 220.8" class="line"/>
+<text x="530" y="409" text-anchor="middle" textLength="132.1" class="f-small c-quiet">which title has this file?</text>
+<path d="M730 216L730 449Q730 458 721 458L410 458" class="line"/>
+<path d="M414.8 454.4L410 458L414.8 461.6" class="line"/>
+<text x="530" y="449" text-anchor="middle" textLength="131.6" class="f-small c-quiet">its title, matched or not</text>
+<path d="M154 398L143 398Q134 398 134 407L134 425Q134 434 143 434L154 434" class="line"/>
+<path d="M149.2 430.4L154 434L149.2 437.6" class="line"/>
+<text x="126" y="404" text-anchor="end" textLength="95.6" class="f-small c-quiet">not matched yet:</text>
+<text x="126" y="420.5" text-anchor="end" textLength="57.6" class="f-small c-quiet">look again</text>
+<text x="126" y="437" text-anchor="end" textLength="61.9" class="f-small c-quiet">in a minute</text>
+<path d="M282 494L282 534" class="line"/>
+<path d="M278.4 529.2L282 534L285.6 529.2" class="line"/>
+<text x="294" y="518" textLength="49.3" class="f-small c-quiet">matched</text>
+<path d="M410 585L574 585" class="line"/>
+<path d="M569.2 581.4L574 585L569.2 588.6" class="line"/>
+<text x="492" y="576" text-anchor="middle" textLength="143.9" class="f-small c-quiet">look for this title's credits</text>
+<path d="M690 636L690 678" class="line"/>
+<path d="M686.4 673.2L690 678L693.6 673.2" class="line"/>
+<text x="702" y="661" textLength="81.5" class="f-small c-quiet">credits marker</text>
+<path d="M154 474L93 474Q84 474 84 483L84 678" class="line"/>
+<path d="M80.4 673.2L84 678L87.6 673.2" class="line"/>
+<text x="96" y="589" textLength="42.9" class="f-small c-quiet">6 hours</text>
+<g class="play" style="animation-name:k0">
+<rect x="153" y="99" width="258" height="118" rx="11" class="ring l-grey"/>
+</g>
+<path d="M282 216L282 256" stroke-dasharray="40" class="play hot l-blue" style="animation-name:k1"/>
+<g class="play" style="animation-name:k2"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k3">
+<rect x="153" y="255" width="258" height="84" rx="11" class="ring l-blue"/>
+</g>
+<path d="M410 158L574 158" stroke-dasharray="164" class="play hot l-grey" style="animation-name:k4"/>
+<g class="play" style="animation-name:k5"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k6">
+<rect x="573" y="99" width="234" height="118" rx="11" class="ring l-grey"/>
+</g>
+<path d="M282 338L282 378" stroke-dasharray="40" class="play hot l-blue" style="animation-name:k7"/>
+<g class="play" style="animation-name:k8"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k9">
+<rect x="153" y="377" width="258" height="118" rx="11" class="ring l-blue"/>
+</g>
+<path d="M410 418L641 418Q650 418 650 409L650 216" stroke-dasharray="438.2" class="play hot l-blue" style="animation-name:k10"/>
+<g class="play" style="animation-name:k11"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<path d="M730 216L730 449Q730 458 721 458L410 458" stroke-dasharray="558.2" class="play hot l-blue" style="animation-name:k12"/>
+<g class="play" style="animation-name:k13"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<path d="M282 494L282 534" stroke-dasharray="40" class="play hot l-blue" style="animation-name:k14"/>
+<g class="play" style="animation-name:k15"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k16">
+<rect x="153" y="533" width="258" height="104" rx="11" class="ring l-blue"/>
+</g>
+<path d="M410 585L574 585" stroke-dasharray="164" class="play hot l-blue" style="animation-name:k17"/>
+<g class="play" style="animation-name:k18"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k19">
+<rect x="573" y="533" width="234" height="104" rx="11" class="ring l-grey"/>
+</g>
+<path d="M690 636L690 678" stroke-dasharray="42" class="play hot l-grey" style="animation-name:k20"/>
+<g class="play" style="animation-name:k21"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k22">
+<rect x="573" y="677" width="234" height="74" rx="11" class="ring l-grey"/>
+</g>
+<g class="play" style="animation-name:k23">
+<rect x="153" y="377" width="258" height="118" rx="11" class="ring l-blue"/>
+</g>
+<path d="M154 398L143 398Q134 398 134 407L134 425Q134 434 143 434L154 434" stroke-dasharray="68.5" class="play hot l-blue" style="animation-name:k24"/>
+<g class="play" style="animation-name:k25"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k26">
+<rect x="153" y="377" width="258" height="118" rx="11" class="ring l-blue"/>
+</g>
+<path d="M282 494L282 534" stroke-dasharray="40" class="play hot l-blue" style="animation-name:k27"/>
+<g class="play" style="animation-name:k28"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k29">
+<rect x="153" y="533" width="258" height="104" rx="11" class="ring l-blue"/>
+</g>
+<g class="play" style="animation-name:k30">
+<rect x="153" y="377" width="258" height="118" rx="11" class="ring l-blue"/>
+</g>
+<path d="M154 474L93 474Q84 474 84 483L84 678" stroke-dasharray="270.2" class="play hot l-blue" style="animation-name:k31"/>
+<g class="play" style="animation-name:k32"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k33">
+<rect x="23" y="677" width="388" height="74" rx="11" class="ring l-blue"/>
+</g>
+<rect x="348.9" y="245" width="47.1" height="22" rx="11" class="on-page"/>
+<text x="358.9" y="260.2" textLength="24.2" class="f-label c-blue">new</text>
+<rect x="348.9" y="367" width="47.1" height="22" rx="11" class="on-page"/>
+<text x="358.9" y="382.2" textLength="24.2" class="f-label c-blue">new</text>
+<rect x="348.9" y="523" width="47.1" height="22" rx="11" class="on-page"/>
+<text x="358.9" y="538.2" textLength="24.2" class="f-label c-blue">new</text>
+<rect x="348.9" y="667" width="47.1" height="22" rx="11" class="on-page"/>
+<text x="358.9" y="682.2" textLength="24.2" class="f-label c-blue">new</text>
+</g>
+</svg>
