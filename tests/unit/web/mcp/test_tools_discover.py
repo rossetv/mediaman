@@ -425,6 +425,21 @@ def test_what_came_of_a_download_is_a_line_of_everyone_s_history(conn, as_user):
     assert line["user"] == "mediaman"
 
 
+def test_a_very_long_title_is_cut_so_the_line_still_says_what_became_of_it(conn, as_user):
+    conn.execute(
+        "INSERT INTO engine_events (at, kind, ref, title_kind, tmdb_id, title)"
+        " VALUES ('2026-01-05T10:00:00+00:00', 'imported', 'r', 'movie', 7, ?)",
+        ("Orchard " * 40,),
+    )
+    conn.commit()
+
+    as_user("alice")
+    (line,) = _data(discover.history(everyone=True))["items"]
+
+    assert line["what"].startswith("Orchard Orchard")
+    assert line["what"].endswith("… came in")
+
+
 def test_a_deleted_season_is_a_line_that_names_its_season_and_the_client(conn, as_user):
     for number in (2, 3):
         _history(
