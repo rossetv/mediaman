@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% set signed_out_page = true %}
+
+{% block title %}Sign in · mediaman{% endblock %}
+
+{% block content %}
+<div class="login-page">
+  <div class="login-card">
+    <h1>Sign in to mediaman</h1>
+
+    {% if error == "locked" %}
+    <div class="login-msg is-wait" role="alert">Too many wrong codes. Try again in {{ minutes }} minute{{ "" if minutes == 1 else "s" }}.</div>
+    {% elif error == "wrong" %}
+    <div class="login-msg" role="alert">That code isn’t right.</div>
+    {% endif %}
+
+    {% if kind == "passkey" %}
+    <p>Nearly there. Admins sign in with a passkey, not a password alone.</p>
+    <button class="login-btn" type="button" data-step-passkey>Use your passkey</button>
+    <a href="/login/step?by=recovery">Use a recovery code</a>
+    {% elif kind == "code" %}
+    <form class="login-form" method="post" action="/login/code">
+      <label for="code">The six digits</label>
+      <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required{% if error == "locked" %} disabled{% endif %}>
+      <button class="login-btn" type="submit"{% if error == "locked" %} disabled{% endif %}>Sign in</button>
+    </form>
+    <a href="/login/step?by=recovery">Use a recovery code</a>
+    {% else %}
+    <form class="login-form" method="post" action="/login/recovery">
+      <label for="code">Recovery code</label>
+      <input id="code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" required{% if error == "locked" %} disabled{% endif %}>
+      <button class="login-btn" type="submit"{% if error == "locked" %} disabled{% endif %}>Sign in</button>
+    </form>
+    {% if two_step %}<a href="/login/step">Use the app instead</a>{% endif %}
+    {% endif %}
+
+    <a href="/login?back=1">Back</a>
+  </div>
+</div>
+{% endblock %}

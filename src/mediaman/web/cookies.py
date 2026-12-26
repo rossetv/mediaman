@@ -170,6 +170,43 @@ def set_device_cookie(response: Response, token: str, *, secure: bool, max_age: 
     )
 
 
+#: The cookie that names a sign-in waiting for its second step. It goes to ``/login`` alone,
+#: which rules ``__Host-`` out.
+SECURE_STEP_COOKIE = "__Secure-login_step"
+PLAIN_STEP_COOKIE = "login_step"
+
+
+def _step_cookie_name() -> str:
+    return SECURE_STEP_COOKIE if is_request_secure() else PLAIN_STEP_COOKIE
+
+
+def read_step_token(request: Request) -> str | None:
+    return request.cookies.get(_step_cookie_name()) or None
+
+
+def set_step_cookie(response: Response, token: str) -> None:
+    """Set the step's cookie, for as long as a step lasts."""
+    response.set_cookie(
+        _step_cookie_name(),
+        token,
+        path="/login",
+        httponly=True,
+        samesite="lax",
+        max_age=600,
+        secure=is_request_secure(),
+    )
+
+
+def clear_step_cookie(response: Response) -> None:
+    response.delete_cookie(
+        _step_cookie_name(),
+        path="/login",
+        httponly=True,
+        samesite="lax",
+        secure=is_request_secure(),
+    )
+
+
 @lru_cache(maxsize=1)
 def _secure_cookie_override() -> str | None:
     """Return the resolved value of ``MEDIAMAN_FORCE_SECURE_COOKIES``.

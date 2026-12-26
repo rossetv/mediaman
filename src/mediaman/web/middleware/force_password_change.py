@@ -97,7 +97,13 @@ class ForcePasswordChangeMiddleware(AnswerFirstMiddleware):
 
     # Exact paths, not prefixes: the unsubscribe and email-change links are authorised by their
     # signed tokens, so a flagged admin opening one from an email must not be bounced away.
-    _ALLOWED_PATHS = ("/unsubscribe", "/email/confirm")
+    # The passkey sign-in, like ``/login``, stays open: it may be another person's.
+    _ALLOWED_PATHS = (
+        "/unsubscribe",
+        "/email/confirm",
+        "/api/auth/passkey",
+        "/api/auth/passkey/options",
+    )
 
     async def answer(self, request: Request) -> Response | None:
         token = read_session_token(request)

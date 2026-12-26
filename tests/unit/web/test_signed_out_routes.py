@@ -22,6 +22,13 @@ _OPEN = {
     ("GET", "/readyz"),
     ("GET", "/login"),
     ("POST", "/login"),
+    # The second step of a sign-in and the passkey sign-in: there is no session yet.
+    ("GET", "/login/step"),
+    ("POST", "/login/code"),
+    ("POST", "/login/recovery"),
+    ("POST", "/login/step/passkey"),
+    ("POST", "/api/auth/passkey/options"),
+    ("POST", "/api/auth/passkey"),
     ("GET", "/tv"),
     ("GET", "/watch"),
     ("HEAD", "/watch"),
