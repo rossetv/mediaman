@@ -84,10 +84,10 @@ def test_a_sign_in_kept_on_the_same_network_only_ends_on_another(conn, clock):
     assert _use(conn, token, ip=_MOBILE) is None
 
 
-def test_a_sign_in_kept_on_the_same_network_only_still_lasts_thirty_days(conn, clock):
+def test_a_sign_in_kept_on_the_same_network_only_still_outlasts_thirteen_days_unused(conn, clock):
     _choose(conn, "same_network")
     token = _kept(conn)
-    clock(days=29)
+    clock(days=13)
     assert _use(conn, token) == "alice"
 
 
