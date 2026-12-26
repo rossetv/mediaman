@@ -224,7 +224,7 @@ CREATE TABLE IF NOT EXISTS admin_sessions (
     -- 'full', or 'enrol' while it may only make a passkey. The default is for an older image,
     -- which names no stage: init_db ends those sessions at the next start.
     stage TEXT NOT NULL DEFAULT 'old',
-    -- The passkey this sign-in made or last used.
+    -- The passkey this sign-in came in with, or the first one it used.
     passkey_id INTEGER
 );
 
