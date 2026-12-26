@@ -100,14 +100,6 @@ def test_a_held_write_is_refused_after_two_minutes_though_nothing_happens(out) -
     assert got["sent"] == 0
 
 
-def test_a_change_still_held_as_the_page_goes_is_sent_then_and_only_then(out) -> None:
-    assert out["heldChangeAsThePageGoes"] == {"before": 0, "gone": 1, "kept": ["/w"], "after": 1}
-
-
-def test_a_change_still_held_as_the_tab_hides_waits_for_mediaman(out) -> None:
-    assert out["heldChangeAsTheTabHides"] == {"hidden": 0, "after": 1}
-
-
 def test_short_silences_do_not_start_a_slow_read_again_and_again(out) -> None:
     assert out["gapsOverASlowRead"] == {"young": [1, "came"], "old": [2, "came"]}
 

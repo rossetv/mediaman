@@ -1,5 +1,5 @@
 /**
- * settings/files/core.js — Quality & Files: the state, the save and sending late, on the frame of
+ * settings/files/core.js — Quality & Files: the state and the save, on the frame of
  * views, bar and parts in settings/views.js. All of it is MM.settings.files (F below).
  *
  * A view registers under a name, and its address picks it (v.arg is the id):
@@ -486,16 +486,10 @@
 
   /* ── The pane ── */
 
-  // What waits for its toast to go is sent as the pane does.
-  function onHidden(e) {
-    if (e.detail && e.detail.group === 'settings') MM.later.flush();
-  }
-
   function init() {
     ready = frame.init();
     if (!ready) return;
     bar.wire(save, discard);
-    document.addEventListener('mm:you-hidden', onHidden);
   }
 
   Object.assign(F, {
@@ -514,7 +508,6 @@
     profile: function (id) { return profileIn(F.draft.profiles, id); },
     library: function (id) { return libraryIn(F.draft.libraries, id); },
     libraryName: libraryName,
-    nav: nav,
-    later: function (message, what, undo) { return MM.later(message, what, undo); }
+    nav: nav
   });
 })();

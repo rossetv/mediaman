@@ -45,7 +45,7 @@ function load() {
   ctx.AbortController = AbortController;
   ctx.MM = { settings: {} };
   vm.createContext(ctx);
-  ['core/later.js', 'core/quality-words.js', 'settings/views.js'].concat(['core', 'effect', 'meter', 'rules', 'home', 'folders']
+  ['core/quality-words.js','settings/views.js'].concat(['core', 'effect', 'meter', 'rules', 'home', 'folders']
     .map((n) => 'settings/files/' + n + '.js')).map((f) => path.join(JS, f)).filter((f) => fs.existsSync(f))
     .forEach((f) => vm.runInContext(fs.readFileSync(f, 'utf8'), ctx));
   return ctx.MM.settings.files;

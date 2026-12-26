@@ -9,7 +9,7 @@ const vm = require('vm');
 const { Node, makeDocument, build, click, fire, settle } = require('./fake_dom.js');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
-const SCRIPTS = ['core/reauth.js', 'core/later.js', 'core/quality-words.js', 'settings/views.js', 'settings/files/core.js', 'settings/files/effect.js',
+const SCRIPTS = ['core/reauth.js','core/quality-words.js', 'settings/views.js', 'settings/files/core.js', 'settings/files/effect.js',
   'settings/files/meter.js', 'settings/files/rules.js', 'settings/files/home.js', 'settings/files/folders.js',
   'settings/files/paths.js', 'settings/files/titles.js'];
 
@@ -94,9 +94,7 @@ async function page(view, data, answers, real, ask) {
     'GET /api/engine/quality-files': Object.assign({ profiles: [], libraries: [], roots: [], mappings: [], client: null, own: [] }, data),
     'GET /api/engine/libraries': { libraries: [], plex_available: true },
   }, answers);
-  const call = (method) => (url, raw, how) => {
-    // What waits for its toast is written out as it was pressed.
-    let body = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  const call = (method) => (url, body, how) => {
     // A delete takes no body: its options come second.
     if (method === 'DELETE') { how = body; body = undefined; }
     if (body !== undefined || method !== 'GET') calls.push([method, url].concat(body === undefined ? [] : [body], how && how.keepalive ? 'keepalive' : []));
@@ -168,8 +166,6 @@ async function page(view, data, answers, real, ask) {
     text: (selector) => top().querySelectorAll(selector).map((n) => n.textContent),
     count: (selector) => top().querySelectorAll(selector).length,
     undo: async () => { toasts[toasts.length - 1].action.onClick(); await settle(); },
-    toastGoes: async () => { ctx.UIFeedback.dismiss(toasts[toasts.length - 1].node); await settle(); },
-    leavePage: async () => { onWindow.pagehide.forEach((f) => f()); await settle(); },
     nav: () => doc.querySelector('.stx-link__sub').textContent,
   };
   await seen.go(view);
