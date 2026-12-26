@@ -21,7 +21,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from tests.e2e.watch import library as lib
-from tests.e2e.watch import states_setup
+from tests.e2e.watch import states_setup, states_sign_in
 from tests.e2e.watch.library import GB
 
 if TYPE_CHECKING:
@@ -67,6 +67,7 @@ STATES = (
     "files_long",  # long folders, rules and words
     "files_titles",  # as files, with four of the library's titles in the engine's own tables too
     *states_setup.STATES,
+    *states_sign_in.STATES,
 )
 #: The states with amy's taste portrait.
 TASTE = ("taste", "taste_updating", "taste_held", "taste_moved", "taste_old")
@@ -134,6 +135,21 @@ _TABLES = (
     "engine_library_settings",
     "engine_root_folders",
     "engine_remote_path_mappings",
+    # What signing in and connecting a Claude leave behind.
+    "mcp_confirmations",
+    "mcp_spent_refresh",
+    "oauth_access_tokens",
+    "oauth_codes",
+    "mcp_connections",
+    "oauth_clients",
+    "claude_windows",
+    "passkeys",
+    "sign_in_security",
+    "recovery_codes",
+    "auth_challenges",
+    "sign_in_steps",
+    "reauth_tickets",
+    "login_failures",
 )
 
 
@@ -182,6 +198,9 @@ class World:
 
     def start_clock(self, at: str) -> None:
         self._base, self._started = _at(at), datetime.now(UTC)
+
+    def later(self, minutes: int) -> None:
+        self._base += timedelta(minutes=minutes)
 
     @contextmanager
     def at(self, when: str | datetime) -> Iterator[None]:
@@ -2017,7 +2036,7 @@ _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
     "files_titles": _files_titles,
 }
 # Theirs take nothing from the world, and want the secret key: see apply.
-_ADDS.update({n: (lambda c, w: None) for n in states_setup.STATES})
+_ADDS.update({n: (lambda c, w: None) for n in (*states_setup.STATES, *states_sign_in.STATES)})
 
 
 def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) -> None:
@@ -2064,6 +2083,7 @@ def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) ->
     if name in FRESH:
         conn.commit()
         return
+    states_sign_in.restore(conn)
     _settings(conn, secret_key)
     _download_client(conn, secret_key, on=name != "setup_partial")
     _mail_setup(conn, secret_key, on=name in ("mail", "no_mail"))
@@ -2071,6 +2091,8 @@ def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) ->
     _ADDS[name](conn, world)
     if name in states_setup.STATES:
         states_setup.STATES[name](conn, secret_key)
+    if name in states_sign_in.STATES:
+        states_sign_in.STATES[name](conn, secret_key)
     if name in ("ai_anthropic", *TASTE):
         _ai_anthropic(conn, secret_key)
     # What the evictor's pass keeps of the disks.

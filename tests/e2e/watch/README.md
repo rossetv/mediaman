@@ -16,6 +16,7 @@ It prints the address and two logins: amy, an admin, and bob, a viewer. While it
 | `/_watch/step` | take the next timed step (`--play` takes them for you) |
 | `/_watch/download?title=Windward&stage=downloading&percent=40` | move a download: `queued`, `downloading`, `ready` |
 | `/_watch/play?title=Brass%20Sparrow&user=bob` | have Plex say someone is watching |
+| `/_watch/later?minutes=1500` | move the clock on |
 
 ## States
 
@@ -60,6 +61,26 @@ It is always Saturday 12 December 2026.
 | `files_wrong` | Folders full, missing or not allowed |
 | `files_many`, `files_long` | Very many rules; very long names |
 | `files_titles` | As `files`, with titles that can be given a quality of their own |
+| **Signing in** | |
+| `sign_in_first` | amy has no passkey yet |
+| `sign_in_passkeys` | amy has three passkeys, eight recovery codes and one Claude; bob has none |
+| `sign_in_two_step` | bob has the authenticator app and recovery codes |
+
+## Signing in
+
+In a `sign_in_*` state, open `http://localhost:<port>`, not 127.0.0.1: a passkey belongs to a name.
+
+```sh
+.venv/bin/python -m tests.e2e.watch sign_in_passkeys
+```
+
+| To see | Do |
+|---|---|
+| amy's recovery codes | `AMY2-2222`, `AMY3-3333`, up to `AMY9-9999`; her three passkeys are not in your browser, so use one of these |
+| bob's second step, in `sign_in_two_step` | `BBB2-2222` up to `BBB9-9999`; an app shows today's codes, not the state's, so use one of these |
+| "Confirm it's you" | sign in as amy, then `/_watch/later?minutes=1500` and delete bob |
+| the ten minutes over | press Connect Claude, then `/_watch/later?minutes=11` |
+| a sign-in left too long | stop at the second step, then `/_watch/later?minutes=11` |
 
 The `fresh` states work only at start: `python -m tests.e2e.watch fresh`. The others switch in any order.
 
