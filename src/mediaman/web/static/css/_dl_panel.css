@@ -124,12 +124,12 @@ html.has-you .you.dlp { z-index: calc(var(--z-modal) + 1); }
 .tr__act.is-do { background: var(--accent-cta); font-weight: 600; }
 .tr__act.is-play { background: #fff; color: #000; font-weight: 600; }
 .tr__act.is-stop { color: var(--danger-text); }
-.tr__act:active { transform: scale(.96); }
+.tr__act:not([aria-disabled="true"]):active { transform: scale(.96); }
 .tr__act[aria-disabled="true"] { color: var(--t2); background: var(--s2); }
 @media (hover: hover) {
   .sh__b:hover .sh__title { color: var(--t1); }
   .sh:not(.is-open) .sh__b:hover .sh__pic { box-shadow: 0 0 0 2px var(--hair-hover); }
-  .tr__act:hover { background: var(--s5); }
+  .tr__act:not([aria-disabled="true"]):hover { background: var(--s5); }
   .tr__act.is-do:hover { background: var(--accent-cta-hover); }
   .tr__act.is-play:hover { background: rgb(255 255 255 / .85); }
   .tr__act.is-stop:hover { background: color-mix(in srgb, var(--danger) 24%, transparent); }
