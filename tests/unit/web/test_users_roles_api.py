@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from mediaman.domain.auth.oauth import store
 from mediaman.domain.auth.password_hash import (
     LastAdminError,
     get_user_role,
@@ -18,6 +19,7 @@ from mediaman.web.routes.users.rate_limits import (
 from tests.helpers.factories import insert_admin_user
 
 _STRONG = "Correct-Horse-Battery-9!"
+_CALLBACK = "https://claude.ai/api/mcp/auth_callback"
 
 
 @pytest.fixture(autouse=True)
@@ -73,6 +75,22 @@ def test_the_listing_carries_each_users_role(client, conn):
     assert users == {"admin": "admin", "vic": "viewer"}
 
 
+def test_the_listing_counts_each_persons_claudes(client, conn):
+    insert_admin_user(conn, username="vic", role="viewer")
+    insert_admin_user(conn, username="bob", role="viewer")
+    client_id = store.register_client(conn, {"redirect_uris": [_CALLBACK]})
+    conn.executemany(
+        "INSERT INTO mcp_connections (public_id, user_id, client_id, display_name, created_at,"
+        " refresh_hash, refresh_expires) VALUES (?, ?, ?, 'Claude', 'x', ?, 'x')",
+        [(f"c{n}", _id(conn, "vic"), client_id, f"h{n}") for n in (1, 2)],
+    )
+    conn.commit()
+
+    users = {u["username"]: u["claudes"] for u in client.get("/api/users").json()["users"]}
+
+    assert users == {"admin": 0, "vic": 2, "bob": 0}
+
+
 def test_an_admin_can_change_another_users_role(client, conn):
     insert_admin_user(conn, username="vic", role="viewer")
 
@@ -85,12 +103,14 @@ def test_an_admin_can_change_another_users_role(client, conn):
 def test_changing_a_role_needs_a_recent_reauth(app_factory, authed_client, conn):
     client = authed_client(app_factory(users_router, conn=conn), conn)
     insert_admin_user(conn, username="vic", role="viewer")
+    store.open_window(conn, _id(conn, "vic"))
 
     resp = client.patch(f"/api/users/{_id(conn, 'vic')}/role", json={"role": "admin"})
 
     assert resp.status_code == 403
     assert resp.json()["reauth_required"] is True
     assert get_user_role(conn, "vic") == "viewer"
+    assert store.window_state(conn, _id(conn, "vic")).open
 
 
 def test_you_cannot_change_your_own_role(client, conn):

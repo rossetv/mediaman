@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -57,6 +60,7 @@ def client_id(conn):
 
 
 def _code(conn, uid, client_id, challenge=CHALLENGE, resource=None):
+    store.open_window(conn, uid)
     return store.issue_code(
         conn,
         client_id=client_id,
@@ -389,6 +393,109 @@ class TestRefresh:
     def test_refresh_token_expires_after_thirty_days(self, conn, client_id, pair, clock):
         clock.advance(days=31)
         assert _refused(store.refresh, conn, refresh_token=pair.refresh_token, client_id=client_id)
+
+
+def _bare_code(conn, uid, client_id):
+    return store.issue_code(
+        conn,
+        client_id=client_id,
+        user_id=uid,
+        display_name="Claude",
+        redirect_uri=CALLBACK,
+        code_challenge=CHALLENGE,
+    )
+
+
+def _codes(conn):
+    return conn.execute("SELECT COUNT(*) FROM oauth_codes").fetchone()[0]
+
+
+@pytest.fixture
+def bob(conn):
+    create_user(conn, "bob", "correct-password-99", enforce_policy=False)
+    return conn.execute("SELECT id FROM admin_users WHERE username='bob'").fetchone()["id"]
+
+
+class TestWindow:
+    def test_no_window_issues_no_code(self, conn, uid, client_id):
+        assert _refused(_bare_code, conn, uid, client_id) == "window_closed"
+        assert _codes(conn) == 0
+
+    def test_a_window_that_is_over_issues_no_code(self, conn, uid, client_id, clock):
+        store.open_window(conn, uid)
+        clock.advance(minutes=10)
+        assert not store.window_state(conn, uid).open
+        assert _refused(_bare_code, conn, uid, client_id) == "window_closed"
+
+    def test_one_window_gives_one_code(self, conn, uid, client_id):
+        store.open_window(conn, uid)
+        _bare_code(conn, uid, client_id)
+        assert _refused(_bare_code, conn, uid, client_id) == "window_closed"
+        assert _codes(conn) == 1
+
+    def test_two_allows_at_once_issue_one_code(self, conn, uid, client_id, db_path):
+        store.open_window(conn, uid)
+        barrier = threading.Barrier(2)
+
+        def allow(_):
+            other = sqlite3.connect(db_path, timeout=10)
+            other.row_factory = sqlite3.Row
+            try:
+                barrier.wait()
+                return bool(_bare_code(other, uid, client_id))
+            except store.OAuthError:
+                return False
+            finally:
+                other.close()
+
+        with ThreadPoolExecutor(2) as pool:
+            assert sorted(pool.map(allow, range(2))) == [False, True]
+        assert _codes(conn) == 1
+
+    def test_another_persons_window_issues_no_code(self, conn, uid, bob, client_id):
+        store.open_window(conn, bob)
+        assert _refused(_bare_code, conn, uid, client_id) == "window_closed"
+        assert store.window_state(conn, bob).open
+
+    def test_the_window_says_when_it_ends_and_what_it_connected(self, conn, uid, client_id, clock):
+        assert store.window_state(conn, uid) == store.Window(
+            open=False, ends_at=None, now=clock.now.isoformat(), connected=None
+        )
+        store.open_window(conn, uid)
+        ends_at = (clock.now + timedelta(minutes=10)).isoformat()
+        assert store.window_state(conn, uid) == store.Window(
+            open=True, ends_at=ends_at, now=clock.now.isoformat(), connected=None
+        )
+        code = _bare_code(conn, uid, client_id)
+        assert not store.window_state(conn, uid).open
+        pair = _exchange(conn, code, client_id)
+        assert store.window_state(conn, uid).connected == pair.connection_public_id
+
+    def test_a_window_started_again_does_not_claim_an_earlier_approval(self, conn, uid, client_id):
+        code = _code(conn, uid, client_id)
+        store.open_window(conn, uid)
+        _exchange(conn, code, client_id)
+        state = store.window_state(conn, uid)
+        assert state.open and state.connected is None
+
+    def test_stopping_drops_the_uncollected_approval_and_nothing_else(
+        self, conn, uid, bob, client_id, pair
+    ):
+        code = _code(conn, uid, client_id)
+        theirs = _code(conn, bob, client_id)
+        store.stop_window(conn, uid)
+        assert _refused(_exchange, conn, code, client_id) == "invalid_grant"
+        assert store.window_state(conn, uid).ends_at is None
+        assert store.connection_for_token(conn, pair.access_token)
+        assert _exchange(conn, theirs, client_id).access_token
+
+    def test_an_existing_connection_refreshes_with_no_window(
+        self, conn, uid, client_id, pair, clock
+    ):
+        store.stop_window(conn, uid)
+        clock.advance(days=20)
+        again = store.refresh(conn, refresh_token=pair.refresh_token, client_id=client_id)
+        assert store.connection_for_token(conn, again.access_token)
 
 
 class TestRevocation:

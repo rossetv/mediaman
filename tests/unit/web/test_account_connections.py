@@ -34,6 +34,7 @@ def app(app_factory, conn):
 def _connect(conn, username: str, name: str) -> store.TokenPair:
     row = conn.execute("SELECT id FROM admin_users WHERE username = ?", (username,)).fetchone()
     client_id = store.register_client(conn, {"redirect_uris": [CALLBACK], "client_name": "Claude"})
+    store.open_window(conn, row["id"])
     code = store.issue_code(
         conn,
         client_id=client_id,

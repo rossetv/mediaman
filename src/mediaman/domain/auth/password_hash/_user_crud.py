@@ -27,6 +27,7 @@ from mediaman.domain.auth._password_hash_helpers import (
     _sanitise_log_field,
 )
 from mediaman.domain.auth.login_lockout import admin_unlock
+from mediaman.domain.auth.oauth.store import revoke_all_for_user
 from mediaman.domain.avatars import files as avatar_files
 from mediaman.domain.downloads.notifications import release_notifications
 from mediaman.domain.library.scanner.repository.watch_credit import keep_credited_plays
@@ -76,6 +77,7 @@ class UserRecord(TypedDict):
     notify_weekly: bool
     notify_ready: bool
     notify_updates: bool
+    claudes: int
 
 
 def _usernames(conn: sqlite3.Connection) -> list[str]:
@@ -211,7 +213,8 @@ def create_user(
 def list_users(conn: sqlite3.Connection) -> list[UserRecord]:
     rows = conn.execute(
         "SELECT u.id, u.username, u.created_at, u.email, u.role,"
-        f" {WEEKLY_SQL} AS weekly, u.notify_ready, u.notify_updates"
+        f" {WEEKLY_SQL} AS weekly, u.notify_ready, u.notify_updates,"
+        " (SELECT COUNT(*) FROM mcp_connections c WHERE c.user_id = u.id) AS claudes"
         " FROM admin_users u ORDER BY u.id"
     ).fetchall()
     return [
@@ -224,6 +227,7 @@ def list_users(conn: sqlite3.Connection) -> list[UserRecord]:
             "notify_weekly": bool(row["weekly"]),
             "notify_ready": bool(row["notify_ready"]),
             "notify_updates": bool(row["notify_updates"]),
+            "claudes": row["claudes"],
         }
         for row in rows
     ]
@@ -261,6 +265,9 @@ def set_user_role(
     Audit-in-transaction like the other mutations here: a failed ``sec:user.role_changed``
     insert rolls the change back.
 
+    A viewer made an admin loses their Claude connections and their window for a new one, in
+    the same transaction: those were allowed with less than an admin's powers need.
+
     Raises:
         ValueError: *role* is not ``admin`` / ``viewer``.
         LastAdminError: the change would demote the only remaining admin.
@@ -268,6 +275,11 @@ def set_user_role(
     _check_role(role)
     with conn:
         conn.execute("BEGIN IMMEDIATE")
+        before = conn.execute(
+            "SELECT id, role FROM admin_users WHERE username = ?", (username,)
+        ).fetchone()
+        if before is None:
+            return False
         # The count and the UPDATE share one statement under the write lock, so two
         # admins demoting each other at once cannot both pass.
         cursor = conn.execute(
@@ -276,12 +288,9 @@ def set_user_role(
             (role, username, role),
         )
         if cursor.rowcount == 0:
-            exists = conn.execute(
-                "SELECT 1 FROM admin_users WHERE username = ?", (username,)
-            ).fetchone()
-            if exists is None:
-                return False
             raise LastAdminError(username)  # rolls the with-block back
+        if before["role"] == "viewer" and role == "admin":
+            revoke_all_for_user(conn, before["id"])
         if audit_actor is not None:
             from mediaman.shared.audit import security_event_or_raise
 
