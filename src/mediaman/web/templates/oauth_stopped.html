@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{# why is not_started (opened with no ten minutes running) or over (none left as Allow was pressed). #}
+{% set signed_out_page = true %}
+
+{% block title %}Stopped · mediaman{% endblock %}
+
+{% block content %}
+<div class="login-page">
+  <div class="login-card">
+    <div class="login-body">
+      <h1 class="login-sub"><span class="sub-main">Stopped. Nothing was connected.</span></h1>
+      {% if why == "over" %}
+      <p>The ten minutes for connecting a Claude are over, or one was connected already.</p>
+      <p>To try again, go to Profile → Connect Claude.</p>
+      {% else %}
+      <p>This link asks to connect a Claude to your account, but you haven’t started that in your Profile.</p>
+      <p>If somebody sent it to you, close it: it could have let their Claude in as you.</p>
+      <p>Was it you? Go to <a href="/?you=profile">Profile</a> → Connect Claude, then try again.</p>
+      {% endif %}
+      <a class="login-btn" href="/">Open mediaman</a>
+    </div>
+  </div>
+</div>
+{% endblock %}

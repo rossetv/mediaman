@@ -46,8 +46,6 @@ _VIEWER_MAY_REACH = {
     ("GET", "/oauth/authorize"),
     ("GET", "/oauth/consent"),
     ("POST", "/oauth/consent"),
-    ("GET", "/oauth/reauth"),
-    ("POST", "/oauth/reauth"),
     ("POST", "/api/media/redownload"),
     ("GET", "/api/watch/thumb/{rating_key}"),
     ("GET", "/api/watch/img/tmdb/{size}/{name}"),

@@ -50,6 +50,17 @@ def _fresh_limiters():
         limiter.reset()
 
 
+@pytest.fixture(autouse=True)
+def mails(monkeypatch):
+    sent: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        oauth_routes,
+        "mail_claude_connected",
+        lambda username, *, name, secret_key: sent.append((username, name)),
+    )
+    return sent
+
+
 def _set_base(conn, value):
     conn.execute(
         "INSERT OR REPLACE INTO settings (key, value, encrypted, updated_at)"
@@ -117,6 +128,7 @@ def _authorize_query(client_id, **over):
 
 def _issue(db, client_id, resource=RESOURCE):
     uid = db.execute("SELECT id FROM admin_users").fetchone()["id"]
+    store.open_window(db, uid)
     return store.issue_code(
         db,
         client_id=client_id,
@@ -338,11 +350,28 @@ class TestTokenFlow:
         assert gone.status_code == 200
         assert store.connection_for_token(db, refreshed.json()["access_token"]) is None
 
-    def test_pkce_mismatch_is_invalid_grant(self, client, db):
+    def test_a_new_connection_is_logged_and_mailed_once(self, client, db, mails):
+        client_id = _register(client)
+        pair = _exchange(client, client_id, _issue(db, client_id)).json()
+        client.post(
+            "/oauth/token",
+            data={
+                "grant_type": "refresh_token",
+                "client_id": client_id,
+                "refresh_token": pair["refresh_token"],
+            },
+        )
+
+        assert mails == [("alice", "Claude")]
+        rows = db.execute("SELECT actor FROM audit_log WHERE action = 'sec:mcp.connected'")
+        assert [row["actor"] for row in rows] == ["alice"]
+
+    def test_pkce_mismatch_is_invalid_grant(self, client, db, mails):
         client_id = _register(client)
         resp = _exchange(client, client_id, _issue(db, client_id), code_verifier="w" * 50)
         assert resp.status_code == 400
         assert resp.json()["error"] == "invalid_grant"
+        assert mails == []
 
     def test_a_code_works_once(self, client, db):
         client_id = _register(client)

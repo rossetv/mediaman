@@ -595,16 +595,6 @@ class TestTouchAndReauth:
         store.touch(conn, cid)
         assert store.list_connections(conn, uid)[0]["last_used_at"] != first
 
-    def test_reauth_window_opens_for_the_owner_and_closes(self, conn, uid, pair, clock):
-        pid = pair.connection_public_id
-        assert store.reauth_open(conn, uid, pid) is False
-        assert store.grant_reauth(conn, uid + 99, pid) is False
-        assert store.grant_reauth(conn, uid, pid) is True
-        clock.advance(seconds=299)
-        assert store.reauth_open(conn, uid, pid) is True
-        clock.advance(seconds=2)
-        assert store.reauth_open(conn, uid, pid) is False
-
 
 class TestConfirmations:
     def _put(self, conn, uid, pair):

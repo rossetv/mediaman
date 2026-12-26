@@ -21,7 +21,6 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from mediaman.domain.auth._token_hashing import hash_token
-from mediaman.domain.auth.reauth import reauth_window_seconds
 from mediaman.shared.time import now_utc
 
 ACCESS_TOKEN_TTL = timedelta(hours=1)
@@ -587,6 +586,16 @@ def revoke_all_for_username(conn: sqlite3.Connection, username: str) -> None:
         revoke_all_for_user(conn, row["id"])
 
 
+def connection_owner(conn: sqlite3.Connection, public_id: str) -> tuple[str, str] | None:
+    """The username behind a connection and the name it is listed under."""
+    row = conn.execute(
+        "SELECT u.username, c.display_name FROM mcp_connections c"
+        " JOIN admin_users u ON u.id = c.user_id WHERE c.public_id = ?",
+        (public_id,),
+    ).fetchone()
+    return None if row is None else (row["username"], row["display_name"])
+
+
 def list_connections(conn: sqlite3.Connection, user_id: int) -> list[dict[str, Any]]:
     """The user's connections, the newest approved first."""
     rows = conn.execute(
@@ -595,27 +604,6 @@ def list_connections(conn: sqlite3.Connection, user_id: int) -> list[dict[str, A
         (user_id,),
     ).fetchall()
     return [dict(r) for r in rows]
-
-
-def grant_reauth(conn: sqlite3.Connection, user_id: int, public_id: str) -> bool:
-    """Open the same reauth window the web uses on the user's connection."""
-    until = _iso(_now() + timedelta(seconds=reauth_window_seconds()))
-    with conn:
-        cur = conn.execute(
-            "UPDATE mcp_connections SET reauth_until = ? WHERE public_id = ? AND user_id = ?",
-            (until, public_id, user_id),
-        )
-    return cur.rowcount > 0
-
-
-def reauth_open(conn: sqlite3.Connection, user_id: int, public_id: str) -> bool:
-    row = conn.execute(
-        "SELECT reauth_until FROM mcp_connections WHERE public_id = ? AND user_id = ?",
-        (public_id, user_id),
-    ).fetchone()
-    return (
-        row is not None and row["reauth_until"] is not None and row["reauth_until"] > _iso(_now())
-    )
 
 
 # --- two-step confirmations ---------------------------------------------------------------

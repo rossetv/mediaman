@@ -179,8 +179,6 @@ _VIEWER_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("GET", "/oauth/authorize"),
         ("GET", "/oauth/consent"),
         ("POST", "/oauth/consent"),
-        ("GET", "/oauth/reauth"),
-        ("POST", "/oauth/reauth"),
         ("PUT", "/api/account/avatar"),
         ("DELETE", "/api/account/avatar"),
         ("PUT", "/api/account/avatar/photo"),
