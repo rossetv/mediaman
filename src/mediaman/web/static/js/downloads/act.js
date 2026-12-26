@@ -6,7 +6,7 @@
  *   MM.downloads.stopCopy(one)          one of its `quiet`: the copy alone ends
  *   MM.downloads.look(row, host, stops) looks for it now; *stops* as the last answer had them
  *
- * *host* is the panel: {failed(key, why), finished(row), busy(key, on), looked(key),
+ * *host* is the panel: {failed(key, why, title), finished(row), busy(key, on), looked(key),
  * returned(key), refocus()}.
  * Needs core/api.js, downloading.js, say.js and ui-feedback.js. It is told to the page as
  * mediaman:poll:now, for all that shows the title to read again.
@@ -71,7 +71,7 @@
       changed();
     }, function (err) {
       if (err && err.error === 'importing') window.UIFeedback.error('Too late to stop ' + row.title + '. It is being put in place.');
-      else host.failed(row.key, window.MM.api.messageOf(err, FAILED));
+      else host.failed(row.key, window.MM.api.messageOf(err, FAILED), row.title);
       window.MM.downloading.settle(hidden, false);
     });
   }
@@ -122,7 +122,7 @@
       changed();
     }, function (err) {
       host.busy(row.key, false);
-      host.failed(row.key, window.MM.api.messageOf(err, FAILED));
+      host.failed(row.key, window.MM.api.messageOf(err, FAILED), row.title);
     });
   };
 })();

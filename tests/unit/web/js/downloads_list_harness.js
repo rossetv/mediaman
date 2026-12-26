@@ -611,7 +611,7 @@ const scenarios = {
     await p.act(key, 'stop');
     await p.advance(2000);
     const error = () => (p.tray(key) ? p.all('.tr .dl-error') : null);
-    const out = { open: p.trays(), error: error() };
+    const out = { open: p.trays(), error: error(), toasted: p.sent.errors.slice() };
     p.server.post = () => new Promise(() => {});
     await p.act(key, 'stop');
     await p.advance(2000);
@@ -620,6 +620,21 @@ const scenarios = {
   },
 
   // Looked for by a press, and nothing found.
+  // Refused after another poster was opened.
+  async failedElsewhere() {
+    const p = await page({ name: 'three' }).open();
+    const [second, first] = p.keys();
+    await p.act(first, 'row');
+    await p.advance(2000);
+    let refuse;
+    p.server.post = () => new Promise((resolve, reject) => { refuse = reject; });
+    await p.act(first, 'stop');
+    await p.act(second, 'row');
+    refuse(new Error('NZBGet said no.'));
+    await settle();
+    return { title: p.server.rows.find((r) => r.key === first).title, open: p.trays(), second, said: p.sent.errors };
+  },
+
   async nothing() {
     const [rows, answer] = process.argv.slice(3).map((a) => JSON.parse(a));
     const p = await page({ more: { rows } }).open();

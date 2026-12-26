@@ -389,7 +389,14 @@ def test_a_failed_stop_reopens_the_tray_with_why_and_the_next_press_clears_it() 
     seen = _run("failed")
     assert seen["open"] == ["movie-101"]
     assert seen["error"] == ["NZBGet didn’t answer."]
+    assert seen["toasted"] == []
     assert seen["next"] == []
+
+
+def test_a_stop_refused_after_another_title_was_opened_is_still_said() -> None:
+    seen = _run("failedElsewhere")
+    assert seen["open"] == [seen["second"]]
+    assert seen["said"] == [f"{seen['title']}: NZBGet said no."]
 
 
 def test_look_now_shows_that_it_looks_and_then_that_nothing_was_found() -> None:

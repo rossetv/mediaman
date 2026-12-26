@@ -183,12 +183,13 @@
   function rowShown(key) { return view && withKey(view.come.concat(view.look), key); }
 
   var host = {
-    failed: function (key, why) {
+    failed: function (key, why, title) {
       errors[key] = why;
       // The reason is said in the title's tray: with none open, as after a Stop, it opens.
       if (!openKey) openKey = key;
-      // With the panel shut the row cannot say it.
+      // With the panel shut, or another title open, the row cannot say it.
       if (!isOpen()) window.UIFeedback.error(why);
+      else if (openKey !== key) window.UIFeedback.error(title + ': ' + why);
       draw();
     },
     // Too late to stop, it is watched for again: an answer will say it is here.
