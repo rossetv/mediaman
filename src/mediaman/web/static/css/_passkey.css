@@ -42,7 +42,7 @@
 .pk-explain b { color: var(--t1); font-weight: 600; }
 
 /* Recovery codes. */
-.pk-codes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 0; margin: 0; padding: 18px 14px; list-style: none; border-radius: 14px; background: var(--s2); font: 500 calc(15rem / 17)/1.35 "SF Mono", Menlo, Consolas, monospace; text-align: center; color: var(--t1); }
+.pk-codes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, max(40%, 10ch)), 1fr)); gap: 10px 0; margin: 0; padding: 18px 14px; list-style: none; border-radius: 14px; background: var(--s2); font: 500 calc(15rem / 17)/1.35 "SF Mono", Menlo, Consolas, monospace; text-align: center; color: var(--t1); }
 .pk-two { display: flex; gap: 10px; margin: 12px 0 14px; }
 .pk-two .btn { flex: 1; min-height: 44px; }
 /* The pane's grouped row, whose styles the signed-out pages do not load. */
@@ -65,8 +65,8 @@
 @media (hover: hover) { .yo-wide-btn--add:hover { background: var(--s3); } }
 .pk-note { margin: 10px 4px 0; }
 .pk-steps { margin: 8px 0 0; padding: 0; list-style: none; counter-reset: step; font-size: calc(15rem / 17); line-height: 1.45; color: var(--t2); }
-.pk-steps li { position: relative; padding: 0 0 20px 36px; counter-increment: step; }
-.pk-steps li::before { content: counter(step); position: absolute; left: 0; top: 0; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--s4); color: var(--t1); font-size: calc(12rem / 17); font-weight: 600; }
+.pk-steps li { position: relative; padding: 0 0 20px calc(36rem / 17); counter-increment: step; }
+.pk-steps li::before { content: counter(step); position: absolute; left: 0; top: 0; display: grid; place-items: center; width: calc(24rem / 17); height: calc(24rem / 17); border-radius: 50%; background: var(--s4); color: var(--t1); font-size: calc(12rem / 17); font-weight: 600; }
 .pk-steps b { color: var(--t1); font-weight: 600; }
 .pk-steps .pk-code { margin: 12px 0 0; }
 .pk-steps .pk-code i { height: 50px; }
@@ -80,11 +80,12 @@
 @media (max-width: 699.98px) { .only-phone { display: inline-flex !important; } .only-laptop { display: none !important; } }
 
 /* The ten minutes in which Claude can be connected. */
-.pk-open { display: flex; align-items: center; gap: 14px; margin: 8px 0 20px; padding: 16px; border-radius: 14px; background: var(--rgba-success-bg); }
+.pk-open { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin: 8px 0 20px; padding: 16px; border-radius: 14px; background: var(--rgba-success-bg); }
 .pk-open.is-over { background: var(--s2); }
 .pk-open.is-over .pk-open__t { color: var(--t3); }
 .pk-open__t { font: 700 calc(28rem / 17)/1 var(--font-display); font-variant-numeric: tabular-nums; letter-spacing: -.02em; color: var(--t1); }
-.pk-open p { margin: 0; font-size: calc(14rem / 17); line-height: 1.4; color: var(--t2); }
+/* Goes under the time where large text leaves it too little room beside it. */
+.pk-open p { flex: 1 1 12em; margin: 0; font-size: calc(14rem / 17); line-height: 1.4; color: var(--t2); }
 .pk-open b { display: block; color: var(--t1); font-weight: 600; }
 
 /* Allowing Claude. */
