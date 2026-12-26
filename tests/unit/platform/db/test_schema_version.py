@@ -165,6 +165,43 @@ _PAST_39 = (
 _KEPT = ("admin_users", "tvs", "tv_people", "mcp_connections", "oauth_access_tokens")
 _ENDED = ("admin_sessions", "reauth_tickets")
 
+# Those two tables as version 39 made them. SQLite keeps this text, comments and all, and the
+# upgrade adds its columns to it. Written out because some older SQLite answers "incomplete
+# input" to dropping those columns from today's tables.
+_V39_SIGN_IN_TABLES = """
+DROP TABLE admin_sessions;
+DROP TABLE reauth_tickets;
+
+CREATE TABLE admin_sessions (
+    -- token is the primary key and holds the same SHA-256 as token_hash;
+    -- lookups read token_hash. The raw session token is never stored.
+    token TEXT PRIMARY KEY,
+    username TEXT NOT NULL REFERENCES admin_users(username) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    token_hash TEXT,
+    last_used_at TEXT,
+    fingerprint TEXT,
+    issued_ip TEXT,
+    device_label TEXT,
+    -- Names the session to its owner without its token; random, never derived from it.
+    public_id TEXT,
+    -- 1 when its owner ticked Keep me signed in: a longer life, and no tie to the network.
+    remembered INTEGER NOT NULL DEFAULT 0,
+    -- 0 for a session whose cookie was issued SameSite=Strict, which its browser still holds.
+    lax_cookie INTEGER NOT NULL DEFAULT 0,
+    -- 1 once its owner answered the add-your-email prompt in this session, either way.
+    email_prompt_done INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE reauth_tickets (
+    session_token_hash TEXT PRIMARY KEY,
+    username TEXT NOT NULL,
+    granted_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+"""
+
 
 def _v39_database(db_path) -> None:
     """A version 39 database with someone signed in, a paired TV and a connected Claude."""
@@ -172,10 +209,8 @@ def _v39_database(db_path) -> None:
     conn.executescript(
         "DROP TRIGGER sign_in_steps_end_with_password;"
         + "".join(f"DROP TABLE {table};" for table in _PAST_39)
-        + "ALTER TABLE admin_sessions DROP COLUMN stage;"
-        "ALTER TABLE admin_sessions DROP COLUMN passkey_id;"
-        "ALTER TABLE reauth_tickets DROP COLUMN method;"
-        "PRAGMA user_version = 39;"
+        + _V39_SIGN_IN_TABLES
+        + "PRAGMA user_version = 39;"
         "INSERT INTO admin_users (id, username, password_hash, created_at)"
         " VALUES (1, 'amy', 'x', '2026-01-01');"
         "INSERT INTO tvs (id, owner_id, kind, name, token_hash, created_at)"
