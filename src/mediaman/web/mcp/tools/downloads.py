@@ -16,6 +16,7 @@ from mediaman.platform.db import get_db
 from mediaman.shared.time import now_utc
 from mediaman.web.mcp import confirm
 from mediaman.web.mcp.caller import current_caller
+from mediaman.web.mcp.outside_text import as_name, quoting
 from mediaman.web.mcp.registry import ok, page_of, plural, refusal, tool
 from mediaman.web.mcp.tools import _shared
 from mediaman.web.routes._ids import TMDB_ID_MAX
@@ -57,8 +58,8 @@ def request(
     )
     data = {"outcome": result.outcome, "kind": kind, "tmdb_id": tmdb_id, "title": clean}
     if result.ok or result.outcome == "already_there":
-        return ok(result.message, data)
-    return refusal(result.message)
+        return ok(quoting(result.message, clean), data)
+    return refusal(quoting(result.message, clean), names=clean in result.message)
 
 
 @tool(role="any", twin="GET /api/downloads", read_only=True)
@@ -127,9 +128,9 @@ def cancel_download(job_ref: str | None = None, code: str | None = None) -> Call
             )
             preview = {k: v for k, v in shown.items() if k != "digest"}
             asked = (
-                f"Remove '{shown['title']}'? This deletes the video it holds."
+                f"Remove '{as_name(shown['title'])}'? This deletes the video it holds."
                 if shown.get("deletes_video")
-                else f"Cancel '{shown['title']}'?"
+                else f"Cancel '{as_name(shown['title'])}'?"
             )
             return ok(
                 f"{asked} Get a clear yes from the user, then call again with this code.",
@@ -159,7 +160,7 @@ def cancel_download(job_ref: str | None = None, code: str | None = None) -> Call
         if exc.code == "changed":
             return refusal("That download has changed since the preview. Preview it again.")
         return refusal(exc.message)
-    return ok(f"Cancelled '{title}'.", {"title": title, **done})
+    return ok(f"Cancelled '{as_name(title)}'.", {"title": title, **done})
 
 
 @tool(role="admin", twin="POST /api/downloads/{key}/another")

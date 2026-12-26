@@ -22,6 +22,7 @@ from mediaman.platform.db import get_db
 from mediaman.shared.format import format_bytes
 from mediaman.web.mcp import confirm
 from mediaman.web.mcp.caller import McpCaller, current_caller
+from mediaman.web.mcp.outside_text import as_name, quoting
 from mediaman.web.mcp.registry import ok, plural, refusal, tool
 from mediaman.web.mcp.tools import _shared
 from mediaman.web.middleware.rate_limit import refusal as wait_words
@@ -58,10 +59,10 @@ def _delete_refusal(refused: DeleteRefused) -> CallToolResult:
         )
     text = refused.message or "That could not be deleted."
     if refused.title:
-        text = f"{refused.title}: {text}"
+        text = f"{as_name(refused.title)}: {quoting(text, refused.title)}"
     if refused.deleted:
         text += f" Already deleted before it stopped: {', '.join(refused.deleted)}."
-    return refusal(text)
+    return refusal(text, names=bool(refused.title))
 
 
 @tool(role="any", twin="GET /api/watch/library/{kind}/row", read_only=True)
@@ -255,7 +256,7 @@ def keep(
         if code is not None:
             return refusal(_GONE)
         return refusal("No such title in the library. Use an item id from library_list.")
-    name = f"{shown['title']}" + (f" season {shown['season']}" if "season" in shown else "")
+    name = as_name(shown["title"]) + (f" season {shown['season']}" if "season" in shown else "")
     until = "forever" if duration == "forever" else f"for {duration}"
     read = fetch_keep(conn, item)
     shortens = duration != "forever" and read is not None and read.action == "protected_forever"
@@ -332,11 +333,12 @@ def _seasons_text(seasons: list[int]) -> str:
 def _named(title: dict[str, Any]) -> str:
     """A title as the preview names it: a film with its year, a show with the seasons that go."""
     year = f"{title['year']}" if title.get("year") else ""
+    name = as_name(title["name"])
     if title["kind"] != "tv":
-        return f"{title['name']} ({year})" if year else str(title["name"])
+        return f"{name} ({year})" if year else name
     seasons = title["seasons"]
     inside = ", ".join(part for part in (year, _seasons_text(seasons) if seasons else "") if part)
-    return f"{title['name']} ({inside})" if inside else str(title["name"])
+    return f"{name} ({inside})" if inside else name
 
 
 def _names(titles: list[dict[str, Any]]) -> str:
@@ -475,8 +477,9 @@ def _confirm_delete(conn: sqlite3.Connection, caller: McpCaller, code: str) -> C
     yes_unreadable = bool(pending.payload.get("yes_unreadable"))
     if newly := [title for each, title in again.playing.items() if each not in yes_for]:
         return refusal(
-            f"{newly[0]} is playing now, and the yes was not for it. Ask the user whether to "
-            "delete it anyway, then preview again with even_if_playing true."
+            f"{as_name(newly[0])} is playing now, and the yes was not for it. Ask the user whether "
+            "to delete it anyway, then preview again with even_if_playing true.",
+            names=True,
         )
     if again.plex_unreadable and not yes_unreadable:
         return refusal(
@@ -500,7 +503,10 @@ def _confirm_delete(conn: sqlite3.Connection, caller: McpCaller, code: str) -> C
         )
     except ToolError as spent:
         return refusal(str(spent))
-    return ok(result.message, {"deleted": result.ids})
+    return ok(
+        quoting(result.message, *(str(title["name"]) for title in again.titles)),
+        {"deleted": result.ids, "titles": again.titles},
+    )
 
 
 @tool(role="any", twin="POST /api/media/redownload")
@@ -526,5 +532,8 @@ def fresh_copy(
         via=_shared.via(),
     )
     if result.ok:
-        return ok(result.message, {"title": title, "tmdb_id": tmdb_id, "tvdb_id": tvdb_id})
-    return refusal(result.message)
+        return ok(
+            quoting(result.message, title),
+            {"title": title, "tmdb_id": tmdb_id, "tvdb_id": tvdb_id},
+        )
+    return refusal(quoting(result.message, title), names=title in result.message)

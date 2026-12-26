@@ -56,9 +56,12 @@ def plural(count: int, one: str, many: str | None = None) -> str:
     return f"{count} {one if count == 1 else many or one + 's'}"
 
 
-def refusal(text: str = NOT_ALLOWED) -> CallToolResult:
-    """A tool error the model can read; never an HTTP refusal."""
+def refusal(text: str = NOT_ALLOWED, *, names: bool = False) -> CallToolResult:
+    """A tool error the model can read; never an HTTP refusal. *names* says that it quotes a
+    name from outside."""
     text = outside_text.sentence(text)
+    if names:
+        text += f"\n{outside_text.NOTICE}"
     return CallToolResult(content=[TextContent(type="text", text=text)], is_error=True)
 
 
