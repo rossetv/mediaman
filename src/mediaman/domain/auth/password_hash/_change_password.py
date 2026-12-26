@@ -38,9 +38,11 @@ from mediaman.domain.auth._password_hash_helpers import (
     _sanitise_log_field,
     _UserVanished,
 )
+from mediaman.domain.auth._token_hashing import hash_token
 from mediaman.domain.auth.login_lockout import is_locked_out, one_attempt_at_a_time, reauth_key
 from mediaman.domain.auth.oauth.store import revoke_all_for_username
 from mediaman.domain.auth.password_hash._authenticate import verify_password
+from mediaman.domain.auth.session_store import SessionEnded
 from mediaman.domain.tv.cast.tickets import get_ticket_store
 from mediaman.shared.time import now_utc, parse_iso_strict_utc, parse_iso_utc
 
@@ -197,6 +199,7 @@ def change_password(
     audit_actor: str | None = None,
     audit_ip: str = "",
     audit_event: str = "password.changed",
+    session_token: str | None = None,
 ) -> bool:
     """Change a user's password.
 
@@ -239,6 +242,8 @@ def change_password(
         ValueError: *new_password* fails the strength policy — only
             when *enforce_policy* is true. Raised before the
             transaction opens, so nothing is written.
+        SessionEnded: *session_token*, the session asking, has ended.
+            Raised inside the transaction, which rolls back.
         sqlite3.Error: a ``security_event_or_raise`` audit-write
             failure (or any other DB error inside the ``with conn:``
             block) propagates and rolls the whole rotation back —
@@ -270,6 +275,12 @@ def change_password(
     try:
         with conn:
             conn.execute("BEGIN IMMEDIATE")
+            if session_token is not None:
+                asking = conn.execute(
+                    "DELETE FROM admin_sessions WHERE token_hash=?", (hash_token(session_token),)
+                )
+                if asking.rowcount == 0:
+                    raise SessionEnded
             cursor = conn.execute(
                 "UPDATE admin_users SET password_hash=?, must_change_password=0,"
                 " pending_email=NULL, pending_email_at=NULL, pending_email_nonce=NULL"

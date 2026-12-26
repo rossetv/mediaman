@@ -25,7 +25,7 @@ from mediaman.domain.auth.password_hash._change_password import change_lock, is_
 from mediaman.domain.auth.password_policy import password_issues, policy_summary
 from mediaman.domain.auth.reauth import carry_passkey_ticket, read_passkey_ticket
 from mediaman.domain.auth.return_path import safe_return_path
-from mediaman.domain.auth.session_store import Carried, carried
+from mediaman.domain.auth.session_store import Carried, SessionEnded, carried
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
 from mediaman.shared.audit import security_event
 from mediaman.web.cookies import is_request_secure, read_session_token, set_session_cookie
@@ -137,7 +137,7 @@ def _rotate_and_reissue(
 
     Returns the new session token, or None when the old password was wrong (audited here).
     change_password invalidates every session for the user, so a fresh one is minted to keep
-    the admin logged in.
+    the admin logged in. Raises `SessionEnded` when the asking session has ended.
     """
     # Read first: the change unpairs them.
     paired = tvs.owned(conn, username)
@@ -149,6 +149,7 @@ def _rotate_and_reissue(
         audit_actor=username,
         audit_ip=client_ip,
         audit_event="password.force_changed",
+        session_token=read_session_token(request),
     )
 
     if not ok:
@@ -181,6 +182,10 @@ def _rotate_and_reissue(
         stage=kept.stage,
         passkey_id=kept.passkey_id,
     )
+
+
+def _signed_out() -> RedirectResponse:
+    return RedirectResponse("/login?out=expired", status_code=302)
 
 
 @router.post("/force-password-change", response_class=HTMLResponse)
@@ -221,11 +226,15 @@ def force_change_submit(
     # Read first: the change ends this session with the others.
     old_token = read_session_token(request)
     kept = carried(conn, old_token)
+    if kept is None:
+        return _signed_out()
     ticket = read_passkey_ticket(conn, old_token, username)
     try:
         new_token = _rotate_and_reissue(
             conn, username, old_password, new_password, client_ip, request, kept
         )
+    except SessionEnded:
+        return _signed_out()
     except ValueError:
         # Policy-enforced inside change_password — should be caught by
         # the earlier issues check, but belt-and-braces.

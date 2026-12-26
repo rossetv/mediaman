@@ -13,6 +13,10 @@ from mediaman.platform.db.connection import write_transaction
 Stage = Literal["full", "enrol"]
 
 
+class SessionEnded(Exception):
+    """The session to be replaced has ended: nothing was changed and none was made."""
+
+
 class Carried(NamedTuple):
     """What a session that replaces another takes from it, as `create_session`'s arguments."""
 

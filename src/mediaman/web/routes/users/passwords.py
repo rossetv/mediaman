@@ -16,7 +16,12 @@ from mediaman.domain.auth.password_hash._change_password import (
     is_same_password,
 )
 from mediaman.domain.auth.reauth import carry_passkey_ticket, read_passkey_ticket
-from mediaman.domain.auth.session_store import carried, create_session, list_sessions_for
+from mediaman.domain.auth.session_store import (
+    SessionEnded,
+    carried,
+    create_session,
+    list_sessions_for,
+)
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import get_client_ip
 from mediaman.shared.audit import security_event
@@ -71,6 +76,13 @@ def _others_signed_in(conn: sqlite3.Connection, username: str, token: str | None
         and (ends := parse_iso_strict_utc(session["expires_at"])) is not None
         and ends > now
         for session in list_sessions_for(conn, username, current_token=token)
+    )
+
+
+def signed_out_answer() -> JSONResponse:
+    """The answer to a request whose session ended while it was served: sign in again."""
+    return respond_err(
+        "not_authenticated", status=401, message="Your session has ended. Sign in again."
     )
 
 
@@ -135,18 +147,25 @@ def api_change_password(
     # Read first: the change ends them.
     signed_out = _others_signed_in(conn, username, session_token)
     kept = carried(conn, session_token)
+    if kept is None:
+        return signed_out_answer()
     ticket = read_passkey_ticket(conn, session_token, username)
     paired = tvs.owned(conn, username)
     unpaired = [tv.name for tv in paired]
-    if change_password(
-        conn,
-        username,
-        old_password,
-        new_password,
-        audit_actor=username,
-        audit_ip=client_ip,
-        audit_event="password.changed",
-    ):
+    try:
+        changed = change_password(
+            conn,
+            username,
+            old_password,
+            new_password,
+            audit_actor=username,
+            audit_ip=client_ip,
+            audit_event="password.changed",
+            session_token=session_token,
+        )
+    except SessionEnded:
+        return signed_out_answer()
+    if changed:
         end_plays_of(username, unpaired=paired)
         # Create a new session since the old ones were invalidated.
         new_token = create_session(

@@ -14,8 +14,14 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.auth.password_hash import (
+    _change_password,
+    change_password,
+    create_user,
+    verify_password,
+)
 from mediaman.domain.auth.session_store import (
+    SessionEnded,
     _client_fingerprint,
     _hash_token,
     carried,
@@ -1226,6 +1232,33 @@ class TestStage:
 
     def test_a_replacement_of_an_unremembered_session_gets_a_fresh_end(self, conn):
         assert carried(conn, create_session(conn, "alice")) == (None, False, "full", None)
+
+
+class TestEndedSignIn:
+    def test_there_is_nothing_to_carry_on(self, conn):
+        assert carried(conn, "0" * 64) is None
+
+    def test_no_session_takes_its_place(self, conn):
+        with pytest.raises(SessionEnded):
+            create_session(conn, "alice", replaces="0" * 64)
+
+        assert conn.execute("SELECT COUNT(*) FROM admin_sessions").fetchone()[0] == 0
+
+    def test_ending_after_the_old_password_is_checked_leaves_it_unchanged(self, conn, monkeypatch):
+        token = create_session(conn, "alice")
+        check = _change_password._authorise_password_change
+
+        def check_then_end(*args, **kwargs):
+            found = check(*args, **kwargs)
+            destroy_session(conn, token)
+            return found
+
+        monkeypatch.setattr(_change_password, "_authorise_password_change", check_then_end)
+
+        with pytest.raises(SessionEnded):
+            change_password(conn, "alice", "pass", "Harbour-glass-27", session_token=token)
+
+        assert verify_password(conn, "alice", "pass")
 
 
 @pytest.mark.parametrize(

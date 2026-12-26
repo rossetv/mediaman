@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.domain.auth._token_hashing import hash_token
 from mediaman.domain.auth.login_lockout import is_locked_out
-from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.auth.password_hash import create_user, verify_password
 from mediaman.domain.auth.reauth import (
     REAUTH_LOCKOUT_PREFIX,
     grant_recent_reauth,
@@ -25,11 +25,13 @@ from mediaman.domain.auth.reauth import (
 )
 from mediaman.domain.auth.session_store import create_session
 from mediaman.web.cookies import HOST_SESSION_COOKIE
+from mediaman.web.routes import force_password_change
 from mediaman.web.routes.force_password_change import (
     _FORCE_CHANGE_IP_LIMITER,
     _FORCE_CHANGE_LIMITER,
 )
 from mediaman.web.routes.force_password_change import router as force_router
+from mediaman.web.routes.users import passwords, sessions
 from mediaman.web.routes.users import router as users_router
 from mediaman.web.routes.users.rate_limits import (
     _PASSWORD_CHANGE_LIMITER,
@@ -334,6 +336,49 @@ class TestReplacedSession:
             "SELECT session_token_hash, method, granted_at, expires_at FROM reauth_tickets"
         ).fetchall()
         assert [tuple(r) for r in rows] == [(hash_token(new), "passkey", *times)]
+
+    @pytest.mark.parametrize("ends", ["before it is read", "after it is read"])
+    @pytest.mark.parametrize(
+        ("replace", "route", "answer"),
+        [
+            (_change_password, passwords, (401, None)),
+            (_force_change, force_password_change, (302, "/login?out=expired")),
+            (_revoke_others, sessions, (401, None)),
+        ],
+    )
+    def test_a_sign_in_that_has_ended_is_not_carried_on(
+        self, client, conn, monkeypatch, replace, route, answer, ends
+    ):
+        self._ticket(conn, client, "passkey")
+        create_session(conn, "admin")
+        other = conn.execute(
+            "SELECT token_hash FROM admin_sessions WHERE token_hash != ?",
+            (hash_token(client.cookies.get(HOST_SESSION_COOKIE)),),
+        ).fetchone()[0]
+        real = route.carried
+
+        def end(served, token):
+            # On the connection of the thread that serves the request.
+            served.execute("DELETE FROM admin_sessions WHERE token_hash = ?", (hash_token(token),))
+            served.commit()
+
+        def carried(served, token):
+            if ends == "before it is read":
+                end(served, token)
+            kept = real(served, token)
+            if ends == "after it is read":
+                end(served, token)
+            return kept
+
+        monkeypatch.setattr(route, "carried", carried)
+
+        resp = replace(client)
+
+        assert (resp.status_code, resp.headers.get("location")) == answer
+        assert HOST_SESSION_COOKIE not in resp.cookies
+        rows = conn.execute("SELECT token_hash FROM admin_sessions").fetchall()
+        assert [r[0] for r in rows] == [other]
+        assert verify_password(conn, "admin", "password1234")
 
     @pytest.mark.parametrize("replace", [_change_password, _force_change])
     def test_a_password_ticket_does_not_go_over(self, client, conn, replace):

@@ -16,6 +16,7 @@ from mediaman.domain.auth.reauth import (
     revoke_reauth,
 )
 from mediaman.domain.auth.session_store import (
+    SessionEnded,
     carried,
     create_session,
     destroy_all_sessions_for,
@@ -36,7 +37,7 @@ from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes.plex_link import carry_attempt
 from mediaman.web.routes.tv import end_plays_of, leave_every_tv
 from mediaman.web.routes.users.crud import _reserve
-from mediaman.web.routes.users.passwords import _others_signed_in
+from mediaman.web.routes.users.passwords import _others_signed_in, signed_out_answer
 from mediaman.web.routes.users.rate_limits import (
     _SESSIONS_LIST_LIMITER,
     _SESSIONS_REVOKE_LIMITER,
@@ -110,29 +111,34 @@ def api_revoke_other_sessions(
         return reserved
     conn = get_db()
     ticket = read_passkey_ticket(conn, session_token, username)
+    kept = carried(conn, session_token)
+    if kept is None:
+        return signed_out_answer()
+    client_ip = get_client_ip(request)
+    try:
+        new_token = create_session(
+            conn,
+            username,
+            user_agent=request.headers.get("user-agent", ""),
+            client_ip=client_ip,
+            remember=kept.remember,
+            ends_at=kept.ends_at,
+            stage=kept.stage,
+            passkey_id=kept.passkey_id,
+            replaces=session_token,
+        )
+    except SessionEnded:
+        return signed_out_answer()
     # Drop reauth tickets for this user before destroying their sessions
     # so a thief who held a ticket cannot perform one last privileged
-    # action between the destroy and the new-session create.
+    # action in between.
     revoke_all_reauth_for(conn, username)
-    kept = carried(conn, session_token)
     # Counted before the delete: a session idle past its window but not yet swept was not signed in.
-    ended = _others_signed_in(conn, username, session_token)
-    destroy_all_sessions_for(conn, username)
+    ended = _others_signed_in(conn, username, new_token)
+    destroy_all_sessions_for(conn, username, keep=new_token)
     end_plays_of(username)
     # A TV goes on as a person with no session of theirs: it is to be paired again.
     leave_every_tv(request, username)
-    client_ip = get_client_ip(request)
-
-    new_token = create_session(
-        conn,
-        username,
-        user_agent=request.headers.get("user-agent", ""),
-        client_ip=client_ip,
-        remember=kept.remember,
-        ends_at=kept.ends_at,
-        stage=kept.stage,
-        passkey_id=kept.passkey_id,
-    )
     carry_passkey_ticket(conn, new_token, ticket)
     carry_attempt(session_token, new_token)
 
