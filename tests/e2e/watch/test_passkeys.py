@@ -171,6 +171,23 @@ def test_an_admin_makes_a_passkey_and_saves_codes_and_a_password_alone_then_stop
     _by_passkey(page, app)
 
 
+def test_the_codes_stay_in_view_on_a_phone_once_the_passkey_is_made(
+    opened: Callable[..., Any], app: WatchApp
+) -> None:
+    page = opened(state="sign_in_first")
+    page.set_viewport_size({"width": 390, "height": 844})
+    _password(page, app, "amy")
+    _make_passkey(page)
+    _codes_shown(page)
+
+    # The glow is wider than the page, so anything that scrolls to show something could move it.
+    moved = page.locator(".login-page").evaluate(
+        "el => { el.scrollLeft = 100; return el.scrollLeft }"
+    )
+    assert moved == 0
+    assert page.locator(".login-card").bounding_box()["x"] >= 0
+
+
 def test_an_admin_who_stops_halfway_gets_no_further_than_the_passkey_page(
     opened: Callable[..., Any], app: WatchApp
 ) -> None:
@@ -237,8 +254,9 @@ def test_a_viewer_made_an_admin_while_signed_in_signs_in_again_and_makes_a_passk
     _by_passkey(amy, app)
     amy.goto(f"{app.site}/?you=settings/users")
     amy.get_by_role("button", name="Viewer: role of bob").click()
+    amy.get_by_role("menuitemradio", name="Admin").click()
     with amy.expect_response(lambda r: r.url.endswith("/role")) as changed:
-        amy.get_by_role("menuitemradio", name="Admin").click()
+        amy.get_by_role("button", name="Make admin").click()
     assert changed.value.status == 200
 
     bob.reload()
@@ -424,9 +442,15 @@ def test_a_link_somebody_sends_connects_no_claude(
     page.goto(address)
 
     _heading(page, "Stopped. Nothing was connected.")
-    page.get_by_role("link", name="Profile → Connect Claude").wait_for()
+    link = page.get_by_role("link", name="Profile → Connect Claude")
+    link.wait_for()
     assert page.get_by_role("button", name=re.compile("Allow")).count() == 0
     assert _count(app, "SELECT COUNT(*) FROM mcp_connections") == before
+
+    # A phone's height, at which the row is below the fold.
+    page.set_viewport_size({"width": 390, "height": 600})
+    link.click()
+    expect(page.locator("#account-row-claude")).to_be_in_viewport()
 
 
 # --- a viewer's two-step ---------------------------------------------------------------------

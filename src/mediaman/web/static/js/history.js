@@ -84,7 +84,7 @@
   };
   /* A security event: what a person did, as a verb. What is not here reads by its label. */
   var DEEDS = {
-    'login.success': 'signed in', logout: 'signed out', 'user.created': 'added',
+    'login.success': 'signed in', 'login.second_step': 'entered their password', logout: 'signed out', 'user.created': 'added',
     'user.deleted': 'deleted the user', 'user.role_changed': 'changed a role:',
     'user.email_updated': 'changed an email address', 'user.unlocked': 'unlocked a user',
     'password.changed': 'changed a password', 'password.force_changed': 'changed a password',

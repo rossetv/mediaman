@@ -30,5 +30,5 @@ jobs:
         run: pip install pip-audit
 
       - name: pip-audit
-        # The ignored advisory is kept the same as in ci.yml's audit: change both together.
+        # The ignored advisory is in ci.yml's audit and the Makefile's too: change all three together.
         run: pip-audit -r requirements.lock --require-hashes --ignore-vuln CVE-2026-137940

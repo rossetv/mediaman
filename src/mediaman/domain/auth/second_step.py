@@ -401,6 +401,19 @@ def codes_left(conn: sqlite3.Connection, username: str) -> int:
     return int(row[0])
 
 
+def codes_to_be_replaced(conn: sqlite3.Connection, username: str) -> bool:
+    """Whether *username* has codes, never said to be saved, that the next set shown ends.
+
+    So it is once one of an unsaved set is used: they may have noted the others.
+    """
+    row = conn.execute(
+        f"SELECT 1 FROM sign_in_security WHERE user_id = {_USER_ID}"
+        " AND codes_salt IS NOT NULL AND codes_saved_at IS NULL AND codes_shown IS NULL",
+        (username,),
+    ).fetchone()
+    return row is not None and codes_left(conn, username) > 0
+
+
 def use_code(conn: sqlite3.Connection, username: str, code: str) -> CodeCheck:
     """Use up one of *username*'s recovery codes. Spaces, dashes and small letters are taken."""
     offered = "".join(code.split()).replace("-", "").upper()
@@ -419,9 +432,13 @@ def use_code(conn: sqlite3.Connection, username: str, code: str) -> CodeCheck:
                 (now_utc().isoformat(), username, code_hash),
             ).rowcount
             if used:
-                # A set with a code gone is not one to show again.
+                # A set with a code gone is not one to show again, and with none left not one
+                # that counts as saved.
                 conn.execute(
-                    f"UPDATE sign_in_security SET codes_shown = NULL WHERE user_id = {_USER_ID}",
+                    "UPDATE sign_in_security SET codes_shown = NULL,"
+                    " codes_saved_at = CASE WHEN EXISTS (SELECT 1 FROM recovery_codes AS r"
+                    " WHERE r.user_id = sign_in_security.user_id AND r.used_at IS NULL)"
+                    f" THEN codes_saved_at END WHERE user_id = {_USER_ID}",
                     (username,),
                 )
         return used == 1
@@ -476,3 +493,21 @@ def end_step(conn: sqlite3.Connection, token: str) -> bool:
             (hash_token(token), now_utc().isoformat()),
         ).rowcount
     return ended == 1
+
+
+def claim_passkey_step(
+    conn: sqlite3.Connection, step_hash: str, username: str
+) -> tuple[bool, str] | None:
+    """End *username*'s passkey step of *step_hash* and return its remember and next.
+
+    None when it is over, used up or another person's. By the hash, because the step's cookie
+    is not sent to ``/api``.
+    """
+    with write_transaction(conn):
+        row = conn.execute(
+            "DELETE FROM sign_in_steps WHERE token_hash = ? AND kind = 'passkey'"
+            " AND expires_at > ? AND user_id = (SELECT id FROM admin_users WHERE username = ?)"
+            " RETURNING remember, next",
+            (step_hash, now_utc().isoformat(), username),
+        ).fetchone()
+    return None if row is None else (bool(row["remember"]), row["next"])

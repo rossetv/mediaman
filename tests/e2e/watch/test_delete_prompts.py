@@ -77,7 +77,7 @@ def test_the_delete_that_wants_the_password_asks_for_it_and_then_goes_through(
                         "ok": False,
                         "error": "reauth_required",
                         "reauth_required": True,
-                        "message": "Enter your password again to go on deleting.",
+                        "message": "Confirm it’s you to go on deleting.",
                     },
                 )
             else:

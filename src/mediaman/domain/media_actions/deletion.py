@@ -1030,7 +1030,7 @@ def _over_allowance(left: int, needed: int) -> DeleteRefused:
     titles = f"{needed} title" if needed == 1 else f"{needed} titles"
     deletes = f"{left} delete" if left == 1 else f"{left} deletes"
     return DeleteRefused(
-        "Enter your password again to go on deleting.",
+        "Confirm it’s you to go on deleting.",
         status=403,
         error="reauth_required",
         extra={

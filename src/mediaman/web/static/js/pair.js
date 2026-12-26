@@ -1,7 +1,6 @@
 /**
  * Pair a TV: the six numbers the TV shows, typed or from its QR code, then the TV's name.
- * A code from a QR code is only filled in; the person agrees to it.
- * The two-digit number the TV then shows is asked for too.
+ * The two-digit number the TV then shows is asked for too, and a QR code opens on it.
  *
  * Requires: core/api.js (MM.api), core/dom.js (MM.dom), ui-feedback.js (UIFeedback).
  */
@@ -44,7 +43,7 @@
   var stopped = document.getElementById('pair-stopped');
   var farCode = '';
   var ranOut = null;
-  // A link's code is being asked about; `asks` tells a late answer about an earlier link from this one's.
+  // A link's code is being asked about; `asks` tells a late answer about a link since left from this one's.
   var opening = false;
   var asks = 0;
 
@@ -78,7 +77,7 @@
     node.textContent = text;
   }
 
-  // `asked` is a code from a QR code, which waits for the person's yes.
+  // `asked` is a code from a QR code that the server has not answered about: a press sends it.
   function show(asked) {
     fromQr = Boolean(asked);
     code.value = asked || '';
@@ -110,7 +109,7 @@
       box.textContent = match.value.charAt(n);
       box.classList.toggle('at', n === match.value.length && !match.readOnly);
     });
-    matchGo.setAttribute('aria-disabled', String(busy || match.value.length < 2));
+    matchGo.setAttribute('aria-disabled', String(busy || opening || match.value.length < 2));
   }
 
   function setSending(on) {
@@ -121,6 +120,8 @@
 
   function leaveMatch() {
     clearTimeout(ranOut);
+    asks++;
+    opening = false;
     match.value = farCode = '';
     matching.hidden = true;
   }
@@ -131,7 +132,8 @@
     refuse(text);
   }
 
-  function askMatch(typed, seconds) {
+  function showMatch(typed) {
+    clearTimeout(ranOut);
     farCode = typed;
     form.hidden = true;
     matching.hidden = false;
@@ -139,37 +141,37 @@
     say(matchWhy, 'You have one try.');
     paintMatch();
     match.focus({ preventScroll: true });
-    clearTimeout(ranOut);
-    // Once the number is sent, the answer says what became of the code.
+  }
+
+  // Once the number is sent, the answer says what became of the code.
+  function runOut(seconds) {
     ranOut = setTimeout(function () { if (!busy) back(WHY.ran_out); }, seconds * 1000);
   }
 
-  function setOpening(on) {
-    opening = on;
-    if (on) agree.setAttribute('aria-disabled', 'true');
-    else agree.removeAttribute('aria-disabled');
-  }
-
-  // A link's code: whether the number is needed is the server's to say, before the press.
+  // A link's code: the number is asked for at once, and can be sent once the TV has been told to show it.
   function open(asked) {
     var mine = ++asks;
-    setOpening(true);
+    opening = true;
+    showMatch(asked);
     MM.api.post('/api/tvs/pair/open', { code: asked }).then(function (data) {
       if (mine !== asks) return;
-      setOpening(false);
-      if (data.match_needed) askMatch(asked, data.expires_in_s);
+      opening = false;
+      paintMatch();
+      runOut(data.expires_in_s);
     }, function (err) {
       if (mine !== asks || sentAway(err)) return;
-      setOpening(false);
       var kind = err && err.error;
-      if (WHY[kind]) refuse(WHY[kind]);
+      if (WHY[kind]) { back(WHY[kind]); return; }
       // Not answered: the code stays, and pairing it checks again.
-      else say(why, LATER, true, true);
+      leaveMatch();
+      form.hidden = false;
+      show(asked);
+      say(why, LATER, true, true);
     });
   }
 
   function pair() {
-    if (busy || opening) return;
+    if (busy) return;
     var typed = code.value;
     setBusy(true);
     MM.api.post('/api/tvs/pair', { code: typed }).then(function (data) {
@@ -180,7 +182,8 @@
       setBusy(false);
       var kind = err && err.error;
       if (kind === 'match_needed') {
-        askMatch(typed, err.data.expires_in_s);
+        showMatch(typed);
+        runOut(err.data.expires_in_s);
       } else if (kind === 'wrong_code' || kind === 'too_many_tries' || kind === 'too_many_tvs') {
         refuse(WHY[kind]);
       } else {
@@ -301,7 +304,7 @@
   });
   matching.addEventListener('submit', function (e) {
     e.preventDefault();
-    if (busy || match.value.length < 2) return;
+    if (busy || opening || match.value.length < 2) return;
     setSending(true);
     MM.api.post('/api/tvs/pair', { code: farCode, match: match.value }).then(function (data) {
       setSending(false);
@@ -374,11 +377,10 @@
     leaveMatch();
     naming.hidden = done.hidden = stopped.hidden = true;
     form.hidden = false;
-    show(asked);
     open(asked);
   });
 
   var first = fromAddress();
-  show(first);
   if (first) open(first);
+  else show('');
 })();

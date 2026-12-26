@@ -433,3 +433,11 @@ def test_a_season_that_is_in_already_is_not_said_to_be_on_its_way() -> None:
     assert "Season 3 and Season 4 are here already and stay." in out["two"]["question"]
     # What stays is here, so what goes is not "all that is here".
     assert (both["all"], both["go"]) == ("All 2 seasons30 GB", "Delete 2 seasons · 30 GB")
+
+
+def test_a_keep_turned_down_at_the_confirmation_gives_the_focus_back_to_the_keep_row() -> None:
+    assert _run("keepGivenUp") == {
+        "asked": ["POST /api/media/501/keep"],
+        "open": False,
+        "focus": "keep",
+    }

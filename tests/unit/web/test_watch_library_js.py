@@ -135,7 +135,7 @@ def test_a_delete_that_wants_the_password_asks_for_it_and_goes_through() -> None
     out = _run("deleteAsksForThePassword")
     assert out["prompt"] == {
         "title": "Confirm it’s you",
-        "said": "Enter your password to delete this.",
+        "said": "Enter your password to delete Copperline.",
     }
     assert out["busyWhileAsking"] is True
     assert out["calls"] == [
@@ -279,6 +279,7 @@ def test_the_detail_can_keep_and_delete_with_a_plain_wrapper_and_no_grid_open() 
         "backedOut",
         "confirmDelete",
         "deleteSeasons",
+        "giveBack",
         "goesBody",
         "keep",
         "keepShow",
@@ -835,3 +836,23 @@ def test_a_turned_down_confirmation_leaves_every_keep_and_says_no_error() -> Non
     assert every["said"] == "Enter your password to stop keeping this."
     assert (every["sent"], every["errors"], every["toasts"]) == (1, [], 0)
     assert (every["open"], every["held"]) == (True, False)
+
+
+def test_an_undo_of_several_seasons_turned_down_asks_about_no_more_of_them() -> None:
+    assert _run("seasonUndoGivenUp") == {
+        "undone": ["/api/media/s1/unprotect"],
+        "errors": [],
+        "toasts": 1,
+    }
+
+
+def test_a_show_s_keep_turned_down_answers_cancelled_and_says_nothing() -> None:
+    given_up = {"answer": {"cancelled": True}, "errors": [], "toasts": 0}
+    assert _run("wholeKeepGivenUp") == {"keep": given_up, "unkeep": given_up}
+
+
+def test_a_film_s_keep_and_its_undo_turned_down_say_no_error() -> None:
+    assert _run("filmKeepGivenUp") == {
+        "keep": {"errors": [], "toasts": 0, "busy": False},
+        "undo": {"errors": [], "toasts": 1, "busy": False},
+    }

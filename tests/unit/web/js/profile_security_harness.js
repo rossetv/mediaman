@@ -129,7 +129,7 @@ async function scenarios() {
   p = await pane(VIEWER);
   out.viewer = {
     hub: p.rowValue(), list: p.at('sec-keys').hidden, add: p.at('sec-add').textContent,
-    two: p.at('sec-two').hidden, codes: p.at('sec-codes').hidden,
+    addHidden: p.at('sec-add').hidden, two: p.at('sec-two').hidden, codes: p.at('sec-codes').hidden,
   };
 
   p = await pane({ ...ADMIN, site: null });

@@ -286,6 +286,17 @@ def test_a_sign_in_made_by_an_older_image_ends_at_the_next_start(db_path):
     assert _counts(conn, _KEPT) == [1, 1, 1, 1, 1]
 
 
+def test_the_step_changes_nothing_on_a_database_another_start_has_stepped(db_path):
+    _v39_database(db_path)
+    conn = connection.init_db(str(db_path))
+    _sign_in_as_an_older_image_does(conn, "since")
+
+    connection._step_to_40(conn)
+
+    assert _counts(conn, ("admin_sessions",)) == [1]
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 40
+
+
 def test_a_step_waiting_for_a_code_ends_with_a_new_password(db_path):
     conn = connection.init_db(str(db_path))
     conn.executescript(

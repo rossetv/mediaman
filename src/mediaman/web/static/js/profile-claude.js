@@ -44,6 +44,8 @@
     var timer = null;
     var seconds = 0;
     var saidFor = {}; // what has been said, by the window it was said of
+    // A link to the row: the pane comes after the page, too late for the browser to scroll to it.
+    var linked = window.location.hash === '#account-row-claude';
 
     function take(data) {
       state = {
@@ -244,7 +246,8 @@
         watching = false;
         done();
         drawRow();
-        UIFeedback.toast('Stopped. Nothing was connected.', { variant: 'success' });
+        // Claude may have connected since the page last asked.
+        UIFeedback.toast(state.connected ? 'Claude is connected' : 'Stopped. Nothing was connected.', { variant: 'success' });
         if (view === 'profile/claude') goBack();
       }, function (err) {
         done();
@@ -299,6 +302,11 @@
       } else {
         watching = false;
         if (view === 'profile') read();
+      }
+      if (view === 'profile' && linked) {
+        linked = false;
+        // Scrolled to and not focused: a key pressed by chance must not start the ten minutes.
+        row.scrollIntoView({ block: 'center' });
       }
       pressed = false;
     });

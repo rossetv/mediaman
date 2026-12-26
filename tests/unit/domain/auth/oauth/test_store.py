@@ -489,6 +489,12 @@ class TestWindow:
         assert store.connection_for_token(conn, pair.access_token)
         assert _exchange(conn, theirs, client_id).access_token
 
+    def test_stopping_still_names_a_connection_already_made(self, conn, uid, client_id):
+        made = _exchange(conn, _code(conn, uid, client_id), client_id)
+        store.stop_window(conn, uid)
+        assert store.window_state(conn, uid).connected == made.connection_public_id
+        assert store.connection_for_token(conn, made.access_token)
+
     @pytest.mark.parametrize("stopped_after", [None, 1, 70], ids=["ran-out", "stopped", "late"])
     def test_ten_minutes_are_just_over_for_an_hour_after_they_end(
         self, conn, uid, clock, stopped_after

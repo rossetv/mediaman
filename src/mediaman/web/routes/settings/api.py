@@ -584,7 +584,7 @@ def _test_reauth_required(admin: str, service: str) -> JSONResponse:
     return respond_err(
         "reauth_required",
         status=403,
-        message="Enter your password to send a saved key to a new address.",
+        message="Confirm it’s you to send a saved key to a new address.",
         reauth_required=True,
     )
 
