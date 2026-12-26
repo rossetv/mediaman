@@ -90,7 +90,7 @@
     if (fresh || news.lost) {
       Object.keys(pressed).forEach(function (key) {
         var row = withKey(news.rows || [], key);
-        if (pressed[key].answered && (news.lost || !row || row.state !== 'finding')) delete pressed[key];
+        if (pressed[key].answered && (news.lost || !row || row.state !== 'finding' || row.found)) delete pressed[key];
       });
     }
     if (!isOpen()) return;
@@ -114,7 +114,7 @@
     var rows = ((state && state.rows) || []).map(function (row) {
       if (chosen[row.key]) return Object.assign({}, row, { state: 'finding', percent: 0, left: null, hand: true });
       // A pressed look starts the title's searches over, so while it runs the list calls it one being found.
-      return row.state === 'finding' && pressed[row.key] ? pressed[row.key].row : row;
+      return row.state === 'finding' && !row.found && pressed[row.key] ? pressed[row.key].row : row;
     });
     Object.keys(done).forEach(function (key) { if (!withKey(rows, key)) rows.push(done[key]); });
     rows.forEach(function (row) { if (order.indexOf(row.key) < 0) order.push(row.key); });

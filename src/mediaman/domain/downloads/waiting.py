@@ -80,6 +80,8 @@ class WaitRow(TypedDict):
     #: The others who asked, for an admin.
     who: list[str]
     state: WaitState
+    #: There, and true, while "finding": a copy is found, and waits to be sent to be downloaded.
+    found: NotRequired[bool]
     percent: int
     #: Seconds until all of it that comes now is there; None where nothing tells.
     left: int | None
@@ -481,6 +483,9 @@ def _row(
         "look": admin and "look" in can,
         "copies": admin and state not in ("placing", "later"),
     }
+    finding = [p for p, its in zip(parts, states, strict=True) if its == "finding"]
+    if state == "finding" and all(p.told in _BEING_SENT for p in finding):
+        made["found"] = True
     if state == "placing":
         _tell_step(made, parts, states)
     if admin:

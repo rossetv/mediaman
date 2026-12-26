@@ -655,7 +655,7 @@ const scenarios = {
 
   // Pressed, then mediaman looks: what stands from the press until the lists say otherwise.
   async looks() {
-    const [before, during, nothing, found] = process.argv.slice(3).map((a) => JSON.parse(a));
+    const [before, during, nothing, found, unsent] = process.argv.slice(3).map((a) => JSON.parse(a));
     const start = async () => {
       const p = await page({ more: { rows: [before] }, copies: true }).open();
       const [key] = p.keys();
@@ -681,6 +681,10 @@ const scenarios = {
     await success.p.act(success.key, 'look');
     await success.read(during);
     out.found = await success.read(found);
+    const queued = await start();
+    await queued.p.act(queued.key, 'look');
+    await queued.read(during);
+    out.waiting = await queued.read(unsent);
     // The list is ahead of the press's answer.
     const slow = await start();
     slow.p.server.post = () => new Promise(() => {});

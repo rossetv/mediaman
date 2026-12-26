@@ -196,7 +196,7 @@
     var now = lookingNow(row, view);
     var stopped = D.stopped(row, view.over);
     var step = D.step(row, view.over);
-    var mark = stopped ? MARKS.hold : now ? MARKS.finding : MARKS[row.state];
+    var mark = stopped ? MARKS.hold : now ? MARKS.finding : row.found ? MARKS.waiting : MARKS[row.state];
     var when = look ? short(row, view) : '';
     // A poster has no room for "Waiting its turn".
     var word = now ? 'Looking…' : look ? when || (row.state === 'later' ? 'Not out yet' : 'Still looking') : row.state === 'waiting' ? says.short : says.big;
@@ -209,7 +209,7 @@
     var care = row.hand_broken && view.admin && !now;
     var pic = [
       artOf(row),
-      mark ? el('span', 'sh__mark' + (now || (row.state === 'finding' && !stopped) ? ' is-live' : ''), icon(mark), { 'aria-hidden': 'true', 'data-key': 'mark' }) : null,
+      mark ? el('span', 'sh__mark' + (now || (row.state === 'finding' && !row.found && !stopped) ? ' is-live' : ''), icon(mark), { 'aria-hidden': 'true', 'data-key': 'mark' }) : null,
       step ? el('span', 'sh__step', step, { 'data-key': 'step' }) : null,
       bar(row, says)
     ];

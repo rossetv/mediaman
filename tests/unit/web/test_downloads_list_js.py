@@ -182,7 +182,8 @@ def test_look_now_keeps_its_place_until_a_list_says_the_look_is_over() -> None:
     # A pressed look starts the title's searches over, so the list calls it one being found.
     during = _row("movie-1", "finding")
     nothing = {**before, "next_look": "2030-02-02T10:00:00+00:00"}
-    seen = _given("looks", before, during, nothing, _row("movie-1", "downloading", percent=40))
+    got = _row("movie-1", "downloading", percent=40)
+    seen = _given("looks", before, during, nothing, got, {**during, "found": True})
     idle = ["See the copies", "Look now", "Open the film", "Stop looking"]
     finding = ["Other copies", "Open the film", "Stop"]
     place = [["None fits your rules", ["movie-1"]]]
@@ -200,6 +201,8 @@ def test_look_now_keeps_its_place_until_a_list_says_the_look_is_over() -> None:
     assert seen["nothing"]["when"] not in (seen["before"]["when"], "Looking…")
     assert seen["later"]["tiles"] == finding
     assert seen["found"]["groups"] == [["On the way", ["movie-1"]]]
+    assert seen["waiting"]["groups"] == [["On the way", ["movie-1"]]]
+    assert seen["waiting"]["when"] == "Starting soon"
     path, stopped = seen["stopped"]
     assert path == "/api/downloads/movie-1/stop"
     assert stopped["tiles"] == finding

@@ -197,6 +197,17 @@ def test_nothing_is_told_as_not_found_before_a_search_has_ended(
     (row,) = _answer(conn)["rows"]
 
     assert (row["state"], row["none"], row["eps"][0]["state"]) == (state, none, episode)
+    assert row.get("found", False) == (outcome == "client_busy")
+
+
+def test_a_row_is_not_told_as_found_while_part_of_it_is_still_looked_for(conn, people, fake):
+    fake.add_title(SHOW, frozenset({1, 2}))
+    fake.searched(SHOW, 1, outcome="client_busy")
+    fake.searched(SHOW, 2, times=0, looking=True, outcome="")
+
+    (row,) = _answer(conn)["rows"]
+
+    assert (row["state"], "found" in row) == ("finding", False)
 
 
 @pytest.mark.parametrize(

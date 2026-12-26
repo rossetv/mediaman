@@ -665,3 +665,10 @@ def test_no_time_is_given_of_episodes_while_the_library_cannot_be_written_to() -
     filing = {**_MOVING, "filing": True}
     lines = _calls(["agenda", _row("downloading", kind="show", eps=eps), filing])[0]
     assert [(line["label"], line["right"]) for line in lines] == [("Almost", ""), ("Now", "")]
+
+
+def test_a_copy_that_is_found_and_waits_to_be_sent_is_not_said_to_be_looked_for() -> None:
+    row = _row("finding", found=True)
+    said, told = _calls(["saying", row, _MOVING, True, False], ["tell", row, _MOVING])
+    assert said == "Found a copy. It starts as soon as the downloader takes it."
+    assert (told["big"], told["short"]) == ("Starting soon", "Starting soon")
