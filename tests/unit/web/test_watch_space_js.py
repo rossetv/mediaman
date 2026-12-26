@@ -395,7 +395,7 @@ _PLAYING_CONFIRM = [
     "Delete anyway",
     "danger",
 ]
-_PASSWORD_WORDS = {"what": "delete this"}
+_PASSWORD_WORDS = {"what": "delete Sundial"}
 
 
 def test_the_question_before_a_delete_names_what_the_library_holds_and_only_that_is_deleted():
