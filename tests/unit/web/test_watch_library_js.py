@@ -135,7 +135,7 @@ def test_a_delete_that_wants_the_password_asks_for_it_and_goes_through() -> None
     out = _run("deleteAsksForThePassword")
     assert out["prompt"] == {
         "title": "Confirm it’s you",
-        "said": "Enter your password to delete this.",
+        "said": "Enter your password to delete Copperline.",
     }
     assert out["busyWhileAsking"] is True
     assert out["calls"] == [
