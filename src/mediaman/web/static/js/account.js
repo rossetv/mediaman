@@ -1076,7 +1076,7 @@
       if (document.documentElement.classList.contains('is-leaving')) return;
       UIFeedback.confirm({
         title: 'Sign out?',
-        body: 'You will need your password to come back.',
+        body: 'You will need to sign in again to come back.',
         confirmLabel: 'Sign out',
         confirmVariant: 'danger',
         leave: true,

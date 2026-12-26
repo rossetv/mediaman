@@ -184,7 +184,7 @@ class TestConsentPage:
         forged = _req(secret_key, client_id)[:-3] + "AAA"
         for token in ("", "junk", forged):
             page = admin.get("/oauth/consent", params={"req": token})
-            assert "This link has expired. Start again from Claude." in page.text
+            assert "This link has expired. Start again in Profile → Connect Claude." in page.text
             assert "Allow" not in page.text
 
     def test_without_a_session_it_leads_to_sign_in_and_back(self, app, client_id, secret_key):

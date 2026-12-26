@@ -141,10 +141,10 @@ def unknown_page(request: Request, *, removed: bool) -> Response:
     templates = cast(Jinja2Templates, request.app.state.templates)
     if removed:
         title = "This connection was removed"
-        message = "Remove mediaman in Claude and add it again."
+        message = "Remove mediaman in Claude, then start again in Profile → Connect Claude."
     else:
         title = "This sign-in link is not valid"
-        message = "Start again from Claude."
+        message = "Start again in Profile → Connect Claude."
     return templates.TemplateResponse(
         request, "oauth_unknown.html", {"title": title, "message": message}, status_code=400
     )

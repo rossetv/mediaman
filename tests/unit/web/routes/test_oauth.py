@@ -270,7 +270,9 @@ class TestAuthorize:
         assert resp.status_code == 400
         assert "location" not in resp.headers
         assert "This connection was removed" in resp.text
-        assert "Remove mediaman in Claude and add it again." in resp.text
+        assert (
+            "Remove mediaman in Claude, then start again in Profile → Connect Claude." in resp.text
+        )
 
     def test_unregistered_redirect_is_never_followed(self, client):
         client_id = _register(client)
