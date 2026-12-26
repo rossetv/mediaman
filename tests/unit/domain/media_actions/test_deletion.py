@@ -40,7 +40,6 @@ def _fresh_limits_and_nothing_plays(tmp_path, monkeypatch):
     for limiter in (
         deletion._DELETE_LIMITER,
         deletion._DELETES_WITHOUT_PASSWORD,
-        deletion._USER_DELETES_WITHOUT_PASSWORD,
     ):
         limiter.reset()
     with patch.object(
@@ -196,41 +195,28 @@ def test_a_confirmed_plan_removes_the_file_and_audits(conn):
     assert conn.execute("SELECT 1 FROM audit_log WHERE action = 'deleted'").fetchone()
 
 
-def test_the_per_user_allowance_stops_a_fourth_title_without_a_recent_password(conn):
-    _films(conn, 4)
-    for number in (1, 2, 3):
-        _confirm(conn, [f"m{number}"], per_user=True)
-
-    with pytest.raises(DeleteRefused) as refused:
-        _preview(conn, ["m4"], per_user=True)
-    assert refused.value.error == "reauth_required"
-    with pytest.raises(DeleteRefused) as refused:
-        _confirm(conn, ["m4"], per_user=True)
-
-    assert refused.value.error == "reauth_required"
-    assert refused.value.extra["reauth_required"] is True
-    assert _exists(conn, "m4")
-    # A password entered lately lets the fourth through, and does not count.
-    assert _confirm(conn, ["m4"], per_user=True, reauthed=True).ids == ["m4"]
-
-
-def test_the_per_user_count_follows_the_user_not_the_session(conn):
-    _films(conn, 4)
-    for number in (1, 2, 3):
-        _confirm(conn, [f"m{number}"], per_user=True, session_key=f"s{number}")
-
-    with pytest.raises(DeleteRefused):
-        _confirm(conn, ["m4"], per_user=True, session_key="s4")
-
-
-def test_the_web_count_stays_per_session(conn):
+def test_a_session_without_a_recent_proof_is_stopped_at_the_fourth_title(conn):
     _films(conn, 4)
     for number in (1, 2, 3):
         _confirm(conn, [f"m{number}"], session_key="session-a")
 
     with pytest.raises(DeleteRefused) as refused:
-        _confirm(conn, ["m4"], session_key="session-a")
+        _preview(conn, ["m4"], session_key="session-a")
     assert refused.value.error == "reauth_required"
+    with pytest.raises(DeleteRefused) as refused:
+        _confirm(conn, ["m4"], session_key="session-a")
+
+    assert refused.value.error == "reauth_required"
+    assert refused.value.extra["reauth_required"] is True
+    assert _exists(conn, "m4")
+    # A password entered lately lets the fourth through, and does not count.
+    assert _confirm(conn, ["m4"], session_key="session-a", reauthed=True).ids == ["m4"]
+
+
+def test_the_count_stays_per_session(conn):
+    _films(conn, 4)
+    for number in (1, 2, 3):
+        _confirm(conn, [f"m{number}"], session_key="session-a")
     # Another session of the same admin has its own count, as on the web.
     assert _confirm(conn, ["m4"], session_key="session-b").ids == ["m4"]
 
@@ -241,34 +227,34 @@ def test_a_confirm_that_deletes_nothing_gives_its_allowance_back(conn):
 
     for _ in range(5):
         with pytest.raises(DeleteRefused) as refused:
-            _confirm(conn, ["m1"], per_user=True)
+            _confirm(conn, ["m1"])
         assert refused.value.error == "kept"
 
-    assert _preview(conn, ["m1"], per_user=True).allowance_left == 3
+    assert _preview(conn, ["m1"]).allowance_left == 3
 
 
 def _two_slots_left(conn) -> None:
     _films(conn, 4)
-    _confirm(conn, ["m4"], per_user=True)
+    _confirm(conn, ["m4"])
 
 
 def test_a_batch_bigger_than_the_slots_left_is_refused_at_preview_with_the_numbers(conn):
     _two_slots_left(conn)
 
     with pytest.raises(DeleteRefused) as refused:
-        _preview(conn, ["m1", "m2", "m3"], per_user=True, batch=True)
+        _preview(conn, ["m1", "m2", "m3"], batch=True)
 
     assert refused.value.error == "reauth_required"
     assert refused.value.extra["reauth_required"] is True
     assert refused.value.extra["allowance_left"] == 2
     assert refused.value.extra["titles_needed"] == 3
-    assert _preview(conn, ["m1", "m2"], per_user=True, batch=True).allowance_left == 2
+    assert _preview(conn, ["m1", "m2"], batch=True).allowance_left == 2
 
 
 def test_a_recent_password_lets_a_batch_past_the_allowance_at_preview(conn):
     _two_slots_left(conn)
 
-    preview = _preview(conn, ["m1", "m2", "m3"], per_user=True, batch=True, reauthed=True)
+    preview = _preview(conn, ["m1", "m2", "m3"], batch=True, reauthed=True)
 
     assert [each["name"] for each in preview.titles] == ["Film 1", "Film 2", "Film 3"]
     assert preview.allowance_left == 2
@@ -278,22 +264,22 @@ def test_a_batch_bigger_than_the_slots_left_deletes_nothing_and_uses_no_slot(con
     _two_slots_left(conn)
 
     with pytest.raises(DeleteRefused) as refused:
-        _confirm(conn, ["m1", "m2", "m3"], per_user=True, batch=True)
+        _confirm(conn, ["m1", "m2", "m3"], batch=True)
 
     assert refused.value.error == "reauth_required"
     assert all(_exists(conn, f"m{number}") for number in (1, 2, 3))
-    assert _preview(conn, ["m1"], per_user=True).allowance_left == 2
+    assert _preview(conn, ["m1"]).allowance_left == 2
     # The same plan goes through once the password has been entered again.
-    result = _confirm(conn, ["m1", "m2", "m3"], per_user=True, batch=True, reauthed=True)
+    result = _confirm(conn, ["m1", "m2", "m3"], batch=True, reauthed=True)
     assert result.ids == ["m1", "m2", "m3"]
 
 
 def test_each_title_of_a_batch_uses_a_slot(conn):
     _films(conn, 3)
 
-    _confirm(conn, ["m1", "m2"], per_user=True, batch=True)
+    _confirm(conn, ["m1", "m2"], batch=True)
 
-    assert _preview(conn, ["m3"], per_user=True).allowance_left == 1
+    assert _preview(conn, ["m3"]).allowance_left == 1
 
 
 def test_each_title_of_a_batch_counts_against_the_delete_rate_limit(conn):
@@ -301,7 +287,7 @@ def test_each_title_of_a_batch_counts_against_the_delete_rate_limit(conn):
     limiter = deletion._DELETE_LIMITER
     before = limiter.remaining("admin")
 
-    _confirm(conn, ["m1", "m2", "m3"], per_user=True, batch=True, reauthed=True)
+    _confirm(conn, ["m1", "m2", "m3"], batch=True, reauthed=True)
 
     assert limiter.remaining("admin") == before - 3
 
@@ -313,7 +299,7 @@ def test_a_batch_wider_than_the_rate_limit_deletes_nothing_and_keeps_its_slots(c
         limiter.reserve("admin")
 
     with pytest.raises(DeleteRefused) as refused:
-        _confirm(conn, ["m1", "m2", "m3"], per_user=True, batch=True, reauthed=True)
+        _confirm(conn, ["m1", "m2", "m3"], batch=True, reauthed=True)
 
     assert refused.value.error == "too_many_requests"
     assert all(_exists(conn, f"m{number}") for number in (1, 2, 3))
@@ -361,12 +347,12 @@ def test_without_batch_a_plan_stays_one_title(conn):
 
 def test_reading_the_allowance_does_not_use_it_up(conn, monkeypatch):
     _films(conn, 1)
-    limiter = deletion._USER_DELETES_WITHOUT_PASSWORD
+    limiter = deletion._DELETES_WITHOUT_PASSWORD
     taken = []
     original = limiter.reserve
     monkeypatch.setattr(limiter, "reserve", lambda key: taken.append(key) or original(key))
 
-    assert _preview(conn, ["m1"], per_user=True).allowance_left == 3
+    assert _preview(conn, ["m1"]).allowance_left == 3
 
     assert taken == []
     assert limiter.remaining("admin") == 3
@@ -387,23 +373,23 @@ def test_a_batch_that_stops_part_way_gives_back_the_slots_of_the_titles_it_never
         patch.object(deletion, "delete_tracked_files", side_effect=fails_the_second),
         pytest.raises(RuntimeError),
     ):
-        _confirm(conn, ["m1", "m2", "m3"], per_user=True, batch=True)
+        _confirm(conn, ["m1", "m2", "m3"], batch=True)
 
     # m1 and m2 were sent, so they keep their slots; m3 was never reached.
-    assert _preview(conn, ["m3"], per_user=True).allowance_left == 1
+    assert _preview(conn, ["m3"]).allowance_left == 1
 
 
 def test_the_password_refusal_keeps_its_message_and_says_the_numbers_in_a_detail(conn):
     _two_slots_left(conn)
 
     with pytest.raises(DeleteRefused) as refused:
-        _preview(conn, ["m1", "m2", "m3"], per_user=True, batch=True)
+        _preview(conn, ["m1", "m2", "m3"], batch=True)
     assert refused.value.message == "Enter your password again to go on deleting."
     assert refused.value.extra["detail"] == "3 titles would use 3 of the 2 deletes left today."
 
-    deletion._USER_DELETES_WITHOUT_PASSWORD.reserve("admin")
+    deletion._DELETES_WITHOUT_PASSWORD.reserve("admin")
     with pytest.raises(DeleteRefused) as refused:
-        _preview(conn, ["m1", "m2"], per_user=True, batch=True)
+        _preview(conn, ["m1", "m2"], batch=True)
     assert refused.value.extra["detail"] == "2 titles would use 2 of the 1 delete left today."
 
 
@@ -419,7 +405,7 @@ def test_an_empty_plan_is_refused_not_a_crash(conn):
 def test_a_batch_names_each_film_and_each_show_with_its_seasons(conn):
     _films(conn, 2)
 
-    done = _confirm(conn, ["m1", "m2"], per_user=True, batch=True)
+    done = _confirm(conn, ["m1", "m2"], batch=True)
 
     assert done.message == "Deleted 2 titles: Film 1, Film 2."
 
@@ -456,7 +442,7 @@ def test_a_before_step_that_fails_gives_the_rate_limit_slots_back(conn):
         raise RuntimeError("the code was spent meanwhile")
 
     with pytest.raises(RuntimeError):
-        _confirm(conn, ["m1", "m2"], per_user=True, batch=True, reauthed=True, before=spent)
+        _confirm(conn, ["m1", "m2"], batch=True, reauthed=True, before=spent)
 
     assert limiter.remaining("admin") == before
     assert _exists(conn, "m1") and _exists(conn, "m2")

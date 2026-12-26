@@ -77,7 +77,6 @@ def _fresh(monkeypatch):
     for limiter in (
         deletion._DELETE_LIMITER,
         deletion._DELETES_WITHOUT_PASSWORD,
-        deletion._USER_DELETES_WITHOUT_PASSWORD,
     ):
         limiter.reset()
     monkeypatch.setattr(current, "_published", [None])

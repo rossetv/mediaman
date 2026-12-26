@@ -12,8 +12,6 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CallToolResult
 from pydantic import Field
 
-from mediaman.domain.auth.oauth import store
-from mediaman.domain.auth.reauth import reauth_window_seconds
 from mediaman.domain.eviction.kept import a_keep_could_reach
 from mediaman.domain.library import browse
 from mediaman.domain.media_actions import deletion
@@ -23,7 +21,6 @@ from mediaman.domain.media_actions.keep import KeepRefused, keep_item
 from mediaman.platform.db import get_db
 from mediaman.shared.format import format_bytes
 from mediaman.web.mcp import confirm
-from mediaman.web.mcp.auth import configured_base
 from mediaman.web.mcp.caller import McpCaller, current_caller
 from mediaman.web.mcp.registry import ok, plural, refusal, tool
 from mediaman.web.mcp.tools import _shared
@@ -33,7 +30,6 @@ from mediaman.web.repository.library_query import VALID_SORTS, VALID_TYPES, fetc
 from mediaman.web.routes._ids import ID_MAX, TMDB_ID_MAX
 from mediaman.web.routes.library_api import _KEEP_LIMITER
 from mediaman.web.routes.library_api.delete import _DELETE_LIMITER
-from mediaman.web.routes.users.rate_limits import _wait_text
 
 _DELETE = "delete"
 _KEEP = "keep"
@@ -51,42 +47,10 @@ def _digest(*parts: object) -> str:
     return hashlib.sha256(json.dumps(parts, default=str).encode()).hexdigest()
 
 
-def _reauth_link(caller: McpCaller) -> str:
-    return f"{configured_base()}/oauth/reauth?c={caller.public_id}"
-
-
-def _reauth_needed(caller: McpCaller, extra: dict[str, object]) -> CallToolResult:
-    left = extra.get("allowance_left")
-    needed = extra.get("titles_needed")
-    if isinstance(left, int) and isinstance(needed, int) and left > 0:
-        why = (
-            f"That needs {plural(needed, 'title')} but only {left} more can be deleted today "
-            "without your password."
-        )
-    else:
-        why = "No more titles can be deleted today without your password."
-    return refusal(
-        f"{why} Re-enter your password at this link to go on, then ask again: "
-        f"{_reauth_link(caller)}"
-    )
-
-
-def _lift_words(reauthed: bool) -> str:
-    """What a recent password changes for a delete, and how long it lasts."""
-    if not reauthed:
-        return ""
-    return (
-        " The user's password was entered lately, so the daily limit is lifted for "
-        f"{_wait_text(reauth_window_seconds())} after they entered it."
-    )
-
-
 _GONE = "A title in that preview is no longer in the library. Preview it again."
 
 
 def _delete_refusal(refused: DeleteRefused) -> CallToolResult:
-    if refused.error == "reauth_required":
-        return _reauth_needed(current_caller(), refused.extra)
     if refused.error == "forbidden" and refused.message is None:
         return refusal(
             "No such title in the library. Use the item ids from library_list, "
@@ -385,7 +349,7 @@ def _names(titles: list[dict[str, Any]]) -> str:
 
 
 def _delete_preview(
-    conn: sqlite3.Connection, caller: McpCaller, ids: list[str], reauthed: bool
+    conn: sqlite3.Connection, caller: McpCaller, ids: list[str]
 ) -> deletion.DeletePreview:
     return deletion.delete_preview(
         conn,
@@ -393,9 +357,9 @@ def _delete_preview(
         [],
         user=caller.username,
         role=caller.role,
-        reauthed=reauthed,
+        # The daily allowance is the browser's: a connected Claude has none.
+        reauthed=True,
         secret_key=_shared.config().secret_key,
-        per_user=True,
         batch=True,
     )
 
@@ -412,8 +376,7 @@ def delete(
     deletes nothing and returns exactly what would go, the space freed and a code. Show that to
     the user and get a clear yes in the chat, then call again with only that code. A kept title
     is never deleted. A title playing now is deleted only if the user says so: preview again with
-    even_if_playing true. Past 3 titles a day the user must re-enter their password at a link
-    this tool gives."""
+    even_if_playing true."""
     caller = current_caller()
     conn = get_db()
     try:
@@ -436,8 +399,7 @@ def _preview_delete(
         return refusal(
             f"Delete at most {per_minute} titles at a time; split the rest into another go."
         )
-    reauthed = store.reauth_open(conn, caller.user_id, caller.public_id)
-    preview = _delete_preview(conn, caller, ids, reauthed)
+    preview = _delete_preview(conn, caller, ids)
     data: dict[str, Any] = {
         "items": list(preview.ids),
         "titles": preview.titles,
@@ -447,9 +409,6 @@ def _preview_delete(
         "playing_now": preview.playing_now,
         "plex_unreadable": preview.plex_unreadable,
         "deletion_running": preview.deletion_running,
-        # A recent password lifts the daily count, whatever the count says.
-        "deletes_left_today": None if reauthed else preview.allowance_left,
-        "daily_limit_lifted": reauthed,
     }
     one = len(preview.titles) == 1
     if preview.kept:
@@ -492,7 +451,7 @@ def _preview_delete(
     )
     return ok(
         f"Delete {_names(preview.titles)}{frees} Get a clear yes from the user, then call again "
-        "with this code." + _lift_words(reauthed),
+        "with this code.",
         {**data, "code": new_code},
     )
 
@@ -503,10 +462,9 @@ def _confirm_delete(conn: sqlite3.Connection, caller: McpCaller, code: str) -> C
     except ToolError as spent:
         return refusal(str(spent))
     ids = [str(each) for each in pending.payload["ids"]]
-    reauthed = store.reauth_open(conn, caller.user_id, caller.public_id)
-    # A refusal here, for a password, a changed state or a limit, leaves the code unspent.
+    # A refusal here, for a changed state or a limit, leaves the code unspent.
     try:
-        again = _delete_preview(conn, caller, ids, reauthed)
+        again = _delete_preview(conn, caller, ids)
     except DeleteRefused as refused:
         if refused.error == "forbidden" and refused.message is None:
             return refusal(_GONE)
@@ -534,10 +492,9 @@ def _confirm_delete(conn: sqlite3.Connection, caller: McpCaller, code: str) -> C
             user=caller.username,
             role=caller.role,
             via=_shared.via(),
-            reauthed=reauthed,
+            reauthed=True,
             even_if_playing=bool(yes_for) or yes_unreadable,
             secret_key=_shared.config().secret_key,
-            per_user=True,
             batch=True,
             before=pending.take,
         )

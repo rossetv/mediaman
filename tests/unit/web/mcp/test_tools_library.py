@@ -14,7 +14,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.domain.auth.oauth import store
 from mediaman.domain.auth.password_hash import create_user
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import TitleKey
@@ -60,7 +59,6 @@ def tools(conn):
     importlib.reload(library)
     for limiter in (
         deletion._DELETE_LIMITER,
-        deletion._USER_DELETES_WITHOUT_PASSWORD,
         deletion._DELETES_WITHOUT_PASSWORD,
     ):
         limiter.reset()
@@ -372,7 +370,7 @@ def test_the_preview_says_what_goes_and_deletes_nothing(conn, admin):
 
     data = result.structured_content
     assert [t["name"] for t in data["titles"]] == ["Film 1", "Film 2"]
-    assert data["space_freed_bytes"] == 2003 and data["deletes_left_today"] == 3
+    assert data["space_freed_bytes"] == 2003
     assert data["kept"] is False and data["code"]
     assert _exists(conn, "m1") and _exists(conn, "m2")
 
@@ -407,6 +405,28 @@ def test_the_code_deletes_once_and_is_recorded_through_claude(conn, admin):
     audit = conn.execute("SELECT actor, detail FROM audit_log WHERE action='deleted'").fetchone()
     assert audit["actor"] == "alice" and f"via Claude ({CLIENT})" in audit["detail"]
     assert _spent(library.delete(code=code))
+
+
+def test_four_titles_go_in_a_day_each_after_its_own_preview_and_yes(conn, admin):
+    _films(conn, 4)
+
+    for number in range(1, 5):
+        preview = library.delete(items=[f"m{number}"])
+        assert _exists(conn, f"m{number}")
+        done = library.delete(code=preview.structured_content["code"])
+        assert done.structured_content["deleted"] == [f"m{number}"]
+
+    audits = conn.execute("SELECT actor, detail FROM audit_log WHERE action='deleted'").fetchall()
+    assert len(audits) == 4
+    assert all(a["actor"] == "alice" and f"via Claude ({CLIENT})" in a["detail"] for a in audits)
+
+
+def test_a_code_no_preview_gave_deletes_nothing(conn, admin):
+    _films(conn, 1)
+    library.delete(items=["m1"])
+
+    assert _spent(library.delete(code="not-a-code-of-a-preview"))
+    assert _exists(conn, "m1")
 
 
 def test_a_preview_alone_asks_for_nothing_it_does_not_show(conn, admin):
@@ -497,46 +517,6 @@ def test_a_preview_of_more_titles_than_the_delete_limit_allows_is_refused_up_fro
     assert _exists(conn, "m1")
 
 
-def test_a_batch_of_three_titles_uses_three_slots(conn, admin):
-    _films(conn, 3)
-    code = library.delete(items=["m1", "m2", "m3"]).structured_content["code"]
-
-    done = library.delete(code=code)
-
-    assert done.structured_content["deleted"] == ["m1", "m2", "m3"]
-    assert deletion._USER_DELETES_WITHOUT_PASSWORD.remaining("alice") == 0
-
-
-def test_over_the_allowance_the_link_is_returned_the_code_survives_and_a_password_unlocks_it(
-    conn, admin
-):
-    _films(conn, 2)
-    code = library.delete(items=["m1", "m2"]).structured_content["code"]
-    for _ in range(2):  # the day's other deletes use up two of the three slots
-        deletion._USER_DELETES_WITHOUT_PASSWORD.reserve("alice")
-
-    blocked = library.delete(code=code)
-
-    assert blocked.is_error
-    link = f"https://media.example.test/oauth/reauth?c={admin.public_id}"
-    assert link in _text(blocked) and "Re-enter your password" in _text(blocked)
-    assert _exists(conn, "m1") and _exists(conn, "m2")
-
-    assert store.grant_reauth(conn, admin.user_id, admin.public_id)
-    done = library.delete(code=code)
-
-    assert done.structured_content["deleted"] == ["m1", "m2"]
-
-
-def test_a_preview_over_the_allowance_gives_the_link_and_no_code(conn, admin):
-    _films(conn, 4)
-
-    result = library.delete(items=["m1", "m2", "m3", "m4"])
-
-    assert result.is_error and "/oauth/reauth?c=" in _text(result)
-    assert conn.execute("SELECT COUNT(*) FROM mcp_confirmations").fetchone()[0] == 0
-
-
 def test_the_preview_names_each_title_and_the_seasons_of_a_show(conn, admin):
     _films(conn, 1)
     for number in (1, 2, 3, 5):
@@ -560,7 +540,6 @@ def test_the_preview_names_each_title_and_the_seasons_of_a_show(conn, admin):
 
 def test_a_long_preview_names_ten_titles_and_counts_the_rest(conn, admin):
     _films(conn, 12)
-    assert store.grant_reauth(conn, admin.user_id, admin.public_id)
 
     text = _text(library.delete(items=[f"m{n}" for n in range(1, 13)])).splitlines()[0]
 
@@ -618,45 +597,6 @@ def test_a_refused_title_of_several_is_named_once(conn, admin):
     assert refused.is_error and _text(refused).count("Film 2") == 1
 
 
-def test_the_over_the_limit_refusal_says_what_the_request_needs_and_what_is_left(conn, admin):
-    _films(conn, 3)
-    deletion._USER_DELETES_WITHOUT_PASSWORD.reserve("alice")
-
-    refused = library.delete(items=["m1", "m2", "m3"])
-
-    text = _text(refused)
-    assert refused.is_error and text.startswith(
-        "That needs 3 titles but only 2 more can be deleted today without your password."
-    )
-    assert f"/oauth/reauth?c={admin.public_id}" in text and "then ask again" in text
-
-
-def test_the_refusal_with_none_left_says_so_plainly(conn, admin):
-    _films(conn, 1)
-    for _ in range(3):
-        deletion._USER_DELETES_WITHOUT_PASSWORD.reserve("alice")
-
-    text = _text(library.delete(items=["m1"]))
-
-    assert text.startswith("No more titles can be deleted today without your password.")
-    assert f"/oauth/reauth?c={admin.public_id}" in text
-
-
-def test_after_the_password_the_preview_says_how_long_the_limit_is_lifted(conn, admin):
-    _films(conn, 1)
-    assert store.grant_reauth(conn, admin.user_id, admin.public_id)
-
-    text = _text(library.delete(items=["m1"])).splitlines()[0]
-
-    assert "daily limit is lifted for 5 minutes after they entered it" in text
-
-
-def test_a_preview_without_a_recent_password_says_nothing_of_a_lift(conn, admin):
-    _films(conn, 1)
-
-    assert "lifted" not in _text(library.delete(items=["m1"])).splitlines()[0]
-
-
 def test_a_kept_film_alone_is_refused_as_it_and_a_batch_as_a_title_here(conn, admin):
     _films(conn, 2)
     library.keep(item="m1", duration="30 days")
@@ -695,25 +635,6 @@ def test_a_film_alone_that_is_being_deleted_is_refused_as_it_and_a_batch_as_one_
     assert _text(one) == "Not deleted: it is already being deleted."
     assert "code" not in one.structured_content
     assert many == "Not deleted: one of these is already being deleted."
-
-
-def test_after_the_password_the_preview_is_not_limited_instead_of_saying_zero_left(conn, admin):
-    _films(conn, 1)
-    for _ in range(3):
-        deletion._USER_DELETES_WITHOUT_PASSWORD.reserve("alice")
-    assert store.grant_reauth(conn, admin.user_id, admin.public_id)
-
-    data = library.delete(items=["m1"]).structured_content
-
-    assert data["deletes_left_today"] is None and data["daily_limit_lifted"] is True
-
-
-def test_without_a_password_the_preview_still_counts_what_is_left(conn, admin):
-    _films(conn, 1)
-
-    data = library.delete(items=["m1"]).structured_content
-
-    assert data["deletes_left_today"] == 3 and data["daily_limit_lifted"] is False
 
 
 def test_keep_forever_reads_without_for(conn, admin):
