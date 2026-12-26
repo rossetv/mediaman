@@ -91,6 +91,12 @@ def test_after_a_recovery_code_the_new_passkey_opens_mediaman_with_a_reminder() 
     assert _out()["again"] == {"went": ["/pair#4Q"], "next": ["again"]}
 
 
+def test_a_device_that_has_a_passkey_already_is_told_so() -> None:
+    said = _out()["exists"]
+    assert said.startswith("There is already a passkey here for this account.")
+    assert "another device" in said and "security key" in said
+
+
 def test_codes_replaced_meanwhile_give_way_to_the_ones_there_are_now() -> None:
     out = _out()
     assert out["replaced"] == {

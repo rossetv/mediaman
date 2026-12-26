@@ -11,6 +11,7 @@
   if (!card) return;
 
   var NOT_MADE = 'No passkey was made. Try again when you’re ready.';
+  var ALREADY = 'There is already a passkey here for this account. Use another device or a security key.';
   var REPLACED = 'These codes were replaced. Save the ones shown now.';
   var UNREACHED = 'Couldn’t reach mediaman. Check your connection and try again.';
   var step = card.getAttribute('data-step');
@@ -74,8 +75,8 @@
     }).then(made, function (error) {
       if (movedOn(error)) return;
       wait(button, false);
-      // The browser's own refusals carry no .error: they all mean the same.
-      say(line, error.error ? words(error, NOT_MADE) : NOT_MADE);
+      // The browser's own refusals carry no .error.
+      say(line, error.exists ? ALREADY : error.error ? words(error, NOT_MADE) : NOT_MADE);
     });
   }
 

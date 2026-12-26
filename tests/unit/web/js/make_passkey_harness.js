@@ -89,6 +89,10 @@ async function main() {
   await cancelled.press('mkp-make');
   out.retried = cancelled.visible();
 
+  const here = page('make', { browser: () => Promise.reject(Object.assign(new Error('failed'), { exists: true })) });
+  await here.press('mkp-make');
+  out.exists = here.said('mkp-said');
+
   const down = page('make', { answers: { '/api/account/passkeys/options': [{ fail: { error: 'network_error', status: 0 } }] } });
   await down.press('mkp-make');
   out.down = down.said('mkp-said');
