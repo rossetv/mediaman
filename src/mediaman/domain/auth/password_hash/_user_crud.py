@@ -265,14 +265,16 @@ def set_user_role(
     Audit-in-transaction like the other mutations here: a failed ``sec:user.role_changed``
     insert rolls the change back.
 
-    A viewer made an admin loses their Claude connections and their window for a new one, in
-    the same transaction: those were allowed with less than an admin's powers need.
+    A viewer made an admin loses their Claude connections, their window for a new one, their
+    sign-ins and any half-done one, in the same transaction: those were allowed with less than
+    an admin's powers need. Their paired TVs stay paired.
 
     Raises:
         ValueError: *role* is not ``admin`` / ``viewer``.
         LastAdminError: the change would demote the only remaining admin.
     """
     _check_role(role)
+    ended: list[str] = []
     with conn:
         conn.execute("BEGIN IMMEDIATE")
         before = conn.execute(
@@ -291,6 +293,16 @@ def set_user_role(
             raise LastAdminError(username)  # rolls the with-block back
         if before["role"] == "viewer" and role == "admin":
             revoke_all_for_user(conn, before["id"])
+            # Plain deletes: `destroy_all_sessions_for` commits, breaking the one transaction.
+            ended = [
+                row["token_hash"]
+                for row in conn.execute(
+                    "DELETE FROM admin_sessions WHERE username = ? RETURNING token_hash",
+                    (username,),
+                )
+            ]
+            conn.execute("DELETE FROM reauth_tickets WHERE username = ?", (username,))
+            conn.execute("DELETE FROM sign_in_steps WHERE user_id = ?", (before["id"],))
         if audit_actor is not None:
             from mediaman.shared.audit import security_event_or_raise
 
@@ -301,6 +313,9 @@ def set_user_role(
                 ip=audit_ip,
                 detail={"target_username": username, "role": role},
             )
+    # By session, not by user: a paired TV's stream goes on.
+    for token_hash in ended:
+        get_ticket_store().drop_session(token_hash)
     return True
 
 

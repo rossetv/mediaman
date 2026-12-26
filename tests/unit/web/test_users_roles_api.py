@@ -10,6 +10,7 @@ from mediaman.domain.auth.password_hash import (
     get_user_role,
     user_must_change_password,
 )
+from mediaman.domain.auth.session_store import create_session
 from mediaman.web.routes.users import router as users_router
 from mediaman.web.routes.users.rate_limits import (
     _REAUTH_LIMITER,
@@ -93,11 +94,15 @@ def test_the_listing_counts_each_persons_claudes(client, conn):
 
 def test_an_admin_can_change_another_users_role(client, conn):
     insert_admin_user(conn, username="vic", role="viewer")
+    create_session(conn, "vic")
 
     resp = client.patch(f"/api/users/{_id(conn, 'vic')}/role", json={"role": "admin"})
 
     assert resp.status_code == 200
     assert get_user_role(conn, "vic") == "admin"
+    # The new admin signs in again; the one who promoted them stays in.
+    signed_in = [row["username"] for row in conn.execute("SELECT username FROM admin_sessions")]
+    assert signed_in == ["admin"]
 
 
 def test_changing_a_role_needs_a_recent_reauth(app_factory, authed_client, conn):
