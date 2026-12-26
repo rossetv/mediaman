@@ -6,8 +6,10 @@ on `_NO_TOUCH`, so that a route added later is guarded without anyone rememberin
 
 from __future__ import annotations
 
+from fastapi.routing import iter_route_contexts
 from starlette.requests import Request
 from starlette.responses import Response
+from starlette.routing import Match
 
 from mediaman.domain.auth.reauth import has_recent_reauth
 from mediaman.domain.auth.sign_in_policy import proof_needed
@@ -67,6 +69,14 @@ def touch_refusal(request: Request, username: str) -> Response | None:
     )
 
 
+def _no_route(request: Request) -> bool:
+    """Whether no route serves this address under any method, so nothing could run."""
+    return all(
+        route.matches(request.scope)[0] == Match.NONE
+        for route in iter_route_contexts(request.app.routes)
+    )
+
+
 class AdminTouchMiddleware(AnswerFirstMiddleware):
     """Refuses an admin's change that needs a passkey touch and has none."""
 
@@ -78,5 +88,7 @@ class AdminTouchMiddleware(AnswerFirstMiddleware):
             return None
         template = _matched_template(request)
         if (request.method, template) in _NO_TOUCH or _viewer_may_reach(request.method, template):
+            return None
+        if template is None and _no_route(request):
             return None
         return await run_session_check(touch_refusal, request, request.state.username)
