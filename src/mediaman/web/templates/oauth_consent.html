@@ -1,35 +1,59 @@
 {% extends "base.html" %}
+{% from "_components.html" import icon %}
+{% from "_avatar.html" import avatar %}
+{% from "_passkey.html" import line %}
 {# Signed out as the sign-in page is: the remote and Play on belong to the app. #}
 {% set signed_out_page = true %}
 
 {% block title %}Allow Claude · mediaman{% endblock %}
+
+{% block head %}<link rel="stylesheet" href="/static/css/_password.css?v={{ asset_v('css/_password.css') }}">
+{#- Not deferred: a browser without passkeys is marked before the first paint. #}
+<script src="/static/js/passkey-here.js?v={{ asset_v('js/passkey-here.js') }}"></script>{% endblock %}
 
 {% block content %}
 <div class="login-page login-page--oauth">
   <div class="login-card">
     <div class="login-head">
       <h1 class="sr-only">Allow Claude to use your library</h1>
-      <div class="login-brand"><svg class="ico wordmark" viewBox="0 -735 4210 970" style="height:34px;width:auto" aria-hidden="true" focusable="false">{% include "_wordmark.html" %}</svg></div>
-      <div class="login-sub"><span class="sub-main">Allow Claude to use your library?</span></div>
+      <div class="login-brand"><a href="/" aria-label="mediaman"><svg class="ico wordmark" viewBox="0 -735 4210 970" aria-hidden="true" focusable="false">{% include "_wordmark.html" %}</svg></a></div>
+      <div class="login-sub" style="margin-bottom:0"><span class="sub-main">Allow Claude to use your library?</span></div>
     </div>
     <div class="login-body">
-      <div class="oauth-who">Signed in as <b>{{ username }}</b> · {{ "Admin" if role == "admin" else "Viewer" }}</div>
+      <div class="oauth-who oauth-who--face">{{ avatar(username, url=picture, size=224, eager=true) }}<span>Claude will act as <b>{{ username }}</b><small>Your account · {{ "Admin" if role == "admin" else "Viewer" }}</small></span></div>
       <ul class="oauth-ask">
         <li><span><b>Find and request</b> movies and shows</span></li>
         <li><span><b>Browse</b> your library, history and taste</span></li>
         <li><span><b>Play</b> to the TVs you have paired</span></li>
         {% if role == "admin" %}<li><span><b>Delete or cancel</b> only after you confirm in the chat</span></li>
-        {% else %}<li class="no"><span>Can't delete or cancel — Viewers never can</span></li>{% endif %}
+        {% else %}<li class="no"><span>Can’t delete or cancel — Viewers never can</span></li>{% endif %}
         <li class="no"><span>Never sees your password, Plex or any stream link</span></li>
       </ul>
+      <div class="login-msg is-wait pk-warn">{{ icon("i-triangle-exclamation") }}<span>Allow this only if you just started it yourself, in your own Claude.</span></div>
       <form method="post" action="/oauth/consent" class="oauth-actions" data-submit-guard>
         <input type="hidden" name="req" value="{{ req }}">
-        <button class="login-btn" type="submit" name="decision" value="allow"><span class="btn-label">Allow</span></button>
-        <button class="btn btn--ghost" type="submit" name="decision" value="deny">Deny</button>
+        {% if needs == "passkey" %}
+        <div class="only-no-passkeys">{{ line("This needs your passkey, and this browser can’t use one. Open Claude in another browser to connect it.", "ours") }}</div>
+        {{ line("The passkey didn’t go through, so nothing is connected yet. Try again.", "ours", id="allow-cancelled", hidden=error != "cancelled") }}
+        {{ line("Couldn’t reach mediaman. Check your connection and try again.", "ours", id="allow-down", hidden=true) }}
+        <input type="hidden" name="passkey">
+        <button class="login-btn only-passkeys" type="submit" name="decision" value="allow" id="allow-passkey"><span class="btn-label">{{ icon("i-passkey") }}Allow with passkey</span><span class="btn-busy" aria-hidden="true"><span class="btn-spinner"></span>Allowing…</span></button>
+        {% elif needs == "password" %}
+        {% if error == "wrong" %}{{ line("That password isn’t right.", id="allow-refused") }}{% endif %}
+        {% if error == "locked" %}{{ line("Too many wrong tries. Try again in %d %s." % (minutes, "minute" if minutes == 1 else "minutes"), "wait", id="allow-refused") }}{% endif %}
+        <div class="login-field"><label for="password">Your password</label><div class="login-box{% if error == "wrong" %} is-bad{% endif %}"><div class="pwd-box"><input class="inp pwd-inp" id="password" type="password" name="password" autocomplete="off"{% if error == "wrong" %} aria-invalid="true" aria-describedby="allow-refused" autofocus{% endif %}></div></div></div>
+        <button class="login-btn" type="submit" name="decision" value="allow"{% if error == "locked" %} disabled{% endif %}><span class="btn-label">Allow</span><span class="btn-busy" aria-hidden="true"><span class="btn-spinner"></span>Allowing…</span></button>
+        {% else %}
+        {{ line("This needs a passkey, and you don’t have one for this address yet. Sign out and in again to make one.", "ours") }}
+        {% endif %}
+        {# Deny posts a form of its own, so that Allow is not shown as busy for it. #}
+        <button class="btn btn--ghost" type="submit" form="deny-form" name="decision" value="deny">Deny</button>
       </form>
+      <form method="post" action="/oauth/consent" id="deny-form" data-submit-guard><input type="hidden" name="req" value="{{ req }}"></form>
       <p class="oauth-fine">Claude can do what your account can, no more. You can disconnect it any time in Profile → Connected apps.</p>
     </div>
   </div>
 </div>
 <script src="/static/js/submit-guard.js?v={{ asset_v('js/submit-guard.js') }}" defer></script>
+<script src="/static/js/oauth-consent.js?v={{ asset_v('js/oauth-consent.js') }}" defer></script>
 {% endblock %}

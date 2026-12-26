@@ -1,24 +1,26 @@
 {% extends "base.html" %}
+{% from "_components.html" import icon %}
 {# why is not_started (opened with no ten minutes running) or over (none left as Allow was pressed). #}
 {% set signed_out_page = true %}
 
 {% block title %}Stopped · mediaman{% endblock %}
 
+{% block head %}<link rel="stylesheet" href="/static/css/_error.css?v={{ asset_v('css/_error.css') }}">{% endblock %}
+
 {% block content %}
 <div class="login-page">
-  <div class="login-card">
-    <div class="login-body">
-      <h1 class="login-sub"><span class="sub-main">Stopped. Nothing was connected.</span></h1>
-      {% if why == "over" %}
-      <p>The ten minutes for connecting a Claude are over, or one was connected already.</p>
-      <p>To try again, go to Profile → Connect Claude.</p>
-      {% else %}
-      <p>This link asks to connect a Claude to your account, but you haven’t started that in your Profile.</p>
-      <p>If somebody sent it to you, close it: it could have let their Claude in as you.</p>
-      <p>Was it you? Go to <a href="/?you=profile">Profile</a> → Connect Claude, then try again.</p>
-      {% endif %}
-      <a class="login-btn" href="/">Open mediaman</a>
-    </div>
+  <div class="login-card err-card">
+    <div class="login-brand"><a href="/" aria-label="mediaman">{{ icon("i-wordmark", "wordmark") }}</a></div>
+    <div class="pk-stop" style="margin-top:18px">{{ icon("i-lock") }}</div>
+    <h1 class="err-title">Stopped. Nothing was connected.</h1>
+    {% if why == "over" %}
+    <p class="err-msg">The ten minutes for connecting a Claude are over, or one was connected already.</p>
+    {% else %}
+    <p class="err-msg" style="margin-bottom:12px">This link asks to connect a Claude to your account, but you haven’t started that in your Profile.</p>
+    <p class="err-msg">If somebody sent it to you, close it: it could have let their Claude in as you.</p>
+    {% endif %}
+    <div class="err-actions"><a class="btn btn--primary btn--lg" href="/">Open mediaman</a></div>
+    <p class="security-note">{{ "To try again, go to" if why == "over" else "Was it you? Go to" }} <a href="/?you=profile">Profile → Connect Claude</a>{{ "." if why == "over" else ", then try again." }}</p>
   </div>
 </div>
 {% endblock %}
