@@ -170,11 +170,11 @@ def test_each_step_of_pairing_comes_in_and_at_once_under_reduced_motion() -> Non
     assert "prefers-reduced-motion" in css[: css.rindex("animation: none")]
 
 
-def test_a_link_cannot_be_pressed_before_the_server_has_answered() -> None:
+def test_a_link_opens_on_the_number_which_is_sent_only_once_the_server_has_answered() -> None:
     out = _run("slowLink")
-    assert out["before"] == ["true", "482916"]
-    assert (out["early"], out["sent"]) == (0, [])
-    assert out["shown"] == ["pair-match-form"]
+    assert out["before"] == [["pair-match-form"], "true", "true"]
+    # the digits typed meanwhile stay, and the code runs out from the answer on
+    assert (out["early"], out["go"], out["left"], out["waits"]) == (0, "false", "47", [240000])
     assert out["opened"] == ["482916"]
 
 
