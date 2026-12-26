@@ -223,7 +223,10 @@ def register(
     session_token: str,
     name: str,
 ) -> Passkey:
-    """Check the browser's new passkey and store it as *username*'s under *name*."""
+    """Check the browser's new passkey and store it as *username*'s under *name*.
+
+    Their other sign-ins still waiting to make a passkey end with it.
+    """
     from webauthn import verify_registration_response
     from webauthn.helpers import parse_registration_credential_json
     from webauthn.helpers.exceptions import WebAuthnException
@@ -270,6 +273,16 @@ def register(
                     now_utc().isoformat(),
                 ),
             )
+            others = conn.execute(
+                "SELECT token_hash FROM admin_sessions WHERE username = ? AND token_hash != ?"
+                " AND stage = 'enrol' AND passkey_id IS NULL",
+                (username, hash_token(session_token)),
+            ).fetchall()
+            for other in others:
+                revoke_reauth_by_hash_in_tx(conn, other["token_hash"])
+                conn.execute(
+                    "DELETE FROM admin_sessions WHERE token_hash = ?", (other["token_hash"],)
+                )
     except sqlite3.IntegrityError as exc:
         raise PasskeyError("this passkey is already in use") from exc
     return next(p for p in list_for(conn, username) if p.public_id == public_id)

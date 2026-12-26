@@ -388,6 +388,65 @@ def test_a_removal_ends_the_other_sign_ins_that_used_the_passkey(conn):
     assert conn.execute("SELECT COUNT(*) FROM mcp_connections").fetchone()[0] == 1
 
 
+def _register(conn, username: str, token: str) -> None:
+    challenge_id, options = passkeys.register_options(conn, username, session_token=token)
+    passkeys.register(
+        conn,
+        username,
+        challenge_id=challenge_id,
+        credential=Authenticator().register(options),
+        session_token=token,
+        name="Phone",
+    )
+
+
+def test_a_new_passkey_ends_only_its_owners_other_unfinished_sign_ins(conn):
+    _enrol(conn, "amy")
+    passkey = passkeys.list_for(conn, "amy")[0]
+    conn.execute("DELETE FROM admin_sessions")
+    conn.commit()
+    tokens = {
+        "making": create_session(conn, "amy", stage="enrol"),
+        "other": create_session(conn, "amy", stage="enrol"),
+        "used a passkey": create_session(conn, "amy", stage="enrol", passkey_id=passkey.id),
+        "full": create_session(conn, "amy"),
+        "bob's": create_session(conn, "bob", stage="enrol"),
+    }
+    for name, token in tokens.items():
+        grant_recent_reauth(conn, token, "bob" if name == "bob's" else "amy")
+    conn.execute(
+        "INSERT INTO mcp_connections (public_id, user_id, client_id, display_name, created_at,"
+        " refresh_hash, refresh_expires) SELECT 'c', id, 'x', 'Claude', '2026-01-01', 'h',"
+        " '2027-01-01' FROM admin_users WHERE username = 'amy'"
+    )
+    conn.commit()
+
+    _register(conn, "amy", tokens["making"])
+
+    kept = {passkeys.hash_token(token) for name, token in tokens.items() if name != "other"}
+    assert {r[0] for r in conn.execute("SELECT token_hash FROM admin_sessions")} == kept
+    assert {r[0] for r in conn.execute("SELECT session_token_hash FROM reauth_tickets")} == kept
+    assert conn.execute("SELECT COUNT(*) FROM mcp_connections").fetchone()[0] == 1
+
+
+def test_of_two_unfinished_sign_ins_making_a_passkey_at_once_one_wins(conn, monkeypatch):
+    first = create_session(conn, "amy", stage="enrol")
+    second = create_session(conn, "amy", stage="enrol")
+    real = webauthn.verify_registration_response
+
+    def the_second_finishes_meanwhile(**kwargs):
+        monkeypatch.setattr(webauthn, "verify_registration_response", real)
+        _register(conn, "amy", second)
+        return real(**kwargs)
+
+    monkeypatch.setattr(webauthn, "verify_registration_response", the_second_finishes_meanwhile)
+
+    with pytest.raises(passkeys.PasskeyError):
+        _register(conn, "amy", first)
+
+    assert len(passkeys.list_for(conn, "amy")) == 1
+
+
 def test_a_passkey_is_not_stored_for_a_session_that_ended_while_it_was_checked(conn, monkeypatch):
     real = webauthn.verify_registration_response
 

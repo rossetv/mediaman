@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import sys
+
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.auth import cli
+from mediaman.domain.auth.password_hash import authenticate, create_user
 from mediaman.domain.auth.reauth import has_recent_reauth
 from mediaman.domain.auth.second_step import make_codes, mark_saved
 from mediaman.domain.auth.session_store import create_session, stage_of, validate_session
 from mediaman.web.cookies import HOST_SESSION_COOKIE
-from mediaman.web.routes import security
+from mediaman.web.routes import force_password_change, security
 from mediaman.web.routes.auth import router as auth_router
 from tests.helpers.factories import insert_settings
 from tests.helpers.passkey import Authenticator
@@ -189,3 +192,76 @@ def test_another_accounts_passkey_does_not_finish_the_sign_in(app, conn):
     assert validate_session(conn, signed_in, **bound) == "bob"
     assert "full" not in _stages(conn)
     assert conn.execute("SELECT COUNT(*) FROM passkeys").fetchone()[0] == 1
+
+
+def _password_sign_in(app) -> TestClient:
+    client = TestClient(app, base_url=_SITE, follow_redirects=False)
+    client.post("/login", data={"username": "amy", "password": "password1234"})
+    return client
+
+
+def _reset_after_a_passkey(conn, monkeypatch, data_dir) -> None:
+    """``mediaman-reset-sign-in amy``, for an amy who had a passkey and codes."""
+    token = create_session(conn, "amy")
+    challenge_id, options = security.register_options(conn, "amy", session_token=token)
+    security.register(
+        conn,
+        "amy",
+        challenge_id=challenge_id,
+        credential=Authenticator().register(options),
+        session_token=token,
+        name="Phone",
+    )
+    make_codes(conn, "amy")
+    mark_saved(conn, "amy")
+    monkeypatch.setenv("MEDIAMAN_SECRET_KEY", "0123456789abcdef" * 4)
+    monkeypatch.setenv("MEDIAMAN_DATA_DIR", str(data_dir))
+    monkeypatch.setattr(sys, "argv", ["mediaman-reset-sign-in", "amy"])
+    cli.reset_sign_in_cli()
+
+
+@pytest.mark.parametrize("after_reset", [False, True], ids=["new-admin", "after-reset"])
+def test_a_first_passkey_ends_the_other_password_sign_ins_still_to_finish(
+    app, conn, monkeypatch, tmp_data_dir, after_reset
+):
+    if after_reset:
+        _reset_after_a_passkey(conn, monkeypatch, tmp_data_dir)
+    app.include_router(force_password_change.router)
+    first, second = _password_sign_in(app), _password_sign_in(app)
+    assert _stages(conn) == ["enrol", "enrol"]
+    device = Authenticator()
+    asked = second.post("/api/account/passkeys/options").json()
+
+    assert _make(first, Authenticator()).json()["next"] == "codes"
+
+    answer = {"id": asked["id"], "credential": device.register(asked["publicKey"])}
+    assert second.post("/api/account/passkeys", json=answer).status_code == 401
+    assert second.post("/api/account/passkeys/options").status_code == 401
+    assert second.post("/api/account/recovery-codes").status_code == 401
+    assert second.post("/api/account/recovery-codes/saved").status_code == 401
+    new_password = "Correct-Horse-Battery-9!"
+    change = second.post(
+        "/force-password-change",
+        data={
+            "old_password": "password1234",
+            "new_password": new_password,
+            "confirm_password": new_password,
+        },
+    )
+    assert change.headers["location"].startswith("/login")
+    assert authenticate(conn, "amy", "password1234", client_ip="testclient")
+    assert conn.execute("SELECT COUNT(*) FROM passkeys").fetchone()[0] == 1
+
+    first.post("/api/account/recovery-codes")
+    done = first.post("/api/account/recovery-codes/saved")
+    assert stage_of(conn, done.cookies[HOST_SESSION_COOKIE]) == "full"
+    assert _stages(conn) == ["full"]
+
+
+def test_a_second_tab_of_the_same_sign_in_stays_signed_in(app, conn):
+    token = _enrol(conn)
+    tab, other_tab = _client(app, token), _client(app, token)
+
+    _make(tab, Authenticator())
+
+    assert other_tab.post("/api/account/recovery-codes").status_code == 200
