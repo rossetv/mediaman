@@ -5,10 +5,11 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.domain.auth.passkeys import register, register_options
+from mediaman.domain.auth.passkeys import register, register_options, remove
 from mediaman.domain.auth.password_hash import create_user, set_must_change_password
 from mediaman.domain.auth.second_step import make_codes, mark_saved
 from mediaman.domain.auth.session_store import create_session
+from mediaman.platform.db import get_db
 from mediaman.web.cookies import HOST_SESSION_COOKIE, SECURE_STEP_COOKIE
 from mediaman.web.middleware.force_password_change import ForcePasswordChangeMiddleware
 from mediaman.web.routes import auth
@@ -82,6 +83,24 @@ def test_a_passkey_alone_signs_in(conn, client, role):
         "SELECT detail FROM audit_log WHERE action = 'sec:login.success'"
     ).fetchone()[0]
     assert '"by":"passkey"' in detail
+
+
+def test_a_passkey_removed_as_it_signs_in_opens_nothing(conn, client, monkeypatch):
+    device = _with_passkey(conn, "bob", "viewer")
+    public_id = conn.execute("SELECT public_id FROM passkeys").fetchone()[0]
+    real = auth.create_session
+
+    def as_it_is_removed(*args, **kwargs):
+        assert remove(get_db(), "bob", public_id, keep_session="") == "removed"
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(auth, "create_session", as_it_is_removed)
+
+    resp = _answer(client, device)
+
+    assert (resp.status_code, resp.json()["error"]) == (409, "step_over")
+    assert HOST_SESSION_COOKIE not in resp.cookies
+    assert _sessions(conn) == []
 
 
 def test_the_page_to_go_to_is_never_another_site(conn, client):

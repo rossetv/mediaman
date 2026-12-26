@@ -13,11 +13,12 @@ from fastapi.testclient import TestClient
 import mediaman.web
 from mediaman.domain.auth.login_lockout import code_key
 from mediaman.domain.auth.passkeys import register, register_options
-from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.auth.password_hash import create_user, set_user_role
 from mediaman.domain.auth.second_step import (
     confirm_two_step,
     end_step,
     make_codes,
+    mark_saved,
     start_two_step,
     totp_code,
 )
@@ -247,6 +248,30 @@ def test_a_session_that_ends_during_the_sign_in_hands_nothing_on(conn, client, m
     assert resp.status_code == 302
     assert _sessions(conn) == [("amy", "enrol")]
     assert _ticket_methods(conn) == ["password"]
+
+
+@pytest.mark.parametrize("has_passkey", [False, True])
+def test_a_viewer_made_an_admin_as_they_sign_in_signs_in_again(
+    conn, client, monkeypatch, has_passkey
+):
+    _site(conn)
+    _person(conn, "bob", "viewer")
+    if has_passkey:
+        _passkey(conn, "bob")
+        mark_saved(conn, "bob")
+    real = auth.create_session
+
+    def as_they_are_promoted(*args, **kwargs):
+        set_user_role(get_db(), "bob", "admin")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(auth, "create_session", as_they_are_promoted)
+
+    resp = _sign_in(client, "bob")
+
+    assert resp.headers["location"] == "/login?again=1"
+    assert HOST_SESSION_COOKIE not in resp.cookies
+    assert _sessions(conn) == []
 
 
 def test_a_step_opens_one_session(conn, client, secret_key):

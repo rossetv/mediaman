@@ -409,6 +409,10 @@ def _sign_in(
         # Ended meanwhile: the sign-in stands on its own proof and takes nothing from it.
         same, replaced_user, touched = False, None, None
         token = make()
+    # The role or the passkey may have gone since the proof was judged.
+    if not _still_holds(conn, username, by=by, stage=stage, passkey_id=passkey_id):
+        destroy_session(conn, token, ip=client_ip)
+        return respond_err("step_over", status=409) if by == "passkey" else _step_over()
     # A proof just given is a fresh one, so a sensitive action needs no second prompt.
     grant_recent_reauth(conn, token, username, method="passkey" if by == "passkey" else "password")
     carry_passkey_ticket(conn, token, touched)
@@ -445,6 +449,26 @@ def _sign_in(
     if read_step_token(request):
         clear_step_cookie(response)
     return response
+
+
+def _still_holds(
+    conn: sqlite3.Connection,
+    username: str,
+    *,
+    by: Literal["password", "code", "recovery", "passkey"],
+    stage: str,
+    passkey_id: int | None,
+) -> bool:
+    """Whether what a session just stored was judged on still holds.
+
+    Read after the store: a later promotion or removal of the passkey ends the session itself.
+    """
+    gone = "SELECT NOT EXISTS (SELECT 1 FROM passkeys WHERE id = ?)"
+    if passkey_id is not None and conn.execute(gone, (passkey_id,)).fetchone()[0]:
+        return False
+    if by in ("password", "code") and after_password(conn, username) not in ("open", by):
+        return False
+    return stage == "enrol" or opens_at(conn, username, by_recovery=by == "recovery") == "full"
 
 
 # -- the second step ----------------------------------------------------------
