@@ -170,6 +170,7 @@
 .dev-acts { flex: none; display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
 .dev-edit { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .dev-edit .inp { flex: 1 1 100%; min-width: 0; }
+.dev-edit .inp[aria-invalid="true"] { border-color: var(--danger-text); }
 .dev-edit .btn { flex: 1; }
 .dev-foot { display: flex; flex-direction: column; gap: 8px; }
 .dev-foot .me-msg { margin: 0 4px; }
