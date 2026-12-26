@@ -156,7 +156,8 @@ def api_touch(
 
     admin = getattr(request.state, "user_role", None) == "admin"
     seconds = _ADMIN_TOUCH_SECONDS if admin else reauth_window_seconds()
-    set_session_passkey(conn, session_token, used.passkey_id)
+    # The sign-in stays on the passkey it has, so that removing that one still ends it.
+    set_session_passkey(conn, session_token, used.passkey_id, only_if_none=True)
     grant_recent_reauth(conn, session_token, username, method="passkey", window_seconds=seconds)
     security_event(conn, event="reauth.passkey", actor=username, ip=ip)
     return respond_ok({"expires_in_seconds": seconds})

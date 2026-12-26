@@ -113,6 +113,30 @@ def test_one_touch_covers_a_day_on_that_device(app, conn, freezer):
     assert conn.execute("SELECT 1 FROM audit_log WHERE action = 'sec:reauth.passkey'").fetchone()
 
 
+def test_a_sign_in_stays_on_the_first_passkey_it_has(app, conn):
+    _site(conn)
+    here, there = _signed_in(app, conn), _signed_in(app, conn)
+    first, second = _with_passkey(conn, here), _with_passkey(conn, here)
+
+    def passkeys_here():
+        return here.get("/api/account/security").json()["passkeys"]
+
+    def this_device():
+        return [p["public_id"] for p in passkeys_here() if p["this_device"]]
+
+    oldest = passkeys_here()[0]["public_id"]
+    assert this_device() == []
+    assert _touch(here, first).status_code == 200
+    assert this_device() == [oldest]
+    assert _touch(here, second).status_code == 200
+    assert this_device() == [oldest]
+
+    assert _touch(there, second).status_code == 200
+    assert there.delete(f"/api/account/passkeys/{oldest}").status_code == 200
+
+    assert here.get("/api/account/security").status_code == 401
+
+
 def test_a_touch_in_one_session_does_nothing_for_another(app, conn):
     _site(conn)
     here, there = _signed_in(app, conn), _signed_in(app, conn)

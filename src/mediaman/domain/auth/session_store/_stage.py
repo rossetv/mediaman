@@ -35,10 +35,16 @@ def stage_of(conn: sqlite3.Connection, token: str) -> str | None:
     return None if row is None else str(row["stage"])
 
 
-def set_session_passkey(conn: sqlite3.Connection, token: str, passkey_id: int) -> None:
-    """Note that the session of *token* made or used the passkey *passkey_id*."""
+def set_session_passkey(
+    conn: sqlite3.Connection, token: str, passkey_id: int, *, only_if_none: bool = False
+) -> None:
+    """Note that the session of *token* made or used the passkey *passkey_id*.
+
+    With *only_if_none*, a session that has a passkey keeps it.
+    """
     with write_transaction(conn):
         conn.execute(
-            "UPDATE admin_sessions SET passkey_id = ? WHERE token_hash = ?",
-            (passkey_id, hash_token(token)),
+            "UPDATE admin_sessions SET passkey_id = ?"
+            " WHERE token_hash = ? AND (passkey_id IS NULL OR NOT ?)",
+            (passkey_id, hash_token(token), only_if_none),
         )
