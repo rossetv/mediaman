@@ -523,7 +523,11 @@ def test_everyone_has_security_after_password_and_connect_claude_under_their_app
         "profile/security",
     ]
     apps = html.split('id="account-apps"')[1].split("</section>")[0]
-    assert re.findall(r'data-you-go="([^"]+)"', apps) == ["profile/claude"]
+    # no address to go to: only a press that starts the ten minutes opens the view
+    assert re.findall(r'data-you-(?:go|from)="([^"]+)"', apps) == ["profile/claude"]
+    assert "data-you-go" not in apps
+    assert not re.search(r'id="account-apps"[^>]*hidden', html)
+    assert ("data-admin" in apps) is (role == "admin")
     added = ["core/passkey", "core/qr", "passkey-parts", "profile-security", "profile-claude"]
     assert {f"/static/js/{name}.js" for name in added} <= _parse(html).scripts
 

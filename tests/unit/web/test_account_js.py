@@ -715,10 +715,11 @@ def test_the_sign_ins_and_tvs_are_read_again_each_time_the_devices_view_shows() 
     assert sorted(out["devices"]) == ["/api/tvs", "/api/users/sessions"]
 
 
-def test_connected_apps_are_listed_and_revoked_one_by_one_down_to_the_empty_line() -> None:
+def test_connected_apps_are_listed_and_revoked_one_by_one_down_to_the_connect_row() -> None:
     out = _run("connections")
-    assert out["shown"] is True
-    first, second = out["first"]
+    first, second, connect = out["first"]
+    assert connect == "Connect another Claude"
+    assert out["noted"] is True
     assert (
         first.startswith("Claude on iPhone")
         and "Connected 12\u00a0May" in first
@@ -727,9 +728,10 @@ def test_connected_apps_are_listed_and_revoked_one_by_one_down_to_the_empty_line
     assert second.startswith("Claude on the web") and "Never used" in second
     assert out["label"] == "Revoke: Claude on iPhone"
     assert out["sent"] == [f"/api/account/connections/{c}" for c in "aab"]
-    assert out["refused"]["rows"] == 2 and out["refused"]["toasts"][0].startswith("error:")
-    assert out["one"]["rows"] == 1 and out["one"]["toasts"] == ["Disconnected Claude on iPhone."]
-    assert out["last"] == ["Nothing connected. Add mediaman in Claude to see it here."]
+    assert out["refused"]["rows"] == 3 and out["refused"]["toasts"][0].startswith("error:")
+    assert out["one"]["rows"] == 2 and out["one"]["toasts"] == ["Disconnected Claude on iPhone."]
+    assert out["last"] == ["Connect Claude"]
+    assert out["notedLast"] is False
     assert out["words"] == {"what": "disconnect Claude on iPhone"}
 
 

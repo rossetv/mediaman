@@ -76,8 +76,10 @@ function page(api, { ai = false, yes = true, tvs = '', changed = '', tiles = '',
     if (tiles === 'admin') root.appendChild(build(doc, ['span', { id: 'account-tile-settings', class: 'yo-tile__sub' }, 'Libraries and more']));
   }
   if (apps) {
-    root.appendChild(build(doc, ['section', { id: 'account-apps' }, ['div', { id: 'account-apps-list' }]]));
-    doc.getElementById('account-apps').hidden = true;
+    root.appendChild(build(doc, ['section', { id: 'account-apps' },
+      ['div', { id: 'account-apps-list' }, ['button', { 'data-claude-row': '' }, ['span', { 'data-claude-name': '' }, 'Connect Claude']]],
+      ['p', { class: 'yo-apps__note' }, 'Revoking cuts a connection at once.']]));
+    doc.querySelector('.yo-apps__note').hidden = true;
   }
   if (tvs) {
     root.appendChild(build(doc, ['section', { id: 'account-tvs', 'data-me': 'amy' }, ['ul', { class: 'dev-list' }]]));
@@ -276,7 +278,7 @@ const scenarios = {
     await settle();
     return { first, posts, whileSending, after: { rows: p.rows().length, disabled: p.$('account-revoke-others').disabled, focused: p.focused(), say: p.say('account-revoke-result'), why: !p.$('account-revoke-why').hidden } };
   },
-  // The apps connected by Claude are listed, quietly dated, and each can be revoked, to leave the empty line.
+  // The apps connected by Claude are listed above the Connect row, and each can be revoked, to leave it alone.
   async connections() {
     const made = (id, name, last) => ({ public_id: id, display_name: name, created_at: at(-24 * 20), last_used_at: last });
     let list = [made('a', 'Claude on iPhone', at(-2)), made('b', 'Claude on the web', null)];
@@ -289,8 +291,9 @@ const scenarios = {
     await settle();
     const listEl = p.$('account-apps-list');
     const text = () => listEl.children.map((r) => r.textContent);
-    const shown = !p.$('account-apps').hidden;
+    const why = () => !p.doc.querySelector('.yo-apps__note').hidden;
     const first = text();
+    const noted = why();
     const label = listEl.children[0].querySelector('button').getAttribute('aria-label');
     const press = async (n) => { push(listEl.children[n].querySelector('button')); await p.rest(); };
     await press(0);
@@ -299,7 +302,7 @@ const scenarios = {
     await press(0);
     const one = { rows: text().length, toasts: p.toasts.splice(0) };
     await press(0);
-    return { shown, first, label, sent, words: p.asked[0], refused, one, last: text() };
+    return { first, noted, label, sent, words: p.asked[0], refused, one, last: text(), notedLast: why() };
   },
   // The sign-ins and the TVs are read again each time the Devices view is shown.
   async devicesShown() {
