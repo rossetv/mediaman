@@ -384,7 +384,7 @@ def test_the_password_refusal_keeps_its_message_and_says_the_numbers_in_a_detail
 
     with pytest.raises(DeleteRefused) as refused:
         _preview(conn, ["m1", "m2", "m3"], batch=True)
-    assert refused.value.message == "Enter your password again to go on deleting."
+    assert refused.value.message == "Confirm it’s you to go on deleting."
     assert refused.value.extra["detail"] == "3 titles would use 3 of the 2 deletes left today."
 
     deletion._DELETES_WITHOUT_PASSWORD.reserve("admin")
