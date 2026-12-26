@@ -279,6 +279,7 @@ def test_the_detail_can_keep_and_delete_with_a_plain_wrapper_and_no_grid_open() 
         "backedOut",
         "confirmDelete",
         "deleteSeasons",
+        "giveBack",
         "goesBody",
         "keep",
         "keepShow",

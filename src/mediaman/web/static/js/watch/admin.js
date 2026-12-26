@@ -1575,6 +1575,7 @@
     pickSeasonDelete: pickSeasonDelete,
     keepShow: keepShow,
     deleteSeasons: deleteSeasons,
+    giveBack: giveBack,
     goesBody: goesBody,
     sizeOf: sizeOf
   };
