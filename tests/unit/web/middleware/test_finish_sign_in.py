@@ -87,3 +87,15 @@ def test_a_finished_sign_in_is_not_held(guarded_app, conn):
     client.get("/history")
 
     assert [(method, path) for method, path, _ in reached] == [("GET", "/history")]
+
+
+def test_one_made_a_viewer_since_goes_on_as_a_viewer_and_no_further(guarded_app, conn):
+    app, reached = guarded_app
+    client = _client(app, conn, stage="enrol")
+    conn.execute("UPDATE admin_users SET role = 'viewer' WHERE username = 'amy'")
+    conn.commit()
+
+    client.get("/history")
+    client.get("/settings")
+
+    assert [(method, path) for method, path, _ in reached] == [("GET", "/history")]
