@@ -15,7 +15,7 @@ from mediaman.platform.db import init_db, set_connection
 from mediaman.platform.rate_limit.ip_resolver import Seen
 from tests.helpers.factories import insert_settings
 
-FROM = Seen(ip_address("9.9.9.9"), direct=False)
+FROM = Seen(ip_address("9.9.9.9"))
 
 
 class _Mailer:

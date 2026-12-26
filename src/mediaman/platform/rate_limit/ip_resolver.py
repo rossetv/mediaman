@@ -481,8 +481,6 @@ class Seen(NamedTuple):
     """An address that is a device's own, as far as this server can know."""
 
     address: IPv4Address | IPv6Address
-    #: It connected to mediaman itself, through no proxy.
-    direct: bool
 
 
 def _address(value: str | None) -> IPv4Address | IPv6Address | None:
@@ -511,16 +509,16 @@ def seen_address(request: Request) -> Seen | None:
         cloudflare = request.headers.getlist("cf-connecting-ip")
         if cloudflare and [_address(line) for line in cloudflare] != [used]:
             return None
-        return Seen(used, direct=False)
+        return Seen(used)
     if any(header in request.headers for header in _FORWARDING_HEADERS):
         return None
     address = _address(peer)
     if address is None:
         return None
     if address.is_global:
-        return Seen(address, direct=True)
+        return Seen(address)
     if not any(address in net for net in _HOME_NETWORKS):
         return None
     if str(address) == _default_gateway() or str(address) in _local_network_addresses():
         return None
-    return Seen(address, direct=True)
+    return Seen(address)
