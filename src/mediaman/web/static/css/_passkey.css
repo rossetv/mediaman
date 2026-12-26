@@ -65,6 +65,10 @@
 .yo-wide-btn--add { display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--accent-text); }
 @media (hover: hover) { .yo-wide-btn--add:hover { background: var(--s3); } }
 .pk-note { margin: 10px 4px 0; }
+/* The button goes under the words where large text leaves them too little room beside it. */
+#sec-codes .yo-row { flex-wrap: wrap; }
+#sec-codes .yo-row__label { flex-basis: 6em; }
+#sec-codes .yo-mini { margin-left: auto; }
 .pk-steps { margin: 8px 0 0; padding: 0; list-style: none; counter-reset: step; font-size: calc(15rem / 17); line-height: 1.45; color: var(--t2); }
 .pk-steps li { position: relative; padding: 0 0 20px calc(36rem / 17); counter-increment: step; }
 .pk-steps li::before { content: counter(step); position: absolute; left: 0; top: 0; display: grid; place-items: center; width: calc(24rem / 17); height: calc(24rem / 17); border-radius: 50%; background: var(--s4); color: var(--t1); font-size: calc(12rem / 17); font-weight: 600; }
