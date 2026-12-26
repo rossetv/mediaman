@@ -132,9 +132,9 @@
     if (/iPhone/.test(agent)) return 'iPhone';
     if (/iPad/.test(agent)) return 'iPad';
     if (/Android/.test(agent)) return 'phone';
-    if (/CrOS/.test(agent)) return 'device';
-    if (/Windows/.test(agent)) return 'computer';
-    if (/Macintosh|Mac OS X/.test(agent)) return 'Mac';
+    if (/CrOS|Windows/.test(agent)) return 'computer';
+    // Safari on an iPad sends a Mac's User-Agent; no Mac has a touch screen.
+    if (/Macintosh|Mac OS X/.test(agent)) return navigator.maxTouchPoints > 1 ? 'iPad' : 'Mac';
     return /Linux|X11/.test(agent) ? 'computer' : 'device';
   }
 

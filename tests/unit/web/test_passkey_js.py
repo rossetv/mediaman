@@ -62,7 +62,11 @@ def test_a_browser_that_cannot_use_a_passkey_is_marked_before_the_page_is_drawn(
 
 
 def test_this_device_is_named_as_the_sign_ins_list_would():
-    assert _out()["devices"] == ["iPhone", "phone", "Mac", "computer", "device"]
+    assert _out()["devices"] == ["iPhone", "phone", "Mac", "computer", "computer"]
+
+
+def test_an_ipad_that_says_it_is_a_mac_is_named_an_ipad():
+    assert _out()["touchMac"] == "iPad"
 
 
 def test_a_note_is_said_once_and_only_on_a_signed_in_page():

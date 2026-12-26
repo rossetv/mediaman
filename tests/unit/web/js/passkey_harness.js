@@ -12,7 +12,7 @@ const bytes = (...n) => new Uint8Array(n).buffer;
 const plain = (v) => (v instanceof ArrayBuffer || ArrayBuffer.isView(v) ? Array.from(new Uint8Array(v)) : v);
 const show = (value) => JSON.parse(JSON.stringify(value, (k, v) => plain(v)));
 
-function browser({ has = true, secure = true, get, create, conditional, agent = '', signedIn = false, note = null } = {}) {
+function browser({ has = true, secure = true, get, create, conditional, agent = '', signedIn = false, note = null, touchPoints = 0 } = {}) {
   const store = new Map(note ? [['mm.passkey.next', note]] : []);
   const toasts = [];
   const went = [];
@@ -25,7 +25,7 @@ function browser({ has = true, secure = true, get, create, conditional, agent = 
   };
   if (has) window.PublicKeyCredential = conditional === undefined ? {} : { isConditionalMediationAvailable: () => Promise.resolve(conditional) };
   const document = { documentElement: { className: '' }, getElementById: (id) => (signedIn && id === 'tv-mini' ? {} : null) };
-  const navigator = { userAgent: agent, credentials: { get, create } };
+  const navigator = { userAgent: agent, maxTouchPoints: touchPoints, credentials: { get, create } };
   const ctx = vm.createContext({ window, document, navigator, Uint8Array, Date, Promise, Error });
   ctx.PublicKeyCredential = window.PublicKeyCredential;
   vm.runInContext(HERE, ctx);
@@ -97,6 +97,7 @@ async function main() {
     'Mozilla/5.0 (Windows NT 10.0)',
     'Mozilla/5.0 (X11; CrOS x86_64)',
   ].map((agent) => browser({ agent }).passkey.device());
+  out.touchMac = browser({ agent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', touchPoints: 5 }).passkey.device();
 
   const before = browser({ note: 'again' });
   out.keptOnTheWayIn = before.store.get('mm.passkey.next');
