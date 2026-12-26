@@ -34,7 +34,7 @@ _NO_TOUCH: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/show/{show_rating_key}/keep"),
         ("POST", "/api/media/{media_item_id}/unprotect"),
         ("POST", "/api/show/{show_rating_key}/remove"),
-        # What to fetch for one title.
+        # What to fetch for one title. Switching off stops a download: the route asks itself.
         ("POST", "/api/watch/manage/{ref}/profile"),
         ("POST", "/api/watch/manage/{ref}/wanted"),
         # Reading again.

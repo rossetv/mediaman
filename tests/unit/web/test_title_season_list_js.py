@@ -182,6 +182,14 @@ def test_a_switch_off_is_sent_at_the_press_and_undo_or_a_refusal_turns_it_on_aga
     assert out["undone"] == {"on": ["true", "true"], "sent": {"wanted": True, **body}}
 
 
+def test_only_switching_off_is_confirmed_and_a_turned_down_dialog_says_nothing():
+    assert _run("switchOffTurnedDown") == {
+        "turnedDown": {"on": "true", "said": False},
+        "confirm": ["stop getting this title", "stop getting this title"],
+        "sent": [False, False, True],
+    }
+
+
 def test_on_again_is_sent_only_after_the_off_was_answered():
     out = _run("switchBack")
     assert out["before"] == 1

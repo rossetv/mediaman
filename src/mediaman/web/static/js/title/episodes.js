@@ -567,7 +567,11 @@
     var was = page().now();
     var name = episode === null ? s.name : 'Episode ' + episode;
     var mine = loaded;
-    function post(what) { return MM.api.post('/api/watch/manage/' + encodeURIComponent(ref) + '/wanted', what); }
+    function post(what) {
+      function ask() { return MM.api.post('/api/watch/manage/' + encodeURIComponent(ref) + '/wanted', what); }
+      // Switching off stops the download, which an admin confirms.
+      return what.wanted ? ask() : MM.reauth.run(ask, { what: 'stop getting this title' });
+    }
     function undo() {
       if (mine !== loaded) {
         post(back);
@@ -591,7 +595,8 @@
     }, function (err) {
       if (mine !== loaded) return;
       if (fetching[key] === press) delete fetching[key];
-      kit().fail(s.number, MM.api.messageOf(err, 'Couldn’t change that. Try again.'));
+      // Turning the dialog down is not a failure.
+      kit().fail(s.number, err && err.error === 'reauth_cancelled' ? '' : MM.api.messageOf(err, 'Couldn’t change that. Try again.'));
     });
     kit().redraw();
   }

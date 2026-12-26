@@ -8,10 +8,12 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
+from mediaman.domain.auth.reauth import grant_recent_reauth
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, MediaFile, Overrides, Release, TitleKey
 from mediaman.web.cookies import HOST_SESSION_COOKIE
+from mediaman.web.middleware.viewer_guard import ViewerGuardMiddleware
 from mediaman.web.routes.watch import manage_api
 from tests.helpers.factories import insert_admin_user, insert_settings
 from tests.helpers.fake_engine import FakeEngine
@@ -119,6 +121,29 @@ def test_wanting_one_episode_fetches_it_alone(admin, fake):
         (1, True), (2, True)
     ]  # fmt: skip
     assert _wanted(fake, 2) == [1]
+
+
+def test_an_admin_with_a_passkey_confirms_switching_off_and_not_wanting(admin, fake, conn):
+    admin.app.add_middleware(ViewerGuardMiddleware)
+    insert_settings(conn, base_url="https://media.example.com")
+    conn.execute(
+        "INSERT INTO passkeys (public_id, user_id, credential_id, public_key, rp_id, name,"
+        " created_at) SELECT 'p', id, x'01', x'00', 'media.example.com', 'iPhone', '2026'"
+        " FROM admin_users"
+    )
+    conn.commit()
+    path = "/api/watch/manage/tmdb-tv-601/wanted"
+
+    off = admin.post(path, json={"wanted": False, "season": 1})
+
+    assert (off.status_code, off.json()["error"]) == (403, "reauth_required")
+    assert _wanted(fake, 1) == [1, 2]
+    assert admin.post(path, json={"wanted": True, "season": 2}).status_code == 200
+
+    token = admin.cookies[HOST_SESSION_COOKIE]
+    grant_recent_reauth(conn, token, "admin", method="passkey")
+    assert admin.post(path, json={"wanted": False, "season": 1}).status_code == 200
+    assert _wanted(fake, 1) == []
 
 
 def test_an_episode_of_a_season_deleted_to_free_space_is_refused_with_why(admin, fake):
