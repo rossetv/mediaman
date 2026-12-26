@@ -16,6 +16,7 @@ from mediaman.domain.engine.api import NO_ROOM, Release, TitleKey
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.downloads import router as downloads_router
+from mediaman.web.routes.downloads_strip import SMALL_DRAWN_WIDTH, sized_poster
 from tests.helpers.factories import insert_admin_user
 from tests.helpers.fake_engine import FakeEngine
 
@@ -81,3 +82,11 @@ def test_a_title_s_page_is_told_whether_it_is_coming_soon_whoever_asked_for_it(c
     # of the title alone, and the list is not read for it
     assert (told, other, other_kind) == ({"soon": True}, {"soon": False}, {"soon": False})
     listed.assert_not_called()
+
+
+def test_the_shelf_s_posters_are_asked_wide_enough_to_be_sharp():
+    # Three across on a 430 px phone, at twice the pixels.
+    widest = 126 * 2
+    library = sized_poster("/api/poster/900", SMALL_DRAWN_WIDTH)
+    assert int(library.rsplit("=", 1)[1]) >= widest
+    assert "/w342/" in sized_poster("/api/watch/img/tmdb/w342/a.jpg", SMALL_DRAWN_WIDTH)

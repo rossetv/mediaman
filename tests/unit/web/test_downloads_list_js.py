@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from functools import cache
 from pathlib import Path
 
-from tests.helpers.node_batch import run_harness
+from tests.helpers.node_batch import run_harness, run_node
 
 HARNESS = Path(__file__).parent / "js" / "downloads_list_harness.js"
 
@@ -15,23 +16,53 @@ def _run(scenario: str):
     return run_harness(HARNESS, scenario)
 
 
-def test_each_moment_stands_as_rows_with_what_is_not_found_under_what_comes() -> None:
+def _given(scenario: str, *args: object):
+    ran = run_node(HARNESS, scenario, *(json.dumps(a) for a in args))
+    assert ran.returncode == 0, ran.stderr
+    return json.loads(ran.stdout)
+
+
+def _row(key: str, state: str = "looking", **more: object) -> dict:
+    return {
+        "key": key, "kind": "film", "title": key, "year": 2026, "href": f"/t/{key}", "poster_url": "",
+        "mine": True, "who": [], "state": state, "percent": 0, "left": None, "size": None,
+        "why": "", "hand": False, "hand_broken": False, "none": "", "since": None, "next_look": None,
+        "season": None, "ready": 0, "of": 0, "seasons": [], "play": None, "press": "stop",
+        "look": state == "looking", "copies": True, "eps": [], **more,
+    }  # fmt: skip
+
+
+def _show(*eps: tuple[int, int, str], **more: object) -> dict:
+    listed = [
+        {"season": s, "n": n, "name": "", "state": state, "play": "/watch/p" if state == "there" else None}
+        for s, n, state in eps
+    ]  # fmt: skip
+    seasons = sorted({e[0] for e in eps})
+    return _row("tv-1", kind="show", seasons=seasons, eps=listed, **more)
+
+
+def test_each_moment_stands_as_posters_grouped_by_what_they_have_in_common() -> None:
     seen = _run("moments")
     one = seen["one/admin"]
-    assert one["rows"] == ["The Lantern Coast, 2025|12 min, ready in 12 minutes|Ready around 18:22"]
+    assert one["rows"] == ["The Lantern Coast, 2025|12 min, ready in 12 minutes"]
     assert one["open"] == ["movie-101"]
-    assert one["buttons"] == ["Stop", "Open the film"]
-    assert seen["looking/admin"]["heads"] == ["Not found yet"]
-    assert seen["looking/admin"]["rows"][0] == (
-        "Copper Orchard, 2016|Still looking|None fits your rules. Looks again tomorrow at 16:10"
-    )
-    # One not out yet says its date; only those looked for wait behind a chevron.
-    assert seen["looking/admin"]["rows"][3] == "Winter Parcel, 2026|At home from 14\xa0Jan|"
-    assert "Winter Parcel, 2026" not in seen["looking/admin"]["chevrons"]
-    assert len(seen["looking/admin"]["chevrons"]) == 3
-    assert seen["mixed/admin"]["heads"] == ["Not found yet"]
-    assert seen["broken/admin"]["buttons"] == ["Look now", "Stop looking", "Open the film"]
-    assert seen["mend/admin"]["rows"][1] == "Red Quarter, 2024|Making room|11 GB still to free"
+    assert one["buttons"] == ["Open the film", "Stop"]
+    assert one["groups"] == [["On the way", "58.2\u00a0MB/s"]]
+    assert seen["looking/admin"]["groups"] == [
+        ["None fits your rules", "Looks again"],
+        ["Nobody offers it yet", "Looks again"],
+        ["Not out yet", ""],
+    ]
+    assert seen["looking/admin"]["rows"][0] == "Copper Orchard, 2016|Looks again Tomorrow"
+    # One not out yet says its date, and in words for a screen reader.
+    assert seen["looking/admin"]["rows"][3] == "Winter Parcel, 2026|14\xa0JanAt home from 14\xa0Jan"
+    assert seen["mixed/admin"]["groups"][1][0] == "None fits your rules"
+    # A title looked for has its reason as its heading, which a viewer is not told.
+    assert seen["looking/member"]["groups"] == [
+        ["Not found yet", "Looks again"],
+        ["Not out yet", ""],
+    ]
+    assert seen["mend/admin"]["rows"][1] == "Red Quarter, 2024|Making room"
     assert seen["empty/admin"]["empty"] == ["Nothing to wait for"]
     assert seen["disk/admin"]["notes"] == ["The disk is full"]
     assert seen["quota/admin"]["notes"] == ["Today’s searches are used up"]
@@ -45,22 +76,22 @@ def test_a_member_is_told_of_no_copies_no_speed_and_not_what_comes_by_itself() -
         if name.endswith("/member"):
             assert (told["quiet"], told["speed"]) == ([], []), name
             assert not {"Stop", "See the copies", "Other copies", "Look now"} & set(told["buttons"])
-    assert seen["one/member"]["buttons"] == ["Take back", "Open the film"]
+    assert seen["one/member"]["buttons"] == ["Open the film", "Take back"]
 
 
 def test_a_copy_chosen_by_hand_is_named_so_and_one_never_fetched_is_not_called_broken() -> None:
     coming, lost = _run("hand")
-    assert coming[0].startswith("The copy you chose")
-    assert "Another copy" not in coming[0]
+    assert coming[0].startswith("Downloading.")
+    assert coming[1].split(" · ")[2:4] == ["The copy you chose", "The old one still plays"]
+    assert "Another copy" not in " ".join(coming)
     assert "couldn’t be fetched" in lost[0]
-    assert "couldn’t be fetched" in " ".join(lost[1:])
     assert not any("broken" in words for words in lost)
 
 
-def test_a_row_opens_in_place_one_at_a_time_and_shows_the_season_s_numbers() -> None:
+def test_a_poster_opens_its_tray_one_at_a_time_and_shows_the_season_s_numbers() -> None:
     seen = _run("inside")
     assert seen["tiles"] == ["there plays"] * 3 + ["arriving"] * 6
-    assert seen["notes"] == ["All ready around 18:50 · Mia asked · 1 of 13 GB"]
+    assert seen["notes"] == ["All ready around 18:50 · 1 of 13 GB · Mia asked"]
     assert seen["poster"] == "Play episode 1, Northern Desk"
     assert (seen["closed"], seen["one"], seen["none"]) == ([], ["tv-201"], [])
     # The episodes are asked for only while the panel is open.
@@ -87,7 +118,8 @@ def test_what_is_under_one_s_eyes_keeps_its_place_and_says_ready_until_the_panel
     seen = _run("kept")
     assert seen["after"] == [*seen["before"], "movie-999"]
     assert seen["same"] and seen["focus"]
-    assert seen["done"] == ["Ready", "/watch/play/5", ["Play", "Open the film"]]
+    assert seen["open"] == [seen["before"][1]]
+    assert seen["done"] == ["Ready", "/watch/play/5", ["Play", "Open the film"], ["Play"]]
     assert seen["before"][0] not in seen["again"]
 
 
@@ -145,6 +177,37 @@ def test_what_comes_by_itself_is_one_line_that_opens_to_the_episode_and_its_stop
     assert seen["said"] == ["Stopped. The one you have stays."]
 
 
+def test_look_now_keeps_its_place_until_a_list_says_the_look_is_over() -> None:
+    before = _row("movie-1", none="rules", next_look="2030-01-01T10:00:00+00:00")
+    # A pressed look starts the title's searches over, so the list calls it one being found.
+    during = _row("movie-1", "finding")
+    nothing = {**before, "next_look": "2030-02-02T10:00:00+00:00"}
+    seen = _given("looks", before, during, nothing, _row("movie-1", "downloading", percent=40))
+    idle = ["See the copies", "Look now", "Open the film", "Stop looking"]
+    finding = ["Other copies", "Open the film", "Stop"]
+    place = [["None fits your rules", ["movie-1"]]]
+    busy = {
+        "groups": place,
+        "tiles": ["See the copies", "Looking…", "Open the film", "Stop looking"],
+        "when": "Looking…",
+    }
+    assert seen["before"]["groups"] == place
+    assert seen["before"]["tiles"] == idle
+    assert seen["answered"] == seen["looking"] == seen["still"] == seen["unanswered"] == busy
+    assert seen["held"] == [seen["main"], "true"]
+    assert seen["posted"] == 1
+    assert (seen["nothing"]["groups"], seen["nothing"]["tiles"]) == (place, idle)
+    assert seen["nothing"]["when"] not in (seen["before"]["when"], "Looking…")
+    assert seen["later"]["tiles"] == finding
+    assert seen["found"]["groups"] == [["On the way", ["movie-1"]]]
+    path, stopped = seen["stopped"]
+    assert path == "/api/downloads/movie-1/stop"
+    assert stopped["tiles"] == finding
+    assert seen["unread"]["tiles"] == idle
+    assert seen["refused"][0]["tiles"] == finding
+    assert seen["refused"][1] == "Not now."
+
+
 def test_many_waiting_their_turn_fold_into_one_row() -> None:
     seen = _run("fold")
     assert seen == {"rows": 5, "more": "15 more, waiting their turn", "all": 20}
@@ -153,16 +216,19 @@ def test_many_waiting_their_turn_fold_into_one_row() -> None:
 def test_look_now_is_pressed_once_and_never_claimed_with_no_searches_left() -> None:
     seen = _run("look")
     assert seen["busy"] == "Looking…"
-    assert seen["after"] == ["Look now", ["Looking for Copper Orchard now."], 1]
+    assert seen["answered"] == "Looking…"
+    assert seen["after"] == ["Look now", [], 1]
     assert seen["spent"] == [["Searches are used up until 02:00. It goes on by itself."], 0]
 
 
-def test_the_copies_of_a_title_open_in_the_pane_and_escape_returns_to_its_row() -> None:
+def test_the_copies_of_a_title_open_in_the_pane_and_escape_returns_to_its_button() -> None:
     seen = _run("copies")
     assert seen["asked"] == ["tv-201", 1, 9]
     assert (seen["title"], seen["wide"], seen["box"]) == ("Copies", True, True)
     assert seen["back"] == ["Downloads", False, True, "Other copies", "closed"]
-    assert seen["chosen"] == ["Finding it…", "Downloads"]
+    assert seen["onTray"]
+    # Chosen, it is on its way, and the keyboard is on its copies button again.
+    assert seen["chosen"] == ["Finding it…", "Downloads", True]
     assert "Other copies" not in seen["without"]
 
 
@@ -179,3 +245,200 @@ def test_unreached_keeps_the_rows_signed_out_drops_them_and_the_first_moment_wai
 def test_back_and_escape_give_the_focus_back_and_leave_nothing_drawn_with_motion_reduced() -> None:
     # Shut, hidden at once, and the focus where it was.
     assert _run("shut") == {"back": [False, True, True], "escape": [False, True, True]}
+
+
+_PRESSES = [
+    _row("movie-ready", "ready", press="", play="/watch/p", copies=False, look=False),
+    _row("movie-coming", "downloading", percent=5, left=600),
+    _row("movie-late", "placing", press="", copies=False),
+    _row("movie-rules", none="rules"),
+    _row("movie-nothing", none="nothing"),
+    _row("movie-broken", none="nothing", hand_broken=True),
+    _row("movie-unfetched", hand_unfetched=True),
+    _row("movie-unknown"),
+    _row("movie-nocopies", none="rules", copies=False),
+    _row("movie-nolook", none="nothing", look=False),
+    _row("movie-out", "later", comes="At home from 3\xa0Feb", look=False, copies=False),
+]
+
+
+def test_each_title_offers_what_it_did_with_the_one_most_wanted_first_and_stop_last() -> None:
+    seen = _given("presses", "admin", _PRESSES)
+    told = {key: (v["buttons"], v["main"]) for key, v in seen.items() if key != "groups"}
+    film, stop = "Open the film", "Stop looking"
+    assert told == {
+        "movie-ready": (["Play", film], ["Play"]),
+        "movie-coming": (["Other copies", film, "Stop"], []),
+        "movie-late": ([film], []),
+        "movie-rules": (["See the copies", "Look now", film, stop], ["See the copies"]),
+        "movie-nothing": (["Look now", "See the copies", film, stop], ["Look now"]),
+        "movie-broken": (["See the copies", "Look now", film, stop], ["See the copies"]),
+        "movie-unfetched": (["See the copies", "Look now", film, stop], ["See the copies"]),
+        "movie-unknown": (["See the copies", "Look now", film, stop], []),
+        "movie-nocopies": (["Look now", film, stop], []),
+        "movie-nolook": (["See the copies", film, stop], []),
+        "movie-out": ([film, stop], []),
+    }
+
+
+def test_the_tray_stands_under_its_poster_s_line_at_four_across_and_at_three() -> None:
+    rows = [_row(f"movie-{n}", "downloading", percent=5) for n in range(1, 7)]
+    wide, narrow = _given("tray", rows, False), _given("tray", rows, True)
+    keys = [r["key"] for r in rows]
+
+    def shelf(open_key: str, across: int) -> list[str]:
+        line = (keys.index(open_key) // across + 1) * across
+        return [*keys[:line], f"tray:{open_key}", *keys[line:]]
+
+    for across, seen in ((4, wide), (3, narrow)):
+        assert seen["closed"] == []
+        for step in seen["orders"]:
+            assert step["order"] == shelf(step["key"], across), (across, step["key"])
+            assert step["trays"] == [step["key"]]
+            assert (step["expanded"], step["controls"]) == ("true", f"dl-t-{step['key']}")
+        # Another of the same line changes what the tray holds; of another line it is another.
+        assert [step["same"] for step in seen["orders"]] == [False, True, False, True]
+        assert seen["shut"] == [[], None]
+        # Only a title that goes holds the presses, not a tray that shuts.
+        assert (seen["held"], seen["gone"]) == (0, 1)
+
+
+def test_a_poll_that_moves_the_open_title_keeps_its_tray_and_the_keyboard() -> None:
+    rows = [
+        _row("movie-1", "downloading"),
+        _row("movie-2", "downloading"),
+        _row("movie-9", none="rules"),
+    ]
+    seen = _given("moves", rows)
+    moved = seen["moved"]
+    assert seen["openRows"] == ["movie-9"]
+    assert moved["order"] == ["movie-1", "movie-2", "movie-9", "tray:movie-9"]
+    assert (moved["focus"], moved["inTray"]) == ("Stop", True)
+
+
+def test_what_stands_above_the_reader_does_not_push_the_page() -> None:
+    rows = [_row(f"movie-{n}", "downloading") for n in range(1, 4)]
+    seen = _given("stays", rows)
+    assert seen == {"before": 100, "after": 250}
+
+
+def test_an_opened_tray_is_brought_into_sight_without_losing_its_poster() -> None:
+    rows = [_row(f"movie-{n}", "downloading") for n in range(1, 7)]
+    # Up to the foot; no further than the poster allows; back down to a poster above the view.
+    assert _given("brought", rows) == [112, 392, -58]
+
+
+def test_a_show_shows_one_season_at_a_time_from_the_first_that_lacks_an_episode() -> None:
+    show = _show(
+        (1, 1, "there"), (2, 1, "there"), (2, 2, "missing"), (3, 1, "missing"), none="rules"
+    )
+    seen = _given("seasons", [show], "admin")
+    assert seen["first"]["pills"] == [
+        ["Season 1all 1", "false"], ["Season 21 of 2", "true"], ["Season 30 of 1", "false"],
+    ]  # fmt: skip
+    assert seen["first"]["episodes"] == 2
+    # The season chosen stays through a poll, and is forgotten at the next opening.
+    assert seen["other"]["pills"][0][1] == "true" and seen["other"]["episodes"] == 1
+    assert seen["sameNode"]
+    assert seen["again"] == seen["first"]
+    one = _given("seasons", [_show((1, 1, "there"), (1, 2, "there"))], "admin")
+    assert one["first"]["pills"] == []
+
+
+def test_missing_episodes_are_not_said_to_be_unmade_where_no_copy_fits_the_rules() -> None:
+    run = [(2, 1, "there")] + [(2, n, "missing") for n in range(8, 23)]
+    later = "2030-01-01T10:00:00+00:00"
+
+    def note(who: str, eps: list, **more: object) -> list[str]:
+        return _given("seasons", [_show(*eps, **more)], who)["first"]["note"]
+
+    rules = note("admin", run, none="rules", next_look=later)
+    assert rules == [
+        "Episodes 8–22: no copy fits your rules; mediaman looks again on 1 January 2030."
+    ]
+    assert note("admin", [(2, 8, "missing")], none="rules") == [
+        "Episode 8: no copy fits your rules; mediaman keeps looking."
+    ]
+    assert note("admin", run, none="nothing") == [
+        "Episodes 8–22 aren’t out there yet; mediaman keeps looking."
+    ]
+    # Where the reason is not known, or not told, nothing is claimed of what is out.
+    here = "Episodes 8–22 aren’t here yet; mediaman keeps looking."
+    assert note("admin", run) == [here]
+    assert note("member", run, none="rules") == [here]
+    assert note("member", run, none="nothing") == [here]
+
+
+_LINES = [_row(f"movie-{n}", "downloading", percent=5) for n in range(1, 7)]
+
+
+def test_the_second_tap_of_a_double_tap_presses_nothing_in_the_tray_it_brought() -> None:
+    assert _given("double", _LINES) == {"double": 0, "later": 1}
+
+
+def test_a_closing_tray_stays_put_and_the_posters_after_it_are_not_moved() -> None:
+    assert _given("closing", _LINES) == {
+        "grid": [
+            "movie-1", "movie-2", "movie-3", "movie-4", "tray:movie-1", "movie-5", "movie-6",
+        ],
+        "moved": [],
+    }  # fmt: skip
+
+
+def test_a_failed_stop_reopens_the_tray_with_why_and_the_next_press_clears_it() -> None:
+    seen = _run("failed")
+    assert seen["open"] == ["movie-101"]
+    assert seen["error"] == ["NZBGet didn’t answer."]
+    assert seen["next"] == []
+
+
+def test_look_now_shows_that_it_looks_and_then_that_nothing_was_found() -> None:
+    row = _row("movie-1", none="rules", since="2026-01-01T00:00:00+00:00")
+    seen = _given("nothing", [row], {"last_look": "2100-01-01T00:00:00+00:00"})
+    assert seen["busy"] == ["Looking…", "Looking for a copy now.", True]
+    assert seen["after"] == ["Still looking", "Looked just now: still none that fits.", False]
+    assert seen["toasts"] == []
+
+
+def test_the_tray_shows_the_step_and_what_each_episode_does_and_a_viewer_no_sizes() -> None:
+    size = {"done": 10 * 1073741824, "total": 14 * 1073741824}
+    film = _row("movie-1", "placing", percent=100, step="unpacking", step_percent=63, size=size)
+    show = _show((1, 1, "there"), (1, 2, "arriving"), (1, 3, "waiting"), state="downloading")
+    show["eps"][1].update(percent=57, left=360, batch=0)
+    admin = _given("states", "admin", [film, show])
+    assert admin["movie-1"]["pill"] == "Unpacking"
+    assert admin["movie-1"]["steps"] == [
+        ["done", "Downloaded14 GB"], ["now", "Unpacking the files63%"],
+        ["next", "Add it to your library"], ["next", "Show it in Plex"],
+    ]  # fmt: skip
+    assert admin["tv-1"]["tiles"] == ["there", "arriving 57", "waiting"]
+    assert admin["tv-1"]["agenda"] == ["Now|Episode 2|6 min", "Next|Episode 3"]
+    viewer = _given("states", "member", [{**film, "size": None}])["movie-1"]
+    assert viewer["steps"][0] == ["done", "Downloaded"]
+    old = _given("states", "admin", [_row("movie-2", "placing", percent=100)])["movie-2"]
+    assert (old["pill"], old["steps"]) == ("", [])
+    assert old["said"] == ["Downloaded. It’s being put in its place."]
+
+
+def test_a_title_that_goes_leaves_no_node_behind() -> None:
+    assert _given("goes", _LINES[:3]) == {"titles": 2, "trays": 0}
+
+
+def test_a_better_copy_that_is_here_says_it_waits_for_whoever_watches() -> None:
+    seen = _run("watched")
+    assert seen["head"] == ["A better file for Harbour Lights is here and waits"]
+    assert seen["rows"][0].endswith("It takes the old one’s place once nobody is watching.")
+
+
+def test_the_next_show_s_tray_starts_from_its_own_progress() -> None:
+    eps = [{"season": 1, "n": 1, "name": "", "state": "arriving", "play": None, "percent": 80}]
+    step = {"state": "placing", "step": "unpacking", "step_percent": 40}
+    for state in ({"state": "downloading", "percent": 50}, step):
+        rows = [_row(key, kind="show", eps=eps, seasons=[1], **state) for key in ("tv-1", "tv-2")]
+        seen = _given("swap", rows)
+        assert seen["drawn"] and seen["kept"] == 0, state
+
+
+def test_a_refused_stop_of_a_better_file_is_said() -> None:
+    (said,) = _run("refusedCopy")
+    assert "NZBGet said no." in said

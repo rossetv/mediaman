@@ -15,6 +15,7 @@ from mediaman.domain.engine.api import (
     NO_ROOM,
     NO_ROOM_CAME,
     NOT_FETCHED,
+    Asks,
     EpisodeRef,
     EpisodeState,
     QueueItem,
@@ -161,6 +162,20 @@ def test_a_show_is_one_row_that_tells_what_comes_and_which_episodes_are_not_foun
     same = ("state", "percent", "left", "ready", "of", "next_look", "out")
     assert [own[k] for k in same] == [row[k] for k in same]
     assert "eps" not in _answer(conn, "mia", admin=False, panel=False)["rows"][0]
+
+
+def test_why_episodes_are_missing_is_told_to_an_admin_while_another_one_comes(conn, people, fake):
+    fake.add_title(SHOW, frozenset({1, 2}))
+    release = _release(SHOW, "S1E1", episodes=[EpisodeRef(1, 1)])
+    fake.offer(release)
+    fake.progress(fake.grab(release), 1000, bytes_per_second=10)
+    fake.searched(SHOW, 2, outcome="none_taken")
+    _ask(conn, "mia", SHOW)
+
+    (row,) = _answer(conn)["rows"]
+    (seen,) = _answer(conn, "mia", admin=False)["rows"]
+
+    assert (row["state"], row["none"], seen["none"]) == ("downloading", "rules", "")
 
 
 @pytest.mark.parametrize(
@@ -363,7 +378,11 @@ def test_an_open_panel_gets_the_numbers_of_a_season_that_has_landed(conn, people
 
     drawn = listed(panel=True)["episodes"]
     assert [(e["season"], e["n"]) for e in drawn] == [(1, 1), (1, 2), (1, 3), (1, 4), (2, 1)]
-    assert set(drawn[0]) == {"season", "n", "name", "state", "play"}
+    # Landed, and Plex is yet to list it.
+    assert (set(drawn[0]), drawn[0]["step"]) == (
+        {"season", "n", "name", "state", "play", "step"},
+        "listing",
+    )
     assert "episodes" not in listed(panel=False)
 
 
@@ -426,3 +445,111 @@ def test_an_episode_that_nothing_brings_is_not_listed_or_counted(conn, people):
     (row,) = waiting.waiting(conn, found, told, "alex", admin=True, panel=True).rows
 
     assert ([e["n"] for e in row["eps"]], row["of"]) == ([1], 1)
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "told"),
+    [
+        (("adding", 80), ("unpacking", 40), ("unpacking", 40)),
+        (("adding", 80), ("adding", None), ("adding", 80)),
+        (("checking", None), ("finishing", None), ("checking", None)),
+        (("", None), ("", None), (None, None)),
+    ],
+)
+def test_what_is_put_in_place_says_the_step_that_ends_it_last(conn, people, first, second, told):
+    parts = [
+        _queued("almost_ready", 1, number, step=step, step_percent=percent)
+        for number, (step, percent) in enumerate((first, second), 1)
+    ]
+
+    (row,) = _waited(conn, *parts).rows
+
+    assert (row.get("step"), row.get("step_percent")) == told
+
+
+def test_what_plex_is_yet_to_list_says_it_waits_for_that(conn, people, fake):
+    fake.add_title(FILM)
+    release = _release(FILM, "Film")
+    fake.offer(release)
+    ref = fake.grab(release)
+    _ask(conn, "alex", FILM)
+    fake.finish(ref)
+
+    (row,) = _answer(conn)["rows"]
+
+    assert (row["state"], row["step"]) == ("placing", "listing")
+
+
+def test_each_episode_on_its_way_says_how_far_it_is_and_which_come_together(conn, people, fake):
+    pack = _queued("downloading", 1, 1, size_bytes=4000, remaining_bytes=1000, bytes_per_second=10)
+    pack = replace(pack, episodes=(EpisodeRef(1, 1), EpisodeRef(1, 2)))
+    last = _queued("almost_ready", 1, 3, size_bytes=4000, step="repairing")
+
+    (drawn,) = _gathered(pack, last)
+    listed = tuple(
+        EpisodeState(EpisodeRef(1, n), "", AIRED, wanted=True, evicted=False, has_file=False)
+        for n in (1, 2, 3)
+    )
+    found = titles.Built({}, (replace(drawn, listed=listed),))
+    items = titles.items(conn, found, "alex", admin=True)
+    (row,) = waiting.waiting(conn, found, items, "alex", admin=True, panel=True).rows
+
+    added = {"percent", "left", "batch", "step"}
+    told = {e["n"]: {k: e[k] for k in e.keys() & added} for e in row["eps"]}
+    assert told == {
+        1: {"percent": 75, "left": 100, "batch": 0},
+        2: {"percent": 75, "left": 100, "batch": 0},
+        3: {"percent": 100, "batch": 1, "step": "repairing"},
+    }
+
+
+_ADMINS_ALONE = {"now", "last_look", "failed", "held_by", "asks"}
+
+
+@pytest.mark.parametrize(
+    ("part", "told"),
+    [
+        (
+            _queued(
+                "searching", 1, sought=True, looking=True, outcome="grabbed", last_searched_at=NOW
+            ),
+            {"now": True, "last_look": NOW.isoformat(), "failed": True},
+        ),
+        (_queued("searching", 1, sought=True, outcome="none_found"), {}),
+        (
+            _queued("needs_attention", 1, attention="x", disk_away=True),
+            {"held_by": "disk"},
+        ),
+        (
+            _queued(
+                "needs_attention",
+                1,
+                attention="x",
+                disk_away=True,
+                asks=Asks("TV", "/settings/files"),
+            ),
+            {"held_by": "folder", "asks": {"folder": "TV", "page": "/settings/files"}},
+        ),
+    ],
+    ids=["looking", "nothing-to-tell", "disk", "folder"],
+)
+def test_why_something_stands_is_told_to_an_admin_alone(conn, people, part, told):
+    _ask(conn, "mia", SHOW)
+
+    (row,) = _waited(conn, part).rows
+    (seen,) = _waited(conn, part, user="mia", admin=False).rows
+
+    assert {k: row[k] for k in row.keys() & _ADMINS_ALONE} == told
+    assert not seen.keys() & _ADMINS_ALONE
+
+
+def test_a_better_copy_that_waits_for_whoever_watches_says_so(conn, people):
+    here = _queued("almost_ready", 1, 1, replaces_existing=True, waits=True)
+    coming = _queued("downloading", 1, 2, replaces_existing=True)
+
+    quiet = _waited(conn, here).quiet
+    going = _waited(conn, coming).quiet
+
+    assert [q.get("step") for q in (*quiet, *going)] == ["watched", None]
+    # One part here and another on its way: the better file is not here yet.
+    assert "step" not in _waited(conn, here, coming).quiet[0]

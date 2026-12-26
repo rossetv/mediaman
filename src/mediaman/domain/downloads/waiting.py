@@ -40,6 +40,11 @@ WaitState = Literal[
 ]
 
 
+#: The steps of being put in place, the earliest first: it ends last. "listing": Plex is yet to
+#: list it.
+_STEPS = ("queued", "checking", "repairing", "unpacking", "finishing", "adding", "listing")
+
+
 class WaitSize(TypedDict):
     """Bytes."""
 
@@ -53,6 +58,12 @@ class WaitEpisode(TypedDict):
     name: str
     state: Literal["there", "arriving", "waiting", "missing"]
     play: str | None
+    #: Of one arriving, each there only where known: how far its download is, the seconds left of
+    #: it, a number that episodes of one download share, and the step it is at.
+    percent: NotRequired[int]
+    left: NotRequired[int]
+    batch: NotRequired[int]
+    step: NotRequired[str]
 
 
 class WaitRow(TypedDict):
@@ -86,8 +97,8 @@ class WaitRow(TypedDict):
     hand: bool
     hand_broken: bool
     hand_unfetched: NotRequired[bool]
-    #: Of one being looked for: whether copies exist and none fits, or none is offered; "" while
-    #: no search has ended.
+    #: An admin's, of what is looked for, also while more of it comes: whether copies exist and
+    #: none fits, or none is offered; "" while no search has ended.
     none: Literal["", "rules", "nothing"]
     since: str | None
     next_look: str | None
@@ -101,6 +112,16 @@ class WaitRow(TypedDict):
     of: int
     seasons: list[int]
     play: str | None
+    #: While "placing": the step it is at, and how far in percent.
+    step: NotRequired[str]
+    step_percent: NotRequired[int]
+    #: An admin's, each there only where it holds: a search of it runs now, when it was last
+    #: looked for, the last copy failed, why it is held, and the folder mediaman could not write.
+    now: NotRequired[bool]
+    last_look: NotRequired[str]
+    failed: NotRequired[bool]
+    held_by: NotRequired[Literal["disk", "folder"]]
+    asks: NotRequired[dict[str, str]]
     #: Only while the panel is open.
     eps: NotRequired[list[WaitEpisode]]
     #: "" where it is too late to stop it.
@@ -124,6 +145,8 @@ class QuietCopy(TypedDict):
     parts: list[QuietPart]
     percent: int
     left: int | None
+    #: There where it is here, and its import waits for whoever watches the old file.
+    step: NotRequired[Literal["watched"]]
 
 
 @dataclass(frozen=True)
@@ -265,16 +288,33 @@ def _episodes(
             else:
                 missing = its.sought and _state(its, outage) == "looking"
                 state = "missing" if missing else "waiting"
-            found.append(
-                {
-                    "season": season,
-                    "n": n,
-                    "name": listed["name"],
-                    "state": state,
-                    "play": listed["play"],
-                }
-            )
+            made: WaitEpisode = {
+                "season": season,
+                "n": n,
+                "name": listed["name"],
+                "state": state,
+                "play": listed["play"],
+            }
+            if state == "arriving":
+                _tell_arriving(made, parts, its, outage)
+            found.append(made)
     return found
+
+
+def _tell_arriving(
+    episode: WaitEpisode, parts: Sequence[Part], its: Part | None, outage: str
+) -> None:
+    """Add to *episode* what is known of *its*, the one of *parts* that brings it."""
+    if its is None or its.download is None:
+        episode["step"] = "listing"
+        return
+    download = its.download
+    episode["percent"] = download.progress
+    episode["batch"] = next(n for n, part in enumerate(parts) if part is its)
+    if not outage and (left := download.seconds_left) is not None:
+        episode["left"] = left
+    if download.step:
+        episode["step"] = download.step
 
 
 def episodes_of(row: Row, outage: str) -> list[WaitEpisode]:
@@ -323,6 +363,48 @@ def _by_hand(
     if any(c.release in names for c in choices):
         return True, ""
     return False, next((c.no_good for c in choices if c.no_good and not c.here), "")
+
+
+def _tell_step(made: WaitRow, parts: Sequence[Part], states: Sequence[WaitState]) -> None:
+    """Add to *made*, which is being put in place, the step it is at."""
+    if not parts:
+        made["step"] = "listing"
+        return
+    at = [
+        p.download
+        for p, state in zip(parts, states, strict=True)
+        if state == "placing" and p.download and p.download.step
+    ]
+    if at:
+        first = min(at, key=lambda q: _STEPS.index(q.step))
+        made["step"] = first.step
+        if first.step_percent is not None:
+            made["step_percent"] = first.step_percent
+
+
+def _tell_admin(
+    made: WaitRow,
+    item: Item,
+    parts: Sequence[Part],
+    states: Sequence[WaitState],
+    looked: Sequence[Part],
+) -> None:
+    """Add to *made* what only an admin is told of how it stands."""
+    if last := max((p.last_look for p in looked if p.last_look), default=None):
+        made["last_look"] = last.isoformat()
+    if made["state"] == "looking":
+        if any(p.looking for p in looked):
+            made["now"] = True
+        if any(p.told == "failed" for p in looked):
+            made["failed"] = True
+    if made["state"] == "hold":
+        held = [p for p, its in zip(parts, states, strict=True) if its == "hold"]
+        if any(p.asks for p in held):
+            made["held_by"] = "folder"
+        elif any(p.stuck == "disk" or p.told == "library_away" for p in held):
+            made["held_by"] = "disk"
+    if "asks" in item:
+        made["asks"] = item["asks"]
 
 
 def _row(
@@ -385,7 +467,7 @@ def _row(
         "hand": False,
         "hand_broken": False,
         "none": ("rules" if told & _NONE_FITS else "nothing" if "none_found" in told else "")
-        if state == "looking"
+        if admin
         else "",
         "since": min((p.since.isoformat() for p in looked if p.since), default=None),
         "next_look": min((p.next_look.isoformat() for p in looked if p.next_look), default=None),
@@ -399,6 +481,10 @@ def _row(
         "look": admin and "look" in can,
         "copies": admin and state not in ("placing", "later"),
     }
+    if state == "placing":
+        _tell_step(made, parts, states)
+    if admin:
+        _tell_admin(made, item, parts, states, looked)
     if state == "room" and any(is_making(p.room or {}) for p in parts):
         made["making"] = True
     # Only a download on its way has a time.
@@ -425,7 +511,7 @@ def _row(
 def _quiet(row: Row, item: Item, parts: Sequence[Part], outage: str) -> QuietCopy:
     names = {e.episode: e.title for e in row.listed}
     episodes = sorted({e for p in parts for e in p.episodes}, key=lambda e: (e.season, e.number))
-    return {
+    made: QuietCopy = {
         "key": item["key"] + COPY_KEY,
         "title": item["title"],
         "kind": item["kind"],
@@ -433,6 +519,9 @@ def _quiet(row: Row, item: Item, parts: Sequence[Part], outage: str) -> QuietCop
         "percent": _percent(row, parts, outage),
         "left": _left(parts, outage),
     }
+    if all(p.download and p.download.waits for p in parts):
+        made["step"] = "watched"
+    return made
 
 
 def waiting(

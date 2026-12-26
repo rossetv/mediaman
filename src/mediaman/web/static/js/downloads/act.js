@@ -3,10 +3,11 @@
  * what it stopped.
  *
  *   MM.downloads.stop(row, host)        *row* as GET /api/downloads/strip has it in `rows`
- *   MM.downloads.stopCopy(one, host)    one of its `quiet`: the copy alone ends
+ *   MM.downloads.stopCopy(one)          one of its `quiet`: the copy alone ends
  *   MM.downloads.look(row, host, stops) looks for it now; *stops* as the last answer had them
  *
- * *host* is the panel: {failed(key, why), finished(row), busy(key, on), returned(key), refocus()}.
+ * *host* is the panel: {failed(key, why), finished(row), busy(key, on), looked(key),
+ * returned(key), refocus()}.
  * Needs core/api.js, downloading.js, say.js and ui-feedback.js. It is told to the page as
  * mediaman:poll:now, for all that shows the title to read again.
  */
@@ -92,12 +93,14 @@
     });
   };
 
-  D.stopCopy = function (one, host) {
+  D.stopCopy = function (one) {
     var body = {
       seasons: one.parts.map(function (p) { return p.season; }).filter(function (n, i, all) { return all.indexOf(n) === i; }),
       episodes: one.parts.map(function (p) { return [p.season, p.n]; })
     };
-    send(one, 'quiet:' + one.key, address(one, 'stop'), body, host, function () {
+    // It stands at the panel's foot, with no tray to say a failure in.
+    var foot = { failed: function (key, why) { window.UIFeedback.error(one.title + ': ' + why); } };
+    send(one, 'quiet:' + one.key, address(one, 'stop'), body, foot, function () {
       window.UIFeedback.toast('Stopped. The one you have stays.');
     });
   };
@@ -111,8 +114,11 @@
     host.busy(row.key, true);
     window.MM.api.post(address(row, 'look'), {}).then(function (answer) {
       var spent = D.usedUp(answer.stops);
-      host.busy(row.key, false);
-      window.UIFeedback.toast(spent ? spent + '. It goes on by itself.' : 'Looking for ' + row.title + ' now.');
+      // The title says itself that it is looked for; no search made, it is done with at once.
+      if (spent) {
+        host.busy(row.key, false);
+        window.UIFeedback.toast(spent + '. It goes on by itself.');
+      } else host.looked(row.key);
       changed();
     }, function (err) {
       host.busy(row.key, false);

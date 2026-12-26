@@ -19,9 +19,11 @@ _PANEL_SHUT = "() => !MM.downloads.panel.isOpen()"
 
 
 def _follow(page: Any) -> None:
-    """Press Salt Lamp's way to its own page, which its row holds: opened first if it is shut."""
-    head = page.locator(".dlp .la__row").first
+    """Press Salt Lamp's way to its own page, which its tray holds: opened first if it is shut."""
+    head = page.locator('.dlp .sh[data-row="movie-501"] .sh__b')
     head.wait_for()
+    # A press within a moment of the panel appearing is dropped (core/dom.js).
+    page.clock.run_for(500)
     if head.get_attribute("aria-expanded") != "true":
         head.click()
     page.click('.dlp a[href="/movie/salt-lamp-501"]')

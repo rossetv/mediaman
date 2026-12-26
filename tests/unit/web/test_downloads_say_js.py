@@ -535,3 +535,126 @@ def test_the_states_the_moments_do_not_have_and_the_little_words() -> None:
         "days": ["on Friday", "on 20 January", "", ""],
         "numbers": ["1–3 and 5", "7 and 8", "4"],
     }
+
+
+def _calls(*calls: list) -> list:
+    return run_harness(HARNESS, "calls", json.dumps(calls))
+
+
+_MOVING = {"stopped": False, "unknown": False, "filing": False, "quota": ""}
+
+
+def _row(state: str, **more: object) -> dict:
+    return {
+        "kind": "film", "state": state, "percent": 0, "left": None, "size": None, "who": [],
+        "mine": True, "press": "stop", "why": "", "none": "", "since": None, **more,
+    }  # fmt: skip
+
+
+def test_each_state_is_one_sentence_and_a_viewer_is_told_no_reason() -> None:
+    folder = {"folder": "films", "page": "/settings"}
+    rows = [
+        _row("finding"), _row("finding", hand=True), _row("waiting", percent=37),
+        _row("getting"), _row("room"), _row("room", making=True), _row("hold", held_by="disk"),
+        _row("hold", held_by="folder", asks=folder), _row("hold"), _row("downloading", percent=9),
+        _row("placing"), _row("ready"), _row("later"), _row("looking", none="rules"),
+        _row("looking", failed=True), _row("looking", hand_unfetched=True),
+    ]  # fmt: skip
+    said = _calls(*[["saying", row, _MOVING, True, False] for row in rows])
+    assert said == [
+        "Looking for a copy now. Most are found within a few minutes.",
+        "Getting the copy you chose.",
+        "A copy is found. It downloads when its turn comes. 37% is here already.",
+        "It stopped for a moment. mediaman gets it going again by itself.",
+        "There’s no room for it yet. It goes on once there is.",
+        "Older titles are being cleared to make room for it.",
+        "The library’s disk isn’t connected. It goes on once the disk is back.",
+        "mediaman can’t write to the films folder. Check its permissions.",
+        "It goes on by itself.",
+        "Downloading. How long it takes isn’t known yet.",
+        "Downloaded. It’s being put in its place.",
+        "Ready to watch.",
+        "mediaman gets it when it is out.",
+        "There are copies, but none fits your rules.",
+        "The last copy failed. mediaman looks for another.",
+        "The copy you chose couldn’t be fetched. mediaman keeps looking.",
+    ]
+    held, gone = _calls(
+        ["saying", _row("hold"), _MOVING, False, False],
+        ["saying", _row("looking", none="rules", failed=True), _MOVING, False, False],
+    )
+    assert held == "An admin has to look at the library first. This then goes on by itself."
+    assert gone == "mediaman keeps looking by itself."
+    stopped = {**_MOVING, "stopped": True}
+    assert _calls(["saying", _row("downloading", percent=37), stopped, True, False]) == [
+        "It goes on by itself once downloads do. 37% is here already."
+    ]
+
+
+def test_the_grey_line_says_a_viewer_no_size_room_chosen_copy_or_asker() -> None:
+    size = {"done": 5 * 1073741824, "total": 14 * 1073741824}
+    row = _row("downloading", percent=36, size=size, who=["Sam"], hand=True, why="person_copy")
+    room = _row("room", room_bytes=3 * 1073741824)
+    assert _calls(
+        ["meta", row, _MOVING, True], ["meta", row, _MOVING, False],
+        ["meta", room, _MOVING, True], ["meta", room, _MOVING, False],
+    ) == [
+        "36% · 5 of 14 GB · The copy you chose · The old one still plays · You and Sam asked",
+        "36% · The old one still plays",
+        "3 GB more is needed",
+        "",
+    ]  # fmt: skip
+
+
+def test_an_almost_ready_title_stands_at_one_of_four_steps() -> None:
+    at = {s: _calls(["steps", _row("placing", step=s), _MOVING, True])[0] for s in
+          ("queued", "adding", "listing")}  # fmt: skip
+    assert [[one["is"] for one in at[s]] for s in at] == [
+        ["done", "now", "next", "next"],
+        ["done", "done", "now", "next"],
+        ["done", "done", "done", "now"],
+    ]
+    assert at["adding"][2]["words"] == "Adding it to your library"
+    copying = _calls(["steps", _row("placing", step="adding", step_percent=41), _MOVING, True])[0]
+    assert (copying[2]["words"], copying[2]["percent"]) == ("Copying it into your library", 41)
+    assert _calls(["steps", _row("placing"), _MOVING, True]) == [[]]
+
+
+def _eps(season: int, state: str, *numbers: int, **more: object) -> list[dict]:
+    return [{"season": season, "n": n, "name": "", "state": state, **more} for n in numbers]
+
+
+def _agenda(eps: list[dict]) -> list[list[str]]:
+    lines = _calls(["agenda", _row("downloading", kind="show", eps=eps), _MOVING])[0]
+    return [[one["label"], one["words"], one["right"]] for one in lines]
+
+
+def test_a_show_says_which_episodes_are_almost_there_which_come_now_and_which_next() -> None:
+    one = _agenda(
+        _eps(3, "arriving", 4, step="unpacking", batch=0, percent=100)
+        + _eps(3, "arriving", 5, batch=1, percent=20, left=360)
+        + _eps(3, "waiting", 6, 7, 8)
+    )
+    assert one == [
+        ["Almost", "Episode 4", "Unpacking"],
+        ["Now", "Episode 5", "6 min"],
+        ["Next", "Episodes 6–8", ""],
+    ]
+    together = _agenda(_eps(1, "arriving", 1, 2, 3, batch=0, left=1500))
+    assert together == [["Now", "Episodes 1–3 together", "25 min"]]
+    several = _agenda(
+        _eps(2, "arriving", 5, batch=0, left=240)
+        + _eps(2, "waiting", 6, 7)
+        + _eps(3, "waiting", 1, 2)
+    )
+    assert several == [
+        ["Now", "Season 2, episode 5", "4 min"],
+        ["Next", "Season 2, episodes 6 and 7 and 2 more", ""],
+    ]
+    # Two packs: what follows the first is counted in episodes.
+    packs = _agenda(
+        _eps(1, "arriving", 1, 2, 3, 4, 5, batch=0) + _eps(2, "arriving", 1, 2, 3, 4, 5, 6, batch=1)
+    )
+    assert packs == [["Now", "Season 1, episodes 1–5 together and 6 more", ""]]
+    # A server that tells no batch and no time: the episodes stand on one line.
+    assert _agenda(_eps(1, "arriving", 1, 2)) == [["Now", "Episodes 1 and 2", ""]]

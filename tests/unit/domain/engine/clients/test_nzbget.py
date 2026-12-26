@@ -772,31 +772,58 @@ def test_when_nzbget_started_and_ended_a_job_are_told_by_its_own_clock(client, r
 
 
 @pytest.mark.parametrize(
-    ("status", "finishing"),
+    ("status", "step"),
     [
-        ("DOWNLOADING", False),
-        ("QUEUED", False),
-        ("PAUSED", False),
-        ("PP_QUEUED", True),
-        ("LOADING_PARS", True),
-        ("VERIFYING_SOURCES", True),
-        ("REPAIRING", True),
-        ("VERIFYING_REPAIRED", True),
-        ("RENAMING", True),
-        ("UNPACKING", True),
-        ("QS_QUEUED", True),
-        ("MOVING", True),
-        ("POST_UNPACK_RENAMING", True),
-        ("POST_DOWNLOAD_RENAMING", True),
-        ("EXECUTING_SCRIPT", True),
-        ("PP_FINISHED", True),
+        ("DOWNLOADING", ""),
+        ("QUEUED", ""),
+        ("PAUSED", ""),
+        ("SOMETHING_NEW", ""),
+        ("PP_QUEUED", "queued"),
+        ("QS_QUEUED", "queued"),
+        ("QS_EXECUTING", "queued"),
+        ("RENAMING", "checking"),
+        ("POST_DOWNLOAD_RENAMING", "checking"),
+        ("LOADING_PARS", "checking"),
+        ("VERIFYING_SOURCES", "checking"),
+        ("VERIFYING_REPAIRED", "checking"),
+        ("REPAIRING", "repairing"),
+        ("UNPACKING", "unpacking"),
+        ("MOVING", "finishing"),
+        ("POST_UNPACK_RENAMING", "finishing"),
+        ("EXECUTING_SCRIPT", "finishing"),
+        ("PP_FINISHED", "finishing"),
     ],
 )
-def test_a_group_nzbget_still_works_on_after_downloading_says_so(client, rpc, status, finishing):
+def test_a_group_nzbget_still_works_on_after_downloading_says_so_and_at_which_step(
+    client, rpc, status, step
+):
     rpc.results["status"] = {"DownloadPaused": False}
     rpc.results["listgroups"] = [TestQueue().group(Status=status, RemainingSizeHi=0)]
 
-    assert client.queue()[0].finishing is finishing
+    (job,) = client.queue()
+
+    assert (job.finishing, job.step) == (bool(step), step)
+
+
+@pytest.mark.parametrize(
+    ("status", "per_thousand", "percent"),
+    [
+        ("UNPACKING", 473, 47),
+        ("REPAIRING", 1000, 100),
+        ("VERIFYING_SOURCES", 0, None),
+        ("UNPACKING", None, None),
+        ("MOVING", 500, None),
+    ],
+)
+def test_how_far_a_step_is_is_told_only_where_nzbget_can_tell(
+    client, rpc, status, per_thousand, percent
+):
+    group = TestQueue().group(Status=status, RemainingSizeHi=0)
+    if per_thousand is not None:
+        group["PostStageProgress"] = per_thousand
+    rpc.results |= {"status": {}, "listgroups": [group]}
+
+    assert client.queue()[0].step_percent == percent
 
 
 @pytest.mark.parametrize(

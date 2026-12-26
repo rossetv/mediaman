@@ -372,6 +372,11 @@ class QueueItem:
     gave_up: bool = False
     #: Shown as importing, but it is the download client that still repairs or unpacks it.
     finishing: bool = False
+    #: While importing: which step it is at (``queued``, ``checking``, ``repairing``,
+    #: ``unpacking``, ``finishing`` or ``adding``), and how far in percent; "" and None where not
+    #: known.
+    step: str = ""
+    step_percent: int | None = None
     #: Shown as importing, but it waits, as for someone to stop watching what it replaces.
     waits: bool = False
     #: A copy a person chose that is not fetched yet: it is once there is room for it.

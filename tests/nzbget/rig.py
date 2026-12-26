@@ -33,8 +33,10 @@ IMAGE = (
 DISK_BYTES = 60 * 1024**3
 USER, PASSWORD = "made-up", "made-up-password"
 
-#: Unpacks as 7z does, once the file ``hold`` beside it is gone.
+#: Unpacks as 7z does, once the file ``hold`` beside it is gone; what that file holds is said
+#: first, as the unpacker's own output.
 _UNPACKER = """#!/bin/sh
+cat "$(dirname "$0")/hold" 2>/dev/null
 while [ -e "$(dirname "$0")/hold" ]; do sleep 0.2; done
 exec 7z "$@"
 """

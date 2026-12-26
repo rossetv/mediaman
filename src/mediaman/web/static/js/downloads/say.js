@@ -35,6 +35,9 @@
  *   when(iso)                 "at 18:30", "tomorrow at 02:00", "on Friday"; "" for a time gone by
  *   numbers([1, 2, 3, 5])     "1–3 and 5"
  *
+ * The panel alone also asks stopped, step, steps, saying, meta, missing and agenda: what its tray
+ * says of a title.
+ *
  * The TV app loads it too: ES5, no locale formats, and no other script of the pages.
  */
 (function () {
@@ -434,6 +437,183 @@
     if (!admin || !row.none) return 'mediaman keeps looking by itself.';
     return (row.none === 'rules' ? 'There are copies, but none fits your rules.' : 'Nobody offers a copy yet.') +
       (row.since ? ' Looking since ' + waitedSince(row.since) + '.' : '');
+  };
+
+  /* ── What the panel says of an opened title, beside tell() ── */
+
+  // By the server's step: the word on the poster, the line while at it, its place among PLACES.
+  var STEPS = {
+    queued: ['In line', 'Waiting its turn to be unpacked', 1],
+    checking: ['Checking', 'Checking the files', 1],
+    repairing: ['Repairing', 'Repairing the files', 1],
+    unpacking: ['Unpacking', 'Unpacking the files', 1],
+    finishing: ['Finishing', 'Finishing the files', 1],
+    adding: ['Adding', 'Adding it to your library', 2],
+    listing: ['To Plex', 'Waiting for Plex to list it', 3]
+  };
+  // Before their turn, and once done.
+  var PLACES = [['', 'Downloaded'], ['Prepare the files', 'Files prepared'], ['Add it to your library', 'In your library'], ['Show it in Plex', '']];
+
+  /* Whether the downloads being stopped hold *row*, by *over*. */
+  D.stopped = function (row, over) { return !!(over && over.stopped && !over.unknown && MOVES[row.state]); };
+
+  /* The word of the step *row* is at, or '' where none is told or nothing is at it. */
+  D.step = function (row, over) {
+    var step = STEPS[row.step];
+    return row.state === 'placing' && step && !D.stopped(row, over) && !(over && over.filing) ? step[0] : '';
+  };
+
+  /* The four steps of an "Almost ready" title, [{is: 'done'|'now'|'next', words, percent, size}],
+   * or [] where no step is told. *size* is on the first step, for who is told sizes. */
+  D.steps = function (row, over, admin) {
+    if (!D.step(row, over)) return [];
+    var at = STEPS[row.step][2];
+    return PLACES.map(function (words, i) {
+      var is = i < at ? 'done' : i === at ? 'now' : 'next';
+      var percent = is === 'now' && known(row.step_percent) ? row.step_percent : null;
+      return {
+        is: is,
+        words: is === 'done' ? words[1] : is === 'next' ? words[0]
+          : row.step === 'adding' && percent !== null ? 'Copying it into your library' : STEPS[row.step][1],
+        percent: percent,
+        size: i === 0 && admin && row.size && row.size.total ? D.gb(row.size.total) : ''
+      };
+    });
+  };
+
+  function lastLook(iso) {
+    var at = new Date(iso);
+    if (new Date(Date.now()) - at < 90000) return 'just now';
+    return daysAgo(iso) <= 0 ? 'at ' + clock(at) : waitedSince(iso);
+  }
+
+  /* The one sentence a tray says of its title, or '' where what is under it says it. *now* is
+   * whether it is being looked for at this moment. */
+  D.saying = function (row, over, admin, now) {
+    var percent = Math.round(row.percent);
+    var part = percent > 0 && percent < 100 ? ' ' + percent + '% is here already.' : '';
+    if (D.stopped(row, over)) return 'It goes on by itself once downloads do.' + part;
+    switch (row.state) {
+      case 'finding': return row.hand ? 'Getting the copy you chose.' : 'Looking for a copy now. Most are found within a few minutes.';
+      case 'waiting': return 'A copy is found. It downloads when its turn comes.' + part;
+      case 'getting': return 'It stopped for a moment. mediaman gets it going again by itself.' + part;
+      case 'room': return row.making ? 'Older titles are being cleared to make room for it.' : NO_ROOM;
+      case 'hold':
+        if (!admin) return 'An admin has to look at the library first. This then goes on by itself.';
+        if (row.asks) return waitsFor(row);
+        return row.held_by === 'disk' ? DISK_AWAY : 'It goes on by itself.' + part;
+      case 'downloading': {
+        if (over && over.filing) return 'It waits to be put in the library.';
+        // A show's episodes say it themselves, and its time stands in the grey line.
+        if (row.kind === 'show' && known(row.left)) return '';
+        var says = D.tell(row, over);
+        return says.line ? 'Downloading. ' + says.line + '.' : says.time ? 'Downloading. Nearly here.' : 'Downloading. How long it takes isn’t known yet.';
+      }
+      case 'placing':
+        if (D.step(row, over)) return '';
+        return over && over.filing ? 'It waits until the library can be written to.' : 'Downloaded. It’s being put in its place.';
+      case 'ready': return row.why === 'person_copy' ? 'The new copy is in its place.' : row.kind === 'show' ? 'Ready to watch, all of it.' : 'Ready to watch.';
+      case 'later': return 'mediaman gets it when it is out.';
+    }
+    if (now) return 'Looking for a copy now.';
+    if (row.hand_broken || row.hand_unfetched || !admin) return D.why(row, admin);
+    if (row.failed) return 'The last copy failed. mediaman looks for another.';
+    var last = row.last_look ? lastLook(row.last_look) : '';
+    if (last === 'just now') return 'Looked just now: ' + (row.none === 'rules' ? 'still none that fits.' : 'nothing yet.');
+    if (!row.since) return D.why(row, admin);
+    return 'Looking since ' + waitedSince(row.since) + (last ? ', last ' + last : '') + '.';
+  };
+
+  /* When a show is here. All of it has no time where some of it will not be there by then; how
+     many will is told only where none waits, which may be in its turn or for room. */
+  function wholeAt(row, line) {
+    if (line.indexOf('Ready around') !== 0) return line;
+    var when = line.replace('Ready', 'ready');
+    if (!row.not_all) return 'All ' + when;
+    var of = function (state) { return (row.eps || []).filter(function (e) { return e.state === state; }).length; };
+    var by = of('there') + of('arriving');
+    var counted = by && !of('waiting') && by < (row.eps || []).length;
+    return counted ? by + ' of ' + row.eps.length + ' ' + when : 'What’s coming is ' + when;
+  }
+
+  /* "64 of 140 GB"; only the whole of it while nothing is in. */
+  function inGb(size) {
+    if (!size || !size.total) return '';
+    return size.done ? D.gb(size.done).replace(' GB', '') + ' of ' + D.gb(size.total) : D.gb(size.total);
+  }
+
+  /* The grey line of a tray. A viewer is told no size, no chosen copy and nobody who asked. */
+  D.meta = function (row, over, admin) {
+    if (row.state === 'looking' || row.state === 'later' || row.state === 'ready') return '';
+    var stopped = D.stopped(row, over), state = row.state, out = [];
+    if (state === 'downloading' && !stopped) {
+      if (row.kind !== 'show') out.push(Math.round(row.percent) + '%');
+      else if (!(over && over.filing)) out.push(wholeAt(row, D.tell(row, over).line));
+    }
+    if (admin && (state === 'waiting' || state === 'getting' || state === 'downloading' || (stopped && state !== 'room' && state !== 'placing'))) out.push(inGb(row.size));
+    if (state === 'room' && !stopped && admin && known(row.room_bytes)) out.push(D.gb(row.room_bytes) + (row.making ? ' still to free' : ' more is needed'));
+    if (admin && row.hand && state !== 'finding') out.push('The copy you chose');
+    if (row.why === 'person_copy') out.push('The old one still plays');
+    if (row.why === 'new_ep') out.push('New episode');
+    var others = row.who || [];
+    if (admin && others.length) out.push((row.mine ? 'You and ' : '') + others.join(' and ') + ' asked');
+    if (!row.press) out.push('Too late to stop');
+    return out.filter(Boolean).join(' · ');
+  };
+
+  /* Why the episodes numbered *numbers* of *row* are not there. */
+  D.missing = function (row, numbers, again, admin) {
+    var one = numbers.length === 1;
+    var why = admin && row.none === 'rules' ? ': no copy fits your rules'
+      : admin && (row.failed || row.hand_broken || row.hand_unfetched) ? (one ? ' is' : ' are') + ' still missing'
+        : (one ? ' isn’t' : ' aren’t') + (admin && row.none === 'nothing' ? ' out there yet' : ' here yet');
+    return (one ? 'Episode ' : 'Episodes ') + D.numbers(numbers) + why + '; mediaman ' + (again ? 'looks again ' + again : 'keeps looking') + '.';
+  };
+
+  /* "Episode 5, The Weir"; of *many* seasons with the season before it. */
+  function called(list, many) {
+    var one = list.length === 1;
+    var at = many ? (list[0].season ? 'Season ' + list[0].season : 'Specials') + ', e' : 'E';
+    return at + 'pisode' + (one ? ' ' : 's ') + D.numbers(list.map(function (e) { return e.n; })) + (one && !many && list[0].name ? ', ' + list[0].name : '');
+  }
+
+  /* Of a show that downloads: which episodes are at a last step, which come now and which next,
+   * [{key: 'last'|'now'|'next', label, words, right}]. */
+  D.agenda = function (row, over) {
+    var eps = row.eps || [];
+    if (row.state !== 'downloading' || D.stopped(row, over) || !eps.length) return [];
+    var many = eps.some(function (e) { return e.season !== eps[0].season; });
+    // One download brings the episodes of one batch.
+    var groups = [];
+    var arriving = eps.filter(function (e) { return e.state === 'arriving'; });
+    var shared = function (one) {
+      return function (g) { return g[0].batch === one.batch && g[0].season === one.season; };
+    };
+    for (var i = 0; i < arriving.length; i++) {
+      var group = groups.filter(shared(arriving[i]))[0];
+      if (group) group.push(arriving[i]); else groups.push([arriving[i]]);
+    }
+    var last = groups.filter(function (g) { return STEPS[g[0].step]; });
+    var now = groups.filter(function (g) { return !STEPS[g[0].step]; });
+    // The episodes of the groups after the first, which is named.
+    var more = function (list) {
+      var rest = list.slice(1).reduce(function (sum, g) { return sum + g.length; }, 0);
+      return rest ? ' and ' + rest + ' more' : '';
+    };
+    var out = [];
+    if (last.length) out.push({ key: 'last', label: 'Almost', words: called(last[0], many) + more(last), right: STEPS[last[0][0].step][0] });
+    if (now.length) {
+      var first = now[0];
+      var right = known(first[0].left) ? countdown(first[0].left).replace(/^A/, 'a') : '';
+      out.push({ key: 'now', label: 'Now', words: called(first, many) + (first.length > 1 && known(first[0].batch) ? ' together' : '') + more(now), right: right });
+    }
+    var next = eps.filter(function (e) { return e.state === 'waiting'; });
+    if (next.length) {
+      var season = next.filter(function (e) { return e.season === next[0].season; });
+      var later = next.length - season.length;
+      out.push({ key: 'next', label: 'Next', words: called(season, many) + (later ? ' and ' + later + ' more' : ''), right: '' });
+    }
+    return out;
   };
 
   /* Why one waits for room, how much of which disk where that is told, and that it goes on. */

@@ -16,6 +16,7 @@ import contextlib
 import dataclasses
 import functools
 import logging
+import os
 import threading
 from collections.abc import Callable, Hashable
 from concurrent.futures import Future, InvalidStateError
@@ -43,6 +44,14 @@ _TIDY = "tidy"
 _disk_reads: DiskReads[Hashable] = DiskReads(16)
 
 
+def _size(path: str) -> int:
+    """The size of the file at *path*; 0 where it cannot be read."""
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return 0
+
+
 def _key_of(root: str) -> Hashable:
     try:
         return disks.disk_key(root)
@@ -65,6 +74,8 @@ class ImportWorkers:
         self._waiting: list[tuple[object, Callable[[], ImportResult], Future[ImportResult]]] = []
         # The import of each grab, by tracking id, while it waits or runs.
         self._busy: dict[str, Future[ImportResult]] = {}
+        # The copies each import waits for, with the size of each file.
+        self._copies: dict[Future[ImportResult], list[tuple[disks.Job, int]]] = {}
         self._tidying: Future[None] | None = None
         self._started = False
 
@@ -76,6 +87,22 @@ class ImportWorkers:
             done.set_result(ImportResult(Result.NOT_OURS))
             return done
         return self._submit(job.tracking_id, lambda: self._importer.import_job(job, local_path))
+
+    def copying(self, tracking_id: str) -> tuple[int, int] | None:
+        """The bytes done and in all of the copies the import of *tracking_id* waits for; None
+        when it waits for none."""
+        with self._lock:
+            busy = self._busy.get(tracking_id)
+            copies = None if busy is None else self._copies.get(busy)
+        if copies is None:
+            return None
+        done = total = 0
+        for job, size in copies:
+            made, of = job.progress
+            done += made
+            # One not started yet tells no size of its own.
+            total += of or size
+        return done, total
 
     def resume_all(self) -> dict[str, Future[ImportResult]]:
         """Queue the unfinished imports a crash or a restart left, each on its disk; their
@@ -144,6 +171,7 @@ class ImportWorkers:
 
     def _done(self, tracking_id: str, future: Future[ImportResult]) -> None:
         with self._lock:
+            self._copies.pop(future, None)
             if self._busy.get(tracking_id) is future:
                 del self._busy[tracking_id]
 
@@ -190,10 +218,14 @@ class ImportWorkers:
 
     def _copy(self, key: object, result: ImportResult, future: Future[ImportResult]) -> None:
         """Queue the copies *result* waits for, then the import's next pass once all are made."""
+        # Before any copy starts: one that moves its source takes it away.
+        sizes = [_size(src) for _, src, _, _ in result.copies]
         jobs = {
             step_id: self._transfers.submit(src, target, aside=aside)
             for step_id, src, target, aside in result.copies
         }
+        with self._lock:
+            self._copies[future] = list(zip(jobs.values(), sizes, strict=True))
         left = [len(jobs)]
 
         def copied(_done: Future[Outcome]) -> None:

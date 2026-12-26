@@ -1,6 +1,6 @@
 /* The Downloads panel: the app's pane (_you.css), at the side or as a sheet on a phone. It asks
  * for nothing itself: it draws what downloading.js last heard, as the header does, so that both
- * always say the same. While it is open the order of its rows stays, and one that finishes says
+ * always say the same. While it is open the order of its titles stays, and one that finishes says
  * Ready until it is shut. Open, it stands on a history entry of its own at the page's address, so
  * that the browser's Back shuts it and stays on the page; the copies of a title stand on another.
  * On MM.downloads.panel:
@@ -40,8 +40,9 @@
   var done = {}; // by key, those that finished
   var chosen = {}; // by key, those a copy was just chosen of, until the next answer
   var errors = {}; // by key, why a press failed
-  var busy = {}; // by key, those being looked for since a press
-  var openKey = null; // the open row; null until one is pressed
+  var pressed = {}; // by key, those being looked for since a press: the row as it stood, and whether that is answered
+  var openKey = null; // the open title; null until one is pressed
+  var season = {}; // by key, the season shown of several
   var all = false; // those waiting their turn are unfolded
   var quietOpen = false;
   var copying = ''; // the key whose copies are shown
@@ -85,6 +86,13 @@
     state = news;
     if (!news.lost) asOf = news.at || Date.now();
     if (fresh) chosen = {};
+    // Answered, a press stands while lists say its title is being found; one that cannot be read says nothing.
+    if (fresh || news.lost) {
+      Object.keys(pressed).forEach(function (key) {
+        var row = withKey(news.rows || [], key);
+        if (pressed[key].answered && (news.lost || !row || row.state !== 'finding')) delete pressed[key];
+      });
+    }
     if (!isOpen()) return;
     (news.rows || []).forEach(function (row) {
       delete done[row.key];
@@ -104,7 +112,9 @@
   /* The rows in their places: those that were there first, then the new ones. */
   function placed() {
     var rows = ((state && state.rows) || []).map(function (row) {
-      return chosen[row.key] ? Object.assign({}, row, { state: 'finding', percent: 0, left: null, hand: true }) : row;
+      if (chosen[row.key]) return Object.assign({}, row, { state: 'finding', percent: 0, left: null, hand: true });
+      // A pressed look starts the title's searches over, so while it runs the list calls it one being found.
+      return row.state === 'finding' && pressed[row.key] ? pressed[row.key].row : row;
     });
     Object.keys(done).forEach(function (key) { if (!withKey(rows, key)) rows.push(done[key]); });
     rows.forEach(function (row) { if (order.indexOf(row.key) < 0) order.push(row.key); });
@@ -140,6 +150,8 @@
     if (setup && !notes.length && rows.some(looked)) notes = [{ title: 'Not looking yet', line: setup }];
     var quiet = admin && !signedOut ? (state && state.quiet) || [] : [];
     var moving = quiet.length || rows.some(function (row) { return row.state === 'downloading'; });
+    // The only one is open from the start, and stays so as more come.
+    if (openKey === null && rows.length === 1) openKey = rows[0].key;
     return {
       come: rows.filter(function (row) { return !looked(row); }),
       look: rows.filter(looked),
@@ -150,11 +162,11 @@
       speed: admin && !over.stopped && moving && state.rate > 0 ? window.MM.dom.rate(state.rate) : '',
       signedOut: signedOut,
       loading: (!state || state.unread) && !outage,
-      // The only one is open from the start.
-      open: openKey === null && rows.length === 1 ? rows[0].key : openKey,
+      open: openKey,
       all: all,
       quietOpen: quietOpen,
-      busy: busy,
+      season: season,
+      busy: pressed,
       errors: errors,
       copies: !!(D.copies && D.copies.open)
     };
@@ -164,7 +176,7 @@
     if (!isOpen()) return;
     view = viewOf();
     view.come.concat(view.look).forEach(function (row) { if (row.state !== 'ready') seen[row.key] = row; });
-    // A row that went had the keyboard.
+    // A title that went had the keyboard.
     if (!D.draw(parts.main, view, quiet)) parts.title.focus({ preventScroll: true });
   }
 
@@ -173,13 +185,20 @@
   var host = {
     failed: function (key, why) {
       errors[key] = why;
+      // The reason is said in the title's tray: with none open, as after a Stop, it opens.
+      if (!openKey) openKey = key;
       // With the panel shut the row cannot say it.
       if (!isOpen()) window.UIFeedback.error(why);
       draw();
     },
     // Too late to stop, it is watched for again: an answer will say it is here.
     finished: function (row) { seen[row.key] = row; draw(); },
-    busy: function (key, on) { busy[key] = on; draw(); },
+    busy: function (key, on) {
+      if (on) pressed[key] = { row: rowShown(key) };
+      else delete pressed[key];
+      draw();
+    },
+    looked: function (key) { if (pressed[key]) pressed[key].answered = true; },
     returned: function (key) { openKey = key; draw(); },
     /* Undo goes with its message, and the keyboard would be left on nothing. */
     refocus: function () {
@@ -220,6 +239,7 @@
       // Chosen, it is on its way, and first.
       chosen: function () {
         chosen[key] = true;
+        delete pressed[key];
         order = [key].concat(order.filter(function (k) { return k !== key; }));
         window.MM.downloading.now();
         draw();
@@ -234,7 +254,13 @@
     root.classList.remove('is-wide');
     step(false);
     var from = parts.main.querySelectorAll('[data-act="copies"]');
-    var button = Array.prototype.filter.call(from, function (b) { return b.closest('.la').getAttribute('data-key') === key; })[0];
+    var button = Array.prototype.filter.call(from, function (b) { return b.closest('[data-row]').getAttribute('data-row') === key; })[0];
+    // A title that offers its copies no longer: its poster it is.
+    if (!button) {
+      button = Array.prototype.filter.call(parts.main.querySelectorAll('[data-act="row"]'), function (b) {
+        return b.closest('[data-row]').getAttribute('data-row') === key;
+      })[0];
+    }
     (button || parts.title).focus({ preventScroll: true });
   }
 
@@ -279,8 +305,8 @@
     var button = target.closest('[data-act]');
     if (!button || button.getAttribute('aria-disabled') === 'true') return;
     var act = button.getAttribute('data-act');
-    var li = button.closest('.la');
-    var key = li && li.getAttribute('data-key');
+    var of = button.closest('[data-row]');
+    var key = of && of.getAttribute('data-row');
     var row = key && rowShown(key);
     if (act === 'search') search();
     else if (act === 'reach') {
@@ -290,6 +316,9 @@
     } else if (act === 'row') {
       openKey = view.open === key ? '' : key;
       draw();
+    } else if (act === 'season') {
+      season[key] = Number(button.getAttribute('data-season'));
+      draw();
     } else if (act === 'all') {
       all = true;
       draw();
@@ -298,14 +327,17 @@
       draw();
     } else if (act === 'quietstop') {
       var one = withKey(view.quiet, button.getAttribute('data-title-key'));
-      if (one) D.stopCopy(one, host);
-    } else if (row && act === 'copies') openCopies(key);
-    else if (row && (act === 'stop' || act === 'look')) {
+      if (one) D.stopCopy(one);
+    } else if (row && act === 'copies') {
+      delete errors[key];
+      openCopies(key);
+    } else if (row && (act === 'stop' || act === 'look')) {
       delete errors[key];
       if (act === 'look') D.look(row, host, ((state && state.chip) || {}).stops);
       else {
         // Gone by a press, it is not one that finished.
         delete seen[key];
+        delete pressed[key];
         openKey = '';
         D.stop(row, host);
       }
@@ -435,6 +467,7 @@
     done = {};
     errors = {};
     openKey = null;
+    season = {};
     all = false;
     quietOpen = false;
     root.inert = false;

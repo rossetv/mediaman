@@ -70,6 +70,8 @@ const scenarios = {
       numbers: [[1, 2, 3, 5], [7, 8], [4]].map(D.numbers),
     };
   },
+  // The panel's words, for the calls given: [[name, ...arguments], ...].
+  calls: () => JSON.parse(process.argv[3]).map(([name, ...args]) => D[name](...args)),
   // node's own copy of acorn reads it as ES5.
   // Sizes under a gigabyte, of a film coming in and of room wanted.
   small: () => {
