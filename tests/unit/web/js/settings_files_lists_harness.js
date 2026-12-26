@@ -276,6 +276,53 @@ const scenarios = {
   },
 
   // No folder to name once more: one that is gone, and one picked and not saved.
+  // Forgetting an unused folder: given up at the dialog, then confirmed and undone; then one that is gone.
+  async folderForget() {
+    const root = (id, path, more) => Object.assign({ id, kind: 'movie', path, exists: true, away: false, unmarked: false,
+      deletable: 'yes', free_bytes: 9e10, total_bytes: 1e11, libraries: [], titles: 0 }, more);
+    let roots = [root(4, '/media/films'), root(5, '/media/old'), root(6, '/media/gone', { exists: false })];
+    const forgetting = (id) => () => {
+      roots = roots.filter((r) => r.id !== id);
+      return { ok: true };
+    };
+    const p = await page('settings/files', {}, {
+      'GET /api/engine/quality-files': () => ({ profiles: [], mappings: [], client: null, own: [], found: [], roots,
+        libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 4 }] }),
+      'DELETE /api/engine/roots/5': forgetting(5),
+      'DELETE /api/engine/roots/6': forgetting(6),
+    });
+    folderView(p);
+    await p.go('settings/files/library-1');
+    // The dialog is held: the request is made only once it is confirmed.
+    p.MM.reauth.run = (request, how) => new Promise((resolve, reject) => {
+      p.dialogs.push({ what: how.what,
+        confirm: () => request().then(resolve, reject),
+        cancel: () => reject(new APIError('reauth_cancelled', 'Cancelled', 0, null, {})) });
+    });
+    const bin = (id) => p.top().querySelector('[data-forget="' + id + '"]');
+    const seen = () => ({ sent: p.calls.splice(0), told: p.toasts.map((t) => [t.message, !!t.action]), errors: p.errors.slice(),
+      listed: !!bin(5) });
+
+    await p.press(bin(5));
+    const pressed = Object.assign(seen(), { asked: p.dialogs.map((d) => d.what) });
+    p.dialogs.pop().cancel();
+    await settle();
+    const givenUp = seen();
+    await p.press(bin(5));
+    p.dialogs.pop().confirm();
+    await settle();
+    const confirmed = seen();
+    await p.undo();
+    p.dialogs.pop().confirm();
+    await settle();
+    const undone = p.calls.splice(0);
+    p.toasts.splice(0);
+    await p.press(bin(6));
+    p.dialogs.pop().confirm();
+    await settle();
+    return { pressed, givenUp, confirmed, undone, gone: seen() };
+  },
+
   async folderNoChoice() {
     const root = (id, path, more) => Object.assign({ id, kind: 'movie', path, exists: true, away: true, unmarked: false,
       deletable: 'yes', free_bytes: 9e10, total_bytes: 1e11, libraries: [], titles: 0 }, more);

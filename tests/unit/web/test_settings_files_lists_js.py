@@ -217,3 +217,26 @@ def test_a_title_that_did_not_load_is_tried_again_where_it_stands() -> None:
         "lost": "This title didn’t load.",
         "heading": "Comet",
     }
+
+
+def test_a_folder_is_asked_to_be_forgotten_at_the_press_and_said_so_only_once_it_is() -> None:
+    got = _run("folderForget")
+
+    assert got["pressed"] == {
+        "sent": [],
+        "told": [],
+        "errors": [],
+        "listed": True,
+        "asked": ["forget this folder"],
+    }
+    assert got["givenUp"] == {"sent": [], "told": [], "errors": [], "listed": True}
+    assert got["confirmed"]["sent"] == [["DELETE", "/api/engine/roots/5"]]
+    assert got["confirmed"]["listed"] is False
+    assert got["confirmed"]["told"] == [["/media/old forgotten. Its files are still there.", True]]
+
+
+def test_undo_adds_a_forgotten_folder_back_and_is_not_offered_for_one_that_is_gone() -> None:
+    got = _run("folderForget")
+
+    assert got["undone"] == [["POST", "/api/engine/roots", {"kind": "movie", "path": "/media/old"}]]
+    assert got["gone"]["told"] == [["/media/gone forgotten. Its files are still there.", False]]

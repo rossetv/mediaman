@@ -12,8 +12,10 @@
   var OFFERED = 5;
   var TICK_MS = 220; // the tick is seen before the list shuts
 
-  /* Folders asked to be forgotten, while their toast still offers Undo. */
+  /* Folders the server has forgotten, until a read no longer has them. */
   var forgotten = {};
+  /* Those asked about and not answered yet. */
+  var asking = {};
 
   function kept() { return F.data.roots.filter(function (r) { return !forgotten[r.id]; }); }
 
@@ -138,21 +140,39 @@
     return out.join('');
   }
 
+  function addBack(root) {
+    MM.reauth.run(function () {
+      return MM.api.post('/api/engine/roots', { kind: root.kind, path: root.path });
+    }, { what: 'add this folder back' }).then(F.reload, function (err) {
+      window.UIFeedback.error(MM.api.messageOf(err, 'The folder couldn’t be added back.'));
+    });
+  }
+
   function forget(rootId, redraw) {
     var root = F.data.roots.filter(function (r) { return r.id === rootId; })[0];
-    forgotten[rootId] = true;
-    redraw();
-    function back() {
-      delete forgotten[rootId];
+    if (asking[rootId]) return;
+    asking[rootId] = true;
+    function gone() {
+      delete asking[rootId];
+      forgotten[rootId] = true;
       redraw();
+      F.reload().then(function () { delete forgotten[rootId]; });
     }
-    function gone() { F.reload().then(function () { delete forgotten[rootId]; }); }
-    F.later(root.path + ' forgotten. Its files are still there.', { method: 'DELETE', url: '/api/engine/roots/' + rootId }, back).then(function (answer) {
-      if (answer) gone();
+    MM.reauth.run(function () {
+      return MM.api.delete('/api/engine/roots/' + rootId);
+    }, { what: 'forget this folder' }).then(function () {
+      gone();
+      // Adding takes a folder as it is now, so only a sound one is offered back.
+      var sound = root.exists === true && !root.away && !root.unmarked;
+      window.UIFeedback.toast(root.path + ' forgotten. Its files are still there.', {
+        variant: 'success',
+        action: sound ? { label: 'Undo', onClick: function () { addBack(root); } } : null
+      });
     }, function (err) {
       // Forgotten by someone else meanwhile.
       if (err && err.status === 404) { gone(); return; }
-      back();
+      delete asking[rootId];
+      if (err && err.error === 'reauth_cancelled') return;
       window.UIFeedback.error(MM.api.messageOf(err, 'The folder couldn’t be forgotten.'));
     });
   }
@@ -241,10 +261,14 @@
     list.addEventListener('click', function (e) {
       var bin = e.target.closest('[data-forget]');
       if (bin) {
-        var still = MM.dom.moving();
-        forget(+bin.getAttribute('data-forget'), sync);
-        still();
-        input.focus({ preventScroll: true });
+        // The row goes once the server has said so, and takes the keyboard with it.
+        forget(+bin.getAttribute('data-forget'), function () {
+          var held = MM.dom.focusStillIn(list);
+          var still = MM.dom.moving();
+          sync();
+          still();
+          if (held) input.focus({ preventScroll: true });
+        });
         return;
       }
       var row = e.target.closest('.yo-pick-row');
