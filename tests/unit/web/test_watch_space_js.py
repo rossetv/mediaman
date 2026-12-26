@@ -171,6 +171,16 @@ def test_allow_posts_the_disk_and_its_answer_stays_once_the_limit_has_gone():
     ]
 
 
+@pytest.mark.parametrize("scenario", ["allowConfirmed", "allowGivenUp"])
+def test_allowing_more_is_confirmed_first_and_the_notice_stays_where_it_is_given_up(scenario):
+    out = _run(scenario)
+    assert out["asked"] == [{"what": "let deleting go on"}]
+    if scenario == "allowGivenUp":
+        assert out["posted"] == 0 and out["after"] == out["before"] and out["toasts"] == []
+    else:
+        assert out["posted"] == 1 and out["after"] != out["before"]
+
+
 def test_a_limit_allowed_once_is_not_offered_again_by_figures_from_before_the_press():
     out = _plain("allowOutdated")
     assert out["posted"] == 1
@@ -385,12 +395,7 @@ _PLAYING_CONFIRM = [
     "Delete anyway",
     "danger",
 ]
-_PASSWORD_WORDS = {
-    "title": "Confirm it’s you",
-    "descText": "Enter your mediaman password to go on deleting.",
-    "confirmLabel": "Confirm & delete",
-    "confirmVariant": "danger",
-}
+_PASSWORD_WORDS = {"what": "delete this"}
 
 
 def test_the_question_before_a_delete_names_what_the_library_holds_and_only_that_is_deleted():

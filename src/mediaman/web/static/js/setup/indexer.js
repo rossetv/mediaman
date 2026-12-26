@@ -200,7 +200,7 @@
         on(el, 'fix', function (row) { body.go('fix', { id: row.id }, 1); });
         on(el, 'on', function (row, btn) {
           var held = btn === document.activeElement;
-          changed(MM.reauth.run(function () { return MM.api.put(API + '/' + row.id, { enabled: true }); }, { title: 'Switch it on?' }), btn, held);
+          changed(MM.reauth.run(function () { return MM.api.put(API + '/' + row.id, { enabled: true }); }, { what: 'switch it on' }), btn, held);
         });
         on(el, 'remove', function (row, btn) {
           var held = btn === document.activeElement;

@@ -327,13 +327,11 @@ def test_a_move_that_brought_everything_says_the_app_it_came_from_can_go():
     )
 
 
-def test_the_password_box_for_a_press_that_saves_nothing_does_not_offer_to_save():
-    asked = _out()["askedFor"]
-    assert set(asked) == {"bring", "signIn"}
-    for words in asked.values():
-        assert words["descText"]
-        assert "save" not in words["confirmLabel"].lower()
-        assert "credential" not in words["descText"]
+def test_a_press_that_saves_nothing_is_confirmed_as_what_it_does():
+    assert _out()["askedFor"] == {
+        "bring": {"what": "bring your library over"},
+        "signIn": {"what": "connect Plex"},
+    }
 
 
 def test_without_another_app_the_reading_of_plex_starts_and_the_row_shuts():

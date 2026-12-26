@@ -135,12 +135,12 @@ def test_a_delete_that_wants_the_password_asks_for_it_and_goes_through() -> None
     out = _run("deleteAsksForThePassword")
     assert out["prompt"] == {
         "title": "Confirm it’s you",
-        "confirm": "Confirm & delete",
-        "danger": True,
+        "said": "Enter your password to delete this.",
     }
     assert out["busyWhileAsking"] is True
     assert out["calls"] == [
         ["/api/media/m1/delete", None],
+        ["/api/auth/touch/options", None],
         ["/api/auth/reauth", {"password": "hunter2"}],
         ["/api/media/m1/delete", None],
     ]
@@ -159,7 +159,7 @@ def test_the_admin_s_watch_scripts_bring_the_password_prompt_before_the_delete_t
 def test_backing_out_of_the_password_deletes_nothing_and_says_nothing_is_wrong() -> None:
     out = _run("deleteBackedOutOfThePassword")
     assert out == {
-        "calls": ["/api/media/m1/delete"],
+        "calls": ["/api/media/m1/delete", "/api/auth/touch/options"],
         "errors": [],
         "toasts": 0,
         "keys": ["id:m1", "id:m2", "show:77", "id:m3"],

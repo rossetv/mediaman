@@ -12,7 +12,7 @@
 
   var setup = MM.setup, ui = setup.ui, esc = ui.esc;
   var NO_ANSWER = 'mediaman didn’t answer. Try again.';
-  var SCAN = { descText: 'Enter your password to read your Plex library. Your files stay as they are.', confirmLabel: 'Confirm & read' };
+  var SCAN = { what: 'read your Plex library' };
   var HEAD = 'What would you like to watch first?';
   var NEEDED = { nzbget: 'NZBGet', indexer: 'an indexer' };
   var POINTS = [['search', 'Found'], ['download', 'Downloaded'], ['file', 'Filed'], ['ready', 'In Plex']];
@@ -74,7 +74,7 @@
       wire: function (form) {
         var slot = form.querySelector('[data-bar]'), lead = form.querySelector('.fs-lead'), bad = form.querySelector('[data-bad]');
         var live = body.live(), asked = false, refused = false, drawn = '';
-        function scan() { return MM.api.post('/api/setup/import/plex/scan'); }
+        function scan(options) { return MM.api.post('/api/setup/import/plex/scan', undefined, options); }
         slot.addEventListener('click', function (e) {
           if (!e.target.closest('[data-scan]')) return;
           bad.textContent = '';
@@ -87,7 +87,6 @@
         });
         body.watch(function (ctx) {
           if (start(ctx) !== 'wait') { body.go(start(ctx)); return; }
-          ui.text(lead, why(ctx.state));
           var job = ctx.job && ctx.job.job;
           var going = job && (job.state === 'running' || job.state === 'applying');
           /* The read that follows saving the libraries is lost with a restart, and nothing else
@@ -96,12 +95,14 @@
           var waits = job && job.held;
           if (!asked && ctx.job && !going && !waits && !ctx.job.elsewhere && !ctx.state.library.read && ctx.state.plex.state === 'ok') {
             asked = true;
-            scan().then(function () { return ctx.reload(); }, function (err) {
+            /* Nobody pressed anything, so no question is asked: the button below asks it. */
+            scan({ ask: false }).then(function () { return ctx.reload(); }, function (err) {
               if (!live() || !err || err.error !== 'reauth_required') return;
               refused = true;
               ctx.emit();
             }).catch(function () {});
           }
+          ui.text(lead, why(ctx.state) + (refused && !going ? ' Your files stay as they are.' : ''));
           var counted = going && job.total > 1;
           var shown = going
             ? '<div class="fs-prog"><div class="fs-prog__t"><b>Reading your library</b><span>' +

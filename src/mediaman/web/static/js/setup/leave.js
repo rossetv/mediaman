@@ -17,7 +17,7 @@
     });
     return sure.then(function (yes) {
       if (!yes) return null;
-      return window.MM.reauth.run(function () { return window.MM.api.post('/api/setup/finish', {}); }).then(function () {
+      return window.MM.reauth.run(function () { return window.MM.api.post('/api/setup/finish', {}); }, { what: 'finish setup' }).then(function () {
         window.location.assign(to || '/');
       }, function (err) {
         if (err && err.error === 'reauth_cancelled') return;

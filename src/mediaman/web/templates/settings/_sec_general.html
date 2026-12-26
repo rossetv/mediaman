@@ -29,7 +29,7 @@
 {% call c.setg_block("setg-general", "General & Schedule", "Web address, the weekly email, sync, and AI recommendations") %}
 
   {% call c.setg_card(title="Application", sub="Where the links in mediaman’s emails lead.") %}
-    {% call c.setg_row("Web address", "Used to build the links back to mediaman in the weekly email. Must be reachable from outside your LAN.") %}
+    {% call c.setg_row("Web address", "Used to build the links back to mediaman in the weekly email. Must be reachable from outside your LAN. Passkeys belong to this address. If it changes, admins need a recovery code to get in, and a new passkey.") %}
       <input class="inp inp--fluid" type="text" id="base_url" size="36" aria-label="Web address"
              value="{{ settings.get('base_url', '') }}"
              placeholder="https://mediaman.example.com">

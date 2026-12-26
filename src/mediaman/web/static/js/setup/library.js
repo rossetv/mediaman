@@ -19,9 +19,8 @@
   var LOCAL = /^(https?:\/\/)?(localhost|127\.|\[::1\])/i;
   var LOCAL_HINT = 'Inside mediaman, localhost is mediaman itself unless it shares this machine’s network. Use the machine’s address, such as 192.168.1.20.';
   var RESTING = { arr: 'moved', reading: 'unread', plex: 'adopted', empty: 'empty' };
-  /* What the password box says at each press: its own words are of saving credentials. */
-  var BRING = { descText: 'Enter your password to bring your library over into mediaman. Your files aren’t moved.', confirmLabel: 'Confirm & bring over' };
-  var READ = { descText: 'Enter your password to read your Plex library into mediaman. Your files stay as they are.', confirmLabel: 'Confirm & read' };
+  var BRING = { what: 'bring your library over' };
+  var READ = { what: 'read your Plex library' };
 
   /* What the form for an app holds, by its field, keys too: in this page's memory alone, until the
      library has come. */
@@ -36,7 +35,7 @@
   function plural(n, one, more) { return num(n) + ' ' + (n === 1 ? one : more); }
 
   function why(err, words) {
-    if (err.error === 'reauth_cancelled') return 'Not started: this needs your password.';
+    if (err.error === 'reauth_cancelled') return 'Not started: confirm it’s you to do this.';
     if (err.status === 429) return 'Too many tries in a row. Wait a minute, then try again.';
     return ui.say(err, words);
   }
@@ -228,7 +227,7 @@
     };
   }
 
-  /* Sends a press, which may ask for the password first. o: {url, body, words, ask, then, refused} */
+  /* Sends a press, which may ask who you are first. o: {url, body, words, ask, then, refused} */
   function send(body, form, btn, o) {
     var live = body.live(), undo = working(btn, o.words);
     say(form, '');

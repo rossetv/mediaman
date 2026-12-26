@@ -346,7 +346,7 @@
     saving = true;
     bar.saving(setup ? 'Ready to set up' : 'Unsaved changes');
     var slow = setTimeout(function () { bar.say('Saving…', 'This is taking longer than usual.'); }, SLOW_MS);
-    return MM.reauth.run(function () { return MM.api.post(API, body); }, { title: 'Confirm it’s you' }).then(function (answer) {
+    return MM.reauth.run(function () { return MM.api.post(API, body); }, { what: 'save these settings' }).then(function (answer) {
       var ids = Object.assign(idsOf(sent, answer), kept);
       var made = sent.profiles.filter(function (p) { return p._title && ids[p.id] !== undefined; });
       if (!made.length) return stored(answer, ids);
@@ -405,7 +405,7 @@
     var was = libraryIn(F.saved.libraries, id);
     var body = { profiles: [], libraries: [{ plex_library_id: was.plex_library_id, root_folder_id: was.root_folder_id }] };
     saving = true;
-    underWay = MM.reauth.run(function () { return MM.api.post(API, body); }, { title: 'Confirm it’s you' }).then(function (answer) {
+    underWay = MM.reauth.run(function () { return MM.api.post(API, body); }, { what: 'use this folder again' }).then(function (answer) {
       saving = false;
       take(answer);
       frame.renderAll('data');

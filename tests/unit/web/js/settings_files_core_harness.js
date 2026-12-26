@@ -73,7 +73,7 @@ async function page(answers = {}) {
   vm.createContext(ctx);
   require('./fake_reach')(ctx);
   vm.runInContext(fs.readFileSync(path.join(JS, 'core', 'api.js'), 'utf8'), ctx);
-  ctx.MM.reauth = { run: (fn) => fn() };
+  ctx.MM.reauth = { running: () => true, run: (fn) => fn() };
   ctx.MM.you = { go() {}, up() {}, retitle() {} };
   ctx.MM.settings = {};
   // What files/core.js is built on, where it is a file of its own.

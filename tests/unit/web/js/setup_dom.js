@@ -69,7 +69,7 @@ function load(files, answers = {}) {
         poll: (fn) => fn,
         messageOf: (e, words) => (e && e.message) || words,
       },
-      reauth: { run: (fn) => fn() },
+      reauth: { running: () => true, run: (fn) => fn() },
     },
   };
   win.window = win;

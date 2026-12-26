@@ -411,12 +411,12 @@ const scenarios = {
     const refuse = () => Promise.reject(new p.ctx.MM.api.APIError('reauth_required', 'Enter your password again to go on deleting.', 403, null, { reauth_required: true }));
     let due = true;
     p.replies['post /api/media/m1/delete'] = () => (due ? refuse() : Promise.resolve({ ok: true }));
+    p.replies['post /api/auth/touch/options'] = () => Promise.resolve({ method: 'password' });
     p.replies['post /api/auth/reauth'] = () => { due = false; return Promise.resolve({ ok: true }); };
     press(p, 'id:m1', 'delete');
     await settle();
     const sheet = () => p.doc.querySelector('.reauth-sheet');
-    out.prompt = sheet() && { title: sheet().querySelector('.reauth-title').textContent, confirm: sheet().querySelectorAll('button')[1].textContent,
-      danger: sheet().querySelectorAll('button')[1].classList.contains('btn--danger') };
+    out.prompt = sheet() && { title: sheet().querySelector('.reauth-title').textContent, said: sheet().querySelector('.reauth-desc').textContent };
     out.busyWhileAsking = p.row('id:m1').classList.contains('is-working');
     sheet().querySelector('input').value = 'hunter2';
     click(p.doc, sheet().querySelectorAll('button')[1]);
@@ -431,6 +431,7 @@ const scenarios = {
   async deleteBackedOutOfThePassword() {
     const p = load();
     p.replies['post /api/media/m1/delete'] = () => Promise.reject(new p.ctx.MM.api.APIError('reauth_required', 'again', 403, null, { reauth_required: true }));
+    p.replies['post /api/auth/touch/options'] = () => Promise.resolve({ method: 'password' });
     press(p, 'id:m1', 'delete');
     await settle();
     click(p.doc, p.doc.querySelector('.reauth-sheet').querySelectorAll('button')[0]);

@@ -338,6 +338,22 @@ async function stoppedDisk(rise) {
   };
 }
 
+async function allowing(givenUp) {
+  const p = await page((s) => {
+    s.stats.notices = [{ kind: 'limit', tabs: ['storage'], disk: '/media/tv', title: 'The Hollow Archive', need_bytes: 262 * GB, allow_gb: 250, seen: SEEN }];
+  });
+  const asked = [];
+  p.ctx.MM.reauth = { run: (fn, words) => {
+    asked.push(words);
+    return givenUp ? Promise.reject(new p.ctx.MM.api.APIError('reauth_cancelled', 'Cancelled', 0)) : fn();
+  } };
+  await p.open();
+  const before = p.notices('storage');
+  await p.click(p.one('[data-act="allow"]'));
+  await settled(p);
+  return { asked, before, posted: p.posts().length, after: p.notices('storage'), toasts: p.toasts.map((t) => t.message) };
+}
+
 const scenarios = {
   // The figures do not come at first, with the panel closed.
   async meterMissed() {
@@ -589,6 +605,9 @@ const scenarios = {
     await p.open();
     return p.notices('storage')[0];
   },
+
+  async allowConfirmed() { return allowing(false); },
+  async allowGivenUp() { return allowing(true); },
 
   async allow() {
     const p = await page((s) => {

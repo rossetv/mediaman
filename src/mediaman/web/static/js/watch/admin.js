@@ -1344,20 +1344,15 @@
     return 'This deletes ' + what + files + '. ' + noMore(opts.ends) + 'It can’t be undone.';
   }
 
-  var DELETE_PASSWORD = {
-    title: 'Confirm it’s you',
-    descText: 'Enter your mediaman password to go on deleting.',
-    confirmLabel: 'Confirm & delete',
-    confirmVariant: 'danger'
-  };
+  var DELETE_ASK = { what: 'delete this' };
 
-  /* The password prompt or the second yes was turned down: nothing was deleted, and nothing is wrong. */
+  /* The confirmation or the second yes was turned down: nothing was deleted, and nothing is wrong. */
   function backedOut(err) {
     return !!err && (err.error === 'reauth_cancelled' || err.error === 'delete_declined');
   }
 
   /* POSTs the delete of one item, and with it of the *others*, seasons of the same show, after the person
-     has confirmed it. A few deletes in a day ask for the password again, and a title that plays now is
+     has confirmed it. A few deletes in a day ask who you are again, and a title that plays now is
      deleted only after a second yes. Rejects with reauth_cancelled or delete_declined (see backedOut)
      when either is turned down. *items* ({id, number, bytes}, number null for a film) are what the
      person was shown as they were asked: with them the server deletes nothing that is no longer
@@ -1376,7 +1371,7 @@
     function send(more) {
       var body = Object.assign({}, what, more);
       if (!Object.keys(body).length) body = undefined;
-      return MM.reauth.run(function () { return MM.api.post(url, body); }, DELETE_PASSWORD);
+      return MM.reauth.run(function () { return MM.api.post(url, body); }, DELETE_ASK);
     }
     return send().catch(function (err) {
       if (!err || err.error !== 'playing') throw err;

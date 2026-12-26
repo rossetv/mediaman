@@ -1641,7 +1641,7 @@
     function done() { b.removeAttribute('aria-disabled'); b.removeAttribute('aria-busy'); }
     if (!n) { done(); return; }
     var url = what === 'allow' ? '/api/eviction/allow' : '/api/eviction/check-again';
-    MM.api.post(url, { disk_key: n.disk, seen: n.seen }).then(function (data) {
+    MM.reauth.run(function () { return MM.api.post(url, { disk_key: n.disk, seen: n.seen }); }, { what: 'let deleting go on' }).then(function (data) {
       // The notice answered is gone from the server: one like it that comes after is new.
       stats.notices = stats.notices.filter(function (x) { return x.kind + ':' + (x.disk || '') !== key; });
       told[key] = what === 'allow'
@@ -1654,6 +1654,7 @@
       refreshQuietly();
     }, function (err) {
       done();
+      if (err && err.error === 'reauth_cancelled') return;
       if (err && err.error === 'limit_changed') {
         if (err.data.held) {
           var gb = err.data.seen.allow_gb;

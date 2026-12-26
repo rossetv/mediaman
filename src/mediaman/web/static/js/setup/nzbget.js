@@ -270,7 +270,7 @@
     var asks = unseen || blind;
     var mapping = unseen ? words(unseen, data).form : blind && {
       label: 'What NZBGet calls ' + blind.path, help: 'NZBGet looks for it before anything is set.',
-      again: 'NZBGet doesn’t see that one either.', confirm: { title: 'Save this folder name?' }
+      again: 'NZBGet doesn’t see that one either.', confirm: { what: 'save this folder name' }
     };
 
     function under(p, i) {
@@ -299,10 +299,10 @@
       /* First of all, as nothing else saves what is typed for it. */
       acts = primary('Save and check') + again;
     } else if (sign && sign.code === 'nzbget_off') {
-      press = ['Switching on…', 'Switch NZBGet on?', function () { return MM.api.put('/api/engine/clients/' + client.id, { enabled: true }); }];
+      press = ['Switching on…', 'switch NZBGet on', function () { return MM.api.put('/api/engine/clients/' + client.id, { enabled: true }); }];
       acts = primary('Switch it on') + login;
     } else if (sign && sign.code === 'nzbget_paused') {
-      press = ['Resuming…', 'Resume NZBGet?', function () { return MM.api.post(API + '/resume', {}); }];
+      press = ['Resuming…', 'resume NZBGet', function () { return MM.api.post(API + '/resume', {}); }];
       acts = primary('Resume') + again;
     } else if (sign && SIGN_IN[sign.code]) {
       acts = '<button type="button" class="btn btn--primary btn--lg" data-go="ask">Change the login</button>' + again;
@@ -338,7 +338,7 @@
       acts: acts,
       submit: function (form, btn) {
         if (btn.disabled) return;
-        var request = press && press[2], label = press && press[0], confirm = press && { title: press[1] };
+        var request = press && press[2], label = press && press[0], confirm = press && { what: press[1] };
         if (!press) {
           var value = ui.val(form, 'path');
           if (!/^(\/|[a-z]:)/i.test(value)) { ui.refuse(form, 'path', value ? 'Type the whole path, starting with a slash.' : 'Enter the folder.'); return; }

@@ -22,7 +22,6 @@
   var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
     'September', 'October', 'November', 'December'];
   var KINDS = { movie: 'Films', tv: 'TV', anime: 'Anime' };
-  var KEYS_WHY = 'Your password makes sure nobody else can send your keys somewhere else.';
   var KEY_AGAIN = 'Refused again. Copy the whole key, with nothing before or after it.';
   var NO_SITE = 'Nothing by that name. Check the spelling.';
   var SILENT = 'Still no answer there.';
@@ -122,19 +121,19 @@
       { brief: p.text, lead: ['go', 'Not ready yet'] });
   }
 
-  function form(field, label, value, help, confirm, save, again, why) {
+  function form(field, label, value, help, what, save, again) {
     return { field: field, label: label, value: value || '', help: help || '', submit: 'Save and check',
-      confirm: { title: confirm, descText: why || KEYS_WHY }, save: save, again: again };
+      confirm: { what: what }, save: save, again: again };
   }
 
   function password(data, help, again) {
     var client = data.nzbget || {};
-    return form('secret', 'Password for ' + (client.username || 'NZBGet'), '', help, 'Save the new password?',
+    return form('secret', 'Password for ' + (client.username || 'NZBGet'), '', help, 'save the new password',
       'nzbget_password', again);
   }
 
   function nzbUrl(data, again) {
-    return form('url', 'NZBGet’s address', (data.nzbget || {}).url, '', 'Save the new address?', 'nzbget_url', again);
+    return form('url', 'NZBGet’s address', (data.nzbget || {}).url, '', 'save the new address', 'nzbget_url', again);
   }
 
   /* One indexer's problem: its name, its site, and whether the others carry on. */
@@ -150,14 +149,14 @@
   }
 
   function keyForm(p, data, label) {
-    return form('secret', label, '', 'It’s on your account page at ' + idx(p, data).site + '.', 'Save the new key?',
+    return form('secret', label, '', 'It’s on your account page at ' + idx(p, data).site + '.', 'save the new key',
       'indexer_key', KEY_AGAIN);
   }
 
   function addressForm(p, data, again) {
     var row = idx(p, data).row;
     var path = p.what === 'path' && row.api_path ? row.api_path : '';
-    return form('url', 'Its address', (row.base_url || '') + path, '', 'Save the new address?', 'indexer_url', again);
+    return form('url', 'Its address', (row.base_url || '') + path, '', 'save the new address', 'indexer_url', again);
   }
 
   function expiry(p, data) {
@@ -422,8 +421,7 @@
       if (!p.path) return folder(p, title, p.text);
       return folder(p, title, 'NZBGet puts finished files in ' + p.path + '. mediaman sees that folder under another name.', {
         form: form('path', 'What mediaman calls ' + p.path, '', 'mediaman looks for it before it saves.',
-          'Save this folder name?', 'mapping', 'Still not the folder NZBGet means. Check the path.',
-          'Your password makes sure nobody else can redirect your files.')
+          'save this folder name', 'mapping', 'Still not the folder NZBGet means. Check the path.')
       });
     },
     not_writable: function (p) {

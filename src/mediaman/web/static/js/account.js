@@ -9,14 +9,10 @@
 (function () {
   'use strict';
 
-  // `what` ends the sentence that asks for the password. The Plex card asks for one only where it is due.
+  // `what` ends the sentence that asks who you are. The Plex card asks only where it is due.
   function confirmed(what, action) {
     function tell() { document.dispatchEvent(new Event('mm:reauth')); }
-    var run = MM.reauth.run(action, {
-      title: 'Confirm it’s you',
-      descText: 'Enter your mediaman password to ' + what + '.',
-      confirmLabel: 'Continue',
-    });
+    var run = MM.reauth.run(action, { what: what });
     run.then(tell, tell);
     return run;
   }
