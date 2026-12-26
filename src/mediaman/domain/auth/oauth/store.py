@@ -29,6 +29,7 @@ CODE_TTL = timedelta(minutes=5)
 CONFIRMATION_TTL = timedelta(minutes=5)
 #: How long after a person starts in Profile one Claude can be connected to their account.
 WINDOW_TTL = timedelta(minutes=10)
+WINDOW_JUST_OVER = timedelta(hours=1)
 #: How long the previous refresh token still answers after a rotation.
 REFRESH_GRACE = timedelta(seconds=60)
 #: Clients that never got an approval are purged after this long unseen.
@@ -224,16 +225,30 @@ def window_state(conn: sqlite3.Connection, user_id: int) -> Window:
         return Window(open=False, ends_at=None, now=now, connected=None)
     return Window(
         open=row["used_at"] is None and row["expires_at"] > now,
-        ends_at=row["expires_at"],
+        ends_at=row["expires_at"] or None,
         now=now,
         connected=row["connection_public_id"],
     )
 
 
+def window_just_over(conn: sqlite3.Connection, user_id: int) -> bool:
+    """Whether the user's ten minutes, no longer open, ran out, were used or stopped lately."""
+    row = conn.execute(
+        "SELECT 1 FROM claude_windows WHERE user_id = ? AND COALESCE(used_at, expires_at) > ?",
+        (user_id, _iso(_now() - WINDOW_JUST_OVER)),
+    ).fetchone()
+    return row is not None
+
+
 def stop_window(conn: sqlite3.Connection, user_id: int) -> None:
     """End the user's ten minutes, with any approval Claude has not yet collected."""
     with conn:
-        conn.execute("DELETE FROM claude_windows WHERE user_id = ?", (user_id,))
+        # The row is kept, with no end to show, so that a late arrival is told the time is over.
+        conn.execute(
+            "UPDATE claude_windows SET used_at = COALESCE(used_at, MIN(expires_at, ?)),"
+            " expires_at = '', connection_public_id = NULL WHERE user_id = ?",
+            (_iso(_now()), user_id),
+        )
         conn.execute("DELETE FROM oauth_codes WHERE user_id = ? AND used = 0", (user_id,))
 
 

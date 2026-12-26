@@ -209,7 +209,10 @@ def consent_page(request: Request, req: str = Query(default="")) -> Response:
     if user_id is None:
         return _expired(request)
     if not store.window_state(conn, user_id).open:
-        return _stopped(request, conn, username, "not_started")
+        why: Literal["not_started", "over"] = (
+            "over" if store.window_just_over(conn, user_id) else "not_started"
+        )
+        return _stopped(request, conn, username, why)
     # The decision posts to the client's own address, which the page's policy must allow.
     request.state.extra_form_action = _origin(asked.redirect_uri)
     return _consent(request, conn, username, req, needs=_needs(conn, username))

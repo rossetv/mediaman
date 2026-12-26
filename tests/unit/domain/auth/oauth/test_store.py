@@ -489,6 +489,21 @@ class TestWindow:
         assert store.connection_for_token(conn, pair.access_token)
         assert _exchange(conn, theirs, client_id).access_token
 
+    @pytest.mark.parametrize("stopped_after", [None, 1, 70], ids=["ran-out", "stopped", "late"])
+    def test_ten_minutes_are_just_over_for_an_hour_after_they_end(
+        self, conn, uid, clock, stopped_after
+    ):
+        store.open_window(conn, uid)
+        if stopped_after is not None:
+            clock.advance(minutes=stopped_after)
+            store.stop_window(conn, uid)
+        # Stop ends them there and then; pressing it after they ran out moves nothing.
+        ended = min(stopped_after or 10, 10)
+        clock.now += timedelta(minutes=ended + 59 - (stopped_after or 0))
+        assert store.window_just_over(conn, uid)
+        clock.advance(minutes=2)
+        assert not store.window_just_over(conn, uid)
+
     def test_an_existing_connection_refreshes_with_no_window(
         self, conn, uid, client_id, pair, clock
     ):

@@ -6,6 +6,7 @@ import base64
 import hashlib
 import json
 import re
+from datetime import timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -18,6 +19,7 @@ from mediaman.domain.auth.oauth import pending, store
 from mediaman.domain.auth.password_hash import create_user
 from mediaman.domain.auth.reauth import grant_recent_reauth, has_recent_reauth
 from mediaman.domain.auth.session_store import create_session
+from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.middleware.csrf import CSRFOriginMiddleware
 from mediaman.web.middleware.security_headers import SecurityHeadersMiddleware
@@ -380,6 +382,47 @@ class TestAskedToStop:
         assert "location" not in page.headers
         assert _codes(conn) == 0
         assert len(_refusals(conn)) == 1
+
+    @pytest.mark.parametrize(
+        ("started", "then", "why"),
+        [
+            (15, None, "over"),
+            (5, "used", "over"),
+            (5, "stopped", "over"),
+            (130, None, "not_started"),
+        ],
+        ids=["ended-5m-ago", "used-5m-ago", "stopped-5m-ago", "ended-2h-ago"],
+    )
+    def test_the_page_says_over_only_soon_after_the_persons_own_ten_minutes(
+        self, app, conn, client_id, secret_key, monkeypatch, started, then, why
+    ):
+        bob = _client(app, conn, "bob", "viewer", window=False)
+        user_id = _user_id(conn, "bob")
+        with monkeypatch.context() as earlier:
+            then_now = now_utc() - timedelta(minutes=started)
+            earlier.setattr(store, "_now", lambda: then_now)
+            store.open_window(conn, user_id)
+            if then == "used":
+                store.issue_code(
+                    conn,
+                    client_id=client_id,
+                    user_id=user_id,
+                    display_name="Claude",
+                    redirect_uri=CALLBACK,
+                    code_challenge=CHALLENGE,
+                )
+            elif then == "stopped":
+                store.stop_window(conn, user_id)
+        page = bob.get("/oauth/consent", params={"req": _req(secret_key, client_id)})
+        assert (page.status_code, page.context["why"]) == (403, why)
+
+    def test_another_persons_ten_minutes_keep_the_warning(
+        self, app, conn, viewer, client_id, secret_key
+    ):
+        assert _post(viewer, _req(secret_key, client_id), "allow").status_code == 303
+        eve = _client(app, conn, "eve", "viewer", window=False)
+        page = eve.get("/oauth/consent", params={"req": _req(secret_key, client_id)})
+        assert page.context["why"] == "not_started"
 
     def test_ten_minutes_over_by_the_time_of_allow_connects_nothing(
         self, admin, conn, client_id, secret_key
