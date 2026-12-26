@@ -326,3 +326,25 @@ def test_only_making_codes_is_noted_and_the_codes_reach_no_note(app, conn, caplo
     assert sum("codes.made" in line for line in noted) == 1
     said = caplog.text + page + "".join(noted)
     assert not any(code in said for code in codes["codes"])
+
+
+def test_a_second_passkey_is_advised_to_who_has_only_one(app, conn):
+    device = Authenticator()
+    client = _client(app, _enrol(conn))
+    assert client.get("/make-passkey").json()["advise_second"] is True
+    made = _make(client, device).json()["passkey"]["name"]
+
+    page = client.get("/make-passkey").json()
+    assert (page["step"], page["advise_second"], page["passkey"]) == ("codes", True, made)
+
+    full = create_session(conn, "amy")
+    challenge_id, options = security.register_options(conn, "amy", session_token=full)
+    security.register(
+        conn,
+        "amy",
+        challenge_id=challenge_id,
+        credential=Authenticator().register(options),
+        session_token=full,
+        name="Mac",
+    )
+    assert client.get("/make-passkey").json()["advise_second"] is False

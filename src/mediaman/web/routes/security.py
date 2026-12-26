@@ -172,6 +172,7 @@ def make_passkey_page(
         )
 
     site = passkey_site(conn)
+    passkeys = [p for p in list_for(conn, username) if site is not None and p.rp_id == site.rp_id]
     templates = cast(Jinja2Templates, request.app.state.templates)
     return templates.TemplateResponse(
         request,
@@ -183,6 +184,9 @@ def make_passkey_page(
             "next": target,
             "site": site,
             "at_site": site is not None and request.url.hostname == site.rp_id,
+            # A second one is advised once the codes are saved, to who then has only one.
+            "advise_second": len(passkeys) + (step != "codes") == 1,
+            "passkey": passkeys[0].name if passkeys else "",
         },
     )
 

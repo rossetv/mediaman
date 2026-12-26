@@ -135,8 +135,8 @@
     wait(go, true);
     say(codesLine, '');
     window.MM.api.post('/api/account/recovery-codes/saved', { id: shown }).then(function () {
-      // A second passkey is offered only to who has just made the first.
-      if ($('mkp-name') && $('mkp-name').textContent) {
+      // The page has this step where they have only the one passkey.
+      if (again) {
         wait(go, false);
         show('second');
       } else arrive();

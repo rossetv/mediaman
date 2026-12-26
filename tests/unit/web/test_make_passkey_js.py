@@ -91,6 +91,10 @@ def test_after_a_recovery_code_the_new_passkey_opens_mediaman_with_a_reminder() 
     assert _out()["again"] == {"went": ["/pair#4Q"], "next": ["again"]}
 
 
+def test_an_admin_back_at_the_codes_with_one_passkey_is_advised_a_second() -> None:
+    assert _out()["onlyOne"] == {"visible": ["second"], "went": []}
+
+
 def test_a_device_that_has_a_passkey_already_is_told_so() -> None:
     said = _out()["exists"]
     assert said.startswith("There is already a passkey here for this account.")
@@ -109,7 +113,7 @@ def test_codes_replaced_meanwhile_give_way_to_the_ones_there_are_now() -> None:
     assert out["savedIds"] == ["one", "two"]
 
 
-def test_an_admin_who_has_a_passkey_saves_the_codes_and_is_asked_for_no_second_one() -> None:
+def test_an_admin_who_has_two_passkeys_saves_the_codes_and_is_asked_for_no_more() -> None:
     at = _out()["atCodes"]
     assert at["went"] == ["/pair#4Q"]
     assert "/api/account/passkeys/options" not in at["calls"]

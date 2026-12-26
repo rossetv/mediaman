@@ -204,6 +204,8 @@ def test_an_admin_who_left_before_saving_the_codes_is_shown_the_same_ones_again(
     _password(page, app, "amy")
     page.get_by_role("button", name="Sign in with a passkey").click()
     assert _save_codes(page) == first
+    _heading(page, "Add a second passkey")
+    page.get_by_role("button", name="Not now, open mediaman").click()
     _home(page, app)
 
 

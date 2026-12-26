@@ -10,7 +10,7 @@ const FILE = path.resolve(__dirname, '../../../../src/mediaman/web/static/js/mak
 const button = (id) => ['button', { id }, ['span', { class: 'btn-label' }]];
 const line = (id) => ['div', { id }, ['span', {}]];
 
-function page(step, { answers = {}, browser = () => Promise.resolve({ id: 'c' }) } = {}) {
+function page(step, { answers = {}, second = step === 'make', browser = () => Promise.resolve({ id: 'c' }) } = {}) {
   const doc = makeDocument();
   const making = step !== 'codes';
   const screens = [];
@@ -18,7 +18,7 @@ function page(step, { answers = {}, browser = () => Promise.resolve({ id: 'c' })
   screens.push(['section', { 'data-screen': 'codes' }, ['h1', {}],
     ['div', { id: 'mkp-codes' }, ['ul', { class: 'pk-codes' }], ['button', {}], ['button', {}]],
     ['label', {}, ['input', { id: 'mkp-saved' }]], line('mkp-codes-said'), button('mkp-continue')]);
-  if (step === 'make') {
+  if (second) {
     screens.push(['section', { 'data-screen': 'second' }, ['h1', {}], ['div', { id: 'mkp-name' }],
       line('mkp-second-said'), button('mkp-again'), ['button', { id: 'mkp-open' }]]);
   }
@@ -109,12 +109,18 @@ async function main() {
   await again.press('mkp-make');
   out.again = { went: again.out.went, next: again.out.next };
 
-  // The server says codes: an admin who has a passkey already is asked for no second one.
+  // The server says codes, and that there are two passkeys already.
   const back = page('codes');
   await settle();
   await back.tick();
   await back.press('mkp-continue');
   out.atCodes = { went: back.out.went, calls: back.out.calls };
+
+  const one = page('codes', { second: true });
+  await settle();
+  await one.tick();
+  await one.press('mkp-continue');
+  out.onlyOne = { visible: one.visible(), went: one.out.went.slice() };
 
   const swapped = page('codes', {
     answers: {

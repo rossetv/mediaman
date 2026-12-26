@@ -71,12 +71,12 @@
       <p class="security-note"><a href="#" data-signout>Sign out</a> if you’d prefer to come back later.</p>
     </section>
 
-    {% if step == "make" %}
+    {% if advise_second %}
     <section data-screen="second" hidden>
       {{ eyebrow("Step 3 of 3") }}
       <h1 class="fpc-title" tabindex="-1">Add a second passkey</h1>
       <p class="fpc-subtitle">Put one on another device or a security key. Then losing this one won’t lock you out.</p>
-      <ul class="pk-list"><li class="dev"><span class="dev-ico">{{ icon("i-passkey") }}</span><div class="me-txt"><div class="me-lbl" id="mkp-name"></div><div class="me-sub">Made just now</div></div>{{ icon("i-circle-check", "pk-ok") }}</li></ul>
+      <ul class="pk-list"><li class="dev"><span class="dev-ico">{{ icon("i-passkey") }}</span><div class="me-txt"><div class="me-lbl" id="mkp-name">{{ "" if making else passkey }}</div><div class="me-sub">{{ "Made just now" if making else "Your only passkey" }}</div></div>{{ icon("i-circle-check", "pk-ok") }}</li></ul>
       {{ pk.line("", "ours", id="mkp-second-said", hidden=true) }}
       <div class="pk-stack">
         {{ busy_button("Add another passkey", "Making your passkey…", "mkp-again") }}
