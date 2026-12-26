@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% import "_password.html" as pw %}
+{% import "_passkey.html" as pk %}
 {# The remote and Play on belong to the app: here they would sit over a form that asks who is there. #}
 {% set signed_out_page = true %}
 
@@ -9,6 +10,9 @@
 {#- A refusal is the answer to a sign-in, which faded away. Not deferred: the fade in must be asked for before the first paint. #}
 {%- if error %}
 <script src="/static/js/fade-in.js?v={{ asset_v('js/fade-in.js') }}"></script>
+{%- endif %}
+{%- if passkeys %}
+<script src="/static/js/passkey-here.js?v={{ asset_v('js/passkey-here.js') }}"></script>
 {%- endif %}{% endblock %}
 
 {% block content %}
@@ -30,12 +34,17 @@
       <div class="login-msg{% if wait %} is-wait{% endif %}" id="login-refused" role="alert">
         {%- if wait %}<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg>
         {%- else %}<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.4v.1"/></svg>{% endif -%}
-        <span>{{ error }}</span></div>
+        <span>
+          {%- if wait and passkeys %}{{ error.replace("Too many attempts.", "Too many wrong passwords.") }}<span data-passkey hidden> A passkey still works.</span>
+          {%- else %}{{ error }}{% endif -%}
+        </span></div>
       {% elif dropped %}
       {# Amber, as for a wait: the session was dropped for a changed client, which is nobody's fault. #}
       <div class="login-msg is-wait" role="status"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.4v.1"/></svg><span>You were signed out for safety. Please sign in again.</span></div>
       {% elif expired %}
       <div class="login-msg is-wait" role="status"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg><span>You were signed out. Sign in again to carry on.</span></div>
+      {% elif again %}
+      <div class="login-msg is-wait" role="status"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg><span>That took too long. Sign in again to carry on.</span></div>
       {% endif %}
       {# Shown by login.js when the browser is offline, in place of a post that could not go. #}
       <div class="login-msg is-wait" id="login-down" role="alert" hidden><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2.5 9a14 14 0 0 1 5-2.9M21.5 9A14 14 0 0 0 11 5.6M5.5 12.4a9 9 0 0 1 4-2M18.5 12.4a9 9 0 0 0-2.7-1.6M9 15.8a4.5 4.5 0 0 1 5.4-.6M12 19.3v.1M3 3l18 18"/></svg><span>Couldn’t reach mediaman. Check your connection and try again.</span></div>
@@ -43,15 +52,29 @@
       {# Shown by login.js when a field is empty, in place of a post the server would call a wrong password. #}
       <div class="login-msg is-wait" id="login-empty" role="alert" hidden><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.4v.1"/></svg><span>Enter your username and password.</span></div>
 
+      {%- if passkeys %}
+      {{ pk.line("The passkey didn’t go through. Try again, or use your password.", "ours", id="login-passkey", hidden=true) }}
+      {{ pk.line("", "wait", id="login-limit", hidden=true) }}
+      {# Hidden until login.js finds the browser can use one. Its class is for the easing as a line appears. #}
+      <div class="login-form" data-passkey hidden>
+        <div class="pk-first">
+          {{ pk.passkey_button("Sign in with a passkey", id="signin-pk", busy="Signing in…") }}
+          <p class="pk-why">A passkey is your face, fingerprint or screen lock instead of a password.</p>
+        </div>
+        <div class="pk-or">or use your password</div>
+      </div>
+      {%- endif %}
+
       {# No action: it posts to the page's own address, which holds the page to go back to and its hash. #}
       <form class="login-form" method="post" novalidate data-submit-guard>
         <div class="login-field">
           <label for="username">Username</label>
           <div class="login-box">
             <input id="username" type="text" name="username"
-                   autocomplete="username" autocapitalize="none" spellcheck="false"
+                   autocomplete="username{% if passkeys %} webauthn{% endif %}" autocapitalize="none" spellcheck="false"
                    {% if error and not wait %}aria-invalid="true" aria-describedby="login-refused" {% endif %}
-                   {% if username %}value="{{ username }}"{% else %}autofocus{% endif %} required>
+                   {# Focus would open the browser's passkey offer over the password. #}
+                   {% if username %}value="{{ username }}"{% elif not passkeys %}autofocus{% endif %} required>
           </div>
         </div>
 
@@ -60,7 +83,7 @@
           <div class="login-box{% if error and not wait %} is-bad{% endif %}"><div class="pwd-box">
             <input class="inp pwd-inp" id="password" type="password" name="password" autocomplete="current-password"
                    {% if error and not wait %}aria-invalid="true" aria-describedby="login-refused" {% endif %}
-                   data-show-password {% if username %}autofocus{% endif %} required>
+                   data-show-password {% if username and not (passkeys and wait) %}autofocus{% endif %} required>
             {{ pw.eye("password", "password") }}
           </div></div>
         </div>

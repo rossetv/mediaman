@@ -1,40 +1,82 @@
 {% extends "base.html" %}
+{% import "_passkey.html" as pk %}
 {% set signed_out_page = true %}
+{# The passkey's button is not stopped by a count of wrong codes. #}
+{% set locked = error == "locked" and kind != "passkey" %}
 
 {% block title %}Sign in · mediaman{% endblock %}
 
+{% block head %}
+{# Not deferred: asked for before the first paint. The sign-in page fades into this one too. #}
+<script src="/static/js/fade-in.js?v={{ asset_v('js/fade-in.js') }}"></script>
+<script src="/static/js/passkey-here.js?v={{ asset_v('js/passkey-here.js') }}"></script>
+{%- if kind == "code" %}
+{# Without script nothing fills the boxes, so the field itself is shown. #}
+<noscript><style nonce="{{ request.state.csp_nonce }}">.pk-code i { display: none; } .pk-code input { position: static; opacity: 1; height: 56px; text-align: center; background: var(--s2); border: 1px solid var(--g-field-edge); border-radius: var(--r-md); color: var(--t1); }</style></noscript>
+{%- endif %}
+<script src="/static/js/passkey-parts.js?v={{ asset_v('js/passkey-parts.js') }}" defer></script>
+{% endblock %}
+
 {% block content %}
-<div class="login-page">
+<div class="login-page login-page--signin{% if not error %} is-entering{% endif %}">
+  <div class="mm-sky" aria-hidden="true"><i></i><i></i></div>
   <div class="login-card">
-    <h1>Sign in to mediaman</h1>
+    <div class="login-head">
+      <h1 class="sr-only">Sign in to mediaman</h1>
+      <div class="login-brand"><a href="/" aria-label="mediaman"><svg class="ico wordmark" viewBox="0 -735 4210 970" aria-hidden="true" focusable="false">{% include "_wordmark.html" %}</svg></a></div>
+      <div class="login-sub"><span class="sub-main">
+        {%- if kind == "code" %}Six digits from your authenticator app
+        {%- elif kind == "recovery" %}One of the codes you saved
+        {%- else %}Sign in to your library{% endif -%}
+      </span></div>
+    </div>
 
-    {% if error == "locked" %}
-    <div class="login-msg is-wait" role="alert">Too many wrong codes. Try again in {{ minutes }} minute{{ "" if minutes == 1 else "s" }}.</div>
-    {% elif error == "wrong" %}
-    <div class="login-msg" role="alert">That code isn’t right.</div>
-    {% endif %}
+    <div class="login-body">
+      {%- if locked %}
+      {{ pk.line("Too many wrong codes. Try again in %d minute%s." % (minutes, "" if minutes == 1 else "s"), "wait", id="login-refused") }}
+      {%- elif error == "wrong" %}
+      {{ pk.line("That code isn’t right, or it has run out. Type the one your app shows now." if kind == "code" else "That code isn’t right, or it has been used.", id="login-refused") }}
+      {%- endif %}
+      {{ pk.line("Couldn’t reach mediaman. Check your connection and try again.", "ours", id="login-down", hidden=true) }}
 
-    {% if kind == "passkey" %}
-    <p>Nearly there. Admins sign in with a passkey, not a password alone.</p>
-    <button class="login-btn" type="button" data-step-passkey>Use your passkey</button>
-    <a href="/login/step?by=recovery">Use a recovery code</a>
-    {% elif kind == "code" %}
-    <form class="login-form" method="post" action="/login/code">
-      <label for="code">The six digits</label>
-      <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required{% if error == "locked" %} disabled{% endif %}>
-      <button class="login-btn" type="submit"{% if error == "locked" %} disabled{% endif %}>Sign in</button>
-    </form>
-    <a href="/login/step?by=recovery">Use a recovery code</a>
-    {% else %}
-    <form class="login-form" method="post" action="/login/recovery">
-      <label for="code">Recovery code</label>
-      <input id="code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" required{% if error == "locked" %} disabled{% endif %}>
-      <button class="login-btn" type="submit"{% if error == "locked" %} disabled{% endif %}>Sign in</button>
-    </form>
-    {% if two_step %}<a href="/login/step">Use the app instead</a>{% endif %}
-    {% endif %}
+      {% if kind == "passkey" %}
+      {# What shows without script, or without passkeys; login.js swaps in the two hidden parts. #}
+      <div data-no-passkey>{{ pk.line("Nearly there. Admins sign in with a passkey, and this browser can’t use one. Try another browser, or use a recovery code.", "ours") }}</div>
+      <div data-passkey hidden>{{ pk.line("Nearly there. Admins sign in with a passkey, not a password alone.", "ours") }}</div>
+      {{ pk.line("The passkey didn’t go through. Try again, or use a recovery code.", "ours", id="login-passkey", hidden=true) }}
+      {{ pk.line("", "wait", id="login-limit", hidden=true) }}
+      <div class="login-form" data-passkey hidden>{{ pk.passkey_button("Sign in with a passkey", id="step-pk", busy="Signing in…") }}</div>
 
-    <a href="/login?back=1">Back</a>
+      {% else %}
+      <form class="login-form" method="post" action="/login/{{ "code" if kind == "code" else "recovery" }}" novalidate data-submit-guard>
+        {% if kind == "code" %}
+        {{ pk.code_boxes(bad=error == "wrong", off=locked) }}
+        {% else %}
+        <div class="login-field">
+          <label for="code">Recovery code</label>
+          <div class="login-box{% if error == "wrong" %} is-bad{% endif %}"><input id="code" type="text" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" placeholder="XXXX-XXXX"{% if error == "wrong" %} aria-invalid="true"{% endif %}{% if locked %} disabled{% endif %}></div>
+        </div>
+        {% endif %}
+        <button class="login-btn" type="submit"{% if locked %} disabled{% endif %}><span class="btn-label">Sign in</span><span class="btn-busy" aria-hidden="true"><span class="btn-spinner"></span>Signing in…</span><span class="btn-hold" aria-hidden="true"><span class="btn-spinner"></span>Opening your library…</span></button>
+        <p class="sr-only" id="login-said" role="status"></p>
+      </form>
+      {% endif %}
+
+      {# Forms, not links: .pk-links draws buttons, and they work without script. #}
+      <div class="pk-links">
+        {%- if kind != "recovery" and not locked %}
+        <form method="get" action="/login/step"><input type="hidden" name="by" value="recovery"><button type="submit">Use a recovery code</button></form>
+        {%- elif two_step and not locked %}
+        <form method="get" action="/login/step"><button type="submit">Use the app instead</button></form>
+        {%- endif %}
+        <form method="get" action="/login" id="step-back"><input type="hidden" name="back" value="1"><button type="submit">Back</button></form>
+      </div>
+    </div>
   </div>
 </div>
+<script src="/static/js/submit-guard.js?v={{ asset_v('js/submit-guard.js') }}" defer></script>
 {% endblock %}
+
+{# Not deferred: they draw the passkey's button and make room for a line before the first paint. #}
+{% block overlays %}<script src="/static/js/login.js?v={{ asset_v('js/login.js') }}"></script>
+<script src="/static/js/login-step.js?v={{ asset_v('js/login-step.js') }}"></script>{% endblock %}
