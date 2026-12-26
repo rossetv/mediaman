@@ -14,8 +14,8 @@ const KEYS = [
   { public_id: 'mac', name: 'Mac', added: '2026-12-12T08:00:00+00:00', last_used: '2026-12-11T09:00:00+00:00', this_device: false, can_remove: true },
   { public_id: 'phone', name: '<b>Amy</b>', added: '2026-11-14T08:00:00+00:00', last_used: null, this_device: true, can_remove: false },
 ];
-const ADMIN = { passkeys: KEYS, site: 'media.example.com', codes_left: 8, codes_saved: true, two_step: false, role: 'admin' };
-const VIEWER = { passkeys: [], site: 'media.example.com', codes_left: 0, codes_saved: false, two_step: false, role: 'viewer' };
+const ADMIN = { passkeys: KEYS, site: 'media.example.com', at_site: true, codes_left: 8, codes_saved: true, two_step: false, role: 'admin' };
+const VIEWER = { passkeys: [], site: 'media.example.com', at_site: true, codes_left: 0, codes_saved: false, two_step: false, role: 'viewer' };
 
 // The pane as the template and its macros give it, with the server answering from `answers`.
 async function pane(data, opts = {}) {
@@ -78,6 +78,7 @@ async function pane(data, opts = {}) {
     },
   };
   ctx.window = ctx;
+  ctx.location = { pathname: '/', search: '?you=profile/security', hash: '' };
   ctx.Date = class extends Date { static now() { return Date.UTC(2026, 11, 12, 12); } };
   vm.createContext(ctx);
   vm.runInContext(read('static/js/core/dom.js'), ctx);
@@ -138,6 +139,13 @@ async function scenarios() {
   };
   p = await pane(ADMIN, { works: false });
   out.noPasskeys = { add: p.at('sec-add').hidden, note: p.text('sec-keys-note'), rows: p.rows().length };
+
+  // At another address the browser may well have no passkeys at all, as over plain http.
+  p = await pane({ ...ADMIN, origin: 'https://media.example.com', at_site: false }, { works: false });
+  out.elsewhere = {
+    add: p.at('sec-add').hidden, note: p.text('sec-keys-note'),
+    link: p.at('sec-keys-note').querySelector('a').getAttribute('href'), rows: p.rows().length,
+  };
 
   const MADE = { passkey: { public_id: 'mac', name: 'Mac' }, next: 'done' };
   for (const [name, finish] of [['cancelled', 'cancel'], ['saved', 'save']]) {

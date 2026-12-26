@@ -116,7 +116,8 @@
       // On show first: the name field takes the focus as its row is drawn.
       list.hidden = !listed.length;
       drawList(listed);
-      add.hidden = !site || !works;
+      var elsewhere = site && !data.at_site;
+      add.hidden = !site || elsewhere || !works;
       var label = add.querySelector('[data-add-label]');
       if (label) label.textContent = listed.length ? 'Add another passkey' : 'Add a passkey';
       note.hidden = false;
@@ -124,6 +125,7 @@
         : !works ? 'This browser can’t make a passkey. Open mediaman in another one to add it.'
         : admin ? 'Admins always sign in with a passkey, so one has to stay.'
         : 'Your face, fingerprint or screen lock instead of a password. It never needs a code.';
+      if (elsewhere) sayElsewhere();
 
       byId('sec-two').hidden = admin && site;
       tog.classList.toggle('on', !!data.two_step);
@@ -140,6 +142,15 @@
       byId('sec-codes-why').textContent = lost ? 'Make new ones, and save them this time.'
         : !left ? 'Make new ones, so you can always get back in.'
         : admin && site ? 'For when you’ve lost your passkeys.' : 'For when you don’t have your phone.';
+    }
+
+    // A passkey is made at one address only, so the note links to this same page there.
+    function sayElsewhere() {
+      var here = window.location;
+      var link = MM.dom.el('a', 'yo-link', data.site, { href: data.origin + here.pathname + here.search + here.hash });
+      note.textContent = 'Passkeys for mediaman are made at ';
+      note.appendChild(link);
+      note.appendChild(document.createTextNode('. Open it there.'));
     }
 
     function drawList(passkeys) {

@@ -126,3 +126,13 @@ def test_the_codes_row_goes_by_what_the_server_says_was_saved() -> None:
 
 def test_the_two_views_opened_by_their_address_alone_give_way_to_security() -> None:
     assert _out()["byAddress"] == ["profile/security", "profile/security"]
+
+
+def test_away_from_the_web_address_security_links_there_instead_of_offering_add() -> None:
+    elsewhere = _out()["elsewhere"]
+    assert elsewhere == {
+        "add": True,
+        "note": "Passkeys for mediaman are made at media.example.com. Open it there.",
+        "link": "https://media.example.com/?you=profile/security",
+        "rows": 2,
+    }

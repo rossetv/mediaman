@@ -262,3 +262,15 @@ def test_two_step_stays_on_for_an_admin_whose_passkey_relies_on_the_codes(app, c
     assert response.status_code == 409
     assert response.json()["message"]
     assert client.get("/api/account/security").json()["codes_left"] == 8
+
+
+@pytest.mark.parametrize(
+    ("address", "at_site"), [(_SITE, True), ("https://other.example.com", False)]
+)
+def test_security_says_whether_this_is_the_web_address(app, conn, address, at_site):
+    client = TestClient(app, base_url=address)
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "bob"))
+
+    state = client.get("/api/account/security").json()
+
+    assert (state["origin"], state["at_site"]) == (_SITE, at_site)

@@ -188,7 +188,9 @@ def make_passkey_page(
 
 @router.get("/api/account/security")
 def security(
-    username: str = Depends(get_current_user), token: str = Depends(require_session_token)
+    request: Request,
+    username: str = Depends(get_current_user),
+    token: str = Depends(require_session_token),
 ) -> Response:
     conn = get_db()
     kept = carried(conn, token)
@@ -209,6 +211,8 @@ def security(
                 for p in list_for(conn, username)
             ],
             "site": None if site is None else site.rp_id,
+            "origin": None if site is None else site.origin,
+            "at_site": site is not None and request.url.hostname == site.rp_id,
             "codes_left": codes_left(conn, username),
             "codes_saved": codes_saved(conn, username),
             "two_step": two_step_on(conn, username),
