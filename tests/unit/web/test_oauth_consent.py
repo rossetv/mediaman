@@ -417,6 +417,8 @@ class TestAskedToStop:
         assert (page.status_code, page.context["why"]) == (403, why)
         # Somebody else's link reads either way, so both warn of it.
         assert "If somebody sent it to you, close it" in page.text
+        if then == "stopped":
+            assert "you stopped them" in page.text
 
     def test_another_persons_ten_minutes_keep_the_warning(
         self, app, conn, viewer, client_id, secret_key
