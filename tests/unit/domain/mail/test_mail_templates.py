@@ -175,6 +175,16 @@ MAILS = {
         said="You paired a TV, Den, on 1 April 2027 at 09:00 UTC, from 203.0.113.9.",
         elsewhere=True,
     ),
+    "claude-connected": lambda site=SITE: _admin(
+        "claude_connected.html",
+        site,
+        said="Lantern was connected to your account on 1 April 2027 at 09:00 UTC.",
+    ),
+    "passkey-added": lambda site=SITE: _admin(
+        "passkey_added.html",
+        site,
+        said="A passkey, iPhone, was added to your account on 1 April 2027 at 09:00 UTC.",
+    ),
     # These two are made only with a web address: one holds a link, the other is made of them.
     "confirm": lambda: _admin("email_confirm.html"),
     "weekly": _weekly,
@@ -269,6 +279,8 @@ def test_nothing_from_outside_is_read_as_markup(name: str) -> None:
         "confirm": lambda: _admin("email_confirm.html", email=hostile),
         "changed": lambda: _admin("email_changed.html", email=hostile),
         "tv-paired": lambda: _admin("tv_paired.html", said=hostile, elsewhere=True),
+        "claude-connected": lambda: _admin("claude_connected.html", said=hostile),
+        "passkey-added": lambda: _admin("passkey_added.html", said=hostile),
     }
     file = {"ready": "download_ready", "looking": "still_looking"}
     given = _title(
