@@ -17,6 +17,7 @@ from typing import Any, Literal
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CallToolResult, TextContent, ToolAnnotations
 
+from mediaman.web.mcp import outside_text
 from mediaman.web.mcp.caller import current_caller
 from mediaman.web.mcp.threads import run_blocking
 
@@ -43,7 +44,9 @@ TOOLS: dict[str, ToolSpec] = {}
 
 def ok(summary: str, data: dict[str, Any]) -> CallToolResult:
     """A result: structured *data*, and as text the one-line *summary* then the data as compact
-    JSON, for a client that hands the model only the text."""
+    JSON, for a client that hands the model only the text. Both are cleaned first, as
+    ``outside_text`` says."""
+    summary, data = outside_text.sentence(summary), outside_text.answer(data)
     text = f"{summary}\n{json.dumps(data, separators=(',', ':'), default=str)}"
     return CallToolResult(content=[TextContent(type="text", text=text)], structured_content=data)
 
@@ -55,6 +58,7 @@ def plural(count: int, one: str, many: str | None = None) -> str:
 
 def refusal(text: str = NOT_ALLOWED) -> CallToolResult:
     """A tool error the model can read; never an HTTP refusal."""
+    text = outside_text.sentence(text)
     return CallToolResult(content=[TextContent(type="text", text=text)], is_error=True)
 
 
