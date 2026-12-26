@@ -591,10 +591,11 @@
      * framework's ``detail`` counts only where the server wrote it as a
      * sentence for people: a string ending in a full stop, on a 4xx that is
      * not the framework's own (401, 403, 405); the framework's 404, "Not
-     * Found", has no full stop. A lost connection keeps its own sentence. */
+     * Found", has no full stop. A lost connection, and a dialog given up, have their own. */
     messageOf: function (err, fallback) {
       if (!(err instanceof APIError)) return fallback;
       if (err.error === 'network_error') return err.message;
+      if (err.error === 'reauth_cancelled') return 'Not done: confirm it’s you first.';
       var data = err.data || {};
       if (typeof data.message === 'string' && data.message) return data.message;
       var s = err.status;

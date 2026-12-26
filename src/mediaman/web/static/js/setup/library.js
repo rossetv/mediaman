@@ -35,7 +35,6 @@
   function plural(n, one, more) { return num(n) + ' ' + (n === 1 ? one : more); }
 
   function why(err, words) {
-    if (err.error === 'reauth_cancelled') return 'Not started: confirm it’s you to do this.';
     if (err.status === 429) return 'Too many tries in a row. Wait a minute, then try again.';
     return ui.say(err, words);
   }
