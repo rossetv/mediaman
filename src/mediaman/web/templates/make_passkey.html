@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% from "_components.html" import icon %}
+{# Nothing else is open to the person until this is done: no remote or Play on. #}
+{% set signed_out_page = true %}
+
+{% block title %}Make a passkey · mediaman{% endblock %}
+
+{% block content %}
+<div class="login-page">
+  <div class="login-card" id="make-passkey" data-step="{{ step }}" data-next="{{ next }}" data-codes-left="{{ codes_left }}">
+    <div class="login-brand">{{ icon("i-wordmark", "wordmark") }}</div>
+    <p>Signed in as <strong>{{ username }}</strong>.</p>
+
+    {% if step == "codes" %}
+    <h1>Save your recovery codes</h1>
+    <button type="button" class="login-btn" id="codes-saved">I have saved them</button>
+    {% elif not at_site %}
+    <p>Passkeys for mediaman are made at
+      {% if site %}<a href="{{ site.origin }}/make-passkey">{{ site.rp_id }}</a>. Open it there.{% else %}an https address, and none is set.{% endif %}</p>
+    {% else %}
+    <h1>{{ "Make a new passkey" if step == "make-again" else "Make a passkey" }}</h1>
+    <button type="button" class="login-btn" id="make">Make a passkey</button>
+    {% endif %}
+
+    <form method="post" action="/api/auth/logout">
+      <button type="submit" class="btn btn--secondary">Sign out</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

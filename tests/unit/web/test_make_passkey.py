@@ -1,0 +1,162 @@
+"""Finishing a sign-in that has a passkey to make, from the page and its calls."""
+
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+
+from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.auth.reauth import has_recent_reauth
+from mediaman.domain.auth.second_step import make_codes, mark_saved
+from mediaman.domain.auth.session_store import create_session, stage_of, validate_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
+from mediaman.web.routes import security
+from mediaman.web.routes.auth import router as auth_router
+from tests.helpers.factories import insert_settings
+from tests.helpers.passkey import Authenticator
+
+_SITE = "https://media.example.com"
+
+
+@pytest.fixture
+def mails(monkeypatch):
+    sent: list[str] = []
+    monkeypatch.setattr(security, "mail_passkey_added", lambda user, **_: sent.append(user))
+    return sent
+
+
+@pytest.fixture
+def app(app_factory, conn, templates_stub, mails):
+    insert_settings(conn, base_url=_SITE, setup_finished="true")
+    create_user(conn, "amy", "password1234", enforce_policy=False)
+    return app_factory(
+        security.router, auth_router, conn=conn, state_extras={"templates": templates_stub}
+    )
+
+
+def _client(app, token: str) -> TestClient:
+    client = TestClient(app, base_url=_SITE, follow_redirects=False)
+    client.cookies.set(HOST_SESSION_COOKIE, token)
+    return client
+
+
+def _enrol(conn, username: str = "amy", **kwargs) -> str:
+    return create_session(conn, username, stage="enrol", ttl_seconds=3600, **kwargs)
+
+
+def _make(client: TestClient, device: Authenticator):
+    options = client.post("/api/account/passkeys/options").json()
+    body = {"id": options["id"], "credential": device.register(options["publicKey"])}
+    return client.post("/api/account/passkeys", json=body)
+
+
+def _stages(conn, username: str = "amy") -> list[str]:
+    rows = conn.execute("SELECT stage FROM admin_sessions WHERE username = ?", (username,))
+    return sorted(row["stage"] for row in rows)
+
+
+def test_a_first_passkey_and_saved_codes_replace_the_sign_in_with_a_full_one(app, conn, mails):
+    token = _enrol(conn, remember=True)
+    client = _client(app, token)
+    assert client.get("/make-passkey?next=/history").json()["step"] == "make"
+
+    made = _make(client, Authenticator())
+    assert made.json()["next"] == "codes"
+    assert HOST_SESSION_COOKIE not in made.cookies
+    assert mails == ["amy"]
+
+    assert client.get("/make-passkey").json()["step"] == "codes"
+    first = client.post("/api/account/recovery-codes").json()["codes"]
+    second = client.post("/api/account/recovery-codes").json()["codes"]
+    assert len(second) == 8 and first != second
+    done = client.post("/api/account/recovery-codes/saved")
+
+    new = done.cookies[HOST_SESSION_COOKIE]
+    assert "Max-Age=77" in done.headers["set-cookie"]  # kept for 90 days, not the hour
+    assert validate_session(conn, token) is None
+    assert stage_of(conn, new) == "full"
+    assert has_recent_reauth(conn, new, "amy")
+    assert _client(app, new).get("/make-passkey?next=/history").headers["location"] == "/history"
+
+
+def test_an_admin_who_lost_a_passkey_is_done_as_soon_as_the_new_one_is_made(app, conn):
+    old = create_session(conn, "amy")
+    security.register_options(conn, "amy", session_token=old)
+    client = _client(app, _enrol(conn))
+    _make(client, Authenticator())
+    make_codes(conn, "amy")
+    mark_saved(conn, "amy")
+    token = _enrol(conn)
+    client = _client(app, token)
+    assert client.get("/make-passkey").json()["step"] == "make-again"
+
+    made = _make(client, Authenticator())
+
+    assert made.json()["next"] == "done"
+    assert stage_of(conn, made.cookies[HOST_SESSION_COOKIE]) == "full"
+    assert validate_session(conn, token) is None
+
+
+def test_a_sign_in_still_to_finish_makes_one_passkey(app, conn):
+    client = _client(app, _enrol(conn))
+    _make(client, Authenticator())
+
+    assert client.post("/api/account/passkeys/options").status_code == 409
+    assert conn.execute("SELECT COUNT(*) FROM passkeys").fetchone()[0] == 1
+
+
+def test_codes_cannot_be_had_or_saved_before_the_passkey_is_made(app, conn):
+    token = _enrol(conn)
+    client = _client(app, token)
+
+    assert client.post("/api/account/recovery-codes").status_code == 409
+    assert client.post("/api/account/recovery-codes/saved").status_code == 409
+    assert stage_of(conn, token) == "enrol"
+
+
+def test_finishing_claimed_twice_makes_one_session(app, conn, monkeypatch):
+    token = _enrol(conn)
+    client = _client(app, token)
+    _make(client, Authenticator())
+    client.post("/api/account/recovery-codes")
+    real = security.create_session
+
+    def the_other_request_wins(*args, **kwargs):
+        real(*args, **kwargs)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(security, "create_session", the_other_request_wins)
+
+    lost = client.post("/api/account/recovery-codes/saved")
+
+    assert lost.status_code == 401
+    assert "set-cookie" not in lost.headers
+    assert _stages(conn) == ["full"]
+
+
+def test_another_accounts_passkey_does_not_finish_the_sign_in(app, conn):
+    create_user(conn, "bob", "password1234", enforce_policy=False, role="viewer")
+    bobs = Authenticator()
+    bob = create_session(conn, "bob")
+    challenge_id, options = security.register_options(conn, "bob", session_token=bob)
+    security.register(
+        conn,
+        "bob",
+        challenge_id=challenge_id,
+        credential=bobs.register(options),
+        session_token=bob,
+        name="Phone",
+    )
+    client = _client(app, _enrol(conn))
+    asked = client.post("/api/auth/passkey/options").json()
+
+    response = client.post(
+        "/api/auth/passkey",
+        json={"id": asked["id"], "credential": bobs.use(asked["publicKey"])},
+    )
+
+    signed_in = response.cookies[HOST_SESSION_COOKIE]
+    bound = {"user_agent": "testclient", "client_ip": "testclient"}
+    assert validate_session(conn, signed_in, **bound) == "bob"
+    assert "full" not in _stages(conn)
+    assert conn.execute("SELECT COUNT(*) FROM passkeys").fetchone()[0] == 1
