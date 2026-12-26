@@ -284,6 +284,17 @@ def test_an_admin_on_the_last_recovery_code_saves_a_new_set_on_the_way_in(app, c
     assert stage_of(conn, done.cookies[HOST_SESSION_COOKIE]) == "full"
 
 
+def test_the_codes_step_says_so_when_noted_codes_stop_working(app, conn):
+    client = _client(app, _enrol(conn))
+    _make(client, Authenticator())
+    noted = _codes(client)["codes"]
+    assert not client.get("/make-passkey").json()["codes_replaced"]  # the same set is still shown
+
+    assert use_code(conn, "amy", noted[0]).ok  # they left without saving, and needed one
+
+    assert client.get("/make-passkey").json()["codes_replaced"]
+
+
 def test_a_second_tab_of_the_same_sign_in_stays_signed_in(app, conn):
     token = _enrol(conn)
     tab, other_tab = _client(app, token), _client(app, token)

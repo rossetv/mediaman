@@ -401,6 +401,19 @@ def codes_left(conn: sqlite3.Connection, username: str) -> int:
     return int(row[0])
 
 
+def codes_to_be_replaced(conn: sqlite3.Connection, username: str) -> bool:
+    """Whether *username* has codes, never said to be saved, that the next set shown ends.
+
+    So it is once one of an unsaved set is used: they may have noted the others.
+    """
+    row = conn.execute(
+        f"SELECT 1 FROM sign_in_security WHERE user_id = {_USER_ID}"
+        " AND codes_salt IS NOT NULL AND codes_saved_at IS NULL AND codes_shown IS NULL",
+        (username,),
+    ).fetchone()
+    return row is not None and codes_left(conn, username) > 0
+
+
 def use_code(conn: sqlite3.Connection, username: str, code: str) -> CodeCheck:
     """Use up one of *username*'s recovery codes. Spaces, dashes and small letters are taken."""
     offered = "".join(code.split()).replace("-", "").upper()

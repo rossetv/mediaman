@@ -32,6 +32,7 @@ from mediaman.domain.auth.reauth import grant_recent_reauth, has_recent_reauth, 
 from mediaman.domain.auth.return_path import safe_return_path
 from mediaman.domain.auth.second_step import (
     codes_left,
+    codes_to_be_replaced,
     codes_to_save,
     confirm_two_step,
     make_codes,
@@ -181,6 +182,7 @@ def make_passkey_page(
             "step": step,
             "username": username,
             "codes_left": codes_left(conn, username),
+            "codes_replaced": codes_to_be_replaced(conn, username),
             "next": target,
             "site": site,
             "at_site": site is not None and request.url.hostname == site.rp_id,
