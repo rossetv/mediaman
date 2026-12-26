@@ -107,6 +107,12 @@ def test_one_touch_sends_the_credential_and_then_the_action() -> None:
     assert out["posted"] == ['/api/auth/touch {"id":"c1","credential":{"id":"k"}}']
 
 
+def test_a_touch_the_server_turns_down_says_why_and_the_next_answers_a_new_challenge() -> None:
+    out = _run("turnedDown")
+    assert (out["said"], out["result"]) == ("That passkey didn’t work", "done")
+    assert [p.split('"id":"')[1][:2] for p in out["posted"]] == ["c1", "c2"]
+
+
 def test_a_touch_that_lands_after_cancel_is_not_sent() -> None:
     assert _run("lateTouch") == {"result": "reauth_cancelled", "runs": 1, "posted": []}
 

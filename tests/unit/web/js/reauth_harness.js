@@ -257,6 +257,23 @@ const scenarios = {
     sheets[0].yes({ id: 'k' });
     return { result: await ran, asked, again, runs, posted };
   },
+  // the server turns a touch down, and another is made
+  async turnedDown() {
+    due = PASSKEY;
+    let refusals = 1;
+    answers['/api/auth/touch'] = () => (refusals-- ? Promise.reject({ message: 'That passkey didn’t work' }) : Promise.resolve({}));
+    let runs = 0;
+    const ran = ctx.MM.reauth.run(() => { runs += 1; return runs === 1 ? Promise.reject(REFUSED) : Promise.resolve('done'); });
+    await flush();
+    const sheet = top();
+    sheets[0].yes({ id: 'k' });
+    due = { ...PASSKEY, id: 'c2' };
+    await flush();
+    const said = sheet.querySelector('.reauth-msg').textContent;
+    sheet.querySelector('.btn--primary').emit('click');
+    sheets[1].yes({ id: 'k' });
+    return { said, result: await ran, posted };
+  },
   // cancelled while the device's sheet is up, which then answers
   async lateTouch() {
     due = PASSKEY;
