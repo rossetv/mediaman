@@ -452,3 +452,8 @@ def test_the_next_show_s_tray_starts_from_its_own_progress() -> None:
 def test_a_refused_stop_of_a_better_file_is_said() -> None:
     (said,) = _run("refusedCopy")
     assert "NZBGet said no." in said
+
+
+def test_a_poster_s_bar_adds_no_number_to_its_button_s_name() -> None:
+    seen = _run("posterBars")
+    assert seen and set(seen) == {"true"}

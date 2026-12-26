@@ -635,6 +635,12 @@ const scenarios = {
     return { title: p.server.rows.find((r) => r.key === first).title, open: p.trays(), second, said: p.sent.errors };
   },
 
+  // The bars that stand in a poster's button.
+  async posterBars() {
+    const p = await page({ name: 'three' }).open();
+    return p.doc.body.querySelectorAll('.sh__b progress').map((b) => b.getAttribute('aria-hidden'));
+  },
+
   async nothing() {
     const [rows, answer] = process.argv.slice(3).map((a) => JSON.parse(a));
     const p = await page({ more: { rows } }).open();

@@ -80,8 +80,9 @@
     // What is at its last steps is all here.
     var percent = row.state === 'placing' && !says.still ? 100 : Math.max(0, Math.min(100, row.percent || 0));
     var more = says.still ? ' is-still' : row.state === 'placing' ? ' is-placing' : '';
+    // Hidden: in the poster's button its number would start the button's name.
     return el('progress', 'watch-bar dl-bar' + more, null,
-      { max: '100', value: String(percent), 'aria-label': row.title + ', ' + Math.round(percent) + ' percent', 'data-key': 'bar' });
+      { max: '100', value: String(percent), 'aria-hidden': 'true', 'data-key': 'bar' });
   }
 
   /* A season's numbers: white ones play, blue ones are coming, grey ones wait, a dashed one is not
