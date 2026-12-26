@@ -393,7 +393,7 @@
     if (over && over.stopped && !over.unknown && MOVES[state]) return held(row);
     var percent = Math.round(row.percent);
     switch (state) {
-      case 'finding': return told(WORD.finding, { short: 'Finding…' });
+      case 'finding': return row.found ? told('Starting soon') : told(WORD.finding, { short: 'Finding…' });
       case 'waiting': return told(WORD.waiting, { short: 'Waiting' });
       case 'getting': return told(WORD.getting, { bar: percent > 0, still: true });
       case 'hold': return held(row);
@@ -494,7 +494,9 @@
     var part = percent > 0 && percent < 100 ? ' ' + percent + '% is here already.' : '';
     if (D.stopped(row, over)) return 'It goes on by itself once downloads do.' + part;
     switch (row.state) {
-      case 'finding': return row.hand ? 'Getting the copy you chose.' : 'Looking for a copy now. Most are found within a few minutes.';
+      case 'finding':
+        if (row.found) return 'Found a copy. It starts as soon as the downloader takes it.';
+        return row.hand ? 'Getting the copy you chose.' : 'Looking for a copy now. Most are found within a few minutes.';
       case 'waiting': return 'A copy is found. It downloads when its turn comes.' + part;
       case 'getting': return 'It stopped for a moment. mediaman gets it going again by itself.' + part;
       case 'room': return row.making ? 'Older titles are being cleared to make room for it.' : NO_ROOM;
@@ -613,6 +615,8 @@
       var later = next.length - season.length;
       out.push({ key: 'next', label: 'Next', words: called(season, many) + (later ? ' and ' + later + ' more' : ''), right: '' });
     }
+    // Nobody can watch them until that is mended, so no time is promised.
+    if (over && over.filing) for (var n = 0; n < out.length; n++) out[n].right = '';
     return out;
   };
 

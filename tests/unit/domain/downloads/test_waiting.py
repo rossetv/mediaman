@@ -197,6 +197,17 @@ def test_nothing_is_told_as_not_found_before_a_search_has_ended(
     (row,) = _answer(conn)["rows"]
 
     assert (row["state"], row["none"], row["eps"][0]["state"]) == (state, none, episode)
+    assert row.get("found", False) == (outcome == "client_busy")
+
+
+def test_a_row_is_not_told_as_found_while_part_of_it_is_still_looked_for(conn, people, fake):
+    fake.add_title(SHOW, frozenset({1, 2}))
+    fake.searched(SHOW, 1, outcome="client_busy")
+    fake.searched(SHOW, 2, times=0, looking=True, outcome="")
+
+    (row,) = _answer(conn)["rows"]
+
+    assert (row["state"], "found" in row) == ("finding", False)
 
 
 @pytest.mark.parametrize(
@@ -414,7 +425,8 @@ def test_what_is_not_out_yet_is_listed_only_where_somebody_asked(conn, people, f
 @pytest.mark.parametrize(("days_ago", "why"), [(3, "new_ep"), (0, "asked")])
 def test_an_episode_aired_since_the_ask_comes_by_itself(conn, people, fake, days_ago, why):
     show = TitleKey("tv", 702)
-    aired = NOW.date() - timedelta(days=1)
+    # Two days: the fake engine's clock is behind, and may still be on the day before.
+    aired = NOW.date() - timedelta(days=2)
     fake.know_show(show.tmdb_id, "Late Ferry", tvdb_id=72, seasons={1: [aired]})
     fake.add_title(show)
     _ask(conn, "mia", show, ago=days_ago * 24 * 60)

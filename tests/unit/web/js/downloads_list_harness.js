@@ -611,7 +611,7 @@ const scenarios = {
     await p.act(key, 'stop');
     await p.advance(2000);
     const error = () => (p.tray(key) ? p.all('.tr .dl-error') : null);
-    const out = { open: p.trays(), error: error() };
+    const out = { open: p.trays(), error: error(), toasted: p.sent.errors.slice() };
     p.server.post = () => new Promise(() => {});
     await p.act(key, 'stop');
     await p.advance(2000);
@@ -620,6 +620,27 @@ const scenarios = {
   },
 
   // Looked for by a press, and nothing found.
+  // Refused after another poster was opened.
+  async failedElsewhere() {
+    const p = await page({ name: 'three' }).open();
+    const [second, first] = p.keys();
+    await p.act(first, 'row');
+    await p.advance(2000);
+    let refuse;
+    p.server.post = () => new Promise((resolve, reject) => { refuse = reject; });
+    await p.act(first, 'stop');
+    await p.act(second, 'row');
+    refuse(new Error('NZBGet said no.'));
+    await settle();
+    return { title: p.server.rows.find((r) => r.key === first).title, open: p.trays(), second, said: p.sent.errors };
+  },
+
+  // The bars that stand in a poster's button.
+  async posterBars() {
+    const p = await page({ name: 'three' }).open();
+    return p.doc.body.querySelectorAll('.sh__b progress').map((b) => b.getAttribute('aria-hidden'));
+  },
+
   async nothing() {
     const [rows, answer] = process.argv.slice(3).map((a) => JSON.parse(a));
     const p = await page({ more: { rows } }).open();
@@ -640,7 +661,7 @@ const scenarios = {
 
   // Pressed, then mediaman looks: what stands from the press until the lists say otherwise.
   async looks() {
-    const [before, during, nothing, found] = process.argv.slice(3).map((a) => JSON.parse(a));
+    const [before, during, nothing, found, unsent] = process.argv.slice(3).map((a) => JSON.parse(a));
     const start = async () => {
       const p = await page({ more: { rows: [before] }, copies: true }).open();
       const [key] = p.keys();
@@ -666,6 +687,10 @@ const scenarios = {
     await success.p.act(success.key, 'look');
     await success.read(during);
     out.found = await success.read(found);
+    const queued = await start();
+    await queued.p.act(queued.key, 'look');
+    await queued.read(during);
+    out.waiting = await queued.read(unsent);
     // The list is ahead of the press's answer.
     const slow = await start();
     slow.p.server.post = () => new Promise(() => {});

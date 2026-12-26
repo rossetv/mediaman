@@ -658,3 +658,17 @@ def test_a_show_says_which_episodes_are_almost_there_which_come_now_and_which_ne
     assert packs == [["Now", "Season 1, episodes 1–5 together and 6 more", ""]]
     # A server that tells no batch and no time: the episodes stand on one line.
     assert _agenda(_eps(1, "arriving", 1, 2)) == [["Now", "Episodes 1 and 2", ""]]
+
+
+def test_no_time_is_given_of_episodes_while_the_library_cannot_be_written_to() -> None:
+    eps = _eps(1, "arriving", 1, step="adding", batch=0) + _eps(1, "arriving", 2, batch=1, left=600)
+    filing = {**_MOVING, "filing": True}
+    lines = _calls(["agenda", _row("downloading", kind="show", eps=eps), filing])[0]
+    assert [(line["label"], line["right"]) for line in lines] == [("Almost", ""), ("Now", "")]
+
+
+def test_a_copy_that_is_found_and_waits_to_be_sent_is_not_said_to_be_looked_for() -> None:
+    row = _row("finding", found=True)
+    said, told = _calls(["saying", row, _MOVING, True, False], ["tell", row, _MOVING])
+    assert said == "Found a copy. It starts as soon as the downloader takes it."
+    assert (told["big"], told["short"]) == ("Starting soon", "Starting soon")

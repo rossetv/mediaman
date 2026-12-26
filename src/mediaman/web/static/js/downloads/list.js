@@ -80,8 +80,9 @@
     // What is at its last steps is all here.
     var percent = row.state === 'placing' && !says.still ? 100 : Math.max(0, Math.min(100, row.percent || 0));
     var more = says.still ? ' is-still' : row.state === 'placing' ? ' is-placing' : '';
+    // Hidden: in the poster's button its number would start the button's name.
     return el('progress', 'watch-bar dl-bar' + more, null,
-      { max: '100', value: String(percent), 'aria-label': row.title + ', ' + Math.round(percent) + ' percent', 'data-key': 'bar' });
+      { max: '100', value: String(percent), 'aria-hidden': 'true', 'data-key': 'bar' });
   }
 
   /* A season's numbers: white ones play, blue ones are coming, grey ones wait, a dashed one is not
@@ -196,7 +197,7 @@
     var now = lookingNow(row, view);
     var stopped = D.stopped(row, view.over);
     var step = D.step(row, view.over);
-    var mark = stopped ? MARKS.hold : now ? MARKS.finding : MARKS[row.state];
+    var mark = stopped ? MARKS.hold : now ? MARKS.finding : row.found ? MARKS.waiting : MARKS[row.state];
     var when = look ? short(row, view) : '';
     // A poster has no room for "Waiting its turn".
     var word = now ? 'Looking…' : look ? when || (row.state === 'later' ? 'Not out yet' : 'Still looking') : row.state === 'waiting' ? says.short : says.big;
@@ -209,7 +210,7 @@
     var care = row.hand_broken && view.admin && !now;
     var pic = [
       artOf(row),
-      mark ? el('span', 'sh__mark' + (now || (row.state === 'finding' && !stopped) ? ' is-live' : ''), icon(mark), { 'aria-hidden': 'true', 'data-key': 'mark' }) : null,
+      mark ? el('span', 'sh__mark' + (now || (row.state === 'finding' && !row.found && !stopped) ? ' is-live' : ''), icon(mark), { 'aria-hidden': 'true', 'data-key': 'mark' }) : null,
       step ? el('span', 'sh__step', step, { 'data-key': 'step' }) : null,
       bar(row, says)
     ];

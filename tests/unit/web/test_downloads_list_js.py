@@ -182,7 +182,8 @@ def test_look_now_keeps_its_place_until_a_list_says_the_look_is_over() -> None:
     # A pressed look starts the title's searches over, so the list calls it one being found.
     during = _row("movie-1", "finding")
     nothing = {**before, "next_look": "2030-02-02T10:00:00+00:00"}
-    seen = _given("looks", before, during, nothing, _row("movie-1", "downloading", percent=40))
+    got = _row("movie-1", "downloading", percent=40)
+    seen = _given("looks", before, during, nothing, got, {**during, "found": True})
     idle = ["See the copies", "Look now", "Open the film", "Stop looking"]
     finding = ["Other copies", "Open the film", "Stop"]
     place = [["None fits your rules", ["movie-1"]]]
@@ -200,6 +201,8 @@ def test_look_now_keeps_its_place_until_a_list_says_the_look_is_over() -> None:
     assert seen["nothing"]["when"] not in (seen["before"]["when"], "Looking…")
     assert seen["later"]["tiles"] == finding
     assert seen["found"]["groups"] == [["On the way", ["movie-1"]]]
+    assert seen["waiting"]["groups"] == [["On the way", ["movie-1"]]]
+    assert seen["waiting"]["when"] == "Starting soon"
     path, stopped = seen["stopped"]
     assert path == "/api/downloads/movie-1/stop"
     assert stopped["tiles"] == finding
@@ -389,7 +392,14 @@ def test_a_failed_stop_reopens_the_tray_with_why_and_the_next_press_clears_it() 
     seen = _run("failed")
     assert seen["open"] == ["movie-101"]
     assert seen["error"] == ["NZBGet didn’t answer."]
+    assert seen["toasted"] == []
     assert seen["next"] == []
+
+
+def test_a_stop_refused_after_another_title_was_opened_is_still_said() -> None:
+    seen = _run("failedElsewhere")
+    assert seen["open"] == [seen["second"]]
+    assert seen["said"] == [f"{seen['title']}: NZBGet said no."]
 
 
 def test_look_now_shows_that_it_looks_and_then_that_nothing_was_found() -> None:
@@ -442,3 +452,8 @@ def test_the_next_show_s_tray_starts_from_its_own_progress() -> None:
 def test_a_refused_stop_of_a_better_file_is_said() -> None:
     (said,) = _run("refusedCopy")
     assert "NZBGet said no." in said
+
+
+def test_a_poster_s_bar_adds_no_number_to_its_button_s_name() -> None:
+    seen = _run("posterBars")
+    assert seen and set(seen) == {"true"}
