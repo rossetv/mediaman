@@ -171,7 +171,7 @@ function build() {
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
     setTimeout: (fn, ms) => { const t = { fn, ms }; timers.push(t); return t; },
     requestAnimationFrame: (fn) => { const t = { fn, ms: 16 }; timers.push(t); return t; },
-    clearTimeout: (t) => { if (timers.includes(t)) timers.splice(timers.indexOf(t), 1); }, MM: {}, UIFeedback: {},
+    clearTimeout: (t) => { if (timers.includes(t)) timers.splice(timers.indexOf(t), 1); }, MM: {}, UIFeedback: { confirm: () => Promise.resolve(true) },
     matchMedia: () => ({ matches: false }),
     getComputedStyle: () => ({ scrollPaddingTop: '125px', scrollPaddingBottom: '72px' }),
     addEventListener: (t, fn) => { (docListeners['window:' + t] = docListeners['window:' + t] || []).push(fn); },
