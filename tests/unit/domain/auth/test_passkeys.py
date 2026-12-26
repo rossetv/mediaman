@@ -6,6 +6,7 @@ import threading
 from datetime import timedelta
 
 import pytest
+import webauthn
 from webauthn.helpers import bytes_to_base64url
 
 from mediaman.domain.auth import passkeys
@@ -385,3 +386,34 @@ def test_a_removal_ends_the_other_sign_ins_that_used_the_passkey(conn):
     ticketed = {r[0] for r in conn.execute("SELECT session_token_hash FROM reauth_tickets")}
     assert ticketed == {passkeys.hash_token(tokens[n]) for n in ("current", "unrelated")}
     assert conn.execute("SELECT COUNT(*) FROM mcp_connections").fetchone()[0] == 1
+
+
+def test_a_passkey_is_not_stored_for_a_session_that_ended_while_it_was_checked(conn, monkeypatch):
+    real = webauthn.verify_registration_response
+
+    def ends_meanwhile(**kwargs):
+        conn.execute("DELETE FROM admin_sessions")
+        conn.commit()
+        return real(**kwargs)
+
+    monkeypatch.setattr(webauthn, "verify_registration_response", ends_meanwhile)
+
+    with pytest.raises(passkeys.PasskeyError):
+        _enrol(conn, "amy")
+
+    assert passkeys.list_for(conn, "amy") == []
+
+
+def test_a_passkey_removed_while_it_is_checked_signs_nobody_in(conn, monkeypatch):
+    device = _enrol(conn, "amy")
+    real = webauthn.verify_authentication_response
+
+    def removed_meanwhile(**kwargs):
+        conn.execute("DELETE FROM passkeys")
+        conn.commit()
+        return real(**kwargs)
+
+    monkeypatch.setattr(webauthn, "verify_authentication_response", removed_meanwhile)
+
+    with pytest.raises(passkeys.PasskeyError):
+        _sign_in(conn, device)

@@ -250,6 +250,11 @@ def register(
     transports = [t.value for t in parsed.response.transports or []]
     try:
         with write_transaction(conn):
+            signed_in = conn.execute(
+                "SELECT 1 FROM admin_sessions WHERE token_hash = ?", (hash_token(session_token),)
+            ).fetchone()
+            if signed_in is None:
+                raise PasskeyError("the session has ended")
             conn.execute(
                 "INSERT INTO passkeys (public_id, user_id, credential_id, public_key, sign_count,"
                 " rp_id, name, transports, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
