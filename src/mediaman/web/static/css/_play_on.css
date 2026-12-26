@@ -126,9 +126,7 @@
 .play-on__pair .play-on__why.is-bad { color: var(--danger-text); }
 .play-on__pair .btn--primary { width: 100%; }
 .play-on__pair .btn + .btn { margin-left: 8px; }
-/* A TV on another network: the number it shows now, typed here. */
-.play-on__pair .play-on__far { display: flex; gap: 10px; margin-bottom: 8px; font-size: calc(15rem / 17); font-weight: 600; color: var(--t1); }
-.play-on__far .ico { flex: none; font-size: 20px; color: var(--warning); }
+/* The number the TV shows, typed here. */
 .play-on__pair .play-on__match { margin: 16px 0 10px; color: var(--t1); font-weight: 500; }
 .play-on__code--two { width: 136px; }
 .play-on__pair .btn--secondary { width: 100%; }

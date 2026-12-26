@@ -3,7 +3,6 @@
 {%- call m.card() -%}
 {%- call m.cell() -%}
 {{ m.h1("A TV was paired") }}{{ m.line(said,"t2",12) }}
-{%- if elsewhere %}{{ m.line("The TV was on another network, or mediaman could not tell.","t2",12) }}{% endif %}
 {{ m.line("If that was not you, unpair it in mediaman.","t2",12) }}
 {%- if url %}{{ m.go(url,"See your TVs") }}{% endif %}
 {%- endcall -%}

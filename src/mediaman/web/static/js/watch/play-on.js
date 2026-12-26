@@ -871,13 +871,8 @@
     }
   }
 
-  /* The TV is on another network, or it cannot be told: only who sees the number it shows goes on. */
+  /* Only who sees the number the TV shows goes on. */
   function matching(box, p) {
-    var far = el('p', 'play-on__far');
-    far.id = 'play-on-far';
-    far.appendChild(MM.dom.icon('i-triangle-exclamation'));
-    far.appendChild(document.createTextNode('This TV seems to be on another network'));
-    box.appendChild(far);
     var warn = el('p', '', 'If the TV isn’t in front of you, stop: somebody else could watch as you.');
     warn.id = 'play-on-warn';
     box.appendChild(warn);
@@ -893,7 +888,7 @@
     input.setAttribute('autocomplete', 'off');
     input.setAttribute('maxlength', '4');
     input.setAttribute('aria-label', 'The two numbers on the TV');
-    input.setAttribute('aria-describedby', 'play-on-far play-on-warn play-on-why');
+    input.setAttribute('aria-describedby', 'play-on-warn play-on-why');
     input.setAttribute('data-key', 'match');
     input.value = p.match.number;
     input.readOnly = p.busy;

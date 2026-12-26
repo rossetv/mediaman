@@ -51,7 +51,7 @@ from mediaman.domain.library.metadata.plex_watch import (
 from mediaman.domain.tv import codes, players
 from mediaman.domain.tv.cast import tickets
 from mediaman.domain.tv.cast.tickets import TICKET_SECONDS, TicketStore
-from mediaman.domain.tv.codes import CODE_SECONDS, PairingCodes
+from mediaman.domain.tv.codes import CODE_SECONDS, PairingCodes, get_codes
 from mediaman.domain.tv.players import HOLD_SECONDS, Players
 from mediaman.platform.crypto import generate_tv_resume_ticket, validate_tv_resume_ticket
 from mediaman.platform.db import get_db
@@ -199,6 +199,20 @@ def bob(person):
     return person("bob")
 
 
+def _number(code) -> str | None:
+    """The number the code's TV shows once a phone asks for it; None where there is no code."""
+    store = get_codes()
+    if (asked := store.look(code)) is None:
+        return None
+    store.open_for(code)
+    return store.number_of(asked.token_hash)
+
+
+def _pair(person, code, **body):
+    """*person* pairs the code's TV, with the number it shows."""
+    return person.post("/api/tvs/pair", json={"code": code, "match": _number(code), **body})
+
+
 class Tv:
     """A TV's page: what it holds, and the calls it makes."""
 
@@ -217,7 +231,7 @@ class Tv:
 
     def pair(self, person, **body) -> int:
         code, token = self.code()
-        resp = person.post("/api/tvs/pair", json={"code": code, **body})
+        resp = _pair(person, code, **body)
         assert resp.status_code == 200, resp.text
         # A TV someone joined goes on under the token it holds.
         if self.post("poll", token=token).json()["state"] == "joined":
@@ -293,9 +307,8 @@ def test_a_tv_is_paired_by_the_code_it_shows(tv, amy):
     assert re.fullmatch("[0-9]{6}", code)
     pending = tv.post("poll", token=token).json()
     assert (pending["state"], pending["expires_in_s"]) == ("pairing", CODE_SECONDS)
-    resp = amy.post(
-        "/api/tvs/pair", json={"code": f"{code[:3]} {code[3:]}", "name": " Living  room"}
-    )
+    spaced = {"code": f"{code[:3]} {code[3:]}", "match": _number(code), "name": " Living  room"}
+    resp = amy.post("/api/tvs/pair", json=spaced)
     assert resp.json()["tv"]["name"] == "Living room"
     ready = tv.post("poll", token=token).json()
     assert (ready["state"], ready["name"], ready["owner"]) == ("ready", "Living room", "amy")
@@ -304,7 +317,7 @@ def test_a_tv_is_paired_by_the_code_it_shows(tv, amy):
 
 def test_a_code_pairs_once_and_not_after_five_minutes(tv, app, amy, bob, clock):
     code, _ = tv.code()
-    assert amy.post("/api/tvs/pair", json={"code": code}).status_code == 200
+    assert _pair(amy, code).status_code == 200
     late, token = Tv(app).code()
     clock.now += CODE_SECONDS
     for used in (code, late, "000", "x" * 6, "٠٠٠٠٠٠"):
@@ -316,7 +329,7 @@ def test_a_code_pairs_once_and_not_after_five_minutes(tv, app, amy, bob, clock):
 def test_a_code_the_tv_backs_out_of_no_longer_pairs(tv, home, bob):
     code, pending = tv.code()
     assert tv.post("code/drop", token=pending).json() == {"ok": True}
-    resp = bob.post("/api/tvs/pair", json={"code": code})
+    resp = _pair(bob, code)
     assert (resp.status_code, resp.json()) == (404, {"ok": False, "error": "wrong_code"})
     assert tv.post("poll", token=pending).status_code == 404
 
@@ -326,7 +339,7 @@ def test_only_the_token_given_with_a_code_drops_it(tv, app, home, bob):
     _, someone_else = Tv(app).code()
     for token in (tv.token, someone_else, "new"):
         assert tv.post("code/drop", token=token).status_code == 200
-    assert bob.post("/api/tvs/pair", json={"code": code}).status_code == 200
+    assert _pair(bob, code).status_code == 200
 
 
 def test_pairing_needs_a_session(tv):
@@ -338,10 +351,10 @@ def test_a_person_cannot_go_on_guessing_codes(tv, amy, bob, app):
     for _ in range(10):
         assert amy.post("/api/tvs/pair", json={"code": "x"}).status_code == 404
     code, _ = tv.code()
-    refused = amy.post("/api/tvs/pair", json={"code": code})
+    refused = _pair(amy, code)
     assert (refused.status_code, refused.json()["error"]) == (429, "too_many_tries")
     assert int(refused.headers["retry-after"]) > 0
-    assert bob.post("/api/tvs/pair", json={"code": code}).status_code == 200
+    assert _pair(bob, code).status_code == 200
 
 
 def test_an_address_cannot_go_on_guessing_codes_under_many_names(person):
@@ -423,7 +436,7 @@ def test_a_second_person_who_pairs_joins_without_unpairing_or_stopping_the_first
     tv.poll("playing", 70)
     stream_id, _ = _stream_of(tv.token)
     code, token = tv.code()
-    resp = bob.post("/api/tvs/pair", json={"code": code, "name": "Bob's"})
+    resp = _pair(bob, code, name="Bob's")
     shown = resp.json()["tv"]
     assert (shown["id"], shown["name"], shown["people"]) == (home, "TV", ["amy", "bob"])
     assert tv.post("poll", token=token).json()["state"] == "joined"
@@ -453,7 +466,7 @@ def test_a_tv_that_holds_its_people_and_its_plays_details_is_sent_only_what_chan
     # A page from before it kept them says nothing, and is sent them every time.
     assert tv.poll("playing", 72)["people"] == ["amy"]
     code, token = tv.code()
-    assert bob.post("/api/tvs/pair", json={"code": code}).status_code == 200
+    assert _pair(bob, code).status_code == 200
     tv.post("poll", token=token)
     joined = tv.poll("playing", 73, held=marks)
     assert joined["people"] == ["amy", "bob"] and "title" not in joined["play"]
@@ -480,7 +493,7 @@ def test_a_film_started_as_someone_joins_the_tv_plays_on_it(tv, home, amy, bob, 
 
     def join():
         plex.on_start = lambda: None
-        assert bob.post("/api/tvs/pair", json={"code": code}).status_code == 200
+        assert _pair(bob, code).status_code == 200
         tv.post("poll", token=token)
 
     plex.on_start = join
@@ -506,13 +519,13 @@ def test_a_person_has_only_so_many_tvs(app, amy, monkeypatch):
     monkeypatch.setattr(tv_routes.repo, "MAX_TVS_PER_PERSON", 1)
     Tv(app).pair(amy)
     code, _ = Tv(app).code()
-    assert amy.post("/api/tvs/pair", json={"code": code}).json()["error"] == "too_many_tvs"
+    assert _pair(amy, code).json()["error"] == "too_many_tvs"
 
 
 def test_someone_who_must_change_their_password_pairs_nothing(tv, amy, conn):
     set_must_change_password(conn, "amy", True)
     code, token = tv.code()
-    assert amy.post("/api/tvs/pair", json={"code": code}).status_code == 404
+    assert _pair(amy, code).status_code == 404
     assert tv.post("poll", token=token).status_code == 404
 
 
@@ -522,11 +535,11 @@ def test_a_tv_that_polls_while_its_pairing_is_stored_still_waits(tv, amy, bob, m
 
     def polled_first(conn, **kwargs):
         seen.append(tv.post("poll", token=token).json()["state"])
-        seen.append(bob.post("/api/tvs/pair", json={"code": code}).status_code)
+        seen.append(_pair(bob, code).status_code)
         return store(conn, **kwargs)
 
     monkeypatch.setattr(repo, "pair", polled_first)
-    assert amy.post("/api/tvs/pair", json={"code": code}).status_code == 200
+    assert _pair(amy, code).status_code == 200
     assert seen == ["pairing", 404]
     assert tv.post("poll", token=token).json()["owner"] == "amy"
 
@@ -538,7 +551,7 @@ def test_a_tv_paired_between_a_polls_two_looks_is_ready(tv, amy, monkeypatch):
     def paired_after(conn, token_hash):
         found = find(conn, token_hash)
         monkeypatch.setattr(repo, "find_by_token", find)
-        assert amy.post("/api/tvs/pair", json={"code": code}).status_code == 200
+        assert _pair(amy, code).status_code == 200
         return found
 
     monkeypatch.setattr(repo, "find_by_token", paired_after)
@@ -555,10 +568,10 @@ def test_a_code_whose_pairing_could_not_be_stored_can_be_entered_again(tv, amy, 
 
     monkeypatch.setattr(repo, "pair", locked)
     with pytest.raises(sqlite3.OperationalError):
-        amy.post("/api/tvs/pair", json={"code": code})
+        _pair(amy, code)
     assert tv.post("poll", token=token).json()["state"] == "pairing"
     monkeypatch.setattr(repo, "pair", store)
-    assert amy.post("/api/tvs/pair", json={"code": code}).status_code == 200
+    assert _pair(amy, code).status_code == 200
     assert tv.post("poll", token=token).json()["state"] == "ready"
 
 
@@ -570,9 +583,9 @@ def test_a_code_stays_good_where_the_person_has_too_many_tvs_by_then(tv, amy, bo
         raise repo.TooManyTvs
 
     monkeypatch.setattr(repo, "pair", too_many)
-    assert amy.post("/api/tvs/pair", json={"code": code}).json()["error"] == "too_many_tvs"
+    assert _pair(amy, code).json()["error"] == "too_many_tvs"
     monkeypatch.setattr(repo, "pair", store)
-    assert bob.post("/api/tvs/pair", json={"code": code}).status_code == 200
+    assert _pair(bob, code).status_code == 200
 
 
 def test_a_pairing_that_cannot_be_read_back_is_not_stored(tv, amy, conn, monkeypatch):
@@ -584,9 +597,9 @@ def test_a_pairing_that_cannot_be_read_back_is_not_stored(tv, amy, conn, monkeyp
     with monkeypatch.context() as broken:
         broken.setattr(repo, "find", unreadable)
         with pytest.raises(sqlite3.OperationalError):
-            amy.post("/api/tvs/pair", json={"code": code})
+            _pair(amy, code)
     assert tv.post("poll", token=token).json()["state"] == "pairing"
-    assert amy.post("/api/tvs/pair", json={"code": code}).status_code == 200
+    assert _pair(amy, code).status_code == 200
     (held,) = conn.execute("SELECT COUNT(*) FROM tvs").fetchone()
     assert held == 1
 
@@ -629,10 +642,10 @@ def test_a_code_stays_good_where_the_session_ended_before_it_was_stored(tv, amy,
         raise repo.SessionEnded
 
     monkeypatch.setattr(repo, "pair", ended)
-    refused = amy.post("/api/tvs/pair", json={"code": code})
+    refused = _pair(amy, code)
     assert (refused.status_code, refused.json()) == (401, {"detail": "Not authenticated"})
     monkeypatch.setattr(repo, "pair", store)
-    assert bob.post("/api/tvs/pair", json={"code": code}).status_code == 200
+    assert _pair(bob, code).status_code == 200
 
 
 def test_what_a_body_asks_for_is_done_for_a_session_that_is_still_there(app, tv, home, amy, conn):
@@ -643,7 +656,7 @@ def test_what_a_body_asks_for_is_done_for_a_session_that_is_still_there(app, tv,
     code, _ = tv.code()
     destroy_session(conn, amy.cookies[HOST_SESSION_COOKIE])
     for answer in (
-        amy.post("/api/tvs/pair", json={"code": code}),
+        _pair(amy, code),
         _play(amy, home, "102"),
         _command(amy, home, "stop"),
         _command(amy, home, "again"),
@@ -769,7 +782,7 @@ def test_the_audit_log_says_which_tv_and_whose(tv, amy, bob, person, conn):
     ]
 
 
-# ── pairing from another network ──
+# ── pairing by the number the TV shows ──
 
 
 @pytest.fixture
@@ -782,8 +795,9 @@ def mails(monkeypatch) -> list[dict]:
 
 
 @pytest.fixture
-def far(app) -> Tv:
-    return Tv(app, at=ELSEWHERE)
+def beside(app) -> Tv:
+    """A TV at the phone's own address."""
+    return Tv(app, at=PHONE_AT)
 
 
 def _send(person, code, route="pair", **body) -> tuple[int, dict]:
@@ -800,88 +814,64 @@ def _other_than(number: str) -> str:
     return "11" if number != "11" else "12"
 
 
-def test_on_one_network_a_code_alone_pairs_and_no_number_is_shown(tv, amy, mails):
-    code, token = tv.code()
-    assert _shown(tv, token) is None
-    assert _send(amy, code, "open") == (
-        200,
-        {"ok": True, "match_needed": False, "expires_in_s": 300},
-    )
-    assert _shown(tv, token) is None
-    assert _send(amy, code, match="47")[0] == 200
-    assert [(m["to"], m["elsewhere"]) for m in mails] == [("amy", False)]
-
-
-def test_from_another_network_a_code_alone_pairs_nothing(far, amy, conn, mails):
-    code, token = far.code()
-    assert _shown(far, token) is None
+def test_on_one_address_a_code_alone_pairs_nothing(beside, amy, conn, mails):
+    code, token = beside.code()
+    assert _shown(beside, token) is None
     status, said = _send(amy, code)
     assert (status, said["error"], said["expires_in_s"]) == (409, "match_needed", 300)
     assert repo.find_by_token(conn, tv_routes.hash_token(token)) is None
-    assert re.fullmatch("[1-9][0-9]", _shown(far, token))
+    assert re.fullmatch("[1-9][0-9]", _shown(beside, token))
     assert mails == []
 
 
-def test_the_number_the_tv_shows_pairs_it_and_the_phone_is_never_told_it(far, amy, mails):
-    code, token = far.code()
+def test_the_number_the_tv_shows_pairs_it_and_the_phone_is_never_told_it(beside, amy, mails):
+    code, token = beside.code()
     status, opened = _send(amy, code, "open")
     assert (status, opened) == (200, {"ok": True, "match_needed": True, "expires_in_s": 300})
-    number = _shown(far, token)
+    number = _shown(beside, token)
     assert _send(amy, code, "open")[1] == opened
-    assert _shown(far, token) == number
-    status, paired = _send(amy, code, match=number)
+    assert _shown(beside, token) == number
+    status, _ = _send(amy, code, match=number)
     assert status == 200
-    assert far.post("poll", token=token).json()["state"] == "ready"
-    assert [(m["to"], m["elsewhere"], str(m["came_from"].address)) for m in mails] == [
-        ("amy", True, "9.9.9.9")
-    ]
+    assert beside.post("poll", token=token).json()["state"] == "ready"
+    assert [(m["to"], str(m["came_from"].address)) for m in mails] == [("amy", PHONE_AT[0])]
 
 
 @pytest.mark.parametrize("sent", ["another", "4", "abc", "\u0664\u0667", ""])
-def test_a_wrong_number_pairs_nothing_and_ends_the_code(far, amy, mails, sent):
-    code, token = far.code()
+def test_a_wrong_number_pairs_nothing_and_ends_the_code(beside, amy, mails, sent):
+    code, token = beside.code()
     _send(amy, code, "open")
-    number = _shown(far, token)
+    number = _shown(beside, token)
     match = _other_than(number) if sent == "another" else sent
     assert _send(amy, code, match=match) == (409, {"ok": False, "error": "wrong_match"})
-    ended = far.post("poll", token=token)
+    ended = beside.post("poll", token=token)
     assert (ended.status_code, ended.json()["why"]) == (404, "wrong")
     assert _send(amy, code, match=number)[0] == 404
     assert mails == []
 
 
-def test_a_number_sent_before_the_tv_has_shown_one_is_wrong(far, amy):
-    code, _ = far.code()
+def test_a_number_sent_before_the_tv_has_shown_one_is_wrong(beside, amy):
+    code, _ = beside.code()
     assert _send(amy, code, match="47")[1]["error"] == "wrong_match"
     assert _send(amy, code)[0] == 404
 
 
-def test_a_code_that_has_a_number_needs_it_from_the_tvs_own_network_too(tv, amy):
-    code, token = tv.code()
-    away = TestClient(amy.app, client=ELSEWHERE, cookies=amy.cookies)
-    assert _send(away, code, "open")[1]["match_needed"] is True
-    number = _shown(tv, token)
-    assert _send(amy, code, "open")[1]["match_needed"] is True
-    assert _send(amy, code)[1]["error"] == "match_needed"
-    assert _send(amy, code, match=number)[0] == 200
-
-
-def test_a_code_stopped_on_the_phone_pairs_nothing(far, amy, mails):
-    code, token = far.code()
+def test_a_code_stopped_on_the_phone_pairs_nothing(beside, amy, mails):
+    code, token = beside.code()
     assert _send(amy, code, "stop") == (200, {"ok": True})
-    ended = far.post("poll", token=token)
+    ended = beside.post("poll", token=token)
     assert (ended.status_code, ended.json()["why"]) == (404, "stopped")
     assert _send(amy, code)[0] == 404
     assert mails == []
 
 
-def test_a_number_runs_out_with_its_code(far, amy, clock):
-    code, token = far.code()
+def test_a_number_runs_out_with_its_code(beside, amy, clock):
+    code, token = beside.code()
     _send(amy, code, "open")
-    number = _shown(far, token)
+    number = _shown(beside, token)
     clock.now += CODE_SECONDS
     assert _send(amy, code, match=number)[1]["error"] == "wrong_code"
-    assert "why" not in far.post("poll", token=token).json()
+    assert "why" not in beside.post("poll", token=token).json()
 
 
 @pytest.mark.parametrize("route", ["open", "stop"])
@@ -895,20 +885,20 @@ def test_unknown_codes_opened_or_stopped_count_as_guesses(tv, amy, route):
 
 def test_a_wrong_number_counts_as_a_guess_and_asking_for_one_does_not(app, amy):
     for _ in range(12):
-        assert _send(amy, Tv(app, at=ELSEWHERE).code()[0])[1]["error"] == "match_needed"
+        assert _send(amy, Tv(app).code()[0])[1]["error"] == "match_needed"
     for _ in range(10):
-        assert _send(amy, Tv(app, at=ELSEWHERE).code()[0], match="x")[1]["error"] == "wrong_match"
+        assert _send(amy, Tv(app).code()[0], match="x")[1]["error"] == "wrong_match"
     assert _send(amy, Tv(app).code()[0])[1]["error"] == "too_many_tries"
 
 
 def test_opening_a_code_says_there_are_too_many_tvs_before_a_number_is_asked(
-    app, far, amy, monkeypatch
+    app, beside, amy, monkeypatch
 ):
     monkeypatch.setattr(tv_routes.repo, "MAX_TVS_PER_PERSON", 1)
     Tv(app).pair(amy)
-    code, token = far.code()
+    code, token = beside.code()
     assert _send(amy, code, "open")[1]["error"] == "too_many_tvs"
-    assert _shown(far, token) is None
+    assert _shown(beside, token) is None
 
 
 def test_each_person_who_joins_a_tv_is_told_and_pairing_it_again_tells_nobody(tv, amy, bob, mails):
@@ -936,9 +926,12 @@ def test_the_mail_has_at_once_a_name_the_tv_was_paired_or_joined_with(tv, amy, b
     assert [m["name"]() for m in mails] == ["Den", "Den"]
 
 
-def test_a_tv_already_paired_stays_paired_from_anywhere(tv, home):
+def test_a_tv_already_paired_plays_from_anywhere_with_no_number(tv, home, amy):
     tv.client = TestClient(tv.client.app, client=ELSEWHERE)
-    assert tv.poll()["state"] == "ready"
+    assert _play(amy, home).status_code == 200
+    polled = tv.poll()
+    assert polled["state"] == "ready" and "match" not in polled
+    assert polled["play"]["by"] == "amy"
 
 
 # ── one TV, several people ──
@@ -1247,7 +1240,7 @@ def test_a_session_is_no_tvs_token(home, amy):
 def test_neither_the_token_nor_the_code_is_in_the_database_or_the_log(tv, amy, conn, caplog):
     caplog.set_level(logging.DEBUG)
     code, token = tv.code()
-    amy.post("/api/tvs/pair", json={"code": code})
+    _pair(amy, code)
     tv.token = token
     tv.poll()
     tv_id = amy.get("/api/tvs").json()["tvs"][0]["id"]
@@ -2814,7 +2807,7 @@ def test_a_tvs_photo_name_ends_as_it_is_unpaired(tv, home, amy, conn):
 
 def test_each_person_paired_with_a_tv_is_listed_with_their_picture(tv, home, amy, bob, conn):
     code, _ = tv.code()
-    joined = bob.post("/api/tvs/pair", json={"code": code}).json()["tv"]
+    joined = _pair(bob, code).json()["tv"]
     _photo(conn, "amy")
     amys = avatars.avatar_url(conn, "amy")
     assert joined["avatars"]["bob"] == avatars.avatar_url(conn, "bob")

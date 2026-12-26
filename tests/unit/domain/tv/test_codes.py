@@ -32,8 +32,12 @@ def store(clock) -> PairingCodes:
     return PairingCodes(clock=clock)
 
 
-def _claim(store, code, match=None, near=True):
-    return store.claim(code, match=match, near=near)
+def _claim(store, code):
+    """Takes *code* with the number its TV shows."""
+    if (asked := store.look(code)) is None:
+        return None
+    store.open_for(code)
+    return store.claim(code, match=store.number_of(asked.token_hash))
 
 
 def test_a_code_is_used_up_by_the_first_who_takes_it(store):
@@ -180,14 +184,13 @@ def test_a_released_code_its_tv_still_shows_pairs_again(store):
     assert store.look(code) is not None
 
 
-def test_a_code_has_one_number_from_10_to_99_made_only_away_from_its_network(store):
+def test_a_code_has_one_number_from_10_to_99_without_which_nobody_takes_it(store):
     code = store.issue("hash", None, HOME)
-    assert store.open_for(code, near=True) == CODE_SECONDS
     assert store.number_of("hash") is None
-    assert isinstance(store.open_for(code, near=False), Needed)
+    assert store.open_for(code) == Needed(int(CODE_SECONDS))
     number = store.number_of("hash")
     assert 10 <= int(number) <= 99
-    assert _claim(store, code, near=False) == Needed(int(CODE_SECONDS))
+    assert store.claim(code, match=None) == Needed(int(CODE_SECONDS))
     assert store.number_of("hash") == number
 
 
@@ -200,7 +203,7 @@ def test_why_a_code_ended_is_kept_only_as_long_as_it_would_have_lived(store, clo
 
 def test_a_wrong_and_a_right_number_at_once_get_one_try_between_them(store, monkeypatch):
     code = store.issue("hash", None, HOME)
-    store.open_for(code, near=False)
+    store.open_for(code)
     number = store.number_of("hash")
     both = threading.Barrier(2)
     compare = secrets.compare_digest
@@ -213,5 +216,5 @@ def test_a_wrong_and_a_right_number_at_once_get_one_try_between_them(store, monk
 
     monkeypatch.setattr(codes.secrets, "compare_digest", meet)
     with ThreadPoolExecutor(2) as pool:
-        got = list(pool.map(lambda match: _claim(store, code, match, near=False), [number, "x"]))
+        got = list(pool.map(lambda match: store.claim(code, match=match), [number, "x"]))
     assert len([answer for answer in got if answer is not None]) == 1

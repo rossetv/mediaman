@@ -31,12 +31,11 @@
     </form>
 
     <form id="pair-match-form" novalidate hidden>
-      <p class="pair__far" id="pair-far">{{ c.icon("i-triangle-exclamation") }}This TV seems to be on another network</p>
-      <p id="pair-far-why">Somebody else may have sent you here. If the TV isn’t in front of you, stop: they could watch as you.</p>
+      <p id="pair-warn">Somebody else may have sent you here. If the TV isn’t in front of you, stop: they could watch as you.</p>
       <p class="pair__say">Type the number the TV shows now</p>
       <div class="pair__code pair__code--two" id="pair-match-boxes">
         <i aria-hidden="true"></i><i aria-hidden="true"></i>
-        <input id="pair-match" inputmode="numeric" autocomplete="off" maxlength="4" aria-label="The two numbers on the TV" aria-describedby="pair-far pair-far-why pair-match-why">
+        <input id="pair-match" inputmode="numeric" autocomplete="off" maxlength="4" aria-label="The two numbers on the TV" aria-describedby="pair-warn pair-match-why">
       </div>
       <p class="pair__why" id="pair-match-why" role="status">You have one try.</p>
       <button class="btn btn--primary" type="submit" id="pair-match-go" aria-disabled="true">Pair this TV</button>
