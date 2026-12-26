@@ -15,6 +15,10 @@
     f.setAttribute('action', f.getAttribute('action') + window.location.hash);
   });
 
+  Array.prototype.forEach.call(page.querySelectorAll('[data-next-link]'), function (link) {
+    link.setAttribute('href', link.getAttribute('href') + window.location.hash);
+  });
+
   var back = d.getElementById('step-back');
   var next = '';
   try { next = window.sessionStorage.getItem('mm.signin.next') || ''; } catch (e) { /* storage blocked */ }

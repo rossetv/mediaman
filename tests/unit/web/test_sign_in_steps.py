@@ -414,3 +414,24 @@ def test_the_step_page_renders_its_form(conn, app, client, secret_key, query, ex
 
     assert f'action="{expected}"' in page.text
     assert 'name="code"' in page.text
+
+
+@pytest.mark.parametrize(
+    ("address", "button"), [(_SITE, True), ("https://other.example.com", False)]
+)
+def test_an_admins_step_away_from_the_web_address_links_to_it(conn, app, address, button):
+    app.state.templates = with_app_globals(
+        Jinja2Templates(directory=str(Path(mediaman.web.__file__).parent / "templates"))
+    )
+    app.state.templates.env.globals["asset_v"] = lambda path: "1"
+    _site(conn)
+    _person(conn, "amy")
+    _passkey(conn, "amy")
+    there = TestClient(app, base_url=address, follow_redirects=False)
+    _sign_in(there, "amy", "?next=%2Fhistory")
+
+    page = there.get("/login/step").text
+
+    assert ('id="step-pk"' in page) is button
+    assert (f'href="{_SITE}/login?next=/history"' in page) is not button
+    assert "Use a recovery code" in page

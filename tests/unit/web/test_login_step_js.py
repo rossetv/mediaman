@@ -91,3 +91,8 @@ def test_the_second_step_keeps_the_hash_and_the_page_asked_for():
 @pytest.mark.parametrize(("digits", "posted"), [("12345", False), ("123456", True)])
 def test_a_code_is_sent_only_once_it_is_whole(digits, posted):
     assert _run(page="code", digits=digits)["posted"] is posted
+
+
+def test_the_link_to_the_web_address_keeps_the_hash():
+    out = _run(page="passkey", href="https://192.0.2.1/login/step#4821")
+    assert out["links"] == ["https://mm.test/login#4821"]

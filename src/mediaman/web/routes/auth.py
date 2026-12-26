@@ -503,10 +503,14 @@ def _step_page(
 ) -> Response:
     templates = cast(Jinja2Templates, request.app.state.templates)
     kind = "recovery" if recovery else step.kind
+    site = passkey_site(get_db())
     return templates.TemplateResponse(
         request,
         "login_step.html",
         {
+            "site": site,
+            "at_site": site is not None and request.url.hostname == site.rp_id,
+            "next": step.next,
             "kind": kind,
             "two_step": kind == "recovery" and step.kind == "code",
             "error": error,

@@ -39,7 +39,12 @@
       {%- endif %}
       {{ pk.line("Couldn’t reach mediaman. Check your connection and try again.", "ours", id="login-down", hidden=true) }}
 
-      {% if kind == "passkey" %}
+      {% if kind == "passkey" and site and not at_site %}
+      {# A passkey works at one address only, so no button here. #}
+      {% set elsewhere %}Nearly there. Admins sign in with a passkey, and passkeys for mediaman work at <a href="{{ site.origin }}/login{% if next %}?next={{ next|urlencode }}{% endif %}" data-next-link><strong><u>{{ site.rp_id }}</u></strong></a>. Open it there, or use a recovery code.{% endset %}
+      {{ pk.line(elsewhere, "ours") }}
+
+      {% elif kind == "passkey" %}
       {# What shows without script, or without passkeys; login.js swaps in the two hidden parts. #}
       <div data-no-passkey>{{ pk.line("Nearly there. Admins sign in with a passkey, and this browser can’t use one. Try another browser, or use a recovery code.", "ours") }}</div>
       <div data-passkey hidden>{{ pk.line("Nearly there. Admins sign in with a passkey, not a password alone.", "ours") }}</div>
