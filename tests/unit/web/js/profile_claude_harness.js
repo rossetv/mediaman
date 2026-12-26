@@ -14,7 +14,7 @@ const START = Date.UTC(2026, 5, 1, 12);
 const SKEW = 3600e3;
 const ADDRESS = 'https://films.example.com/mcp';
 
-function page({ address = ADDRESS, admin = false, running = false, given = true } = {}) {
+function page({ address = ADDRESS, admin = false, running = false, given = true, hash = '' } = {}) {
   let now = START;
   const iso = (ms) => new Date(ms + SKEW).toISOString();
   const server = { open: running, ends: running ? now + 600e3 : null, connected: null, address };
@@ -72,7 +72,7 @@ function page({ address = ADDRESS, admin = false, running = false, given = true 
   const timers = [];
   class FixedDate extends Date { static now() { return now; } }
   const ctx = vm.createContext({
-    document: doc, MM, window: { MM }, navigator: {},
+    document: doc, MM, window: { MM, location: { hash } }, navigator: {},
     UIFeedback: { toast: (text) => toasts.push(text), error: (text) => toasts.push('error: ' + text) },
     Date: FixedDate,
     setTimeout: (fn) => timers.push(fn),
@@ -183,6 +183,20 @@ const scenarios = {
     await p.press(p.row());
     await p.press(p.$('claude-stop'));
     return { sent: p.sent, toasts: p.toasts, went: p.went, line: p.line() };
+  },
+  // Profile opened by a link to the row, then come back to.
+  async linkedToRow() {
+    const scrolled = [];
+    const out = {};
+    for (const [name, hash] of [['linked', '#account-row-claude'], ['plain', '']]) {
+      const p = page({ hash });
+      p.row().scrollIntoView = () => scrolled.push(name);
+      await p.show('profile');
+      await p.show('profile/password');
+      await p.show('profile');
+      out[name] = { sent: p.sent, focused: p.doc.activeElement === p.row() };
+    }
+    return { scrolled, ...out };
   },
   // Claude connects, and Stop is pressed before the page has asked again.
   async stopAfterConnected() {

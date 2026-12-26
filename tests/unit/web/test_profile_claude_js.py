@@ -30,6 +30,13 @@ def test_a_confirmation_given_up_starts_nothing_and_stays_in_profile() -> None:
     assert out == {"sent": [], "went": [], "toasts": [], "line": DEFAULT_LINE}
 
 
+def test_a_link_to_the_row_scrolls_to_it_once_and_presses_nothing() -> None:
+    out = _run("linkedToRow")
+    assert out["scrolled"] == ["linked"]
+    for way in ("linked", "plain"):
+        assert out[way] == {"sent": [], "focused": False}, way
+
+
 def test_the_views_address_alone_never_starts_the_ten_minutes() -> None:
     out = _run("byAddress")
     for way in ("reload", "link"):

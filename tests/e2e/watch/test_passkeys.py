@@ -424,9 +424,15 @@ def test_a_link_somebody_sends_connects_no_claude(
     page.goto(address)
 
     _heading(page, "Stopped. Nothing was connected.")
-    page.get_by_role("link", name="Profile → Connect Claude").wait_for()
+    link = page.get_by_role("link", name="Profile → Connect Claude")
+    link.wait_for()
     assert page.get_by_role("button", name=re.compile("Allow")).count() == 0
     assert _count(app, "SELECT COUNT(*) FROM mcp_connections") == before
+
+    # A phone's height, at which the row is below the fold.
+    page.set_viewport_size({"width": 390, "height": 600})
+    link.click()
+    expect(page.locator("#account-row-claude")).to_be_in_viewport()
 
 
 # --- a viewer's two-step ---------------------------------------------------------------------

@@ -44,6 +44,8 @@
     var timer = null;
     var seconds = 0;
     var saidFor = {}; // what has been said, by the window it was said of
+    // A link to the row: the pane comes after the page, too late for the browser to scroll to it.
+    var linked = window.location.hash === '#account-row-claude';
 
     function take(data) {
       state = {
@@ -300,6 +302,11 @@
       } else {
         watching = false;
         if (view === 'profile') read();
+      }
+      if (view === 'profile' && linked) {
+        linked = false;
+        // Scrolled to and not focused: a key pressed by chance must not start the ten minutes.
+        row.scrollIntoView({ block: 'center' });
       }
       pressed = false;
     });

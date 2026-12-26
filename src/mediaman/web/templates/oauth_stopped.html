@@ -20,7 +20,7 @@
     {% endif %}
     <p class="err-msg">If somebody sent it to you, close it: it could have let their Claude in as you.</p>
     <div class="err-actions"><a class="btn btn--primary btn--lg" href="/">Open mediaman</a></div>
-    <p class="security-note">{{ "To try again, go to" if why == "over" else "Was it you? Go to" }} <a href="/?you=profile">Profile → Connect Claude</a>{{ "." if why == "over" else ", then try again." }}</p>
+    <p class="security-note">{{ "To try again, go to" if why == "over" else "Was it you? Go to" }} <a href="/?you=profile#account-row-claude">Profile → Connect Claude</a>{{ "." if why == "over" else ", then try again." }}</p>
   </div>
 </div>
 {% endblock %}
