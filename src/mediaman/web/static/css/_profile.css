@@ -170,6 +170,7 @@
 .dev-acts { flex: none; display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
 .dev-edit { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .dev-edit .inp { flex: 1 1 100%; min-width: 0; }
+.dev-edit .inp[aria-invalid="true"] { border-color: var(--danger-text); }
 .dev-edit .btn { flex: 1; }
 .dev-foot { display: flex; flex-direction: column; gap: 8px; }
 .dev-foot .me-msg { margin: 0 4px; }
@@ -247,8 +248,6 @@
 /* The panel lifts red text to a pink for glass; Revoke sits on the group's own fill, so it keeps the
    page's red (the value of --danger-text outside the panel). */
 .yo-apps .btn--danger { --danger-text: var(--danger-text-flat); }
-/* The same dashed box as the app's other empty states, left-aligned to match the rows. */
-.yo-apps__empty { padding: 18px 14px; text-align: left; font-size: calc(14rem / 17); color: var(--t3); background: var(--s1); border: 1px dashed var(--hair); border-radius: var(--r-lg); }
 /* A finger's 44px, reached past the 32px drawn, so the row keeps its look. */
 @media (pointer: coarse) {
   .nt-wait .yo-link { position: relative; }

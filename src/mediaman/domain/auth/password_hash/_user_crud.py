@@ -27,6 +27,7 @@ from mediaman.domain.auth._password_hash_helpers import (
     _sanitise_log_field,
 )
 from mediaman.domain.auth.login_lockout import admin_unlock
+from mediaman.domain.auth.oauth.store import revoke_all_for_user
 from mediaman.domain.avatars import files as avatar_files
 from mediaman.domain.downloads.notifications import release_notifications
 from mediaman.domain.library.scanner.repository.watch_credit import keep_credited_plays
@@ -76,6 +77,7 @@ class UserRecord(TypedDict):
     notify_weekly: bool
     notify_ready: bool
     notify_updates: bool
+    claudes: int
 
 
 def _usernames(conn: sqlite3.Connection) -> list[str]:
@@ -211,7 +213,8 @@ def create_user(
 def list_users(conn: sqlite3.Connection) -> list[UserRecord]:
     rows = conn.execute(
         "SELECT u.id, u.username, u.created_at, u.email, u.role,"
-        f" {WEEKLY_SQL} AS weekly, u.notify_ready, u.notify_updates"
+        f" {WEEKLY_SQL} AS weekly, u.notify_ready, u.notify_updates,"
+        " (SELECT COUNT(*) FROM mcp_connections c WHERE c.user_id = u.id) AS claudes"
         " FROM admin_users u ORDER BY u.id"
     ).fetchall()
     return [
@@ -224,6 +227,7 @@ def list_users(conn: sqlite3.Connection) -> list[UserRecord]:
             "notify_weekly": bool(row["weekly"]),
             "notify_ready": bool(row["notify_ready"]),
             "notify_updates": bool(row["notify_updates"]),
+            "claudes": row["claudes"],
         }
         for row in rows
     ]
@@ -236,6 +240,14 @@ def get_user_role(conn: sqlite3.Connection, username: str) -> str | None:
         return None
     role: str = row["role"]
     return role
+
+
+def get_password_hash(conn: sqlite3.Connection, username: str) -> str | None:
+    """Return *username*'s stored password hash, or ``None`` for an unknown user."""
+    row = conn.execute(
+        "SELECT password_hash FROM admin_users WHERE username = ?", (username,)
+    ).fetchone()
+    return None if row is None else str(row["password_hash"])
 
 
 def is_last_admin(conn: sqlite3.Connection, username: str) -> bool:
@@ -261,13 +273,23 @@ def set_user_role(
     Audit-in-transaction like the other mutations here: a failed ``sec:user.role_changed``
     insert rolls the change back.
 
+    A viewer made an admin loses their Claude connections, their window for a new one, their
+    sign-ins and any half-done one, in the same transaction: those were allowed with less than
+    an admin's powers need. Their paired TVs stay paired.
+
     Raises:
         ValueError: *role* is not ``admin`` / ``viewer``.
         LastAdminError: the change would demote the only remaining admin.
     """
     _check_role(role)
+    ended: list[str] = []
     with conn:
         conn.execute("BEGIN IMMEDIATE")
+        before = conn.execute(
+            "SELECT id, role FROM admin_users WHERE username = ?", (username,)
+        ).fetchone()
+        if before is None:
+            return False
         # The count and the UPDATE share one statement under the write lock, so two
         # admins demoting each other at once cannot both pass.
         cursor = conn.execute(
@@ -276,12 +298,19 @@ def set_user_role(
             (role, username, role),
         )
         if cursor.rowcount == 0:
-            exists = conn.execute(
-                "SELECT 1 FROM admin_users WHERE username = ?", (username,)
-            ).fetchone()
-            if exists is None:
-                return False
             raise LastAdminError(username)  # rolls the with-block back
+        if before["role"] == "viewer" and role == "admin":
+            revoke_all_for_user(conn, before["id"])
+            # Plain deletes: `destroy_all_sessions_for` commits, breaking the one transaction.
+            ended = [
+                row["token_hash"]
+                for row in conn.execute(
+                    "DELETE FROM admin_sessions WHERE username = ? RETURNING token_hash",
+                    (username,),
+                )
+            ]
+            conn.execute("DELETE FROM reauth_tickets WHERE username = ?", (username,))
+            conn.execute("DELETE FROM sign_in_steps WHERE user_id = ?", (before["id"],))
         if audit_actor is not None:
             from mediaman.shared.audit import security_event_or_raise
 
@@ -292,6 +321,9 @@ def set_user_role(
                 ip=audit_ip,
                 detail={"target_username": username, "role": role},
             )
+    # By session, not by user: a paired TV's stream goes on.
+    for token_hash in ended:
+        get_ticket_store().drop_session(token_hash)
     return True
 
 

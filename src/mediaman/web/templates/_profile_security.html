@@ -1,0 +1,63 @@
+{# Security in the Profile pane: passkeys, two-step sign-in and recovery codes. profile-security.js runs it. #}
+{% import "_components.html" as c %}
+{% import "_passkey.html" as pk %}
+  <div class="you-view" data-view="profile/security" data-title="Security">
+    <h2 class="yo-group__head" id="sec-keys-head">Passkeys</h2>
+    <ul class="yo-group dev-list" id="sec-keys" role="list" aria-labelledby="sec-keys-head" tabindex="-1" aria-busy="true">
+      <li class="dev"><span class="dev-ico"></span><div class="me-txt"><div class="dev-skel"></div><div class="dev-skel dev-skel--long"></div></div></li>
+    </ul>
+    <button type="button" class="yo-wide-btn yo-wide-btn--add" id="sec-add" hidden>{{ c.icon("i-plus") }}<span data-add-label></span></button>
+    <p class="yo-note pk-note" id="sec-keys-note" hidden></p>
+
+    <section id="sec-two" hidden>
+      <h2 class="yo-group__head">Two-step sign-in</h2>
+      <div class="yo-group">
+        <div class="yo-row">
+          <span class="yo-row__ico yo-ico--purple">{{ c.icon("i-phone") }}</span>
+          <div class="yo-row__label"><span id="sec-two-lbl">Authenticator app</span><small id="sec-two-sub"></small></div>
+          <button type="button" class="tog" id="sec-two-tog" role="switch" aria-checked="false" aria-labelledby="sec-two-lbl" aria-describedby="sec-two-sub"></button>
+        </div>
+      </div>
+    </section>
+
+    <section id="sec-codes" hidden>
+      <h2 class="yo-group__head">Recovery codes</h2>
+      <div class="yo-group">
+        <div class="yo-row">
+          <span class="yo-row__ico yo-ico--orange pk-ico">{{ c.icon("i-key") }}</span>
+          <div class="yo-row__label"><span id="sec-codes-left"></span><small id="sec-codes-why"></small></div>
+          <button class="yo-mini" type="button" id="account-new-codes" aria-label="Make new recovery codes">Make new ones</button>
+        </div>
+      </div>
+    </section>
+
+    <h2 class="yo-group__head">Signed in</h2>
+    <div class="yo-group">
+      <button type="button" class="yo-row" data-you-go="profile/devices"><span class="yo-row__ico yo-ico--green">{{ c.icon("i-laptop") }}</span><span class="yo-row__label">Devices &amp; TVs</span><span class="yo-row__value" id="sec-devices"></span>{{ c.icon("i-chevron-right", "yo-row__chev") }}</button>
+    </div>
+  </div>
+
+  <div class="you-view" data-view="profile/security/two-step" data-title="Authenticator app">
+    <form class="yo-form" id="sec-two-form" novalidate hidden>
+      <ol class="pk-steps">
+        <li>
+          <span class="only-laptop"><span><b>Scan this</b> with an authenticator app on your phone.<span class="pk-qr" id="sec-qr"></span></span></span>
+          <span class="only-phone"><span><b>Add mediaman</b> to your authenticator app.<br><a class="btn btn--secondary" id="sec-open-app">Open my app</a></span></span>
+          <div class="pk-copy"><code id="sec-key"></code><button type="button" class="btn btn--ghost btn--sm" id="sec-key-copy">Copy</button></div>
+        </li>
+        <li><b>Type the six digits</b> it shows.
+          {{ pk.code_boxes(id="sec-code", name="code") }}
+          <p class="pk-said" id="sec-said" role="alert" hidden></p>
+        </li>
+      </ol>
+      <div class="yo-foot"><button type="submit" class="btn btn--primary" id="sec-turn-on">Turn on</button></div>
+    </form>
+  </div>
+
+  <div class="you-view" data-view="profile/security/codes" data-title="Recovery codes">
+    <div class="yo-form" id="sec-new-codes" hidden>
+      <p class="yo-note" id="sec-new-codes-note"></p>
+      {{ pk.recovery_codes(id="sec-codes-list") }}
+      <div class="yo-foot"><button type="button" class="btn btn--primary" id="sec-codes-done">I’ve saved them</button></div>
+    </div>
+  </div>

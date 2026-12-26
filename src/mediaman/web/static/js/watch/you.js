@@ -40,6 +40,7 @@
 
   var PATHS = ['profile', 'profile/picture', 'profile/password', 'profile/plex', 'profile/devices',
     'profile/notifications', 'profile/audio', 'profile/subtitles', 'profile/subtitles/language', 'profile/taste',
+    'profile/security', 'profile/security/two-step', 'profile/security/codes', 'profile/claude',
     'history', 'settings', 'settings/overview', 'settings/general', 'settings/libraries', 'settings/cleanup',
     'settings/integrations', 'settings/tvs', 'settings/users',
     'settings/downloading', 'settings/files',
@@ -138,6 +139,8 @@
   /* Beside the list, a section's views go back by their own button and the pane's Back still leaves. */
   function parent(p) {
     if (p === 'profile') return null;
+    // Devices & TVs is a row of Security too.
+    if (p === 'profile/devices' && cameFrom[entryId()] === 'profile/security') return 'profile/security';
     if (group(p) === 'profile') return p.split('/').slice(0, -1).join('/');
     return section(p) && !wide() ? above(p) || 'settings' : 'profile';
   }

@@ -81,11 +81,11 @@ def test_a_session_not_remembered_ends_at_a_day_however_used(conn, clock):
     assert _use(conn, token) is None
 
 
-def test_a_remembered_session_lasts_thirty_days_from_its_last_use(conn, clock):
+def test_a_remembered_session_lasts_fourteen_days_from_its_last_use(conn, clock):
     token = _remembered(conn)
-    clock(days=29)
+    clock(days=13)
     assert _use(conn, token) == "alice"
-    clock(days=30, seconds=1)
+    clock(days=14, seconds=1)
     assert _use(conn, token) is None
 
 
@@ -288,7 +288,7 @@ def test_the_sweep_takes_sessions_idle_past_their_window(conn, clock):
     assert sweep() == [1, 0]
     clock(seconds=1)
     assert sweep() == [1]
-    clock(days=29)
+    clock(days=13)
     assert sweep() == []
 
 
@@ -297,7 +297,7 @@ def test_the_devices_list_leaves_out_sessions_idle_past_their_window(conn, clock
     create_session(conn, "alice", user_agent=_SAFARI, client_ip=_HOME)
     clock(hours=24, seconds=1)
     assert [s["remembered"] for s in list_sessions_for(conn, "alice")] == [True]
-    clock(days=29)
+    clock(days=13)
     assert list_sessions_for(conn, "alice") == []
 
 
@@ -317,7 +317,7 @@ def _left_idle(conn, *, remember: bool, idle: timedelta) -> str:
 def test_a_stream_counts_a_session_idle_past_its_window_as_ended(conn):
     from mediaman.web.routes.watch.stream_api import session_lasts
 
-    assert session_lasts(conn, _left_idle(conn, remember=True, idle=timedelta(days=29)))
+    assert session_lasts(conn, _left_idle(conn, remember=True, idle=timedelta(days=13)))
     conn.execute("DELETE FROM admin_sessions")
     assert not session_lasts(conn, _left_idle(conn, remember=False, idle=timedelta(hours=25)))
 
@@ -329,6 +329,6 @@ def test_a_cast_counts_a_session_idle_past_its_window_as_ended(conn):
     def holds(session_hash):
         return _session_holds(conn, Ticket("s", "alice", session_hash, expires=0.0))
 
-    assert holds(_left_idle(conn, remember=True, idle=timedelta(days=29)))
+    assert holds(_left_idle(conn, remember=True, idle=timedelta(days=13)))
     conn.execute("DELETE FROM admin_sessions")
-    assert not holds(_left_idle(conn, remember=True, idle=timedelta(days=31)))
+    assert not holds(_left_idle(conn, remember=True, idle=timedelta(days=15)))

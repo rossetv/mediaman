@@ -36,6 +36,53 @@ class TestSecurityFilter:
             assert item["action"].startswith("sec:")
             assert item["is_security"] is True
 
+    def test_the_sign_ins_and_people_filters_hold_what_guards_an_account(
+        self, app_factory, authed_client, conn
+    ):
+        app = app_factory(history_router, conn=conn)
+        client = authed_client(app, conn)
+        sign_ins = {
+            "login.code_failed",
+            "reauth.passkey",
+            "passkey.added",
+            "passkey.removed",
+            "two_step.on",
+            "two_step.off",
+            "codes.made",
+            "mcp.window_opened",
+            "mcp.connected",
+            "mcp.refused",
+        }
+        for event in sign_ins | {"user.sign_in_reset"}:
+            security_event(conn, event=event, actor="admin")
+
+        def listed(group: str) -> dict[str, str]:
+            items = client.get(f"/api/history?action={group}").json()["items"]
+            return {i["action"].removeprefix("sec:"): i["line_title"] for i in items}
+
+        assert set(listed("sign_ins")) == sign_ins
+        assert set(listed("people")) == {"user.sign_in_reset"}
+        # each has words of its own, not its code name
+        assert not [e for e, words in (listed("sign_ins") | listed("people")).items() if e in words]
+
+    def test_what_the_server_s_command_did_is_no_account_s_and_names_whom_it_was_for(
+        self, app_factory, authed_client, conn
+    ):
+        app = app_factory(history_router, conn=conn)
+        client = authed_client(app, conn)
+        security_event(
+            conn, event="user.sign_in_reset", actor="cli", detail={"target_username": "bob"}
+        )
+        security_event(conn, event="settings.write", actor="cli", detail={"keys": ["base_url"]})
+
+        items = client.get("/api/history").json()["items"]
+
+        assert [i["who"]["kind"] for i in items] == ["system", "system"]
+        assert items[1]["summary"] == "bob"
+        for item in items:
+            who = next(f for f in item["fields"] if f["key"] == "who")
+            assert who["value"] == "The command line"
+
     def test_default_history_includes_security_rows(self, app_factory, authed_client, conn):
         """The unfiltered /api/history must surface security rows too —
         an operator paging through history shouldn't have to know about

@@ -132,25 +132,22 @@ class PairingCodes:
         self._prune()
         return None if key in self._claimed else self._open.get(key)
 
-    def open_for(self, code: str, *, near: bool) -> Needed | int | None:
-        """What a phone that opened the code is told: the number is needed, or else how long the
-        code still works; None where there is no such code. A needed number is made here."""
+    def open_for(self, code: str) -> Needed | None:
+        """What a phone that opened the code is told: the number is needed; None where there is
+        no such code. The number is made here."""
         with self._lock:
             key = self._hash(code)
             asked = self._unclaimed(key)
             if asked is None:
                 return None
-            if self._make_number(key, near=near) is None:
-                return self._left(asked)
+            self._make_number(key)
             return Needed(self._left(asked))
 
-    def claim(
-        self, code: str, *, match: str | None, near: bool
-    ) -> Asked | Needed | WrongNumber | None:
+    def claim(self, code: str, *, match: str | None) -> Asked | Needed | WrongNumber | None:
         """As ``look``, for one alone, until ``end`` or ``release``; to its TV it stays open.
 
-        Away from the TV's network, or once the code has a number, *match* must be that number;
-        any other ends the code. Checked and ended in one step, so a code has one try.
+        *match* must be the number the TV shows; any other ends the code. Checked and ended in
+        one step, so a code has one try.
         """
         with self._lock:
             key = self._hash(code)
@@ -158,15 +155,14 @@ class PairingCodes:
             if asked is None:
                 return None
             number = self._numbers.get(key)
-            if number is not None or not near:
-                if match is None:
-                    self._make_number(key, near=near)
-                    return Needed(self._left(asked))
-                if number is None or not secrets.compare_digest(
-                    match.encode(errors="replace"), number.encode()
-                ):
-                    self._end_from_phone(key, asked, "wrong")
-                    return WrongNumber()
+            if match is None:
+                self._make_number(key)
+                return Needed(self._left(asked))
+            if number is None or not secrets.compare_digest(
+                match.encode(errors="replace"), number.encode()
+            ):
+                self._end_from_phone(key, asked, "wrong")
+                return WrongNumber()
             self._claimed.add(key)
             return asked
 
@@ -181,7 +177,7 @@ class PairingCodes:
             return True
 
     def number_of(self, token_hash: str) -> str | None:
-        """The number the TV that holds the token is to show, where its code has one."""
+        """The number the TV that holds the token is to show, once a phone asked for it."""
         with self._lock:
             self._prune()
             for key, asked in self._open.items():
@@ -196,10 +192,9 @@ class PairingCodes:
             ended = self._ended.get(token_hash)
         return None if ended is None else ended[0]
 
-    def _make_number(self, key: str, *, near: bool) -> str | None:
-        if not near and key not in self._numbers:
+    def _make_number(self, key: str) -> None:
+        if key not in self._numbers:
             self._numbers[key] = str(10 + secrets.randbelow(90))
-        return self._numbers.get(key)
 
     def _left(self, asked: Asked) -> int:
         return max(1, math.ceil(asked.expires - self._clock()))

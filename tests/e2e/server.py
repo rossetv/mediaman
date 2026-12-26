@@ -18,6 +18,7 @@ import socket
 import sys
 import threading
 import traceback
+from collections.abc import Callable
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -36,7 +37,6 @@ FAKE_HOSTS = {
 # trust it as a proxy and each browser names its address. Public ones: no other kind counts.
 TRUSTED_PEER = "127.0.0.1"
 AT_HOME = {"X-Forwarded-For": "1.1.1.1"}
-ELSEWHERE = {"X-Forwarded-For": "9.9.9.9"}
 MOVIES = 40
 SHOWS = 24
 # Plex's own copies are this big; its photo transcoder answers at the size it is asked for.
@@ -48,6 +48,26 @@ _escaped_lock = threading.Lock()
 _serving: dict[int, str] = {}
 # Frames of the app's own code named in an escape, the newest first.
 _STACK_FRAMES = 10
+
+
+def polled_number(http: Any, url: str, token: str) -> str:
+    """The number the TV holding *token* shows, where no page of its own is there to read it."""
+    polled = http.post(f"{url}/api/tv/device/poll", data={}, headers={"X-TV-Token": token})
+    number: str = polled.json()["match"]
+    return number
+
+
+def pair_tv(
+    http: Any, url: str, code: str, headers: dict[str, str], number: Callable[[], str]
+) -> Any:
+    """Pair as a phone does: ask about the TV's *code*, then give the *number* it shows."""
+    opened = http.post(f"{url}/api/tvs/pair/open", data={"code": code}, headers=headers)
+    assert opened.status == 200, opened.text()
+    paired = http.post(
+        f"{url}/api/tvs/pair", data={"code": code, "match": number()}, headers=headers
+    )
+    assert paired.status == 200, paired.text()
+    return paired
 
 
 class ServingMarker:

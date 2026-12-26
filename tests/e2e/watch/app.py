@@ -12,11 +12,12 @@ import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
-from tests.e2e.watch import states
+from tests.e2e.watch import states, states_sign_in
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -31,6 +32,15 @@ class WatchApp:
     data: Path
     #: name: {"role", "password", "token"}
     people: dict[str, dict[str, str]]
+
+    @property
+    def site(self) -> str:
+        """The app by the name its ``sign_in_*`` states have it, where passkeys work."""
+        return self.url.replace("127.0.0.1", states_sign_in.RP_ID)
+
+    def later(self, minutes: int = 0) -> datetime:
+        """Move the app's clock on by *minutes*; what it then reads."""
+        return datetime.fromisoformat(self._call("/_watch/later", minutes=minutes)["now"])
 
     def token(self, who: str) -> str:
         return self.people[who]["token"]

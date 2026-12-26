@@ -14,4 +14,10 @@ const window = {
 };
 require('./fake_reach')(window);
 vm.runInNewContext(fs.readFileSync(file, 'utf8'), Object.assign(window, { window, console }));
+/* A refusal for want of a proof opens the dialog, which the person here gives up. */
+window.MM.reauth = {
+  running: () => false,
+  refused: (err) => err.data.reauth_required === true,
+  confirm: () => Promise.reject(new window.MM.api.APIError('reauth_cancelled', 'Cancelled', 0)),
+};
 window.MM.api.post('/api/x', {}).catch((err) => process.stdout.write(JSON.stringify(window.MM.api.messageOf(err, 'FALLBACK'))));

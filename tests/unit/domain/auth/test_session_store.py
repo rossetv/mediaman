@@ -14,14 +14,24 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.auth.password_hash import (
+    _change_password,
+    change_password,
+    create_user,
+    verify_password,
+)
 from mediaman.domain.auth.session_store import (
+    SessionEnded,
     _client_fingerprint,
     _hash_token,
+    carried,
     create_session,
     destroy_all_sessions_for,
     destroy_session,
+    device_word,
     list_sessions_for,
+    set_session_passkey,
+    stage_of,
     validate_session,
 )
 from mediaman.platform.db import init_db
@@ -1200,3 +1210,69 @@ class TestDestroyAllSessionsTransactions:
 
         assert not conn.in_transaction
         assert self._seen_elsewhere(db_path, "admin_sessions") == 0
+
+
+class TestStage:
+    def test_a_session_is_full_unless_it_is_made_for_enrolling(self, conn):
+        assert stage_of(conn, create_session(conn, "alice")) == "full"
+        assert stage_of(conn, create_session(conn, "alice", stage="enrol")) == "enrol"
+        assert stage_of(conn, "0" * 64) is None
+
+    def test_a_replacement_takes_over_the_stage_the_passkey_and_the_short_end(self, conn):
+        token = create_session(conn, "alice", stage="enrol", ttl_seconds=3600)
+        set_session_passkey(conn, token, 7)
+        row = conn.execute("SELECT expires_at FROM admin_sessions").fetchone()
+
+        assert carried(conn, token) == (
+            datetime.fromisoformat(row["expires_at"]),
+            False,
+            "enrol",
+            7,
+        )
+
+    def test_a_replacement_of_an_unremembered_session_gets_a_fresh_end(self, conn):
+        assert carried(conn, create_session(conn, "alice")) == (None, False, "full", None)
+
+
+class TestEndedSignIn:
+    def test_there_is_nothing_to_carry_on(self, conn):
+        assert carried(conn, "0" * 64) is None
+
+    def test_no_session_takes_its_place(self, conn):
+        with pytest.raises(SessionEnded):
+            create_session(conn, "alice", replaces="0" * 64)
+
+        assert conn.execute("SELECT COUNT(*) FROM admin_sessions").fetchone()[0] == 0
+
+    def test_ending_after_the_old_password_is_checked_leaves_it_unchanged(self, conn, monkeypatch):
+        token = create_session(conn, "alice")
+        check = _change_password._authorise_password_change
+
+        def check_then_end(*args, **kwargs):
+            found = check(*args, **kwargs)
+            destroy_session(conn, token)
+            return found
+
+        monkeypatch.setattr(_change_password, "_authorise_password_change", check_then_end)
+
+        with pytest.raises(SessionEnded):
+            change_password(conn, "alice", "pass", "Harbour-glass-27", session_token=token)
+
+        assert verify_password(conn, "alice", "pass")
+
+
+@pytest.mark.parametrize(
+    ("user_agent", "word"),
+    [
+        ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) Safari/604.1", "iPhone"),
+        ("Mozilla/5.0 (iPad; CPU OS 18_1 like Mac OS X) Safari/604.1", "iPad"),
+        ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605.1.15", "Mac"),
+        ("Mozilla/5.0 (Linux; Android 14; K) Chrome/125.0 Mobile Safari/537.36", "phone"),
+        ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0", "computer"),
+        ("Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) Chrome/131.0", "computer"),
+        ("Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Firefox/133.0", "computer"),
+        ("", "device"),
+    ],
+)
+def test_the_device_is_named_by_one_word(user_agent, word):
+    assert device_word(user_agent) == word

@@ -35,7 +35,7 @@ def test_a_pasted_api_address_is_added_as_its_parts_under_a_name_of_its_own(seen
         ],
         ["GET", "/api/engine/downloading"],
     ]
-    assert add["asked"] == ["Add this indexer?"]
+    assert add["asked"] == ["add this indexer"]
     assert add["result"] == {
         "id": 4,
         "field": None,
@@ -96,7 +96,7 @@ def test_nzbget_is_added_or_changed_and_the_wrong_input_named(seen) -> None:
         {"url": "http://other.test:6789", "enabled": True},
     ]
     assert client["moved"]["field"] == "url"
-    assert client["asked"] == ["Change where NZBGet is?"]
+    assert client["asked"] == ["change where NZBGet is"]
 
 
 def test_what_cannot_be_right_is_said_without_sending_it(seen) -> None:

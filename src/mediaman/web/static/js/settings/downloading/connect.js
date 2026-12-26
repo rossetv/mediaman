@@ -37,7 +37,6 @@
   var API = '/api/engine/downloading';
   var INDEXERS = '/api/engine/indexers';
   var CLIENTS = '/api/engine/clients';
-  var KEYS_WHY = 'Your password makes sure nobody else can send your keys somewhere else.';
   var UNCHECKED = 'Saved, but not checked. ';
   var NO_ANSWER = 'mediaman didn’t answer.';
   // The server's names for fields, where they differ, and what its refusal calls them.
@@ -201,13 +200,13 @@
     Object.assign(body, typed.more);
 
     var write = null;
-    var words = { title: 'Change where NZBGet is?', descText: KEYS_WHY };
+    var words = { what: 'change where NZBGet is' };
     if (!client) {
       write = function () { return MM.api.post(CLIENTS, Object.assign({ name: 'NZBGet' }, body)); };
-      words = { title: 'Connect NZBGet?', descText: 'Your password makes sure nobody else can redirect your downloads.' };
+      words = { what: 'connect NZBGet' };
     } else if (Object.keys(body).length) {
       write = function () { return MM.api.put(CLIENTS + '/' + client.id, body); };
-      if (body.password && !body.url) words.title = 'Save the new password?';
+      if (body.password && !body.url) words.what = 'save the new password';
     }
     return save(write, { what: 'nzbget', id: client && client.id }, words, data).then(function (result) {
       // The server's field names are the same as the inputs' here.
@@ -242,11 +241,11 @@
     Object.assign(body, typed.more);
 
     var write = null;
-    var words = { title: 'Change how ' + (saved.name || 'this indexer') + ' is reached?', descText: KEYS_WHY };
+    var words = { what: 'change how ' + (saved.name || 'this indexer') + ' is reached' };
     if (adding) {
       if (!body.name) body.name = nameOf(address, rows.map(function (i) { return i.name; }));
       write = function () { return MM.api.post(INDEXERS, body); };
-      words = { title: 'Add this indexer?', descText: 'Your password makes sure nobody else can add one.' };
+      words = { what: 'add this indexer' };
     } else if (Object.keys(body).length) {
       var name = row && body.base_url && !body.name ? renamed(row, body.base_url, rows) : null;
       if (name) body.name = name;

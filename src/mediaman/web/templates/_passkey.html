@@ -1,0 +1,25 @@
+{# The parts the passkey and code screens share (css/_passkey.css, js/passkey-parts.js). #}
+{% from "_components.html" import icon %}
+
+{# A sign-in button with the passkey's icon. busy is what it says under data-busy, on itself or on its form. #}
+{% macro passkey_button(label, id="", busy="", type="button") -%}
+<button class="login-btn" type="{{ type }}"{% if id %} id="{{ id }}"{% endif %}><span class="btn-label">{{ icon("i-passkey") }}{{ label }}</span>{% if busy %}<span class="btn-busy" aria-hidden="true"><span class="btn-spinner"></span>{{ busy }}</span>{% endif %}</button>
+{%- endmacro %}
+
+{# The six digits of an authenticator app, posted as one field. bad and off are how a refusal left them. #}
+{% macro code_boxes(id="code", name="code", bad=false, off=false) -%}
+<div class="pk-code{% if bad %} is-bad{% endif %}{% if off %} is-off{% endif %}" id="{{ id }}-boxes"><i></i><i></i><i></i><i></i><i></i><i></i><input id="{{ id }}" name="{{ name }}" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="The six digits"{% if bad %} aria-invalid="true"{% endif %}{% if off %} disabled{% endif %}></div>
+{%- endmacro %}
+
+{# Filled and wired by MM.codes.show on the div. #}
+{% macro recovery_codes(id="codes") -%}
+<div id="{{ id }}">
+  <ul class="pk-codes" aria-label="Recovery codes"></ul>
+  <div class="pk-two"><button type="button" class="btn btn--secondary" data-codes-copy>Copy</button><button type="button" class="btn btn--secondary" data-codes-save>Download</button></div>
+</div>
+{%- endmacro %}
+
+{# A line that says what went wrong. kind: "wrong" (something typed), "ours" (nobody's fault) or "wait". #}
+{% macro line(text, kind="wrong", id="", hidden=false) -%}
+<div class="login-msg{% if kind != "wrong" %} is-wait{% endif %}"{% if id %} id="{{ id }}"{% endif %} role="alert"{% if hidden %} hidden{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="{% if kind == "wait" %}M12 7v5l3.2 2{% else %}M12 7.5v5.5M12 16.4v.1{% endif %}"/></svg><span>{{ text }}</span></div>
+{%- endmacro %}

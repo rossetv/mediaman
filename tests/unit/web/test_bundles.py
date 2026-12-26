@@ -36,7 +36,6 @@ _SIGNED_IN = {
     "js/downloading.js",
     "css/_dl_panel.css",
     "css/_dl_copies.css",
-    "js/core/later.js",
     "js/core/reauth.js",
     "js/downloads/say.js",
     "js/downloads/move.js",
@@ -191,6 +190,18 @@ def test_a_signed_in_page_loads_the_remote_with_its_markup_in_the_order_it_ran(p
     assert [f for f in files if f in order] == order
     assert files.index("css/_play_on.css") < files.index("css/_utilities.css")
     assert files.index("js/broken-poster.js") < files.index("js/watch/another-copy.js")
+
+
+@pytest.mark.parametrize(("path", "signed_in"), [("/login", False), ("/", True)])
+def test_the_passkey_parts_are_on_both_sides_of_signing_in(page, path, signed_in):
+    files = loaded_files(page(path, signed_in).text)
+    # Its rules win over the sheets whose buttons and rows they change.
+    for earlier in ("css/_login.css", "css/_buttons.css", "css/_oauth.css"):
+        assert files.index(earlier) < files.index("css/_passkey.css")
+    if signed_in:
+        assert files.index("css/_profile.css") < files.index("css/_passkey.css")
+        assert files.index("js/core/passkey.js") < files.index("js/core/reauth.js")
+    assert "js/core/passkey.js" in files
 
 
 @pytest.mark.parametrize(("path", "signed_in"), [("/login", False), ("/", True), ("/tv", False)])

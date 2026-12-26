@@ -9,13 +9,21 @@ from fastapi.responses import JSONResponse
 
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth.middleware import get_current_user
-from mediaman.domain.auth.password_hash import change_password
+from mediaman.domain.auth.password_hash import change_password, get_user_role
 from mediaman.domain.auth.password_hash._change_password import (
     ChangeLock,
     change_lock,
     is_same_password,
 )
-from mediaman.domain.auth.session_store import create_session, list_sessions_for, remembered_until
+from mediaman.domain.auth.reauth import carry_passkey_ticket, read_passkey_ticket
+from mediaman.domain.auth.session_store import (
+    SessionEnded,
+    carried,
+    create_session,
+    destroy_session,
+    list_sessions_for,
+)
+from mediaman.domain.auth.sign_in_policy import still_holds
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import get_client_ip
 from mediaman.shared.audit import security_event
@@ -70,6 +78,13 @@ def _others_signed_in(conn: sqlite3.Connection, username: str, token: str | None
         and (ends := parse_iso_strict_utc(session["expires_at"])) is not None
         and ends > now
         for session in list_sessions_for(conn, username, current_token=token)
+    )
+
+
+def signed_out_answer() -> JSONResponse:
+    """The answer to a request whose session ended while it was served: sign in again."""
+    return respond_err(
+        "not_authenticated", status=401, message="Your session has ended. Sign in again."
     )
 
 
@@ -133,18 +148,28 @@ def api_change_password(
     client_ip = request_ip
     # Read first: the change ends them.
     signed_out = _others_signed_in(conn, username, session_token)
-    ends = remembered_until(conn, session_token)
+    # Before the session is read: a promotion made earlier than this has ended it.
+    was_viewer = get_user_role(conn, username) == "viewer"
+    kept = carried(conn, session_token)
+    if kept is None:
+        return signed_out_answer()
+    ticket = read_passkey_ticket(conn, session_token, username)
     paired = tvs.owned(conn, username)
     unpaired = [tv.name for tv in paired]
-    if change_password(
-        conn,
-        username,
-        old_password,
-        new_password,
-        audit_actor=username,
-        audit_ip=client_ip,
-        audit_event="password.changed",
-    ):
+    try:
+        changed = change_password(
+            conn,
+            username,
+            old_password,
+            new_password,
+            audit_actor=username,
+            audit_ip=client_ip,
+            audit_event="password.changed",
+            session_token=session_token,
+        )
+    except SessionEnded:
+        return signed_out_answer()
+    if changed:
         end_plays_of(username, unpaired=paired)
         # Create a new session since the old ones were invalidated.
         new_token = create_session(
@@ -152,9 +177,21 @@ def api_change_password(
             username,
             user_agent=request.headers.get("user-agent", ""),
             client_ip=client_ip,
-            remember=ends is not None,
-            ends_at=ends,
+            remember=kept.remember,
+            ends_at=kept.ends_at,
+            stage=kept.stage,
+            passkey_id=kept.passkey_id,
         )
+        if not still_holds(conn, username, passkey_id=kept.passkey_id, was_viewer=was_viewer):
+            destroy_session(conn, new_token, ip=client_ip)
+            return respond_ok(
+                {
+                    "message": "Password changed. Sign in again with your new password.",
+                    "signed_out": signed_out,
+                    "unpaired": unpaired,
+                }
+            )
+        carry_passkey_ticket(conn, new_token, ticket)
         carry_attempt(session_token, new_token)
         response = respond_ok(
             {
@@ -163,7 +200,8 @@ def api_change_password(
                 "unpaired": unpaired,
             }
         )
-        set_session_cookie(response, new_token, secure=is_request_secure(), ends_at=ends)
+        cookie_ends = kept.ends_at if kept.remember else None
+        set_session_cookie(response, new_token, secure=is_request_secure(), ends_at=cookie_ends)
         return response
     logger.warning(
         "password.change_rejected user=%s reason=wrong_old_password", _sanitise_log_field(username)

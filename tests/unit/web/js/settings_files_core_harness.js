@@ -1,4 +1,4 @@
-// Runs Quality & Files' core (its draft, save bar and late sending) with the real fetch wrapper
+// Runs Quality & Files' core (its draft and save bar) with the real fetch wrapper
 // against the small fake DOM and prints one scenario's outcome as JSON.
 // Usage: node settings_files_core_harness.js <scenario>
 'use strict';
@@ -19,7 +19,6 @@ const answer = (more) => ({ ok: true, trial: false, profiles: [rules(7)], librar
 
 const READ = 'GET /api/engine/quality-files';
 const SAVE = 'POST /api/engine/quality-files';
-const DELETE = 'DELETE /api/engine/roots/7';
 
 async function page(answers = {}) {
   const doc = makeDocument();
@@ -31,7 +30,6 @@ async function page(answers = {}) {
   const sent = [];
   const timers = [];
   const toasts = [];
-  const leaving = new Map(); // each watched toast's observer
   const all = { [READ]: answer(), 'GET /api/engine/libraries': { libraries: [], plex_available: true }, ...answers };
   const ctx = {
     document: doc, console, URL, URLSearchParams,
@@ -41,11 +39,6 @@ async function page(answers = {}) {
     setTimeout: (fn) => timers.push(fn), clearTimeout() {},
     matchMedia: () => ({ matches: false }),
     requestAnimationFrame: (fn) => fn(),
-    MutationObserver: class {
-      constructor(fn) { this.fn = fn; }
-      observe(node) { leaving.set(node, this.fn); }
-      disconnect() {}
-    },
     fetch: (url, opts) => {
       const call = { method: opts.method, url, keepalive: !!opts.keepalive };
       if (opts.body) call.body = JSON.parse(opts.body);
@@ -64,7 +57,6 @@ async function page(answers = {}) {
       },
       success(message) { toasts.push({ message }); },
       error(message) { toasts.push({ message }); },
-      dismiss(node) { node.classList.add('is-leaving'); },
     },
   };
   ctx.window = ctx;
@@ -73,11 +65,11 @@ async function page(answers = {}) {
   vm.createContext(ctx);
   require('./fake_reach')(ctx);
   vm.runInContext(fs.readFileSync(path.join(JS, 'core', 'api.js'), 'utf8'), ctx);
-  ctx.MM.reauth = { run: (fn) => fn() };
+  ctx.MM.reauth = { running: () => true, run: (fn) => fn() };
   ctx.MM.you = { go() {}, up() {}, retitle() {} };
   ctx.MM.settings = {};
   // What files/core.js is built on, where it is a file of its own.
-  ['core/dom.js', 'core/later.js', 'settings/views.js', 'settings/files/core.js'].map((f) => path.join(JS, f)).filter((f) => fs.existsSync(f))
+  ['core/dom.js', 'settings/views.js', 'settings/files/core.js'].map((f) => path.join(JS, f)).filter((f) => fs.existsSync(f))
     .forEach((f) => vm.runInContext(fs.readFileSync(f, 'utf8'), ctx));
   const F = ctx.MM.settings.files;
   F.register('home', { title: () => '', draw() {} });
@@ -94,13 +86,7 @@ async function page(answers = {}) {
       bar.querySelector('[data-save]').textContent],
     up: () => bar.classList.contains('on') && !bar.classList.contains('is-saved'),
     press: async () => { click(doc, bar.querySelector('[data-save]')); await settle(); },
-    // The toast's time is up.
-    go: async (i) => { toasts[i].node.classList.add('is-leaving'); leaving.get(toasts[i].node)(); await settle(); },
-    pagehide: async () => { (ctx.listeners.pagehide || []).forEach((fn) => fn({})); await settle(); },
-    paneHidden: async () => { (doc.listeners['mm:you-hidden'] || []).forEach((fn) => fn({ detail: { group: 'settings' } })); await settle(); },
     tick: async () => { timers.splice(0).forEach((fn) => fn()); await settle(); },
-    // The tab put behind another, or brought back.
-    tab: async (state) => { doc.visibilityState = state; (doc.listeners.visibilitychange || []).forEach((fn) => fn({})); await settle(); },
   };
 }
 
@@ -280,58 +266,6 @@ const scenarios = {
     return { up: p.up(), unsaved: p.F.isDirty(), said: p.toasts.map((t) => t.message) };
   },
 
-  async late() {
-    const p = await page({ [DELETE]: { ok: true } });
-    const request = { method: 'DELETE', url: '/api/engine/roots/7' };
-    const deletes = () => p.sent.filter((c) => c.method === 'DELETE').map((c) => c.keepalive);
-    const out = {};
-    let undone = 0;
-    let got = 'waiting';
-    p.F.later('Deleted', request, () => { undone++; }).then((data) => { got = data; });
-    p.toasts[0].undo();
-    await p.go(0);
-    await p.pagehide();
-    out.undo = { undone, got, sent: deletes() };
-    p.F.later('Deleted', request, () => {}).then((data) => { got = data; });
-    out.whileOffered = deletes();
-    await p.go(1);
-    out.toastGone = { sent: deletes(), got: copy(got) };
-    p.F.later('Deleted', request, () => {});
-    await p.pagehide();
-    await p.go(2);
-    out.leaving = { sent: deletes(), dismissed: p.toasts[2].node.classList.contains('is-leaving') };
-    return out;
-  },
-
-  async tabHidden() {
-    const p = await page({ [DELETE]: { ok: true } });
-    const sent = () => p.sent.filter((c) => c.method === 'DELETE').map((c) => c.keepalive);
-    p.F.later('Deleted', { method: 'DELETE', url: '/api/engine/roots/7' }, () => {});
-    await p.tab('visible');
-    const shown = sent();
-    await p.tab('hidden');
-    const hidden = sent();
-    const gone = p.toasts[0].node.classList.contains('is-leaving');
-    await p.tab('hidden');
-    await p.pagehide();
-    await p.go(0);
-    return { shown, hidden, gone, after: sent() };
-  },
-
-  async twoAtOnce() {
-    const p = await page({ 'POST /first': { ok: true }, 'POST /second': { ok: true }, 'POST /third': { ok: true } });
-    const late = (name) => p.F.later(name, { method: 'POST', url: '/' + name, body: { name } }, () => {});
-    const sent = () => p.sent.filter((c) => c.method === 'POST').map((c) => [c.url, c.keepalive, c.body.name]);
-    late('first');
-    late('second');
-    await p.pagehide();
-    await p.pagehide();
-    await p.go(0);
-    const left = sent();
-    late('third');
-    await p.paneHidden();
-    return { left, hidden: sent().slice(left.length) };
-  },
 };
 
 scenarios[process.argv[2]]().then((out) => { process.stdout.write(JSON.stringify(out)); });

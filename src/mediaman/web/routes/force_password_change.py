@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from datetime import datetime
 from typing import NamedTuple, cast
 
 from fastapi import APIRouter, Form, Query, Request
@@ -21,11 +20,13 @@ from starlette.responses import Response
 
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth.middleware import LANDING_PATH, resolve_page_session
-from mediaman.domain.auth.password_hash import change_password
+from mediaman.domain.auth.password_hash import change_password, get_user_role
 from mediaman.domain.auth.password_hash._change_password import change_lock, is_same_password
 from mediaman.domain.auth.password_policy import password_issues, policy_summary
+from mediaman.domain.auth.reauth import carry_passkey_ticket, read_passkey_ticket
 from mediaman.domain.auth.return_path import safe_return_path
-from mediaman.domain.auth.session_store import remembered_until
+from mediaman.domain.auth.session_store import Carried, SessionEnded, carried, destroy_session
+from mediaman.domain.auth.sign_in_policy import still_holds
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
 from mediaman.shared.audit import security_event
 from mediaman.web.cookies import is_request_secure, read_session_token, set_session_cookie
@@ -131,13 +132,13 @@ def _rotate_and_reissue(
     new_password: str,
     client_ip: str,
     request: Request,
-    ends: datetime | None,
+    kept: Carried,
 ) -> str | None:
     """Rotate the credential via bcrypt and mint a fresh session.
 
     Returns the new session token, or None when the old password was wrong (audited here).
     change_password invalidates every session for the user, so a fresh one is minted to keep
-    the admin logged in.
+    the admin logged in. Raises `SessionEnded` when the asking session has ended.
     """
     # Read first: the change unpairs them.
     paired = tvs.owned(conn, username)
@@ -149,6 +150,7 @@ def _rotate_and_reissue(
         audit_actor=username,
         audit_ip=client_ip,
         audit_event="password.force_changed",
+        session_token=read_session_token(request),
     )
 
     if not ok:
@@ -176,9 +178,15 @@ def _rotate_and_reissue(
         username,
         user_agent=request.headers.get("user-agent", ""),
         client_ip=client_ip,
-        remember=ends is not None,
-        ends_at=ends,
+        remember=kept.remember,
+        ends_at=kept.ends_at,
+        stage=kept.stage,
+        passkey_id=kept.passkey_id,
     )
+
+
+def _signed_out() -> RedirectResponse:
+    return RedirectResponse("/login?out=expired", status_code=302)
 
 
 @router.post("/force-password-change", response_class=HTMLResponse)
@@ -217,11 +225,19 @@ def force_change_submit(
         return refuse(refusal)
 
     # Read first: the change ends this session with the others.
-    ends = remembered_until(conn, read_session_token(request))
+    old_token = read_session_token(request)
+    # Before the session is read: a promotion made earlier than this has ended it.
+    was_viewer = get_user_role(conn, username) == "viewer"
+    kept = carried(conn, old_token)
+    if kept is None:
+        return _signed_out()
+    ticket = read_passkey_ticket(conn, old_token, username)
     try:
         new_token = _rotate_and_reissue(
-            conn, username, old_password, new_password, client_ip, request, ends
+            conn, username, old_password, new_password, client_ip, request, kept
         )
+    except SessionEnded:
+        return _signed_out()
     except ValueError:
         # Policy-enforced inside change_password — should be caught by
         # the earlier issues check, but belt-and-braces.
@@ -234,7 +250,13 @@ def force_change_submit(
             return refuse(_Refusal(lock_words(lock), "old_password"))
         return refuse(_Refusal("Current password is incorrect.", "old_password"))
 
+    if not still_holds(conn, username, passkey_id=kept.passkey_id, was_viewer=was_viewer):
+        destroy_session(conn, new_token, ip=client_ip)
+        # The password is changed; the sign-in page asks for it.
+        return _signed_out()
+    carry_passkey_ticket(conn, new_token, ticket)
     response = RedirectResponse(safe_return_path(next_page) or LANDING_PATH, status_code=302)
-    set_session_cookie(response, new_token, secure=is_request_secure(), ends_at=ends)
+    cookie_ends = kept.ends_at if kept.remember else None
+    set_session_cookie(response, new_token, secure=is_request_secure(), ends_at=cookie_ends)
     logger.info("force_password_change.ok user=%s ip=%s", _sanitise_log_field(username), client_ip)
     return response

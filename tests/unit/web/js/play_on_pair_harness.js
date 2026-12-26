@@ -86,14 +86,14 @@ async function paired(answer, extra = {}) {
   return { doc, $, calls, win };
 }
 
-const NEAR_ENOUGH = { refuse: { status: 409, error: 'match_needed', data: { expires_in_s: 240 } } };
+const ASK = { refuse: { status: 409, error: 'match_needed', data: { expires_in_s: 240 } } };
 
-/* A code typed for a TV on another network; `second` answers the number, where it is not to pair. */
+/* A code typed, and the number asked for; `second` answers the number, where it is not to pair. */
 async function atNumber(second, extra) {
   const timers = [];
   const out = await paired((method, url, body) => {
     if (url !== '/api/tvs/pair') return null;
-    return body.match === undefined ? NEAR_ENOUGH : second || null;
+    return body.match === undefined ? ASK : second || null;
   }, { setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, ...extra });
   const { $, doc } = out;
   const type = async (value) => {

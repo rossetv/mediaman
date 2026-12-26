@@ -117,7 +117,7 @@ async function page(first, answer = () => undefined) {
     confirm: () => Promise.resolve(true),
   };
   ctx.MM = {
-    reauth: { run: (fn, words) => { seen.asked.push(words && words.title); return fn(); } },
+    reauth: { run: (fn, words) => { seen.asked.push(words && words.title); return fn(); }, running: () => false, refused: () => false },
     you: { go: (to) => seen.opened.push(to), retitle() {}, up() {}, shown: () => true },
     settings: {},
   };

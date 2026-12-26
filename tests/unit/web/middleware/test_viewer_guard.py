@@ -302,8 +302,6 @@ def test_the_session_check_runs_on_the_guards_own_threads(
         ("GET", "/oauth/authorize"),
         ("GET", "/oauth/consent"),
         ("POST", "/oauth/consent"),
-        ("GET", "/oauth/reauth"),
-        ("POST", "/oauth/reauth"),
         ("GET", "/api/account/connections"),
         ("DELETE", "/api/account/connections/abc123"),
     ],

@@ -112,9 +112,9 @@ def test_this_device_chosen_while_a_tv_does_not_answer_its_start_waits_seconds_n
     assert out["went"] == "/watch/play/9001?resume=1"
 
 
-def test_a_tv_on_another_network_is_paired_only_by_a_press_with_both_digits() -> None:
+def test_a_tv_is_paired_only_by_a_press_with_both_digits() -> None:
     out = _run("number")
-    assert "another network" in out["text"] and out["focus"] == "match"
+    assert "isn’t in front of you" in out["text"] and out["focus"] == "match"
     assert out["one"] == "true"
     assert out["two"] == {"disabled": "false", "value": "47"}
     assert out["unsent"] == []

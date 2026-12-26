@@ -7,6 +7,7 @@ that can be killed and started again on the same data, with Plex starting stream
 
 from __future__ import annotations
 
+import functools
 import io
 import json
 import os
@@ -25,7 +26,7 @@ from PIL import Image
 
 from mediaman.web.cookies import session_cookie_name
 from tests.e2e.conftest import VIEWPORT, Server, Tv
-from tests.e2e.server import AT_HOME, ELSEWHERE
+from tests.e2e.server import AT_HOME, pair_tv, polled_number
 from tests.e2e.watch import capture
 from tests.e2e.watch.app import running
 
@@ -67,7 +68,7 @@ def test_a_tv_pairs_by_its_code_asks_who_is_watching_and_opens_their_home(unpair
     context = tv.page.context
     tv.page.goto(f"{server.url}/tv")
     code = tv.page.locator("text=/^\\d{3} \\d{3}$/").first.inner_text()
-    tv.pair("amy", re.sub(r"\D", "", code))
+    tv.pair("amy", re.sub(r"\D", "", code), tv.page.locator(".match .big").inner_text)
     tv.page.wait_for_selector("text=Connected to amy")
     tv.page.keyboard.press("Enter")
     tv.page.wait_for_selector(".tva.on .tvc.is-f")
@@ -78,7 +79,8 @@ def test_a_tv_pairs_by_its_code_asks_who_is_watching_and_opens_their_home(unpair
     asked = context.request.post(
         f"{server.url}/api/tv/device/code", data={}, headers={"X-TV-Token": token}
     ).json()
-    tv.pair("bob", asked["code"])
+    number = functools.partial(polled_number, context.request, server.url, asked["token"])
+    tv.pair("bob", asked["code"], number)
     joined = context.request.post(
         f"{server.url}/api/tv/device/poll", data={}, headers={"X-TV-Token": asked["token"]}
     )
@@ -257,12 +259,10 @@ def evicted_tv(browser, watch_app):
         asked = api.post(f"{server.url}/api/tv/device/code", data={}, headers={"X-TV-Token": "new"})
         token = asked.json()["token"]
         # Over plain http its session cookie has no host prefix.
-        paired = api.post(
-            f"{server.url}/api/tvs/pair",
-            data={"code": asked.json()["code"]},
-            headers={"Cookie": f"session_token={server.people['amy']}", "Origin": server.url},
-        )
-        assert paired.status == 200, paired.text()
+        headers = {"Cookie": f"session_token={server.people['amy']}", "Origin": server.url}
+        code = asked.json()["code"]
+        number = functools.partial(polled_number, api, server.url, token)
+        pair_tv(api, server.url, code, headers, number)
         me = api.get(f"{server.url}/api/tv/device/me", headers={"X-TV-Token": token}).json()
         amy = next(p for p in me["people"] if p["name"] == "amy")
         chosen = api.post(
@@ -322,21 +322,20 @@ def test_a_season_got_back_from_its_tile_shows_its_episodes_with_the_place_left_
     assert [url for _, url in tv.failed if "/api/tv/device/img/" not in url] == []
 
 
-# ── a TV paired from the phone, on its network or away from it ──
+# ── a TV paired from the phone ──
 
 
 @pytest.fixture
 def two_ends(browser, watch_app):
-    """A new TV's page, opened, and amy's phone; the TV on the phone's network unless told
-    otherwise. No script on either may have failed."""
+    """A new TV's page, opened, and amy's phone. No script on either may have failed."""
     watch_app.state("usual")
     server = Server(
         watch_app.url, watch_app.data, {n: p["token"] for n, p in watch_app.people.items()}
     )
     opened = []
 
-    def ends(tv_at=AT_HOME):
-        context = browser.new_context(viewport=VIEWPORT, extra_http_headers=tv_at)
+    def ends():
+        context = browser.new_context(viewport=VIEWPORT, extra_http_headers=AT_HOME)
         tv = Tv(server, None)
         opened.append((context, tv))
         tv.watch(context.new_page())
@@ -372,22 +371,8 @@ def _number_on(tv) -> str:
     return tv.page.locator(".match .big").inner_text()
 
 
-def test_a_phone_on_the_tvs_network_pairs_it_by_its_code_with_one_press(two_ends):
+def test_a_phone_pairs_a_tv_with_the_number_it_shows(two_ends):
     tv, phone = two_ends()
-    code = _code_on(tv)
-    phone.goto(f"{tv.server.url}/pair#{code}")
-    phone.wait_for_selector("#pair-agree:not([aria-disabled])")
-    assert phone.locator("#pair-match-form").is_hidden()
-    _picture(phone, "after-phone-same-network")
-    _picture(tv.page, "after-tv-same-network")
-
-    phone.click("#pair-agree")
-    phone.wait_for_selector("#pair-name-form")
-    tv.page.wait_for_selector("text=Connected to amy")
-
-
-def test_a_phone_elsewhere_pairs_a_tv_with_the_number_it_shows(two_ends):
-    tv, phone = two_ends(ELSEWHERE)
     phone.goto(f"{tv.server.url}/pair#{_code_on(tv)}")
     phone.wait_for_selector("#pair-match-form")
     number = _number_on(tv)
@@ -403,7 +388,7 @@ def test_a_phone_elsewhere_pairs_a_tv_with_the_number_it_shows(two_ends):
 
 
 def test_a_wrong_number_pairs_nothing_and_the_tv_shows_a_new_code(two_ends):
-    tv, phone = two_ends(ELSEWHERE)
+    tv, phone = two_ends()
     code = _code_on(tv)
     phone.goto(f"{tv.server.url}/pair#{code}")
     phone.wait_for_selector("#pair-match-form")
@@ -419,7 +404,7 @@ def test_a_wrong_number_pairs_nothing_and_the_tv_shows_a_new_code(two_ends):
 
 
 def test_i_didnt_start_this_ends_the_tvs_code(two_ends):
-    tv, phone = two_ends(ELSEWHERE)
+    tv, phone = two_ends()
     code = _code_on(tv)
     phone.goto(f"{tv.server.url}/pair#{code}")
     phone.wait_for_selector("#pair-match-form")
@@ -434,7 +419,7 @@ def test_i_didnt_start_this_ends_the_tvs_code(two_ends):
 
 
 def test_the_number_step_leaves_the_pairing_page_as_the_code_runs_out(two_ends):
-    tv, phone = two_ends(ELSEWHERE)
+    tv, phone = two_ends()
     phone.goto(f"{tv.server.url}/pair")
     # Typed by hand, the code is sent at once: the refusal says how long it has left.
     phone.fill("#pair-code", _code_on(tv))
@@ -455,11 +440,11 @@ def _type_code_in_a_films_panel(tv, phone) -> None:
     phone.locator("[data-play-on-title]:visible").click()
     phone.get_by_role("button", name="Pair a TV").click()
     phone.fill("input[data-key='code']", _code_on(tv))
-    phone.wait_for_selector(".play-on__far")
+    phone.wait_for_selector("input[data-key='match']")
 
 
-def test_a_films_panel_pairs_a_tv_elsewhere_with_the_number_it_shows(two_ends):
-    tv, phone = two_ends(ELSEWHERE)
+def test_a_films_panel_pairs_a_tv_with_the_number_it_shows(two_ends):
+    tv, phone = two_ends()
     _type_code_in_a_films_panel(tv, phone)
     _picture(phone, "after-panel-number")
 
@@ -470,14 +455,14 @@ def test_a_films_panel_pairs_a_tv_elsewhere_with_the_number_it_shows(two_ends):
 
 
 def test_the_number_step_leaves_a_films_panel_as_the_code_runs_out(two_ends):
-    tv, phone = two_ends(ELSEWHERE)
+    tv, phone = two_ends()
     _type_code_in_a_films_panel(tv, phone)
 
     phone.context.clock.fast_forward(200_000)
-    assert phone.locator(".play-on__far").is_visible()
+    assert phone.locator("input[data-key='match']").is_visible()
     phone.context.clock.fast_forward(101_000)
     phone.wait_for_selector(".play-on__why:has-text('code ran out')")
-    assert phone.locator(".play-on__far").count() == 0
+    assert phone.locator("input[data-key='match']").count() == 0
 
 
 # ── a season of thousands of episodes ──
@@ -728,16 +713,9 @@ def _paired(http, mediaman: _Mediaman) -> _Screen:
     ).json()
     screen.token = asked["token"]
     amy = json.loads((mediaman.data / "people.json").read_text())["amy"]
-    paired = http.post(
-        f"{mediaman.url}/api/tvs/pair",
-        data={"code": asked["code"]},
-        headers={
-            **AT_HOME,
-            "Cookie": f"{mediaman.session_cookie}={amy}",
-            "Origin": mediaman.url,
-        },
-    )
-    assert paired.status == 200, paired.text()
+    headers = {**AT_HOME, "Cookie": f"{mediaman.session_cookie}={amy}", "Origin": mediaman.url}
+    number = functools.partial(polled_number, http, mediaman.url, screen.token)
+    pair_tv(http, mediaman.url, asked["code"], headers, number)
     me = http.get(f"{mediaman.url}/api/tv/device/me", headers={"X-TV-Token": screen.token}).json()
     chosen = screen.post("viewer", {"user_id": me["people"][0]["id"]})
     assert chosen.status == 200, chosen.text()

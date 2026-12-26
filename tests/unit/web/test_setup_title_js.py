@@ -112,10 +112,15 @@ def test_a_library_never_read_is_read_again_so_that_the_first_title_can_be_chose
     assert (seen["moving"], seen["started"], seen["button"]) == ([0, 0], 1, "Read my library")
 
 
-def test_reading_the_library_again_by_hand_says_what_the_password_is_for_and_what_failed():
+def test_the_read_the_page_starts_by_itself_asks_nothing_and_the_button_stands_in_its_place():
+    seen = _out()["scanLost"]
+    assert seen["byItself"] == [{"ask": False}]
+    assert seen["lead"].endswith("Your files stay as they are.")
+
+
+def test_reading_the_library_again_by_hand_says_what_is_confirmed_and_what_failed():
     press = _out()["scanLost"]["press"]
-    assert press["words"]["confirmLabel"] == "Confirm & read"
-    assert "read your Plex library" in press["words"]["descText"]
+    assert press["words"] == {"what": "read your Plex library"}
     assert (press["said"], press["cleared"]) == ("Plex didn’t answer.", "")
     # The keyboard stays with the reading the button started, and one library is not counted.
     assert (press["kept"], press["shown"]) == (True, "Reading your library")

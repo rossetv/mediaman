@@ -91,7 +91,9 @@ def write_transaction(conn: sqlite3.Connection) -> Iterator[None]:
 
 # The version PRAGMA user_version holds. To change a table that exists: raise it, have init_db
 # step a database of the version before up to it, and let _refuse_old_schema pass that one too.
-SCHEMA_VERSION = 39
+SCHEMA_VERSION = 40
+# The oldest version init_db steps up from.
+_STEPS_FROM = 39
 
 # The last images that open a database of each age, and bring it on to what the next one opens:
 # below version 34, below 36, at 36 or never stamped, and below 39.
@@ -112,7 +114,7 @@ def _refuse_old_schema(conn: sqlite3.Connection, db_path: str) -> int:
         "SELECT user_version, EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table')"
         " FROM pragma_user_version"
     ).fetchone()
-    if version >= SCHEMA_VERSION or (version == 0 and not has_tables):
+    if version >= _STEPS_FROM or (version == 0 and not has_tables):
         return int(version)
     images = [_V39_IMAGE]
     if version <= 36:
@@ -158,6 +160,25 @@ def _note_unnoted_plex_address(conn: sqlite3.Connection) -> None:
     )
 
 
+def _step_to_40(conn: sqlite3.Connection) -> None:
+    """Add the sign-in columns and end every browser sign-in, once.
+
+    Plain deletes: TVs and Claude connections stay as they are.
+    """
+    with write_transaction(conn):
+        # Read again under the lock: another process may have stepped it since.
+        if conn.execute("PRAGMA user_version").fetchone()[0] != _STEPS_FROM:
+            return
+        conn.execute("ALTER TABLE admin_sessions ADD COLUMN stage TEXT NOT NULL DEFAULT 'old'")
+        conn.execute("ALTER TABLE admin_sessions ADD COLUMN passkey_id INTEGER")
+        conn.execute(
+            "ALTER TABLE reauth_tickets ADD COLUMN method TEXT NOT NULL DEFAULT 'password'"
+        )
+        conn.execute("DELETE FROM admin_sessions")
+        conn.execute("DELETE FROM reauth_tickets")
+        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+
 def init_db(db_path: str) -> sqlite3.Connection:
     """Open the database, creating it if needed.
 
@@ -175,10 +196,15 @@ def init_db(db_path: str) -> sqlite3.Connection:
         version = _refuse_old_schema(conn, db_path)
         _configure_connection(conn)
         _set_db_path(db_path)
+        # Before the schema's script, which expects the columns this adds.
+        if version == _STEPS_FROM:
+            _step_to_40(conn)
         # A new database gets its stamp with its tables: tables without one are refused.
         stamp = f"PRAGMA user_version = {SCHEMA_VERSION};" if version == 0 else ""
         conn.executescript(f"BEGIN IMMEDIATE;{SCHEMA}{ENGINE_SCHEMA}{stamp}COMMIT;")
         with write_transaction(conn):
+            # Made by an older image run since, with no stage: a plain delete, as above.
+            conn.execute("DELETE FROM admin_sessions WHERE stage = 'old'")
             _note_unnoted_plex_address(conn)
             add_default_profiles(conn)
     except Exception:

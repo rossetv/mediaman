@@ -14,7 +14,6 @@
   var BASE = 'settings/downloading';
   var CLIENTS = '/api/engine/clients';
   var NO_ANSWER = 'mediaman didn’t answer. Nothing was changed.';
-  var WHY = 'Your password makes sure nobody else can change where your downloads go.';
   var PRIORITIES = [[-100, 'Last of all'], [-50, 'Later'], [0, 'In turn'], [50, 'Sooner'], [100, 'First of all']];
   // The input of this view that each name of connect.js's stands for.
   var INPUTS = { url: 'url', username: 'user', password: 'key' };
@@ -134,7 +133,7 @@
     var connection = 'url' in typed || 'username' in typed || 'password' in typed;
     if (!connection) {
       if (!Object.keys(more).length) return Promise.resolve();
-      return D.act(function () { return MM.api.put(CLIENTS + '/' + client.id, more); }, { title: 'Save these settings?', descText: WHY })
+      return D.act(function () { return MM.api.put(CLIENTS + '/' + client.id, more); }, { what: 'save these settings' })
         .then(function () {
           if (more.enabled) return function () { S.check(v, { what: 'nzbget' }); };
         });
@@ -200,7 +199,7 @@
     }).then(function (yes) {
       if (!yes) return;
       v.removing = true;
-      D.act(function () { return MM.api.delete(CLIENTS + '/' + client.id).catch(gone); }, { title: 'Remove it?', descText: WHY }).then(function () {
+      D.act(function () { return MM.api.delete(CLIENTS + '/' + client.id).catch(gone); }, { what: 'remove it' }).then(function () {
         D.drop();
         S.home('[data-you-go="' + BASE + '/nzbget"]');
       }, function (err) {

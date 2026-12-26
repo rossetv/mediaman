@@ -14,6 +14,7 @@ secure-cookie scheme behaviour suite.
 
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 
@@ -197,6 +198,22 @@ class TestWhileNotSecure:
 _SOURCE = Path(mediaman.__file__).parent
 _COOKIES_MODULE = _SOURCE / "web" / "cookies.py"
 _NAME = re.compile(r"""["'](?:__Host-)?session_token["']|session_token=|["']__Host-""")
+# The same, of what a Python string holds, where the string's own quotes are gone.
+_NAME_HELD = re.compile(rf"\A(?:__Host-)?session_token\Z|\A__Host-|{_NAME.pattern}")
+
+
+def _spellings(suffix: str, source: str) -> list[int]:
+    """The lines of *source* that spell the cookie's name. Python is parsed, because
+    ``session_token=`` outside a string is only a keyword argument there."""
+    if suffix != ".py":
+        return [n for n, line in enumerate(source.splitlines(), 1) if _NAME.search(line)]
+    found = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)):
+            value = node.value
+            if _NAME_HELD.search(value.decode("latin-1") if isinstance(value, bytes) else value):
+                found.add(node.lineno)
+    return sorted(found)
 
 
 def test_no_module_but_cookies_spells_the_cookie_name():
@@ -205,16 +222,35 @@ def test_no_module_but_cookies_spells_the_cookie_name():
     for path in sorted(_SOURCE.rglob("*")):
         if path.suffix not in (".py", ".js", ".html") or path == _COOKIES_MODULE:
             continue
-        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            if _NAME.search(line):
-                offenders.append(f"{path.relative_to(_SOURCE)}:{number}: {line.strip()}")
+        source = path.read_text(encoding="utf-8")
+        lines = source.splitlines()
+        for number in _spellings(path.suffix, source):
+            offenders.append(f"{path.relative_to(_SOURCE)}:{number}: {lines[number - 1].strip()}")
     assert offenders == []
 
 
-def test_the_name_check_would_see_a_spelled_name():
-    assert _NAME.search('request.cookies.get("session_token")')
-    assert _NAME.search('response.set_cookie("__Host-session_token", t)')
-    assert not _NAME.search("session_token: str | None = Depends(read_session_token)")
+@pytest.mark.parametrize(
+    ("suffix", "source"),
+    [
+        (".py", 'request.cookies.get("session_token")'),
+        (".py", 'response.set_cookie("__Host-session_token", t)'),
+        (".py", 'header = f"session_token={token}; Path=/"'),
+        (".py", 'headers = {"Set-Cookie": "session_token=; Max-Age=0"}'),
+        (".py", 'name = f"__Host-{suffix}"'),
+        (".py", 'scope = [(b"cookie", b"session_token=abc")]'),
+        (".js", "document.cookie = 'session_token=' + token;"),
+    ],
+)
+def test_the_name_check_would_see_a_spelled_name(suffix, source):
+    assert _spellings(suffix, source) == [1]
+
+
+def test_the_name_check_passes_over_an_argument_of_that_name():
+    source = (
+        "def f(session_token: str | None = Depends(read_session_token)):\n"
+        '    check("touch", session_token=session_token)\n'
+    )
+    assert _spellings(".py", source) == []
 
 
 # FastAPI's ``Cookie()`` takes the cookie's name from the parameter's, so

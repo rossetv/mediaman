@@ -42,9 +42,6 @@
       var currentUser = '';
 
       var make = window.MM.dom.el;
-      // The password dialog is worded one way wherever it asks.
-      var YOURS = { title: 'Confirm it’s you' };
-
       function loadUsers() {
         return MM.api.get('/api/users')
           .then(function (data) {
@@ -330,12 +327,15 @@
             rows.leave(badge, { fallback: btn });
             window.UIFeedback.success('Unlinked ' + user.username + '’s Plex account.');
           }
-          MM.api.delete('/api/users/' + user.id + '/plex-link').then(unlinked, function (err) {
+          MM.reauth.run(function () {
+            return MM.api.delete('/api/users/' + user.id + '/plex-link');
+          }, { what: 'unlink ' + user.username + '’s Plex account' }).then(unlinked, function (err) {
             // Already unlinked elsewhere.
             if (err && err.status === 404) { unlinked(); return; }
             var there = MM.dom.stillAt(btn, btn);
             working(btn, user, '');
             if (there) btn.focus({ preventScroll: true });
+            if (err && err.error === 'reauth_cancelled') return;
             window.UIFeedback.error(MM.api.messageOf(err, 'Couldn’t unlink. Try again.'));
           });
         });
@@ -413,7 +413,7 @@
           rows.reveal(msg);
           MM.reauth.run(function () {
             return MM.api.patch('/api/users/' + user.id + '/email', { email: email });
-          }, YOURS).then(function (res) {
+          }, { what: 'change ' + user.username + '’s email' }).then(function (res) {
             setBusy(save, false);
             user.email = res.email;
             paintSub(user, sub);
@@ -510,12 +510,7 @@
           working(btn, user, 'Resetting the password of');
           MM.reauth.run(function () {
             return MM.api.post('/api/users/' + user.id + '/reset-password', {});
-          }, {
-            title: YOURS.title,
-            descText: 'Enter your password to reset ' + user.username + '’s password.',
-            confirmLabel: 'Confirm & reset',
-            confirmVariant: 'danger',
-          }).then(function (res) {
+          }, { what: 'reset ' + user.username + '’s password' }).then(function (res) {
             working(btn, user, '');
             temp.show(res.password);
           }).catch(function (err) {
@@ -564,17 +559,30 @@
         if (busy) btn.setAttribute('aria-disabled', 'true'); else btn.removeAttribute('aria-disabled');
       }
 
-      // The choice shows at once; refused or cancelled, it goes back to the role the user has.
       function changeRoleFlow(user, m, role) {
         var btn = m.btn;
         if (isBusy(btn) || role === (isAdmin(user) ? 'admin' : 'viewer')) return;
         holdFocus(btn);
+        if (role !== 'admin' || !user.claudes) { changeRole(user, m, role); return; }
+        window.UIFeedback.confirm({
+          title: 'Make ' + user.username + ' an admin?',
+          body: 'They are signed out, and their Claude is disconnected. They can connect it again in Profile.',
+          confirmLabel: 'Make admin',
+        }).then(function (ok) {
+          if (ok) changeRole(user, m, role);
+        });
+      }
+
+      // The choice shows at once; refused or cancelled, it goes back to the role the user has.
+      function changeRole(user, m, role) {
+        var btn = m.btn;
         setBusy(btn, true);
         paintRole(user.username, m, role);
         MM.reauth.run(function () {
           return MM.api.patch('/api/users/' + user.id + '/role', { role: role });
-        }, YOURS).then(function () {
+        }, { what: 'change ' + user.username + '’s role' }).then(function () {
           user.role = role;
+          if (role === 'admin') user.claudes = 0;
           window.UIFeedback.success(user.username + ' is now ' + (role === 'admin' ? 'an admin' : 'a viewer'));
         }, function (err) {
           if (err && err.error === 'reauth_cancelled') return;
@@ -605,12 +613,7 @@
           working(btn, user, 'Deleting');
           MM.reauth.run(function () {
             return MM.api.delete('/api/users/' + user.id);
-          }, {
-            title: YOURS.title,
-            descText: 'Enter your password to delete ' + user.username + '.',
-            confirmLabel: 'Confirm & delete',
-            confirmVariant: 'danger',
-          }).then(function () {
+          }, { what: 'delete ' + user.username }).then(function () {
             rows.leave(row, {
               focusSelector: '[data-user-action="more"]',
               fallback: btnAddUser,
@@ -714,7 +717,7 @@
         rows.reveal(btnSubmitAddUser);
         MM.reauth.run(function () {
           return MM.api.post('/api/users', { username: username, password: values.pw, role: selectedRole() });
-        }, YOURS).then(function () { created(username); }, function (err) { refused(values.pw, err); });
+        }, { what: 'add a person' }).then(function () { created(username); }, function (err) { refused(values.pw, err); });
       }
 
       function created(username) {

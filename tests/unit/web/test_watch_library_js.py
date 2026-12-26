@@ -135,12 +135,12 @@ def test_a_delete_that_wants_the_password_asks_for_it_and_goes_through() -> None
     out = _run("deleteAsksForThePassword")
     assert out["prompt"] == {
         "title": "Confirm it’s you",
-        "confirm": "Confirm & delete",
-        "danger": True,
+        "said": "Enter your password to delete this.",
     }
     assert out["busyWhileAsking"] is True
     assert out["calls"] == [
         ["/api/media/m1/delete", None],
+        ["/api/auth/touch/options", None],
         ["/api/auth/reauth", {"password": "hunter2"}],
         ["/api/media/m1/delete", None],
     ]
@@ -159,7 +159,7 @@ def test_the_admin_s_watch_scripts_bring_the_password_prompt_before_the_delete_t
 def test_backing_out_of_the_password_deletes_nothing_and_says_nothing_is_wrong() -> None:
     out = _run("deleteBackedOutOfThePassword")
     assert out == {
-        "calls": ["/api/media/m1/delete"],
+        "calls": ["/api/media/m1/delete", "/api/auth/touch/options"],
         "errors": [],
         "toasts": 0,
         "keys": ["id:m1", "id:m2", "show:77", "id:m3"],
@@ -811,3 +811,27 @@ def test_how_many_titles_there_are_follows_what_is_deleted_wherever_it_is_said()
 def test_a_keep_refused_for_too_many_says_the_server_s_words_alone() -> None:
     said = ["You’ve reached today’s limit. Try again tomorrow."]
     assert _run("keepRefused") == {"keep": said, "unkeep": said}
+
+
+def test_a_turned_down_confirmation_leaves_every_keep_and_says_no_error() -> None:
+    out = _run("keepChangesGivenUp")
+
+    film = out["film"]
+    assert film["said"] == "Enter your password to stop keeping this."
+    assert (film["sent"], film["errors"], film["toasts"], out["filmBusy"]) == (1, [], 0, False)
+    assert out["filmConfirmed"] == {"sent": 3, "errors": 0}
+
+    dialog = out["dialog"]
+    assert dialog["said"] == "Enter your password to shorten this keep."
+    assert dialog["posts"] == ["/api/media/s1/keep"]
+    assert (dialog["errors"], dialog["toasts"], dialog["open"], dialog["held"]) == (
+        [],
+        0,
+        True,
+        False,
+    )
+
+    every = out["removeAll"]
+    assert every["said"] == "Enter your password to stop keeping this."
+    assert (every["sent"], every["errors"], every["toasts"]) == (1, [], 0)
+    assert (every["open"], every["held"]) == (True, False)

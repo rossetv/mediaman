@@ -65,7 +65,7 @@ def test_an_empty_file_bootstraps(db_path):
 
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"admin_users", "settings", "media_items"} <= tables
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 39
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 40
 
 
 def test_a_first_start_cut_short_after_the_tables_opens_at_the_next(db_path, monkeypatch):
@@ -151,3 +151,150 @@ def test_a_version_35_database_with_a_hot_journal_is_still_refused(db_path):
 
     with pytest.raises(connection.SchemaTooOldError, match="version 35"):
         connection.init_db(str(db_path))
+
+
+_PAST_39 = (
+    "passkeys",
+    "sign_in_security",
+    "recovery_codes",
+    "auth_challenges",
+    "sign_in_steps",
+    "claude_windows",
+)
+# What an upgrade must leave as it was, and what it ends.
+_KEPT = ("admin_users", "tvs", "tv_people", "mcp_connections", "oauth_access_tokens")
+_ENDED = ("admin_sessions", "reauth_tickets")
+
+# Those two tables as version 39 made them. SQLite keeps this text, comments and all, and the
+# upgrade adds its columns to it. Written out because some older SQLite answers "incomplete
+# input" to dropping those columns from today's tables.
+_V39_SIGN_IN_TABLES = """
+DROP TABLE admin_sessions;
+DROP TABLE reauth_tickets;
+
+CREATE TABLE admin_sessions (
+    -- token is the primary key and holds the same SHA-256 as token_hash;
+    -- lookups read token_hash. The raw session token is never stored.
+    token TEXT PRIMARY KEY,
+    username TEXT NOT NULL REFERENCES admin_users(username) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    token_hash TEXT,
+    last_used_at TEXT,
+    fingerprint TEXT,
+    issued_ip TEXT,
+    device_label TEXT,
+    -- Names the session to its owner without its token; random, never derived from it.
+    public_id TEXT,
+    -- 1 when its owner ticked Keep me signed in: a longer life, and no tie to the network.
+    remembered INTEGER NOT NULL DEFAULT 0,
+    -- 0 for a session whose cookie was issued SameSite=Strict, which its browser still holds.
+    lax_cookie INTEGER NOT NULL DEFAULT 0,
+    -- 1 once its owner answered the add-your-email prompt in this session, either way.
+    email_prompt_done INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE reauth_tickets (
+    session_token_hash TEXT PRIMARY KEY,
+    username TEXT NOT NULL,
+    granted_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+"""
+
+
+def _v39_database(db_path) -> None:
+    """A version 39 database with someone signed in, a paired TV and a connected Claude."""
+    conn = connection.init_db(str(db_path))
+    conn.executescript(
+        "DROP TRIGGER sign_in_steps_end_with_password;"
+        + "".join(f"DROP TABLE {table};" for table in _PAST_39)
+        + _V39_SIGN_IN_TABLES
+        + "PRAGMA user_version = 39;"
+        "INSERT INTO admin_users (id, username, password_hash, created_at)"
+        " VALUES (1, 'amy', 'x', '2026-01-01');"
+        "INSERT INTO tvs (id, owner_id, kind, name, token_hash, created_at)"
+        " VALUES (1, 1, 'page', 'Lounge', 'tv-hash', '2026-01-01');"
+        "INSERT INTO mcp_connections (id, public_id, user_id, client_id, display_name,"
+        " created_at, refresh_hash, refresh_expires)"
+        " VALUES (1, 'claude', 1, 'client', 'Claude', '2026-01-01', 'refresh', '2099-01-01');"
+        "INSERT INTO oauth_access_tokens (token_hash, connection_id, expires_at)"
+        " VALUES ('access', 1, '2099-01-01');"
+        "INSERT INTO reauth_tickets (session_token_hash, username, granted_at, expires_at)"
+        " VALUES ('session', 'amy', '2026-01-01', '2099-01-01');"
+    )
+    _sign_in_as_an_older_image_does(conn, "session")
+    conn.close()
+
+
+def _sign_in_as_an_older_image_does(conn, token_hash: str) -> None:
+    conn.execute(
+        "INSERT INTO admin_sessions (token, token_hash, username, created_at, expires_at)"
+        " VALUES (?, ?, 'amy', '2026-01-01', '2099-01-01')",
+        (token_hash, token_hash),
+    )
+    conn.commit()
+
+
+def _counts(conn, tables) -> list[int]:
+    return [conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] for table in tables]
+
+
+def test_the_upgrade_ends_browser_sign_ins_and_leaves_tvs_and_claude(db_path):
+    _v39_database(db_path)
+    connection.check_schema_version(str(db_path))
+
+    conn = connection.init_db(str(db_path))
+
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 40
+    assert _counts(conn, _ENDED) == [0, 0]
+    assert _counts(conn, _KEPT) == [1, 1, 1, 1, 1]
+
+
+def test_a_later_start_ends_no_sign_in(db_path):
+    _v39_database(db_path)
+    conn = connection.init_db(str(db_path))
+    conn.execute(
+        "INSERT INTO admin_sessions (token, token_hash, username, created_at, expires_at, stage)"
+        " VALUES ('new', 'new', 'amy', '2026-01-01', '2099-01-01', 'full')"
+    )
+    conn.execute(
+        "INSERT INTO reauth_tickets (session_token_hash, username, granted_at, expires_at)"
+        " VALUES ('new', 'amy', '2026-01-01', '2099-01-01')"
+    )
+    conn.commit()
+    conn.close()
+
+    conn = connection.init_db(str(db_path))
+
+    assert _counts(conn, _ENDED) == [1, 1]
+
+
+def test_a_sign_in_made_by_an_older_image_ends_at_the_next_start(db_path):
+    _v39_database(db_path)
+    conn = connection.init_db(str(db_path))
+    conn.execute(
+        "INSERT INTO admin_sessions (token, token_hash, username, created_at, expires_at, stage)"
+        " VALUES ('new', 'new', 'amy', '2026-01-01', '2099-01-01', 'enrol')"
+    )
+    _sign_in_as_an_older_image_does(conn, "older")
+    conn.close()
+
+    conn = connection.init_db(str(db_path))
+
+    assert [r[0] for r in conn.execute("SELECT token_hash FROM admin_sessions")] == ["new"]
+    assert _counts(conn, _KEPT) == [1, 1, 1, 1, 1]
+
+
+def test_a_step_waiting_for_a_code_ends_with_a_new_password(db_path):
+    conn = connection.init_db(str(db_path))
+    conn.executescript(
+        "INSERT INTO admin_users (id, username, password_hash, created_at)"
+        " VALUES (1, 'amy', 'x', '2026-01-01'), (2, 'bob', 'x', '2026-01-01');"
+        "INSERT INTO sign_in_steps (token_hash, user_id, kind, expires_at)"
+        " VALUES ('a', 1, 'code', '2099-01-01'), ('b', 2, 'code', '2099-01-01');"
+    )
+
+    conn.execute("UPDATE admin_users SET password_hash = 'y' WHERE id = 1")
+
+    assert [r[0] for r in conn.execute("SELECT token_hash FROM sign_in_steps")] == ["b"]

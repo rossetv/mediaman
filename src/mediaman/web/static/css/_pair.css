@@ -31,9 +31,7 @@
 .pair #pair-name-why { min-height: calc(36rem / 17); line-height: calc(18rem / 17); }
 .pair .pair__why.bad { color: var(--danger-text); }
 .pair .btn--primary { width: 100%; min-height: 44px; }
-/* A TV on another network: the number it shows now, typed here. */
-.pair .pair__far { display: flex; gap: 10px; margin-bottom: 8px; font-size: calc(15rem / 17); font-weight: 600; color: var(--t1); }
-.pair__far .ico { flex: none; color: var(--warning); font-size: 20px; }
+/* The number the TV shows, typed here. */
 .pair .pair__say { margin: 20px 0 10px; color: var(--t1); font-weight: 500; }
 .pair__code--two { width: 136px; }
 .pair__code--two i { height: 64px; font-size: calc(28rem / 17); }

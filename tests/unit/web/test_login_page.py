@@ -14,6 +14,7 @@ import mediaman.web
 from mediaman.domain.auth.password_hash import create_user
 from mediaman.web.routes.auth import _limiter
 from mediaman.web.routes.auth import router as auth_router
+from tests.helpers.factories import insert_settings
 from tests.helpers.node_batch import run_harness
 
 _WEB = Path(mediaman.web.__file__).parent
@@ -256,3 +257,33 @@ def test_typing_in_the_username_clears_its_invalid_mark_and_leaves_the_password_
     out = _run("typing", refused=_REFUSED, field="username")["aria"]
     assert out["username"] == {"invalid": None, "describedby": "login-refused"}
     assert out["password"] == _REFUSAL
+
+
+def test_the_passkey_is_drawn_only_at_the_address_passkeys_are_made_for(client, conn):
+    assert 'id="signin-pk"' not in client.get("/login").text
+    insert_settings(conn, base_url="https://testserver")
+
+    here = client.get("/login").text
+    # hidden until the script finds the browser can use one
+    assert re.search(r'<div class="login-form" data-passkey hidden>', here)
+    assert 'id="signin-pk"' in here and 'autocomplete="username webauthn"' in here
+    assert "autofocus" not in here
+    elsewhere = client.get("/login", headers={"host": "192.0.2.7"}).text
+    assert 'id="signin-pk"' not in elsewhere
+
+
+def test_while_passwords_are_blocked_the_page_says_a_passkey_still_works(client, conn):
+    insert_settings(conn, base_url="https://testserver")
+    for name in ("a", "b", "c", "d", "e"):
+        client.post("/login", data={"username": name, "password": "wrong"})
+
+    blocked = client.post("/login", data={"username": "admin", "password": "wrong"}).text
+
+    assert re.search(r"Too many wrong passwords\. Try again in \d+ minutes?\.", blocked)
+    assert "A passkey still works." in blocked and 'id="signin-pk"' in blocked
+    assert "autofocus" not in blocked
+
+
+def test_a_second_step_left_too_long_is_said(client):
+    assert "That took too long." in client.get("/login?again=1").text
+    assert "That took too long." not in client.get("/login").text

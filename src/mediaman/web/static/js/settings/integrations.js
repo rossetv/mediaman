@@ -798,12 +798,9 @@
           btn.disabled = true; btn.textContent = 'Testing…'; btn.removeAttribute('aria-label');
         }
         var url = '/api/settings/test/' + encodeURIComponent(service);
-        // A saved secret sent to an address typed in its place needs the password, as saving it would.
-        (typed ? MM.reauth.run(function () { return MM.api.post(url, typedValues(service)); }, {
-          title: 'Confirm it’s you',
-          descText: 'This test sends what is saved for ' + serviceName(btn) + ' to the address you typed.',
-          confirmLabel: 'Test',
-        }) : MM.api.post(url))
+        // A saved secret sent to an address typed in its place asks who you are, as saving it would.
+        (typed ? MM.reauth.run(function () { return MM.api.post(url, typedValues(service)); },
+          { what: 'test ' + serviceName(btn) + ' with what you typed' }) : MM.api.post(url))
           .then(function (res) {
             if (!isNewest(service, run)) return;
             pressed[service] = 0;

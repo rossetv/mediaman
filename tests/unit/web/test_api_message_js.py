@@ -44,3 +44,9 @@ _LIST = {"detail": [{"loc": ["body", "tmdb_id"], "msg": "field required", "type"
 )
 def test_a_failure_shows_its_message_or_a_sentence_written_for_people(status, body, said) -> None:
     assert _message(body, status) == said
+
+
+def test_a_change_given_up_at_the_dialog_is_said_as_not_done() -> None:
+    said = _message({"reauth_required": True}, 403)
+
+    assert said == "Not done: confirm it’s you first."

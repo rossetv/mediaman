@@ -1,5 +1,5 @@
-/* OAUTH — the pages where a person lets Claude into their account: what it may do, and
-   the password again before it deletes more. They sit in the sign-in card. */
+/* OAUTH — the page where a person lets Claude into their account, saying what it may do, and
+   the pages that end that. They sit in the sign-in card. */
 
 .oauth-who {
   margin: 16px 0 0;
@@ -43,20 +43,8 @@
   color: var(--t3);
   text-align: center;
 }
-.oauth-fine--lead { font-size: calc(14rem / 17); }
 
 .oauth-done { text-align: center; }
-.oauth-ok {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  background: var(--rgba-success-bg);
-  color: var(--success);
-  display: grid;
-  place-items: center;
-  margin: 0 auto 14px;
-  font-size: calc(22rem / 17);
-}
 
 /* The card keeps the same room around it as the sign-in card, and a little more. */
 .login-page--oauth { padding: 64px 36px; }

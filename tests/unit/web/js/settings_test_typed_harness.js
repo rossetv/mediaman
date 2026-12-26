@@ -73,7 +73,7 @@ async function load({ saved, shown, answer = 'ok', auto = () => 'ok' }) {
       dom: { focusStillIn: () => false },
       reauth: {
         run: (fn, words) => {
-          asked.push(words.title);
+          asked.push(words.what);
           if (answer === 'cancel') return Promise.reject(Object.assign(new Error('x'), { error: 'reauth_cancelled' }));
           return fn();
         },

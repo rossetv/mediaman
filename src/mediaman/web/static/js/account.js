@@ -9,14 +9,10 @@
 (function () {
   'use strict';
 
-  // `what` ends the sentence that asks for the password. The Plex card asks for one only where it is due.
+  // `what` ends the sentence that asks who you are. The Plex card asks only where it is due.
   function confirmed(what, action) {
     function tell() { document.dispatchEvent(new Event('mm:reauth')); }
-    var run = MM.reauth.run(action, {
-      title: 'Confirm it’s you',
-      descText: 'Enter your mediaman password to ' + what + '.',
-      confirmLabel: 'Continue',
-    });
+    var run = MM.reauth.run(action, { what: what });
     run.then(tell, tell);
     return run;
   }
@@ -483,7 +479,7 @@
 
   var el = window.MM.dom.el;
 
-  /* The Claude connections the person approved, each with a Revoke button. Hidden until they load. */
+  /* The Claude connections the person approved, each with a Revoke button, above the Connect Claude row. */
   function initConnections() {
     var section = document.getElementById('account-apps');
     var list = document.getElementById('account-apps-list');
@@ -502,13 +498,19 @@
       return words + ' · ' + (c.last_used_at ? 'Last used ' + since(c.last_used_at) : 'Never used');
     }
 
-    function empty() {
-      list.textContent = '';
-      list.appendChild(el('div', 'yo-apps__empty', 'Nothing connected. Add mediaman in Claude to see it here.'));
+    function connectRow() { return list.querySelector('[data-claude-row]'); }
+
+    // What the Connect row and the note say depends on whether anything is connected.
+    function count() {
+      var some = !!list.querySelector('.yo-apps__row');
+      var name = list.querySelector('[data-claude-name]');
+      if (name) name.textContent = some ? 'Connect another Claude' : 'Connect Claude';
+      var why = section.querySelector('.yo-apps__note');
+      if (why) why.hidden = !some;
     }
 
     function fill(c) {
-      var row = el('div', 'yo-row');
+      var row = el('div', 'yo-row yo-apps__row');
       row.appendChild(el('span', 'yo-row__label', [c.display_name, el('span', 'yo-row__sub', note(c))]));
       var button = el('button', 'btn btn--sm btn--danger', 'Revoke');
       button.type = 'button';
@@ -528,8 +530,8 @@
         row.inert = true;
         MM.settings.rows.leave(row, {
           focusSelector: '.btn',
-          fallback: list,
-          done: function () { if (!list.children.length) empty(); },
+          fallback: connectRow(),
+          done: count,
         });
       }, function (err) {
         setBusy(button, '');
@@ -542,14 +544,14 @@
 
     function load() {
       var mine = (asked += 1);
+      // Where mediaman has no web address this answers 404, and there is nothing to list.
       return MM.api.get('/api/account/connections').then(function (data) {
         if (mine !== asked) return;
-        var apps = (data && data.connections) || [];
-        list.textContent = '';
-        if (!apps.length) empty();
-        apps.forEach(function (c) { list.appendChild(fill(c)); });
-        section.hidden = false;
-      }).catch(function () { /* The section stays as it was. */ });
+        list.querySelectorAll('.yo-apps__row').forEach(function (old) { old.remove(); });
+        var before = connectRow();
+        ((data && data.connections) || []).forEach(function (c) { list.insertBefore(fill(c), before); });
+        count();
+      }).catch(function () { /* The list stays as it was. */ });
     }
 
     load();
@@ -1074,7 +1076,7 @@
       if (document.documentElement.classList.contains('is-leaving')) return;
       UIFeedback.confirm({
         title: 'Sign out?',
-        body: 'You will need your password to come back.',
+        body: 'You will need to sign in again to come back.',
         confirmLabel: 'Sign out',
         confirmVariant: 'danger',
         leave: true,

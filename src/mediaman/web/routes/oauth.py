@@ -20,6 +20,7 @@ from starlette.responses import Response
 from mediaman.domain.auth.oauth import provider, store
 from mediaman.domain.auth.oauth.pending import make_pending
 from mediaman.domain.auth.oauth.store import OAuthError
+from mediaman.domain.mail.claude_connected import mail_claude_connected
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
 from mediaman.shared.audit import security_event
@@ -140,10 +141,10 @@ def unknown_page(request: Request, *, removed: bool) -> Response:
     templates = cast(Jinja2Templates, request.app.state.templates)
     if removed:
         title = "This connection was removed"
-        message = "Remove mediaman in Claude and add it again."
+        message = "Remove mediaman in Claude, then start again in Profile → Connect Claude."
     else:
         title = "This sign-in link is not valid"
-        message = "Start again from Claude."
+        message = "Start again in Profile → Connect Claude."
     return templates.TemplateResponse(
         request, "oauth_unknown.html", {"title": title, "message": message}, status_code=400
     )
@@ -203,6 +204,8 @@ def token(request: Request, form: Annotated[dict[str, str], Depends(_form_fields
         return _error(401 if exc.error == "invalid_client" else 400, exc.error, exc.description)
     if reserved is not None:
         _token_client_limiter.release(client_key, reserved)
+    if form.get("grant_type") == "authorization_code":
+        _announce(request, pair.connection_public_id)
     body: dict[str, Any] = {
         "access_token": pair.access_token,
         "token_type": "Bearer",
@@ -210,6 +213,23 @@ def token(request: Request, form: Annotated[dict[str, str], Depends(_form_fields
         "refresh_token": pair.refresh_token,
     }
     return JSONResponse(body, headers=_NO_STORE)
+
+
+def _announce(request: Request, public_id: str) -> None:
+    """Note a new connection and tell its owner."""
+    conn = get_db()
+    owner = store.connection_owner(conn, public_id)
+    if owner is None:
+        return
+    username, name = owner
+    security_event(
+        conn,
+        event="mcp.connected",
+        actor=username,
+        ip=get_client_ip(request),
+        detail={"name": name},
+    )
+    mail_claude_connected(username, name=name, secret_key=request.app.state.config.secret_key)
 
 
 # --- revoke -------------------------------------------------------------------------------

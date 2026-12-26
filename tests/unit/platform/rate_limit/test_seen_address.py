@@ -24,22 +24,22 @@ def proxies(monkeypatch):
     ip_resolver.clear_cache()
 
 
-def _seen(peer: str | None, headers=None, **scope) -> tuple[str, bool] | None:
+def _seen(peer: str | None, headers=None, **scope) -> str | None:
     raw = [(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()]
     client = None if peer is None else (peer, 50000)
     seen = seen_address(Request({"type": "http", "client": client, "headers": raw, **scope}))
-    return None if seen is None else (str(seen.address), seen.direct)
+    return None if seen is None else str(seen.address)
 
 
 @pytest.mark.parametrize(
     ("peer", "known"),
     [
-        ("1.1.1.1", ("1.1.1.1", True)),
-        ("::ffff:1.1.1.1", ("1.1.1.1", True)),
-        ("192.168.1.20", ("192.168.1.20", True)),
-        ("10.1.2.3", ("10.1.2.3", True)),
-        ("172.16.4.5", ("172.16.4.5", True)),
-        ("fd00::5", ("fd00::5", True)),
+        ("1.1.1.1", "1.1.1.1"),
+        ("::ffff:1.1.1.1", "1.1.1.1"),
+        ("192.168.1.20", "192.168.1.20"),
+        ("10.1.2.3", "10.1.2.3"),
+        ("172.16.4.5", "172.16.4.5"),
+        ("fd00::5", "fd00::5"),
         ("172.17.0.1", None),
         ("172.18.0.0", None),
         ("127.0.0.1", None),
@@ -65,9 +65,9 @@ def test_an_unlisted_peer_that_sends_a_forwarding_header_is_not_known(header):
 @pytest.mark.parametrize(
     ("headers", "known"),
     [
-        ({"X-Forwarded-For": "1.1.1.1"}, ("1.1.1.1", False)),
-        ({"X-Real-IP": "9.9.9.9"}, ("9.9.9.9", False)),
-        ({"X-Forwarded-For": "1.1.1.1", "CF-Connecting-IP": "1.1.1.1"}, ("1.1.1.1", False)),
+        ({"X-Forwarded-For": "1.1.1.1"}, "1.1.1.1"),
+        ({"X-Real-IP": "9.9.9.9"}, "9.9.9.9"),
+        ({"X-Forwarded-For": "1.1.1.1", "CF-Connecting-IP": "1.1.1.1"}, "1.1.1.1"),
         ({"X-Forwarded-For": "1.1.1.1", "CF-Connecting-IP": "9.9.9.9"}, None),
         ({"X-Forwarded-For": "192.168.1.20"}, None),
         ({"X-Forwarded-For": EDGE}, None),
@@ -111,7 +111,7 @@ def test_a_proxy_on_a_public_address_is_never_taken_for_the_caller(monkeypatch):
 
 def test_the_socket_peer_is_judged_not_the_address_the_proxy_headers_put_in_its_place():
     headers = {"X-Forwarded-For": "1.1.1.1"}
-    assert _seen("1.1.1.1", headers, **{SOCKET_PEER: (PROXY, 1)}) == ("1.1.1.1", False)
+    assert _seen("1.1.1.1", headers, **{SOCKET_PEER: (PROXY, 1)}) == "1.1.1.1"
     assert _seen("1.1.1.1", headers, **{SOCKET_PEER: ("192.168.1.20", 1)}) is None
 
 

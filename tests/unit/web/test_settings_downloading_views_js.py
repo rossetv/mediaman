@@ -160,7 +160,7 @@ def test_nzbget_sends_only_what_changed_and_checks_after_a_new_password(seen) ->
         ["POST", "/api/engine/downloading/check", {"what": "nzbget"}],
     ]
     assert settings["left"] == ""
-    assert "Save the new password?" in settings["asked"]
+    assert "save the new password" in settings["asked"]
 
 
 def test_downloads_under_way_are_told_before_nzbget_is_removed(seen) -> None:

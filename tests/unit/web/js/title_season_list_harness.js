@@ -24,7 +24,7 @@ Node.prototype.scrollIntoView = function () { this.ownerDocument.scrolled = this
 function setUp(name, { admin = false, facts = null } = {}) {
   const fixture = JSON.parse(JSON.stringify(FIXTURES.titles[name]));
   const document = makeDocument();
-  const calls = { get: [], post: [], undo: [], ask: [], refreshed: 0, keep: [], remove: [], more: [] };
+  const calls = { get: [], post: [], undo: [], ask: [], confirm: [], refreshed: 0, keep: [], remove: [], more: [] };
   const timers = [];
   let clock = 0;
   const window = {
@@ -67,6 +67,8 @@ function setUp(name, { admin = false, facts = null } = {}) {
     post: (url, body) => deferred(calls.post, { url, body }),
     messageOf: (err, fallback) => (err && err.message) || fallback,
   };
+  // The "Confirm it’s you" wrapper: it notes what it is asked for and sends at once.
+  window.MM.reauth = { run: (send, words) => { calls.confirm.push(words.what); return send(); } };
   window.MM.title.go = { since: () => Promise.resolve({ arrived: 0, all: false }), cancelled: (name, came, again) => calls.undo.push(again) };
   window.MMWatch.admin = {
     keepShow: (...args) => { calls.keep.push(args.slice(0, 4)); return Promise.resolve({ ok: true }); },
@@ -257,6 +259,23 @@ const scenarios = {
     many.calls.ask[0].resolve({ ok: true });
     await many.settle();
     return { accepted, refused, rest: some.focused(), run: many.focused() };
+  },
+
+  /* What a press asks to have confirmed, and a switch off whose dialog is turned down. */
+  async switchOffTurnedDown() {
+    const t = setUp('ttl_mixed', { admin: true, facts: FACTS });
+    await t.open(3, answer([held(1)], [miss(2)]));
+    const tog = () => t.row(3).querySelector('.ep-miss .tog');
+    t.click(tog());
+    t.calls.post[0].reject({ error: 'reauth_cancelled', message: 'Cancelled' });
+    await t.settle();
+    const turnedDown = { on: tog().getAttribute('aria-checked'), said: t.row(3).textContent.includes('Cancelled') };
+    t.click(tog());
+    t.calls.post[1].resolve({ ok: true });
+    await t.settle();
+    t.calls.undo[0]();
+    await t.settle();
+    return { turnedDown, confirm: t.calls.confirm, sent: t.calls.post.map((c) => c.body.wanted) };
   },
 
   /* A switch pressed off: its episodes say so at once, and Undo, which goes with its toast, leaves the focus on the switch. */

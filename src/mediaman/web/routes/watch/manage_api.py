@@ -15,6 +15,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.requests import Request
 from starlette.responses import Response
 
 from mediaman.domain.auth.middleware import get_current_admin
@@ -37,6 +38,7 @@ from mediaman.domain.media_actions import jobs
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.shared.time import now_utc
+from mediaman.web.middleware.admin_touch import touch_refusal
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.responses import not_found, rate_limited, respond_err, respond_ok
 from mediaman.web.routes.watch.title_admin import card_of, tracked_title
@@ -202,9 +204,14 @@ class _Wanted(BaseModel):
 
 
 @router.post("/api/watch/manage/{ref}/wanted")
-def manage_wanted(ref: str, body: _Wanted, admin: str = Depends(get_current_admin)) -> Response:
+def manage_wanted(
+    ref: str, body: _Wanted, request: Request, admin: str = Depends(get_current_admin)
+) -> Response:
     """Fetch, or stop fetching, the title, a season or some episodes of one. Wanting what was
     deleted to free space fetches it again: this press is the person asking for it."""
+    # Switching off stops the download, so it asks as stopping one does.
+    if not body.wanted and (refused := touch_refusal(request, admin)) is not None:
+        return refused
     opened = _write(admin, ref)
     if isinstance(opened, Response):
         return opened

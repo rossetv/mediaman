@@ -321,3 +321,30 @@ def test_a_flagged_person_s_page_holds_no_app_shell_remote_or_play_on(conn, monk
     assert 'id="tv-mini"' not in resp.text
     assert "/static/bundle/app" not in resp.text
     assert "/static/bundle/site.js" in resp.text
+
+
+def test_changing_the_password_does_not_let_an_enrolling_sign_in_further(
+    app_factory, authed_client, conn, templates_stub
+):
+    _reset_limiters()
+    app = app_factory(router, conn=conn, state_extras={"templates": templates_stub})
+    client = authed_client(app, conn)
+    conn.execute(
+        "INSERT INTO passkeys (id, public_id, user_id, credential_id, public_key, rp_id, name,"
+        " created_at) SELECT 7, 'p', id, x'01', x'00', 'media.example.com', 'iPhone',"
+        " '2026-01-01' FROM admin_users"
+    )
+    conn.execute("UPDATE admin_sessions SET stage = 'enrol', passkey_id = 7")
+    conn.commit()
+    new = "Harbour-glass-27"
+
+    resp = client.post(
+        "/force-password-change",
+        data={"old_password": "password1234", "new_password": new, "confirm_password": new},
+        follow_redirects=False,
+    )
+
+    assert resp.status_code == 302
+    rows = conn.execute("SELECT stage, passkey_id FROM admin_sessions").fetchall()
+    assert [tuple(r) for r in rows] == [("enrol", 7)]
+    assert "max-age=86400" in resp.headers["set-cookie"].lower()

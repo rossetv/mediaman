@@ -15,7 +15,7 @@ from mediaman.platform.db import init_db, set_connection
 from mediaman.platform.rate_limit.ip_resolver import Seen
 from tests.helpers.factories import insert_settings
 
-FROM = Seen(ip_address("9.9.9.9"), direct=False)
+FROM = Seen(ip_address("9.9.9.9"))
 
 
 class _Mailer:
@@ -67,13 +67,12 @@ def pauses(monkeypatch) -> list[float]:
     return taken
 
 
-def _mail(username="bob", name="Lounge", came_from=FROM, elsewhere=False) -> threading.Thread:
+def _mail(username="bob", name="Lounge", came_from=FROM) -> threading.Thread:
     before = set(threading.enumerate())
     tv_paired.mail_tv_paired(
         username,
         name=name if callable(name) else lambda: name,
         came_from=came_from,
-        elsewhere=elsewhere,
         secret_key="secret",
     )
     (thread,) = set(threading.enumerate()) - before
@@ -90,15 +89,13 @@ def test_the_person_who_paired_is_told_which_tv_when_and_from_where_and_nobody_e
     assert "You paired a TV, Lounge, on 1 July 2026 at 14:05 BST, from 9.9.9.9." in mail["html"]
     assert "If that was not you, unpair it in mediaman." in mail["html"]
     assert "https://media.example.test/login?next=%2F%3Fyou%3Dprofile%2Fdevices" in mail["html"]
-    assert "another network" not in mail["html"]
 
 
 def test_a_tv_with_no_name_and_no_known_address_is_said_to_be_so(mailer):
-    _mail(name=None, came_from=None, elsewhere=True).join(5)
+    _mail(name=None, came_from=None).join(5)
     html = mailer.sent[0]["html"]
     assert "a TV, not named yet, on" in html
     assert "from an unknown network." in html
-    assert "The TV was on another network, or mediaman could not tell." in html
 
 
 def test_a_tv_named_soon_after_pairing_is_named_in_the_mail(mailer, pauses):

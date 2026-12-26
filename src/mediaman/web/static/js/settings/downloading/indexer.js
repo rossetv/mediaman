@@ -20,7 +20,6 @@
   var API = '/api/engine/downloading';
   var INDEXERS = '/api/engine/indexers';
   var NO_ANSWER = 'mediaman didn’t answer. Nothing was changed.';
-  var WHY = 'Your password makes sure nobody else can change where your downloads go.';
   var DOTS = { ok: 'ok', care: 'warn', bad: 'err', off: 'off' };
   var SLIDE_MS = 270; // a view's slide has ended
 
@@ -353,7 +352,7 @@
         if (err && err.status === 404) return null;
         throw err;
       });
-    }, { title: 'Check now?', descText: WHY }).then(function () {
+    }, { what: 'check now' }).then(function () {
       var why = C.missed(D.data, what);
       if (why) window.UIFeedback.error('Not checked. ' + why);
       v.checking = false;
@@ -370,12 +369,12 @@
   };
 
   /* A press that changes something, with its button spinning. Resolves true once done. */
-  S.work = function (v, act, label, request, title) {
+  S.work = function (v, act, label, request, what) {
     var lead = v.lead;
     v.busy = { act: act, label: label };
     v.said = null;
     S.paint(v);
-    return D.act(request, { title: title, descText: WHY }).then(function () {
+    return D.act(request, { what: what }).then(function () {
       v.busy = null;
       if (lead && stands(lead)) v.tried[lead] = true;
       S.paint(v);
@@ -400,9 +399,9 @@
       var at = arg.split(':');
       S.check(v, at[1] ? { what: at[0], id: Number(at[1]) } : { what: at[0] });
     } else if (verb === 'resume') {
-      S.work(v, act, 'Resuming…', function () { return MM.api.post(API + '/resume', {}); }, 'Resume NZBGet?');
+      S.work(v, act, 'Resuming…', function () { return MM.api.post(API + '/resume', {}); }, 'resume NZBGet');
     } else if (verb === 'switch-nzb') {
-      S.work(v, act, 'Switching on…', function () { return MM.api.put('/api/engine/clients/' + D.data.nzbget.id, { enabled: true }); }, 'Switch NZBGet on?');
+      S.work(v, act, 'Switching on…', function () { return MM.api.put('/api/engine/clients/' + D.data.nzbget.id, { enabled: true }); }, 'switch NZBGet on');
     } else {
       v.press(verb, arg, button);
     }
@@ -656,7 +655,7 @@
 
     if (!('address' in typed || 'key' in typed || 'path' in typed)) {
       if (!Object.keys(more).length) return Promise.resolve();
-      return D.act(function () { return MM.api.put(INDEXERS + '/' + id, more); }, { title: 'Save these settings?', descText: WHY })
+      return D.act(function () { return MM.api.put(INDEXERS + '/' + id, more); }, { what: 'save these settings' })
         .then(function () {}, function (err) {
           var no = C.refusal(err);
           if (!no) throw err;
@@ -721,7 +720,7 @@
     var url = INDEXERS + '/' + id;
     var was = row.expires_on;
     var next = aYearOn(row, D.data.today);
-    S.work(v, act, 'Saving…', function () { return MM.api.put(url, { expires_on: next }); }, 'Save the date?').then(function (done) {
+    S.work(v, act, 'Saving…', function () { return MM.api.put(url, { expires_on: next }); }, 'save the date').then(function (done) {
       if (!done) return;
       dated(v, next);
       window.UIFeedback.toast('Paid until ' + W.date(next) + '.', {
@@ -729,7 +728,7 @@
         action: {
           label: 'Undo',
           onClick: function () {
-            D.act(function () { return MM.api.put(url, { expires_on: was }); }, { title: 'Save the date?', descText: WHY })
+            D.act(function () { return MM.api.put(url, { expires_on: was }); }, { what: 'save the date' })
               .then(function () { dated(v, was); }, S.failed);
           }
         }
@@ -752,7 +751,7 @@
           if (err && err.status === 404) return null;
           throw err;
         });
-      }, { title: 'Remove it?', descText: WHY }).then(function () {
+      }, { what: 'remove it' }).then(function () {
         D.drop();
         S.home('[data-you-go="' + BASE + '/indexer-new"]');
       }, function (err) {
@@ -902,7 +901,7 @@
           var one = rowOf(Number(arg));
           var body = { enabled: true };
           if (!one.search_enabled && !one.rss_enabled) body.search_enabled = body.rss_enabled = true;
-          S.work(v, 'switch-idx:' + arg, 'Switching on…', function () { return MM.api.put(INDEXERS + '/' + one.id, body); }, 'Switch it on?');
+          S.work(v, 'switch-idx:' + arg, 'Switching on…', function () { return MM.api.put(INDEXERS + '/' + one.id, body); }, 'switch it on');
         } else if (verb === 'clear-date') {
           var date = field(v, 'exp');
           date.value = '';

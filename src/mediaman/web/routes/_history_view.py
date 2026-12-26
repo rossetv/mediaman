@@ -16,7 +16,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 
 from mediaman.domain.eviction.line import GB
-from mediaman.shared.audit import CLI_UNLOCK, UNSIGNED_ACTIONS
+from mediaman.shared.audit import UNSIGNED_ACTIONS
 from mediaman.shared.format import format_bytes
 from mediaman.shared.time import parse_iso_utc
 from mediaman.web.history_text import (
@@ -35,6 +35,7 @@ from mediaman.web.history_text import (
 from mediaman.web.repository.activity import Outcome
 from mediaman.web.repository.history import (
     _SITTING_DAYS,
+    FROM_COMMAND_LINE,
     EvictedFacts,
     OwnPlace,
     Play,
@@ -218,7 +219,7 @@ def _security_summary(event: str, body: dict[str, object] | None, actor: str | N
         return str(name)
     if event == "plex.unlinked" and body.get("user") and body["user"] != actor:
         return str(body["user"])
-    if event in ("user.email_updated", "user.password_reset") and name:
+    if event in ("user.email_updated", "user.password_reset", "user.sign_in_reset") and name:
         return str(name)
     if event == "user.role_changed" and name:
         return f"{name} is now {body.get('role')}"
@@ -623,7 +624,7 @@ def describe(
         who = who or None
         body = _decode_body(rest)
 
-    unsigned = action in UNSIGNED_ACTIONS or (action, actor) == CLI_UNLOCK
+    unsigned = action in UNSIGNED_ACTIONS or (action, actor) in FROM_COMMAND_LINE
     of_disk = not is_security and is_disk_level(media_item_id)
     evicting = not is_security and action in EVICTION_ACTIONS
     pressed = action == "evicted" and who is not None

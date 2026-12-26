@@ -14,9 +14,8 @@
   var LOCAL = /^(https?:\/\/)?(localhost|127\.|\[::1\])/i;
   var LOCAL_HINT = 'Inside mediaman, localhost is mediaman itself unless it shares this machine’s network. Use the machine’s address, such as 192.168.1.20.';
   var EXAMPLES = { movie: '/media/films', tv: '/media/tv', anime: '/media/anime' };
-  /* What the password box says where its own words, of changing credentials, would not be true. */
-  var CONNECT = { descText: 'Enter your password to connect Plex to mediaman.', confirmLabel: 'Confirm' };
-  var KEEP = { descText: 'Enter your password to save which Plex libraries mediaman uses, and where their folders are.' };
+  var CONNECT = { what: 'connect Plex' };
+  var KEEP = { what: 'save your Plex libraries' };
 
   /* Why a sign-in ended, as a headline and what to do. */
   var BAD = {
@@ -33,7 +32,7 @@
   function reauth(request, words) { return MM.reauth.run(request, words); }
 
   function why(err, words) {
-    if (err.error === 'reauth_cancelled') return 'Not done: this needs your password.';
+    if (err.error === 'reauth_cancelled') return 'Not done: confirm it’s you to do this.';
     if (err.status === 429) return 'Too many tries in a row. Wait a minute, then try again.';
     return ui.say(err, words);
   }
@@ -241,8 +240,8 @@
       var live = body.live(), undo = ui.busy(btn, 'Connecting…'), line = form.querySelector('[data-bad]');
       var typed = { plex_url: url, plex_token: token };
       line.textContent = '';
-      reauth(function () { return MM.api.post('/api/settings/test/plex', typed); })
-        .then(function () { return reauth(function () { return MM.api.put('/api/settings', typed); }); })
+      reauth(function () { return MM.api.post('/api/settings/test/plex', typed); }, CONNECT)
+        .then(function () { return reauth(function () { return MM.api.put('/api/settings', typed); }, CONNECT); })
         .then(function () {
           forget();
           form.querySelector('[name="tok"]').value = '';

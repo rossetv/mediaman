@@ -116,7 +116,7 @@
             if (!/^https?:\/\/[^\s/?#]+/i.test(typed)) { ui.refuse(form, 'url', 'Start it with http:// or https://.'); return; }
             var live = body.live(), undo = ui.busy(btn, 'Saving…');
             form.querySelector('.fs-bad').textContent = '';
-            MM.reauth.run(function () { return MM.api.put('/api/settings', { base_url: typed }); }).then(function () {
+            MM.reauth.run(function () { return MM.api.put('/api/settings', { base_url: typed }); }, { what: 'save the web address' }).then(function () {
               forget();
               if (live()) body.done('Web address saved');
             }, function (err) {

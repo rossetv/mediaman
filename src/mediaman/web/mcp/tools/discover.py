@@ -18,6 +18,7 @@ from mediaman.platform.db import get_db
 from mediaman.shared.deleted_media import fetch_deleted_media
 from mediaman.web.history_text import redact_text, scrub_control
 from mediaman.web.mcp.caller import current_caller
+from mediaman.web.mcp.outside_text import as_name
 from mediaman.web.mcp.registry import DEFAULT_PAGE_SIZE, ok, page_of, plural, refusal, tool
 from mediaman.web.mcp.tools import _shared
 from mediaman.web.repository import history as repo
@@ -172,7 +173,7 @@ def title_detail(
         data["show_tracked"] = card["show_tracked"]
     if isinstance(cast, list):
         data["cast"] = cast[:10]
-    return ok(f"{data['title']} ({data['year']}), {kind}.", data)
+    return ok(f"{as_name(data['title'])} ({data['year']}), {kind}.", data)
 
 
 @tool(role="any", twin="GET /api/account/taste/portrait", read_only=True)

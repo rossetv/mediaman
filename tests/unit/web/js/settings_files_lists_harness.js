@@ -9,7 +9,7 @@ const vm = require('vm');
 const { Node, makeDocument, build, click, fire, settle } = require('./fake_dom.js');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
-const SCRIPTS = ['core/reauth.js', 'core/later.js', 'core/quality-words.js', 'settings/views.js', 'settings/files/core.js', 'settings/files/effect.js',
+const SCRIPTS = ['core/reauth.js','core/quality-words.js', 'settings/views.js', 'settings/files/core.js', 'settings/files/effect.js',
   'settings/files/meter.js', 'settings/files/rules.js', 'settings/files/home.js', 'settings/files/folders.js',
   'settings/files/paths.js', 'settings/files/titles.js'];
 
@@ -94,9 +94,7 @@ async function page(view, data, answers, real, ask) {
     'GET /api/engine/quality-files': Object.assign({ profiles: [], libraries: [], roots: [], mappings: [], client: null, own: [] }, data),
     'GET /api/engine/libraries': { libraries: [], plex_available: true },
   }, answers);
-  const call = (method) => (url, raw, how) => {
-    // What waits for its toast is written out as it was pressed.
-    let body = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  const call = (method) => (url, body, how) => {
     // A delete takes no body: its options come second.
     if (method === 'DELETE') { how = body; body = undefined; }
     if (body !== undefined || method !== 'GET') calls.push([method, url].concat(body === undefined ? [] : [body], how && how.keepalive ? 'keepalive' : []));
@@ -168,8 +166,6 @@ async function page(view, data, answers, real, ask) {
     text: (selector) => top().querySelectorAll(selector).map((n) => n.textContent),
     count: (selector) => top().querySelectorAll(selector).length,
     undo: async () => { toasts[toasts.length - 1].action.onClick(); await settle(); },
-    toastGoes: async () => { ctx.UIFeedback.dismiss(toasts[toasts.length - 1].node); await settle(); },
-    leavePage: async () => { onWindow.pagehide.forEach((f) => f()); await settle(); },
     nav: () => doc.querySelector('.stx-link__sub').textContent,
   };
   await seen.go(view);
@@ -276,6 +272,53 @@ const scenarios = {
   },
 
   // No folder to name once more: one that is gone, and one picked and not saved.
+  // Forgetting an unused folder: given up at the dialog, then confirmed and undone; then one that is gone.
+  async folderForget() {
+    const root = (id, path, more) => Object.assign({ id, kind: 'movie', path, exists: true, away: false, unmarked: false,
+      deletable: 'yes', free_bytes: 9e10, total_bytes: 1e11, libraries: [], titles: 0 }, more);
+    let roots = [root(4, '/media/films'), root(5, '/media/old'), root(6, '/media/gone', { exists: false })];
+    const forgetting = (id) => () => {
+      roots = roots.filter((r) => r.id !== id);
+      return { ok: true };
+    };
+    const p = await page('settings/files', {}, {
+      'GET /api/engine/quality-files': () => ({ profiles: [], mappings: [], client: null, own: [], found: [], roots,
+        libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 4 }] }),
+      'DELETE /api/engine/roots/5': forgetting(5),
+      'DELETE /api/engine/roots/6': forgetting(6),
+    });
+    folderView(p);
+    await p.go('settings/files/library-1');
+    // The dialog is held: the request is made only once it is confirmed.
+    p.MM.reauth.run = (request, how) => new Promise((resolve, reject) => {
+      p.dialogs.push({ what: how.what,
+        confirm: () => request().then(resolve, reject),
+        cancel: () => reject(new APIError('reauth_cancelled', 'Cancelled', 0, null, {})) });
+    });
+    const bin = (id) => p.top().querySelector('[data-forget="' + id + '"]');
+    const seen = () => ({ sent: p.calls.splice(0), told: p.toasts.map((t) => [t.message, !!t.action]), errors: p.errors.slice(),
+      listed: !!bin(5) });
+
+    await p.press(bin(5));
+    const pressed = Object.assign(seen(), { asked: p.dialogs.map((d) => d.what) });
+    p.dialogs.pop().cancel();
+    await settle();
+    const givenUp = seen();
+    await p.press(bin(5));
+    p.dialogs.pop().confirm();
+    await settle();
+    const confirmed = seen();
+    await p.undo();
+    p.dialogs.pop().confirm();
+    await settle();
+    const undone = p.calls.splice(0);
+    p.toasts.splice(0);
+    await p.press(bin(6));
+    p.dialogs.pop().confirm();
+    await settle();
+    return { pressed, givenUp, confirmed, undone, gone: seen() };
+  },
+
   async folderNoChoice() {
     const root = (id, path, more) => Object.assign({ id, kind: 'movie', path, exists: true, away: true, unmarked: false,
       deletable: 'yes', free_bytes: 9e10, total_bytes: 1e11, libraries: [], titles: 0 }, more);
@@ -690,6 +733,27 @@ const scenarios = {
     await p.go('settings/files/title-movie-1');
     const at = p.doc.activeElement;
     return at === p.top().querySelector('h2') && at.textContent;
+  },
+
+  async titleTakeBackGivenUp() {
+    const rules = (id) => ({ id, name: 'R' + id, kind: 'movie', min_quality: 'SDTV', cutoff_quality: 'SDTV', max_quality: 'SDTV',
+      upgrades_allowed: true, upgrade_revisions: true, dolby_vision_allowed: true, preferred_language: null, prefer_original_language: false,
+      refuse_without_preferred: false, refused_terms: [], min_mb_per_min: null, max_mb_per_min: null, libraries: [], titles: [] });
+    const p = await page('settings/files', { own: [{ ref: 'tmdb-movie-1', kind: 'movie', name: 'Comet', library: '1', profile_id: 9 }],
+      profiles: [rules(7), Object.assign(rules(9), { titles: [{ kind: 'movie', id: 1 }] })], stock: [], roots: [],
+      libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7 }], qualities: { movie: [{ name: 'SDTV', tier: 1, mb_min: [6, 14] }], tv: [] } },
+    { 'GET /api/engine/libraries': { libraries: [{ plex_library_id: '1', title: 'Films' }], plex_available: true } });
+    await p.go('settings/files/title-movie-1');
+    const asked = [];
+    p.MM.reauth.run = (request, how) => {
+      asked.push(how.what);
+      return Promise.reject(new APIError('reauth_cancelled', 'Cancelled', 0, null, {}));
+    };
+    p.calls.length = 0;
+    await p.press(p.top().querySelector('[data-same-as]'));
+    const button = p.top().querySelector('[data-same-as]');
+    return { asked, said: p.toasts.length + p.errors.length, sent: p.calls.length,
+      button: { there: !!button, held: !!(button && button.disabled) }, dirty: p.F.isDirty() };
   },
 
   // Back to what the library gets, and Undo of it.

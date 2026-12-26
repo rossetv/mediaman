@@ -175,6 +175,12 @@ async function scanLost() {
   const started = t.calls.filter((c) => c[1] === '/api/setup/import/plex/scan').length;
   // A read that needs the password again is asked for by a button instead.
   const refused = await open({ library: { read: false }, plex: { state: 'ok' } }, { 'POST /api/setup/import/plex/scan': { fail: { error: 'reauth_required', status: 403 } } });
+  const post = refused.win.MM.api.post;
+  const byItself = [];
+  refused.win.MM.api.post = (url, body, options) => {
+    if (url.endsWith('/scan')) byItself.push(options || null);
+    return post(url, body, options);
+  };
   await refused.reload();
   // A move that still holds its keys, or is at work, is not to be taken over.
   const moving = [];
@@ -206,7 +212,10 @@ async function scanLost() {
     words: asked[0], said, cleared: pressed.q('[data-bad]') && pressed.q('[data-bad]').textContent,
     kept: slot.contains(pressed.doc.activeElement), shown: slot.textContent,
   };
-  return { press, moving, started, button: refused.q('[data-scan]') && refused.q('[data-scan]').textContent };
+  return {
+    press, moving, started, button: refused.q('[data-scan]') && refused.q('[data-scan]').textContent,
+    byItself, lead: refused.q('.fs-lead') && refused.q('.fs-lead').textContent,
+  };
 }
 
 async function notYet() {

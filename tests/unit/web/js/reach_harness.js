@@ -8,7 +8,6 @@ const reach = require('./fake_reach');
 
 const JS = path.join(__dirname, '../../../../src/mediaman/web/static/js/core/');
 const API = fs.readFileSync(JS + 'api.js', 'utf8');
-const LATER = fs.readFileSync(JS + 'later.js', 'utf8');
 const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
 
 /* *server.how*: 'up', 'away' (a proxy says 502), 'cut' (the request fails), 'silent' (it hangs), or
@@ -79,33 +78,6 @@ function page() {
   return p;
 }
 
-/* core/later.js on *p*, with a toast that goes when *go()* is called. */
-function withLater(p) {
-  const w = p.window;
-  let leave = null;
-  const toast = { classList: { contains: () => true } };
-  w.UIFeedback = { toast: () => toast, dismiss: () => leave(), success() {} };
-  w.MutationObserver = class { constructor(fn) { leave = fn; } observe() {} disconnect() {} };
-  w.document.visibilityState = 'visible';
-  w.AbortController = AbortController;
-  vm.runInNewContext(LATER, Object.assign(w, { MM: w.MM, AbortController }));
-  return { go: () => leave(), change: () => p.end(w.MM.later('Gone.', { method: 'DELETE', url: '/w' })) };
-}
-
-/* A page in a silence, with a change whose toast has gone. */
-async function heldChange() {
-  const p = page();
-  const later = withLater(p);
-  p.server.how = 'away';
-  p.end(p.api.get('/a', { hold: true }));
-  await p.pass(5000);
-  later.change();
-  later.go();
-  await p.pass(5000);
-  const writes = () => p.sent.filter((s) => s[0] === 'DELETE').length;
-  return { p, later, writes };
-}
-
 /* A page in a silence, what it posts, and *up()*: mediaman back, until its reads are answered. */
 async function silence() {
   const p = page();
@@ -161,10 +133,7 @@ const scenarios = {
   // The machine sleeps on a held press: what it was pressed for is long past.
   async heldOverANight() {
     const { p, up } = await silence();
-    const later = withLater(p);
     const write = p.end(p.api.post('/w', {}));
-    later.change();
-    later.go();
     await p.pass(1000);
     await p.sleep(10 * 3600000);
     p.hear('pagehide');
@@ -235,28 +204,6 @@ const scenarios = {
       out[url] = [early, p.sent.length, read.is];
     }
     return out;
-  },
-  async heldChangeAsThePageGoes() {
-    const { p, writes } = await heldChange();
-    const before = writes();
-    p.hear('pagehide');
-    await p.pass(100);
-    const gone = writes();
-    p.server.how = 'up';
-    await p.pass(60000);
-    return { before, gone, kept: p.kept, after: writes() };
-  },
-  async heldChangeAsTheTabHides() {
-    const { p, later, writes } = await heldChange();
-    p.window.document.visibilityState = 'hidden';
-    p.hear('visibilitychange');
-    p.window.MM.later.flush();
-    const hidden = writes();
-    p.server.how = 'up';
-    await p.pass(60000);
-    p.hear('pagehide');
-    await p.pass(100);
-    return { hidden, after: writes() };
   },
   // Gaps every few seconds, and reads that take longer than the time between them.
   async gapsOverASlowRead() {

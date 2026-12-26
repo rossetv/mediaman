@@ -30,7 +30,7 @@ logger = logging.getLogger(__package__)
 _HARD_EXPIRY_DAYS = 1
 #: How long a session may lie unused before it ends; a remembered one, longer.
 _IDLE_TIMEOUT = timedelta(hours=24)
-_REMEMBERED_IDLE_TIMEOUT = timedelta(days=30)
+_REMEMBERED_IDLE_TIMEOUT = timedelta(days=14)
 
 #: A row idle longer than its kind allows, as `validate_session` would find it. The
 #: parameters are `_idle_params`.

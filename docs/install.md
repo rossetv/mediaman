@@ -40,11 +40,13 @@ After that sync, Settings → Libraries & Paths warns of it beside the folder.
 | Email | Mailgun, Amazon SES (needs only `ses:SendEmail`) or SMTP |
 | OMDb | API key |
 
-Write URLs as the container sees them, such as `http://plex:32400`. Set **Web address** under Settings → General & Schedule: links in emails are made from it.
+Write URLs as the container sees them, such as `http://plex:32400`. Set **Web address** under Settings → General & Schedule: links in emails are made from it, and passkeys belong to it.
+
+**Your first passkey.** Once the Web address is an [https](https.md#passkeys) name, sign out, then sign in at that address. mediaman takes each admin through making a passkey (Face ID, Touch ID, Windows Hello or a security key) and saving eight recovery codes. Without https you sign in with your password, and can add an authenticator app in Profile → Security.
 
 ## People
 
-Add them in Settings → Users & Access. They choose their own password at first sign-in.
+Add them in Settings → Users & Access. They choose their own password at first sign-in. In Profile → Security they can add a passkey or an authenticator app.
 
 | | Viewer | Admin |
 |---|---|---|
@@ -58,6 +60,7 @@ Or from the command line:
 ```bash
 docker compose exec mediaman mediaman-create-user --role viewer
 docker compose exec mediaman mediaman-unlock-user maren   # after too many wrong passwords
+docker compose exec mediaman mediaman-reset-sign-in maren # lost passkeys and recovery codes
 ```
 
 ## Your own key

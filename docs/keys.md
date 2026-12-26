@@ -1,6 +1,6 @@
 # The secret key
 
-mediaman makes its own key in `/data/secret.key`, and locks the passwords and tokens in Settings with it. Most people only need to [back it up](backup.md).
+mediaman makes its own key in `/data/secret.key`, and locks with it the passwords and tokens in Settings, and the secrets of authenticator apps. Most people only need to [back it up](backup.md).
 
 ## Your own key
 
@@ -70,7 +70,7 @@ Then `docker compose up -d`. If `id -u` is not 1000, run `sudo chown 1000 mediam
          MEDIAMAN_SECRET_KEY_PREVIOUS: ${MEDIAMAN_SECRET_KEY_PREVIOUS:-}
    ```
 
-4. Start it and lock Settings with the new key:
+4. Start it, then lock Settings and the authenticator secrets with the new key:
 
    ```bash
    docker compose up -d
@@ -79,6 +79,6 @@ Then `docker compose up -d`. If `id -u` is not 1000, run `sudo chown 1000 mediam
 
 5. After 181 days, remove the `MEDIAMAN_SECRET_KEY_PREVIOUS` line from `.env` and run `docker compose up -d`.
 
-**Did the old key leak?** Do step 5 at once; links in emails already sent stop working. If a backup leaked with it, change the passwords and tokens in Settings too.
+**Did the old key leak?** Do step 5 at once; links in emails already sent stop working. If a backup leaked with it, change the passwords and tokens in Settings too, and have anyone with an authenticator app turn it off and on again.
 
 **Key in a file?** Instead of steps 2 and 3, move `mediaman.key` to `mediaman.key.previous`, make a new `mediaman.key` with `(umask 077 && openssl rand -hex 32 > mediaman.key)`, and add a second secret, `mediaman_key_previous`, read by `MEDIAMAN_SECRET_KEY_PREVIOUS_FILE: /run/secrets/mediaman_key_previous`. Keep the old file with the backups it opens.

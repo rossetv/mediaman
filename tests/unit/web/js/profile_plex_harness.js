@@ -185,7 +185,20 @@ const scenarios = {
     await load({ configured: true, link: { ...LINK, reading: false }, attempt: null });
     return row.textContent;
   },
-  // the password dialog of linking speaks of linking, not saving
+  // the dialog is told what linking is
+  async passkey() {
+    card.setAttribute('data-password-good-for', '0');
+    await load(NONE);
+    answers[START] = [{ attempt: WAITING }];
+    await click('plex-start');
+    asked[0].onConfirmed({ expires_in_seconds: 86400 });
+    await flush();
+    const out = { tabs: tabsNow(), shown: shown(), open: at('plex-open').textContent, href: at('plex-open').href, url: WAITING.url };
+    await click('plex-cancel');
+    await click('plex-start');
+    return { ...out, dueAgain: asked.length };
+  },
+  // the dialog is told what linking is
   async asks() {
     answers[START] = [WHO];
     await load(NONE);

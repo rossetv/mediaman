@@ -919,7 +919,7 @@
           keys.forEach(function (key) { delete payload[key]; });
           return putSettings(payload);
         });
-      }, { title: 'Confirm it’s you' }))
+      }, { what: 'save these settings' }))
         .then(function (data) {
           saving = false;
           var ignored = (data.ignored || []).filter(function (k) { return k !== 'status'; });

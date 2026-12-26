@@ -291,6 +291,40 @@ class TestReencryptSettings:
             == "client-secret"
         )
 
+    def test_moves_authenticator_secrets_under_the_user_id(self, old_install):
+        label = "sign_in_security:totp_secret:5"
+        old_install.execute(
+            "INSERT INTO admin_users (id, username, password_hash, created_at)"
+            " VALUES (5, 'bob', 'x', '2026-01-01')"
+        )
+        old_install.execute(
+            "INSERT INTO sign_in_security (user_id, totp_secret) VALUES (5, ?)",
+            (encrypt_value("totp-secret", OLD_KEY, conn=old_install, aad=label.encode()),),
+        )
+        old_install.commit()
+
+        report = reencrypt_settings(old_install, NEW_KEY, OLD_KEY)
+
+        assert label in report.reencrypted
+        value = old_install.execute("SELECT totp_secret FROM sign_in_security").fetchone()[0]
+        assert decrypt_value(value, NEW_KEY, conn=old_install, aad=label.encode()) == "totp-secret"
+
+    def test_codes_neither_key_reads_are_dropped_and_block_nothing(self, old_install):
+        old_install.execute(
+            "INSERT INTO admin_users (id, username, password_hash, created_at)"
+            " VALUES (5, 'bob', 'x', '2026-01-01')"
+        )
+        old_install.execute(
+            "INSERT INTO sign_in_security (user_id, codes_shown) VALUES (5, ?)",
+            (encrypt_value("codes", OTHER_KEY, conn=old_install, aad=b"lost"),),
+        )
+        old_install.commit()
+
+        report = reencrypt_settings(old_install, NEW_KEY, OLD_KEY)
+
+        assert "plex_token" in report.reencrypted
+        assert old_install.execute("SELECT codes_shown FROM sign_in_security").fetchone()[0] is None
+
     def test_a_failure_after_the_settings_rolls_the_engine_rows_back(
         self, old_install, monkeypatch
     ):

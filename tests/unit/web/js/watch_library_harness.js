@@ -322,6 +322,56 @@ const scenarios = {
     return [own.getAttribute('aria-pressed'), own.getAttribute('title')];
   },
 
+  /* Each change that asks for a confirmation, turned down at the real dialog; then one confirmed. */
+  async keepChangesGivenUp() {
+    const out = {};
+    const run = async (p, url, act) => {
+      let due = true;
+      const sent = [];
+      const answered = p.replies[url];
+      p.replies[url] = () => {
+        sent.push(url);
+        if (due) return Promise.reject(new p.ctx.MM.api.APIError('reauth_required', 'again', 403, null, { reauth_required: true }));
+        return answered ? answered() : Promise.resolve({ ok: true });
+      };
+      p.replies['post /api/auth/touch/options'] = () => Promise.resolve({ method: 'password' });
+      p.replies['post /api/auth/reauth'] = () => { due = false; return Promise.resolve({ ok: true }); };
+      const through = async (button) => {
+        await act(p);
+        await settle();
+        const sheet = p.doc.querySelector('.reauth-backdrop:not(.is-closing)');
+        const said = sheet.querySelector('.reauth-desc').textContent;
+        sheet.querySelector('input').value = 'hunter2';
+        click(p.doc, sheet.querySelectorAll('button')[button]);
+        await settle();
+        return said;
+      };
+      const said = await through(0);
+      const given = { said, sent: sent.length, errors: p.errors.slice(), toasts: p.toasts.length, phases: (p.phases || []).slice() };
+      return { given, through, sent, p };
+    };
+
+    const film = load();
+    film.serve(ROWS.map((r) => (r.id === 'm1' ? Object.assign({}, r, { kept: true }) : r)));
+    const unkeep = await run(film, 'post /api/media/m1/unprotect', (p) => press(p, 'id:m1', 'unkeep'));
+    out.film = unkeep.given;
+    out.filmBusy = look(film, 'id:m1').busy;
+    await unkeep.through(1);
+    out.filmConfirmed = { sent: unkeep.sent.length, errors: film.errors.length };
+
+    const season = await keepDialog({ seasons: seasonsOf({ keep: FOREVER }, { keep: until(30) }, null), pick: '' });
+    season.tick('s2', false);
+    click(season.doc, season.set('s1'));
+    const loop = await run(season, 'postForm /api/media/s1/keep', (p) => p.confirm());
+    out.dialog = Object.assign(loop.given, { posts: season.posts().map((c) => c[0]).filter((u) => !u.startsWith('/api/auth')),
+      ...season.state(), held: !!season.button('keep-dialog-confirm').disabled });
+
+    const whole = await keepDialog({ showKept: until(12), seasons: seasonsOf({ keep: until(12) }, null), pick: '' });
+    const all = await run(whole, 'post /api/show/77/remove', async (p) => { click(p.doc, p.button('keep-dialog-remove')); });
+    out.removeAll = Object.assign(all.given, { open: whole.state().open, held: !!whole.button('keep-dialog-remove').disabled });
+    return out;
+  },
+
   async keepUnscheduled() {
     const p = load();
     p.serve(ROWS);
@@ -411,12 +461,12 @@ const scenarios = {
     const refuse = () => Promise.reject(new p.ctx.MM.api.APIError('reauth_required', 'Enter your password again to go on deleting.', 403, null, { reauth_required: true }));
     let due = true;
     p.replies['post /api/media/m1/delete'] = () => (due ? refuse() : Promise.resolve({ ok: true }));
+    p.replies['post /api/auth/touch/options'] = () => Promise.resolve({ method: 'password' });
     p.replies['post /api/auth/reauth'] = () => { due = false; return Promise.resolve({ ok: true }); };
     press(p, 'id:m1', 'delete');
     await settle();
     const sheet = () => p.doc.querySelector('.reauth-sheet');
-    out.prompt = sheet() && { title: sheet().querySelector('.reauth-title').textContent, confirm: sheet().querySelectorAll('button')[1].textContent,
-      danger: sheet().querySelectorAll('button')[1].classList.contains('btn--danger') };
+    out.prompt = sheet() && { title: sheet().querySelector('.reauth-title').textContent, said: sheet().querySelector('.reauth-desc').textContent };
     out.busyWhileAsking = p.row('id:m1').classList.contains('is-working');
     sheet().querySelector('input').value = 'hunter2';
     click(p.doc, sheet().querySelectorAll('button')[1]);
@@ -431,6 +481,7 @@ const scenarios = {
   async deleteBackedOutOfThePassword() {
     const p = load();
     p.replies['post /api/media/m1/delete'] = () => Promise.reject(new p.ctx.MM.api.APIError('reauth_required', 'again', 403, null, { reauth_required: true }));
+    p.replies['post /api/auth/touch/options'] = () => Promise.resolve({ method: 'password' });
     press(p, 'id:m1', 'delete');
     await settle();
     click(p.doc, p.doc.querySelector('.reauth-sheet').querySelectorAll('button')[0]);

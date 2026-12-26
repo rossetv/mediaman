@@ -106,26 +106,6 @@ def test_the_bar_goes_when_all_that_was_changed_is_gone_and_the_page_says_why() 
     assert len(got["said"]) == 1 and "meanwhile" in got["said"][0]
 
 
-def test_what_is_sent_late_goes_when_its_toast_does_or_the_page_does_and_never_after_undo() -> None:
-    got = _run("late")
-
-    assert got["undo"] == {"undone": 1, "got": None, "sent": []}
-    assert got["whileOffered"] == []
-    assert got["toastGone"] == {"sent": [False], "got": {"ok": True}}
-    assert got["leaving"] == {"sent": [False, True], "dismissed": True}
-
-
-def test_two_that_wait_each_go_once_as_the_page_or_the_pane_goes() -> None:
-    got = _run("twoAtOnce")
-
-    assert got["left"] == [["/first", True, "first"], ["/second", True, "second"]]
-    assert got["hidden"] == [["/third", True, "third"]]
-
-
-def test_what_waits_goes_once_when_the_tab_is_hidden_and_its_undo_goes_with_it() -> None:
-    assert _run("tabHidden") == {"shown": [], "hidden": [True], "gone": True, "after": [True]}
-
-
 def test_a_save_says_every_folder_s_line_where_its_note_is_on_no_view_on_show() -> None:
     assert _run("saidOfFolders") == [
         "The library folder /media/tv isn’t connected. One sentence. Another."

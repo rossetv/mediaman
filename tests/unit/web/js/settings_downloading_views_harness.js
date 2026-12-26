@@ -127,7 +127,7 @@ async function page(view, first, answer = () => undefined) {
   };
   const shown = (to) => (doc.listeners['mm:you-shown'] || []).slice().forEach((fn) => fn({ detail: { group: 'settings', view: to } }));
   ctx.MM = {
-    reauth: { run: (fn, words) => { seen.asked.push(words && words.title); return fn(); } },
+    reauth: { running: () => true, run: (fn, words) => { seen.asked.push(words && words.what); return fn(); } },
     you: {
       go: (to, how) => { seen.steps.push((how && how.replace ? 'replace ' : 'go ') + to); at = to; shown(to); },
       up: () => { at = at.split('/').slice(0, -1).join('/'); seen.steps.push('up'); shown(at); },

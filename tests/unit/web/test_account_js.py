@@ -59,11 +59,7 @@ def test_one_device_is_signed_out_by_its_own_button() -> None:
     # only a spinner at the width the button had, and the words for a screen reader
     assert out["busy"] == ["", "20px", "Signing out…"]
     assert out["labelAfter"] == out["label"]
-    assert out["words"] == {
-        "title": "Confirm it’s you",
-        "descText": "Enter your mediaman password to sign out a device.",
-        "confirmLabel": "Continue",
-    }
+    assert out["words"] == {"what": "sign out a device"}
 
 
 def test_a_device_that_would_not_sign_out_stays_and_says_so() -> None:
@@ -231,7 +227,7 @@ def test_a_new_password_is_sent_once_keeps_the_focus_and_reloads_the_sign_ins() 
     assert [sorted(body) for body in out["sent"]] == [["new_password", "old_password"]]
     assert out["whileSending"] == "account-submit-password"
     # the password is asked for in the pane, which stays where it is
-    assert [a["descText"] for a in out["asked"]] == ["Enter your mediaman password to change it."]
+    assert out["asked"] == [{"what": "change it"}]
     assert out["went"] == []
     # a discard empties nothing while it is sent, nor while it is drawn
     assert (out["working"][2], out["drawn"]) == ("Copper lantern 41", True)
@@ -719,10 +715,11 @@ def test_the_sign_ins_and_tvs_are_read_again_each_time_the_devices_view_shows() 
     assert sorted(out["devices"]) == ["/api/tvs", "/api/users/sessions"]
 
 
-def test_connected_apps_are_listed_and_revoked_one_by_one_down_to_the_empty_line() -> None:
+def test_connected_apps_are_listed_and_revoked_one_by_one_down_to_the_connect_row() -> None:
     out = _run("connections")
-    assert out["shown"] is True
-    first, second = out["first"]
+    first, second, connect = out["first"]
+    assert connect == "Connect another Claude"
+    assert out["noted"] is True
     assert (
         first.startswith("Claude on iPhone")
         and "Connected 12\u00a0May" in first
@@ -731,10 +728,11 @@ def test_connected_apps_are_listed_and_revoked_one_by_one_down_to_the_empty_line
     assert second.startswith("Claude on the web") and "Never used" in second
     assert out["label"] == "Revoke: Claude on iPhone"
     assert out["sent"] == [f"/api/account/connections/{c}" for c in "aab"]
-    assert out["refused"]["rows"] == 2 and out["refused"]["toasts"][0].startswith("error:")
-    assert out["one"]["rows"] == 1 and out["one"]["toasts"] == ["Disconnected Claude on iPhone."]
-    assert out["last"] == ["Nothing connected. Add mediaman in Claude to see it here."]
-    assert "disconnect Claude on iPhone" in out["words"]["descText"]
+    assert out["refused"]["rows"] == 3 and out["refused"]["toasts"][0].startswith("error:")
+    assert out["one"]["rows"] == 2 and out["one"]["toasts"] == ["Disconnected Claude on iPhone."]
+    assert out["last"] == ["Connect Claude"]
+    assert out["notedLast"] is False
+    assert out["words"] == {"what": "disconnect Claude on iPhone"}
 
 
 def test_the_settings_tile_still_says_a_service_is_down_when_setup_cannot_be_read() -> None:

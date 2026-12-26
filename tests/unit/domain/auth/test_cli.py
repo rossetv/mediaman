@@ -6,8 +6,12 @@ import sys
 import pytest
 
 from mediaman.domain.auth import cli as cli_mod
+from mediaman.domain.auth.login_lockout import login_ip_key, reauth_key, record_failure
 from mediaman.domain.auth.password_hash import authenticate, create_user
+from mediaman.domain.auth.session_store import create_session, stage_of
+from mediaman.domain.auth.sign_in_policy import after_password, proof_needed
 from mediaman.platform.db import init_db
+from mediaman.shared.settings_reader import get_string_setting
 
 
 def _enable_config(monkeypatch, tmp_path):
@@ -371,3 +375,180 @@ class TestOldDatabaseRefusal:
         assert "schema version 35" in err
         assert "Traceback" not in err
         assert path.read_bytes() == before
+
+
+class TestResetSignInCli:
+    def _db(self, monkeypatch, tmp_path):
+        _enable_config(monkeypatch, tmp_path)
+        conn = init_db(str(tmp_path / "mediaman.db"))
+        create_user(conn, "amy", "Correct-Horse-Battery-9!", enforce_policy=False)
+        create_user(conn, "bob", "Correct-Horse-Battery-9!", enforce_policy=False)
+        return conn
+
+    def _run(self, monkeypatch, *args):
+        monkeypatch.setattr(sys, "argv", ["mediaman-reset-sign-in", *args])
+        cli_mod.reset_sign_in_cli()
+
+    def _sign_in_everything(self, conn, username):
+        user_id = conn.execute(
+            "SELECT id FROM admin_users WHERE username = ?", (username,)
+        ).fetchone()["id"]
+        later = "2999-01-01T00:00:00+00:00"
+        conn.execute(
+            "INSERT INTO passkeys (public_id, user_id, credential_id, public_key, rp_id, name,"
+            " created_at) VALUES (?, ?, ?, x'00', 'media.example.com', 'Phone', ?)",
+            (f"p-{username}", user_id, username.encode(), later),
+        )
+        conn.execute(
+            "INSERT INTO sign_in_security (user_id, codes_saved_at, totp_secret, totp_on_at)"
+            " VALUES (?, ?, 'sealed-with-a-lost-key', ?)",
+            (user_id, later, later),
+        )
+        conn.execute("INSERT INTO recovery_codes VALUES (?, x'01', NULL)", (user_id,))
+        conn.execute(
+            "INSERT INTO sign_in_steps (token_hash, user_id, kind, expires_at)"
+            " VALUES (?, ?, 'code', ?)",
+            (f"s-{username}", user_id, later),
+        )
+        conn.execute(
+            "INSERT INTO auth_challenges (id_hash, challenge, purpose, user_id, expires_at)"
+            " VALUES (?, x'00', 'register', ?, ?)",
+            (f"c-{username}", user_id, later),
+        )
+        token = create_session(conn, username)
+        conn.execute(
+            "INSERT INTO reauth_tickets (session_token_hash, username, granted_at, expires_at)"
+            " VALUES (?, ?, ?, ?)",
+            (f"t-{username}", username, later, later),
+        )
+        conn.execute(
+            "INSERT INTO tvs (owner_id, kind, name, token_hash, created_at)"
+            " VALUES (?, 'page', 'Lounge', ?, ?)",
+            (user_id, f"tv-{username}", later),
+        )
+        conn.execute(
+            "INSERT INTO mcp_connections (public_id, user_id, client_id, display_name,"
+            " created_at, refresh_hash, refresh_expires) VALUES (?, ?, 'c', 'Claude', ?, ?, ?)",
+            (f"m-{username}", user_id, later, f"r-{username}", later),
+        )
+        conn.commit()
+        for key in (login_ip_key(username, "203.0.113.5"), reauth_key(username)):
+            for _ in range(5):
+                record_failure(conn, key)
+        return token
+
+    def _counts(self, conn):
+        tables = (
+            "passkeys",
+            "sign_in_security",
+            "recovery_codes",
+            "sign_in_steps",
+            "auth_challenges",
+            "admin_sessions",
+            "reauth_tickets",
+            "login_failures",
+            "tvs",
+            "mcp_connections",
+            "admin_users",
+        )
+        return {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in tables}
+
+    def test_removes_the_ways_in_and_keeps_password_tvs_and_claude(
+        self, monkeypatch, tmp_path, capsys
+    ):
+        conn = self._db(monkeypatch, tmp_path)
+        self._sign_in_everything(conn, "amy")
+        bobs_token = self._sign_in_everything(conn, "bob")
+        # The key the server had when two-step was set up is gone.
+        monkeypatch.setenv("MEDIAMAN_SECRET_KEY", "fedcba9876543210" * 4)
+
+        self._run(monkeypatch, "AMY")
+
+        assert self._counts(conn) == {
+            "passkeys": 1,
+            "sign_in_security": 1,
+            "recovery_codes": 1,
+            "sign_in_steps": 1,
+            "auth_challenges": 1,
+            "admin_sessions": 1,
+            "reauth_tickets": 1,
+            "login_failures": 2,
+            "tvs": 2,
+            "mcp_connections": 2,
+            "admin_users": 2,
+        }
+        assert stage_of(conn, bobs_token) == "full"
+        assert authenticate(conn, "amy", "Correct-Horse-Battery-9!", client_ip="203.0.113.5")
+        audit = conn.execute(
+            "SELECT actor, detail FROM audit_log WHERE action = 'sec:user.sign_in_reset'"
+        ).fetchone()
+        assert audit["actor"] == "cli"
+        assert "amy" in audit["detail"]
+        assert "1 passkey" in capsys.readouterr().out
+
+    def test_unknown_user_exits_1_and_changes_nothing(self, monkeypatch, tmp_path, capsys):
+        conn = self._db(monkeypatch, tmp_path)
+        self._sign_in_everything(conn, "amy")
+        before = self._counts(conn)
+
+        with pytest.raises(SystemExit) as excinfo:
+            self._run(monkeypatch, "carol")
+
+        assert excinfo.value.code == 1
+        assert self._counts(conn) == before
+        assert "carol" in capsys.readouterr().err
+
+    @pytest.mark.parametrize(
+        "address",
+        [
+            "",
+            "media.example.com",
+            "ftp://media.example.com",
+            "https://amy@media.example.com",
+            "https://media.example.com:99999",
+            "https://media.example.com\r\nX-Injected: 1",
+            "https://media.example.com/" + "a" * 2048,
+        ],
+    )
+    def test_a_refused_address_changes_nothing(self, monkeypatch, tmp_path, address):
+        conn = self._db(monkeypatch, tmp_path)
+        self._run(monkeypatch, "--web-address", "https://media.example.com")
+
+        with pytest.raises(SystemExit) as excinfo:
+            self._run(monkeypatch, "--web-address", address)
+
+        assert excinfo.value.code == 1
+        assert get_string_setting(conn, "base_url") == "https://media.example.com"
+
+    def test_the_right_address_lets_the_passkey_be_asked_for_again(
+        self, monkeypatch, tmp_path, capsys
+    ):
+        conn = self._db(monkeypatch, tmp_path)
+        self._sign_in_everything(conn, "amy")
+        self._run(monkeypatch, "--web-address", "https://wrong.example.com")
+        assert after_password(conn, "amy") == "recovery"
+        capsys.readouterr()
+
+        self._run(monkeypatch, "--web-address", "https://media.example.com")
+
+        assert after_password(conn, "amy") == "passkey"
+        assert proof_needed(conn, "amy") == "passkey"
+        assert conn.execute("SELECT COUNT(*) FROM passkeys").fetchone()[0] == 1
+        assert "1 of 2 admins" in capsys.readouterr().out
+        audit = conn.execute(
+            "SELECT actor, detail FROM audit_log WHERE action = 'sec:settings.write'"
+        ).fetchone()
+        assert audit["actor"] == "cli"
+        assert "base_url" in audit["detail"]
+
+    def test_no_web_address_clears_it_and_keeps_the_passkeys(self, monkeypatch, tmp_path):
+        conn = self._db(monkeypatch, tmp_path)
+        self._sign_in_everything(conn, "amy")
+        self._run(monkeypatch, "--web-address", "https://media.example.com")
+
+        self._run(monkeypatch, "--no-web-address")
+
+        assert get_string_setting(conn, "base_url") == ""
+        assert after_password(conn, "amy") == "recovery"
+        assert proof_needed(conn, "amy") == "password"
+        assert conn.execute("SELECT COUNT(*) FROM passkeys").fetchone()[0] == 1

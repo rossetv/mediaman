@@ -257,6 +257,10 @@ _SHELL = 'id="watch-page"'
         "/history?page=2&q=a+b&user=sam&event=42",
         "/settings",
         "/settings?pane=0",
+        "/profile/security",
+        "/profile/security/two-step",
+        "/profile/security/codes",
+        "/profile/claude",
     ],
 )
 def test_each_pane_address_serves_watch_in_place(admin, path):
@@ -288,6 +292,10 @@ def test_a_fragment_opened_as_a_page_serves_watch(admin, path):
                 "profile/picture",
                 "profile/notifications",
                 "profile/password",
+                "profile/security",
+                "profile/security/two-step",
+                "profile/security/codes",
+                "profile/claude",
                 "profile/plex",
                 "profile/devices",
             ],

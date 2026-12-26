@@ -17,13 +17,14 @@ import subprocess
 import sys
 import time
 import weakref
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
 
 from mediaman.web.cookies import HOST_SESSION_COOKIE
-from tests.e2e.server import AT_HOME
+from tests.e2e.server import AT_HOME, pair_tv, polled_number
 
 # Without Playwright, as in the unit tests' job, none of the browser tests is even imported: one
 # that imports Playwright at its top would otherwise stop the whole collection.
@@ -186,17 +187,13 @@ class Tv:
             ),
         )
 
-    def pair(self, who: str, code: str) -> dict:
-        answer = self.page.context.request.post(
-            f"{self.server.url}/api/tvs/pair",
-            data={"code": code},
-            headers={
-                "Cookie": f"{HOST_SESSION_COOKIE}={self.server.people[who]}",
-                "Origin": self.server.url,
-            },
-        )
-        assert answer.status == 200, answer.text()
-        return answer.json()
+    def pair(self, who: str, code: str, number: Callable[[], str]) -> dict:
+        headers = {
+            "Cookie": f"{HOST_SESSION_COOKIE}={self.server.people[who]}",
+            "Origin": self.server.url,
+        }
+        api = self.page.context.request
+        return pair_tv(api, self.server.url, code, headers, number).json()
 
     def press(self, key: str) -> None:
         self.page.keyboard.press(key)
@@ -258,7 +255,8 @@ def tv(unpaired, server):
     api = unpaired.page.context.request
     asked = api.post(f"{server.url}/api/tv/device/code", data={}, headers={"X-TV-Token": "new"})
     token = asked.json()["token"]
-    unpaired.pair("amy", asked.json()["code"])
+    number = functools.partial(polled_number, api, server.url, token)
+    unpaired.pair("amy", asked.json()["code"], number)
     me = api.get(f"{server.url}/api/tv/device/me", headers={"X-TV-Token": token}).json()
     chosen = api.post(
         f"{server.url}/api/tv/device/viewer",

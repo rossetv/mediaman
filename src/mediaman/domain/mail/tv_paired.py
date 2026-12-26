@@ -33,7 +33,6 @@ def mail_tv_paired(
     *,
     name: Callable[[], str | None],
     came_from: Seen | None,
-    elsewhere: bool,
     secret_key: str,
 ) -> None:
     """Tell *username* of the TV, in a thread of its own: the pairing neither waits for the mail
@@ -43,7 +42,7 @@ def mail_tv_paired(
     """
     threading.Thread(
         target=_send,
-        args=(username, name, came_from, elsewhere, secret_key, now_utc()),
+        args=(username, name, came_from, secret_key, now_utc()),
         name="tv-paired-mail",
         daemon=True,
     ).start()
@@ -53,7 +52,6 @@ def _send(
     username: str,
     name: Callable[[], str | None],
     came_from: Seen | None,
-    elsewhere: bool,
     secret_key: str,
     paired_at: datetime,
 ) -> None:
@@ -75,7 +73,6 @@ def _send(
             subject=_SUBJECT,
             preview=said,
             said=said,
-            elsewhere=elsewhere,
             url=signed_in_url(base_url, "devices"),
             site=site_of(base_url),
         )

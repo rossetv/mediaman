@@ -637,6 +637,37 @@ const scenarios = {
     return { deep, escaped, upped, hub: [p.at(), p.title(), p.upHidden()] };
   },
 
+  // Security's and Claude's views, and Devices & TVs, which is a row of Profile and of Security.
+  async securityViews() {
+    const account = ['div', { 'data-you-group': 'profile', 'data-styles': '', 'data-scripts': '' },
+      view('profile', 'Profile', [['button', { id: 'to-security', 'data-you-go': 'profile/security' }], ['button', { id: 'to-devices', 'data-you-go': 'profile/devices' }]]),
+      view('profile/security', 'Security', [['button', { id: 'from-security', 'data-you-go': 'profile/devices' }]]),
+      view('profile/security/two-step', 'Authenticator app', []),
+      view('profile/security/codes', 'Recovery codes', []),
+      view('profile/claude', 'Connect Claude', []),
+      view('profile/devices', 'Devices & TVs', [])];
+    const fresh = async (url) => {
+      const p = open(url, { fragments: { '/account': account } });
+      await p.settle();
+      return p;
+    };
+    const opened = {};
+    for (const path of ['profile/security', 'profile/security/two-step', 'profile/security/codes', 'profile/claude']) {
+      const p = await fresh('/?you=' + path);
+      opened[path] = p.title();
+    }
+    const p = await fresh('/?you=profile');
+    await p.click('to-security');
+    await p.click('from-security');
+    await p.click('up');
+    const viaSecurity = [p.title()];
+    await p.click('up');
+    viaSecurity.push(p.title());
+    await p.click('to-devices');
+    await p.click('up');
+    return { opened, viaSecurity, viaProfile: p.title() };
+  },
+
   // The notification settings link opens its own view, one step below Profile.
   async notificationsLink() {
     const p = open('/?you=profile/notifications');

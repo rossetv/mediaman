@@ -327,6 +327,7 @@ function plexPage(refusal) {
   h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/users.js');
   const userList = h.add('div', { id: 'user-list' });
   const p = { h, sent: [], toasts: [], errors: [], say: { ok: true }, rows: () => names(userList, 'usr-row') };
+  h.ctx.MM.reauth = { run: (f) => f() };
   p.unlink = async () => {
     choose(p.rows()[1], 'unlink');
     await h.flush();
@@ -1635,7 +1636,7 @@ const scenarios = {
       post: (u) => { sent.push(u); return answer(); },
       messageOf: (e, words) => (e && e.message) || words,
     };
-    h.ctx.MM.reauth = { run: (f, words) => { reauthWords.push(words && words.title); return f(); } };
+    h.ctx.MM.reauth = { run: (f, words) => { reauthWords.push(words && words.what); return f(); } };
     h.ctx.UIFeedback.confirm = () => Promise.resolve(confirmed);
     h.ctx.UIFeedback.success = () => {};
     h.ctx.UIFeedback.error = (m) => errors.push(m);
@@ -2003,7 +2004,33 @@ const scenarios = {
     return out;
   },
 
-  // The words of the password dialog when a user is deleted.
+  async makeAdmin() {
+    const out = {};
+    for (const [claudes, answer] of [[1, true], [1, false], [0, true]]) {
+      const h = build();
+      h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/users.js');
+      const userList = h.add('div', { id: 'user-list' });
+      const sent = [];
+      const asked = [];
+      h.ctx.MM.api = { poll: (fn) => fn,
+        get: () => Promise.resolve({ current: 'ann', users: [{ id: 2, username: 'bob', role: 'viewer', claudes }] }),
+        patch: (u, b) => { sent.push([u, b]); return Promise.resolve({}); },
+        messageOf: () => 'x',
+      };
+      h.ctx.MM.reauth = { run: (f) => f() };
+      h.ctx.UIFeedback.confirm = (o) => { asked.push([o.title, o.body, o.confirmLabel]); return Promise.resolve(answer); };
+      h.ctx.UIFeedback.success = () => {};
+      h.ctx.MM.settings.users.init();
+      await h.flush();
+      const row = userList.querySelector('.usr-row');
+      pick(row, 'admin');
+      await h.flush();
+      out[claudes + '-' + answer] = { asked, sent, pill: row.querySelector('[data-user-action="role"]').textContent };
+    }
+    return out;
+  },
+
+  // What is confirmed when a user is deleted.
   async deleteWords() {
     const h = build();
     h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/users.js');

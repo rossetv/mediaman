@@ -53,7 +53,8 @@ function load(state, facts) {
   const calls = [];
   const entries = [null]; // the history's states
   let here = 0;
-  const replies = {}; // "POST /url": a list of [status, body], the last one kept, or a function giving one
+  // "POST /url": a list of [status, body], the last one kept, or a function giving one
+  const replies = { 'POST /api/auth/touch/options': [[200, { ok: true, method: 'password' }]] };
   // What is said: the messages, then why a delete was refused, written under where it was pressed.
   const toasts = () => doc.querySelectorAll('.ui-toast').filter((t) => !t.classList.contains('is-leaving')).map((t) => (t.querySelector('.ui-toast__msg') || t).textContent)
     .concat([...new Set(doc.querySelectorAll('.adm-why').map((n) => n.textContent))]);
@@ -109,8 +110,6 @@ function load(state, facts) {
   win.MMWatch.core.el = win.MM.dom.el;
   require('./fake_reach')(Object.assign(Object.create(win), { window: win, setTimeout: win.setTimeout }));
   ['core/api.js', 'core/modal.js', 'modal-a11y.js', 'ui-feedback.js', 'core/reauth.js', 'watch/core.js', 'watch/admin.js'].forEach(run);
-  const late = [];
-  win.MM.later = (message, what, undo) => new Promise((resolve) => { late.push({ message, what, undo, resolve }); });
   win.MM.title = { page };
   doc.body.appendChild(win.MM.dom.el('h2', '', 'Harbour Lights', { id: 'ttl-title', tabindex: '-1' }));
   const host = doc.body.appendChild(doc.createElement('aside'));
@@ -118,7 +117,7 @@ function load(state, facts) {
   win.MM.title.manage.draw(host);
 
   const p = {
-    doc, page, host, calls, replies, toasts, late, win,
+    doc, page, host, calls, replies, toasts, win,
     writes: () => calls.filter((c) => !c[0].startsWith('GET')),
     // Lets *ms* go by, and what was due in it happen.
     async wait(ms) {

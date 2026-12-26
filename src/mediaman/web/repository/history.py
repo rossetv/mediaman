@@ -61,6 +61,9 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "sec:plex.",
         "sec:tv.",
         "sec:mcp.",
+        "sec:passkey.",
+        "sec:two_step.",
+        "sec:codes.",
     ),
     "people": ("sec:user.",),
     "settings": ("sec:settings.", "sec:aes."),
@@ -415,9 +418,17 @@ COALESCE({_EVICTED_TITLE}, mi.title) AS mi_title, mi.plex_rating_key, ks.show_ti
 # Whose an event is. A row without an account's id is that name's account's only from when the
 # account was made.
 _UNSIGNED_SQL = ",".join(f"'{a}'" for a in UNSIGNED_ACTIONS)
+#: What the server's commands record, under a name that signed in to nothing.
+FROM_COMMAND_LINE = (
+    CLI_UNLOCK,
+    ("sec:user.sign_in_reset", CLI_UNLOCK[1]),
+    ("sec:settings.write", CLI_UNLOCK[1]),
+)
+_FROM_COMMAND_LINE_SQL = " OR ".join(
+    f"(al.action = '{action}' AND al.actor = '{actor}')" for action, actor in FROM_COMMAND_LINE
+)
 _IS_SYSTEM = (
-    f"(COALESCE(al.actor, '') = '' OR al.action IN ({_UNSIGNED_SQL})"
-    f" OR (al.action = '{CLI_UNLOCK[0]}' AND al.actor = '{CLI_UNLOCK[1]}'))"
+    f"(COALESCE(al.actor, '') = '' OR al.action IN ({_UNSIGNED_SQL}) OR {_FROM_COMMAND_LINE_SQL})"
 )
 _IS_ACCOUNTS = (
     "COALESCE(CASE WHEN al.actor_id IS NULL"

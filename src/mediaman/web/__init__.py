@@ -56,9 +56,11 @@ def _parse_allowed_hosts(raw: str | None) -> list[str]:
 
 
 def register_security_middleware(app: FastAPI) -> None:
+    from mediaman.web.middleware.admin_touch import AdminTouchMiddleware
     from mediaman.web.middleware.body_size import BodySizeLimitMiddleware
     from mediaman.web.middleware.compress import CompressMiddleware
     from mediaman.web.middleware.csrf import CSRFOriginMiddleware
+    from mediaman.web.middleware.finish_sign_in import FinishSignInMiddleware
     from mediaman.web.middleware.force_password_change import ForcePasswordChangeMiddleware
     from mediaman.web.middleware.known_device import KnownDeviceMiddleware
     from mediaman.web.middleware.obscure_405 import Obscure405Middleware
@@ -85,15 +87,21 @@ def register_security_middleware(app: FastAPI) -> None:
     #   TvBrowser: sends a TV's browser from the front door to /tv, before
     #     ForcePasswordChange could send it to a form made for a keyboard.
     #   ForcePasswordChange: funnels flagged admins to the change page.
+    #   FinishSignIn: holds an unfinished sign-in to the pages that finish it;
+    #     inside ForcePasswordChange so a flagged password is changed first.
     #   StrictSessionCookie: sets a Strict session cookie again as Lax on the
     #     pages ViewerGuard found a session for.
     #   ViewerGuard: keeps non-admins to the viewer allowlist; inside
     #     ForcePasswordChange so a flagged viewer is funnelled first.
+    #   AdminTouch: asks for an admin's passkey; inside ViewerGuard, which puts
+    #     the role on the request that it goes by.
     #   OwnFailure: a press a route answers 502 or 504 is answered 500, so
     #     that a proxy leaves the reason in it.
     app.add_middleware(OwnFailureMiddleware)
+    app.add_middleware(AdminTouchMiddleware)
     app.add_middleware(ViewerGuardMiddleware)
     app.add_middleware(StrictSessionCookieMiddleware)
+    app.add_middleware(FinishSignInMiddleware)
     app.add_middleware(ForcePasswordChangeMiddleware)
     app.add_middleware(TvBrowserMiddleware)
     app.add_middleware(CSRFOriginMiddleware)
@@ -104,9 +112,9 @@ def register_security_middleware(app: FastAPI) -> None:
     # With this ordering the execution chain is:
     #   RequestTiming → Compress → KnownDevice → SecurityHeaders → TrustedHost → BodySizeLimit
     #     → Obscure405 → CSRF → TvBrowser
-    #     → ForcePasswordChange
+    #     → ForcePasswordChange → FinishSignIn
     #     → StrictSessionCookie
-    #     → ViewerGuard → OwnFailure
+    #     → ViewerGuard → AdminTouch → OwnFailure
     # SecurityHeaders wraps the send of everything inside it, so 413 responses
     # (emitted directly by BodySizeLimit's raw ASGI send) have the security
     # headers added before egress.

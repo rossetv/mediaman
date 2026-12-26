@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from mediaman.domain.auth import session_store
 from mediaman.domain.auth.login_lockout import reauth_key, record_failure
 from mediaman.domain.auth.password_hash import (
     change_password,
@@ -14,7 +15,7 @@ from mediaman.domain.auth.password_hash import (
     set_must_change_password,
     verify_password,
 )
-from mediaman.domain.auth.password_hash._change_password import password_changed_at
+from mediaman.domain.auth.password_hash._change_password import password_changed_at, reset_password
 from mediaman.domain.auth.password_policy import password_issues
 from mediaman.domain.auth.session_store import create_session, list_sessions_for, validate_session
 from mediaman.main import create_app
@@ -22,6 +23,7 @@ from mediaman.platform.db import set_connection
 from mediaman.platform.rate_limit import reset_all_limiters
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import tv as tvs
+from mediaman.web.routes.users import passwords
 from mediaman.web.routes.users.passwords import rules_of
 from tests.helpers.factories import insert_admin_user
 
@@ -372,3 +374,25 @@ class TestForcedPage:
         resp = _submit(page)
 
         assert (resp.status_code, resp.headers["location"]) == (302, "/")
+
+
+@pytest.mark.parametrize("change", [_change, _submit])
+def test_a_temporary_password_given_during_a_change_leads_to_the_page_for_a_new_one(
+    page, conn, monkeypatch, change
+):
+    if change is _change:
+        set_must_change_password(conn, "viewer", False)
+    real = session_store.create_session
+
+    def as_an_admin_resets_it(served, *args, **kwargs):
+        assert reset_password(served, "viewer", "Temporary-otter-44", audit_actor="boss")
+        return real(served, *args, **kwargs)
+
+    monkeypatch.setattr(passwords, "create_session", as_an_admin_resets_it)
+    monkeypatch.setattr(session_store, "create_session", as_an_admin_resets_it)
+
+    resp = change(page)
+
+    page.cookies.clear()
+    page.cookies.set(HOST_SESSION_COOKIE, resp.cookies[HOST_SESSION_COOKIE])
+    assert page.get("/", follow_redirects=False).headers["location"] == _PAGE

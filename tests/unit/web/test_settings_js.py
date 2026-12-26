@@ -12,6 +12,8 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from mediaman.app import _TEMPLATE_DIR
 from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
 from mediaman.web.bundles import BUNDLES
@@ -302,7 +304,7 @@ def test_the_bar_does_not_say_saving_while_the_password_is_asked_for() -> None:
         "disabled": True,
         "status": "Confirm it’s you to save.",
     }
-    assert words == {"title": "Confirm it’s you"}
+    assert words == {"what": "save these settings"}
     assert out["cancelled"] == {
         "text": "Try again",
         "disabled": False,
@@ -428,7 +430,7 @@ def test_an_admin_resets_someone_elses_password_and_sees_it_once() -> None:
         "value": "Abcd-Efgh-2345-Jkmn",
         "readOnly": True,
         "focused": True,
-        "asked": "Confirm it’s you",
+        "asked": "reset bob’s password",
     }
     assert out["copied"] == ["Abcd-Efgh-2345-Jkmn"]
     # Done forgets the password and gives the focus back to the button
@@ -548,11 +550,27 @@ def test_a_role_change_or_delete_is_sent_once_from_a_control_that_keeps_the_focu
 
 
 def test_the_password_dialog_for_a_delete_names_the_delete() -> None:
-    words = _run("deleteWords")
-    assert words["title"] == "Confirm it’s you"
-    assert "delete bob" in words["descText"]
-    assert words["confirmVariant"] == "danger"
-    assert "delete" in words["confirmLabel"] and "save" not in json.dumps(words)
+    assert _run("deleteWords") == {"what": "delete bob"}
+
+
+@pytest.mark.parametrize(
+    ("claudes", "answer", "asked", "sent"),
+    [(1, True, 1, 1), (1, False, 1, 0), (0, True, 0, 1)],
+    ids=["said-yes", "said-no", "no-claude"],
+)
+def test_a_viewer_with_a_claude_is_asked_about_before_being_made_an_admin(
+    claudes: int, answer: bool, asked: int, sent: int
+) -> None:
+    out = _run("makeAdmin")[f"{claudes}-{str(answer).lower()}"]
+    assert [a[0] for a in out["asked"]] == ["Make bob an admin?"] * asked
+    for _title, body, label in out["asked"]:
+        assert body == (
+            "They are signed out, and their Claude is disconnected."
+            " They can connect it again in Profile."
+        )
+        assert label == "Make admin"
+    assert out["sent"] == [["/api/users/2/role", {"role": "admin"}]] * sent
+    assert out["pill"] == ("Admin" if sent else "Viewer")
 
 
 def test_a_form_shut_by_a_click_hands_the_focus_to_what_opened_it() -> None:

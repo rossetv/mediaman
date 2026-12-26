@@ -37,11 +37,12 @@ function page(hash, answers, yes = true, owned = Promise.resolve({ tvs: [] }), o
   const sent = [];
   const asked = [];
   const opened = [];
-  // The first call about a link's code: answered at once, "no number", unless a scenario says how.
+  // The first call about a link's code: answered at once, leaving the code typed in, unless a
+  // scenario says how, so that the naming scenarios start from one press.
   const open = (body) => {
     opened.push(body.code);
     const next = opens.shift();
-    if (!next) return { then: (ok) => ok({ match_needed: false }) };
+    if (!next) return { then: (ok) => ok({}) };
     if (next.then) return next;
     return next.error ? Promise.reject(next) : Promise.resolve(next);
   };
@@ -94,7 +95,7 @@ function page(hash, answers, yes = true, owned = Promise.resolve({ tvs: [] }), o
 }
 const TV = { tv: { id: 7, name: 'TV' } };
 
-const FAR = { match_needed: true, expires_in_s: 240 };
+const ASK = { match_needed: true, expires_in_s: 240 };
 // An answer that waits until the scenario gives it.
 function deferred() {
   let land;
@@ -105,21 +106,19 @@ function deferred() {
 const linked = (answers, opens) => page('#482916', answers, true, undefined, opens);
 
 const scenarios = {
-  async sameNetwork() {
+  async slowLink() {
     const [wait, land] = deferred();
-    const p = linked([TV], [wait]);
+    const p = linked([], [wait]);
     const before = [p.agreeOff(), p.boxes()];
     await p.press('pair-form', 'submit');
     const early = p.sent.length;
-    land({ match_needed: false, expires_in_s: 240 });
+    land(ASK);
     await settle();
-    const after = [p.agreeOff(), p.shown()];
-    await p.press('pair-form', 'submit');
-    return { before, early, after, opened: p.opened, sent: p.sent };
+    return { before, early, shown: p.shown(), opened: p.opened, sent: p.sent };
   },
-  async farLink() {
+  async link() {
     const [wait, land] = deferred();
-    const p = linked([wait], [FAR]);
+    const p = linked([wait], [ASK]);
     await settle();
     const step = { shown: p.shown(), focused: p.focused(), go: p.go(), says: p.$('pair-match-why').textContent, waits: p.waits() };
     await p.number('a4');
@@ -136,7 +135,7 @@ const scenarios = {
     await settle();
     return { step, one, two, sending, sent: p.sent, shown: p.shown(), left: p.$('pair-match').value };
   },
-  async farTyped() {
+  async typedNumber() {
     const p = page('', [{ error: 'match_needed', data: { expires_in_s: 90 } }]);
     await p.type('482916');
     const step = [p.shown(), p.focused(), p.waits(), p.opened.length];
@@ -147,7 +146,7 @@ const scenarios = {
   async numberRefused() {
     const out = {};
     for (const error of ['wrong_match', 'wrong_code', 'too_many_tries', 'too_many_tvs', 'network_error']) {
-      const p = linked([{ error }], [FAR]);
+      const p = linked([{ error }], [ASK]);
       await settle();
       await p.number('47');
       await p.press('pair-match-form', 'submit');
@@ -157,7 +156,7 @@ const scenarios = {
   },
   async stop() {
     const [wait] = deferred();
-    const p = linked([wait], [FAR]);
+    const p = linked([wait], [ASK]);
     await settle();
     await p.number('4');
     await p.press('pair-stop', 'click');
@@ -182,7 +181,7 @@ const scenarios = {
   async linkedAgain() {
     const out = [];
     for (const leave of ['step', 'stopped']) {
-      const p = linked([{ ok: true }], [FAR]);
+      const p = linked([{ ok: true }], [ASK]);
       await settle();
       await p.number('4');
       if (leave === 'stopped') await p.press('pair-stop', 'click');
@@ -194,7 +193,7 @@ const scenarios = {
     const [wait, land] = deferred();
     const p = linked([], [wait]);
     p.scan('#111222');
-    land(FAR);
+    land(ASK);
     await settle();
     out.push({ shown: p.shown(), boxes: p.boxes() });
     return out;

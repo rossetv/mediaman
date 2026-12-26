@@ -6,17 +6,16 @@
  *   F.finished.read()     asks what Downloading asks; resolves once it has, well or not
  *   F.finished.wrong()    whether there is a folder mediaman cannot find
  *
- * Saving needs the password. What a new entry takes the place of is removed once it is in.
+ * Saving asks who you are. What a new entry takes the place of is removed once it is in.
  */
 (function () {
   'use strict';
 
   var F = MM.settings.files;
   var API = '/api/engine/path-mappings';
-  var ASK = 'Changing where downloads are found needs your password.';
   var NO_ANSWER = 'mediaman didn’t answer. Nothing was changed.';
   var NO_FOLDER = 'mediaman can’t find that folder. Check the path, and that mediaman can open it.';
-  var WORDS = { title: 'Confirm it’s you', descText: ASK, confirmLabel: 'Confirm' };
+  var WORDS = { what: 'change where downloads are found' };
 
   var view = null;
   var client = null; // NZBGet, as Downloading's read names it

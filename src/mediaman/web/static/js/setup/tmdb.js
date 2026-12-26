@@ -14,7 +14,7 @@
   var PASTED = 20;
 
   function why(err) {
-    if (err.error === 'reauth_cancelled') return 'Not saved: saving the token needs your password.';
+    if (err.error === 'reauth_cancelled') return 'Not saved: confirm it’s you to save the token.';
     if (err.status === 429) return 'Too many tries in a row. Wait a minute, then try again.';
     if (String(err.error).indexOf('auth_failed') === 0) return 'TMDB didn’t accept this token. Copy all of it, from “eyJ” to the end.';
     if (err.error === 'network_error') return ui.say(err);
@@ -69,11 +69,12 @@
           help.textContent = unasked;
           check(true);
         }
-        MM.reauth.run(function () { return MM.api.post('/api/settings/test/tmdb', typed); })
+        var ask = { what: 'connect TMDB' };
+        MM.reauth.run(function () { return MM.api.post('/api/settings/test/tmdb', typed); }, ask)
           .then(function () {
             if (replaced()) return;
             saving = true;
-            return MM.reauth.run(function () { return MM.api.put('/api/settings', typed); });
+            return MM.reauth.run(function () { return MM.api.put('/api/settings', typed); }, ask);
           })
           .then(function () {
             if (replaced()) {

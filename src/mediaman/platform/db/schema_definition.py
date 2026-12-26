@@ -220,7 +220,12 @@ CREATE TABLE IF NOT EXISTS admin_sessions (
     -- 0 for a session whose cookie was issued SameSite=Strict, which its browser still holds.
     lax_cookie INTEGER NOT NULL DEFAULT 0,
     -- 1 once its owner answered the add-your-email prompt in this session, either way.
-    email_prompt_done INTEGER NOT NULL DEFAULT 0
+    email_prompt_done INTEGER NOT NULL DEFAULT 0,
+    -- 'full', or 'enrol' while it may only make a passkey. The default is for an older image,
+    -- which names no stage: init_db ends those sessions at the next start.
+    stage TEXT NOT NULL DEFAULT 'old',
+    -- The passkey this sign-in came in with, or the first one it used.
+    passkey_id INTEGER
 );
 
 -- The TVs to play on. A page is a TV's browser its owner paired with a code; it holds the token
@@ -959,7 +964,81 @@ CREATE TABLE IF NOT EXISTS reauth_tickets (
     session_token_hash TEXT PRIMARY KEY,
     username TEXT NOT NULL,
     granted_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    -- 'password', 'passkey' or 'setup': what was proved.
+    method TEXT NOT NULL DEFAULT 'password'
+);
+
+-- === Passkeys, two-step sign-in and the Claude window ===
+-- AUTOINCREMENT: admin_sessions.passkey_id names a passkey, so a removed one's id is not reused.
+CREATE TABLE IF NOT EXISTS passkeys (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    public_id TEXT NOT NULL UNIQUE,
+    user_id INTEGER NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
+    credential_id BLOB NOT NULL UNIQUE,
+    public_key BLOB NOT NULL,
+    sign_count INTEGER NOT NULL DEFAULT 0,
+    rp_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    transports TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    last_used_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_passkeys_user ON passkeys(user_id);
+
+CREATE TABLE IF NOT EXISTS sign_in_security (
+    user_id INTEGER PRIMARY KEY REFERENCES admin_users(id) ON DELETE CASCADE,
+    passkey_handle BLOB UNIQUE,
+    codes_salt BLOB,
+    codes_saved_at TEXT,
+    -- Encrypted. The recovery codes, kept only until they are said to be saved.
+    codes_shown TEXT,
+    -- Encrypted.
+    totp_secret TEXT,
+    totp_on_at TEXT,
+    totp_last_step INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS recovery_codes (
+    user_id INTEGER NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
+    code_hash BLOB NOT NULL,
+    used_at TEXT,
+    PRIMARY KEY (user_id, code_hash)
+);
+
+CREATE TABLE IF NOT EXISTS auth_challenges (
+    id_hash TEXT PRIMARY KEY,
+    challenge BLOB NOT NULL,
+    -- 'sign_in', 'register', 'touch' or 'connect'.
+    purpose TEXT NOT NULL,
+    user_id INTEGER,
+    session_hash TEXT,
+    context TEXT,
     expires_at TEXT NOT NULL
+);
+
+-- A right password waiting for its second step: no session yet.
+CREATE TABLE IF NOT EXISTS sign_in_steps (
+    token_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
+    -- 'passkey', 'recovery' or 'code'.
+    kind TEXT NOT NULL,
+    remember INTEGER NOT NULL DEFAULT 0,
+    next TEXT NOT NULL DEFAULT '',
+    expires_at TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS sign_in_steps_end_with_password
+AFTER UPDATE OF password_hash ON admin_users
+WHEN NEW.password_hash <> OLD.password_hash
+BEGIN
+    DELETE FROM sign_in_steps WHERE user_id = NEW.id;
+END;
+
+CREATE TABLE IF NOT EXISTS claude_windows (
+    user_id INTEGER PRIMARY KEY REFERENCES admin_users(id) ON DELETE CASCADE,
+    expires_at TEXT NOT NULL,
+    used_at TEXT,
+    connection_public_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS delete_intents (
@@ -1088,6 +1167,7 @@ CREATE TABLE IF NOT EXISTS mcp_connections (
     -- window gets the same pair back.
     grace_blob TEXT,
     refresh_expires TEXT NOT NULL,
+    -- Unread; kept so that an older image still opens this database.
     reauth_until TEXT,
     -- The resource the grant was issued for, if the client named one.
     resource TEXT

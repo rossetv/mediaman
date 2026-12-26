@@ -17,7 +17,6 @@
   var BASE = 'settings/downloading';
   var API = '/api/engine/downloading';
   var NO_ANSWER = 'mediaman didn’t answer. Nothing was changed.';
-  var WHY = 'Your password makes sure nobody else can change where your downloads go.';
   var STATIONS = ['find', 'get', 'file'];
   var ICONS = { find: 'i-magnifying-glass', get: 'i-download', file: 'i-folder-tree' };
   var BADGES = { ok: 'i-check', bad: 'i-xmark' };
@@ -426,7 +425,7 @@
 
   /* ── Presses ── */
 
-  function words(title) { return { title: title, descText: WHY }; }
+  function words(what) { return { what: what }; }
 
   function failed(err, fallback) {
     if (err && err.error === 'reauth_cancelled') return;
@@ -546,7 +545,7 @@
         if (err && err.status === 404) return null;
         throw err;
       });
-    }), words('Check now?'), function () {
+    }), words('check now'), function () {
       if (what.what === 'all') checked = D.data;
     });
   }
@@ -564,14 +563,14 @@
     var was = row.expires_on;
     var next = aYearOn(row, D.data.today);
     working('renew:' + id, 'Saving…', null,
-      function (confirm) { return save(put(url, { expires_on: next }), null, confirm); }, words('Save the date?'), function () {
+      function (confirm) { return save(put(url, { expires_on: next }), null, confirm); }, words('save the date'), function () {
         window.UIFeedback.toast('Paid until ' + W.date(next) + '.', {
           variant: 'success',
           action: {
             label: 'Undo',
             onClick: function () {
               // The pressed Undo has gone with its toast: the card's title takes the focus.
-              save(put(url, { expires_on: was }), null, words('Save the date?')).then(function () { paint(true); }, failed);
+              save(put(url, { expires_on: was }), null, words('save the date')).then(function () { paint(true); }, failed);
             }
           }
         });
@@ -602,7 +601,7 @@
     } else if (verb === 'switch-nzb') {
       working(all, 'Switching on…', null, function (confirm) {
         return save(put('/api/engine/clients/' + D.data.nzbget.id, { enabled: true }), null, confirm);
-      }, words('Switch NZBGet on?'));
+      }, words('switch NZBGet on'));
     } else if (verb === 'switch-idx') {
       var row = indexer(Number(arg));
       if (!row) return;
@@ -610,9 +609,9 @@
       if (!row.search_enabled && !row.rss_enabled) body.search_enabled = body.rss_enabled = true;
       working(all, 'Switching on…', null, function (confirm) {
         return save(put('/api/engine/indexers/' + row.id, body), null, confirm);
-      }, words('Switch it on?'));
+      }, words('switch it on'));
     } else if (verb === 'resume') {
-      working(all, 'Resuming…', null, acting(function () { return MM.api.post(API + '/resume', {}); }), words('Resume NZBGet?'));
+      working(all, 'Resuming…', null, acting(function () { return MM.api.post(API + '/resume', {}); }), words('resume NZBGet'));
     } else if (verb === 'renew') {
       renew(Number(arg));
     } else if (verb === 'date') {

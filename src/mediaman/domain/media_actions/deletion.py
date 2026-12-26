@@ -4,10 +4,11 @@ The engine forgets the title's files and mediaman removes them itself, through t
 removal as a scheduled deletion.
 
 The web route and the Claude tools both delete through `delete_confirm`, so they share one
-safety path: admin only, the daily password allowance, the rate limit, the keep and
-running-deletion checks, the playing check, the files checked against the delete folders, the
-delete intent written before anything is removed, and the audit row after it. A delete is
-refused while downloads are switched off or the engine is not running yet.
+safety path: admin only, the rate limit, the keep and running-deletion checks, the playing
+check, the files checked against the delete folders, the delete intent written before anything
+is removed, and the audit row after it. The web route also has a daily allowance, past which
+the password is asked for again. A delete is refused while downloads are switched off or the
+engine is not running yet.
 `delete_preview` runs the checks that need no delete and deletes nothing.
 
 Each item goes through the same two-phase, three-transaction layout, deliberately split:
@@ -128,9 +129,6 @@ _DELETE_LIMITER = RateLimiter(
 
 # Deletes one session may make in a day without the password entered again lately.
 _DELETES_WITHOUT_PASSWORD = RateLimiter(max_attempts=3, window_seconds=86_400, key="actor")
-
-# The same cap counted per user, for callers that have no browser session.
-_USER_DELETES_WITHOUT_PASSWORD = RateLimiter(max_attempts=3, window_seconds=86_400, key="actor")
 
 # The most seasons of one show a single request may delete.
 MAX_SEASONS = 200
@@ -1044,23 +1042,12 @@ def _over_allowance(left: int, needed: int) -> DeleteRefused:
     )
 
 
-def _allowance_key(username: str, session_key: str | None, per_user: bool) -> str:
-    if per_user:
-        return username
+def _allowance_key(username: str, session_key: str | None) -> str:
     return hash_token(session_key) if session_key else username
 
 
-def _allowance_limiter(per_user: bool) -> RateLimiter:
-    return _USER_DELETES_WITHOUT_PASSWORD if per_user else _DELETES_WITHOUT_PASSWORD
-
-
 def spend_allowance(
-    conn: sqlite3.Connection,
-    user: str,
-    ids: list[str],
-    *,
-    session_key: str | None,
-    per_user: bool = False,
+    conn: sqlite3.Connection, user: str, ids: list[str], *, session_key: str | None
 ) -> list[float]:
     """Count the deletes of *ids*, a show once however many of its seasons go, against those that
     may be made today without the password entered lately, all of them or none; what each was
@@ -1069,8 +1056,8 @@ def spend_allowance(
     Raises:
         DeleteRefused: where that is more than are left.
     """
-    limiter = _allowance_limiter(per_user)
-    key = _allowance_key(user, session_key, per_user)
+    limiter = _DELETES_WITHOUT_PASSWORD
+    key = _allowance_key(user, session_key)
     titles = len(_title_groups(conn, ids))
     reserved: list[float] = []
     while len(reserved) < titles and (at := limiter.reserve(key)) is not None:
@@ -1094,7 +1081,6 @@ def delete_preview(
     reauthed: bool,
     secret_key: str,
     session_key: str | None = None,
-    per_user: bool = False,
     batch: bool = False,
 ) -> DeletePreview:
     """What deleting *item_refs* (and the other *seasons* of the same show) would do.
@@ -1136,7 +1122,7 @@ def delete_preview(
     if found and not kept and not running:
         playing, readable = _playing_ids(conn, secret_key, found)
     titles = _titles(conn, ids)
-    allowance = _allowance_limiter(per_user).remaining(_allowance_key(user, session_key, per_user))
+    allowance = _DELETES_WITHOUT_PASSWORD.remaining(_allowance_key(user, session_key))
     if not (reauthed or kept or running) and len(titles) > allowance:
         raise _over_allowance(allowance, len(titles))
     digest = _digest(found) if len(found) == len(ids) else _digest_of_flagged(ids, statuses)
@@ -1167,7 +1153,6 @@ def delete_confirm(
     even_if_playing: bool,
     secret_key: str,
     session_key: str | None = None,
-    per_user: bool = False,
     batch: bool = False,
     before: Callable[[], None] | None = None,
 ) -> DeleteResult:
@@ -1188,16 +1173,14 @@ def delete_confirm(
     """
     _require_admin(role)
     _require_moved_in(conn)
-    limiter = _allowance_limiter(per_user)
-    key = _allowance_key(user, session_key, per_user)
+    limiter = _DELETES_WITHOUT_PASSWORD
+    key = _allowance_key(user, session_key)
     if not plan.ids:
         raise DeleteRefused("Nothing to delete.")
     groups = _title_groups(conn, list(plan.ids))
     reserved: list[float] = []
     if not reauthed:
-        reserved = spend_allowance(
-            conn, user, list(plan.ids), session_key=session_key, per_user=per_user
-        )
+        reserved = spend_allowance(conn, user, list(plan.ids), session_key=session_key)
     sent: list[str] = []
     try:
         return _delete_all(

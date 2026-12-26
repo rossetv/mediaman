@@ -1,0 +1,11 @@
+{%- import "_mail_base.html" as m -%}
+{%- call m.shell(subject,preview,site) -%}
+{%- call m.card() -%}
+{%- call m.cell() -%}
+{{ m.h1("Claude was connected") }}{{ m.line(said,"t2",12) }}
+{{ m.line("If that was not you, revoke it in mediaman, under Profile, Connected apps.","t2",12) }}
+{%- if url %}{{ m.go(url,"See your connected apps") }}{% endif %}
+{%- endcall -%}
+{%- endcall -%}
+{{ m.foot("You get this because Claude was connected to your account.") }}
+{%- endcall -%}

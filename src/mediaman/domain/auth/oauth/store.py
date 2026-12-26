@@ -21,13 +21,15 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from mediaman.domain.auth._token_hashing import hash_token
-from mediaman.domain.auth.reauth import reauth_window_seconds
 from mediaman.shared.time import now_utc
 
 ACCESS_TOKEN_TTL = timedelta(hours=1)
 REFRESH_TOKEN_TTL = timedelta(days=30)
 CODE_TTL = timedelta(minutes=5)
 CONFIRMATION_TTL = timedelta(minutes=5)
+#: How long after a person starts in Profile one Claude can be connected to their account.
+WINDOW_TTL = timedelta(minutes=10)
+WINDOW_JUST_OVER = timedelta(hours=1)
 #: How long the previous refresh token still answers after a rotation.
 REFRESH_GRACE = timedelta(seconds=60)
 #: Clients that never got an approval are purged after this long unseen.
@@ -86,6 +88,20 @@ class Caller:
 class Confirmation:
     payload: dict[str, Any]
     digest: str
+
+
+@dataclass(frozen=True)
+class Window:
+    """A person's ten minutes for connecting a Claude, on the server's clock.
+
+    ``ends_at`` stays after the window is over or spent; ``connected`` is the public id of the
+    connection it made, which may have been revoked since.
+    """
+
+    open: bool
+    ends_at: str | None
+    now: str
+    connected: str | None
 
 
 def _now() -> datetime:
@@ -187,6 +203,55 @@ def evict_unapproved(conn: sqlite3.Connection, cap: int) -> None:
             raise OAuthError("temporarily_unavailable", "too many sign-ins are in progress")
 
 
+# --- the ten minutes ----------------------------------------------------------------------
+
+
+def open_window(conn: sqlite3.Connection, user_id: int) -> None:
+    """Start the user's ten minutes afresh."""
+    with conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO claude_windows (user_id, expires_at) VALUES (?, ?)",
+            (user_id, _iso(_now() + WINDOW_TTL)),
+        )
+
+
+def window_state(conn: sqlite3.Connection, user_id: int) -> Window:
+    now = _iso(_now())
+    row = conn.execute(
+        "SELECT expires_at, used_at, connection_public_id FROM claude_windows WHERE user_id = ?",
+        (user_id,),
+    ).fetchone()
+    if row is None:
+        return Window(open=False, ends_at=None, now=now, connected=None)
+    return Window(
+        open=row["used_at"] is None and row["expires_at"] > now,
+        ends_at=row["expires_at"] or None,
+        now=now,
+        connected=row["connection_public_id"],
+    )
+
+
+def window_just_over(conn: sqlite3.Connection, user_id: int) -> bool:
+    """Whether the user's ten minutes, no longer open, ran out, were used or stopped lately."""
+    row = conn.execute(
+        "SELECT 1 FROM claude_windows WHERE user_id = ? AND COALESCE(used_at, expires_at) > ?",
+        (user_id, _iso(_now() - WINDOW_JUST_OVER)),
+    ).fetchone()
+    return row is not None
+
+
+def stop_window(conn: sqlite3.Connection, user_id: int) -> None:
+    """End the user's ten minutes, with any approval Claude has not yet collected."""
+    with conn:
+        # The row is kept, with no end to show, so that a late arrival is told the time is over.
+        conn.execute(
+            "UPDATE claude_windows SET used_at = COALESCE(used_at, MIN(expires_at, ?)),"
+            " expires_at = '', connection_public_id = NULL WHERE user_id = ?",
+            (_iso(_now()), user_id),
+        )
+        conn.execute("DELETE FROM oauth_codes WHERE user_id = ? AND used = 0", (user_id,))
+
+
 # --- codes and tokens ---------------------------------------------------------------------
 
 
@@ -200,14 +265,24 @@ def issue_code(
     code_challenge: str,
     resource: str | None = None,
 ) -> str:
-    """Store an authorisation code and return it. Only its hash is kept.
+    """Spend the user's window on an authorisation code and return it. Only its hash is kept.
 
-    Raises ``OAuthError("invalid_request")`` unless the challenge is 43 to 128 base64url characters.
+    Raises ``OAuthError("invalid_request")`` unless the challenge is 43 to 128 base64url characters,
+    and ``OAuthError("window_closed")`` unless the user has a window neither over nor spent.
     """
     if not _CHALLENGE_RE.fullmatch(code_challenge):
         raise OAuthError("invalid_request", "code_challenge is not a valid S256 challenge")
     code = secrets.token_urlsafe(32)
+    now = _iso(_now())
     with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        cur = conn.execute(
+            "UPDATE claude_windows SET used_at = ?"
+            " WHERE user_id = ? AND used_at IS NULL AND expires_at > ?",
+            (now, user_id, now),
+        )
+        if cur.rowcount != 1:
+            raise OAuthError("window_closed", "start connecting Claude from Profile")
         conn.execute(
             "INSERT INTO oauth_codes (code_hash, client_id, user_id, display_name, redirect_uri,"
             " code_challenge, resource, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -306,6 +381,12 @@ def exchange_code(
             ),
         )
         access = _mint_access_token(conn, int(cur.lastrowid or 0), now)
+        # A window started again since this code was approved is still unspent: leave it be.
+        conn.execute(
+            "UPDATE claude_windows SET connection_public_id = ?"
+            " WHERE user_id = ? AND used_at IS NOT NULL",
+            (public_id, row["user_id"]),
+        )
         conn.execute(
             "UPDATE oauth_clients SET approved_at = COALESCE(approved_at, ?), last_seen_at = ?"
             " WHERE client_id = ?",
@@ -494,7 +575,7 @@ def revoke_token(conn: sqlite3.Connection, token: str, client_id: str) -> None:
 
 
 def revoke_all_for_user(conn: sqlite3.Connection, user_id: int) -> None:
-    """Delete the user's connections, their tokens and codes. Does not commit.
+    """Delete the user's connections, their tokens, codes and window. Does not commit.
 
     Call it inside the transaction that changes the credential, so the two stand or fall together.
     """
@@ -510,6 +591,7 @@ def revoke_all_for_user(conn: sqlite3.Connection, user_id: int) -> None:
     )
     conn.execute("DELETE FROM mcp_connections WHERE user_id = ?", (user_id,))
     conn.execute("DELETE FROM oauth_codes WHERE user_id = ?", (user_id,))
+    conn.execute("DELETE FROM claude_windows WHERE user_id = ?", (user_id,))
 
 
 def revoke_all_for_username(conn: sqlite3.Connection, username: str) -> None:
@@ -517,6 +599,16 @@ def revoke_all_for_username(conn: sqlite3.Connection, username: str) -> None:
     row = conn.execute("SELECT id FROM admin_users WHERE username = ?", (username,)).fetchone()
     if row is not None:
         revoke_all_for_user(conn, row["id"])
+
+
+def connection_owner(conn: sqlite3.Connection, public_id: str) -> tuple[str, str] | None:
+    """The username behind a connection and the name it is listed under."""
+    row = conn.execute(
+        "SELECT u.username, c.display_name FROM mcp_connections c"
+        " JOIN admin_users u ON u.id = c.user_id WHERE c.public_id = ?",
+        (public_id,),
+    ).fetchone()
+    return None if row is None else (row["username"], row["display_name"])
 
 
 def list_connections(conn: sqlite3.Connection, user_id: int) -> list[dict[str, Any]]:
@@ -527,27 +619,6 @@ def list_connections(conn: sqlite3.Connection, user_id: int) -> list[dict[str, A
         (user_id,),
     ).fetchall()
     return [dict(r) for r in rows]
-
-
-def grant_reauth(conn: sqlite3.Connection, user_id: int, public_id: str) -> bool:
-    """Open the same reauth window the web uses on the user's connection."""
-    until = _iso(_now() + timedelta(seconds=reauth_window_seconds()))
-    with conn:
-        cur = conn.execute(
-            "UPDATE mcp_connections SET reauth_until = ? WHERE public_id = ? AND user_id = ?",
-            (until, public_id, user_id),
-        )
-    return cur.rowcount > 0
-
-
-def reauth_open(conn: sqlite3.Connection, user_id: int, public_id: str) -> bool:
-    row = conn.execute(
-        "SELECT reauth_until FROM mcp_connections WHERE public_id = ? AND user_id = ?",
-        (public_id, user_id),
-    ).fetchone()
-    return (
-        row is not None and row["reauth_until"] is not None and row["reauth_until"] > _iso(_now())
-    )
 
 
 # --- two-step confirmations ---------------------------------------------------------------

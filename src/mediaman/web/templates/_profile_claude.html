@@ -1,0 +1,15 @@
+{# Connect Claude in the Profile pane. profile-claude.js runs it, and fills it once it knows the ten minutes are running. #}
+  <div class="you-view" data-view="profile/claude" data-title="Connect Claude">
+    <div class="pk-open" id="claude-window" data-claude-part hidden>
+      <span class="pk-open__t" id="claude-left" aria-hidden="true"></span>
+      <p><b id="claude-head">Ready for your Claude</b><span id="claude-line">One connection, and only in this time.</span></p>
+    </div>
+    <span class="sr-only" id="claude-said" role="status"></span>
+    <ol class="pk-steps" id="claude-steps" data-claude-part hidden>
+      <li>In Claude, open <b>Settings → Connectors</b> and add a custom connector.</li>
+      <li>Give it this address.<div class="pk-copy"><code id="claude-address"></code><button type="button" class="btn btn--secondary btn--sm" id="claude-copy">Copy</button></div></li>
+      <li>Claude brings you back here. <b>Check the account, then allow it.</b></li>
+    </ol>
+    <p class="yo-note" id="claude-note" style="margin:0 4px" data-claude-part hidden>Connect only your own Claude. Don’t open a link somebody sent you.</p>
+    <button type="button" class="yo-wide-btn" id="claude-stop" style="margin-top:20px" data-claude-part hidden>Stop</button>
+  </div>

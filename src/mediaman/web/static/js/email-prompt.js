@@ -115,11 +115,7 @@
     switches.forEach(function (b) { choices[b.getAttribute('data-choice')] = b.classList.contains('on'); });
     MM.reauth.run(function () {
       return MM.api.patch('/api/users/me/email', { email: email });
-    }, {
-      title: 'Confirm it’s you',
-      descText: 'Enter your mediaman password to add your email.',
-      confirmLabel: 'Continue',
-    }).then(function (data) {
+    }, { what: 'add your email' }).then(function (data) {
       answered();
       // A new address may wait for the link mailed to it; the choices are kept for it either way.
       var pending = data && data.pending;

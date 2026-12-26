@@ -1,10 +1,10 @@
 {# The Profile pane over Watch: a hub, and one view for each place of it. account.js, profile-picture.js, profile-plex.js and profile-playback.js run it; its What you like row opens the check-in (watch/you.js). #}
 {% import "_components.html" as c %}
 {% import "_password.html" as pw %}
-{% macro row(view, icon, tone, label, id, value="") -%}
-<button type="button" class="yo-row" data-you-go="{{ view }}" id="{{ id }}"><span class="yo-row__ico yo-ico--{{ tone }}">{{ c.icon(icon) }}</span><span class="yo-row__label">{{ label }}</span><span class="yo-row__value" data-row-value>{{ value }}</span>{{ c.icon("i-chevron-right", "yo-row__chev") }}</button>
+{% macro row(view, icon, tone, label, id, value="", tile="") -%}
+<button type="button" class="yo-row" data-you-go="{{ view }}" id="{{ id }}"><span class="yo-row__ico yo-ico--{{ tone }}{% if tile %} {{ tile }}{% endif %}">{{ c.icon(icon) }}</span><span class="yo-row__label">{{ label }}</span><span class="yo-row__value" data-row-value>{{ value }}</span>{{ c.icon("i-chevron-right", "yo-row__chev") }}</button>
 {%- endmacro %}
-<div data-you-group="profile" data-styles="/static/css/_password.css?v={{ asset_v('css/_password.css') }}" data-scripts="/static/js/core/reauth.js?v={{ asset_v('js/core/reauth.js') }} /static/js/password-form.js?v={{ asset_v('js/password-form.js') }} /static/js/settings/rows.js?v={{ asset_v('js/settings/rows.js') }} /static/js/account.js?v={{ asset_v('js/account.js') }} /static/js/profile-picture.js?v={{ asset_v('js/profile-picture.js') }} /static/js/profile-plex.js?v={{ asset_v('js/profile-plex.js') }} /static/js/profile-playback.js?v={{ asset_v('js/profile-playback.js') }}">
+<div data-you-group="profile" data-styles="/static/css/_password.css?v={{ asset_v('css/_password.css') }}" data-scripts="/static/js/core/passkey.js?v={{ asset_v('js/core/passkey.js') }} /static/js/core/reauth.js?v={{ asset_v('js/core/reauth.js') }} /static/js/core/qr.js?v={{ asset_v('js/core/qr.js') }} /static/js/passkey-parts.js?v={{ asset_v('js/passkey-parts.js') }} /static/js/password-form.js?v={{ asset_v('js/password-form.js') }} /static/js/settings/rows.js?v={{ asset_v('js/settings/rows.js') }} /static/js/account.js?v={{ asset_v('js/account.js') }} /static/js/profile-picture.js?v={{ asset_v('js/profile-picture.js') }} /static/js/profile-plex.js?v={{ asset_v('js/profile-plex.js') }} /static/js/profile-playback.js?v={{ asset_v('js/profile-playback.js') }} /static/js/profile-security.js?v={{ asset_v('js/profile-security.js') }} /static/js/profile-claude.js?v={{ asset_v('js/profile-claude.js') }}">
   <div class="you-view" data-view="profile" data-title="Profile">
     <div class="yo-head">
       <button type="button" class="yo-pic" id="pic-open" data-you-from="profile/picture" aria-label="Change your picture">
@@ -37,6 +37,7 @@
     <div class="yo-group">
       {{ row("profile/notifications", "i-envelope", "blue", "Notification settings", "account-row-email", notify_summary) }}
       {{ row("profile/password", "i-lock", "orange", "Password", "account-open-password") }}
+      {{ row("profile/security", "i-passkey", "green", "Security", "account-row-security", tile="pk-ico") }}
     </div>
 
     <h2 class="yo-group__head">Connected</h2>
@@ -45,10 +46,13 @@
       {{ row("profile/devices", "i-laptop", "green", "Devices & TVs", "account-row-devices") }}
     </div>
 
-    <section id="account-apps" aria-labelledby="me-apps" hidden>
+    <section id="account-apps" aria-labelledby="me-apps">
       <h2 class="yo-group__head" id="me-apps">Connected apps</h2>
-      <div class="yo-group yo-apps" id="account-apps-list"></div>
-      <p class="yo-note yo-apps__note">To add mediaman, add its address with <code>/mcp</code> on the end as a connector in Claude. Revoking cuts a connection at once; Claude has to ask you to sign in again.</p>
+      {# account.js puts the connections above the row; profile-claude.js opens it. #}
+      <div class="yo-group yo-apps" id="account-apps-list">
+        <button type="button" class="yo-row" data-you-from="profile/claude" data-claude-row id="account-row-claude"{% if role == 'admin' %} data-admin{% endif %}><span class="yo-row__ico" style="--tone: var(--brand-claude)">{{ c.icon("i-claude") }}</span><span class="yo-row__label"><span data-claude-name>Connect Claude</span><span class="yo-row__sub" data-claude-sub>Ask Claude to find and play things here</span></span>{{ c.icon("i-chevron-right", "yo-row__chev") }}</button>
+      </div>
+      <p class="yo-note yo-apps__note" hidden>Revoking cuts a connection at once; to get it back, use Connect Claude.</p>
     </section>
 
     <h2 class="yo-group__head">Watching</h2>
@@ -243,6 +247,9 @@
     </div>
     <span class="sr-only" id="account-password-live" role="status"></span>
   </div>
+  {% include "_profile_security.html" %}
+  {% include "_profile_claude.html" %}
+
   <div class="you-view" data-view="profile/plex" data-title="Plex account">
     <section class="yo-plex" id="plex" aria-label="Plex account" tabindex="-1">
       {% include "_profile_plex.html" %}

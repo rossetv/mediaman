@@ -1,5 +1,5 @@
 /**
- * settings/files/core.js — Quality & Files: the state, the save and sending late, on the frame of
+ * settings/files/core.js — Quality & Files: the state and the save, on the frame of
  * views, bar and parts in settings/views.js. All of it is MM.settings.files (F below).
  *
  * A view registers under a name, and its address picks it (v.arg is the id):
@@ -315,11 +315,14 @@
 
   /* Gives each title its new rules, and reads again so that the page says who has which. */
   function assign(made, ids) {
-    return Promise.all(made.map(function (p) {
-      var choice = { profile_id: ids[p.id] };
-      if (p._title.overridden) choice.overrides = {}; // the new rules hold what they said
-      return MM.api.post(manage(p._title.ref), choice);
-    })).then(function () { return MM.api.get(API); });
+    // One dialog for them all, where the save's own confirmation has since run out.
+    return MM.reauth.run(function () {
+      return Promise.all(made.map(function (p) {
+        var choice = { profile_id: ids[p.id] };
+        if (p._title.overridden) choice.overrides = {}; // the new rules hold what they said
+        return MM.api.post(manage(p._title.ref), choice);
+      }));
+    }, { what: 'save these settings' }).then(function () { return MM.api.get(API); });
   }
 
   function send(fromKeyboard) {
@@ -346,7 +349,7 @@
     saving = true;
     bar.saving(setup ? 'Ready to set up' : 'Unsaved changes');
     var slow = setTimeout(function () { bar.say('Saving…', 'This is taking longer than usual.'); }, SLOW_MS);
-    return MM.reauth.run(function () { return MM.api.post(API, body); }, { title: 'Confirm it’s you' }).then(function (answer) {
+    return MM.reauth.run(function () { return MM.api.post(API, body); }, { what: 'save these settings' }).then(function (answer) {
       var ids = Object.assign(idsOf(sent, answer), kept);
       var made = sent.profiles.filter(function (p) { return p._title && ids[p.id] !== undefined; });
       if (!made.length) return stored(answer, ids);
@@ -405,7 +408,7 @@
     var was = libraryIn(F.saved.libraries, id);
     var body = { profiles: [], libraries: [{ plex_library_id: was.plex_library_id, root_folder_id: was.root_folder_id }] };
     saving = true;
-    underWay = MM.reauth.run(function () { return MM.api.post(API, body); }, { title: 'Confirm it’s you' }).then(function (answer) {
+    underWay = MM.reauth.run(function () { return MM.api.post(API, body); }, { what: 'use this folder again' }).then(function (answer) {
       saving = false;
       take(answer);
       frame.renderAll('data');
@@ -486,16 +489,10 @@
 
   /* ── The pane ── */
 
-  // What waits for its toast to go is sent as the pane does.
-  function onHidden(e) {
-    if (e.detail && e.detail.group === 'settings') MM.later.flush();
-  }
-
   function init() {
     ready = frame.init();
     if (!ready) return;
     bar.wire(save, discard);
-    document.addEventListener('mm:you-hidden', onHidden);
   }
 
   Object.assign(F, {
@@ -514,7 +511,6 @@
     profile: function (id) { return profileIn(F.draft.profiles, id); },
     library: function (id) { return libraryIn(F.draft.libraries, id); },
     libraryName: libraryName,
-    nav: nav,
-    later: function (message, what, undo) { return MM.later(message, what, undo); }
+    nav: nav
   });
 })();

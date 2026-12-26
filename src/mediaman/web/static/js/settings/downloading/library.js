@@ -12,7 +12,6 @@
   var C = MM.settings.downloadingConnect;
   var S = D.sub;
   var BASE = 'settings/downloading';
-  var WHY = 'Your password makes sure nobody else can change where your downloads go.';
   var WORDS = { movie: 'films', tv: 'TV', anime: 'anime' };
   var COPIED_MS = 1300;
 
@@ -101,7 +100,7 @@
     if (values.cat === v.base.cat) return Promise.resolve();
     var body = {};
     body['category_' + v.arg] = values.cat;
-    return D.act(function () { return MM.api.put('/api/engine/clients/' + D.data.nzbget.id, body); }, { title: 'Save the category?', descText: WHY })
+    return D.act(function () { return MM.api.put('/api/engine/clients/' + D.data.nzbget.id, body); }, { what: 'save the category' })
       .then(function () {
         return function () { S.check(v, { what: 'nzbget' }); };
       }, function (err) {

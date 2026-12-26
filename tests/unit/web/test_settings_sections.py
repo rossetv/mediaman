@@ -68,6 +68,16 @@ def _chosen(options: list[tuple[str, str, bool]]) -> list[tuple[str, str]]:
     return [(value, label) for value, label, chosen in options if chosen]
 
 
+def test_the_web_address_says_that_passkeys_belong_to_it(client) -> None:
+    context = client.get("/settings?pane=1").json()
+    env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
+    page = env.get_template("settings/_sec_general.html").render(**context)
+    assert (
+        "Passkeys belong to this address. If it changes, admins need a recovery code to get in,"
+        " and a new passkey."
+    ) in page
+
+
 def test_a_stored_value_outside_the_list_is_the_one_that_shows(client, conn) -> None:
     insert_settings(
         conn, scan_day="mon,thu", scan_timezone="US/Eastern", library_sync_interval="45"

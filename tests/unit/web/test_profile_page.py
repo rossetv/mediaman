@@ -505,6 +505,34 @@ def test_a_viewer_s_lone_history_is_a_row_and_an_admin_s_sits_beside_settings_as
 
 
 @pytest.mark.parametrize("role", ["admin", "viewer"])
+def test_everyone_has_security_after_password_and_connect_claude_under_their_apps(
+    app_factory, authed_client, conn, role
+):
+    app = app_factory(account_router, conn=conn, state_extras={"templates": _TEMPLATES})
+
+    @app.middleware("http")
+    async def as_role(request, call_next):
+        request.state.user_role = role
+        return await call_next(request)
+
+    html = authed_client(app, conn).get("/account?pane=1").text
+
+    account_rows = html.split('id="account-row-email"')[1].split("</div>")[0]
+    assert re.findall(r'data-you-go="([^"]+)"', account_rows)[-2:] == [
+        "profile/password",
+        "profile/security",
+    ]
+    apps = html.split('id="account-apps"')[1].split("</section>")[0]
+    # no address to go to: only a press that starts the ten minutes opens the view
+    assert re.findall(r'data-you-(?:go|from)="([^"]+)"', apps) == ["profile/claude"]
+    assert "data-you-go" not in apps
+    assert not re.search(r'id="account-apps"[^>]*hidden', html)
+    assert ("data-admin" in apps) is (role == "admin")
+    added = ["core/passkey", "core/qr", "passkey-parts", "profile-security", "profile-claude"]
+    assert {f"/static/js/{name}.js" for name in added} <= _parse(html).scripts
+
+
+@pytest.mark.parametrize("role", ["admin", "viewer"])
 def test_everyone_reaches_downloads_from_their_profile(app_factory, authed_client, conn, role):
     app = app_factory(account_router, conn=conn, state_extras={"templates": _TEMPLATES})
 

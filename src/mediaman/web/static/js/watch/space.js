@@ -1641,7 +1641,7 @@
     function done() { b.removeAttribute('aria-disabled'); b.removeAttribute('aria-busy'); }
     if (!n) { done(); return; }
     var url = what === 'allow' ? '/api/eviction/allow' : '/api/eviction/check-again';
-    MM.api.post(url, { disk_key: n.disk, seen: n.seen }).then(function (data) {
+    MM.reauth.run(function () { return MM.api.post(url, { disk_key: n.disk, seen: n.seen }); }, { what: 'let deleting go on' }).then(function (data) {
       // The notice answered is gone from the server: one like it that comes after is new.
       stats.notices = stats.notices.filter(function (x) { return x.kind + ':' + (x.disk || '') !== key; });
       told[key] = what === 'allow'
@@ -1654,6 +1654,7 @@
       refreshQuietly();
     }, function (err) {
       done();
+      if (err && err.error === 'reauth_cancelled') return;
       if (err && err.error === 'limit_changed') {
         if (err.data.held) {
           var gb = err.data.seen.allow_gb;
@@ -3135,16 +3136,18 @@
     busy(id, true);
     roomHeld += 1;
     var answer = function (message, variant) {
-      core.toast(message, { variant: variant });
+      if (message) core.toast(message, { variant: variant });
       roomHeld -= 1;
       toastRoom();
       busy(id, false);
     };
-    MM.api.post('/api/media/' + encodeURIComponent(id) + '/unprotect', { read: made }).then(function () {
+    MM.reauth.run(function () { return MM.api.post('/api/media/' + encodeURIComponent(id) + '/unprotect', { read: made }); }, { what: 'stop keeping this' }).then(function () {
       answer('Keep undone for ' + name + '.', 'info');
     }, function (err) {
       kept(id, null);
-      answer(MM.api.messageOf(err, 'Couldn’t undo for ' + name + '. It stays kept.'), 'error');
+      // Turning the dialog down is not a failure.
+      if (err && err.error === 'reauth_cancelled') answer(null);
+      else answer(MM.api.messageOf(err, 'Couldn’t undo for ' + name + '. It stays kept.'), 'error');
     });
   }
 

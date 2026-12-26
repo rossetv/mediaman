@@ -7,7 +7,8 @@ persisted and validated" concern; password hashing lives in
 The public surface — ``create_session``,
 ``validate_session``, ``destroy_session``, ``end_other_session``,
 ``destroy_all_sessions_for``, ``remembered_until``, ``session_idle_ended``,
-``list_sessions_for`` and the `SessionMetadata` projection — plus
+``list_sessions_for``, ``carried``, ``stage_of``, ``set_session_passkey``, `SessionEnded`
+and the `SessionMetadata` projection — plus
 the constants tests read directly (``_SESSION_TOKEN_RE``,
 ``_HARD_EXPIRY_DAYS``, ``_REMEMBERED_EXPIRY_DAYS``) stay in this barrel. The private helpers
 live in three responsibility modules:
@@ -20,7 +21,8 @@ live in three responsibility modules:
   (``_fetch_session_row``, ``_idle_expired``, ``_fingerprint_mismatch``,
   ``_maybe_refresh_last_used``, ``_maybe_sweep_expired``) and the
   process-wide expired-row-sweep throttle state.
-* `._device` — ``device_label``, the browser and system named by a User-Agent.
+* `._device` — ``device_label`` and ``device_word``, what a User-Agent names.
+* `._stage` — the sign-in's stage and passkey, and `Carried`.
 
 Every module binds its ``logger`` to ``mediaman.domain.auth.session_store``
 so the package reads as one logging unit.
@@ -55,8 +57,15 @@ from mediaman.domain.auth._session_fingerprint import (
 )
 from mediaman.domain.auth._token_hashing import hash_token as _hash_token
 from mediaman.domain.auth.oauth.store import revoke_all_for_username
-from mediaman.domain.auth.session_store._device import device_label
+from mediaman.domain.auth.session_store._device import device_label, device_word
 from mediaman.domain.auth.session_store._keep import keep_signed_in
+from mediaman.domain.auth.session_store._stage import (
+    Carried,
+    SessionEnded,
+    Stage,
+    set_session_passkey,
+    stage_of,
+)
 from mediaman.domain.auth.session_store._validate import (
     _fetch_session_row,
     _fingerprint_mismatch,
@@ -95,9 +104,14 @@ from mediaman.shared.time import now_utc, parse_iso_strict_utc
 __all__ = [
     "_HARD_EXPIRY_DAYS",
     "_SESSION_TOKEN_RE",
+    "Carried",
+    "SessionEnded",
     "_client_fingerprint",
     "_fingerprint_mode",
+    "device_word",
     "keep_signed_in",
+    "set_session_passkey",
+    "stage_of",
 ]
 
 logger = logging.getLogger(__name__)
@@ -120,13 +134,20 @@ def create_session(
     ttl_seconds: int | None = None,
     remember: bool = False,
     ends_at: datetime | None = None,
+    stage: Stage = "full",
+    passkey_id: int | None = None,
+    replaces: str | None = None,
 ) -> str:
     """Start a session for *username* and return its raw token.
+
+    *replaces* is the token of a session ended in the same write; when it has ended already,
+    `SessionEnded` is raised and no session is made.
 
     *remember* is Keep me signed in: the session lasts `_REMEMBERED_EXPIRY_DAYS` from now and
     a longer idle window, and is bound to the browser, and to the network unless
     `keep_signed_in` is set to any network (see `_bound_ip`).
     *ends_at*, from `remembered_until`, keeps the end of the remembered session it replaces.
+    *stage* and *passkey_id* are kept on the row; `carried` reads them from a replaced session.
     """
     token = generate_session_token()
     token_hash = _hash_token(token)
@@ -158,11 +179,18 @@ def create_session(
     # ``token_hash`` both receive the SAME SHA-256 hash; lookups read ``token_hash``,
     # and code reading ``admin_sessions.token`` gets the hash, not the raw token.
     with conn:
+        if replaces is not None:
+            old = conn.execute(
+                "DELETE FROM admin_sessions WHERE token_hash = ?", (_hash_token(replaces),)
+            )
+            if old.rowcount == 0:
+                raise SessionEnded
         conn.execute(
             "INSERT INTO admin_sessions "
             "(token, token_hash, username, created_at, expires_at, last_used_at, "
-            " fingerprint, issued_ip, device_label, public_id, remembered, lax_cookie) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
+            " fingerprint, issued_ip, device_label, public_id, remembered, lax_cookie,"
+            " stage, passkey_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
             (
                 token_hash,
                 token_hash,
@@ -175,6 +203,8 @@ def create_session(
                 device_label(user_agent),
                 secrets.token_hex(16),
                 int(remember),
+                stage,
+                passkey_id,
             ),
         )
     mark_active(conn, username, now)
@@ -398,6 +428,27 @@ def remembered_until(conn: sqlite3.Connection, token: str | None) -> datetime | 
     return ends if ends is not None and ends > now_utc() else None
 
 
+def carried(conn: sqlite3.Connection, token: str | None) -> Carried | None:
+    """What a session replacing that of *token* takes over: its end, stage and passkey.
+
+    None when that session has ended: there is nothing to replace.
+
+    A session still to make a passkey keeps its own short end, remembered or not.
+    """
+    row = conn.execute(
+        "SELECT expires_at, stage, passkey_id FROM admin_sessions WHERE token_hash = ?",
+        (_hash_token(token or ""),),
+    ).fetchone()
+    if row is None:
+        return None
+    remembered_end = remembered_until(conn, token)
+    remember = remembered_end is not None
+    if row["stage"] == "enrol":
+        ends = parse_iso_strict_utc(row["expires_at"])
+        return Carried(ends, remember, "enrol", row["passkey_id"])
+    return Carried(remembered_end, remember, "full", row["passkey_id"])
+
+
 def strict_cookie_ends(conn: sqlite3.Connection, token: str | None) -> datetime | None:
     """When the session of *token* ends, if its browser still holds the ``SameSite=Strict``
     cookie it was issued; None for any other session.
@@ -427,8 +478,9 @@ def session_idle_ended(conn: sqlite3.Connection, token_hash: str) -> bool:
     return row is not None
 
 
-def destroy_all_sessions_for(conn: sqlite3.Connection, username: str) -> int:
-    """Delete every session belonging to *username*. Returns rows affected.
+def destroy_all_sessions_for(conn: sqlite3.Connection, username: str, *, keep: str = "") -> int:
+    """Delete every session belonging to *username*, but for that of the token *keep*.
+    Returns rows affected.
 
     Also revokes every reauth ticket owned by *username* so a bulk session
     purge — typically driven by a forced password change or admin action —
@@ -436,7 +488,10 @@ def destroy_all_sessions_for(conn: sqlite3.Connection, username: str) -> int:
     could replay.
     """
     with conn:
-        cur = conn.execute("DELETE FROM admin_sessions WHERE username = ?", (username,))
+        cur = conn.execute(
+            "DELETE FROM admin_sessions WHERE username = ? AND token_hash IS NOT ?",
+            (username, _hash_token(keep) if keep else ""),
+        )
         revoke_all_for_username(conn, username)
     get_ticket_store().drop_user(username)
     # rationale: best-effort reauth revocation — a failure here must not roll

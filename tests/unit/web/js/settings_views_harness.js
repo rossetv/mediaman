@@ -93,7 +93,7 @@ async function page(answers = {}, { sections = false } = {}) {
   ctx.MM.settings = {};
   load('settings/savebar.js');
   // What files/core.js is built on, where it is a file of its own.
-  ['core/later.js', 'settings/views.js'].filter((f) => fs.existsSync(path.join(JS, f))).forEach(load);
+  load('settings/views.js');
   load('settings/files/core.js');
   const F = ctx.MM.settings.files;
   const drawn = [];

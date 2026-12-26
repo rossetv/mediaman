@@ -73,16 +73,89 @@ def test_an_answer_or_a_second_close_after_the_dialog_was_closed_does_nothing() 
     assert _run("lateAnswer") == {"refused": quiet, "accepted": quiet, "closedAgain": quiet}
 
 
-def test_a_request_can_word_its_own_dialog_and_a_save_keeps_the_usual_words() -> None:
+_TODAY = " mediaman won’t ask again today on this iPhone."
+
+
+def test_each_proof_has_its_words_and_buttons_and_only_an_admins_passkey_is_said_to_hold() -> None:
     out = _run("words")
-    assert out["own"] == ["T", "D", "C"]
-    assert (out["none"][0], out["none"][2]) == ("Confirm it’s you", "Confirm & save")
+    assert {o["title"] for k, o in out.items() if k != "unnamed"} == {"Confirm it’s you"}
+    assert out["passkey"]["desc"] == "Use your passkey to delete bob." + _TODAY
+    assert out["passkey"]["buttons"] == ["Cancel", "Use passkey"]
+    assert out["either"]["desc"] == "Use your passkey to delete bob."
+    assert out["either"]["buttons"] == ["Use your password instead", "Cancel", "Use passkey"]
+    for plain in ("password", "either:none"):
+        assert out[plain]["desc"] == "Enter your password to delete bob."
+        assert (out[plain]["buttons"], out[plain]["field"]) == (["Cancel", "Confirm"], True)
+    assert out["passkey:none"]["buttons"] == ["Close"]
+    assert out["passkey:none"]["desc"].endswith("Open mediaman in another browser to delete bob.")
+    assert out["make"]["buttons"] == ["Cancel", "Sign in again"]
+    assert out["make"]["desc"].endswith("then you can delete bob.")
+    assert not any(o["field"] for k, o in out.items() if k in ("passkey", "either", "make"))
+    assert all(o["main"] <= 1 for k, o in out.items() if k != "unnamed")
+    assert out["unnamed"] == "Enter your password to go on."
 
 
-def test_a_request_can_ask_for_the_danger_look_on_the_dialog_s_main_button() -> None:
-    out = _run("variant")
-    assert "btn--danger" in out["danger"].split() and "btn--primary" not in out["danger"].split()
-    assert "btn--primary" in out["usual"].split() and "btn--danger" not in out["usual"].split()
+def test_a_sheet_refused_at_once_that_no_press_asked_for_says_nothing() -> None:
+    again = "Not confirmed. Try again."
+    assert _run("refusals") == {"atOnce": "", "later": again, "pressed": again}
+
+
+def test_one_touch_sends_the_credential_and_then_the_action() -> None:
+    out = _run("touched")
+    assert (out["asked"], out["again"]) == (1, 1)
+    assert (out["result"], out["runs"]) == ("done", 2)
+    assert out["posted"] == ['/api/auth/touch {"id":"c1","credential":{"id":"k"}}']
+
+
+def test_a_touch_the_server_turns_down_says_why_and_the_next_answers_a_new_challenge() -> None:
+    out = _run("turnedDown")
+    assert (out["said"], out["result"]) == ("That passkey didn’t work", "done")
+    assert [p.split('"id":"')[1][:2] for p in out["posted"]] == ["c1", "c2"]
+
+
+def test_a_touch_that_lands_after_cancel_is_not_sent() -> None:
+    assert _run("lateTouch") == {"result": "reauth_cancelled", "runs": 1, "posted": []}
+
+
+def test_a_viewer_can_give_the_password_instead_of_the_passkey() -> None:
+    out = _run("instead")
+    assert out["shown"] == {
+        "desc": "Enter your password to turn on two-step.",
+        "field": True,
+        "said": "",
+        "main": "Confirm",
+    }
+    assert out["result"] == "done"
+    assert out["posted"] == ['/api/auth/reauth {"password":"pw"}']
+
+
+def test_sign_in_again_signs_out() -> None:
+    assert _run("signsOut") == ["post /api/auth/logout"]
+
+
+def test_a_refused_write_no_one_wraps_is_asked_about_once_and_sent_again() -> None:
+    out = _run("unwrapped")
+    assert out["results"] == [True, True]
+    assert out["dialogs"] == 1
+    assert out["sent"] == ["POST /api/keep", "DELETE /api/thing"] * 2
+
+
+def test_a_write_given_up_at_the_dialog_is_not_sent_again() -> None:
+    assert _run("givenUp") == {"error": "reauth_cancelled", "sent": ["POST /api/keep"]}
+
+
+def test_a_read_and_a_call_the_page_makes_by_itself_never_ask() -> None:
+    out = _run("unasked")
+    assert (out["read"], out["itself"], out["other"]) == (403, 403, 403)
+    assert out["dialogs"] == 0
+    assert len(out["sent"]) == 3
+
+
+def test_a_write_inside_run_is_asked_about_once_in_its_words() -> None:
+    out = _run("wrapped")
+    assert (out["dialogs"], out["result"]) == (1, True)
+    assert out["desc"] == "Enter your password to keep it."
+    assert out["sent"] == ["POST /api/keep"] * 2
 
 
 def test_the_dialog_is_named_by_its_title_and_described_by_its_reason() -> None:

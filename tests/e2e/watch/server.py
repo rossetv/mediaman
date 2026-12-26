@@ -44,7 +44,10 @@ Seams, all in this process and none in the app:
 - control: ``GET /_watch/state/<name>``, ``/_watch/step`` and
   ``/_watch/download?title=&stage=&percent=`` switch state, take a timed step, and move a
   download along; each answers what it did as JSON. ``/_watch/stop_link?site=&email=&what=`` answers
-  with the link a mail to that address ends with.
+  with the link a mail to that address ends with, and ``/_watch/later?minutes=`` moves the
+  clock on.
+- web address: in the ``sign_in_*`` states it is this app's own, ``http://localhost``, where
+  passkeys work, and there alone a Claude is let in without https (``_install_local_address``).
 """
 
 from __future__ import annotations
@@ -73,13 +76,11 @@ import requests
 from tests.e2e import fake_transcode
 from tests.e2e import server as base
 from tests.e2e.watch import library as lib
-from tests.e2e.watch import states, states_setup, tmdb
+from tests.e2e.watch import states, states_setup, states_sign_in, tmdb
+from tests.e2e.watch.states_sign_in import PASSWORDS, ROLES
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
-
-PASSWORDS = {"amy": "Quiet-Engines-at-dawn-2026", "bob": "Lantern-Keepers-on-the-coast"}
-ROLES = {"amy": "admin", "bob": "viewer"}
 
 world = states.World()
 _control = threading.Lock()
@@ -110,6 +111,21 @@ def _install_clock() -> None:
     import mediaman.shared.time as clock
 
     clock.now_utc = world.now
+
+
+def _install_local_address(port: int) -> None:
+    from mediaman.domain.auth.oauth import provider
+    from mediaman.shared.settings_reader import get_string_setting
+
+    real = provider.oauth_base_url
+    local = f"http://{states_sign_in.RP_ID}:{port}"
+
+    def base_url(conn: sqlite3.Connection) -> str | None:
+        if world.state in states_sign_in.STATES and get_string_setting(conn, "base_url") == local:
+            return local
+        return real(conn)
+
+    provider.oauth_base_url = base_url
 
 
 def _install_portrait_answer() -> None:
@@ -713,6 +729,9 @@ def _install_fakes(log: Path) -> None:
                 # The parameter ``json`` hides the module here.
                 out.write(_json_line(sent))
             return base._answer(200, '{"id": "<e2e>"}', "application/json")
+        if parts.hostname in ("api.mailgun.net", "api.eu.mailgun.net"):
+            # Settings' check that mail can be sent.
+            return base._answer(200, "{}", "application/json")
         line = base._escape_line(f"{method} {url}", log)
         with base._escaped_lock, log.open("a") as out:
             out.write(f"{line}\n")
@@ -926,6 +945,11 @@ def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
         held.set()  # not through run(), which would forget the reading under way
         return JSONResponse({})
 
+    def later(minutes: int = 0) -> JSONResponse:
+        world.later(minutes)
+        return JSONResponse({"now": world.now().isoformat()})
+
+    app.add_api_route("/_watch/later", later, methods=["GET"])
     app.add_api_route("/_watch/season", season, methods=["GET"])
     app.add_api_route("/_watch/hold_reading", hold_reading, methods=["GET"])
     app.add_api_route("/_watch/release_reading", release_reading, methods=["GET"])
@@ -1074,6 +1098,7 @@ def main() -> None:
     _install_own_picks_answer()
     _install_key_checks()
     _install_search_answer()
+    _install_local_address(port)
 
     from mediaman.platform.crypto import is_canary_valid
     from mediaman.platform.db import init_db

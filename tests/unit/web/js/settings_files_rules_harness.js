@@ -45,7 +45,7 @@ function load() {
   ctx.AbortController = AbortController;
   ctx.MM = { settings: {} };
   vm.createContext(ctx);
-  ['core/later.js', 'core/quality-words.js', 'settings/views.js'].concat(['core', 'effect', 'meter', 'rules', 'home', 'folders']
+  ['core/quality-words.js','settings/views.js'].concat(['core', 'effect', 'meter', 'rules', 'home', 'folders']
     .map((n) => 'settings/files/' + n + '.js')).map((f) => path.join(JS, f)).filter((f) => fs.existsSync(f))
     .forEach((f) => vm.runInContext(fs.readFileSync(f, 'utf8'), ctx));
   return ctx.MM.settings.files;
@@ -79,18 +79,18 @@ function unset() {
 
 const blocked = () => F.checks.map((check) => check()).filter(Boolean)[0] || null;
 
-// Forgetting, with the confirm answered yes and what waits for its toast held.
+// Forgetting, with no proof due and the server's answer held.
 function asked() {
   const seen = { errors: [], reads: 0 };
   F.reload = () => { seen.reads += 1; return Promise.resolve(); };
   ctx.UIFeedback = {
     error: (message) => { seen.errors.push(message); },
   };
-  F.later = (message, what, undo) => new Promise((resolve, reject) => {
-    seen.undo = () => { undo(); resolve(null); };
-    seen.refuse = (status) => reject({ status, data: {} });
-  });
-  ctx.MM.api = { messageOf: (e, words) => words };
+  ctx.MM.reauth = { run: (request) => request() };
+  ctx.MM.api = {
+    delete: () => new Promise((_resolve, reject) => { seen.refuse = (status) => reject({ status, data: {} }); }),
+    messageOf: (e, words) => words,
+  };
   return seen;
 }
 const settled = () => new Promise((r) => setImmediate(r));

@@ -338,6 +338,22 @@ async function stoppedDisk(rise) {
   };
 }
 
+async function allowing(givenUp) {
+  const p = await page((s) => {
+    s.stats.notices = [{ kind: 'limit', tabs: ['storage'], disk: '/media/tv', title: 'The Hollow Archive', need_bytes: 262 * GB, allow_gb: 250, seen: SEEN }];
+  });
+  const asked = [];
+  p.ctx.MM.reauth = { run: (fn, words) => {
+    asked.push(words);
+    return givenUp ? Promise.reject(new p.ctx.MM.api.APIError('reauth_cancelled', 'Cancelled', 0)) : fn();
+  } };
+  await p.open();
+  const before = p.notices('storage');
+  await p.click(p.one('[data-act="allow"]'));
+  await settled(p);
+  return { asked, before, posted: p.posts().length, after: p.notices('storage'), toasts: p.toasts.map((t) => t.message) };
+}
+
 const scenarios = {
   // The figures do not come at first, with the panel closed.
   async meterMissed() {
@@ -590,6 +606,9 @@ const scenarios = {
     return p.notices('storage')[0];
   },
 
+  async allowConfirmed() { return allowing(false); },
+  async allowGivenUp() { return allowing(true); },
+
   async allow() {
     const p = await page((s) => {
       s.stats.notices = [{ kind: 'limit', tabs: ['storage'], disk: '/media/tv', title: 'The Hollow Archive', need_bytes: 262 * GB, allow_gb: 250, seen: SEEN }];
@@ -683,6 +702,23 @@ const scenarios = {
     undo.onClick();
     await p.run(0);
     return { before, kept, undone: p.line('/media/movies'), head: p.text('#space-reclaimable .space-list-head small'), posts: p.posts().map((c) => [c[0], c[1], c[2]]), toast: p.last().message };
+  },
+
+  async keepUndoGivenUp() {
+    const p = await page();
+    await p.open('reclaimable');
+    await p.click(p.one('[data-space-keep="1"]'));
+    await p.click(p.one('#watch-keep-menu [data-days="30"]'));
+    const kept = p.line('/media/movies');
+    const asked = [];
+    p.ctx.MM.reauth = { run: (fn, words) => {
+      asked.push(words.what);
+      return Promise.reject(new p.ctx.MM.api.APIError('reauth_cancelled', 'Cancelled', 0));
+    } };
+    const told = p.toasts.length;
+    p.last().opts.action.onClick();
+    await p.run(1000);
+    return { asked, kept, after: p.line('/media/movies'), told: p.toasts.length - told, posts: p.posts().length };
   },
 
   // Undo pressed once the figures of the Keep have come: the focus goes back to the title's Keep.

@@ -13,7 +13,6 @@
 
   var D = MM.settings.downloading;
   var URL_ORDER = '/api/engine/indexers/order';
-  var WHY = 'Your password makes sure nobody else can change where your downloads go.';
   var STEP_MS = 600; // steps pressed quickly are saved as one
   var HOLD_MS = 450; // on a lone card this long, a row joins it; sooner, it goes past it
   var LIFT_PX = 4; // a mouse moved less is a press
@@ -188,7 +187,7 @@
     var from = view;
     var steps = from && from.history.slice();
     sending = true;
-    D.act(function () { return MM.api.put(URL_ORDER, { levels: out }, { keepalive: leaving === true }); }, { title: 'Save the order?', descText: WHY }).then(function () {
+    D.act(function () { return MM.api.put(URL_ORDER, { levels: out }, { keepalive: leaving === true }); }, { what: 'save the order' }).then(function () {
       sending = false;
       stored(out);
       // The steps Undo goes back to should a later save fail.

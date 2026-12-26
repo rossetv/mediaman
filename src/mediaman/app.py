@@ -729,6 +729,7 @@ def _register_routers(app: FastAPI) -> None:
     from mediaman.web.routes.auth import router as auth_router
     from mediaman.web.routes.avatars import router as avatars_router
     from mediaman.web.routes.cast import router as cast_router
+    from mediaman.web.routes.claude_window import router as claude_window_router
     from mediaman.web.routes.dashboard import router as dashboard_router
     from mediaman.web.routes.download import router as download_router
     from mediaman.web.routes.downloads import router as downloads_router
@@ -751,6 +752,7 @@ def _register_routers(app: FastAPI) -> None:
     from mediaman.web.routes.scan import router as scan_router
     from mediaman.web.routes.search import router as search_router
     from mediaman.web.routes.search.assist import router as search_assist_router
+    from mediaman.web.routes.security import router as security_router
     from mediaman.web.routes.seen import router as seen_router
     from mediaman.web.routes.settings import router as settings_router
     from mediaman.web.routes.setup import router as setup_router
@@ -808,6 +810,8 @@ def _register_routers(app: FastAPI) -> None:
     app.include_router(users_router)
     app.include_router(account_router)
     app.include_router(account_connections_router)
+    app.include_router(security_router)
+    app.include_router(claude_window_router)
     app.include_router(oauth_router)
     app.include_router(oauth_consent_router)
     app.include_router(taste_router)

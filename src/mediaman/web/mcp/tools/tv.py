@@ -12,6 +12,7 @@ from mediaman.domain.tv import control
 from mediaman.platform.db import get_db
 from mediaman.web.mcp.audit import mcp_play_event
 from mediaman.web.mcp.caller import current_caller
+from mediaman.web.mcp.outside_text import as_name
 from mediaman.web.mcp.registry import ok, plural, refusal, tool
 from mediaman.web.mcp.tools import _shared
 
@@ -45,7 +46,7 @@ def _summary(held: dict[str, Any]) -> dict[str, Any]:
 
 
 def _names(tvs: list[dict[str, Any]]) -> str:
-    return ", ".join(f"{t['name']} (tv_id {t['id']})" for t in tvs) or "none paired"
+    return ", ".join(f"{as_name(t['name'])} (tv_id {t['id']})" for t in tvs) or "none paired"
 
 
 def _own(
@@ -71,18 +72,20 @@ def _own(
         if exact:
             return refusal(
                 f"Which one? {len(exact)} TVs are called '{name}': {_names(exact)}. "
-                "Call again with that TV's tv_id."
+                "Call again with that TV's tv_id.",
+                names=True,
             )
         if near := [t for t in tvs if asked in str(t["name"]).casefold()]:
             return refusal(
                 f"No TV is called '{name}'. Did you mean {_names(near)}? "
-                "Ask the user, then call again with that TV's exact name or tv_id."
+                "Ask the user, then call again with that TV's exact name or tv_id.",
+                names=True,
             )
     if not tvs:
         return refusal("You have no TVs paired. Pair one in mediaman first.")
     if tv_id is None and not asked:
-        return refusal(f"Which TV? Give its name or tv_id. Your TVs: {_names(tvs)}.")
-    return refusal(f"No such TV. Your TVs: {_names(tvs)}.")
+        return refusal(f"Which TV? Give its name or tv_id. Your TVs: {_names(tvs)}.", names=True)
+    return refusal(f"No such TV. Your TVs: {_names(tvs)}.", names=True)
 
 
 def _library_row(conn: Any, item_key: str) -> Any:
@@ -186,14 +189,14 @@ def play_on_tv(
     ):  # rationale: the TV is already playing; a lost history row must not say it failed
         logger.exception("mcp.play_event_failed tv_id=%s", held["id"])
     data: dict[str, Any] = {"tv_id": held["id"], "tv": held["name"], "title": title}
-    named = title
+    named = as_name(title)
     if at_episode:
         shown = {"season": now["season"], "episode": now["episode"], "title": now["episode_title"]}
         data["episode"] = shown
-        named = f"{title} S{shown['season']}E{shown['episode']}"
+        named += f" S{shown['season']}E{shown['episode']}"
         if shown["title"]:
-            named += f" '{shown['title']}'"
-    return ok(f"Playing {named} on {held['name']}.", data)
+            named += f" '{as_name(shown['title'])}'"
+    return ok(f"Playing {named} on {as_name(held['name'])}.", data)
 
 
 @tool(role="any", twin="POST /api/tvs/{tv_id}/commands")
@@ -215,4 +218,6 @@ def tv_control(
         control.command(conn, _shared.config(), caller.username, held["id"], _ACTIONS[action])
     except control.TvError as exc:
         return _failed(exc)
-    return ok(f"Sent {action} to {held['name']}.", {"tv_id": held["id"], "tv": held["name"]})
+    return ok(
+        f"Sent {action} to {as_name(held['name'])}.", {"tv_id": held["id"], "tv": held["name"]}
+    )

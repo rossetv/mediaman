@@ -53,6 +53,7 @@ def user_id(conn, name):
 def connect(conn, name, client_name="Claude on iPhone"):
     """A live access token for *name*, as the approval flow would have issued it."""
     client_id = store.register_client(conn, {"redirect_uris": [CALLBACK], "client_name": "Claude"})
+    store.open_window(conn, user_id(conn, name))
     code = store.issue_code(
         conn,
         client_id=client_id,

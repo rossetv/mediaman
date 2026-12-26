@@ -22,12 +22,16 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from mediaman.config import Config
+from mediaman.domain.auth import passkeys, second_step
+from mediaman.domain.auth.oauth.store import open_window
 from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.auth.session_store import create_session
 from mediaman.platform.db import set_connection
 from mediaman.web.mcp.server import start as start_mcp
 from mediaman.web.routes import auth as auth_routes
 from mediaman.web.routes import oauth as oauth_routes
 from tests.helpers.factories import insert_settings
+from tests.helpers.passkey import Authenticator
 
 BASE = "https://media.example.test"
 CALLBACK = "https://claude.ai/api/mcp/auth_callback"
@@ -53,6 +57,7 @@ class World:
     claude: TestClient  # Claude's servers: no cookies, only the protocol
     app: FastAPI
     conn: object
+    passkey: Authenticator  # sam's: an admin on an https address signs in and allows with it
 
     def browser(self) -> TestClient:
         return TestClient(self.app, base_url=BASE, follow_redirects=False)
@@ -74,6 +79,7 @@ def world(conn, secret_key, monkeypatch):
     insert_settings(conn, base_url=BASE)
     create_user(conn, "sam", PASSWORD, enforce_policy=False, role="admin")
     create_user(conn, "jo", PASSWORD, enforce_policy=False, role="viewer")
+    passkey = _make_passkey(conn, "sam")
 
     from mediaman.main import create_app
 
@@ -89,7 +95,25 @@ def world(conn, secret_key, monkeypatch):
     # The real startup would bootstrap a database and the schedulers; only /mcp needs running.
     app.router.lifespan_context = only_mcp
     with TestClient(app, base_url=BASE, follow_redirects=False) as claude:
-        yield World(claude, app, conn)
+        yield World(claude, app, conn, passkey)
+
+
+def _make_passkey(conn, username: str) -> Authenticator:
+    device = Authenticator(origin=BASE)
+    session = create_session(conn, username)
+    challenge_id, options = passkeys.register_options(conn, username, session_token=session)
+    passkeys.register(
+        conn,
+        username,
+        challenge_id=challenge_id,
+        credential=device.register(options),
+        session_token=session,
+        name="Phone",
+    )
+    # Without saved recovery codes a sign-in stops to ask for them.
+    made = second_step.make_codes(conn, username, "0123456789abcdef" * 4)
+    second_step.mark_saved(conn, username, made.id)
+    return device
 
 
 def _pkce() -> tuple[str, str]:
@@ -98,9 +122,28 @@ def _pkce() -> tuple[str, str]:
     return verifier, base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
 
 
-def sign_in(browser: TestClient, username: str, password: str = PASSWORD) -> None:
-    resp = browser.post("/login", data={"username": username, "password": password}, headers=ORIGIN)
-    assert resp.status_code in (302, 303), resp.text[:200]
+def sign_in(world: World, browser: TestClient, username: str, next_path: str = "/") -> None:
+    if username != "sam":
+        resp = browser.post(
+            "/login",
+            params={"next": next_path},
+            data={"username": username, "password": PASSWORD},
+            headers=ORIGIN,
+        )
+        assert resp.headers["location"] == next_path, resp.text[:200]
+        return
+    asked = browser.post("/api/auth/passkey/options", headers=ORIGIN).json()
+    resp = browser.post(
+        "/api/auth/passkey",
+        json={
+            "id": asked["id"],
+            "credential": world.passkey.use(asked["publicKey"]),
+            "next": next_path,
+        },
+        headers=ORIGIN,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["next"] == next_path
 
 
 def register(world: World) -> str:
@@ -131,8 +174,12 @@ def authorize_url(client_id: str, challenge: str, state: str = "st-1") -> str:
     return "/oauth/authorize?" + urlencode(query)
 
 
-def approve(browser: TestClient, url: str, username: str) -> str:
+def approve(world: World, browser: TestClient, url: str, username: str) -> str:
     """Follow Claude's authorize link as a person: sign in if asked, press Allow. Returns the code."""
+    user_id = world.conn.execute(
+        "SELECT id FROM admin_users WHERE username = ?", (username,)
+    ).fetchone()[0]
+    open_window(world.conn, user_id)
     resp = browser.get(url)
     assert resp.status_code == 303
     consent = resp.headers["location"]
@@ -141,17 +188,19 @@ def approve(browser: TestClient, url: str, username: str) -> str:
     if resp.status_code in (302, 303):  # not signed in: the sign-in page, then back
         login = urlsplit(resp.headers["location"])
         assert login.path == "/login"
-        back = browser.post(
-            f"/login?{login.query}",
-            data={"username": username, "password": PASSWORD},
-            headers=ORIGIN,
-        )
-        assert back.headers["location"] == consent
+        sign_in(world, browser, username, parse_qs(login.query)["next"][0])
         resp = browser.get(consent)
     assert resp.status_code == 200
     assert "Allow Claude to use your library?" in resp.text
     req = parse_qs(urlsplit(consent).query)["req"][0]
-    resp = browser.post("/oauth/consent", data={"req": req, "decision": "allow"}, headers=ORIGIN)
+    form = {"req": req, "decision": "allow"}
+    if username == "sam":
+        asked = browser.post("/oauth/consent/options", json={"req": req}, headers=ORIGIN).json()
+        credential = world.passkey.use(asked["publicKey"])
+        form["passkey"] = json.dumps({"id": asked["id"], "credential": credential})
+    else:
+        form["password"] = PASSWORD
+    resp = browser.post("/oauth/consent", data=form, headers=ORIGIN)
     assert resp.status_code == 303
     target = urlsplit(resp.headers["location"])
     assert f"{target.scheme}://{target.netloc}{target.path}" == CALLBACK
@@ -178,7 +227,7 @@ def connect(world: World, username: str) -> Connection:
     """The whole connect flow for *username*, in a fresh browser."""
     client_id = register(world)
     verifier, challenge = _pkce()
-    code = approve(world.browser(), authorize_url(client_id, challenge), username)
+    code = approve(world, world.browser(), authorize_url(client_id, challenge), username)
     resp = exchange(world, client_id, code, verifier)
     assert resp.status_code == 200, resp.text
     tokens = resp.json()
@@ -268,7 +317,7 @@ def test_claude_discovers_registers_is_approved_and_calls_a_tool(world):
 def test_a_code_cannot_be_used_without_its_verifier_or_twice(world):
     client_id = register(world)
     verifier, challenge = _pkce()
-    code = approve(world.browser(), authorize_url(client_id, challenge), "sam")
+    code = approve(world, world.browser(), authorize_url(client_id, challenge), "sam")
 
     assert exchange(world, client_id, code, "w" * 50).status_code == 400
     # The wrong try spent it: even the right verifier is now refused.
@@ -279,7 +328,7 @@ def test_denying_sends_the_browser_back_to_claude_with_a_refusal(world):
     client_id = register(world)
     _, challenge = _pkce()
     browser = world.browser()
-    sign_in(browser, "sam")
+    sign_in(world, browser, "sam")
     consent = browser.get(authorize_url(client_id, challenge)).headers["location"]
     req = parse_qs(urlsplit(consent).query)["req"][0]
 
@@ -380,7 +429,7 @@ def test_changing_the_password_ends_the_connection_on_its_next_call(world):
     assert tool_names(world.claude, connection.access)
 
     browser = world.browser()
-    sign_in(browser, "sam")
+    sign_in(world, browser, "sam")
     changed = browser.post(
         "/api/users/change-password",
         json={"old_password": PASSWORD, "new_password": NEW_PASSWORD},

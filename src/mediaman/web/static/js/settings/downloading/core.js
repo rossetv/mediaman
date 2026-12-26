@@ -13,7 +13,7 @@
  * with D.head(v, sub). D.open(path) opens a view, as a button with
  * data-you-go="settings/downloading/…" does; D.up() goes back. D.reload() reads again.
  *
- * D.act(request, {title, descText}) runs a request, asking for the password where the server
+ * D.act(request, {what}) runs a request, asking who you are where the server
  * wants it, and draws what came of it. It resolves with the answer, and rejects as MM.api does or
  * with error 'reauth_cancelled'.
  *

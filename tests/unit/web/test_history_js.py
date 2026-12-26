@@ -154,7 +154,7 @@ def test_a_line_says_who_did_what_and_names_no_typed_name_or_address() -> None:
         "ana · Label",
         "ana added eve as a viewer",
         "ana added root as an admin",
-        "ana entered their password again",
+        "ana confirmed it was them",
         "ana cleared the leaving list",
         "ana reset the password of eve",
         "ana asked for Film 1 again",
@@ -162,6 +162,24 @@ def test_a_line_says_who_did_what_and_names_no_typed_name_or_address() -> None:
         "ana started Film",
         "ana watched 2 episodes of Show",
         "ana never heard of Film 1",
+    ]
+
+
+def test_signing_in_and_connecting_claude_are_said_as_things_a_person_did() -> None:
+    lines = _run("signInEvents")
+    assert lines == [
+        ["ana failed to confirm it was them", "bad"],
+        ["ana confirmed with a passkey", "sign"],
+        ["ana entered a wrong sign-in code", "bad"],
+        ["ana added a passkey", "sign"],
+        ["ana removed a passkey", "sign"],
+        ["ana turned on two-step sign-in", "sign"],
+        ["ana turned off two-step sign-in", "sign"],
+        ["ana made new recovery codes", "sign"],
+        ["ana opened ten minutes to connect a Claude", "sign"],
+        ["ana connected a Claude", "sign"],
+        ["ana had a Claude refused", "sign"],
+        ["the command line reset the sign-in of bob", "people"],
     ]
 
 

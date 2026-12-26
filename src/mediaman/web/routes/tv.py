@@ -58,7 +58,6 @@ from mediaman.domain.mail.tv_paired import mail_tv_paired
 from mediaman.domain.tv import control
 from mediaman.domain.tv.cast.tickets import TICKET_SECONDS
 from mediaman.domain.tv.codes import CODE_SECONDS, Needed, WrongNumber, get_codes
-from mediaman.domain.tv.network import same_network
 from mediaman.domain.tv.players import (
     Broke,
     Choice,
@@ -83,6 +82,7 @@ from mediaman.platform.storage import disk_cache
 from mediaman.shared.audit import security_event
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import read_session_token
+from mediaman.web.middleware.admin_touch import touch_refusal
 from mediaman.web.repository import avatars, track_choices
 from mediaman.web.repository import tv as repo
 from mediaman.web.repository import watch_together as together
@@ -2008,7 +2008,7 @@ def _match_needed(needed: Needed) -> Response:
 
 @router.post("/api/tvs/pair/open")
 def pair_open(request: Request, body: _CodeBody, username: _Username) -> Response:
-    """Say, before anything is paired, whether this code's TV needs its number."""
+    """Before anything is paired, have the code's TV show its number."""
     _session(request, username)
     guess = _Guess(request, username)
     if guess.refusal is not None:
@@ -2022,14 +2022,11 @@ def pair_open(request: Request, body: _CodeBody, username: _Username) -> Respons
     if _at_limit(conn, again, username):
         guess.uncount()
         return respond_err("too_many_tvs", status=409)
-    near = same_network(asked.seen, seen_address(request))
-    opened = get_codes().open_for(code, near=near)
+    opened = get_codes().open_for(code)
     if opened is None:
         return _wrong_code()
     guess.uncount()
-    if isinstance(opened, Needed):
-        return respond_ok({"match_needed": True, "expires_in_s": opened.expires_in_s})
-    return respond_ok({"match_needed": False, "expires_in_s": opened})
+    return respond_ok({"match_needed": True, "expires_in_s": opened.expires_in_s})
 
 
 @router.post("/api/tvs/pair/stop")
@@ -2078,8 +2075,7 @@ def pair_tv(request: Request, body: _PairBody, username: _Username) -> Response:
     if _at_limit(conn, again, username):
         guess.uncount()
         return too_many
-    near = same_network(asked.seen, seen_address(request))
-    claimed = get_codes().claim(code, match=body.match, near=near)
+    claimed = get_codes().claim(code, match=body.match)
     if isinstance(claimed, WrongNumber):
         # It stays counted, as a wrong code does.
         return respond_err("wrong_match", status=409)
@@ -2090,7 +2086,6 @@ def pair_tv(request: Request, body: _PairBody, username: _Username) -> Response:
         if claimed is not None:
             get_codes().release(code)
         return _wrong_code()
-    numbered = get_codes().number_of(asked.token_hash) is not None
     try:
         paired = repo.pair(
             conn,
@@ -2123,7 +2118,6 @@ def pair_tv(request: Request, body: _PairBody, username: _Username) -> Response:
             username,
             name=_name_to_mail(paired, username, given=joins or body.name is not None),
             came_from=asked.seen,
-            elsewhere=numbered,
             secret_key=request.app.state.config.secret_key,
         )
     people = repo.people(conn, paired.id)
@@ -2222,7 +2216,13 @@ def rename_tv(request: Request, tv_id: _TvId, body: _NameBody, username: _Userna
     if limited is not None:
         return limited
     held = _own_or_admins(username, tv_id)
-    if held is None or not repo.rename(get_db(), held, body.name, username=username):
+    if held is None:
+        return _not_found()
+    if not repo.is_member(get_db(), held.id, username):
+        refused = touch_refusal(request, username)
+        if refused is not None:
+            return refused
+    if not repo.rename(get_db(), held, body.name, username=username):
         return _not_found()
     return respond_ok({"tv": {"id": tv_id, "name": body.name}})
 
@@ -2239,6 +2239,11 @@ def remove_tv(request: Request, tv_id: _TvId, username: _Username) -> Response:
     is_admin = get_user_role(get_db(), username) == "admin"
     if everyone and not is_admin:
         return respond_err("forbidden", status=403)
+    # Taking everyone off a TV reaches other people, even on the admin's own.
+    if everyone or not repo.is_member(get_db(), held.id, username):
+        refused = touch_refusal(request, username)
+        if refused is not None:
+            return refused
     if everyone:
         _unpair(request, held, actor=username)
         return respond_ok()

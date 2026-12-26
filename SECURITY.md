@@ -8,7 +8,7 @@ Only the latest image is supported.
 
 | In scope | Out of scope |
 |---|---|
-| Sign-in, sessions, passwords | A weak key, or an admin port left open |
+| Sign-in, passkeys, codes, sessions, passwords | A weak key, or an admin port left open |
 | Encryption and signing | `MEDIAMAN_DELETE_ROOTS` set too wide |
 | Requests and input | Plex, NZBGet and other services themselves |
 | Deleting and scanning files | |

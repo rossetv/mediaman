@@ -1,7 +1,7 @@
 /**
  * Pair a TV: the six numbers the TV shows, typed or from its QR code, then the TV's name.
  * A code from a QR code is only filled in; the person agrees to it.
- * Where the server says the TV is on another network, the number the TV shows is asked for too.
+ * The two-digit number the TV then shows is asked for too.
  *
  * Requires: core/api.js (MM.api), core/dom.js (MM.dom), ui-feedback.js (UIFeedback).
  */

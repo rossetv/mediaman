@@ -1530,9 +1530,9 @@ def test_storage_a_delete_that_wants_the_password_asks_for_it_then_goes_through(
         title = _press_delete(page)
         page.wait_for_selector(".reauth-sheet", state="attached")
         assert _text(page, ".reauth-title") == "Confirm it’s you"
-        assert _text(page, ".reauth-actions .btn--danger") == "Confirm & delete"
+        assert _text(page, ".reauth-actions .btn--primary") == "Confirm"
         page.fill(".reauth-sheet input[type=password]", "a password")
-        page.click(".reauth-actions .btn--danger")
+        page.click(".reauth-actions .btn--primary")
         page.wait_for_selector(f".ui-toast:has-text('Deleted {title}.')")
         assert len(sent) == 2
     finally:

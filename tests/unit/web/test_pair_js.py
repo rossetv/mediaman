@@ -170,17 +170,16 @@ def test_each_step_of_pairing_comes_in_and_at_once_under_reduced_motion() -> Non
     assert "prefers-reduced-motion" in css[: css.rindex("animation: none")]
 
 
-def test_on_the_same_network_a_link_takes_one_press_once_the_server_has_answered() -> None:
-    out = _run("sameNetwork")
+def test_a_link_cannot_be_pressed_before_the_server_has_answered() -> None:
+    out = _run("slowLink")
     assert out["before"] == ["true", "482916"]
-    assert out["early"] == 0
-    assert out["after"] == [None, ["pair-form"]]
+    assert (out["early"], out["sent"]) == (0, [])
+    assert out["shown"] == ["pair-match-form"]
     assert out["opened"] == ["482916"]
-    assert out["sent"] == [["/api/tvs/pair", {"code": "482916"}]]
 
 
-def test_a_tv_on_another_network_is_paired_only_with_both_digits_and_a_press() -> None:
-    out = _run("farLink")
+def test_a_tv_is_paired_only_with_both_digits_and_a_press() -> None:
+    out = _run("link")
     assert out["step"] == {
         "shown": ["pair-match-form"],
         "focused": "pair-match",
@@ -198,7 +197,7 @@ def test_a_tv_on_another_network_is_paired_only_with_both_digits_and_a_press() -
 
 
 def test_a_typed_code_opens_the_number_step_and_it_closes_as_the_code_runs_out() -> None:
-    out = _run("farTyped")
+    out = _run("typedNumber")
     assert out["step"] == [["pair-match-form"], "pair-match", [90000], 0]
     assert (out["shown"], out["bad"], out["boxes"], out["left"]) == (["pair-form"], True, "", "")
     assert out["says"][0] == "pair__why bad" and out["says"][1].startswith("The code ran out")

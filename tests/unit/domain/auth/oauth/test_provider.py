@@ -210,6 +210,7 @@ class TestValidateAuthorize:
 
 
 def _issue(conn, uid, client_id, resource=RESOURCE):
+    store.open_window(conn, uid)
     return store.issue_code(
         conn,
         client_id=client_id,
