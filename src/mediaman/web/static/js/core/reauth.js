@@ -96,9 +96,15 @@
     var what = opts.what || 'go on';
     var method = due.method;
     var works = MM.passkey && MM.passkey.works();
-    if (method === 'either' && !works) method = 'password';
+    /* A passkey works at one address only: where the page is at another, none is asked for. */
+    var site = due.publicKey && due.publicKey.rpId;
+    var here = window.location && window.location.hostname;
+    var elsewhere = !!(site && here && site !== here);
+    if (method === 'either' && (!works || elsewhere)) method = 'password';
+    if (method === 'passkey' && elsewhere) method = 'elsewhere';
     /* 'none': a passkey is what counts and this browser has none to give. */
     if ((method === 'passkey' || method === 'make') && !works) method = 'none';
+    var shut = method === 'none' || method === 'elsewhere';
 
     document.querySelectorAll('.modal-backdrop.reauth-backdrop').forEach(function (n) { n.remove(); });
     var backdrop = make('div', 'modal-backdrop reauth-backdrop');
@@ -137,10 +143,10 @@
     var msg = make('span', 'reauth-msg');
     msg.setAttribute('aria-live', 'polite');
     actions.appendChild(msg);
-    var cancelBtn = button('btn btn--ghost btn--sm', method === 'none' ? 'Close' : 'Cancel');
+    var cancelBtn = button('btn btn--ghost btn--sm', shut ? 'Close' : 'Cancel');
     actions.appendChild(cancelBtn);
     var confirmBtn = null;
-    if (method !== 'none') {
+    if (!shut) {
       confirmBtn = button('btn btn--primary btn--sm',
         method === 'password' ? 'Confirm' : method === 'make' ? 'Sign in again' : 'Use passkey');
       actions.appendChild(confirmBtn);
@@ -149,10 +155,12 @@
 
     if (method === 'none') {
       desc.textContent = 'This needs your passkey, and this browser can’t use one. Open mediaman in another browser to ' + what + '.';
+    } else if (method === 'elsewhere') {
+      desc.textContent = 'Your passkey works at ' + site + '. Open mediaman there to ' + what + '.';
     } else if (method === 'make') {
       desc.textContent = 'Admins confirm with a passkey, and you don’t have one for this address yet. Sign in again to make one, then you can ' + what + '.';
     } else if (method === 'password') {
-      desc.textContent = 'Enter your password to ' + what + '.';
+      desc.textContent = 'Enter your password to ' + what + '.' + (elsewhere ? ' Your passkey works at ' + site + '.' : '');
     } else {
       /* Only an admin's passkey holds for the day. */
       desc.textContent = 'Use your passkey to ' + what + '.' +
