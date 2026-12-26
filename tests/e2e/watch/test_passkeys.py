@@ -188,7 +188,7 @@ def test_an_admin_who_stops_halfway_gets_no_further_than_the_passkey_page(
     page.wait_for_url(re.compile(r"/login"))
 
 
-def test_an_admin_who_left_before_saving_the_codes_is_asked_for_them_again(
+def test_an_admin_who_left_before_saving_the_codes_is_shown_the_same_ones_again(
     opened: Callable[..., Any], app: WatchApp
 ) -> None:
     page = opened(state="sign_in_first")
@@ -196,12 +196,14 @@ def test_an_admin_who_left_before_saving_the_codes_is_asked_for_them_again(
     _make_passkey(page)
     _heading(page, "Save your recovery codes")
     first = _codes_shown(page)
+    page.reload()
+    assert _codes_shown(page) == first
     page.get_by_role("link", name="Sign out").click()
     page.wait_for_url(re.compile(r"/login"))
 
     _password(page, app, "amy")
     page.get_by_role("button", name="Sign in with a passkey").click()
-    assert _save_codes(page) != first
+    assert _save_codes(page) == first
     _home(page, app)
 
 

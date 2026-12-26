@@ -23,17 +23,18 @@ function page(step, { answers = {}, browser = () => Promise.resolve({ id: 'c' })
       line('mkp-second-said'), button('mkp-again'), ['button', { id: 'mkp-open' }]]);
   }
   doc.body.appendChild(build(doc, ['div', { id: 'mkp', 'data-step': step, 'data-next': '/pair', 'data-username': 'amy' }, ...screens]));
-  const out = { calls: [], went: [], next: [], shown: [] };
+  const out = { saved: [], calls: [], went: [], next: [], shown: [] };
   const defaults = {
     '/api/account/passkeys/options': { id: 'x', publicKey: {} },
     '/api/account/passkeys': { passkey: { name: 'iPhone' }, next: 'codes' },
-    '/api/account/recovery-codes': { codes: ['AAAA-BBBB'] },
+    '/api/account/recovery-codes': { id: 'one', codes: ['AAAA-BBBB'] },
     '/api/account/recovery-codes/saved': {},
     '/api/auth/logout': {},
   };
   const api = {
-    post: (url) => {
+    post: (url, body) => {
       out.calls.push(url);
+      if (url.endsWith('/saved')) out.saved.push(body.id);
       const queued = answers[url] && answers[url].shift();
       if (queued && queued.fail) return Promise.reject(queued.fail);
       return Promise.resolve(queued || defaults[url]);
@@ -110,6 +111,23 @@ async function main() {
   await back.tick();
   await back.press('mkp-continue');
   out.atCodes = { went: back.out.went, calls: back.out.calls };
+
+  const swapped = page('codes', {
+    answers: {
+      '/api/account/recovery-codes': [null, { id: 'two', codes: ['CCCC-DDDD'] }],
+      '/api/account/recovery-codes/saved': [{ fail: { error: 'codes_replaced', status: 409 } }],
+    },
+  });
+  await settle();
+  await swapped.tick();
+  await swapped.press('mkp-continue');
+  out.replaced = {
+    said: swapped.said('mkp-codes-said'), shown: swapped.out.shown.slice(-1)[0],
+    ticked: swapped.$('mkp-saved').checked, off: swapped.$('mkp-continue').disabled, went: swapped.out.went.slice(),
+  };
+  await swapped.tick();
+  await swapped.press('mkp-continue');
+  out.savedIds = swapped.out.saved;
 
   const lost = page('codes', { answers: { '/api/account/recovery-codes': [{ fail: { error: 'network_error', status: 0 } }] } });
   await settle();

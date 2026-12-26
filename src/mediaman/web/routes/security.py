@@ -32,6 +32,7 @@ from mediaman.domain.auth.reauth import grant_recent_reauth, has_recent_reauth, 
 from mediaman.domain.auth.return_path import safe_return_path
 from mediaman.domain.auth.second_step import (
     codes_left,
+    codes_to_save,
     confirm_two_step,
     make_codes,
     mark_saved,
@@ -411,31 +412,42 @@ def remove_passkey(
 # -- recovery codes -----------------------------------------------------------
 
 
+class _Saved(BaseModel):
+    id: str = Field(max_length=64)
+
+
 @router.post("/api/account/recovery-codes")
 def new_codes(
     request: Request,
     username: str = Depends(get_current_user),
     token: str = Depends(require_session_token),
 ) -> Response:
+    """A new set; a sign-in with codes still to save is given that same set each time."""
     conn = get_db()
+    secret_key = request.app.state.config.secret_key
     kept = _may_change(conn, username, token, enrol_may=True)
     if isinstance(kept, JSONResponse):
         return kept
     if kept.stage == "enrol":
-        if kept.passkey_id is None or codes_saved(conn, username):
+        waiting = None if kept.passkey_id is None else codes_to_save(conn, username, secret_key)
+        if waiting is None:
             return respond_err("not_now", status=409)
+        codes, made = waiting
     elif _is_viewer(conn, username) and not two_step_on(conn, username):
         return respond_err(
             "no_codes_needed", status=409, message="Turn on two-step sign-in to get recovery codes."
         )
-    codes = make_codes(conn, username)
-    security_event(conn, event="codes.made", actor=username, ip=get_client_ip(request))
-    return JSONResponse({"codes": codes})
+    else:
+        codes, made = make_codes(conn, username, secret_key), True
+    if made:
+        security_event(conn, event="codes.made", actor=username, ip=get_client_ip(request))
+    return JSONResponse({"codes": list(codes.codes), "id": codes.id})
 
 
 @router.post("/api/account/recovery-codes/saved")
 def codes_were_saved(
     request: Request,
+    body: _Saved,
     username: str = Depends(get_current_user),
     token: str = Depends(require_session_token),
 ) -> Response:
@@ -445,9 +457,8 @@ def codes_were_saved(
         return kept
     if kept.stage == "enrol" and kept.passkey_id is None:
         return respond_err("not_now", status=409)
-    mark_saved(conn, username)
-    if not codes_saved(conn, username):
-        return respond_err("no_codes", status=409)
+    if not mark_saved(conn, username, body.id):
+        return respond_err("codes_replaced", status=409)
     if kept.stage != "enrol":
         return respond_ok()
     new = _finish(request, conn, username, token)
@@ -513,7 +524,7 @@ def confirm_two_step_sign_in(
             return respond_err("locked", status=429, minutes=result.locked_minutes)
         return respond_err("wrong_code", status=400)
     security_event(conn, event="two_step.on", actor=username, ip=get_client_ip(request))
-    return JSONResponse({"codes": list(result.codes)})
+    return JSONResponse({"codes": list(result.codes), "id": result.codes_id})
 
 
 @router.delete("/api/account/two-step")

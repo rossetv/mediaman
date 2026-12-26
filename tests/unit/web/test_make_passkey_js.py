@@ -91,6 +91,18 @@ def test_after_a_recovery_code_the_new_passkey_opens_mediaman_with_a_reminder() 
     assert _out()["again"] == {"went": ["/pair#4Q"], "next": ["again"]}
 
 
+def test_codes_replaced_meanwhile_give_way_to_the_ones_there_are_now() -> None:
+    out = _out()
+    assert out["replaced"] == {
+        "said": "These codes were replaced. Save the ones shown now.",
+        "shown": ["CCCC-DDDD"],
+        "ticked": False,
+        "off": True,
+        "went": [],
+    }
+    assert out["savedIds"] == ["one", "two"]
+
+
 def test_an_admin_who_has_a_passkey_saves_the_codes_and_is_asked_for_no_second_one() -> None:
     at = _out()["atCodes"]
     assert at["went"] == ["/pair#4Q"]

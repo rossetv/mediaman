@@ -11,6 +11,7 @@
   if (!card) return;
 
   var NOT_MADE = 'No passkey was made. Try again when you’re ready.';
+  var REPLACED = 'These codes were replaced. Save the ones shown now.';
   var UNREACHED = 'Couldn’t reach mediaman. Check your connection and try again.';
   var step = card.getAttribute('data-step');
   var next = card.getAttribute('data-next');
@@ -42,7 +43,7 @@
   function movedOn(error) {
     if (error.status === 401) window.location.assign('/login');
     // The server is at another step than this page: it draws the right one.
-    else if (/^(already_made|not_now|no_codes)$/.test(error.error)) window.location.reload();
+    else if (/^(already_made|not_now)$/.test(error.error)) window.location.reload();
     else return false;
     return true;
   }
@@ -84,11 +85,15 @@
   var go = $('mkp-continue');
   var codesLine = $('mkp-codes-said');
   var codes = $('mkp-codes');
-  var loaded = false;
+  var shown = null; // the id of the set on show
+  var replaced = false;
 
   function loadCodes() {
     var list = codes.querySelector('.pk-codes');
     var buttons = codes.querySelectorAll('button');
+    shown = null;
+    tick.checked = false;
+    tick.disabled = true;
     // Eight empty places, so the card does not jump as the codes land.
     list.textContent = '';
     for (var i = 0; i < 8; i++) list.appendChild(document.createElement('li')).textContent = '\u00a0';
@@ -101,9 +106,10 @@
     window.MM.api.post('/api/account/recovery-codes').then(function (data) {
       window.MM.codes.show(codes, data.codes, { username: card.getAttribute('data-username') });
       [].forEach.call(buttons, function (b) { b.disabled = false; });
-      loaded = true;
+      shown = data.id;
       tick.disabled = false;
-      go.disabled = !tick.checked;
+      if (replaced) say(codesLine, REPLACED);
+      replaced = false;
     }, function (error) {
       if (movedOn(error)) return;
       codes.hidden = true;
@@ -123,11 +129,11 @@
 
   go.addEventListener('click', function () {
     if (working) return;
-    if (!loaded) { loadCodes(); return; }
+    if (!shown) { loadCodes(); return; }
     if (!tick.checked) return;
     wait(go, true);
     say(codesLine, '');
-    window.MM.api.post('/api/account/recovery-codes/saved').then(function () {
+    window.MM.api.post('/api/account/recovery-codes/saved', { id: shown }).then(function () {
       // A second passkey is offered only to who has just made the first.
       if ($('mkp-name') && $('mkp-name').textContent) {
         wait(go, false);
@@ -136,6 +142,11 @@
     }, function (error) {
       if (movedOn(error)) return;
       wait(go, false);
+      if (error.error === 'codes_replaced') {
+        replaced = true;
+        loadCodes();
+        return;
+      }
       say(codesLine, words(error, 'That didn’t go through. Try again.'));
     });
   });

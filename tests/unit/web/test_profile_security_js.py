@@ -110,8 +110,14 @@ def test_codes_left_unsaved_are_not_counted_as_the_persons() -> None:
         "left": "8 codes left",
         "toasts": [],
         "backs": 1,
-        "calls": ["POST /api/account/recovery-codes/saved"],
+        "calls": ['POST /api/account/recovery-codes/saved {"id":"one"}'],
     }
+
+
+def test_codes_replaced_meanwhile_are_closed_and_said_to_be_dead() -> None:
+    replaced = _out()["replaced"]
+    assert (replaced["backs"], replaced["list"]) == (1, "")
+    assert len(replaced["toasts"]) == 1 and "no longer work" in replaced["toasts"][0]
 
 
 def test_the_codes_row_goes_by_what_the_server_says_was_saved() -> None:

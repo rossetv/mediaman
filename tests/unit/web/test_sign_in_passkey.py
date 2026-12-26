@@ -46,8 +46,7 @@ def _with_passkey(conn, name: str, role: str = "admin") -> Authenticator:
     )
     conn.execute("DELETE FROM admin_sessions")
     conn.commit()
-    make_codes(conn, name)
-    mark_saved(conn, name)
+    mark_saved(conn, name, make_codes(conn, name, "0123456789abcdef" * 4).id)
     return device
 
 

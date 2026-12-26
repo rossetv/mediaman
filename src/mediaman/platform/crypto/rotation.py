@@ -53,7 +53,8 @@ def reencrypt_settings(
 
     Raises:
         RotationError: A key is missing or the two are the same, or a row
-            decrypts under neither key (its name is given, never its value).
+            decrypts under neither key (its name is given, never its value),
+            recovery codes still to be saved aside: those are dropped.
             The database is unchanged.
         sqlite3.Error: The database could not be written; it is unchanged.
     """
@@ -85,7 +86,10 @@ _ROW_SECRETS = (
     ("engine_indexers", "api_key", "id"),
     ("engine_download_clients", "password", "id"),
     ("sign_in_security", "totp_secret", "user_id"),
+    ("sign_in_security", "codes_shown", "user_id"),
 )
+# Of those, the ones emptied where neither key reads them: their person is given a new value.
+_REPLACEABLE = frozenset({("sign_in_security", "codes_shown")})
 
 
 @dataclass(frozen=True)
@@ -94,6 +98,7 @@ class _Secret:
     value: str
     write: str  # UPDATE taking (ciphertext, *write_args)
     write_args: tuple[object, ...]
+    replaceable: bool = False
 
 
 def _stored_secrets(conn: sqlite3.Connection) -> list[_Secret]:
@@ -125,6 +130,7 @@ def _stored_secrets(conn: sqlite3.Connection) -> list[_Secret]:
                     r[column],
                     f"UPDATE {table} SET {column}=? WHERE {key}=?",
                     (r[key],),
+                    (table, column) in _REPLACEABLE,
                 )
             )
     return secrets
@@ -141,10 +147,12 @@ def _reencrypt_in_transaction(
             current.append(secret.label)
             continue
         plaintext = _plaintext_under(conn, secret.label, secret.value, previous_secret_key)
-        if plaintext is None:
-            unreadable.append(secret.label)
-        else:
+        if plaintext is not None:
             moved.append((secret, plaintext))
+        elif secret.replaceable:
+            conn.execute(secret.write, (None, *secret.write_args))
+        else:
+            unreadable.append(secret.label)
 
     if unreadable:
         raise RotationError(

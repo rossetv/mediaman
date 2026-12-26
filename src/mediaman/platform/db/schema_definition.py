@@ -991,6 +991,8 @@ CREATE TABLE IF NOT EXISTS sign_in_security (
     passkey_handle BLOB UNIQUE,
     codes_salt BLOB,
     codes_saved_at TEXT,
+    -- Encrypted. The recovery codes, kept only until they are said to be saved.
+    codes_shown TEXT,
     -- Encrypted.
     totp_secret TEXT,
     totp_on_at TEXT,

@@ -111,8 +111,8 @@ def _make_passkey(conn, username: str) -> Authenticator:
         name="Phone",
     )
     # Without saved recovery codes a sign-in stops to ask for them.
-    second_step.make_codes(conn, username)
-    second_step.mark_saved(conn, username)
+    made = second_step.make_codes(conn, username, "0123456789abcdef" * 4)
+    second_step.mark_saved(conn, username, made.id)
     return device
 
 

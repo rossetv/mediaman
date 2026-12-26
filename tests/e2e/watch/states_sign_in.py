@@ -93,9 +93,11 @@ def _codes(conn: sqlite3.Connection, username: str, codes: tuple[str, ...]) -> N
 
     salt = hashlib.sha256(username.encode()).digest()[:16]
     hashes = [second_step._hash_code(code.replace("-", ""), salt) for code in codes]
-    second_step._store_codes(conn, _user_id(conn, username), salt, hashes)
+    shown = second_step.CodeSet(second_step._codes_id(salt), codes)
+    new = second_step._NewCodes(shown, salt, hashes, sealed=None)
+    second_step._store_codes(conn, _user_id(conn, username), new)
     conn.commit()
-    second_step.mark_saved(conn, username)
+    second_step.mark_saved(conn, username, shown.id)
 
 
 def _passkeys(conn: sqlite3.Connection) -> None:

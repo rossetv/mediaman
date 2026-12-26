@@ -221,7 +221,7 @@ async function scenarios() {
   p = await pane(ADMIN, {
     answers: {
       'GET /api/account/security': () => ({ ...ADMIN, codes_saved: saved }),
-      [MAKE]: () => { saved = false; return { codes: ['AAAA-BBBB'] }; },
+      [MAKE]: () => { saved = false; return { id: 'one', codes: ['AAAA-BBBB'] }; },
       [MAKE + '/saved']: () => { saved = true; return { ok: true }; },
     },
   });
@@ -235,6 +235,15 @@ async function scenarios() {
   await p.press(p.at('sec-codes-done'));
   await p.view('profile/security');
   out.kept = { left: p.text('sec-codes-left'), toasts: p.out.toasts, backs: p.out.backs, calls: p.out.calls.slice(-1) };
+
+  p = await pane(ADMIN, {
+    answers: { [MAKE]: { id: 'one', codes: ['AAAA-BBBB'] }, [MAKE + '/saved']: { error: 'codes_replaced' } },
+  });
+  await p.press(p.at('account-new-codes'));
+  await p.view('profile/security/codes');
+  await p.press(p.at('sec-codes-done'));
+  await p.view('profile/security');
+  out.replaced = { toasts: p.out.toasts, backs: p.out.backs, list: p.at('sec-codes-list').textContent };
 
   // The row is right even where mediaman can't be reached to be asked again.
   let reads = 0;

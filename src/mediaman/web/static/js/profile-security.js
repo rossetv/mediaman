@@ -25,7 +25,7 @@
   var WORDS = {
     already_made: 'This sign-in has already made its passkey. Sign out and in again to add another.',
     already_on: 'Two-step sign-in is already on.',
-    no_codes: 'Those codes are no longer in use. Make new ones.',
+    codes_replaced: 'Those codes were replaced and no longer work. Use the newest ones, or make new ones.',
     not_found: 'That passkey is no longer there.',
     not_now: 'That can’t be done from this sign-in. Sign out and in again.',
     not_on: 'Two-step sign-in is already off.',
@@ -93,7 +93,7 @@
     var asked = 0; // only the newest answer is drawn
     var naming = null; // the public_id of the passkey just made, whose row asks its name
     var secret = null; // two-step being turned on: {secret, uri}
-    var shown = null; // recovery codes to show once: {codes, note, what}
+    var shown = null; // recovery codes to show once: {id, codes, note, what}
     var sending = false;
     var boxes = MM.codes.boxes(codeRoot, { onFull: confirmCode });
 
@@ -423,6 +423,7 @@
           return;
         }
         shown = {
+          id: answer.id,
           codes: answer.codes,
           note: 'Two-step is on. If you lose your phone, one of these gets you in instead. Each works once.',
           what: 'turn on two-step',
@@ -497,6 +498,7 @@
             return;
           }
           shown = {
+            id: answer.id,
             codes: answer.codes,
             note: 'Your old codes no longer work. Save these somewhere safe; each works once.',
             what: 'make new recovery codes',
@@ -530,7 +532,8 @@
     codesDone.addEventListener('click', function () {
       if (!shown || isBusy(codesDone)) return;
       var done = busy(codesDone, 'Saving…');
-      MM.reauth.run(function () { return MM.api.post(CODES + '/saved'); }, { what: shown.what }).then(function () {
+      var id = shown.id;
+      MM.reauth.run(function () { return MM.api.post(CODES + '/saved', { id: id }); }, { what: shown.what }).then(function () {
         done();
         data.codes_saved = true;
         shown = null;
@@ -541,6 +544,10 @@
         done();
         if (given(err)) return;
         UIFeedback.error(words(err));
+        if (!err || err.error !== 'codes_replaced') return;
+        shown = null;
+        load();
+        if (view === CODES_VIEW) goBack();
       });
     });
 

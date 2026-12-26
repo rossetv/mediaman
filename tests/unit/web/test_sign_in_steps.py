@@ -23,7 +23,6 @@ from mediaman.domain.auth.second_step import (
     confirm_two_step,
     end_step,
     make_codes,
-    mark_saved,
     start_two_step,
     totp_code,
 )
@@ -185,11 +184,11 @@ def test_a_recovery_code_stands_in_for_the_app_once(conn, client, secret_key):
     assert len(_sessions(conn)) == 1
 
 
-def test_an_admin_who_lost_the_phone_makes_a_new_passkey(conn, client):
+def test_an_admin_who_lost_the_phone_makes_a_new_passkey(conn, client, secret_key):
     _site(conn)
     _person(conn, "amy")
     _passkey(conn, "amy")
-    codes = make_codes(conn, "amy")
+    codes = make_codes(conn, "amy", secret_key).codes
     _sign_in(client, "amy")
 
     resp = client.post("/login/recovery", data={"code": codes[0]})
@@ -198,11 +197,13 @@ def test_an_admin_who_lost_the_phone_makes_a_new_passkey(conn, client):
     assert _sessions(conn) == [("amy", "enrol")]
 
 
-def test_an_admin_with_a_passkey_still_needs_a_code_once_the_address_is_gone(conn, client):
+def test_an_admin_with_a_passkey_still_needs_a_code_once_the_address_is_gone(
+    conn, client, secret_key
+):
     _site(conn)
     _person(conn, "amy")
     _passkey(conn, "amy")
-    codes = make_codes(conn, "amy")
+    codes = make_codes(conn, "amy", secret_key).codes
     conn.execute("DELETE FROM settings WHERE key = 'base_url'")
     conn.commit()
 
@@ -214,11 +215,11 @@ def test_an_admin_with_a_passkey_still_needs_a_code_once_the_address_is_gone(con
     assert _sessions(conn) == [("amy", "full")]
 
 
-def test_a_passkey_touch_is_carried_over_a_recovery_sign_in(conn, client):
+def test_a_passkey_touch_is_carried_over_a_recovery_sign_in(conn, client, secret_key):
     _site(conn)
     _person(conn, "amy")
     _passkey(conn, "amy")
-    codes = make_codes(conn, "amy")
+    codes = make_codes(conn, "amy", secret_key).codes
     token = create_session(conn, "amy")
     auth.grant_recent_reauth(conn, token, "amy", method="passkey")
     client.cookies.set(HOST_SESSION_COOKIE, token)
@@ -230,11 +231,13 @@ def test_a_passkey_touch_is_carried_over_a_recovery_sign_in(conn, client):
     assert len(_sessions(conn)) == 1
 
 
-def test_a_session_that_ends_during_the_sign_in_hands_nothing_on(conn, client, monkeypatch):
+def test_a_session_that_ends_during_the_sign_in_hands_nothing_on(
+    conn, client, monkeypatch, secret_key
+):
     _site(conn)
     _person(conn, "amy")
     _passkey(conn, "amy")
-    codes = make_codes(conn, "amy")
+    codes = make_codes(conn, "amy", secret_key).codes
     token = create_session(conn, "amy")
     auth.grant_recent_reauth(conn, token, "amy", method="passkey")
     client.cookies.set(HOST_SESSION_COOKIE, token)
@@ -263,7 +266,6 @@ def test_a_viewer_made_an_admin_as_they_sign_in_signs_in_again(
     _person(conn, "bob", "viewer")
     if has_passkey:
         _passkey(conn, "bob")
-        mark_saved(conn, "bob")
     real = auth.create_session
 
     def as_they_are_promoted(*args, **kwargs):

@@ -10,10 +10,11 @@ import pytest
 
 from mediaman.domain.auth import second_step
 from mediaman.domain.auth.login_lockout import admin_unlock, login_ip_key, record_success
-from mediaman.domain.auth.password_hash import change_password, create_user
+from mediaman.domain.auth.password_hash import change_password, create_user, delete_user
 from mediaman.domain.auth.second_step import (
     begin_step,
     codes_left,
+    codes_to_save,
     confirm_two_step,
     end_step,
     make_codes,
@@ -118,7 +119,7 @@ class TestTwoStep:
         assert not use_code(conn, "bob", codes[0]).ok
 
     def test_off_leaves_the_codes_of_an_account_without_two_step(self, conn):
-        codes = make_codes(conn, "bob")
+        codes = make_codes(conn, "bob", KEY).codes
 
         assert not stop_two_step(conn, "bob")
         assert use_code(conn, "bob", codes[0]).ok
@@ -142,7 +143,7 @@ class TestTwoStep:
 
 class TestRecoveryCodes:
     def test_a_code_works_once_however_it_is_typed(self, conn):
-        codes = make_codes(conn, "bob")
+        codes = make_codes(conn, "bob", KEY).codes
         typed = f"  {codes[0].lower().replace('-', ' ')} "
 
         assert use_code(conn, "bob", typed).ok
@@ -151,7 +152,7 @@ class TestRecoveryCodes:
         assert codes_left(conn, "bob") == 6
 
     def test_two_uses_at_once_give_one_success(self, db_path, conn, monkeypatch):
-        code = make_codes(conn, "bob")[0]
+        code = make_codes(conn, "bob", KEY).codes[0]
         # Without the in-process turn, so that only the statement stands between the two.
         monkeypatch.setattr(
             second_step, "one_attempt_at_a_time", lambda _key: contextlib.nullcontext()
@@ -182,22 +183,127 @@ class TestRecoveryCodes:
         assert sorted(results) == [False, True]
 
     def test_a_new_set_ends_the_old_and_is_not_yet_saved(self, conn):
-        old = make_codes(conn, "bob")
-        mark_saved(conn, "bob")
+        first = make_codes(conn, "bob", KEY)
+        old = first.codes
+        assert mark_saved(conn, "bob", first.id)
         assert codes_saved(conn, "bob")
 
-        new = make_codes(conn, "bob")
+        new = make_codes(conn, "bob", KEY).codes
 
         assert not codes_saved(conn, "bob")
         assert not use_code(conn, "bob", old[0]).ok
         assert use_code(conn, "bob", new[0]).ok
 
     def test_no_code_is_stored_as_it_is_shown(self, conn):
-        codes = make_codes(conn, "bob")
+        codes = make_codes(conn, "bob", KEY).codes
 
-        stored = str([tuple(row) for row in conn.execute("SELECT * FROM recovery_codes")])
+        stored = "\n".join(conn.iterdump())
 
-        assert not any(code.replace("-", "") in stored for code in codes)
+        assert "codes_shown" in stored
+        assert not any(code in stored or code.replace("-", "") in stored for code in codes)
+
+
+def _codes_kept(conn) -> bool:
+    row = conn.execute("SELECT codes_shown FROM sign_in_security").fetchone()
+    return row is not None and row["codes_shown"] is not None
+
+
+class TestCodesStillToSave:
+    def test_the_same_set_is_shown_until_it_is_saved_and_its_codes_work(self, conn):
+        first, made = codes_to_save(conn, "bob", KEY)
+        assert made and len(first.codes) == 8
+
+        assert codes_to_save(conn, "bob", KEY) == (first, False)
+        assert mark_saved(conn, "bob", first.id)
+
+        assert codes_to_save(conn, "bob", KEY) is None
+        assert not _codes_kept(conn)
+        assert use_code(conn, "bob", first.codes[0]).ok
+
+    def test_a_set_made_in_security_is_the_one_shown_later(self, conn):
+        codes_to_save(conn, "bob", KEY)
+        newest = make_codes(conn, "bob", KEY)
+
+        assert codes_to_save(conn, "bob", KEY) == (newest, False)
+
+    def test_a_used_code_ends_the_showing_of_its_set(self, conn):
+        first = make_codes(conn, "bob", KEY)
+        assert use_code(conn, "bob", first.codes[0]).ok
+        assert not _codes_kept(conn)
+
+        second, made = codes_to_save(conn, "bob", KEY)
+
+        assert made and second.id != first.id
+        assert codes_left(conn, "bob") == 8
+
+    def test_a_wrong_code_leaves_the_set_as_it_is(self, conn):
+        first = make_codes(conn, "bob", KEY)
+
+        assert not use_code(conn, "bob", "2222-2222").ok
+
+        assert codes_to_save(conn, "bob", KEY) == (first, False)
+
+    def test_another_key_means_a_new_set(self, conn, caplog):
+        first = make_codes(conn, "bob", KEY)
+
+        second, made = codes_to_save(conn, "bob", NEW_KEY)
+
+        assert made and second.id != first.id
+        assert use_code(conn, "bob", second.codes[0]).ok
+        assert not any(code in caplog.text for code in first.codes + second.codes)
+
+    def test_a_rotated_key_shows_the_same_set(self, conn):
+        first = make_codes(conn, "bob", KEY)
+
+        reencrypt_settings(conn, NEW_KEY, KEY)
+
+        assert codes_to_save(conn, "bob", NEW_KEY) == (first, False)
+
+    def test_an_older_set_is_not_taken_as_the_new_one_saved(self, conn):
+        old = make_codes(conn, "bob", KEY)
+        new = make_codes(conn, "bob", KEY)
+
+        assert not mark_saved(conn, "bob", old.id)
+
+        assert not codes_saved(conn, "bob")
+        assert codes_to_save(conn, "bob", KEY) == (new, False)
+
+    def test_two_step_shows_its_set_again_and_drops_it_when_turned_off(self, conn, freezer):
+        _, codes = _turn_on(conn, freezer)
+        kept, made = codes_to_save(conn, "bob", KEY)
+        assert (kept.codes, made) == (codes, False)
+
+        assert stop_two_step(conn, "bob")
+
+        assert not _codes_kept(conn)
+
+    def test_a_removed_account_takes_its_set_with_it(self, conn):
+        create_user(conn, "amy", "pass", enforce_policy=False)
+        make_codes(conn, "bob", KEY)
+        bob = conn.execute("SELECT id FROM admin_users WHERE username = 'bob'").fetchone()["id"]
+
+        assert delete_user(conn, bob, current_username="amy")
+
+        assert conn.execute("SELECT COUNT(*) FROM sign_in_security").fetchone()[0] == 0
+
+    @pytest.mark.parametrize("saved", [False, True])
+    def test_a_set_another_tab_got_first_is_never_replaced(self, conn, monkeypatch, saved):
+        real = second_step._new_codes
+        others = []
+
+        def the_other_tab_is_first(*args):
+            monkeypatch.setattr(second_step, "_new_codes", real)
+            others.append(make_codes(conn, "bob", KEY))
+            if saved:
+                mark_saved(conn, "bob", others[0].id)
+            return real(*args)
+
+        monkeypatch.setattr(second_step, "_new_codes", the_other_tab_is_first)
+
+        answer = codes_to_save(conn, "bob", KEY)
+
+        assert answer == (None if saved else (others[0], False))
+        assert use_code(conn, "bob", others[0].codes[0]).ok
 
 
 class TestWrongCodesAreLimited:

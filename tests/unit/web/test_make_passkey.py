@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from mediaman.domain.auth import cli
 from mediaman.domain.auth.password_hash import authenticate, create_user
 from mediaman.domain.auth.reauth import has_recent_reauth
-from mediaman.domain.auth.second_step import make_codes, mark_saved
+from mediaman.domain.auth.second_step import make_codes, mark_saved, use_code
 from mediaman.domain.auth.session_store import create_session, stage_of, validate_session
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes import force_password_change, security
@@ -19,6 +19,7 @@ from tests.helpers.factories import insert_settings
 from tests.helpers.passkey import Authenticator
 
 _SITE = "https://media.example.com"
+KEY = "0123456789abcdef" * 4  # the app's, as tests/conftest.py gives it
 
 
 @pytest.fixture
@@ -53,6 +54,14 @@ def _make(client: TestClient, device: Authenticator):
     return client.post("/api/account/passkeys", json=body)
 
 
+def _codes(client: TestClient) -> dict:
+    return client.post("/api/account/recovery-codes").json()
+
+
+def _save(client: TestClient, codes: dict):
+    return client.post("/api/account/recovery-codes/saved", json={"id": codes["id"]})
+
+
 def _stages(conn, username: str = "amy") -> list[str]:
     rows = conn.execute("SELECT stage FROM admin_sessions WHERE username = ?", (username,))
     return sorted(row["stage"] for row in rows)
@@ -69,10 +78,9 @@ def test_a_first_passkey_and_saved_codes_replace_the_sign_in_with_a_full_one(app
     assert mails == ["amy"]
 
     assert client.get("/make-passkey").json()["step"] == "codes"
-    first = client.post("/api/account/recovery-codes").json()["codes"]
-    second = client.post("/api/account/recovery-codes").json()["codes"]
-    assert len(second) == 8 and first != second
-    done = client.post("/api/account/recovery-codes/saved")
+    codes = _codes(client)
+    assert len(codes["codes"]) == 8
+    done = _save(client, codes)
 
     new = done.cookies[HOST_SESSION_COOKIE]
     assert "Max-Age=77" in done.headers["set-cookie"]  # kept for 90 days, not the hour
@@ -87,8 +95,7 @@ def test_an_admin_who_lost_a_passkey_is_done_as_soon_as_the_new_one_is_made(app,
     security.register_options(conn, "amy", session_token=old)
     client = _client(app, _enrol(conn))
     _make(client, Authenticator())
-    make_codes(conn, "amy")
-    mark_saved(conn, "amy")
+    mark_saved(conn, "amy", make_codes(conn, "amy", KEY).id)
     token = _enrol(conn)
     client = _client(app, token)
     assert client.get("/make-passkey").json()["step"] == "make-again"
@@ -112,7 +119,7 @@ def test_a_passkey_sign_in_with_unsaved_codes_is_done_once_they_are_saved(app, c
         session_token=before,
         name="Phone",
     )
-    make_codes(conn, "amy")
+    make_codes(conn, "amy", KEY)
     client = TestClient(app, base_url=_SITE, follow_redirects=False)
     asked = client.post("/api/auth/passkey/options").json()
     signed_in = client.post(
@@ -122,8 +129,7 @@ def test_a_passkey_sign_in_with_unsaved_codes_is_done_once_they_are_saved(app, c
     client = _client(app, signed_in.cookies[HOST_SESSION_COOKIE])
 
     assert client.get("/make-passkey").json()["step"] == "codes"
-    client.post("/api/account/recovery-codes")
-    done = client.post("/api/account/recovery-codes/saved")
+    done = _save(client, _codes(client))
 
     assert stage_of(conn, done.cookies[HOST_SESSION_COOKIE]) == "full"
     assert conn.execute("SELECT COUNT(*) FROM passkeys").fetchone()[0] == 1
@@ -142,7 +148,7 @@ def test_codes_cannot_be_had_or_saved_before_the_passkey_is_made(app, conn):
     client = _client(app, token)
 
     assert client.post("/api/account/recovery-codes").status_code == 409
-    assert client.post("/api/account/recovery-codes/saved").status_code == 409
+    assert _save(client, {"id": "x"}).status_code == 409
     assert stage_of(conn, token) == "enrol"
 
 
@@ -150,7 +156,7 @@ def test_finishing_claimed_twice_makes_one_session(app, conn, monkeypatch):
     token = _enrol(conn)
     client = _client(app, token)
     _make(client, Authenticator())
-    client.post("/api/account/recovery-codes")
+    codes = _codes(client)
     real = security.create_session
 
     def the_other_request_wins(*args, **kwargs):
@@ -159,7 +165,7 @@ def test_finishing_claimed_twice_makes_one_session(app, conn, monkeypatch):
 
     monkeypatch.setattr(security, "create_session", the_other_request_wins)
 
-    lost = client.post("/api/account/recovery-codes/saved")
+    lost = _save(client, codes)
 
     assert lost.status_code == 401
     assert "set-cookie" not in lost.headers
@@ -212,9 +218,8 @@ def _reset_after_a_passkey(conn, monkeypatch, data_dir) -> None:
         session_token=token,
         name="Phone",
     )
-    make_codes(conn, "amy")
-    mark_saved(conn, "amy")
-    monkeypatch.setenv("MEDIAMAN_SECRET_KEY", "0123456789abcdef" * 4)
+    mark_saved(conn, "amy", make_codes(conn, "amy", KEY).id)
+    monkeypatch.setenv("MEDIAMAN_SECRET_KEY", KEY)
     monkeypatch.setenv("MEDIAMAN_DATA_DIR", str(data_dir))
     monkeypatch.setattr(sys, "argv", ["mediaman-reset-sign-in", "amy"])
     cli.reset_sign_in_cli()
@@ -238,7 +243,7 @@ def test_a_first_passkey_ends_the_other_password_sign_ins_still_to_finish(
     assert second.post("/api/account/passkeys", json=answer).status_code == 401
     assert second.post("/api/account/passkeys/options").status_code == 401
     assert second.post("/api/account/recovery-codes").status_code == 401
-    assert second.post("/api/account/recovery-codes/saved").status_code == 401
+    assert _save(second, {"id": "x"}).status_code == 401
     new_password = "Correct-Horse-Battery-9!"
     change = second.post(
         "/force-password-change",
@@ -252,8 +257,7 @@ def test_a_first_passkey_ends_the_other_password_sign_ins_still_to_finish(
     assert authenticate(conn, "amy", "password1234", client_ip="testclient")
     assert conn.execute("SELECT COUNT(*) FROM passkeys").fetchone()[0] == 1
 
-    first.post("/api/account/recovery-codes")
-    done = first.post("/api/account/recovery-codes/saved")
+    done = _save(first, _codes(first))
     assert stage_of(conn, done.cookies[HOST_SESSION_COOKIE]) == "full"
     assert _stages(conn) == ["full"]
 
@@ -265,3 +269,60 @@ def test_a_second_tab_of_the_same_sign_in_stays_signed_in(app, conn):
     _make(tab, Authenticator())
 
     assert other_tab.post("/api/account/recovery-codes").status_code == 200
+
+
+def _sign_in(app, device: Authenticator) -> TestClient:
+    client = TestClient(app, base_url=_SITE, follow_redirects=False)
+    asked = client.post("/api/auth/passkey/options").json()
+    answer = {"id": asked["id"], "credential": device.use(asked["publicKey"])}
+    signed_in = client.post("/api/auth/passkey", json=answer)
+    return _client(app, signed_in.cookies[HOST_SESSION_COOKIE])
+
+
+def test_codes_not_saved_yet_are_the_same_ones_wherever_they_are_asked_for(app, conn):
+    device = Authenticator()
+    client = _client(app, _enrol(conn))
+    _make(client, device)
+    first = _codes(client)
+
+    assert _codes(client) == first  # a reload
+    elsewhere = _sign_in(app, device)
+    assert _codes(elsewhere) == first
+    client.post("/api/auth/logout")
+    later = _sign_in(app, device)
+    assert _codes(later) == first
+
+    done = _save(later, first)
+    assert stage_of(conn, done.cookies[HOST_SESSION_COOKIE]) == "full"
+    assert use_code(conn, "amy", first["codes"][0]).ok
+    # The other sign-in holds the same set, so it is done too.
+    assert _codes(elsewhere).get("error") == "not_now"
+    assert _save(elsewhere, first).status_code == 200
+
+
+def test_codes_replaced_in_another_tab_are_not_taken_as_saved(app, conn):
+    token = _enrol(conn)
+    client = _client(app, token)
+    _make(client, Authenticator())
+    old = _codes(client)
+    new = make_codes(conn, "amy", KEY)
+
+    refused = _save(client, old)
+
+    assert (refused.status_code, refused.json()["error"]) == (409, "codes_replaced")
+    assert stage_of(conn, token) == "enrol"
+    assert _codes(client) == {"id": new.id, "codes": list(new.codes)}
+
+
+def test_only_making_codes_is_noted_and_the_codes_reach_no_note(app, conn, caplog):
+    client = _client(app, _enrol(conn))
+    _make(client, Authenticator())
+    codes = _codes(client)
+    _codes(client)
+    page = client.get("/make-passkey").text
+    _save(client, codes)
+
+    noted = [str(tuple(row)) for row in conn.execute("SELECT * FROM audit_log")]
+    assert sum("codes.made" in line for line in noted) == 1
+    said = caplog.text + page + "".join(noted)
+    assert not any(code in said for code in codes["codes"])

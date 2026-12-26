@@ -71,7 +71,7 @@ def _listed(client) -> list[dict]:
         ("post", "/api/account/passkeys", {"id": "x", "credential": {}}),
         ("delete", "/api/account/passkeys/x", None),
         ("post", "/api/account/recovery-codes", None),
-        ("post", "/api/account/recovery-codes/saved", None),
+        ("post", "/api/account/recovery-codes/saved", {"id": "x"}),
         ("post", "/api/account/two-step", None),
         ("post", "/api/account/two-step/confirm", {"code": "000000"}),
         ("delete", "/api/account/two-step", None),
@@ -217,7 +217,8 @@ def test_a_viewer_turns_two_step_on_saves_the_codes_and_turns_it_off(app, conn, 
 
     assert len(confirmed["codes"]) == 8
     assert client.get("/api/account/security").json()["codes_saved"] is False
-    assert client.post("/api/account/recovery-codes/saved").status_code == 200
+    saved = {"id": confirmed["id"]}
+    assert client.post("/api/account/recovery-codes/saved", json=saved).status_code == 200
     state = client.get("/api/account/security").json()
     assert (state["two_step"], state["codes_left"], state["role"]) == (True, 8, "viewer")
     assert state["codes_saved"] is True
@@ -274,3 +275,15 @@ def test_security_says_whether_this_is_the_web_address(app, conn, address, at_si
     state = client.get("/api/account/security").json()
 
     assert (state["origin"], state["at_site"]) == (_SITE, at_site)
+
+
+def test_security_makes_a_new_set_each_time_and_only_the_newest_is_saved(app, conn):
+    client, _ = _admin(app, conn)
+    url = "/api/account/recovery-codes"
+    old, new = client.post(url).json(), client.post(url).json()
+    assert old["id"] != new["id"] and not set(old["codes"]) & set(new["codes"])
+
+    assert client.post(f"{url}/saved", json={"id": old["id"]}).json()["error"] == "codes_replaced"
+    assert client.get("/api/account/security").json()["codes_saved"] is False
+    assert client.post(f"{url}/saved", json={"id": new["id"]}).status_code == 200
+    assert client.get("/api/account/security").json()["codes_saved"] is True

@@ -113,8 +113,7 @@ def test_the_account_and_the_saved_address_decide_the_proof(
     if two_step:
         _two_step(conn)
     if saved:
-        make_codes(conn, "amy")
-        mark_saved(conn, "amy")
+        mark_saved(conn, "amy", make_codes(conn, "amy", "0123456789abcdef" * 4).id)
 
     assert after_password(conn, "amy") == asked
     assert opens_at(conn, "amy", by_recovery=False) == opens

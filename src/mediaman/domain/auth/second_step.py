@@ -61,8 +61,17 @@ class CodeCheck(NamedTuple):
     ok: bool
     #: Minutes until a code is looked at again, when wrong ones have locked the account's codes.
     locked_minutes: int | None = None
-    #: The recovery codes to show, once two-step sign-in has just been turned on.
+    #: The recovery codes to show, once two-step sign-in has just been turned on, and their id.
     codes: tuple[str, ...] = ()
+    codes_id: str = ""
+
+
+class CodeSet(NamedTuple):
+    """A set of recovery codes as it is shown."""
+
+    #: Names the set, so that only the one that was shown is marked as saved.
+    id: str
+    codes: tuple[str, ...]
 
 
 class Step(NamedTuple):
@@ -117,9 +126,13 @@ def _matching_step(secret: bytes, code: str) -> int | None:
     return found
 
 
+# The labels `platform.crypto.rotation` re-encrypts the values under.
 def _secret_label(user_id: int) -> bytes:
-    # The label `platform.crypto.rotation` re-encrypts the value under.
     return f"sign_in_security:totp_secret:{user_id}".encode()
+
+
+def _codes_label(user_id: int) -> bytes:
+    return f"sign_in_security:codes_shown:{user_id}".encode()
 
 
 def _totp_row(conn: sqlite3.Connection, username: str) -> sqlite3.Row | None:
@@ -175,7 +188,7 @@ def confirm_two_step(
 
     The answer then holds a new set of recovery codes.
     """
-    shown: list[str] = []
+    shown: list[CodeSet] = []
 
     def check() -> bool | None:
         row = _totp_row(conn, username)
@@ -187,7 +200,7 @@ def confirm_two_step(
         step = _matching_step(secret, code)
         if step is None:
             return False
-        codes, salt, hashes = _new_codes()
+        new = _new_codes(conn, row["user_id"], secret_key)
         with write_transaction(conn):
             turned_on = conn.execute(
                 "UPDATE sign_in_security SET totp_on_at = ?, totp_last_step = ?"
@@ -196,11 +209,14 @@ def confirm_two_step(
             ).rowcount
             if not turned_on:
                 return None
-            _store_codes(conn, row["user_id"], salt, hashes)
-        shown.extend(codes)
+            _store_codes(conn, row["user_id"], new)
+        shown.append(new.shown)
         return True
 
-    return _counted(conn, username, check)._replace(codes=tuple(shown))
+    checked = _counted(conn, username, check)
+    if not shown:
+        return checked
+    return checked._replace(codes=shown[0].codes, codes_id=shown[0].id)
 
 
 def verify_code(conn: sqlite3.Connection, username: str, code: str, secret_key: str) -> CodeCheck:
@@ -236,7 +252,8 @@ def stop_two_step(conn: sqlite3.Connection, username: str) -> bool:
     with write_transaction(conn):
         stopped = conn.execute(
             "UPDATE sign_in_security SET totp_secret = NULL, totp_on_at = NULL,"
-            " totp_last_step = NULL, codes_salt = NULL, codes_saved_at = NULL"
+            " totp_last_step = NULL, codes_salt = NULL, codes_saved_at = NULL,"
+            " codes_shown = NULL"
             f" WHERE user_id = {_USER_ID} AND totp_on_at IS NOT NULL",
             (username,),
         ).rowcount
@@ -253,56 +270,127 @@ def _hash_code(code: str, salt: bytes) -> bytes:
     return hashlib.scrypt(code.encode("utf-8", "replace"), salt=salt, n=2**14, r=8, p=1, dklen=32)
 
 
-def _new_codes() -> tuple[list[str], bytes, list[bytes]]:
-    """A new set as it is shown, with its salt and the hashes to store."""
+class _NewCodes(NamedTuple):
+    """A new set: as it is shown, and what of it is stored."""
+
+    shown: CodeSet
+    salt: bytes
+    hashes: list[bytes]
+    #: The codes encrypted, kept until they are said to be saved.
+    sealed: str | None
+
+
+def _codes_id(salt: bytes) -> str:
+    return hashlib.sha256(salt).hexdigest()[:32]
+
+
+def _new_codes(conn: sqlite3.Connection, user_id: int, secret_key: str) -> _NewCodes:
     plain: set[str] = set()
     while len(plain) < _CODE_COUNT:
         plain.add("".join(secrets.choice(_CODE_ALPHABET) for _ in range(_CODE_LENGTH)))
     salt = secrets.token_bytes(_CODE_SALT_BYTES)
     half = _CODE_LENGTH // 2
-    return (
-        [f"{code[:half]}-{code[half:]}" for code in plain],
+    codes = tuple(f"{code[:half]}-{code[half:]}" for code in plain)
+    return _NewCodes(
+        CodeSet(_codes_id(salt), codes),
         salt,
         [_hash_code(code, salt) for code in plain],
+        encrypt_value("\n".join(codes), secret_key, conn=conn, aad=_codes_label(user_id)),
     )
 
 
-def _store_codes(conn: sqlite3.Connection, user_id: int, salt: bytes, hashes: list[bytes]) -> None:
+def _store_codes(conn: sqlite3.Connection, user_id: int, new: _NewCodes) -> None:
     conn.execute(
-        "INSERT INTO sign_in_security (user_id, codes_salt) VALUES (?, ?)"
+        "INSERT INTO sign_in_security (user_id, codes_salt, codes_shown) VALUES (?, ?, ?)"
         " ON CONFLICT(user_id) DO UPDATE SET codes_salt = excluded.codes_salt,"
-        " codes_saved_at = NULL",
-        (user_id, salt),
+        " codes_shown = excluded.codes_shown, codes_saved_at = NULL",
+        (user_id, new.salt, new.sealed),
     )
     conn.execute("DELETE FROM recovery_codes WHERE user_id = ?", (user_id,))
     conn.executemany(
         "INSERT INTO recovery_codes (user_id, code_hash) VALUES (?, ?)",
-        [(user_id, code_hash) for code_hash in hashes],
+        [(user_id, code_hash) for code_hash in new.hashes],
     )
 
 
-def make_codes(conn: sqlite3.Connection, username: str) -> list[str]:
+def make_codes(conn: sqlite3.Connection, username: str, secret_key: str) -> CodeSet:
     """Replace *username*'s recovery codes with a new set, not yet saved, and return it.
 
-    The one time the codes can be read. Empty for an unknown name.
+    Empty for an unknown name.
     """
-    codes, salt, hashes = _new_codes()
+    user = conn.execute("SELECT id FROM admin_users WHERE username = ?", (username,)).fetchone()
+    if user is None:
+        return CodeSet("", ())
+    new = _new_codes(conn, user["id"], secret_key)
     with write_transaction(conn):
-        user = conn.execute("SELECT id FROM admin_users WHERE username = ?", (username,)).fetchone()
-        if user is None:
-            return []
-        _store_codes(conn, user["id"], salt, hashes)
-    return codes
+        _store_codes(conn, user["id"], new)
+    return new.shown
 
 
-def mark_saved(conn: sqlite3.Connection, username: str) -> None:
-    """Note that *username* has saved the codes they were shown."""
-    with write_transaction(conn):
-        conn.execute(
-            "UPDATE sign_in_security SET codes_saved_at = ?"
-            f" WHERE user_id = {_USER_ID} AND codes_salt IS NOT NULL",
-            (now_utc().isoformat(), username),
+def _codes_row(conn: sqlite3.Connection, username: str) -> sqlite3.Row | None:
+    row: sqlite3.Row | None = conn.execute(
+        "SELECT u.id AS user_id, s.codes_salt, s.codes_saved_at, s.codes_shown"
+        " FROM admin_users AS u LEFT JOIN sign_in_security AS s ON s.user_id = u.id"
+        " WHERE u.username = ?",
+        (username,),
+    ).fetchone()
+    return row
+
+
+def _open_codes(conn: sqlite3.Connection, row: sqlite3.Row, secret_key: str) -> CodeSet | None:
+    if row["codes_shown"] is None:
+        return None
+    try:
+        text = decrypt_value(
+            row["codes_shown"], secret_key, conn=conn, aad=_codes_label(row["user_id"])
         )
+    except (InvalidTag, CryptoInputError, ValueError):
+        logger.warning("auth.shown_codes_unreadable user_id=%d", row["user_id"])
+        return None
+    return CodeSet(_codes_id(row["codes_salt"]), tuple(text.split("\n")))
+
+
+def codes_to_save(
+    conn: sqlite3.Connection, username: str, secret_key: str
+) -> tuple[CodeSet, bool] | None:
+    """The codes *username* has still to save, and whether they were made just now.
+
+    The same set each time until it is said to be saved, so that the one they copied is the one
+    that works. None where the codes are saved already.
+    """
+    row = _codes_row(conn, username)
+    if row is None or row["codes_saved_at"] is not None:
+        return None
+    kept = _open_codes(conn, row, secret_key)
+    if kept is not None:
+        return kept, False
+    new = _new_codes(conn, row["user_id"], secret_key)
+    with write_transaction(conn):
+        # Read again under the lock: another tab may have been given a set, or saved it, since.
+        row = _codes_row(conn, username)
+        if row is None or row["codes_saved_at"] is not None:
+            return None
+        kept = _open_codes(conn, row, secret_key)
+        if kept is not None:
+            return kept, False
+        _store_codes(conn, row["user_id"], new)
+    return new.shown, True
+
+
+def mark_saved(conn: sqlite3.Connection, username: str, codes_id: str) -> bool:
+    """Note that *username* has saved the set *codes_id*, which is then no longer kept to show.
+
+    False, with nothing changed, where that is not the set they have now.
+    """
+    with write_transaction(conn):
+        row = _codes_row(conn, username)
+        if row is None or row["codes_salt"] is None or _codes_id(row["codes_salt"]) != codes_id:
+            return False
+        conn.execute(
+            "UPDATE sign_in_security SET codes_saved_at = ?, codes_shown = NULL WHERE user_id = ?",
+            (now_utc().isoformat(), row["user_id"]),
+        )
+    return True
 
 
 def codes_left(conn: sqlite3.Connection, username: str) -> int:
@@ -330,6 +418,12 @@ def use_code(conn: sqlite3.Connection, username: str, code: str) -> CodeCheck:
                 f" WHERE user_id = {_USER_ID} AND code_hash = ? AND used_at IS NULL",
                 (now_utc().isoformat(), username, code_hash),
             ).rowcount
+            if used:
+                # A set with a code gone is not one to show again.
+                conn.execute(
+                    f"UPDATE sign_in_security SET codes_shown = NULL WHERE user_id = {_USER_ID}",
+                    (username,),
+                )
         return used == 1
 
     return _counted(conn, username, check)
