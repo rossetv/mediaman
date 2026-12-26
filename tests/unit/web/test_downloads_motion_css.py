@@ -3,22 +3,24 @@ told of a transition on a progress bar's own parts."""
 
 from __future__ import annotations
 
-from tests.unit.web._css import rules, style
+from tests.unit.web._css import rules
 
 SHEET = "_dl_panel.css"
-REDUCED = "(prefers-reduced-motion: reduce)"
+
+
+def _dropped(selectors: list[str]) -> bool:
+    """A browser drops the whole rule whose list names a part it does not know."""
+    return all(any(engine in s for s in selectors) for engine in ("::-webkit-", "::-moz-"))
 
 
 def test_no_progress_bar_creeps_under_reduced_motion() -> None:
-    creeping = {
-        selector
-        for where, selectors, decls in rules(SHEET)
-        if not any("reduced-motion" in w for w in where)
-        and decls.get("transition", "none") != "none"
-        for selector in selectors
-        if "progress" in selector or "-bar" in selector
-    }
+    creeping, stilled = set(), set()
+    for where, selectors, decls in rules(SHEET):
+        if not any("reduced-motion" in w for w in where):
+            if decls.get("transition", "none") != "none":
+                creeping |= {s for s in selectors if "progress" in s or "-bar" in s}
+        elif decls.get("transition") == "none" and not _dropped(selectors):
+            stilled |= set(selectors)
 
     assert creeping
-    for selector in creeping:
-        assert style(selector, SHEET, REDUCED).get("transition") == "none", selector
+    assert creeping <= stilled
