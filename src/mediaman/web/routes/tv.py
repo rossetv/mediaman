@@ -82,6 +82,7 @@ from mediaman.platform.storage import disk_cache
 from mediaman.shared.audit import security_event
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import read_session_token
+from mediaman.web.middleware.admin_touch import touch_refusal
 from mediaman.web.repository import avatars, track_choices
 from mediaman.web.repository import tv as repo
 from mediaman.web.repository import watch_together as together
@@ -2215,7 +2216,13 @@ def rename_tv(request: Request, tv_id: _TvId, body: _NameBody, username: _Userna
     if limited is not None:
         return limited
     held = _own_or_admins(username, tv_id)
-    if held is None or not repo.rename(get_db(), held, body.name, username=username):
+    if held is None:
+        return _not_found()
+    if not repo.is_member(get_db(), held.id, username):
+        refused = touch_refusal(request, username)
+        if refused is not None:
+            return refused
+    if not repo.rename(get_db(), held, body.name, username=username):
         return _not_found()
     return respond_ok({"tv": {"id": tv_id, "name": body.name}})
 
@@ -2232,6 +2239,11 @@ def remove_tv(request: Request, tv_id: _TvId, username: _Username) -> Response:
     is_admin = get_user_role(get_db(), username) == "admin"
     if everyone and not is_admin:
         return respond_err("forbidden", status=403)
+    # Taking everyone off a TV reaches other people, even on the admin's own.
+    if everyone or not repo.is_member(get_db(), held.id, username):
+        refused = touch_refusal(request, username)
+        if refused is not None:
+            return refused
     if everyone:
         _unpair(request, held, actor=username)
         return respond_ok()
