@@ -1,0 +1,218 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="946" viewBox="0 0 830 946" role="img" aria-label="How signing in to mediaman works. An admin gives a passkey to the sign-in page and is in. An admin without a passkey, or who lost it, makes one and saves eight recovery codes first. A viewer signs in with a password. Once in, settings, deletes and people ask an admin for the passkey at most once in 24 hours on each browser. A Claude is connected from Profile within ten minutes, and each new TV asks for its two digits."><style>:root{--page:#ffffff;--edge:#d1d9e0;--ink:#1f2328;--quiet:#59636e;--line:#6e7781;--shade:#1f23280f;--grey-tint:#f6f8fa;--grey-edge:#d1d9e0;--grey-ink:#59636e;--grey-solid:#6e7781;--blue-tint:#ddf4ff;--blue-edge:#a5d8ff;--blue-ink:#0969da;--blue-solid:#0969da;--orange-tint:#fff1e5;--orange-edge:#ffcfa3;--orange-ink:#bc4c00;--orange-solid:#d4622a;--purple-tint:#fbefff;--purple-edge:#e2c5ff;--purple-ink:#8250df;--purple-solid:#8250df;--green-tint:#e6fbeb;--green-edge:#9fe3b0;--green-ink:#1a7f37;--green-solid:#1f883d;--yellow-tint:#fff8d6;--yellow-edge:#ecd47e;--yellow-ink:#7d4e00;--yellow-solid:#bf8700;--pink-tint:#ffeff7;--pink-edge:#ffadda;--pink-ink:#a8388c;--pink-solid:#bf3989;--teal-tint:#d9f5f1;--teal-edge:#8bd6cc;--teal-ink:#0b6660;--teal-solid:#0d857c;--red-tint:#ffebe9;--red-edge:#ffc1bc;--red-ink:#cf222e;--red-solid:#cf222e}@media (prefers-color-scheme:dark){:root{--page:#0d1117;--edge:#3d444d;--ink:#f0f6fc;--quiet:#9198a1;--line:#7d8590;--shade:#00000000;--grey-tint:#151b23;--grey-edge:#3d444d;--grey-ink:#9198a1;--grey-solid:#656c76;--blue-tint:#121d2f;--blue-edge:#25487a;--blue-ink:#79c0ff;--blue-solid:#1f6feb;--orange-tint:#241810;--orange-edge:#70401d;--orange-ink:#ffa657;--orange-solid:#bd561d;--purple-tint:#1d1530;--purple-edge:#4b3480;--purple-ink:#d2a8ff;--purple-solid:#8957e5;--green-tint:#11231a;--green-edge:#245c35;--green-ink:#56d364;--green-solid:#238636;--yellow-tint:#211b0c;--yellow-edge:#5f4a14;--yellow-ink:#e3b341;--yellow-solid:#9e6a03;--pink-tint:#2a1322;--pink-edge:#6e2d53;--pink-ink:#f778ba;--pink-solid:#bf4b8a;--teal-tint:#0b2321;--teal-edge:#1d5a54;--teal-ink:#5fd6c9;--teal-solid:#127a71;--red-tint:#2a1517;--red-edge:#6e2b2e;--red-ink:#f85149;--red-solid:#da3633}}
+.f-title{font:700 22px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-sub{font:500 14px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-head{font:650 15px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-bold{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-text{font:400 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-small{font:400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-label{font:600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-code{font:600 13px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}.f-file{font:500 12px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}
+.c-ink{fill:var(--ink)}.c-quiet{fill:var(--quiet)}.c-white{fill:#fff}.s-ink{stroke:var(--ink)}.s-quiet{stroke:var(--quiet)}.s-white{stroke:#fff}.page,.card{fill:var(--page);stroke:var(--edge)}.shade{fill:var(--shade)}.on-page{fill:var(--page)}
+.tint-grey{fill:var(--grey-tint);stroke:var(--grey-edge)}.c-grey{fill:var(--grey-ink)}.s-grey{stroke:var(--grey-ink)}.solid-grey{fill:var(--grey-solid)}.l-grey{stroke:var(--grey-solid)}.tint-blue{fill:var(--blue-tint);stroke:var(--blue-edge)}.c-blue{fill:var(--blue-ink)}.s-blue{stroke:var(--blue-ink)}.solid-blue{fill:var(--blue-solid)}.l-blue{stroke:var(--blue-solid)}.tint-orange{fill:var(--orange-tint);stroke:var(--orange-edge)}.c-orange{fill:var(--orange-ink)}.s-orange{stroke:var(--orange-ink)}.solid-orange{fill:var(--orange-solid)}.l-orange{stroke:var(--orange-solid)}.tint-purple{fill:var(--purple-tint);stroke:var(--purple-edge)}.c-purple{fill:var(--purple-ink)}.s-purple{stroke:var(--purple-ink)}.solid-purple{fill:var(--purple-solid)}.l-purple{stroke:var(--purple-solid)}.tint-green{fill:var(--green-tint);stroke:var(--green-edge)}.c-green{fill:var(--green-ink)}.s-green{stroke:var(--green-ink)}.solid-green{fill:var(--green-solid)}.l-green{stroke:var(--green-solid)}.tint-yellow{fill:var(--yellow-tint);stroke:var(--yellow-edge)}.c-yellow{fill:var(--yellow-ink)}.s-yellow{stroke:var(--yellow-ink)}.solid-yellow{fill:var(--yellow-solid)}.l-yellow{stroke:var(--yellow-solid)}.tint-pink{fill:var(--pink-tint);stroke:var(--pink-edge)}.c-pink{fill:var(--pink-ink)}.s-pink{stroke:var(--pink-ink)}.solid-pink{fill:var(--pink-solid)}.l-pink{stroke:var(--pink-solid)}.tint-teal{fill:var(--teal-tint);stroke:var(--teal-edge)}.c-teal{fill:var(--teal-ink)}.s-teal{stroke:var(--teal-ink)}.solid-teal{fill:var(--teal-solid)}.l-teal{stroke:var(--teal-solid)}.tint-red{fill:var(--red-tint);stroke:var(--red-edge)}.c-red{fill:var(--red-ink)}.s-red{stroke:var(--red-ink)}.solid-red{fill:var(--red-solid)}.l-red{stroke:var(--red-solid)}
+.marked{stroke:var(--blue-solid);stroke-width:1.5}.icon{fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.line{fill:none;stroke:var(--line);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.dash{stroke-dasharray:5 4}.hot{fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}.ring{fill:none;stroke-width:2.2}.halo{opacity:.2}.play{opacity:0;animation:9.4s linear infinite}
+@keyframes k0{0%,5.32%{opacity:0}7.45%,9.57%{opacity:1}11.7%,100%{opacity:0}}@keyframes k1{0%,8.51%{opacity:0;stroke-dashoffset:48}8.72%{opacity:1;stroke-dashoffset:48}10.64%,13.83%{opacity:1;stroke-dashoffset:0}17.02%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k2{0%,8.51%{transform:translate(60px,160px);opacity:0}8.83%{transform:translate(60px,160px);opacity:1}10.64%{transform:translate(60px,208px);opacity:1}12.77%,100%{transform:translate(60px,208px);opacity:0}}@keyframes k3{0%,10.64%{opacity:0}12.77%,14.89%{opacity:1}17.02%,100%{opacity:0}}@keyframes k4{0%,13.83%{opacity:0;stroke-dashoffset:190}14.04%{opacity:1;stroke-dashoffset:190}15.96%,19.15%{opacity:1;stroke-dashoffset:0}22.34%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k5{0%,13.83%{transform:translate(560px,290px);opacity:0}14.15%{transform:translate(560px,290px);opacity:1}15.96%{transform:translate(560px,480px);opacity:1}18.09%,100%{transform:translate(560px,480px);opacity:0}}@keyframes k6{0%,15.96%{opacity:0}18.09%,20.21%{opacity:1}22.34%,100%{opacity:0}}@keyframes k7{0%,23.4%{opacity:0}25.53%,27.66%{opacity:1}29.79%,100%{opacity:0}}@keyframes k8{0%,26.6%{opacity:0;stroke-dashoffset:54}26.81%{opacity:1;stroke-dashoffset:54}28.72%,31.91%{opacity:1;stroke-dashoffset:0}35.11%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k9{0%,26.6%{transform:translate(60px,290px);opacity:0}26.91%{transform:translate(60px,290px);opacity:1}28.72%{transform:translate(60px,344px);opacity:1}30.85%,100%{transform:translate(60px,344px);opacity:0}}@keyframes k10{0%,28.72%{opacity:0}30.85%,32.98%{opacity:1}35.11%,100%{opacity:0}}@keyframes k11{0%,31.91%{opacity:0;stroke-dashoffset:54}32.13%{opacity:1;stroke-dashoffset:54}34.04%,37.23%{opacity:1;stroke-dashoffset:0}40.43%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k12{0%,31.91%{transform:translate(60px,426px);opacity:0}32.23%{transform:translate(60px,426px);opacity:1}34.04%{transform:translate(60px,480px);opacity:1}36.17%,100%{transform:translate(60px,480px);opacity:0}}@keyframes k13{0%,34.04%{opacity:0}36.17%,38.3%{opacity:1}40.43%,100%{opacity:0}}@keyframes k14{0%,41.49%{opacity:0}43.62%,45.74%{opacity:1}47.87%,100%{opacity:0}}@keyframes k15{0%,44.68%{opacity:0;stroke-dashoffset:56}44.89%{opacity:1;stroke-dashoffset:56}46.81%,50%{opacity:1;stroke-dashoffset:0}53.19%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k16{0%,44.68%{transform:translate(44px,546px);opacity:0}45%{transform:translate(44px,546px);opacity:1}46.81%{transform:translate(44px,602px);opacity:1}48.94%,100%{transform:translate(44px,602px);opacity:0}}@keyframes k17{0%,46.81%{opacity:0}48.94%,51.06%{opacity:1}53.19%,100%{opacity:0}}@keyframes k18{0%,50%{opacity:0;stroke-dashoffset:56}50.21%{opacity:1;stroke-dashoffset:56}52.13%,55.32%{opacity:1;stroke-dashoffset:0}58.51%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k19{0%,50%{transform:translate(200px,602px);opacity:0}50.32%{transform:translate(200px,602px);opacity:1}52.13%{transform:translate(200px,546px);opacity:1}54.26%,100%{transform:translate(200px,546px);opacity:0}}@keyframes k20{0%,52.13%{opacity:0}54.26%,56.38%{opacity:1}58.51%,100%{opacity:0}}@keyframes k21{0%,59.57%{opacity:0}61.7%,63.83%{opacity:1}65.96%,100%{opacity:0}}@keyframes k22{0%,62.77%{opacity:0;stroke-dashoffset:54}62.98%{opacity:1;stroke-dashoffset:54}64.89%,68.09%{opacity:1;stroke-dashoffset:0}71.28%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k23{0%,62.77%{transform:translate(250px,290px);opacity:0}63.09%{transform:translate(250px,290px);opacity:1}64.89%{transform:translate(250px,344px);opacity:1}67.02%,100%{transform:translate(250px,344px);opacity:0}}@keyframes k24{0%,64.89%{opacity:0}67.02%,69.15%{opacity:1}71.28%,100%{opacity:0}}@keyframes k25{0%,68.09%{opacity:0;stroke-dashoffset:54}68.3%{opacity:1;stroke-dashoffset:54}70.21%,73.4%{opacity:1;stroke-dashoffset:0}76.6%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k26{0%,68.09%{transform:translate(60px,426px);opacity:0}68.4%{transform:translate(60px,426px);opacity:1}70.21%{transform:translate(60px,480px);opacity:1}72.34%,100%{transform:translate(60px,480px);opacity:0}}@keyframes k27{0%,70.21%{opacity:0}72.34%,74.47%{opacity:1}76.6%,100%{opacity:0}}@keyframes k28{0%,77.66%{opacity:0}79.79%,81.91%{opacity:1}84.04%,100%{opacity:0}}@keyframes k29{0%,80.85%{opacity:0;stroke-dashoffset:56}81.06%{opacity:1;stroke-dashoffset:56}82.98%,86.17%{opacity:1;stroke-dashoffset:0}89.36%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k30{0%,80.85%{transform:translate(370px,546px);opacity:0}81.17%{transform:translate(370px,546px);opacity:1}82.98%{transform:translate(370px,602px);opacity:1}85.11%,100%{transform:translate(370px,602px);opacity:0}}@keyframes k31{0%,82.98%{opacity:0}85.11%,87.23%{opacity:1}89.36%,100%{opacity:0}}@keyframes k32{0%,86.17%{opacity:0;stroke-dashoffset:56}86.38%{opacity:1;stroke-dashoffset:56}88.3%,91.49%{opacity:1;stroke-dashoffset:0}94.68%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k33{0%,86.17%{transform:translate(370px,740px);opacity:0}86.49%{transform:translate(370px,740px);opacity:1}88.3%{transform:translate(370px,796px);opacity:1}90.43%,100%{transform:translate(370px,796px);opacity:0}}@keyframes k34{0%,88.3%{opacity:0}90.43%,92.55%{opacity:1}94.68%,100%{opacity:0}}@keyframes k35{0%,5.32%{opacity:0}7.45%,20.21%{opacity:1}22.34%,100%{opacity:0}}@keyframes k36{0%,23.4%{opacity:0}25.53%,38.3%{opacity:1}40.43%,100%{opacity:0}}@keyframes k37{0%,41.49%{opacity:0}43.62%,56.38%{opacity:1}58.51%,100%{opacity:0}}@keyframes k38{0%,59.57%{opacity:0}61.7%,74.47%{opacity:1}76.6%,100%{opacity:0}}@keyframes k39{0%,77.66%{opacity:0}79.79%,92.55%{opacity:1}94.68%,100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.play{animation:none}}</style>
+<rect x=".5" y=".5" width="829" height="945" rx="14" class="page"/>
+<text x="24" y="40" textLength="375.2" class="f-title c-ink">A passkey opens an admin’s account</text>
+<text x="24" y="63" textLength="529.2" class="f-sub c-quiet">Who signs in, what they are asked for, and what each part does once they are in.</text>
+<circle cx="29" cy="85.8" r="4" class="solid-blue"/>
+<g class="play" style="animation-name:k35">
+<circle cx="29" cy="85.8" r="7.5" class="ring l-blue"/>
+</g>
+<text x="43" y="90" textLength="103.8" class="f-label c-blue">An admin signs in</text>
+<circle cx="177.8" cy="85.8" r="4" class="solid-blue"/>
+<g class="play" style="animation-name:k36">
+<circle cx="177.8" cy="85.8" r="7.5" class="ring l-blue"/>
+</g>
+<text x="191.8" y="90" textLength="79" class="f-label c-blue">The first time</text>
+<circle cx="301.7" cy="85.8" r="4" class="solid-blue"/>
+<g class="play" style="animation-name:k37">
+<circle cx="301.7" cy="85.8" r="7.5" class="ring l-blue"/>
+</g>
+<text x="315.7" y="90" textLength="167.7" class="f-label c-blue">An admin deletes something</text>
+<circle cx="514.4" cy="85.8" r="4" class="solid-blue"/>
+<g class="play" style="animation-name:k38">
+<circle cx="514.4" cy="85.8" r="7.5" class="ring l-blue"/>
+</g>
+<text x="528.4" y="90" textLength="98.3" class="f-label c-blue">A passkey is lost</text>
+<circle cx="29" cy="105.8" r="4" class="solid-blue"/>
+<g class="play" style="animation-name:k39">
+<circle cx="29" cy="105.8" r="7.5" class="ring l-blue"/>
+</g>
+<text x="43" y="110" textLength="122.4" class="f-label c-blue">Connecting a Claude</text>
+<g transform="translate(0 48)">
+<rect x="24" y="99.5" width="372" height="62" rx="10" class="shade"/>
+<rect x="24" y="98" width="372" height="62" rx="10" class="card"/>
+<rect x="36" y="114" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(41.4 119.4) scale(0.8)" class="icon s-white"><circle cx="12" cy="7.8" r="4"/><path d="M4.4 20.4a7.6 7.6 0 0 1 15.2 0"/></g>
+<text x="76" y="125.3" textLength="59.3" class="f-bold c-ink">An admin</text>
+<text x="76" y="141.8" textLength="250.5" class="f-small c-quiet">Changes settings, deletes, manages people.</text>
+<rect x="434" y="99.5" width="372" height="62" rx="10" class="shade"/>
+<rect x="434" y="98" width="372" height="62" rx="10" class="card"/>
+<rect x="446" y="114" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(451.4 119.4) scale(0.8)" class="icon s-white"><circle cx="12" cy="7.8" r="4"/><path d="M4.4 20.4a7.6 7.6 0 0 1 15.2 0"/></g>
+<text x="486" y="125.3" textLength="54.2" class="f-bold c-ink">A viewer</text>
+<text x="486" y="141.8" textLength="212.3" class="f-small c-quiet">Changes nothing unless they want to.</text>
+<rect x="24" y="209.5" width="782" height="82" rx="10" class="shade"/>
+<rect x="24" y="208" width="782" height="82" rx="10" class="card marked"/>
+<rect x="36" y="234" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(41.4 239.4) scale(0.8)" class="icon s-white"><rect x="5" y="10.8" width="14" height="9.6" rx="2.2"/><path d="M8.2 10.8V7.7a3.8 3.8 0 0 1 7.6 0v3.1M12 14.6v2.2"/></g>
+<text x="76" y="237" textLength="80.3" class="f-bold c-ink">Sign-in page</text>
+<text x="76" y="253.5" textLength="638.9" class="f-small c-quiet">Asks for the passkey first. An admin’s password alone opens nothing: the passkey or a recovery code follows it. A</text>
+<text x="76" y="270" textLength="452.1" class="f-small c-quiet">viewer’s password still works, followed by a six-digit code if they turned that on.</text>
+<rect x="24" y="345.5" width="430" height="82" rx="10" class="shade"/>
+<rect x="24" y="344" width="430" height="82" rx="10" class="tint-blue marked"/>
+<rect x="36" y="370" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(41.4 375.4) scale(0.8)" class="icon s-white"><path d="M12 3l7.6 2.8v5.6c0 4.5-3.1 7.8-7.6 9.6-4.5-1.8-7.6-5.1-7.6-9.6V5.8zM8.6 12l2.5 2.5 4.4-4.7"/></g>
+<text x="76" y="373" textLength="120.4" class="f-bold c-ink">Make your passkey</text>
+<text x="76" y="389.5" textLength="293.5" class="f-small c-quiet">An admin without one makes it here and saves eight</text>
+<text x="76" y="406" textLength="316.2" class="f-small c-quiet">recovery codes. Nothing else opens until both are done.</text>
+<rect x="24" y="481.5" width="782" height="66" rx="10" class="shade"/>
+<rect x="24" y="480" width="782" height="66" rx="10" class="card marked"/>
+<rect x="36" y="498" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(41.4 503.4) scale(0.8)" class="icon s-white"><rect x="3.6" y="3.6" width="7" height="7" rx="1.6"/><rect x="13.4" y="3.6" width="7" height="7" rx="1.6"/><rect x="3.6" y="13.4" width="7" height="7" rx="1.6"/><rect x="13.4" y="13.4" width="7" height="7" rx="1.6"/></g>
+<text x="76" y="509.3" textLength="130.4" class="f-bold c-ink">mediaman, signed in</text>
+<text x="76" y="525.8" textLength="622.1" class="f-small c-quiet">Ends a kept sign-in after 14 days unused; before, it was 30. Everybody signs in once more when this goes live.</text>
+<rect x="24" y="603.5" width="286" height="138" rx="10" class="shade"/>
+<rect x="24" y="602" width="286" height="138" rx="10" class="card marked"/>
+<rect x="36" y="656" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(41.4 661.4) scale(0.8)" class="icon s-white"><path d="M5.2 12.6l4.4 4.4 9.2-9.8"/></g>
+<text x="76" y="634.3" textLength="99.9" class="f-bold c-ink">Confirm it’s you</text>
+<text x="76" y="650.8" textLength="171.6" class="f-small c-quiet">Asks an admin for the passkey</text>
+<text x="76" y="667.3" textLength="196.7" class="f-small c-quiet">before settings change, something</text>
+<text x="76" y="683.8" textLength="192.5" class="f-small c-quiet">is deleted or people are managed:</text>
+<text x="76" y="700.3" textLength="188.4" class="f-small c-quiet">at most once in 24 hours on each</text>
+<text x="76" y="716.8" textLength="171.8" class="f-small c-quiet">browser. Watching never asks.</text>
+<rect x="334" y="603.5" width="236" height="138" rx="10" class="shade"/>
+<rect x="334" y="602" width="236" height="138" rx="10" class="card marked"/>
+<rect x="346" y="656" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(351.4 661.4) scale(0.8)" class="icon s-white"><circle cx="12" cy="12" r="8.6"/><path d="M12 7v5.2l3.4 2"/></g>
+<text x="386" y="634.3" textLength="100.8" class="f-bold c-ink">Connect Claude</text>
+<text x="386" y="650.8" textLength="140.3" class="f-small c-quiet">Lets one Claude connect</text>
+<text x="386" y="667.3" textLength="153.1" class="f-small c-quiet">within ten minutes, allowed</text>
+<text x="386" y="683.8" textLength="133.9" class="f-small c-quiet">with the passkey, or the</text>
+<text x="386" y="700.3" textLength="137.5" class="f-small c-quiet">password where there is</text>
+<text x="386" y="716.8" textLength="129.7" class="f-small c-quiet">none. An email follows.</text>
+<rect x="594" y="603.5" width="212" height="138" rx="10" class="shade"/>
+<rect x="594" y="602" width="212" height="138" rx="10" class="card marked"/>
+<rect x="606" y="656" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(611.4 661.4) scale(0.8)" class="icon s-white"><rect x="3.2" y="5" width="17.6" height="11.6" rx="2"/><path d="M8.4 20h7.2M12 16.6V20"/></g>
+<text x="646" y="642.5" textLength="24" class="f-bold c-ink">TVs</text>
+<text x="646" y="659" textLength="125" class="f-small c-quiet">Each new pairing asks</text>
+<text x="646" y="675.5" textLength="117.4" class="f-small c-quiet">for the two digits the</text>
+<text x="646" y="692" textLength="127.8" class="f-small c-quiet">TV shows. TVs already</text>
+<text x="646" y="708.5" textLength="104.9" class="f-small c-quiet">paired stay paired.</text>
+<rect x="150" y="797.5" width="530" height="82" rx="10" class="shade"/>
+<rect x="150" y="796" width="530" height="82" rx="10" class="card marked"/>
+<rect x="162" y="822" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(167.4 827.4) scale(0.8)" class="icon s-white"><path d="M12 3.2v5M12 15.8v5M3.2 12h5M15.8 12h5M5.8 5.8l3.5 3.5M14.7 14.7l3.5 3.5M18.2 5.8l-3.5 3.5M9.3 14.7l-3.5 3.5"/></g>
+<text x="202" y="825" textLength="153" class="f-bold c-ink">Claude, once connected</text>
+<text x="202" y="841.5" textLength="412.8" class="f-small c-quiet">Works as before and is never asked for a passkey. It shows a preview and</text>
+<text x="202" y="858" textLength="397.1" class="f-small c-quiet">deletes after a yes in the chat. The limit of three deletes a day is gone.</text>
+<path d="M60 160L60 208" class="line"/>
+<path d="M56.4 203.2L60 208L63.6 203.2" class="line"/>
+<text x="72" y="188" textLength="75.1" class="f-small c-quiet">their passkey</text>
+<path d="M470 160L470 208" class="line"/>
+<path d="M466.4 203.2L470 208L473.6 203.2" class="line"/>
+<text x="482" y="188" textLength="83.3" class="f-small c-quiet">their password</text>
+<path d="M60 290L60 344" class="line"/>
+<path d="M56.4 339.2L60 344L63.6 339.2" class="line"/>
+<text x="72" y="321" textLength="143.6" class="f-small c-quiet">a password, one last time</text>
+<path d="M250 290L250 344" class="line"/>
+<path d="M246.4 339.2L250 344L253.6 339.2" class="line"/>
+<text x="262" y="321" textLength="182.4" class="f-small c-quiet">a password and a recovery code</text>
+<path d="M560 290L560 480" class="line"/>
+<path d="M556.4 475.2L560 480L563.6 475.2" class="line"/>
+<text x="572" y="389" textLength="191.1" class="f-small c-quiet">a passkey, or a viewer’s password</text>
+<path d="M60 426L60 480" class="line"/>
+<path d="M56.4 475.2L60 480L63.6 475.2" class="line"/>
+<text x="72" y="457" textLength="192.7" class="f-small c-quiet">a passkey made, and codes saved</text>
+<path d="M44 546L44 602" class="line"/>
+<path d="M40.4 597.2L44 602L47.6 597.2" class="line"/>
+<text x="56" y="578" textLength="115.2" class="f-small c-quiet">a change or a delete</text>
+<path d="M200 602L200 546" class="line"/>
+<path d="M196.4 550.8L200 546L203.6 550.8" class="line"/>
+<text x="212" y="578" textLength="29.4" class="f-small c-quiet">a yes</text>
+<path d="M370 546L370 602" class="line"/>
+<path d="M366.4 597.2L370 602L373.6 597.2" class="line"/>
+<text x="382" y="578" textLength="92.8" class="f-small c-quiet">a start, in Profile</text>
+<path d="M630 546L630 602" class="line"/>
+<path d="M626.4 597.2L630 602L633.6 597.2" class="line"/>
+<text x="642" y="578" textLength="65.3" class="f-small c-quiet">a TV to pair</text>
+<path d="M370 740L370 796" class="line"/>
+<path d="M366.4 791.2L370 796L373.6 791.2" class="line"/>
+<text x="382" y="772" textLength="149.8" class="f-small c-quiet">leave to act as that person</text>
+<g class="play" style="animation-name:k0">
+<rect x="23" y="97" width="374" height="64" rx="11" class="ring l-grey"/>
+</g>
+<path d="M60 160L60 208" stroke-dasharray="48" class="play hot l-blue" style="animation-name:k1"/>
+<g class="play" style="animation-name:k2"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k3">
+<rect x="23" y="207" width="784" height="84" rx="11" class="ring l-blue"/>
+</g>
+<path d="M560 290L560 480" stroke-dasharray="190" class="play hot l-blue" style="animation-name:k4"/>
+<g class="play" style="animation-name:k5"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k6">
+<rect x="23" y="479" width="784" height="68" rx="11" class="ring l-blue"/>
+</g>
+<g class="play" style="animation-name:k7">
+<rect x="23" y="207" width="784" height="84" rx="11" class="ring l-blue"/>
+</g>
+<path d="M60 290L60 344" stroke-dasharray="54" class="play hot l-blue" style="animation-name:k8"/>
+<g class="play" style="animation-name:k9"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k10">
+<rect x="23" y="343" width="432" height="84" rx="11" class="ring l-blue"/>
+</g>
+<path d="M60 426L60 480" stroke-dasharray="54" class="play hot l-blue" style="animation-name:k11"/>
+<g class="play" style="animation-name:k12"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k13">
+<rect x="23" y="479" width="784" height="68" rx="11" class="ring l-blue"/>
+</g>
+<g class="play" style="animation-name:k14">
+<rect x="23" y="479" width="784" height="68" rx="11" class="ring l-blue"/>
+</g>
+<path d="M44 546L44 602" stroke-dasharray="56" class="play hot l-blue" style="animation-name:k15"/>
+<g class="play" style="animation-name:k16"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k17">
+<rect x="23" y="601" width="288" height="140" rx="11" class="ring l-blue"/>
+</g>
+<path d="M200 602L200 546" stroke-dasharray="56" class="play hot l-blue" style="animation-name:k18"/>
+<g class="play" style="animation-name:k19"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k20">
+<rect x="23" y="479" width="784" height="68" rx="11" class="ring l-blue"/>
+</g>
+<g class="play" style="animation-name:k21">
+<rect x="23" y="207" width="784" height="84" rx="11" class="ring l-blue"/>
+</g>
+<path d="M250 290L250 344" stroke-dasharray="54" class="play hot l-blue" style="animation-name:k22"/>
+<g class="play" style="animation-name:k23"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k24">
+<rect x="23" y="343" width="432" height="84" rx="11" class="ring l-blue"/>
+</g>
+<path d="M60 426L60 480" stroke-dasharray="54" class="play hot l-blue" style="animation-name:k25"/>
+<g class="play" style="animation-name:k26"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k27">
+<rect x="23" y="479" width="784" height="68" rx="11" class="ring l-blue"/>
+</g>
+<g class="play" style="animation-name:k28">
+<rect x="23" y="479" width="784" height="68" rx="11" class="ring l-blue"/>
+</g>
+<path d="M370 546L370 602" stroke-dasharray="56" class="play hot l-blue" style="animation-name:k29"/>
+<g class="play" style="animation-name:k30"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k31">
+<rect x="333" y="601" width="238" height="140" rx="11" class="ring l-blue"/>
+</g>
+<path d="M370 740L370 796" stroke-dasharray="56" class="play hot l-blue" style="animation-name:k32"/>
+<g class="play" style="animation-name:k33"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k34">
+<rect x="149" y="795" width="532" height="84" rx="11" class="ring l-blue"/>
+</g>
+<rect x="714.9" y="197" width="77.1" height="22" rx="11" class="on-page"/>
+<text x="724.9" y="212.2" textLength="51" class="f-label c-blue">changed</text>
+<rect x="392.9" y="333" width="47.1" height="22" rx="11" class="on-page"/>
+<text x="402.9" y="348.2" textLength="24.2" class="f-label c-blue">new</text>
+<rect x="714.9" y="469" width="77.1" height="22" rx="11" class="on-page"/>
+<text x="724.9" y="484.2" textLength="51" class="f-label c-blue">changed</text>
+<rect x="218.9" y="591" width="77.1" height="22" rx="11" class="on-page"/>
+<text x="228.9" y="606.2" textLength="51" class="f-label c-blue">changed</text>
+<rect x="478.9" y="591" width="77.1" height="22" rx="11" class="on-page"/>
+<text x="488.9" y="606.2" textLength="51" class="f-label c-blue">changed</text>
+<rect x="714.9" y="591" width="77.1" height="22" rx="11" class="on-page"/>
+<text x="724.9" y="606.2" textLength="51" class="f-label c-blue">changed</text>
+<rect x="588.9" y="785" width="77.1" height="22" rx="11" class="on-page"/>
+<text x="598.9" y="800.2" textLength="51" class="f-label c-blue">changed</text>
+</g>
+</svg>
