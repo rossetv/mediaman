@@ -62,6 +62,7 @@ class TestSecurityFilter:
             return {i["action"].removeprefix("sec:"): i["line_title"] for i in items}
 
         assert set(listed("sign_ins")) == sign_ins
+        assert listed("sign_ins")["login.second_step"] == "Password accepted, second step asked"
         assert set(listed("people")) == {"user.sign_in_reset"}
         # each has words of its own, not its code name
         assert not [e for e, words in (listed("sign_ins") | listed("people")).items() if e in words]
