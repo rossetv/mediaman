@@ -108,7 +108,12 @@ def test_the_tvs_page_loads_nothing_but_its_own_files(app):
         "js/downloads/say.js",
         "js/title/words.js",
     ]
-    assert [f for f in files if f.endswith(".js")] == ["js/core/reach.js", "js/tv.js", *loads]
+    assert [f for f in files if f.endswith(".js")] == [
+        "js/core/reach.js",
+        "js/core/qr.js",
+        "js/tv.js",
+        *loads,
+    ]
     assert page.count("<script") == 1
     assert page.count("<link") == 5
     assert all(

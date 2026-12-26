@@ -22,7 +22,7 @@ _run = partial(run_harness, HARNESS, "app", node_args=("--expose-internals",), t
 
 
 #: The pages' own files the TV loads too: they are held to the same floor.
-SHARED_JS = ["js/core/reach.js", "js/downloads/say.js", "js/title/words.js"]
+SHARED_JS = ["js/core/reach.js", "js/core/qr.js", "js/downloads/say.js", "js/title/words.js"]
 
 
 def test_every_file_of_the_app_is_es5() -> None:
@@ -47,8 +47,9 @@ def test_tv_html_loads_every_app_file_after_tv_js_with_no_inline_script_or_style
     html = TEMPLATE.read_text()
     loaded = _run("files")
     assert sorted(loaded) == sorted([*SHARED_JS, *(f"js/tv/{f.name}" for f in APP_JS)])
-    assert loaded[:4] == [
+    assert loaded[:5] == [
         "js/core/reach.js",
+        "js/core/qr.js",
         "js/tv/api.js",
         "js/tv/focus.js",
         "js/tv/shell.js",
@@ -58,7 +59,7 @@ def test_tv_html_loads_every_app_file_after_tv_js_with_no_inline_script_or_style
         loaded.index(js) for js in [*SHARED_JS, "js/tv/title.js"]
     )
     files = loaded_files(html)
-    assert [f for f in files if f.endswith(".js")] == [loaded[0], "js/tv.js", *loaded[1:]]
+    assert [f for f in files if f.endswith(".js")] == [*loaded[:2], "js/tv.js", *loaded[2:]]
     sheets = ("tv", "tv-app", "tv-rows", "tv-title", "tv-search", "tv-people")
     assert [f for f in files if f.endswith(".css")] == [f"css/{css}.css" for css in sheets]
     assert "style=" not in html and not re.search(r"<script(?![^>]*\ssrc=)[^>]*>", html)

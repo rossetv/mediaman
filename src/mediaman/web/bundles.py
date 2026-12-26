@@ -241,6 +241,7 @@ BUNDLES: dict[str, tuple[str, ...]] = {
     ),
     "tv.js": (
         "js/core/reach.js",
+        "js/core/qr.js",
         "js/tv.js",
         "js/tv/api.js",
         "js/tv/focus.js",

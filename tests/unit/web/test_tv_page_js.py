@@ -22,7 +22,9 @@ _run = partial(run_harness, HARNESS, node_args=("--expose-internals",), timeout=
 def test_what_the_tv_runs_is_es5() -> None:
     page = (STATIC.parent / "templates/tv.html").read_text()
     hls = re.search(r'data-hls="/static/([^"?]+)', page).group(1)
-    assert _run("es5", hls) == {"js/tv.js": "ES5", hls: "ES5", "let": "refused"}
+    assert _run("es5", hls) == dict.fromkeys(["js/core/qr.js", "js/tv.js", hls], "ES5") | {
+        "let": "refused"
+    }
 
 
 def test_the_tv_says_once_that_reduce_loud_sounds_is_not_working() -> None:
@@ -39,7 +41,7 @@ def test_the_tv_says_once_that_reduce_loud_sounds_is_not_working() -> None:
 
 
 def test_the_tv_uses_nothing_its_old_browser_lacks() -> None:
-    js = (STATIC / "js/tv.js").read_text()
+    js = (STATIC / "js/tv.js").read_text() + (STATIC / "js/core/qr.js").read_text()
     for new in (
         r"\bfetch\(",
         r"\bnew Promise\b|\bPromise\.",

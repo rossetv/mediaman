@@ -16,9 +16,11 @@ const APP_MARKUP = template('tv.html').match(/<div id="tva".*?(?=\n\s*<script)/s
   .replace(/\{% include "([^"]+)" %\}/g, (all, name) => template(name)).replace(/\{#.*?#\}/gs, '');
 // The classes the page's root opens with.
 const ROOT_CLASS = (template('tv.html').match(/<html[^>]* class="([^"]*)"/) || ['', ''])[1];
-// The files of the TV's script bundle beside tv.js, in its order; core/reach.js runs before it.
+// The files of the TV's script bundle beside tv.js, in its order; those in core/ run before it.
 const APP_FILES = fs.readFileSync(path.join(WEB, '../bundles.py'), 'utf8')
   .match(/"tv\.js": \(([\s\S]*?)\),/)[1].match(/js\/[\w/-]+\.js/g).filter((f) => f !== 'js/tv.js');
+// Of those, the ones the page's scripts need to be there as tv.js starts.
+const BEFORE = ['js/core/reach.js', 'js/core/qr.js'];
 const { parse, appDocument } = require('./tv_dom');
 
 // `full`: the browser has the Fullscreen API and goes full screen a moment after it is asked;
@@ -245,13 +247,13 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
     run({ late = false } = {}) {
       const context = vm.createContext(ctx);
       if (!ctx.addEventListener) ctx.addEventListener = () => {};
-      vm.runInContext(fs.readFileSync(path.join(WEB, 'js/core/reach.js'), 'utf8'), context, { filename: 'js/core/reach.js' });
+      BEFORE.forEach((f) => vm.runInContext(fs.readFileSync(path.join(WEB, f), 'utf8'), context, { filename: f }));
       vm.runInContext(SOURCE, context);
       if (!app) vm.runInContext(fs.readFileSync(path.join(WEB, 'js/tv/adapt.js'), 'utf8'), context, { filename: 'js/tv/adapt.js' });
       if (app) {
         // What a TV of 2016 lacks is taken away before the app's files run.
         if (app.old) vm.runInContext('delete Object.assign; delete Array.prototype.includes; delete Array.prototype.find; this.Promise = undefined; this.fetch = undefined;', context);
-        APP_FILES.filter((f) => f !== app.omit && f !== 'js/core/reach.js').forEach((f) => vm.runInContext(fs.readFileSync(path.join(WEB, f), 'utf8'), context, { filename: f }));
+        APP_FILES.filter((f) => f !== app.omit && !BEFORE.includes(f)).forEach((f) => vm.runInContext(fs.readFileSync(path.join(WEB, f), 'utf8'), context, { filename: f }));
         if (app.script) vm.runInContext(app.script, context);
         if (!late) this.parsed();
       }
@@ -4681,11 +4683,11 @@ const scenarios = {
     const rows = t.qr(text);
     return rows && rows.map((r) => r.join(''));
   },
-  // node's own copy of acorn reads tv.js, and the hls.js the TV page loads, as ES5
+  // node's own copy of acorn reads tv.js, its QR maker and the hls.js the TV page loads, as ES5
   async es5(hls) {
     const acorn = require('internal/deps/acorn/acorn/dist/acorn');
     const out = {};
-    for (const f of ['js/tv.js', hls]) {
+    for (const f of ['js/core/qr.js', 'js/tv.js', hls]) {
       try { acorn.parse(fs.readFileSync(path.join(WEB, f), 'utf8'), { ecmaVersion: 5 }); out[f] = 'ES5'; } catch (e) { out[f] = e.message; }
     }
     try { acorn.parse('let x = 1', { ecmaVersion: 5 }); out.let = 'ES5'; } catch (e) { out.let = 'refused'; }
