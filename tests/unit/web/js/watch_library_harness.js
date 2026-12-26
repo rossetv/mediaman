@@ -301,6 +301,20 @@ async function keepDialog({ seasons, showKept, pick, duration }) {
   return opened;
 }
 
+/* Each of *urls* is refused until the person confirms it's them. */
+function wantsProof(p, ...urls) {
+  urls.forEach((url) => {
+    p.replies[url] = () => Promise.reject(new p.ctx.MM.api.APIError('reauth_required', 'again', 403, null, { reauth_required: true }));
+  });
+  p.replies['post /api/auth/touch/options'] = () => Promise.resolve({ method: 'password' });
+}
+
+/* Cancel, at the dialog that asks for it. */
+async function giveUp(p) {
+  click(p.doc, p.doc.querySelector('.reauth-backdrop:not(.is-closing)').querySelectorAll('button')[0]);
+  await settle();
+}
+
 const scenarios = {
   // What an admin's card in All titles has to open its menu by.
   async moreButton() {
@@ -370,6 +384,55 @@ const scenarios = {
     const all = await run(whole, 'post /api/show/77/remove', async (p) => { click(p.doc, p.button('keep-dialog-remove')); });
     out.removeAll = Object.assign(all.given, { open: whole.state().open, held: !!whole.button('keep-dialog-remove').disabled });
     return out;
+  },
+
+  /* The Undo of two seasons kept, turned down at the first: neither is asked about again. */
+  async seasonUndoGivenUp() {
+    const p = await keepDialog({ seasons: seasonsOf(null, null), pick: '' });
+    p.tick('s2', true);
+    p.tick('s1', true);
+    await p.confirm();
+    wantsProof(p, 'post /api/media/s1/unprotect', 'post /api/media/s2/unprotect');
+    p.toasts[0].action.onClick();
+    await settle();
+    await giveUp(p);
+    return { undone: p.posts().map((c) => c[0]).filter((u) => u.endsWith('unprotect')), errors: p.errors, toasts: p.toasts.length };
+  },
+
+  /* A show's keep made and taken away as one, each turned down. */
+  async wholeKeepGivenUp() {
+    const out = {};
+    for (const [name, days, url] of [['keep', 30, 'post /api/show/77/keep'], ['unkeep', 0, 'post /api/show/77/remove']]) {
+      const p = load();
+      p.replies['get /api/show/77/seasons'] = () => Promise.resolve({ show_title: 'Night Shift', show_kept: days ? null : until(12), seasons: seasonsOf(days ? null : { keep: until(12) }, null) });
+      wantsProof(p, url);
+      let answer = null;
+      p.ctx.MMWatch.admin.keepShow('77', 'Night Shift', days, null).then((got) => { answer = got; });
+      await settle();
+      await giveUp(p);
+      out[name] = { answer, errors: p.errors, toasts: p.toasts.length };
+    }
+    return out;
+  },
+
+  /* A film's keep turned down, then its Undo. */
+  async filmKeepGivenUp() {
+    const film = load();
+    film.serve(ROWS);
+    wantsProof(film, 'postForm /api/media/m1/keep');
+    press(film, 'id:m1', 'keep', '30 days');
+    await settle();
+    await giveUp(film);
+    const keep = { errors: film.errors.slice(), toasts: film.toasts.length, busy: look(film, 'id:m1').busy };
+    const p = load();
+    p.serve(ROWS);
+    press(p, 'id:m2', 'keep', '30 days');
+    await settle();
+    wantsProof(p, 'post /api/media/m2/unprotect');
+    p.toasts[0].action.onClick();
+    await settle();
+    await giveUp(p);
+    return { keep, undo: { errors: p.errors, toasts: p.toasts.length, busy: look(p, 'id:m2').busy } };
   },
 
   async keepUnscheduled() {
@@ -458,7 +521,7 @@ const scenarios = {
     const p = load();
     const out = {};
     p.serve(ROWS.slice(1));
-    const refuse = () => Promise.reject(new p.ctx.MM.api.APIError('reauth_required', 'Enter your password again to go on deleting.', 403, null, { reauth_required: true }));
+    const refuse = () => Promise.reject(new p.ctx.MM.api.APIError('reauth_required', 'Confirm it’s you to go on deleting.', 403, null, { reauth_required: true }));
     let due = true;
     p.replies['post /api/media/m1/delete'] = () => (due ? refuse() : Promise.resolve({ ok: true }));
     p.replies['post /api/auth/touch/options'] = () => Promise.resolve({ method: 'password' });
