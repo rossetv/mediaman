@@ -532,6 +532,18 @@ def test_a_profile_view_a_step_below_another_goes_back_to_that_one() -> None:
     assert out["hub"] == ["/profile", "Profile", True]
 
 
+def test_security_and_claude_have_their_places_and_devices_goes_back_where_it_came_from() -> None:
+    out = _run("securityViews")
+    assert out["opened"] == {
+        "profile/security": "Security",
+        "profile/security/two-step": "Authenticator app",
+        "profile/security/codes": "Recovery codes",
+        "profile/claude": "Connect Claude",
+    }
+    assert out["viaSecurity"] == ["Security", "Profile"]
+    assert out["viaProfile"] == "Profile"
+
+
 def test_the_page_is_marked_while_a_view_with_a_saving_foot_shows_and_not_after() -> None:
     assert _run("formFoot") == {"hub": False, "form": True, "back": False, "closed": False}
 

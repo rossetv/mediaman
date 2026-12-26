@@ -1502,9 +1502,13 @@ _PROFILE_SECTIONS = frozenset(
         "audio",
         "subtitles",
         "taste",
+        "security",
+        "claude",
     }
 )
-_PROFILE_SUBS = frozenset({("subtitles", "language")})
+_PROFILE_SUBS = frozenset(
+    {("subtitles", "language"), ("security", "two-step"), ("security", "codes")}
+)
 # The panes of Settings, with the older addresses of sections that moved.
 _SETTINGS_SECTIONS = frozenset(
     {"overview", "general", "libraries", "cleanup", "integrations", "tvs", "users", "newsletter"}

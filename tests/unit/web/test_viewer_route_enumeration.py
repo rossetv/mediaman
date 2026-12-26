@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.main import create_app
 from mediaman.platform.db import set_connection
+from mediaman.web.middleware.viewer_guard import _VIEWER_ROUTES
 
 #: What a viewer may reach, written out independently of the guard.
 _VIEWER_MAY_REACH = {
@@ -243,13 +244,41 @@ _VIEWER_MAY_REACH = {
     ("GET", "/unsubscribe"),
     ("POST", "/unsubscribe"),
 }
+#: What signing in, proving who you are and connecting a Claude are served at.
+_SIGN_IN_ADDRESSES = {
+    ("GET", "/login/step"),
+    ("POST", "/login/code"),
+    ("POST", "/login/recovery"),
+    ("POST", "/login/step/passkey"),
+    ("POST", "/api/auth/passkey/options"),
+    ("POST", "/api/auth/passkey"),
+    ("GET", "/make-passkey"),
+    ("GET", "/api/account/security"),
+    ("POST", "/api/account/passkeys/options"),
+    ("POST", "/api/account/passkeys"),
+    ("DELETE", "/api/account/passkeys/{public_id}"),
+    ("PUT", "/api/account/passkeys/{public_id}/name"),
+    ("POST", "/api/account/recovery-codes"),
+    ("POST", "/api/account/recovery-codes/saved"),
+    ("POST", "/api/account/two-step"),
+    ("POST", "/api/account/two-step/confirm"),
+    ("DELETE", "/api/account/two-step"),
+    ("POST", "/api/auth/touch/options"),
+    ("POST", "/api/auth/touch"),
+    ("GET", "/api/account/claude"),
+    ("POST", "/api/account/claude"),
+    ("DELETE", "/api/account/claude"),
+    ("POST", "/oauth/consent/options"),
+}
 _VIEWER_PREFIXES = ("/static/",)
 
 _ORIGIN = {"origin": "http://testserver"}
 
 
 def _viewer_may_reach(method: str, template: str) -> bool:
-    return (method, template) in _VIEWER_MAY_REACH or template.startswith(_VIEWER_PREFIXES)
+    if template.startswith(_VIEWER_PREFIXES):
+        return True
+    return (method, template) in _VIEWER_MAY_REACH | _SIGN_IN_ADDRESSES
 
 
 def _routes(app) -> list[tuple[str, str]]:
@@ -290,6 +319,27 @@ def test_every_route_refuses_a_viewer_unless_it_is_meant_for_one(guarded_app, co
             wrong.append((method, template, "not 403", resp.status_code))
 
     assert wrong == []
+
+
+def test_a_viewer_is_let_to_every_address_of_signing_in_and_of_their_own_security():
+    missing = _SIGN_IN_ADDRESSES - _VIEWER_ROUTES
+
+    assert missing == set()
+
+
+def test_a_password_to_change_comes_before_the_passkey_and_the_role_before_the_touch(conn):
+    set_connection(conn)
+    order = [
+        "ForcePasswordChangeMiddleware",
+        "FinishSignInMiddleware",
+        "ViewerGuardMiddleware",
+        "AdminTouchMiddleware",
+    ]
+
+    # outermost first, as a request meets them
+    met = [layer.cls.__name__ for layer in create_app().user_middleware]
+
+    assert [name for name in met if name in order] == order
 
 
 def test_an_admin_reaches_every_route(guarded_app, conn, authed_client):

@@ -1,0 +1,15 @@
+{# Security in the Profile pane: passkeys, two-step sign-in and recovery codes. profile-security.js runs it. #}
+{% import "_components.html" as c %}
+  <div class="you-view" data-view="profile/security" data-title="Security">
+    <div class="yo-group">
+      <div class="yo-row">
+        <span class="yo-row__ico yo-ico--orange pk-ico">{{ c.icon("i-key") }}</span>
+        <div class="yo-row__label">Recovery codes</div>
+        <button class="yo-mini" type="button" id="account-new-codes" aria-label="Make new recovery codes">Make new ones</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="you-view" data-view="profile/security/two-step" data-title="Authenticator app"></div>
+
+  <div class="you-view" data-view="profile/security/codes" data-title="Recovery codes"></div>
