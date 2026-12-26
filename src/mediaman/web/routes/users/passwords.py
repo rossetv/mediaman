@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth.middleware import get_current_user
-from mediaman.domain.auth.password_hash import change_password
+from mediaman.domain.auth.password_hash import change_password, get_user_role
 from mediaman.domain.auth.password_hash._change_password import (
     ChangeLock,
     change_lock,
@@ -20,8 +20,10 @@ from mediaman.domain.auth.session_store import (
     SessionEnded,
     carried,
     create_session,
+    destroy_session,
     list_sessions_for,
 )
+from mediaman.domain.auth.sign_in_policy import still_holds
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import get_client_ip
 from mediaman.shared.audit import security_event
@@ -146,6 +148,8 @@ def api_change_password(
     client_ip = request_ip
     # Read first: the change ends them.
     signed_out = _others_signed_in(conn, username, session_token)
+    # Before the session is read: a promotion made earlier than this has ended it.
+    was_viewer = get_user_role(conn, username) == "viewer"
     kept = carried(conn, session_token)
     if kept is None:
         return signed_out_answer()
@@ -178,6 +182,15 @@ def api_change_password(
             stage=kept.stage,
             passkey_id=kept.passkey_id,
         )
+        if not still_holds(conn, username, passkey_id=kept.passkey_id, was_viewer=was_viewer):
+            destroy_session(conn, new_token, ip=client_ip)
+            return respond_ok(
+                {
+                    "message": "Password changed. Sign in again with your new password.",
+                    "signed_out": signed_out,
+                    "unpaired": unpaired,
+                }
+            )
         carry_passkey_ticket(conn, new_token, ticket)
         carry_attempt(session_token, new_token)
         response = respond_ok(

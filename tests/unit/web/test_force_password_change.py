@@ -329,6 +329,11 @@ def test_changing_the_password_does_not_let_an_enrolling_sign_in_further(
     _reset_limiters()
     app = app_factory(router, conn=conn, state_extras={"templates": templates_stub})
     client = authed_client(app, conn)
+    conn.execute(
+        "INSERT INTO passkeys (id, public_id, user_id, credential_id, public_key, rp_id, name,"
+        " created_at) SELECT 7, 'p', id, x'01', x'00', 'media.example.com', 'iPhone',"
+        " '2026-01-01' FROM admin_users"
+    )
     conn.execute("UPDATE admin_sessions SET stage = 'enrol', passkey_id = 7")
     conn.commit()
     new = "Harbour-glass-27"

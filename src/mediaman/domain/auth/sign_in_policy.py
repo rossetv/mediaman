@@ -109,6 +109,26 @@ def opens_at(
     return "enrol" if by_recovery or not done else "full"
 
 
+def still_holds(
+    conn: sqlite3.Connection, username: str, *, passkey_id: int | None, was_viewer: bool = False
+) -> bool:
+    """Whether what a session just stored rests on still holds: the passkey it names is still
+    *username*'s, and one who *was_viewer* has not been made an admin.
+
+    Ask once it is stored: a later promotion or removal of the passkey ends the session itself.
+    """
+    if was_viewer and not _is_viewer(conn, username):
+        return False
+    if passkey_id is None:
+        return True
+    mine = conn.execute(
+        "SELECT 1 FROM passkeys JOIN admin_users ON admin_users.id = passkeys.user_id"
+        " WHERE passkeys.id = ? AND admin_users.username = ?",
+        (passkey_id, username),
+    ).fetchone()
+    return mine is not None
+
+
 def proof_needed(
     conn: sqlite3.Connection, username: str
 ) -> Literal["passkey", "either", "password", "make"]:

@@ -15,9 +15,10 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
+from mediaman.domain.auth import session_store
 from mediaman.domain.auth._token_hashing import hash_token
 from mediaman.domain.auth.login_lockout import is_locked_out
-from mediaman.domain.auth.password_hash import create_user, verify_password
+from mediaman.domain.auth.password_hash import create_user, set_user_role, verify_password
 from mediaman.domain.auth.reauth import (
     REAUTH_LOCKOUT_PREFIX,
     grant_recent_reauth,
@@ -390,11 +391,54 @@ class TestReplacedSession:
     @pytest.mark.parametrize("replace", [_change_password, _revoke_others])
     def test_a_sign_in_still_making_its_passkey_stays_one(self, client, conn, replace):
         self._ticket(conn, client, "passkey")
-        conn.execute("UPDATE admin_sessions SET stage = 'enrol', passkey_id = 7")
+        conn.execute(
+            "UPDATE admin_sessions SET stage = 'enrol', passkey_id = (SELECT id FROM passkeys)"
+        )
         conn.commit()
+        [made] = conn.execute("SELECT id FROM passkeys").fetchone()
 
         resp = replace(client)
 
         rows = conn.execute("SELECT stage, passkey_id FROM admin_sessions").fetchall()
-        assert [tuple(r) for r in rows] == [("enrol", 7)]
+        assert [tuple(r) for r in rows] == [("enrol", made)]
         assert "max-age=86400" in resp.headers["set-cookie"].lower()
+
+    @pytest.mark.parametrize("moment", ["promoted", "passkey removed"])
+    @pytest.mark.parametrize(
+        ("replace", "answer"),
+        [
+            (_change_password, (200, None)),
+            (_force_change, (302, "/login?out=expired")),
+        ],
+    )
+    def test_a_password_change_carries_on_no_sign_in_that_no_longer_holds(
+        self, client, conn, monkeypatch, replace, answer, moment
+    ):
+        if moment == "promoted":
+            conn.execute("UPDATE admin_users SET role = 'viewer'")
+        else:
+            conn.execute("UPDATE admin_sessions SET passkey_id = (SELECT id FROM passkeys)")
+        conn.commit()
+        real = session_store.create_session
+
+        def meanwhile(served, *args, **kwargs):
+            if moment == "promoted":
+                assert set_user_role(served, "admin", "admin")
+            else:
+                served.execute("DELETE FROM passkeys")
+                served.commit()
+            return real(served, *args, **kwargs)
+
+        monkeypatch.setattr(passwords, "create_session", meanwhile)
+        monkeypatch.setattr(session_store, "create_session", meanwhile)
+
+        resp = replace(client)
+
+        assert (resp.status_code, resp.headers.get("location")) == answer
+        assert HOST_SESSION_COOKIE not in resp.cookies
+        assert conn.execute("SELECT COUNT(*) FROM admin_sessions").fetchone()[0] == 0
+        assert verify_password(conn, "admin", _NEW)
+        if replace is _change_password:
+            assert (
+                resp.json()["message"] == "Password changed. Sign in again with your new password."
+            )

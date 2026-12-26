@@ -58,6 +58,7 @@ from mediaman.domain.auth.sign_in_policy import (
     opens_at,
     passkey_site,
     proof_needed,
+    still_holds,
 )
 from mediaman.domain.setup.progress import read_progress
 from mediaman.domain.tv.cast.tickets import get_ticket_store
@@ -459,12 +460,9 @@ def _still_holds(
     stage: str,
     passkey_id: int | None,
 ) -> bool:
-    """Whether what a session just stored was judged on still holds.
-
-    Read after the store: a later promotion or removal of the passkey ends the session itself.
-    """
-    gone = "SELECT NOT EXISTS (SELECT 1 FROM passkeys WHERE id = ?)"
-    if passkey_id is not None and conn.execute(gone, (passkey_id,)).fetchone()[0]:
+    """Whether what a session just stored was judged on still holds, as `still_holds` and the
+    proof given say."""
+    if not still_holds(conn, username, passkey_id=passkey_id):
         return False
     if by in ("password", "code") and after_password(conn, username) not in ("open", by):
         return False

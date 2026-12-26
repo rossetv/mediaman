@@ -20,12 +20,13 @@ from starlette.responses import Response
 
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth.middleware import LANDING_PATH, resolve_page_session
-from mediaman.domain.auth.password_hash import change_password
+from mediaman.domain.auth.password_hash import change_password, get_user_role
 from mediaman.domain.auth.password_hash._change_password import change_lock, is_same_password
 from mediaman.domain.auth.password_policy import password_issues, policy_summary
 from mediaman.domain.auth.reauth import carry_passkey_ticket, read_passkey_ticket
 from mediaman.domain.auth.return_path import safe_return_path
-from mediaman.domain.auth.session_store import Carried, SessionEnded, carried
+from mediaman.domain.auth.session_store import Carried, SessionEnded, carried, destroy_session
+from mediaman.domain.auth.sign_in_policy import still_holds
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
 from mediaman.shared.audit import security_event
 from mediaman.web.cookies import is_request_secure, read_session_token, set_session_cookie
@@ -225,6 +226,8 @@ def force_change_submit(
 
     # Read first: the change ends this session with the others.
     old_token = read_session_token(request)
+    # Before the session is read: a promotion made earlier than this has ended it.
+    was_viewer = get_user_role(conn, username) == "viewer"
     kept = carried(conn, old_token)
     if kept is None:
         return _signed_out()
@@ -247,6 +250,10 @@ def force_change_submit(
             return refuse(_Refusal(lock_words(lock), "old_password"))
         return refuse(_Refusal("Current password is incorrect.", "old_password"))
 
+    if not still_holds(conn, username, passkey_id=kept.passkey_id, was_viewer=was_viewer):
+        destroy_session(conn, new_token, ip=client_ip)
+        # The password is changed; the sign-in page asks for it.
+        return _signed_out()
     carry_passkey_ticket(conn, new_token, ticket)
     response = RedirectResponse(safe_return_path(next_page) or LANDING_PATH, status_code=302)
     cookie_ends = kept.ends_at if kept.remember else None
