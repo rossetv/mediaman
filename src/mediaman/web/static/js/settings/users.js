@@ -566,7 +566,7 @@
         if (role !== 'admin' || !user.claudes) { changeRole(user, m, role); return; }
         window.UIFeedback.confirm({
           title: 'Make ' + user.username + ' an admin?',
-          body: 'Their Claude is disconnected. They can connect it again in Profile.',
+          body: 'They are signed out, and their Claude is disconnected. They can connect it again in Profile.',
           confirmLabel: 'Make admin',
         }).then(function (ok) {
           if (ok) changeRole(user, m, role);

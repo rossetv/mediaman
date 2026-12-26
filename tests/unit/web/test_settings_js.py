@@ -564,7 +564,10 @@ def test_a_viewer_with_a_claude_is_asked_about_before_being_made_an_admin(
     out = _run("makeAdmin")[f"{claudes}-{str(answer).lower()}"]
     assert [a[0] for a in out["asked"]] == ["Make bob an admin?"] * asked
     for _title, body, label in out["asked"]:
-        assert body == "Their Claude is disconnected. They can connect it again in Profile."
+        assert body == (
+            "They are signed out, and their Claude is disconnected."
+            " They can connect it again in Profile."
+        )
         assert label == "Make admin"
     assert out["sent"] == [["/api/users/2/role", {"role": "admin"}]] * sent
     assert out["pill"] == ("Admin" if sent else "Viewer")
