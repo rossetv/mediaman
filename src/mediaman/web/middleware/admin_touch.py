@@ -21,21 +21,19 @@ from mediaman.web.middleware.viewer_guard import (
 )
 from mediaman.web.responses import respond_err
 
-#: ``(method, path template)`` of the changes that ask for no touch: each changes no setting,
-#: deletes nothing and touches nobody else's account.
+#: ``(method, path template)`` of the changes that ask for no touch: none changes a setting or
+#: a title's quality rules, deletes, leaves a kept title to clean-up or touches another's account.
+#: Where one of them can do such a thing for some calls, its route asks with `touch_refusal`.
 _NO_TOUCH: frozenset[tuple[str, str]] = frozenset(
     {
         # Fetching a title.
         ("POST", "/api/downloads/{key}/another"),
         ("POST", "/api/downloads/{key}/copies"),
         ("POST", "/api/downloads/{key}/look"),
-        # Keeping a title, and no longer keeping it.
+        # Keeping a title. Making a keep shorter: the route asks itself.
         ("POST", "/api/media/{media_id}/keep"),
         ("POST", "/api/show/{show_rating_key}/keep"),
-        ("POST", "/api/media/{media_item_id}/unprotect"),
-        ("POST", "/api/show/{show_rating_key}/remove"),
         # What to fetch for one title. Switching off stops a download: the route asks itself.
-        ("POST", "/api/watch/manage/{ref}/profile"),
         ("POST", "/api/watch/manage/{ref}/wanted"),
         # Reading again.
         ("POST", "/api/library/sync"),

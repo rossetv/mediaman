@@ -185,8 +185,13 @@
     return overrides ? { profile_id: id, overrides: overrides } : { profile_id: id };
   }
 
+  /* A change to what a title is fetched by, which an admin confirms. */
+  function assign(ref, id, overrides) {
+    return MM.reauth.run(function () { return MM.api.post(F.manage(ref), choice(id, overrides)); }, { what: 'change this title’s quality' });
+  }
+
   function give(ref, id, overrides) {
-    return MM.api.post(F.manage(ref), choice(id, overrides)).then(function () {
+    return assign(ref, id, overrides).then(function () {
       // Its page may be on show again by now.
       var page = MM.title && MM.title.page;
       if (page && page.visit()) page.refresh();
@@ -194,7 +199,8 @@
     });
   }
 
-  function failed(err) { window.UIFeedback.error(MM.api.messageOf(err, NO_ANSWER)); }
+  // Turning the dialog down is not a failure.
+  function failed(err) { if (!err || err.error !== 'reauth_cancelled') window.UIFeedback.error(MM.api.messageOf(err, NO_ANSWER)); }
 
   /* Back to what the library gets, with Undo. What was changed here and not saved goes too. */
   function takeBack(v, button) {
@@ -203,12 +209,13 @@
     var over = t.overrides;
     var library = F.libraryName(t.library);
     button.disabled = true;
-    var rules = F.profile(v.pid);
-    if (rules._title) without(v.pid);
-    else Object.assign(rules, F.rules.fieldsOf(saved('profiles', 'id', v.pid)));
-    F.changed();
-    chosen[v.arg] = Object.assign({}, t, { profile_id: null, overrides: null });
-    MM.api.post(F.manage(t.ref), choice(null, over && {})).then(function () {
+    var pid = v.pid;
+    assign(t.ref, null, over && {}).then(function () {
+      var rules = F.profile(pid);
+      if (rules._title) without(pid);
+      else Object.assign(rules, F.rules.fieldsOf(saved('profiles', 'id', pid)));
+      F.changed();
+      chosen[v.arg] = Object.assign({}, t, { profile_id: null, overrides: null });
       F.up();
       F.reload();
       window.UIFeedback.toast(t.name + ' gets the same as ' + library + ' now', {
@@ -217,6 +224,8 @@
       });
     }, function (err) {
       button.disabled = false;
+      // Disabling it let go of the keyboard.
+      button.focus({ preventScroll: true });
       failed(err);
     });
   }

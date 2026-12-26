@@ -199,6 +199,16 @@ def test_every_change_needs_a_touch_unless_it_is_excepted(app, admin):
     assert wrong == []
 
 
+@pytest.mark.parametrize(
+    "path",
+    ["/api/media/1/unprotect", "/api/show/1/remove", "/api/watch/manage/tmdb-movie-1/profile"],
+)
+def test_ending_a_keep_and_changing_a_title_s_quality_rules_are_asked(admin, path):
+    resp = admin.post(path, headers=_ORIGIN)
+
+    assert (resp.status_code, resp.json()["error"]) == (403, "reauth_required")
+
+
 def test_every_exception_names_a_route_that_exists(app):
     assert _NO_TOUCH - _writing_routes(app) == set()
 

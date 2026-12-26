@@ -3136,16 +3136,18 @@
     busy(id, true);
     roomHeld += 1;
     var answer = function (message, variant) {
-      core.toast(message, { variant: variant });
+      if (message) core.toast(message, { variant: variant });
       roomHeld -= 1;
       toastRoom();
       busy(id, false);
     };
-    MM.api.post('/api/media/' + encodeURIComponent(id) + '/unprotect', { read: made }).then(function () {
+    MM.reauth.run(function () { return MM.api.post('/api/media/' + encodeURIComponent(id) + '/unprotect', { read: made }); }, { what: 'stop keeping this' }).then(function () {
       answer('Keep undone for ' + name + '.', 'info');
     }, function (err) {
       kept(id, null);
-      answer(MM.api.messageOf(err, 'Couldn’t undo for ' + name + '. It stays kept.'), 'error');
+      // Turning the dialog down is not a failure.
+      if (err && err.error === 'reauth_cancelled') answer(null);
+      else answer(MM.api.messageOf(err, 'Couldn’t undo for ' + name + '. It stays kept.'), 'error');
     });
   }
 

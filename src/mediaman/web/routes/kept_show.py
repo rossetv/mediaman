@@ -16,6 +16,8 @@ from datetime import UTC, datetime, timedelta
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from starlette.requests import Request
+from starlette.responses import Response
 
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth.middleware import get_current_admin
@@ -34,6 +36,7 @@ from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.shared.audit import log_audit
 from mediaman.shared.time import now_utc, parse_iso_strict_utc
+from mediaman.web.middleware.admin_touch import touch_refusal
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.models import ACTION_PROTECTED_FOREVER, VALID_KEEP_DURATIONS
 from mediaman.web.repository.kept import (
@@ -144,6 +147,13 @@ def _ends(keep: KeepRow | None, unreadable: datetime) -> datetime:
     if keep.action == ACTION_PROTECTED_FOREVER:
         return _NEVER
     return parse_iso_strict_utc(keep.execute_at) or unreadable
+
+
+def cuts_short(keep: KeepRow | None, duration: str, now: datetime) -> bool:
+    """True when a keep for *duration* made *now* would end before *keep* does."""
+    days = VALID_KEEP_DURATIONS[duration]
+    until = _NEVER if days is None else now + timedelta(days=days)
+    return until < _ends(keep, _NEVER)
 
 
 def _hold_duration(show_keep: KeepRow, now: datetime) -> str:
@@ -303,11 +313,13 @@ def _build_season_action_rows(
 def api_keep_show(
     show_rating_key: str,
     body: _KeepShowBody,
+    request: Request,
     admin: str = Depends(get_current_admin),
-) -> JSONResponse:
+) -> Response:
     """Keep an entire show: all listed seasons plus future seasons via the kept_shows rule.
 
-    With *read*, only while every keep and season is as it was read.
+    With *read*, only while every keep and season is as it was read. An admin confirms one
+    that makes a keep of the show or of a listed season end sooner.
     """
     if not _KEEP_SHOW_LIMITER.check(admin):
         logger.warning("kept_show.keep_throttled user=%s", _sanitise_log_field(admin))
@@ -331,17 +343,23 @@ def api_keep_show(
     decision = resolve_keep_decision(duration, days=VALID_KEEP_DURATIONS.get(duration), now=now)
     show_title = fetch_show_title(conn, resolved_key) or "Unknown"
     now_iso_str = now.isoformat()
+    refused = touch_refusal(request, admin)
 
     # The show-keep upsert, seasons write, and audit row share one transaction
     # so a DB failure in any step rolls the whole thing back atomically. The
     # seasons' rows are read inside it, so a keep written meanwhile is replaced.
     with conn:
         conn.execute("BEGIN IMMEDIATE")
-        if _still_as_read(conn, resolved_key, body.read) is None:
+        seasons = _still_as_read(conn, resolved_key, body.read)
+        if seasons is None:
             return keep_changed()
         ownership_err = _check_season_ownership(conn, season_ids, resolved_key, admin)
         if ownership_err is not None:
             return ownership_err
+        keeps = [fetch_show_kept_status(conn, resolved_key)]
+        keeps += [s.keep for s in seasons if s.id in season_ids]
+        if refused is not None and any(cuts_short(keep, duration, now) for keep in keeps):
+            return refused
         existing_by_season = fetch_existing_actions_for_seasons(conn, season_ids)
         to_update, to_insert, to_delete = _build_season_action_rows(
             season_ids,

@@ -240,3 +240,12 @@ def test_undo_adds_a_forgotten_folder_back_and_is_not_offered_for_one_that_is_go
 
     assert got["undone"] == [["POST", "/api/engine/roots", {"kind": "movie", "path": "/media/old"}]]
     assert got["gone"]["told"] == [["/media/gone forgotten. Its files are still there.", False]]
+
+
+def test_a_title_keeps_its_own_rules_when_the_confirmation_is_turned_down() -> None:
+    got = _run("titleTakeBackGivenUp")
+
+    assert got["asked"] == ["change this title’s quality"]
+    assert (got["said"], got["sent"]) == (0, 0)
+    assert got["button"] == {"there": True, "held": False}
+    assert got["dirty"] is False

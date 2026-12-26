@@ -735,6 +735,27 @@ const scenarios = {
     return at === p.top().querySelector('h2') && at.textContent;
   },
 
+  async titleTakeBackGivenUp() {
+    const rules = (id) => ({ id, name: 'R' + id, kind: 'movie', min_quality: 'SDTV', cutoff_quality: 'SDTV', max_quality: 'SDTV',
+      upgrades_allowed: true, upgrade_revisions: true, dolby_vision_allowed: true, preferred_language: null, prefer_original_language: false,
+      refuse_without_preferred: false, refused_terms: [], min_mb_per_min: null, max_mb_per_min: null, libraries: [], titles: [] });
+    const p = await page('settings/files', { own: [{ ref: 'tmdb-movie-1', kind: 'movie', name: 'Comet', library: '1', profile_id: 9 }],
+      profiles: [rules(7), Object.assign(rules(9), { titles: [{ kind: 'movie', id: 1 }] })], stock: [], roots: [],
+      libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7 }], qualities: { movie: [{ name: 'SDTV', tier: 1, mb_min: [6, 14] }], tv: [] } },
+    { 'GET /api/engine/libraries': { libraries: [{ plex_library_id: '1', title: 'Films' }], plex_available: true } });
+    await p.go('settings/files/title-movie-1');
+    const asked = [];
+    p.MM.reauth.run = (request, how) => {
+      asked.push(how.what);
+      return Promise.reject(new APIError('reauth_cancelled', 'Cancelled', 0, null, {}));
+    };
+    p.calls.length = 0;
+    await p.press(p.top().querySelector('[data-same-as]'));
+    const button = p.top().querySelector('[data-same-as]');
+    return { asked, said: p.toasts.length + p.errors.length, sent: p.calls.length,
+      button: { there: !!button, held: !!(button && button.disabled) }, dirty: p.F.isDirty() };
+  },
+
   // Back to what the library gets, and Undo of it.
   async titleTakenBack() {
     const rules = (id) => ({ id, name: 'R' + id, kind: 'movie', min_quality: 'SDTV', cutoff_quality: 'SDTV', max_quality: 'SDTV',

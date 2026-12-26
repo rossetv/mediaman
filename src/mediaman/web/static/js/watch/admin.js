@@ -96,11 +96,25 @@
       form.read_execute_at = keep.execute_at || '';
       form.read_kept_at = keep.kept_at || '';
     }
-    return MM.api.postForm(keepUrl(id), form);
+    return mayShorten(function () { return MM.api.postForm(keepUrl(id), form); });
   }
 
+  /* The server has an admin confirm a keep that makes one end sooner, and each removal of one. */
+  function mayShorten(send) { return MM.reauth.run(send, { what: 'shorten this keep' }); }
+  function stopKeeping(send) { return MM.reauth.run(send, { what: 'stop keeping this' }); }
+
   function unprotect(id, keep) {
-    return MM.api.post('/api/media/' + encodeURIComponent(id) + '/unprotect', { read: readOf(keep) || { action: 'none' } });
+    return stopKeeping(function () {
+      return MM.api.post('/api/media/' + encodeURIComponent(id) + '/unprotect', { read: readOf(keep) || { action: 'none' } });
+    });
+  }
+
+  function keepShowAs(rk, body) {
+    return mayShorten(function () { return MM.api.post('/api/show/' + encodeURIComponent(rk) + '/keep', body); });
+  }
+
+  function removeShowKeep(rk, body) {
+    return stopKeeping(function () { return MM.api.post('/api/show/' + encodeURIComponent(rk) + '/remove', body); });
   }
 
   /* Saved: *keep* is the keep there is now, where that is known. */
@@ -206,7 +220,7 @@
       delete _busy[id];
       var changed = changedMeanwhile(err);
       notSaved(detail, changed);
-      window.UIFeedback.error(failedWords("Couldn’t save keep. ", err, changed ? KEEP_CHANGED : MM.api.messageOf(err, 'Try again.')));
+      if (!backedOut(err)) window.UIFeedback.error(failedWords("Couldn’t save keep. ", err, changed ? KEEP_CHANGED : MM.api.messageOf(err, 'Try again.')));
       return false;
     });
   }
@@ -225,7 +239,7 @@
     }, function (err) {
       delete _busy[id];
       notSaved(detail, notToUndo(err));
-      window.UIFeedback.error(failedWords("Couldn’t undo the keep. ", err, MM.api.messageOf(err, 'Try again.')));
+      if (!backedOut(err)) window.UIFeedback.error(failedWords("Couldn’t undo the keep. ", err, MM.api.messageOf(err, 'Try again.')));
     });
   }
 
@@ -269,7 +283,7 @@
         delete _busy[id];
         var changed = changedMeanwhile(err);
         notSaved(detail, changed);
-        window.UIFeedback.error(failedWords("Couldn’t remove keep. ", err, changed ? KEEP_CHANGED : MM.api.messageOf(err, 'Try again.')));
+        if (!backedOut(err)) window.UIFeedback.error(failedWords("Couldn’t remove keep. ", err, changed ? KEEP_CHANGED : MM.api.messageOf(err, 'Try again.')));
         return false;
       });
   }
@@ -770,19 +784,27 @@
     function run() {
       var failed = [];
       var changed = false;
+      var undone = 0;
+      var stopped = false; // a turned-down confirmation ends the rest too
       var before = _keepChains[chainKey] || Promise.resolve();
       emit('busy', detail); // at once: the focus has to leave the toast that goes
       trackKeepChain(chainKey, before.then(function () {
         return c.keeps.reduce(function (chain, s) {
-          return chain.then(function () { return undoOne(s); }).catch(function (err) {
+          return chain.then(function () {
+            return stopped ? null : undoOne(s).then(function () { undone++; });
+          }).catch(function (err) {
+            if (backedOut(err)) {
+              stopped = true;
+              return;
+            }
             changed = changed || notToUndo(err);
             failed.push(seasonName(s) + ': ' + MM.api.messageOf(err, 'Try again.'));
           });
         }, Promise.resolve());
       }).then(function () {
-        emit(changed || failed.length < c.keeps.length ? 'done' : 'failed', detail);
+        emit(changed || undone ? 'done' : 'failed', detail);
         if (failed.length) window.UIFeedback.error("Couldn’t undo the keep. " + failed.join(' '));
-        else tellKeep(state.ids, 'Keep undone for ' + (state.showTitle || 'the show') + ', ' + listNames(c.keeps.map(seasonName)) + '.');
+        else if (!stopped) tellKeep(state.ids, 'Keep undone for ' + (state.showTitle || 'the show') + ', ' + listNames(c.keeps.map(seasonName)) + '.');
       }));
       holdOpenDialog();
     }
@@ -866,11 +888,11 @@
     if (c.all || c.endsShow) {
       var failure = null;
       trackKeepChain(chainKey, (c.all
-        ? MM.api.post('/api/show/' + encodeURIComponent(rk) + '/keep', { duration: dur, season_ids: idsOf(c.keeps), read: read })
-        : MM.api.post('/api/show/' + encodeURIComponent(rk) + '/remove', { read: read, drops: idsOf(c.drops) })
+        ? keepShowAs(rk, { duration: dur, season_ids: idsOf(c.keeps), read: read })
+        : removeShowKeep(rk, { read: read, drops: idsOf(c.drops) })
       ).then(done).catch(function (err) {
         failure = err;
-        window.UIFeedback.error(say(changedMeanwhile(err)
+        if (!backedOut(err)) window.UIFeedback.error(say(changedMeanwhile(err)
           ? SHOW_CHANGED
           : failedWords("Couldn’t save keep. ", err, MM.api.messageOf(err, 'Try again.'))));
         emit(changedMeanwhile(err) ? 'done' : 'failed', rowDetail);
@@ -880,13 +902,18 @@
           readAgain([]);
           return;
         }
-        var refocus = document.activeElement === list || MM.dom.focusStillIn(btn);
-        btn.disabled = false;
-        btn.textContent = btnLabel;
-        if (removeAllBtn) removeAllBtn.disabled = false;
-        if (refocus) btn.focus();
+        asBefore();
       });
       return;
+    }
+
+    /* The dialog as it was before Keep was pressed. */
+    function asBefore() {
+      var refocus = document.activeElement === list || MM.dom.focusStillIn(btn);
+      btn.disabled = false;
+      btn.textContent = btnLabel;
+      if (removeAllBtn) removeAllBtn.disabled = false;
+      if (refocus) btn.focus();
     }
 
     /* Sequential loop — accumulates failures, continues after each one. */
@@ -897,13 +924,23 @@
     var made = {};
     var saved = 0;
     var running = null;
+    var stopped = false; // a turned-down confirmation: nothing more is sent
     c.keeps.forEach(function (s) {
       keepChain = keepChain.then(function () {
+        if (stopped) {
+          unsaved.push(s.id);
+          return null;
+        }
         return keepAsRead(s.id, dur, s.keep).then(function (data) {
           saved++;
           made[s.id] = data && data.keep;
           if (data && data.deletion_running) running = data;
         }).catch(function (err) {
+          if (backedOut(err)) {
+            stopped = true;
+            unsaved.push(s.id);
+            return;
+          }
           if (changedMeanwhile(err)) {
             changed.push(seasonName(s));
             return;
@@ -917,19 +954,22 @@
     keepChain = keepChain.then(function () {
       if (failed.length || changed.length) return null;
       return c.drops.reduce(function (chain, s) {
-        return chain.then(function () { return unprotect(s.id, s.keep); }).then(function () { saved++; }, function (err) {
-          (changedMeanwhile(err) ? changed : failed).push(seasonName(s));
+        return chain.then(function () {
+          return stopped ? null : unprotect(s.id, s.keep).then(function () { saved++; });
+        }).catch(function (err) {
+          if (backedOut(err)) stopped = true;
+          else (changedMeanwhile(err) ? changed : failed).push(seasonName(s));
         });
       }, Promise.resolve());
     });
     var chain = keepChain.then(function () {
-      if (!failed.length && !changed.length) {
+      if (!failed.length && !changed.length && !stopped) {
         done(running, seasonsUndo(c, dur, state, chainKey, made));
         return;
       }
       var said = failed.length ? ['Keep failed for: ' + failed.join(', ') + '.'] : [];
       if (changed.length) said.push(changedMessage(changed));
-      window.UIFeedback.error(say(said.join(' ')));
+      if (said.length) window.UIFeedback.error(say(said.join(' ')));
       if (running && running.message) {
         tellKeep(state.ids, say(running.message), { duration: 8000 });
       }
@@ -937,7 +977,9 @@
     });
     trackKeepChain(chainKey, chain).then(function () {
       /* Some of it may be saved: show what is, with the rest still ticked. */
-      if ((failed.length || changed.length) && state.isOpen()) readAgain(unsaved);
+      if (!state.isOpen()) return;
+      if (failed.length || changed.length || (stopped && saved)) readAgain(unsaved);
+      else if (stopped) asBefore();
     });
   }
 
@@ -946,13 +988,18 @@
   function dropAllKeeps(rk, read, seasons) {
     var sends = read.show ? [{
       name: 'the show keep',
-      send: function () { return MM.api.post('/api/show/' + encodeURIComponent(rk) + '/remove', { read: read, drops: idsOf(seasons) }); }
+      send: function () { return removeShowKeep(rk, { read: read, drops: idsOf(seasons) }); }
     }] : seasons.filter(function (s) { return s.kept; }).map(function (s) {
       return { name: seasonName(s), send: function () { return unprotect(s.id, s.keep); } };
     });
-    var out = { failed: [], changed: [], sent: sends.length };
+    var out = { failed: [], changed: [], done: 0, stopped: false };
     return sends.reduce(function (chain, one) {
-      return chain.then(one.send).catch(function (err) { (changedMeanwhile(err) ? out.changed : out.failed).push(one.name); });
+      return chain.then(function () {
+        return out.stopped ? null : one.send().then(function () { out.done++; });
+      }).catch(function (err) {
+        if (backedOut(err)) out.stopped = true;
+        else (changedMeanwhile(err) ? out.changed : out.failed).push(one.name);
+      });
     }, Promise.resolve()).then(function () { return out; });
   }
 
@@ -996,9 +1043,9 @@
       var out = null;
       var chain = (before || Promise.resolve()).then(function () { return dropAllKeeps(rk, read, seasons); }).then(function (o) {
         out = o;
-        if (o.failed.length || o.changed.length) {
-          emit(o.changed.length || o.failed.length < o.sent ? 'done' : 'failed', rowDetail);
-          window.UIFeedback.error(state.say(notDropped(o, !!read.show)));
+        if (o.failed.length || o.changed.length || o.stopped) {
+          emit(o.changed.length || o.done ? 'done' : 'failed', rowDetail);
+          if (o.failed.length || o.changed.length) window.UIFeedback.error(state.say(notDropped(o, !!read.show)));
         } else {
           showKeepSaved(state, null, 'Removed the keeps on ' + (showTitle || 'the show') + '.');
         }
@@ -1008,7 +1055,7 @@
          sends only what is still kept. The focus, parked on the list, goes back
          to Remove all after a failure. */
       holdKeepWhileSaving(request, function () {
-        return out.failed.length || out.changed.length ? removeBtn : null;
+        return out.failed.length || out.changed.length || out.stopped ? removeBtn : null;
       }, true);
     });
   }
@@ -1067,8 +1114,9 @@
       return n ? keepWhole(rk, title, days(n), data, read, detail) : unkeepWhole(rk, title, data, read, detail, opener);
     }).catch(function (err) {
       var changed = changedMeanwhile(err);
-      window.UIFeedback.error(changed ? SHOW_CHANGED : failedWords('Couldn’t save keep. ', err, MM.api.messageOf(err, 'Try again.')));
       notSaved(detail, changed);
+      if (backedOut(err)) return CANCELLED;
+      window.UIFeedback.error(changed ? SHOW_CHANGED : failedWords('Couldn’t save keep. ', err, MM.api.messageOf(err, 'Try again.')));
       return REFUSED;
     });
     trackKeepChain(key, chain);
@@ -1092,7 +1140,7 @@
     }
     detail.ids.forEach(retireToast);
     emit('busy', detail);
-    return MM.api.post('/api/show/' + encodeURIComponent(rk) + '/keep', { duration: duration, season_ids: idsOf(seasons), read: read }).then(function (got) {
+    return keepShowAs(rk, { duration: duration, season_ids: idsOf(seasons), read: read }).then(function (got) {
       emit('done', detail);
       if (got.deletion_running && got.message) tellKeep(detail.ids, got.message, { duration: 8000 });
       else tellKeep(detail.ids, keptMessage(title, duration), { variant: 'success' });
@@ -1118,10 +1166,17 @@
       emit('busy', detail);
       return dropAllKeeps(rk, read, data.seasons).then(function (o) {
         var missed = o.failed.length + o.changed.length;
-        emit(!missed || o.changed.length || missed < o.sent ? 'done' : 'failed', detail);
-        if (missed) window.UIFeedback.error(notDropped(o, !!read.show));
-        else tellKeep(detail.ids, 'Removed the keeps on ' + title + '.');
-        return missed ? REFUSED : DONE;
+        emit(o.changed.length || o.done ? 'done' : 'failed', detail);
+        if (missed) {
+          window.UIFeedback.error(notDropped(o, !!read.show));
+          return REFUSED;
+        }
+        if (o.stopped) {
+          giveBack(opener);
+          return CANCELLED;
+        }
+        tellKeep(detail.ids, 'Removed the keeps on ' + title + '.');
+        return DONE;
       });
     });
   }
@@ -1346,7 +1401,7 @@
 
   var DELETE_ASK = { what: 'delete this' };
 
-  /* The confirmation or the second yes was turned down: nothing was deleted, and nothing is wrong. */
+  /* A confirmation or a delete's second yes was turned down: that was not done, and nothing is wrong. */
   function backedOut(err) {
     return !!err && (err.error === 'reauth_cancelled' || err.error === 'delete_declined');
   }

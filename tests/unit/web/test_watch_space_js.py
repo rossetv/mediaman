@@ -865,3 +865,10 @@ def test_a_figure_that_moves_leaves_the_notice_and_its_focused_control_where_the
     for case, figure in (("button", "needs 55 GB"), ("link", "needs 790 GB")):
         got = out[case]
         assert got["samePlace"] and got["sameControl"] and figure in got["words"], (case, got)
+
+
+def test_a_turned_down_confirmation_of_an_undo_leaves_the_title_kept_and_says_nothing():
+    out = _run("keepUndoGivenUp")
+    assert out["asked"] == ["stop keeping this"]
+    assert out["after"] == out["kept"]
+    assert (out["told"], out["posts"]) == (0, 1)

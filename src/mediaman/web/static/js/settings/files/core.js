@@ -315,11 +315,14 @@
 
   /* Gives each title its new rules, and reads again so that the page says who has which. */
   function assign(made, ids) {
-    return Promise.all(made.map(function (p) {
-      var choice = { profile_id: ids[p.id] };
-      if (p._title.overridden) choice.overrides = {}; // the new rules hold what they said
-      return MM.api.post(manage(p._title.ref), choice);
-    })).then(function () { return MM.api.get(API); });
+    // One dialog for them all, where the save's own confirmation has since run out.
+    return MM.reauth.run(function () {
+      return Promise.all(made.map(function (p) {
+        var choice = { profile_id: ids[p.id] };
+        if (p._title.overridden) choice.overrides = {}; // the new rules hold what they said
+        return MM.api.post(manage(p._title.ref), choice);
+      }));
+    }, { what: 'save these settings' }).then(function () { return MM.api.get(API); });
   }
 
   function send(fromKeyboard) {

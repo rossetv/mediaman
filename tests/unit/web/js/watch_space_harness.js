@@ -704,6 +704,23 @@ const scenarios = {
     return { before, kept, undone: p.line('/media/movies'), head: p.text('#space-reclaimable .space-list-head small'), posts: p.posts().map((c) => [c[0], c[1], c[2]]), toast: p.last().message };
   },
 
+  async keepUndoGivenUp() {
+    const p = await page();
+    await p.open('reclaimable');
+    await p.click(p.one('[data-space-keep="1"]'));
+    await p.click(p.one('#watch-keep-menu [data-days="30"]'));
+    const kept = p.line('/media/movies');
+    const asked = [];
+    p.ctx.MM.reauth = { run: (fn, words) => {
+      asked.push(words.what);
+      return Promise.reject(new p.ctx.MM.api.APIError('reauth_cancelled', 'Cancelled', 0));
+    } };
+    const told = p.toasts.length;
+    p.last().opts.action.onClick();
+    await p.run(1000);
+    return { asked, kept, after: p.line('/media/movies'), told: p.toasts.length - told, posts: p.posts().length };
+  },
+
   // Undo pressed once the figures of the Keep have come: the focus goes back to the title's Keep.
   async undoLater() {
     const p = await page();

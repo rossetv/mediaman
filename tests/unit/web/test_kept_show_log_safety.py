@@ -4,9 +4,15 @@ from __future__ import annotations
 
 import logging
 
+from starlette.requests import Request
+
 from mediaman.web.routes import kept_show as ks
 from mediaman.web.routes.kept import router as kept_router
 from tests.helpers.factories import insert_media_item
+
+
+def _request():
+    return Request({"type": "http"})
 
 
 def _client(app_factory, authed_client, conn):
@@ -91,7 +97,7 @@ def test_kept_show_log_escapes_resolved_key(conn, caplog, monkeypatch):
     monkeypatch.setattr(ks, "get_db", lambda: conn)
     body = ks._KeepShowBody(duration="forever", season_ids=["101"])
     with caplog.at_level(logging.INFO):
-        resp = ks.api_keep_show("100\r\nFORGED", body, admin="admin")
+        resp = ks.api_keep_show("100\r\nFORGED", body, _request(), admin="admin")
     assert resp.status_code == 200
     _forged(caplog)
 
@@ -100,7 +106,7 @@ def test_removed_show_keep_log_escapes_key(conn, caplog, monkeypatch):
     _stored_season(conn, "100\r\nFORGED")
     monkeypatch.setattr(ks, "get_db", lambda: conn)
     body = ks._KeepShowBody(duration="forever", season_ids=["101"])
-    assert ks.api_keep_show("100\r\nFORGED", body, admin="admin").status_code == 200
+    assert ks.api_keep_show("100\r\nFORGED", body, _request(), admin="admin").status_code == 200
     caplog.clear()
     with caplog.at_level(logging.INFO):
         resp = ks.api_remove_show_keep("100\r\nFORGED", admin="admin")
