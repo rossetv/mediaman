@@ -12,6 +12,7 @@ from mediaman.domain.auth.password_hash import authenticate, create_user
 from mediaman.domain.auth.reauth import has_recent_reauth
 from mediaman.domain.auth.second_step import make_codes, mark_saved, use_code
 from mediaman.domain.auth.session_store import create_session, stage_of, validate_session
+from mediaman.domain.auth.sign_in_policy import codes_saved
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes import force_password_change, security
 from mediaman.web.routes.auth import router as auth_router
@@ -260,6 +261,27 @@ def test_a_first_passkey_ends_the_other_password_sign_ins_still_to_finish(
     done = _save(first, _codes(first))
     assert stage_of(conn, done.cookies[HOST_SESSION_COOKIE]) == "full"
     assert _stages(conn) == ["full"]
+
+
+def test_an_admin_on_the_last_recovery_code_saves_a_new_set_on_the_way_in(app, conn):
+    client = _client(app, _enrol(conn))
+    _make(client, Authenticator())
+    codes = _codes(client)
+    _save(client, codes)
+    *spent, last = codes["codes"]
+    for code in spent:
+        assert use_code(conn, "amy", code).ok
+    assert codes_saved(conn, "amy")  # one is left
+    person = _password_sign_in(app)
+    person.post("/login/recovery", data={"code": last})
+
+    assert _make(person, Authenticator()).json()["next"] == "codes"
+
+    assert person.get("/make-passkey").json()["step"] == "codes"
+    new = _codes(person)
+    assert len(new["codes"]) == 8 and not set(new["codes"]) & set(codes["codes"])
+    done = _save(person, new)
+    assert stage_of(conn, done.cookies[HOST_SESSION_COOKIE]) == "full"
 
 
 def test_a_second_tab_of_the_same_sign_in_stays_signed_in(app, conn):

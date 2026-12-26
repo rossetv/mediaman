@@ -419,9 +419,13 @@ def use_code(conn: sqlite3.Connection, username: str, code: str) -> CodeCheck:
                 (now_utc().isoformat(), username, code_hash),
             ).rowcount
             if used:
-                # A set with a code gone is not one to show again.
+                # A set with a code gone is not one to show again, and with none left not one
+                # that counts as saved.
                 conn.execute(
-                    f"UPDATE sign_in_security SET codes_shown = NULL WHERE user_id = {_USER_ID}",
+                    "UPDATE sign_in_security SET codes_shown = NULL,"
+                    " codes_saved_at = CASE WHEN EXISTS (SELECT 1 FROM recovery_codes AS r"
+                    " WHERE r.user_id = sign_in_security.user_id AND r.used_at IS NULL)"
+                    f" THEN codes_saved_at END WHERE user_id = {_USER_ID}",
                     (username,),
                 )
         return used == 1
