@@ -244,7 +244,8 @@
         watching = false;
         done();
         drawRow();
-        UIFeedback.toast('Stopped. Nothing was connected.', { variant: 'success' });
+        // Claude may have connected since the page last asked.
+        UIFeedback.toast(state.connected ? 'Claude is connected' : 'Stopped. Nothing was connected.', { variant: 'success' });
         if (view === 'profile/claude') goBack();
       }, function (err) {
         done();

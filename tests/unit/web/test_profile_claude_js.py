@@ -72,6 +72,13 @@ def test_stop_ends_the_time_and_goes_back_to_profile() -> None:
     assert out["line"] == DEFAULT_LINE
 
 
+def test_stop_after_claude_connected_says_it_is_connected() -> None:
+    out = _run("stopAfterConnected")
+    assert out["sent"] == ["POST", "DELETE"]
+    assert out["went"] == ["profile/claude", "back"]
+    assert out["toasts"] == ["Claude is connected"]
+
+
 def test_a_connection_made_ends_the_countdown_once() -> None:
     out = _run("connected")
     assert out["waiting"]["went"] == ["profile/claude"]

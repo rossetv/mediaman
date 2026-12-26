@@ -53,7 +53,7 @@ function page({ address = ADDRESS, admin = false, running = false, given = true 
     },
     delete: () => {
       sent.push('DELETE');
-      Object.assign(server, { open: false, ends: null, connected: null });
+      Object.assign(server, { open: false, ends: null });
       return Promise.resolve(state());
     },
     poll: (ask) => ask,
@@ -183,6 +183,15 @@ const scenarios = {
     await p.press(p.row());
     await p.press(p.$('claude-stop'));
     return { sent: p.sent, toasts: p.toasts, went: p.went, line: p.line() };
+  },
+  // Claude connects, and Stop is pressed before the page has asked again.
+  async stopAfterConnected() {
+    const p = page();
+    await p.show('profile');
+    await p.press(p.row());
+    p.server.connected = 'abc';
+    await p.press(p.$('claude-stop'));
+    return { sent: p.sent, toasts: p.toasts, went: p.went };
   },
   async connected() {
     const p = page();
