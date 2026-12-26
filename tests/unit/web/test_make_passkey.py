@@ -97,6 +97,35 @@ def test_an_admin_who_lost_a_passkey_is_done_as_soon_as_the_new_one_is_made(app,
     assert validate_session(conn, token) is None
 
 
+def test_a_passkey_sign_in_with_unsaved_codes_is_done_once_they_are_saved(app, conn):
+    device = Authenticator()
+    before = create_session(conn, "amy")
+    challenge_id, options = security.register_options(conn, "amy", session_token=before)
+    security.register(
+        conn,
+        "amy",
+        challenge_id=challenge_id,
+        credential=device.register(options),
+        session_token=before,
+        name="Phone",
+    )
+    make_codes(conn, "amy")
+    client = TestClient(app, base_url=_SITE, follow_redirects=False)
+    asked = client.post("/api/auth/passkey/options").json()
+    signed_in = client.post(
+        "/api/auth/passkey",
+        json={"id": asked["id"], "credential": device.use(asked["publicKey"])},
+    )
+    client = _client(app, signed_in.cookies[HOST_SESSION_COOKIE])
+
+    assert client.get("/make-passkey").json()["step"] == "codes"
+    client.post("/api/account/recovery-codes")
+    done = client.post("/api/account/recovery-codes/saved")
+
+    assert stage_of(conn, done.cookies[HOST_SESSION_COOKIE]) == "full"
+    assert conn.execute("SELECT COUNT(*) FROM passkeys").fetchone()[0] == 1
+
+
 def test_a_sign_in_still_to_finish_makes_one_passkey(app, conn):
     client = _client(app, _enrol(conn))
     _make(client, Authenticator())

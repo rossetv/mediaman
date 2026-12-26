@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.auth.second_step import make_codes, mark_saved
 from mediaman.domain.auth.sign_in_policy import (
     Site,
     after_password,
@@ -85,24 +86,25 @@ _NONE, _HERE, _ELSEWHERE = (), ("media.example.com",), ("old.example.com",)
 
 
 @pytest.mark.parametrize(
-    ("role", "url", "passkeys", "two_step", "asked", "opens", "after_recovery", "proof"),
+    ("role", "url", "passkeys", "two_step", "saved", "asked", "opens", "after_recovery", "proof"),
     [
-        ("viewer", _SITE, _NONE, False, "open", "full", "full", "password"),
-        ("viewer", _SITE, _HERE, False, "open", "full", "full", "either"),
-        ("viewer", _SITE, _ELSEWHERE, True, "code", "full", "full", "password"),
-        ("viewer", "", _HERE, True, "code", "full", "full", "password"),
-        ("admin", _SITE, _HERE, False, "passkey", "full", "enrol", "passkey"),
-        ("admin", _SITE, _HERE, True, "passkey", "full", "enrol", "passkey"),
-        ("admin", _SITE, _NONE, False, "open", "enrol", "enrol", "make"),
-        ("admin", _SITE, _NONE, True, "code", "enrol", "enrol", "make"),
-        ("admin", _SITE, _ELSEWHERE, True, "recovery", "enrol", "enrol", "make"),
-        ("admin", "", _NONE, False, "open", "full", "full", "password"),
-        ("admin", "", _NONE, True, "code", "full", "full", "password"),
-        ("admin", "", _HERE, True, "recovery", "full", "full", "password"),
+        ("viewer", _SITE, _NONE, False, False, "open", "full", "full", "password"),
+        ("viewer", _SITE, _HERE, False, False, "open", "full", "full", "either"),
+        ("viewer", _SITE, _ELSEWHERE, True, False, "code", "full", "full", "password"),
+        ("viewer", "", _HERE, True, False, "code", "full", "full", "password"),
+        ("admin", _SITE, _HERE, False, True, "passkey", "full", "enrol", "passkey"),
+        ("admin", _SITE, _HERE, False, False, "passkey", "enrol", "enrol", "passkey"),
+        ("admin", _SITE, _HERE, True, True, "passkey", "full", "enrol", "passkey"),
+        ("admin", _SITE, _NONE, False, False, "open", "enrol", "enrol", "make"),
+        ("admin", _SITE, _NONE, True, True, "code", "enrol", "enrol", "make"),
+        ("admin", _SITE, _ELSEWHERE, True, True, "recovery", "enrol", "enrol", "make"),
+        ("admin", "", _NONE, False, False, "open", "full", "full", "password"),
+        ("admin", "", _NONE, True, False, "code", "full", "full", "password"),
+        ("admin", "", _HERE, True, False, "recovery", "full", "full", "password"),
     ],
 )
 def test_the_account_and_the_saved_address_decide_the_proof(
-    conn, role, url, passkeys, two_step, asked, opens, after_recovery, proof
+    conn, role, url, passkeys, two_step, saved, asked, opens, after_recovery, proof
 ):
     conn.execute("UPDATE admin_users SET role = ?", (role,))
     _address(conn, url)
@@ -110,6 +112,9 @@ def test_the_account_and_the_saved_address_decide_the_proof(
         _passkey(conn, rp_id)
     if two_step:
         _two_step(conn)
+    if saved:
+        make_codes(conn, "amy")
+        mark_saved(conn, "amy")
 
     assert after_password(conn, "amy") == asked
     assert opens_at(conn, "amy", by_recovery=False) == opens

@@ -8,10 +8,12 @@ from datetime import timedelta
 import pytest
 from fastapi.testclient import TestClient
 
+from mediaman.domain.auth._token_hashing import hash_token
 from mediaman.domain.auth.password_hash import create_user
 from mediaman.domain.auth.reauth import grant_recent_reauth
 from mediaman.domain.auth.second_step import totp_code
 from mediaman.domain.auth.session_store import create_session, validate_session
+from mediaman.domain.tv.cast.tickets import get_ticket_store
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes import security
@@ -153,6 +155,26 @@ def test_a_removal_signs_out_the_other_browser_that_used_the_passkey(app, conn):
     assert response.status_code == 200
     assert validate_session(conn, token) == "amy"
     assert validate_session(conn, elsewhere) is None
+
+
+def test_a_removal_drops_the_cast_tickets_of_the_sign_ins_it_ends(app, conn):
+    here, token = _admin(app, conn)
+    public_id = _make(here, conn, token).json()["passkey"]["public_id"]
+    _make(here, conn, token)
+    used_id = conn.execute("SELECT id FROM passkeys WHERE public_id = ?", (public_id,)).fetchone()[
+        0
+    ]
+    elsewhere = create_session(conn, "amy", passkey_id=used_id)
+    tickets = get_ticket_store()
+    mine, theirs = (
+        tickets.issue("stream", "amy", hash_token(session), live=lambda _: True)
+        for session in (token, elsewhere)
+    )
+
+    here.delete(f"/api/account/passkeys/{public_id}")
+
+    assert tickets.read(theirs) is None
+    assert tickets.read(mine) is not None
 
 
 def _turn_on(client) -> tuple[dict, str]:

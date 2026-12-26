@@ -100,12 +100,13 @@ def opens_at(
 ) -> Literal["full", "enrol"]:
     """The stage of the session made once every step of signing in is done.
 
-    Where there is a site, an admin without a passkey for it, or one who got in with a recovery
-    code, has to make one first.
+    ``enrol`` is for an admin where there is a site and something is still to do: a passkey to
+    make, having none for it or having got in with a recovery code, or recovery codes to save.
     """
     if _is_viewer(conn, username) or passkey_site(conn) is None:
         return "full"
-    return "enrol" if by_recovery or not has_passkey(conn, username, here=True) else "full"
+    done = has_passkey(conn, username, here=True) and codes_saved(conn, username)
+    return "enrol" if by_recovery or not done else "full"
 
 
 def proof_needed(
