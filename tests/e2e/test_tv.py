@@ -7,6 +7,7 @@ that can be killed and started again on the same data, with Plex starting stream
 
 from __future__ import annotations
 
+import functools
 import io
 import json
 import os
@@ -25,7 +26,7 @@ from PIL import Image
 
 from mediaman.web.cookies import session_cookie_name
 from tests.e2e.conftest import VIEWPORT, Server, Tv
-from tests.e2e.server import AT_HOME
+from tests.e2e.server import AT_HOME, pair_tv, polled_number
 from tests.e2e.watch import capture
 from tests.e2e.watch.app import running
 
@@ -67,7 +68,7 @@ def test_a_tv_pairs_by_its_code_asks_who_is_watching_and_opens_their_home(unpair
     context = tv.page.context
     tv.page.goto(f"{server.url}/tv")
     code = tv.page.locator("text=/^\\d{3} \\d{3}$/").first.inner_text()
-    tv.pair("amy", re.sub(r"\D", "", code))
+    tv.pair("amy", re.sub(r"\D", "", code), tv.page.locator(".match .big").inner_text)
     tv.page.wait_for_selector("text=Connected to amy")
     tv.page.keyboard.press("Enter")
     tv.page.wait_for_selector(".tva.on .tvc.is-f")
@@ -78,7 +79,8 @@ def test_a_tv_pairs_by_its_code_asks_who_is_watching_and_opens_their_home(unpair
     asked = context.request.post(
         f"{server.url}/api/tv/device/code", data={}, headers={"X-TV-Token": token}
     ).json()
-    tv.pair("bob", asked["code"])
+    number = functools.partial(polled_number, context.request, server.url, asked["token"])
+    tv.pair("bob", asked["code"], number)
     joined = context.request.post(
         f"{server.url}/api/tv/device/poll", data={}, headers={"X-TV-Token": asked["token"]}
     )
@@ -242,14 +244,6 @@ def watch_app(tmp_path_factory):
         yield app
 
 
-def _shown_to(http, url: str, code: str, token: str, headers: dict) -> str:
-    """The number the TV holding *token* shows once a phone asks about its *code*."""
-    opened = http.post(f"{url}/api/tvs/pair/open", data={"code": code}, headers=headers)
-    assert opened.status == 200, opened.text()
-    polled = http.post(f"{url}/api/tv/device/poll", data={}, headers={"X-TV-Token": token})
-    return polled.json()["match"]
-
-
 @pytest.fixture
 def evicted_tv(browser, watch_app):
     """A TV amy paired and is chosen on, against the made-up library, not yet opened."""
@@ -267,12 +261,8 @@ def evicted_tv(browser, watch_app):
         # Over plain http its session cookie has no host prefix.
         headers = {"Cookie": f"session_token={server.people['amy']}", "Origin": server.url}
         code = asked.json()["code"]
-        paired = api.post(
-            f"{server.url}/api/tvs/pair",
-            data={"code": code, "match": _shown_to(api, server.url, code, token, headers)},
-            headers=headers,
-        )
-        assert paired.status == 200, paired.text()
+        number = functools.partial(polled_number, api, server.url, token)
+        pair_tv(api, server.url, code, headers, number)
         me = api.get(f"{server.url}/api/tv/device/me", headers={"X-TV-Token": token}).json()
         amy = next(p for p in me["people"] if p["name"] == "amy")
         chosen = api.post(
@@ -724,13 +714,8 @@ def _paired(http, mediaman: _Mediaman) -> _Screen:
     screen.token = asked["token"]
     amy = json.loads((mediaman.data / "people.json").read_text())["amy"]
     headers = {**AT_HOME, "Cookie": f"{mediaman.session_cookie}={amy}", "Origin": mediaman.url}
-    number = _shown_to(http, mediaman.url, asked["code"], screen.token, headers)
-    paired = http.post(
-        f"{mediaman.url}/api/tvs/pair",
-        data={"code": asked["code"], "match": number},
-        headers=headers,
-    )
-    assert paired.status == 200, paired.text()
+    number = functools.partial(polled_number, http, mediaman.url, screen.token)
+    pair_tv(http, mediaman.url, asked["code"], headers, number)
     me = http.get(f"{mediaman.url}/api/tv/device/me", headers={"X-TV-Token": screen.token}).json()
     chosen = screen.post("viewer", {"user_id": me["people"][0]["id"]})
     assert chosen.status == 200, chosen.text()

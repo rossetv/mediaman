@@ -30,7 +30,7 @@ from typing import Any
 from PIL import Image, ImageChops
 from playwright.sync_api import Error as PlaywrightError
 
-from tests.e2e.server import AT_HOME
+from tests.e2e.server import AT_HOME, pair_tv, polled_number
 from tests.e2e.watch import library as lib
 
 # Name: (width, height). The TV is a desktop-sized screen seen from the sofa.
@@ -411,17 +411,18 @@ def timed_frames(
 def tv_context(browser: Any, app: Any, *, who: str = "amy", reduced: bool = False) -> Any:
     """A context whose /tv is a TV *who* paired and chose themselves on, at the TV's size."""
     context = new_context(browser, app.url, viewport="tv", reduced=reduced)
-    # One network for the TV and whoever pairs it, so that one step pairs them.
+    # One network for the TV and whoever pairs it.
     context.set_extra_http_headers(AT_HOME)
     api = context.request
     asked = api.post(f"{app.url}/api/tv/device/code", data={}, headers={"X-TV-Token": "new"})
     token = asked.json()["token"]
-    paired = api.post(
-        f"{app.url}/api/tvs/pair",
-        data={"code": asked.json()["code"]},
-        headers={"Cookie": f"session_token={app.token(who)}", "Origin": app.url},
+    pair_tv(
+        api,
+        app.url,
+        asked.json()["code"],
+        {"Cookie": f"session_token={app.token(who)}", "Origin": app.url},
+        lambda: polled_number(api, app.url, token),
     )
-    assert paired.status == 200, paired.text()
     me = api.get(f"{app.url}/api/tv/device/me", headers={"X-TV-Token": token}).json()
     chosen = api.post(
         f"{app.url}/api/tv/device/viewer",
