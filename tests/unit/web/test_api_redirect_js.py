@@ -36,6 +36,13 @@ def test_a_read_redirected_to_the_password_change_leads_there():
     assert out["settled"] == "pending"
 
 
+def test_a_read_redirected_to_making_a_passkey_leads_there():
+    out = _run(answer=_redirect("/make-passkey?next=%2Fapi%2Fx"))
+
+    assert out["href"] == "/make-passkey"
+    assert out["settled"] == "pending"
+
+
 def test_a_read_answered_401_leads_to_sign_in():
     out = _run(answer={"status": 401, "body": {"detail": "Not authenticated"}})
 
@@ -61,8 +68,8 @@ def test_unsaved_edits_keep_the_page_and_the_read_fails(answer, status, redirect
     assert len(out["toasts"]) == 1
 
 
-@pytest.mark.parametrize("pathname", ["/login", "/force-password-change"])
-@pytest.mark.parametrize("to", ["/login", "/force-password-change"])
+@pytest.mark.parametrize("pathname", ["/login", "/force-password-change", "/make-passkey"])
+@pytest.mark.parametrize("to", ["/login", "/force-password-change", "/make-passkey"])
 def test_a_redirect_on_the_page_it_leads_to_does_not_loop(pathname, to):
     out = _run(pathname=pathname, answer=_redirect(to))
 

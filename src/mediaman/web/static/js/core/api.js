@@ -53,10 +53,16 @@
  * called as a request goes out: until then an abort leaves it unsent. A write has no
  * time limit but the caller's.
  *
+ * A write refused with a 403 that says reauth_required, and that no MM.reauth.run wraps,
+ * opens "Confirm it’s you" (core/reauth.js) and is sent again once confirmed; given up, it
+ * rejects with an APIError whose ``.error`` is ``'reauth_cancelled'``. A read never does, and
+ * neither does a call a page makes by itself, which passes ``options.ask`` false and gets the
+ * refusal back.
+ *
  * A 401 from an admin page sends the browser to /login (and back to the page
  * after signing in) and never settles,
  * so callers do not flash an error while the page unloads. A read the server
- * redirected to /login or /force-password-change goes on to that page the
+ * redirected to /login, /force-password-change or /make-passkey goes on to that page the
  * same way, rather than resolving with the HTML page's empty body. The public
  * keep, download and login pages, reached by emailed token or without a
  * session, and the password-change page keep their own handling.
@@ -80,7 +86,7 @@
  * A request a person starts is never held.
  *
  * A redirected read rejects with status 401 (to /login) or 403 (to
- * /force-password-change) and ``.data.redirect`` naming the page.
+ * /force-password-change or /make-passkey) and ``.data.redirect`` naming the page.
  *
  * ``options.stay`` makes the call reject that way without leaving or saying
  * anything, for a caller that goes on to ``.data.redirect`` (or /login on a
@@ -127,15 +133,21 @@
 
   /* Pages reached by emailed token (or without a session), and the pages a redirect leads
    * to, handle a 401 themselves: sending them on again would loop. */
-  var PUBLIC_PATH = /^\/(keep|download|login|force-password-change)(\/|$)/;
+  var PUBLIC_PATH = /^\/(keep|download|login|force-password-change|make-passkey)(\/|$)/;
 
   /* The only pages a redirected read is followed to. */
   var SENT_TO = {
     '/login': { error: 'session_expired', status: 401, message: 'Your session has expired.',
+      go: 'Sign in',
       held: 'Your session has expired. Log in again in a new tab, then save.' },
     '/force-password-change': { error: 'password_change_required', status: 403,
       message: 'You must change your password before continuing.',
+      go: 'Change password',
       held: 'You must change your password. Change it in a new tab, then save.' },
+    '/make-passkey': { error: 'passkey_required', status: 403,
+      message: 'You must make a passkey before continuing.',
+      go: 'Make a passkey',
+      held: 'You must make a passkey. Make it in a new tab, then save.' },
   };
 
   /* The page a read was redirected to, if it is one of ours above, else ''. */
@@ -408,8 +420,24 @@
   // A connection check is a POST that changes nothing a page reads.
   var CHECK = /^\/api\/settings\/test\//;
 
-  /* What was read before or during a write may no longer be so. */
+  // The addresses that take the proof are not asked for one.
+  var PROOF = /^\/api\/auth\//;
+
   function write(method, endpoint, body, options) {
+    var sent = send(method, endpoint, body, options);
+    var reauth = global.MM.reauth;
+    if ((options && options.ask === false) || !reauth || reauth.running() || PROOF.test(endpoint)) return sent;
+    return sent.catch(function (err) {
+      if (!reauth.refused(err)) throw err;
+      return reauth.confirm().then(function () {
+        // Confirming is a press of its own: the first one's age is not this one's.
+        return send(method, endpoint, body, Object.assign({}, options, { pressed: undefined }));
+      });
+    });
+  }
+
+  /* What was read before or during a write may no longer be so. */
+  function send(method, endpoint, body, options) {
     if (CHECK.test(endpoint)) return request(method, endpoint, body, options);
     reads = {};
     var sent = request(method, endpoint, body, options);
@@ -483,7 +511,7 @@
     asked[away] = ui.confirm({
       title: sent.message,
       body: 'Leaving now loses the changes you have not saved.',
-      confirmLabel: away === '/login' ? 'Sign in' : 'Change password',
+      confirmLabel: sent.go,
       confirmVariant: 'danger',
       cancelLabel: 'Stay',
       leave: true,
@@ -610,6 +638,7 @@
       return write('POST', endpoint, search.toString(), {
         headers: headers,
         signal: options.signal,
+        ask: options.ask,
       });
     },
   };

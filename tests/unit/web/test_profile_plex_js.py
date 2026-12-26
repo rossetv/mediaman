@@ -151,11 +151,15 @@ def test_a_card_left_open_shows_the_move_once_it_hears_of_it() -> None:
     assert _run("lostWhileOpen") == {"shown": "unlinked", "note": True}
 
 
-def test_linking_asks_who_it_is_and_never_speaks_of_saving() -> None:
-    (words,) = _run("asks")
-    assert (words["title"], words["confirmLabel"]) == ("Confirm it’s you", "Continue")
-    assert "Plex" in words["descText"]
-    assert not any("save" in text.lower() for text in words.values())
+def test_linking_asks_who_it_is_in_words_of_linking() -> None:
+    assert _run("asks") == [{"what": "link a Plex account"}]
+
+
+def test_a_passkey_that_went_through_with_no_press_leaves_open_plex() -> None:
+    out = _run("passkey")
+    assert out["tabs"] == []
+    assert (out["shown"], out["open"], out["href"]) == ("waiting", "Open Plex", out["url"])
+    assert out["dueAgain"] == 1
 
 
 PLEX = "https://app.plex.tv/auth#?code=x"

@@ -6,7 +6,7 @@
   var POLL_MS = 2000;
   var SLOW_POLL_MS = 10000;
   var READING_MS = 3000;
-  /* A password good for less than this may no longer be when the press arrives. */
+  /* A proof good for less than this may no longer be when the press arrives. */
   var MARGIN_S = 5;
   var LAST_START_MS = 3000;
   var APPROVAL_PAGE = 'https://app.plex.tv/auth#?';
@@ -19,11 +19,6 @@
   var STILL_WAIT = 'Not approved yet. If you closed the Plex tab, open Plex again.';
   var CANCELLED = 'Cancelled, not linked.';
   var NOT_ANSWERING = 'Plex is slow to answer. Still waiting…';
-  var ASK = {
-    title: 'Confirm it’s you',
-    descText: 'Enter your mediaman password to link a Plex account.',
-    confirmLabel: 'Continue',
-  };
   /* What focus moves to when a panel replaces the one that held it. */
   var MAIN = {
     unlinked: 'plex-start', waiting: 'plex-open', confirm: 'plex-confirm',
@@ -286,7 +281,7 @@
       clearTimeout(timer);
       /* The last one asked is the one heard. */
       var mine = checking = {};
-      MM.api.post('/api/account/plex/check').then(function (data) {
+      MM.api.post('/api/account/plex/check', undefined, { ask: false }).then(function (data) {
         if (mine !== checking) return;
         checking = null;
         eased(function () { MM.dom.setText(byId('plex-wait'), waitWords); });
@@ -406,23 +401,32 @@
       });
     }
 
-    /* The press that gives the password may open the tab; the answer to it may not. */
-    function withPassword(start) {
+    /* The press that gives the password may open the tab; the answer to it may not. A passkey may
+       go through with no press at all, and a browser that then blocks the tab leaves Open Plex. */
+    function proven(start) {
       return new Promise(function (resolve, reject) {
         var cancelled = false;
         start.asking = true;
+        function takeUp() {
+          closeTab();
+          start.asking = false;
+          start.limited = passwordLimited || Date.now() < limitedUntil;
+          tab = start.limited ? null : openTab();
+          opening(true);
+        }
         MM.reauth.openModal({
-          title: ASK.title,
-          descText: ASK.descText,
-          confirmLabel: ASK.confirmLabel,
+          what: 'link a Plex account',
+          onConfirmed: function (data) {
+            if (start.cancelled) return;
+            takeUp();
+            if (data && data.expires_in_seconds) passwordGoodFor(data.expires_in_seconds);
+            else refreshHint();
+            resolve(post(start));
+          },
           onSubmit: function (pw) {
             if (start.cancelled) return Promise.resolve({ ok: false, error: 'This was cancelled. Close this and link again.' });
-            closeTab();
-            start.asking = false;
-            start.limited = passwordLimited || Date.now() < limitedUntil;
-            tab = start.limited ? null : openTab();
-            opening(true);
-            return MM.api.post('/api/auth/reauth', { password: pw }).then(function (data) {
+            takeUp();
+            return MM.api.post('/api/auth/reauth', { password: pw }, { ask: false }).then(function (data) {
               passwordLimited = false;
               passwordGoodFor(data.expires_in_seconds);
               if (!cancelled) resolve(post(start));
@@ -433,9 +437,9 @@
               return { ok: false, error: MM.api.messageOf(err, 'Couldn’t check the password. Try again.') };
             });
           },
-          onCancel: function () {
+          onCancel: function (failed) {
             cancelled = true;
-            reject({ error: 'reauth_cancelled' });
+            reject(failed || { error: 'reauth_cancelled' });
           },
         });
       });
@@ -445,7 +449,7 @@
     function post(start) {
       var sent = atMost(LAST_START_MS, lastStart).then(function () {
         if (start.cancelled) throw { error: 'cancelled' };
-        return MM.api.post('/api/account/plex');
+        return MM.api.post('/api/account/plex', undefined, { ask: false });
       });
       lastStart = sent.then(function (data) {
         return start.cancelled ? giveUp(data.attempt.id) : null;
@@ -472,11 +476,11 @@
           passwordUntil = 0;
           closeTab();
           opening(false);
-          return withPassword(start);
+          return proven(start);
         });
       }
       /* Asked first where it is due: a tab opened before would cover the question. */
-      (Date.now() < passwordUntil ? first() : withPassword(start)).then(function (data) {
+      (Date.now() < passwordUntil ? first() : proven(start)).then(function (data) {
         if (mine === turn) render(data.attempt);
         settle();
       }, function (err) {
@@ -494,7 +498,7 @@
 
     /* Named, so that arriving late it cannot end a sign-in started since. The sign-in ends by itself when this does not arrive. */
     function giveUp(id) {
-      return MM.api.post('/api/account/plex/cancel', { attempt: id }).then(function (data) {
+      return MM.api.post('/api/account/plex/cancel', { attempt: id }, { ask: false }).then(function (data) {
         if (!data.signed_out) eased(function () { byId('plex-signout-note').hidden = false; });
       }, function () {});
     }
