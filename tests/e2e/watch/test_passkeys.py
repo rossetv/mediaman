@@ -254,8 +254,9 @@ def test_a_viewer_made_an_admin_while_signed_in_signs_in_again_and_makes_a_passk
     _by_passkey(amy, app)
     amy.goto(f"{app.site}/?you=settings/users")
     amy.get_by_role("button", name="Viewer: role of bob").click()
+    amy.get_by_role("menuitemradio", name="Admin").click()
     with amy.expect_response(lambda r: r.url.endswith("/role")) as changed:
-        amy.get_by_role("menuitemradio", name="Admin").click()
+        amy.get_by_role("button", name="Make admin").click()
     assert changed.value.status == 200
 
     bob.reload()
