@@ -110,8 +110,6 @@ def test_a_name_already_taken_is_numbered(app, conn):
     second = _make(client, conn, token)
 
     assert second.json()["passkey"]["name"] == "Device 2"
-    listed = _listed(client)
-    assert [p["this_device"] for p in listed] == [False, True]
 
 
 def test_a_name_is_changed_just_after_the_passkey_is_made_and_not_later(app, conn, freezer):
@@ -155,6 +153,33 @@ def test_a_removal_signs_out_the_other_browser_that_used_the_passkey(app, conn):
     assert response.status_code == 200
     assert validate_session(conn, token) == "amy"
     assert validate_session(conn, elsewhere) is None
+
+
+def test_a_passkey_added_from_a_full_sign_in_leaves_it_on_the_one_it_used(app, conn):
+    maker, token = _admin(app, conn)
+    first = _make(maker, conn, token).json()["passkey"]["public_id"]
+    used_id = conn.execute("SELECT id FROM passkeys WHERE public_id = ?", (first,)).fetchone()[0]
+    here = create_session(conn, "amy", passkey_id=used_id)
+    grant_recent_reauth(conn, here, "amy", method="passkey")
+    client = TestClient(app, base_url=_SITE)
+    client.cookies.set(HOST_SESSION_COOKIE, here)
+
+    _make(client, conn, here)
+
+    assert [(p["public_id"] == first, p["this_device"]) for p in _listed(client)] == [
+        (True, True),
+        (False, False),
+    ]
+    assert maker.delete(f"/api/account/passkeys/{first}").status_code == 200
+    assert validate_session(conn, here) is None
+
+
+def test_a_passkey_added_after_a_password_marks_none_as_this_devices(app, conn):
+    client, token = _admin(app, conn)
+
+    _make(client, conn, token)
+
+    assert [p["this_device"] for p in _listed(client)] == [False]
 
 
 def test_a_removal_drops_the_cast_tickets_of_the_sign_ins_it_ends(app, conn):

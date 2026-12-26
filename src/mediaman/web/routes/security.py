@@ -309,7 +309,9 @@ def add_passkey(
         )
     except PasskeyError as exc:
         return _passkey_refused(exc)
-    set_session_passkey(conn, token, made.id)
+    # A full sign-in stays on the passkey it used, so that removing that one still ends it.
+    if kept.stage == "enrol":
+        set_session_passkey(conn, token, made.id)
     security_event(
         conn,
         event="passkey.added",
