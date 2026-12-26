@@ -43,6 +43,7 @@ class TestSecurityFilter:
         client = authed_client(app, conn)
         sign_ins = {
             "login.code_failed",
+            "login.second_step",
             "reauth.passkey",
             "passkey.added",
             "passkey.removed",

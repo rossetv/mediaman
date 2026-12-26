@@ -362,6 +362,7 @@ def login_submit(
     if get_password_hash(conn, username) != password_hash:
         end_step(conn, step)
         return _step_over()
+    security_event(conn, event="login.second_step", actor=username, ip=client_ip)
     response = _redirect("/login/step")
     set_step_cookie(response, step)
     return response
