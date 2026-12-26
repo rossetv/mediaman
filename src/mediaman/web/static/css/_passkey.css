@@ -1,0 +1,108 @@
+/* A passkey's button: its icon beside the label, in the product's sign-in button. */
+.login-btn .ico { font-size: 20px; }
+.login-btn--quiet { background: var(--s3); }
+.login-btn[disabled] { background: var(--s3); color: var(--t3); cursor: default; }
+@media (hover: hover) {
+  .login-btn--quiet:hover { background: var(--s4); }
+  .login-btn[disabled]:hover { background: var(--s3); }
+}
+/* A browser without passkeys (passkey-here.js): the password's own button is the first one again. */
+.no-passkeys .only-passkeys, html:not(.no-passkeys) .only-no-passkeys { display: none !important; }
+.no-passkeys .login-btn--quiet:not([disabled]) { background: var(--accent-cta); }
+@media (hover: hover) { .no-passkeys .login-btn--quiet:not([disabled]):hover { background: var(--accent-cta-hover); } }
+/* A button that waits outside a form's own send. */
+.login-btn[data-busy] .btn-label { opacity: 0; }
+.login-btn[data-busy] .btn-busy { opacity: 1; }
+.pk-why { margin: 12px 0 0; font-size: calc(13rem / 17); line-height: 1.45; color: var(--t3); text-align: center; text-wrap: balance; }
+.pk-or { display: flex; align-items: center; gap: 12px; margin: 22px 0 18px; font-size: calc(13rem / 17); color: var(--t3); }
+.pk-or::before, .pk-or::after { content: ""; flex: 1; border-top: 1px solid var(--hair-strong); }
+.pk-first .login-btn { margin-top: 0; }
+.pk-links { display: flex; justify-content: center; gap: 24px; margin-top: 18px; font-size: calc(14rem / 17); }
+.pk-links button { min-height: 44px; color: var(--accent-text); font-weight: 500; }
+@media (hover: hover) { .pk-links button:hover { text-decoration: underline; } }
+
+/* Six boxes for a code, as on Pair a TV. */
+.pk-code { position: relative; display: flex; gap: 8px; margin: 0 0 16px; }
+.pk-code i { flex: 1; min-width: 0; height: 56px; display: grid; place-items: center; border: 1px solid var(--g-field-edge); border-radius: var(--r-md); background: var(--g-s2); font: 600 calc(24rem / 17)/1 var(--font-display); font-variant-numeric: tabular-nums; }
+.pk-code i:nth-of-type(4) { margin-left: 10px; }
+.pk-code:focus-within i.at { border-color: var(--g-focus); outline: 2px solid var(--g-focus); outline-offset: 1px; }
+.pk-code input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; cursor: text; }
+
+/* A code that did not fit, and one that has to wait. */
+.pk-code.is-bad i { border-color: var(--danger-text); }
+.pk-code.is-off { opacity: .4; }
+.pk-code.is-off input { cursor: default; }
+.pk-said { margin: 10px 0 0; font-size: calc(13rem / 17); line-height: 1.4; color: var(--danger-text); }
+.pk-stack ~ .login-msg, .oauth-actions .login-msg { margin-bottom: 0; }
+
+/* The short set-up an admin gets once. */
+.fpc-title { text-wrap: balance; }
+.pk-explain { display: flex; gap: 12px; align-items: flex-start; margin: 0 0 20px; padding: 14px; border-radius: var(--r-md); background: var(--s2); font-size: calc(14rem / 17); line-height: 1.45; color: var(--t2); }
+.pk-explain > .ico { flex: none; margin-top: 1px; font-size: 24px; color: var(--accent-text); }
+.pk-explain b { color: var(--t1); font-weight: 600; }
+
+/* Recovery codes. */
+.pk-codes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 0; margin: 0; padding: 18px 14px; list-style: none; border-radius: 14px; background: var(--s2); font: 500 calc(15rem / 17)/1.35 "SF Mono", Menlo, Consolas, monospace; text-align: center; color: var(--t1); }
+.pk-two { display: flex; gap: 10px; margin: 12px 0 14px; }
+.pk-two .btn { flex: 1; min-height: 44px; }
+/* The pane's grouped row, whose styles the signed-out pages do not load. */
+.pk-list { margin: 0 0 20px; padding: 0; list-style: none; border-radius: 14px; background: var(--s2); }
+.pk-list .dev { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 10px 14px; }
+.pk-list .dev-ico { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; color: #fff; background: var(--accent-cta); font-size: 17px; }
+.pk-list .me-txt { flex: 1; min-width: 0; }
+.pk-list .me-lbl { font-size: calc(15rem / 17); }
+.pk-list .me-sub { margin-top: 2px; font-size: calc(13rem / 17); color: var(--t3); }
+.pk-list .pk-ok { color: var(--success); font-size: 18px; }
+.pk-stack { display: grid; gap: 10px; }
+.pk-stack .btn { min-height: 44px; width: 100%; }
+.pk-stack .login-btn { margin-top: 0; }
+
+/* Security, in Profile. */
+.dev-ico .ico, .yo-row__ico .ico { flex: none; }
+/* An icon drawn in thin lines, a size up from the solid ones. */
+.pk-ico { font-size: 18px; }
+.yo-wide-btn--add { display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--accent-text); }
+@media (hover: hover) { .yo-wide-btn--add:hover { background: var(--s3); } }
+.pk-note { margin: 10px 4px 0; }
+.pk-steps { margin: 8px 0 0; padding: 0; list-style: none; counter-reset: step; font-size: calc(15rem / 17); line-height: 1.45; color: var(--t2); }
+.pk-steps li { position: relative; padding: 0 0 20px 36px; counter-increment: step; }
+.pk-steps li::before { content: counter(step); position: absolute; left: 0; top: 0; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--s4); color: var(--t1); font-size: calc(12rem / 17); font-weight: 600; }
+.pk-steps b { color: var(--t1); font-weight: 600; }
+.pk-steps .pk-code { margin: 12px 0 0; }
+.pk-steps .pk-code i { height: 50px; }
+.pk-qr { display: block; width: 172px; margin: 12px 0 10px; padding: 12px; border-radius: 14px; background: #fff; }
+.pk-qr svg { display: block; width: 100%; }
+.pk-steps .btn { margin-top: 12px; min-height: 44px; }
+.pk-copy { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 8px 8px 8px 14px; border-radius: var(--r-md); background: var(--s2); }
+.pk-copy code { flex: 1; min-width: 0; font: calc(13rem / 17)/1.4 "SF Mono", Menlo, Consolas, monospace; color: var(--t1); overflow-wrap: anywhere; }
+.pk-steps .pk-copy .btn { margin: 0; min-height: 36px; }
+.only-phone { display: none !important; }
+@media (max-width: 699.98px) { .only-phone { display: inline-flex !important; } .only-laptop { display: none !important; } }
+
+/* The ten minutes in which Claude can be connected. */
+.pk-open { display: flex; align-items: center; gap: 14px; margin: 8px 0 20px; padding: 16px; border-radius: 14px; background: var(--rgba-success-bg); }
+.pk-open.is-over { background: var(--s2); }
+.pk-open.is-over .pk-open__t { color: var(--t3); }
+.pk-open__t { font: 700 calc(28rem / 17)/1 var(--font-display); font-variant-numeric: tabular-nums; letter-spacing: -.02em; color: var(--t1); }
+.pk-open p { margin: 0; font-size: calc(14rem / 17); line-height: 1.4; color: var(--t2); }
+.pk-open b { display: block; color: var(--t1); font-weight: 600; }
+
+/* Allowing Claude. */
+.oauth-who--face { display: flex; align-items: center; gap: 12px; }
+.oauth-who--face .avatar { flex: none; width: 36px; height: 36px; }
+.oauth-who--face .avatar img { display: block; width: 100%; height: 100%; border-radius: 50%; }
+.oauth-who--face small { display: block; color: var(--t3); font-size: calc(13rem / 17); }
+.pk-warn { margin: 18px 0 0; }
+.pk-warn .ico { flex: none; font-size: 16px; margin-top: 2px; fill: currentColor; stroke: none; }
+.pk-warn + .oauth-actions { margin-top: 14px; }
+.oauth-actions .login-btn { display: grid; margin-top: 0; }
+.oauth-actions .login-field { margin: 4px 0 4px; }
+.pk-stop { width: 52px; height: 52px; margin: 0 auto 16px; display: grid; place-items: center; border-radius: 50%; background: var(--rgba-success-bg); color: var(--success); font-size: 24px; }
+
+/* Confirm it's you: the other way to do it, under the words. */
+.pk-other { margin: -8px 0 0; }
+.pk-other button { min-height: 44px; color: var(--accent-text); font-size: calc(14rem / 17); font-weight: 500; }
+@media (hover: hover) { .pk-other button:hover { text-decoration: underline; } }
+
+/* Copy beside a key or an address: 44px where fingers press. */
+@media (max-width: 699.98px), (pointer: coarse) { .pk-steps .pk-copy .btn { min-height: 44px; } }
