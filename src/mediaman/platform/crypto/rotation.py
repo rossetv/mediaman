@@ -1,4 +1,4 @@
-"""Re-encrypt every encrypted setting and engine secret from the previous key to the current one.
+"""Re-encrypt every encrypted setting and stored secret from the previous key to the current one.
 
 The core of ``mediaman-rotate-key`` (mediaman.cli.rotate_key). It decrypts
 each row with one named key at a time, never through decrypt_value's fallback,
@@ -79,8 +79,13 @@ def reencrypt_settings(
     return report
 
 
-# The engine's secret columns, each sealed with the aad "<table>:<column>:<id>".
-_ENGINE_SECRETS = (("engine_indexers", "api_key"), ("engine_download_clients", "password"))
+# Secret columns outside settings, as (table, column, key), sealed with the aad
+# "<table>:<column>:<key's value>".
+_ROW_SECRETS = (
+    ("engine_indexers", "api_key", "id"),
+    ("engine_download_clients", "password", "id"),
+    ("sign_in_security", "totp_secret", "user_id"),
+)
 
 
 @dataclass(frozen=True)
@@ -106,20 +111,20 @@ def _stored_secrets(conn: sqlite3.Connection) -> list[_Secret]:
     present = {
         r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
     }
-    for table, column in _ENGINE_SECRETS:
+    for table, column, key in _ROW_SECRETS:
         if table not in present:
             continue
-        # rationale: table and column come from _ENGINE_SECRETS, never from a caller.
+        # rationale: table and columns come from _ROW_SECRETS, never from a caller.
         for r in conn.execute(
-            f"SELECT id, {column} FROM {table} WHERE {column} IS NOT NULL AND {column} != ''"
-            " ORDER BY id"
+            f"SELECT {key}, {column} FROM {table} WHERE {column} IS NOT NULL AND {column} != ''"
+            f" ORDER BY {key}"
         ).fetchall():
             secrets.append(
                 _Secret(
-                    f"{table}:{column}:{r['id']}",
+                    f"{table}:{column}:{r[key]}",
                     r[column],
-                    f"UPDATE {table} SET {column}=? WHERE id=?",
-                    (r["id"],),
+                    f"UPDATE {table} SET {column}=? WHERE {key}=?",
+                    (r[key],),
                 )
             )
     return secrets

@@ -12,6 +12,7 @@ from mediaman.domain.auth.login_lockout import (
     admin_unlock,
     admin_unlock_with_audit,
     clear_unlocked_login_failures,
+    code_key,
     is_locked_out,
     login_ip_key,
     reauth_key,
@@ -403,6 +404,15 @@ class TestPerClientIp:
 
         assert result.was_locked is True
         assert not is_locked_out(conn, login_ip_key("alice", "198.51.100.4"))
+
+    def test_a_lock_on_codes_is_audited_as_locked_and_cleared(self, conn):
+        for _ in range(5):
+            record_failure(conn, code_key("alice"))
+
+        result = admin_unlock_with_audit(conn, "alice", audit_actor="admin", target_id=1)
+
+        assert result.was_locked is True
+        assert not is_locked_out(conn, code_key("alice"))
 
     def test_a_proved_password_clears_unlocked_counters_from_every_ip_and_keeps_locks(self, conn):
         record_failure(conn, login_ip_key("alice", "203.0.113.7"))

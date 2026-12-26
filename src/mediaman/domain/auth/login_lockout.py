@@ -78,6 +78,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import math
 import sqlite3
 import threading
 import time
@@ -120,6 +121,17 @@ REAUTH_LOCKOUT_PREFIX = f"{_NAMESPACE_MARK}reauth:"
 def reauth_key(username: str) -> str:
     """Return the re-auth failure counter key for *username*."""
     return f"{REAUTH_LOCKOUT_PREFIX}{username}"
+
+
+_CODE_PREFIX = f"{_NAMESPACE_MARK}code:"
+
+
+def code_key(username: str) -> str:
+    """Return *username*'s counter key for wrong authenticator and recovery codes.
+
+    Apart from the login counters, so the right password does not clear it.
+    """
+    return f"{_CODE_PREFIX}{username}"
 
 
 _LOGIN_IP_PREFIX = f"{_NAMESPACE_MARK}login-ip:"
@@ -198,8 +210,9 @@ def _log_fields(key: str) -> tuple[str, str, str]:
         if key.startswith(prefix):
             bucket, _, name = key[len(prefix) :].partition(_NAMESPACE_MARK)
             return scope, _sanitise_log_field(bucket), _sanitise_log_field(name)
-    if key.startswith(REAUTH_LOCKOUT_PREFIX):
-        return "reauth", "-", _sanitise_log_field(key[len(REAUTH_LOCKOUT_PREFIX) :])
+    for scope, prefix in (("reauth", REAUTH_LOCKOUT_PREFIX), ("code", _CODE_PREFIX)):
+        if key.startswith(prefix):
+            return scope, "-", _sanitise_log_field(key[len(prefix) :])
     return "login", "-", _sanitise_log_field(key)
 
 
@@ -271,6 +284,20 @@ def is_locked_out(conn: sqlite3.Connection, username: str) -> bool:
         )
         return True
     return not locked_until <= now_utc()
+
+
+def lock_minutes(conn: sqlite3.Connection, username: str) -> int | None:
+    """Minutes, rounded up, until the lock on the counter key *username* ends; None if none."""
+    if not is_locked_out(conn, username):
+        return None
+    row = conn.execute(
+        "SELECT locked_until FROM login_failures WHERE username = ?", (username,)
+    ).fetchone()
+    locked_until = parse_iso_strict_utc(row["locked_until"]) if row else None
+    # A time that cannot be read stays locked (see `is_locked_out`): say the longest lock.
+    if locked_until is None:
+        return _LOCK_RULES[0][1]
+    return max(1, math.ceil((locked_until - now_utc()).total_seconds() / 60))
 
 
 def _update_failure_row(
@@ -716,8 +743,8 @@ def prune_stale_failures(conn: sqlite3.Connection) -> int:
 
 
 def admin_unlock(conn: sqlite3.Connection, username: str) -> bool:
-    """Clear the login (from every IP and known browser) and re-auth failure counters and locks
-    for *username*.
+    """Clear the login (from every IP and known browser), re-auth and code failure counters and
+    locks for *username*.
 
     The count that slows its login attempts goes with them.
 
@@ -734,6 +761,7 @@ def admin_unlock(conn: sqlite3.Connection, username: str) -> bool:
     keys = [
         *_user_login_keys(conn, username, devices=True),
         reauth_key(username),
+        code_key(username),
         login_account_key(username),
     ]
     cur = conn.executemany(
@@ -746,7 +774,7 @@ def admin_unlock(conn: sqlite3.Connection, username: str) -> bool:
 class UnlockResult(NamedTuple):
     """Outcome of `admin_unlock_with_audit`."""
 
-    #: A login or re-auth lock was in force (not merely a failure count).
+    #: A login, re-auth or code lock was in force (not merely a failure count).
     was_locked: bool
     #: Any failure record existed and was deleted.
     cleared: bool
@@ -772,7 +800,11 @@ def admin_unlock_with_audit(
         conn.execute("BEGIN IMMEDIATE")
         was_locked = any(
             is_locked_out(conn, key)
-            for key in [*_user_login_keys(conn, target_username), reauth_key(target_username)]
+            for key in [
+                *_user_login_keys(conn, target_username),
+                reauth_key(target_username),
+                code_key(target_username),
+            ]
         )
         cleared = admin_unlock(conn, target_username)
         from mediaman.shared.audit import security_event_or_raise
