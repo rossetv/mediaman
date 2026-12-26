@@ -32,5 +32,22 @@ def device_label(user_agent: str) -> str | None:
     return f"{browser} on {system}" if system else browser
 
 
+_WORDS = {
+    "iPhone": "iPhone",
+    "iPad": "iPad",
+    "macOS": "Mac",
+    "Android": "phone",
+    "Windows": "computer",
+    "ChromeOS": "computer",
+    "Linux": "computer",
+}
+
+
+def device_word(user_agent: str) -> str:
+    """What to call the device in a sentence: ``iPhone``, ``iPad``, ``Mac``, ``phone``,
+    ``computer``, or ``device`` when the User-Agent does not say."""
+    return _WORDS.get(_first(_SYSTEMS, user_agent) or "", "device")
+
+
 def _first(names: tuple[tuple[str, tuple[str, ...]], ...], user_agent: str) -> str | None:
     return next((name for name, marks in names if any(m in user_agent for m in marks)), None)
