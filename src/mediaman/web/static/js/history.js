@@ -88,7 +88,13 @@
     'user.deleted': 'deleted the user', 'user.role_changed': 'changed a role:',
     'user.email_updated': 'changed an email address', 'user.unlocked': 'unlocked a user',
     'password.changed': 'changed a password', 'password.force_changed': 'changed a password',
-    'reauth.granted': 'entered their password again', 'reauth.failed': 'failed to confirm a password',
+    'reauth.granted': 'confirmed it was them', 'reauth.failed': 'failed to confirm it was them',
+    'reauth.passkey': 'confirmed with a passkey', 'login.code_failed': 'entered a wrong sign-in code',
+    'passkey.added': 'added a passkey', 'passkey.removed': 'removed a passkey',
+    'two_step.on': 'turned on two-step sign-in', 'two_step.off': 'turned off two-step sign-in',
+    'codes.made': 'made new recovery codes', 'user.sign_in_reset': 'reset someone’s sign-in',
+    'mcp.window_opened': 'opened ten minutes to connect a Claude', 'mcp.connected': 'connected a Claude',
+    'mcp.refused': 'had a Claude refused',
     'session.revoke_one': 'signed out a device', 'session.revoke_all': 'ended all sessions',
     'settings.write': 'changed settings', 'scan.triggered': 'started a scan',
     'scan.cleared': 'cleared the leaving list', 'library.sync': 'synced the library',
@@ -379,7 +385,7 @@
       } else if (item.is_security) {
         var event = item.action.slice(4);
         var deed = DEEDS[event];
-        out.kind = /^(login|logout|session|password|reauth)/.test(event) ? 'sign' : 'people';
+        out.kind = /^(login|logout|session|password|reauth|passkey|two_step|codes|mcp\.(window|connected|refused))/.test(event) ? 'sign' : 'people';
         out.icon = out.kind === 'sign' ? 'i-user' : /^(user|subscriber)/.test(event) ? 'i-users'
           : /^newsletter/.test(event) ? 'i-envelope' : /^(scan|library)/.test(event) ? 'i-rotate-right'
             : /^plex/.test(event) ? 'i-plug' : 'i-gear';

@@ -36,6 +36,35 @@ class TestSecurityFilter:
             assert item["action"].startswith("sec:")
             assert item["is_security"] is True
 
+    def test_the_sign_ins_and_people_filters_hold_what_guards_an_account(
+        self, app_factory, authed_client, conn
+    ):
+        app = app_factory(history_router, conn=conn)
+        client = authed_client(app, conn)
+        sign_ins = {
+            "login.code_failed",
+            "reauth.passkey",
+            "passkey.added",
+            "passkey.removed",
+            "two_step.on",
+            "two_step.off",
+            "codes.made",
+            "mcp.window_opened",
+            "mcp.connected",
+            "mcp.refused",
+        }
+        for event in sign_ins | {"user.sign_in_reset"}:
+            security_event(conn, event=event, actor="admin")
+
+        def listed(group: str) -> dict[str, str]:
+            items = client.get(f"/api/history?action={group}").json()["items"]
+            return {i["action"].removeprefix("sec:"): i["line_title"] for i in items}
+
+        assert set(listed("sign_ins")) == sign_ins
+        assert set(listed("people")) == {"user.sign_in_reset"}
+        # each has words of its own, not its code name
+        assert not [e for e, words in (listed("sign_ins") | listed("people")).items() if e in words]
+
     def test_default_history_includes_security_rows(self, app_factory, authed_client, conn):
         """The unfiltered /api/history must surface security rows too —
         an operator paging through history shouldn't have to know about
