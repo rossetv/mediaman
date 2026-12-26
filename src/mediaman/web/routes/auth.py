@@ -41,6 +41,7 @@ from mediaman.domain.auth.second_step import (
     CodeCheck,
     Step,
     begin_step,
+    claim_passkey_step,
     end_step,
     read_step,
     use_code,
@@ -64,13 +65,11 @@ from mediaman.domain.auth.sign_in_policy import (
 from mediaman.domain.setup.progress import read_progress
 from mediaman.domain.tv.cast.tickets import get_ticket_store
 from mediaman.platform.db import get_db
-from mediaman.platform.db.connection import write_transaction
 from mediaman.platform.rate_limit import (
     RateLimiter,
     get_client_ip,
 )
 from mediaman.shared.audit import security_event
-from mediaman.shared.time import now_utc
 from mediaman.web.cookies import (
     clear_session_cookie,
     clear_step_cookie,
@@ -682,24 +681,6 @@ class _PasskeySignIn(BaseModel):
     next: str = Field(default="", max_length=2048)
 
 
-def _claim_passkey_step(
-    conn: sqlite3.Connection, step_hash: str, username: str
-) -> tuple[bool, str] | None:
-    """End *username*'s passkey step of *step_hash* and return its remember and next.
-
-    None when it is over, used up or another person's. By the hash, because the step's cookie
-    is not sent to ``/api``.
-    """
-    with write_transaction(conn):
-        row = conn.execute(
-            "DELETE FROM sign_in_steps WHERE token_hash = ? AND kind = 'passkey'"
-            " AND expires_at > ? AND user_id = (SELECT id FROM admin_users WHERE username = ?)"
-            " RETURNING remember, next",
-            (step_hash, now_utc().isoformat(), username),
-        ).fetchone()
-    return None if row is None else (bool(row["remember"]), row["next"])
-
-
 @router.post("/api/auth/passkey")
 def passkey_sign_in(request: Request, body: _PasskeySignIn) -> Response:
     """Sign in with a passkey. The password's locks do not count here."""
@@ -715,7 +696,7 @@ def passkey_sign_in(request: Request, body: _PasskeySignIn) -> Response:
         return respond_err("passkey_failed")
     remember, next_page = body.remember, body.next
     if checked.context is not None:
-        claimed = _claim_passkey_step(conn, checked.context, checked.username)
+        claimed = claim_passkey_step(conn, checked.context, checked.username)
         if claimed is None or after_password(conn, checked.username) != "passkey":
             return respond_err("step_over", status=409)
         remember, next_page = claimed

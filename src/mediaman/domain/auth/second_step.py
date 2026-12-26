@@ -480,3 +480,21 @@ def end_step(conn: sqlite3.Connection, token: str) -> bool:
             (hash_token(token), now_utc().isoformat()),
         ).rowcount
     return ended == 1
+
+
+def claim_passkey_step(
+    conn: sqlite3.Connection, step_hash: str, username: str
+) -> tuple[bool, str] | None:
+    """End *username*'s passkey step of *step_hash* and return its remember and next.
+
+    None when it is over, used up or another person's. By the hash, because the step's cookie
+    is not sent to ``/api``.
+    """
+    with write_transaction(conn):
+        row = conn.execute(
+            "DELETE FROM sign_in_steps WHERE token_hash = ? AND kind = 'passkey'"
+            " AND expires_at > ? AND user_id = (SELECT id FROM admin_users WHERE username = ?)"
+            " RETURNING remember, next",
+            (step_hash, now_utc().isoformat(), username),
+        ).fetchone()
+    return None if row is None else (bool(row["remember"]), row["next"])

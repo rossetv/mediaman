@@ -9,10 +9,12 @@ from datetime import UTC
 import pytest
 
 from mediaman.domain.auth import second_step
+from mediaman.domain.auth._token_hashing import hash_token
 from mediaman.domain.auth.login_lockout import admin_unlock, login_ip_key, record_success
 from mediaman.domain.auth.password_hash import change_password, create_user, delete_user
 from mediaman.domain.auth.second_step import (
     begin_step,
+    claim_passkey_step,
     codes_left,
     codes_to_save,
     confirm_two_step,
@@ -355,6 +357,14 @@ class TestSteps:
 
         assert read_step(conn, token) is None
         assert not end_step(conn, token)
+
+    def test_a_passkey_step_is_claimed_by_its_own_person_only(self, conn):
+        create_user(conn, "amy", "pass", enforce_policy=False)
+        token = begin_step(conn, "bob", "passkey", remember=True, next_path="/library")
+
+        assert claim_passkey_step(conn, hash_token(token), "amy") is None
+        assert claim_passkey_step(conn, hash_token(token), "bob") == (True, "/library")
+        assert claim_passkey_step(conn, hash_token(token), "bob") is None
 
     def test_a_changed_password_ends_it(self, conn):
         token = begin_step(conn, "bob", "code", remember=False, next_path="")
