@@ -45,13 +45,11 @@
  *
  * A write is never sent twice. One asked for while mediaman is known not to answer
  * is sent once it does, or rejects as above, unsent; so it does when more than two
- * minutes have passed since ``options.pressed`` (else since the call). Held writes to
- * one address go in the order asked for, each once the one before is answered, has
- * failed or has been out for 25 s. One whose
- * answer was lost rejects as above, and says that it may have gone through.
- * ``options.keepalive`` sends it at once, to outlive the page. ``options.onSend`` is
- * called as a request goes out: until then an abort leaves it unsent. A write has no
- * time limit but the caller's.
+ * minutes have passed since the call. Held writes to one address go in the order
+ * asked for, each once the one before is answered, has failed or has been out for
+ * 25 s. One whose answer was lost rejects as above, and says that it may have gone
+ * through. ``options.keepalive`` sends it at once, to outlive the page. A write has
+ * no time limit but the caller's.
  *
  * A write refused with a 403 that says reauth_required, and that no MM.reauth.run wraps,
  * opens "Confirm it’s you" (core/reauth.js) and is sent again once confirmed; given up, it
@@ -308,7 +306,7 @@
     var renewed = false;
     var out = null; // called as a held write goes out
     var goes = null; // resolves where the page goes and a held write must go now
-    var pressed = options.pressed || Date.now();
+    var pressed = Date.now();
     function refused() {
       return unanswered(MM.reach.words().title + (isWrite ? '. Nothing was sent.' : '. Try again in a moment.'));
     }
@@ -316,7 +314,6 @@
     function send() {
       if (options.signal && options.signal.aborted) return Promise.reject(aborted());
       if (isWrite && Date.now() - pressed > HELD_MS) return Promise.reject(tooOld());
-      if (options.onSend) options.onSend();
       if (out) out();
       return exchange(endpoint, Object.assign({}, fetchOpts), options.signal, limit, !isWrite && !atOnce && !renewed).then(function (got) {
         if (got === RENEW) {
@@ -430,8 +427,7 @@
     return sent.catch(function (err) {
       if (!reauth.refused(err)) throw err;
       return reauth.confirm().then(function () {
-        // Confirming is a press of its own: the first one's age is not this one's.
-        return send(method, endpoint, body, Object.assign({}, options, { pressed: undefined }));
+        return send(method, endpoint, body, options);
       });
     });
   }
