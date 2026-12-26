@@ -114,5 +114,15 @@ def test_codes_left_unsaved_are_not_counted_as_the_persons() -> None:
     }
 
 
+def test_the_codes_row_goes_by_what_the_server_says_was_saved() -> None:
+    assert _out()["codesRow"] == [
+        "Codes not saved",
+        "8 codes left",
+        "No codes left",
+        "No codes left",
+    ]
+    assert _out()["unread"] == ["Codes not saved", "8 codes left"]
+
+
 def test_the_two_views_opened_by_their_address_alone_give_way_to_security() -> None:
     assert _out()["byAddress"] == ["profile/security", "profile/security"]

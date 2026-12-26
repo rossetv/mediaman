@@ -210,6 +210,7 @@ def security(
             ],
             "site": None if site is None else site.rp_id,
             "codes_left": codes_left(conn, username),
+            "codes_saved": codes_saved(conn, username),
             "two_step": two_step_on(conn, username),
             "role": get_user_role(conn, username),
         }

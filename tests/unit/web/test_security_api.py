@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from mediaman.domain.auth._token_hashing import hash_token
 from mediaman.domain.auth.password_hash import create_user
 from mediaman.domain.auth.reauth import grant_recent_reauth
-from mediaman.domain.auth.second_step import totp_code
+from mediaman.domain.auth.second_step import totp_code, use_code
 from mediaman.domain.auth.session_store import create_session, validate_session
 from mediaman.domain.tv.cast.tickets import get_ticket_store
 from mediaman.shared.time import now_utc
@@ -216,9 +216,15 @@ def test_a_viewer_turns_two_step_on_saves_the_codes_and_turns_it_off(app, conn, 
     confirmed, _ = _turn_on(client)
 
     assert len(confirmed["codes"]) == 8
+    assert client.get("/api/account/security").json()["codes_saved"] is False
     assert client.post("/api/account/recovery-codes/saved").status_code == 200
     state = client.get("/api/account/security").json()
     assert (state["two_step"], state["codes_left"], state["role"]) == (True, 8, "viewer")
+    assert state["codes_saved"] is True
+    for code in confirmed["codes"]:
+        assert use_code(conn, "bob", code).ok
+    state = client.get("/api/account/security").json()
+    assert (state["codes_left"], state["codes_saved"]) == (0, True)
     assert client.delete("/api/account/two-step").status_code == 200
     assert client.get("/api/account/security").json()["codes_left"] == 0
 

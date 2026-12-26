@@ -17,7 +17,6 @@
   var TWO_VIEW = 'profile/security/two-step';
   var CODES_VIEW = 'profile/security/codes';
   var COPIED_MS = 1600;
-  var UNSAVED = 'mm.codes.unsaved.';
   var UNREACHED = 'Couldn’t reach mediaman. Check your connection and try again.';
   var WRONG_CODE = 'That code isn’t right, or it has run out. Type the one your app shows now.';
   var NOT_ADDED = 'No passkey was added.';
@@ -98,17 +97,6 @@
     var sending = false;
     var boxes = MM.codes.boxes(codeRoot, { onFull: confirmCode });
 
-    /* Codes made and not yet said to be saved: the server counts them all the same. */
-    function unsaved(on) {
-      var key = UNSAVED + username;
-      try {
-        if (on === undefined) return !!window.localStorage.getItem(key);
-        if (on) window.localStorage.setItem(key, '1');
-        else window.localStorage.removeItem(key);
-      } catch (e) { /* storage blocked: the count stands */ }
-      return false;
-    }
-
     /* -- what is on show -- */
 
     function rowValue() {
@@ -145,7 +133,8 @@
 
       var left = data.codes_left;
       byId('sec-codes').hidden = admin ? !(site || data.two_step || left > 0) : !data.two_step;
-      var lost = unsaved();
+      // Codes made and never said to be saved are counted all the same.
+      var lost = left > 0 && !data.codes_saved;
       byId('sec-codes-left').textContent = lost ? 'Codes not saved'
         : !left ? 'No codes left' : left === 1 ? '1 code left' : left + ' codes left';
       byId('sec-codes-why').textContent = lost ? 'Make new ones, and save them this time.'
@@ -277,7 +266,6 @@
       }).then(function (made) {
         done();
         if (view === VIEW) naming = made.passkey.public_id;
-        if (made.next === 'codes') unsaved(true);
         load();
       }, function (err) {
         done();
@@ -361,8 +349,6 @@
         var done = hold(tog);
         MM.reauth.run(function () { return MM.api.delete(TWO_STEP); }, { what: 'turn off two-step' }).then(function () {
           done();
-          // The recovery codes went with it.
-          unsaved(false);
           load();
         }, function (err) {
           done();
@@ -419,7 +405,6 @@
       }, { what: 'turn on two-step' }).then(function (answer) {
         done();
         sending = false;
-        unsaved(true);
         if (data) data.two_step = true;
         if (view !== TWO_VIEW) {
           UIFeedback.toast(LEFT_UNSAVED, { variant: 'info' });
@@ -494,7 +479,7 @@
         var done = busy(fresh, 'Making…', true);
         MM.reauth.run(function () { return MM.api.post(CODES); }, { what: 'make new recovery codes' }).then(function (answer) {
           done();
-          unsaved(true);
+          data.codes_saved = false;
           load();
           if (view !== VIEW) {
             UIFeedback.toast(LEFT_UNSAVED, { variant: 'info' });
@@ -536,7 +521,7 @@
       var done = busy(codesDone, 'Saving…');
       MM.reauth.run(function () { return MM.api.post(CODES + '/saved'); }, { what: shown.what }).then(function () {
         done();
-        unsaved(false);
+        data.codes_saved = true;
         shown = null;
         render();
         load();

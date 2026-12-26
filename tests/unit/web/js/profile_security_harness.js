@@ -14,8 +14,8 @@ const KEYS = [
   { public_id: 'mac', name: 'Mac', added: '2026-12-12T08:00:00+00:00', last_used: '2026-12-11T09:00:00+00:00', this_device: false, can_remove: true },
   { public_id: 'phone', name: '<b>Amy</b>', added: '2026-11-14T08:00:00+00:00', last_used: null, this_device: true, can_remove: false },
 ];
-const ADMIN = { passkeys: KEYS, site: 'media.example.com', codes_left: 8, two_step: false, role: 'admin' };
-const VIEWER = { passkeys: [], site: 'media.example.com', codes_left: 0, two_step: false, role: 'viewer' };
+const ADMIN = { passkeys: KEYS, site: 'media.example.com', codes_left: 8, codes_saved: true, two_step: false, role: 'admin' };
+const VIEWER = { passkeys: [], site: 'media.example.com', codes_left: 0, codes_saved: false, two_step: false, role: 'viewer' };
 
 // The pane as the template and its macros give it, with the server answering from `answers`.
 async function pane(data, opts = {}) {
@@ -202,8 +202,21 @@ async function scenarios() {
   }
   out.refused = coded;
 
-  const stored = {};
-  p = await pane(ADMIN, { stored, answers: { 'POST /api/account/recovery-codes': { codes: ['AAAA-BBBB'] } } });
+  out.codesRow = [];
+  for (const [codes_left, codes_saved] of [[8, false], [8, true], [0, false], [0, true]]) {
+    p = await pane({ ...ADMIN, codes_left, codes_saved });
+    out.codesRow.push(p.text('sec-codes-left'));
+  }
+
+  const MAKE = 'POST /api/account/recovery-codes';
+  let saved = true;
+  p = await pane(ADMIN, {
+    answers: {
+      'GET /api/account/security': () => ({ ...ADMIN, codes_saved: saved }),
+      [MAKE]: () => { saved = false; return { codes: ['AAAA-BBBB'] }; },
+      [MAKE + '/saved']: () => { saved = true; return { ok: true }; },
+    },
+  });
   await p.press(p.at('account-new-codes'));
   await p.view('profile/security/codes');
   await p.view('profile/security');
@@ -214,6 +227,23 @@ async function scenarios() {
   await p.press(p.at('sec-codes-done'));
   await p.view('profile/security');
   out.kept = { left: p.text('sec-codes-left'), toasts: p.out.toasts, backs: p.out.backs, calls: p.out.calls.slice(-1) };
+
+  // The row is right even where mediaman can't be reached to be asked again.
+  let reads = 0;
+  p = await pane(ADMIN, {
+    answers: {
+      'GET /api/account/security': () => ((reads += 1) > 2 ? { error: 'offline' } : ADMIN),
+      [MAKE]: { codes: ['AAAA-BBBB'] },
+    },
+  });
+  out.unread = [];
+  for (const done of [false, true]) {
+    await p.press(p.at('account-new-codes'));
+    await p.view('profile/security/codes');
+    if (done) await p.press(p.at('sec-codes-done'));
+    await p.view('profile/security');
+    out.unread.push(p.text('sec-codes-left'));
+  }
 
   p = await pane(ADMIN);
   await p.view('profile/security/codes');
