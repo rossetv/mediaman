@@ -1,30 +1,92 @@
 {% extends "base.html" %}
 {% from "_components.html" import icon %}
-{# Nothing else is open to the person until this is done: no remote or Play on. #}
+{% import "_passkey.html" as pk %}
+{# Every page past this one is closed to the person until they finish it: no remote or Play on. #}
 {% set signed_out_page = true %}
+{% set making = step in ("make", "make-again") %}
 
-{% block title %}Make a passkey · mediaman{% endblock %}
+{% block title %}{{ {"make": "Make your passkey", "make-again": "Make a new passkey", "codes": "Save your recovery codes"}[step] }} · mediaman{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="/static/css/_password.css?v={{ asset_v('css/_password.css') }}">
+{# Not deferred: both must have run before the first paint. #}
+<script src="/static/js/fade-in.js?v={{ asset_v('js/fade-in.js') }}"></script>
+<script src="/static/js/passkey-here.js?v={{ asset_v('js/passkey-here.js') }}"></script>
+{% endblock %}
+
+{% macro eyebrow(text) -%}
+<div class="fpc-eyebrow">{{ icon("i-lock", "fpc-eyebrow-icon") }}{{ text }}</div>
+{%- endmacro %}
+
+{% macro busy_button(label, busy, id) -%}
+<button class="login-btn" type="button" id="{{ id }}"><span class="btn-label">{{ label }}</span><span class="btn-busy" aria-hidden="true"><span class="btn-spinner"></span>{{ busy }}</span></button>
+{%- endmacro %}
 
 {% block content %}
 <div class="login-page">
-  <div class="login-card" id="make-passkey" data-step="{{ step }}" data-next="{{ next }}" data-codes-left="{{ codes_left }}">
-    <div class="login-brand">{{ icon("i-wordmark", "wordmark") }}</div>
-    <p>Signed in as <strong>{{ username }}</strong>.</p>
+  <div class="login-card fpc-card" id="mkp" data-step="{{ step }}" data-next="{{ next }}" data-username="{{ username }}">
+    <div class="login-brand"><a href="/" aria-label="mediaman">{{ icon("i-wordmark", "wordmark") }}</a></div>
 
-    {% if step == "codes" %}
-    <h1>Save your recovery codes</h1>
-    <button type="button" class="login-btn" id="codes-saved">I have saved them</button>
-    {% elif not at_site %}
-    <p>Passkeys for mediaman are made at
-      {% if site %}<a href="{{ site.origin }}/make-passkey">{{ site.rp_id }}</a>. Open it there.{% else %}an https address, and none is set.{% endif %}</p>
-    {% else %}
-    <h1>{{ "Make a new passkey" if step == "make-again" else "Make a passkey" }}</h1>
-    <button type="button" class="login-btn" id="make">Make a passkey</button>
+    {% if making %}
+    <section data-screen="make">
+      {% if step == "make-again" %}
+      {{ eyebrow("Passkey needed") }}
+      <h1 class="fpc-title">Make a new passkey</h1>
+      <p class="fpc-subtitle">Your recovery code worked, and is now used up{% if codes_left %}: {{ codes_left }} {{ "is" if codes_left == 1 else "are" }} left{% else %}, and it was your last{% endif %}. Make a new passkey to go on. Signed in as <strong>{{ username }}</strong>.</p>
+      {% else %}
+      {{ eyebrow("Step 1 of 3") }}
+      <h1 class="fpc-title">Make your passkey</h1>
+      <p class="fpc-subtitle">Admins can delete titles and manage people, so from now on a password alone won’t open your account. This takes about a minute. Signed in as <strong>{{ username }}</strong>.</p>
+      {% endif %}
+      <div class="pk-explain">{{ icon("i-passkey") }}<span><b>A passkey is your face, fingerprint or security key instead of a password.</b> Nobody can guess it or trick you out of it.</span></div>
+
+      {# Where there is no button, the empty stack keeps the line as far from the note as under one. #}
+      {% if at_site %}
+      <div class="only-no-passkeys">{{ pk.line("This browser can’t make a passkey. Sign in to mediaman in another browser, or on your phone.", "ours") }}<div class="pk-stack"></div></div>
+      <div class="only-passkeys">
+        {{ pk.line("", "ours", id="mkp-said", hidden=true) }}
+        <div class="pk-stack">{{ busy_button("Make a passkey", "Making your passkey…", "mkp-make") }}</div>
+        <p class="pk-why">Face ID, Touch ID, Windows Hello or a security key.</p>
+      </div>
+      {% elif site %}
+      {% set elsewhere %}Passkeys for mediaman are made at <a href="{{ site.origin }}{{ next }}" data-next-link><strong><u>{{ site.rp_id }}</u></strong></a>. Open it there.{% endset %}
+      {{ pk.line(elsewhere, "ours") }}<div class="pk-stack"></div>
+      {% else %}
+      {{ pk.line("Passkeys need mediaman to have an https address. Sign out and in again to go on.", "ours") }}<div class="pk-stack"></div>
+      {% endif %}
+      <p class="security-note">This page stays until you have one.<br><a href="#" data-signout>Sign out</a> if you’d prefer to come back later.</p>
+    </section>
     {% endif %}
 
-    <form method="post" action="/api/auth/logout">
-      <button type="submit" class="btn btn--secondary">Sign out</button>
-    </form>
+    <section data-screen="codes"{% if making %} hidden{% endif %}>
+      {{ eyebrow("Step 2 of 3") }}
+      <h1 class="fpc-title" tabindex="-1">Save your recovery codes</h1>
+      <p class="fpc-subtitle">If you lose your passkey, one of these and your password let you back in. Each works once.</p>
+      {{ pk.recovery_codes("mkp-codes") }}
+      <label class="login-keep" style="margin-bottom:12px"><input type="checkbox" id="mkp-saved" disabled><span>I’ve saved them somewhere safe</span></label>
+      {{ pk.line("", "ours", id="mkp-codes-said", hidden=true) }}
+      <div class="pk-stack">
+        <button class="login-btn" type="button" id="mkp-continue" disabled><span class="btn-label">Continue</span><span class="btn-busy" aria-hidden="true"><span class="btn-spinner"></span>Saving…</span></button>
+      </div>
+      <p class="security-note"><a href="#" data-signout>Sign out</a> if you’d prefer to come back later.</p>
+    </section>
+
+    {% if step == "make" %}
+    <section data-screen="second" hidden>
+      {{ eyebrow("Step 3 of 3") }}
+      <h1 class="fpc-title" tabindex="-1">Add a second passkey</h1>
+      <p class="fpc-subtitle">Put one on another device or a security key. Then losing this one won’t lock you out.</p>
+      <ul class="pk-list"><li class="dev"><span class="dev-ico">{{ icon("i-passkey") }}</span><div class="me-txt"><div class="me-lbl" id="mkp-name"></div><div class="me-sub">Made just now</div></div>{{ icon("i-circle-check", "pk-ok") }}</li></ul>
+      {{ pk.line("", "ours", id="mkp-second-said", hidden=true) }}
+      <div class="pk-stack">
+        {{ busy_button("Add another passkey", "Making your passkey…", "mkp-again") }}
+        <button class="btn btn--ghost" type="button" id="mkp-open">Not now, open mediaman</button>
+      </div>
+      <p class="security-note">You can add one any time in Profile → Security.</p>
+    </section>
+    {% endif %}
   </div>
 </div>
+<script src="/static/js/passkey-parts.js?v={{ asset_v('js/passkey-parts.js') }}" defer></script>
+<script src="/static/js/make-passkey.js?v={{ asset_v('js/make-passkey.js') }}" defer></script>
 {% endblock %}
