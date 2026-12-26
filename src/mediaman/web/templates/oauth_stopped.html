@@ -14,11 +14,11 @@
     <div class="pk-stop" style="margin-top:18px">{{ icon("i-lock") }}</div>
     <h1 class="err-title">Stopped. Nothing was connected.</h1>
     {% if why == "over" %}
-    <p class="err-msg">The ten minutes for connecting a Claude are over, or one was connected already.</p>
+    <p class="err-msg" style="margin-bottom:12px">The ten minutes for connecting a Claude are over, or one was connected already.</p>
     {% else %}
     <p class="err-msg" style="margin-bottom:12px">This link asks to connect a Claude to your account, but you haven’t started that in your Profile.</p>
-    <p class="err-msg">If somebody sent it to you, close it: it could have let their Claude in as you.</p>
     {% endif %}
+    <p class="err-msg">If somebody sent it to you, close it: it could have let their Claude in as you.</p>
     <div class="err-actions"><a class="btn btn--primary btn--lg" href="/">Open mediaman</a></div>
     <p class="security-note">{{ "To try again, go to" if why == "over" else "Was it you? Go to" }} <a href="/?you=profile">Profile → Connect Claude</a>{{ "." if why == "over" else ", then try again." }}</p>
   </div>

@@ -415,6 +415,8 @@ class TestAskedToStop:
                 store.stop_window(conn, user_id)
         page = bob.get("/oauth/consent", params={"req": _req(secret_key, client_id)})
         assert (page.status_code, page.context["why"]) == (403, why)
+        # Somebody else's link reads either way, so both warn of it.
+        assert "If somebody sent it to you, close it" in page.text
 
     def test_another_persons_ten_minutes_keep_the_warning(
         self, app, conn, viewer, client_id, secret_key
