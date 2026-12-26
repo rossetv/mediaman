@@ -613,6 +613,8 @@
       var later = next.length - season.length;
       out.push({ key: 'next', label: 'Next', words: called(season, many) + (later ? ' and ' + later + ' more' : ''), right: '' });
     }
+    // Nobody can watch them until that is mended, so no time is promised.
+    if (over && over.filing) for (var n = 0; n < out.length; n++) out[n].right = '';
     return out;
   };
 
