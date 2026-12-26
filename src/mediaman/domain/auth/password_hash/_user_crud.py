@@ -242,6 +242,14 @@ def get_user_role(conn: sqlite3.Connection, username: str) -> str | None:
     return role
 
 
+def get_password_hash(conn: sqlite3.Connection, username: str) -> str | None:
+    """Return *username*'s stored password hash, or ``None`` for an unknown user."""
+    row = conn.execute(
+        "SELECT password_hash FROM admin_users WHERE username = ?", (username,)
+    ).fetchone()
+    return None if row is None else str(row["password_hash"])
+
+
 def is_last_admin(conn: sqlite3.Connection, username: str) -> bool:
     """True when *username* is an admin and no other admin exists."""
     row = conn.execute(

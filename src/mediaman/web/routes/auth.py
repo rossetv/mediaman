@@ -25,6 +25,7 @@ from mediaman.domain.auth.passkeys import check as check_passkey
 from mediaman.domain.auth.password_hash import (
     account_name,
     authenticate,
+    get_password_hash,
     get_user_role,
     set_must_change_password,
     user_must_change_password,
@@ -322,6 +323,8 @@ def login_submit(
     remember = remember and keep_signed_in(conn) != "off"
     device = known_device(request, conn, username)
     slowed: list[bool] = []
+    # Read before the check: a password replaced from here on ends the sign-in.
+    password_hash = get_password_hash(conn, username)
     if not authenticate(
         conn,
         username,
@@ -347,6 +350,7 @@ def login_submit(
             remember=remember,
             next_page=next_page,
             answer=_redirect,
+            password_hash=password_hash,
         )
     previous = read_step_token(request)
     if previous:
@@ -354,6 +358,10 @@ def login_submit(
     step = begin_step(
         conn, username, kind, remember=remember, next_path=safe_return_path(next_page) or ""
     )
+    # Once stored, a step ends with its password; one replaced before that is asked about here.
+    if get_password_hash(conn, username) != password_hash:
+        end_step(conn, step)
+        return _step_over()
     response = _redirect("/login/step")
     set_step_cookie(response, step)
     return response
@@ -372,10 +380,12 @@ def _sign_in(
     next_page: str,
     answer: Callable[[str], Response],
     passkey_id: int | None = None,
+    password_hash: str | None = None,
 ) -> Response:
     """Make the session of a sign-in whose last proof was right: every way in ends here.
 
     *answer* builds the response that carries the cookie, given where the person goes.
+    *password_hash* is what the password was checked against; a passkey sign-in has none.
     """
     conn = get_db()
     client_ip = get_client_ip(request)
@@ -410,8 +420,10 @@ def _sign_in(
         # Ended meanwhile: the sign-in stands on its own proof and takes nothing from it.
         same, replaced_user, touched = False, None, None
         token = make()
-    # The role or the passkey may have gone since the proof was judged.
-    if not _still_holds(conn, username, by=by, stage=stage, passkey_id=passkey_id):
+    # The role, the passkey or the password may have gone since the proof was judged.
+    if not _still_holds(
+        conn, username, by=by, stage=stage, passkey_id=passkey_id, password_hash=password_hash
+    ):
         destroy_session(conn, token, ip=client_ip)
         return respond_err("step_over", status=409) if by == "passkey" else _step_over()
     # A proof just given is a fresh one, so a sensitive action needs no second prompt.
@@ -459,10 +471,13 @@ def _still_holds(
     by: Literal["password", "code", "recovery", "passkey"],
     stage: str,
     passkey_id: int | None,
+    password_hash: str | None,
 ) -> bool:
     """Whether what a session just stored was judged on still holds, as `still_holds` and the
     proof given say."""
     if not still_holds(conn, username, passkey_id=passkey_id):
+        return False
+    if by != "passkey" and get_password_hash(conn, username) != password_hash:
         return False
     if by in ("password", "code") and after_password(conn, username) not in ("open", by):
         return False
@@ -602,6 +617,9 @@ def _finish_step(
     request: Request, token: str, step: Step, *, by: Literal["code", "recovery"]
 ) -> Response:
     conn = get_db()
+    # Read while the step is stored: a replaced password ends it, so the claim below then fails
+    # or this is the hash the step was begun with.
+    password_hash = get_password_hash(conn, step.username)
     # Claimed before the session is made: two requests at once give one.
     if not end_step(conn, token):
         return _step_over()
@@ -612,6 +630,7 @@ def _finish_step(
         remember=step.remember and keep_signed_in(conn) != "off",
         next_page=step.next,
         answer=_redirect,
+        password_hash=password_hash,
     )
 
 

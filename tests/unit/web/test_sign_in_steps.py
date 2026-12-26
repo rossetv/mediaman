@@ -13,7 +13,12 @@ from fastapi.testclient import TestClient
 import mediaman.web
 from mediaman.domain.auth.login_lockout import code_key
 from mediaman.domain.auth.passkeys import register, register_options
-from mediaman.domain.auth.password_hash import create_user, set_user_role
+from mediaman.domain.auth.password_hash import (
+    change_password,
+    create_user,
+    reset_password,
+    set_user_role,
+)
 from mediaman.domain.auth.second_step import (
     confirm_two_step,
     end_step,
@@ -435,3 +440,76 @@ def test_an_admins_step_away_from_the_web_address_links_to_it(conn, app, address
     assert ('id="step-pk"' in page) is button
     assert (f'href="{_SITE}/login?next=/history"' in page) is not button
     assert "Use a recovery code" in page
+
+
+_NEW_PASSWORD = "another horse battery 2"
+
+
+def _change(conn) -> None:
+    assert change_password(conn, "bob", _PASSWORD, _NEW_PASSWORD)
+
+
+def _reset(conn) -> None:
+    assert reset_password(conn, "bob", _NEW_PASSWORD, audit_actor="amy")
+
+
+def _just_before(monkeypatch, name: str, act) -> None:
+    """Run *act* on the account as the sign-in route is about to call its *name*."""
+    real = getattr(auth, name)
+
+    def acted_first(*args, **kwargs):
+        act(get_db())
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(auth, name, acted_first)
+
+
+@pytest.mark.parametrize("act", [_change, _reset])
+def test_a_password_replaced_as_it_signs_in_opens_nothing(conn, client, monkeypatch, act):
+    _site(conn)
+    _person(conn, "bob", "viewer")
+    _just_before(monkeypatch, "create_session", act)
+
+    resp = _sign_in(client, "bob")
+
+    assert resp.headers["location"] == "/login?again=1"
+    assert HOST_SESSION_COOKIE not in resp.cookies
+    assert _sessions(conn) == []
+    assert _ticket_methods(conn) == []
+
+
+@pytest.mark.parametrize("act", [_change, _reset])
+@pytest.mark.parametrize("role", ["viewer", "admin"])
+def test_a_password_replaced_before_the_second_step_starts_none(
+    conn, client, monkeypatch, secret_key, role, act
+):
+    _site(conn)
+    _person(conn, "bob", role)
+    if role == "viewer":
+        _two_step(conn, "bob", secret_key)
+    else:
+        _passkey(conn, "bob")
+    _just_before(monkeypatch, "begin_step", act)
+
+    resp = _sign_in(client, "bob")
+
+    assert resp.headers["location"] == "/login?again=1"
+    assert SECURE_STEP_COOKIE not in resp.cookies
+    assert _steps(conn) == 0
+
+
+@pytest.mark.parametrize("act", [_change, _reset])
+def test_a_password_replaced_as_the_second_step_finishes_opens_nothing(
+    conn, client, monkeypatch, secret_key, act
+):
+    _site(conn)
+    _person(conn, "bob", "viewer")
+    _code, codes = _two_step(conn, "bob", secret_key)
+    _sign_in(client, "bob")
+    _just_before(monkeypatch, "create_session", act)
+
+    resp = client.post("/login/recovery", data={"code": codes[0]})
+
+    assert resp.headers["location"] == "/login?again=1"
+    assert HOST_SESSION_COOKIE not in resp.cookies
+    assert _sessions(conn) == []
