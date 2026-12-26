@@ -168,6 +168,25 @@ const scenarios = {
     return { said: said.length, sent: p.sent.filter((c) => c.method === 'POST').pop().url, then: p.toasts.map((t) => t.message) };
   },
 
+  // Two titles' new rules are given to them: what each confirmation sends.
+  async givenTogether() {
+    const p = await page({ [SAVE]: answer({ profiles: [rules(7), rules(20, { kind: 'movie', name: 'Comet' }), rules(21, { kind: 'movie', name: 'Juniper' })] }),
+      'POST /api/watch/manage/tmdb-movie-1/profile': { ok: true }, 'POST /api/watch/manage/tmdb-movie-2/profile': { ok: true } });
+    const runs = [];
+    p.ctx.MM.reauth.run = (fn) => {
+      const before = p.saves().length;
+      const out = fn();
+      runs.push(p.saves().length - before);
+      return out;
+    };
+    [['Comet', 1], ['Juniper', 2]].forEach(([name, n]) => {
+      const id = p.F.addProfile({ kind: 'movie', name, max_quality: 'WEBDL-1080p', _title: { ref: 'tmdb-movie-' + n, name } });
+      p.F.profile(id).max_quality = 'Bluray-1080p';
+    });
+    await p.F.save();
+    return runs;
+  },
+
   async cancelled() {
     const p = await page();
     p.ctx.MM.reauth.run = () => Promise.reject(Object.assign(new Error('Cancelled'), { error: 'reauth_cancelled', status: 0 }));

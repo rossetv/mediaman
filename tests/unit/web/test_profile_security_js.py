@@ -53,6 +53,7 @@ def test_a_viewer_with_nothing_is_offered_a_passkey_and_two_step() -> None:
         "hub": "Password only",
         "list": True,
         "add": "Add a passkey",
+        "addHidden": False,
         "two": False,
         "codes": True,
     }

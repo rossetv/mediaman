@@ -8,6 +8,18 @@ const { Node, makeDocument, click, fire, settle } = require('./fake_dom.js');
 
 Node.prototype.removeChild = function (c) { c.remove(); return c; };
 Node.prototype.scrollIntoView = function () {};
+// As a browser does: what is off the page takes no focus, and the focus goes to nothing with what had it.
+const takeFocus = Node.prototype.focus;
+Node.prototype.focus = function () {
+  if (this.ownerDocument.documentElement.contains(this)) takeFocus.call(this);
+};
+const takeOut = Node.prototype.remove;
+Node.prototype.remove = function () {
+  const owner = this.ownerDocument;
+  const had = owner.activeElement && this.contains(owner.activeElement);
+  takeOut.call(this);
+  if (had) owner.activeElement = owner.body;
+};
 Node.prototype.replaceChildren = function (...cs) { this.textContent = ''; this.append(...cs); };
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
@@ -262,6 +274,17 @@ const scenarios = {
       out[typed ? 'typed' : 'cancelled'] = { deletes: p.writes().filter((c) => c[0] === DEL('4401')).map((c) => c[1]), toasts: p.toasts(), focus: p.focus() };
     }
     return out;
+  },
+  /* A film's keep, turned down at "Confirm it's you". */
+  async keepGivenUp() {
+    const p = film();
+    p.replies['POST /api/media/501/keep'] = [[403, { ok: false, error: 'reauth_required', reauth_required: true }]];
+    await p.press(p.row('keep'));
+    await p.press(p.row('pick-30', p.sheet()));
+    // The sheet is gone by the time a person presses anything.
+    await p.wait(400);
+    await p.press(p.password().querySelectorAll('button')[0]);
+    return { asked: p.writes().map((c) => c[0]).filter((u) => u.startsWith('POST /api/media/')), open: !!p.sheet(), focus: p.focus() };
   },
   async playing() {
     const out = {};

@@ -18,7 +18,7 @@ from mediaman.platform.db import get_db
 from mediaman.shared.deleted_media import fetch_deleted_media
 from mediaman.web.history_text import redact_text, scrub_control
 from mediaman.web.mcp.caller import current_caller
-from mediaman.web.mcp.outside_text import as_name
+from mediaman.web.mcp.outside_text import MAX_NAME, as_name
 from mediaman.web.mcp.registry import DEFAULT_PAGE_SIZE, ok, page_of, plural, refusal, tool
 from mediaman.web.mcp.tools import _shared
 from mediaman.web.repository import history as repo
@@ -312,9 +312,12 @@ def _history_line(
             "parts": len(entry.parts),
         }
     elif isinstance(entry, Outcome):
+        # The title gives way, or the cut to a name's length takes the words after it.
+        room = MAX_NAME - len(entry.before) - len(entry.after) - 2
+        title = entry.title if len(entry.title) <= room else f"{entry.title[: room - 1].rstrip()}…"
         line = {
             "type": "event",
-            "what": f"{entry.before} {entry.title} {entry.after}".strip(),
+            "what": f"{entry.before} {title} {entry.after}".strip(),
             "title": entry.title,
             "when": entry.created_at,
         }

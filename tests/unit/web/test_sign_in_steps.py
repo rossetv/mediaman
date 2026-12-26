@@ -144,6 +144,8 @@ def test_an_admin_with_a_passkey_gets_no_session_from_a_password(conn, client):
     assert HOST_SESSION_COOKIE not in resp.cookies
     assert _sessions(conn) == []
     assert _ticket_methods(conn) == []
+    rows = conn.execute("SELECT action, actor FROM audit_log").fetchall()
+    assert [(r["action"], r["actor"]) for r in rows] == [("sec:login.second_step", "amy")]
     assert client.get("/login/step").json()["kind"] == "passkey"
     assert client.get("/login/step?by=recovery").json()["kind"] == "recovery"
 

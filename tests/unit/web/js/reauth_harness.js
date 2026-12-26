@@ -231,6 +231,22 @@ const scenarios = {
     out.unnamed = (await ask()).querySelector('.reauth-desc').textContent;
     return out;
   },
+  // the saved address's name against the page's: at another one no passkey is asked of the device
+  async address() {
+    const out = {};
+    for (const [method, host] of [['passkey', 'box.lan'], ['either', 'box.lan'], ['passkey', 'media.example.com']]) {
+      due = { ...PASSKEY, method, publicKey: { challenge: 'x', rpId: 'media.example.com' } };
+      ctx.location = { hostname: host };
+      sheets.length = 0;
+      const sheet = await ask({ what: 'delete bob' });
+      out[method + '@' + host] = {
+        desc: sheet.querySelector('.reauth-desc').textContent,
+        buttons: tags(sheet, 'BUTTON').map((b) => b.textContent),
+        asked: sheets.length,
+      };
+    }
+    return out;
+  },
   // the sheet the dialog asks for by itself, and one asked for by the button, each refused at once or later
   async refusals() {
     due = PASSKEY;

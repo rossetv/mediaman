@@ -8,6 +8,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from mediaman.domain.auth.middleware import resolve_cached_session
+from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.auth.return_path import safe_return_path
 from mediaman.domain.auth.session_store import stage_of
 from mediaman.platform.db import get_db
@@ -41,14 +42,18 @@ _PREFIXES = ("/login/", "/api/auth/passkey/", "/static/")
 
 
 def _enrolling(request: Request, token: str) -> bool:
-    """Whether *token* is a valid session that still has a passkey to make."""
+    """Whether *token* is a valid session that still has a passkey to make.
+
+    One made a viewer since has none to make; the viewer guard holds them to a viewer's pages.
+    """
     try:
         conn = get_db()
     except RuntimeError:
         return False
-    if resolve_cached_session(request, conn, token) is None:
+    username = resolve_cached_session(request, conn, token)
+    if username is None:
         return False
-    return stage_of(conn, token) == "enrol"
+    return stage_of(conn, token) == "enrol" and get_user_role(conn, username) != "viewer"
 
 
 def _target(request: Request) -> str:

@@ -217,3 +217,13 @@ def test_every_change_a_viewer_may_make_has_been_judged_to_reach_nobody_else():
     writing = {(method, path) for method, path in _VIEWER_ROUTES if method not in _READS}
 
     assert writing - _A_PERSONS_OWN == set()
+
+
+def test_a_change_to_an_address_no_route_serves_asks_nothing_and_is_not_found(app, admin):
+    app.router.middleware_stack = app.router.app  # the real router again
+
+    nowhere = admin.post("/api/nothing-here", headers=_ORIGIN)
+    served = admin.post("/api/media/1/unprotect", headers=_ORIGIN)
+
+    assert (nowhere.status_code, nowhere.json()) == (404, {"detail": "Not Found"})
+    assert served.status_code == 403

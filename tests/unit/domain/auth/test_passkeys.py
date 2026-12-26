@@ -12,6 +12,8 @@ from webauthn.helpers import bytes_to_base64url
 from mediaman.domain.auth import passkeys
 from mediaman.domain.auth.password_hash import create_user
 from mediaman.domain.auth.reauth import grant_recent_reauth
+from mediaman.domain.auth.second_step import codes_left as codes_left_for
+from mediaman.domain.auth.second_step import make_codes
 from mediaman.domain.auth.session_store import create_session, set_session_passkey
 from mediaman.platform.db import init_db
 from mediaman.shared.time import now_utc
@@ -294,6 +296,32 @@ def test_an_admin_keeps_the_last_passkey_and_a_viewer_need_not(conn):
     assert _remove(conn, "amy", 0) == "last"
     assert _remove(conn, "bob", 0) == "removed"
     assert len(passkeys.list_for(conn, "amy")) == 1
+
+
+@pytest.mark.parametrize(
+    ("role", "two_step", "codes_left"),
+    [("viewer", False, 0), ("viewer", True, 8), ("admin", False, 8)],
+)
+def test_recovery_codes_go_only_with_a_viewer_s_last_way_to_use_them(
+    conn, role, two_step, codes_left
+):
+    conn.execute("UPDATE admin_users SET role = ? WHERE username = 'bob'", (role,))
+    conn.commit()
+    # An admin keeps a passkey, so theirs is the second of two.
+    for _ in range(2 if role == "admin" else 1):
+        _enrol(conn, "bob")
+    make_codes(conn, "bob", "0123456789abcdef" * 4)
+    if two_step:
+        conn.execute(
+            "UPDATE sign_in_security SET totp_on_at = '2026'"
+            " WHERE user_id = (SELECT id FROM admin_users WHERE username = 'bob')"
+        )
+        conn.commit()
+
+    assert _remove(conn, "bob", 0) == "removed"
+
+    shown = conn.execute("SELECT COUNT(codes_shown) FROM sign_in_security").fetchone()[0]
+    assert (codes_left_for(conn, "bob"), shown) == (codes_left, int(codes_left > 0))
 
 
 def test_an_admin_keeps_one_passkey_for_the_site_among_old_ones(conn):

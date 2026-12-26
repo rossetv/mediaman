@@ -37,12 +37,12 @@ function page(hash, answers, yes = true, owned = Promise.resolve({ tvs: [] }), o
   const sent = [];
   const asked = [];
   const opened = [];
-  // The first call about a link's code: answered at once, leaving the code typed in, unless a
+  // The first call about a link's code: not answered, at once, leaving the code typed in, unless a
   // scenario says how, so that the naming scenarios start from one press.
   const open = (body) => {
     opened.push(body.code);
     const next = opens.shift();
-    if (!next) return { then: (ok) => ok({}) };
+    if (!next) return { then: (ok, no) => no({ error: 'http_500' }) };
     if (next.then) return next;
     return next.error ? Promise.reject(next) : Promise.resolve(next);
   };
@@ -109,12 +109,14 @@ const scenarios = {
   async slowLink() {
     const [wait, land] = deferred();
     const p = linked([], [wait]);
-    const before = [p.agreeOff(), p.boxes()];
-    await p.press('pair-form', 'submit');
+    const before = [p.shown(), p.go()];
+    await p.number('47');
+    before.push(p.go());
+    await p.press('pair-match-form', 'submit');
     const early = p.sent.length;
     land(ASK);
     await settle();
-    return { before, early, shown: p.shown(), opened: p.opened, sent: p.sent };
+    return { before, early, go: p.go(), left: p.$('pair-match').value, waits: p.waits(), opened: p.opened };
   },
   async link() {
     const [wait, land] = deferred();

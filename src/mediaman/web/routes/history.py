@@ -169,6 +169,7 @@ _WAIT_LABELS = (
 SECURITY_EVENT_LABELS = {
     "login.success": "Signed in",
     "login.failed": "Sign-in failed",
+    "login.second_step": "Password accepted, second step asked",
     "logout": "Signed out",
     "user.created": "User created",
     "user.deleted": "User deleted",

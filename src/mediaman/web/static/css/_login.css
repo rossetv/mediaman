@@ -8,7 +8,7 @@
   place-items: center;
   padding: 40px 20px;
   position: relative;
-  overflow: hidden;
+  overflow: clip;
   color-scheme: dark;
 }
 .login-page::before {

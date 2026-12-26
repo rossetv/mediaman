@@ -140,3 +140,8 @@ def test_new_rules_a_title_did_not_get_are_said_and_the_next_try_gives_it_those(
     assert got["bar"][:2] == ["Not saved", "Still starting."]
     assert got["sets"] == ["new-1", "20"]
     assert got["given"] == [20, 20] and got["dirty"] is False
+
+
+def test_the_titles_given_new_rules_are_confirmed_all_at_once() -> None:
+    # One send for the rules, then one with both titles in it.
+    assert _run("givenTogether") == [1, 2]

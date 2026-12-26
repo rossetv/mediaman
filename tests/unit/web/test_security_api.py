@@ -225,7 +225,7 @@ def test_a_viewer_turns_two_step_on_saves_the_codes_and_turns_it_off(app, conn, 
     for code in confirmed["codes"]:
         assert use_code(conn, "bob", code).ok
     state = client.get("/api/account/security").json()
-    assert (state["codes_left"], state["codes_saved"]) == (0, True)
+    assert (state["codes_left"], state["codes_saved"]) == (0, False)
     assert client.delete("/api/account/two-step").status_code == 200
     assert client.get("/api/account/security").json()["codes_left"] == 0
 

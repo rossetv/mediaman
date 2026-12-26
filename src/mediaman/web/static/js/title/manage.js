@@ -318,7 +318,7 @@
             return [k[0], k[1], typeof k[0] === 'number' && k[0] ? 'Until ' + MM.dom.day(Date.now() + k[0] * DAY_MS) : ''];
           }), chosen, function (value, b) {
             if (mine().keeping !== undefined) return;
-            saving = saveKeep(alone, value, b);
+            saving = saveKeep(alone, value, b, opener);
           }));
           if (alone === null && isShow()) {
             var kept = heldSeasons().filter(function (s) { return s.keep; });
@@ -335,7 +335,8 @@
     return { value: !is ? 0 : forever(is) ? 'forever' : null, label: is };
   }
 
-  function saveKeep(number, value, b) {
+  /* *from*: what opened the sheet. */
+  function saveKeep(number, value, b, from) {
     var me = mine();
     var title = T.page.data().title;
     var asks = isShow() && number === null && value === 0;
@@ -354,8 +355,15 @@
       me.keeping = undefined;
       if (asks && out.ok) leave();
       sheet.render();
+      if (!out.ok && !asks) backToKeep(from);
       return out;
     });
+  }
+
+  /* The confirmation had the focus from a choice that has gone with its sheet. */
+  function backToKeep(from) {
+    var row = MM.dom.qa('[data-opens="keep"]').filter(function (n) { return n.getClientRects().length; })[0];
+    admin.giveBack(from && document.documentElement.contains(from) ? from : row || from);
   }
 
   /* ── Files ── */

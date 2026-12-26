@@ -241,12 +241,15 @@ def window_just_over(conn: sqlite3.Connection, user_id: int) -> bool:
 
 
 def stop_window(conn: sqlite3.Connection, user_id: int) -> None:
-    """End the user's ten minutes, with any approval Claude has not yet collected."""
+    """End the user's ten minutes, with any approval Claude has not yet collected.
+
+    A connection they already made stays, and `window_state` goes on naming it.
+    """
     with conn:
         # The row is kept, with no end to show, so that a late arrival is told the time is over.
         conn.execute(
             "UPDATE claude_windows SET used_at = COALESCE(used_at, MIN(expires_at, ?)),"
-            " expires_at = '', connection_public_id = NULL WHERE user_id = ?",
+            " expires_at = '' WHERE user_id = ?",
             (_iso(_now()), user_id),
         )
         conn.execute("DELETE FROM oauth_codes WHERE user_id = ? AND used = 0", (user_id,))

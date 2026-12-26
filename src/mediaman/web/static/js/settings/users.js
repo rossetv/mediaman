@@ -563,10 +563,11 @@
         var btn = m.btn;
         if (isBusy(btn) || role === (isAdmin(user) ? 'admin' : 'viewer')) return;
         holdFocus(btn);
-        if (role !== 'admin' || !user.claudes) { changeRole(user, m, role); return; }
+        if (role !== 'admin') { changeRole(user, m, role); return; }
         window.UIFeedback.confirm({
           title: 'Make ' + user.username + ' an admin?',
-          body: 'They are signed out, and their Claude is disconnected. They can connect it again in Profile.',
+          body: user.claudes ? 'They are signed out, and their Claude is disconnected. They can connect it again in Profile.'
+            : 'They are signed out and sign in again.',
           confirmLabel: 'Make admin',
         }).then(function (ok) {
           if (ok) changeRole(user, m, role);

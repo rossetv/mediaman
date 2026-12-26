@@ -2346,7 +2346,7 @@
         if (layer && drill === k) patchHeavy(layer, k);
       }
       var shown = found.map(function (f) { return { id: f.id, number: f.season, bytes: f.bytes }; });
-      watch.admin.postDelete(ids[0], ids.slice(1).map(String), shown, seasons > 0).then(function (data) {
+      watch.admin.postDelete(ids[0], ids.slice(1).map(String), shown, seasons > 0, false, item.title).then(function (data) {
         leave();
         core.sayDeleted(item.title, data);
       }, function (err) {

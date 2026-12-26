@@ -440,4 +440,18 @@ def remove(
         conn.execute(
             "UPDATE admin_sessions SET passkey_id = NULL WHERE passkey_id = ?", (gone["id"],)
         )
+        # A viewer left with no passkey and no two-step has nothing a recovery code stands for.
+        bare = (
+            "user_id = (SELECT u.id FROM admin_users AS u WHERE u.username = ?"
+            " AND u.role = 'viewer'"
+            " AND NOT EXISTS (SELECT 1 FROM passkeys AS p WHERE p.user_id = u.id)"
+            " AND NOT EXISTS (SELECT 1 FROM sign_in_security AS s WHERE s.user_id = u.id"
+            " AND s.totp_on_at IS NOT NULL))"
+        )
+        conn.execute(f"DELETE FROM recovery_codes WHERE {bare}", (username,))
+        conn.execute(
+            "UPDATE sign_in_security SET codes_salt = NULL, codes_saved_at = NULL,"
+            f" codes_shown = NULL WHERE {bare}",
+            (username,),
+        )
     return "removed"

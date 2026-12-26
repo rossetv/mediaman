@@ -553,22 +553,25 @@ def test_the_password_dialog_for_a_delete_names_the_delete() -> None:
     assert _run("deleteWords") == {"what": "delete bob"}
 
 
+_LOSES_CLAUDE = (
+    "They are signed out, and their Claude is disconnected. They can connect it again in Profile."
+)
+
+
 @pytest.mark.parametrize(
-    ("claudes", "answer", "asked", "sent"),
-    [(1, True, 1, 1), (1, False, 1, 0), (0, True, 0, 1)],
+    ("claudes", "answer", "sent", "body"),
+    [
+        (1, True, 1, _LOSES_CLAUDE),
+        (1, False, 0, _LOSES_CLAUDE),
+        (0, True, 1, "They are signed out and sign in again."),
+    ],
     ids=["said-yes", "said-no", "no-claude"],
 )
-def test_a_viewer_with_a_claude_is_asked_about_before_being_made_an_admin(
-    claudes: int, answer: bool, asked: int, sent: int
+def test_a_viewer_is_asked_about_before_being_made_an_admin(
+    claudes: int, answer: bool, sent: int, body: str
 ) -> None:
     out = _run("makeAdmin")[f"{claudes}-{str(answer).lower()}"]
-    assert [a[0] for a in out["asked"]] == ["Make bob an admin?"] * asked
-    for _title, body, label in out["asked"]:
-        assert body == (
-            "They are signed out, and their Claude is disconnected."
-            " They can connect it again in Profile."
-        )
-        assert label == "Make admin"
+    assert out["asked"] == [["Make bob an admin?", body, "Make admin"]]
     assert out["sent"] == [["/api/users/2/role", {"role": "admin"}]] * sent
     assert out["pill"] == ("Admin" if sent else "Viewer")
 

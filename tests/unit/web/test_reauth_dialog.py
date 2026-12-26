@@ -95,6 +95,22 @@ def test_each_proof_has_its_words_and_buttons_and_only_an_admins_passkey_is_said
     assert out["unnamed"] == "Enter your password to go on."
 
 
+def test_at_another_address_the_dialog_names_the_one_where_the_passkey_works() -> None:
+    out = _run("address")
+    assert out["passkey@box.lan"] == {
+        "desc": "Your passkey works at media.example.com. Open mediaman there to delete bob.",
+        "buttons": ["Close"],
+        "asked": 0,
+    }
+    assert out["either@box.lan"] == {
+        "desc": "Enter your password to delete bob. Your passkey works at media.example.com.",
+        "buttons": ["Cancel", "Confirm"],
+        "asked": 0,
+    }
+    assert out["passkey@media.example.com"]["buttons"] == ["Cancel", "Use passkey"]
+    assert out["passkey@media.example.com"]["asked"] == 1
+
+
 def test_a_sheet_refused_at_once_that_no_press_asked_for_says_nothing() -> None:
     again = "Not confirmed. Try again."
     assert _run("refusals") == {"atOnce": "", "later": again, "pressed": again}
