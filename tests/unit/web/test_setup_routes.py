@@ -236,7 +236,8 @@ def test_the_first_account_is_an_admin_signed_in_with_a_long_reauth(client, conn
     assert resp.status_code == 200
     assert get_user_role(conn, "amy") == "admin"
     assert any(h.startswith(HOST_SESSION_COOKIE) for h in resp.headers.get_list("set-cookie"))
-    ticket = conn.execute("SELECT granted_at, expires_at FROM reauth_tickets").fetchone()
+    ticket = conn.execute("SELECT method, granted_at, expires_at FROM reauth_tickets").fetchone()
+    assert ticket["method"] == "setup"
     granted = datetime.fromisoformat(ticket["granted_at"])
     assert datetime.fromisoformat(ticket["expires_at"]) - granted == timedelta(seconds=1800)
     audit = conn.execute(

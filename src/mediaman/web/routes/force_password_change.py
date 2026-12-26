@@ -23,6 +23,7 @@ from mediaman.domain.auth.middleware import LANDING_PATH, resolve_page_session
 from mediaman.domain.auth.password_hash import change_password
 from mediaman.domain.auth.password_hash._change_password import change_lock, is_same_password
 from mediaman.domain.auth.password_policy import password_issues, policy_summary
+from mediaman.domain.auth.reauth import carry_passkey_ticket, read_passkey_ticket
 from mediaman.domain.auth.return_path import safe_return_path
 from mediaman.domain.auth.session_store import Carried, carried
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
@@ -218,7 +219,9 @@ def force_change_submit(
         return refuse(refusal)
 
     # Read first: the change ends this session with the others.
-    kept = carried(conn, read_session_token(request))
+    old_token = read_session_token(request)
+    kept = carried(conn, old_token)
+    ticket = read_passkey_ticket(conn, old_token, username)
     try:
         new_token = _rotate_and_reissue(
             conn, username, old_password, new_password, client_ip, request, kept
@@ -235,6 +238,7 @@ def force_change_submit(
             return refuse(_Refusal(lock_words(lock), "old_password"))
         return refuse(_Refusal("Current password is incorrect.", "old_password"))
 
+    carry_passkey_ticket(conn, new_token, ticket)
     response = RedirectResponse(safe_return_path(next_page) or LANDING_PATH, status_code=302)
     cookie_ends = kept.ends_at if kept.remember else None
     set_session_cookie(response, new_token, secure=is_request_secure(), ends_at=cookie_ends)

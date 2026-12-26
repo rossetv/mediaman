@@ -517,3 +517,112 @@ class TestGrantedWindow:
         grant_recent_reauth(conn, token, "alice", window_seconds=1800)
         freezer.tick(timedelta(seconds=120))
         assert has_recent_reauth(conn, token, "alice", max_age_seconds=60) is False
+
+
+_DAY = 24 * 60 * 60
+_METHODS = ("password", "passkey", "setup")
+
+
+def _address(conn, url: str) -> None:
+    conn.execute(
+        "INSERT OR REPLACE INTO settings (key, value, encrypted, updated_at)"
+        " VALUES ('base_url', ?, 0, '2026-01-01')",
+        (url,),
+    )
+    conn.commit()
+
+
+def _passkey(conn) -> None:
+    conn.execute(
+        "INSERT INTO passkeys (public_id, user_id, credential_id, public_key, rp_id, name,"
+        " created_at) SELECT 'p', id, x'01', x'00', 'media.example.com', 'iPhone', '2026-01-01'"
+        " FROM admin_users WHERE username = 'alice'"
+    )
+    conn.commit()
+
+
+def _role(conn, role: str) -> None:
+    conn.execute("UPDATE admin_users SET role = ? WHERE username = 'alice'", (role,))
+    conn.commit()
+
+
+class TestProofByMethod:
+    """What counts is the method `proof_needed` asks for, for as long as that method counts."""
+
+    @pytest.fixture(autouse=True)
+    def _default_window(self, monkeypatch):
+        monkeypatch.delenv("MEDIAMAN_REAUTH_WINDOW_SECONDS", raising=False)
+
+    @pytest.mark.parametrize(
+        ("role", "site", "passkey", "counts"),
+        [
+            ("admin", True, True, {"passkey"}),
+            ("viewer", True, True, {"password", "passkey"}),
+            ("admin", False, True, {"password", "setup"}),
+            ("viewer", True, False, {"password", "setup"}),
+            ("admin", True, False, {"setup", "passkey"}),
+        ],
+        ids=["passkey", "either", "password_no_site", "password_viewer", "make"],
+    )
+    def test_only_the_methods_asked_for_count(self, conn, role, site, passkey, counts):
+        _role(conn, role)
+        if site:
+            _address(conn, "https://media.example.com")
+        if passkey:
+            _passkey(conn)
+        for method in _METHODS:
+            grant_recent_reauth(conn, method, "alice", method=method)
+
+        assert {m for m in _METHODS if has_recent_reauth(conn, m, "alice")} == counts
+
+    def test_an_admin_s_passkey_counts_for_a_day(self, conn, freezer):
+        _address(conn, "https://media.example.com")
+        _passkey(conn)
+        grant_recent_reauth(conn, "t", "alice", method="passkey")
+
+        freezer.tick(timedelta(seconds=_DAY - 60))
+        assert has_recent_reauth(conn, "t", "alice") is True
+        assert reauth_seconds_left(conn, "t", "alice") == 60
+        freezer.tick(timedelta(seconds=120))
+        assert has_recent_reauth(conn, "t", "alice") is False
+        assert reauth_seconds_left(conn, "t", "alice") == 0
+
+    def test_a_viewer_s_passkey_counts_for_five_minutes(self, conn, freezer):
+        _role(conn, "viewer")
+        _address(conn, "https://media.example.com")
+        _passkey(conn)
+        grant_recent_reauth(conn, "t", "alice", method="passkey")
+
+        assert reauth_seconds_left(conn, "t", "alice") == 300
+        freezer.tick(timedelta(seconds=301))
+        assert has_recent_reauth(conn, "t", "alice") is False
+
+    @pytest.mark.parametrize(("method", "counts"), [("passkey", True), ("password", False)])
+    def test_only_a_passkey_already_given_can_put_the_address_right(
+        self, conn, freezer, method, counts
+    ):
+        _address(conn, "https://media.example.com")
+        _passkey(conn)
+        grant_recent_reauth(conn, "t", "alice", method=method)
+        _address(conn, "https://wrong.example.com")
+
+        assert has_recent_reauth(conn, "t", "alice") is counts
+        freezer.tick(timedelta(seconds=_DAY + 60))
+        assert has_recent_reauth(conn, "t", "alice") is False
+
+    def test_a_viewer_s_password_is_worth_nothing_once_they_are_an_admin_with_a_passkey(self, conn):
+        _role(conn, "viewer")
+        _address(conn, "https://media.example.com")
+        _passkey(conn)
+        grant_recent_reauth(conn, "t", "alice")
+        assert has_recent_reauth(conn, "t", "alice") is True
+
+        _role(conn, "admin")
+        assert has_recent_reauth(conn, "t", "alice") is False
+
+    def test_another_sign_in_of_the_same_person_has_no_ticket(self, conn):
+        _address(conn, "https://media.example.com")
+        _passkey(conn)
+        grant_recent_reauth(conn, "one", "alice", method="passkey")
+
+        assert has_recent_reauth(conn, "two", "alice") is False

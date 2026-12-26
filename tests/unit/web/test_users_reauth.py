@@ -10,21 +10,31 @@ Covers the high-impact paths:
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 import pytest
 from fastapi.testclient import TestClient
 
+from mediaman.domain.auth._token_hashing import hash_token
 from mediaman.domain.auth.login_lockout import is_locked_out
 from mediaman.domain.auth.password_hash import create_user
 from mediaman.domain.auth.reauth import (
     REAUTH_LOCKOUT_PREFIX,
+    grant_recent_reauth,
     has_recent_reauth,
 )
 from mediaman.domain.auth.session_store import create_session
 from mediaman.web.cookies import HOST_SESSION_COOKIE
+from mediaman.web.routes.force_password_change import (
+    _FORCE_CHANGE_IP_LIMITER,
+    _FORCE_CHANGE_LIMITER,
+)
+from mediaman.web.routes.force_password_change import router as force_router
 from mediaman.web.routes.users import router as users_router
 from mediaman.web.routes.users.rate_limits import (
     _PASSWORD_CHANGE_LIMITER,
     _REAUTH_LIMITER,
+    _SESSIONS_REVOKE_LIMITER,
     _USER_CREATE_LIMITER,
     _USER_MGMT_LIMITER,
 )
@@ -252,3 +262,94 @@ class TestCreateUserAuditInTransaction:
         # audit row.
         row = conn.execute("SELECT id FROM admin_users WHERE username = 'ghostadmin'").fetchone()
         assert row is None
+
+
+_NEW = "Harbour-glass-27"
+
+
+def _change_password(client):
+    return client.post(
+        "/api/users/change-password",
+        json={"old_password": "password1234", "new_password": _NEW},
+    )
+
+
+def _force_change(client):
+    return client.post(
+        "/force-password-change",
+        data={"old_password": "password1234", "new_password": _NEW, "confirm_password": _NEW},
+        follow_redirects=False,
+    )
+
+
+def _revoke_others(client):
+    return client.post("/api/users/sessions/revoke-others")
+
+
+class TestReplacedSession:
+    """A session that replaces another takes over its passkey ticket, never a longer one."""
+
+    @pytest.fixture
+    def client(self, app_factory, authed_client, conn):
+        for limiter in (_SESSIONS_REVOKE_LIMITER, _FORCE_CHANGE_LIMITER, _FORCE_CHANGE_IP_LIMITER):
+            limiter.reset()
+        app = app_factory(users_router, force_router, conn=conn)
+        client = authed_client(app, conn)
+        client.headers.update({"origin": "http://testserver"})
+        conn.execute(
+            "INSERT INTO settings (key, value, encrypted, updated_at)"
+            " VALUES ('base_url', 'https://media.example.com', 0, '2026-01-01')"
+        )
+        conn.execute(
+            "INSERT INTO passkeys (public_id, user_id, credential_id, public_key, rp_id, name,"
+            " created_at) SELECT 'p', id, x'01', x'00', 'media.example.com', 'iPhone',"
+            " '2026-01-01' FROM admin_users"
+        )
+        conn.commit()
+        return client
+
+    def _ticket(self, conn, client, method: str) -> tuple[str, str]:
+        """A ticket given twenty hours ago, on the client's session."""
+        grant_recent_reauth(conn, client.cookies.get(HOST_SESSION_COOKIE), "admin", method=method)
+        now = datetime.now(UTC)
+        times = (
+            (now - timedelta(hours=20)).isoformat(),
+            (now + timedelta(hours=4)).isoformat(),
+        )
+        conn.execute("UPDATE reauth_tickets SET granted_at = ?, expires_at = ?", times)
+        conn.commit()
+        return times
+
+    @pytest.mark.parametrize("replace", [_change_password, _force_change, _revoke_others])
+    def test_a_passkey_ticket_goes_over_with_the_time_it_had(self, client, conn, replace):
+        times = self._ticket(conn, client, "passkey")
+        old = client.cookies.get(HOST_SESSION_COOKIE)
+
+        resp = replace(client)
+
+        assert resp.status_code in (200, 302)
+        new = resp.cookies[HOST_SESSION_COOKIE]
+        assert new != old
+        rows = conn.execute(
+            "SELECT session_token_hash, method, granted_at, expires_at FROM reauth_tickets"
+        ).fetchall()
+        assert [tuple(r) for r in rows] == [(hash_token(new), "passkey", *times)]
+
+    @pytest.mark.parametrize("replace", [_change_password, _force_change])
+    def test_a_password_ticket_does_not_go_over(self, client, conn, replace):
+        self._ticket(conn, client, "password")
+
+        assert replace(client).status_code in (200, 302)
+        assert conn.execute("SELECT COUNT(*) FROM reauth_tickets").fetchone()[0] == 0
+
+    @pytest.mark.parametrize("replace", [_change_password, _revoke_others])
+    def test_a_sign_in_still_making_its_passkey_stays_one(self, client, conn, replace):
+        self._ticket(conn, client, "passkey")
+        conn.execute("UPDATE admin_sessions SET stage = 'enrol', passkey_id = 7")
+        conn.commit()
+
+        resp = replace(client)
+
+        rows = conn.execute("SELECT stage, passkey_id FROM admin_sessions").fetchall()
+        assert [tuple(r) for r in rows] == [("enrol", 7)]
+        assert "max-age=86400" in resp.headers["set-cookie"].lower()

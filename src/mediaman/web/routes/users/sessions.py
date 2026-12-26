@@ -9,13 +9,18 @@ from starlette.responses import Response
 
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth.middleware import get_current_user
-from mediaman.domain.auth.reauth import revoke_all_reauth_for, revoke_reauth
+from mediaman.domain.auth.reauth import (
+    carry_passkey_ticket,
+    read_passkey_ticket,
+    revoke_all_reauth_for,
+    revoke_reauth,
+)
 from mediaman.domain.auth.session_store import (
+    carried,
     create_session,
     destroy_all_sessions_for,
     end_other_session,
     list_sessions_for,
-    remembered_until,
 )
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import get_client_ip
@@ -104,11 +109,12 @@ def api_revoke_other_sessions(
     if isinstance(reserved, Response):
         return reserved
     conn = get_db()
+    ticket = read_passkey_ticket(conn, session_token, username)
     # Drop reauth tickets for this user before destroying their sessions
     # so a thief who held a ticket cannot perform one last privileged
     # action between the destroy and the new-session create.
     revoke_all_reauth_for(conn, username)
-    ends = remembered_until(conn, session_token)
+    kept = carried(conn, session_token)
     # Counted before the delete: a session idle past its window but not yet swept was not signed in.
     ended = _others_signed_in(conn, username, session_token)
     destroy_all_sessions_for(conn, username)
@@ -122,9 +128,12 @@ def api_revoke_other_sessions(
         username,
         user_agent=request.headers.get("user-agent", ""),
         client_ip=client_ip,
-        remember=ends is not None,
-        ends_at=ends,
+        remember=kept.remember,
+        ends_at=kept.ends_at,
+        stage=kept.stage,
+        passkey_id=kept.passkey_id,
     )
+    carry_passkey_ticket(conn, new_token, ticket)
     carry_attempt(session_token, new_token)
 
     response = respond_ok(
@@ -133,7 +142,8 @@ def api_revoke_other_sessions(
             "message": "Other sessions revoked. You are now logged in with a fresh token.",
         }
     )
-    set_session_cookie(response, new_token, secure=is_request_secure(), ends_at=ends)
+    cookie_ends = kept.ends_at if kept.remember else None
+    set_session_cookie(response, new_token, secure=is_request_secure(), ends_at=cookie_ends)
     logger.info("session.revoke_all user=%s revoked=%d", _sanitise_log_field(username), ended)
     security_event(
         conn,

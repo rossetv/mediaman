@@ -249,7 +249,7 @@ def setup_account(request: Request, body: _AccountBody) -> Response:
         client_ip=client_ip,
         remember=remember,
     )
-    grant_recent_reauth(conn, token, username, window_seconds=SETUP_REAUTH_SECONDS)
+    grant_recent_reauth(conn, token, username, method="setup", window_seconds=SETUP_REAUTH_SECONDS)
     response = respond_ok({"username": username})
     set_session_cookie(
         response, token, secure=is_request_secure(), ends_at=remembered_until(conn, token)

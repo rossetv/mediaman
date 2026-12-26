@@ -1,12 +1,12 @@
-"""Password re-authentication helpers.
+"""Re-authentication helpers: the proof a session has given, by password or passkey.
 
 `grant_recent_reauth` / `has_recent_reauth` issue and check a
-short-lived, server-side "recent reauth" ticket bound to the caller's
-session token hash. Privilege-establishing endpoints (admin creation,
-sensitive settings, admin unlock, password change) call
-`has_recent_reauth` to demand that the caller has reauthenticated
-within the last ``REAUTH_WINDOW_SECONDS`` window. The ticket is keyed on
-the session's token-hash so:
+server-side "recent reauth" ticket bound to the caller's session token
+hash. Privilege-establishing endpoints (admin creation, sensitive
+settings, admin unlock, password change) call `has_recent_reauth` to
+demand proof that is recent enough. Which method counts, and for how
+long, follows `sign_in_policy.proof_needed`. The ticket is keyed on the
+session's token-hash so:
 
 * Routes that destroy or rotate a session call `revoke_reauth`
   or `revoke_all_reauth_for` so the ticket dies with the
@@ -25,12 +25,13 @@ password oracle against the reauth endpoint either — the same escalating
 5/10/15 thresholds that gate plain login also gate reauth, on a counter
 of its own.
 
-The 5-minute window is the default; it can be tuned via the
+A password counts for 5 minutes by default; it can be tuned via the
 ``MEDIAMAN_REAUTH_WINDOW_SECONDS`` environment variable for stricter
 deployments. The window is intentionally short — long enough to chain a
 "prompt for password, then perform the action" flow without a second
 prompt, short enough that a stolen session cookie observed once cannot be
-used hours later for privilege-establishing actions.
+used hours later for privilege-establishing actions. An admin's passkey
+counts for 24 hours on the sign-in that gave it.
 """
 
 from __future__ import annotations
@@ -39,6 +40,7 @@ import logging
 import os
 import sqlite3
 from datetime import datetime, timedelta
+from typing import Literal, NamedTuple
 
 import bcrypt
 
@@ -58,6 +60,12 @@ _DEFAULT_REAUTH_WINDOW_SECONDS = 300
 #: Longest window a single grant may ask for (first-run setup asks for this
 #: much). A configured default above it still wins.
 _MAX_GRANT_SECONDS = 1800
+
+#: How long a passkey's ticket lasts: a day.
+_PASSKEY_TICKET_SECONDS = 24 * 60 * 60
+
+#: What gave a ticket: the password, a passkey, or making the first account.
+Method = Literal["password", "passkey", "setup"]
 
 #: Environment override so paranoid deployments can shorten the window.
 _REAUTH_WINDOW_ENV = "MEDIAMAN_REAUTH_WINDOW_SECONDS"
@@ -86,8 +94,28 @@ def reauth_window_seconds() -> int:
     return value
 
 
-def _longest_window_seconds() -> int:
+def _longest_window_seconds(method: str) -> int:
+    if method == "passkey":
+        return _PASSKEY_TICKET_SECONDS
     return max(_MAX_GRANT_SECONDS, reauth_window_seconds())
+
+
+def _accepted_ages(conn: sqlite3.Connection, username: str) -> dict[str, int]:
+    """The methods that count for *username*, each with the oldest its ticket may be."""
+    # sign_in_policy reaches back to this module through password_hash.
+    from mediaman.domain.auth.sign_in_policy import proof_needed
+
+    proof = proof_needed(conn, username)
+    if proof == "passkey":
+        return {"passkey": _PASSKEY_TICKET_SECONDS}
+    if proof == "either":
+        window = reauth_window_seconds()
+        return {"password": window, "passkey": window}
+    longest = _longest_window_seconds("password")
+    if proof == "password":
+        return {"password": longest, "setup": longest}
+    # "make": a passkey already given still counts, so a wrong web address can be put right.
+    return {"setup": longest, "passkey": _PASSKEY_TICKET_SECONDS}
 
 
 def _now() -> datetime:
@@ -173,6 +201,7 @@ def grant_recent_reauth(
     session_token: str,
     username: str,
     *,
+    method: Method = "password",
     window_seconds: int | None = None,
 ) -> None:
     """Persist a "this session reauthenticated at T" marker.
@@ -194,23 +223,97 @@ def grant_recent_reauth(
     if not session_token or not username:
         return
     if window_seconds is None:
-        window_seconds = reauth_window_seconds()
-    window_seconds = max(0, min(window_seconds, _longest_window_seconds()))
+        window_seconds = _PASSKEY_TICKET_SECONDS if method == "passkey" else reauth_window_seconds()
+    window_seconds = max(0, min(window_seconds, _longest_window_seconds(method)))
     now = _now()
     expires = now + timedelta(seconds=window_seconds)
-    token_hash = _hash_token(session_token)
+    _store_ticket(conn, session_token, username, method, now.isoformat(), expires.isoformat())
+
+
+def _store_ticket(
+    conn: sqlite3.Connection,
+    session_token: str,
+    username: str,
+    method: str,
+    granted_at: str,
+    expires_at: str,
+) -> None:
     with conn:
         conn.execute(
             """
-            INSERT INTO reauth_tickets (session_token_hash, username, granted_at, expires_at)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO reauth_tickets
+                (session_token_hash, username, method, granted_at, expires_at)
+            VALUES (?, ?, ?, ?, ?)
             ON CONFLICT(session_token_hash) DO UPDATE SET
+                method = excluded.method,
                 granted_at = excluded.granted_at,
                 expires_at = excluded.expires_at,
                 username = excluded.username
             """,
-            (token_hash, username, now.isoformat(), expires.isoformat()),
+            (_hash_token(session_token), username, method, granted_at, expires_at),
         )
+
+
+class PasskeyTicket(NamedTuple):
+    """A passkey's ticket as it was stored, to hand on to a replacing session."""
+
+    username: str
+    granted_at: str
+    expires_at: str
+
+
+def read_passkey_ticket(
+    conn: sqlite3.Connection, session_token: str | None, username: str
+) -> PasskeyTicket | None:
+    """The passkey ticket of *session_token*, if any.
+
+    Read it before whatever ends that session, which takes the ticket with it.
+    """
+    row = conn.execute(
+        "SELECT granted_at, expires_at FROM reauth_tickets"
+        " WHERE session_token_hash = ? AND username = ? AND method = 'passkey'",
+        (_hash_token(session_token or ""), username),
+    ).fetchone()
+    return None if row is None else PasskeyTicket(username, row["granted_at"], row["expires_at"])
+
+
+def carry_passkey_ticket(
+    conn: sqlite3.Connection, new_token: str, ticket: PasskeyTicket | None
+) -> None:
+    """Give the session of *new_token* the ticket of the one it replaces, with both its times
+    unchanged, so it never has longer than the old one had.
+    """
+    if ticket is not None:
+        _store_ticket(
+            conn, new_token, ticket.username, "passkey", ticket.granted_at, ticket.expires_at
+        )
+
+
+def _accepted_until(
+    conn: sqlite3.Connection,
+    session_token: str | None,
+    username: str,
+    max_age_seconds: int | None = None,
+) -> datetime | None:
+    """When the ticket of *session_token* stops counting for *username*; None if it never did."""
+    if not session_token or not username:
+        return None
+    row = conn.execute(
+        "SELECT username, method, granted_at, expires_at FROM reauth_tickets"
+        " WHERE session_token_hash = ?",
+        (_hash_token(session_token),),
+    ).fetchone()
+    if row is None or row["username"] != username:
+        return None
+    age = _accepted_ages(conn, username).get(row["method"])
+    granted = parse_iso_strict_utc(row["granted_at"])
+    expires = parse_iso_strict_utc(row["expires_at"])
+    if age is None or granted is None or expires is None:
+        return None
+    if max_age_seconds is not None:
+        # A negative age means nothing: 0, "brand new", is the strictest there is.
+        age = max(0, min(max_age_seconds, age))
+    return min(expires, granted + timedelta(seconds=age))
 
 
 def has_recent_reauth(
@@ -220,66 +323,29 @@ def has_recent_reauth(
     *,
     max_age_seconds: int | None = None,
 ) -> bool:
-    """Return True when *session_token* holds a non-expired reauth ticket.
+    """Return True when *session_token* holds a reauth ticket that still counts.
 
     The ticket must:
 
     * Exist for the SHA-256 hash of *session_token*.
     * Belong to *username* (cross-session swap protection).
+    * Be of a method that `proof_needed` accepts for *username*.
     * Not be past the ``expires_at`` it was granted with, nor older than
-      the longest window a grant may have, whatever the row says.
+      that method may be, whatever the row says.
     * Not be older than ``max_age_seconds`` when a caller passes one, to
       demand a stricter window per call for especially destructive actions.
     """
-    if not session_token or not username:
-        return False
-    if max_age_seconds is None:
-        max_age_seconds = _longest_window_seconds()
-    # Clamp a negative per-call window to 0 — the strictest possible.
-    # A negative value is meaningless as an "age" and would otherwise make
-    # ``now - granted > timedelta(seconds=max_age_seconds)`` reject every
-    # ticket; clamping to 0 makes the intent ("require a brand-new ticket")
-    # explicit.
-    max_age_seconds = max(0, min(max_age_seconds, _longest_window_seconds()))
-    token_hash = _hash_token(session_token)
-    row = conn.execute(
-        "SELECT username, granted_at, expires_at FROM reauth_tickets WHERE session_token_hash = ?",
-        (token_hash,),
-    ).fetchone()
-    if row is None:
-        return False
-    if row["username"] != username:
-        return False
-    now = _now()
-    granted = parse_iso_strict_utc(row["granted_at"])
-    expires = parse_iso_strict_utc(row["expires_at"])
-    if granted is None or expires is None:
-        return False
-    # Honour both the stored expiry AND the per-call max_age clamp so a
-    # caller can demand a stricter window than the original grant.
-    if now > expires:
-        return False
-    return not now - granted > timedelta(seconds=max_age_seconds)
+    ends = _accepted_until(conn, session_token, username, max_age_seconds)
+    return ends is not None and _now() <= ends
 
 
 def reauth_seconds_left(conn: sqlite3.Connection, session_token: str | None, username: str) -> int:
     """Whole seconds `has_recent_reauth` goes on saying yes; 0 when it says no.
 
-    A hint of when to ask for the password, never a reason to skip the check itself.
+    A hint of when to ask for proof, never a reason to skip the check itself.
     """
-    if not session_token or not has_recent_reauth(conn, session_token, username):
-        return 0
-    row = conn.execute(
-        "SELECT granted_at, expires_at FROM reauth_tickets WHERE session_token_hash = ?",
-        (_hash_token(session_token),),
-    ).fetchone()
-    granted = parse_iso_strict_utc(row["granted_at"]) if row else None
-    expires = parse_iso_strict_utc(row["expires_at"]) if row else None
-    if granted is None or expires is None:
-        return 0
-    now = _now()
-    ends = min(expires, granted + timedelta(seconds=_longest_window_seconds()))
-    return max(0, int((ends - now).total_seconds()))
+    ends = _accepted_until(conn, session_token, username)
+    return 0 if ends is None else max(0, int((ends - _now()).total_seconds()))
 
 
 def revoke_reauth(conn: sqlite3.Connection, session_token: str) -> None:
