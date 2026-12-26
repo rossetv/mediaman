@@ -6,13 +6,17 @@ import re
 import tomllib
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).parents[2]
 
 
-def test_the_time_zone_database_is_declared_and_locked():
-    # zoneinfo needs it wherever the system has no zone files, as in a slim image.
+# zoneinfo needs tzdata wherever the system has no zone files, as in a slim image.
+# webauthn is imported only inside functions, so a start-up would not miss it.
+@pytest.mark.parametrize("package", ["tzdata", "webauthn"])
+def test_a_run_time_package_is_declared_and_locked(package):
     deps = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["dependencies"]
     lock = (ROOT / "requirements.lock").read_text()
 
-    assert any(re.match(r"tzdata\b", dep) for dep in deps)
-    assert re.search(r"^tzdata==\S+ \\\n\s+--hash=sha256:", lock, re.M)
+    assert any(re.match(rf"{package}\b", dep) for dep in deps)
+    assert re.search(rf"^{package}==\S+ \\\n\s+--hash=sha256:", lock, re.M)

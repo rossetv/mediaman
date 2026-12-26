@@ -55,6 +55,8 @@ dependencies = [
     "tzdata>=2026.6",
     # The Claude (MCP) connection.
     "mcp~=2.4.0",
+    # Passkeys (WebAuthn).
+    "webauthn~=3.1",
 ]
 
 [project.optional-dependencies]
@@ -91,6 +93,7 @@ mediaman = "mediaman.main:cli_main"
 mediaman-create-user = "mediaman.domain.auth.cli:create_user_cli"
 mediaman-unlock-user = "mediaman.domain.auth.cli:unlock_user_cli"
 mediaman-rotate-key = "mediaman.cli.rotate_key:rotate_key_cli"
+mediaman-reset-sign-in = "mediaman.domain.auth.cli:reset_sign_in_cli"
 
 [tool.setuptools.packages.find]
 where = ["src"]
