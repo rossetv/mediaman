@@ -53,7 +53,8 @@ function load(state, facts) {
   const calls = [];
   const entries = [null]; // the history's states
   let here = 0;
-  const replies = {}; // "POST /url": a list of [status, body], the last one kept, or a function giving one
+  // "POST /url": a list of [status, body], the last one kept, or a function giving one
+  const replies = { 'POST /api/auth/touch/options': [[200, { ok: true, method: 'password' }]] };
   // What is said: the messages, then why a delete was refused, written under where it was pressed.
   const toasts = () => doc.querySelectorAll('.ui-toast').filter((t) => !t.classList.contains('is-leaving')).map((t) => (t.querySelector('.ui-toast__msg') || t).textContent)
     .concat([...new Set(doc.querySelectorAll('.adm-why').map((n) => n.textContent))]);

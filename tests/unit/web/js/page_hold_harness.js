@@ -26,7 +26,7 @@ const ctx = vm.createContext({
   Array, Math, Date, performance, WeakMap, parseFloat, Promise, TypeError,
   getComputedStyle: () => ({ transitionDuration: '0s', transitionDelay: '0s' }),
   ModalA11y: { register() {}, onOpened() {}, onClosed() {} },
-  MM: { api: { APIError: Error }, modal: { setupDetail: (_el, o) => { const close = () => o.onClose(); closers.push(close); return { open() {}, close }; } } },
+  MM: { api: { APIError: Error, post: () => Promise.resolve({ method: 'password' }) }, modal: { setupDetail: (_el, o) => { const close = () => o.onClose(); closers.push(close); return { open() {}, close }; } } },
 });
 ctx.window = ctx;
 ['core/dom.js', 'ui-feedback.js', 'core/reauth.js'].forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));
@@ -54,6 +54,7 @@ const scenarios = {
     const held = () => root.classList.contains('page-held');
     const steps = [held()];
     ctx.MM.reauth.openModal({ onSubmit: () => new Promise(() => {}) });
+    await flush(); // the dialog stands once the server has said which proof is due
     steps.push(held());
     closers[closers.length - 1]();
     steps.push(held());
@@ -73,6 +74,7 @@ const scenarios = {
   async saveUnderAConfirm() {
     let accept;
     ctx.MM.reauth.openModal({ onSubmit: () => new Promise((resolve) => { accept = resolve; }) });
+    await flush();
     const input = doc.querySelector('.reauth-sheet .inp');
     input.value = 'pw';
     input.select = () => {};

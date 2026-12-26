@@ -234,8 +234,12 @@ scenarios.reauth = async function () {
   h.load('core/modal.js');
   h.load('core/dom.js');
   h.load('core/reauth.js');
+  // the dialog stands once the server has said which proof is due
+  h.ctx.MM.api.post = () => Promise.resolve({ method: 'password' });
+  const flush = () => new Promise((r) => setImmediate(r));
   let cancelled = 0;
   h.ctx.MM.reauth.openModal({ onSubmit: () => Promise.resolve({ ok: true }), onCancel: () => { cancelled++; } });
+  await flush();
   const backdrop = body.children[0];
   const cancel = backdrop.querySelectorAll('button')[0];
   const opened = { hidden: !!backdrop.hidden, closing: backdrop.classList.contains('is-closing') };
@@ -246,6 +250,7 @@ scenarios.reauth = async function () {
   const gone = body.children.length;
   // Escape closes it too
   h.ctx.MM.reauth.openModal({ onSubmit: () => Promise.resolve({ ok: true }), onCancel: () => { cancelled++; } });
+  await flush();
   h.fire('keydown', { key: 'Escape' });
   return { opened, closing, gone, cancelledAfterEsc: cancelled };
 };
@@ -261,7 +266,9 @@ function reauthRig() {
   const posts = [];
   h.ctx.MM.api = {
     APIError: class { constructor(code) { this.name = 'APIError'; this.code = code; } },
-    post: () => new Promise((resolve) => posts.push(resolve)),
+    post: (url) => (url === '/api/auth/touch/options'
+      ? Promise.resolve({ method: 'password' })
+      : new Promise((resolve) => posts.push(resolve))),
     messageOf: () => 'failed',
   };
   h.load('core/modal.js');
