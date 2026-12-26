@@ -109,6 +109,7 @@ RINGS = {
     "_nav.css": 2,
     "_on_fire.css": 1,
     "_pair.css": 1,
+    "_passkey.css": 1,
     "_password.css": 2,
     "_play_on.css": 2,
     "_player.css": 17,

@@ -98,7 +98,7 @@ def test_the_download_chip_and_what_it_opens_come_with_every_signed_in_page(sign
     # The panel is titled by role before its first answer is in.
     assert ("data-admin" in chip) is (role == "admin")
     files = loaded_files(html)
-    wanted = ("core/later", "core/reauth", "downloads/say", "downloads/panel", "downloads/chip")
+    wanted = ("core/reauth", "downloads/say", "downloads/panel", "downloads/chip")
     assert all(files.count(f"js/{name}.js") == 1 for name in wanted), files
     assert "css/_dl_panel.css" in files
     # The panel is the app's pane, which every page that opens it has to carry.
