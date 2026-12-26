@@ -179,7 +179,7 @@ def test_signing_in_and_connecting_claude_are_said_as_things_a_person_did() -> N
         ["ana opened ten minutes to connect a Claude", "sign"],
         ["ana connected a Claude", "sign"],
         ["ana had a Claude refused", "sign"],
-        ["ana reset someone’s sign-in", "people"],
+        ["the command line reset the sign-in of bob", "people"],
     ]
 
 

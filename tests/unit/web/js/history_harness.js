@@ -410,7 +410,9 @@ const scenarios = {
   },
   signInEvents: () => ['reauth.failed', 'reauth.passkey', 'login.code_failed', 'passkey.added', 'passkey.removed', 'two_step.on', 'two_step.off',
     'codes.made', 'mcp.window_opened', 'mcp.connected', 'mcp.refused', 'user.sign_in_reset'].map((event) => {
-    const h = open({ items: [item(1, { action: 'sec:' + event, is_security: true, actor: 'ana', avatar: '/a/1', summary: '', line_title: 'Label' })] });
+    // The server's command signs in to nothing, so its lines are mediaman's own.
+    const more = event === 'user.sign_in_reset' ? { actor: 'cli', summary: 'bob', who: { kind: 'system', name: 'mediaman' } } : {};
+    const h = open({ items: [item(1, { action: 'sec:' + event, is_security: true, actor: 'ana', avatar: '/a/1', summary: '', line_title: 'Label', ...more })] });
     return [h.line(0), /hx-act--(\w+)/.exec(h.rows()[0].querySelector('.hx-act').getAttribute('class'))[1]];
   }),
   newest: async () => {

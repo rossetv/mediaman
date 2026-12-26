@@ -92,7 +92,7 @@
     'reauth.passkey': 'confirmed with a passkey', 'login.code_failed': 'entered a wrong sign-in code',
     'passkey.added': 'added a passkey', 'passkey.removed': 'removed a passkey',
     'two_step.on': 'turned on two-step sign-in', 'two_step.off': 'turned off two-step sign-in',
-    'codes.made': 'made new recovery codes', 'user.sign_in_reset': 'reset someone’s sign-in',
+    'codes.made': 'made new recovery codes', 'user.sign_in_reset': 'reset the sign-in of',
     'mcp.window_opened': 'opened ten minutes to connect a Claude', 'mcp.connected': 'connected a Claude',
     'mcp.refused': 'had a Claude refused',
     'session.revoke_one': 'signed out a device', 'session.revoke_all': 'ended all sessions',
@@ -107,7 +107,7 @@
     'mcp.play': 'played on a TV via Claude',
     'tv.app.viewer': 'was picked as who is watching', 'tv.play_replaced': 'played over a title on a TV'
   };
-  var NAMED = ['user.created', 'user.deleted', 'user.role_changed', 'user.email_updated', 'user.password_reset'];
+  var NAMED = ['user.created', 'user.deleted', 'user.role_changed', 'user.email_updated', 'user.password_reset', 'user.sign_in_reset'];
   /* Filters, by the server's names for them. */
   var FILTER_ICONS = {
     plays: 'i-play', downloads: 'i-download', keeps: 'i-lock', evictions: 'i-eject', deletions: 'i-trash-can', sign_ins: 'i-user',
@@ -342,7 +342,7 @@
       if (who.kind === 'former') return { name: formerName(who.name), gone: true };
       if (item.action === 'sec:login.failed') return { name: '', unsigned: true };
       if (/^sec:subscriber\.opted_(out|in)$/.test(item.action)) return { name: 'a subscriber', unsigned: true };
-      if (item.action === 'sec:user.unlocked' && item.actor) return { name: 'the command line', unsigned: true };
+      if (/^sec:(user\.(unlocked|sign_in_reset)|settings\.write)$/.test(item.action) && item.actor) return { name: 'the command line', unsigned: true };
       return { name: 'mediaman' };
     }
 

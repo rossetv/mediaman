@@ -65,6 +65,24 @@ class TestSecurityFilter:
         # each has words of its own, not its code name
         assert not [e for e, words in (listed("sign_ins") | listed("people")).items() if e in words]
 
+    def test_what_the_server_s_command_did_is_no_account_s_and_names_whom_it_was_for(
+        self, app_factory, authed_client, conn
+    ):
+        app = app_factory(history_router, conn=conn)
+        client = authed_client(app, conn)
+        security_event(
+            conn, event="user.sign_in_reset", actor="cli", detail={"target_username": "bob"}
+        )
+        security_event(conn, event="settings.write", actor="cli", detail={"keys": ["base_url"]})
+
+        items = client.get("/api/history").json()["items"]
+
+        assert [i["who"]["kind"] for i in items] == ["system", "system"]
+        assert items[1]["summary"] == "bob"
+        for item in items:
+            who = next(f for f in item["fields"] if f["key"] == "who")
+            assert who["value"] == "The command line"
+
     def test_default_history_includes_security_rows(self, app_factory, authed_client, conn):
         """The unfiltered /api/history must surface security rows too —
         an operator paging through history shouldn't have to know about
