@@ -171,6 +171,23 @@ def test_an_admin_makes_a_passkey_and_saves_codes_and_a_password_alone_then_stop
     _by_passkey(page, app)
 
 
+def test_the_codes_stay_in_view_on_a_phone_once_the_passkey_is_made(
+    opened: Callable[..., Any], app: WatchApp
+) -> None:
+    page = opened(state="sign_in_first")
+    page.set_viewport_size({"width": 390, "height": 844})
+    _password(page, app, "amy")
+    _make_passkey(page)
+    _codes_shown(page)
+
+    # The glow is wider than the page, so anything that scrolls to show something could move it.
+    moved = page.locator(".login-page").evaluate(
+        "el => { el.scrollLeft = 100; return el.scrollLeft }"
+    )
+    assert moved == 0
+    assert page.locator(".login-card").bounding_box()["x"] >= 0
+
+
 def test_an_admin_who_stops_halfway_gets_no_further_than_the_passkey_page(
     opened: Callable[..., Any], app: WatchApp
 ) -> None:
