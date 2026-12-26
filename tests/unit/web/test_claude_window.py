@@ -13,6 +13,7 @@ from mediaman.domain.auth.reauth import grant_recent_reauth
 from mediaman.domain.auth.session_store import create_session
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.middleware.csrf import CSRFOriginMiddleware
+from mediaman.web.middleware.viewer_guard import ViewerGuardMiddleware
 from mediaman.web.routes.claude_window import router
 from tests.helpers.factories import insert_settings
 
@@ -34,6 +35,7 @@ def _fresh(monkeypatch):
 def app(app_factory, conn):
     insert_settings(conn, base_url=HOST)
     app = app_factory(router, conn=conn)
+    app.add_middleware(ViewerGuardMiddleware)
     app.add_middleware(CSRFOriginMiddleware)
     return app
 

@@ -4,15 +4,14 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
+from starlette.responses import Response
 
 from mediaman.domain.auth.middleware import get_current_user
 from mediaman.domain.auth.oauth import provider, store
-from mediaman.domain.auth.reauth import has_recent_reauth
-from mediaman.domain.auth.sign_in_policy import proof_needed
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import get_client_ip
 from mediaman.shared.audit import security_event
-from mediaman.web.cookies import read_session_token
+from mediaman.web.middleware.admin_touch import touch_refusal
 from mediaman.web.repository.avatars import find_user_id
 from mediaman.web.responses import respond_err, respond_ok
 
@@ -54,14 +53,12 @@ def read_window(username: str = Depends(get_current_user)) -> JSONResponse:
 def start_window(
     request: Request,
     username: str = Depends(get_current_user),
-    session_token: str | None = Depends(read_session_token),
-) -> JSONResponse:
+) -> Response:
     conn = get_db()
-    # Checked here and not by the admins' middleware: viewers reach this too, and are not asked.
-    if proof_needed(conn, username) in ("passkey", "make") and not has_recent_reauth(
-        conn, session_token, username
-    ):
-        return respond_err("reauth_required", status=403, reauth_required=True)
+    # Asked here and not by the middleware: viewers reach this too, and are not asked.
+    refusal = touch_refusal(request, username)
+    if refusal is not None:
+        return refusal
     if _address() is None:
         return respond_err("no_address", status=409)
     user_id = _user_id(username)
