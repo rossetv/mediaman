@@ -93,14 +93,14 @@ def test_the_delete_that_wants_the_password_asks_for_it_and_then_goes_through(
         )
         page.screenshot(path=str(shot))
         assert page.inner_text(".reauth-title") == "Confirm it’s you"
-        assert page.inner_text(".reauth-sheet .btn--danger") == "Confirm & delete"
+        assert page.inner_text(".reauth-sheet .btn--primary") == "Confirm"
         page.fill(".reauth-sheet input", "not the password")
-        page.click(".reauth-sheet .btn--danger")
+        page.click(".reauth-sheet .btn--primary")
         page.wait_for_function("() => document.querySelector('.reauth-msg').textContent !== ''")
         assert len(sent) == 1
         due["yes"] = False
         page.fill(".reauth-sheet input", watch_state.people["amy"]["password"])
-        page.click(".reauth-sheet .btn--danger")
+        page.click(".reauth-sheet .btn--primary")
         page.wait_for_selector(f".ui-toast:has-text('Deleted {title}.')")
         assert len(sent) == 2
         assert page.errors == []  # type: ignore[attr-defined]
@@ -165,9 +165,7 @@ def test_the_password_sheet_on_a_phone_hides_the_page_under_it(
 ) -> None:
     page, _ = _open(browser, watch_state, "390")
     try:
-        page.evaluate(
-            "() => { MM.reauth.openModal({ onSubmit: () => {}, confirmLabel: 'Confirm & delete' }); }"
-        )
+        page.evaluate("() => { MM.reauth.openModal({ onSubmit: () => {} }); }")
         page.wait_for_selector(".reauth-sheet")
         capture.settle(page)
         sheet = page.locator(".reauth-sheet").bounding_box()
