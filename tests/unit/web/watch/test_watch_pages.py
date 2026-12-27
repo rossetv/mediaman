@@ -323,7 +323,7 @@ class TestWatchRows:
 
         ctx = get("/").json()
 
-        # The library's own rows are doors under them, each a grid.
+        # The library's own rows are links on the home, each to a grid.
         assert [r["title"] for r in ctx["rows"]] == ["Up next", "New in the library"]
         assert [(d["name"], d["count"], d["unit"]) for d in ctx["doors"]] == [
             ("Movies", 2, "films"),
@@ -344,8 +344,6 @@ class TestWatchRows:
         assert _titles(tv) == ["The Long Coast"]
         assert (tv[0]["href"], tv[0]["ref"]) == ("/show/the-long-coast-500", "show-500")
         assert tv[0]["poster_url"] == "/api/poster/500"
-        doors = {d["id"]: d["posters"] for d in get("/").json()["doors"]}
-        assert (doors["tv"], doors["anime"]) == (["/api/poster/500"], ["/api/poster/600"])
 
     def test_nothing_scheduled_for_deletion_is_said_to_be_leaving(self, get, conn):
         _schedule(conn, "502", 2)
@@ -1843,19 +1841,22 @@ def test_the_root_is_the_watch_page_for_a_viewer_and_an_admin(
     assert 'id="watch-page"' in resp.text
 
 
-def test_discover_comes_before_new_in_the_library_and_the_library_s_doors_after(
+def test_what_was_asked_for_new_in_the_library_and_watch_next_stand_in_that_order(
     app_factory, conn, library, plex, monkeypatch
 ):
     insert_settings(conn, tmdb_read_token="tok")
     _play(conn, "aoife", "100", position=900, duration=3600, item="100")
     html = _page(app_factory, conn, monkeypatch, "/", "aoife").text
 
-    slot = html.index('id="watch-discover-slot"')
+    asked = html.index('id="watch-asked"')
     recent = html.index('aria-label="New in the library"')
-    divider = html.index(">Your library<")
     movies = html.index('href="/?all=movies" data-row-open="movies"')
-    assert slot < recent < divider < movies
-    assert "watch-row--skel" in html[slot:recent]
+    watch_next = html.index('id="watch-next"')
+    assert asked < recent < watch_next
+    assert asked < movies < watch_next
+    assert json.loads(re.search(r'id="watch-page-data">(.*?)</script>', html, re.S)[1])[
+        "up_next"
+    ] == ["movie-100"]
 
 
 def _asked(conn, username: str) -> None:
@@ -1994,45 +1995,6 @@ def test_the_row_of_what_was_asked_for_opens_as_a_grid(get):
     assert ctx["page_data"]["grid"]["id"] == "asked"
 
 
-@pytest.mark.parametrize(
-    ("tmdb", "picks", "as_admin", "rows", "recommended", "note"),
-    [
-        (True, True, False, 2, 1, 0),
-        (False, True, False, 1, 1, 0),
-        (True, False, False, 1, 0, 0),
-        (False, False, False, 0, 0, 0),
-        (False, False, True, 1, 0, 1),
-        (True, False, True, 2, 0, 1),
-    ],
-)
-def test_the_discover_skeleton_holds_a_place_for_each_row_that_will_arrive(
-    app_factory,
-    conn,
-    library,
-    plex,
-    monkeypatch,
-    admin,
-    tmdb,
-    picks,
-    as_admin,
-    rows,
-    recommended,
-    note,
-):
-    if tmdb:
-        insert_settings(conn, tmdb_read_token="tok")
-    if not picks:
-        insert_settings(conn, suggestions_enabled="false")
-
-    html = _page(app_factory, conn, monkeypatch, "/", admin if as_admin else "aoife").text
-
-    slot = html[html.index('id="watch-discover-slot"') : html.index(">Your library<")]
-    assert slot.count('class="watch-row watch-row--skel') == rows
-    assert slot.count("watch-row--skel-tools") == recommended
-    assert slot.count("watch-row--skel-note") == note
-    assert ('aria-busy="true"' in slot) is (rows > 0)
-
-
 def test_plex_not_set_up_keeps_the_search_and_discover_but_not_the_rows(
     app_factory, conn, library, plex, monkeypatch
 ):
@@ -2043,7 +2005,7 @@ def test_plex_not_set_up_keeps_the_search_and_discover_but_not_the_rows(
 
     assert "Plex isn’t set up yet." in html
     assert 'id="watch-search"' in html
-    assert "watch-row--skel" in html
+    assert 'data-wn-filter="trending"' not in html
     assert 'data-row-open="movies"' not in html
     assert "Your library" not in html
 
@@ -2059,12 +2021,14 @@ def test_an_admin_can_go_to_the_titles_the_scans_found_where_watch_can_show_none
 
     html = _page(app_factory, conn, monkeypatch, "/", admin).text
 
-    link = re.search(r'<a class="watch-all-link" href="/\?all=library"[^>]*>(.*?)<svg', html)
+    link = re.search(
+        r'<a class="lib-link watch-all-link" href="/\?all=library"[^>]*>(.*?)</a>', html
+    )
     assert link
-    assert link[1] == "<span>All 1 title</span>"
+    assert link[1] == "All titles<small>1</small>"
     assert "Your library is empty" not in html
     insert_media_item(conn, id="901", plex_rating_key="901", title="Other", plex_library_id=9)
-    assert "All 2 titles" in _page(app_factory, conn, monkeypatch, "/", admin).text
+    assert 'aria-label="All titles, 2"' in _page(app_factory, conn, monkeypatch, "/", admin).text
     insert_admin_user(conn, username="aoife", role="viewer")
     assert "watch-all-link" not in _page(app_factory, conn, monkeypatch, "/", "aoife").text
 

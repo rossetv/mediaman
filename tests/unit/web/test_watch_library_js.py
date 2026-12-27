@@ -802,9 +802,9 @@ def test_a_card_s_panel_offers_no_menu_while_it_is_changed() -> None:
 
 def test_how_many_titles_there_are_follows_what_is_deleted_wherever_it_is_said() -> None:
     out = _run("totals")
-    assert out["open"] == ["All 3 titles", False]
+    assert out["open"] == ["3", False]
     assert out["opens"] == [3, None]
-    assert out["one"] == ["All 1 title", False]
+    assert out["one"] == ["1", False]
     assert out["none"][1] is True
     assert out["heard"] == [1, 0]
 

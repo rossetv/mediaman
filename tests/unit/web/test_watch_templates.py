@@ -536,15 +536,77 @@ def test_a_phone_s_keyboard_offers_search_and_leaves_what_is_typed_alone() -> No
         assert attr in field.group(0)
 
 
-def test_discover_skeleton_puts_recommended_first_with_its_tools_height() -> None:
-    html = _watch(tmdb_configured=True, picks_on=True)
-    skeleton = html.split('class="watch-discover-skel"', 1)[1].split('id="watch-results"', 1)[0]
-    rows = skeleton.split('class="watch-row watch-row--skel')[1:]
-    # Recommended for you, then Trending this week.
-    assert len(rows) == 2
-    assert rows[0].startswith(" watch-row--skel-tools")
-    assert not any("skel-tools" in r for r in rows[1:])
-    assert "watch-discover-skel" not in _watch()
+def _choices(**over: object) -> list[str]:
+    return re.findall(r'data-wn-filter="(\w+)"', _watch(username="maren", **over))
+
+
+@pytest.mark.parametrize(
+    ("tmdb", "picks", "choices"),
+    [
+        (True, True, ["all", "movie", "tv", "ai", "trending"]),
+        (False, True, ["all", "movie", "tv", "ai"]),
+        (True, False, ["all", "movie", "tv", "trending"]),
+        (False, False, []),
+    ],
+)
+def test_watch_next_offers_the_choices_it_can_fill(
+    tmdb: bool, picks: bool, choices: list[str]
+) -> None:
+    assert _choices(tmdb_configured=tmdb, picks_on=picks) == choices
+
+
+def test_with_neither_tmdb_nor_picks_only_an_admin_has_the_line_of_watch_next() -> None:
+    assert 'id="watch-next"' not in _watch(username="maren")
+    admin = _watch(username="maren", is_admin=True)
+    assert 'id="watch-next"' in admin and 'role="status"' in admin
+    assert "watch-next-grid" not in admin
+
+
+_DOORS = [{"id": "movies", "name": "Movies", "count": 1248, "unit": "films"}]
+
+
+def _recent(items: list[dict]) -> dict:
+    return {
+        "id": "recent",
+        "title": "New in the library",
+        "items": items,
+        "total": len(items),
+        "kind": "recent",
+        "next": None,
+        "page_size": 30,
+    }
+
+
+def _links(html: str) -> list[tuple[str, str]]:
+    return re.findall(
+        r'<a class="lib-link[^"]*" href="[^"]*" data-row-open="(\w+)" aria-label="([^"]*)"', html
+    )
+
+
+def test_new_in_the_library_links_the_whole_library_and_each_kind_with_its_count() -> None:
+    card = {"ref": "movie-1", "title": "Glasshouse", "kind": "movie", "year": 2024}
+    html = _watch(
+        rows=[_recent([card])],
+        doors=_DOORS,
+        library_total=1300,
+        dock_title="Just added",
+    )
+
+    # Nothing is hidden for what stands at the lead's foot: the server has left those titles out.
+    assert 'aria-label="New in the library"' in html
+    assert _links(html) == [
+        ("library", "All titles, 1,300"),
+        ("movies", "Movies, 1,248 films"),
+    ]
+
+
+def test_with_nothing_new_the_library_s_heading_and_links_stand_alone() -> None:
+    html = _watch(doors=_DOORS, library_total=1300)
+
+    assert ">Your library</h2>" in html
+    assert "New in the library" not in html
+    assert len(_links(html)) == 2
+    assert "lib-link" not in _watch(library_total=1300)
 
 
 def test_banner_details_opens_the_title_overlay() -> None:
@@ -595,17 +657,6 @@ def test_the_refresh_tool_is_44px_tall_below_700px() -> None:
     assert any(
         head == ".row-tool" and re.search(r"(?<![\w-])height:\s*44px", body) for head, body in rules
     )
-
-
-def test_the_skeleton_s_recommended_heading_is_a_plain_title_over_its_line() -> None:
-    # The heading has no tools beside it, so its skeleton is as tall as any row's title, with the
-    # line under it: no room held for a tool, which would move the row when it loads.
-    css = re.sub(
-        r"/\*.*?\*/", "", (CSS / "_watch_browse.css").read_text(encoding="utf-8"), flags=re.S
-    )
-    skel = re.findall(r"\.watch-row--skel-tools \.watch-row__title-skel \{([^}]*)\}", css)
-    assert skel and all("var(--rec-line-h)" in body for body in skel)
-    assert not any(re.search(r"\b(34|44)px\b|margin-top", body) for body in skel)
 
 
 def test_the_icon_only_row_tool_is_44px_wide_below_700px() -> None:

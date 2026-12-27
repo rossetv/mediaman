@@ -102,12 +102,11 @@ def test_the_pages_of_new_in_the_library_are_the_watch_pages_row(client):
 
 
 @pytest.mark.parametrize(("kind", "name"), [("movies", "Movies"), ("tv", "TV"), ("anime", "Anime")])
-def test_a_door_on_the_watch_page_counts_its_row_and_shows_its_first_posters(client, kind, name):
+def test_a_link_on_the_watch_page_counts_its_row(client, kind, name):
     door = next(d for d in _home(client)["doors"] if d["id"] == kind)
     items = _all(client, kind, 2)
     assert door["name"] == name
     assert door["count"] == len(items) == _page(client, kind)["total"]
-    assert door["posters"] == [i["poster_url"] for i in items[:3]]
 
 
 def test_a_show_with_a_deletion_on_a_season_says_nothing_of_leaving(client, conn):

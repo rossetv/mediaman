@@ -1354,12 +1354,12 @@ const scenarios = {
   async totals() {
     const start = (opts) => {
       const p = load(opts);
-      p.all = p.doc.querySelector('.watch-page').appendChild(build(p.doc, ['a', { class: 'watch-all-link' }, ['span', 'All 4 titles']]));
+      p.all = p.doc.querySelector('.watch-page').appendChild(build(p.doc, ['a', { class: 'watch-all-link' }, 'All titles', ['small', '4']]));
       p.heard = [];
       p.doc.addEventListener('mm:watch-total', (e) => p.heard.push(e.detail.total));
       return p;
     };
-    const link = (p) => [p.all.textContent, p.all.hidden];
+    const link = (p) => [p.all.querySelector('small').textContent, p.all.hidden];
     const p = start();
     p.serve(ROWS.slice(1));
     press(p, 'id:m1', 'delete');

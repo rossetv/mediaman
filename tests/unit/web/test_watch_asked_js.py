@@ -255,3 +255,11 @@ def test_the_row_s_clip_leaves_room_for_an_arrival_s_glow_and_moves_nothing() ->
 
 def test_behind_what_the_address_names_the_row_waits_until_the_home_is_shown() -> None:
     assert _run("behind") == {"before": 0, "after": 1, "keys": ["movie-1"]}
+
+
+def test_no_title_stands_both_in_this_row_and_in_up_next_or_new_in_the_library() -> None:
+    out = _run("notTwice")
+    assert out["asked"] == ["movie-2", "movie-3"]
+    assert out["recent"] == ["movie-9"]
+    # With nothing left there, the row's heading is the library's, and it is no row to scroll.
+    assert out["emptied"] == ["Your library", False]

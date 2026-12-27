@@ -1,4 +1,4 @@
-"""Watch next, the endless grid under the last row of Watch, run under node against a fake DOM."""
+"""Watch next, the endless grid under the rows of Watch, run under node against a fake DOM."""
 
 from __future__ import annotations
 
@@ -11,15 +11,6 @@ HARNESS = Path(__file__).parent / "js" / "watch_next_harness.js"
 
 
 _run = partial(run_harness, HARNESS)
-
-
-def test_the_first_page_is_asked_only_once_the_end_of_the_rows_is_near() -> None:
-    out = _run("firstOnlyNear")
-    assert (out["onLoad"], out["far"], out["near"]) == (0, 0, 1)
-    assert (out["inReach"], out["short"]) == (0, 1)
-    assert (out["type"], out["cursor"]) == ("all", None)
-    # The rest of the row and two rows more, at three across.
-    assert out["skels"] == 6
 
 
 def test_one_page_at_a_time_each_from_the_cursor_the_last_gave() -> None:
@@ -47,7 +38,7 @@ def test_a_filter_starts_again_from_its_head_and_drops_the_late_answer() -> None
     assert out["dimmed"] is True
     assert out["kept"] == [f"tmdb-movie-{n}" for n in range(6)]
     assert out["refs"] == ["tmdb-movie-200", "tmdb-movie-201", "tmdb-movie-202"]
-    assert out["pressed"] == ["false", "true", "false"]
+    assert out["pressed"] == ["false", "true", "false", "false", "false"]
     assert out["dim"] is False
 
 
@@ -102,17 +93,6 @@ def test_it_stops_asking_once_the_sources_are_dry_and_goes_when_it_had_nothing()
     out = _run("stopsWhenDry")
     assert (out["asked"], out["gone"]) == (3, True)
     assert out["noTmdb"] == {"asked": 1, "gone": True}
-
-
-def test_the_section_stays_collapsed_until_a_first_page_has_titles() -> None:
-    assert _run("revealsOnFirstTitles") == {
-        "before": True,
-        "asking": True,
-        "filled": False,
-        "empty": True,
-        "failed": False,
-        "recalled": False,
-    }
 
 
 def test_a_card_there_for_the_person_s_taste_wears_the_what_you_like_sliders() -> None:
@@ -202,3 +182,40 @@ def test_back_to_top_shows_two_screens_in_and_goes_to_the_wordmark() -> None:
     assert out["deep"] == [True, None]
     assert out["to"]["top"] == 0
     assert out["focus"] == "brand"
+
+
+def test_the_first_page_is_asked_as_the_page_opens_with_no_scroll() -> None:
+    out = _run("firstAtOnce")
+    assert out["onLoad"] == 1
+    # The rest of the row and two rows more, at three across; watch/address.js waits meanwhile.
+    assert out["head"] == ["all", None, 6, True]
+    assert out["filling"] is False
+
+
+def test_ai_picks_and_trending_are_read_from_browse_js_and_a_new_pick_says_so() -> None:
+    out = _run("sources")
+    assert out["dimmed"] is True
+    assert out["ai"] == {"refs": ["pick-1"], "badge": "New"}
+    assert out["older"] == "ai?cursor=b2"
+    # Over, it asks no more, near its end as it is.
+    assert out["after"] == 3
+    assert out["trending"] == "trending?cursor="
+    assert out["back"] == "all"
+    assert out["chosen"] == ["all", "ai", "trending", "all"]
+
+
+def test_with_no_picks_ai_picks_says_so_under_its_heading() -> None:
+    assert _run("noPicks") == {"note": "No picks yet.", "gone": False, "cards": 0}
+
+
+def test_with_nothing_to_give_the_section_goes_unless_something_stands_over_the_titles() -> None:
+    assert _run("dry") == [True, False]
+
+
+def test_an_old_link_to_recommendations_opens_with_ai_picks_chosen() -> None:
+    assert _run("landed") == {"url": "ai?cursor=", "pressed": "true", "chosen": ["ai"]}
+
+
+def test_other_picks_start_the_grid_again_only_under_ai_picks() -> None:
+    out = _run("picksChanged")
+    assert (out["elsewhere"], out["asked"], out["url"]) == (1, 3, "ai?cursor=")

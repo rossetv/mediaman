@@ -13,7 +13,7 @@ const FILES = ['core/dom.js', 'watch/core.js', 'watch/address.js', 'watch/keep.j
 const doc = makeDocument();
 doc.hidden = false;
 doc.body.appendChild(build(doc, ['div', { id: 'watch-page' }, ['input', { id: 'watch-search' }],
-  ['div', { id: 'watch-browse' }, ['div', { id: 'watch-discover-slot' }, ['div', { class: 'watch-discover-skel' }]]]]));
+  ['div', { id: 'watch-browse' }]]));
 doc.body.appendChild(build(doc, ['script', { id: 'watch-page-data' }, '{"tmdb_configured":true}']));
 const timers = [];
 const refuse = () => Promise.reject(Object.assign(new Error(), { status: 401 }));

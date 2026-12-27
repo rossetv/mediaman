@@ -51,6 +51,12 @@ function load(answer, opts = {}) {
   doc.body.appendChild(build(doc, ['div', { class: 'watch-rows' }, ['div', { id: 'watch-asked', hidden: '' }],
     ...(opts.skeleton ? [['div', { class: 'asked-skel' }]] : []), ['section', { class: 'watch-row', id: 'next' }]]));
   if (opts.behind) doc.body.firstElementChild.classList.add('is-behind');
+  if (opts.upNext) doc.body.appendChild(build(doc, ['script', { id: 'watch-page-data' }, JSON.stringify({ up_next: opts.upNext })]));
+  if (opts.recent) {
+    doc.body.appendChild(build(doc, ['section', { class: 'watch-row', 'data-row-id': 'recent' }, ['h2', { class: 'watch-row__title' }, 'New in the library'],
+      ['div', { class: 'watch-row__viewport' }, ['div', { class: 'watch-row__scroll' }, ...opts.recent.map((ref) => ['article', { class: 'watch-card' },
+        ['a', { class: 'watch-card__link', 'data-title-ref': ref }]])]]]));
+  }
   doc.dispatchEvent = (e) => (doc.listeners[e.type] || []).slice().forEach((fn) => fn(e));
   const ctx = {
     document: doc, console, JSON, Array, Object, String, Number, Math, Promise, isNaN,
@@ -147,6 +153,17 @@ const KINDS = [
 ];
 
 const scenarios = {
+  // What stands in Up next is left out of this row, and what this row holds leaves New in the library.
+  async notTwice() {
+    const answer = { items: [ready(1, 0), ready(2, 0), ready(3, 0)] };
+    const some = load(answer, { upNext: ['movie-1'], recent: ['movie-2', 'movie-9'] });
+    await settle();
+    const recent = () => some.doc.querySelectorAll('[data-row-id="recent"] .watch-card__link').map((a) => a.getAttribute('data-title-ref'));
+    const all = load(answer, { recent: ['movie-2', 'movie-3'] });
+    await settle();
+    return { asked: some.keys(), recent: recent(), emptied: [all.doc.querySelector('.watch-row__title').textContent, !!all.doc.querySelector('[data-row-id="recent"]')] };
+  },
+
   async behind() {
     const t = load({ items: [ready(1, 0)] }, { behind: true });
     await settle();
