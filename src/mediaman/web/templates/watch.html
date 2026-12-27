@@ -146,7 +146,7 @@
       {# What the person asked for loads after the page: watch/asked.js. #}
       {% if not watch_error %}
       <div id="watch-asked" hidden></div>
-      {% if asked_waiting %}<div class="asked-skel" aria-hidden="true">{{ skel_row() }}</div>{% endif %}
+      {% if asked_waiting %}<div class="asked-skel{{ ' is-scored' if asked_scored }}" aria-hidden="true">{{ skel_row() }}</div>{% endif %}
       {% endif %}
       {# New in the library. Up next stands at the lead's foot, and what is there or in You asked
          for is left out of this row by the server. #}

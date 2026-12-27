@@ -2308,3 +2308,22 @@ def test_an_empty_home_asks_for_libraries_only_while_none_is_ticked(
     assert "Pick the libraries" in _page(app_factory, conn, monkeypatch, "/", admin).text
     insert_settings(conn, plex_libraries='["1"]')
     assert "Pick the libraries" not in _page(app_factory, conn, monkeypatch, "/", admin).text
+
+
+@pytest.mark.parametrize(("rt", "marked"), [("85%", True), (None, False)])
+def test_the_asked_row_s_place_is_as_tall_as_its_cards_with_or_without_scores(
+    app_factory, conn, library, plex, monkeypatch, rt, marked
+):
+    _asked(conn, "aoife")
+    _play(conn, "aoife", "100", position=900, duration=3600, item="100")
+    if rt:
+        conn.execute(
+            "INSERT INTO ratings_cache (tmdb_id, media_type, imdb_rating, rt_rating, metascore,"
+            " fetched_at) VALUES (11, 'movie', NULL, ?, NULL, '2026-01-01T00:00:00+00:00')",
+            (rt,),
+        )
+        conn.commit()
+    html = _page(app_factory, conn, monkeypatch, "/", "aoife").text
+
+    assert ('class="asked-skel is-scored"' in html) is marked
+    assert 'class="asked-skel' in html

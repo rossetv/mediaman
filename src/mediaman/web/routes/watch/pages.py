@@ -1156,6 +1156,15 @@ def _row_grid(
     }
 
 
+def _any_scored(conn: sqlite3.Connection, cards: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether one of the asked row's *cards* will come with a line of scores."""
+    refs = [
+        {"tmdb_ref": tmdb_ref(title_key("movie" if c["kind"] == "movie" else "tv", c["tmdb_id"]))}
+        for c in cards
+    ]
+    return any(len(r) > 1 for r in scored(conn, refs))
+
+
 @router.api_route("/watch", methods=["GET", "HEAD"])
 def old_watch_address(request: Request) -> Response:
     """Watch's address before it moved to the root; the browser keeps the hash itself."""
@@ -1257,6 +1266,7 @@ def watch_shell(
     up_next = home_rows.up_next(continuing, recent)
     wished = home_rows.asked_cards(conn, username, libraries, index, up_next)
     above = up_next | home_rows.refs_of(wished)
+    asked_scored = _any_scored(conn, wished)
     fresh = [t for t in recent if home_rows.ref_of(t) not in above]
     # Only a row's first page is drawn; the rest of it is read when its grid or next page is.
     cards_of(fresh[:ROW_PAGE_SIZE] + newest[:1])
@@ -1464,6 +1474,7 @@ def watch_shell(
             "libraries_picked": bool(libraries),
             "picks_on": picks_on,
             "asked_waiting": set_up and asked_waiting,
+            "asked_scored": asked_scored,
             "dl_open": dl_open,
             "downloads_on": downloads_on["movie"] or downloads_on["show"],
             "downloads_off": not (downloads_on["movie"] or downloads_on["show"]),

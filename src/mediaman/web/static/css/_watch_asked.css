@@ -92,7 +92,10 @@
   from { opacity: 0; transform: translateY(5px); }
 }
 
-/* The row's place while it loads. */
+/* The row's place while it loads: as tall as its cards, with their line of scores where they
+   have one. */
+.asked-skel .watch-row__scroll > .watch-card--skel { padding-bottom: 27.4px; }
+.asked-skel.is-scored .watch-row__scroll > .watch-card--skel { padding-bottom: calc(27.4px + 1rem + 3px); }
 .asked-skel .watch-row__title-skel { font-size: calc(19rem / 17); line-height: 1.1; height: 1lh; }
 .asked-skel .watch-card--skel .skel--line { font-size: calc(12rem / 17); margin-block: calc((1lh - 10px) / 2); }
 .asked-skel .watch-card--skel::after { content: ""; width: 78%; height: 10px; margin-block: 0 3px; border-radius: var(--r-xxs); background: var(--s2); }
@@ -105,6 +108,8 @@
 @media (max-width: 599.98px) {
   .asked-new { left: 6px; }
   .asked-skel .watch-row__title-skel { font-size: 1rem; }
+  .asked-skel .watch-row__scroll > .watch-card--skel { padding-bottom: 26.4px; }
+  .asked-skel.is-scored .watch-row__scroll > .watch-card--skel { padding-bottom: calc(26.4px + 1rem + 3px); }
   .asked-skel .watch-card--skel::after { margin-bottom: 1px; }
 }
 
