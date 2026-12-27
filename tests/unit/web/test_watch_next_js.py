@@ -103,6 +103,10 @@ def test_a_hidden_section_asks_for_nothing() -> None:
     assert _run("hiddenAsksNothing") == 0
 
 
+def test_a_section_that_gets_its_box_later_fills_with_no_scroll() -> None:
+    assert _run("boxAsksOnce") == {"under": 0, "shown": 1, "again": 0}
+
+
 def test_each_card_says_why_as_text_and_the_preview_has_it_in_full() -> None:
     out = _run("reasons")
     assert out["text"] == "Because you searched “<img src=x onerror=alert(1)>”"

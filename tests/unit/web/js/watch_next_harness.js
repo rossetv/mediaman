@@ -59,6 +59,7 @@ function page(opts) {
   const scrolls = [];
   const toasts = [];
   const chosen = [];
+  const sizes = new Set(); // the ResizeObservers still watching
   const ctx = {
     document: doc, console, cols: opts.cols || 3, scrollY: opts.scrollY || 0, innerHeight: VIEW_H,
     location: { hash: '' },
@@ -82,6 +83,11 @@ function page(opts) {
       constructor(fn, o) { this.fn = fn; this.margin = o.rootMargin; this.seen = new Set(); observers.push(this); }
       observe(n) { this.seen.add(n); }
       unobserve(n) { this.seen.delete(n); }
+    },
+    ResizeObserver: class {
+      constructor(fn) { this.fn = fn; }
+      observe() { sizes.add(this); }
+      disconnect() { sizes.delete(this); }
     },
     UIFeedback: { toast: (m) => toasts.push(m) },
     MM: {
@@ -142,6 +148,8 @@ function page(opts) {
     tail: doc.getElementById('watch-next-tail'),
     fire: (type, e) => (listeners[type] || []).forEach((fn) => fn(e || {})),
     frames: () => { while (frames.length) frames.shift()(); },
+    // The section's size changed: what watches it hears, and the frame it asks for runs.
+    boxed: () => { sizes.forEach((o) => o.fn([])); p.frames(); },
     // The person scrolls to *y*, a while after the last scroll.
     scroll: (y, ms) => { ctx.clock += ms || 1000; ctx.scrollY = y; p.fire('scroll'); p.frames(); },
     refs: () => p.grid.querySelectorAll('.watch-card__link').map((a) => a.getAttribute('data-title-ref')),
@@ -385,6 +393,20 @@ const scenarios = {
     await q.answer({ items: [], cursor: 'c', personal: true, tmdb_configured: false });
     near(q);
     return { asked: p.asked.length, gone: p.sec.hasAttribute('hidden'), noTmdb: { asked: q.asked.length, gone: q.sec.hasAttribute('hidden') } };
+  },
+
+  // A page opened under a search or a grid asks once the section has a box, with no scroll, and once.
+  async boxAsksOnce() {
+    const p = page({ hidden: true, scrollY: GRID_TOP - VIEW_H });
+    p.boxed();
+    const under = p.asked.length;
+    p.doc.getElementById('watch-browse').removeAttribute('hidden');
+    p.boxed();
+    const shown = p.asked.length;
+    await p.answer(pageOf(0, 6));
+    const after = p.asked.length;
+    p.boxed();
+    return { under, shown, again: p.asked.length - after };
   },
 
   // A hidden section (a search or a grid open over the rows) asks for nothing.

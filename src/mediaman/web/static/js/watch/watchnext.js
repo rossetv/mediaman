@@ -651,6 +651,14 @@
     started = true;
     if (shown() && !items.length && state === 'idle') more();
     else later();
+    if (shown() || !window.ResizeObserver) return;
+    // Clearing a search or closing a grid neither scrolls nor resizes the window.
+    var box = new window.ResizeObserver(function () {
+      if (!shown()) return;
+      box.disconnect();
+      later();
+    });
+    box.observe(sec);
   }
 
   /* The card that was opened takes the focus back, unless its title opens again over the page. */
