@@ -30,5 +30,4 @@
 .dlg-last { margin-top: 10px; font-size: calc(13rem / 17); color: var(--t3); }
 .nl-goes { margin-top: 7px; max-width: 60ch; font-size: calc(15rem / 17); line-height: 1.45; color: var(--t2); overflow-wrap: anywhere; }
 .nl-who { display: inline; }
-.fld-pad { padding: 2px 0 14px; }
 .ico-row .yo-row__sub { overflow-wrap: anywhere; }
