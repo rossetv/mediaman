@@ -94,7 +94,7 @@ function page(opts) {
   ctx.window = ctx;
   layout(doc, ctx);
   doc.body.appendChild(build(doc, ['a', { class: 'brand', href: '/' }]));
-  doc.body.appendChild(build(doc, ['div', { id: 'watch-browse' },
+  doc.body.appendChild(build(doc, ['div', { id: 'watch-browse', ...(opts.hidden ? { hidden: '' } : {}) },
     ['section', { class: 'wn', id: 'watch-next', 'data-wn-who': opts.who || 'ann' },
       ['div', { class: 'watch-row__head wn__head' },
         ['h2', { id: 'watch-next-title' }, 'Watch next'],
@@ -389,8 +389,7 @@ const scenarios = {
 
   // A hidden section (a search or a grid open over the rows) asks for nothing.
   async hiddenAsksNothing() {
-    const p = page();
-    p.doc.getElementById('watch-browse').setAttribute('hidden', '');
+    const p = page({ hidden: true });
     near(p);
     return p.asked.length;
   },
@@ -520,7 +519,8 @@ const scenarios = {
     const back = p.refs();
     return {
       all, shedWhole: (all - left) % 4 === 0 && left < all, roomIsRows: room === (all - left) / 4 * PITCH,
-      edge: firstTop > -10 * VIEW_H - PITCH && firstTop < -10 * VIEW_H + PITCH, backAll: back.length === all,
+      // Rows go two at a time at least, so one that lies wholly past the line may be left.
+      edge: firstTop > -10 * VIEW_H - CARD_H - PITCH && firstTop < -10 * VIEW_H + PITCH, backAll: back.length === all,
       inOrder: back.every((r, i) => r === 'tmdb-movie-' + i), room: p.grid.style['--wn-shed'],
     };
   },
