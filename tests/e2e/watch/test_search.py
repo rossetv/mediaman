@@ -73,7 +73,7 @@ _READ = """() => {
     for (const c of document.querySelectorAll('.watch-card')) {
       const ghost = c.closest('.results-ghosts, .is-leaving');
       if (!ghost && !c.closest('#watch-results')) continue;
-      const o = shows(c, ghost ? null : c.closest('.results-main'));
+      const o = shows(c, ghost ? null : c.closest('.results-page'));
       if (o < 0.02) continue;
       const skel = c.classList.contains('watch-card--skel');
       const words = [...c.querySelectorAll(skel ? '.skel--line' : '.watch-card__sub, .watch-card__title')].map(box);
@@ -81,7 +81,7 @@ _READ = """() => {
       const own = ghost ? o : shows(c, c.closest('.results-grid'));
       f.cards.push({ id: id(c), title, skel, ghost: !!ghost, o, own, box: box(c), words });
     }
-    for (const g of document.querySelectorAll('#watch-results .results-grid')) {
+    for (const g of document.querySelectorAll('#watch-results .results-body')) {
       const busy = g.getAttribute('aria-busy') === 'true' || !!g.closest('[aria-busy="true"]');
       f.grids.push({ id: id(g), o: parseFloat(getComputedStyle(g).opacity), busy });
     }
@@ -168,7 +168,7 @@ def _type(page: Any, text: str) -> None:
 
 _SHOWN = (
     "t => t === null ? !!document.querySelector('.watch-results__line')"
-    " : [...document.querySelectorAll('#watch-results .watch-card__title')]"
+    " : [...document.querySelectorAll('#watch-results .watch-card__title, .results-top__title')]"
     ".some(n => n.textContent.trim() === t)"
 )
 
@@ -255,7 +255,7 @@ def test_skeletons_fade_where_they_stood_when_the_library_answers(
 ) -> None:
     page = _open(browser, watch_app, viewport, slow_ms=700, paused=True)
     capture.hold(page)
-    frames = _search_held(page, "Tallow Hill", "Tallow Hill")
+    frames = _search_held(page, "Orchard", "Glass Orchard")
     assert any(c["skel"] and c["ghost"] for f in frames for c in f["cards"]), "no skeleton left"
     assert _copies_out_of_place(frames) == []
     assert _words_over_words(frames) == []
@@ -428,7 +428,7 @@ def test_old_results_waiting_on_a_slow_tmdb_never_brighten_as_they_go(
         before = [c for c in f["cards"] if not c["ghost"]]
     assert brighter == []
     heads = {h["title"] for f in frames for h in f["heads"]}
-    assert heads <= {"In your library"}, f"a heading over nothing: {heads}"
+    assert heads <= {"In your library", "More in your library"}, f"a heading over nothing: {heads}"
     assert page.errors == []
 
 
@@ -486,4 +486,21 @@ def test_a_first_search_arrives_as_one_set_in_order_with_no_skeleton_for_a_quick
     order = [seen[t] for t in end if t in seen]
     assert len(order) == len(end)
     assert order == sorted(order), f"arrived out of order: {sorted(end, key=lambda t: seen[t])}"
+    assert page.errors == []
+
+
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_the_best_match_opens_its_title_from_details_and_its_poster_and_plays_from_play(
+    browser: Any, watch_app: WatchApp, viewport: str
+) -> None:
+    page = _open(browser, watch_app, viewport)
+    _search(page, "Salt and Ember", "Salt and Ember")
+    assert page.locator(".results-top").count() == 1
+    for part in (".results-top__details", ".results-top__art"):
+        page.click(part)
+        page.wait_for_selector("html.has-ttl")
+        page.go_back()
+        page.wait_for_selector("html:not(.has-ttl)")
+    page.click(".results-top a.watch-btn--play")
+    page.wait_for_url("**/watch/play/**")
     assert page.errors == []

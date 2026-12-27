@@ -18,6 +18,9 @@ const { Node, makeDocument, build, click, settle } = require('./fake_dom');
 
 const LIB = { ref: 'movie-1', title: 'Orchard Keepers', href: '/watch/movie/1', subtitle: 'Movie', keep_id: '7', leaving_days: 3 }; // what an older server sent, which no card shows
 const TM = { ref: 'tmdb-movie-9', kind: 'movie', title: 'Orchard Road', year: 2020, href: null, download_state: 'queued' };
+// Put first of what the library found, it is the best match, so that the others stay cards.
+const TOP = { ref: 'movie-100', title: 'Zeta Front', href: '/watch/movie/100', subtitle: 'Movie' };
+const TM_TOO = { ...TM, ref: 'tmdb-movie-8', title: 'Orchard Way' };
 
 const GENRES = [
   { id: 'action', name: 'Action', aliases: ['martial arts'], types: ['movie', 'tv'], poster_urls: ['/api/watch/img/tmdb/a.jpg'] },
@@ -251,7 +254,7 @@ const scenarios = {
     const p = load(ADMIN);
     await p.search('orchard');
     const out = { debounce: p.timers[0].ms, urls: p.calls.map((c) => c.url) };
-    await p.answer('/api/watch/search?', { items: [LIB] });
+    await p.answer('/api/watch/search?', { items: [TOP, LIB] });
     out.afterLibrary = {
       heads: p.heads(),
       libraryRefs: p.doc.querySelectorAll('.watch-card [data-title-ref]').map((c) => c.getAttribute('data-title-ref')),
@@ -272,12 +275,12 @@ const scenarios = {
     return out;
   },
 
-  // Cards and suggestions that would be read in the same words.
+  // Cards that would be read in the same words.
   async twoOfAName() {
     const p = load(ADMIN);
     const film = (ref, more) => ({ ...TM, ref, title: 'Orchard Road', download_state: null, ...more });
     await p.search('orchard');
-    await p.answer('/api/watch/search?', { items: [] });
+    await p.answer('/api/watch/search?', { items: [TOP] });
     await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [
       film('tmdb-movie-1', { language: 'en' }),
       film('tmdb-movie-2', { language: 'fr', original_title: 'La Route' }),
@@ -286,14 +289,14 @@ const scenarios = {
       film('tmdb-movie-5', { title: 'Orchard Gate' }),
     ] });
     const said = (selector) => p.doc.querySelectorAll(selector).map((n) => n.querySelectorAll('.sr-only').map((s) => s.textContent).filter((t) => t.startsWith(', ')).join(''));
-    return { cards: said('.watch-card__link'), suggestions: said('.watch-suggestion--title') };
+    return { cards: said('.watch-card__link') };
   },
 
   // More titles match than the answer holds; a category named in full adds its own.
   async someOfMany() {
     const p = load(ADMIN);
     await p.search('orchard');
-    await p.answer('/api/watch/search?', { items: [LIB, { ...LIB, ref: 'movie-2', title: 'Orchard Two' }], total: 297 });
+    await p.answer('/api/watch/search?', { items: [TOP, LIB, { ...LIB, ref: 'movie-2', title: 'Orchard Two' }], total: 297, totals: { movie: 297, show: 0 } });
     await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
     const count = () => p.doc.querySelector('.results-group__count').textContent;
     const out = { count: count(), status: p.status.textContent };
@@ -301,7 +304,7 @@ const scenarios = {
     out.again = count();
     const a = await ready(ADMIN);
     await a.search('action');
-    await a.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Action One' }], total: 297 });
+    await a.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Action One' }], total: 297, totals: { movie: 297, show: 0 } });
     await a.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
     await a.answer('/api/watch/explore?', { items: ['Action Two', 'Held'].map((title, i) => ({ ...TM, ref: 'tmdb-movie-' + i, title, in_library: true, library_ref: 'movie-8' + i })) });
     out.category = a.doc.querySelector('.results-group__count').textContent;
@@ -313,14 +316,14 @@ const scenarios = {
   async titleWords() {
     const p = load(ADMIN);
     await p.search('orchard');
-    await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Orchard Supercalifragilistic' }], total: 1 });
+    await p.answer('/api/watch/search?', { items: [TOP, { ...LIB, title: 'Orchard Supercalifragilistic' }], total: 2 });
     await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [{ ...TM, title: 'Supercalifragilistic Road' }] });
     return p.doc.querySelectorAll('.watch-card__title').map((t) => t.children.map((w) => [w.className, w.textContent]));
   },
   async scores() {
     const p = load(ADMIN);
     await p.search('orchard');
-    await p.answer('/api/watch/search?', { items: [{ ...LIB, rt: 91, imdb: '8.1' }, { ...LIB, ref: 'movie-2', title: 'Orchard Two' }], total: 2 });
+    await p.answer('/api/watch/search?', { items: [TOP, { ...LIB, rt: 91, imdb: '8.1' }, { ...LIB, ref: 'movie-2', title: 'Orchard Two' }], total: 3 });
     await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [{ ...TM, rt: 40, rating: 6.25 }] });
     // What stands under each poster, in order, and what each score says; null where none is known.
     return p.doc.querySelectorAll('.watch-card').map((card) => {
@@ -340,7 +343,7 @@ const scenarios = {
     });
     const p = load(ADMIN);
     await p.search('orchard');
-    await p.answer('/api/watch/search?', { items: [LIB, card(), { ...card(), key: 'id:901', title: 'Orchard Other' }], total: 3 });
+    await p.answer('/api/watch/search?', { items: [TOP, LIB, card(), { ...card(), key: 'id:901', title: 'Orchard Other' }], total: 3 });
     await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
     const of = (key) => p.doc.querySelectorAll('.watch-card').filter((c) => c.getAttribute('data-key') === key)[0];
     const emit = (detail) => p.doc.dispatchEvent(new p.ctx.CustomEvent('mm:watch-admin', { detail: { id: '900', showRk: '', ...detail } }));
@@ -349,7 +352,7 @@ const scenarios = {
     const working = () => [of('id:900').classList.contains('is-working'), more().getAttribute('aria-disabled'), of('id:901').classList.contains('is-working')];
     const link = of('id:900').querySelector('.watch-card__link');
     const out = {
-      titles: p.titles('.watch-card'), suggested: p.suggested(),
+      titles: p.titles('.watch-card'), best: p.doc.querySelector('.results-top__title').textContent,
       href: link.getAttribute('href'), ref: link.getAttribute('data-title-ref'), tabIndex: link.tabIndex,
       more: more().getAttribute('aria-label'), id: JSON.parse(of('id:900').getAttribute('data-admin')).id,
       libraryHasNone: p.doc.querySelector('.watch-card [data-title-ref="movie-1"]').closest('.watch-card').querySelector('[data-watch-more]') === null,
@@ -361,10 +364,10 @@ const scenarios = {
     more().focus();
     emit({ phase: 'done', action: 'keep' });
     out.done = [...working(), asked()];
-    await p.answer('/api/watch/search?', { items: [LIB, card({ kept: true }), { ...card(), key: 'id:901', title: 'Orchard Other' }], total: 3 });
+    await p.answer('/api/watch/search?', { items: [TOP, LIB, card({ kept: true }), { ...card(), key: 'id:901', title: 'Orchard Other' }], total: 3 });
     out.kept = [JSON.parse(of('id:900').getAttribute('data-admin')).kept, p.doc.activeElement === more(), p.heads()];
     emit({ phase: 'done', action: 'delete' });
-    await p.answer('/api/watch/search?', { items: [LIB, { ...card(), key: 'id:901', title: 'Orchard Other' }], total: 2 });
+    await p.answer('/api/watch/search?', { items: [TOP, LIB, { ...card(), key: 'id:901', title: 'Orchard Other' }], total: 2 });
     out.gone = [p.titles('.watch-card'), p.doc.activeElement === of('id:901').querySelector('[data-watch-more]')];
     const before = asked();
     emit({ id: '1', phase: 'done', action: 'keep' });
@@ -377,7 +380,7 @@ const scenarios = {
     const card = { ref: null, key: 'id:900', title: 'Orchard Elsewhere', href: null, subtitle: 'Movie', admin: { id: '900', title: 'Orchard Elsewhere', kept: false } };
     const p = load(ADMIN);
     await p.search('orchard');
-    await p.answer('/api/watch/search?', { items: [LIB, card], total: 2 });
+    await p.answer('/api/watch/search?', { items: [TOP, LIB, card], total: 2 });
     await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM] });
     const of = (key) => p.doc.querySelectorAll('.watch-card').filter((c) => c.getAttribute('data-key') === key)[0];
     const emit = (action) => p.doc.dispatchEvent(new p.ctx.CustomEvent('mm:watch-admin', { detail: { id: '900', showRk: '', phase: 'done', action } }));
@@ -385,12 +388,12 @@ const scenarios = {
     const toast = p.doc.body.appendChild(build(p.doc, ['div', { class: 'ui-toast ui-toast--undo is-leaving' }, ['button', { class: 'ui-toast__action' }, 'Undo']]));
     toast.querySelector('button').focus();
     emit('unkeep');
-    await p.answer('/api/watch/search?', { items: [LIB, card], total: 2 });
+    await p.answer('/api/watch/search?', { items: [TOP, LIB, card], total: 2 });
     const out = { afterUndo: focused() };
     toast.remove();
     of('id:900').querySelector('[data-watch-more]').focus();
     emit('delete');
-    await p.answer('/api/watch/search?', { items: [LIB], total: 1 });
+    await p.answer('/api/watch/search?', { items: [TOP, LIB], total: 1 });
     out.afterDelete = [p.titles('.watch-card'), focused()];
     return out;
   },
@@ -418,9 +421,9 @@ const scenarios = {
     await p.search('abc');
     const second = p.calls.filter((c) => !first.includes(c));
     // the newer answers first, the older one limps in after
-    second.forEach((c) => { c.done = true; c.resolve(c.url.includes('/tmdb') ? { tmdb_configured: true, items: [] } : { items: [{ ...LIB, title: 'New' }] }); });
+    second.forEach((c) => { c.done = true; c.resolve(c.url.includes('/tmdb') ? { tmdb_configured: true, items: [] } : { items: [TOP, { ...LIB, title: 'New' }] }); });
     await settle();
-    first.forEach((c) => c.resolve({ items: [{ ...LIB, title: 'Old' }], tmdb_configured: true }));
+    first.forEach((c) => c.resolve({ items: [TOP, { ...LIB, title: 'Old' }], tmdb_configured: true }));
     await settle();
     const out = { afterOlder: p.titles('.watch-card') };
 
@@ -430,9 +433,9 @@ const scenarios = {
     const slow = q.calls.slice();
     await q.search('a');
     out.shortCalls = q.calls.filter((c) => !slow.includes(c)).map((c) => c.url);
-    await q.answer('/api/watch/search?q=a', { items: [{ ...LIB, title: 'Short' }] });
+    await q.answer('/api/watch/search?q=a', { items: [TOP, { ...LIB, title: 'Short' }] });
     q.calls.filter((c) => c.url === '/api/watch/search/tmdb?q=a').forEach((c) => c.resolve({ tmdb_configured: true, items: [] }));
-    slow.forEach((c) => c.resolve({ items: [{ ...LIB, title: 'Stale' }], tmdb_configured: true }));
+    slow.forEach((c) => c.resolve({ items: [TOP, { ...LIB, title: 'Stale' }], tmdb_configured: true }));
     await settle();
     out.afterShort = { titles: q.titles('.watch-card'), heads: q.heads() };
     return out;
@@ -442,7 +445,7 @@ const scenarios = {
   async tmdbFailed() {
     const p = load(ADMIN);
     await p.search('orchard');
-    await p.answer('/api/watch/search?', { items: [LIB] });
+    await p.answer('/api/watch/search?', { items: [TOP, LIB] });
     p.calls.filter((c) => c.url.includes('/tmdb'))[0].reject(new Error('502'));
     await settle();
     const out = { heads: p.heads(), libraryCards: p.titles('.watch-card'), alert: p.doc.querySelectorAll('[role="alert"]').length };
@@ -466,7 +469,7 @@ const scenarios = {
     const onlyTmdb = load(ADMIN);
     await onlyTmdb.search('orchard');
     await onlyTmdb.answer('/api/watch/search?', { items: [] });
-    await onlyTmdb.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM] });
+    await onlyTmdb.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM, TM_TOO] });
     return {
       whileWaiting: pending,
       line: both.line(),
@@ -540,7 +543,7 @@ const scenarios = {
   async cardLink() {
     const p = load(ADMIN);
     await p.search('orchard');
-    await p.answer('/api/watch/search?', { items: [LIB] });
+    await p.answer('/api/watch/search?', { items: [TOP, LIB] });
     await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM] });
     const marked = p.doc.querySelectorAll('.watch-card [data-title-ref]');
     return {
@@ -556,7 +559,7 @@ const scenarios = {
     const active = (p) => p.doc.activeElement.className + '|' + p.doc.activeElement.textContent;
     const tmdb = load(ADMIN);
     await tmdb.search('orchard');
-    await tmdb.answer('/api/watch/search?', { items: [LIB] });
+    await tmdb.answer('/api/watch/search?', { items: [TOP, LIB] });
     tmdb.calls.filter((c) => c.url.includes('/tmdb'))[0].reject(new Error('502'));
     await settle();
     const retry = tmdb.doc.querySelector('.watch-results__retry');
@@ -576,7 +579,7 @@ const scenarios = {
 
     const again = load(ADMIN);
     await again.search('orchard');
-    await again.answer('/api/watch/search?', { items: [LIB] });
+    await again.answer('/api/watch/search?', { items: [TOP, LIB] });
     again.calls.filter((c) => c.url.includes('/tmdb'))[0].reject(new Error('502'));
     await settle();
     const first = again.doc.querySelector('.watch-results__retry');
@@ -597,7 +600,7 @@ const scenarios = {
     lr.focus();
     click(lib.doc, lr);
     await settle();
-    await lib.answer('/api/watch/search?', { items: [LIB] });
+    await lib.answer('/api/watch/search?', { items: [TOP, LIB] });
     out.library = active(lib);
     return out;
   },
@@ -634,12 +637,12 @@ const scenarios = {
     p.calls.filter((c) => c.url.includes('/tmdb'))[0].reject(new Error('502'));
     await settle();
     const none = p.doc.querySelector('.results-none');
-    const rows = p.doc.querySelector('.results-grid').children;
+    const body = p.doc.querySelector('.results-body').children;
     return {
       waiting: waiting === null,
       status: p.status.textContent,
       line: none && none.textContent,
-      above: rows[0] === none && rows.length === 3,
+      above: body[0].contains(none) && body[1].contains(p.doc.querySelector('[role="alert"]')),
       heads: p.heads(),
       alerts: p.doc.querySelectorAll('[role="alert"]').length,
     };
@@ -712,7 +715,7 @@ const scenarios = {
     const page = async () => {
       const p = load(ADMIN);
       await p.search('orchard');
-      await p.answer('/api/watch/search?', { items: [LIB] });
+      await p.answer('/api/watch/search?', { items: [TOP, LIB] });
       await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM] });
       return p;
     };
@@ -739,9 +742,9 @@ const scenarios = {
     try {
       // The next query lands before the last one's posters are in place.
       await b.search('tallow');
-      await b.answer('/api/watch/search?', { items: [{ ...LIB, ref: 'movie-2', title: 'Tallow' }] });
+      await b.answer('/api/watch/search?', { items: [TOP, { ...LIB, ref: 'movie-2', title: 'Tallow' }] });
       await b.search('harrow');
-      await b.answer('/api/watch/search?', { items: [{ ...LIB, ref: 'movie-3', title: 'Harrow' }] });
+      await b.answer('/api/watch/search?', { items: [TOP, { ...LIB, ref: 'movie-3', title: 'Harrow' }] });
       await b.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
       out.midway = b.doc.querySelectorAll('.results-ghosts').some((g) => g.querySelectorAll('[data-title-ref]').length > 0);
       end();
@@ -758,7 +761,7 @@ const scenarios = {
   async ghostMasks() {
     const p = load(ADMIN);
     await p.search('orchard');
-    await p.answer('/api/watch/search?', { items: [LIB] });
+    await p.answer('/api/watch/search?', { items: [TOP, LIB] });
     await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM] });
     const cards = p.doc.querySelectorAll('.watch-card');
     cards.forEach((card, i) => {
@@ -773,7 +776,7 @@ const scenarios = {
     const finish = withMotion(p);
     try {
       await p.search('orchar');
-      await p.answer('/api/watch/search?', { items: [LIB] });
+      await p.answer('/api/watch/search?', { items: [TOP, LIB] });
       await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
       const ids = p.doc.querySelectorAll('mask').map((m) => m.getAttribute('id'));
       const out = p.doc.querySelectorAll('.results-ghosts').flatMap((g) => g.children).map((ghost) => {
@@ -792,7 +795,7 @@ const scenarios = {
   async short() {
     const p = load(ADMIN);
     await p.search('M');
-    await p.answer('/api/watch/search?', { items: [] });
+    await p.answer('/api/watch/search?', { items: [TOP] });
     await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [{ ...TM, title: 'M' }] });
     return { urls: p.calls.map((c) => c.url), titles: p.titles('.watch-card') };
   },
@@ -915,7 +918,7 @@ const scenarios = {
   async marks() {
     const p = load(ADMIN);
     await p.search('orchard');
-    await p.answer('/api/watch/search?', { items: [{ ...LIB, watched: true, mark_kind: 'movie', mark_key: '1' }] });
+    await p.answer('/api/watch/search?', { items: [TOP, { ...LIB, watched: true, mark_kind: 'movie', mark_key: '1' }] });
     await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM] });
     return p.doc.querySelectorAll('.watch-card').map((c) => [c.getAttribute('data-mark'), !!c.querySelector('.watch-badge--watched'),
       c.querySelectorAll('.card-tool--eye').length]);
@@ -932,7 +935,7 @@ const scenarios = {
     // Its skeleton holds the place once the library is too late to wait for.
     p.wait(1000);
     out.waited = p.doc.querySelectorAll('.watch-card--skel').length > 0;
-    await p.answer('/api/watch/search?', { items: [LIB] });
+    await p.answer('/api/watch/search?', { items: [TOP, LIB] });
     out.after = { results: p.results.hidden, browse: p.browse.hidden, titles: p.doc.querySelectorAll('.watch-card__title').map((t) => t.textContent) };
     // Clearing goes back to the rows.
     click(p.doc, p.$('watch-search-clear'));
@@ -981,7 +984,7 @@ const scenarios = {
   async heldByArr() {
     const p = load(ADMIN);
     await p.search('orchard');
-    await p.answer('/api/watch/search?', { items: [], total: 0 });
+    await p.answer('/api/watch/search?', { items: [TOP], total: 1 });
     await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: ['in_library', 'partial', null].map((state, i) => (
       { ...TM, ref: 'tmdb-movie-' + i, title: String(state), in_library: false, library_ref: null, download_state: state })) });
     const badge = (item) => p.ctx.MMWatch.search.tmdbCard({ ...TM, ...item }).querySelector('.watch-badge--in');
@@ -993,13 +996,13 @@ const scenarios = {
   async kept() {
     const p = load(ADMIN);
     await p.search('orchard');
-    await p.answer('/api/watch/search?', { items: [LIB] });
+    await p.answer('/api/watch/search?', { items: [TOP, LIB] });
     await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM] });
     const card = (ref) => p.doc.querySelectorAll('.watch-card').filter((c) => c.querySelector('[data-title-ref="' + ref + '"]'))[0];
     const before = [card('movie-1'), card('tmdb-movie-9')];
     await p.search('orchard r');
-    const out = { waiting: card('movie-1') === before[0], dimmed: p.doc.querySelector('.results-grid').getAttribute('aria-busy') };
-    await p.answer('/api/watch/search?', { items: [{ ...LIB, ref: 'movie-4', title: 'Orchard Rise' }, LIB] });
+    const out = { waiting: card('movie-1') === before[0], dimmed: p.doc.querySelector('.results-page').getAttribute('aria-busy') };
+    await p.answer('/api/watch/search?', { items: [TOP, { ...LIB, ref: 'movie-4', title: 'Orchard Rise' }, LIB] });
     // A moment for TMDB to answer too, the results there were stay as they were.
     out.held = p.titles('.watch-card');
     p.wait(300);
@@ -1016,15 +1019,16 @@ const scenarios = {
   // Categories are suggested on the keystroke itself; people and titles as soon as the server names them.
   async suggestions() {
     const p = await ready(ADMIN);
+    const folk = () => p.doc.querySelectorAll('.results-person').map((n) => n.querySelector('.results-person__text').children.map((c) => c.textContent).join(' | '));
     p.type('act');
     const out = { atOnce: p.suggested(), calls: p.calls.length, expanded: p.input.getAttribute('aria-expanded') };
     await p.search('mar');
     await p.answer('/api/watch/search?', { items: [{ ...LIB, ref: 'movie-8', title: 'Marrow' }] });
     await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [], people: [MARA] });
-    out.named = p.suggested();
+    out.named = [folk(), p.doc.querySelector('.results-top__title').textContent];
     out.status = p.status.textContent;
     p.type('mara');
-    out.known = p.suggested();
+    out.known = folk();
     // A phrase that asks for a kind and an order.
     p.type('best action movies');
     out.phrase = p.suggested();
@@ -1036,20 +1040,20 @@ const scenarios = {
     return out;
   },
 
-  // What is typed begins a word however either is spelled; what stands out is the title's own letters.
+  // What is typed begins a word of a name already known however either is spelled.
   async foldedSuggestions() {
-    const p = await ready(ADMIN);
-    const typed = async (title, q) => {
-      await p.search(q);
-      await p.answer('/api/watch/search?', { items: [{ ...LIB, title }] });
-      await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
-      const marks = p.doc.querySelectorAll('.watch-suggestion--title em').map((n) => n.textContent);
-      return marks.length ? marks[0] : null;
-    };
+    const pairs = [['Amélie', 'ame'], ['Amelie', 'Amé'], ['The Handmaid’s Tale', 'handmaids'], ['The Amazing Spider-Man', 'spiderman'],
+      ['Spiderman Returns', 'spider-man'], ['WALL·E', 'wall-e'], ['Law & Order', 'law and'], ['Law and Order', 'law & o'],
+      ['S.W.A.T.', 'swat'], ['Se7en!', 'se7en!'], ['Anthill', 'hill'], ['O’Hara', 'hara'], ['Salt', '!!'], ['Smørrebrød', 'smorr'], ['Straße', 'strasse'], ['Xʼs Own™', 'xs own']];
     const out = [];
-    for (const [title, q] of [['Amélie', 'ame'], ['Amelie', 'Amé'], ['The Handmaid’s Tale', 'handmaids'], ['The Amazing Spider-Man', 'spiderman'],
-      ['Spiderman Returns', 'spider-man'], ['WALL·E', 'wall-e'], ['Law & Order', 'law and'], ['Law and Order', 'law & o'], ['A & B', 'b'],
-      ['S.W.A.T.', 'swat'], ['Se7en!', 'se7en!'], ['…And Then', '…'], ['Anthill', 'hill'], ['O’Hara', 'hara'], ['Salt', '!'], ['Smørrebrød', 'smorr'], ['Straße', 'strasse'], ['Xʼs Own™', 'xs own']]) out.push(await typed(title, q));
+    for (const [name, q] of pairs) {
+      const p = await ready(ADMIN);
+      await p.search('zz');
+      await p.answer('/api/watch/search?', { items: [] });
+      await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [], people: [{ ...MARA, name }] });
+      p.type(q);
+      out.push(p.doc.querySelectorAll('.results-person b').map((n) => n.textContent).includes(name));
+    }
     return out;
   },
 
@@ -1057,7 +1061,7 @@ const scenarios = {
   async heldByTmdb() {
     const p = await ready(ADMIN);
     await p.search('orchard');
-    await p.answer('/api/watch/search?', { items: [LIB] });
+    await p.answer('/api/watch/search?', { items: [TOP, LIB] });
     const held = { ...LIB, ref: 'movie-2', title: 'Le Verger', href: '/watch/movie/2', keep_id: '2' };
     await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM], held: [held] });
     const out = { heads: p.heads(), titles: p.titles('.watch-card'), counts: p.doc.querySelectorAll('.results-group__count').map((n) => n.textContent),
@@ -1066,84 +1070,29 @@ const scenarios = {
     await q.search('amelie');
     await q.answer('/api/watch/search?', { items: [], total: 0 });
     await q.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [], held: [{ ...held, title: 'Amélie' }] });
-    out.alone = [q.heads(), q.line(), q.doc.querySelector('.watch-card__link').href, q.suggested()];
+    const best = () => q.doc.querySelector('.results-top__title').textContent;
+    out.alone = [q.heads(), q.line(), q.doc.querySelector('.results-top__details').getAttribute('href'), best()];
     // Asked again, it stays until the answers are in.
     await q.search('amelie');
-    out.again = q.titles('.watch-card');
+    out.again = best();
     // More were found than are shown, and this one with them.
     const r = await ready(ADMIN);
     await r.search('orchard');
-    await r.answer('/api/watch/search?', { items: [LIB], total: 80 });
+    await r.answer('/api/watch/search?', { items: [TOP, LIB], total: 80, totals: { movie: 80, show: 0 } });
     await r.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [], held: [held] });
     out.many = r.doc.querySelector('.results-group__count').textContent;
     return out;
   },
 
-  // The column beside the grid goes only once nothing is known to come into it, so the grid is not moved and moved back.
-  async column() {
-    const p = await ready(ADMIN);
-    const none = () => p.doc.querySelector('.results-page').classList.contains('has-no-suggestions');
-    await p.search('orchard');
-    const out = { first: none() };
-    await p.answer('/api/watch/search?', { items: [LIB] });
-    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
-    p.type('lantern');
-    out.typing = [none(), p.suggested().length];
-    await p.search('lantern');
-    await p.answer('/api/watch/search?', { items: [{ ...LIB, ref: 'movie-5', title: 'Alight', subtitle: 'Lantern' }] });
-    out.early = none();
-    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
-    out.settled = none();
-    return out;
-  },
-
-  // Opened on a search, the results wait for TMDB, a moment at most, while it decides whether suggestions take a place:
-  // drawn before, they would move when the people it names came over them, or when the empty column beside them went.
+  // Without motion nothing flashes: the first results wait for the library, then stand in place.
   async firstDrawWaits() {
-    const page = () => p.doc.querySelector('.results-page');
-    const people = () => p.doc.querySelectorAll('.watch-suggestion--person').length;
-    let p = await ready(ADMIN, 'mara', null, undefined, { width: 390 });
-    await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
-    const out = { narrow: [page() === null, p.shown()] };
-    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM], people: [MARA] });
-    out.narrow.push(people(), p.heads());
-    p = await ready(ADMIN, 'zzz');
-    await p.answer('/api/watch/search?', { items: [] });
-    out.wide = [page() === null];
-    p.calls.filter((c) => c.url.includes('/tmdb'))[0].reject(new Error('502'));
-    await settle();
-    out.wide.push(page().classList.contains('has-no-suggestions'), p.doc.querySelector('.results-none').textContent);
-    // TMDB slow to answer: the library's titles do not wait for it.
-    p = await ready(ADMIN, 'mara', null, undefined, { width: 390 });
-    await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
-    p.wait(300);
-    await settle();
-    out.slow = [p.heads(), p.doc.querySelectorAll('.watch-card--skel').length > 0];
-    // A title in the column beside the results holds its place at once.
-    p = await ready(ADMIN, 'mara');
-    await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
-    out.titled = [page() !== null, p.suggested().length];
-    // A search typed shows its skeleton at once, with no wait.
-    p = load(ADMIN, '', null, undefined, { width: 390 });
-    const finish = withMotion(p);
-    try {
-      p.type('mara');
-      p.wait(200);
-      await settle();
-      await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
-      finish();
-      await settle();
-      out.typed = [p.doc.querySelectorAll('.watch-card--skel').length > 0, p.heads()];
-    } finally {
-      delete Node.prototype.animate;
-    }
-    // Without motion nothing flashes: the first results wait for the library, then stand in place.
-    p = load(ADMIN, '', null, undefined, { width: 390 });
+    const out = {};
+    let p = load(ADMIN, '', null, undefined, { width: 390 });
     p.type('mara');
     p.wait(200);
     await settle();
     out.still = [p.doc.querySelectorAll('.watch-card--skel').length, p.heads()];
-    await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
+    await p.answer('/api/watch/search?', { items: [TOP, { ...LIB, title: 'Mara Rises' }] });
     p.wait(300);
     await settle();
     out.stillAnswered = [p.heads(), p.doc.querySelectorAll('.watch-card__title').map((t) => t.textContent)];
@@ -1165,7 +1114,7 @@ const scenarios = {
     let p = await ready(ADMIN, 'mara');
     await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM], people: [MARA] });
     const out = { early: [p.doc.querySelector('.results-page') === null, skeletons()] };
-    await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
+    await p.answer('/api/watch/search?', { items: [TOP, { ...LIB, title: 'Mara Rises' }] });
     out.early.push(p.heads(), skeletons());
     // A library most of a second late is still waited for.
     p = await ready(ADMIN, 'mara');
@@ -1173,7 +1122,7 @@ const scenarios = {
     p.wait(700);
     await settle();
     out.late = [p.doc.querySelector('.results-page') === null, skeletons()];
-    await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
+    await p.answer('/api/watch/search?', { items: [TOP, { ...LIB, title: 'Mara Rises' }] });
     out.late.push(p.heads(), skeletons());
     // Past a second the results are drawn, the library's skeleton holding its place.
     p = await ready(ADMIN, 'mara');
@@ -1225,7 +1174,7 @@ const scenarios = {
         finish();
         const seen = [[p.heads(), skeletons() > 0]];
         const answer = {
-          tmdb: () => p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM] }),
+          tmdb: () => p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM, TM_TOO] }),
           lib: () => p.answer('/api/watch/search?', { items: [] }),
         };
         await answer[first]();
@@ -1257,7 +1206,7 @@ const scenarios = {
         finish();
         const answer = {
           tmdb: () => p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM] }),
-          lib: () => p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] }),
+          lib: () => p.answer('/api/watch/search?', { items: [TOP, { ...LIB, title: 'Mara Rises' }] }),
         };
         await answer[first]();
         finish();
@@ -1286,7 +1235,7 @@ const scenarios = {
     p.wait(1000);
     await settle();
     out.capped = [p.heads(), skeletons() > 0];
-    await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
+    await p.answer('/api/watch/search?', { items: [TOP, { ...LIB, title: 'Mara Rises' }] });
     out.late = [p.heads(), skeletons() > 0];
     return out;
   },
@@ -1958,8 +1907,9 @@ const scenarios = {
       await p.answer('/api/watch/search?', { items: [] });
       await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items, people });
     };
-    const look = (p) => ({ leads: p.doc.querySelector('.results-page').classList.contains('is-people'), empty: p.doc.querySelectorAll('.results-empty').length,
-      none: p.doc.querySelectorAll('.results-none').map((n) => n.textContent), kinds: p.doc.querySelectorAll('.watch-suggestion').map((n) => n.className.match(/--(\w+)/)[1]) });
+    const look = (p) => ({ leads: p.doc.querySelector('.results-people').classList.contains('is-alone'), empty: p.doc.querySelectorAll('.results-empty').length,
+      none: p.doc.querySelectorAll('.results-none').map((n) => n.textContent), people: p.doc.querySelectorAll('.results-person').length,
+      pills: p.doc.querySelectorAll('.watch-suggestion').map((n) => n.className.match(/--(\w+)/)[1]) });
     const p = await ready(ADMIN);
     const out = {};
     await find(p, 'mara', [MARA], []);
@@ -2344,23 +2294,12 @@ const scenarios = {
     await p.answer('/api/watch/search?', { items: [] });
     await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
     out.nothing = said();
-    // Where the titles among the suggestions do not show (the results have them).
+    // Titles found and no category named: no list.
     const q = await ready(ADMIN);
-    const plain = Node.prototype.getClientRects;
-    let narrow = true;
-    Node.prototype.getClientRects = function () { return narrow && this.classList.contains('watch-suggestion--title') ? [] : plain.call(this); };
-    const at = () => [q.input.getAttribute('aria-expanded'), q.input.getAttribute('aria-controls')];
-    try {
-      await q.search('orchard');
-      await q.answer('/api/watch/search?', { items: [LIB] });
-      await q.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
-      out.titles = at();
-      narrow = false;
-      q.fire('resize');
-      out.wide = at();
-    } finally {
-      Node.prototype.getClientRects = plain;
-    }
+    await q.search('orchard');
+    await q.answer('/api/watch/search?', { items: [LIB] });
+    await q.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
+    out.titles = [q.input.getAttribute('aria-expanded'), q.input.getAttribute('aria-controls')];
     return out;
   },
 
@@ -3660,7 +3599,7 @@ scenarios.askOtherTab = async () => {
 scenarios.askArrived = async () => {
   const said = (p) => p.sent('/searches').filter((c) => c[0] === 'POST').map((c) => c[2].q);
   const follow = async (p) => {
-    await p.answer('/api/watch/search?', { items: [LIB] });
+    await p.answer('/api/watch/search?', { items: [TOP, LIB] });
     click(p.doc, p.doc.querySelector('.watch-card__link')); await settle();
   };
   const p = await asking({}, {}, 'orchard', '/?q=orchard');
@@ -3680,7 +3619,7 @@ scenarios.askPicked = async () => {
   const pick = async (words) => {
     const p = await asking();
     await p.search(words);
-    await p.answer('/api/watch/search?', { items: [LIB] });
+    await p.answer('/api/watch/search?', { items: [TOP, LIB] });
     click(p.doc, p.doc.querySelector('.watch-card__link')); await settle();
     return said(p);
   };
@@ -3861,7 +3800,7 @@ scenarios.askRecorded = async () => {
   out.entered = said();
   await p.reply('POST', '/searches', { recorded: true });
   await p.search('salt');
-  await p.answer('/api/watch/search?', { items: [LIB] });
+  await p.answer('/api/watch/search?', { items: [TOP, LIB] });
   click(p.doc, p.doc.querySelector('.watch-card__link')); await settle();
   out.opened = said();
   await p.reply('POST', '/searches', { recorded: true });
@@ -4148,8 +4087,8 @@ scenarios.autoNewer = async () => {
 // A title the search found with all of the words is opened, not asked of the AI; a strong cue asks over it.
 scenarios.autoExact = async () => {
   // *preview*: what the title's preview says of it, the source of its own Play.
-  const run = async (q, title, more = {}, tmdb = false, preview = { in_library: true, play: { label: 'Play', href: '/watch/play/5?from=%2F%23title%3Dmovie-5' } }) => {
-    const p = await asking();
+  const run = async (q, title, more = {}, tmdb = false, preview = { stand: { mode: 'play', text: 'Play', href: '/watch/play/5?from=%2F%23title%3Dmovie-5' } }) => {
+    const p = withAsking(await asking());
     await p.search(q);
     const found = { ref: 'movie-5', title, href: '/watch/movie/5', subtitle: 'Movie · 2008', ...more };
     await (tmdb ? SEARCHED(p, [], [found]) : SEARCHED(p, [found]));
@@ -4157,21 +4096,23 @@ scenarios.autoExact = async () => {
     if (preview) await p.answer('/api/watch/preview/', preview);
     else p.calls.filter((c) => c.url.startsWith('/api/watch/preview/')).forEach((c) => c.reject(new Error('502')));
     await settle();
-    const top = p.doc.querySelector('.ask-top');
-    const go = p.doc.querySelector('.ask-top__go');
+    const top = p.doc.querySelector('.results-top');
+    const go = top && top.querySelector('.watch-btn--play');
     return {
-      asked: p.sent('/ask').length, head: p.head(), top: top && !top.closest('[hidden]') ? top.textContent : null,
+      asked: p.sent('/ask').length, head: p.head(), top: top && top.querySelector('.results-top__title').textContent,
+      tops: p.doc.querySelectorAll('.results-top').length,
       sent: p.sent('/ask').map((c) => c[2]), because: aiPlace(p).because, go: go && go.textContent,
-      href: top && top.href, sheet: top && top.getAttribute('data-title-ref'), previews,
+      href: go && go.getAttribute('href'), ref: top && top.getAttribute('data-result-ref'),
+      details: top && top.querySelector('.results-top__details').getAttribute('data-title-ref'), previews,
     };
   };
   return {
     plain: await run('the dark knight', 'The Dark Knight'),
     strong: await run('in the mood for love', 'In the Mood for Love', { tmdb_ref: 'tmdb-movie-843' }),
-    // Found outside the library: it is opened, not played, and named by its TMDB id.
-    elsewhere: await run('in the mood for love', 'In the Mood for Love', { ref: 'tmdb-movie-843', href: null, kind: 'movie', tmdb_id: 843, subtitle: 'Movie · 2000' }, true),
-    // Held, but Plex cannot play it now, or its preview cannot be had: it opens.
-    unplayable: await run('in the mood for love', 'In the Mood for Love', { tmdb_ref: 'tmdb-movie-843' }, false, { in_library: true, play: null }),
+    // Found outside the library: it is downloaded, not played, and named by its TMDB id.
+    elsewhere: await run('in the mood for love', 'In the Mood for Love', { ref: 'tmdb-movie-843', href: null, kind: 'movie', tmdb_id: 843, subtitle: 'Movie · 2000' }, true, { stand: { mode: 'get', text: 'Get this film' } }),
+    // Held, but Plex cannot play it now, or its preview cannot be had: Details alone.
+    unplayable: await run('in the mood for love', 'In the Mood for Love', { tmdb_ref: 'tmdb-movie-843' }, false, { stand: { mode: 'none' } }),
     unknown: await run('in the mood for love', 'In the Mood for Love', { tmdb_ref: 'tmdb-movie-843' }, false, null),
     // Begun, or named with its year: a title, not a wish.
     begun: await run('the dark kni', 'The Dark Knight'),
@@ -4208,22 +4149,23 @@ scenarios.autoRefused = async () => {
   return { off: await run('auto_off', {}), low: await run('auto_low', {}), running: await run('running', { run_id: 99 }) };
 };
 
-// A plain query: the last suggestion asks the AI, as the plain pill does; Return searches.
+// A plain query: the pill after the groups asks the AI, as the field's pill does; Return searches.
 scenarios.askPlain = async () => {
   const p = await asking();
+  const offers = (at) => at.doc.querySelectorAll('.results-ask').map((n) => n.textContent);
   await p.search('salt and ember'); await SEARCHED(p, [{ ref: 'movie-6', title: 'Salt and Ember Road', href: '/watch/movie/6', subtitle: 'Movie' }]);
-  const rows = p.suggested();
+  const rows = offers(p);
   const pill = p.$('watch-search-ai');
   const out = { rows, head: p.head(), pill: [pill.getAttribute('aria-hidden'), p.doc.querySelector('.watch-search').classList.contains('is-ai-plain')] };
   p.key('Enter'); await settle();
   out.enter = p.sent('/ask').length;
-  click(p.doc, p.doc.querySelector('.watch-suggestion--ai')); await settle();
+  click(p.doc, p.doc.querySelector('.results-ask')); await settle();
   out.asked = [p.sent('/ask').map((c) => c[2]), p.sent('/searches').map((c) => c[2].q), p.head()];
-  out.rowsAfter = p.suggested().filter((r) => r.startsWith('Ask AI')).length;
+  out.rowsAfter = offers(p).length;
   const one = await asking();
-  await one.search('dune'); await SEARCHED(one);
-  out.oneWord = one.suggested().filter((r) => r.startsWith('Ask AI')).length;
-  click(one.doc, one.doc.querySelector('.watch-suggestion--ai')); await settle();
+  await one.search('dune'); await SEARCHED(one, [{ ref: 'movie-7', title: 'Dune', href: '/watch/movie/7', subtitle: 'Movie' }]);
+  out.oneWord = offers(one).length;
+  click(one.doc, one.doc.querySelector('.results-ask')); await settle();
   out.oneAsked = one.sent('/ask').map((c) => c[2]);
   return out;
 };
@@ -4249,14 +4191,21 @@ scenarios.order = async () => {
   p.type(q); p.key('Enter'); await settle();
   await SEARCHED(p, [{ ref: 'movie-5', title: 'In the Mood for Love', href: '/watch/movie/5', subtitle: 'Movie · 2000' }, { ref: 'movie-8', title: 'Love Actually', href: '/watch/movie/8', subtitle: 'Movie · 2003' }]);
   await p.reply('POST', '/ask', ANSWER);
-  const main = p.doc.querySelector('.results-main');
+  const main = p.doc.querySelector('.results-page');
   const out = { column: main.children.map((n) => n.className.split(' ')[0] + (n.hidden ? ':hidden' : '')) };
+  // Laid out one under the other, in the order of the page.
+  const plain = Node.prototype.getBoundingClientRect;
+  Node.prototype.getBoundingClientRect = function () {
+    const top = p.doc.body.descendants().indexOf(this) * 100;
+    return { top, bottom: top + 20, left: 0, right: 20, width: 20, height: 20 };
+  };
   const keys = [];
   for (let i = 0; i < 5; i++) {
     p.key('ArrowDown');
     const on = p.doc.querySelector('.is-picked');
     keys.push(on ? on.className.split(' ')[0] + ':' + (on.getAttribute('data-title-ref') || on.getAttribute('data-chip')) : null);
   }
+  Node.prototype.getBoundingClientRect = plain;
   out.keys = keys;
   return out;
 };
@@ -4336,7 +4285,7 @@ scenarios.oneGroup = async () => {
       heads: p.doc.querySelectorAll('.results-group__head').filter((h) => !h.hidden).map((h) => h.querySelector('.results-group__title').textContent),
     };
   };
-  return { one: await run([LIB]), two: await run([LIB], [TM]) };
+  return { one: await run([TOP, LIB]), two: await run([TOP, LIB], [TM]) };
 };
 
 // ── Titles like one a search names ──
@@ -4585,7 +4534,7 @@ scenarios.similarSentence = async () => {
   const tmdb = p.calls.map((c) => decodeURIComponent(c.url)).filter((u) => u.includes('/search/tmdb'));
   p.calls.filter((c) => decodeURIComponent(c.url) === '/api/watch/search?q=similar to harrow lane')[0].reject(new Error('429'));
   await settle();
-  await p.answer('/api/watch/search?q=harrow', { items: [LIB], total: 1 });
+  await p.answer('/api/watch/search?q=harrow', { items: [TOP, LIB], total: 1 });
   await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM] });
   const grid = p.doc.querySelector('.results-page');
   return {
@@ -4630,7 +4579,7 @@ scenarios.exactReturn = async () => {
   await p.answer('/api/watch/search?', { items: [{ ref: 'movie-5', title: 'Salt and Ember', href: '/watch/movie/5', subtitle: 'Movie · 2021' }], total: 1 });
   await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
   const opened = [];
-  const found = p.doc.querySelector('.watch-suggestion--title');
+  const found = p.doc.querySelector('.results-top__details');
   if (found) found.addEventListener('click', () => opened.push(found.getAttribute('data-title-ref')));
   p.key('Enter'); await settle();
   return { opened, asked: p.sent('/ask').length };
@@ -4773,7 +4722,7 @@ const previewsOf = (p) => p.calls.filter((c) => c.url.startsWith('/api/watch/pre
 const panelOf = (p) => {
   const n = p.doc.querySelector('.results-top');
   return n && {
-    ref: n.getAttribute('data-title-ref'),
+    ref: n.getAttribute('data-result-ref'),
     label: n.querySelector('.results-top__label').textContent,
     title: n.querySelector('.results-top__title').textContent,
     buttons: n.querySelector('.results-top__actions').children.map((b) => [b.tagName, b.getAttribute('href'), b.textContent]),
@@ -4804,6 +4753,9 @@ scenarios.bestMatch = async () => {
     cards: p.doc.querySelectorAll('.results-group .watch-card__link').map((a) => a.getAttribute('data-title-ref')),
     heads: p.heads(),
     panels: p.doc.querySelectorAll('.results-top').length,
+    // What detail.js opens a title by: on Details, and on nothing else of the panel.
+    carriers: [p.doc.querySelector('.results-top').hasAttribute('data-title-ref'),
+      p.doc.querySelector('.results-top').querySelectorAll('[data-title-ref]').map((n) => n.classList.contains('results-top__details'))],
   };
 };
 
