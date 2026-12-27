@@ -76,9 +76,12 @@ def test_a_disk_that_cannot_be_read_is_a_trouble_before_anything_else() -> None:
     [
         ("stopped", {"kind": "stopped", "waiting": []}, "stopped"),
         ("waiting", {"kind": "waiting", "title": "Paper Lanterns"}, "waiting"),
-        ("limit", {"kind": "limit", "need_bytes": G}, "limit"),
+        ("limit", {"kind": "limit", "need_bytes": G, "title": "Paper Lanterns"}, "limit"),
         # today's limit is used up, and no download needs more than is left of it
         ("limit", {"kind": "limit", "need_bytes": None}, None),
+        # the disk is only short of what it keeps free: no download waits
+        ("waiting", {"kind": "waiting", "title": None, "need_bytes": G, "waiting": []}, None),
+        ("limit", {"kind": "limit", "title": None, "need_bytes": G, "waiting": []}, None),
         ("making_room", {"kind": "making_room"}, None),
     ],
 )
@@ -92,6 +95,31 @@ def test_a_waiting_download_is_named_and_the_limit_is_said() -> None:
     (trouble,) = _draw(_disk(state="limit"), notices=notices)["troubles"]
     assert trouble["title"] == "A download waits for room on the Films disk"
     assert trouble["text"] == "Paper Lanterns is waiting. Today’s limit is reached."
+
+
+@pytest.mark.parametrize(
+    ("state", "text"),
+    [
+        ("waiting", "Paper Lanterns is waiting."),
+        ("limit", "Paper Lanterns is waiting. Today’s limit is reached."),
+    ],
+)
+def test_a_download_held_beside_the_keep_free_amount_is_named(state, text) -> None:
+    notice = {"kind": state, "disk": "films", "title": None, "waiting": ["Paper Lanterns"]}
+    (trouble,) = _draw(_disk(state=state, free=50), notices=[notice])["troubles"]
+    assert (trouble["case"], trouble["text"]) == (state, text)
+
+
+@pytest.mark.parametrize("state", ["waiting", "limit"])
+def test_a_disk_under_what_it_keeps_free_with_nothing_to_evict_is_full_not_waiting(state) -> None:
+    notice = {"kind": state, "disk": "films", "title": None, "need_bytes": G, "waiting": []}
+    disk = _disk(state=state, free=50, evictable=0, reclaimable=0)
+    assert _case(disk, notices=[notice]) == ["full"]
+
+
+def test_with_eviction_off_a_leftover_notice_with_no_download_says_no_download_waits() -> None:
+    notice = {"kind": "waiting", "disk": "films", "title": None, "waiting": []}
+    assert _case(_disk(state="waiting", free=10), mode="off", notices=[notice]) == ["off"]
 
 
 @pytest.mark.parametrize(

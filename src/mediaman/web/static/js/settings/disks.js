@@ -84,18 +84,20 @@
     return ((shown && shown.notices) || []).filter(function (n) { return n.kind === kind && n.disk === disk.key; })[0];
   }
 
+  // The first download the disk's notice tells of, or '': short of what it keeps free is not a wait.
+  function queued(disk) {
+    var n = notice(disk, disk.state);
+    return (n && (n.title || (n.waiting || [])[0])) || '';
+  }
+
   // With eviction off nothing is kept free, so only a download that waits, or that last room, tells.
   function isShort(disk, on) {
-    function noted(kind, has) {
-      var n = notice(disk, kind);
-      return !!n && !!has(n);
-    }
-    if (disk.state === 'waiting') return true;
+    if (disk.state === 'waiting' && queued(disk)) return true;
     if (!on) {
-      return disk.free_bytes < LEAST_FREE ||
-        (disk.state === 'stopped' && noted('stopped', function (n) { return (n.waiting || []).length; }));
+      var stopped = disk.state === 'stopped' && notice(disk, 'stopped');
+      return disk.free_bytes < LEAST_FREE || !!(stopped && (stopped.waiting || []).length);
     }
-    return disk.state === 'stopped' || (disk.state === 'limit' && noted('limit', function (n) { return n.need_bytes; }));
+    return disk.state === 'stopped' || (disk.state === 'limit' && !!queued(disk));
   }
 
   function near(disk) {
@@ -117,11 +119,10 @@
       if (disk.state === 'stopped') {
         return say('stopped', 'Eviction has stopped on ' + who, 'Evicting gave no space back. Open Storage to check the disk again.');
       }
-      if (disk.state === 'waiting' || disk.state === 'limit') {
-        var found = notice(disk, disk.state);
-        var waits = found && found.title ? found.title + ' is waiting. ' : '';
-        var text = disk.state === 'limit' ? waits + 'Today’s limit is reached.'
-          : waits ? waits.trim() : 'Open Storage to see why.';
+      var one = (disk.state === 'waiting' || disk.state === 'limit') && queued(disk);
+      if (one) {
+        var waits = one + ' is waiting.';
+        var text = disk.state === 'limit' ? waits + ' Today’s limit is reached.' : waits;
         return say(disk.state === 'limit' ? 'limit' : 'waiting', 'A download waits for room on ' + who, text);
       }
     }
