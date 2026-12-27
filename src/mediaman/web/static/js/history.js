@@ -13,6 +13,8 @@
  *  - The newest are asked for again each time the pane is shown, and listed only where they are
  *    others than before.
  *  - Only the last question's answer is shown: a slower one before it is dropped.
+ *  - Events of one day that tell of the same thing share a row, which opens to each of them;
+ *    every event is in one row, in whatever order the pages bring them.
  *  - Each row is a <details>. Opening one keeps `event=<id>` in the address (a replace, so
  *    Back does not step through every row). What lies below a row slides along with it, and the
  *    edge of its card moves with them; with reduced motion it opens and folds at once.
@@ -29,9 +31,7 @@
   var KEYS = ['q', 'user', 'action', 'title', 'date', 'since', 'until'];
   var MOMENT = /^[12]\d{3}-\d\d-\d\d(T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)?)?$/;
   var DATES = { today: 'Today', yesterday: 'Yesterday', week: 'Last 7 days', month: 'Last 30 days' };
-  var NAMES = { user: 'User', action: 'Action', title: 'Title', date: 'Date' };
-  var ANY = { user: 'Everyone', title: 'Any title', date: 'Any day' };
-  var CHIP_ICONS = { user: 'i-users', title: 'i-film', date: 'i-clock' };
+  var NAMES = { action: 'Type', user: 'Person', title: 'Title', date: 'Day' };
 
   var DISK = '_disk:';
   /* Events of a disk or of the upgrade, not of a title: the line's object is not one to filter by. */
@@ -182,7 +182,6 @@
     var icon = MM.dom.icon;
     var q = MM.dom.q;
     var tools = q('.hx-tools', root);
-    var groupsBox = q('.hx-groups', root);
     var search = q('.hx-search', root);
     var input = q('.hx-search input', root);
     var filtersBox = q('.hx-filters', root);
@@ -215,8 +214,6 @@
     var menuOf = null;     // the filter whose menu is open
     var titlesOf = null;   // the last titles to choose from, and the question they answer
     var menuAsked = 0;
-    var kindCounts = null; // how many events each kind of event holds, and the question they answer
-    var kindsAsked = 0;
     var pageAt = '';       // the page of the list the address names, past the first
     var at = '';           // the address listed
     var scrollEl = null;
@@ -431,7 +428,7 @@
       }
       if (item.action === 'sec:login.failed') {
         put(marked('span', 'Sign-in failed for'));
-        put(people[item.actor] && people[item.actor].kind === 'account' ? marked('b', item.actor) : marked('span', 'an unknown name'));
+        put(triedName(item) ? marked('b', triedName(item)) : marked('span', 'an unknown name'));
         return line;
       }
       if (what.whole) {
@@ -526,6 +523,273 @@
       return row;
     }
 
+    /* --- events told on one row --- */
+
+    var PLAYED_TOGETHER_MS = 15 * 6e4;
+    var SIGNING = /^sec:(login\.(success|second_step)|logout)$/;
+    var CONFIRMING = /^sec:reauth\.(granted|passkey)$/;
+    var SIGN_FAILED = /^sec:(login\.(failed|code_failed)|reauth\.failed)$/;
+    var STORY = /^(downloaded|re_downloaded|download_cancelled|cancelled_yours|copy_chosen|came_in|replaced|not_got|chosen_\w+)$/;
+    /* Deeds that share a row, by what the row calls them. */
+    var SAME_DEED = {
+      deleted: 'deleted', evicted: 'evicted', scheduled_deletion: 'scheduled', snoozed: 'kept', kept: 'kept', kept_show: 'kept',
+      unprotected: 'unkept', removed_show_keep: 'unkept'
+    };
+
+    /* What an eviction was for, without the sizes its line ends in. */
+    function whyOf(item) { return item.summary.replace(/(^|\s\u00b7\s)[\d.]+\s[KMGTP]?B (freed|would be freed).*$/, ''); }
+
+    /* The name a failed sign-in was for, or '' for one that is no account. A viewer's are their own. */
+    function triedName(item) {
+      if (!data.admin) return item.actor || data.me;
+      return people[item.actor] && people[item.actor].kind === 'account' ? item.actor : '';
+    }
+
+    /* What events of one day must share to stand on one row; '' for one that always stands alone. */
+    function lotKey(item) {
+      var a = item.action;
+      if (a === 'play') {
+        var parts = (item.episodes || []).map(function (e) { return [e.season, e.episode, e.title].join(':'); });
+        return item.plex_rating_key ? ['play', item.media_type, item.plex_rating_key, parts.join()].join('|') : '';
+      }
+      if (SIGNING.test(a)) return 'sign|' + item.who.value;
+      if (CONFIRMING.test(a)) return 'confirm|' + item.who.value;
+      if (SIGN_FAILED.test(a)) return a + '|' + triedName(item);
+      if (STORY.test(a)) {
+        var title = item.line_title.split(/\s\u00b7\s(?:Season |Specials)/)[0];
+        return title && title !== 'Unknown' ? 'story|' + title : '';
+      }
+      var deed = Object.prototype.hasOwnProperty.call(SAME_DEED, a) && SAME_DEED[a];
+      return deed ? [deed, item.who.value, deed === 'evicted' ? item.detail || whyOf(item) : ''].join('|') : '';
+    }
+
+    function joins(lot, item) {
+      if (item.action !== 'play') return true;
+      return lot.every(function (r) { return r.item.who.value !== item.who.value; }) &&
+        lot.some(function (r) { return Math.abs(r.at - momentOf(item)) <= PLAYED_TOGETHER_MS; });
+    }
+
+    /* Events of one title, apart where their numbers say they are two titles of that name. */
+    function byNumber(recs) {
+      var lots = [];
+      var bare = [];
+      function count(r) { return (r.item.tmdb_id ? 2 : 0) + (r.item.tvdb_id ? 1 : 0); }
+      recs.slice().sort(function (a, b) { return count(b) - count(a) || a.pos - b.pos; }).forEach(function (r) {
+        if (!count(r)) { bare.push(r); return; }
+        var fits = lots.filter(function (l) {
+          return ['tmdb_id', 'tvdb_id'].every(function (k) { return !l[k] || !r.item[k] || l[k] === r.item[k]; });
+        });
+        var same = fits.filter(function (l) { return ['tmdb_id', 'tvdb_id'].some(function (k) { return l[k] && l[k] === r.item[k]; }); });
+        var lot = same[0] || (fits.length === 1 ? fits[0] : null);
+        if (!lot) { lot = { recs: [] }; lots.push(lot); }
+        lot.recs.push(r);
+        lot.tmdb_id = lot.tmdb_id || r.item.tmdb_id;
+        lot.tvdb_id = lot.tvdb_id || r.item.tvdb_id;
+      });
+      var out = lots.map(function (l) { return l.recs; });
+      if (out.length > 1) return out.concat(bare.map(function (r) { return [r]; }));
+      return [(out[0] || []).concat(bare)];
+    }
+
+    /* A film and a show of one name are two titles. An event of neither kind goes with the only one
+       there is, and stands alone where there are two. */
+    function byKind(recs) {
+      var kinds = ['movie', 'tv'].filter(function (k) { return recs.some(function (r) { return r.item.media_type === k; }); });
+      if (kinds.length < 2) return byNumber(recs);
+      var out = [];
+      kinds.forEach(function (k) { out = out.concat(byNumber(recs.filter(function (r) { return r.item.media_type === k; }))); });
+      return out.concat(recs.filter(function (r) { return kinds.indexOf(r.item.media_type) < 0; }).map(function (r) { return [r]; }));
+    }
+
+    /* A day's events, the newest first, as the rows that tell them: each event in one. */
+    function lotsOf(recs) {
+      var lots = [];
+      var keyed = Object.create(null);
+      var stories = Object.create(null);
+      recs.forEach(function (r) {
+        var key = lotKey(r.item);
+        if (!key) { lots.push([r]); return; }
+        if (key.indexOf('story|') === 0) { (stories[key] = stories[key] || []).push(r); return; }
+        var held = keyed[key] = keyed[key] || [];
+        var lot = held.filter(function (l) { return joins(l, r.item); })[0];
+        if (!lot) { lot = []; held.push(lot); lots.push(lot); }
+        lot.push(r);
+      });
+      Object.keys(stories).forEach(function (key) { lots = lots.concat(byKind(stories[key])); });
+      lots.forEach(function (l) { l.sort(function (a, b) { return a.pos - b.pos; }); });
+      return lots.sort(function (a, b) { return a[0].pos - b[0].pos; });
+    }
+
+    function times(n) { return n === 1 ? 'once' : n === 2 ? 'twice' : n + ' times'; }
+    function listOf(names) { return names.length < 2 ? names[0] : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1]; }
+    function dotted(parts) { return parts.filter(Boolean).join('\u00a0\u00b7 '); }
+
+    /* A size in the server's words, of the exact bytes. */
+    function sizeText(bytes) {
+      var units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+      function said(i) {
+        var v = bytes / Math.pow(1024, i);
+        /* Python rounds an exact half to the even digit, where toFixed goes up. */
+        var down = v < 100 ? (v * 4) % 4 === 1 : v % 2 === 0.5;
+        return (down ? v - 0.01 : v).toFixed(v < 100 ? 1 : 0).replace(/\.0$/, '');
+      }
+      var i = 0;
+      while (i < units.length - 1 && bytes >= Math.pow(1024, i + 1)) i++;
+      if (i && +said(i) >= 1024 && i < units.length - 1) i++;
+      return (i ? said(i) : bytes) + '\u00a0' + units[i];
+    }
+
+    /* The words of a row of several events: {bits: [[tag, text]], sub}, or a line already made.
+       The newest comes first in *items*. */
+    function lotWords(items) {
+      var top = items[0];
+      var what = deedOf(top);
+      var a = top.action;
+      function of(name) { return items.filter(function (i) { return i.action === name; }); }
+      /* A viewer's rows are all their own, so none names them. */
+      function about(who, bits) {
+        if (!data.admin) return [['b', cap(bits[0])]].concat(bits.slice(1).map(function (t) { return ['b', t]; }));
+        return [['b', who]].concat(bits.map(function (t, n) { return [n ? 'b' : 'span', t]; }));
+      }
+
+      if (a === 'play') {
+        var names = items.map(function (i) { return whoOf(i).name || 'A former user'; });
+        var done = items.every(function (i) { return i.finished; });
+        var eps = (top.episodes || []).length;
+        var facts = top.media_type === 'movie' ? ['Movie', String(top.year || '')] : [(top.episodes || []).map(function (e) { return e.label; }).join(', ')];
+        if (eps > 1) facts = [];
+        if (done && eps < 2) facts.push(top.runtime_text);
+        if (!done) items.forEach(function (i, n) { facts.push(names[n] + ' ' + (i.finished ? 'finished' : i.summary || 'started')); });
+        var verb = !done ? (eps > 1 ? 'played ' + eps + ' episodes of' : 'played') : eps > 1 ? 'watched ' + eps + ' episodes of' : 'finished';
+        return { bits: [['b', listOf(names)], ['span', verb], ['b', top.line_title]], sub: dotted(facts) };
+      }
+      if (SIGNING.test(a) || CONFIRMING.test(a) || SIGN_FAILED.test(a)) {
+        var from = {};
+        items.forEach(function (i) { if (i.ip) from[i.ip] = true; });
+        var places = Object.keys(from).length;
+        var where = places > 1 ? 'from ' + places + ' addresses' : '';
+        var since = 'First at ' + clock(momentOf(items[items.length - 1]));
+        var tail = dotted([since, where]);
+        var name = whoOf(top).name || 'A former user';
+        if (SIGN_FAILED.test(a)) {
+          var tried = triedName(top);
+          if (a === 'sec:login.failed') {
+            return { bits: [['span', 'Sign-in failed ' + times(items.length) + ' for'], tried ? ['b', tried] : ['span', 'unknown names']], sub: tail };
+          }
+          if (!tried) return { bits: [['span', 'Unknown names'], ['span', what.verb + ' ' + times(items.length)]], sub: tail };
+          return { bits: about(tried, [what.verb + ' ' + times(items.length)]), sub: tail };
+        }
+        var ins = of('sec:login.success');
+        if (CONFIRMING.test(a) || !ins.length) {
+          var alike = items.every(function (i) { return i.action === a; });
+          return { bits: about(name, [what.verb + (alike ? ' ' + times(items.length) : '')]), sub: tail };
+        }
+        /* The time beside the row is its newest event's, so a sign-in before that says its own. */
+        var began = ins.length > 1 ? 'First at ' + clock(momentOf(ins[ins.length - 1])) : ins[0] !== top ? 'At ' + clock(momentOf(ins[0])) : '';
+        var outs = of('sec:logout').length;
+        return { bits: about(name, ['signed in' + (ins.length > 1 ? ' ' + times(ins.length) : '')]), sub: dotted([began, where, outs ? 'signed out ' + times(outs) : '']) };
+      }
+      if (STORY.test(a)) {
+        var asked = items.filter(function (i) { return /^(re_)?downloaded$/.test(i.action); }).pop();
+        var bad = items.slice(1).some(function (i) { return /^chosen_/.test(i.action); });
+        var by = asked && asked !== top ? (data.admin ? whoOf(asked).name + ' asked at ' : 'Asked at ') + clock(momentOf(asked)) : '';
+        return { line: lineOf(top, what), sub: dotted(['before' in top ? top.summary : '', by, bad ? 'a chosen copy was no good' : '']) };
+      }
+      var deed = { kept: 'kept', unkept: 'stopped keeping', scheduled: 'scheduled the deletion of' }[SAME_DEED[a]] || what.verb;
+      var titles = [];
+      items.forEach(function (i) {
+        var key = i.line_title + '|' + (i.media_type || '') + '|' + (i.tmdb_id || i.tvdb_id || '');
+        if (!titles.some(function (t) { return t.key === key; })) titles.push({ key: key, name: i.line_title });
+      });
+      var named = titles.map(function (t) { return t.name; });
+      var some = named.length > 3 ? named.slice(0, 2).join(', ') + ' and ' + (named.length - 2) + ' more' : listOf(named);
+      var one = titles.length === 1;
+      var bytes = items.reduce(function (sum, i) { return sum + (/^(deleted|evicted)$/.test(i.action) && i.space_bytes || 0); }, 0);
+      var why = a === 'evicted' ? whyOf(top) : '';
+      return {
+        bits: about(whoOf(top).name || 'A former user', [deed, one ? named[0] : named.length + ' titles']),
+        sub: dotted([why || (one ? '' : some), bytes ? sizeText(bytes) + ' freed' : ''])
+      };
+    }
+
+    /* What a row of several events says, to go in its summary. */
+    function lotSummary(items) {
+      var top = items[0];
+      var what = deedOf(top);
+      var said = lotWords(items);
+      var faces = top.action === 'play';
+      var line = said.line || el('span', 'hx-l1');
+      (said.bits || []).forEach(function (b, i) {
+        if (i) line.appendChild(document.createTextNode(' '));
+        line.appendChild(marked(b[0], b[1]));
+      });
+      var msg = el('span', 'hist-msg', line);
+      if (said.sub) {
+        var sub = marked('span', said.sub);
+        sub.className = 'hx-l2' + (what.kind === 'bad' ? ' is-bad' : '');
+        msg.appendChild(sub);
+      }
+      var who = el('span', 'hx-who' + (faces ? ' hx-who--two' : ''));
+      items.slice(0, faces ? 2 : 1).forEach(function (i) {
+        var w = whoOf(i);
+        /* A failed sign-in is nobody's doing, but the account it was for has a face. */
+        var tried = SIGN_FAILED.test(i.action) && people[triedName(i)];
+        who.appendChild(face(tried ? tried.username : i.who.kind === 'system' ? '' : w.name || '?',
+          tried ? tried.avatar : i.avatar, !tried && w.unsigned, 224));
+      });
+      who.appendChild(el('span', 'hx-act hx-act--' + what.kind, icon(what.icon)));
+      var at = momentOf(top);
+      var time = el('time', 'hist-date', at ? clock(at) : '');
+      if (at) {
+        time.setAttribute('datetime', at.toISOString());
+        time.setAttribute('title', fullTime(at));
+      }
+      return [who, msg, el('span', 'hx-when', [time, el('span', 'hx-n', items.length + ' events')]), el('span', 'hist-chev', icon('i-chevron-down'))];
+    }
+
+    /* Puts *nodes* in *parent* in this order, moving no node that is in its place. */
+    function order(parent, nodes) {
+      nodes.forEach(function (node, i) {
+        if (parent.children[i] === node) return;
+        /* Put in again, a node would fade in again. */
+        node.classList.remove('hx-in');
+        parent.insertBefore(node, parent.children[i] || null);
+      });
+    }
+
+    /* Tells a day's events in rows. A row already shown stays, so what is open in it stays open. */
+    function arrange(day) {
+      var card = day.lastElementChild;
+      var focused = card.contains(document.activeElement) ? document.activeElement : null;
+      var recs = day.recs.slice().sort(function (a, b) { return b.at - a.at || a.n - b.n; });
+      recs.forEach(function (r, i) { r.pos = i; });
+      var claimed = [];
+      var nodes = lotsOf(recs).map(function (lot) {
+        if (lot.length === 1) {
+          lot[0].lot = null;
+          return lot[0].row;
+        }
+        var held = lot.map(function (r) { return r.lot; }).filter(function (l) { return l && claimed.indexOf(l) < 0; })[0];
+        var node = held || el('details', 'hist hist--lot' + (lot[0].item.action === 'play' ? ' is-people' : ''),
+          [el('summary', 'hist-sum'), el('div', 'hist-body')]);
+        claimed.push(node);
+        var ids = lot.map(function (r) { return r.item.id; }).join();
+        if (node.getAttribute('data-lot') !== ids) {
+          var summary = node.firstElementChild;
+          empty(summary);
+          summary.append.apply(summary, lotSummary(lot.map(function (r) { return r.item; })));
+          node.setAttribute('data-lot', ids);
+        }
+        /* One opened or held by the keyboard does not go out of sight inside a new row. */
+        if (lot.some(function (r) { return (!held && r.row.hasAttribute('open')) || (focused && r.row.contains(focused)); })) node.setAttribute('open', '');
+        order(node.lastElementChild, lot.map(function (r) { r.lot = node; return r.row; }));
+        return node;
+      });
+      order(card, nodes);
+      Array.prototype.slice.call(card.children, nodes.length).forEach(function (n) { n.remove(); });
+      if (focused && focused.isConnected && document.activeElement !== focused) focused.focus({ preventScroll: true });
+    }
+
     /* --- the list --- */
 
     function dayName(at) {
@@ -538,30 +802,41 @@
       return gap === 0 ? ['Today', text] : gap === 1 ? ['Yesterday', text] : [text, ''];
     }
 
-    /* Lists those of the items that are not listed yet, and answers their rows. */
+    /* Lists those of the items that are not listed yet. Answers how many, and the row that tells the
+       first of them. */
     function put(items) {
-      var rows = [];
-      var before = list.lastElementChild;
+      var added = [];
+      var days = [];
       items.forEach(function (item) {
         var id = String(item.id);
         if (Object.prototype.hasOwnProperty.call(seen, id)) return;
         seen[id] = true;
         lastRow = item;
-        var name = dayName(momentOf(item));
-        var day = list.lastElementChild;
-        if (!day || day.getAttribute('data-day') !== name.join('|')) {
+        var at = momentOf(item);
+        var name = dayName(at);
+        var day = MM.dom.findByAttr(list, 'data-day', name.join('|'));
+        if (!day) {
           var h = el('h2', 'hx-day__h', name[0]);
           if (name[1]) h.appendChild(el('small', '', name[1]));
           day = el('section', 'hx-day hx-in', [el('div', 'hx-day__top', h), el('div', 'card card--bordered card--hist hx-card')]);
           day.setAttribute('data-day', name.join('|'));
+          day.recs = [];
           list.appendChild(day);
         }
-        var row = rowOf(item);
-        if (day === before) row.classList.add('hx-in');
-        day.lastElementChild.appendChild(row);
-        rows.push(row);
+        if (days.every(function (d) { return d.day !== day; })) days.push({ day: day, had: day.recs.length });
+        var rec = { item: item, row: rowOf(item), at: at ? +at : 0, n: day.recs.length, lot: null };
+        day.recs.push(rec);
+        added.push(rec);
       });
-      return rows;
+      days.forEach(function (d) {
+        arrange(d.day);
+        if (!d.had) return;
+        d.day.recs.slice(d.had).forEach(function (rec) {
+          var alone = rec.lot && d.day.recs.every(function (r) { return r.lot !== rec.lot || r.n >= d.had; });
+          (alone ? rec.lot : rec.row).classList.add('hx-in');
+        });
+      });
+      return { count: added.length, first: added.length ? added[0].lot || added[0].row : null };
     }
 
     function skelRows(n) {
@@ -673,8 +948,7 @@
       list.classList.remove('is-old');
       list.removeAttribute('aria-busy');
       sum.classList.remove('is-waiting');
-      var rows = put(page.items);
-      var none = !rows.length;
+      var none = !put(page.items).count;
       showTools(filtered() || !none);
       clearAllBtn.hidden = none || !filtered();
       MM.dom.setText(count, countText());
@@ -691,6 +965,8 @@
       }
       var row = opened && MM.dom.findByAttr(list, 'data-event', opened);
       if (row) {
+        var lot = row.parentNode.closest('.hist--lot');
+        if (lot) lot.setAttribute('open', '');
         row.setAttribute('open', '');
         if (row.scrollIntoView) row.scrollIntoView({ block: 'center', behavior: 'auto' });
       } else if (opened) {
@@ -704,7 +980,6 @@
       }
       linkNewest(page.page);
       placeSum();
-      if (!none || filtered()) askKinds();
       near();
     }
 
@@ -793,12 +1068,12 @@
         loadingMore = false;
         /* A cursor that does not move on would be asked for without end. */
         cursor = res.next_cursor === cursor ? null : res.next_cursor;
-        var rows = put(res.items);
+        var added = put(res.items);
         var held = more.contains(document.activeElement);
         foot();
-        if (rows.length) said.textContent = rows.length + ' more event' + (rows.length === 1 ? '' : 's') + (cursor ? '' : ', the last');
-        var sums = MM.dom.qa('.hist-sum', list);
-        var next = rows.length ? rows[0].querySelector('.hist-sum') : sums[sums.length - 1];
+        if (added.count) said.textContent = added.count + ' more event' + (added.count === 1 ? '' : 's') + (cursor ? '' : ', the last');
+        var last = list.lastElementChild;
+        var next = (added.first || last && last.lastElementChild.lastElementChild).querySelector('.hist-sum');
         if ((byHand || held) && next) next.focus({ preventScroll: !byHand });
         near();
       }, function () {
@@ -847,7 +1122,7 @@
       travel = way * travel > 0 ? travel + way : way;
       lastTop = top;
       if (!deep) tuck(false);
-      else if (travel > 8 && !menuOf && !(filtersBox.contains(document.activeElement) || groupsBox.contains(document.activeElement))) tuck(true);
+      else if (travel > 8 && !menuOf && !filtersBox.contains(document.activeElement)) tuck(true);
       else if (travel < -32) tuck(false);
     }
 
@@ -882,42 +1157,8 @@
 
     /* The keyboard on a tucked pill or chip brings them back. */
     tools.addEventListener('focusin', function (e) {
-      if (filtersBox.contains(e.target) || groupsBox.contains(e.target)) tuck(false);
+      if (filtersBox.contains(e.target)) tuck(false);
     });
-
-    /* A mouse's wheel moves the one row of kinds sideways, until its end. */
-    groupsBox.addEventListener('wheel', function (e) {
-      var room = groupsBox.scrollWidth - groupsBox.clientWidth;
-      if (!room || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
-      var to = Math.max(0, Math.min(room, groupsBox.scrollLeft + e.deltaY));
-      if (to === groupsBox.scrollLeft) return;
-      e.preventDefault();
-      groupsBox.scrollLeft = to;
-    }, { passive: false });
-
-    /* With a mouse, arrows at the row's ends show there are more kinds past its fade, and page to
-       them. Like the poster rows' arrows they are out of the Tab order: Tab walks the pills. */
-    var kindArrows = ['prev', 'next'].map(function (way) {
-      var b = button('hx-kinds-arrow hx-kinds-arrow--' + way, icon(way === 'prev' ? 'i-chevron-left' : 'i-chevron-right'),
-        { 'aria-hidden': 'true', tabindex: '-1', title: way === 'prev' ? 'Previous' : 'Next' });
-      // A press leaves focus where it was, so a button that hides at the row's end never holds it.
-      b.addEventListener('mousedown', function (e) { e.preventDefault(); });
-      b.addEventListener('click', function () {
-        var by = Math.round(groupsBox.clientWidth * 0.7) * (way === 'prev' ? -1 : 1);
-        groupsBox.scrollBy({ left: by, behavior: MM.dom.reducedMotion() ? 'auto' : 'smooth' });
-      });
-      return b;
-    });
-    kindArrows.forEach(function (b) { tools.insertBefore(b, filtersBox); });
-
-    function kindEnds() {
-      var room = groupsBox.scrollWidth - groupsBox.clientWidth;
-      tools.style.setProperty('--hx-kinds', groupsBox.offsetTop + 'px');
-      groupsBox.classList.toggle('has-prev', groupsBox.scrollLeft > 2);
-      groupsBox.classList.toggle('has-next', groupsBox.scrollLeft < room - 2);
-    }
-    groupsBox.addEventListener('scroll', kindEnds, { passive: true });
-    if (window.ResizeObserver) new window.ResizeObserver(kindEnds).observe(groupsBox);
 
     /* The pane's scroller may come only once it is shown. */
     function bindScroll() {
@@ -943,83 +1184,17 @@
       return k === 'action' ? actionLabel(F[k]) : k === 'date' ? dateLabel(F[k]) : F[k];
     }
 
-    /* The kinds of event as a row of pills, one pressed: All, or the kind chosen. */
-    function groupPills() {
-      var had = document.activeElement && groupsBox.contains(document.activeElement);
-      var kinds = [['', 'All']].concat(data.actions);
-      var known = kinds.some(function (a) { return a[0] === F.action; });
-      if (!known) kinds.splice(1, 0, [F.action, actionLabel(F.action)]);
-      // Emptied, the row would fall back to its start; drawn again, it stays where it was.
-      var left = groupsBox.scrollLeft;
-      empty(groupsBox);
-      kinds.forEach(function (a) {
-        var pill = button('hx-group', a[1], { 'data-group': a[0], 'aria-pressed': String(a[0] === F.action) });
-        if (a[0]) pill.appendChild(el('small'));
-        groupsBox.appendChild(pill);
-      });
-      groupsBox.scrollLeft = left;
-      fillKinds();
-      kindEnds();
-      // Counts still to come widen the pills: the row moves once, as they come.
-      if (counted()) showPicked(true);
-      if (had) focusChip('action');
-    }
-
-    /* The kind chosen comes fully into view, clear of the row's fade and of the arrow over it. */
-    function showPicked(glide) {
-      var pill = MM.dom.findByAttr(groupsBox, 'aria-pressed', 'true');
-      if (!pill || !shown()) return;
-      var box = groupsBox.getBoundingClientRect();
-      var at = pill.getBoundingClientRect();
-      // As the CSS's --hx-fade-l/-r: 76px where the mouse's arrows show, 16-20px where they do not.
-      var clear = kindArrows[0].offsetWidth ? 76 : 20;
-      var by = at.left < box.left + clear ? Math.max(at.left - box.left - clear, -groupsBox.scrollLeft)
-        : at.right > box.right - clear ? at.right - box.right + clear : 0;
-      if (by) groupsBox.scrollBy({ left: Math.round(by), behavior: glide && !MM.dom.reducedMotion() ? 'smooth' : 'auto' });
-    }
-
-    function counted() { return !!kindCounts && kindCounts.question === query(); }
-
-    function fillKinds() {
-      if (!counted()) return;
-      kindCounts.options.forEach(function (o) {
-        var pill = MM.dom.findByAttr(groupsBox, 'data-group', o.value);
-        var small = pill && pill.querySelector('small');
-        if (!small) return;
-        // A kind with none says no count, so the row stays short enough to fit.
-        small.textContent = o.count ? o.count.toLocaleString('en-GB') : '';
-        if (o.count) pill.setAttribute('aria-label', o.label + ': ' + small.textContent);
-        else pill.removeAttribute('aria-label');
-      });
-      kindEnds();
-    }
-
-    /* The count of each kind of event under the other filters, for its pill. */
-    function askKinds() {
-      var question = query();
-      var me = ++kindsAsked;
-      MM.api.get(query({ menu: 'action' }, '/menu')).then(function (res) {
-        if (me !== kindsAsked) return;
-        kindCounts = { question: question, options: res.options };
-        fillKinds();
-        showPicked(true);
-      }, function () {
-        if (me === kindsAsked) showPicked(true);
-      });
-    }
-
     function chips() {
       var had = document.activeElement && document.activeElement.getAttribute ? document.activeElement.getAttribute('data-menu') : null;
-      groupPills();
       empty(chipsBox);
-      ['user', 'title', 'date'].forEach(function (k) {
+      ['action', 'user', 'title', 'date'].forEach(function (k) {
         if (k === 'user' && !data.admin) return;
         var label = chipLabel(k);
         var open = button('hx-chip__open', [], {
           'data-menu': k, 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-label': NAMES[k] + (label ? ': ' + label : '')
         });
-        open.appendChild(k === 'user' && F.user ? faceOf(person(F.user)) : icon(CHIP_ICONS[k]));
-        open.appendChild(el('span', '', label || ANY[k]));
+        if (k === 'user' && F.user) open.appendChild(faceOf(person(F.user)));
+        open.appendChild(el('span', '', label || NAMES[k]));
         open.appendChild(icon('i-chevron-down'));
         var chip = el('span', 'hx-chip' + (label ? ' is-set' : ''), open);
         if (label) chip.appendChild(button('hx-chip__clear', icon('i-xmark'), { 'data-clear': k, 'aria-label': 'Clear ' + NAMES[k].toLowerCase() }));
@@ -1031,7 +1206,7 @@
     }
 
     function focusChip(k) {
-      var b = k === 'action' ? MM.dom.findByAttr(groupsBox, 'aria-pressed', 'true') : MM.dom.findByAttr(chipsBox, 'data-menu', k);
+      var b = MM.dom.findByAttr(chipsBox, 'data-menu', k);
       if (b) b.focus({ preventScroll: true });
     }
 
@@ -1454,13 +1629,7 @@
         choose(k, '');
       } else if ((b = hit('[data-title]'))) choose('title', b.getAttribute('data-title'));
       else if ((b = hit('[data-user]'))) choose('user', b.getAttribute('data-user'));
-      else if ((b = hit('[data-group]'))) {
-        typing = false;
-        F.action = b.getAttribute('data-group');
-        closeMenu(false);
-        change(false);
-        focusChip('action');
-      } else if (hit('[data-hist-newest]')) change(false);
+      else if (hit('[data-hist-newest]')) change(false);
       else if (hit('[data-hist-clear]')) clearAll();
       else if (hit('[data-hist-retry]')) retry();
       else if (hit('[data-hist-more]')) {
@@ -1544,7 +1713,6 @@
       follow();
       near();
       freshen();
-      if (counted()) showPicked(false);
     });
     document.addEventListener('mm:you-hidden', function (e) {
       if (!e.detail || e.detail.group !== 'history') return;

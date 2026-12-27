@@ -5,6 +5,8 @@ from __future__ import annotations
 from functools import partial
 from pathlib import Path
 
+import pytest
+
 from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "history_harness.js"
@@ -125,8 +127,7 @@ def test_a_filter_is_in_the_address_and_back_brings_the_list_before_it() -> None
 
 def test_a_person_who_is_no_admin_has_no_filter_by_user() -> None:
     out = _run("viewer")
-    assert out["chips"] == ["title", "date"]
-    assert out["groups"] == 3
+    assert out["chips"] == ["action", "title", "date"]
     assert "user=" not in out["asked"]
 
 
@@ -439,10 +440,10 @@ def test_every_tab_in_a_menu_goes_to_its_next_stop_and_round() -> None:
 def test_filters_are_written_to_the_panes_address_and_read_back_from_it() -> None:
     out = _run("roundTrip")
     assert out["steps"] == ["push /history?user=bob", "push /history?user=bob&action=plays"]
-    assert out["pressed"] == ["plays"]
+    assert out["pressed"] == "Plays"
     assert out["askedBack"] == "/api/history?title=Low+Tide"
     assert out["chips"] == ["title", "date"]
-    assert out["pressedBack"] == [""]
+    assert out["pressedBack"] == "Type"
     assert out["own"] == []
 
 
@@ -482,28 +483,12 @@ def test_an_empty_history_hides_search_and_filters_until_a_filter_finds_nothing(
     assert _run("emptyTools") == {"tools": True, "filtered": False}
 
 
-def test_each_kind_of_event_counts_what_it_holds_under_the_other_filters() -> None:
-    assert _run("kindCounts") == {
-        "first": ["/api/history/menu?q=x&user=bob&menu=action"],
-        "next": "/api/history/menu?q=x&user=bob&action=plays&menu=action",
-        "pills": ["All", "Kept1,200", "Plays3"],
-        "label": "Kept: 1,200",
-    }
-
-
-def test_a_kind_of_event_with_none_shows_no_count_so_the_row_stays_short() -> None:
-    out = _run("kindZero")
-    assert out["first"] == [["All", None], ["Kept4", "Kept: 4"], ["Plays", None]]
-    # a count that falls to none takes its label with it
-    assert out["then"] == [["All", None], ["Kept", None], ["Plays2", "Plays: 2"]]
-
-
 def test_the_keyboard_clears_the_tools_by_their_own_height_as_it_changes() -> None:
     assert _run("toolsHeight") == "196px"
 
 
-def test_on_a_phone_the_pills_and_chips_tuck_away_going_down_and_come_back_going_up() -> None:
-    # 50: not yet past the pills; 150: down; 140: a jiggle up keeps them away; 100: up for real;
+def test_on_a_phone_the_filters_tuck_away_going_down_and_come_back_going_up() -> None:
+    # 50: not yet past the filters; 150: down; 140: a jiggle up keeps them away; 100: up for real;
     # 300: down again; 40: back near the top, where all the tools always show.
     assert _run("tuck") == [False, True, True, False, True, False, "100px"]
 
@@ -512,7 +497,7 @@ def test_in_the_wide_panel_the_tools_never_tuck() -> None:
     assert _run("tuckWide")[:6] == [False] * 6
 
 
-def test_the_keyboard_reaching_a_tucked_pill_brings_the_tools_back() -> None:
+def test_the_keyboard_reaching_a_tucked_filter_brings_the_tools_back() -> None:
     assert _run("tuckFocus") == [True, False]
 
 
@@ -543,57 +528,6 @@ def test_the_date_menus_button_is_primary_and_waits_for_a_date_and_its_fields_ar
     out = _run("dateButton")
     assert "btn--primary" in out[0] and "inp" in out[1].split()
     assert out[2:] == [True, False, True]
-
-
-def test_a_row_of_kinds_wider_than_the_pane_has_mouse_arrows_that_page_it_and_show_only_where_more_is_hidden() -> (
-    None
-):
-    out = _run("kindArrows")
-    assert out["start"] == ["has-next"]
-    assert out["top"] == "58px"
-    # Pointer-only, like the poster rows' arrows: the pills themselves are what Tab reaches.
-    assert [a[1:] for a in out["arrows"]] == [["true", "-1", True]] * 2
-    assert [s["behavior"] for s in out["scrolled"]] == ["smooth"]
-    assert out["scrolled"][0]["left"] > 0
-    assert out["end"] == ["has-prev"]
-    assert out["back"][0]["left"] < 0
-    assert out["fits"] == []
-
-
-def test_with_reduced_motion_the_kinds_arrows_jump_rather_than_glide() -> None:
-    assert [s["behavior"] for s in _run("kindArrowsReduced")["scrolled"]] == ["auto"]
-
-
-def test_a_kind_picked_past_the_rows_end_glides_clear_of_its_arrow_and_the_row_keeps_its_place() -> (
-    None
-):
-    out = _run("kindPicked")
-    # Nothing moves until the counts that widen the pills are in: the row lands once.
-    assert out["early"] == []
-    # The last pill, 410px into a 400px row scrolled 50px, comes in to 76px short of the end,
-    # where the arrow's fade has ended.
-    assert out["scrolled"] == [{"left": 86, "behavior": "smooth"}]
-    assert out["kept"] == 50
-    # A kind already in full view moves nothing.
-    assert out["inView"] == []
-
-
-def test_a_kind_picked_with_reduced_motion_jumps_into_view() -> None:
-    assert [s["behavior"] for s in _run("kindPickedReduced")["scrolled"]] == ["auto"]
-
-
-def test_a_kind_picked_on_a_touch_screen_clears_only_the_rows_fade() -> None:
-    assert [s["left"] for s in _run("kindPickedTouch")["scrolled"]] == [30]
-
-
-def test_a_kind_in_the_address_is_in_view_as_the_pane_is_shown() -> None:
-    out = _run("kindPickedOnShow")
-    assert out["hidden"] == []
-    assert out["scrolled"] == [{"left": 136, "behavior": "auto"}]
-
-
-def test_evictions_in_the_address_open_with_that_kind_pressed() -> None:
-    assert _run("evictionsInAddress")["pressed"] == ["evictions"]
 
 
 def test_each_photo_is_asked_for_at_the_size_it_is_drawn_at_three_times_over() -> None:
@@ -671,3 +605,89 @@ def test_each_eviction_line_reads_as_the_approved_words_with_its_mark() -> None:
         ),
         ("ana asked for Copper Lane again", "It was evicted on 9\u00a0December", "ask", True),
     ]
+
+
+def _rows(scenario: str) -> dict[tuple[str, ...], dict]:
+    return {tuple(row["ids"]): row for row in _run(scenario)}
+
+
+def test_events_share_a_row_only_as_the_rules_say() -> None:
+    rows = _rows("lots")
+    assert [r for r in rows if len(r) > 1] == [
+        ("1", "2"),
+        ("4", "5", "6", "7"),
+        ("9", "10"),
+        ("12", "13"),
+        ("14", "15"),
+        ("18", "19"),
+        ("25", "26"),
+        ("29", "30", "31"),
+        ("32", "33"),
+    ]
+
+
+@pytest.mark.parametrize("scenario", ["lots", "lotsPaged"])
+def test_every_event_is_in_exactly_one_row_however_the_pages_bring_them(scenario: str) -> None:
+    ids = [i for row in _run(scenario) for i in row["ids"]]
+    assert sorted(ids, key=int) == [str(n) for n in range(1, 37)]
+
+
+def test_pages_of_three_tell_the_same_rows_as_one_page() -> None:
+    assert _run("lotsPaged") == _run("lots")
+
+
+def test_a_shared_row_says_who_did_what_and_counts_its_events() -> None:
+    rows = _rows("lots")
+    watched = rows[("1", "2")]
+    assert watched["line"] == "ana and bob finished The Salt Road"
+    assert watched["sub"] == "Movie\u00a0· 2023\u00a0· 1 h 52 min"
+    assert watched["count"] == "2 events"
+    assert rows[("4", "5", "6", "7")]["line"] == "bob signed in twice"
+    assert rows[("4", "5", "6", "7")]["sub"] == (
+        "First at 16:00\u00a0· from 2 addresses\u00a0· signed out once"
+    )
+    assert rows[("9", "10")]["line"] == "Sign-in failed twice for bob"
+    assert rows[("9", "10")]["bad"] is True
+    assert rows[("12", "13")]["line"] == "Sign-in failed twice for unknown names"
+    assert rows[("14", "15")]["line"] == "bob confirmed it was them"
+    assert rows[("18", "19")]["line"] == "Foxglove Summer came in"
+    assert rows[("18", "19")]["sub"] == "ana asked at 14:40"
+    assert rows[("29", "30", "31")]["line"] == "ana kept 3 titles"
+
+
+def test_the_space_a_row_of_deletions_freed_is_added_from_exact_bytes() -> None:
+    row = _rows("lots")[("25", "26")]
+    assert row["line"] == "mediaman deleted 2 titles"
+    assert row["sub"].endswith("\u00a0· 57.9\u00a0GB freed")
+
+
+def test_an_open_shared_row_stays_as_it_is_when_a_later_page_adds_to_it() -> None:
+    assert _run("lotsOpen") == {
+        "same": True,
+        "open": [True, True],
+        "ids": ["1", "2", "3"],
+        "count": "3 events",
+    }
+
+
+def test_an_event_in_the_address_opens_its_shared_row_and_then_itself() -> None:
+    out = _run("lotsAddress")
+    assert out["lot"] is True
+    assert out["open"] == ["2"]
+    assert "event=2" in out["url"]
+
+
+def test_filtered_to_one_person_what_they_shared_is_their_own_row() -> None:
+    [row] = _run("lotsFiltered")
+    assert row["ids"] == ["2"]
+    assert row["line"] == "bob finished The Salt Road"
+
+
+def test_an_event_inside_a_shared_row_copies_and_filters_as_outside_one() -> None:
+    assert _run("lotsButtons") == {"copied": 1, "url": "?title=The+Salt+Road"}
+
+
+def test_a_viewers_own_failed_sign_ins_are_said_by_name() -> None:
+    rows = _rows("lotsViewer")
+    assert rows[("1", "2")]["line"] == "Sign-in failed twice for ana"
+    assert rows[("3", "4")]["line"] == "Signed in twice"
