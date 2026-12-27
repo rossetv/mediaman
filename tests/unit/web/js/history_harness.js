@@ -348,7 +348,7 @@ const scenarios = {
     const h = open({ search: '?user=ana', filters: { user: 'ana' }, items: [item(5, { avatar: mine })], people: [{ ...PEOPLE[0], avatar: mine }, ...PEOPLE.slice(1)] });
     h.press('[data-menu="user"]');
     const srcs = (where) => where.querySelectorAll('img').map((i) => i.getAttribute('src'));
-    return { row: srcs(h.root.querySelector('.hx-who')), chip: srcs(h.root.querySelector('.hx-chip__open')), menu: srcs(h.q('.hx-menu')) };
+    return { row: srcs(h.root.querySelector('.hx-who')), chip: srcs(h.root.querySelector('[data-menu="user"]')), menu: srcs(h.q('.hx-menu')) };
   },
   close: (h = open({ search: '?action=kept&event=5', filters: { action: 'kept' } })) => {
     const moves = watchMoves(h);

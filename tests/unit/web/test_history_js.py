@@ -296,7 +296,7 @@ def test_the_moments_an_address_names_stay_a_filter_until_cleared() -> None:
         "next": "/api/history?q=x&user=bob&since=2026-11-01&until=2026-11-03",
         "url": "http://mm.test/history?q=x&user=bob&since=2026-11-01&until=2026-11-03",
         "cleared": "/api/history?q=x&user=bob",
-        "bad": "Any day",
+        "bad": "Day",
     }
 
 
@@ -373,7 +373,7 @@ def test_titles_that_do_not_load_say_so() -> None:
 
 def test_a_hand_typed_day_is_a_filter_only_where_the_page_shows_it() -> None:
     out = _run("handTyped")
-    assert out[:5] == [["Any day", ["/api/history"], ""]] * 5
+    assert out[:5] == [["Day", ["/api/history"], ""]] * 5
     assert out[5] == ["From 1\u00a0Nov", ["/api/history?per_page=1"], "?since=2026-11-01"]
 
 
