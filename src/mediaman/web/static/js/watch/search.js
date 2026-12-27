@@ -1693,6 +1693,10 @@
       live.body = n.appendChild(el('div', 'results-body'));
       live.extra = live.body.appendChild(el('div', 'results-extra'));
       live.askHost = n.appendChild(el('div', 'results-askrow'));
+      // Copies of a group that goes fade from here, which outlives the group.
+      live.gone = n.appendChild(el('div', 'results-ghosts'));
+      live.gone.setAttribute('aria-hidden', 'true');
+      live.gone.inert = true;
       live.groups = {};
       live.panel = null;
       live.seg = null;
@@ -2223,10 +2227,15 @@
     function renderGroup(key, g) {
       var G = live.groups[key];
       if (!g) {
-        if (G && G.sec.parentNode) {
-          glide(G.scroller, []);
-          glide(G.grid, []);
+        if (G) {
+          [G.scroller, G.grid].forEach(function (list) {
+            var held = glides.get(list);
+            if (!held) return;
+            held.ghosts = live.gone;
+            glide(list, []);
+          });
           G.sec.remove();
+          delete live.groups[key];
         }
         return;
       }
