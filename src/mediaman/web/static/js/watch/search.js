@@ -2404,7 +2404,18 @@
       var open = !!live.open[key];
       G.all.textContent = open ? 'Show fewer' : 'Show all';
       G.all.setAttribute('aria-expanded', open ? 'true' : 'false');
-      G.all.hidden = !open && !(G.size > G.shown || G.scroller.scrollWidth > G.scroller.clientWidth + 1);
+      G.all.hidden = !open && !(G.size > G.shown || overflows(G.scroller));
+    }
+
+    /* By where the cards are laid out: scrollWidth also counts how far one sliding in still is. */
+    function overflows(row) {
+      var cards = row.children;
+      if (!cards.length) return false;
+      var first = cards[0];
+      var last = cards[cards.length - 1];
+      var pad = getComputedStyle(row);
+      var needs = last.offsetLeft + last.offsetWidth - first.offsetLeft + parseFloat(pad.paddingLeft) + parseFloat(pad.paddingRight);
+      return needs > row.clientWidth + 1;
     }
 
     /* More of the library's than the first answer held, a page at a time. */

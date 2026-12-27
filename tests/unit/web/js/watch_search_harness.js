@@ -5004,6 +5004,32 @@ scenarios.askAfterResults = async () => {
   return out;
 };
 
+// A row measured while a card slides in from the right: the slide widens what scrolls, and
+// leaves where the cards are laid out. Then the window narrows and widens.
+scenarios.showAllWhileSliding = async () => {
+  const p = withAsking(await ready(VIEWER_WITH_TMDB));
+  const { Node } = require('./fake_dom');
+  let room = 1100;
+  const cardsBefore = (n) => n.parentNode.children.indexOf(n);
+  const look = p.ctx.getComputedStyle;
+  p.ctx.getComputedStyle = (n) => ({ ...look(n), paddingLeft: '40px', paddingRight: '40px' });
+  Object.defineProperties(Node.prototype, {
+    clientWidth: { configurable: true, get: () => room },
+    scrollWidth: { configurable: true, get: () => room + 300 },
+    offsetLeft: { configurable: true, get() { return 40 + 160 * cardsBefore(this); } },
+    offsetWidth: { configurable: true, get: () => 150 },
+  });
+  await found(p, Array.from({ length: 7 }, (_, i) => libFilm(i + 1)), []);
+  const link = () => !p.doc.querySelector('.results-group__all').hidden;
+  const out = { fits: link() };
+  for (const [key, width] of [['narrowed', 600], ['widened', 1100]]) {
+    room = width;
+    p.fire('resize');
+    out[key] = link();
+  }
+  return out;
+};
+
 // The answer's place under a category's pill.
 scenarios.askUnderPills = async () => {
   const p = withAsking(await asking());

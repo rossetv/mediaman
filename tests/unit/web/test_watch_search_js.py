@@ -2378,3 +2378,7 @@ def test_the_offer_to_ask_the_ai_waits_for_the_results_it_follows() -> None:
         "answered": True,
         "typing": True,
     }
+
+
+def test_show_all_goes_by_where_the_cards_are_laid_out_and_follows_the_window() -> None:
+    assert _run("showAllWhileSliding") == {"fits": False, "narrowed": True, "widened": False}
