@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
 
 import pytest
@@ -228,17 +229,22 @@ def test_the_selected_files_exist():
     ("selection", "shards"),
     [
         ([], 0),
-        (["test_small.py"], 1),
-        (["test_large.py"], 12),
-        (["test_large.py", "test_small.py"], 13),
-        ("all", 18),
+        (["test_quick.py"], 1),
+        (["test_slow.py"], 12),
+        (["test_slow.py", "test_quick.py"], 12),
+        (["test_new.py"], 7),
+        ("all", 20),
     ],
 )
-def test_the_shards_suit_the_size_of_the_files(tmp_path, monkeypatch, selection, shards):
-    folder = tmp_path / E2E
-    folder.mkdir(parents=True)
-    for name, size in (("small", 10), ("medium", 290), ("large", 600)):
-        (folder / f"test_{name}.py").write_text("#" * size)
+def test_the_shards_suit_what_the_files_took(tmp_path, monkeypatch, selection, shards):
+    took = {
+        "e2e/test_quick.py": {"chromium": 5, "webkit": 5},
+        "e2e/test_other.py": {"none": 330},
+        "e2e/test_slow.py": {"chromium": 200, "webkit": 260},
+        "nzbget/test_long.py": {"none": 9000},
+    }
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/seconds.json").write_text(json.dumps(took))
     monkeypatch.setattr(select_e2e, "ROOT", tmp_path)
     if selection != "all":
         selection = [f"{E2E}{name}" for name in selection]
@@ -253,5 +259,5 @@ def test_the_output_names_the_files_and_their_slices():
 def test_the_output_says_none_and_all():
     assert select_e2e.outputs(["src/mediaman/shared/format.py"]) == "tests=none\nshards=[]\n"
     assert select_e2e.outputs([f"{W}templates/base.html"]) == (
-        f"tests=all\nshards={list(range(1, 19))}\n"
+        f"tests=all\nshards={list(range(1, 21))}\n"
     )

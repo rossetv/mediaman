@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import ipaddress
+import json
 import os
 import socket
 import sys
 import threading
+from collections import Counter
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -39,8 +41,36 @@ def pytest_addoption(parser):
     )
 
 
+#: What each browser test file took on a CI machine, by engine, and each NZBGet one, in seconds. A
+#: figure gone stale only makes the slices less even: the jobs print what every test took.
+_SECONDS = json.loads((Path(__file__).parent / "seconds.json").read_text())
+_SECONDS_OF_A_NEW_TEST = 5.0
+
+
+def _file_and_engine(item) -> tuple[str, str]:
+    """As ``_SECONDS`` names them."""
+    file = item.path.relative_to(Path(__file__).parent).as_posix()
+    callspec = getattr(item, "callspec", None)
+    return file, callspec.params.get("browser", "none") if callspec else "none"
+
+
+def _cut(weights: list[float], n: int) -> list[int]:
+    """The slice, from 0, of each of the tests that take *weights*: *n* runs of neighbours that
+    take about as long, none of them empty where there are tests enough."""
+    total, before = sum(weights), 0.0
+    slices: list[int] = []
+    for i, weight in enumerate(weights):
+        even = int((before + weight / 2) * n / total)
+        after_the_last = slices[-1] + 1 if slices else 0
+        # So many tests are left that each of the last slices still gets one.
+        slices.append(max(min(even, after_the_last, n - 1), n - (len(weights) - i), 0))
+        before += weight
+    return slices
+
+
 class _Shard:
-    """Keeps every N-th selected test from the K-th on, so N runs together run each test once."""
+    """Keeps the K-th of N runs of neighbouring tests, so N runs together run each test once.
+    Neighbours share what their file starts, such as an app, which few slices then start."""
 
     def __init__(self, k: int, n: int) -> None:
         self.k, self.n = k, n
@@ -48,8 +78,17 @@ class _Shard:
     # Last, so the slices are cut from what -m and -k left, not from everything collected.
     @pytest.hookimpl(trylast=True)
     def pytest_collection_modifyitems(self, config, items):
-        kept = items[self.k - 1 :: self.n]
-        dropped = [item for i, item in enumerate(items) if i % self.n != self.k - 1]
+        of = [_file_and_engine(item) for item in items]
+        tests = Counter(of)
+        weights = [
+            _SECONDS[file][engine] / tests[file, engine]
+            if engine in _SECONDS.get(file, {})
+            else _SECONDS_OF_A_NEW_TEST
+            for file, engine in of
+        ]
+        slices = _cut(weights, self.n)
+        dropped = [item for item, at in zip(items, slices, strict=True) if at != self.k - 1]
+        kept = [item for item, at in zip(items, slices, strict=True) if at == self.k - 1]
         if dropped:
             config.hook.pytest_deselected(items=dropped)
         items[:] = kept

@@ -275,7 +275,7 @@ jobs:
         # Nightly runs the rest: what NZBGet does of itself.
         run: >-
           pytest tests/nzbget -m nzbget --ignore tests/nzbget/test_client_troubles.py
-          -v --durations=10 --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+          -v --durations=0 --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
   lint:
     name: Lint (ruff)
