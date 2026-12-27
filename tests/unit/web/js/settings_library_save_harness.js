@@ -20,7 +20,16 @@ const READ = 'GET /api/engine/quality-files';
 const SAVE = 'POST /api/engine/quality-files';
 const PUT = 'PUT /api/settings';
 
-async function page(answers = {}) {
+// A request that is answered when the scenario says.
+function held() {
+  let release;
+  const promise = new Promise((r) => { release = r; });
+  return { answer: () => promise, release };
+}
+const needsPassword = { status: 403, reauth_required: true };
+
+// *confirm* answers the password dialog: resolves true where it is given, false where it is shut.
+async function page(answers = {}, confirm = () => Promise.resolve(false)) {
   const doc = makeDocument();
   const section = (id, title, ...inside) => ['section', { class: 'stx-sec', 'data-sec': id, 'data-title': title }, ...inside];
   doc.body.appendChild(build(doc, ['div', { 'data-you-group': 'settings' },
@@ -45,6 +54,7 @@ async function page(answers = {}) {
   const sent = [];
   const timers = [];
   const asked = [];
+  const toasts = [];
   let guard = null;
   const all = { [READ]: data(), 'GET /api/engine/libraries': { libraries: [], plex_available: true },
     [PUT]: { status: 200 }, [SAVE]: data('Bluray-1080p'), ...answers };
@@ -70,7 +80,7 @@ async function page(answers = {}) {
         return { ok: status < 400, status, redirected: false, json: () => Promise.resolve(answer) };
       });
     },
-    UIFeedback: { toast() {}, success() {}, error() {}, confirm: (q) => { asked.push(q.body); return Promise.resolve(true); } },
+    UIFeedback: { toast: (message) => toasts.push(message), success() {}, error() {}, confirm: (q) => { asked.push(q.body); return Promise.resolve(true); } },
   };
   ctx.window = ctx;
   ctx.performance = performance;
@@ -79,7 +89,14 @@ async function page(answers = {}) {
   const load = (file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx);
   load('core/api.js');
   load('core/dom.js');
-  ctx.MM.reauth = { run: (fn) => fn() };
+  // As core/reauth.js: a refusal for want of the password asks for it, then asks the server again.
+  ctx.MM.reauth = {
+    running: () => true,
+    run: (fn) => fn().catch((err) => {
+      if (!(err.data && err.data.reauth_required)) throw err;
+      return confirm().then((yes) => (yes ? fn() : Promise.reject({ error: 'reauth_cancelled' })));
+    }),
+  };
   ctx.MM.you = { shown: () => true, go() {}, up() {}, retitle() {}, guard: (_group, o) => { guard = o; } };
   ctx.MM.settings = {};
   load('settings/savebar.js');
@@ -105,7 +122,7 @@ async function page(answers = {}) {
   };
   await shown('settings/libraries');
   return {
-    F, doc, asked, shown, interval, address, secret,
+    F, doc, asked, toasts, shown, interval, address, secret,
     pick: async () => { picked.push('2'); ctx.MM.settings.savebar.markDirty(); await settle(); },
     sent: () => sent.map((c) => c.method + ' ' + c.url),
     writes: () => sent.filter((c) => c.method !== 'GET').map((c) => [c.method, c.body]),
@@ -118,8 +135,23 @@ async function page(answers = {}) {
     said: () => [bar.querySelector('.sb-msg').textContent, bar.querySelector('.stx-save__note').textContent],
     up: () => bar.classList.contains('on') && !bar.classList.contains('is-saved'),
     leaving: () => guard.dirty('settings/libraries', 'home'),
+    // Leaving Settings with Discard confirmed.
+    leave: async () => { guard.discard('home'); await settle(); },
   };
 }
+
+// Both sides changed, Save pressed, and what was sent before it is forgotten.
+async function saving(answers, confirm) {
+  const p = await page(answers, confirm);
+  await p.type(p.interval, '60');
+  await p.rules();
+  p.clear();
+  await p.press();
+  return p;
+}
+
+const left = (p) => ({ writes: p.writes().map((w) => w[0]), max: p.F.profile(7).max_quality,
+  dirty: p.F.isDirty(), up: p.up(), toasts: p.toasts });
 
 const refusedSecond = () => page({ [SAVE]: { status: 409, error: 'name_taken', message: 'That name is taken.' } });
 
@@ -250,6 +282,71 @@ const scenarios = {
     await p.tick();
     return { asked: p.asked, address: p.address.value, interval: p.interval.value, max: p.F.profile(7).max_quality,
       up: p.up(), leaving: p.leaving(), writes: p.writes().length };
+  },
+
+  async leftWhileFirstOut() {
+    const put = held();
+    const p = await saving({ [PUT]: put.answer });
+    await p.leave();
+    put.release({ status: 200 });
+    await settle();
+    await p.tick();
+    return left(p);
+  },
+
+  async leftWhilePasswordAsked() {
+    const password = held();
+    const p = await saving({ [SAVE]: needsPassword }, password.answer);
+    await p.leave();
+    password.release(true);
+    await settle();
+    await p.tick();
+    return left(p);
+  },
+
+  async leftWhileCountingDown() {
+    const p = await saving({ [SAVE]: { status: 429, error: 'rate_limited', retry_after: 2 } });
+    await p.leave();
+    await p.tick();
+    return left(p);
+  },
+
+  async leftWhileSecondOut() {
+    const post = held();
+    const p = await saving({ [SAVE]: post.answer });
+    await p.leave();
+    post.release(data('Bluray-1080p'));
+    await settle();
+    await p.tick();
+    return left(p);
+  },
+
+  async partlyRefused() {
+    let n = 0;
+    const p = await page({ [PUT]: () => (n++ ? { status: 200 } : { status: 400, error: 'invalid_url',
+      detail: [{ loc: ['body', 'base_url'], msg: 'invalid URL' }] }) });
+    await p.type(p.address, 'nowhere');
+    await p.type(p.interval, '60');
+    await p.rules();
+    p.clear();
+    await p.press();
+    await p.tick();
+    return { writes: p.writes(), said: p.said(), up: p.up(), dirty: p.F.isDirty(), pending: p.F.pending(),
+      address: p.address.value };
+  },
+
+  async firstCancelled() {
+    const p = await saving({ [PUT]: needsPassword });
+    await p.tick();
+    return { writes: p.writes().map((w) => w[0]), said: p.said(), up: p.up(), dirty: p.F.isDirty(),
+      pending: p.F.pending(), interval: p.interval.value };
+  },
+
+  async secondCancelled() {
+    const p = await saving({ [SAVE]: needsPassword });
+    await p.tick();
+    return { writes: p.writes().map((w) => w[0]), said: p.said(), up: p.up(), dirty: p.F.isDirty(),
+      pending: p.F.pending() };
   },
 
   async leaving() {

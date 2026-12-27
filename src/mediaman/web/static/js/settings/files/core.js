@@ -35,7 +35,8 @@
  * The bar stands for the general save bar too (settings/savebar.js: which libraries are looked
  * after, their folders, the sync interval, and what else is unsaved there), which is hidden here:
  * Save sends that first and the views' own changes only once it is stored, and Discard puts back
- * both. It does so before, or without, the views' data being read.
+ * both. It does so before, or without, the views' data being read. A Discard confirmed while a save
+ * is out (on leaving Settings) puts back the draft at once, and that save sends nothing more.
  */
 (function () {
   'use strict';
@@ -62,6 +63,7 @@
   var ready = false; // init found the section and its bar
   var loading = null;
   var saving = false;
+  var discarded = 0; // Discards confirmed while a save was out
   var underWay = null; // the save the bar is on, a Promise of whether it was stored
   var seen = false; // the bar holds, or failed over, changes of the general save bar
 
@@ -306,10 +308,10 @@
     return seconds < 5400 ? plural(Math.ceil(seconds / 60), 'minute') : plural(Math.round(seconds / 3600), 'hour');
   }
 
-  function countDown(seconds, done) {
-    if (seconds <= 0) { saving = false; done(); return; }
+  function countDown(seconds, dropped, done) {
+    if (seconds <= 0 || dropped()) { saving = false; done(); return; }
     bar.say('A lot of changes at once', 'Saving in ' + seconds + ' s');
-    setTimeout(function () { countDown(seconds - 1, done); }, 1000);
+    setTimeout(function () { countDown(seconds - 1, dropped, done); }, 1000);
   }
 
   function save(fromKeyboard) {
@@ -356,9 +358,10 @@
   }
 
   /* Gives each title its new rules, and reads again so that the page says who has which. */
-  function assign(made, ids) {
+  function assign(made, ids, dropped) {
     // One dialog for them all, where the save's own confirmation has since run out.
     return MM.reauth.run(function () {
+      if (dropped()) return Promise.reject(new Error('discarded'));
       return Promise.all(made.map(function (p) {
         var choice = { profile_id: ids[p.id] };
         if (p._title.overridden) choice.overrides = {}; // the new rules hold what they said
@@ -397,11 +400,17 @@
     var setup = holds && isSetup(body);
     var half = false; // the rules are stored, and no title has them yet
     var slow;
+    var started = discarded;
+    function dropped() { return discarded !== started; }
     saving = true;
     bar.saving(setup ? 'Ready to set up' : 'Unsaved changes');
     slow = setTimeout(function () { bar.say('Saving…', 'This is taking longer than usual.'); }, SLOW_MS);
     if (!also.length) return ofViews();
     return MM.settings.savebar.save().then(function (got) {
+      if (dropped()) {
+        if (got.ok || got.partly) before = storedSoFar(got) || before;
+        return abandon();
+      }
       if (!got.ok) return refusedGeneral(got);
       before = storedSoFar(got) || before;
       if (got.message) window.UIFeedback.toast(got.message);
@@ -436,23 +445,36 @@
       return again().then(function () { return true; });
     }
 
+    /* Ends a save whose changes were discarded while it was out: what is stored by now is said, and
+       read again. */
+    function abandon() {
+      clearTimeout(slow);
+      saving = false;
+      changed();
+      if (before) window.UIFeedback.toast(before);
+      return again().then(function () { return false; });
+    }
+
     function ofViews() {
-      return MM.reauth.run(function () { return MM.api.post(API, body); }, { what: 'save these settings' }).then(function (answer) {
+      // Asked again once the password is given, by when the changes may be discarded.
+      function post() { return dropped() ? Promise.reject(new Error('discarded')) : MM.api.post(API, body); }
+      return MM.reauth.run(post, { what: 'save these settings' }).then(function (answer) {
         var ids = Object.assign(idsOf(sent, answer), kept);
         var made = sent.profiles.filter(function (p) { return p._title && ids[p.id] !== undefined; });
-        if (!made.length) return stored(answer, ids);
+        if (!made.length || dropped()) return stored(answer, ids);
         half = true;
         made.forEach(function (p) { kept[p.id] = ids[p.id]; });
-        return assign(made, ids).then(function (now) {
+        return assign(made, ids, dropped).then(function (now) {
           now.said = answer.said;
           return stored(now, ids);
         });
       }).catch(function (err) {
+        if (dropped()) return abandon();
         clearTimeout(slow);
         var wait = err && err.status === 429 && err.data && err.data.retry_after;
         if (wait && wait <= 60 && !half) {
           return new Promise(function (done) {
-            countDown(Math.ceil(wait), function () { done(send(fromKeyboard, before)); });
+            countDown(Math.ceil(wait), dropped, function () { done(dropped() ? abandon() : send(fromKeyboard, before)); });
           });
         }
         saving = false;
@@ -489,7 +511,8 @@
 
     function stored(answer, ids) {
       clearTimeout(slow);
-      F.draft = rebase(sent, F.draft, picked(answer), ids);
+      // After a Discard the draft is what was saved and what was changed since, not what was sent.
+      F.draft = rebase(dropped() ? F.saved : sent, F.draft, picked(answer), ids);
       F.data = answer;
       F.saved = picked(answer);
       saving = false;
@@ -543,7 +566,8 @@
   }
 
   function discard() {
-    if (saving) return;
+    // What is on its way can't be taken back; nothing more of that save is sent.
+    if (saving) { discarded += 1; putBack(); return; }
     if (!general().length) { putBack(); return; }
     MM.settings.savebar.discardNow().then(function (got) {
       // Where the server couldn't be asked what it holds, everything stays.
