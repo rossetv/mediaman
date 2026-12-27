@@ -77,6 +77,15 @@ def test_a_season_s_words_are_cut_for_its_row_and_the_sentence_over_its_episodes
     ]
 
 
+def test_a_sentence_over_a_season_s_episodes_ends_with_one_full_stop():
+    found = {"number": 1, "status": "downloading", "have": 0, "out": 8, "all": 8}
+    part = {"state": "looking", "wait": "finding"}
+
+    rows = _ask(["season", {**found, "part": part}, False, {}])
+
+    assert rows[0]["over"] == "Finding it…"
+
+
 def test_a_season_all_here_says_beside_that_what_waits_for_space():
     """A copy a person chose and a file they marked are told alike, and neither as trouble."""
     here = {"number": 1, "status": "held", "have": 8, "out": 8, "all": 8, "coming": []}

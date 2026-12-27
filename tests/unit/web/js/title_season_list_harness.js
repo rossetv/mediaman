@@ -387,6 +387,28 @@ const scenarios = {
     };
   },
 
+  /* Play and an episode's row each say where the player's Back leads, and need not agree. */
+  async nextByPlace() {
+    const from = (n, path) => '/watch/play/' + (7000 + n) + '?from=' + encodeURIComponent(path);
+    const play = (n) => ({ label: 'Play', href: from(n, '/show/x') });
+    const data = (seen) => answer(range(1, 8).map((n) => ({ ...held(n, n <= seen), href: from(n, '/show/x?season=3') })), []);
+    const t = setUp('ttl_mixed', { change: (f) => { f.d.play = play(5); } });
+    await t.open(3, data(4));
+    const seen = () => {
+      const row = t.host.querySelector('.ep-fold');
+      const next = t.host.querySelector('.watch-ep--next');
+      return { fold: row && row.firstChild.textContent, next: next && next.querySelector('.watch-ep__num').textContent };
+    };
+    const first = seen();
+    fire(t.document, t.document.body, 'mm:watch-marked', { detail: { refs: ['show-1234'] } });
+    t.calls.get[t.calls.get.length - 1].resolve(data(5));
+    await t.settle();
+    // The title's answer, read again, names the one after.
+    t.state.d.play = play(6);
+    t.draw();
+    return { first, marked: seen().next };
+  },
+
   /* Shown again, a season's run is shut; come back to, the title keeps it as it was left. */
   async foldKept() {
     const t = setUp('ttl_mixed', { change: playing(5) });

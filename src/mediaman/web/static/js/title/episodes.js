@@ -107,7 +107,8 @@
 
   function isNext(e) {
     var play = (page().data() || {}).play;
-    return !!play && play.href === e.href && !e.watched;
+    // Where each leads back to differs; the episode is in the path.
+    return !!play && play.href.split('?')[0] === String(e.href).split('?')[0] && !e.watched;
   }
 
   /* Which 25 are on show: at first those with the episode that plays next. */

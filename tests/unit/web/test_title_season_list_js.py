@@ -150,6 +150,13 @@ def test_only_three_or_more_watched_from_the_start_of_next_up_s_season_fold():
     assert out["longer"]["pills"][0] == "5 to 29"
 
 
+def test_next_up_is_the_episode_play_names_wherever_the_way_back_leads():
+    assert _run("nextByPlace") == {
+        "first": {"fold": "Episodes 1 to 4", "next": "5"},
+        "marked": "6",
+    }
+
+
 def test_a_season_shown_again_is_folded_shut_and_one_come_back_to_is_as_it_was():
     assert _run("foldKept") == {
         "back": {"season": "Season 3 of 17", "open": "true"},

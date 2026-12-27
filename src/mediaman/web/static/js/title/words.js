@@ -66,7 +66,7 @@
   function D() { return window.MM.downloads; }
   function known(n) { return typeof n === 'number' && isFinite(n); }
   function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many || one + 's'); }
-  function stopped(text) { return /[.!?]$/.test(text) ? text : text + '.'; }
+  function stopped(text) { return /[.!?…]$/.test(text) ? text : text + '.'; }
 
   /* "14 March", or "14 Mar" where *short*; with its year when that is another one, but a short
    * day to come only where it is not in the coming eleven months. */

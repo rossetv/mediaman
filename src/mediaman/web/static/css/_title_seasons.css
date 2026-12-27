@@ -41,6 +41,8 @@
 
 .card.sl { border-radius: 14px; background: var(--s2); overflow: hidden; overflow: clip; }
 .sl__in { padding: 8px 14px; }
+/* While a season is read the page stays tall enough to keep its scroll, the bar at the top. */
+.sl__in:has(.ttl-epskels) { min-height: 100dvh; }
 .sl-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-bottom: 4px; padding: 8px 0 14px; border-bottom: 1px solid var(--hair); font-size: calc(14rem / 17); color: var(--t2); }
 .sl-strip:last-child { margin-bottom: 0; padding-bottom: 8px; border-bottom: 0; }
 .sl-strip__t { flex: 1 1 200px; }
@@ -172,6 +174,10 @@
   .tl-over > .tl-sheet.tl-sheet.tl-sheet--quiet { --sheet-max: 82dvh; border-radius: 14px 14px 0 0; }
   .tl-sheet.tl-sheet--quiet .play-on__head { height: 20px; min-height: 20px; }
   .tl-over .tl-view.sa-list { max-height: calc(82dvh - 20px); }
+  /* A search narrows the rows and leaves the field where it is. */
+  .tl-over .tl-view.sa-list:has(.sl-find) { height: calc(82dvh - 20px); }
+  /* A pull that starts on the grab line reaches the head under it. */
+  .tl-sheet.tl-sheet--quiet::before { pointer-events: none; }
   .sr__go { min-height: 54px; }
   .sr > .tl-get { min-height: 36px; }
   .sa-foot { padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px)); }

@@ -1263,6 +1263,18 @@ class TestSeasonDescriptions:
 
         assert [e["watched"] for e in body["episodes"]] == [True, False]
 
+    def test_a_season_not_read_has_its_year_from_tmdbs_list_of_seasons(
+        self, viewer, held, arr, plex
+    ):
+        held.detail[77]["seasons"][1]["air_date"] = "2018-03-01"
+        held.detail[77]["seasons"][2]["air_date"] = "2019-03-01"
+        self._describe(plex, aired="2017-10-04")
+
+        seasons = viewer.get("/api/watch/title/show-500").json()["seasons"]
+
+        # Season 1 is read, so Plex's own dates come first.
+        assert [s["year"] for s in seasons] == [2017, 2019]
+
     def test_tmdb_fills_in_what_plex_has_none_of_by_one_ask_of_the_season(
         self, viewer, held, arr, plex
     ):
