@@ -83,10 +83,13 @@ def test_the_weekly_email_is_set_up_and_sent_from_the_one_section(
         for who in ("amy", "bob", "Nora"):
             expect(page.locator("#newsletter-people li", has_text=who)).to_contain_text("Gets it")
 
-        page.select_option("#scan_day", "fri")
+        # Both widths share one app, and picking the day already saved leaves nothing to save.
+        saved = watch_state.get_json("/api/settings", who="amy").get("scan_day")
+        day = "thu" if saved == "fri" else "fri"
+        page.select_option("#scan_day", day)
         _write(page, watch_state, "#btn-save", "PUT", "/api/settings")
-        assert watch_state.get_json("/api/settings", who="amy")["scan_day"] == "fri"
-        expect(page.locator("#newsletter-next")).to_contain_text("Fri")
+        assert watch_state.get_json("/api/settings", who="amy")["scan_day"] == day
+        expect(page.locator("#newsletter-next")).to_contain_text(day.title())
 
         page.click("#btn-send-newsletter")
         panel = page.locator("#newsletter-recipient-list")
