@@ -23,7 +23,7 @@ It is simplest when Plex, NZBGet and mediaman see your media under the **same pa
 - one of the two paths is inside the other, or you typed Plex's path as **Where its files are**;
 - two of Plex's folders would be one folder of yours.
 
-After that sync, Settings → Libraries warns of it beside the folder.
+After that sync, the library's page, under Settings → Libraries, warns of it beside the folder.
 
 ## First sign-in
 
@@ -40,7 +40,7 @@ After that sync, Settings → Libraries warns of it beside the folder.
 | Email | Mailgun, Amazon SES (needs only `ses:SendEmail`) or SMTP |
 | OMDb | API key |
 
-Write URLs as the container sees them, such as `http://plex:32400`. Set **Web address** under Settings → Connections: links in emails are made from it, and passkeys belong to it.
+Write URLs as the container sees them, such as `http://plex:32400`. Set **Web address** under Settings → Connections: links in emails are made from it, and passkeys belong to it. To sign in to Plex again or use another server, open **Plex** there.
 
 **Your first passkey.** Once the Web address is an [https](https.md#passkeys) name, sign out, then sign in at that address. mediaman takes each admin through making a passkey (Face ID, Touch ID, Windows Hello or a security key) and saving eight recovery codes. Without https you sign in with your password, and can add an authenticator app in Profile → Security.
 
