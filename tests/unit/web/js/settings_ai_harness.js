@@ -63,7 +63,7 @@ function load(spec) {
     return out;
   };
   const provider = (p) => doc.querySelector('.ai2-prov[data-prov="' + p + '"]');
-  return { doc, $, type, key, rows, provider, savebar, ai: ctx.MM.settings.ai };
+  return { doc, $, type, key, rows, provider, savebar, ctx, ai: ctx.MM.settings.ai };
 }
 
 const scenarios = {
@@ -174,6 +174,32 @@ const scenarios = {
     let prevented = false;
     click(p.doc, a, { button: 0, preventDefault() { prevented = true; this.defaultPrevented = true; } });
     return { spending: p.doc.activeElement.id, prevented };
+  },
+  // The page loaded at the provider's old address, then a link to it pressed elsewhere on the page:
+  // settings/sections.js takes the person to the provider chosen.
+  provider(spec) {
+    const run = (loadedAt, press) => {
+      const p = load(['div', { class: 'setg-pg', 'data-stx': '' },
+        ['div', { class: 'stx__body' }, ['section', { class: 'stx-sec', 'data-sec': 'ai' }, spec]]]);
+      const scrolled = [];
+      p.doc.querySelector('.stx__body').scrollTo = () => scrolled.push(true);
+      const ctx = p.ctx;
+      ctx.location = { search: '?you=settings/ai' };
+      ctx.performance = { getEntriesByType: () => [{ name: loadedAt }] };
+      ctx.MM.dom = { placed() {} };
+      vm.runInContext(fs.readFileSync(path.join(DIR, 'sections.js'), 'utf8'), ctx);
+      ctx.MM.settings.sections.init();
+      if (press) {
+        click(p.doc, p.doc.body.appendChild(build(p.doc, ['a', { href: press }, 'AI'])));
+        p.doc.listeners['mm:you-shown'].forEach((fn) => fn({ detail: { group: 'settings', view: 'settings/ai' } }));
+      }
+      return [p.doc.activeElement && p.doc.activeElement.getAttribute('data-prov'), scrolled.length];
+    };
+    return {
+      plain: run('http://host/?you=settings/ai'),
+      oldAddress: run('http://host/settings#intg-ai'),
+      link: run('http://host/', '/settings#intg-ai'),
+    };
   },
   // The saved key is pressed to be tested, and typing over it makes the button save instead.
   keyButton(spec) {

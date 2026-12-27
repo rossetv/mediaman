@@ -329,3 +329,10 @@ def test_the_first_card_follows_the_check_of_the_key() -> None:
 
 def test_a_link_of_the_first_card_steps_to_the_field_it_names() -> None:
     assert _run("linked", OPENAI_IN_USE) == {"spending": "ai_monthly_budget", "prevented": True}
+
+
+def test_the_provider_s_old_address_and_links_to_it_focus_the_provider_chosen() -> None:
+    out = _run("provider", OPENAI_IN_USE)
+    assert out["plain"][1] == 0
+    assert out["oldAddress"] == ["openai", 1]
+    assert out["link"] == ["openai", 1]

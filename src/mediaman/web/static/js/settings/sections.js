@@ -67,11 +67,18 @@
     try { return decodeURIComponent(at[1]); } catch (e) { return ''; }
   }
 
+  /* The AI provider's old addresses and links. They lead to the bare AI section, so the address as
+     it was loaded, or the link as pressed, is what says the card was asked for. */
+  var TO_PROVIDER = /(#intg-|settings\/integrations\/)(ai|openai|anthropic)\b/;
+
+  /* Brings a service's card into view and focuses it: true once the focus has landed. */
   function openCard(service) {
     var card = document.getElementById('intg-' + service);
     var fold = card && card.querySelector('.intg-fold');
-    if (!fold) return;
-    if (card.classList.contains('is-collapsed')) fold.click();
+    // AI's provider does not fold: the one chosen takes the focus.
+    var target = fold || (card && card.querySelector('.ai2-prov[aria-checked="true"]'));
+    if (!target) return false;
+    if (fold && card.classList.contains('is-collapsed')) fold.click();
     // Only the section's own body is scrolled: scrolling the card into view would move the pane's views
     // sideways while a section is still being pushed in.
     var body = card.closest('.stx__body');
@@ -81,7 +88,8 @@
         behavior: still() ? 'auto' : 'smooth'
       });
     }
-    fold.focus({ preventScroll: true });
+    target.focus({ preventScroll: true });
+    return document.activeElement === target;
   }
 
   /* *step*: shown as a step of the pane, not as the window's width changed. */
@@ -125,7 +133,8 @@
       if (sec && was.split('/')[1] !== sec) body.scrollTop = 0;
     }
     if (sec === 'connections' && parts[2] && path !== was) openCard(parts[2]);
-    else if (opening && sec === opening) { opening = null; openCard(sec); }
+    // Asked for before the pane is in view, the card takes no focus: the next step tries again.
+    else if (opening && sec && (sec !== opening || openCard(sec))) opening = null;
     // Back on the list, the row that led to the section takes the focus.
     var back = !sec && !two && was !== 'settings' && root.querySelector('.stx-link[data-sec="' + was.split('/')[1] + '"]');
     if (back && !(nav && nav.contains(document.activeElement))) back.focus({ preventScroll: true });
@@ -161,6 +170,13 @@
     root = document.querySelector('.setg-pg[data-stx]');
     if (!root) return;
     root.addEventListener('click', onClick);
+    var loaded = window.performance && window.performance.getEntriesByType('navigation')[0];
+    if (loaded && TO_PROVIDER.test(loaded.name)) opening = 'ai';
+    // Ahead of the pane, which takes a link anywhere on the page.
+    document.addEventListener('click', function (e) {
+      var a = e.target.closest && e.target.closest('a[href]');
+      if (a && TO_PROVIDER.test(a.getAttribute('href'))) opening = 'ai';
+    }, true);
     // The pane tells every step, Back and Forward too, with the path it shows.
     document.addEventListener('mm:you-shown', function (e) {
       var d = e.detail || {};
