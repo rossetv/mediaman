@@ -29,7 +29,7 @@ The panel opens from the meter at the top of the home page.
 
 ## Good to know
 
-- Only admins can keep a title, for 7, 30 or 90 days or for good, or delete one. Deleting a kept title in the web app ends its keep; nothing else deletes it.
+- Only admins can keep a title, for 7, 30 or 90 days or for good, or delete one. Deleting a kept title in the web app ends its keep, though a show's stays while a season of it is still to come. Nothing else deletes a kept title.
 - A file that changed since Plex last read it stays until Plex has scanned it again.
 - With automatic eviction off, a download that does not fit waits until you delete something.
 - An automatic upgrade never evicts anything. It waits for spare room.
