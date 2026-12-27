@@ -24,7 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ALL = "all"
-MAX_SHARDS = 6
+MAX_SHARDS = 12
 
 W = "src/mediaman/web/"
 AUTH = "src/mediaman/domain/auth/"

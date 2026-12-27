@@ -226,7 +226,7 @@ def test_the_selected_files_exist():
 
 @pytest.mark.parametrize(
     ("selection", "shards"),
-    [([], 0), (["a.py"], 1), (["a.py", "b.py", "c.py"], 2), (["x"] * 40, 6), ("all", 6)],
+    [([], 0), (["a.py"], 1), (["a.py", "b.py", "c.py"], 2), (["x"] * 40, 12), ("all", 12)],
 )
 def test_the_shards_suit_the_number_of_files(selection, shards):
     assert select_e2e.shard_count(selection) == shards
@@ -239,6 +239,6 @@ def test_the_output_names_the_files_and_their_slices():
 
 def test_the_output_says_none_and_all():
     assert select_e2e.outputs(["src/mediaman/shared/format.py"]) == "tests=none\nshards=[]\n"
-    assert (
-        select_e2e.outputs([f"{W}templates/base.html"]) == "tests=all\nshards=[1, 2, 3, 4, 5, 6]\n"
+    assert select_e2e.outputs([f"{W}templates/base.html"]) == (
+        "tests=all\nshards=[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]\n"
     )

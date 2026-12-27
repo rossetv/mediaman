@@ -7,6 +7,7 @@ import importlib
 import socket
 import sys
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -169,6 +170,37 @@ def test_the_shards_together_run_each_selected_test_once_in_even_slices(n):
 
     assert sorted(t for shard in shards for t in shard) == selected
     assert max(map(len, shards)) - min(map(len, shards)) <= 1
+
+
+@pytest.mark.parametrize("n", [1, 3, 7])
+def test_the_file_shards_together_read_each_file_once(tmp_path, n):
+    files = [tmp_path / "unit" / f"test_{i}.py" for i in range(5)]
+    files += [tmp_path / "unit" / "web" / f"test_{i}.py" for i in range(5)]
+    for i, path in enumerate(files):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#" * i)
+
+    read = []
+    for k in range(1, n + 1):
+        shard = conftest._FileShard(k, n, tmp_path)
+        read += [path for path in files if shard.pytest_ignore_collect(path) is None]
+    assert sorted(read) == sorted(files)
+
+
+def test_the_file_shards_are_even_by_size():
+    sizes = {Path(f"test_{i}.py"): size for i, size in enumerate([90, 50, 40, 30, 30, 30])}
+    shards = conftest._file_shards(sizes, 3)
+    assert [sum(sizes[path] for path in shard) for shard in shards] == [90, 80, 100]
+
+
+def test_a_file_of_no_slice_is_read_in_each(tmp_path):
+    for folder in ("e2e", "nzbget", "unit"):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "test_a.py").write_text("#")
+    for k in (1, 2):
+        shard = conftest._FileShard(k, 2, tmp_path)
+        for path in ("e2e/test_a.py", "nzbget/test_a.py", "unit/conftest.py", "unit"):
+            assert shard.pytest_ignore_collect(tmp_path / path) is None
 
 
 @pytest.mark.parametrize("value", ["0/3", "4/3", "3", "a/b", "-1/3"])

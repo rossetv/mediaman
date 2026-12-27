@@ -7,6 +7,7 @@ import os
 import socket
 import sys
 import threading
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import bcrypt
@@ -24,6 +25,11 @@ def pytest_addoption(parser):
         "--shard",
         metavar="K/N",
         help="run only the K-th of N even slices of the selected tests (1-based), for CI",
+    )
+    parser.addoption(
+        "--shard-files",
+        metavar="K/N",
+        help="as --shard, but cut by file before any is loaded, so no slice loads the whole suite",
     )
     parser.addoption(
         "--engine",
@@ -49,10 +55,40 @@ class _Shard:
         items[:] = kept
 
 
+def _file_shards(sizes: dict[Path, int], n: int) -> list[set[Path]]:
+    """The files in *n* slices of about the same size: the largest first, each to the slice that
+    holds the least so far. The same on every machine that has the same files."""
+    shards: list[set[Path]] = [set() for _ in range(n)]
+    held = [0] * n
+    for path in sorted(sizes, key=lambda p: (-sizes[p], p.as_posix())):
+        least = held.index(min(held))
+        shards[least].add(path)
+        held[least] += sizes[path]
+    return shards
+
+
+class _FileShard:
+    """Leaves the other slices' test files unread. A file in no slice is read in each of them."""
+
+    def __init__(self, k: int, n: int, tests: Path) -> None:
+        # The browser tests and those beside NZBGet have jobs of their own, cut by --shard.
+        apart = (tests / "e2e", tests / "nzbget")
+        sizes = {
+            path: path.stat().st_size
+            for path in tests.rglob("test_*.py")
+            if not any(path.is_relative_to(folder) for folder in apart)
+        }
+        shards = _file_shards(sizes, n)
+        self.others = set().union(*shards) - shards[k - 1]
+
+    def pytest_ignore_collect(self, collection_path: Path) -> bool | None:
+        return True if collection_path in self.others else None
+
+
 def _parse_shard(value: str) -> tuple[int, int]:
     k, sep, n = value.partition("/")
     if not (sep and k.isdigit() and n.isdigit() and 1 <= int(k) <= int(n)):
-        raise pytest.UsageError(f"--shard wants K/N with 1 <= K <= N, not {value!r}")
+        raise pytest.UsageError(f"a shard is K/N with 1 <= K <= N, not {value!r}")
     return int(k), int(n)
 
 
@@ -63,6 +99,10 @@ def pytest_configure(config):
     shard = config.getoption("--shard")
     if shard:
         config.pluginmanager.register(_Shard(*_parse_shard(shard)), "shard")
+    files = config.getoption("--shard-files")
+    if files:
+        tests = Path(__file__).resolve().parent
+        config.pluginmanager.register(_FileShard(*_parse_shard(files), tests), "shard-files")
 
 
 _CHEAP_DUMMY_HASH = bcrypt.hashpw(b"dummy", bcrypt.gensalt(rounds=4))
