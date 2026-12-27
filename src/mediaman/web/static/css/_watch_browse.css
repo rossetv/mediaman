@@ -165,7 +165,6 @@
   .row-tool__face[data-narrow]::after { content: attr(data-narrow); }
 }
 
-}
 /* A pick's caption. */
 .watch-card__cap { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
 .watch-card__cap > .watch-card__sub { flex: 1; min-width: 0; }

@@ -739,3 +739,15 @@ def test_a_card_s_preview_and_its_picture_s_fade_hide_the_card_under_them() -> N
     assert opaque and "/" not in token(opaque[1])
     fade = style(".rec-peek__pic::after", "_watch_browse.css")["background"]
     assert fade.startswith(f"linear-gradient(0deg, var({opaque[1]}) 0%")
+
+
+@pytest.mark.parametrize("sheet", sorted(SHEET.parent.glob("*.css")), ids=lambda p: p.name)
+def test_every_brace_of_a_stylesheet_has_its_pair(sheet: Path) -> None:
+    """A brace too many makes the browser drop the rule that follows it, with no word of it."""
+    css = sheet.read_text(encoding="utf-8")
+    code = re.sub(r"""/\*.*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""", "", css, flags=re.S)
+    depth = 0
+    for brace in re.findall(r"[{}]", code):
+        depth += 1 if brace == "{" else -1
+        assert depth >= 0, "a closing brace with no rule to close"
+    assert depth == 0, "a rule is left open"
