@@ -5,7 +5,7 @@
 ## Connect
 
 1. Open mediaman to the internet over [https](https.md). Claude connects from Anthropic's servers, so a home-network address does not work.
-2. In mediaman, set **Web address** under Settings → General & Schedule to that address, such as `https://mediaman.example.com`, with nothing after it.
+2. In mediaman, set **Web address** under Settings → Connections to that address, such as `https://mediaman.example.com`, with nothing after it.
 3. In mediaman, open Profile → **Connect Claude**. You have ten minutes to connect one Claude; an admin may be asked for their passkey first.
 4. On [claude.ai](https://claude.ai), open Settings → Connectors → Add custom connector and paste `https://mediaman.example.com/mcp`.
 5. Claude brings you back to mediaman. Check the account, then allow it with your passkey, or with your password if you have no passkey.
