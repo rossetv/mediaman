@@ -205,6 +205,13 @@ def test_shown_again_the_list_is_brought_up_to_date_unless_a_reader_is_in_it() -
     assert out["failed"]["ids"] == ["5", "6"]
 
 
+def test_an_open_event_holds_the_refresh_only_while_its_shared_row_is_unfolded() -> None:
+    assert _run("freshenShared") == {
+        "open": {"asks": 0, "linked": True},
+        "folded": {"asks": 1, "linked": False},
+    }
+
+
 def test_a_pane_put_away_asks_for_no_more_pages_until_it_is_shown_again() -> None:
     assert _run("putAway") == {"away": ["/api/history"], "back": ["/api/history?cursor=b"]}
 

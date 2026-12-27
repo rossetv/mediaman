@@ -337,6 +337,25 @@ const scenarios = {
       failed: { ids: failed.ids(), asks: failed.asked.length - 1 },
     };
   },
+  // An event opened in a shared row: does the list ask again with the row open, and with it folded?
+  freshenShared: () => {
+    const again = (folded) => {
+      const h = open({ items: [play(1, 'ana', '10:00'), play(2, 'bob', '09:50')] });
+      const lot = h.root.querySelector('.hist--lot');
+      const inner = lot.querySelectorAll('.hist')[0];
+      lot.setAttribute('open', '');
+      inner.setAttribute('open', '');
+      h.fire(h.q('.hx-list'), 'toggle', { target: inner });
+      if (folded) {
+        click(h.doc, lot.querySelector('.hist-sum'));
+        h.tick();
+      }
+      h.show(false);
+      h.show(true);
+      return { asks: h.asked.length, linked: h.url().includes('event=') };
+    };
+    return { open: again(false), folded: again(true) };
+  },
   // A person's picture in a row loads as it nears the screen, off the main thread.
   avatarPicture: () => {
     const img = open().root.querySelector('.avatar img');

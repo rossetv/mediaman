@@ -932,7 +932,11 @@
 
     /* The newest again, in silence: a reader further down, or in a row, is left where they are. */
     function freshen() {
-      function read() { return scrollEl.scrollTop > 100 || !!q('.hist[open]', list) || list.contains(document.activeElement); }
+      function read() {
+        /* What is open inside a folded shared row is out of sight, and holds nothing. */
+        var open = MM.dom.qa('.hist[open]', list).some(function (r) { return r.parentNode.classList.contains('hx-card'); });
+        return scrollEl.scrollTop > 100 || open || list.contains(document.activeElement);
+      }
       if (asking || opened || pageAt || !scrollEl || read()) return;
       var me = ask();
       MM.api.get(query(), { signal: me.signal }).then(function (res) {
@@ -1533,7 +1537,8 @@
     /* --- opening and folding a row --- */
 
     function syncEvent(row) {
-      var id = row.getAttribute('data-event');
+      /* A shared row folded over the event the address opens takes its link away. */
+      var id = !row.open && opened && MM.dom.findByAttr(row, 'data-event', opened) ? opened : row.getAttribute('data-event');
       /* Only what is recorded has a number to link to; a sitting has not. */
       if (!/^\d+$/.test(id)) return;
       if (row.open) opened = id;
