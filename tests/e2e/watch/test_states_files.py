@@ -1,12 +1,15 @@
-"""The states of Settings, Libraries and Activity give their pages what each promises to show.
-No browser: only the app's own answers."""
+"""The states of Settings, Libraries and Activity give their pages what each promises to show:
+the app's own answers, and what Overview's card makes of them in a browser."""
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 import pytest
+from playwright.sync_api import Browser, expect
 
+from tests.e2e.watch import capture
 from tests.e2e.watch.app import WatchApp
 
 pytestmark = pytest.mark.e2e
@@ -138,12 +141,10 @@ def test_activity_has_three_days_of_every_kind_of_event(watch_app: WatchApp) -> 
     watch_app.state("activity")
     items = watch_app.get_json("/api/history?per_page=100", who="amy")["items"]
 
-    assert sorted({i["created_at"][:10] for i in items}) == [
-        "2026-12-10",
-        "2026-12-11",
-        "2026-12-12",
-    ]
-    today = [i for i in items if i["created_at"].startswith("2026-12-12")]
+    # The days of this machine's zone, as a browser beside it tells them.
+    days = [str(datetime.fromisoformat(i["created_at"]).astimezone().date()) for i in items]
+    assert sorted(set(days)) == ["2026-12-10", "2026-12-11", "2026-12-12"]
+    today = [i for i, day in zip(items, days, strict=True) if day == "2026-12-12"]
     together = {i["actor"] for i in today if i["title"] == "The Salt Road"}
     assert together == {"Maya", "Theo"}
     theo = [i["action"] for i in today if i["actor"] == "Theo" and i["is_security"]]
@@ -167,3 +168,27 @@ def test_a_state_after_activity_keeps_none_of_its_people_or_events(watch_app: Wa
 
     assert not {i["actor"] for i in items} & {"Maya", "Theo", "Nora", "Idris"}
     assert "Foxglove Summer" not in {i["title"] for i in items}
+
+
+# The card waits for NZBGet, both indexers and the services to be asked.
+_ASKED_MS = 60000
+
+
+@pytest.mark.parametrize(
+    ("state", "title"),
+    [("settings_well", "All well"), ("settings_full", "The Films disk is almost full")],
+)
+def test_overview_says_how_the_state_stands(
+    browser: Browser, watch_app: WatchApp, state: str, title: str
+) -> None:
+    watch_app.state(state)
+    context = capture.new_context(
+        browser, watch_app.url, viewport="1280", token=watch_app.token("amy"), reduced=True
+    )
+    try:
+        page = context.new_page()
+        page.goto(f"{watch_app.url}/settings/overview")
+
+        expect(page.locator("#ov-now .dlg-now__t")).to_have_text(title, timeout=_ASKED_MS)
+    finally:
+        context.close()

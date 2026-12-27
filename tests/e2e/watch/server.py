@@ -314,6 +314,7 @@ def _install_disks() -> None:
         return any(path.startswith(root.rstrip("/") + "/") for root in roots)
 
     disks._read = read
+    states_admin.stand_in_folders(world)
     line.path_within_delete_roots = within  # type: ignore[attr-defined,assignment]
 
 
@@ -621,6 +622,7 @@ def _plex(path: str, query: dict[str, list[str]]) -> requests.Response:
 def _nzbget(method: object) -> requests.Response:
     """NZBGet set up as the engine needs it, with nothing queued."""
     config = {"KeepHistory": "30", "Category1.Name": "movies", "Category2.Name": "tv"}
+    config |= states_admin.nzbget_config(world.state)
     results: dict[object, object] = {
         "version": "24.5",
         "config": [{"Name": name, "Value": value} for name, value in config.items()],

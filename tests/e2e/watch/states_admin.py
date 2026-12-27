@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Callable
-from datetime import timedelta
+from collections.abc import Callable, Iterable
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from tests.e2e.watch import library as lib
@@ -54,6 +54,35 @@ def _person(conn: sqlite3.Connection, name: str) -> None:
 
     conn.commit()
     create_user(conn, name, _PASSWORD, role=PEOPLE[name])
+
+
+def nzbget_config(state: str) -> dict[str, str]:
+    """What these states' NZBGet has beside the stand-in's: the category mediaman files each
+    library under, and a folder they are all under."""
+    from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
+
+    if state not in STATES:
+        return {}
+    names = enumerate(DEFAULT_CATEGORIES.values(), start=1)
+    return {f"Category{n}.Name": name for n, name in names} | {"DestDir": "/data/downloads/done"}
+
+
+def stand_in_folders(world: World) -> None:
+    """Have the engine find every library folder there, usable and connected in these states:
+    none of them exists on this machine."""
+    from mediaman.domain.engine import health_check
+    from mediaman.domain.engine.library import presence
+
+    look, away = health_check._look, presence._away
+
+    def found(delete_roots: list[str], path: str) -> tuple[bool, bool, bool, bool]:
+        return (True, True, True, False) if world.state in STATES else look(delete_roots, path)
+
+    def none_away(conn: sqlite3.Connection, folders: Iterable[str]) -> list[str]:
+        return [] if world.state in STATES else away(conn, folders)
+
+    health_check._look = found
+    presence._away = none_away
 
 
 # --- Settings ---------------------------------------------------------------------------------
@@ -222,9 +251,15 @@ def _watched(
             f"{key}-show" if episode else None,
             minutes * 60,
             minutes * 60,
-            f"{at}+00:00",
+            at,
         ),
     )
+
+
+def _utc(day: int, clock: str) -> str:
+    """*clock* on the day *day* days before today, in this machine's zone, as it is stored: the
+    browser beside it tells the days apart by that zone."""
+    return datetime.fromisoformat(f"{_DAYS[day]}T{clock}:00").astimezone(UTC).isoformat()
 
 
 def _came(
@@ -246,7 +281,7 @@ def _came(
         " release_name, quality, replaced, retrying, reason)"
         " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
-            f"{at}+00:00",
+            at,
             what,
             ref,
             kind,
@@ -266,7 +301,7 @@ def _activity(conn: sqlite3.Connection, world: World, _secret_key: str) -> None:
     from mediaman.shared.audit import log_audit, security_event
     from mediaman.shared.deleted_media import record_deleted_media
 
-    world.start_clock(f"{lib.TODAY}T22:00:00")
+    world.start_clock(_utc(0, "22:00"))
     # Only these events: the library's own are taken out, past the guard on the audit log.
     guard = conn.execute(
         "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'audit_log_no_delete'"
@@ -279,7 +314,7 @@ def _activity(conn: sqlite3.Connection, world: World, _secret_key: str) -> None:
         _person(conn, name)
 
     def sign(day: int, clock: str, who: str, event: str, ip: str = _HOME, **detail: object) -> None:
-        with world.at(f"{_DAYS[day]}T{clock}:00"):
+        with world.at(_utc(day, clock)):
             security_event(conn, event=event, actor=who, ip=ip, detail=detail or None)
 
     def deed(
@@ -292,7 +327,7 @@ def _activity(conn: sqlite3.Connection, world: World, _secret_key: str) -> None:
         who: str | None = None,
         gb: float | None = None,
     ) -> int:
-        with world.at(f"{_DAYS[day]}T{clock}:00"):
+        with world.at(_utc(day, clock)):
             return log_audit(conn, item, action, detail, actor=who, space_bytes=gb and int(gb * GB))
 
     def gone(
@@ -329,13 +364,13 @@ def _activity(conn: sqlite3.Connection, world: World, _secret_key: str) -> None:
     _title(conn, "88004", "Night Ferry", 2024, season=1)
 
     # Today.
-    _watched(conn, "Maya", "88001", f"{_DAYS[0]}T21:48:00")
-    _watched(conn, "Theo", "88001", f"{_DAYS[0]}T21:46:00")
+    _watched(conn, "Maya", "88001", _utc(0, "21:48"))
+    _watched(conn, "Theo", "88001", _utc(0, "21:46"))
     sign(0, "19:55", "Theo", "login.success", by="password", remembered=True)
     sign(0, "18:21", "Nora", "passkey.added", name="Kitchen tablet")
     sign(0, "18:20", "Nora", "reauth.granted", window_seconds=600)
     _came(
-        conn, f"{_DAYS[0]}T17:30:00", f"{_MARK}-lanterns", "movie", 9701, "Paper Lanterns",
+        conn, _utc(0, "17:30"), f"{_MARK}-lanterns", "movie", 9701, "Paper Lanterns",
         replaced=True, quality="WEBDL-2160p",
     )  # fmt: skip
     ref = f"{_MARK}-foxglove"
@@ -355,17 +390,17 @@ def _activity(conn: sqlite3.Connection, world: World, _secret_key: str) -> None:
         (ref,),
     )
     _came(
-        conn, f"{_DAYS[0]}T15:12:00", ref, "movie", 9702, "Foxglove Summer",
+        conn, _utc(0, "15:12"), ref, "movie", 9702, "Foxglove Summer",
         what="failed", reason="The file was damaged",
     )  # fmt: skip
-    _came(conn, f"{_DAYS[0]}T16:05:00", f"{ref}-next", "movie", 9702, "Foxglove Summer")
+    _came(conn, _utc(0, "16:05"), f"{ref}-next", "movie", 9702, "Foxglove Summer")
     sign(0, "13:30", "Theo", "logout", _AWAY)
     sign(0, "13:10", "Theo", "login.success", _AWAY, by="password", remembered=False)
     sign(0, "12:24", "Theo", "login.failed", _AWAY, reason="wrong_password")
     sign(0, "12:23", "Theo", "login.failed", _AWAY, reason="wrong_password")
     sign(0, "11:02", "Nora", "login.success", by="passkey")
     for episode, clock in ((4, "09:05"), (5, "09:53"), (6, "10:41")):
-        _watched(conn, "Idris", "88004", f"{_DAYS[0]}T{clock}:00", episode=episode)
+        _watched(conn, "Idris", "88004", _utc(0, clock), episode=episode)
     sign(0, "08:12", "Theo", "login.success", by="password", remembered=False)
     for number, (title, gb) in enumerate(
         (("Copper Lane", 18.2), ("The Long Coast", 9.4), ("Quiet Engines", 21.7), ("Sundial", 8.6))
@@ -374,9 +409,9 @@ def _activity(conn: sqlite3.Connection, world: World, _secret_key: str) -> None:
 
     # Yesterday.
     for who, clock in (("Nora", "22:31"), ("Idris", "22:30"), ("Theo", "22:28")):
-        _watched(conn, who, "88004", f"{_DAYS[1]}T{clock}:00", episode=3)
+        _watched(conn, who, "88004", _utc(1, clock), episode=3)
     _came(
-        conn, f"{_DAYS[1]}T19:26:00", f"{_MARK}-brightwater", "tv", 9703, "Brightwater",
+        conn, _utc(1, "19:26"), f"{_MARK}-brightwater", "tv", 9703, "Brightwater",
         episodes=tuple((1, n) for n in range(1, 9)),
     )  # fmt: skip
     for number, (title, gb, season) in enumerate(
@@ -389,14 +424,14 @@ def _activity(conn: sqlite3.Connection, world: World, _secret_key: str) -> None:
     conn.execute(
         "INSERT INTO watch_progress (username, rating_key, media_item_id, position_s, duration_s,"
         " updated_at) VALUES ('Maya', '88002', '88002', 3840, 7860, ?)",
-        (f"{_DAYS[1]}T16:40:00+00:00",),
+        (_utc(1, "16:40"),),
     )
     sign(1, "16:01", "Maya", "login.success", by="passkey")
     sign(1, "09:20", "Maya", "login.success", by="passkey")
 
     # The day before.
     sign(2, "20:02", "Nora", "settings.write", keys=["keep_free_gb"])
-    _watched(conn, "Idris", "88003", f"{_DAYS[2]}T19:44:00")
+    _watched(conn, "Idris", "88003", _utc(2, "19:44"))
     sign(2, "18:05", "Idris", "login.success", by="password")
     sign(2, "18:03", "Nora", "logout")
     sign(2, "18:00", "Nora", "user.created", new_username="Idris", role="viewer")
