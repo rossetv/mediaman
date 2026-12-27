@@ -7,6 +7,8 @@ import importlib
 import socket
 import sys
 import threading
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -157,18 +159,87 @@ class _Config:
         self.hook = _Hooks()
 
 
+class _Item:
+    def __init__(self, path: str, engine: str | None = None) -> None:
+        self.path = Path(conftest.__file__).parent / path
+        if engine:
+            self.callspec = SimpleNamespace(params={"browser": engine})
+
+
 @pytest.mark.parametrize("n", [1, 3, 7, 12])
-def test_the_shards_together_run_each_selected_test_once_in_even_slices(n):
-    selected = list(range(10))
+def test_the_shards_together_run_each_selected_test_once_neighbours_together(n):
+    selected = [_Item("e2e/test_new.py") for _ in range(10)]
     shards = []
     for k in range(1, n + 1):
         items, config = list(selected), _Config()
         conftest._Shard(k, n).pytest_collection_modifyitems(config, items)
-        assert sorted(items + config.hook.deselected) == selected
+        assert {*items, *config.hook.deselected} == {*selected}
         shards.append(items)
 
-    assert sorted(t for shard in shards for t in shard) == selected
+    assert [test for shard in shards for test in shard] == selected
     assert max(map(len, shards)) - min(map(len, shards)) <= 1
+
+
+def test_the_shards_are_even_by_what_the_tests_took(monkeypatch):
+    took = {"e2e/watch/test_a.py": {"chromium": 30, "webkit": 60}, "nzbget/test_b.py": {"none": 30}}
+    monkeypatch.setattr(conftest, "_SECONDS", took)
+    slow = [_Item("e2e/watch/test_a.py", "webkit") for _ in range(2)]
+    quick = [_Item("e2e/watch/test_a.py", "chromium") for _ in range(6)]
+    alone = [_Item("nzbget/test_b.py")]
+    kept = []
+    for k in range(1, 5):
+        items = [*quick, *slow, *alone]
+        conftest._Shard(k, 4).pytest_collection_modifyitems(_Config(), items)
+        kept.append(items)
+    assert kept == [quick, slow[:1], slow[1:], alone]
+
+
+@pytest.mark.parametrize(
+    "weights", [[100, 1, 1, 1], [1, 1, 1, 100], [1, 100, 100, 1, 1], [9, 9, 9, 9, 0]]
+)
+def test_no_shard_is_empty_where_there_are_tests_enough(weights):
+    assert set(conftest._cut(weights, 4)) == {0, 1, 2, 3}
+
+
+def test_the_files_whose_seconds_are_known_are_there():
+    tests = Path(conftest.__file__).parent
+    assert [name for name in conftest._SECONDS if not (tests / name).is_file()] == []
+
+
+@pytest.mark.parametrize("n", [1, 3, 7])
+def test_the_file_shards_together_read_each_file_once(tmp_path, n):
+    files = [tmp_path / "unit" / f"test_{i}.py" for i in range(5)]
+    files += [tmp_path / "unit" / "web" / f"test_{i}.py" for i in range(5)]
+    for i, path in enumerate(files):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#" * i)
+
+    read = []
+    for k in range(1, n + 1):
+        shard = conftest._FileShard(k, n, tmp_path)
+        read += [path for path in files if shard.pytest_ignore_collect(path) is None]
+    assert sorted(read) == sorted(files)
+
+
+def test_the_file_shards_are_even_by_size():
+    sizes = {Path(f"test_{i}.py"): size for i, size in enumerate([90, 50, 40, 30, 30, 30])}
+    shards = conftest._file_shards(sizes, 3)
+    assert [sum(sizes[path] for path in shard) for shard in shards] == [90, 80, 100]
+
+
+def test_the_files_known_as_slow_are_there():
+    tests = Path(conftest.__file__).parent
+    assert [name for name in conftest._SLOW_FILES if not (tests / name).is_file()] == []
+
+
+def test_a_file_of_no_slice_is_read_in_each(tmp_path):
+    for folder in ("e2e", "nzbget", "unit"):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "test_a.py").write_text("#")
+    for k in (1, 2):
+        shard = conftest._FileShard(k, 2, tmp_path)
+        for path in ("e2e/test_a.py", "nzbget/test_a.py", "unit/conftest.py", "unit"):
+            assert shard.pytest_ignore_collect(tmp_path / path) is None
 
 
 @pytest.mark.parametrize("value", ["0/3", "4/3", "3", "a/b", "-1/3"])

@@ -37,7 +37,7 @@ from mediaman.domain.ai import client as openai_client
 from mediaman.domain.ai.call import PROVIDER_NAMES, get_provider
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth.middleware import get_current_admin
-from mediaman.domain.auth.reauth import has_recent_reauth
+from mediaman.domain.auth.reauth import has_fresh_reauth, has_recent_reauth
 from mediaman.domain.engine.current import DOWNLOADS_OFF
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library.metadata.build import build_plex_from_db
@@ -60,7 +60,7 @@ from mediaman.platform.storage import (
 )
 from mediaman.platform.storage.disk_reads import DiskReads, settings_disk_reads
 from mediaman.shared.audit import security_event
-from mediaman.shared.settings_reader import ConfigDecryptError, get_setting
+from mediaman.shared.settings_reader import ConfigDecryptError, get_setting, get_string_setting
 from mediaman.shared.time import now_iso
 from mediaman.web.cookies import read_session_token
 from mediaman.web.models import SettingsUpdate
@@ -154,8 +154,14 @@ def _needs_reauth(
 ) -> bool:
     """Return whether the save changes a sensitive key without a recent reauth ticket. One
     sensitive key is enough, so mixing it with harmless fields cannot get a partial write.
+    A new web address is held to `has_fresh_reauth`, as a change to an account is.
     """
-    return _touches_sensitive_keys(body_dict) and not has_recent_reauth(conn, session_token, admin)
+    if not _touches_sensitive_keys(body_dict):
+        return False
+    stored = get_string_setting(conn, "base_url")
+    moved = body_dict.get("base_url", stored) != stored
+    proven = has_fresh_reauth if moved else has_recent_reauth
+    return not proven(conn, session_token, admin)
 
 
 def _reserve_settings_write(

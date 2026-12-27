@@ -8,6 +8,7 @@ not wait, and a fetch that goes on without end shows.
 
 from __future__ import annotations
 
+import json
 import os
 import signal
 import socket
@@ -69,13 +70,18 @@ def _hurry() -> None:
     runtime.show_what_was_asked_for = lambda *_: scheduler.bring_library_sync_forward()
 
 
-def _die_before_clearing() -> None:
-    """End as killed just before a finished job's history entry is deleted in NZBGet."""
+def _die_before_clearing(others: list[int]) -> None:
+    """End as killed just before a finished job's history entry is deleted in NZBGet; *others*
+    are the jobs of the tests before, whose entries may still be there to delete."""
 
     def heard(event: str, args: tuple) -> None:
         if event != "http.client.send" or not isinstance(args[1], bytes):
             return
-        if b"HistoryFinalDelete" in args[1]:
+        if b"HistoryFinalDelete" not in args[1]:
+            return
+        # The command, an offset, a text and the jobs' numbers.
+        asked = json.loads(args[1][args[1].index(b"{") :])
+        if not set(asked["params"][3]) <= set(others):
             os.kill(os.getpid(), signal.SIGKILL)
 
     sys.addaudithook(heard)
@@ -127,8 +133,8 @@ def main() -> None:
     _stay_here(sys.argv[1])
     _hurry()
     match sys.argv[2:]:
-        case ["die-before-clearing"]:
-            _die_before_clearing()
+        case ["die-before-clearing", *others]:
+            _die_before_clearing([int(job) for job in others])
         case ["slow-copy"]:
             _slow_copy()
         case ["stall-after-rename"]:

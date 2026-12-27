@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from mediaman.config import Config
 from mediaman.domain.auth import passkeys
 from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.auth.reauth import grant_recent_reauth
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.tv import players
 from mediaman.domain.tv.players import Players
@@ -111,6 +112,88 @@ def test_one_touch_covers_a_day_on_that_device(app, conn, freezer):
     session = conn.execute("SELECT passkey_id FROM admin_sessions").fetchone()
     assert session["passkey_id"] is not None
     assert conn.execute("SELECT 1 FROM audit_log WHERE action = 'sec:reauth.passkey'").fetchone()
+
+
+#: Every change to an account: passkeys, codes, two-step, people and sign-ins.
+_ACCOUNT_CHANGES = [
+    ("POST", "/api/account/passkeys/options", None),
+    ("POST", "/api/account/passkeys", {"id": "x", "credential": {}}),
+    ("DELETE", "/api/account/passkeys/x", None),
+    ("POST", "/api/account/recovery-codes", None),
+    ("POST", "/api/account/recovery-codes/saved", {"id": "x"}),
+    ("POST", "/api/account/two-step", None),
+    ("POST", "/api/account/two-step/confirm", {"code": "000000"}),
+    ("DELETE", "/api/account/two-step", None),
+    ("POST", "/api/users", {"username": "cat", "password": "a-long-passphrase", "role": "viewer"}),
+    ("DELETE", "/api/users/{bob}", None),
+    ("PATCH", "/api/users/{bob}/role", {"role": "admin"}),
+    ("PATCH", "/api/users/{bob}/email", {"email": "bob@example.com"}),
+    ("POST", "/api/users/{bob}/reset-password", None),
+    ("PATCH", "/api/users/me/email", {"email": "amy@example.com"}),
+    ("POST", "/api/users/me/email/resend", None),
+    ("POST", "/api/users/sessions/revoke-others", None),
+    ("DELETE", "/api/users/sessions/x", None),
+]
+
+
+@pytest.mark.parametrize(("method", "path", "body"), _ACCOUNT_CHANGES)
+def test_a_change_to_an_account_wants_a_touch_from_the_last_five_minutes(
+    app, conn, freezer, method, path, body
+):
+    _site(conn)
+    amy = _signed_in(app, conn)
+    device = _with_passkey(conn, amy)
+    path = path.format(bob=_id(conn, "bob"))
+    assert _touch(amy, device).status_code == 200
+    freezer.tick(timedelta(minutes=5, seconds=1))
+
+    assert _asked(amy.request(method, path, json=body))
+
+    assert _touch(amy, device).status_code == 200
+    assert not _asked(amy.request(method, path, json=body))
+
+
+def _stored(conn, key):
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    return None if row is None else row["value"]
+
+
+def test_a_new_web_address_wants_a_touch_from_the_last_five_minutes(app, conn, freezer):
+    _site(conn)
+    amy = _signed_in(app, conn)
+    device = _with_passkey(conn, amy)
+    _touch(amy, device)
+    freezer.tick(timedelta(minutes=5, seconds=1))
+
+    # The address sent as it is, beside changes to other settings, asks nothing.
+    same = {"base_url": "https://media.example.com", "eviction_mode": "off"}
+    assert amy.put("/api/settings", json=same).status_code == 200
+    moved = {"base_url": "https://other.example.com", "scan_day": "tue"}
+    assert _asked(amy.put("/api/settings", json=moved))
+    assert _asked(amy.put("/api/settings", json={"base_url": ""}))
+    assert _stored(conn, "base_url") == "https://media.example.com"
+    assert _stored(conn, "scan_day") is None
+
+    _touch(amy, device)
+    assert amy.put("/api/settings", json=moved).status_code == 200
+    assert _stored(conn, "base_url") == "https://other.example.com"
+
+
+@pytest.mark.parametrize("first", ["the address", "a new person"])
+def test_first_set_up_is_finished_after_eight_minutes_with_no_further_proof(
+    app, conn, freezer, first
+):
+    amy = _signed_in(app, conn)
+    token = amy.cookies[HOST_SESSION_COOKIE]
+    grant_recent_reauth(conn, token, "amy", method="setup", window_seconds=1800)
+    freezer.tick(timedelta(minutes=8))
+
+    if first == "a new person":
+        cat = {"username": "cat", "password": "correct-horse-battery-staple-9", "role": "viewer"}
+        assert amy.post("/api/users", json=cat).status_code == 200
+    for address in ("https://meda.example.com", "https://media.example.com"):
+        assert amy.put("/api/settings", json={"base_url": address}).status_code == 200
+    assert amy.post("/api/setup/finish", json={}).status_code == 200
 
 
 def test_a_sign_in_stays_on_the_first_passkey_it_has(app, conn):

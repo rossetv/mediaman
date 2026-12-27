@@ -41,7 +41,7 @@ Keep `access_log off` for `/api/cast/` in any proxy: those addresses play withou
 
 Set **Web address** under Settings → Connections to your https name, such as `https://mediaman.example.com`. Admins then sign in with a passkey, and anyone can add one in Profile → Security. A passkey belongs to that name, so open mediaman by it.
 
-**Changing the address?** Have your recovery codes at hand: an admin needs one to get in, then makes a new passkey. Saved a wrong one? Put it right in the browser that saved it, where your passkey still counts for 24 hours, or from the server:
+**Changing the address?** Have your recovery codes at hand: an admin needs one to get in, then makes a new passkey. Saved a wrong one? Put it right in the browser that saved it within 5 minutes of using your passkey, or from the server:
 
 ```bash
 docker compose exec mediaman mediaman-reset-sign-in --web-address https://mediaman.example.com

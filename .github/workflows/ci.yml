@@ -30,8 +30,9 @@ jobs:
     # Single supported version pinned directly (matches requires-python in
     # pyproject). To test multiple versions later (e.g. add 3.13), reintroduce
     # a `strategy.matrix.python-version` here and reference it below.
-    # The suite is cut into even slices (tests/conftest.py's --shard) run side by
-    # side; the coverage job joins their data and holds the threshold once.
+    # The suite is cut into even slices (tests/conftest.py's --shard-files) run side by
+    # side; the coverage job joins their data and holds the threshold once. The rule that
+    # protects main names each slice: change their number there too.
     strategy:
       fail-fast: false
       matrix:
@@ -130,7 +131,7 @@ jobs:
           COVERAGE_FILE: .coverage.shard-${{ matrix.shard }}
         run: >-
           pytest -q --cov=mediaman --cov-report= --cov-fail-under=0 --maxfail=10 -n auto
-          --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+          --durations=20 --shard-files ${{ matrix.shard }}/${{ strategy.job-total }}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
@@ -221,7 +222,9 @@ jobs:
               echo "deps=false" >> "$GITHUB_OUTPUT"
             fi
           else
-            printf 'tests=all\nshards=[1, 2, 3, 4, 5, 6]\ncode=true\ndeps=true\n' | tee -a "$GITHUB_OUTPUT"
+            # What every test stands on: a change to it runs every browser test.
+            python3 scripts/select_e2e.py <<< tests/conftest.py | tee -a "$GITHUB_OUTPUT"
+            printf 'code=true\ndeps=true\n' | tee -a "$GITHUB_OUTPUT"
           fi
 
   e2e:
@@ -238,27 +241,17 @@ jobs:
       tests: ${{ needs.changes.outputs.tests != 'all' && needs.changes.outputs.tests || '' }}
 
   nzbget:
-    name: Real NZBGet (${{ matrix.part }})
+    name: Real NZBGet (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
     # The app beside a real NZBGet in a container, with made-up videos on a news server of the
     # tests' own: every other test has a stand-in for NZBGet, whose answers are always good.
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ matrix.minutes }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - part: journeys
-            minutes: 15
-            files: >-
-              tests/nzbget/test_journey.py tests/nzbget/test_stop.py tests/nzbget/test_cancel.py
-          - part: killed and full disks
-            minutes: 25
-            files: tests/nzbget/test_killed.py tests/nzbget/test_full_disk.py
-          - part: copies and library troubles
-            minutes: 30
-            files: tests/nzbget/test_killed_copies.py tests/nzbget/test_library_troubles.py
+        shard: [1, 2, 3, 4, 5, 6]
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -280,9 +273,9 @@ jobs:
 
       - name: Run tests
         # Nightly runs the rest: what NZBGet does of itself.
-        env:
-          FILES: ${{ matrix.files }}
-        run: pytest -m nzbget -v --durations=10 $FILES
+        run: >-
+          pytest tests/nzbget -m nzbget --ignore tests/nzbget/test_client_troubles.py
+          -v --durations=0 --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
   lint:
     name: Lint (ruff)

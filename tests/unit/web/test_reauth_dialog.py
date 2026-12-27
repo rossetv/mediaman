@@ -73,7 +73,7 @@ def test_an_answer_or_a_second_close_after_the_dialog_was_closed_does_nothing() 
     assert _run("lateAnswer") == {"refused": quiet, "accepted": quiet, "closedAgain": quiet}
 
 
-_TODAY = " mediaman won’t ask again today on this iPhone."
+_TODAY = " For most changes, mediaman won’t ask again today on this iPhone."
 
 
 def test_each_proof_has_its_words_and_buttons_and_only_an_admins_passkey_is_said_to_hold() -> None:
