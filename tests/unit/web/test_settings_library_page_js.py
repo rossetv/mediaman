@@ -105,6 +105,7 @@ def test_room_is_coloured_only_where_mediaman_cannot_make_it() -> None:
 
 def test_a_library_of_another_type_can_be_looked_after_from_its_page() -> None:
     assert _run("music") == {
+        "row": 1,
         "shown": "/media/music",
         "looked": "false",
         "quality": 0,

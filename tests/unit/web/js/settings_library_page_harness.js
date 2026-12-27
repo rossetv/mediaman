@@ -21,6 +21,7 @@ const DATA = {
   profiles: [{ id: 7, name: 'R7', ...RULES }], qualities: { movie: QUALITY, tv: QUALITY }, stock: [], found: [],
   roots: [root(1, '/media/films'), root(2, '/media/kids'), root(5, '/media/old')],
   libraries: [ruled('1', 1), ruled('2', 2), ruled('3', null), ruled('5', 5)],
+  mappings: [], client: null, own: [],
 };
 const PLEX = ['1', '2', '3', '4', '5'].map((id) => ({ plex_library_id: id, title: 'Library ' + id,
   guess_kind: 'movie', guess_path: id === '4' ? '/media/new' : null }));
@@ -167,9 +168,11 @@ const scenarios = {
   },
 
   async music() {
-    const p = await open('settings/libraries/library-6', { thresholds: { 6: { path: '/media/music' } } });
+    const music = { thresholds: { 6: { path: '/media/music' } } };
+    const list = await open('settings/libraries', music);
+    const p = await open('settings/libraries/library-6', music);
     const look = p.top().querySelector('[data-tog="look"]');
-    const got = { shown: p.path().value, looked: look.getAttribute('aria-checked'), quality: p.count('.stxf-rules'),
+    const got = { row: list.count('#stxf-lib-6'), shown: p.path().value, looked: look.getAttribute('aria-checked'), quality: p.count('.stxf-rules'),
       same: p.count('[data-tog="same"]'), edits: p.edits.told, dirty: p.F.isDirty() };
     await p.press(look);
     got.on = Array.from(p.libs.state().libs).includes('6');
