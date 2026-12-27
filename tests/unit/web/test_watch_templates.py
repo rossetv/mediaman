@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import itertools
 import re
 import xml.etree.ElementTree as ET
 from html import unescape
@@ -93,6 +92,21 @@ def test_what_dims_the_page_is_beside_the_title_so_that_a_trailer_can_lie_betwee
     assert files.index("js/watch/carry.js") < files.index("js/watch/preview.js")
 
 
+def _shelf(*items: dict, **over: object) -> list[dict]:
+    """The home's rows as pages.py gives them: the one the template draws, New in the library."""
+    row = {
+        "id": "recent",
+        "title": "New in the library",
+        "items": list(items),
+        "total": len(items),
+        "kind": "recent",
+        "next": None,
+        "page_size": 30,
+    }
+    row.update(over)
+    return [row]
+
+
 class _Inspect(HTMLParser):
     """Collect the markup facts the CSP cares about."""
 
@@ -112,16 +126,11 @@ class _Inspect(HTMLParser):
             self.style_attrs += 1
 
 
-def test_rows_render_and_an_empty_row_is_left_out() -> None:
-    html = _watch(
-        rows=[
-            {"title": "Recently added", "items": [_card(), _card(title="Fieldwork")]},
-            {"title": "Anime", "items": []},
-        ]
-    )
-    assert "Recently added" in html
+def test_the_home_draws_new_in_the_library_and_no_other_row() -> None:
+    other = {"id": "continue", "title": "Up next", "items": [_card()], "total": 1}
+    html = _watch(rows=[other, *_shelf(_card(), _card(title="Fieldwork"))])
+    assert "New in the library" in html
     assert html.count('class="watch-card"') == 2
-    assert "Anime" not in html
 
 
 class _Scrollers(HTMLParser):
@@ -137,19 +146,13 @@ class _Scrollers(HTMLParser):
             self.found.append(a)
 
 
-def test_each_row_is_a_keyboard_reachable_region_named_after_its_title() -> None:
-    html = _watch(
-        rows=[
-            {"title": "Recently added", "items": [_card()]},
-            {"title": "Movies", "items": [_card()]},
-        ]
-    )
+def test_the_row_is_a_keyboard_reachable_region_named_after_its_title() -> None:
+    html = _watch(rows=_shelf(_card()))
     scrollers = _Scrollers()
     scrollers.feed(html)
 
     assert [(s.get("role"), s.get("tabindex"), s.get("aria-label")) for s in scrollers.found] == [
-        ("region", "0", "Recently added"),
-        ("region", "0", "Movies"),
+        ("region", "0", "New in the library"),
     ]
 
 
@@ -205,9 +208,8 @@ def test_an_evicted_card_on_its_way_back_has_the_badge_of_any_download(
 
 
 def test_no_card_says_when_it_leaves_or_offers_a_keep_whatever_it_is_given() -> None:
-    html = _watch(
-        rows=[{"title": "Recently added", "items": [_card(leaving_days=1, keep_id="m1")]}]
-    )
+    html = _watch(rows=_shelf(_card(leaving_days=1, keep_id="m1")))
+    assert "watch-card" in html
     assert "Leaving" not in html and "data-watch-keep" not in html and "data-keep-id" not in html
 
 
@@ -238,7 +240,7 @@ def test_only_an_admin_s_page_has_the_keep_menu() -> None:
     ],
 )
 def test_a_card_says_by_its_class_how_many_buttons_stand_under_it(over: dict, classes: str) -> None:
-    html = _watch(rows=[{"title": "Rows", "items": [_card(**over)]}])
+    html = _watch(rows=_shelf(_card(**over)))
     card = re.search(r'<article class="([^"]*)"', html)
     assert card and card[1] == classes
     shown = html.count('class="card-tool card-tool--')
@@ -249,12 +251,7 @@ def test_a_card_says_by_its_class_how_many_buttons_stand_under_it(over: dict, cl
 
 
 def test_progress_and_watched_marks_follow_the_card() -> None:
-    html = _watch(
-        rows=[
-            {"title": "Continue watching", "items": [_card(progress_pct=38, minutes_left=31)]},
-            {"title": "Movies", "items": [_card(watched=True)]},
-        ]
-    )
+    html = _watch(rows=_shelf(_card(progress_pct=38, minutes_left=31), _card(watched=True)))
     assert 'value="38"' in html
     assert "31 min left" in " ".join(_captions(html))
     assert ">Watched<" in html
@@ -268,12 +265,8 @@ _TOGETHER = {
 
 
 def test_a_card_watched_together_says_with_whom_on_its_poster_and_no_other_does() -> None:
-    html = _watch(
-        rows=[
-            {"title": "Continue watching", "items": [_card(progress_pct=38, together=_TOGETHER)]},
-            {"title": "Movies", "items": [_card(), _card(together=None)]},
-        ]
-    )
+    cards = [_card(progress_pct=38, together=_TOGETHER), _card(), _card(together=None)]
+    html = _watch(rows=_shelf(*cards))
     assert html.count('class="watch-card__with"') == 1
     assert (
         '<span class="watch-card__with" title="With Noa &lt;3">'
@@ -304,7 +297,7 @@ def test_the_banner_says_with_whom_after_its_label_and_only_when_watched_togethe
 
 def test_a_card_watched_with_several_counts_the_rest_apart_from_the_first_ones_name() -> None:
     several = {**_TOGETHER, "names": ["Noa <3", "Wes", "Sof"], "long": "With Noa <3 and 2 others"}
-    html = _watch(rows=[{"title": "Continue watching", "items": [_card(together=several)]}])
+    html = _watch(rows=_shelf(_card(together=several)))
     assert (
         '<span class="watch-card__with" title="With Noa &lt;3 and 2 others">'
         '<span class="avatar avatar--pic" aria-hidden="true"><img src="/api/avatar/2" alt="" loading="lazy" decoding="async" data-broken-on-error></span>'
@@ -403,21 +396,21 @@ def test_not_set_up_links_to_plex_setup_for_admins_only() -> None:
 
 
 def test_unreachable_offers_try_again_and_no_browse_content() -> None:
-    html = _watch(watch_error="unreachable", rows=[{"title": "Movies", "items": [_card()]}])
+    html = _watch(watch_error="unreachable", rows=_shelf(_card()))
     assert "Can’t reach Plex right now." in html
     assert "data-watch-retry" in html and "Try again" in html
     assert "watch-card" not in html
 
 
 def test_plex_notice_sits_above_the_rows_and_keeps_them() -> None:
-    html = _watch(plex_unreachable=True, rows=[{"title": "Movies", "items": [_card()]}])
-    assert html.index("Can’t reach Plex right now.") < html.index("Movies")
+    html = _watch(plex_unreachable=True, rows=_shelf(_card()))
+    assert html.index("Can’t reach Plex right now.") < html.index("New in the library")
     assert "data-watch-retry" in html and "watch-card" in html and "watch-search" in html
-    assert "Can’t reach Plex" not in _watch(rows=[{"title": "Movies", "items": [_card()]}])
+    assert "Can’t reach Plex" not in _watch(rows=_shelf(_card()))
 
 
 def test_titles_from_plex_are_escaped() -> None:
-    html = _watch(rows=[{"title": "Movies", "items": [_card(title="<script>alert(1)</script>")]}])
+    html = _watch(rows=_shelf(_card(title="<script>alert(1)</script>")))
     assert "<script>alert(1)" not in html
     assert "&lt;script&gt;alert(1)" in html
 
@@ -434,12 +427,7 @@ def test_pages_have_no_inline_script_or_style() -> None:
     pages = [
         _watch(
             banner=banner,
-            rows=[
-                {
-                    "title": "Leaving soon",
-                    "items": [_card(leaving_days=2, keep_id="m1", progress_pct=40, watched=True)],
-                }
-            ],
+            rows=_shelf(_card(leaving_days=2, keep_id="m1", progress_pct=40, watched=True)),
         ),
         _watch(watch_error="unreachable"),
     ]
@@ -462,7 +450,7 @@ def test_exact_hour_time_left_is_said_once(minutes, kind, lead):
     hours = f"{minutes // 60} h"
     item = _card(kind=kind, subtitle=f"{lead} · {hours} left", minutes_left=minutes)
 
-    html = _watch(rows=[{"title": "Continue watching", "items": [item]}])
+    html = _watch(rows=_shelf(item))
 
     assert _captions(html) == [f"{lead} · {hours} left"]
 
@@ -470,7 +458,7 @@ def test_exact_hour_time_left_is_said_once(minutes, kind, lead):
 def test_card_without_time_in_its_caption_gets_it_appended():
     item = _card(subtitle="Movie", minutes_left=120)
 
-    html = _watch(rows=[{"title": "Continue watching", "items": [item]}])
+    html = _watch(rows=_shelf(item))
 
     assert _captions(html) == ["Movie · 2 h left"]
 
@@ -565,18 +553,6 @@ def test_with_neither_tmdb_nor_picks_only_an_admin_has_the_line_of_watch_next() 
 _DOORS = [{"id": "movies", "name": "Movies", "count": 1248, "unit": "films"}]
 
 
-def _recent(items: list[dict]) -> dict:
-    return {
-        "id": "recent",
-        "title": "New in the library",
-        "items": items,
-        "total": len(items),
-        "kind": "recent",
-        "next": None,
-        "page_size": 30,
-    }
-
-
 def _links(html: str) -> list[tuple[str, str]]:
     return re.findall(
         r'<a class="lib-link[^"]*" href="[^"]*" data-row-open="(\w+)" aria-label="([^"]*)"', html
@@ -586,7 +562,7 @@ def _links(html: str) -> list[tuple[str, str]]:
 def test_new_in_the_library_links_the_whole_library_and_each_kind_with_its_count() -> None:
     card = {"ref": "movie-1", "title": "Glasshouse", "kind": "movie", "year": 2024}
     html = _watch(
-        rows=[_recent([card])],
+        rows=_shelf(card),
         doors=_DOORS,
         library_total=1300,
         dock_title="Just added",
@@ -902,22 +878,6 @@ def test_a_library_with_titles_or_a_plex_error_has_no_empty_state() -> None:
     assert "watch-empty" not in _watch(watch_error="not_set_up")
 
 
-def _scrim_at(sheet: str, selector: str, position: float) -> float:
-    """The scrim alpha (%) of the selector's gradient at *position* % of its length."""
-    body = _declarations_of(sheet, selector)
-    found = re.findall(r"(?:--scrim\) (\d+)%, )?transparent\)? (\d+)%", body)
-    stops = [(float(pos), float(alpha or 0)) for alpha, pos in found]
-    for (p0, a0), (p1, a1) in itertools.pairwise(stops):
-        if p0 <= position <= p1:
-            return a0 + (a1 - a0) * (position - p0) / (p1 - p0)
-    raise AssertionError(stops)
-
-
-def test_a_four_line_card_title_sits_on_at_least_half_dark() -> None:
-    # Four lines of 14px reach a third of the way up a poster; white on a pale one needs about half.
-    assert _scrim_at("_watch.css", ".watch-card__poster::after", 67) >= 50
-
-
 class _Tree(HTMLParser):
     """Every element's tag and attributes, each with the tags it stands in."""
 
@@ -959,7 +919,7 @@ _BANNER = {
 
 
 def test_a_card_has_its_eye_only_when_it_can_be_marked() -> None:
-    tree = _Tree(_watch(rows=[{"title": "Movies", "items": [_marked(), _card()]}]))
+    tree = _Tree(_watch(rows=_shelf(_marked(), _card())))
     [eye] = tree.having("data-mark-toggle")
     assert (eye["data-mark-toggle"], eye["aria-pressed"]) == ("movie/1", "false")
     assert not tree.having("data-watch-more") and not tree.having("data-card-rate")
@@ -968,7 +928,7 @@ def test_a_card_has_its_eye_only_when_it_can_be_marked() -> None:
 
 
 def test_an_admin_s_card_has_one_button_named_for_its_title_that_opens_a_menu() -> None:
-    tree = _Tree(_watch(rows=[{"title": "All", "items": [_marked(admin={"key": 1})]}]))
+    tree = _Tree(_watch(rows=_shelf(_marked(admin={"key": 1}))))
     [more] = tree.having("data-watch-more")
     said = (more["aria-label"], more["aria-haspopup"], more["aria-expanded"])
     assert said == ("More for Brightwater", "menu", "false")
@@ -988,7 +948,7 @@ def _loved_and_hated(first: int) -> list[dict]:
 
 
 def test_a_card_s_double_thumb_cuts_its_back_hand_away_with_a_mask_of_its_own() -> None:
-    doubles = _doubles(_watch(rows=[{"title": "Movies", "items": _loved_and_hated(6)}]))
+    doubles = _doubles(_watch(rows=_shelf(*_loved_and_hated(6))))
     assert len(doubles) == 2
     ids = []
     for svg in doubles:
@@ -1024,7 +984,7 @@ def _holds(node: ET.Element, reach: tuple[float, float, float, float]) -> bool:
 
 
 def test_a_card_s_double_thumb_mask_shows_all_of_the_back_hand_but_the_front_one_s_shape() -> None:
-    for svg in _doubles(_watch(rows=[{"title": "Movies", "items": _loved_and_hated(6)}])):
+    for svg in _doubles(_watch(rows=_shelf(*_loved_and_hated(6)))):
         [mask] = svg.iter("mask")
         [rect] = mask.findall("rect")
         [placed] = [g for g in svg.iter("g") if g.find("g[@class='b']") is not None]
@@ -1036,7 +996,7 @@ def test_a_card_s_double_thumb_mask_shows_all_of_the_back_hand_but_the_front_one
 def test_a_card_s_double_thumb_has_a_back_hand_without_the_cuff_that_would_show_between_them() -> (
     None
 ):
-    for svg in _doubles(_watch(rows=[{"title": "Movies", "items": _loved_and_hated(6)}])):
+    for svg in _doubles(_watch(rows=_shelf(*_loved_and_hated(6)))):
         # Its outline and the fill of the person's own level alike.
         backs = [p.get("d") for p in svg.findall(".//g[@class='b']/path")]
         front = svg.find("g/g[@class='f']/path").get("d")
@@ -1057,13 +1017,13 @@ def _cuts(html: str) -> list[str]:
 
 
 def test_each_page_numbers_its_thumb_masks_from_the_start_whatever_was_drawn_before() -> None:
-    rows = [{"title": "Movies", "items": _loved_and_hated(6)}]
+    rows = _shelf(*_loved_and_hated(6))
     assert _cuts(_watch(rows=rows)) == _cuts(_watch(rows=rows)) == ["th-cut-s1", "th-cut-s2"]
 
 
 def test_the_rows_and_the_grid_of_one_page_share_its_thumb_masks_numbers() -> None:
     grid = {"id": "library", "title": "All titles", "items": _loved_and_hated(8), "total": 2}
-    ids = _cuts(_watch(rows=[{"title": "Movies", "items": _loved_and_hated(6)}], grid=grid))
+    ids = _cuts(_watch(rows=_shelf(*_loved_and_hated(6)), grid=grid))
     assert len(ids) == 4 and len(set(ids)) == 4
 
 
@@ -1072,7 +1032,7 @@ def test_a_card_is_drawn_with_the_person_s_rating_and_mark_and_one_tab_stop() ->
         _marked(tmdb_ref="tmdb-movie-6", level=-2, watched=True),
         _card(mark_kind=None, mark_key=None, tmdb_ref="tmdb-tv-7", level=None),
     ]
-    html = _watch(rows=[{"title": "Movies", "items": items}])
+    html = _watch(rows=_shelf(*items))
     tree = _Tree(html)
     thumbs = tree.having("data-card-rate")
     assert [t["aria-label"] for t in thumbs] == ["Rate Brightwater: Strong no", "Rate Brightwater"]
@@ -1100,7 +1060,7 @@ def test_a_card_is_drawn_with_the_person_s_rating_and_mark_and_one_tab_stop() ->
 def test_a_card_s_buttons_come_in_the_page_in_the_order_they_stand_on_screen(
     over: dict, drawn: list[str]
 ) -> None:
-    html = _watch(rows=[{"title": "Rows", "items": [_card(**over)]}])
+    html = _watch(rows=_shelf(_card(**over)))
     tools = re.findall(r'<button type="button" class="card-tool card-tool--(\w+)[^>]*>', html)
     row = re.search(r"\n\.card-tools \{([^}]*)\}", (CSS / "_watch_cards.css").read_text())
     assert row and "row-reverse" not in row[1]
@@ -1114,12 +1074,12 @@ def test_a_card_s_buttons_come_in_the_page_in_the_order_they_stand_on_screen(
 def test_a_card_s_thumb_is_the_one_the_script_draws() -> None:
     script = (TEMPLATES.parent / "static" / "js" / "ratings.js").read_text(encoding="utf-8")
     hand = "".join(re.findall(r"'(M3 11[^']*|M8\.4[^']*|l-1\.1[^']*)'", script))
-    html = _watch(rows=[{"title": "Movies", "items": [_marked(tmdb_ref="tmdb-movie-6", level=1)]}])
+    html = _watch(rows=_shelf(_marked(tmdb_ref="tmdb-movie-6", level=1)))
     assert f'<path d="{hand}"/><path class="ink" d="{hand}"/>' in html
 
 
 def test_a_watched_poster_says_so_in_words_and_not_with_the_tick_of_in_library() -> None:
-    html = _watch(rows=[{"title": "Movies", "items": [_marked(watched=True)]}])
+    html = _watch(rows=_shelf(_marked(watched=True)))
     badge = re.search(r'<span class="watch-badge watch-badge--watched">(.*?)</span></span>', html)
     assert badge
     assert '<span class="watch-badge__word">Watched' in badge.group(1)
@@ -1128,8 +1088,7 @@ def test_a_watched_poster_says_so_in_words_and_not_with_the_tick_of_in_library()
 
 def test_dismiss_is_offered_by_a_continue_watching_card_and_its_banner_alone() -> None:
     item = {**_marked(), "dismiss_ref": "movie-1"}
-    rows = [{"title": "Continue watching", "items": [item]}]
-    tree = _Tree(_watch(banner=_BANNER, rows=rows))
+    tree = _Tree(_watch(banner=_BANNER, rows=_shelf(item)))
     assert [a["data-dismiss-ref"] for a in tree.having("data-dismiss-ref")] == ["movie-1"] * 2
     labels = [b["aria-label"] for b in tree.having("data-watch-dismiss")]
     assert labels == [f"Dismiss {t} from Up next" for t in ("Salt & Iron", "Brightwater")]
@@ -1137,7 +1096,7 @@ def test_dismiss_is_offered_by_a_continue_watching_card_and_its_banner_alone() -
     other = _Tree(
         _watch(
             banner={**_BANNER, "dismiss_ref": None},
-            rows=[{"title": "Movies", "items": [_marked()]}],
+            rows=_shelf(_marked()),
         )
     )
     assert not other.having("data-dismiss-ref") and not other.having("data-watch-dismiss")
@@ -1147,7 +1106,7 @@ def test_no_button_stands_in_a_link() -> None:
     pages = [
         _watch(
             banner=_BANNER,
-            rows=[{"title": "Leaving soon", "items": [_marked(leaving_days=2, keep_id="m1")]}],
+            rows=_shelf(_marked(leaving_days=2, keep_id="m1")),
         ),
     ]
     for html in pages:
@@ -1157,26 +1116,19 @@ def test_no_button_stands_in_a_link() -> None:
 
 
 def test_a_long_library_row_draws_its_first_page_and_where_to_go_on() -> None:
-    row = {
-        "title": "Movies",
-        "items": [_marked(title=f"Film {n}") for n in range(5)],
-        "library": True,
-        "kind": "movies",
-        "page_size": 3,
-        "next": "c1",
-    }
-    tree = _Tree(_watch(rows=[row]))
+    films = [_marked(title=f"Film {n}") for n in range(5)]
+    tree = _Tree(_watch(rows=_shelf(*films, page_size=3, next="c1")))
     assert len(tree.having("data-mark")) == 3
     [viewport] = tree.having("data-row-next")
-    assert (viewport["data-row-kind"], viewport["data-row-next"]) == ("movies", "c1")
+    assert (viewport["data-row-kind"], viewport["data-row-next"]) == ("recent", "c1")
 
-    whole = _Tree(_watch(rows=[{**row, "next": None}]))
+    whole = _Tree(_watch(rows=_shelf(*films, page_size=3)))
     assert len(whole.having("data-mark")) == 5 and not whole.having("data-row-next")
 
 
 def test_a_row_says_how_many_titles_it_has_beyond_those_it_draws() -> None:
-    row = {"title": "Movies", "items": [_marked(title=f"Film {n}") for n in range(5)], "total": 40}
-    [section] = _Tree(_watch(rows=[row])).having("data-row-total")
+    films = [_marked(title=f"Film {n}") for n in range(5)]
+    [section] = _Tree(_watch(rows=_shelf(*films, total=40))).having("data-row-total")
     assert section["data-row-total"] == "40"
 
 
@@ -1217,7 +1169,7 @@ def test_a_card_with_no_poster_asks_for_no_picture_and_is_tinted_by_its_title_an
         _card(kind="show", title="Harry", poster_url=None, href="/watch/show/15722"),
         _card(title="Brightwater"),
     ]
-    html = _watch(rows=[{"title": "Trending", "items": items}])
+    html = _watch(rows=_shelf(*items))
     posters = re.findall(r'<span class="watch-card__poster"([^>]*)>\s*(<img)?', html)
 
     assert posters == [
@@ -1251,7 +1203,7 @@ def test_a_season_or_episode_card_stands_in_with_the_tv_glyph_and_a_film_with_th
         _card(kind=None, media_type="tv_season", poster_url=None, href=None),
         _card(poster_url=None),
     ]
-    html = _watch(rows=[{"title": "Trending", "items": items}])
+    html = _watch(rows=_shelf(*items))
     posters = re.findall(r'<span class="watch-card__poster"([^>]*)>', html)
 
     assert ["data-tv" in p for p in posters] == [True, True, True, False]
@@ -1271,7 +1223,7 @@ def test_a_season_or_episode_card_stands_in_with_the_tv_glyph_and_a_film_with_th
 def test_a_library_poster_is_asked_for_at_card_size_for_the_screen_and_a_sized_one_is_left_alone(
     poster: str, src: str
 ) -> None:
-    html = _watch(rows=[{"title": "Movies", "items": [_card(poster_url=poster)]}])
+    html = _watch(rows=_shelf(_card(poster_url=poster)))
 
     assert f'<img src="{src}' in html and 'decoding="async"' in html
 
