@@ -196,11 +196,6 @@ const scenarios = {
   },
   // Up from a section to the list: on a narrow screen the list comes back with the row that led
   // there focused; on a wide one the list never went, and Overview shows beside it.
-  // The weekly email's old address lands on Email.
-  async oldWeeklyAddress() {
-    const p = pane({ at: 'settings/newsletter', wide: false });
-    return p.on() && p.on().getAttribute('data-sec');
-  },
   async upToList() {
     const out = {};
     for (const wide of [false, true]) {

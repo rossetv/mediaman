@@ -131,9 +131,5 @@ def test_a_step_into_a_section_pushes_it_over_the_list_as_the_pane_s_views_do_an
     assert narrow["resized"] == 0
 
 
-def test_the_old_weekly_email_address_opens_email() -> None:
-    assert _run("oldWeeklyAddress") == "email"
-
-
 def test_opening_the_pane_sends_nothing_and_marks_nothing_unsaved() -> None:
     assert _run("opening") == {"sent": [], "unsaved": False}

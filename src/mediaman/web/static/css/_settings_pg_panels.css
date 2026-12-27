@@ -109,6 +109,8 @@
 .setg-pg .intg-acts .btn-test { border-color: transparent; background: var(--s5); }
 .setg-pg .intg-card-bd .fld-row { grid-template-columns: 1fr; }
 .setg-pg .intg-card-bd .inp-wrap,
+.setg-pg .intg-card-bd .inp--sm,
+.setg-pg .intg-card-bd .inp--md,
 .setg-pg .intg-card-bd .inp--lg { max-width: none; }
 .setg-pg .intg-card .intg-why {
   margin-bottom: 14px; padding: 10px 12px; border-radius: 10px;
