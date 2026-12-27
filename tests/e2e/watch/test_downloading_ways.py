@@ -1,6 +1,6 @@
 """The ways to Settings, Downloading in real browsers: old links, a mail's link for someone
-signed out, a session that ends on the page, Overview's line, tiles and setup list; the two save
-bars when General has edits of its own; and more indexers than the list shows at once.
+signed out, a session that ends on the page, Overview's row, tiles and setup list; the two save
+bars when Connections has edits of its own; and more indexers than the list shows at once.
 """
 
 from __future__ import annotations
@@ -114,7 +114,7 @@ def test_a_session_that_ended_leads_to_sign_in_and_back(browser, own_app: WatchA
 
 
 @pytest.mark.parametrize("size", ["upright", "laptop"])
-def test_overviews_line_leads_to_downloading(browser, watch_state: WatchApp, size: str) -> None:
+def test_overviews_row_leads_to_downloading(browser, watch_state: WatchApp, size: str) -> None:
     context = browser.new_context(
         viewport=dict(zip(("width", "height"), SIZES[size][:2], strict=True)),
         reduced_motion="reduce",
@@ -131,14 +131,14 @@ def test_overviews_line_leads_to_downloading(browser, watch_state: WatchApp, siz
         route.fulfill(json=state)
 
     try:
-        # The line shows only where nothing over the rows speaks: a fault that stops nothing.
         stand_in(page, "renames")
         page.route("**/api/setup/state", connected)
         page.goto(f"{watch_state.url}/?you=settings/overview")
-        expect(page.locator("[data-ov-downloading]")).to_contain_text("NZBGet")
+        row = page.locator('#ov-status [data-run="downloading"]')
+        expect(row).to_contain_text("NZBGet")
         capture.settle(page)
         assert page.evaluate(_SIDEWAYS) == []
-        page.click("[data-ov-downloading]")
+        row.click()
         _arrived(page)
         page.unroute_all(behavior="ignoreErrors")
     finally:
@@ -146,7 +146,7 @@ def test_overviews_line_leads_to_downloading(browser, watch_state: WatchApp, siz
 
 
 @pytest.mark.parametrize("size", ["upright", "laptop"])
-def test_generals_edits_keep_their_bar_while_downloading_has_its_own(
+def test_connections_edits_keep_their_bar_while_downloading_has_its_own(
     browser, watch_state: WatchApp, size: str
 ) -> None:
     generals = "#setg-savebar"
@@ -159,7 +159,7 @@ def test_generals_edits_keep_their_bar_while_downloading_has_its_own(
         capture.settle(page)
 
     with _opened(browser, watch_state, size, HOME, "usual") as (page, writes):
-        go(page, "general")
+        go(page, "connections")
         page.fill("#base_url", "http://mediaman.example")
         expect(page.locator(generals)).to_be_visible()
 
@@ -183,7 +183,7 @@ def test_generals_edits_keep_their_bar_while_downloading_has_its_own(
         page.wait_for_selector(VIEW, state="detached")
         assert writes == []
 
-        go(page, "general")
+        go(page, "connections")
         expect(page.locator(generals)).to_be_visible()
         expect(page.locator("#base_url")).to_have_value("http://mediaman.example")
 

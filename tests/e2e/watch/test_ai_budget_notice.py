@@ -65,9 +65,8 @@ def test_view_in_settings_opens_the_ai_card_where_the_dots_lead(browser, watch_s
 
     with page.expect_response(DISMISS):
         page.click(f"{TOAST} .ui-toast__action")
-    page.wait_for_selector("#intg-ai:not(.is-collapsed)")
-    assert page.locator(".stx-link[data-sec=integrations] .ai-dot").count() == 1
-    assert page.locator("#intg-ai .intg-card-hd .ai-dot").count() == 1
+    page.wait_for_selector(".stx-sec[data-sec=ai].is-on #intg-ai")
+    assert page.locator(".stx-link[data-sec=ai] .ai-dot").count() == 1
 
     page.goto(f"{watch_state.url}/?you=profile")
     page.wait_for_selector(".yo-tile[data-you-go=settings] .ai-dot")

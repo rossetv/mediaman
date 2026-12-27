@@ -44,7 +44,7 @@ def test_an_admin_alone_sees_what_mediaman_cannot_get_over_and_it_goes_once_mend
         banner = admin.locator(".on-fire")
         banner.wait_for(timeout=30000)
         assert "Plex has not answered" in banner.inner_text()
-        assert admin.locator(".on-fire a").get_attribute("href") == ("/settings/integrations/plex")
+        assert admin.locator(".on-fire a").get_attribute("href") == ("/settings/connections/plex")
 
         with viewer.expect_response("**/api/downloads/strip"):
             viewer.goto(f"{watch_state.url}/")

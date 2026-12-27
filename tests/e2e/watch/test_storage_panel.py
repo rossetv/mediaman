@@ -1186,6 +1186,7 @@ def test_storage_a_saved_trial_run_reads_as_off(browser: Any, watch_state: Watch
         capture.close(page)
 
 
+@pytest.mark.parametrize("watch_state", ["settings_full"], indirect=True)
 def test_storage_settings_opens_the_panel_over_itself_and_escape_returns(
     browser: Any, watch_state: WatchApp, frames: Path
 ) -> None:
@@ -1194,9 +1195,9 @@ def test_storage_settings_opens_the_panel_over_itself_and_escape_returns(
         page.goto(f"{watch_state.url}/settings")
         capture.settle(page)
         page.click("text=Evict only when a disk needs room")
-        page.wait_for_selector("#you .set-now__open")
+        page.wait_for_selector("#you #set-disks [data-space-open]")
         capture.settle(page)
-        page.click("#you .set-now__open")
+        page.click("#you #set-disks [data-space-open]")
         page.wait_for_selector(PANEL)
         capture.settle(page)
         box = page.locator(".space__panel").bounding_box()

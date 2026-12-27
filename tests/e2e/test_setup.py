@@ -239,9 +239,8 @@ def test_the_overview_opens_the_row_its_address_names(browser, tmp_path) -> None
         page.goto(f"{app.url}/settings/overview/email")
 
         page.wait_for_selector('[aria-controls="fs-row-email"][aria-expanded="true"]')
-        assert page.locator("[data-ov-setup] [data-answer]").inner_text() != ""
         _press(page, '#fs-row-email a[href="#intg-email"]')
-        page.wait_for_url(f"{app.url}/settings/integrations/email")
+        page.wait_for_url(f"{app.url}/settings/email")
 
 
 def test_an_indexer_added_on_the_overview_is_told_as_working(browser, tmp_path) -> None:
@@ -316,9 +315,7 @@ def test_before_setup_is_finished_the_overview_says_one_thing(browser, tmp_path)
         page.goto(f"{app.url}/settings/overview")
 
         page.wait_for_selector('[data-ov-setup] [aria-controls="fs-row-plex"]')
-        assert page.locator("#waiting-card-title").is_visible()
-        assert page.locator("[data-ov-setup] [data-answer]").is_hidden()
-        assert page.locator("[data-ov-downloading]").is_hidden()
+        expect(page.locator("#ov-now .dlg-now__t")).to_have_text("Nothing is searched for yet")
 
 
 # --- read with large text -----------------------------------------------------------------------
