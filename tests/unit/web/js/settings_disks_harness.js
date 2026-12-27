@@ -64,6 +64,8 @@ function look(box) {
       low: row.classList.contains('is-low'),
       figure: text(row, '.dsk-row__f'),
       line: text(row, '.dsk-row__w'),
+      notes: row.querySelectorAll('.dsk-row__w').map((p) => p.textContent),
+      opens: row.querySelectorAll('[data-space-open]').map((b) => b.getAttribute('data-space-open')),
       bar: row.querySelectorAll('.space-disk__part').map((p) => p.style['--w']),
     })),
     feet: box.querySelectorAll('.dsk-foot').map((foot) => foot.children.map((c) => c.textContent)),

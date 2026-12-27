@@ -60,12 +60,23 @@
     return tog ? tog.getAttribute('aria-checked') === 'true' : null;
   }
 
-  // Whether mediaman evicts from *disk*: the switch, turned and not yet saved, says how it will be.
-  function evicts(disk) {
+  // What holds eviction where it is switched on and does not run.
+  var HELD = {
+    downloads_off: 'Downloads are off, so nothing is evicted.',
+    not_moved_in: 'A library is being brought in, so nothing is evicted.',
+  };
+
+  // Whether eviction is switched on: the switch, turned and not yet saved, says how it will be.
+  function wanted() {
     var on = switchOn();
-    if (on === null) on = !!shown && shown.mode === 'on';
-    return on && disk.held_by !== 'downloads_off' && disk.held_by !== 'not_moved_in';
+    return on === null ? !!shown && shown.mode === 'on' : on;
   }
+
+  // Why eviction, switched on, does not run on *disk*, or ''.
+  function held(disk) { return (wanted() && HELD[disk.held_by]) || ''; }
+
+  // Whether mediaman evicts from *disk*.
+  function evicts(disk) { return wanted() && !HELD[disk.held_by]; }
 
   function notice(disk, kind) {
     return ((shown && shown.notices) || []).filter(function (n) { return n.kind === kind && n.disk === disk.key; })[0];
@@ -123,7 +134,8 @@
     }
     if (!on && disk.free_bytes < NEARLY * disk.total_bytes) {
       return say('off', Who + ' is almost full',
-        size(disk.free_bytes) + ' is free. Eviction is off, so downloads for it wait once it is full.', 'cleanup');
+        size(disk.free_bytes) + ' is free. ' +
+          (held(disk) || 'Eviction is off, so downloads for it wait once it is full.'), 'cleanup');
     }
     return null;
   }
@@ -219,8 +231,21 @@
     node.appendChild(line);
     if (!unread) node.appendChild(bar(disk));
     node.appendChild(el('p', 'dsk-row__w', found ? found.text : fits(disk)));
+    if (!unread && disk.leaving_bytes) {
+      node.appendChild(el('p', 'dsk-row__w', nb(disk.leaving_bytes) + ' of removed files is still on its way.'));
+    }
     if (unread) node.appendChild(tryAgain(function () { dim(true); read(1); }));
+    if (found && found.act === 'storage') node.appendChild(openStorage());
     return node;
+  }
+
+  function openStorage() {
+    var acts = el('div', 'dlg-acts');
+    var open = el('button', 'btn btn--ghost btn--sm', 'Open Storage');
+    open.type = 'button';
+    open.setAttribute('data-space-open', 'storage');
+    acts.appendChild(open);
+    return acts;
   }
 
   function headline(free, total, words) {
@@ -279,7 +304,8 @@
     var on = read.some(evicts);
     var reclaimable = sum('reclaimable_bytes');
     if (read.length) {
-      out.push(headline(sum('free_bytes'), sum('total_bytes'), !on ? '. Eviction is off.'
+      var off = '. ' + (held(read[0]) || 'Eviction is off.');
+      out.push(headline(sum('free_bytes'), sum('total_bytes'), !on ? off
         : reclaimable ? '. Evicting everything reclaimable would free ' + nb(reclaimable) + ' more.'
           : '. Nothing is reclaimable.'));
     } else {

@@ -265,3 +265,32 @@ def test_newer_figures_are_asked_for_while_read_and_only_once_a_card_is_seen() -
     ]
     # the first ask may take the read another part of the page made; a save asks anew
     assert got["asked"] == ["recent", "new", "new", "recent"]
+
+
+def test_a_trouble_storage_solves_has_a_way_there_from_both_cards() -> None:
+    out = _draw(_disk(state="stopped"), _disk("tv"))
+    for card in ("ov", "set"):
+        assert [row["opens"] for row in out[card]["rows"]] == [["storage"], []]
+    # one that Cleanup's own switch solves does not
+    (row,) = _draw(_disk(free=10), mode="off")["set"]["rows"]
+    assert row["opens"] == []
+
+
+@pytest.mark.parametrize(
+    ("held_by", "said"),
+    [
+        ("downloads_off", "Downloads are off, so nothing is evicted."),
+        ("not_moved_in", "A library is being brought in, so nothing is evicted."),
+    ],
+)
+def test_eviction_that_is_on_and_held_says_what_holds_it(held_by, said) -> None:
+    out = _draw(_disk(free=10, held_by=held_by))
+    assert said in out["ov"]["headline"] and said in out["troubles"][0]["text"]
+    assert "Eviction is off" not in out["ov"]["text"]
+
+
+def test_removed_files_still_on_a_disk_are_said_on_its_row_while_there_are_some() -> None:
+    out = _draw(_disk(leaving_bytes=12 * G), _disk("tv"))
+    films, tv = out["ov"]["rows"]
+    assert _plain(films["notes"][-1]) == "12 GB of removed files is still on its way."
+    assert len(tv["notes"]) == 1
