@@ -1607,7 +1607,8 @@
     function pickedAs(q, node) {
       var link = node.closest('[data-title-ref]');
       var card = node.closest('.watch-card');
-      var shown = card && card.querySelector('.watch-card__title');
+      var best = node.closest('.results-top');
+      var shown = card ? card.querySelector('.watch-card__title') : best && best.querySelector('.results-top__title');
       var name = ((link && link.getAttribute('data-title')) || (shown && shown.textContent) || '').trim();
       return name && wordStarts(name).indexOf(wordStarts(q)) > -1 ? name : q;
     }
@@ -2039,7 +2040,7 @@
     function buildPanel(lead) {
       var item = lead.item;
       var panel = el('div', 'results-top');
-      panel.setAttribute('data-title-ref', item.ref);
+      panel.setAttribute('data-result-ref', item.ref);
       panel.lead = lead;
       panel.sending = false;
       var url = safePath(item.poster_url);
@@ -2052,9 +2053,12 @@
       }
       var art = panel.appendChild(el('a', 'results-top__art'));
       art.setAttribute('href', safePath(item.href) || '#title=' + encodeURIComponent(item.ref));
-      art.setAttribute('data-title-ref', item.ref);
-      art.setAttribute('data-title', item.title);
-      art.setAttribute('data-kind', typeOf(item));
+      // The poster opens what Details does: only that one carries what a title is opened by.
+      art.addEventListener('click', function (e) {
+        if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        panel.querySelector('.results-top__details').click();
+      });
       art.setAttribute('tabindex', '-1');
       art.setAttribute('aria-hidden', 'true');
       var poster = art.appendChild(core.posterBox(item));
@@ -2073,15 +2077,6 @@
       words.appendChild(el('div', 'results-top__actions'));
       drawFacts(panel);
       drawActions(panel);
-      // A press on anything but a title link would open the title in the link's place, as the
-      // panel carries its ref: it comes off while the press goes up.
-      panel.addEventListener('click', function (e) {
-        if (e.target.closest('a[data-title-ref]')) return;
-        var q = input.value.trim();
-        if (q === ownWords && e.target.closest('a[href]')) record(pickedAs(q, art));
-        panel.removeAttribute('data-title-ref');
-        setTimeout(function () { panel.setAttribute('data-title-ref', item.ref); });
-      });
       return panel;
     }
 
@@ -2238,7 +2233,8 @@
       G = G || makeGroup(key, g.title);
       if (!G.sec.parentNode) {
         var tmdb = live.groups.tmdb;
-        live.body.insertBefore(G.sec, key === 'lib' && tmdb && tmdb.sec.parentNode ? tmdb.sec : live.extra);
+        var after = key === 'lib' && tmdb && tmdb.sec.parentNode ? tmdb.sec : live.extra.nextSibling ? null : live.extra;
+        live.body.insertBefore(G.sec, after);
       }
       var open = live.filter !== 'all' || !!live.open[key];
       G.head.hidden = !!g.noHead;
@@ -2336,11 +2332,12 @@
       live.settled = !!settled;
       var at = picked && picked.id;
       var filter = live.filter;
-      var m = model || { libs: [], outs: [], outsAll: [], coming: [], totals: { movie: 0, show: 0 }, extra: [] };
+      var m = model || { libs: [], outs: [], outsAll: [], totals: { movie: 0, show: 0 }, extra: [] };
       var libs = ofType(m.libs, filter);
       var outs = ofType(m.outs, filter);
       var all = model && !model.loading;
-      var lead = all ? chooseLead(model.q, libs, ofType(model.outsAll, filter)) : null;
+      // Drawn once the library has answered.
+      var lead = all && !model.noLead ? chooseLead(model.q, libs, ofType(model.outsAll, filter)) : null;
       var own = !!lead && m.libs.indexOf(lead) > -1;
       var key = lead ? lead.key : null;
       var shown = lead ? { item: lead.item, own: own } : null;
@@ -2349,7 +2346,8 @@
       outs = outs.filter(without);
 
       var want = filter === 'all' ? null : filter === 'tv' ? 'show' : 'movie';
-      var coming = m.coming.filter(function (item) {
+      // As the page knows it now, so it shows as the words are typed.
+      var coming = downloadsFor(q).filter(function (item) {
         return (!want || (item.kind === 'movie' ? 'movie' : 'show') === want) && !(lead && downloads.ref(item) === lead.item.ref);
       });
       var libTotal = want ? m.totals[want] : m.totals.movie + m.totals.show;
@@ -2402,6 +2400,9 @@
       var extra = m.extra;
       if (counts && want && !counts[filter]) extra = [noneOfType(q, counts)];
       else if (coming.length) extra = extra.filter(function (x) { return x.key !== NO_TITLE && x.key.indexOf(NOTHING) !== 0; });
+      // What says the library has nothing stands above what failed outside it.
+      if (model && model.noneFirst) live.body.insertBefore(live.extra, live.body.firstChild);
+      else if (live.extra.nextSibling) live.body.appendChild(live.extra);
       glide(live.extra, extra);
 
       live.named = askShown() && !!lead && (topTitle(q) || {}).ref === lead.item.ref;
@@ -2423,8 +2424,8 @@
       var c = live && live.kind === 'results' ? live.c : null;
       if (!c || c !== current) return null;
       var panel = node.classList.contains('results-top');
-      var link = panel ? node : node.querySelector('.watch-card__link');
-      var ref = link && link.getAttribute('data-title-ref');
+      var link = panel ? null : node.querySelector('.watch-card__link');
+      var ref = panel ? node.getAttribute('data-result-ref') : link && link.getAttribute('data-title-ref');
       var key = node.getAttribute('data-key') || ref;
       if (!key) return null;
       var beside_ = panel ? null : cardFrom(node, 'nextElementSibling') || cardFrom(node, 'previousElementSibling');
@@ -2844,7 +2845,7 @@
       }
 
       var model = {
-        q: c.q, loading: false, libs: all.lib, outs: all.out, outsAll: outsAll, coming: coming,
+        q: c.q, loading: false, libs: all.lib, outs: all.out, outsAll: outsAll, noLead: false, noneFirst: false,
         totals: all.totals, libSkel: false, libFail: null, moreFail: null, outSkel: false, outFail: null,
         outHead: false, outBefore: c.before, extra: []
       };
@@ -2859,6 +2860,7 @@
       } else {
         // Past the wait, with something from TMDB to show, the library's own section is left out:
         // what TMDB found stands in place and the library's, if it has any, arrives above it.
+        model.noLead = libWaiting;
         if (libWaiting && !c.opened) model.libs = [];
         else if (libWaiting) model.libSkel = true;
         else if (lib.state === 'failed') {
@@ -2878,6 +2880,7 @@
         } else if (tmdb.state === 'failed') {
           model.outFail = { text: TMDB_FAILED, again: function () { c.refocus = 'tmdb'; fetchTmdb(c); paint(c); } };
           if (lib.state === 'ok' && !model.libs.length) {
+            model.noneFirst = true;
             model.extra.push(plain('none', function () { return el('p', 'results-none', 'Nothing in your library matches'); }));
           }
         } else if (settled && !all.out.length && !all.lib.length && lib.state === 'ok') {
@@ -3315,7 +3318,7 @@
     });
     results.addEventListener('click', function (e) {
       var q = input.value.trim();
-      if (view === 'results' && q === ownWords && e.target.closest('.watch-suggestion, [data-title-ref]')) record(pickedAs(q, e.target));
+      if (view === 'results' && q === ownWords && e.target.closest('.watch-suggestion, [data-title-ref], a.results-top__go')) record(pickedAs(q, e.target));
     });
     veil.addEventListener('click', leaveSheet);
     clear.addEventListener('click', function () {
