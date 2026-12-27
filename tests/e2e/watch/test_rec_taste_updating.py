@@ -1,4 +1,4 @@
-"""Recommended says so while the person's taste portrait is made again, then reads its picks in
+"""Watch next says so while the person's taste portrait is made again, then reads its picks in
 place. The server's answers are changed by a route, so no model is asked and no run is waited for."""
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ def _stand_in(page: Any, *, updating: bool) -> dict[str, Any]:
 @pytest.mark.parametrize("size", ["402", "1440"])
 @pytest.mark.parametrize("reduced", [True, False])
 @pytest.mark.parametrize("watch_state", ["taste_moved"], indirect=True)
-def test_the_line_under_recommended_says_the_taste_is_updating_until_it_is_made(
+def test_the_line_under_watch_next_says_the_taste_is_updating_until_it_is_made(
     browser: Any, watch_state: WatchApp, size: str, reduced: bool
 ) -> None:
     page = context(browser, watch_state, size, reduced=reduced).new_page()
@@ -65,7 +65,7 @@ def test_the_line_under_recommended_says_the_taste_is_updating_until_it_is_made(
         glow = "(n) => getComputedStyle(n.querySelector('.ai-label'), '::before').animationName"
         assert line.evaluate(glow) == ("none" if reduced else "ai-twinkle-glow")
         # Refresh waits, in the room it is always given, and says why.
-        refresh = line.locator("[data-own-refresh]")
+        refresh = page.locator("#watch-next [data-own-refresh]")
         expect(refresh).to_have_attribute("aria-disabled", "true")
         expect(refresh).to_have_attribute("title", "Your taste is updating")
         # Disabled looks disabled on a phone, where there is no hover to say it: dimmed, not-allowed.
@@ -101,7 +101,7 @@ def test_a_taste_that_is_not_being_updated_says_nothing_and_asks_nothing(
         page.goto(f"{watch_state.url}/")
         capture.settle(page)
         expect(page.locator(_LINE).locator(".rec-line__text")).not_to_have_text(_SAYS)
-        # The page reads the portrait once for the strip over Recommended, and not again.
+        # The page reads the portrait once for the strip, and not again.
         asked = rewrite["portrait"]
         page.clock.fast_forward(30000)
         assert rewrite["portrait"] == asked

@@ -19,7 +19,7 @@ pytestmark = [pytest.mark.e2e]
 _PICKS = "/?all=recommended"
 
 # The grid's cards that show New, by title.
-_NEW_TITLES = """() => [...document.querySelectorAll('.watch-grid .watch-card__poster:has(.rec-new)')]
+_NEW_TITLES = """() => [...document.querySelectorAll('#watch-all .watch-grid .watch-card__poster:has(.rec-new)')]
   .map((p) => p.closest('a').querySelector('.watch-card__title').textContent)"""
 
 # The boxes of a card's New mark and its download badge, null for one not drawn.
@@ -29,7 +29,7 @@ _BADGES = """(title) => {
     const r = n.getBoundingClientRect();
     return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
   };
-  const card = [...document.querySelectorAll('.watch-grid a[data-title-ref]')]
+  const card = [...document.querySelectorAll('#watch-all .watch-grid a[data-title-ref]')]
     .find((a) => a.querySelector('.watch-card__title')?.textContent === title);
   const poster = card.querySelector('.watch-card__poster');
   return { state: box(poster.querySelector('.watch-badge--state')),
