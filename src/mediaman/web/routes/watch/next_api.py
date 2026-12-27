@@ -4,8 +4,8 @@ It mixes the AI's stored picks, TMDB's recommendations for what the person playe
 searches, TMDB's trending list, titles of the genres they like and, for someone it knows
 nothing of, trending and popular titles. Nothing asks the AI: the picks are those it already
 made for the person. TMDB is read through the same caches as the discover rows, and a source
-that fails is passed over for the page. No title comes twice in one cursor's pages, none of the first page of
-a row on Watch, and none the person marked watched or rated down.
+that fails is passed over for the page. No title comes twice in one cursor's pages, none that
+stands in a row above it on the home page, and none the person marked watched or rated down.
 """
 
 from __future__ import annotations
@@ -38,12 +38,19 @@ from mediaman.platform.storage import disk_cache
 from mediaman.shared.settings_reader import get_bool_setting
 from mediaman.shared.time import now_utc, parse_iso_strict_utc
 from mediaman.web.repository import asked
+from mediaman.web.repository import recommended_visits as visits
 from mediaman.web.repository import search_assist as assist_repo
 from mediaman.web.repository import watch_library as lib
-from mediaman.web.repository.recommended import fetch_recommendations, group_into_batches
+from mediaman.web.repository.recommended import (
+    effective_fit,
+    fetch_recommendations,
+    group_into_batches,
+    rated_titles,
+    scored_median,
+)
 from mediaman.web.repository.seen_titles import PersonMarks, person_marks
-from mediaman.web.repository.watch_progress import continue_watching
 from mediaman.web.responses import respond_err, respond_ok
+from mediaman.web.routes.watch import home_rows
 from mediaman.web.routes.watch.card_marks import card_marks, marked, scored
 from mediaman.web.routes.watch.catalog_api import _PAGE_LIMITER, _tmdb_client, held_fields
 from mediaman.web.routes.watch.next_mix import (
@@ -54,7 +61,7 @@ from mediaman.web.routes.watch.next_mix import (
     Seed,
     Source,
 )
-from mediaman.web.routes.watch.pages import _CONTINUE_LIMIT, ROW_PAGE_SIZE, recently_added
+from mediaman.web.routes.watch.pages import recently_added
 from mediaman.web.routes.watch.recommended_api import _attach_states, _card
 
 router = APIRouter()
@@ -62,10 +69,10 @@ router = APIRouter()
 PAGE_SIZE = 24
 _TYPES = ("all", "movie", "tv")
 WEIGHTS = {"ai": 3, "watched": 3, "trending": 3, "search": 2, "taste": 2, "popular": 0}
-NEW_WEIGHTS = {"trending": 1, "popular": 1}
+NEW_WEIGHTS = {"ai": 3, "trending": 1, "popular": 1}
 _KINDS = tuple(WEIGHTS)
 _CURSOR_TTL_S = 7 * 24 * 60 * 60
-_CURSOR_V = 2
+_CURSOR_V = 3
 # A page reads at most this many pages of its sources, cached or not, and asks TMDB at most
 # this many times; what is left waits for the next page.
 _READS = 40
@@ -80,7 +87,7 @@ _ASKS = 6
 _LIMITER = RateLimiter(max_attempts=60, window_seconds=60, max_per_day=3000, key="actor")
 
 # What the rows above show and what the person played, held a short while per person: each
-# page of a scroll would otherwise read them again.
+# later page of a scroll would otherwise read them again.
 _HELD_S = 120.0
 _HELD_MAX = 256
 _held: dict[tuple[str, str], tuple[float, _Known]] = {}
@@ -123,7 +130,10 @@ def api_watch_next(
     libraries = lib.scanned_library_ids(conn)
     index = catalog.library_index(conn, client, libraries, lib.library_movies, lib.library_shows)
     now = now_utc()
-    known = _known(conn, username, libraries, index, now)
+    who = hashlib.sha256(username.encode()).hexdigest()[:16]
+    state, bloom, restarted = _read_cursor(cursor, secret_key, who, type)
+    # A page from the head opens beside the rows as they are now.
+    known = _known(conn, username, libraries, index, now, afresh=restarted or not cursor)
     marks = person_marks(conn, username)
     user_id = assist_repo.user_id_of(conn, username)
     searches = (
@@ -133,18 +143,15 @@ def api_watch_next(
     )
     personal = bool(known.plays or marks.levels or marks.seen or searches)
 
-    who = hashlib.sha256(username.encode()).hexdigest()[:16]
-    state, bloom, restarted = _read_cursor(cursor, secret_key, who, type)
-    above = set(known.above)
+    above = known.above
     view = catalog.download_view()
     build = _Cards(
         conn, username, index, view, held_fields(conn, username, libraries), marks, client
     )
     asks = _Asks(username)
 
-    sources: list[Source] = []
-    if personal:
-        sources.append(_ai_source(conn, username, marks, build, above, now.date()))
+    # Picks from the check-in may be there before anything is played.
+    sources = [_ai_source(conn, username, marks, build, now.date())]
     if client is not None:
         if personal:
             sources += [
@@ -372,11 +379,13 @@ def _known(
     libraries: list[str],
     index: catalog.LibraryIndex,
     now: datetime,
+    *,
+    afresh: bool,
 ) -> _Known:
     key = (str(conn.execute("PRAGMA database_list").fetchone()[2]), username)
     with _held_lock:
         held = _held.get(key)
-    if held is not None and time.monotonic() - held[0] < _HELD_S:
+    if held is not None and not afresh and time.monotonic() - held[0] < _HELD_S:
         return held[1]
     # As many of each kind as a filter of one kind takes.
     taken: Counter[str] = Counter()
@@ -400,40 +409,31 @@ def _rows_above(
     index: catalog.LibraryIndex,
     now: datetime,
 ) -> frozenset[str]:
-    """The names, as ``_keys`` gives them, of the titles on the first page of each row of
-    Watch: Continue watching, Recently added, the library's rows, what the
-    person asked for and the discover rows, as far as they are cached: TMDB is not asked. The
-    Recommended row's are added with the picks."""
+    """The names, as ``_keys`` gives them, of the titles of the rows above on the home page: Up
+    next, You asked for and all of New in the library, which slides on. What the person asked
+    for is left out even where its row does not show it."""
     keys: set[str] = set()
 
-    def library(ref: str) -> None:
+    def name(ref: str) -> None:
+        if ref.startswith("tmdb-"):
+            _, kind, tmdb_id = ref.split("-")
+            keys.add(f"{kind}:{tmdb_id}")
+            return
         keys.add(f"ref:{ref}")
         tmdb_id = index.tmdb_of.get(ref)
         if tmdb_id:
             keys.add(f"{'movie' if ref.startswith('movie-') else 'tv'}:{tmdb_id}")
 
-    movies = lib.newest_first(lib.library_movies(conn, libraries))
-    shows = lib.newest_first(lib.library_shows(conn, libraries))
-    rows: list[Sequence[lib.LibraryMovie | lib.LibraryShow]] = [
-        movies,
-        [s for s in shows if not s.anime],
-        [s for s in shows if s.anime],
-        recently_added(lib.newest_first([*movies, *shows]), now),
-    ]
-    for row in rows:
-        for title in row[:ROW_PAGE_SIZE]:
-            library(f"{'movie' if isinstance(title, lib.LibraryMovie) else 'show'}-{title.key}")
-    for entry in continue_watching(conn, username)[:_CONTINUE_LIMIT]:
-        progress = entry.progress
-        show = progress.show_rating_key
-        library(f"show-{show}" if show is not None else f"movie-{progress.rating_key}")
+    recent = recently_added(
+        [*lib.library_movies(conn, libraries), *lib.library_shows(conn, libraries)], now
+    )
+    top = home_rows.up_next(home_rows.in_progress(conn, username, libraries, now), recent)
+    wished = home_rows.asked_cards(conn, username, libraries, index, top)
+    for ref in top | home_rows.refs_of(wished) | {home_rows.ref_of(t) for t in recent}:
+        name(ref)
     for request in asked.requests_of(conn, username):
         if request.kind is not None and request.tmdb_id:
             keys.add(f"{request.kind}:{request.tmdb_id}")
-    for items in catalog.held_shelves():
-        for item in items:
-            if item.get("media_type") in ("movie", "tv") and isinstance(item.get("id"), int):
-                keys.add(f"{item['media_type']}:{item['id']}")
     return frozenset(keys)
 
 
@@ -449,39 +449,32 @@ def _ai_source(
     username: str,
     marks: PersonMarks,
     build: _Cards,
-    above: set[str],
     today: date,
 ) -> Source:
-    """The person's own picks of the batches the Recommended row is not showing, newest
-    first: the picks made for everyone are not chosen from what they watch. The titles of the
-    batch it shows join *above*."""
+    """The person's own picks: the newest batch, those that fit them best first, then the older
+    batches, newest first. The picks made for everyone are not chosen from what they watch."""
     if not get_bool_setting(conn, "suggestions_enabled", default=True):
         return Source("ai", 0, [])
     batches = group_into_batches(
         fetch_recommendations(conn, username), today, marks.levels, marks.seen
     )
-    shown = next((place for place, b in enumerate(batches) if b["items"]), len(batches))
-    rows: list[dict[str, object]] = []
-    for place, batch in enumerate(batches[shown:]):
-        for row in cast(list[dict[str, object]], batch["items"]):
-            if place == 0:
-                above.update(_row_keys(row))
-            else:
-                rows.append(row)
-    if not rows:
+    parts = [cast(list[dict[str, object]], b["items"]) for b in batches if b["items"]]
+    if not parts:
         return Source("ai", 0, [])
+    median = scored_median([row for part in parts for row in part])
+    rated = rated_titles(conn, username)
+    since = visits.read_visit(conn, username).since
+
+    def fit(row: dict[str, object]) -> float:
+        new = visits.is_new(row.get("created_at"), since)
+        return effective_fit(row, new=new, median=median, rated=rated)
+
+    rows = sorted(parts[0], key=lambda row: -fit(row))
+    rows += [row for part in parts[1:] for row in part]
     thunks = [functools.partial(build.pick, row) for row in rows]
     why = "Picked for you by the AI, from what you watch."
     reason = _reason("ai", "AI pick", "AI pick", why)
     return Source("ai", 0, [Seed(reason, lambda _page: (thunks, None), key="ai")])
-
-
-def _row_keys(row: Mapping[str, object]) -> list[str]:
-    kind = "movie" if row.get("media_type") == "movie" else "tv"
-    tmdb_id = row.get("tmdb_id")
-    if isinstance(tmdb_id, int) and tmdb_id > 0:
-        return [f"{kind}:{tmdb_id}"]
-    return [_title_key(kind, str(row.get("title") or ""), row.get("year"))]
 
 
 def _watched_source(
@@ -645,7 +638,7 @@ def _list_read(
 
 
 def _trending_source(client: TmdbClient, build: _Cards, ask: Callable[[], bool]) -> Source:
-    """TMDB's trending titles of the week, from its second page: the first is a row above."""
+    """TMDB's trending titles of the week."""
     reason = _reason(
         "trending",
         "Trending this week",
@@ -653,7 +646,7 @@ def _trending_source(client: TmdbClient, build: _Cards, ask: Callable[[], bool])
         "One of the most watched titles on TMDB this week.",
     )
     read = _list_read(client, "trending", build, ask)
-    return Source("trending", 0, [Seed(reason, read, 2, "trending")])
+    return Source("trending", 0, [Seed(reason, read, key="trending")])
 
 
 def _popular_source(

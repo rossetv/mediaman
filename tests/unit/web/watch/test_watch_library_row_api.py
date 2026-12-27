@@ -11,7 +11,13 @@ from mediaman.domain.auth.session_store import create_session
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository.watch_progress import MarkTarget, mark_watched, unmark_watched
-from mediaman.web.routes.watch import browse_api, library_order, library_row_api, pages
+from mediaman.web.routes.watch import (
+    browse_api,
+    home_rows,
+    library_order,
+    library_row_api,
+    pages,
+)
 from tests.helpers.factories import (
     insert_admin_user,
     insert_media_item,
@@ -47,6 +53,8 @@ def _season(conn, key, show, title, kind, library=1):
 def client(app_factory, conn, templates_stub, monkeypatch):
     for module in (pages, library_row_api):
         monkeypatch.setattr(module, "now_utc", lambda: NOW)
+    # With nothing in progress the lead would take these few titles out of the row.
+    monkeypatch.setattr(home_rows, "DOCK_ADDED", 0)
     insert_settings(conn, plex_libraries='["1"]')
     for n in range(5):
         _movie(conn, f"10{n}", f"Film {n}", NOW - timedelta(days=n // 2))

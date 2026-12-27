@@ -223,6 +223,32 @@ class TestEveryPick:
         assert titles[0].startswith("D3") and titles[-1].startswith("D1")
         assert {t for t in titles if t.startswith("D1")} == {f"D1 N{n}" for n in range(20)}
 
+    def test_the_latest_picks_say_how_many_the_list_of_every_pick_holds(self, viewer, conn):
+        insert_media_item(conn, id="100", plex_rating_key="100", title="Held")
+        conn.execute("UPDATE media_items SET tmdb_id = 100 WHERE id = '100'")
+        insert_pick(conn, title="Held", tmdb_id=100, batch_id="2020-01-02")
+        insert_pick(conn, title="Bare", tmdb_id=101, batch_id="2020-01-02", poster_url=None)
+        insert_pick(conn, title="Fresh", tmdb_id=102, batch_id="2020-01-02")
+        insert_pick(conn, title="Fresh", tmdb_id=102, batch_id="2020-01-01")
+        insert_pick(conn, title="Old", tmdb_id=103, batch_id="2020-01-01")
+        conn.commit()
+
+        listed = len(_get(viewer, flat=True)["items"])
+
+        assert listed == 2
+        assert _get(viewer)["total"] == _get(viewer, visit=True)["total"] == listed
+        assert "total" not in _get(viewer, batch="2020-01-01")
+
+    def test_the_count_of_picks_stops_where_the_list_does(self, viewer, conn):
+        for day in range(1, 4):
+            for n in range(40):
+                insert_pick(
+                    conn, title=f"D{day} N{n}", tmdb_id=day * 100 + n, batch_id=f"2020-01-0{day}"
+                )
+        conn.commit()
+
+        assert _get(viewer)["total"] == 100
+
     def test_the_spotlight_comes_with_the_list_and_the_older_picks_after_the_latest(
         self, viewer, conn
     ):

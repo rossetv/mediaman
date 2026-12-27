@@ -47,7 +47,7 @@ from mediaman.web.repository.watch_progress import (
     save_progress,
 )
 from mediaman.web.routes.dashboard import _data
-from mediaman.web.routes.watch import catalog_api, list_page, pages
+from mediaman.web.routes.watch import catalog_api, home_rows, list_page, pages
 from tests.helpers.assets import loaded_files
 from tests.helpers.factories import (
     insert_admin_user,
@@ -295,6 +295,12 @@ def _share_a_tv(conn, owner: int, *others: int) -> None:
             "INSERT OR IGNORE INTO tv_people (tv_id, user_id, paired_at) VALUES (?, ?, '2026')",
             [(tv_id, person) for person in (owner, *others)],
         )
+
+
+@pytest.fixture
+def no_just_added(monkeypatch):
+    """With nothing in progress the lead would take these few titles out of New in the library."""
+    monkeypatch.setattr(home_rows, "DOCK_ADDED", 0)
 
 
 def _rows(ctx: dict) -> dict[str, list[dict]]:
@@ -921,6 +927,7 @@ class TestLibraryRowOrder:
         assert _titles(_door(get, "tv")) == ["Zebra Street", "Badger", "The Long Coast"]
         assert [t for t in _titles(listed) if t != "Hidden Show"] == _titles(_door(get, "tv"))
 
+    @pytest.mark.usefixtures("no_just_added")
     def test_a_long_row_says_where_its_first_page_ends(self, get, conn, monkeypatch):
         monkeypatch.setattr(pages, "ROW_PAGE_SIZE", 1)
 
@@ -932,6 +939,7 @@ class TestLibraryRowOrder:
         assert (long["kind"], long["page_size"]) == ("recent", 1)
         assert long["next"] is not None
 
+    @pytest.mark.usefixtures("no_just_added")
     def test_a_long_row_carries_its_full_count_not_its_first_page(self, get, conn, monkeypatch):
         monkeypatch.setattr(pages, "ROW_PAGE_SIZE", 1)
         _add_movie(conn, "103", "Zephyr", NOW - timedelta(days=3))
@@ -976,6 +984,7 @@ class TestLibraryRowOrder:
         # Five films and the two shows.
         assert len(get("/?all=library").json()["grid"]["items"]) == 7
 
+    @pytest.mark.usefixtures("no_just_added")
     def test_recently_added_mixes_films_and_shows_newest_first_and_pages(
         self, get, conn, monkeypatch
     ):
@@ -1003,6 +1012,7 @@ class TestLibraryRowOrder:
 
         assert {c["title"]: c["subtitle"] for c in _door(get, "movies")}["Zephyr"] == "Movie · 2026"
 
+    @pytest.mark.usefixtures("no_just_added")
     def test_the_year_plex_gave_stands_over_the_folders_in_every_row(self, get, conn):
         _add_movie(conn, "103", "Zephyr", NOW, file_path="/films/Zephyr (2026)/Zephyr.mkv")
         _add_movie(conn, "104", "Bare", NOW, file_path="/films/Bare.mkv")
@@ -1791,6 +1801,7 @@ class TestWatchShell:
         assert get("/?q=%20%20glass%20").json()["q"] == "glass"
         assert len(get("/?q=" + "a" * 5000).json()["q"]) == 200
 
+    @pytest.mark.usefixtures("no_just_added")
     def test_library_rows_are_marked_to_sit_under_their_divider(self, get):
         rows = get("/").json()["rows"]
 

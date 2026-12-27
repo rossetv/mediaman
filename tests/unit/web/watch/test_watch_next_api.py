@@ -21,10 +21,12 @@ from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.storage import disk_cache
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
-from mediaman.web.routes.watch import next_api
+from mediaman.web.repository.watch_progress import save_progress
+from mediaman.web.routes.watch import library_row_api, next_api, pages
 from mediaman.web.routes.watch.next_mix import BLOOM_BYTES, MAX_SEEDS, Bloom, MixState
 from tests.helpers.factories import (
     insert_admin_user,
+    insert_download_notification,
     insert_media_item,
     insert_settings,
     insert_suggestion,
@@ -157,12 +159,6 @@ class TestNewPerson:
         assert body["personal"] is False
         assert len(body["items"]) == 24
         assert _reasons(body)[:4] == ["trending", "popular", "trending", "popular"]
-
-    def test_the_trending_row_s_own_first_page_is_left_out(self, viewer, tmdb):
-        body = viewer.get(NEXT).json()
-
-        trending = [i["tmdb_ref"] for i in body["items"] if i["reason"]["kind"] == "trending"]
-        assert trending[0] == "tmdb-movie-3000"  # the list's second page; its first is a row
 
 
 class TestCursor:
@@ -419,8 +415,8 @@ class TestPersonal:
         assert all(a != b for a, b in itertools.pairwise(kinds))
         ai = [i for i in body["items"] if i["reason"]["kind"] == "ai"]
         assert ai[0]["reason"]["why"] == "Yes."
-        # The Recommended row shows them.
-        assert not {"tmdb-movie-90001", "tmdb-movie-90002"} & set(_ids(body))
+        # Picked for everyone, not for them.
+        assert "tmdb-movie-90001" not in _ids(body)
         watched = next(i for i in body["items"] if i["reason"]["kind"] == "watched")
         assert watched["reason"]["text"] == "Because you watched Played 77"
         searched = next(i for i in body["items"] if i["reason"]["kind"] == "search")
@@ -538,47 +534,191 @@ class TestPersonal:
         assert "watched" not in _reasons(response.json())
 
 
+@pytest.fixture
+def home(app_factory, conn, templates_stub, tmdb):
+    """The home page, New in the library's later pages and Watch next, for the viewer."""
+    insert_settings(conn, plex_libraries='["1"]')
+    insert_admin_user(conn, username="viewer", role="viewer")
+    insert_admin_user(conn, username="other", role="viewer")
+    app = app_factory(
+        pages.router,
+        library_row_api.router,
+        next_api.router,
+        conn=conn,
+        state_extras={"templates": templates_stub},
+    )
+    client = TestClient(app)
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "viewer"))
+    return client
+
+
+def _library_film(conn, key: str, title: str, tmdb_id: int, days: int = 1, library: int = 1):
+    at = (now_utc() - timedelta(days=days)).isoformat()
+    insert_media_item(
+        conn, id=key, plex_rating_key=key, title=title, added_at=at, plex_library_id=library
+    )
+    conn.execute("UPDATE media_items SET tmdb_id = ? WHERE id = ?", (tmdb_id, key))
+    conn.commit()
+
+
+def _watching(conn, key: str, user: str = "viewer") -> None:
+    save_progress(
+        conn,
+        username=user,
+        rating_key=key,
+        media_type="movie",
+        show_rating_key=None,
+        position_s=1200,
+        duration_s=6000,
+    )
+
+
+def _wished(conn, title: str, tmdb_id: int, user: str = "viewer") -> None:
+    insert_download_notification(
+        conn, title=title, tmdb_id=tmdb_id, username=user, email=f"{user}@example.com"
+    )
+    conn.commit()
+
+
+def _rows_of(client) -> tuple[dict, list[str]]:
+    """The page's context, and the titles of its New in the library row."""
+    page = client.get("/").json()
+    rows = [r for r in page["rows"] if r["id"] == "recent"]
+    return page, [c["title"] for r in rows for c in r["items"]]
+
+
+def _later(client, **params) -> list[str]:
+    body = client.get("/api/watch/library/recent/row", params=params).json()
+    assert body["total"] == len(body["items"])
+    return [c["title"] for c in body["items"]]
+
+
+class TestNoTitleTwice:
+    @pytest.fixture
+    def shared(self, conn, home):
+        """One title for each row, each also standing for every row below it: all are new,
+        trending and picked; one is asked for too, and one also in progress."""
+        for n, title in enumerate(("Playing", "Wished", "Fresh")):
+            _library_film(conn, str(100 + n), title, 2000 + n)
+            insert_user_pick(
+                conn, "viewer", title=title, tmdb_id=2000 + n, batch_id="2099-01-02",
+                poster_url="/p.jpg",
+            )  # fmt: skip
+        _watching(conn, "100")
+        _wished(conn, "Playing", 2000)
+        _wished(conn, "Wished", 2001)
+        return home
+
+    def test_the_upper_row_keeps_a_title(self, shared):
+        page, recent = _rows_of(shared)
+
+        assert [d["ref"] for d in page["dock"]] == ["movie-100"]
+        assert page["page_data"]["up_next"] == ["movie-100"]
+        assert recent == ["Fresh"]
+        assert next(r for r in page["rows"] if r["id"] == "recent")["total"] == 1
+
+    def test_later_pages_of_the_home_s_row_leave_out_what_stands_above(self, shared):
+        assert _later(shared, home=1) == ["Fresh"]
+        assert sorted(_later(shared)) == ["Fresh", "Playing", "Wished"]
+
+    def test_watch_next_has_none_of_them_though_trending_and_picked(self, shared):
+        ids = _ids(shared.get(NEXT).json())
+
+        assert not {"tmdb-movie-2000", "tmdb-movie-2001", "tmdb-movie-2002"} & set(ids)
+        assert "tmdb-movie-2003" in ids
+
+    def test_with_nothing_in_progress_just_added_keeps_its_ten(self, conn, home):
+        for n in range(12):
+            _library_film(conn, str(100 + n), f"Film {n:02}", 2000 + n, days=n + 1)
+
+        page, recent = _rows_of(home)
+
+        assert len(page["page_data"]["up_next"]) == 10
+        assert recent == _later(home, home=1) == ["Film 10", "Film 11"]
+        ids = _ids(home.get(NEXT).json())
+        assert not {f"tmdb-movie-{2000 + n}" for n in range(12)} & set(ids)
+
+    def test_a_title_asked_for_since_the_last_page_is_left_out_of_a_reload(self, conn, home):
+        assert "tmdb-movie-2000" in _ids(home.get(NEXT).json())
+
+        _wished(conn, "Just asked", 2000)
+
+        assert "tmdb-movie-2000" not in _ids(home.get(NEXT).json())
+
+    def test_another_person_s_plays_wishes_and_picks_change_nothing(self, conn, home):
+        _library_film(conn, "100", "Theirs", 2000)
+        _library_film(conn, "101", "Wanted", 2001)
+        for n in range(10):
+            _library_film(conn, str(200 + n), f"Newer {n}", 3500 + n, days=0)
+        _watching(conn, "100", user="other")
+        _wished(conn, "Wanted", 2001, user="other")
+        insert_user_pick(
+            conn, "other", title="Their pick", tmdb_id=90_000, batch_id="2099-01-02",
+            poster_url="/p.jpg",
+        )  # fmt: skip
+
+        page, recent = _rows_of(home)
+
+        assert "movie-100" not in page["page_data"]["up_next"]
+        assert sorted(recent) == ["Theirs", "Wanted"]
+        assert sorted(_later(home, home=1)) == ["Theirs", "Wanted"]
+        assert "tmdb-movie-90000" not in _ids(home.get(NEXT).json())
+
+    def test_a_title_outside_the_scanned_libraries_is_in_no_answer_to_a_viewer(self, conn, home):
+        _library_film(conn, "900", "Admin only", 2000, library=9)
+        _watching(conn, "900")
+        _wished(conn, "Admin only", 2000)
+
+        page, recent = _rows_of(home)
+
+        assert page["page_data"]["up_next"] == [] and page["dock"] == []
+        assert "Admin only" not in recent + _later(home, home=1)
+        assert "Admin only" not in str(page)
+
+
+class TestFirstPage:
+    def test_it_has_the_newest_picks_best_first_and_trending_s_first_page(self, viewer, conn, tmdb):
+        _played(conn, 77)
+        tmdb["/movie/77/recommendations"] = []
+        for tmdb_id, score in ((90_001, 2), (90_002, 9)):
+            insert_user_pick(
+                conn, "viewer", title=f"P{tmdb_id}", tmdb_id=tmdb_id, batch_id="2099-01-02",
+                poster_url="/p.jpg", fit_score=score,
+            )  # fmt: skip
+
+        body = viewer.get(NEXT).json()
+
+        picks = [i["tmdb_ref"] for i in body["items"] if i["reason"]["kind"] == "ai"]
+        assert picks == ["tmdb-movie-90002", "tmdb-movie-90001"]
+        assert "tmdb-movie-2000" in _ids(body)
+
+    def test_picks_reach_someone_who_has_played_nothing(self, viewer, conn, tmdb):
+        insert_user_pick(
+            conn, "viewer", title="Own", tmdb_id=90_001, batch_id="2099-01-02", poster_url="/p.jpg"
+        )
+
+        body = viewer.get(NEXT).json()
+
+        assert body["personal"] is False
+        assert "tmdb-movie-90001" in _ids(body)
+
+
 class TestLeftOut:
-    def test_the_discover_rows_are_read_from_the_cache_and_tmdb_not_asked_for_them(
-        self, viewer, tmdb
-    ):
-        viewer.get(NEXT)
-
-        assert not [path for path, page in tmdb["asked"] if page == 1]
-
-    def test_a_title_on_a_cached_discover_row_is_left_out(self, viewer, tmdb):
-        def same(params):
-            return {"results": _titles(2000), "total_pages": 9}
-
-        tmdb["/trending/all/week"] = same
-        catalog.discover_shelves(TmdbClient("token"))
-
-        ids = _ids(viewer.get(NEXT).json())
-
-        assert not [i for i in ids if i.startswith("tmdb-movie-20")]
-
-    def test_a_title_on_the_first_page_of_a_library_row_is_left_out(self, viewer, conn, tmdb):
-        insert_media_item(conn, id="100", plex_rating_key="100", title="T3000")
-        conn.execute("UPDATE media_items SET tmdb_id = 3000 WHERE id = '100'")
-        conn.commit()
-
-        assert "tmdb-movie-3000" not in _ids(viewer.get(NEXT).json())
-
     def test_titles_marked_watched_or_rated_down_are_left_out(self, viewer, conn, tmdb):
         user = _user_id(conn)
         conn.execute(
             "INSERT INTO user_ratings (user_id, media_type, tmdb_id, level, updated_at)"
-            " VALUES (?, 'movie', 3000, -1, ?)",
+            " VALUES (?, 'movie', 2000, -1, ?)",
             (user, now_utc().isoformat()),
         )
         conn.execute(
             "INSERT INTO user_seen_titles (user_id, media_type, tmdb_id, seen_at)"
-            " VALUES (?, 'movie', 3001, ?)",
+            " VALUES (?, 'movie', 2001, ?)",
             (user, now_utc().isoformat()),
         )
         conn.commit()
 
         ids = _ids(viewer.get(NEXT).json())
 
-        assert "tmdb-movie-3000" not in ids and "tmdb-movie-3001" not in ids
-        assert "tmdb-movie-3002" in ids
+        assert "tmdb-movie-2000" not in ids and "tmdb-movie-2001" not in ids
+        assert "tmdb-movie-2002" in ids

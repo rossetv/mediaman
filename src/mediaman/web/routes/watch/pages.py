@@ -117,8 +117,6 @@ _SHOW_QUIET = timedelta(days=21)
 # in within three days before what is merely in progress.
 _LEAD_JUST = timedelta(days=1)
 _LEAD_RECENT = timedelta(days=3)
-# How many titles the home's dock holds when nothing is in progress.
-_DOCK_ADDED = 10
 _PLEX_LOOKUP_BUDGET = 60
 # next_episode() makes up to four Plex calls (the episode, its season, the show's seasons, the
 # next season), get_show() three; each is charged the worst case.
@@ -1194,6 +1192,9 @@ def watch_shell(
 ) -> Response:
     """The Watch page, which each of its own addresses serves; *asked* stands in for the
     address's query, and *dl_open* opens Downloading as ``?dl=1`` does."""
+    # Imported where used: home_rows builds on this module.
+    from mediaman.web.routes.watch import home_rows
+
     is_admin = _is_admin(request, conn, username)
     q = q.strip()[:_QUERY_MAX]
     tmdb = TmdbClient.from_db(conn, request.app.state.config.secret_key)
@@ -1251,10 +1252,14 @@ def watch_shell(
     recent = recently_added(newest, now)
     tv = [s for s in shows if not s.anime]
     anime = [s for s in shows if s.anime]
-    # Only a row's first page is drawn; the rest of it is read when its grid or next page is.
-    cards_of(recent[:ROW_PAGE_SIZE] + newest[:1])
     index = catalog.library_index(conn, tmdb, libraries, lib.library_movies, lib.library_shows)
     continuing = {c["dismiss_ref"] for c in continue_row}
+    up_next = home_rows.up_next(continuing, recent)
+    wished = home_rows.asked_cards(conn, username, libraries, index, up_next)
+    above = up_next | home_rows.refs_of(wished)
+    fresh = [t for t in recent if home_rows.ref_of(t) not in above]
+    # Only a row's first page is drawn; the rest of it is read when its grid or next page is.
+    cards_of(fresh[:ROW_PAGE_SIZE] + newest[:1])
     picks_on = get_bool_setting(conn, "suggestions_enabled", default=True)
 
     def library_title(ref: str) -> lib.LibraryMovie | lib.LibraryShow | None:
@@ -1323,7 +1328,7 @@ def watch_shell(
                 "recent",
                 f"New in the library · added {_ago(_added(t.added_at), now)}",
             )
-            for t in recent[:_DOCK_ADDED]
+            for t in recent[: home_rows.DOCK_ADDED]
         ]
 
     # Discover goes between the rows above the "Your library" divider and those under it.
@@ -1339,8 +1344,8 @@ def watch_shell(
         _paged_row(
             "New in the library",
             "recent",
-            recent,
-            cards_of(recent[:ROW_PAGE_SIZE]),
+            fresh,
+            cards_of(fresh[:ROW_PAGE_SIZE]),
             library=False,
         ),
     ]
@@ -1476,6 +1481,7 @@ def watch_shell(
                 "q": q,
                 "grids": grid_titles,
                 "library_total": library_total,
+                "up_next": sorted(up_next),
                 "grid": {k: grid.get(k) for k in ("id", "total", "next", "counts", "fact", "empty")}
                 if grid
                 else None,
