@@ -1142,7 +1142,7 @@ const scenarios = {
       const p = await ready(ADMIN, 'mara', null, undefined, { width: 390 });
       p.wait(1000);
       await settle();
-      const group = p.doc.querySelector('.results-group--tmdb');
+      const group = p.doc.querySelector('.results-group--tmdb .results-group__head');
       group.getBoundingClientRect = () => {
         const top = p.doc.querySelector('.results-group--lib') ? 641 : 420;
         return { top, bottom: top + 20, left: 0, right: 200, width: 200, height: 20 };

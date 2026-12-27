@@ -2371,8 +2371,10 @@
         counts.all = counts.movie + counts.tv;
         if (!counts.all) counts = null;
       }
-      // What stands under other parts glides after them when they grow or shrink.
-      var below = flip([live.groups.tmdb && live.groups.tmdb.sec, live.extra, live.askHost]
+      // What stands under other parts glides after them when they grow or shrink. The second
+      // group by its parts: the copies fading inside it must stay where they were.
+      var second = live.groups.tmdb;
+      var below = flip((second ? [second.head, second.scroller, second.grid, second.fail] : []).concat(live.extra, live.askHost)
         .filter(function (n) { return n && n.firstChild; }));
       drawFilter(counts);
 
