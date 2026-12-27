@@ -303,7 +303,7 @@ def test_a_title_of_an_empty_folder_gives_only_an_admin_the_page_that_asks(
     fake.add_title(FILM)
     fake.searched(FILM, outcome="library_away")
     queue = fake.queue
-    page = "settings/files/library-7"
+    page = "settings/libraries/library-7"
     monkeypatch.setattr(
         fake, "queue", lambda: tuple(replace(q, asks=Asks("films", page)) for q in queue())
     )

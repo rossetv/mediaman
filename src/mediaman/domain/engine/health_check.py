@@ -638,7 +638,7 @@ def client_check(
                 CheckResult(
                     Level.PROBLEM,
                     f"No library folder is set for {label}, so category '{category}' "
-                    "cannot be checked. Add one in Settings, under Quality & Files.",
+                    "cannot be checked. Add one in Settings, under Libraries.",
                 )
             )
         else:
@@ -649,7 +649,7 @@ def client_check(
             CheckResult(
                 Level.PROBLEM,
                 "No library folder is set, so no category can be checked. Add one in "
-                "Settings, under Quality & Files.",
+                "Settings, under Libraries.",
             )
         )
     mappings = known_names(conn, client_id).pairs

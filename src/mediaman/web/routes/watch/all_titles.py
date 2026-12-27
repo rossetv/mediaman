@@ -695,7 +695,7 @@ def _empty(conn: sqlite3.Connection, type_: str, admin: bool) -> dict[str, str]:
         "title": "Your library is empty",
         "text": "Press Sync now in Settings to pull in media from Plex.",
         "link": "Open Settings",
-        "href": "/settings#setg-general",
+        "href": "/settings/libraries",
     }
 
 

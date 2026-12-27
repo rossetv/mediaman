@@ -1,4 +1,4 @@
-"""Admin JSON routes of the Quality & Files page: one read, one save, and one more try
+"""Admin JSON routes of the Libraries section: one read, one save, and one more try
 to write to a library folder.
 
 Every route is absent (404) while the engine gate is off.

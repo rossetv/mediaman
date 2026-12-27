@@ -210,16 +210,16 @@
       if (p.what === 'plex') {
         return alone(data.nzbget ? 'Now connect Plex' : 'Then connect Plex',
           'mediaman files films and shows into the folders of your Plex libraries, and Plex isn’t connected yet.',
-          { acts: [go('settings/integrations/plex', 'Connect Plex')], to: 'settings/integrations/plex' });
+          { acts: [go('settings/connections/plex', 'Connect Plex')], to: 'settings/connections/plex' });
       }
       return alone('Choose where films and shows go',
         'mediaman needs a library folder to file them into. TV and anime can share one.',
-        { acts: [go('settings/files', 'Choose folders')], to: 'settings/files' });
+        { acts: [go('settings/libraries', 'Choose folders')], to: 'settings/libraries' });
     },
     no_tmdb: function () {
       return alone('New titles can’t be asked for yet',
         'mediaman needs a TMDB key to look titles up. Anything already asked for still downloads.',
-        { acts: [go('settings/integrations', 'Open Integrations')], to: 'settings/integrations' });
+        { acts: [go('settings/connections', 'Open Connections')], to: 'settings/connections' });
     },
 
     nzbget_off: function () {
@@ -493,7 +493,7 @@
       }
       return folder(p, 'A library folder is missing', 'mediaman can’t find ' + (p.path || 'it') + '.', {
         todo: 'Check that the disk is there, or choose another folder.',
-        acts: [check('all', 'Check again'), go('settings/files', 'Choose folders', 'ghost')]
+        acts: [check('all', 'Check again'), go('settings/libraries', 'Choose folders', 'ghost')]
       });
     },
     library_away: function (p) {
@@ -502,7 +502,7 @@
       var other = p.what === 'other';
       return folder(p, 'mediaman can’t reach ' + (other ? 'another ' : 'the ') + (kindsOf(p) || 'library') + ' folder', p.text, {
         todo: other ? 'What is new still goes to the main folder.' : p.level === 'warn' ? 'Your other libraries carry on.' : '',
-        acts: [check('all', 'Check again'), go('settings/files', 'Choose folders', 'ghost')]
+        acts: [check('all', 'Check again'), go('settings/libraries', 'Choose folders', 'ghost')]
       });
     },
     may_not_delete: function (p) {

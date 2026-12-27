@@ -36,7 +36,11 @@ def pages(conn: sqlite3.Connection) -> dict[str, Asks]:
         users = [s for s in libraries if s["root_folder_id"] == root["id"]]
         # A folder that TV and anime share is the TV folder.
         first = min(users, key=lambda s: s["kind"] == "anime", default=None)
-        page = f"settings/files/library-{first['plex_library_id']}" if first else "settings/files"
+        page = (
+            f"settings/libraries/library-{first['plex_library_id']}"
+            if first
+            else "settings/libraries"
+        )
         folder = _FOLDERS[(first or root)["kind"]]
         found[root["path"]] = Asks(folder, page)
     return found

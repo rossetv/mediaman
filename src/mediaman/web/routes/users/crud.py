@@ -413,7 +413,7 @@ def _no_site_address(conn: sqlite3.Connection, username: str) -> Response:
     if get_user_role(conn, username) == "admin":
         message = (
             "Changing your email needs mediaman’s web address: set it in Settings, "
-            "under General & Schedule, then try again."
+            "under Connections, then try again."
         )
     else:
         message = "Changing your email needs mediaman’s web address set. Ask an admin."
