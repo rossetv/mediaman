@@ -4732,6 +4732,7 @@ const panelOf = (p) => {
     ref: n.getAttribute('data-result-ref'),
     label: n.querySelector('.results-top__label').textContent,
     title: n.querySelector('.results-top__title').textContent,
+    facts: n.querySelector('.results-top__facts').textContent,
     buttons: n.querySelector('.results-top__actions').children.map((b) => [b.tagName, b.getAttribute('href'), b.textContent]),
   };
 };
@@ -4775,7 +4776,7 @@ scenarios.bestMatchNeverUnheld = async () => {
 
 scenarios.bestMatchRefused = async () => {
   const p = withAsking(await ready(VIEWER_WITH_TMDB));
-  await found(p, [libFilm(1)], []);
+  await found(p, [{ ...libFilm(1), subtitle: 'Movie · 2014' }], []);
   p.calls.filter((c) => c.url.startsWith('/api/watch/preview/')).forEach((c) => c.reject({ status: 429 }));
   await settle();
   return panelOf(p);

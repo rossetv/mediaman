@@ -2175,7 +2175,10 @@ def test_a_title_watch_cannot_open_is_never_the_best_match() -> None:
 
 
 def test_a_preview_that_is_refused_leaves_details_alone() -> None:
-    assert _run("bestMatchRefused")["buttons"] == [["A", "/#title=movie-1", "Details"]]
+    out = _run("bestMatchRefused")
+    assert out["buttons"] == [["A", "/#title=movie-1", "Details"]]
+    # A library film's year is known before any preview, from the line under its card.
+    assert out["facts"] == "Movie · 2014"
 
 
 def test_the_filter_counts_titles_asks_no_search_and_goes_back_to_all_on_new_words() -> None:

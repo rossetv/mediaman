@@ -1990,8 +1990,10 @@
       var d = previews.get(item.ref);
       var movie = typeOf(item) === 'movie';
       var parts = [movie ? 'Movie' : 'TV'];
-      if (item.year) parts.push(item.year);
-      var n = movie ? (d && d.runtime_min) || item.runtime_min : (d && d.season_count) || item.season_count;
+      // A library film's answer names its year in the line under its card alone.
+      var year = item.year || (/ · (\d{4})$/.exec(item.subtitle || '') || [])[1] || (d && d.year);
+      if (year) parts.push(year);
+      var n =movie ? (d && d.runtime_min) || item.runtime_min : (d && d.season_count) || item.season_count;
       if (n) parts.push(movie ? dur(n) : core.plural(n, 'season'));
       panel.querySelector('.results-top__facts').textContent = parts.join(' · ');
       var scores = panel.querySelector('.results-top__scores');
