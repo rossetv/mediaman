@@ -646,10 +646,11 @@
     document.addEventListener('DOMContentLoaded', focusOpened);
   }
 
+  /* A section with no box, under results or a grid, asks once it has one. */
   function begin() {
     started = true;
-    if (items.length || state !== 'idle') later();
-    else more();
+    if (shown() && !items.length && state === 'idle') more();
+    else later();
   }
 
   /* The card that was opened takes the focus back, unless its title opens again over the page. */
