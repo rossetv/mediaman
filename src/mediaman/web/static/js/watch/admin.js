@@ -1285,7 +1285,8 @@
   /* Deletes *seasons* ({id, number}) of the show *showRk*, after one question that names them all, by one
      request: the password and "it is playing" are asked for the whole. What is sent are the ids the
      question was asked for, and nothing where the page has read since that one of them is no longer
-     the season named; the server refuses one kept that the question did not call kept. *all* says they are all there is of the show here: the show is then
+     the season named; the server refuses one kept that the question did not call kept. *all* says
+     they are all there is of the show here: the show is then
      meant, not its seasons, and the server works out what of it stays. *working* hears 'asking' while
      the server is asked about them, with what gives the question up, then false, and true as the
      delete is sent. */
