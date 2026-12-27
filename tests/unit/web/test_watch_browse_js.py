@@ -50,6 +50,23 @@ def test_see_all_of_new_in_the_library_reads_the_full_page_from_its_first_cards(
     }
 
 
+def test_see_all_opens_with_the_first_page_read_as_it_was_pressed() -> None:
+    assert _run("libraryGridAhead")["inHand"] == {
+        "early": 0,
+        "reads": 1,
+        "refs": ["movie-1", "movie-2"],
+        "next": "k",
+        "total": 9,
+        "later": 1,
+    }
+
+
+def test_see_all_reads_its_own_first_page_when_none_is_in_hand_or_a_title_changed() -> None:
+    out = _run("libraryGridAhead")
+    for case in ("notCome", "changed"):
+        assert (out[case]["refs"], out[case]["next"]) == ([], ""), case
+
+
 def test_no_card_says_when_its_title_leaves_or_offers_a_keep() -> None:
     assert _run("leavingCards") == [[[None, None, 0], [None, None, 0]]] * 2
 

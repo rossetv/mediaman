@@ -14,7 +14,7 @@ const realDownloading = (() => {
   return c.window.MM.downloading;
 })();
 const { importing, label, left } = realDownloading;
-const { Node, makeDocument, build, click, settle } = require('./fake_dom');
+const { Node, makeDocument, build, click, fire, settle } = require('./fake_dom');
 
 const HOUR = 3600 * 1000;
 
@@ -1504,6 +1504,39 @@ const scenarios = {
     const start = [made.cards.length, made.next];
     const first = (await made.fetchPage('')).cards.map((c) => c.querySelector('[data-title-ref]').getAttribute('data-title-ref'));
     return { start, first, later: (await made.fetchPage('k')).total, az: (await made.sort.choose('az')).next };
+  },
+
+  // The first page read as See all is about to be pressed is what the grid opens with, unless it
+  // has not come or a title changed since.
+  async libraryGridAhead() {
+    const at = 'GET /api/watch/library/recent/row?after=';
+    async function press(before) {
+      let answer = null;
+      const p = load({ grids: { recent: 'Row' }, library: { kind: 'recent', next: 'p2', films: drawn(1) }, routes: {
+        [at + '&limit=60']: () => new Promise((go) => { answer = () => go({ items: movies(1, 2), next: 'k', total: 9 }); }),
+        [at + 'k&limit=60']: () => Promise.resolve({ items: movies(3), next: null, total: 9 }) } });
+      await settle();
+      let made = null;
+      p.ctx.MMWatch.grid.open = (o) => { made = o; };
+      p.doc.body.appendChild(build(p.doc, ['div', {}, ['div', { class: 'watch-all__body' }], ['a', { href: '/?all=recent', 'data-row-open': 'recent' }, 'Row']]));
+      p.doc.querySelector('.watch-all__body').toggleAttribute = () => {};
+      const see = p.doc.querySelector('a[data-row-open="recent"]');
+      const early = p.calls.filter((c) => /library/.test(c)).length;
+      fire(p.doc, see, 'pointerover');
+      fire(p.doc, see, 'pointerdown');
+      await before(p, () => answer && answer());
+      await settle();
+      click(p.doc, see);
+      const refs = made.cards.map((c) => c.querySelector('[data-title-ref]').getAttribute('data-title-ref'));
+      const reads = p.calls.filter((c) => /library/.test(c)).length;
+      const later = made.next ? (await made.fetchPage(made.next)).cards.length : 0;
+      return { early, reads, refs, next: made.next, total: made.total, later };
+    }
+    return {
+      inHand: await press((p, come) => come()),
+      notCome: await press(() => {}),
+      changed: await press((p, come) => { come(); (p.doc.listeners['mm:title-changed'] || []).forEach((fn) => fn({ detail: { ref: 'movie-2' } })); }),
+    };
   },
 
   // Three picks, two new: the spotlight leads the top row, the rest follow by how well they fit,

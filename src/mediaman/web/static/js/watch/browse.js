@@ -216,6 +216,30 @@
     });
   }
 
+  var AHEAD_MS = 30000;
+  // New in the library's first page, read as its See all is about to be pressed, so that the
+  // row's cards can travel into the grid: { when, page: once it has come }.
+  var ahead = null;
+
+  function readAhead(e) {
+    var see = e.target.closest && e.target.closest('[data-row-open="recent"]');
+    if (!see || !see.hasAttribute('href') || (ahead && Date.now() - ahead.when < AHEAD_MS)) return;
+    var read = ahead = { when: Date.now(), page: null };
+    libraryPages('recent', '&limit=' + GRID_PAGE)('').then(function (page) { read.page = page; }, function () {
+      if (ahead === read) ahead = null;
+    });
+  }
+
+  ['pointerover', 'pointerdown', 'focusin'].forEach(function (type) { document.addEventListener(type, readAhead); });
+
+  /* A title changed, or a press elsewhere may have changed one: what was read is out of date. */
+  function forgetAhead(e) {
+    if (e.type !== 'click' || !(e.target.closest && e.target.closest('[data-row-open="recent"]'))) ahead = null;
+  }
+
+  document.addEventListener('click', forgetAhead, true);
+  document.addEventListener('mm:title-changed', forgetAhead);
+
   /* A library row's grid: newest first, from its own first page, as the row leaves some out. */
   function libraryGrid(at) {
     function pages(sort) { return libraryPages(at.id, '&limit=' + GRID_PAGE + (sort === 'added' ? '' : '&sort=' + sort)); }
@@ -229,8 +253,10 @@
         }
       }
     };
+    var page = at.id === 'recent' && at.sort === 'added' && ahead && Date.now() - ahead.when < AHEAD_MS ? ahead.page : null;
+    ahead = null;
     if (at.drawn) made.next = at.drawn.next;
-    else Object.assign(made, { cards: [], next: '' });
+    else Object.assign(made, page || { cards: [], next: '' });
     return made;
   }
 

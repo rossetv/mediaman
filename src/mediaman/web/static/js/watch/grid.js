@@ -514,7 +514,7 @@
   var OUT_MS = 200;
   var IN_MS = 260;
   var NONE = 'translate(0px, 0px) scale(1)';
-  var BLOCKS = '.watch-banner, .watch-notice, .wn__head, .watch-row, .watch-empty, [data-grid-block]';
+  var BLOCKS = '.watch-banner, .watch-notice, .wn, .watch-row, .watch-empty, [data-grid-block]';
 
   var html = document.documentElement;
   var dom = null; // the layer's own nodes

@@ -15,7 +15,9 @@
 .coll .is-here .watch-card__poster { outline: 2px solid var(--t1); outline-offset: 2px; }
 /* The link's own ring goes round it all. */
 .coll .is-here .watch-card__link:focus-visible .watch-card__poster { outline: none; }
-.coll__here { font-size: calc(12rem / 17); font-weight: 600; color: var(--t1); margin-top: -4px; }
+.coll__here { font-size: calc(12rem / 17); font-weight: 600; line-height: calc(14rem / 17); color: var(--t1); }
+/* Its line and the gap over it, so the buttons stay level with the scores. */
+.coll .watch-card.is-here { --under: calc(14rem / 17 + 3px); }
 .coll .watch-row__scroll { padding-top: 8px; margin-top: -8px; }
 .coll-skel .watch-row__scroll { overflow: hidden; }
 /* The line under the film on show: "This film". */
