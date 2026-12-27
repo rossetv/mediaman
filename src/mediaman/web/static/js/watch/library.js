@@ -104,7 +104,9 @@
     var n = data.library_total = got.counts[''];
     toArray(document.querySelectorAll('.watch-all-link')).forEach(function (link) {
       link.hidden = !n;
-      link.querySelector('span').textContent = 'All ' + core.plural(n, 'title');
+      var count = Number(n).toLocaleString('en-GB');
+      link.querySelector('small').textContent = count;
+      link.setAttribute('aria-label', 'All titles, ' + count);
     });
     document.dispatchEvent(new CustomEvent('mm:watch-total', { detail: { total: n } }));
   }

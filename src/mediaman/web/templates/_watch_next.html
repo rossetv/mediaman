@@ -1,15 +1,23 @@
-{# Watch next: the endless grid under the last row of Watch. Its titles come from
-   /api/watch/next once the person scrolls near the end of the rows: watch/watchnext.js. #}
+{# Watch next: the endless grid under the rows of Watch, all of them, films, shows, the person's AI
+   picks or trending (watch/watchnext.js; its heading's tools and line, watch/browse.js). With
+   neither TMDB nor picks there is none, and an admin's line that picks are off stands alone. #}
 {% from "_components.html" import icon %}
-<section class="wn wn--wait" id="watch-next" aria-labelledby="watch-next-title" data-wn-who="{{ username }}">
-  <div class="watch-group-label wn__label">
-    <h2 id="watch-next-title">Watch next</h2>
+{% if tmdb_configured or picks_on %}
+<section class="wn" id="watch-next" aria-labelledby="watch-next-title" data-wn-who="{{ username }}">
+  <div class="watch-row__head wn__head">
+    <h2 class="watch-row__title" id="watch-next-title">Watch next</h2>
     <div class="wn__filter" role="group" aria-label="Show">
       <button type="button" class="fpill on" data-wn-filter="all" aria-pressed="true">All</button>
       <button type="button" class="fpill" data-wn-filter="movie" aria-pressed="false">Movies</button>
       <button type="button" class="fpill" data-wn-filter="tv" aria-pressed="false">TV</button>
+      {% if picks_on %}<button type="button" class="fpill wn__ai" data-wn-filter="ai" aria-pressed="false">{{ icon("i-sparkles") }}AI picks</button>{% endif %}
+      {% if tmdb_configured %}<button type="button" class="fpill" data-wn-filter="trending" aria-pressed="false">Trending</button>{% endif %}
     </div>
+    <a class="wn__act wn__see" hidden><span></span>{{ icon("i-chevron-right") }}</a>
+    <div class="wn__tools"></div>
   </div>
+  <div class="rec-line"><p class="rec-line__text" role="status"></p></div>
+  <div class="wn__invite"></div>
   <p class="wn__note" hidden>What’s popular and trending for now. Watch or rate a few titles and this follows your taste.</p>
   <div class="wn__body watch-grid-host">
     <div class="watch-grid" id="watch-next-grid"></div>
@@ -19,3 +27,8 @@
   </div>
   <button type="button" class="wn-top" id="watch-next-top" tabindex="-1" aria-hidden="true">{{ icon("i-chevron-down") }}Back to top</button>
 </section>
+{% elif is_admin %}
+<section class="wn" id="watch-next" aria-label="Recommendations">
+  <div class="rec-line"><p class="rec-line__text" role="status"></p></div>
+</section>
+{% endif %}

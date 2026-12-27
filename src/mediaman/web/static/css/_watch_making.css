@@ -1,5 +1,5 @@
-/* The line under Recommended while a person's picks are made (watch/making.js). Its room is
-   the same whatever it says, so no words move what is beside or below it. */
+/* The line under Watch next's heading while a person's picks are made (watch/making.js). Its room
+   is the same whatever it says, so no words move what is beside or below it. */
 .making {
   display: grid;
   align-content: center;
@@ -27,7 +27,7 @@
   content: ""; position: absolute; left: 7px; top: 50%; width: 12px; height: 12px; margin-top: -6px;
   border-radius: 50%; background: currentColor; filter: blur(5px); opacity: 0; pointer-events: none;
 }
-.rec-line.is-making .row-tool.is-busy { color: var(--t2); }
+.wn:has(> .rec-line.is-making) .row-tool.is-busy { color: var(--t2); }
 
 @media (min-width: 700px) {
   .making { order: 1; flex: 0 1 34ch; }

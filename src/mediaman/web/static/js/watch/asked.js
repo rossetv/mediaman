@@ -30,6 +30,7 @@
   // What a card asked for may change without being drawn anew.
   var LIVE = ['state', 'download_state', 'download_pct', 'started', 'arrived_at', 'ready_note', 'release_date', 'comes', 'play', 'says'];
   var anchor = core.byId('watch-asked');
+  var upNext = core.pageData().up_next || [];
 
   var section = null;
   var known = []; // what the server last said
@@ -384,7 +385,29 @@
     put(known.filter(notContinued));
   }
 
-  function notContinued(item) { return !watch.marks.continues(item.held_ref); }
+  /* Not what stands at the lead's foot: what is in progress, or with nothing so, what came of late. */
+  function notContinued(item) { return upNext.indexOf(item.held_ref) < 0 && !watch.marks.continues(item.held_ref); }
+
+  /* A title that has entered this row while the page is open leaves New in the library's. */
+  function leaveRecent() {
+    var other = document.querySelector('[data-row-id="recent"]');
+    if (!other) return;
+    var held = items.slice(0, ROW_MAX).map(function (item) { return item.held_ref; }).filter(Boolean);
+    var gone = toArray(other.querySelectorAll('.watch-row__scroll .watch-card__link')).filter(function (a) {
+      return held.indexOf(a.getAttribute('data-title-ref')) >= 0;
+    });
+    if (!gone.length) return;
+    gone.forEach(function (a) { a.closest('.watch-card').remove(); });
+    var viewport = other.querySelector('.watch-row__viewport');
+    if (viewport.querySelector('.watch-card') || viewport.hasAttribute('data-row-more')) {
+      watch.expand.row(other);
+      return;
+    }
+    // With nothing left, the heading and its links stay.
+    viewport.remove();
+    other.removeAttribute('data-row-id');
+    other.querySelector('.watch-row__title').textContent = 'Your library';
+  }
 
   function put(fresh) {
     if (section && section.isConnected && fresh.length) {
@@ -400,6 +423,7 @@
     } else {
       noRow();
     }
+    leaveRecent();
   }
 
   /* The strip has a newer word: each card says it where it stands. A title that has come or

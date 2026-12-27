@@ -1338,24 +1338,23 @@ def watch_shell(
         "tv": tv,
         "anime": anime,
     }
-    # The library's own rows are doors on the home: a row opens as a grid alone.
-    rows = [
-        _row("continue", "Up next", continue_row),
-        _paged_row(
-            "New in the library",
-            "recent",
-            fresh,
-            cards_of(fresh[:ROW_PAGE_SIZE]),
-            library=False,
-        ),
-    ]
+    new = _paged_row(
+        "New in the library",
+        "recent",
+        fresh,
+        cards_of(fresh[:ROW_PAGE_SIZE]),
+        library=False,
+    )
+    # See all holds everything new, what the row leaves out too.
+    new["total"] = len(recent)
+    # The library's own rows are links on the home: a row opens as a grid alone.
+    rows = [_row("continue", "Up next", continue_row), new]
     doors = [
         {
             "id": door_id,
             "name": name,
             "count": len(entries[door_id]),
             "unit": unit if len(entries[door_id]) == 1 else f"{unit}s",
-            "posters": [poster_url(t.key) for t in entries[door_id][:3]],
         }
         for door_id, name, unit in (
             ("movies", "Movies", "film"),

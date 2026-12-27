@@ -1,11 +1,11 @@
-/* Watch: Watch next, the endless grid under the last row (_watch_next.html).
+/* Watch: Watch next, the endless grid under the rows (_watch_next.html).
  *
- * Its first page is asked of /api/watch/next once the person scrolls the end of the rows within
- * AHEAD_VIEWS screens, never as the page opens; the next whenever the last card is as near. One
- * request at a time, each with the cursor the last answer gave; each filter (All, Movies, TV) starts
- * again from the head. A card is a discover card (watch/browse.js) with a line under its caption
- * that says why it is there; watch/preview.js says it in full. A title the grid holds already is
- * not added again.
+ * Its first page is asked for as soon as the page has loaded, the next whenever the last card is
+ * within AHEAD_VIEWS screens. One request at a time, each with the cursor the last answer gave;
+ * each choice starts again from the head. All, Movies and TV are asked of /api/watch/next, AI
+ * picks and Trending of watch/browse.js, which also draws the heading's tools and the line under
+ * it. A card is a discover card (watch/browse.js) with a line under its caption that says why it
+ * is there; watch/preview.js says it in full. A title the grid holds already is not added again.
  *
  * Far-off posters are let go, and past SHED_AFTER titles the rows far above are taken out and
  * stand as room, to be built again from the titles kept as they come near. On leaving the page
@@ -24,7 +24,8 @@
   var watch = window.MMWatch;
   var core = watch && watch.core;
   var sec = core && core.byId('watch-next');
-  if (!sec || !watch.browse || !watch.rowsLoad) return;
+  // Without a grid there is only an admin's line, which watch/browse.js writes.
+  if (!sec || !core.byId('watch-next-grid') || !watch.browse || !watch.rowsLoad) return;
 
   var el = core.el;
   var byId = core.byId;
@@ -41,7 +42,7 @@
   var KEEP = 600;           // titles kept for Back, the latest
   // What a kept title holds: what its card and its line of why are made of.
   var FIELDS = ['ref', 'href', 'kind', 'title', 'year', 'poster_url', 'in_library', 'tmdb_id', 'tmdb_ref',
-    'pick_ref', 'rt', 'imdb', 'rating', 'download_state', 'download_pct', 'download_says', 'mark_key', 'mark_kind', 'watched', 'level'];
+    'pick_ref', 'rt', 'imdb', 'rating', 'download_state', 'download_pct', 'download_says', 'mark_key', 'mark_kind', 'watched', 'level', 'new'];
   var SHED_VIEWS = 10;      // rows wholly this far above
   var BACK_VIEWS = 3;       // they are built again once the first card left is this near
   var FAST_PX_MS = 3;       // a flick this fast: cards are simply there
@@ -51,7 +52,8 @@
   var MOST_MS = 360;
   var EMPTY_LIMIT = 3;      // answers in a row with nothing new: the sources have no more
   var BACKOFF_MS = [5000, 10000, 20000, 40000, 60000]; // after a 429; then Try again
-  var FILTERS = ['all', 'movie', 'tv'];
+  // The choices the page offers: AI picks only while picks are on, Trending only with TMDB.
+  var FILTERS = core.toArray(sec.querySelectorAll('[data-wn-filter]')).map(function (b) { return b.getAttribute('data-wn-filter'); });
   // Each source's icon and its words in the preview.
   var KINDS = {
     ai: ['i-sparkles', 'AI pick'],
@@ -78,7 +80,6 @@
   var room = 0;          // the height of the rows Back did not lay out again, above them all
   var cursor = null;
   var state = 'idle';    // idle, loading, waiting (after a 429), failed, done
-  var armed = false;     // the person has scrolled: only then is a first page asked for
   var switching = false; // the cards are of the filter before
   var ticket = 0;
   var asking = null;     // the request on its way, to be called off
@@ -86,6 +87,7 @@
   var waits = 0;
   var timer = null;
   var isNew = loader.onlyNew();
+  var started = false;   // the first page has been asked for, or was laid out again
   var tmdb = true;
   var opened = '';       // the title last opened from the grid
   var speed = 0;
@@ -119,15 +121,9 @@
       link.setAttribute('data-why-label', KINDS[kind][1]);
       link.setAttribute('data-why-icon', KINDS[kind][0]);
     }
+    // A pick keeps its New badge, which its reason line does not say.
+    if (item.new && filter === 'ai') node.querySelector('.watch-card__poster').appendChild(el('span', 'watch-badge rec-new', 'New'));
     return node;
-  }
-
-  /* The section stands collapsed (wn--wait) until there is something to show: titles, or a failure
-     to try again. A viewer with nothing to continue never sees its heading come and go. */
-  function reveal() {
-    if (!sec.classList.contains('wn--wait')) return;
-    sec.classList.remove('wn--wait');
-    sec.classList.add('is-revealed');
   }
 
   function cards() { return toArray(grid.children).filter(function (n) { return n.classList.contains('watch-card'); }); }
@@ -281,7 +277,7 @@
   function near() { return shown() && end.getBoundingClientRect().top < window.innerHeight * (1 + AHEAD_VIEWS); }
 
   function check() {
-    if (armed && state === 'idle' && near()) more();
+    if (started && state === 'idle' && near()) more();
   }
 
   function retryButton() { return tail.querySelector('.grid-fail__retry'); }
@@ -291,13 +287,45 @@
     if (asking) asking.abort();
     asking = window.AbortController ? new window.AbortController() : null;
     state = 'loading';
+    // watch/address.js waits on this before it puts the scroll back.
+    if (!items.length) sec.setAttribute('data-filling', '');
     if (!switching && !retryButton()) showSkels();
+    var source = watch.browse.pages[filter];
     var query = '?type=' + filter + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '');
-    window.MM.api.get(URL + query, asking ? { signal: asking.signal } : undefined).then(function (data) {
+    (source ? source(cursor) : window.MM.api.get(URL + query, asking ? { signal: asking.signal } : undefined)).then(function (data) {
       if (my === ticket) took(data || {});
     }, function (err) {
       if (my === ticket) lost(err);
     });
+  }
+
+  /* Nothing to give: under All the section goes, unless something stands over the titles. */
+  function bare() {
+    sec.toggleAttribute('hidden', filter === 'all' && state === 'done' && !items.length && watch.browse.quiet());
+  }
+
+  function finish() {
+    state = 'done';
+    removeSkels();
+    var none = !items.length && filter === 'ai' && watch.browse.noPicks();
+    if (none) tail.appendChild(none);
+    bare();
+  }
+
+  /* From the head again, the cards of before dimmed until the new ones come. */
+  function restart() {
+    clearTimeout(timer);
+    timer = null;
+    tail.textContent = '';
+    grid.classList.remove('is-static');
+    cursor = null;
+    empties = 0;
+    waits = 0;
+    if (cards().length) {
+      switching = true;
+      sec.classList.add('is-switching');
+    }
+    more();
   }
 
   /* The cards are of another filter, or the cursor started again: the grid starts again. */
@@ -316,6 +344,7 @@
 
   function took(data) {
     asking = null;
+    sec.removeAttribute('data-filling');
     if (!switching && data.restarted === true && items.length) {
       // The titles to come are the head's again: the grid starts from them, at the section's top.
       // The page goes there while it is still long, and the new cards are in before it is laid
@@ -339,7 +368,7 @@
     });
     if (first) note.toggleAttribute('hidden', data.personal !== false || !fresh.length);
     place(fresh, false);
-    if (fresh.length) reveal();
+    bare();
     if (fresh.length) said.textContent = core.plural(fresh.length, 'more title') + ' loaded.';
     if (data.failed === true) {
       // TMDB failed: more may come, once asked again.
@@ -351,25 +380,24 @@
     tail.textContent = '';
     empties = fresh.length ? 0 : empties + 1;
     waits = 0;
-    if (empties >= (tmdb ? EMPTY_LIMIT : 1)) {
-      // Without TMDB only the stored picks are given, and they run out; nothing given at all, the section goes.
-      state = 'done';
-      removeSkels();
-      if (!items.length) sec.setAttribute('hidden', '');
-      return;
+    // Without TMDB only the stored picks are given, and they run out.
+    var over = data.end === true || empties >= (tmdb ? EMPTY_LIMIT : 1);
+    if (over) finish();
+    else {
+      state = 'idle';
+      // As many as the next page will hold, and taken away only once no page will be asked for at
+      // once: in and out a frame apart, the page would stand shorter for that frame and pull the
+      // scroll up with it.
+      showSkels();
+      if (!near()) removeSkels();
     }
-    state = 'idle';
-    // As many as the next page will hold, and taken away only once no page will be asked for at
-    // once: in and out a frame apart, the page would stand shorter for that frame and pull the
-    // scroll up with it.
-    showSkels();
-    if (!near()) removeSkels();
     if (refocus) (fresh.length ? fresh[0].querySelector('.watch-card__link') : grid).focus({ preventScroll: true });
-    later();
+    if (!over) later();
   }
 
   function lost(err) {
     asking = null;
+    sec.removeAttribute('data-filling');
     // The session ran out: the browser is on its way to the login page.
     if (err && err.status === 401) return;
     if (err && err.status === 429 && waits < BACKOFF_MS.length && !retryButton()) {
@@ -377,7 +405,7 @@
       timer = setTimeout(function () {
         timer = null;
         state = 'idle';
-        if (armed && near()) more();
+        if (near()) more();
         else removeSkels();
       }, BACKOFF_MS[waits++]);
       return;
@@ -391,7 +419,7 @@
   function failed(again) {
     waits = 0;
     state = 'failed';
-    reveal();
+    bare();
     var button = retryButton();
     if (button) {
       button.removeAttribute('aria-disabled');
@@ -403,7 +431,10 @@
     showFailed();
   }
 
-  function failedWords() { return items.length ? 'Couldn’t load more titles.' : 'Couldn’t load titles.'; }
+  function failedWords() {
+    if (filter === 'ai') return items.length ? 'Couldn’t load more picks.' : 'Couldn’t load your picks.';
+    return items.length ? 'Couldn’t load more titles.' : 'Couldn’t load titles.';
+  }
 
   /* Only the rest of the last row stays held, so the line stands right under the cards. */
   function showFailed() {
@@ -437,21 +468,16 @@
     if (to === filter || FILTERS.indexOf(to) < 0) return;
     filter = to;
     showFilter();
-    clearTimeout(timer);
-    timer = null;
+    note.setAttribute('hidden', '');
+    sec.removeAttribute('hidden');
+    watch.browse.chosen(filter);
     toSection();
-    tail.textContent = '';
-    grid.classList.remove('is-static');
-    cursor = null;
-    empties = 0;
-    waits = 0;
-    armed = true;
-    if (cards().length) {
-      // The cards stay, dimmed, until the new ones come.
-      switching = true;
-      sec.classList.add('is-switching');
-    }
-    more();
+    restart();
+  }
+
+  /* The person's picks are other ones than a moment ago. */
+  function picksChanged() {
+    if (filter === 'ai' && started) restart();
   }
 
   /* The section's top, under the bar, when the person is further down, or *always*. */
@@ -518,7 +544,6 @@
     speed = dt > 0 && dt < 500 ? Math.abs(window.scrollY - lastY) / dt : 0;
     lastY = window.scrollY;
     lastT = t;
-    armed = true;
     later();
   }, { passive: true });
   window.addEventListener('resize', function () { resized = true; later(); });
@@ -535,24 +560,6 @@
     if (link && grid.contains(link)) opened = link.getAttribute('data-title-ref') || '';
   });
 
-  /* A page too short to scroll has its rows' end in reach without a scroll: once the Discover
-     rows have come, it is asked for. */
-  function settled() {
-    var slot = byId('watch-discover-slot');
-    return !slot || slot.getAttribute('aria-busy') !== 'true';
-  }
-
-  function armIfShort() {
-    if (armed || !settled() || document.documentElement.scrollHeight > window.innerHeight + 2) return;
-    armed = true;
-    check();
-  }
-
-  var slot = byId('watch-discover-slot');
-  if (slot && window.MutationObserver) {
-    new window.MutationObserver(armIfShort).observe(slot, { attributes: true, attributeFilter: ['aria-busy'] });
-  }
-  window.addEventListener('load', armIfShort);
 
   /* ── Leaving and coming back ── */
 
@@ -604,7 +611,7 @@
       var cut = cutForKeep();
       window.sessionStorage.setItem(STORE, JSON.stringify({
         id: entry(), who: who, filter: filter, cursor: cursor, items: items.slice(cut[0]).map(slim),
-        room: cut[1], opened: opened, tmdb: tmdb, fresh: !note.hasAttribute('hidden')
+        room: cut[1], opened: opened, tmdb: tmdb, fresh: !note.hasAttribute('hidden'), done: state === 'done'
       }));
     } catch (e) {
       try { window.sessionStorage.removeItem(STORE); } catch (e2) { /* nothing kept */ }
@@ -634,9 +641,15 @@
       }
     });
     place(nodes, true);
-    if (nodes.length) sec.classList.remove('wn--wait');
-    armed = true;
+    if (kept.done === true) state = 'done';
+    started = true;
     document.addEventListener('DOMContentLoaded', focusOpened);
+  }
+
+  function begin() {
+    started = true;
+    if (items.length || state !== 'idle') later();
+    else more();
   }
 
   /* The card that was opened takes the focus back, unless its title opens again over the page. */
@@ -653,6 +666,15 @@
   }
 
   window.addEventListener('pagehide', keep);
+  watch.next = { picksChanged: picksChanged, bare: bare };
+  if (watch.browse.landing && FILTERS.indexOf('ai') >= 0) {
+    filter = 'ai';
+    showFilter();
+  }
   recall();
-  later();
+  watch.browse.chosen(filter);
+  var page = byId('watch-page');
+  // Behind the pane or title the page was opened at, this waits for that one's files (watch/behind.js).
+  if (page && page.classList.contains('is-behind')) document.addEventListener('mm:home-shown', begin, { once: true });
+  else begin();
 })();

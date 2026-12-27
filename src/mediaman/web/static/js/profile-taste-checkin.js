@@ -28,7 +28,7 @@
  *   PUT  /api/account/taste/invite    {did: 'opened'}: it opened by itself, which it does once only;
  *                                     {did: 'later'}: Not now, which puts the invitation aside; on
  *                                     the check-in that opened by itself Not now sends nothing, and
- *                                     the invitation stays in Recommended
+ *                                     the invitation stays on Watch
  *
  *  Each change saved dispatches mm:taste-changed on document; closing it dispatches mm:taste-seen.
  */
@@ -321,7 +321,7 @@
       (answers.note ? '<span class="ck-got ck-got--note">' + ico('i-pencil') + '<span>Kept in your words</span></span>' : '') + '</div>' : '';
     var saved = answers.saved || {}, held = saved.held;
     var status = !got ? '' : saved.picks
-      ? '<p class="ck-upd is-working" role="status"><span class="ck-orb">' + ico('i-sparkles') + '</span><span><b>Making your picks.</b> A minute or two. They land in Recommended on Watch.</span></p>'
+      ? '<p class="ck-upd is-working" role="status"><span class="ck-orb">' + ico('i-sparkles') + '</span><span><b>Making your picks.</b> A minute or two. They land in AI picks on Watch.</span></p>'
       : held ? '<p class="ck-upd is-held" role="status"><span class="ck-orb">' + ico('i-clock') + '</span><span><b>Your answers are kept.</b> ' + esc(heldPicks(held)) + '</span></p>'
         : '<p class="ck-text">Your picks use what you said from now.</p>';
     return {
@@ -797,7 +797,7 @@
     fresh();
     opener = opts.opener || document.activeElement;
     // Safari gives a pressed button no focus, and a check-in that opened by itself had no trigger:
-    // the keyboard then goes back to Recommended's What you like, or the profile button.
+    // the keyboard then goes back to Watch next’s What you like, or the profile button.
     if (!opener || opener === document.body || !opener.matches('button, a[href], input, select, textarea, summary')) opener = null;
 
     dlg = document.createElement('dialog');
@@ -951,15 +951,15 @@
     // With no AI to ask, the choices count as they are and wait for the next portrait.
     if (walk && data.available) rewriteOnLeave();
     document.dispatchEvent(new CustomEvent('mm:taste-seen'));
-    if (how === 'auto' && deck === 'know' && k !== 'kdone') toast('It won’t open by itself again. It waits here, in Recommended.', 'info');
+    if (how === 'auto' && deck === 'know' && k !== 'kdone') toast('It won’t open by itself again. It waits here, in Watch next.', 'info');
     setTimeout(function () {
       if (n.open) n.close();
       n.remove();
       n.letPageGo();
       if (MM.inertPage) MM.inertPage.release(n);
       // Answers can put the picks being made, or where they stand, in the invitation's place.
-      var rec = '[data-discover-row="recommended"]';
-      var held = [opener, document.querySelector(rec + ' .rec-line__taste'), document.querySelector(rec + ' .rec-ci__start'),
+      var rec = '#watch-next';
+      var held = [opener, document.querySelector(rec + ' .wn__taste'), document.querySelector(rec + ' .rec-ci__start'),
         document.querySelector(rec + ':not([inert])'), document.querySelector('.profile-btn')].filter(function (b) {
         return b && b.isConnected && !b.closest('[inert]') && b.getClientRects().length;
       });
@@ -1014,7 +1014,7 @@
       if (t.closest('[data-ck-alt]')) {
         var picks = steps[at].kind !== 'kcover';
         // The invitation that brought the check-in goes for a while; one that opened by itself only
-        // stops doing so, and the invitation stays in Recommended.
+        // stops doing so, and the invitation stays in Watch next.
         if (!picks && from !== 'auto') write('put', '/invite', { did: 'later' }).catch(function () {});
         return close(picks && window.MM.you ? function () { MM.you.close(); } : null);
       }

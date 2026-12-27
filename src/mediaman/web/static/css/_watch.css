@@ -93,25 +93,6 @@
 }
 .watch-search__clear:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -6px; }
 
-/* Dividers between groups of rows ("Discover", "Your library"). */
-.watch-group-label {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 6px var(--pad) 0;
-  margin-bottom: -14px;
-  font-size: calc(11rem / 17);
-  font-weight: 600;
-  letter-spacing: .12em;
-  text-transform: uppercase;
-  color: var(--t3);
-}
-.watch-group-label::after { content: ""; flex: 1; height: 1px; background: var(--hair); }
-
-/* The Discover rows sit in the row stack as if they were its own children. */
-.watch-discover-slot,
-.watch-discover-skel { display: contents; }
-
 /* Skeletons: placeholders the size of what replaces them, with a slow sweep
    (a pulse with reduced motion). */
 .skel { position: relative; overflow: hidden; display: block; background: var(--s2); border-radius: var(--r-md); }
@@ -410,7 +391,7 @@
 .watch-card__poster > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 /* Behind the pane or title the page was opened at: a lazy picture that is not drawn is not asked for
    (watch/behind.js). Each fills a box that has its size without it. */
-.watch-page.is-behind > :not(#watch-detail) :is(.watch-banner, .watch-lead__pic, .watch-card__poster, .watch-door__pics > span) > img { display: none; }
+.watch-page.is-behind > :not(#watch-detail) :is(.watch-banner, .watch-lead__pic, .watch-card__poster) > img { display: none; }
 /* No picture, or one that failed (broken-poster.js marks it): the box is drawn on purpose, a dark
    gradient in one of six tints with a faint glyph of its kind, so it reads as a title with no art
    and not as an error. A failed picture that comes back later fades in over it. */
@@ -790,7 +771,7 @@ html:is(.has-space, .has-ttl) .watch-keep-menu {
 .watch-state__title { font-size: calc(28rem / 17); font-weight: 600; letter-spacing: -.02em; }
 .watch-state__text { color: var(--t2); }
 
-/* An empty library: a short centred block above whatever Discover rows load. */
+/* An empty library: a short centred block. */
 .watch-empty { max-width: 520px; margin: 0 auto; padding: 56px var(--pad) 12px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .watch-empty__icon { font-size: 32px; color: var(--t3); margin-bottom: 6px; }
 .watch-empty__title { font-size: calc(24rem / 17); font-weight: 600; letter-spacing: -.02em; }
@@ -1008,13 +989,13 @@ html.has-watch-search.is-arriving .mm-sky > i:last-child { transform: var(--sky-
   html.is-arriving .mm-bg-blur { opacity: 1; animation: mm-out var(--dur-slow) var(--dur-slow) var(--ease-out) both; }
   html.is-arriving :is(.watch-banner__bg, .watch-banner__poster) { animation: mm-fade-in calc(var(--dur) * 1.5) calc(var(--dur) * .9) var(--ease-out) backwards; }
   html.is-arriving .watch-banner__body { animation: mm-forward calc(var(--dur) * 1.5) var(--dur-fast) var(--ease-out) backwards; }
-  html.is-arriving :is(.watch-rows, .watch-discover-slot, .watch-discover-skel, .watch-discover) > * { animation: mm-forward calc(var(--dur) * 1.5) calc(var(--dur) * 1.7) var(--ease-out) backwards; }
+  html.is-arriving .watch-rows > * { animation: mm-forward calc(var(--dur) * 1.5) calc(var(--dur) * 1.7) var(--ease-out) backwards; }
   html.is-arriving .watch-rows > :nth-child(-n+3) { animation-delay: calc(var(--dur) * 1.4); }
   html.is-arriving .watch-rows > :nth-child(-n+2) { animation-delay: calc(var(--dur) * 1.1); }
 
   /* Log-out: the rows recede from the bottom up, then the banner's words; the picture blurs and
      darkens into the lights, and the page goes. */
-  html.is-leaving :is(.watch-rows, .watch-discover-slot, .watch-discover-skel, .watch-discover) > * { animation: mm-recede calc(var(--dur) * 1.5) var(--dur) var(--ease-out) both; }
+  html.is-leaving .watch-rows > * { animation: mm-recede calc(var(--dur) * 1.5) var(--dur) var(--ease-out) both; }
   html.is-leaving .watch-rows > :nth-child(-n+3) { animation-delay: calc(var(--dur) * 1.2); }
   html.is-leaving .watch-rows > :nth-child(-n+2) { animation-delay: calc(var(--dur) * 1.5); }
   html.is-leaving .watch-banner__body { animation: mm-recede calc(var(--dur) * 1.5) calc(var(--dur) * 1.9) var(--ease-out) both; }

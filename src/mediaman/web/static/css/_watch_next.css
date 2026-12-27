@@ -1,25 +1,70 @@
-/* Watch next: the endless grid under the last row of Watch (watch/watchnext.js). Its cards are
-   Watch's own; each says under its caption why it is there. */
+/* Watch next: the endless grid under the rows of Watch (watch/watchnext.js), with its choices and
+   tools in its heading. Its cards are Watch's own; each says under its caption why it is there. */
 
 /* Cards land under what is on screen, and rows go and come back far above: the section places
    its scroll itself, or Chromium would follow what it holds down as each page lands. */
 .wn { position: relative; padding-top: 30px; overflow-anchor: none; }
 .wn[hidden] { display: none; }
-/* Collapsed, but still laid out, so the end of the rows is found; it opens with its first titles. */
-.wn--wait { height: 0; padding: 0; overflow: hidden; visibility: hidden; }
-.wn.is-revealed { animation: wn-fade var(--dur) var(--ease-out) both; }
-.wn__label { margin-bottom: 0; }
-.wn__label > h2 { margin: 0; font: inherit; letter-spacing: inherit; color: inherit; }
-.wn__filter { display: inline-flex; align-items: center; gap: 2px; margin-left: 4px; text-transform: none; letter-spacing: 0; }
+
+/* The heading: the title, the choices, See all, then What you like and Refresh at the edge. */
+.wn__head { gap: 14px; min-height: 34px; margin-bottom: 16px; }
+.wn__head > .watch-row__title { white-space: nowrap; }
+.wn__filter { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .wn__filter .fpill {
-  position: relative; min-height: 0; padding: 4px 11px; font-size: calc(12rem / 17); font-weight: 500;
+  position: relative; flex: none; min-height: 0; padding: 6px 12px; gap: 6px; white-space: nowrap;
+  font-size: calc(13rem / 17); font-weight: 500;
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 /* A finger's target is taller than the pill. */
-.wn__filter .fpill::before { content: ""; position: absolute; inset: -10px -1px; }
+.wn__filter .fpill::before { content: ""; position: absolute; inset: -7px -1px; }
 .wn__filter .fpill:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
-.wn__note { margin: 10px var(--pad) 0; font-size: calc(13rem / 17); color: var(--t3); text-wrap: pretty; }
-.wn__body { padding: 18px var(--pad) 0; }
+.wn__filter .fpill > .ico { width: 12px; height: 12px; font-size: 12px; }
+.wn__ai:not(.on) > .ico { color: color-mix(in srgb, var(--purple) 55%, var(--t1)); }
+.wn__tools { display: flex; align-items: center; gap: 8px; margin-left: auto; flex: none; }
+/* See all and What you like. */
+.wn__act {
+  position: relative; display: inline-flex; align-items: center; gap: 5px; flex: none; padding: 4px 10px;
+  border-radius: var(--r-pill); color: var(--t2); font-size: calc(13rem / 17); font-weight: 500; white-space: nowrap;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.wn__act[hidden] { display: none; }
+.wn__act::after { content: ""; position: absolute; inset: -9px -2px; } /* 44px to tap */
+.wn__act:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
+@media (hover: hover) { .wn__act:hover { color: var(--t1); background: var(--rgba-overlay-md); } }
+.wn__act > .ico { width: 10px; height: 10px; font-size: 10px; }
+.wn__taste > .wn__taste-ico { display: none; }
+/* From 700px the choices and See all do not fit beside the rest: a line of their own. */
+@media (min-width: 700px) and (max-width: 1199.98px) {
+  .wn__head { flex-wrap: wrap; row-gap: 12px; }
+  .wn__tools { order: 1; }
+  .wn__head::after { content: ""; order: 2; flex-basis: 100%; height: 0; margin-top: -12px; }
+  .wn__filter { order: 3; }
+  .wn__see { order: 4; }
+}
+@media (max-width: 699.98px) {
+  .wn__head { flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+  .wn__head > .watch-row__title { flex: 1; }
+  .wn__tools { order: 2; gap: 6px; }
+  .wn__taste { justify-content: center; width: 44px; height: 44px; padding: 0; border-radius: 50%; background: var(--rgba-overlay-sm); }
+  .wn__taste::after { content: none; }
+  .wn__taste > .wn__taste-ico { display: inline-block; width: 15px; height: 15px; font-size: 15px; }
+  .wn__taste > .wn__taste-chev { display: none; }
+  .wn__taste-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* The choices slide from edge to edge. */
+  .wn__filter { order: 3; flex: 0 0 calc(100% + 2 * var(--pad)); margin: 0 calc(-1 * var(--pad)); padding: 4px var(--pad); overflow-x: auto; scrollbar-width: none; }
+  .wn__filter .fpill { padding: 9px 12px; }
+  .wn__see { order: 4; margin-left: -10px; }
+}
+
+/* Under the heading, what the picks are and what a person must know; no room while it says nothing. */
+.wn .rec-line { display: flex; align-items: center; gap: 10px; padding: 0 var(--pad); margin-bottom: 12px; }
+.wn .rec-line:has(> .rec-line__text:empty:only-child) { margin-bottom: 0; }
+.wn .rec-line > .ai-label { flex: none; }
+.rec-line__text { min-width: 0; flex: 0 1 auto; font-size: calc(13rem / 17); line-height: 1.3; color: var(--t2); }
+.wn__invite:not(:empty) { margin-bottom: 16px; }
+.wn__note { margin: 0 var(--pad) 12px; font-size: calc(13rem / 17); color: var(--t3); text-wrap: pretty; }
+.wn__body { padding: 0 var(--pad); }
+.wn__tail > .watch-row__note { padding-inline: 0; }
 /* What a switch of the filter replaces dims, once the wait is long enough to notice. */
 .wn.is-switching .watch-grid { opacity: .4; transition-delay: .1s; }
 /* Rows let go far above stand as this much room. */
@@ -69,7 +114,6 @@
 @media (prefers-reduced-motion: reduce) {
   /* A fade alone, held to its length against the page's rule that cuts animations short. */
   .wn .watch-card.is-in { animation: wn-fade .24s linear both; animation-duration: .24s !important; }
-  .wn.is-revealed { animation: none; }
 }
 
 /* What stands after the cards: the line a failure leaves. */

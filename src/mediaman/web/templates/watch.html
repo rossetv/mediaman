@@ -21,19 +21,40 @@
 {% if is_admin %}<link rel="stylesheet" href="/static/bundle/watch-admin.css?v={{ asset_v('bundle/watch-admin.css') }}">{% endif %}
 {% endblock %}
 
-{% macro row_section(row) -%}
+{# The whole library by kind, at the right end of New in the library's heading. #}
+{% macro library_links(doors, library_total) -%}
+<nav class="lib-links" aria-label="Your library">
+  {% set n = "{:,}".format(library_total or 0) %}
+  <a class="lib-link watch-all-link" href="/?all=library" data-row-open="library" aria-label="All titles, {{ n }}">All titles<small>{{ n }}</small></a>
+  {% for door in doors %}{% set count = "{:,}".format(door.count) %}
+  <a class="lib-link" href="/?all={{ door.id }}" data-row-open="{{ door.id }}" aria-label="{{ door.name }}, {{ count }} {{ door.unit }}">{{ door.name }}<small>{{ count }}</small></a>
+  {% endfor %}
+</nav>
+{%- endmacro %}
+
+{# New in the library; with nothing new, the library's heading and its links alone. #}
+{% macro library_row(row, doors, library_total) -%}
+{% if row %}
 <section class="watch-row" data-row-id="{{ row.id }}" data-row-total="{{ row.total }}">
-  {{ g.row_head(row) }}
+  {% call g.row_head(row) %}{{ library_links(doors, library_total) }}{% endcall %}
   <div class="watch-row__viewport"{% if row.next %} data-row-kind="{{ row.kind }}" data-row-next="{{ row.next }}"{% endif %}>
     <div class="watch-row__scroll" tabindex="0" role="region" aria-label="{{ row.title }}">
       {% for item in (row['items'][:row.page_size] if row.next else row['items']) %}{{ w.card(item, cuts=cuts) }}{% endfor %}
     </div>
   </div>
 </section>
+{% else %}
+<section class="watch-row" aria-labelledby="watch-library-title">
+  <div class="watch-row__head watch-row__head--lib">
+    <h2 class="watch-row__title" id="watch-library-title">Your library</h2>
+    {{ library_links(doors, library_total) }}
+  </div>
+</section>
+{% endif %}
 {%- endmacro %}
 
-{% macro skel_row(tools=false) -%}
-<div class="watch-row watch-row--skel{% if tools %} watch-row--skel-tools{% endif %}">
+{% macro skel_row() -%}
+<div class="watch-row watch-row--skel">
   <span class="skel skel--title watch-row__title-skel"></span>
   <div class="watch-row__viewport">
     <div class="watch-row__scroll">
@@ -43,15 +64,7 @@
 </div>
 {%- endmacro %}
 
-{# An admin's Recommended row with picks switched off: a heading and a one-line note. #}
-{% macro skel_note_row() -%}
-<div class="watch-row watch-row--skel watch-row--skel-note">
-  <span class="skel skel--title watch-row__title-skel"></span>
-  <span class="skel skel--line watch-row__note-skel"></span>
-</div>
-{%- endmacro %}
-
-{# Shown in place of the rows when the library has nothing; Discover rows, when there are any, load under it. #}
+{# Shown in place of the rows when the library has nothing. #}
 {% macro empty_library(is_admin, tmdb_configured, libraries_picked, library_total, downloads_unset, downloads_off) -%}
 <section class="watch-empty">
   {{ icon("i-film", "watch-empty__icon") }}
@@ -135,40 +148,12 @@
       <div id="watch-asked" hidden></div>
       {% if asked_waiting %}<div class="asked-skel" aria-hidden="true">{{ skel_row() }}</div>{% endif %}
       {% endif %}
-      {# Recommended for you and Trending this week load after the page; until then a skeleton
-         holds the place of each: Recommended while picks are on (an admin's switched-off note
-         when they are not), Trending when TMDB is set up. #}
-      {% set discover_skel = picks_on or is_admin or tmdb_configured %}
-      <div class="watch-discover-slot" id="watch-discover-slot"{% if discover_skel %} aria-busy="true"{% endif %}>
-        {% if discover_skel %}
-        <div class="watch-discover-skel" aria-hidden="true">
-          {% if picks_on %}{{ skel_row(tools=true) }}{% elif is_admin %}{{ skel_note_row() }}{% endif %}
-          {% if tmdb_configured %}{{ skel_row() }}{% endif %}
-        </div>
-        {% endif %}
-      </div>
-
-      {# The rows under it (New in the library), Up next standing at the lead's foot, and what came
-         of late too when that is what stands there. #}
-      {% for row in shelf if row['items'] and row.id != 'continue' and not (row.id == 'recent' and dock_title == "Just added") %}{{ row_section(row) }}{% endfor %}
-
-      {% if doors or (is_admin and library_total) %}
-      <section class="watch-doors" aria-labelledby="watch-doors-title">
-        <p class="watch-group-label"><span id="watch-doors-title">Your library</span><a class="watch-all-link" href="/?all=library" data-row-open="library"><span>All {{ "{:,}".format(library_total or 0) }} {{ "title" if library_total == 1 else "titles" }}</span>{{ icon("i-chevron-right") }}</a></p>
-        {% if doors %}
-        <div class="watch-doors__set">
-          {% for door in doors %}
-          <a class="watch-door" href="/?all={{ door.id }}" data-row-open="{{ door.id }}">
-            <span class="watch-door__pics" aria-hidden="true">{% for src in door.posters %}<span><img src="{{ src }}?w=200" alt="" loading="lazy" decoding="async" data-broken-on-error></span>{% endfor %}</span>
-            <span class="watch-door__name"><b>{{ door.name }}</b><span>{{ "{:,}".format(door.count) }} {{ door.unit }}</span></span>
-          </a>
-          {% endfor %}
-        </div>
-        {% endif %}
-      </section>
-      {% endif %}
+      {# New in the library. Up next stands at the lead's foot, and what is there or in You asked
+         for is left out of this row by the server. #}
+      {% set recent = shelf | selectattr('id', 'equalto', 'recent') | first %}
+      {% if recent or doors or (is_admin and library_total) %}{{ library_row(recent, doors, library_total) }}{% endif %}
     </div>
-    {% if not watch_error and (tmdb_configured or picks_on) %}{% include "_watch_next.html" %}{% endif %}
+    {% if not watch_error %}{% include "_watch_next.html" %}{% endif %}
   </div>
   {% if grid %}{{ g.section(grid, library_types, cuts) }}{% endif %}
 
