@@ -124,8 +124,8 @@ const scenarios = {
 
   // What the answer above already says is not said a second time.
   async besideTheAnswer() {
-    const cases = { same: [VERDICTS.stopped, { about: 'nzbget' }], other: [VERDICTS.refused, { about: 'nzbget' }],
-      missing: [VERDICTS.setting_up, { about: 'missing' }], unfinished: [VERDICTS.setting_up, { unfinished: true }],
+    const cases = { same: [read('stop', [down]), { abouts: ['nzbget'] }], other: [VERDICTS.refused, { abouts: ['nzbget'] }],
+      missing: [VERDICTS.setting_up, { abouts: ['missing'] }], unfinished: [VERDICTS.setting_up, { unfinished: true }],
       ready: [VERDICTS.stopped, {}] };
     const out = {};
     for (const [name, [data, about]] of Object.entries(cases)) {
@@ -171,6 +171,14 @@ const scenarios = {
       out[name] = p.entry()[0];
     }
     return out;
+  },
+
+  // A full disk the disks card has no row for.
+  async unknownDisk() {
+    const libraries = [{ kind: 'movie', folder: '/media/films', state: 'ok', full: true }];
+    const p = page(() => read('ready', [], { libraries }), {}, { data: () => ({}), of: () => null, trouble: () => null });
+    await p.open('settings/overview');
+    return { entry: p.entry()[0], line: p.line() };
   },
 
   // A library that is away may show the disk under its empty mount point as full.

@@ -324,7 +324,43 @@ async function homes() {
   return went;
 }
 
-const scenarios = { notAsked, stayedOpen, keptAnswers, knownFaultUnread, knownFaultBesideFolders, recovered, stillDown, sentWithThePage, healthy, knownFault, stateUnread, downloadingUnread, words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed, back, homes };
+/* Overview left: what is read of downloading elsewhere still reaches the card. */
+async function readWhileAway() {
+  const t = await open();
+  await t.emit('settings/ai');
+  t.MM.settings.downloading = { data: nzbgetDown() };
+  t.doc.listeners['mm:downloading-read'].forEach((fn) => fn({}));
+  return said(t).answer;
+}
+
+async function twoTroubles() {
+  const kept = { plex: { ok: false, error: 'connection_failed' }, tmdb: { ok: false, error: 'auth_failed', message: 'TMDB refused the token.' } };
+  const never = { 'GET /api/setup/libraries': NEVER, 'POST /api/settings/test/tmdb?auto=1': NEVER };
+  const t = await open({}, nzbget([]), never, { known: nzbget([]), kept });
+  return t.told.answer.items.map((i) => i.title);
+}
+
+/* A row asked for by address, and Overview left before Plex has answered. */
+async function leftBeforeAnswer() {
+  let answer;
+  const plex = new Promise((done) => { answer = done; });
+  const t = await open({}, nzbget([]), { 'GET /api/setup/libraries': plex }, { known: nzbget([]), kept: {} });
+  const went = [];
+  t.MM.you = { shown: () => true, go: (to) => went.push(to) };
+  await t.emit('settings/overview/plex');
+  await t.emit('settings/ai');
+  answer({ libraries: [], server: 'Attic Box' });
+  await t.settle();
+  await t.tick();
+  return went;
+}
+
+async function firstReadFails() {
+  const t = await open({}, nzbget([]), { 'GET /api/setup/state': { fail: { status: 500 } } });
+  return [t.told.running.plex, t.told.running.tmdb];
+}
+
+const scenarios = { readWhileAway, twoTroubles, leftBeforeAnswer, firstReadFails, notAsked, stayedOpen, keptAnswers, knownFaultUnread, knownFaultBesideFolders, recovered, stillDown, sentWithThePage, healthy, knownFault, stateUnread, downloadingUnread, words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed, back, homes };
 (async () => {
   const out = {};
   /* One that breaks says so under its own name and leaves the others to run. */

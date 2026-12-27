@@ -212,3 +212,22 @@ def test_a_request_that_gets_no_answer_keeps_what_was_last_known():
 
     assert [tone for _, tone in seen["kept"]] == ["ok", "ok"]
     assert seen["pressed"] == seen["kept"]
+
+
+def test_what_is_read_of_downloading_while_overview_is_left_reaches_the_card() -> None:
+    assert _out()["readWhileAway"] == "Downloads wait: NZBGet isn’t answering"
+
+
+def test_a_second_trouble_is_said_beside_the_first() -> None:
+    said = _out()["twoTroubles"]
+
+    assert "Plex isn’t answering, so nothing plays" in said
+    assert any("TMDB refused" in title for title in said)
+
+
+def test_a_row_asked_for_is_forgotten_once_overview_is_left() -> None:
+    assert _out()["leftBeforeAnswer"] == []
+
+
+def test_the_rows_of_what_runs_say_so_when_the_first_read_fails() -> None:
+    assert _out()["firstReadFails"] == [["Couldn’t check just now", "off"]] * 2

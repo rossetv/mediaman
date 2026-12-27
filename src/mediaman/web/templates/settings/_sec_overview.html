@@ -16,7 +16,7 @@
   <div class="dlg ov-now" id="ov-now"
        {%- if setup_waiting %} data-waiting="yes"{% endif %}
        {%- if plex_trouble %} data-trouble="{{ plex_trouble }}"{% endif %}
-       data-ai-name="{{ ai_provider_name or '' }}" data-ai-short="{{ ai_short }}" data-ai-spent="{{ ai_spent_words }}"
+       data-limit="{{ cap }}" data-ai-name="{{ ai_provider_name or '' }}" data-ai-short="{{ ai_short }}" data-ai-spent="{{ ai_spent_words }}"
        data-budget="{{ budget }}" data-resumes="{{ ai_resumes or '' }}"
        {%- if ai_key_state == 'refused' %} data-ai-refused="yes"{% endif %}>
     <p class="sr-only" role="status"></p>

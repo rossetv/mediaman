@@ -38,7 +38,9 @@
     if (p && (p.level === 'stop' || p.level === 'setup')) return false;
     var disks = MM.settings.disks;
     return (data.libraries || []).some(function (library) {
-      return W.diskFull(library) && (!disks || !disks.data() || !!disks.trouble(disks.of(library.folder)));
+      if (!W.diskFull(library)) return false;
+      var disk = disks && disks.data() ? disks.of(library.folder) : null;
+      return !disk || !!disks.trouble(disk);
     });
   }
 
@@ -68,6 +70,19 @@
 
   /* ── Overview ── */
 
+  // A full disk that holds no looked-after library's folder has no row among the disks, so it is
+  // said here.
+  function unknownFull(data) {
+    var disks = MM.settings.disks;
+    if (!disks || !disks.data()) return [];
+    return (data.libraries || []).filter(function (library) {
+      return W.diskFull(library) && !disks.of(library.folder);
+    }).slice(0, 1).map(function (library) {
+      return { tone: 'warn', bad: true, title: 'The disk is full', text: 'There is no room for new downloads in ' + library.folder + '.',
+        to: '#setg-downloading', acts: [{ label: 'Open Downloading', href: '#setg-downloading', primary: true }] };
+    });
+  }
+
   // What the card of Overview says of downloading, or nothing: one thing, and not one that its
   // answer above already says.
   function said(data, all) {
@@ -76,13 +91,15 @@
     // What may not be deleted from has a row of its own, "Permission to delete".
     all = all.filter(function (x) { return x.code !== 'may_not_delete'; });
     var told = all.filter(function (x) {
-      if (answer.about === x.about) return false;
+      var abouts = answer.abouts || [];
+      if (abouts.indexOf(x.about) > -1) return false;
       var setting = x.level === 'setup' || ['tmdb', 'nzbget', 'indexer'].indexOf(x.about) !== -1;
-      if (answer.about === 'missing' && setting) return false;
+      if (abouts.indexOf('missing') > -1 && setting) return false;
       return !(answer.unfinished && x.level === 'setup');
     });
     var p = told[0];
-    if (!p) return [];
+    var out = unknownFull(data);
+    if (!p) return out;
     var words = W.problem(p, data);
     var how = p.level === 'setup' ? 'Downloading isn’t ready yet'
       // Where nothing could be read ('lost'), nor was NZBGet.
@@ -90,8 +107,8 @@
       : p.level === 'warn' && data.checking ? 'Still checking NZBGet'
       : p.level === 'warn' && ['folder_checking', 'nzbget_news_unproven'].indexOf(p.code) === -1 ? 'Downloading works' : words.lead[1];
     var more = told.length > 1 ? ' · ' + (told.length - 1) + ' more to look at' : '';
-    return [{ tone: p.level === 'setup' ? 'off' : 'warn', bad: p.level === 'stop', title: words.title, text: how + more,
-      to: '#setg-downloading', acts: [{ label: 'Open Downloading', href: '#setg-downloading', primary: true }] }];
+    return out.concat([{ tone: p.level === 'setup' ? 'off' : 'warn', bad: p.level === 'stop', title: words.title, text: how + more,
+      to: '#setg-downloading', acts: [{ label: 'Open Downloading', href: '#setg-downloading', primary: true }] }]);
   }
 
   function running(data) {

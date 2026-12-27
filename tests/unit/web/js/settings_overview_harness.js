@@ -7,10 +7,10 @@ const { Node } = require('./fake_dom');
 const DISK = { path: 'Films', readable: true };
 const trouble = { title: 'The Films disk is full', text: 'Too little can be evicted.', act: 'storage' };
 
-function open({ attrs = {}, troubles = [], near = false, disksRead = true, email } = {}) {
+function open({ attrs = {}, troubles = [], near = false, disksRead = true, failed = false, email, limit } = {}) {
   const disks = {
     init() {}, refresh() {}, repaint() {},
-    data: () => ({ storage: { configured: true, disks: [DISK] } }),
+    data: () => (failed ? null : { storage: { configured: true, disks: [DISK] } }),
     near: () => near,
     troubles: () => troubles,
   };
@@ -24,7 +24,8 @@ function open({ attrs = {}, troubles = [], near = false, disksRead = true, email
         ['a', { class: 'stx-link', 'data-sec': 'overview' }, ['span', { class: 'stx-link__sub' }]],
         ['div', { id: 'ov-now', ...attrs }, ['p', { role: 'status' }], ['div', { 'data-ov-card': '' }]],
         run('email'), run('ai'), run('omdb')]));
-      win.MM.settings = { disks, newsletter: email && { standing: () => email } };
+      win.MM.settings = { disks, newsletter: email && { standing: () => email },
+        savebar: { savedValue: (id) => (id === 'ai_monthly_budget' ? limit : undefined) } };
     },
     'settings/overview.js',
   ]);
@@ -80,6 +81,24 @@ const scenarios = {
     t.overview.say('answer', [], {});
     return t.card();
   },
+  disksFailed() {
+    const t = open({ failed: true });
+    t.overview.say('answer', [], {});
+    return t.card();
+  },
+  keyGone() {
+    const t = open({ attrs: { 'data-ai-refused': 'yes' } });
+    t.overview.say('answer', [], {});
+    t.overview.paintService('ai', 'off', 'Not set up');
+    return t.card();
+  },
+  limitRaised() {
+    const attrs = { 'data-budget': 'over', 'data-limit': '10' };
+    return [open({ attrs, limit: '10' }), open({ attrs, limit: '20' })].map((t) => {
+      t.overview.say('answer', [], {});
+      return t.card().title;
+    });
+  },
   nearlyFull() {
     const t = open({ near: true });
     t.overview.say('answer', [], {});
@@ -113,7 +132,7 @@ const scenarios = {
     before.focus();
     t.overview.say('services', []);
     const same = t.doc.querySelector('.dlg-acts .btn') === before;
-    t.overview.say('downloading', [item('downloading')]);
+    t.overview.paintService('email', 'err', 'Not answering');
     const at = t.doc.activeElement;
     return { same, kept: t.doc.body.contains(at) && at.textContent === before.textContent };
   },

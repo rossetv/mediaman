@@ -134,3 +134,10 @@ def test_a_disk_mediaman_can_make_room_on_is_not_called_full() -> None:
 
 def test_the_list_does_not_call_the_disk_of_a_library_that_is_away_full() -> None:
     assert _run("awayOnAFullDisk")[0] != "The disk is full"
+
+
+def test_a_full_disk_the_disks_card_has_no_row_for_is_still_said() -> None:
+    got = _run("unknownDisk")
+
+    assert got["entry"] == "The disk is full"
+    assert got["line"] is not None and got["line"][0] == "The disk is full"

@@ -102,3 +102,17 @@ def test_each_row_of_what_runs_says_how_it_stands_or_offers_to_set_it_up() -> No
         "sent": ["Mon 4 Jan, 09:00 · 1 person", False],
         "ai": ["Claude · $3 of $10 this month", False],
     }
+
+
+def test_disks_that_could_not_be_read_are_said_so_and_all_is_not_well() -> None:
+    card = _out()["disksFailed"]
+
+    assert (card["title"], card["tick"]) == ("Couldn’t read the disks", False)
+
+
+def test_a_refused_key_is_not_claimed_once_the_key_is_gone() -> None:
+    assert _out()["keyGone"]["title"] == "Ready. Ask for anything."
+
+
+def test_a_reached_limit_is_not_claimed_once_the_limit_is_changed() -> None:
+    assert _out()["limitRaised"] == ["AI has reached its monthly limit", "Ready. Ask for anything."]

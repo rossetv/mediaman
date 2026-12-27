@@ -60,12 +60,22 @@
 
   function open(words, href, primary) { return { label: words, href: href, primary: primary !== false }; }
 
+  // The page says where the month stands against the limit it came with, and no other.
+  function limitChanged() {
+    var limit = saved('ai_monthly_budget');
+    return limit !== undefined && Number(limit) !== Number(data('limit'));
+  }
+
   /* ── What each source says ── */
 
   function disksItems() {
     var D = MM.settings.disks;
     if (!D) return [];
     if (!disksRead) return [{ tone: 'checking', title: 'Reading the disks…' }];
+    if (!D.data()) {
+      return [{ tone: 'warn', title: 'Couldn’t read the disks', text: 'Nothing is known of their room until they are read.',
+        acts: [{ label: 'Try again', press: D.refresh, primary: true }], to: '#setg-overview' }];
+    }
     return D.troubles().map(function (t) {
       var settings = open('Cleanup settings', '#setg-cleanup', t.act === 'cleanup');
       var acts = t.act === 'cleanup' ? [settings]
@@ -86,7 +96,7 @@
       out.push({ tone: 'warn', bad: true, title: name + ' isn’t answering', text: 'Nothing is picked or answered until it does.',
         to: '#intg-ai', acts: [open('Open AI', '#intg-ai')] });
     }
-    var budget = data('budget');
+    var budget = limitChanged() ? '' : data('budget');
     if (budget) {
       var over = budget === 'over';
       out.push({ tone: 'warn', title: over ? 'AI has reached its monthly limit' : 'AI is near its monthly limit',
@@ -310,8 +320,9 @@
       running('ai', { sub: 'AI is not set up', setUp: true });
       return;
     }
-    var spent = data('ai-spent');
-    running('ai', { sub: aiName() + (spent ? ' · ' + spent : ''), tone: data('budget') ? 'warn' : answerTone(tone) });
+    var changed = limitChanged();
+    var spent = changed ? data('ai-spent').replace(/ of \$[\d.]+/, '') : data('ai-spent');
+    running('ai', { sub: aiName() + (spent ? ' · ' + spent : ''), tone: !changed && data('budget') ? 'warn' : answerTone(tone) });
   }
 
   function runOmdb() {
@@ -327,8 +338,8 @@
   function paintService(service, tone, word) {
     tones[service] = tone;
     words[service] = word;
-    // A key that works ends what was said of the one refused.
-    if (service === 'ai' && tone === 'ok' && card()) card().removeAttribute('data-ai-refused');
+    // What was said of a refused key ends with that key: it works, it is gone, or another is asked.
+    if (service === 'ai' && ['ok', 'off', 'untested'].indexOf(tone) > -1 && card()) card().removeAttribute('data-ai-refused');
     if (service === 'email') runEmail();
     else if (service === 'ai') runAi();
     else if (service === 'omdb') runOmdb();
