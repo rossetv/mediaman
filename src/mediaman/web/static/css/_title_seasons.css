@@ -192,6 +192,7 @@
   .pie__track, .pie__on, .pie.is-none .pie__track, .pie.is-dl .pie__on { stroke: CanvasText; }
   .pie__track { stroke-width: 1; }
   .sr.is-current { outline: 1px solid CanvasText; }
+  .sa-pick, .sl-step__b, .kept { border: 1px solid ButtonText; }
 }
 
 /* On the narrowest phones what an episode is about goes under its picture. */

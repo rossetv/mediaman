@@ -225,6 +225,22 @@ const scenarios = {
     };
   },
 
+  /* A season whose episodes came with the title's answer is read from them at once. */
+  async seeded() {
+    const t = setUp('ttl_mixed', { change: (f) => {
+      f.d.seasons.forEach((s) => { s.selected = s.number === 2; });
+      f.d.episodes = [held(1, true), held(2)];
+    } });
+    return { asked: t.calls.get.length, more: t.host.querySelectorAll('.sa-more').length, facts: t.facts() };
+  },
+
+  /* A season partly here counts all its episodes in the bar, not only those read. */
+  async partlyCount() {
+    const t = setUp('ttl_mixed');
+    await t.open(13, answer([held(1), held(2)], []));
+    return t.facts();
+  },
+
   /* The list's rows: every season, how each stands, and the foot. */
   async list() {
     const t = setUp('ttl_mixed');

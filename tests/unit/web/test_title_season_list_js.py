@@ -30,6 +30,16 @@ def test_one_season_shows_the_one_play_starts_in_else_the_first_here():
     }
 
 
+def test_a_viewer_has_the_menu_at_once_where_the_episodes_came_with_the_title():
+    out = _run("seeded")
+    assert (out["asked"], out["more"]) == (0, 1)
+    assert "1 watched" in out["facts"]
+
+
+def test_a_season_partly_here_counts_all_of_its_episodes_in_the_bar():
+    assert "8 episodes" in _run("partlyCount")
+
+
 def test_the_list_holds_every_season_with_how_it_stands_and_specials_last():
     out = _run("list")
     rows = out["rows"]
@@ -156,7 +166,7 @@ def test_before_and_after_lead_to_the_nearest_seasons_that_are_here():
 
 def test_a_refused_press_says_why_over_its_season_and_two_answer_for_themselves():
     out = _run("ask")
-    assert out["offered"] == "Get Season 1"
+    assert out["offered"] == "Get back"
     assert out["busy"] == "true"
     assert out["sent"] == [[1], [15]]
     assert out["fifteen"] == ["None of this season is here yet.", None]
@@ -355,7 +365,10 @@ def test_another_title_starts_afresh_and_hears_nothing_of_the_last_ones_presses(
     out = _run("another")
     assert out["closed"] is True
     assert out["shown"] == "Season 2 of 17"
-    assert out["said"] == ["None of this season is here yet."] * 2
+    assert out["said"] == [
+        "None of this season is here yet.",
+        "Evicted yesterday to make room for Saltmarsh.",
+    ]
 
 
 def test_a_switch_sent_and_read_lets_go_though_another_season_was_shown():

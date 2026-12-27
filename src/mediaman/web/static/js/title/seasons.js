@@ -25,6 +25,7 @@
   var host = null;
   var title = null;     // the title the state below is of
   var current = null;   // the number of the season on show
+  var short_ = null;    // the season the page was too short to bring to the bar, until it is read
   var back = null;      // what was on show of the title that a Back is about to draw
   var refused = {};     // why a press on a season did nothing, by number: { text, again }
   var sending = {};     // presses on their way, by season number or "rest"
@@ -156,6 +157,7 @@
     title = page().ref();
     var was = back && back.ref === title ? back : {};
     current = was.current === undefined ? null : was.current;
+    short_ = null;
     refused = {};
     sending = {};
     find = '';
@@ -197,13 +199,18 @@
       s = first(list);
       current = s.number;
     }
-    paintBar(section, s, list);
     var card = section.querySelector('.card');
     episodes().draw(card.firstChild, s, strip(s));
     card.hidden = !card.firstChild.firstChild || !card.firstChild.firstChild.firstChild;
+    // After the card: the bar counts what the card may just have read.
+    paintBar(section, s, list);
     steps(section.querySelector('.sl-step'), list, s);
     episodes().words(section.querySelector('.sh__about'), s);
     if (listed()) sheet().render();
+    if (short_ === current && episodes().data(current)) {
+      short_ = null;
+      toBar(true);
+    }
     if (had && (!host.contains(document.activeElement) || document.activeElement.closest('[hidden]'))) focus(s.number, after);
   }
 
@@ -232,7 +239,7 @@
     var of = numberedOf(list).length;
     if (many) {
       text(lead.firstChild.firstChild, s.name);
-      text(lead.firstChild.lastChild, s.number && of > 1 ? 'of ' + of : '');
+      text(lead.firstChild.lastChild, s.number && of > 1 ? ' of ' + of : '');
       attr(lead, 'aria-expanded', String(listed()));
     } else text(lead, s.name);
     paintFacts(sh.querySelector('.sh__facts'), s);
@@ -242,7 +249,7 @@
   }
 
   function pickButton() {
-    var b = el('button', 'sa-pick', [el('span', null, [el('span'), ' ', el('i')]), MM.dom.icon('i-chevron-down')],{ type: 'button', 'aria-haspopup': 'dialog', 'aria-expanded': 'false' });
+    var b = el('button', 'sa-pick', [el('span', null, [el('span'), el('i')]), MM.dom.icon('i-chevron-down')],{ type: 'button', 'aria-haspopup': 'dialog', 'aria-expanded': 'false' });
     b.addEventListener('click', function () { openList(b); });
     return b;
   }
@@ -251,7 +258,7 @@
     var data = episodes().data(s.number);
     var said = [];
     if (yearOf(s)) said.push(yearOf(s));
-    var n = (data && data.episode_count) || size(s);
+    var n = size(s) || (data && data.episode_count);
     if (n) said.push(count(n));
     var held = (data && data.episodes) || [];
     var seen = held.filter(function (e) { return e.watched; }).length;
@@ -557,20 +564,24 @@
     redraw();
   }
 
-  /* The page to where the bar just sticks; unless *always*, only back to there. */
+  /* The page to where the bar just sticks; unless *always*, only back to there. Says whether the
+     page is too short to get there. */
   function toBar(always) {
     var scroller = host.closest('.ttl');
     var section = host.querySelector('.tl-seasons');
     if (!scroller || !section || !scroller.scrollTo) return;
     var by = section.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
     if (by < 0 || (always && by > 0)) {
-      scroller.scrollTo({ top: scroller.scrollTop + by, behavior: window.MMWatch.core.reduceMotion() ? 'auto' : 'smooth' });
+      var to = scroller.scrollTop + by;
+      var tooShort = to > scroller.scrollHeight - scroller.clientHeight + 1;
+      scroller.scrollTo({ top: to, behavior: window.MMWatch.core.reduceMotion() ? 'auto' : 'smooth' });
+      return tooShort;
     }
   }
 
   function show(n, always) {
     change(n);
-    toBar(always);
+    short_ = toBar(always) && !episodes().data(n) ? n : null;
     focus(n);
   }
 
