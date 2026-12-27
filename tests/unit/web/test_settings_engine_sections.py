@@ -22,9 +22,11 @@ from tests.helpers.templates import with_app_globals
 
 _TEMPLATES = with_app_globals(Jinja2Templates(directory=str(_TEMPLATE_DIR)))
 _TEMPLATES.env.globals["asset_v"] = lambda path: "v1"
-_ENGINE = ("downloading", "files")
+_ENGINE = ("downloading",)
+_ENGINE_SCRIPTS = ("downloading", "files")
+_ENGINE_BARS = ("downloading", "libraries")
 # The addresses of the sections the two replaced.
-_OLD = ("indexers", "clients", "engine", "profiles", "media")
+_OLD = ("indexers", "clients", "engine", "files", "profiles", "media")
 _NOW = "2026-01-01T00:00:00+00:00"
 
 
@@ -52,7 +54,8 @@ def test_with_the_engine_off_settings_has_no_engine_section_link_or_asset(admin,
     html = admin.get("/settings?pane=1").text
 
     assert not set(_ENGINE) & set(_sections(html))
-    assert "downloading" not in html and "settings/files" not in html
+    assert "settings/downloading" not in html and "settings/files/" not in html
+    assert "data-files" not in html
 
 
 def _known(html: str) -> dict | None:
@@ -223,13 +226,23 @@ def test_with_the_engine_awake_an_admin_gets_each_engine_section_with_its_link_a
     sections = _sections(html)
     assert set(_ENGINE) <= set(sections)
     # Every other section stays, in its place around them.
-    assert sections[:6] == ["overview", "general", "libraries", "cleanup", "downloading", "files"]
-    assert sections[6] == "integrations"
+    assert sections == [
+        "overview",
+        "libraries",
+        "cleanup",
+        "downloading",
+        "email",
+        "ai",
+        "tvs",
+        "users",
+        "connections",
+    ]
     assert not set(_OLD) & set(sections)
     for sec in _ENGINE:
         assert f'href="/?you=settings/{sec}"' in html
-    for name in _ENGINE:
+    for name in _ENGINE_SCRIPTS:
         assert f"/static/js/settings/{name}/core.js?v=v1" in html
+    for name in _ENGINE_BARS:
         assert f'id="setg-{name}-bar"' in html
     assert "/static/css/_settings_downloading.css?v=v1" in html
     assert "/static/js/settings/downloading/summary.js?v=v1" in html
@@ -279,6 +292,9 @@ def test_each_view_without_a_number_has_a_path_and_no_other_address_does(admin, 
         "files/turned",
         "files/paths",
         "files/choose",
+        "libraries/paths",
+        "libraries/choose",
+        "libraries/not-taken",
         "downloading/nzbget",
         "downloading/indexer-new",
         "downloading/library-movie",
@@ -289,12 +305,15 @@ def test_each_view_without_a_number_has_a_path_and_no_other_address_does(admin, 
     for path in (
         "files/nothing",
         "files/library-2",
+        "libraries/library-2",
         "downloading/indexer-2",
         "downloading/new",
         "indexers/new",
     ):
         assert admin.get(f"/settings/{path}").status_code == 404, path
     monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
+    assert admin.get("/settings/libraries").status_code == 200
+    assert admin.get("/settings/libraries/paths").status_code == 404
     assert admin.get("/settings/files/doubts").status_code == 404
     assert admin.get("/settings/downloading/nzbget").status_code == 404
 

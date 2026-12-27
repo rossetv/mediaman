@@ -1,0 +1,29 @@
+/* Settings: the section list in its groups, and the pieces the sections are put together from. */
+
+.stx-group + .stx-group { margin-top: 14px; }
+.stx-group__t { margin: 0 4px 6px; font: 600 calc(13rem / 17)/1.35 var(--font-text); color: var(--t3); }
+
+/* One gap between the cards and lists that follow each other in a section. */
+.setg-pg .setg-card + .yo-group, .setg-pg .yo-group + .setg-card, .setg-pg .dlg-now + .setg-card,
+.setg-pg .dlg-now + .yo-group, .setg-pg .yo-group + .yo-group, .setg-pg .setg-card + .svc-one,
+.setg-pg .svc-one + .setg-card, .setg-pg [data-files] + .setg-block { margin-top: 14px; }
+
+/* A service's card, or a list of them, as one rounded block. */
+.setg-pg .svc-one { margin-bottom: 14px; border-radius: 14px; overflow: hidden; }
+
+/* Beside the list the heading shows; over it, a heading with no line under it takes no room. */
+@media (max-width: 999.98px) { .setg-pg .setg-block-hd:not(:has(.sub)) { margin: 0; } }
+
+/* People, one a line. */
+.ppl { padding: 4px 0; }
+.ppl li { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 7px 0; }
+.ppl li + li { border-top: 1px solid var(--hair); }
+.ppl .dt-glyph { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 50%; font-size: calc(13rem / 17); font-weight: 600; color: var(--accent-text); background: var(--rgba-accent-bg); }
+.ppl div { flex: 1; min-width: 0; font-size: calc(15rem / 17); overflow-wrap: anywhere; }
+.ppl small { display: block; font-size: calc(12.5rem / 17); color: var(--t3); }
+.ppl em { flex: none; font-style: normal; font-size: calc(13rem / 17); color: var(--t2); }
+.ppl em.is-off { color: var(--t3); }
+
+.dlg-last { margin-top: 10px; font-size: calc(13rem / 17); color: var(--t3); }
+.fld-pad { padding: 2px 0 14px; }
+.ico-row .yo-row__sub { overflow-wrap: anywhere; }

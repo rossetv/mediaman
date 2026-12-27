@@ -19,7 +19,7 @@ _ENV = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), auto
 
 
 def _section(settings: dict, picks_people: int = 2) -> str:
-    return _ENV.get_template("settings/_sec_general.html").render(
+    return _ENV.get_template("settings/_sec_ai.html").render(
         settings=settings, timezones=[], ai_people=2, ai_picks_people=picks_people
     )
 

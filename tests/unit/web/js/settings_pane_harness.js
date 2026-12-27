@@ -27,19 +27,23 @@ function fragment() {
   return ['div', { 'data-you-group': 'settings' },
     ['div', { class: 'you-view', 'data-view': 'settings', 'data-title': 'Settings' },
       ['div', { class: 'setg-pg stx', 'data-stx': '' },
-        ['nav', { class: 'stx__nav' }, ['ul', { class: 'stx-list' }, link('overview'), link('general'), link('integrations'), link('users')]],
+        ['nav', { class: 'stx__nav' }, ['ul', { class: 'stx-list' }, link('overview'), link('connections'), link('ai'), link('users')]],
         ['div', { class: 'stx__body' },
           ['section', { class: 'stx-sec', 'data-sec': 'overview', 'data-title': 'Overview' }, ['div', { class: 'setg-block', id: 'setg-overview' }]],
-          ['section', { class: 'stx-sec', 'data-sec': 'general', 'data-title': 'General & Schedule' },
-            ['div', { class: 'setg-block', id: 'setg-general' },
+          ['section', { class: 'stx-sec', 'data-sec': 'connections', 'data-title': 'Connections' },
+            ['div', { class: 'setg-block', id: 'setg-connections' },
               ['input', { id: 'base_url', type: 'text' }],
-              ['p', {}, ['a', { href: '#intg-openai' }, 'OpenAI key']]]],
-          ['section', { class: 'stx-sec', 'data-sec': 'integrations', 'data-title': 'Integrations' },
-            ['div', { class: 'setg-block', id: 'setg-integrations' },
-              ['div', { class: 'intg-card is-collapsed', id: 'intg-openai' },
+              ['p', {}, ['a', { href: '#intg-openai' }, 'OpenAI key']],
+              ['div', { class: 'intg-card is-collapsed', id: 'intg-plex' },
                 ['div', { class: 'intg-card-hd', 'data-intg-toggle': '' },
-                  ['h3', {}, ['button', { class: 'intg-fold', 'aria-expanded': 'false', 'aria-controls': 'intg-body-openai' }, 'OpenAI']]],
-                ['div', { class: 'intg-card-bd', id: 'intg-body-openai' }, ['input', { id: 'openai_model', type: 'text' }]]]]],
+                  ['h3', {}, ['button', { class: 'intg-fold', 'aria-expanded': 'false', 'aria-controls': 'intg-body-plex' }, 'Plex']]],
+                ['div', { class: 'intg-card-bd', id: 'intg-body-plex' }, ['input', { id: 'plex_url', type: 'text' }]]]]],
+          ['section', { class: 'stx-sec', 'data-sec': 'ai', 'data-title': 'AI' },
+            ['div', { class: 'setg-block', id: 'setg-ai' },
+              ['div', { class: 'intg-card is-collapsed', id: 'intg-ai' },
+                ['div', { class: 'intg-card-hd', 'data-intg-toggle': '' },
+                  ['h3', {}, ['button', { class: 'intg-fold', 'aria-expanded': 'false', 'aria-controls': 'intg-body-ai' }, 'OpenAI']]],
+                ['div', { class: 'intg-card-bd', id: 'intg-body-ai' }, ['input', { id: 'openai_model', type: 'text' }]]]]],
           ['section', { class: 'stx-sec', 'data-sec': 'users', 'data-title': 'Users & Access' }, ['div', { class: 'setg-block', id: 'setg-users' }]]]],
       ['div', { class: 'stx-save', id: 'setg-savebar' },
         ['b', { class: 'sb-msg' }, 'Unsaved changes'], ['span', { id: 'save-status' }],
@@ -52,7 +56,7 @@ function pane(opts) {
   doc.readyState = 'complete';
   doc.revealed = [];
   doc.scrolled = [];
-  const p = { doc, gone: [], guards: {}, said: [], shown: 'settings', wide: !!opts.wide, widths: [] };
+  const p = { doc, gone: [], guards: {}, said: [], shown: 'settings', wide: !!opts.wide, widths: [], sent: [] };
   // Watch is the page under the pane: its search box is outside the fragment.
   doc.body.appendChild(build(doc, ['input', { id: 'search-input', type: 'search' }]));
   const location = { pathname: '/', search: '?you=' + (opts.at || 'settings'), hash: '', href: '' };
@@ -69,7 +73,7 @@ function pane(opts) {
     }),
     addEventListener: () => {},
     getComputedStyle: () => ({ getPropertyValue: (k) => (k === '--ease-push' ? 'cubic-bezier(.32, .72, 0, 1)' : '') }),
-    fetch: () => Promise.resolve({ status: 401, ok: false, statusText: 'Unauthorized', json: () => Promise.resolve({}) }),
+    fetch: (url) => { p.sent.push(url); return Promise.resolve({ status: 401, ok: false, statusText: 'Unauthorized', json: () => Promise.resolve({}) }); },
     UIFeedback: { error: (m) => p.said.push(m), toast: () => {}, confirm: () => Promise.resolve(true) },
     MM: {
       you: {
@@ -97,7 +101,7 @@ function pane(opts) {
   // Another part of Watch holding edits of its own, loaded before Settings.
   if (opts.elsewhere) ctx.MM.api.hasUnsavedChanges = () => true;
   doc.body.appendChild(build(doc, fragment()));
-  ['settings/savebar.js', 'settings/toggles.js', 'settings/general.js', 'settings/sections.js'].forEach(load);
+  ['settings/savebar.js', 'settings/toggles.js', 'settings/connections.js', 'settings/sections.js'].forEach(load);
   ctx.MM.settings.rows = { open: (b) => b.classList.add('is-open'), close: (b) => b.classList.remove('is-open') };
   load('settings.js');
   doc.live = true;
@@ -112,9 +116,9 @@ function pane(opts) {
 }
 
 const leaving = (guard) => ({
-  toSection: guard.dirty('settings/general', 'settings/integrations'),
-  toHistory: guard.dirty('settings/integrations', 'history'),
-  closed: guard.dirty('settings/integrations', null),
+  toSection: guard.dirty('settings/connections', 'settings/ai'),
+  toHistory: guard.dirty('settings/ai', 'history'),
+  closed: guard.dirty('settings/ai', null),
 });
 
 const scenarios = {
@@ -123,16 +127,22 @@ const scenarios = {
     const p = pane({ at: 'settings%ZZ', wide: true });
     return { on: p.on() ? p.on().getAttribute('data-sec') : null };
   },
+  // The pane opened on a section, and nothing done in it.
+  async opening() {
+    const p = pane({ at: 'settings/connections' });
+    await settle();
+    return { sent: p.sent, unsaved: p.ctx.MM.api.hasUnsavedChanges() };
+  },
   // Edits held elsewhere on Watch keep a redirect back but are no Settings edits to discard.
   async elsewhereUnsaved() {
-    const p = pane({ at: 'settings/general', elsewhere: true });
+    const p = pane({ at: 'settings/connections', elsewhere: true });
     return { unsaved: p.ctx.MM.api.hasUnsavedChanges(), leaving: leaving(p.guards.settings) };
   },
   // An edit in one section, then a step to another through the list.
   async acrossSections() {
-    const p = pane({ at: 'settings/general' });
+    const p = pane({ at: 'settings/connections' });
     p.type(p.$('base_url'), 'http://new');
-    click(p.doc, p.doc.querySelector('.stx-link[data-sec="integrations"]'));
+    click(p.doc, p.doc.querySelector('.stx-link[data-sec="ai"]'));
     await settle();
     return {
       gone: p.gone,
@@ -154,9 +164,9 @@ const scenarios = {
     };
   },
   // The pane opened at an integration's own address.
-  async openaiAddress() {
-    const p = pane({ at: 'settings/integrations/openai' });
-    const card = p.$('intg-openai');
+  async cardAddress() {
+    const p = pane({ at: 'settings/connections/plex' });
+    const card = p.$('intg-plex');
     return {
       on: p.on() && p.on().getAttribute('data-sec'),
       open: !card.classList.contains('is-collapsed'),
@@ -165,15 +175,15 @@ const scenarios = {
       scrolled: p.doc.scrolled,
     };
   },
-  // The old in-page link to the OpenAI card, pressed in General.
+  // The old in-page link to the OpenAI card, pressed in Connections.
   async openaiLink() {
-    const p = pane({ at: 'settings/general' });
+    const p = pane({ at: 'settings/connections' });
     let prevented = false;
     click(p.doc, p.doc.querySelector('a[href="#intg-openai"]'), {
       preventDefault() { this.defaultPrevented = true; prevented = true; },
     });
     await settle();
-    const card = p.$('intg-openai');
+    const card = p.$('intg-ai');
     return {
       prevented,
       revealed: p.doc.revealed,
@@ -186,7 +196,7 @@ const scenarios = {
   },
   // Up from a section to the list: on a narrow screen the list comes back with the row that led
   // there focused; on a wide one the list never went, and Overview shows beside it.
-  // The weekly email's old address lands on the Users section, where the card now is.
+  // The weekly email's old address lands on Email.
   async oldWeeklyAddress() {
     const p = pane({ at: 'settings/newsletter', wide: false });
     return p.on() && p.on().getAttribute('data-sec');
@@ -194,7 +204,7 @@ const scenarios = {
   async upToList() {
     const out = {};
     for (const wide of [false, true]) {
-      const p = pane({ at: 'settings/integrations', wide });
+      const p = pane({ at: 'settings/ai', wide });
       const inside = p.doc.querySelector('.setg-pg').classList.contains('is-in');
       p.emit('mm:you-shown', { group: 'settings', view: 'settings' });
       const a = p.doc.activeElement;
@@ -212,7 +222,7 @@ const scenarios = {
     const run = (opts) => {
       const p = pane(opts);
       animations.length = 0;
-      click(p.doc, p.doc.querySelector('.stx-link[data-sec="general"]'));
+      click(p.doc, p.doc.querySelector('.stx-link[data-sec="connections"]'));
       const into = animations.splice(0).map((a) => [a.el, a.frames.map((f) => [f.transform, f.opacity]), a.opts.duration, a.opts.easing]);
       p.emit('mm:you-shown', { group: 'settings', view: 'settings' });
       const back = animations.splice(0).map((a) => [a.el, a.frames.map((f) => [f.transform, f.opacity])]);
@@ -226,7 +236,7 @@ const scenarios = {
   },
   // A section open on a narrow screen, then the window widened past the width the list sits beside.
   async widened() {
-    const p = pane({ at: 'settings/integrations' });
+    const p = pane({ at: 'settings/ai' });
     const pg = p.doc.querySelector('.setg-pg');
     const nav = p.doc.querySelector('.stx__nav');
     const state = () => ({
@@ -242,7 +252,7 @@ const scenarios = {
   },
   // An edit, then the pane's own Discard, asked by its guard on the way out.
   async barMarked() {
-    const p = pane({ at: 'settings/general' });
+    const p = pane({ at: 'settings/connections' });
     const bar = p.$('setg-savebar');
     const marks = () => ({ bar: bar.classList.contains('on'), page: p.doc.documentElement.className || '' });
     const before = marks();
@@ -254,16 +264,16 @@ const scenarios = {
   },
   // The page is told while the save bar is on show, so the toasts can stand clear of it.
   async barLifts() {
-    const p = pane({ at: 'settings/general' });
+    const p = pane({ at: 'settings/connections' });
     const lifted = () => p.doc.documentElement.hasAttribute('data-save-bar');
     const out = { before: lifted() };
     p.type(p.$('base_url'), 'http://new');
     out.dirty = lifted();
     p.shown = 'history';
-    p.emit('mm:you-hidden', { group: 'settings', view: 'settings/general' });
+    p.emit('mm:you-hidden', { group: 'settings', view: 'settings/connections' });
     out.away = lifted();
     p.shown = 'settings';
-    p.emit('mm:you-shown', { group: 'settings', view: 'settings/general' });
+    p.emit('mm:you-shown', { group: 'settings', view: 'settings/connections' });
     out.back = lifted();
     p.guards.settings.discard();
     await settle();
@@ -274,7 +284,7 @@ const scenarios = {
   async expired() {
     const out = {};
     for (const edited of [true, false]) {
-      const p = pane({ at: 'settings/general' });
+      const p = pane({ at: 'settings/connections' });
       if (edited) {
         p.type(p.$('base_url'), 'http://new');
         p.ctx.UIFeedback.confirm = () => Promise.resolve(false); // asked to leave, the person stays

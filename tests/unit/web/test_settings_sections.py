@@ -56,11 +56,12 @@ class _Selects(HTMLParser):
 
 
 def _general(client) -> dict[str, list[tuple[str, str, bool]]]:
-    """The choices of the general section, drawn from what the page is given."""
+    """The choices of the sections a setting each is in, drawn from what the page is given."""
     context = client.get("/settings?pane=1").json()
     env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
     parser = _Selects()
-    parser.feed(env.get_template("settings/_sec_general.html").render(**context))
+    for name in ("email", "libraries", "connections"):
+        parser.feed(env.get_template(f"settings/_sec_{name}.html").render(**context))
     return parser.selects
 
 
@@ -71,7 +72,7 @@ def _chosen(options: list[tuple[str, str, bool]]) -> list[tuple[str, str]]:
 def test_the_web_address_says_that_passkeys_belong_to_it(client) -> None:
     context = client.get("/settings?pane=1").json()
     env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
-    page = env.get_template("settings/_sec_general.html").render(**context)
+    page = env.get_template("settings/_sec_connections.html").render(**context)
     assert (
         "Passkeys belong to this address. If it changes, admins need a recovery code to get in,"
         " and a new passkey."
@@ -267,10 +268,13 @@ def test_an_address_with_a_password_in_it_is_refused_for_that(client) -> None:
     assert "password" in message and "secret" not in message
 
 
-def test_integrations_has_no_card_for_an_app_mediaman_does_not_use_nor_for_nzbget(client) -> None:
+def test_there_is_no_card_for_an_app_mediaman_does_not_use_nor_for_nzbget(client) -> None:
     context = client.get("/settings?pane=1").json()
     env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
-    html = env.get_template("settings/_sec_integrations.html").render(**context)
+    html = "".join(
+        env.get_template(f"settings/_sec_{name}.html").render(**context)
+        for name in ("connections", "email", "ai")
+    )
     for gone in ("intg-sonarr", "intg-radarr", "intg-nzbget", "plex_public_url"):
         assert f'id="{gone}"' not in html
     assert 'id="intg-plex"' in html
@@ -292,15 +296,15 @@ def test_what_the_page_no_longer_shows_is_neither_answered_nor_lost(client, conn
 
 def test_the_newsletter_send_panel_offers_cancel_before_send() -> None:
     env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
-    html = env.get_template("settings/_sec_newsletter.html").render()
+    html = env.get_template("settings/_sec_email.html").render(settings={}, timezones=[])
     assert html.index('id="btn-cancel-newsletter"') < html.index('id="btn-confirm-newsletter"')
 
 
-def test_the_weekly_email_is_a_card_of_users_and_has_no_section_of_its_own() -> None:
+def test_the_weekly_email_has_left_users_for_email() -> None:
     env = Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True)
     users = env.get_template("settings/_sec_users.html").render(settings={})
-    assert "Send now" in users and "Guest subscribers" not in users
-    assert users.index('id="user-list"') < users.index('id="setg-newsletter"')
+    assert "Send now" not in users and "Guest subscribers" not in users
+    assert "setg-newsletter" not in users
     pane = (Path(_TEMPLATE_DIR) / "panes" / "_settings.html").read_text()
     assert '("newsletter"' not in pane
 
@@ -434,7 +438,7 @@ def test_the_page_is_given_whether_the_engine_is_on(client, monkeypatch) -> None
     assert client.get("/settings?pane=1").json()["engine_on"] is True
 
 
-@pytest.mark.parametrize("section", ["_sec_integrations.html", "_sec_overview.html"])
+@pytest.mark.parametrize("section", ["_sec_connections.html", "_sec_overview.html"])
 def test_settings_offers_no_docker_connection(section) -> None:
     env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
     html = env.get_template(f"settings/{section}").render(settings={})

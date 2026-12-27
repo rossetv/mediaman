@@ -1809,7 +1809,7 @@ class TestWatchShell:
 
         assert viewer["tmdb_configured"] is True
         assert viewer["settings_tmdb_href"] is None
-        assert owner["settings_tmdb_href"] == "/settings#setg-integrations"
+        assert owner["settings_tmdb_href"] == "/settings/connections/tmdb"
 
     def test_page_data_says_which_kinds_of_title_can_be_downloaded(self, get, conn):
         assert get("/").json()["page_data"]["can_download"] == {"movie": False, "show": False}

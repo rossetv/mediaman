@@ -86,10 +86,10 @@ const scenarios = {
   // The section on show after an old link, and after a step the pane holds back to ask about.
   async sectionSteps() {
     const p = page([
-      ['div', { class: 'stx__body' }, ['section', { class: 'stx-sec', 'data-sec': 'general' }],
+      ['div', { class: 'stx__body' }, ['section', { class: 'stx-sec', 'data-sec': 'connections' }],
         ['section', { class: 'stx-sec', 'data-sec': 'downloading' }]],
       ['a', { id: 'old', href: '#setg-indexers' }],
-      ['a', { id: 'list', class: 'stx-link', 'data-sec': 'general', href: '/?you=settings/general' }],
+      ['a', { id: 'list', class: 'stx-link', 'data-sec': 'connections', href: '/?you=settings/connections' }],
     ], []);
     p.doc.querySelector('.setg-pg').setAttribute('data-stx', '');
     p.ctx.location = { search: '' };

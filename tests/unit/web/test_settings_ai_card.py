@@ -19,9 +19,9 @@ _VOID = {"input", "br", "img", "use", "path", "meta", "link", "hr"}
 
 
 def _card(settings: dict, **context) -> str:
-    html = _ENV.get_template("settings/_sec_integrations.html").render(settings=settings, **context)
+    html = _ENV.get_template("settings/_ai_card.html").render(settings=settings, **context)
     start = html.index('<div class="intg-card is-collapsed" id="intg-ai">')
-    return html[start : html.index('id="intg-tmdb"', start)]
+    return html[start:]
 
 
 class _Spec(HTMLParser):
@@ -142,7 +142,7 @@ def test_search_as_usual_is_priced_for_the_active_people_and_at_most_for_everyon
 
 def test_the_card_offers_no_shared_picks_and_no_web_search() -> None:
     env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
-    html = env.get_template("settings/_sec_integrations.html").render(settings={})
+    html = env.get_template("settings/_ai_card.html").render(settings={})
     ai = html.split('id="intg-ai"')[1].split('id="intg-tmdb"')[0]
     assert 'id="intg-ai' in html and "ai2-more" in ai
     for gone in (
@@ -155,7 +155,7 @@ def test_the_card_offers_no_shared_picks_and_no_web_search() -> None:
 
 
 def test_the_ai_switch_and_its_numbers_speak_only_of_each_persons_own_picks() -> None:
-    general = _ENV.get_template("settings/_sec_general.html").render(
+    general = _ENV.get_template("settings/_sec_ai.html").render(
         settings={}, timezones=[], ai_people=2, ai_picks_people=2
     )
     for gone in ("for everyone", "New and popular", "new and popular", "both kinds"):

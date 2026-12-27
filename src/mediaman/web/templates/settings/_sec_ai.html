@@ -1,4 +1,4 @@
-{# General & Schedule — web address, the weekly email's day and time, library sync, AI toggle. #}
+{# AI — the switch and the picks’ and search’s numbers, then the card of the provider that answers. #}
 {% import "_components.html" as c %}
 
 {# One number of the AI features card: its words, and a stepper − value + with its unit in words,
@@ -26,81 +26,7 @@
   </div>
 {%- endmacro %}
 
-{% call c.setg_block("setg-general", "General & Schedule", "Web address, the weekly email, sync, and AI recommendations") %}
-
-  {% call c.setg_card(title="Application", sub="Where the links in mediaman’s emails lead.") %}
-    {% call c.setg_row("Web address", "Used to build the links back to mediaman in the weekly email. Must be reachable from outside your LAN. Passkeys belong to this address. If it changes, admins need a recovery code to get in, and a new passkey.") %}
-      <input class="inp inp--fluid" type="text" id="base_url" size="36" aria-label="Web address"
-             value="{{ settings.get('base_url', '') }}"
-             placeholder="https://mediaman.example.com">
-    {% endcall %}
-  {% endcall %}
-
-  {% call c.setg_card(title="Weekly email", sub="When the weekly email goes out. New picks are made just before it.") %}
-    {% call c.setg_row("Day") %}
-      {% set days = {'mon':'Monday','tue':'Tuesday','wed':'Wednesday','thu':'Thursday','fri':'Friday','sat':'Saturday','sun':'Sunday'} %}
-      {% set scan_day = settings.get('scan_day', 'mon')|string|lower|replace(' ', '') %}
-      <select class="inp {{ 'inp--sm' if scan_day in days else 'inp--md' }}" id="scan_day" aria-label="Weekly email day">
-        {# The API also takes several days, which no choice below holds. #}
-        {% if scan_day not in days %}
-        {% set names = [] %}
-        {% for day in scan_day.split(',') %}{% set _ = names.append(days[day][:3] if day in days else day) %}{% endfor %}
-        <option value="{{ scan_day }}" selected>{{ names|join(', ') }}</option>
-        {% endif %}
-        {% for day, name in days.items() %}
-        <option value="{{ day }}"
-          {% if scan_day == day %}selected{% endif %}>
-          {{ name }}
-        </option>
-        {% endfor %}
-      </select>
-    {% endcall %}
-    {% call c.setg_row("Time", "Local time in the timezone below.") %}
-      <input class="inp inp--sm" type="time" id="scan_time" aria-label="Weekly email time" required
-             value="{{ settings.get('scan_time', '09:00') }}">
-    {% endcall %}
-    {% call c.setg_row("Timezone", "Used for schedule display and “days ago” math.") %}
-      <select class="inp inp--md" id="scan_timezone" aria-label="Timezone">
-        {% set scan_zone = settings.get('scan_timezone', 'UTC') %}
-        <option value="UTC"{% if scan_zone == 'UTC' %} selected{% endif %}>UTC</option>
-        {% if scan_zone != 'UTC' and scan_zone not in timezones %}
-        <option value="{{ scan_zone }}" selected>{{ scan_zone }}</option>
-        {% endif %}
-        {% for tz in timezones %}
-        <option value="{{ tz }}"{% if scan_zone == tz %} selected{% endif %}>{{ tz }}</option>
-        {% endfor %}
-      </select>
-    {% endcall %}
-  {% endcall %}
-
-  {% set sync_actions %}
-    <button type="button" class="btn-test" id="btn-sync-library">Sync now</button>
-  {% endset %}
-  {% call c.setg_card(title="Library sync",
-                         sub="Keeps mediaman’s copy of your Plex library and of what was watched up to date. Never deletes anything.",
-                         header_actions=sync_actions) %}
-    {% call c.setg_row("Sync interval", "Syncs media items and watch history. Lower = more current, but more load on Plex.") %}
-      {% set intervals = {
-        '1': 'Every minute', '2': 'Every 2 minutes', '5': 'Every 5 minutes',
-        '10': 'Every 10 minutes', '15': 'Every 15 minutes',
-        '30': 'Every 30 minutes', '60': 'Every hour',
-        '120': 'Every 2 hours', '0': 'Disabled',
-      } %}
-      {% set interval = settings.get('library_sync_interval', '30')|string %}
-      <select class="inp inp--md" id="library_sync_interval" aria-label="Sync interval">
-        {% if interval not in intervals %}
-        <option value="{{ interval }}" selected>Every {{ interval }} minutes</option>
-        {% endif %}
-        {% for val, label in intervals.items() %}
-        <option value="{{ val }}"
-          {% if interval == val %}selected{% endif %}>
-          {{ label }}
-        </option>
-        {% endfor %}
-      </select>
-    {% endcall %}
-  {% endcall %}
-
+{% call c.setg_block("setg-ai", "AI", "Picks for each person, and answers in search.") %}
   {% call c.setg_card(title="AI features", sub="AI recommendations in the weekly email and on Watch, and answers in search.") %}
     {% set sugg_on = settings.get('suggestions_enabled', True) not in (False, 'false', 'False', 0, '0') %}
     {% set ai_name = ai_provider_name or 'OpenAI' %}
@@ -204,5 +130,9 @@
       <p class="aio-cost"><span id="aio-cost" aria-live="polite"></span> <a href="#intg-ai">Models and limits</a></p>
     </div>
   {% endcall %}
+
+  <div class="svc-one">
+    {% include "settings/_ai_card.html" %}
+  </div>
 
 {% endcall %}

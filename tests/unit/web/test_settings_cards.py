@@ -43,7 +43,11 @@ def _integrations() -> str:
     env = with_app_globals(
         jinja2.Environment(loader=jinja2.FileSystemLoader(WEB / "templates"), autoescape=True)
     )
-    return env.get_template("settings/_sec_integrations.html").render(settings={})
+    given = {"settings": {}, "timezones": []}
+    return "".join(
+        env.get_template(f"settings/{name}.html").render(**given)
+        for name in ("_sec_connections", "_sec_email", "_ai_card")
+    )
 
 
 class _Tree(HTMLParser):
@@ -116,7 +120,7 @@ def test_sync_now_with_nothing_synced_says_so_and_where_to_choose_libraries() ->
     assert out["shown"] == "0 synced"
     (kind, words), *_ = out["said"]
     assert kind != "success"
-    assert "Nothing synced" in words and "Libraries & Paths" in words
+    assert "Nothing synced" in words and "under Libraries, then save" in words
 
 
 @pytest.mark.parametrize(("synced", "start"), [(10, "Synced 10 items"), (0, "Nothing synced")])
@@ -173,6 +177,8 @@ def test_the_server_has_no_card_since_its_size_comes_from_docker() -> None:
 SERVICES = ["plex", "email", "ai", "tmdb", "omdb"]
 # Email wears its provider's mark: Mailgun's, while no other provider has been chosen.
 MARKS = {"email": "mailgun"}
+# What each line of the section list says while nothing is wrong, as the harness serves it.
+IDLE = {"email": "Weekly email", "ai": "Picks", "connections": "Web address"}
 
 
 def _logos() -> set[str]:
@@ -256,7 +262,7 @@ def test_the_email_card_shows_the_fields_and_mark_of_its_provider(saved, shown, 
     env = with_app_globals(
         jinja2.Environment(loader=jinja2.FileSystemLoader(WEB / "templates"), autoescape=True)
     )
-    html = env.get_template("settings/_sec_integrations.html").render(settings=saved)
+    html = env.get_template("settings/_sec_email.html").render(settings=saved, timezones=[])
     rows = re.findall(
         r'<div class="fld-row[^"]*"\s+data-shown-by="mail_provider"\s+data-shown-for="(\w+)"( hidden)?',
         html,
@@ -265,8 +271,7 @@ def test_the_email_card_shows_the_fields_and_mark_of_its_provider(saved, shown, 
     assert {p for p, _ in rows} == {"mailgun", "ses", "smtp"}
     assert re.search(rf'<input type="hidden" id="mail_provider" value="{shown}"', html)
     card = html[html.index('id="intg-email"') :]
-    cards = card[: card.index('id="intg-ai"')]
-    assert re.findall(r'data-prov="(\w+)"[^>]*\s+aria-checked="true"', cards) == [shown]
+    assert re.findall(r'data-prov="(\w+)"[^>]*\s+aria-checked="true"', card) == [shown]
     assert card.index(f'href="#logo-{mark}"') < card.index("intg-card-bd")
 
 
@@ -310,7 +315,7 @@ def _plain(out: dict) -> dict:
     return {
         **out,
         "summary": out["summary"].replace("\u00a0", " "),
-        "list": out["list"].replace("\u00a0", " "),
+        "list": {sec: line.replace("\u00a0", " ") for sec, line in out["list"].items()},
     }
 
 
@@ -373,15 +378,15 @@ def test_several_problems_are_counted_apart_from_what_is_not_set_up() -> None:
     # A narrow line breaks between its parts and never inside one.
     tones = {**dict.fromkeys(SERVICES, "ok"), "plex": "err", "tmdb": "off"}
     raw = _cards("overview", json.dumps({"tones": tones}))
-    assert raw["list"] == (
-        "Plex\u00a0not\u00a0answering ·\u00a03\u00a0connected ·\u00a01\u00a0not\u00a0set\u00a0up"
+    assert raw["list"]["connections"] == (
+        "Plex\u00a0not\u00a0answering ·\u00a01\u00a0connected ·\u00a01\u00a0not\u00a0set\u00a0up"
     )
 
 
 def test_the_list_keeps_its_words_when_nothing_is_set_up_at_all() -> None:
     out = _overview(dict.fromkeys(SERVICES, "off"))
     assert len(out["tiles"]) == 5
-    assert out["list"] == "Plex, email, AI"
+    assert out["list"] == IDLE
 
 
 def test_ai_is_set_up_only_once_the_chosen_provider_has_a_key() -> None:
@@ -392,16 +397,20 @@ def test_ai_is_set_up_only_once_the_chosen_provider_has_a_key() -> None:
 
 
 @pytest.mark.parametrize(
-    "tones",
+    ("tones", "said"),
     [
-        {**dict.fromkeys(SERVICES, "ok"), "email": "off", "tmdb": "off"},
-        {**dict.fromkeys(SERVICES, "ok"), "tmdb": "err"},
-        {**dict.fromkeys(SERVICES, "ok"), "plex": "err", "tmdb": "warn", "email": "off"},
+        ({"email": "off", "tmdb": "off"}, {"email": "Not set up"}),
+        ({"tmdb": "err"}, {"connections": "TMDB not answering · 2 of 3 connected"}),
+        ({"ai": "refused"}, {"ai": "Key refused"}),
+        (
+            {"plex": "err", "tmdb": "warn", "email": "off"},
+            {"connections": "2 services need attention · 1 of 3 connected", "email": "Not set up"},
+        ),
     ],
 )
-def test_the_section_list_tells_a_problem_in_the_overview_s_words(tones) -> None:
-    out = _overview(tones)
-    assert out["list"] == out["summary"]
+def test_each_line_of_the_section_list_tells_only_its_own_services_problems(tones, said) -> None:
+    out = _overview({**dict.fromkeys(SERVICES, "ok"), **tones})
+    assert out["list"] == {**IDLE, **said}
 
 
 def test_a_test_buttons_name_follows_its_words() -> None:
@@ -553,19 +562,19 @@ def test_a_service_tile_on_the_overview_lifts_under_the_pointer_but_not_with_red
 def test_the_list_s_row_changes_once_when_every_service_has_answered() -> None:
     seen = _cards("oneChange")
     lines = [line for line, _ in seen]
-    said = "2 services need attention · 3 of 5 connected"
+    said = "2 services need attention · 1 of 3 connected"
 
-    assert lines == ["Plex, email, AI"] * 4 + [said, said]
+    assert lines == [IDLE["connections"]] * 4 + [said, said]
     # Its spoken name counts the failures meanwhile.
-    assert seen[0][1] == "Integrations, 1 service is not answering"
-    assert seen[4][1] == f"Integrations, {said}"
+    assert seen[0][1] == "Connections, 1 service is not answering"
+    assert seen[4][1] == f"Connections, {said}"
 
 
-def test_the_list_counts_only_the_services_the_integrations_page_lists() -> None:
+def test_the_list_counts_only_the_services_of_its_own_section() -> None:
     tones = {**dict.fromkeys(SERVICES, "ok"), "tmdb": "err"}
     line = _cards("besideDownloading", json.dumps(tones)).replace("\u00a0", " ")
 
-    assert line == "TMDB not answering · 4 of 5 connected"
+    assert line == "TMDB not answering · 2 of 3 connected"
 
 
 @pytest.mark.parametrize(
@@ -577,4 +586,4 @@ def test_the_list_counts_only_the_services_the_integrations_page_lists() -> None
     ],
 )
 def test_the_list_keeps_its_own_words_while_nothing_is_wrong(tones) -> None:
-    assert _overview(tones)["list"] == "Plex, email, AI"
+    assert _overview(tones)["list"] == IDLE

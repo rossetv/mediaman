@@ -3492,7 +3492,7 @@ const scenarios = {
     const h = build();
     h.load('settings/integrations.js');
     const item = h.add('a', { className: 'stx-link' });
-    item.setAttribute('data-sec', 'integrations');
+    item.setAttribute('data-sec', 'connections');
     const pill = (svc) => { const p = h.add('span', { className: 'conn' }); p.setAttribute('data-conn', svc); return p; };
     pill('plex'); pill('tmdb');
     h.ctx.MM.api = { poll: (fn) => fn, post: (u) => Promise.reject(u.includes('/plex') ? { status: 429 } : { status: 502, error: 'x' }), messageOf: () => 'Connection failed' };
@@ -3504,15 +3504,15 @@ const scenarios = {
     return { plex: h.doc.querySelector('[data-conn="plex"]').className, badge: badge ? badge.textContent : null };
   },
 
-  // The list's Integrations line once the checks have answered: Plex down, or Plex up, and OMDb not set up.
+  // The list's Connections line once the checks have answered: Plex down, or Plex up, and OMDb not set up.
   async listLine() {
     const out = {};
     for (const plex of ['down', 'up']) {
       const h = build();
       h.load('settings/integrations.js');
       const item = h.add('a', { className: 'stx-link' });
-      item.setAttribute('data-sec', 'integrations');
-      const line = h.add('span', { className: 'stx-link__sub', textContent: 'Plex, email, AI' }, item);
+      item.setAttribute('data-sec', 'connections');
+      const line = h.add('span', { className: 'stx-link__sub', textContent: 'Web address' }, item);
       ['plex', 'tmdb', 'omdb'].forEach((svc) => h.add('span', { className: 'conn untested' }).setAttribute('data-conn', svc));
       h.ctx.MM.api = { poll: (fn) => fn, post: (u) => (plex === 'down' && u.includes('/plex') ? Promise.reject({ status: 502 }) : Promise.resolve({})), messageOf: () => 'x' };
       ['plex_url', 'plex_token', 'tmdb_read_token'].forEach((id) => h.add('input', { id, value: 'v' }));
@@ -3596,8 +3596,8 @@ const scenarios = {
     const h = build();
     h.load('settings/integrations.js');
     const item = h.add('a', { className: 'stx-link' });
-    item.setAttribute('data-sec', 'integrations');
-    const line = h.add('span', { className: 'stx-link__sub', textContent: 'Plex, email, AI' }, item);
+    item.setAttribute('data-sec', 'connections');
+    const line = h.add('span', { className: 'stx-link__sub', textContent: 'Web address' }, item);
     const pills = {};
     ['plex', 'tmdb', 'ai'].forEach((svc) => {
       const pill = h.add('span', { className: 'conn untested' });
@@ -3630,7 +3630,7 @@ const scenarios = {
     const h = build();
     h.load('settings/integrations.js');
     const item = h.add('a', { className: 'stx-link' });
-    item.setAttribute('data-sec', 'integrations');
+    item.setAttribute('data-sec', 'connections');
     const pill = h.add('span', { className: 'conn' });
     pill.setAttribute('data-conn', 'plex');
     const lbl = h.add('span', {}, pill);
