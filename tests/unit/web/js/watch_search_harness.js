@@ -4875,6 +4875,77 @@ scenarios.sheetNoRecent = async () => {
   return { kept: await read({ recent: [] }), off: await read({ recent: [], records: false }) };
 };
 
+// The arrows stand on the best match's first button while it still loads; the preview comes.
+scenarios.pickedWhileLoading = async () => {
+  const p = withAsking(await ready(VIEWER_WITH_TMDB));
+  await found(p, [libFilm(1), libFilm(2)], [TM]);
+  p.key('ArrowDown');
+  const stands = () => {
+    const first = p.doc.querySelector('.results-top__actions').children[0];
+    return [first.textContent, p.input.getAttribute('aria-activedescendant') === first.id, first.classList.contains('is-picked')];
+  };
+  const out = { waiting: stands() };
+  await p.answer('/api/watch/preview/movie-1', { stand: { mode: 'play', text: 'Play', href: '/watch/play/1' } });
+  out.answered = stands();
+  p.doc.querySelector('[data-value="movie"]').click();
+  await settle();
+  out.redrawn = stands();
+  let pressed = 0;
+  p.doc.querySelector('.results-top__actions').children[0].addEventListener('click', () => { pressed++; });
+  p.key('Enter');
+  out.pressed = pressed;
+  return out;
+};
+
+// Up from the field goes to the last thing on the page.
+scenarios.lastStop = async () => {
+  const p = withAsking(await asking());
+  await found(p, [libFilm(1), libFilm(2)], [TM]);
+  p.key('ArrowUp');
+  const on = p.$(p.input.getAttribute('aria-activedescendant'));
+  return [on.getAttribute('data-q'), on.classList.contains('results-ask')];
+};
+
+// Movies asks for its own pages first; All then gets a page it holds already.
+scenarios.pageOfHeld = async () => {
+  const p = withAsking(await ready(VIEWER_WITH_TMDB));
+  const films = (from) => Array.from({ length: 60 }, (_, i) => libFilm(from + i));
+  await found(p, films(1), [], { movie: 120, show: 60 });
+  p.doc.querySelector('[data-value="movie"]').click();
+  await settle();
+  await p.answer('type=movie', { items: films(61) });
+  p.doc.querySelector('[data-value="all"]').click();
+  await settle();
+  p.doc.querySelector('.results-group__all').click();
+  await settle();
+  const pages = () => p.calls.filter((c) => c.url.includes('offset=') && !c.url.includes('type=')).map((c) => Number(/offset=(\d+)/.exec(c.url)[1]));
+  await p.answer('offset=60', { items: films(61) });
+  const onward = pages();
+  await p.answer('offset=120', { items: [] });
+  return { onward, asked: pages() };
+};
+
+// The words change while the best match's preview is on its way, and it fails.
+scenarios.previewLostLate = async () => {
+  const p = withAsking(await ready(VIEWER_WITH_TMDB));
+  await found(p, [libFilm(1)], []);
+  await p.search('orchards');
+  await p.answer('/api/watch/search?', { items: [libFilm(1)] });
+  await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
+  p.calls.filter((c) => c.url.startsWith('/api/watch/preview/')).forEach((c) => c.reject({ status: 502 }));
+  await settle();
+  return { asked: previewsOf(p).length, buttons: panelOf(p).buttons.map((b) => b[2]) };
+};
+
+// The answer's place under a category's pill.
+scenarios.askUnderPills = async () => {
+  const p = withAsking(await asking());
+  await p.search('thriller films');
+  await p.answer('/api/watch/search?', { items: [libFilm(1)] });
+  await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
+  return p.doc.querySelector('.results-page--results').children.map((n) => n.className.split(' ')[0]).filter((c) => c !== 'results-ghosts').slice(0, 5);
+};
+
 const name = process.argv[2];
 if (!scenarios[name]) { console.error('unknown scenario ' + name); process.exit(2); }
 scenarios[name]().then((out) => console.log(JSON.stringify(out)), (err) => { console.error(err.stack); process.exit(1); });

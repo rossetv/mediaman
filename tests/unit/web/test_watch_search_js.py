@@ -2321,3 +2321,35 @@ def test_recent_says_what_will_show_there_only_where_searches_are_kept() -> None
     out = _run("sheetNoRecent")
     assert out["kept"] == ["RecentWhat you search for shows here.", 2]
     assert out["off"] == [None, 1]
+
+
+def test_a_button_picked_while_it_loads_stays_picked_and_return_presses_it() -> None:
+    out = _run("pickedWhileLoading")
+    assert out["waiting"] == ["Play", True, True]
+    assert out["answered"] == ["Play", True, True]
+    assert out["redrawn"] == ["Play", True, True]
+    assert out["pressed"] == 1
+
+
+def test_the_arrows_reach_the_offer_to_ask_ai_after_the_groups() -> None:
+    assert _run("lastStop") == ["orchard", True]
+
+
+def test_all_goes_on_past_a_page_of_titles_another_filter_already_had() -> None:
+    out = _run("pageOfHeld")
+    assert out["onward"] == [60, 120]
+    assert out["asked"] == [60, 120]
+
+
+def test_a_preview_that_fails_after_the_words_changed_leaves_no_button_loading() -> None:
+    assert _run("previewLostLate") == {"asked": 1, "buttons": ["Details"]}
+
+
+def test_the_ai_answer_stands_under_the_filter_and_the_category_pills() -> None:
+    assert _run("askUnderPills") == [
+        "results-filter",
+        "watch-suggestions",
+        "ask",
+        "ordinary",
+        "results-lead",
+    ]

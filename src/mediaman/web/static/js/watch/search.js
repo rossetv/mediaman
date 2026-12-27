@@ -1398,7 +1398,9 @@
 
     /* *change* makes what is asked taller or shorter: what stands below glides after it. */
     function around(change, nodes) {
-      var move = flip(heldPage().concat(nodes || []));
+      // Within the results, what follows the answer's place moves as its height does.
+      var under = asking && live && live.kind === 'results' && live.node.contains(asking.host) ? [live.lead, live.dl, live.body, live.askHost] : [];
+      var move = flip(heldPage().concat(under, nodes || []));
       change();
       quietWhileAsked();
       move();
@@ -1453,13 +1455,13 @@
     }
 
     /* The AI's answer and the line over the titles that only have the words stand in that order
-       over those titles, under the best match where it is the title the words name in full, or
-       over what stands in the results' place. */
+       over those titles: under the filter and the pills, under the best match too where it is the
+       title the words name in full, or over what stands in the results' place. */
     function placeAsk() {
       if (!asking) return;
       var main = live && live.kind === 'results' ? live : null;
       var parent = main ? main.node : results;
-      var at = main ? (main.named ? main.dl : main.filterHost) : (live && live.node.parentNode === results ? live.node : null);
+      var at = main ? (main.named ? main.dl : main.lead) : (live && live.node.parentNode === results ? live.node : null);
       [ordinary, asking.host].forEach(function (n) {
         if (n.parentNode !== parent || n.nextSibling !== at) parent.insertBefore(n, at);
         at = n;
@@ -2070,6 +2072,7 @@
       var box = panel.querySelector('.results-top__actions');
       var had = document.activeElement && box.contains(document.activeElement)
         ? core.toArray(box.children).indexOf(document.activeElement) : -1;
+      var stood = picked ? core.toArray(box.children).indexOf(picked) : -1;
       var ref = panel.lead.item.ref;
       var d = previews.get(ref);
       var first = null;
@@ -2079,6 +2082,15 @@
       if (first) box.appendChild(first);
       box.appendChild(detailsLink(panel.lead));
       if (had > -1) (box.children[had] || box.lastElementChild).focus({ preventScroll: true });
+      if (stood > -1) pickAgain(box, stood);
+    }
+
+    /* The arrows stood on a button that was drawn anew: they stand on the one now in its place,
+       under the same id, and the page is not scrolled to it. */
+    function pickAgain(box, at) {
+      var node = box.children[at] || box.lastElementChild;
+      node.id = picked.id;
+      pick(node, true);
     }
 
     function repaintPanel(ref) {
@@ -2102,6 +2114,8 @@
       }, function () {
         previewing.delete(ref);
         c.noPreview.add(ref);
+        // The words may have changed meanwhile, over the same best match.
+        if (current) current.noPreview.add(ref);
         repaintPanel(ref);
       });
     }
@@ -2155,12 +2169,16 @@
         : loading ? 'skel' : '';
       if (live.top.getAttribute('data-lead') !== key) {
         var had = !!document.activeElement && live.top.contains(document.activeElement);
+        var was = live.panel;
+        var stood = picked && was && item && was.lead.item.ref === item.ref
+          ? core.toArray(was.querySelector('.results-top__actions').children).indexOf(picked) : -1;
         live.top.setAttribute('data-lead', key);
         live.top.textContent = '';
         live.panel = null;
         if (lead) live.panel = live.top.appendChild(buildPanel(lead));
         else if (loading) live.top.appendChild(el('span', 'skel results-top__skel')).setAttribute('aria-hidden', 'true');
         if (had && live.panel) live.panel.querySelector('.results-top__details').focus({ preventScroll: true });
+        if (stood > -1) pickAgain(live.panel.querySelector('.results-top__actions'), stood);
       } else if (live.panel) {
         live.panel.lead = lead;
         drawFacts(live.panel);
@@ -2372,7 +2390,9 @@
         if (current !== c) return;
         var seen = new Set(c.lib.items.map(keyOf));
         var fresh = (reply.items || []).filter(function (i) { return !seen.has(keyOf(i)); });
-        if (!fresh.length) c.done.add(type || 'all');
+        // A type is paged by what is held of it, so a page of nothing new would be asked for again.
+        // All is paged by what was answered, which goes on past what another type already brought.
+        if (!(type ? fresh : reply.items || []).length) c.done.add(type || 'all');
         c.lib.items = c.lib.items.concat(fresh);
         if (!type) c.lib.paged += (reply.items || []).length;
         paint(c);
@@ -2445,7 +2465,9 @@
       var groups = [live.groups.lib, live.groups.tmdb].filter(Boolean);
       [live.pills, live.dl, live.extra].concat(groups.map(function (G) { return G.scroller; }),
         groups.map(function (G) { return G.grid; })).forEach(note);
-      var below = flip(groups.reduce(function (all, G) { return all.concat(G.head, G.fail); }, [live.askHost])
+      // The answer's place stands under the filter and the pills, so it glides when they come or go.
+      var answer = askShown() ? [ordinary, asking.host, live.lead] : [];
+      var below = flip(groups.reduce(function (all, G) { return all.concat(G.head, G.fail); }, [live.askHost].concat(answer))
         .filter(function (n) { return n && n.firstChild; }));
       drawFilter(counts);
 
@@ -2549,7 +2571,7 @@
     }
 
     /* What the arrow keys go through: the pills, the best match's buttons, the people, what is
-       downloading and the cards, with the AI's picks among them. */
+       downloading, the cards and the offer to ask AI, with the AI's picks among them. */
     function stops() {
       if (sheetOn) return options();
       var all = options();
@@ -2563,7 +2585,8 @@
       }
       if (live && live.kind === 'results') {
         all = all.concat(core.toArray(live.dl.querySelectorAll('.results-dl')),
-          core.toArray(live.body.querySelectorAll('.results-grid .watch-card__link')));
+          core.toArray(live.body.querySelectorAll('.results-grid .watch-card__link')),
+          core.toArray(live.askHost.querySelectorAll('.results-ask')));
       }
       return all.filter(shows);
     }
@@ -2582,7 +2605,7 @@
       input.setAttribute('aria-controls', open && !sheetOn ? 'watch-suggestions' : 'watch-sheet');
     }
 
-    function pick(node) {
+    function pick(node, still) {
       if (picked && picked !== node) {
         picked.classList.remove('is-picked');
         picked.setAttribute('aria-selected', 'false');
@@ -2593,7 +2616,7 @@
       node.classList.add('is-picked');
       node.setAttribute('aria-selected', 'true');
       input.setAttribute('aria-activedescendant', node.id);
-      node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      if (!still) node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
 
     /* The option beside *from* that way, nearest first; *reach*: how far to the side Up and Down go. */
