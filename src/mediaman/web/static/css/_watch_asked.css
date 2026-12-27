@@ -94,6 +94,8 @@
 
 /* The row's place while it loads: as tall as its cards, with their line of scores where they
    have one. */
+/* The room a row keeps for a two-line title would hold the place taller than the row that comes. */
+.asked-skel .watch-row--skel .watch-row__scroll { min-height: 0; }
 .asked-skel .watch-row__scroll > .watch-card--skel { padding-bottom: 27.4px; }
 .asked-skel.is-scored .watch-row__scroll > .watch-card--skel { padding-bottom: calc(27.4px + 1rem + 3px); }
 .asked-skel .watch-row__title-skel { font-size: calc(19rem / 17); line-height: 1.1; height: 1lh; }
