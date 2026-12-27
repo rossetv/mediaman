@@ -163,7 +163,8 @@ def test_a_disk_that_is_away_is_named_in_downloadings_own_words():
 
 
 def test_the_keyboard_is_on_a_row_once_what_was_opened_has_done_its_work():
-    assert _out()["done"] == {"onRow": True, "gone": True, "kept": True}
+    last = {"rows": 0, "onCard": True, "can": "-1"}
+    assert _out()["done"] == {"onRow": True, "gone": True, "kept": True, "last": last}
 
 
 def test_coming_back_to_the_setup_list_has_nzbget_read_anew():

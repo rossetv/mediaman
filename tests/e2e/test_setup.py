@@ -261,7 +261,7 @@ def test_an_indexer_added_on_the_overview_is_told_as_working(browser, tmp_path) 
         ).to_be_focused()
 
 
-def test_a_row_mended_on_the_overview_moves_down_and_keeps_the_keyboard(browser, tmp_path) -> None:
+def test_a_row_mended_on_the_overview_goes_and_keeps_the_keyboard(browser, tmp_path) -> None:
     down = {"code": "nzbget_down", "level": "stop", "about": "nzbget", "text": "Away."}
     for app, page, _ in _overview(browser, tmp_path):
         mended: list[bool] = []
@@ -285,9 +285,10 @@ def test_a_row_mended_on_the_overview_moves_down_and_keeps_the_keyboard(browser,
 
         _press(page, '[data-card="left"] #fs-row-nzbget [data-go="checking"]')
 
-        page.wait_for_selector(
-            '[data-card="on"] [aria-controls="fs-row-nzbget"]:focus', timeout=20000
-        )
+        expect(page.locator("#fs-row-nzbget")).to_have_count(0, timeout=20000)
+        expect(
+            page.locator("[data-ov-setup] [data-card] .fs-item__hd:visible").first
+        ).to_be_focused()
         page.unroute_all(behavior="ignoreErrors")
 
 

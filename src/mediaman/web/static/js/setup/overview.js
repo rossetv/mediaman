@@ -327,6 +327,8 @@
       /* A row moved to another card lets go of the keyboard, and one that went takes it along. */
       if (held) {
         var back = box.contains(at) ? at : box.querySelector('[data-card]:not([hidden]) button.fs-item__hd');
+        /* With no row left, the card over the list: it stays while what it holds is drawn anew. */
+        if (!back && (back = document.getElementById('ov-now'))) back.setAttribute('tabindex', '-1');
         if (back) back.focus({ preventScroll: true });
       }
       /* What downloading says leaves out what the answer says. */

@@ -164,7 +164,27 @@ async function done() {
   t.q('#fs-row-address [name="url"]').focus();
   await t.submit('address');
   const at = t.doc.activeElement;
-  return { onRow, gone: !t.row('address'), kept: t.root.contains(at) && at.className === 'fs-item__hd' };
+  const kept = t.root.contains(at) && at.className === 'fs-item__hd';
+  return { onRow, gone: !t.row('address'), kept, last: await lastRow() };
+}
+
+/* With no row left, the keyboard goes to the card over the list. */
+async function lastRow() {
+  const t = await open({ email: 'mediaman@home.example', progress: { missing: ['indexer'] } }, { nzbget: { id: 1 }, indexers: [], problems: [] });
+  const card = t.doc.createElement('div');
+  card.setAttribute('id', 'ov-now');
+  t.doc.body.appendChild(card);
+  await t.emit('settings/overview/address');
+  t.q('#fs-row-address [name="url"]').value = 'http://mediaman.example';
+  t.q('#fs-row-address [name="url"]').focus();
+  await t.submit('address');
+  await t.press(t.row('indexer'));
+  t.row('indexer').focus();
+  t.server.state = { ...t.server.state, progress: { missing: [] } };
+  t.server.downloading = nzbget([]);
+  t.bodies.indexer.done();
+  await t.settle();
+  return { rows: t.root.querySelectorAll('button.fs-item__hd').length, onCard: t.doc.activeElement === card, can: card.getAttribute('tabindex') };
 }
 
 async function unfinished() {
