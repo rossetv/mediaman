@@ -376,13 +376,7 @@
     function listed(payload) { return number(cardsOf(payload.items)); }
     function ordered(cards, sort) {
       if (sort === 'az') return watch.expand.byTitle(cards);
-      var at = -1;
-      // A card put back from the row has no number: it stays after the one it follows.
-      var newest = cards.map(function (c) {
-        var n = c.getAttribute('data-order');
-        at = n === null ? at + 0.5 : Number(n);
-        return { card: c, at: at };
-      }).sort(function (a, b) { return a.at - b.at; }).map(function (x) { return x.card; });
+      var newest = cards.slice().sort(function (a, b) { return a.getAttribute('data-order') - b.getAttribute('data-order'); });
       return sort === 'best' ? byFit(newest) : newest;
     }
     /* Best for you: by the rank the server gives each pick, those without one after, as they come. */
@@ -398,11 +392,6 @@
     }
     function make(load, cards, next, top) {
       return { cards: cards, next: next, empty: empty, lead: top,
-        place: function (all, sort, card) {
-          // Numbered whatever the order, so that Latest has a place for it after any other.
-          if (card && card.getAttribute('data-order') === null) card.setAttribute('data-order', 0);
-          return sort === 'added' ? null : ordered(all, sort);
-        },
         fetchPage: function () {
           return page(load).then(function (fresh) {
             took = true;
