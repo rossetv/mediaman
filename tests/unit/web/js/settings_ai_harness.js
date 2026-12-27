@@ -9,7 +9,8 @@ const { makeDocument, build, click, fire } = require('./fake_dom');
 
 const DIR = path.resolve(__dirname, '../../../../src/mediaman/web/static/js/settings');
 
-function load(spec) {
+// *given* puts other head counts on the section's #aio, and other saved numbers in its fields.
+function load(spec, given = {}) {
   const doc = makeDocument();
   doc.body.appendChild(build(doc, spec));
   const saveBtn = doc.body.appendChild(build(doc, ['button', { id: 'btn-save' }, 'Save']));
@@ -20,6 +21,8 @@ function load(spec) {
     el.value = el.closest('.inp-secret.is-saved') ? '****' : el.getAttribute('value') || '';
     el.defaultValue = el.value;
   });
+  Object.entries(given.counts || {}).forEach(([name, n]) => doc.getElementById('aio').setAttribute('data-' + name, String(n)));
+  Object.entries(given.values || {}).forEach(([id, n]) => { doc.getElementById(id).value = n; });
   const saved = {};
   doc.body.querySelectorAll('input[id]').forEach((el) => { saved[el.id] = el.value; });
   const savebar = {
@@ -70,18 +73,7 @@ const scenarios = {
   // The estimate with the numbers of the AI features card beside the card, as typed one after another.
   estimate(spec) {
     const before = load(spec).rows();
-    const extra = [
-      ['div', { id: 'aio', 'data-people': '3' }],
-      ['input', { id: 'ai_picks_per_person', value: '14' }],
-      ['input', { id: 'ai_history_titles', value: '50' }],
-      ['input', { id: 'ai_answer_titles', value: '24' }],
-      ['input', { id: 'ai_phrases', value: '6' }],
-      ['input', { id: 'ai_questions_per_day', value: '20' }],
-      ['input', { id: 'ai_refreshes_per_day', value: '10' }],
-      ['input', { id: 'ai_refresh_every_days', value: '7' }],
-      ['input', { id: 'ai_picks_every_days', value: '1' }],
-    ];
-    const p = load(['div', {}, spec, ...extra]);
+    const p = load(spec, { counts: { people: 3, 'picks-people': 3, 'active-people': 3 } });
     p.type('ai_picks_per_person', '20');
     p.type('ai_history_titles', '100');
     p.type('ai_questions_per_day', '0');
@@ -97,14 +89,13 @@ const scenarios = {
   },
   // The estimate of a month at the most of each number, for many people, beside the same at the old most.
   most(spec) {
-    const p = load(['div', {}, spec,
-      ['div', { id: 'aio', 'data-people': '60' }],
-      ['input', { id: 'ai_picks_per_person', value: '20' }],
-      ['input', { id: 'ai_people_per_scan', value: '25' }],
-      ['input', { id: 'ai_refreshes_per_day', value: '30' }],
-      ['input', { id: 'ai_answer_titles', value: '30' }],
-      ['input', { id: 'ai_phrases', value: '10' }],
-    ]);
+    const p = load(spec, {
+      counts: { people: 60, 'picks-people': 60, 'active-people': 60 },
+      values: {
+        ai_picks_per_person: '20', ai_people_per_scan: '25', ai_refreshes_per_day: '30',
+        ai_answer_titles: '30', ai_phrases: '10',
+      },
+    });
     const before = p.ai.estimate();
     p.type('ai_picks_per_person', '40');
     const picks = p.ai.estimate();
@@ -114,14 +105,14 @@ const scenarios = {
   },
   // Three people can sign in, of whom picks are made for three, then one.
   people(spec) {
-    const p = load(['div', {}, spec, ['div', { id: 'aio', 'data-people': '3', 'data-picks-people': '3' }]]);
+    const p = load(spec, { counts: { people: 3, 'picks-people': 3 } });
     const all = p.ai.estimate();
     p.$('aio').setAttribute('data-picks-people', '1');
     return { all, one: p.ai.estimate() };
   },
   // Three people can sign in, all active, then one, then none: search as usual is for them alone.
   active(spec) {
-    const p = load(['div', {}, spec, ['div', { id: 'aio', 'data-people': '3', 'data-active-people': '3' }]]);
+    const p = load(spec, { counts: { people: 3, 'active-people': 3 } });
     const all = p.ai.estimate();
     p.$('aio').setAttribute('data-active-people', '1');
     const one = p.ai.estimate();

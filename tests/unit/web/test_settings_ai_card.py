@@ -54,7 +54,7 @@ class _Spec(HTMLParser):
 
 def _run(scenario: str, settings: dict) -> dict:
     parser = _Spec()
-    parser.feed(_card(settings))
+    parser.feed(_card(settings, ai_people=1, ai_picks_people=1, ai_active_people=1))
     return run_harness(HARNESS, scenario, input=json.dumps(parser.root))
 
 
