@@ -57,11 +57,12 @@ def test_a_read_that_failed_says_so_and_try_again_reads_and_draws() -> None:
     assert got["then"] == ["draw home"]
 
 
-def test_the_general_bar_stands_aside_for_the_pages_own_and_takes_none_of_its_fields() -> None:
+def test_the_general_bar_stands_aside_for_the_pages_own_which_takes_over_its_changes() -> None:
     got = _run("bars")
 
     assert got["typedInAView"] == {"files": False, "general": False, "told": False}
-    assert got["onFiles"] == {"files": True, "general": False, "told": False}
+    # The change made elsewhere is on this section's bar.
+    assert got["onFiles"] == {"files": True, "general": False, "told": True}
     assert got["changed"] == {"files": True, "general": False, "told": True}
     assert got["left"] == {"files": False, "general": True, "told": True}
 

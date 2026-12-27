@@ -24,12 +24,18 @@
  * {profiles, libraries} as the server has them) afresh each time: a read or a save replaces the
  * objects. To change something, change F.draft and call F.changed(); the bar and the save are
  * core's. F.save() is the bar's Save for a button in a view: it resolves true once stored, false
- * where it was not (the bar says why). F.pending() names what that save would carry. F.reload() reads again and resolves once that has ended,
- * well or not. New rules: F.addProfile(fields) returns their id. A library set up by the draft is a new
+ * where it was not (the bar says why). F.pending() names what that save would carry. F.reload()
+ * reads again and resolves once that has ended, well or not. New rules: F.addProfile(fields)
+ * returns their id. A library set up by the draft is a new
  * entry in F.draft.libraries. A key starting with _ is never sent. New rules with `_title`
  * {ref, name} are given to that title once stored, and are not sent while they are as they were
  * added. `ids` in redraw('saved') maps the ids of new rules to those the server gave them.
  * F.checks takes functions that return {message, at} to stop a save.
+ *
+ * The bar stands for the general save bar too (settings/savebar.js: which libraries are looked
+ * after, their folders, the sync interval, and what else is unsaved there), which is hidden here:
+ * Save sends that first and the views' own changes only once it is stored, and Discard puts back
+ * both. It does so before, or without, the views' data being read.
  */
 (function () {
   'use strict';
@@ -57,6 +63,7 @@
   var loading = null;
   var saving = false;
   var underWay = null; // the save the bar is on, a Promise of whether it was stored
+  var seen = false; // the bar holds, or failed over, changes of the general save bar
 
   /* ── The draft ── */
 
@@ -244,22 +251,50 @@
     return diff.libraries.some(function (l) { return !libraryIn(F.saved.libraries, l.plex_library_id); });
   }
 
-  /* The bar as the draft has it now. */
+  /* The sections with changes of the general save bar. */
+  function general() {
+    var sb = MM.settings.savebar;
+    return sb && sb.names ? sb.names() : [];
+  }
+
+  /* What is unsaved, by name: the views' own *diff*, then the general bar's sections *also*. */
+  function allNames(diff, also) {
+    var names = diff.profiles.length || diff.libraries.length ? changedNames(diff) : [];
+    return names.concat(also.filter(function (name) { return names.indexOf(name) === -1; }));
+  }
+
+  /* The bar as the draft and the general bar have it now. */
   function changed() {
-    if (!ready || saving || !F.saved) return;
-    var diff = changes(F.saved, F.draft);
-    if (!diff.profiles.length && !diff.libraries.length) { bar.clear(); return; }
-    var names = changedNames(diff);
-    var setup = isSetup(diff);
+    if (!ready || saving) return;
+    var diff = F.saved ? changes(F.saved, F.draft) : { profiles: [], libraries: [] };
+    var also = general();
+    seen = also.length > 0;
+    if (!diff.profiles.length && !diff.libraries.length && !also.length) { bar.clear(); return; }
+    var names = allNames(diff, also);
+    var setup = !!diff.libraries.length && isSetup(diff);
     bar.unsaved(setup ? 'Ready to set up' : 'Unsaved changes',
       names.length > 2 ? names[0] + ' and ' + (names.length - 1) + ' more' : F.join(names),
       setup ? 'Set Up' : 'Save Settings');
   }
 
-  function fail(message, label, at) {
+  /* *partly* where some of what was to be saved is stored. */
+  function fail(message, label, at, partly) {
     bar.failed(message, label);
+    if (partly) bar.say('Partly saved', message);
+    seen = general().length > 0;
     frame.refused(at, message);
   }
+
+  /* What is said first of a save whose general part, for the sections *names*, is stored. */
+  function storedSoFar(names) {
+    if (names.indexOf('Libraries') === -1) return 'Your changes to ' + F.join(names) + ' were saved.';
+    var others = names.filter(function (name) { return name !== 'Libraries'; });
+    return 'Which libraries and their folders were saved.' +
+      (others.length ? ' So were your changes to ' + F.join(others) + '.' : '');
+  }
+
+  /* A read that starts now, not one that was out before what was just stored. */
+  function again() { return loading ? loading.then(load) : load(); }
 
   function howLong(seconds) {
     return seconds < 5400 ? plural(Math.ceil(seconds / 60), 'minute') : plural(Math.round(seconds / 3600), 'hour');
@@ -326,65 +361,123 @@
     }, { what: 'save these settings' }).then(function () { return MM.api.get(API); });
   }
 
-  function send(fromKeyboard) {
-    if (!F.saved) return Promise.resolve(false);
-    for (var i = 0; i < F.checks.length; i++) {
-      var no = F.checks[i]();
-      if (no) { fail(no.message, bar.label(), no.at); return Promise.resolve(false); }
+  /* Sends the general bar's changes, then, once they are stored, the views'. *before* says what an
+     earlier try of this save has stored. */
+  function send(fromKeyboard, before) {
+    var sent = null;
+    var body = { profiles: [], libraries: [] };
+    // With nothing read there is nothing of the views' to send, and the general changes still go.
+    if (F.saved) {
+      for (var i = 0; i < F.checks.length; i++) {
+        var no = F.checks[i]();
+        if (no) { failRest(no.message, no.at, bar.label()); return Promise.resolve(false); }
+      }
+      // Rules made since, from elsewhere, have taken the name.
+      F.draft.profiles.forEach(function (p) {
+        var taken = p._title && !kept[p.id] && !untouched(p) && F.saved.profiles.some(function (q) { return q.name === p.name; });
+        if (taken) p.name = free(p._title.name);
+      });
+      sent = clone(F.draft);
+      body = changes(F.saved, sent);
     }
-    // Rules made since, from elsewhere, have taken the name.
-    F.draft.profiles.forEach(function (p) {
-      var taken = p._title && !kept[p.id] && !untouched(p) && F.saved.profiles.some(function (q) { return q.name === p.name; });
-      if (taken) p.name = free(p._title.name);
-    });
-    var sent = clone(F.draft);
-    var body = changes(F.saved, sent);
-    if (!body.profiles.length && !body.libraries.length) { changed(); return Promise.resolve(true); }
+    var holds = !!(body.profiles.length || body.libraries.length);
+    var also = general();
+    if (!holds && !also.length) { changed(); return Promise.resolve(!!F.saved); }
     // A set a try has made is changed where it is, never made again.
     body.profiles = body.profiles.map(function (change) {
       var was = profileIn(F.saved.profiles, kept[change.key]);
       return was ? Object.assign({ key: String(was.id) }, fieldsOf(profileIn(sent.profiles, change.key), was)) : change;
     });
-    var setup = isSetup(body);
+    var setup = holds && isSetup(body);
     var half = false; // the rules are stored, and no title has them yet
+    var slow;
     saving = true;
     bar.saving(setup ? 'Ready to set up' : 'Unsaved changes');
-    var slow = setTimeout(function () { bar.say('Saving…', 'This is taking longer than usual.'); }, SLOW_MS);
-    return MM.reauth.run(function () { return MM.api.post(API, body); }, { what: 'save these settings' }).then(function (answer) {
-      var ids = Object.assign(idsOf(sent, answer), kept);
-      var made = sent.profiles.filter(function (p) { return p._title && ids[p.id] !== undefined; });
-      if (!made.length) return stored(answer, ids);
-      half = true;
-      made.forEach(function (p) { kept[p.id] = ids[p.id]; });
-      return assign(made, ids).then(function (now) {
-        now.said = answer.said;
-        return stored(now, ids);
-      });
-    }).catch(function (err) {
-      clearTimeout(slow);
-      var wait = err && err.status === 429 && err.data && err.data.retry_after;
-      if (wait && wait <= 60 && !half) {
-        return new Promise(function (done) {
-          countDown(Math.ceil(wait), function () { done(send(fromKeyboard)); });
-        });
-      }
-      saving = false;
-      // Gone since the page was read: until it is read again, every try and Discard meet the same answer.
-      if (half || (err && err.status === 404 && err.data && err.data.at)) {
-        return load().then(function () {
-          var words = MM.api.messageOf(err, NO_ANSWER) + (half ? '' : ' Someone changed the settings meanwhile.');
-          if (isDirty()) fail(words, bar.label());
-          else window.UIFeedback.error(words);
-          return false;
-        });
-      }
-      // The password box was shut: that was the person's own doing, and needs no word.
-      if (err && err.error === 'reauth_cancelled') { changed(); return false; }
-      if (wait) fail('Too many changes. Try again in ' + howLong(wait) + '.');
-      else if (!err || !err.status || err.status >= 500) fail(NO_ANSWER);
-      else fail(MM.api.messageOf(err, NO_ANSWER), null, err.data && err.data.at);
-      return false;
+    slow = setTimeout(function () { bar.say('Saving…', 'This is taking longer than usual.'); }, SLOW_MS);
+    if (!also.length) return ofViews();
+    return MM.settings.savebar.save().then(function (got) {
+      if (!got.ok) return refusedGeneral(got);
+      before = storedSoFar(also);
+      if (got.message) window.UIFeedback.toast(got.message);
+      return holds ? ofViews() : generalOnly();
     });
+
+    /* Nothing of the views' is sent; the general bar's words say why. */
+    function refusedGeneral(got) {
+      clearTimeout(slow);
+      saving = false;
+      if (!got.message) { changed(); return false; }
+      if (!got.partly) {
+        fail(got.message);
+        if (got.unsure) bar.say('Not sure it saved', got.message);
+        return false;
+      }
+      // Read again first, as a read takes the words off the bar.
+      return again().then(function () {
+        fail(got.message + (holds ? ' Quality rules and title choices were not sent.' : ''), null, null, true);
+        return false;
+      });
+    }
+
+    function generalOnly() {
+      clearTimeout(slow);
+      saving = false;
+      bar.stored();
+      if (general().length) changed();
+      else { seen = false; bar.saved('Saved', '', fromKeyboard); }
+      return again().then(function () { return true; });
+    }
+
+    function ofViews() {
+      return MM.reauth.run(function () { return MM.api.post(API, body); }, { what: 'save these settings' }).then(function (answer) {
+        var ids = Object.assign(idsOf(sent, answer), kept);
+        var made = sent.profiles.filter(function (p) { return p._title && ids[p.id] !== undefined; });
+        if (!made.length) return stored(answer, ids);
+        half = true;
+        made.forEach(function (p) { kept[p.id] = ids[p.id]; });
+        return assign(made, ids).then(function (now) {
+          now.said = answer.said;
+          return stored(now, ids);
+        });
+      }).catch(function (err) {
+        clearTimeout(slow);
+        var wait = err && err.status === 429 && err.data && err.data.retry_after;
+        if (wait && wait <= 60 && !half) {
+          return new Promise(function (done) {
+            countDown(Math.ceil(wait), function () { done(send(fromKeyboard, before)); });
+          });
+        }
+        saving = false;
+        // Gone since the page was read: until it is read again, every try and Discard meet the same answer.
+        if (half || (err && err.status === 404 && err.data && err.data.at)) {
+          return load().then(function () {
+            var words = MM.api.messageOf(err, NO_ANSWER) + (half ? '' : ' Someone changed the settings meanwhile.');
+            if (isDirty()) failRest(words, null, bar.label());
+            else window.UIFeedback.error(before ? before + ' The rest was not: ' + words : words);
+            return false;
+          });
+        }
+        // The password box was shut: that was the person's own doing, and needs no word unless
+        // something is stored by now.
+        if (err && err.error === 'reauth_cancelled') {
+          if (before) failRest('you didn’t confirm it’s you.');
+          else changed();
+          return false;
+        }
+        if (wait) failRest('Too many changes. Try again in ' + howLong(wait) + '.');
+        else if (!err || !err.status || err.status >= 500) {
+          // It may be stored: nothing is said to be.
+          if (before) fail(before + ' mediaman didn’t answer about the rest. Your changes are still here.', null, null, true);
+          else fail(NO_ANSWER);
+        } else failRest(MM.api.messageOf(err, NO_ANSWER), err.data && err.data.at);
+        return false;
+      });
+    }
+
+    function failRest(message, at, label) {
+      if (before) fail(before + ' The rest was not: ' + message, label, at, true);
+      else fail(message, label, at);
+    }
 
     function stored(answer, ids) {
       clearTimeout(slow);
@@ -395,7 +488,8 @@
       bar.stored();
       frame.renderAll('saved', ids);
       nav();
-      if (isDirty()) { changed(); return true; }
+      if (isDirty() || general().length) { changed(); return true; }
+      seen = false;
       bar.saved('Saved', 'Counts from the next search.', fromKeyboard);
       tell(news(answer));
       return true;
@@ -432,11 +526,28 @@
     return underWay;
   }
 
-  function discard() {
-    if (saving || !F.saved) return;
-    F.draft = clone(F.saved);
-    frame.renderAll('discard');
+  function putBack() {
+    if (F.saved) {
+      F.draft = clone(F.saved);
+      frame.renderAll('discard');
+    }
     changed();
+  }
+
+  function discard() {
+    if (saving) return;
+    if (!general().length) { putBack(); return; }
+    MM.settings.savebar.discardNow().then(function (got) {
+      // Where the server couldn't be asked what it holds, everything stays.
+      if (!got.ok && got.message) fail(got.message);
+      else putBack();
+    });
+  }
+
+  /* What Discard's question says where it puts back more than Libraries. */
+  function discards() {
+    var more = general().some(function (name) { return name !== 'Libraries'; });
+    return more ? 'Every setting goes back to how it was last saved.' : null;
   }
 
   /* ── Reading ── */
@@ -469,6 +580,7 @@
     if (saving) return underWay.then(load);
     frame.lost = false;
     if (!F.data) frame.renderAll();
+    changed();
     loading = Promise.all([
       MM.api.get(API),
       MM.api.get('/api/engine/libraries').catch(function () { return { libraries: [], plex_available: false }; })
@@ -484,6 +596,7 @@
       frame.lost = true;
       // What was read before stays on show.
       if (!F.data) frame.renderAll();
+      changed();
     });
     return loading;
   }
@@ -493,7 +606,14 @@
   function init() {
     ready = frame.init();
     if (!ready) return;
-    bar.wire(save, discard);
+    bar.wire(save, discard, discards);
+    document.addEventListener('mm:settings-edited', function () {
+      if (saving) return;
+      // Its line on what else a press there saves.
+      if (F.home) F.home.paint();
+      // The general bar also tells of its own success fading, which is no news here.
+      if (seen || general().length) changed();
+    });
   }
 
   Object.assign(F, {
@@ -504,7 +624,7 @@
     reload: load,
     save: save,
     chooseAgain: chooseAgain,
-    pending: function () { return changedNames(changes(F.saved, F.draft)); },
+    pending: function () { return allNames(changes(F.saved, F.draft), general()); },
     addProfile: addProfile,
     untouched: untouched,
     freeName: free,
