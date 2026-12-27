@@ -326,6 +326,20 @@ async function plexAgain() {
   return { ...asked, stays, after: t.card('more') };
 }
 
+/* The library's row once setup is finished, by what the last reading came to. */
+async function readAgain() {
+  const rows = async (library) => {
+    const t = await open({ library: { open: false, apps: [], came: 0, unread: 0, unfound: 0, held: true, ...library } });
+    return t.card('more').includes('library');
+  };
+  return {
+    filesLeftOut: await rows({ state: 'plex', unfound: 2 }),
+    afterAnImport: await rows({ state: 'arr', unfound: 2 }),
+    nothingCameIn: await rows({ state: 'plex', held: false }),
+    allCame: await rows({ state: 'plex' }),
+  };
+}
+
 /* The address of a row that is not shown leads to where its settings are, in its own place. */
 async function homes() {
   const t = await open({ email: 'mediaman@home.example', address: 'http://mediaman.example' });
@@ -374,7 +388,7 @@ async function firstReadFails() {
   return [t.told.running.plex, t.told.running.tmdb];
 }
 
-const scenarios = { plexAgain,readWhileAway, twoTroubles, leftBeforeAnswer, firstReadFails, notAsked, stayedOpen, keptAnswers, knownFaultUnread, knownFaultBesideFolders, recovered, stillDown, sentWithThePage, healthy, knownFault, stateUnread, downloadingUnread, words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed, back, homes };
+const scenarios = { plexAgain, readAgain, readWhileAway,twoTroubles, leftBeforeAnswer, firstReadFails, notAsked, stayedOpen, keptAnswers, knownFaultUnread, knownFaultBesideFolders, recovered, stillDown, sentWithThePage, healthy, knownFault, stateUnread, downloadingUnread, words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed, back, homes };
 (async () => {
   const out = {};
   /* One that breaks says so under its own name and leaves the others to run. */

@@ -62,6 +62,15 @@ def test_the_address_of_plex_shows_its_row_open_though_connected_until_closed_an
     assert "plex" not in seen["after"]
 
 
+def test_the_library_keeps_its_row_while_it_may_be_read_again():
+    assert _out()["readAgain"] == {
+        "filesLeftOut": True,
+        "afterAnImport": True,
+        "nothingCameIn": True,
+        "allCame": False,
+    }
+
+
 def test_an_old_fault_is_not_claimed_while_nzbget_is_asked_or_cannot_be_read():
     assert _out()["knownFault"]["answer"] == "Checking NZBGet…"
     assert "NZBGet isn’t answering" not in _out()["knownFaultBesideFolders"]["answer"]

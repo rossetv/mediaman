@@ -91,7 +91,9 @@
       if (lib.state === 'ask' && !lib.open) return null;
       /* Brought in and nothing left to do with it: no row only says so. */
       if (parts.library.quiet) return null;
-      return lib.state === 'reading' || lib.state === 'ask' || lib.unread ? 'more' : 'on';
+      /* The server still allows a reading where the last left files out or brought nothing in. */
+      var again = lib.unfound || (lib.state === 'plex' && lib.held === false);
+      return lib.state === 'reading' || lib.state === 'ask' || lib.unread || again ? 'more' : 'on';
     }
     if (!parts[name]) return null;
     return parts.missing.indexOf(name) > -1 ? 'left' : 'on';
