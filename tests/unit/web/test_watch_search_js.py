@@ -10,8 +10,8 @@ from pathlib import Path
 import pytest
 
 from tests.helpers.node_batch import run_harness
-from tests.unit.web._css import px, style
 from tests.unit.web._css import rules as css_rules
+from tests.unit.web._css import style
 
 HARNESS = Path(__file__).parent / "js" / "watch_search_harness.js"
 
@@ -471,7 +471,7 @@ def test_arrows_move_one_highlight_esc_undoes_a_step_at_a_time_and_enter_opens_i
     out = _run("keys")
     # The rows behind the sheet are hidden from assistive tech, not made inert, which restyles them all.
     assert out["open"] == [True, False, False, "true", "true"]
-    assert out["tile"] == [["watch-option-genre-action=true"], "watch-option-genre-action"]
+    assert out["tile"] == [["watch-option-try-0=true"], "watch-option-try-0"]
     assert out["dropped"] == [[], True]
     # The sheet closes and the focus stays in the field, so Tab goes on from there.
     assert out["closed"] == [False, False, None, True]
@@ -890,15 +890,15 @@ def test_the_library_is_not_offered_until_it_is_known_and_a_link_to_it_says_so()
 def test_the_people_the_library_has_most_of_stand_in_the_sheet() -> None:
     out = _run("libraryPeople")
     assert out["heads"] == [
-        "Browse by category",
         "Your library",
+        "Try",
+        "Browse by category",
         "People in your library",
-        "Or try",
     ]
     assert len(out["sheet"]) == 6
     assert (out["first"], out["option"]) == ("P1Person 18 titles", "option")
     assert out["opened"] == ["/person/9001-person-1", "Person 1"]
-    assert out["bare"] == ["Browse by category", "Your library", "Or try", "More categories"]
+    assert out["bare"] == ["Your library", "Try", "Browse by category"]
 
 
 def test_a_category_suggested_alone_offers_who_is_often_in_it() -> None:
@@ -962,11 +962,11 @@ def test_a_place_is_held_for_people_unless_the_library_had_none_the_last_time() 
 
 def test_the_place_of_late_categories_is_held_and_the_highlight_stays_where_it_was() -> None:
     out = _run("redrawnUnderTheHighlight")
-    heads = ["Browse by category", "Your library", "People in your library", "Or try"]
-    assert out["before"] == ["watch-option-try-2", heads, [12, 6, 2]]
+    heads = ["Your library", "Try", "Browse by category", "People in your library"]
+    assert out["before"] == ["watch-option-try-2", heads, [24, 6, 2]]
     assert out["after"] == ["watch-option-try-2", True, [0, 0, 2]]
     assert out["entered"] == "top rated sci-fi"
-    assert out["failed"] == ["results-fail"] + ["watch-sheet__title", "watch-tries"] * 2
+    assert out["failed"] == ["watch-sheet__title", "watch-tries", "results-fail"]
 
 
 def test_categories_that_fail_say_so_and_try_again_asks_once_more() -> None:
@@ -1035,10 +1035,9 @@ def test_a_word_being_composed_is_searched_for_when_it_is_done_or_rested_on() ->
     assert out["page"] == ["/genre/action", False]
 
 
-def test_the_people_and_what_to_try_stand_before_the_less_used_categories() -> None:
+def test_every_category_stands_in_one_list() -> None:
     assert _run("libraryPeople")["bareTiles"] == [
-        ["Browse by category", ["action", "science-fiction", "horror"]],
-        ["More categories", ["news"]],
+        ["Browse by category", ["action", "science-fiction", "horror", "news"]],
     ]
 
 
@@ -1261,7 +1260,7 @@ def test_without_a_key_nothing_of_the_ai_shows() -> None:
     # The sheet as ever, with the person's own searches before it.
     tonight, heads = _run("askPanel")["off"]
     assert tonight is None
-    assert heads == ["Recent", "Browse by category", "Your library", "Or try", "More categories"]
+    assert heads == ["Recent", "Your library", "Or try", "Browse by category"]
 
 
 def test_tonight_shows_without_an_ai_where_tmdb_is_set() -> None:
@@ -1439,8 +1438,7 @@ def test_a_film_of_an_answer_queued_from_its_page_says_so_on_its_card() -> None:
 
 def test_the_sheet_opens_on_tonight_the_recent_searches_and_the_person_s_own_phrases() -> None:
     out = _run("askPanel")
-    assert out["first"] == "tn-box"
-    assert out["titles"][:2] == ["Recent", "Or try"]
+    assert out["titles"][:3] == ["Recent", "Your library", "Or try"]
     assert out["tries"] == [
         ["heist", "option", False],
         ["tessera", "option", False],
@@ -1485,7 +1483,7 @@ def test_a_longer_search_replaces_the_half_typed_one_in_recent_at_once() -> None
 
 def test_tonight_shows_what_fits_the_time_pressed_last() -> None:
     out = _run("tonight")
-    assert out["first"] == "watch-option-tonight-0"
+    assert out["first"] == "watch-option-recent-0"
     assert out["names"] == ["30 min", "1 h", "1½ h", "2 h", "All evening"]
     assert out["times"] == [
         "option,false",
@@ -1517,7 +1515,7 @@ def test_tonight_is_hidden_for_the_account_on_every_device_and_brought_back() ->
     out = _run("tonightHidden")
     put = "/api/search/assist/history"
     assert out["button"] == ["Hide this", "option"]
-    assert out["first"] == "watch-option-tonight-0"
+    assert out["first"] == "watch-option-recent-0"
     hidden, saved = out["hidden"]
     assert hidden["card"] is False
     assert hidden["note"] == "Tonight is hiddenUndo"
@@ -1784,12 +1782,12 @@ def test_a_title_downloading_shows_what_critics_scored_it_over_its_name() -> Non
 def test_the_empty_search_leads_to_all_titles_and_to_downloads() -> None:
     out = _run("libraryBlock")
     # Downloads holds what is looked for and what is ready too: nothing is said to be downloading.
-    assert out["look"] == [["All 36 titles", None, False], ["Downloads", "/?dl=1", True]]
-    assert out["before"] == "Browse by category"
+    assert out["look"] == [["All titles36", None, False], ["Downloads", "/?dl=1", True]]
+    assert out["column"] is True
     assert out["later"] == "Downloads"
     # All titles opens in place, with the sheet shut, and nothing is asked for.
     assert out["opened"] == [[["", "", {"fromSearch": True}]], False, 0]
-    assert out["changed"] == ["All 1 title", None, "All 2 titles"]
+    assert out["changed"] == ["All titles1", None, "All titles2"]
     assert out["bare"] == "Downloads"
 
 
@@ -1812,7 +1810,7 @@ def test_the_field_hint_for_asking_is_short_enough_for_a_narrow_phone() -> None:
 
 def test_the_sheet_leads_with_what_the_person_s_taste_suggests() -> None:
     out = _run("forYou")["withAi"]
-    assert out["heads"][:3] == ["For you", "Recent", "Tonight"]
+    assert out["heads"][:3] == ["Recent", "Your library", "For you"]
     assert "Or try" not in out["heads"]
     # Four made without the AI, "More like" after the first, then two of the AI's phrases.
     assert [text for text, _ai, _role in out["forYou"]] == [
@@ -1857,11 +1855,11 @@ def test_a_suggestion_for_you_opens_its_category_sorted_its_person_or_titles_lik
 
 def test_categories_stand_in_the_person_s_order_and_none_is_left_out() -> None:
     out = _run("forYou")["withAi"]
-    assert out["first"] == [
+    assert out["order"] == [
         "comedy", "anime", "science-fiction", "fantasy", "animation", "family",
         "action", "thriller", "drama", "crime", "romance", "documentary",
+        "mystery", "war", "horror",  # rated down, last
     ]  # fmt: skip
-    assert out["more"] == ["mystery", "war", "horror"]  # rated down, last
     assert out["favs"] == [
         ["comedy", "You watch a lot", "Comedy, one of your favourites"],
         ["anime", "You watch a lot", "Anime, one of your favourites"],
@@ -1895,8 +1893,9 @@ def test_a_category_tile_s_name_never_wraps_and_trails_off_when_it_must(name: st
 def test_a_new_person_is_given_plain_searches_and_told_why_with_the_usual_order() -> None:
     out = _run("forYouNewbie")["newbie"]
     assert "For you" not in out["heads"]
-    assert out["heads"][:4] == [
+    assert out["heads"][:5] == [
         "Recent",
+        "Your library",
         "Try",
         "Watch a few things and ideas for you will show here.",
         "Tonight",
@@ -1906,14 +1905,14 @@ def test_a_new_person_is_given_plain_searches_and_told_why_with_the_usual_order(
         ["popular comedy movies", False],
         ["top rated sci-fi", False],
     ]
-    assert out["first"][:3] == ["action", "comedy", "thriller"]
-    assert out["more"] == ["anime", "mystery", "war"]
+    assert out["order"][:3] == ["action", "comedy", "thriller"]
+    assert out["order"][-3:] == ["anime", "mystery", "war"]
     assert out["favs"] == []
 
 
 def test_with_history_not_used_the_sheet_is_as_it_is_for_anyone() -> None:
     out = _run("forYouNewbie")["off"]
-    assert out["heads"][:3] == ["Tonight", "Recent", "Or try"]
+    assert out["heads"][:3] == ["Recent", "Your library", "Or try"]
     assert (out["hint"], out["favs"]) == (None, [])
 
 
@@ -2096,19 +2095,6 @@ def test_one_group_of_titles_under_an_answer_is_named_by_the_line_over_them() ->
     out = _run("oneGroup")
     assert out["one"] == {"line": "Matching your words1 title", "heads": []}
     assert out["two"]["heads"] == ["More in your library", "Not in your library"]
-
-
-def test_a_favourite_tile_s_second_line_has_room_to_stand_whole_on_the_narrowest_phone() -> None:
-    narrow = "(max-width: 359.98px)"
-    small = style(".watch-tile__text > small", "_watch_search.css")
-    assert px(small["font-size"]) >= 12
-    tile = style(".watch-tile", "_watch_search.css", narrow)
-    icon = style(".watch-tile > .watch-line", "_watch_search.css", narrow)
-    gap = px(style(".watch-tiles", "_watch_search.css", narrow)["gap"])
-    # At 320px the sheet holds 252px of tiles, two to a row; "You watch a lot" is 88px at 12px.
-    cell = (252 - gap) / 2
-    room = cell - 2 * px(tile["padding"].split()[1]) - px(tile["gap"]) - px(icon["width"])
-    assert room >= 89
 
 
 def test_the_tab_names_a_search_and_a_like_page_and_follows_the_words() -> None:
@@ -2313,3 +2299,25 @@ def test_the_best_match_stands_over_the_answer_and_the_loose_matches_in_page_and
 def test_a_download_s_fill_stays_inside_the_best_match_s_button() -> None:
     button = style(".results-top__go.ttl-go", "_watch_search.css")
     assert (button["position"], button["overflow"]) == ("relative", "hidden")
+
+
+def test_the_open_sheet_holds_searches_and_library_apart_from_everything_to_find() -> None:
+    out = _run("sheetColumns")
+    assert out["heads"] == [
+        ["Recent", "Your library"],
+        ["Or try", "Browse by category"],
+    ]
+    # Every category in the one list, with none held back under another heading.
+    assert out["tiles"] == ["action", "science-fiction", "horror", "news"]
+    # Only what is on its way is counted: not what is looked for or not yet out.
+    assert out["rows"] == [["All 36 titles", "36"], ["Downloads, 1 on the way", "1"]]
+
+
+def test_the_first_key_down_lands_on_a_search_and_not_on_clear() -> None:
+    assert _run("sheetColumns")["first"] == "watch-option-recent-0"
+
+
+def test_recent_says_what_will_show_there_only_where_searches_are_kept() -> None:
+    out = _run("sheetNoRecent")
+    assert out["kept"] == ["RecentWhat you search for shows here.", 2]
+    assert out["off"] == [None, 1]

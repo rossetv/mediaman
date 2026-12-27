@@ -1980,7 +1980,7 @@ const scenarios = {
     const block = () => p.sheet.querySelectorAll('[role=group]').filter((n) => n.getAttribute('aria-label') === 'Your library')[0];
     const look = () => block().querySelectorAll('.watch-option').map((n) => [n.textContent, n.getAttribute('href'), n.hasAttribute('data-dl-open')]);
     const titles = p.sheet.querySelectorAll('.watch-sheet__title').map((n) => n.textContent);
-    const out = { look: look(), before: titles[titles.indexOf('Your library') - 1] };
+    const out = { look: look(), column: block().closest('.watch-sheet__col').classList.contains('watch-sheet__col--own') };
     const calls = p.calls.length;
     strip.summary = { total: 0 };
     tell();
@@ -2477,7 +2477,7 @@ const scenarios = {
     q.press();
     q.calls.filter((c) => c.url === '/api/watch/explore').forEach((c) => c.reject(new Error('502')));
     await settle();
-    return { before, after, entered, failed: q.sheet.children.map((n) => n.className) };
+    return { before, after, entered, failed: q.sheet.querySelector('.watch-sheet__col--more').children.map((n) => n.className) };
   },
 
   // Categories that could not be had say so in their place, and Try again asks for them once more.
@@ -2498,6 +2498,10 @@ const scenarios = {
     p.calls.filter((c) => c.url === '/api/watch/explore' && !c.done).forEach((c) => { c.done = true; c.reject(new Error('502')); });
     await settle();
     out.kept = [p.sheet.classList.contains('is-on'), p.sheet.querySelector('.results-fail') === fail, fail.getAttribute('role')];
+    // Under the chips, which the first arrow down lands on.
+    p.$('watch-option-try-0').getBoundingClientRect = () => ({ top: 0, left: 0, width: 200, height: 40 });
+    retry.getBoundingClientRect = () => ({ top: 100, left: 0, width: 200, height: 40 });
+    p.key('ArrowDown');
     p.key('ArrowDown');
     out.reached = p.doc.querySelector('.is-picked') === retry;
     p.key('Enter');
@@ -3756,7 +3760,7 @@ scenarios.askPanel = async () => {
   p.press(); await settle();
   const titles = () => p.sheet.querySelectorAll('.watch-sheet__title').map((n) => n.textContent);
   const tries = () => p.sheet.querySelectorAll('.watch-try').filter(isTry).map((n) => [n.textContent, n.getAttribute('role'), n.classList.contains('watch-try--ai')]);
-  const out = { first: p.sheet.children[0].className, titles: titles(), tries: tries(), hint: p.$('watch-search-hint').textContent };
+  const out = { titles: titles(), tries: tries(), hint: p.$('watch-search-hint').textContent };
   click(p.doc, p.sheet.querySelector('.watch-try--ai')); await settle();
   out.asked = [p.input.value, p.sent('/ask').map((c) => c[2].q)];
   const r = await asking();
@@ -3772,7 +3776,7 @@ scenarios.askPanel = async () => {
   await c.reply('DELETE', '/searches', {});
   c.wait(); await settle();
   out.cleared = c.sheet.querySelectorAll('.watch-try').filter(isTry).map((n) => n.textContent);
-  out.clearedTitle = c.sheet.querySelectorAll('.watch-sheet__title').map((n) => n.textContent)[0];
+  out.clearedTitle = c.sheet.querySelector('.watch-sheet__col--more').querySelector('.watch-sheet__title').textContent;
   const stranger = await asking({ personal: false, recent: [], phrases: ['popular action movies'] });
   stranger.press(); await settle();
   out.stranger = stranger.sheet.querySelectorAll('.watch-try').filter(isTry).map((n) => [n.textContent, n.classList.contains('watch-try--ai')]);
@@ -3936,7 +3940,7 @@ scenarios.tonightHidden = async () => {
   const out = {};
   const close = p.sheet.querySelector('.tn__x');
   out.button = [close.getAttribute('aria-label'), close.getAttribute('role')];
-  // An arrow down from the field lands on a time, never on Hide.
+  // An arrow down from the field lands on a recent search, never on Hide.
   p.key('ArrowDown');
   out.first = p.input.getAttribute('aria-activedescendant');
   p.key('Escape');
@@ -4640,16 +4644,15 @@ async function sheetFor(taste, more) {
   p.press(); await settle();
   // Tonight is known only once the sheet has been open.
   p.key('Escape'); p.press(); await settle();
-  const parts = p.sheet.querySelectorAll('.watch-tiles');
+  const tiles = p.sheet.querySelectorAll('.watch-tile');
   return {
     p,
     // The parts in the order they stand, and the line under one where there is one.
-    heads: p.sheet.children.map((n) => (n.querySelector('.tn') ? 'Tonight'
+    heads: p.sheet.querySelectorAll('.watch-sheet__col').flatMap((c) => c.children).map((n) => (n.querySelector('.tn') ? 'Tonight'
       : n.classList.contains('watch-sheet__title') || n.classList.contains('watch-sheet__hint') ? n.textContent
         : n.querySelector('.watch-sheet__title') ? n.querySelector('.watch-sheet__title').textContent : null)).filter(Boolean),
     forYou: p.sheet.querySelectorAll('.watch-try--for, .watch-try--ai').map((n) => [n.textContent, n.classList.contains('watch-try--ai'), n.getAttribute('role')]),
-    first: parts[0] ? parts[0].children.map((n) => n.id.replace('watch-option-genre-', '')) : [],
-    more: parts[1] ? parts[1].children.map((n) => n.id.replace('watch-option-genre-', '')) : [],
+    order: tiles.map((n) => n.id.replace('watch-option-genre-', '')),
     tiles: Object.fromEntries(p.sheet.querySelectorAll('.watch-tile').map((n) => [n.id.replace('watch-option-genre-', ''), [n.querySelector('b').textContent, n.getAttribute('aria-label')]])),
     favs: p.sheet.querySelectorAll('.watch-tile--fav').map((n) => [n.id.replace('watch-option-genre-', ''), n.querySelector('small').textContent, n.getAttribute('aria-label')]),
     hint: (p.sheet.querySelector('.watch-sheet__hint') || {}).textContent || null,
@@ -4843,6 +4846,33 @@ scenarios.dropped = async () => {
   p.ctx.MMWatch.search.drop(p.doc.querySelector('.results-top'));
   out.panel = panelOf(p).ref;
   return out;
+};
+
+// The open sheet's two columns: what each holds, in the order it is read.
+scenarios.sheetColumns = async () => {
+  const rows = [{ state: 'downloading' }, { state: 'looking' }, { state: 'later' }];
+  const downloading = { last: () => ({ items: [], rows }), subscribe() {} };
+  const p = await asking(undefined, { page: { grids: { library: 'All titles' }, library_total: 36 }, downloading });
+  p.ctx.MM.downloading = downloading;
+  p.press(); await settle();
+  const cols = p.sheet.querySelectorAll('.watch-sheet__col');
+  const heads = (col) => col.querySelectorAll('.watch-sheet__title').map((n) => n.textContent);
+  const out = { heads: cols.map(heads), tiles: cols[1].querySelectorAll('.watch-tile').map((n) => n.id.slice(19)) };
+  out.rows = ['library', 'downloads'].map((key) => [p.$('watch-option-' + key).getAttribute('aria-label'), p.$('watch-option-' + key).querySelector('small').textContent]);
+  p.key('ArrowDown');
+  out.first = p.input.getAttribute('aria-activedescendant');
+  return out;
+};
+
+// Nothing searched for yet, where history is kept and where it is not.
+scenarios.sheetNoRecent = async () => {
+  const read = async (more) => {
+    const p = await asking(more);
+    p.press(); await settle();
+    const none = p.sheet.querySelector('.watch-recent--none');
+    return [none && none.textContent, p.sheet.querySelector('.watch-sheet__col').children.length];
+  };
+  return { kept: await read({ recent: [] }), off: await read({ recent: [], records: false }) };
 };
 
 const name = process.argv[2];

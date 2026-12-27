@@ -345,7 +345,6 @@ html[data-page="watch"].is-bar-focus { scroll-padding-top: 0; }
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: none;
-  padding: 17px;
   border: 1px solid var(--g-edge);
   border-top-color: var(--g-lit);
   border-radius: 20px;
@@ -361,8 +360,8 @@ html[data-page="watch"].is-bar-focus { scroll-padding-top: 0; }
 }
 .watch-sheet::-webkit-scrollbar { display: none; }
 .watch-sheet.is-on { opacity: 1; visibility: visible; transform: none; transition: opacity var(--dur) var(--ease-out), transform var(--dur-open) var(--ease-spring), visibility 0s; }
-.watch-sheet__title { margin: 0 4px 10px; font-size: calc(13rem / 17); font-weight: 600; color: var(--t2); }
-.watch-sheet__title:not(:first-child) { margin-top: 20px; }
+.watch-sheet__title { margin: 0 4px 9px; font-size: calc(13rem / 17); font-weight: 600; color: var(--t2); }
+.watch-sheet__title:not(:first-child) { margin-top: 18px; }
 .watch-sheet.is-on .is-staged { animation: watch-sheet-rise var(--dur) var(--ease-out) backwards; }
 @keyframes watch-sheet-rise { from { opacity: 0; transform: translateY(8px); } }
 @media (max-width: 699.98px) {
@@ -372,7 +371,6 @@ html[data-page="watch"].is-bar-focus { scroll-padding-top: 0; }
     left: var(--pad);
     top: calc(72px + env(safe-area-inset-top, 0px) + var(--seen-top, 0px));
     max-height: calc(var(--seen, 100dvh) - 72px - env(safe-area-inset-top, 0px) - max(16px, env(safe-area-inset-bottom, 0px)));
-    padding: 15px 13px;
     /* It covers the page, so it is solid: the hero's bright buttons would show through glass, cut
        sharp at its edge where the blur runs out. */
     background: var(--g-opaque);
@@ -381,26 +379,43 @@ html[data-page="watch"].is-bar-focus { scroll-padding-top: 0; }
   }
 }
 
-.watch-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-.watch-tile { position: relative; display: flex; align-items: center; gap: 11px; height: 56px; padding: 0 12px; overflow: hidden; border-radius: var(--r-lg); background: var(--s3); color: var(--t1); font-size: calc(14rem / 17); text-align: left; transition: transform var(--dur-fast) var(--ease-out); }
-.watch-tile > b { position: relative; min-width: 0; font-weight: 600; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.watch-tile > .watch-line { position: relative; flex: none; width: 22px; height: 22px; color: var(--t3); transition: color var(--dur-fast) var(--ease-out), transform var(--dur-slow) var(--ease-spring); }
-.watch-tile::before { content: ""; position: absolute; inset: 0; background: var(--s5); opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
-.watch-tile.is-picked::before { opacity: 1; }
-.watch-tile.is-picked > .watch-line { color: var(--accent-hi); transform: scale(1.08); }
+/* One column under the other, the person's own searches and library first; two side by side where there is room. */
+.watch-sheet__col { min-width: 0; }
+.watch-sheet__col--own { display: flex; flex-direction: column; padding: 12px 8px 8px; border-bottom: 1px solid var(--hair); }
+.watch-sheet__col--more { padding: 11px 13px 6px; }
+.watch-sheet__col > :first-child,
+.watch-sheet__col > .watch-recent:first-child .watch-sheet__head,
+.watch-sheet__col > .watch-recent:first-child .watch-sheet__title { margin-top: 0; }
+.watch-sheet__col--own > .watch-recent .watch-sheet__head { margin-inline: 10px; margin-bottom: 6px; }
+.watch-sheet__col--own > .watch-recent .watch-sheet__title,
+.watch-sheet__lib > .watch-sheet__title { margin-inline: 10px; }
+.watch-sheet__col--own > .watch-recent .watch-sheet__head > .watch-sheet__title { margin: 0; }
+.watch-sheet__col--own .watch-sheet__hint { margin: 0 10px; }
+/* Recent's fold keeps room round a picked row, which the column's own padding already gives. */
+.watch-sheet__col--own > .watch-recent > div { margin: 0; padding: 0; }
+.watch-sheet__col--own .watch-tries { flex-direction: column; flex-wrap: nowrap; gap: 0; }
+.watch-sheet .watch-try--row { gap: 12px; width: 100%; min-height: 38px; padding: 0 10px; border-radius: var(--r-lg); background: transparent; color: var(--t1); font-size: calc(14.5rem / 17); }
+.watch-try--row > .ico { width: 18px; font-size: 13px; color: var(--t3); }
+.watch-sheet .watch-try--row > span { flex: 1; display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.watch-try--row > small { font-size: calc(12.5rem / 17); color: var(--t3); font-variant-numeric: tabular-nums; }
+.watch-sheet .watch-try--row.is-picked { background: var(--s4); }
+@media (hover: hover) { .watch-sheet .watch-try--row:hover { background: var(--s3); } }
+.watch-sheet__col--own .watch-sheet__lib > .watch-tries { flex-direction: row; gap: 8px; }
+.watch-sheet__lib > .watch-sheet__title { display: none; }
+.watch-sheet__lib .watch-try--row { flex: 1 1 0; min-width: 0; min-height: 44px; background: var(--s2); }
+.watch-sheet__lib .watch-try--row > small { display: none; }
+.watch-sheet__col--more .watch-try { position: relative; min-height: 40px; }
+/* 44px to press. */
+.watch-sheet__col--more .watch-try::after { content: ""; position: absolute; inset: -2px 0; }
+.watch-tiles { display: flex; flex-wrap: wrap; gap: 7px; }
+.watch-tile { display: flex; align-items: center; gap: 7px; min-height: 38px; padding: 0 13px 0 10px; border-radius: 19px; background: var(--s2); color: var(--t1); font-size: calc(13.5rem / 17); font-weight: 500; text-align: left; transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out); }
+.watch-tile > b { min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.watch-tile > .watch-line { flex: none; width: 17px; height: 17px; color: var(--t3); transition: color var(--dur-fast) var(--ease-out); }
+.watch-tile.is-picked { background: var(--s4); }
+.watch-tile.is-picked > .watch-line { color: var(--accent-hi); }
 @media (hover: hover) {
-  .watch-tile:hover::before { opacity: 1; }
-  .watch-tile:hover > .watch-line { color: var(--accent-hi); transform: scale(1.08); }
-}
-@media (max-width: 419.98px) {
-  .watch-tile { gap: 8px; padding: 0 8px; }
-  .watch-tile > b { font-size: calc(13.5rem / 17); }
-}
-@media (max-width: 359.98px) {
-  .watch-tiles { gap: 6px; }
-  .watch-tile { gap: 5px; padding: 0 6px; }
-  .watch-tile > .watch-line { width: 16px; height: 16px; }
-  .watch-tile > b { font-size: calc(12.5rem / 17); }
+  .watch-tile:hover { background: var(--s4); }
+  .watch-tile:hover > .watch-line { color: var(--accent-hi); }
 }
 .watch-mini { flex: none; overflow: hidden; border-radius: var(--r-xxs); background: var(--s4); }
 .watch-mini img { display: block; width: 100%; height: 100%; object-fit: cover; }
@@ -431,10 +446,9 @@ html[data-page="watch"].is-bar-focus { scroll-padding-top: 0; }
 }
 .watch-person:active .watch-face { transform: scale(.97); }
 .watch-person.is-picked { outline: 2px solid var(--g-focus); outline-offset: -2px; }
-.watch-tile--skel { height: 56px; border-radius: var(--r-lg); }
+.watch-tile--skel { width: 90px; height: 38px; border-radius: 19px; }
 .watch-person--skel .skel--line { width: 70%; height: 10px; margin: 2.5px 0; }
 .watch-person--skel .skel--line:last-child { width: 40%; margin: 4px 0 1.75px; }
-@media (max-width: 599.98px) { .watch-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* The page holds still behind it. */
 html.has-sheet { overflow: hidden; }
@@ -662,7 +676,6 @@ html.has-sheet { overflow: hidden; }
   .watch-person .watch-face,
   .results-fail .ico,
   .watch-tile:active,
-  .watch-tile > .watch-line,
   .watch-try:active { transform: none !important; }
 }
 @media (hover: hover) and (prefers-reduced-motion: reduce) {
@@ -691,9 +704,9 @@ html.has-sheet { overflow: hidden; }
   .results-top__tint,
   .results-top::before { display: none; }
   .results-top .results-top__go.skel { border: 1px solid ButtonText; }
-  .watch-tile::before { content: none; }
   .watch-option.is-picked { outline: 2px solid Highlight; outline-offset: -2px; }
   .watch-line { color: CanvasText; }
+  .watch-try--for > .watch-line,
   .watch-tile > .watch-line,
   .watch-tile.is-picked > .watch-line { forced-color-adjust: auto; color: CanvasText; }
   /* Unseen, but there to press: it closes the sheet, where a press would reach the page under it. */
@@ -717,15 +730,9 @@ html.has-sheet { overflow: hidden; }
 .watch-sheet__hint { margin: 12px 4px 0; font-size: calc(13rem / 17); line-height: 1.4; color: var(--t3); }
 .watch-tile--fav { background: color-mix(in srgb, var(--accent) 13%, var(--s3)); outline: 1px solid color-mix(in srgb, var(--accent) 34%, transparent); outline-offset: -1px; }
 .watch-tile--fav > .watch-line { color: var(--accent-hi); }
-.watch-tile__text { position: relative; display: flex; flex-direction: column; min-width: 0; gap: 2px; }
-.watch-tile__text > b { font-weight: 600; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.watch-tile__text > small { font-size: calc(12rem / 17); font-weight: 500; color: var(--accent-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-@media (max-width: 419.98px) {
-  .watch-tile__text > b { font-size: calc(13.5rem / 17); }
-}
-@media (max-width: 359.98px) {
-  .watch-tile__text > b { font-size: calc(12.5rem / 17); }
-}
+.watch-tile__text { display: flex; align-items: baseline; min-width: 0; gap: 7px; }
+.watch-tile__text > b { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.watch-tile__text > small { font-size: calc(12rem / 17); font-weight: 400; color: var(--accent-text); white-space: nowrap; }
 
 /* ── The AI's field: what is typed reads as a request, which the AI answers once the person pauses ── */
 
@@ -840,6 +847,41 @@ html.has-sheet { overflow: hidden; }
   .watch-search.is-ai .watch-search__ai:focus-visible { outline-color: Highlight; }
 }
 
-.watch-sheet > .tn-box:not(:first-child, .is-gone),
-.watch-sheet > .results-fail:not(:first-child) { margin-top: 22px; }
+.watch-sheet__col > .tn-box:not(:first-child, .is-gone),
+.watch-sheet__col > .results-fail:not(:first-child) { margin-top: 18px; }
+
+/* ── The open box, narrow ── */
+
+@media (max-width: 899.98px) {
+  .watch-sheet .watch-recent--none { display: none; }
+  .watch-recent .watch-try:nth-child(n+4) { display: none; }
+  .watch-sheet__col--own > .watch-recent:not(.watch-recent--none) + .watch-sheet__lib { margin-top: 6px; }
+  .watch-sheet__col--more .watch-sheet__title:not(:first-child),
+  .watch-sheet__col--more > .watch-sheet__head:not(:first-child),
+  .watch-sheet__col > .tn-box:not(:first-child, .is-gone),
+  .watch-sheet__col > .results-fail:not(:first-child) { margin-top: 13px; }
+  .watch-sheet__col--more > .watch-sheet__head > .watch-sheet__title { margin: 0; }
+  /* One line of chips and two of categories, sliding out to the box's edges. */
+  .watch-sheet__col--more > .watch-tries { flex-wrap: nowrap; margin: -2px -13px; padding: 2px 13px; overflow-x: auto; scroll-padding-inline: 13px; scrollbar-width: none; }
+  .watch-sheet__col--more > .watch-tries > * { flex: none; max-width: none; }
+  .watch-sheet__col--more > .watch-tries .watch-try > span { display: block; white-space: nowrap; }
+  .watch-tiles { display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, 44px); justify-content: start; margin-inline: -13px; padding-inline: 13px; overflow-x: auto; scroll-padding-inline: 13px; scrollbar-width: none; }
+  .watch-tiles::-webkit-scrollbar,
+  .watch-sheet__col--more > .watch-tries::-webkit-scrollbar { display: none; }
+  .watch-tile { border-radius: 22px; }
+}
+
+/* ── The open box, two columns ── */
+
+@media (min-width: 900px) {
+  .watch-sheet { --sheet-w: min(1040px, 100cqw); display: grid; grid-template-columns: 290px minmax(0, 1fr); }
+  .watch-sheet__col--own { padding: 19px 11px; border-right: 1px solid var(--hair); border-bottom: 0; }
+  .watch-sheet__col--more { padding: 19px 22px 20px; }
+  .watch-sheet .watch-try--row { min-height: 44px; }
+  .watch-sheet__col--own .watch-sheet__lib > .watch-tries { flex-direction: column; gap: 0; }
+  .watch-sheet__lib:not(:first-child) { margin-top: auto; padding-top: 14px; }
+  .watch-sheet__lib > .watch-sheet__title { display: block; margin-top: 0; }
+  .watch-sheet__lib .watch-try--row { flex: none; background: transparent; }
+  .watch-sheet__lib .watch-try--row > small { display: inline; }
+}
 

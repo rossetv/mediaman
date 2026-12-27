@@ -467,10 +467,12 @@ def _seg_room(seg: dict[str, str]) -> float:
 def test_tonight_s_five_times_keep_44px_each_at_320() -> None:
     page = int(re.search(r"max\(clamp\((\d+)px,\s*4vw", token("--pad"))[1])
     assert page > 0.04 * 320  # the clamp's floor is the side padding at 320
-    box = style(".tn", TONIGHT, "(max-width: 339.98px)")["padding-inline"]
-    border = style(".tn", TONIGHT)["border"].split()[0]
+    sheet = px(style(".watch-sheet", "_watch_search.css")["border"].split()[0])
+    column = px(style(".watch-sheet__col--more", "_watch_search.css")["padding"].split()[1])
+    box = style(".tn__head", TONIGHT, "(max-width: 339.98px)")["padding-inline"]
+    border = style(".tn__head", TONIGHT)["border"].split()[0]
     seg = style(".tn__seg", TONIGHT)
-    left = 320 - 2 * page - 2 * px(box) - 2 * px(border) - _seg_room(seg)
+    left = 320 - 2 * (page + sheet + column + px(box) + px(border)) - _seg_room(seg)
     assert left >= TIMES * 44
 
 

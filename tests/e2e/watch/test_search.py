@@ -508,3 +508,26 @@ def test_the_best_match_opens_its_title_from_details_and_its_poster_and_plays_fr
     page.click(".results-top a.watch-btn--play")
     page.wait_for_url("**/watch/play/**")
     assert page.errors == []
+
+
+# What the open box holds at rest: how far it scrolls, and what shows of it.
+_BOX = """() => {
+  const s = document.querySelector('#watch-sheet');
+  const shown = q => [...s.querySelectorAll(q)].filter(n => n.getClientRects().length).length;
+  return { scrolls: s.scrollHeight - s.clientHeight, tiles: shown('.watch-tile:not(.watch-tile--skel)'),
+    favourites: shown('.watch-tile--fav small'), recents: shown('.watch-recent .watch-try') };
+}"""
+
+
+@pytest.mark.parametrize("watch_state", ["search_many"], indirect=True)
+@pytest.mark.parametrize(("viewport", "recents"), [("1440", 6), ("390", 3)])
+def test_the_open_box_fits_the_screen_with_every_category_and_the_recent_searches(
+    browser: Any, watch_app: WatchApp, viewport: str, recents: int
+) -> None:
+    page = _open(browser, watch_app, viewport)
+    page.wait_for_selector(".watch-tile--fav")
+    page.wait_for_selector(".watch-recent .watch-try", state="attached")
+    capture.settle(page)
+    box = page.evaluate(_BOX)
+    assert box == {"scrolls": 0, "tiles": 24, "favourites": 3, "recents": recents}
+    assert page.errors == []

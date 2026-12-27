@@ -30,8 +30,9 @@
   var LIB_WAIT_MS = 1000; // the longest they wait for the library, which heads them
   var GUESS_MS = 500; // a pause in the typing after nothing was found, before a guess is asked for
   var TOGETHER_MS = 300; // the longest the library's answer, over results on the page, waits for TMDB's
-  // The categories the sheet opens on; the rest stand below what else it offers.
+  // The categories that lead the sheet's list, in the usual order.
   var FIRST = ['action', 'comedy', 'thriller', 'science-fiction', 'drama', 'horror', 'family', 'crime', 'romance', 'fantasy', 'animation', 'documentary'];
+  var CATEGORY_SPOTS = 24; // held for the categories on their way
   var PEOPLE = 6;
   var NO_PEOPLE = 'mm.watch.no-people'; // stored while none of the library are known, so no place is held for them
   var SEARCH_FAILED = 'Couldn’t search just now.';
@@ -852,7 +853,7 @@
 
     function tryButton(text) { return pill('watch-try', 'i-magnifying-glass', text, fill); }
 
-    function recentButton(text) { return pill('watch-try', 'i-clock-rotate-left', text, fill); }
+    function recentButton(text) { return pill('watch-try watch-try--row', 'i-clock-rotate-left', text, fill); }
 
     /* One made for the person, which is asked. */
     function phraseButton(text) { return pill('watch-try watch-try--ai', 'i-sparkles', text, fillAsk); }
@@ -887,7 +888,7 @@
         b.setAttribute('aria-label', called);
       }
       b.addEventListener('click', function () { explore.openGenre(genre.id, {}, name); });
-      return staged(b, 40 + (i % 4 + Math.floor(i / 4)) * 24);
+      return staged(b, 40 + Math.min(i, 11) * 16);
     }
 
     /* Shuts the sheet and leads to all the library's titles, over what is open. */
@@ -901,24 +902,45 @@
     document.addEventListener('mm:watch-total', function (e) {
       data.library_total = e.detail.total;
       var link = byId('watch-option-library');
-      if (link && data.library_total) link.querySelector('span').textContent = allWords(data.library_total);
+      if (link && data.library_total) numberRow(link, data.library_total, allWords(data.library_total));
       else if (link) link.remove();
       if (!link || !data.library_total) outdated = true;
     });
 
-    function drawLibrary(again) {
+    /* A row of Your library with its number at the right, where there is one. */
+    function numberRow(row, n, called) {
+      var small = row.querySelector('small');
+      if (n && !small) small = row.appendChild(el('small'));
+      if (small) small.textContent = n || '';
+      row.setAttribute('aria-label', called);
+    }
+
+    /* What is only looked for is not on its way. */
+    function countComing() {
+      var row = byId('watch-option-downloads');
+      if (!row) return;
+      var state = downloads && window.MM.downloading.last();
+      var n = ((state && state.rows) || []).filter(function (r) { return r.state !== 'looking' && r.state !== 'later'; }).length;
+      numberRow(row, n, n ? 'Downloads, ' + n + ' on the way' : 'Downloads');
+    }
+
+    function drawLibrary(into, again) {
       var nodes = [];
       var n = data.library_total;
       if (n && data.grids && data.grids.library) {
-        nodes.push(option(pill('watch-try', 'i-table-cells-large', allWords(n), openLibrary), 'library'));
+        var all = option(pill('watch-try watch-try--row', 'i-table-cells-large', 'All titles', openLibrary), 'library');
+        numberRow(all, n, allWords(n));
+        nodes.push(all);
       }
-      var link = option(el('a', 'watch-try'), 'downloads');
+      var link = option(el('a', 'watch-try watch-try--row'), 'downloads');
       link.setAttribute('href', '/?dl=1');
       link.setAttribute('data-dl-open', '');
       link.appendChild(MM.dom.icon('i-download'));
       link.appendChild(el('span', '', 'Downloads'));
       nodes.push(link);
-      drawPart('Your library', 'watch-tries', again ? nodes : nodes.map(function (b, i) { return staged(b, 130 + i * 22); }));
+      var wrap = into.appendChild(el('div', 'watch-sheet__lib'));
+      drawPart(wrap, 'Your library', 'watch-tries', again ? nodes : nodes.map(function (b, i) { return staged(b, 130 + i * 22); }));
+      countComing();
     }
 
     function outline(className, parts) {
@@ -934,9 +956,9 @@
       return outline('watch-person watch-person--skel', ['watch-face skel skel--circle', 'skel skel--line', 'skel skel--line']);
     }
 
-    /* A heading of the sheet over *nodes*, in the row or grid *className*. *beside* stands
+    /* A heading in *into* over *nodes*, in the row or list *className*. *beside* stands
        at the heading's end. */
-    function drawPart(title, className, nodes, beside) {
+    function drawPart(into, title, className, nodes, beside) {
       if (!nodes.length) return null;
       var part = el('div', className);
       part.setAttribute('role', 'group');
@@ -947,18 +969,18 @@
         var line = el('div', 'watch-sheet__head');
         line.appendChild(head);
         line.appendChild(beside);
-        sheet.appendChild(line);
+        into.appendChild(line);
       } else {
-        sheet.appendChild(head);
+        into.appendChild(head);
       }
-      sheet.appendChild(part);
+      into.appendChild(part);
       return part;
     }
 
     /* What the AI knows, as the sheet is drawn from it. */
     function assist() { return (ai && ai.state()) || null; }
 
-    function drawTonight(knows) {
+    function drawTonight(into, knows) {
       if (!evening) {
         evening = window.MMWatch.tonight.make({
           hidden: knows.tonightHidden,
@@ -977,24 +999,24 @@
         });
       }
       evening.follow(!!knows.tonightHidden);
-      evening.place().forEach(function (node) { sheet.appendChild(node); });
+      evening.place().forEach(function (node) { into.appendChild(node); });
     }
 
     function shows(node) { return node.isConnected && node.getClientRects().length > 0; }
 
     /* The person's own searches, and how to have them forgotten. */
-    function drawRecent(list, again) {
+    function drawRecent(into, list, again) {
       var wipe = option(el('button', 'txt', 'Clear'), 'clear-recent');
       wipe.type = 'button';
       wipe.setAttribute('aria-label', 'Clear recent searches');
-      var part = drawPart('Recent', 'watch-tries', list.map(function (text, i) {
+      var part = drawPart(into, 'Recent', 'watch-tries', list.map(function (text, i) {
         var b = option(recentButton(text), 'recent-' + i);
         return again ? b : staged(b, 20 + i * 22);
       }), wipe);
       if (!part) return;
       var wrap = el('div', 'watch-recent');
       var inner = wrap.appendChild(el('div'));
-      sheet.insertBefore(wrap, part.previousElementSibling);
+      into.insertBefore(wrap, part.previousElementSibling);
       inner.appendChild(part.previousElementSibling);
       inner.appendChild(part);
       wipe.addEventListener('click', function () { clearRecent(wrap, wipe); });
@@ -1019,11 +1041,11 @@
       });
     }
 
-    /* *first*: they lead, with the person's own where there are any; else they close. */
-    function drawTries(first, knows, again, delay) {
+    /* *first*: there is an AI, so the person's own phrases stand here where there are any. */
+    function drawTries(into, first, knows, again, delay) {
       var own = first && knows.phrases.length > 0;
       var texts = own ? knows.phrases : TRIES;
-      drawPart(first && !knows.recent.length ? 'Try' : 'Or try', 'watch-tries', texts.map(function (text, i) {
+      drawPart(into, knows && knows.recent.length ? 'Or try' : 'Try', 'watch-tries', texts.map(function (text, i) {
         var b = option(own ? phraseButton(text) : tryButton(text), 'try-' + i);
         return again ? b : staged(b, delay + i * 22);
       }), own ? el('small', '', 'From what you’ve watched and searched') : null);
@@ -1035,7 +1057,7 @@
 
     /* What their taste suggests, at the top, with the AI's phrases for them where there are any.
        Nothing here asks the AI: "More like" and a phrase ask only when pressed. */
-    function drawForYou(knows, again) {
+    function drawForYou(into, knows, again) {
       var taste = data.taste;
       var nodes = [];
       (taste.chips || []).forEach(function (c) {
@@ -1064,7 +1086,7 @@
       }
       var phrases = knows && knows.available && knows.personal !== false ? (knows.phrases || []).slice(0, 2) : [];
       phrases.forEach(function (text) { nodes.push(phraseButton(text)); });
-      drawPart('For you', 'watch-tries', nodes.map(function (b, i) {
+      drawPart(into, 'For you', 'watch-tries', nodes.map(function (b, i) {
         b.type = 'button';
         option(b, 'for-' + i);
         return again ? b : staged(b, 20 + i * 22);
@@ -1072,16 +1094,16 @@
     }
 
     /* Someone with too little watched yet: plain searches to start from. */
-    function drawNewcomer(again) {
-      drawPart('Try', 'watch-tries', TRIES.map(function (text, i) {
+    function drawNewcomer(into, again) {
+      drawPart(into, 'Try', 'watch-tries', TRIES.map(function (text, i) {
         var b = option(tryButton(text), 'try-' + i);
         return again ? b : staged(b, 60 + i * 22);
       }));
-      sheet.appendChild(el('p', 'watch-sheet__hint', 'Watch a few things and ideas for you will show here.'));
+      into.appendChild(el('p', 'watch-sheet__hint', 'Watch a few things and ideas for you will show here.'));
     }
 
     /* The categories that lead: the usual ones, or the first of the person's own order. Only the
-       order is theirs: those after them all still show under More. */
+       order is theirs: all of them show. */
     function leading(genres) {
       if (!ownOrder()) return FIRST.map(function (id) { return genres.filter(function (g) { return g.id === id; })[0]; }).filter(Boolean);
       return byTaste(genres).slice(0, FIRST.length);
@@ -1123,32 +1145,42 @@
       var first = leading(all.genres);
       var more = all.genres.filter(function (g) { return first.indexOf(g) === -1; });
       if (ownOrder()) more = byTaste(more);
+      var categories = first.concat(more);
       var folk = all.people.slice(0, PEOPLE);
       var held = waiting && peopleComing();
       if (!waiting) rememberPeople(all);
       var offers = !!knows && knows.available;
       sheet.textContent = '';
+      // Two columns where there is room, else one after the other (the CSS).
+      var left = sheet.appendChild(el('div', 'watch-sheet__col watch-sheet__col--own'));
+      var right = sheet.appendChild(el('div', 'watch-sheet__col watch-sheet__col--more'));
+      if (knows && knows.recent.length) drawRecent(left, knows.recent, again);
+      else if (knows && knows.records) drawNoRecent(left);
+      drawLibrary(left, again);
       if (!data.taste) {
-        // Their history is not to be used: the sheet as it is for anyone.
-        if (knows && knows.tonight) drawTonight(knows);
-        if (knows) drawRecent(knows.recent, again);
-        if (offers) drawTries(true, knows, again, 60);
+        // Their history is not to be used: the plain searches stand where their taste would.
+        drawTries(right, offers, knows, again, 60);
+      } else if (mine()) {
+        drawForYou(right, knows, again);
       } else {
-        if (mine()) drawForYou(knows, again);
-        if (knows) drawRecent(knows.recent, again);
-        if (!mine()) drawNewcomer(again);
-        if (knows && knows.tonight) drawTonight(knows);
+        drawNewcomer(right, again);
       }
-      if (!waiting && !explore.known()) sheet.appendChild(categoriesFailed());
+      if (knows && knows.tonight) drawTonight(right, knows);
+      if (!waiting && !explore.known()) right.appendChild(categoriesFailed());
       else {
-        drawPart('Browse by category', 'watch-tiles', waiting ? times(FIRST.length, tileOutline) : first.map(genreTile),
+        drawPart(right, 'Browse by category', 'watch-tiles', waiting ? times(CATEGORY_SPOTS, tileOutline) : categories.map(genreTile),
           ownOrder() && !waiting ? el('small', '', 'Most watched first') : null);
       }
-      drawLibrary(again);
-      drawPart('People in your library', 'watch-people', held ? times(PEOPLE, personOutline) : folk.map(personTile));
-      if (!offers && !data.taste) drawTries(false, knows, again, held || folk.length ? 190 : 130);
-      drawPart('More categories', 'watch-tiles', more.map(genreTile));
+      drawPart(right, 'People in your library', 'watch-people', held ? times(PEOPLE, personOutline) : folk.map(personTile));
       if (at) pick(byId(at));
+    }
+
+    /* History is kept and nothing is in it yet; a narrow sheet leaves this out (the CSS). */
+    function drawNoRecent(into) {
+      var wrap = into.appendChild(el('div', 'watch-recent watch-recent--none'));
+      var inner = wrap.appendChild(el('div'));
+      inner.appendChild(el('p', 'watch-sheet__title', 'Recent'));
+      inner.appendChild(el('p', 'watch-sheet__hint', 'What you search for shows here.'));
     }
 
     /* In the categories' place: a line that says they could not be had, and an option to ask again.
@@ -2558,6 +2590,18 @@
       return want && all.filter(function (n) { return n.matches(want); })[0];
     }
 
+    /* The first recent search, else the first of the chips and what follows them: never Clear, nor
+       the library's rows, which stand before them in the sheet. */
+    function firstDown(all) {
+      return all.filter(function (n) { return n.closest('.watch-recent') && n.id !== 'watch-option-clear-recent'; })[0] ||
+        all.filter(function (n) { return n.closest('.watch-sheet__col--more'); })[0];
+    }
+
+    function sideBySide() {
+      var columns = sheet.querySelectorAll('.watch-sheet__col');
+      return columns.length > 1 && columns[0].getBoundingClientRect().left !== columns[1].getBoundingClientRect().left;
+    }
+
     /* Whether the key moved the highlight. */
     function step(key) {
       var all = stops();
@@ -2567,11 +2611,14 @@
       var down = key === 'ArrowDown';
       if (!picked) {
         if (across) return false;
-        pick(down ? all[0] : all[all.length - 1]);
+        pick(down ? (sheetOn && firstDown(all)) || all[0] : all[all.length - 1]);
         return true;
       }
       if (sheetOn) {
-        var there = beside(all, picked, key);
+        // Up and Down keep to their column: the other is reached from it only where it stands under or over it.
+        var column = picked.closest('.watch-sheet__col');
+        var own = across ? [] : all.filter(function (n) { return n.closest('.watch-sheet__col') === column; });
+        var there = beside(own, picked, key) || (!across && sideBySide() ? null : beside(all, picked, key));
         if (there || key === 'ArrowUp') pick(there);
         return true;
       }
@@ -3430,6 +3477,7 @@
     // They come in, or are there, while the search is on show.
     if (downloads) {
       window.MM.downloading.subscribe(function () {
+        countComing();
         var c = current;
         if (!c || view !== 'results' || shownDownloads === downloadsOf(c.q)) return;
         paint(c);
