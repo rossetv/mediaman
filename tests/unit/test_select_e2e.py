@@ -226,19 +226,32 @@ def test_the_selected_files_exist():
 
 @pytest.mark.parametrize(
     ("selection", "shards"),
-    [([], 0), (["a.py"], 1), (["a.py", "b.py", "c.py"], 2), (["x"] * 40, 12), ("all", 12)],
+    [
+        ([], 0),
+        (["test_small.py"], 1),
+        (["test_large.py"], 12),
+        (["test_large.py", "test_small.py"], 13),
+        ("all", 18),
+    ],
 )
-def test_the_shards_suit_the_number_of_files(selection, shards):
+def test_the_shards_suit_the_size_of_the_files(tmp_path, monkeypatch, selection, shards):
+    folder = tmp_path / E2E
+    folder.mkdir(parents=True)
+    for name, size in (("small", 10), ("medium", 290), ("large", 600)):
+        (folder / f"test_{name}.py").write_text("#" * size)
+    monkeypatch.setattr(select_e2e, "ROOT", tmp_path)
+    if selection != "all":
+        selection = [f"{E2E}{name}" for name in selection]
     assert select_e2e.shard_count(selection) == shards
 
 
 def test_the_output_names_the_files_and_their_slices():
-    out = select_e2e.outputs([f"{W}static/js/tv.js"])
-    assert out == f"tests={' '.join(TV)}\nshards=[1, 2]\n"
+    out = select_e2e.outputs([f"{E2E}watch/test_smoke.py"])
+    assert out == f"tests={E2E}watch/test_smoke.py\nshards=[1]\n"
 
 
 def test_the_output_says_none_and_all():
     assert select_e2e.outputs(["src/mediaman/shared/format.py"]) == "tests=none\nshards=[]\n"
     assert select_e2e.outputs([f"{W}templates/base.html"]) == (
-        "tests=all\nshards=[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]\n"
+        f"tests=all\nshards={list(range(1, 19))}\n"
     )

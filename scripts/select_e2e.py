@@ -24,7 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ALL = "all"
-MAX_SHARDS = 12
+MAX_SHARDS = 18
 
 W = "src/mediaman/web/"
 AUTH = "src/mediaman/domain/auth/"
@@ -294,10 +294,11 @@ def select(changed: list[str]) -> str | list[str]:
 
 
 def shard_count(selection: str | list[str]) -> int:
-    """About two test files a slice, as many slices as a full run at most."""
+    """As many slices as make each about as long as a full run's, by the size of the files."""
     if selection == ALL:
         return MAX_SHARDS
-    return min(MAX_SHARDS, math.ceil(len(selection) / 2))
+    every = sum(f.stat().st_size for f in (ROOT / E2E).rglob("test_*.py"))
+    return math.ceil(MAX_SHARDS * sum((ROOT / f).stat().st_size for f in selection) / every)
 
 
 def outputs(changed: list[str]) -> str:

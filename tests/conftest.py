@@ -55,8 +55,20 @@ class _Shard:
         items[:] = kept
 
 
+# What a file costs is told by its size, but for these: about how many seconds of one processor
+# each takes on a CI machine, and how many bytes of any other file take a second.
+_SLOW_FILES = {
+    "unit/test_imports_alone.py": 190,
+    "unit/domain/engine/search/test_few.py": 80,
+    "unit/domain/engine/search/test_further.py": 70,
+    "unit/domain/engine/test_right_copy_for_a_foreign_file.py": 55,
+    "unit/domain/engine/search/test_everyday_weekly.py": 35,
+}
+_BYTES_A_SECOND = 3500
+
+
 def _file_shards(sizes: dict[Path, int], n: int) -> list[set[Path]]:
-    """The files in *n* slices of about the same size: the largest first, each to the slice that
+    """The files in *n* slices of about the same cost: the largest first, each to the slice that
     holds the least so far. The same on every machine that has the same files."""
     shards: list[set[Path]] = [set() for _ in range(n)]
     held = [0] * n
@@ -74,7 +86,10 @@ class _FileShard:
         # The browser tests and those beside NZBGet have jobs of their own, cut by --shard.
         apart = (tests / "e2e", tests / "nzbget")
         sizes = {
-            path: path.stat().st_size
+            path: max(
+                path.stat().st_size,
+                _BYTES_A_SECOND * _SLOW_FILES.get(path.relative_to(tests).as_posix(), 0),
+            )
             for path in tests.rglob("test_*.py")
             if not any(path.is_relative_to(folder) for folder in apart)
         }

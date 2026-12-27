@@ -193,6 +193,11 @@ def test_the_file_shards_are_even_by_size():
     assert [sum(sizes[path] for path in shard) for shard in shards] == [90, 80, 100]
 
 
+def test_the_files_known_as_slow_are_there():
+    tests = Path(conftest.__file__).parent
+    assert [name for name in conftest._SLOW_FILES if not (tests / name).is_file()] == []
+
+
 def test_a_file_of_no_slice_is_read_in_each(tmp_path):
     for folder in ("e2e", "nzbget", "unit"):
         (tmp_path / folder).mkdir()

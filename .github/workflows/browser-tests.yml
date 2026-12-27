@@ -52,11 +52,12 @@ jobs:
           python3 -m pip install -e ".[dev,e2e]" "playwright==1.66.0"
 
       - name: Run browser tests
-        # A test at a time for each processor, but one alone where the tests that sample frames
-        # run: they miss them on a busy machine. The test that stands still for five minutes is
-        # told by where each of its threads is.
+        # Two tests at once: with four, hardly more get done and those that wait for something to
+        # move time out. One alone where the tests that sample frames run, which miss them on a
+        # busy machine. The test that stands still for five minutes is told by where each of its
+        # threads is.
         env:
-          AT_ONCE: ${{ inputs.frames && '0' || 'auto' }}
+          AT_ONCE: ${{ inputs.frames && '0' || '2' }}
           MARKS: ${{ inputs.frames && 'e2e' || 'e2e and not frames' }}
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           TESTS: ${{ inputs.tests || 'tests/e2e' }}
