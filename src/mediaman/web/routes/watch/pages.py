@@ -1263,9 +1263,9 @@ def watch_shell(
     anime = [s for s in shows if s.anime]
     index = catalog.library_index(conn, tmdb, libraries, lib.library_movies, lib.library_shows)
     continuing = {c["dismiss_ref"] for c in continue_row}
-    up_next = home_rows.up_next(continuing, recent)
+    up_next = home_rows.with_copies(home_rows.up_next(continuing, recent), index)
     wished = home_rows.asked_cards(conn, username, libraries, index, up_next)
-    above = up_next | home_rows.refs_of(wished)
+    above = home_rows.with_copies(up_next | home_rows.refs_of(wished), index)
     asked_scored = _any_scored(conn, wished)
     fresh = [t for t in recent if home_rows.ref_of(t) not in above]
     # Only a row's first page is drawn; the rest of it is read when its grid or next page is.

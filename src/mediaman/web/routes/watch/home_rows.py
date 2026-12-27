@@ -15,7 +15,7 @@ from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.watch_progress import continue_watching
 from mediaman.web.routes.watch.asked_api import _Row
 from mediaman.web.routes.watch.catalog_api import held_fields
-from mediaman.web.routes.watch.pages import _CONTINUE_LIMIT, _finds_next, gone_quiet
+from mediaman.web.routes.watch.pages import _finds_next, gone_quiet
 
 #: The titles "Just added" at the lead's foot, where nothing is in progress.
 DOCK_ADDED = 10
@@ -31,7 +31,8 @@ def in_progress(
     conn: sqlite3.Connection, username: str, libraries: list[str], now: datetime
 ) -> list[str]:
     """The refs of the titles in Up next, as far as the database tells: Plex is not asked, so
-    one whose episode has gone from it is still among them."""
+    one whose episode has gone from it is still among them. None are cut, since Up next takes its
+    fill from those Plex still has."""
     movies = {m.key for m in lib.library_movies(conn, libraries)}
     shows = {s.key for s in lib.library_shows(conn, libraries)}
     seen = lib.show_seen(conn, username, libraries)
@@ -47,7 +48,7 @@ def in_progress(
                 refs.append(f"movie-{progress.rating_key}")
         elif show in shows and not (finds_next and show in seen and seen[show].watched):
             refs.append(f"show-{show}")
-    return refs[:_CONTINUE_LIMIT]
+    return refs
 
 
 def up_next(
@@ -55,6 +56,16 @@ def up_next(
 ) -> frozenset[str]:
     """The refs at the lead's foot: those *continuing*, or with none the newest of *recent*."""
     return frozenset(continuing or (ref_of(t) for t in recent[:DOCK_ADDED]))
+
+
+def with_copies(refs: Collection[str], index: catalog.LibraryIndex) -> set[str]:
+    """*refs*, and those of every other copy of their titles: of the same kind and TMDB id."""
+
+    def name(ref: str) -> tuple[str, int | None]:
+        return ref.partition("-")[0], index.tmdb_of.get(ref)
+
+    held = {name(ref) for ref in refs if ref in index.tmdb_of}
+    return set(refs) | {ref for ref in index.tmdb_of if name(ref) in held}
 
 
 def asked_cards(
@@ -94,5 +105,5 @@ def above_recent(
     now: datetime,
 ) -> set[str]:
     """The refs New in the library leaves out: those of Up next and You asked for."""
-    top = up_next(in_progress(conn, username, libraries, now), recent)
-    return set(top) | refs_of(asked_cards(conn, username, libraries, index, top))
+    top = with_copies(up_next(in_progress(conn, username, libraries, now), recent), index)
+    return with_copies(top | refs_of(asked_cards(conn, username, libraries, index, top)), index)
