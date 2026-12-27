@@ -312,12 +312,26 @@ async function notAsked() {
   return { ...first, again: asks(none), kept: before, pressed: two(kept) };
 }
 
+/* Plex's row asked for once connected, from another section, then closed, left and come back to. */
+async function plexAgain() {
+  const t = await open();
+  await t.emit('settings/connections');
+  await t.emit('settings/overview/plex');
+  const asked = { more: t.card('more'), open: t.openRows() };
+  await t.emit('settings/overview/plex');
+  const stays = t.openRows();
+  await t.press(t.row('plex'));
+  await t.emit('settings/connections');
+  await t.emit('settings/overview');
+  return { ...asked, stays, after: t.card('more') };
+}
+
 /* The address of a row that is not shown leads to where its settings are, in its own place. */
 async function homes() {
   const t = await open({ email: 'mediaman@home.example', address: 'http://mediaman.example' });
   const went = [];
   t.MM.you = { shown: () => true, go: (to, how) => went.push([to, how.replace]) };
-  for (const row of ['plex', 'tmdb', 'library', 'email', 'address', 'delete']) {
+  for (const row of ['tmdb', 'library', 'email', 'address', 'delete']) {
     await t.emit('settings/overview/' + row);
     await t.tick();
   }
@@ -340,16 +354,16 @@ async function twoTroubles() {
   return t.told.answer.items.map((i) => i.title);
 }
 
-/* A row asked for by address, and Overview left before Plex has answered. */
+/* A row asked for by address, and Overview left before TMDB has answered. */
 async function leftBeforeAnswer() {
   let answer;
-  const plex = new Promise((done) => { answer = done; });
-  const t = await open({}, nzbget([]), { 'GET /api/setup/libraries': plex }, { known: nzbget([]), kept: {} });
+  const tmdb = new Promise((done) => { answer = done; });
+  const t = await open({}, nzbget([]), { 'POST /api/settings/test/tmdb?auto=1': tmdb }, { known: nzbget([]), kept: {} });
   const went = [];
   t.MM.you = { shown: () => true, go: (to) => went.push(to) };
-  await t.emit('settings/overview/plex');
+  await t.emit('settings/overview/tmdb');
   await t.emit('settings/ai');
-  answer({ libraries: [], server: 'Attic Box' });
+  answer({ ok: true });
   await t.settle();
   await t.tick();
   return went;
@@ -360,7 +374,7 @@ async function firstReadFails() {
   return [t.told.running.plex, t.told.running.tmdb];
 }
 
-const scenarios = { readWhileAway, twoTroubles, leftBeforeAnswer, firstReadFails, notAsked, stayedOpen, keptAnswers, knownFaultUnread, knownFaultBesideFolders, recovered, stillDown, sentWithThePage, healthy, knownFault, stateUnread, downloadingUnread, words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed, back, homes };
+const scenarios = { plexAgain,readWhileAway, twoTroubles, leftBeforeAnswer, firstReadFails, notAsked, stayedOpen, keptAnswers, knownFaultUnread, knownFaultBesideFolders, recovered, stillDown, sentWithThePage, healthy, knownFault, stateUnread, downloadingUnread, words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed, back, homes };
 (async () => {
   const out = {};
   /* One that breaks says so under its own name and leaves the others to run. */

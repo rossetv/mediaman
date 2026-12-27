@@ -8,7 +8,8 @@
  *   MM.setup.overview.mount(box)   draws into *box*; done at load for [data-ov-setup]
  *
  * It tells Overview's card (settings/overview.js) that answer, and its rows of Plex and TMDB.
- * The address settings/overview/<row> opens that row, or leads to its home once it has none.
+ * The address settings/overview/<row> opens that row, or leads to its home once it has none;
+ * Plex's always has one, the way to sign in again or use another server.
  *
  * Requires: settings/integrations.js, setup/state.js, setup/ui.js, the parts, core/reauth.js, ui-feedback.js.
  */
@@ -19,7 +20,7 @@
   var ORDER = ['plex', 'tmdb', 'library', 'nzbget', 'indexer', 'email', 'address', 'delete'];
   var CARDS = [['left', 'Before you can download'], ['more', 'When you like']];
   /* Where the settings of a row no longer shown are. */
-  var HOMES = { plex: 'connections/plex', tmdb: 'connections/tmdb', library: 'libraries', nzbget: 'downloading', indexer: 'downloading', email: 'email', address: 'connections', delete: 'cleanup' };
+  var HOMES = { tmdb: 'connections/tmdb', library: 'libraries', nzbget: 'downloading', indexer: 'downloading', email: 'email', address: 'connections', delete: 'cleanup' };
   var SECTIONS = { '#intg-plex': 'Connections', '#intg-tmdb': 'Connections', '#setg-connections': 'Connections', '#setg-downloading': 'Downloading', '#setg-libraries': 'Libraries' };
   var ACT = { plex: 'Connect', tmdb: 'Connect', library: 'Open', nzbget: 'Connect', indexer: 'Add', email: 'Set up', address: 'Set up', delete: 'Show how' };
   var NO_ANSWER = 'mediaman didn’t answer. Try again.';
@@ -283,8 +284,12 @@
         /* A fault learned or passed now is said where the row stands: a card coming in above, or
            going, would move what is being read. */
         if (where && stood[name] && name !== open && (where === 'left' || stood[name] === 'left')) where = stood[name];
-        /* What is connected has no row, but for one being read, or open while it was connected. */
-        if (where === 'on') where = name === open ? stood[name] : name === 'library' && parts.library.state === 'now' ? 'more' : null;
+        /* What is connected has no row, but for Plex asked for by address, the library being read,
+           or one open while it was connected. */
+        if (where === 'on') {
+          if ((name === 'plex' && wanted === name) || (name === 'library' && parts.library.state === 'now')) where = 'more';
+          else where = name === open ? stood[name] : null;
+        }
         if (where) stood[name] = where;
         if (!where) {
           if (rows[name]) {

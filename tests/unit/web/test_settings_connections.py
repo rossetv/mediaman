@@ -224,6 +224,14 @@ def test_connections_holds_the_web_address_and_the_services_set_up_nowhere_else(
     ]
 
 
+def test_the_plex_card_leads_to_signing_in_again_or_another_server() -> None:
+    html = _render(settings={})
+
+    start = html.index('id="intg-plex"')
+    plex = html[start : html.index('id="intg-tmdb"')]
+    assert 'href="/?you=settings/overview/plex"' in plex
+
+
 @pytest.mark.parametrize("engine", [True, False])
 def test_connections_leads_to_the_services_set_up_where_they_are_used(engine) -> None:
     html = _render(settings={}, engine_settings=engine)

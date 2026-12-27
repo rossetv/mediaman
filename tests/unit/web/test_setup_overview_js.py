@@ -54,6 +54,14 @@ def test_what_is_connected_has_no_row():
     assert (seen["left"], seen["line"]) == ([], None)
 
 
+def test_the_address_of_plex_shows_its_row_open_though_connected_until_closed_and_left():
+    seen = _out()["plexAgain"]
+
+    assert "plex" in seen["more"]
+    assert (seen["open"], seen["stays"]) == (["plex"], ["plex"])
+    assert "plex" not in seen["after"]
+
+
 def test_an_old_fault_is_not_claimed_while_nzbget_is_asked_or_cannot_be_read():
     assert _out()["knownFault"]["answer"] == "Checking NZBGet…"
     assert "NZBGet isn’t answering" not in _out()["knownFaultBesideFolders"]["answer"]
@@ -114,7 +122,6 @@ def test_the_address_of_a_row_opens_it_and_email_leads_to_its_card():
 
 def test_the_address_of_a_row_no_longer_shown_steps_to_where_its_settings_are():
     assert _out()["homes"] == [
-        ["settings/connections/plex", True],
         ["settings/connections/tmdb", True],
         ["settings/libraries", True],
         ["settings/email", True],
