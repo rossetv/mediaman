@@ -207,7 +207,7 @@ const scenarios = {
     await p.press();
     await p.tick();
     return { sent: p.sent(), said: p.said(), invalid: p.interval.getAttribute('aria-invalid'), up: p.up(),
-      pending: p.F.pending() };
+      pending: p.F.pending(), max: p.F.profile(7).max_quality, dirty: p.F.isDirty() };
   },
 
   async secondFails() {
@@ -319,6 +319,22 @@ const scenarios = {
     await settle();
     await p.tick();
     return left(p);
+  },
+
+  // The bar's Discard pressed while a folder's own save is out, with a general change unsaved.
+  async discardedWhileChoosingAgain() {
+    const post = held();
+    const p = await page({ [READ]: { ...data(), roots: [{ id: 1, path: '/media/tv' }],
+      libraries: [{ plex_library_id: '2', kind: 'tv', profile_id: 7, root_folder_id: 1 }] }, [SAVE]: post.answer });
+    await p.type(p.interval, '60');
+    p.clear();
+    p.F.chooseAgain('2');
+    await p.press('[data-discard]');
+    const interval = p.interval.value;
+    post.release({ ...data(), roots: [] });
+    await settle();
+    await p.tick();
+    return { interval, writes: p.writes().map((w) => w[0]), up: p.up() };
   },
 
   async partlyRefused() {

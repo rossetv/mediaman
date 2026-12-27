@@ -582,7 +582,13 @@
 
   function discard() {
     // What is on its way can't be taken back; nothing more of that save is sent.
-    if (saving) { discarded += 1; putBack(); return; }
+    // The general bar says no to this while it is sending itself.
+    if (saving) {
+      discarded += 1;
+      putBack();
+      if (general().length) MM.settings.savebar.discardNow();
+      return;
+    }
     if (!general().length) { putBack(); return; }
     MM.settings.savebar.discardNow().then(function (got) {
       // Where the server couldn't be asked what it holds, everything stays.

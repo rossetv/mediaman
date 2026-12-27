@@ -49,6 +49,7 @@ def test_a_refused_general_save_sends_nothing_more_and_marks_the_field() -> None
     assert got["said"] == ["Not saved", "Not that often."]
     assert got["invalid"] == "true" and got["up"] is True
     assert "Libraries" in got["pending"]
+    assert got["max"] == "Bluray-1080p" and got["dirty"] is True
 
 
 def test_a_refused_second_save_says_what_was_stored_and_try_again_sends_the_rest_alone() -> None:
@@ -146,6 +147,13 @@ def test_a_discard_while_the_views_are_being_stored_shows_what_the_server_then_h
 
     assert got["writes"] == ["PUT", "POST"]
     assert got["max"] == "Bluray-1080p" and got["dirty"] is False
+
+
+def test_a_discard_while_a_folder_is_chosen_again_puts_back_the_general_settings_too() -> None:
+    got = _run("discardedWhileChoosingAgain")
+
+    assert got["interval"] == "30"
+    assert got["writes"] == ["POST"] and got["up"] is False
 
 
 def test_a_partly_refused_first_save_keeps_the_refused_address_and_sends_no_views() -> None:
