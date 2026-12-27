@@ -179,7 +179,18 @@ def test_a_season_cancelled_part_way_says_what_had_arrived(
     cancel = season.get_by_role("button", name="Cancel")
     cancel.wait_for(timeout=20_000)
 
+    pressed: list[str] = []
+
+    def note_press(route: Any) -> None:
+        pressed.append(route.request.url)
+        route.continue_()
+
     def two_are_here(route: Any) -> None:
+        # The page asks by itself too. Told before the press that two had arrived, it would
+        # have nothing left to count as arrived.
+        if not pressed:
+            route.continue_()
+            return
         # The stand-in engine lands a season whole: two of its episodes are said to be in.
         answer = route.fetch()
         said = answer.json()
@@ -188,9 +199,11 @@ def test_a_season_cancelled_part_way_says_what_had_arrived(
         route.fulfill(response=answer, json=said)
 
     page.route(re.compile(r"/api/watch/title/tmdb-tv-\d+(/now)?$"), two_are_here)
+    page.route("**/api/watch/manage/*/wanted", note_press)
     cancel.click()
     page.get_by_text("Season 1: 2 arrived, the rest is cancelled").wait_for()
-    season.locator(".sh__facts").get_by_text(re.compile("^2 of ")).wait_for()
+    # On a phone the facts stand on a line of their own.
+    season.locator(":is(.sh__facts, .sa-line):visible").get_by_text(re.compile("^2 of ")).wait_for()
     season.locator(".sl-strip button", has_text="Get").wait_for()
     assert not season.get_by_role("button", name="Cancel").count()
     _shot(page, frames, "show-4-part-way")
