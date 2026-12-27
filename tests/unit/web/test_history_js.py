@@ -271,6 +271,10 @@ def test_a_single_match_among_many_events_says_events() -> None:
     assert _run("countOne") == "1 of 265 events"
 
 
+def test_the_count_of_the_whole_list_is_not_taken_for_the_first_day_s() -> None:
+    assert _run("countAll") == ["1 event in all", "42 events in all"]
+
+
 def test_days_the_wrong_way_round_are_told_and_not_asked_for() -> None:
     assert _run("wrongDates") == {"asked": 0, "told": True}
 

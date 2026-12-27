@@ -824,6 +824,7 @@ const scenarios = {
     await settle();
     return h.q('.hx-sum').firstChild.textContent;
   },
+  countAll: async () => [1, 42].map((total) => open({ total }).q('.hx-sum').firstChild.textContent),
   wrongDates: () => {
     const h = open({});
     h.press('[data-menu="date"]');
