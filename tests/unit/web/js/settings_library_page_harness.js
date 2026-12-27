@@ -58,9 +58,14 @@ async function open(view, more = {}) {
   const bar = more.sections || [];
   setup.savebar.names = () => (edits.told ? ['Libraries'] : bar);
   setup.savebar.save = () => { sent.push(setup.libs()); edits.told = 0;
+    if (more.refused) return Promise.resolve({ ok: false, message: 'That folder is refused.' });
     return Promise.resolve({ ok: true, message: '', sent: ['plex_libraries'], sections: ['Libraries'] }); };
+  // What Discard puts back.
+  let stored = null;
+  setup.savebar.discardNow = () => { p.libs.restore(stored); edits.told = 0; return Promise.resolve({ ok: true }); };
+  let refusals = more.viewsRefused ? 1 : 0;
   const p = await page('settings/libraries', data, {
-    'POST /api/engine/quality-files': (body) => Object.assign(JSON.parse(JSON.stringify(data)), {
+    'POST /api/engine/quality-files': (body) => refusals-- > 0 ? Object.assign(new Error('refused'), { status: 400, data: {} }) : Object.assign(JSON.parse(JSON.stringify(data)), {
       libraries: data.libraries.concat(body.libraries.filter((l) => !data.libraries.some((d) => d.plex_library_id === l.plex_library_id))) }),
     'GET /api/engine/libraries': { libraries: plex, plex_available: true },
     // Plex also has a music library, which the engine does not list.
@@ -73,6 +78,7 @@ async function open(view, more = {}) {
   await settle();
   const libs = p.MM.settings.diskThresholds;
   setup.libs = () => Array.from(libs.state().libs);
+  stored = libs.state();
   const at = () => p.top().querySelector('[data-field="path"]');
   return Object.assign(p, {
     edits,
@@ -194,7 +200,7 @@ const scenarios = {
   async correctedPath() {
     const p = await open('settings/libraries/library-4');
     await p.type('/media/newer');
-    return Object.assign(await p.save(), { titles: p.titles('4') });
+    return p.save();
   },
 
   async savedTwice() {
@@ -221,6 +227,68 @@ const scenarios = {
     await q.go('settings/libraries/library-1');
     await q.press(q.top().querySelector('[data-tog="get"]'));
     return { quiet, own: p.F.isDirty(), another: q.F.isDirty() };
+  },
+
+  async turnedOn() {
+    const p = await open('settings/libraries/library-4', { looked: ['1', '2', '3'] });
+    await p.press(p.top().querySelector('[data-tog="look"]'));
+    await p.type('/media/newer');
+    return p.save();
+  },
+
+  async turnedOnAndLeft() {
+    const p = await open('settings/libraries/library-4', { looked: ['1', '2', '3'] });
+    await p.press(p.top().querySelector('[data-tog="look"]'));
+    await p.go('settings/libraries');
+    return p.save();
+  },
+
+  async otherLibrarySaved() {
+    const p = await open('settings/libraries/library-4');
+    await p.go('settings/libraries');
+    await p.go('settings/libraries/library-1');
+    await p.press(p.top().querySelector('[data-tog="get"]'));
+    return p.save();
+  },
+
+  async onThenOff() {
+    const p = await open('settings/libraries/library-4', { looked: ['1', '2', '3'] });
+    await p.press(p.top().querySelector('[data-tog="look"]'));
+    await p.go('settings/libraries');
+    await p.go('settings/libraries/library-4');
+    await p.press(p.top().querySelector('[data-tog="look"]'));
+    return p.save();
+  },
+
+  async discarded() {
+    const p = await open('settings/libraries/library-4', { looked: ['1', '2', '3'] });
+    await p.press(p.top().querySelector('[data-tog="look"]'));
+    await p.press(p.doc.getElementById('setg-libraries-bar').querySelector('[data-discard]'));
+    const quiet = p.F.isDirty();
+    await p.go('settings/libraries');
+    await p.go('settings/libraries/library-4');
+    await p.go('settings/libraries');
+    await p.go('settings/libraries/library-1');
+    await p.press(p.top().querySelector('[data-tog="get"]'));
+    return { quiet, views: (await p.save()).views };
+  },
+
+  async generalRefused() {
+    const p = await open('settings/libraries/library-4', { looked: ['1', '2', '3'], refused: true });
+    await p.press(p.top().querySelector('[data-tog="look"]'));
+    const got = await p.save();
+    return { views: got.views, dirty: p.F.isDirty() };
+  },
+
+  async viewsRefused() {
+    const p = await open('settings/libraries/library-4', { looked: ['1', '2', '3'], viewsRefused: true });
+    await p.press(p.top().querySelector('[data-tog="look"]'));
+    await p.go('settings/libraries');
+    await p.go('settings/libraries/library-1');
+    await p.press(p.top().querySelector('[data-tog="get"]'));
+    const first = await p.save();
+    const dirty = p.F.isDirty();
+    return { said: first.said, dirty, again: (await p.save()).views };
   },
 
   async savedWhileTyping() {

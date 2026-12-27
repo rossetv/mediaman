@@ -601,14 +601,32 @@
       : shows ? 'Shows you already have stay where they are, and keep how they count.' : 'Films you already have stay where they are.';
   }
 
-  /* The library pages on show, by their id. */
+  /* The library pages on show, and those left that wait to be set up, by their id. */
   var open = {};
+  // Each one's switch and folder as saved.
+  var stood = {};
 
-  // A library set up by opening its page, and nothing on it changed since.
+  function switched(id) { return { on: looked().selected(id), path: looked().folderOf(id) }; }
+
+  // Whether the switch and the folders are all as saved.
+  function asSaved() {
+    var sb = window.MM.settings.savebar;
+    return !(sb && sb.names && sb.names().indexOf('Libraries') !== -1);
+  }
+
+  /* Whether it was turned on, or its path changed while on: that asks for its set-up. */
+  function asks(id) {
+    var is = switched(id);
+    if (is.on) return !stood[id].on || stood[id].path !== is.path;
+    if (asSaved()) stood[id] = is;
+    return false;
+  }
+
+  // A library set up by opening its page, nothing on it changed since and no set-up asked for.
   F.offered = function () {
     return Object.keys(open).filter(function (id) {
       var entry = F.library(id);
-      return !!(open[id].mark && entry) && JSON.stringify([entry, F.profile(entry.profile_id)]) === open[id].mark;
+      return !!(open[id].mark && entry) && !asks(id) && JSON.stringify([entry, F.profile(entry.profile_id)]) === open[id].mark;
     });
   };
 
@@ -635,7 +653,9 @@
       // Set up only while this page is on show, unless something on it is changed.
       var made = F.libs.setUp(id);
       var entry = F.library(id);
-      v.mark = made ? JSON.stringify([entry, F.profile(entry.profile_id)]) : null;
+      // One left waiting to be set up is still nobody's change once turned off again.
+      v.mark = made ? JSON.stringify([entry, F.profile(entry.profile_id)]) : open[id] ? open[id].mark : null;
+      if (made && (!stood[id] || asSaved())) stood[id] = switched(id);
       open[id] = v;
       delete F.passed[id];
       var none = !entry.root_folder_id && !entry.new_folder;
@@ -718,8 +738,9 @@
     gone: function (v) {
       // Left before the path typed was followed.
       if (!v.extra && v.same && v.edited && F.draft && F.library(v.arg)) follow(v);
-      if (open[v.arg] === v) delete open[v.arg];
       var entry = !v.extra && F.draft && F.library(v.arg);
+      if (v.mark && entry && asks(v.arg)) return;
+      if (open[v.arg] === v) delete open[v.arg];
       if (!v.mark || !entry || JSON.stringify([entry, F.profile(entry.profile_id)]) !== v.mark) return;
       F.libs.drop(v.arg);
       F.changed();

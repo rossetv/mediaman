@@ -142,11 +142,13 @@ def test_a_full_disk_the_figures_leave_out_is_coloured() -> None:
     )
 
 
-def test_a_path_corrected_on_a_set_up_nobody_touched_does_not_send_it() -> None:
+def test_a_path_corrected_on_a_library_looked_after_sends_its_set_up() -> None:
     got = _run("correctedPath")
 
-    assert (got["general"], got["views"], got["errors"]) == (1, None, [])
-    assert got["titles"] == {"root": None, "add": "/media/newer"}
+    assert (got["general"], got["errors"]) == (1, [])
+    assert [(e["plex_library_id"], e["new_folder"]) for e in got["views"]] == [
+        ("4", "/media/newer")
+    ]
 
 
 def test_a_save_that_left_a_set_up_out_says_saved_and_keeps_leaving_it() -> None:
@@ -155,3 +157,37 @@ def test_a_save_that_left_a_set_up_out_says_saved_and_keeps_leaving_it() -> None
 
 def test_leaving_warns_of_a_real_change_only_after_a_set_up_was_left_out() -> None:
     assert _run("leftOut") == {"quiet": False, "own": True, "another": True}
+
+
+@pytest.mark.parametrize("scenario", ["turnedOn", "turnedOnAndLeft"])
+def test_turning_a_library_on_saves_its_set_up_with_the_switch(scenario) -> None:
+    got = _run(scenario)
+
+    assert (got["general"], [e["plex_library_id"] for e in got["views"]]) == (1, ["4"])
+
+
+def test_a_save_of_another_library_sends_no_set_up() -> None:
+    assert [e["plex_library_id"] for e in _run("otherLibrarySaved")["views"]] == ["1"]
+
+
+def test_a_library_turned_on_and_off_again_is_not_set_up() -> None:
+    assert _run("onThenOff")["views"] is None
+
+
+def test_discard_leaves_the_set_up_untouched_once_more() -> None:
+    got = _run("discarded")
+
+    assert got["quiet"] is False
+    assert [e["plex_library_id"] for e in got["views"]] == ["1"]
+
+
+def test_a_refused_general_save_sends_no_set_up_and_keeps_it_unsaved() -> None:
+    assert _run("generalRefused") == {"views": None, "dirty": True}
+
+
+def test_a_refused_set_up_stays_unsaved_after_its_switch_is_stored() -> None:
+    got = _run("viewsRefused")
+
+    assert got["dirty"] is True
+    assert got["said"].startswith("Which libraries and their folders were saved.")
+    assert sorted(e["plex_library_id"] for e in got["again"]) == ["1", "4"]
