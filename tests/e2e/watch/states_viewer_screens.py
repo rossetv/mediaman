@@ -374,6 +374,19 @@ def _look_for(world: World, title: str) -> None:
     engine.advance(timedelta(hours=1))
 
 
+def _score(conn: sqlite3.Connection, world: World) -> None:
+    """Rotten Tomatoes and IMDb figures for the state's own films, as OMDb would have told."""
+    from tests.e2e.watch import states
+
+    for n, film in enumerate((*lib.MOVIES[lib.DEFAULT_MOVIES :], *lib.OUTSIDE_MOVIES)):
+        tmdb, _ = states.title_ids(film.title)
+        conn.execute(
+            "INSERT INTO ratings_cache (tmdb_id, media_type, rt_rating, imdb_rating, fetched_at)"
+            " VALUES (?, 'movie', ?, ?, ?)",
+            (tmdb, f"{47 + n * 13 % 50}%", f"{6 + n * 7 % 25 / 10:.1f}", world.now().isoformat()),
+        )
+
+
 def _long_show(conn: sqlite3.Connection, world: World) -> None:
     from mediaman.web.repository.library_api import apply_keep_in_tx
     from tests.e2e.watch import states
@@ -440,6 +453,7 @@ def _search_many(conn: sqlite3.Connection, world: World) -> None:
 def _hard_posters(conn: sqlite3.Connection, world: World) -> None:
     from tests.e2e.watch import states
 
+    _score(conn, world)
     for title in _ARRIVED:
         _asked(conn, world, title, here=True)
     _played(conn, _WATCHED, "2026-12-11T21:00:00", 1)
@@ -492,6 +506,7 @@ def _home_rows(conn: sqlite3.Connection, world: World) -> None:
     from tests.e2e.watch import states
 
     states._home(conn, world)
+    _score(conn, world)
     _played(conn, _EVERYWHERE, "2026-12-12T10:00:00", 0.3)
     _asked(conn, world, _EVERYWHERE, here=True)
     _pick(

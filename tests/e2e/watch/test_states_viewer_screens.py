@@ -166,6 +166,9 @@ def test_hard_posters_stand_together_with_every_state_of_a_card(watch_app: Watch
     marks = {c["title"]: c for c in row}
     assert marks["Paper Boats"]["watched"]
     assert marks["The Harbour Choir"]["level"] == 1
+    assert row[0]["rt"] and row[0]["imdb"]
+    picks = watch_app.get_json("/api/watch/recommended", who="amy")["items"]
+    assert [c["title"] for c in picks if c.get("new")] == ["Kite Season"]
     bare = row[6]["poster_url"]
     assert watch_app.get(bare, who="amy")[0] == 404
     assert watch_app.get(row[0]["poster_url"], who="amy")[0] == 200
