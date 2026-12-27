@@ -476,8 +476,11 @@
   /* ── What AI lacks, in its first card ── */
   var aiRefused = false;
   var ai = { hasKey: false, provider: 'openai' };
-  /* How full the month's AI budget is as the page was drawn: 'near', 'over' or '' (it cannot change under the page). */
+  /* How full the month's AI budget is: 'near', 'over' or ''. The page was drawn against one limit, so
+     with another one saved it cannot say. */
   var aiBudget = '';
+  var aiBudgetDrawn = '';
+  var aiLimitDrawn = '';
   var aiResumes = '';
 
   /* The provider in use and whether its key is stored, as the settings are stored. */
@@ -520,7 +523,8 @@
     var line = aiLine();
     if (!line) return;
     aiRefused = line.getAttribute('data-need') === 'refused';
-    aiBudget = line.getAttribute('data-budget') || '';
+    aiBudget = aiBudgetDrawn = line.getAttribute('data-budget') || '';
+    aiLimitDrawn = fieldValue('ai_monthly_budget');
     aiResumes = line.getAttribute('data-resumes') || 'next month';
     readAiSettings(fieldValue);
     // On the document, so the switch has flipped by the time the line is drawn.
@@ -581,6 +585,14 @@
     if (said.checking) return;
     line.textContent = said.problems ? said.text : line.getAttribute('data-idle');
     line.classList.toggle('is-bad', said.problems > 0);
+  }
+
+  // Before the AI card redraws, which reads it from the line.
+  function readAiBudget(values) {
+    var line = aiLine();
+    if (!line || values.ai_monthly_budget === undefined) return;
+    aiBudget = Number(values.ai_monthly_budget) === Number(aiLimitDrawn) ? aiBudgetDrawn : '';
+    line.setAttribute('data-budget', aiBudget);
   }
 
   MM.settings.integrations = {
@@ -707,6 +719,7 @@
     /* Checks each service that reads one of `keys`. `values` are the settings as now stored:
        a field may hold a newer edit. */
     recheck: function (keys, values) {
+      readAiBudget(values);
       if (MM.settings.ai) MM.settings.ai.saved(keys);
       readAiSettings(function (id) { return values[id]; });
       if (keys.indexOf(ai.provider + '_api_key') !== -1 || keys.indexOf('ai_provider') !== -1) aiRefused = false;

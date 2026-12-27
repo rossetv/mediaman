@@ -18,6 +18,7 @@ from mediaman.web.routes.settings import router
 from tests.helpers.factories import insert_settings
 from tests.helpers.node_batch import run_harness
 from tests.helpers.templates import with_app_globals
+from tests.unit.web._css import style
 
 HARNESS = Path(__file__).parent / "js" / "settings_ai_need_harness.js"
 NEEDS = "Needs an OpenAI key."
@@ -129,6 +130,20 @@ def test_the_budget_line_stays_while_the_switch_is_flipped_and_settings_are_save
     assert out["nearSaved"]["text"] == NEAR
     assert out["overOff"]["open"] is True and out["overSaved"]["open"] is True
     assert out["overSaved"]["text"].startswith(OVER) and "1 January" in out["overSaved"]["text"]
+
+
+def test_the_monthly_limit_line_goes_once_another_limit_is_saved() -> None:
+    out = _run("raised")
+    assert (out["raised"]["open"], out["raised"]["budget"]) == (False, "")
+    assert (out["back"]["open"], out["back"]["budget"]) == (True, "over")
+
+
+def test_the_first_cards_own_words_are_hidden_while_the_line_is_open() -> None:
+    rule = style(".setg-pg .ai-now .ai-need.is-open + .ai-say", "_settings_ai.css")
+    assert rule["display"] == "none"
+    html = (Path(_TEMPLATE_DIR) / "settings" / "_sec_ai.html").read_text()
+    # the rule reaches the words only while they are the line's next sibling
+    assert re.search(r'</p></div>\s*</div>\s*<p class="ai-say"', html)
 
 
 def test_a_month_over_the_cap_says_new_ai_work_is_paused_not_that_it_is_near(client, conn) -> None:

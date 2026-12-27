@@ -28,6 +28,7 @@ async function load({ key = '', on = true, need = 'key', budget = '' } = {}) {
   });
   add(['div', { id: 'setg-ai-need', class: 'setg-row-sub ai-need' + (need ? ' is-open' : ''), 'data-need': need, 'data-budget': budget, 'data-resumes': '1 January' },
     ['div', {}, need === 'refused' ? REFUSED : need === 'budget' ? ['p', {}, 'This month’s AI spending is near its limit.'] : NEEDS]]);
+  add(['input', { id: 'ai_monthly_budget' }]).value = '100';
   const card = add(['div', { id: 'intg-ai', class: 'intg-card is-collapsed' },
     ['div', { class: 'intg-card-hd', 'data-intg-toggle': '' }, ['h3', {}, ['button', { id: 'ai-fold', class: 'intg-fold' }, 'AI']]]]);
   const p = { doc, sw, input, card };
@@ -68,6 +69,15 @@ const scenarios = {
       out[budget + 'Saved'] = p.look();
     }
     return out;
+  },
+  // The limit the page was drawn against raised and saved, then put back and saved.
+  async raised() {
+    const p = await load({ key: '****', need: 'budget', budget: 'over' });
+    const save = (limit) => {
+      p.recheck(['ai_monthly_budget'], { openai_api_key: '****', ai_monthly_budget: limit });
+      return Object.assign(p.look(), { budget: p.doc.getElementById('setg-ai-need').getAttribute('data-budget') });
+    };
+    return { raised: save('200'), back: save('100') };
   },
   async flip() {
     const p = await load();
