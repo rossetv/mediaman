@@ -51,7 +51,7 @@ STATES = (
     "no_mail",
     "ai_budget_near",  # this month's AI spending at 85% of its cap: admins are warned
     "picks",  # amy's own picks, some made since her last visit, and an older shared batch
-    "picks_pool",  # ... and older ones, 44 in all over four batches: the row shows the newest 40
+    "picks_pool",  # ... and older ones, 44 in all over four batches, past the pool of 40
     "home",  # as picks, amy part way through films, some left long ago, an ask come in, two on their way
     "home_next",  # as home, amy having watched a show's first episode, so its second is up next
     "taste",  # Claude keyed as in ai_anthropic; amy has a taste portrait and a note, bob none
@@ -1418,7 +1418,7 @@ _POOL_WORDS = (
 
 def _picks_pool(conn: sqlite3.Connection, world: World) -> None:
     """As picks, with 31 more of amy's own from three earlier batches, 9 Dec back to 3 Dec:
-    44 in all, so the row holds its most, the newest 40."""
+    44 in all, more than the pool of 40 holds."""
     _picks(conn, world)
     names = [f"The {a} {b}" for b in _POOL_WORDS[1] for a in _POOL_WORDS[0]]
     for n in range(31):
