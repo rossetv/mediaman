@@ -1,7 +1,6 @@
 /* Quality & Files: the home view, a library's page and the titles with their own quality. */
 
 .setg-pg [data-files] .yo-group__head { line-height: 1.3; }
-.setg-pg [data-files] .yo-group__head.stxf-h1 { margin-top: 4px; }
 .stxf-foot { margin: 8px 4px 0; font-size: calc(13rem / 17); line-height: 1.45; color: var(--t3); }
 .stxf-foot--top { margin: 0 4px 12px; }
 .stxf-foot:empty { display: none; }
@@ -181,3 +180,23 @@
 @media (max-width: 19.9em) {
   .stxf-name { -webkit-line-clamp: 5; }
 }
+
+/* a library left alone, and one whose disk mediaman cannot make room on */
+.stxf-row.is-alone .yo-row__ico { background: var(--s4); }
+.stxf-row.is-alone .stxf-name { color: var(--t2); }
+.stxf-free.stxf-warn { color: var(--g-warning-text); }
+
+/* a library's page: its switch and folder */
+.setg-pg [data-files] + .setg-block { margin-top: 24px; }
+.stxf-own [data-role="note"], .stxf-own [data-role="warn"], .stxf-own [data-role="warn-delete"] { overflow-wrap: anywhere; }
+.stxf-own .fld-sub:empty { display: none; }
+.stxf-own .fld-sub.is-bad { color: var(--danger-text); }
+.stxf-own .fld-sub.is-warn { color: var(--g-warning-text); }
+.dsk-in { padding: 0 0 14px; }
+.dsk-in[hidden] { display: none; }
+.dsk-in .space-disk__bar { height: 8px; --space-free-line: var(--field-edge); }
+.dsk-in p { margin-top: 8px; font-size: calc(13rem / 17); color: var(--t3); font-variant-numeric: tabular-nums; }
+.stxf-pick[hidden], .setg-pg [data-files] .setg-fold[hidden] { display: none; }
+/* The field's notes stand under it. */
+.setg-pg .stxf-own .setg-row > div:has(> .inp--fluid) { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
+.stxf-own > .stxf-foot + [data-look] { margin-top: 16px; }

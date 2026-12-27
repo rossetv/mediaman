@@ -1,10 +1,10 @@
-{# Libraries — with the engine on, how good a copy must be and where it goes (settings/files/*.js
-   draw that box and the views it opens, saved by their own bar, never by the general one); then
-   the Plex library toggles, the folder each library lives in and the library sync. Pills and path
-   cards are drawn once /api/plex/libraries and /api/settings/disk-usage return. #}
+{# Libraries — with the engine on, the list of libraries and each one's page (settings/files/*.js
+   draw that box and the views it opens, saved by their own bar) and then the library sync.
+   With it off, the Plex library toggles, the folder each library lives in and the sync; pills
+   and path cards are drawn once /api/plex/libraries and /api/settings/disk-usage return. #}
 {% import "_components.html" as c %}
 
-{% macro cards() -%}
+{% macro picking() -%}
   {% set lib_actions %}
     <span class="sub lib-pill-count" id="lib-pill-count">—</span>
   {% endset %}
@@ -23,7 +23,9 @@
       <div class="fld-sub">Loading…</div>
     </div>
   {% endcall %}
+{%- endmacro %}
 
+{% macro sync() -%}
   {% set sync_actions %}
     <button type="button" class="btn-test" id="btn-sync-library">Sync now</button>
   {% endset %}
@@ -56,10 +58,11 @@
 {% if engine_settings %}
 <div data-files data-own-bar></div>
 <div class="setg-block" id="setg-libraries">
-  {{ cards() }}
+  {{ sync() }}
 </div>
 {% else %}
 {% call c.setg_block("setg-libraries", "Libraries", "Which Plex libraries mediaman looks after, and where their files are") %}
-  {{ cards() }}
+  {{ picking() }}
+  {{ sync() }}
 {% endcall %}
 {% endif %}

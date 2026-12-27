@@ -11,7 +11,7 @@ const { Node, makeDocument, build, click, fire, settle } = require('./fake_dom.j
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 const SCRIPTS = ['core/reauth.js','core/quality-words.js', 'settings/views.js', 'settings/files/core.js', 'settings/files/effect.js',
   'settings/files/meter.js', 'settings/files/rules.js', 'settings/files/home.js', 'settings/files/folders.js',
-  'settings/files/paths.js', 'settings/files/titles.js'];
+  'settings/files/paths.js', 'settings/files/titles.js', 'settings/disk_thresholds.js'];
 
 /* The fake DOM builds no markup from text, and the views are drawn that way. */
 const VOID = new Set(['input', 'br', 'img', 'hr']);
@@ -51,6 +51,9 @@ Object.defineProperty(Node.prototype, 'value', {
   get() { return this.typed === undefined ? this.getAttribute('value') || '' : this.typed; },
   set(v) { this.typed = String(v); },
 });
+Object.defineProperty(Node.prototype, 'dataset', {
+  get() { return this.data || (this.data = {}); },
+});
 const scrolled = []; // the class of each element brought into sight
 Node.prototype.scrollIntoView = function () { scrolled.push(this.getAttribute('class') || this.tagName); };
 
@@ -62,10 +65,13 @@ class APIError extends Error {
 }
 
 /* The server is the test that runs this: each request goes to it as a line, its answer comes back as one. */
-const lines = require('readline').createInterface({ input: process.stdin, terminal: false });
 const waiting = [];
-lines.on('line', (line) => waiting.shift()(JSON.parse(line)));
+let lines = null;
 function server(method, url, body) {
+  if (!lines) {
+    lines = require('readline').createInterface({ input: process.stdin, terminal: false });
+    lines.on('line', (line) => waiting.shift()(JSON.parse(line)));
+  }
   return new Promise((resolve, reject) => {
     waiting.push((got) => {
       if (got.status < 400) resolve(got.body);
@@ -76,8 +82,10 @@ function server(method, url, body) {
 }
 
 /* The pane with Libraries on *view*. *answers* are the server's, by "METHOD url"; *real*
-   keeps the views as they are, and with *ask* the requests go to *ask* instead. */
-async function page(view, data, answers, real, ask) {
+   keeps the views as they are, and with *ask* the requests go to *ask* instead. *setup* says
+   which libraries are looked after (by default all the answers name), their folders, the disks
+   read and how often the save bar was told of an edit. */
+async function page(view, data, answers, real, ask, setup = {}) {
   const doc = makeDocument();
   doc.body.appendChild(build(doc, ['div', { class: 'setg-pg', 'data-stx': '' },
     ['a', { class: 'stx-link', 'data-sec': 'libraries' }, ['span', { class: 'stx-link__sub' }]],
@@ -153,6 +161,14 @@ async function page(view, data, answers, real, ask) {
     F.register('library', { title: () => 'library', draw() {} });
   }
   F.init();
+  const named = [].concat((data || {}).libraries || [], ((answers || {})['GET /api/engine/libraries'] || {}).libraries || [])
+    .map((l) => String(l.plex_library_id));
+  if (setup.disks) ctx.MM.settings.disks = setup.disks;
+  if (setup.savebar) ctx.MM.settings.savebar = setup.savebar;
+  ctx.MM.settings.diskThresholds.init({
+    selectedLibs: setup.looked || (ask ? ['1', '2'] : [...new Set(named)]),
+    diskThresholds: setup.thresholds || {},
+  });
 
   const top = () => doc.querySelectorAll('[data-files]').filter((n) => !n.closest('.stx__body').inert).pop();
   const buttons = () => top().querySelectorAll('button');
@@ -776,9 +792,15 @@ const scenarios = {
   },
 };
 
-const scenario = scenarios[process.argv[2]];
-// After the requests of a scenario over the real server, its outcome is a line of its own kind.
-scenario().then((got) => { process.stdout.write((['stored', 'swapped', 'retried', 'byAddress'].includes(process.argv[2]) ? '=' : '') + JSON.stringify(got)); lines.close(); }).catch((e) => {
-  process.stderr.write(String(e && e.stack || e));
-  process.exit(1);
-});
+module.exports = { page, fire, settle };
+
+if (require.main === module) {
+  // After the requests of a scenario over the real server, its outcome is a line of its own kind.
+  scenarios[process.argv[2]]().then((got) => {
+    process.stdout.write((['stored', 'swapped', 'retried', 'byAddress'].includes(process.argv[2]) ? '=' : '') + JSON.stringify(got));
+    if (lines) lines.close();
+  }).catch((e) => {
+    process.stderr.write(String(e && e.stack || e));
+    process.exit(1);
+  });
+}

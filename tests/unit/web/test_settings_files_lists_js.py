@@ -21,7 +21,7 @@ def _run(*scenario: str):
 def test_the_first_view_is_drawn_from_a_read_that_asks_nothing_of_a_person() -> None:
     assert _run("firstView") == {
         "line": ["What mediaman looks after, where the files are, and how good a copy must be."],
-        "groups": ["Libraries"],
+        "groups": [],
         "nav": "Folders, quality, sync",
         "connect": "settings/connections/plex",
         "asSection": True,

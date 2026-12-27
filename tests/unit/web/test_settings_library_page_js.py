@@ -1,0 +1,102 @@
+"""A library's page and the list of libraries, run under node: what opening a page stores, and
+what the switch and the field for its folder put in the draft. The folders decide what may be
+deleted."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+HARNESS = Path(__file__).parent / "js" / "settings_library_page_harness.js"
+
+
+def _run(scenario: str):
+    result = subprocess.run(
+        ["node", str(HARNESS), scenario], capture_output=True, text=True, check=False, timeout=30
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+@pytest.fixture(scope="module")
+def opened():
+    return _run("opened")
+
+
+@pytest.mark.parametrize("library", ["1", "2", "3", "5"])
+def test_opening_a_library_s_page_changes_nothing(opened, library) -> None:
+    page = opened[library]
+    assert (page["edits"], page["dirty"], page["writes"], page["stored"]) == (0, False, 0, "null")
+
+
+def test_a_library_not_set_up_offers_to_be_and_leaves_its_folders_alone(opened) -> None:
+    assert opened["4"]["stored"] == "null"
+    assert opened["4"]["dirty"] is True
+
+
+def test_the_switch_is_on_only_where_both_folders_are_the_same_path(opened) -> None:
+    # A trailing slash is the same path; another folder, or none, is not.
+    assert [opened[library]["on"] for library in "1235"] == [True, False, False, True]
+
+
+def test_each_page_shows_its_stored_folder_and_whether_it_is_looked_after(opened) -> None:
+    assert [opened[library]["shown"] for library in "125"] == [
+        "/media/films/",
+        "/media/films2",
+        "/media/old",
+    ]
+    assert [opened[library]["looked"] for library in "15"] == ["true", "false"]
+
+
+def test_the_switch_sets_the_folder_for_new_titles_only_when_turned_on() -> None:
+    got = _run("switched")
+
+    assert got["off"] == {"on": False, "titles": got["before"], "dirty": False}
+    assert got["on"] == {"on": True, "titles": {"root": None, "add": "/media/films2"}}
+
+
+def test_the_switch_stays_off_where_the_path_cannot_hold_new_titles() -> None:
+    got = _run("switched")
+
+    assert got["refused"]["on"] is False and "inside" in got["refused"]["why"]
+    assert got["refused"]["titles"] == {"root": 2, "add": None}
+    assert got["empty"]["on"] is False and got["empty"]["why"]
+    assert got["empty"]["titles"] == {"root": None, "add": None}
+
+
+def test_new_titles_follow_the_path_while_the_switch_is_on() -> None:
+    got = _run("followed")
+
+    assert got["other"] == {"on": True, "titles": {"root": None, "add": "/media/films-b"}}
+    # The folder it followed just before is not in the way of the next.
+    assert got["deeper"] == {"on": True, "titles": {"root": None, "add": "/media/films-b/sub"}}
+    assert got["root"] == {"on": True, "titles": {"root": 1, "add": None}}
+
+
+def test_a_path_emptied_or_refused_leaves_the_folder_for_new_titles_as_saved() -> None:
+    got = _run("followed")
+
+    saved = {"root": 1, "add": None}
+    assert got["refused"]["on"] is False and "inside" in got["refused"]["why"]
+    assert got["refused"]["titles"] == saved
+    assert got["emptied"] == {"on": False, "titles": saved, "why": "", "stored": ""}
+
+
+def test_a_folder_typed_on_one_page_is_still_there_from_another() -> None:
+    assert _run("kept") == {"first": "/media/films/", "again": "/media/elsewhere", "edits": True}
+
+
+def test_turning_a_library_off_takes_it_from_those_looked_after() -> None:
+    assert _run("lookedAfter") == {"looked": ["2", "3", "4"], "edits": True}
+
+
+def test_room_is_coloured_only_where_mediaman_cannot_make_it() -> None:
+    got = _run("listed")
+
+    assert got["roomy"]["warned"] == 0 and got["unread"]["warned"] == 0
+    assert got["stuck"]["warned"] == 1
+    assert "Left alone" in got["roomy"]["rows"][4]
+    assert "Left alone" not in got["roomy"]["rows"][0]

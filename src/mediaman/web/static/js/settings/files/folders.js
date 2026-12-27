@@ -3,7 +3,7 @@
  * room and what is wrong with it, the others to choose from and a path typed by hand. A typed
  * folder is looked for before it is taken; the save adds it.
  *
- *   F.folderBlock(libraryId, open) → {el, sync(why), refused(message)}
+ *   F.folderBlock(libraryId, open) → {el, sync(why), picker(on), refused(message)}
  */
 (function () {
   'use strict';
@@ -179,7 +179,7 @@
 
   function folderBlock(id, open) {
     var el = document.createElement('div');
-    el.innerHTML = '<button type="button" class="stxf-pick" aria-expanded="false"><span class="stxf-pick__t"><span class="setg-row-lbl">Folder</span>' +
+    el.innerHTML = '<button type="button" class="stxf-pick" aria-expanded="false"><span class="stxf-pick__t"><span class="setg-row-lbl" data-label></span>' +
       '<span class="stxf-path" data-shown></span><span class="stxf-space" data-space></span></span>' + F.ico('i-chevron-down') + '</button>' +
       '<div data-state></div>' +
       F.foldHtml('<div class="stxf-folders" role="radiogroup" aria-label="Folder"></div>' +
@@ -225,6 +225,7 @@
       var entry = F.library(id);
       var kind = F.libs.rulesKind(entry.kind);
       var at = F.libs.folder(entry);
+      el.querySelector('[data-label]').textContent = 'Folder for new ' + (entry.kind === 'movie' ? 'films' : 'ones');
       var shown = el.querySelector('[data-shown]');
       shown.textContent = at ? at.path : 'Choose one';
       shown.classList.toggle('is-none', !at);
@@ -380,6 +381,12 @@
     return {
       el: el,
       sync: sync,
+      // Off, the chooser is put away and what is wrong with the folder is still told.
+      picker: function (on) {
+        if (!on) set(false, true);
+        button.hidden = !on;
+        fold.hidden = !on;
+      },
       refused: function (message) {
         set(true, true); // whole at once, so that the message has its place
         say(message);

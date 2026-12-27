@@ -24,12 +24,22 @@
     return F.saved.libraries.filter(function (l) { return String(l.plex_library_id) === String(id); })[0] || null;
   }
 
+  // Which libraries mediaman looks after, and their folders, are the settings save bar's.
+  function looked() { return window.MM.settings.diskThresholds; }
+
   function ids() {
     var out = F.plex.libraries.map(function (l) { return String(l.plex_library_id); });
-    F.draft.libraries.forEach(function (l) {
-      if (out.indexOf(String(l.plex_library_id)) === -1) out.push(String(l.plex_library_id));
+    // One looked after that neither lists is still to be turned off.
+    F.draft.libraries.map(function (l) { return String(l.plex_library_id); }).concat(looked().lookedAfter()).forEach(function (id) {
+      if (out.indexOf(id) === -1) out.push(id);
     });
     return out;
+  }
+
+  function name(id) {
+    if (listed(id) || F.library(id)) return F.libraryName(id);
+    var lib = looked().lib(id);
+    return lib ? lib.title : F.plex && F.plex.plex_available ? 'No longer in Plex' : 'Library';
   }
 
   function guess(id) {
@@ -77,7 +87,8 @@
   function trouble(id) {
     var entry = F.library(id);
     var plex = listed(id);
-    if (!entry) return plex && plex.guess_path ? null : { warn: 'Not set up, so nothing is downloaded' };
+    if (!entry && !plex) return F.plex.plex_available ? { warn: 'Plex no longer has this library' } : null;
+    if (!entry) return plex.guess_path ? null : { warn: 'Not set up, so nothing is downloaded' };
     if (F.plex.plex_available && plex && plex.title === null) return { warn: 'Plex no longer has this library' };
     var at = folder(entry);
     if (!at) return { warn: 'No folder, so nothing can be added' };
@@ -88,7 +99,7 @@
       return { warn: 'mediaman can’t write to the ' + ({ movie: 'films', anime: 'anime' }[entry.kind] || 'TV') + ' folder. Check its permissions.' };
     }
     if (root.away) return { bad: root.path + ' isn’t connected' };
-    if (root.free_bytes !== null && root.free_bytes < FULL) return { bad: 'The disk is full' };
+    if (root.free_bytes !== null && root.free_bytes < FULL) return { bad: 'The disk is full', full: true };
     return root.deletable && root.deletable !== 'yes' ? { warn: 'Old copies can’t be deleted' } : null;
   }
 
@@ -100,7 +111,8 @@
 
   F.libs = {
     besides: besides,
-    has: function (id) { return !!(listed(id) || F.library(id)); },
+    has: function (id) { return !!(listed(id) || F.library(id)) || looked().selected(id); },
+    name: name,
     listed: listed,
     ids: ids,
     setUp: setUp,
@@ -132,19 +144,25 @@
     var kind = rulesKind(as.kind);
     var rules = (entry && F.profile(entry.profile_id)) || Object.assign(F.rules.starting(kind), { kind: kind });
     var at = entry ? folder(entry) : as.path && { path: as.path, root: null };
-    var wrong = trouble(id);
-    var sub = wrong ? '<span class="' + (wrong.bad ? 'stxf-bad' : 'stxf-warn') + '">' + F.esc(wrong.bad || wrong.warn) + '</span>'
-      : F.esc(F.bars.word(rules) + ' · ' + (at ? at.path : ''));
+    var on = looked().selected(id);
+    var gone = !entry && !listed(id);
+    // Of one left alone only a fault of its folder is told.
+    var wrong = on || entry ? trouble(id) : null;
     var root = at && at.root;
-    var free = !wrong && root && root.free_bytes !== null ? '<span class="stxf-free">' + F.effect.size(root.free_bytes) + ' free</span>' : '';
+    var disks = window.MM.settings.disks;
+    // Coloured only where mediaman cannot make room on the disk by itself.
+    var low = !!(root && disks && disks.trouble(disks.of(root.path)));
+    var tone = !wrong ? '' : wrong.full ? (low ? 'stxf-warn' : '') : wrong.bad ? 'stxf-bad' : 'stxf-warn';
+    var sub = wrong ? '<span class="' + tone + '">' + F.esc(wrong.bad || wrong.warn) + '</span>'
+      : !on ? 'Left alone'
+      : F.esc(gone ? looked().folderOf(id) : F.bars.word(rules) + ' · ' + (at ? at.path : ''));
+    var free = on && !wrong && root && root.free_bytes !== null
+      ? '<span class="stxf-free' + (low ? ' stxf-warn' : '') + '">' + F.effect.size(root.free_bytes) + ' free</span>' : '';
     var look = TILES[as.kind] || TILES.tv;
-    return row('id="stxf-lib-' + F.esc(id) + '" ' + to('library-' + F.esc(id)), tile(look[0], look[1]),
-      '<span class="stxf-name">' + F.esc(F.libraryName(id)) + '</span>', sub,
-      free + (entry || as.path ? F.bars.mini(rules, F.data.qualities[kind]) : '') + chev(), !wrong);
-  }
-
-  function group(title, body, first) {
-    return '<h3 class="yo-group__head' + (first ? ' stxf-h1' : '') + '">' + title + '</h3><div class="yo-group">' + body + '</div>';
+    var html = row('id="stxf-lib-' + F.esc(id) + '" ' + to('library-' + F.esc(id)), tile(on ? look[0] : 'grey', look[1]),
+      '<span class="stxf-name">' + F.esc(name(id)) + '</span>', sub,
+      free + (on && (entry || as.path) ? F.bars.mini(rules, F.data.qualities[kind]) : '') + chev(), !wrong);
+    return on ? html : html.replace('stxf-row"', 'stxf-row is-alone"');
   }
 
   function libraries() {
@@ -164,7 +182,8 @@
     }
     var away = !F.plex.plex_available && all.length
       ? '<p class="stxf-foot">Plex can’t be reached, so the names are missing. <button type="button" class="setg-retry" data-plex>Try again</button></p>' : '';
-    return group('Libraries', rows, true) + accept + away;
+    var foot = all.length ? '<p class="stxf-foot">Turn a library off to leave it alone: nothing in it is ever evicted.</p>' : '';
+    return '<div class="yo-group">' + rows + '</div>' + foot + accept + away;
   }
 
   /* While mediaman cannot find where NZBGet puts finished downloads. */
@@ -251,6 +270,9 @@
       paint();
     }
   });
+
+  // The colour of a library's room goes by the disks, which may be read after the list.
+  document.addEventListener('mm:disks-read', paint);
 
   F.home = { paint: paint };
 })();

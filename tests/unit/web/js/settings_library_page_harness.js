@@ -1,0 +1,156 @@
+// Runs a library's page, and the list of libraries, over the page's real scripts against the
+// small fake DOM and prints one scenario's outcome as JSON.
+// Usage: node settings_library_page_harness.js <scenario>
+'use strict';
+const { page, fire, settle } = require('./settings_files_lists_harness.js');
+
+const RULES = {
+  kind: 'movie', min_quality: 'SDTV', cutoff_quality: 'SDTV', max_quality: 'SDTV', upgrades_allowed: true,
+  upgrade_revisions: true, dolby_vision_allowed: true, preferred_language: null, prefer_original_language: false,
+  refuse_without_preferred: false, refused_terms: [], min_mb_per_min: null, max_mb_per_min: null,
+  own_of: null, libraries: [], titles: [], for_titles: false,
+};
+const QUALITY = [{ name: 'SDTV', tier: 1, mb_min: [6, 14] }];
+const root = (id, path, more) => ({ id, kind: 'movie', path, exists: true, total_bytes: 1e12, free_bytes: 5e11,
+  deletable: 'yes', libraries: [String(id)], titles: 0, ...more });
+const ruled = (id, root_folder_id) => ({ plex_library_id: id, kind: 'movie', profile_id: 7, root_folder_id, monitor_new: 'all' });
+
+/* Five libraries: its folder is where the titles go; another one is; none is set; not set up; not
+   looked after. */
+const DATA = {
+  profiles: [{ id: 7, name: 'R7', ...RULES }], qualities: { movie: QUALITY, tv: QUALITY }, stock: [], found: [],
+  roots: [root(1, '/media/films'), root(2, '/media/kids'), root(5, '/media/old')],
+  libraries: [ruled('1', 1), ruled('2', 2), ruled('3', null), ruled('5', 5)],
+};
+const PLEX = ['1', '2', '3', '4', '5'].map((id) => ({ plex_library_id: id, title: 'Library ' + id,
+  guess_kind: 'movie', guess_path: id === '4' ? '/media/new' : null }));
+const PATHS = { 1: { path: '/media/films/' }, 2: { path: '/media/films2' }, 4: { path: '/media/new' }, 5: { path: '/media/old' } };
+
+/* The disks as settings/disks.js has read them; *trouble* names the folders it cannot make room on. */
+function disks(holder, trouble = []) {
+  const one = (path) => ({ path: path.replace(/\/+$/, ''), readable: true, free_bytes: 1, total_bytes: 100 });
+  const read = {};
+  return {
+    of: (path) => path ? (read[path.split('/')[2]] = read[path.split('/')[2]] || one(path)) : null,
+    trouble: (disk) => disk && trouble.includes(disk.path) ? { title: 'No room' } : null,
+    bar: () => holder.doc.createElement('div'),
+    size: (n) => n + ' B',
+  };
+}
+
+async function open(view, more = {}) {
+  const holder = {};
+  const edits = { told: 0 };
+  const setup = {
+    looked: more.looked || ['1', '2', '3', '4'],
+    thresholds: JSON.parse(JSON.stringify(more.thresholds || PATHS)),
+    savebar: { markDirty: () => { edits.told += 1; }, names: () => [], tellPage() {} },
+    disks: more.unread ? { of: () => null, trouble: () => null } : disks(holder, more.trouble),
+  };
+  const p = await page('settings/libraries', DATA, {
+    'GET /api/engine/libraries': { libraries: PLEX, plex_available: true },
+    'GET /api/plex/libraries': { libraries: PLEX.map((l) => ({ id: l.plex_library_id, title: l.title, folders: [] })) },
+  }, true, undefined, setup);
+  holder.doc = p.doc;
+  // A page draws its disk's bar, which needs the document.
+  await p.go(view);
+  await settle();
+  const libs = p.MM.settings.diskThresholds;
+  const at = () => p.top().querySelector('[data-field="path"]');
+  return Object.assign(p, {
+    edits,
+    libs,
+    path: at,
+    same: () => p.top().querySelector('[data-tog="same"]'),
+    on: () => p.top().querySelector('[data-tog="same"]').getAttribute('aria-checked') === 'true',
+    why: () => p.top().querySelector('[data-same-why]').textContent,
+    titles: (id) => {
+      const entry = p.F.library(id);
+      return { root: entry.root_folder_id === undefined ? null : entry.root_folder_id, add: entry.new_folder || null };
+    },
+    type: async (text) => {
+      at().value = text;
+      fire(p.doc, at(), 'input');
+      fire(p.doc, at(), 'change');
+      await settle();
+    },
+  });
+}
+
+const scenarios = {
+  async opened() {
+    const out = {};
+    for (const id of ['1', '2', '3', '4', '5']) {
+      const p = await open('settings/libraries/library-' + id);
+      out[id] = { on: p.on(), shown: p.path().value, edits: p.edits.told, dirty: p.F.isDirty(),
+        stored: JSON.stringify(p.libs.changes(PATHS, p.libs.state().disk)),
+        looked: p.top().querySelector('[data-tog="look"]').getAttribute('aria-checked'),
+        writes: p.calls.length };
+    }
+    return out;
+  },
+
+  async switched() {
+    const p = await open('settings/libraries/library-1');
+    const before = p.titles('1');
+    await p.press(p.same());
+    const off = { on: p.on(), titles: p.titles('1'), dirty: p.F.isDirty() };
+    const q = await open('settings/libraries/library-2');
+    await q.press(q.same());
+    const inside = await open('settings/libraries/library-2', { thresholds: { 2: { path: '/media/films/kids' } } });
+    await inside.press(inside.same());
+    const empty = await open('settings/libraries/library-3');
+    await empty.press(empty.same());
+    return { before, off, on: { on: q.on(), titles: q.titles('2') },
+      refused: { on: inside.on(), titles: inside.titles('2'), why: inside.why() },
+      empty: { on: empty.on(), titles: empty.titles('3'), why: empty.why() } };
+  },
+
+  async followed() {
+    const p = await open('settings/libraries/library-1');
+    const got = {};
+    for (const [name, text] of [['other', '/media/films-b'], ['deeper', '/media/films-b/sub'], ['root', '/media/films']]) {
+      await p.type(text);
+      got[name] = { on: p.on(), titles: p.titles('1') };
+    }
+    await p.type('/media/kids/sub');
+    got.refused = { on: p.on(), titles: p.titles('1'), why: p.why() };
+    const q = await open('settings/libraries/library-1');
+    await q.type('/media/other');
+    await q.type('');
+    got.emptied = { on: q.on(), titles: q.titles('1'), why: q.why(), stored: q.libs.folderOf('1') };
+    return got;
+  },
+
+  async kept() {
+    const p = await open('settings/libraries/library-2');
+    await p.type('/media/elsewhere');
+    await p.go('settings/libraries');
+    await p.go('settings/libraries/library-1');
+    const first = p.path().value;
+    await p.go('settings/libraries');
+    await p.go('settings/libraries/library-2');
+    return { first, again: p.path().value, edits: p.edits.told > 0 };
+  },
+
+  async lookedAfter() {
+    const p = await open('settings/libraries/library-1');
+    const look = p.top().querySelector('[data-tog="look"]');
+    await p.press(look);
+    return { looked: Array.from(p.libs.state().libs), edits: p.edits.told > 0 };
+  },
+
+  async listed() {
+    const read = async (more) => {
+      const p = await open('settings/libraries', more);
+      const rows = p.top().querySelectorAll('[data-you-go]').filter((row) => row.id.indexOf('stxf-lib-') === 0);
+      return { warned: p.count('.stxf-free.stxf-warn'), rows: rows.map((row) => row.textContent) };
+    };
+    return { roomy: await read({}), stuck: await read({ trouble: ['/media/films'] }), unread: await read({ unread: true }) };
+  },
+};
+
+scenarios[process.argv[2]]().then((got) => process.stdout.write(JSON.stringify(got))).catch((e) => {
+  process.stderr.write(String(e && e.stack || e));
+  process.exit(1);
+});
