@@ -872,3 +872,7 @@ def test_a_turned_down_confirmation_of_an_undo_leaves_the_title_kept_and_says_no
     assert out["asked"] == ["stop keeping this"]
     assert out["after"] == out["kept"]
     assert (out["told"], out["posts"]) == (0, 1)
+
+
+def test_a_way_here_for_one_disk_marks_its_row_once_and_other_ways_mark_none():
+    assert _run("pointed") == {"opened": ["/media/tv"], "later": [], "meter": []}

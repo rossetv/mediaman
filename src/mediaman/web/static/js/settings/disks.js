@@ -110,7 +110,7 @@
     var on = evicts(disk);
     var who = 'the ' + disk.path + ' disk';
     var Who = 'The ' + disk.path + ' disk';
-    function say(name, title, text, act) { return { case: name, title: title, text: text, act: act || 'storage' }; }
+    function say(name, title, text, act) { return { case: name, title: title, text: text, act: act || 'storage', disk: disk.key }; }
 
     if (disk.readable === false) {
       return say('unread', Who + ' can’t be read', 'Nothing is evicted or filed there until it answers.');
@@ -238,15 +238,16 @@
       node.appendChild(el('p', 'dsk-row__w', nb(disk.leaving_bytes) + ' of removed files is still on its way.'));
     }
     if (unread) node.appendChild(tryAgain(retry));
-    if (found && found.act === 'storage') node.appendChild(openStorage());
+    if (found && found.act === 'storage') node.appendChild(openStorage(disk));
     return node;
   }
 
-  function openStorage() {
+  function openStorage(disk) {
     var acts = el('div', 'dlg-acts');
     var open = el('button', 'btn btn--ghost btn--sm', 'Open Storage');
     open.type = 'button';
     open.setAttribute('data-space-open', 'storage');
+    open.setAttribute('data-space-disk', disk.key);
     acts.appendChild(open);
     return acts;
   }

@@ -305,6 +305,7 @@ def test_a_trouble_storage_solves_has_a_way_there_from_both_cards() -> None:
     out = _draw(_disk(state="stopped"), _disk("tv"))
     for card in ("ov", "set"):
         assert [row["opens"] for row in out[card]["rows"]] == [["storage"], []]
+        assert [row["at"] for row in out[card]["rows"]] == [["films"], []]
     # one that Cleanup's own switch solves does not
     (row,) = _draw(_disk(free=10), mode="off")["set"]["rows"]
     assert row["opens"] == []

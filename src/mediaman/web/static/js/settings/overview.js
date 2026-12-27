@@ -81,7 +81,7 @@
       var acts = t.act === 'cleanup' ? [settings]
         // Nothing goes from a disk that cannot be read.
         : t.case === 'unread' ? [{ label: 'Try again', press: D.retry, primary: true }, settings]
-        : [{ label: 'See what goes next', storage: true, primary: true }, settings];
+        : [{ label: 'See what goes next', storage: t.disk, primary: true }, settings];
       return { tone: 'warn', title: t.title, text: t.text, to: '#setg-cleanup', acts: acts, icon: 'i-hard-drive' };
     });
   }
@@ -192,7 +192,7 @@
     if (spec.href) {
       node = el('a', look, spec.label, { href: spec.href });
     } else {
-      node = el('button', look, spec.label, spec.storage ? { 'data-space-open': 'storage' } : null);
+      node = el('button', look, spec.label, spec.storage ? { 'data-space-open': 'storage', 'data-space-disk': spec.storage } : null);
       node.type = 'button';
       if (spec.press) node.addEventListener('click', spec.press);
     }

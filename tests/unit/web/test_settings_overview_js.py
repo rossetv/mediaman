@@ -74,6 +74,7 @@ def test_a_disk_no_room_can_be_made_on_is_a_warning_here_and_in_the_list() -> No
         ["See what goes next", "storage"],
         ["Cleanup settings", "#setg-cleanup"],
     ]
+    assert card["at"] == ["films"]
     assert card["line"] == ["The Films disk is full", "stx-link__sub is-warn"]
 
 

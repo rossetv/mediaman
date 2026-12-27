@@ -5,7 +5,7 @@ const { load } = require('./setup_dom');
 const { Node } = require('./fake_dom');
 
 const DISK = { path: 'Films', readable: true };
-const trouble = { title: 'The Films disk is full', text: 'Too little can be evicted.', act: 'storage' };
+const trouble = { title: 'The Films disk is full', text: 'Too little can be evicted.', act: 'storage', disk: 'films' };
 
 function open({ attrs = {}, troubles = [], near = false, disksRead = true, failed = false, email, limit } = {}) {
   const disks = {
@@ -42,6 +42,7 @@ function open({ attrs = {}, troubles = [], near = false, disksRead = true, faile
       title: text('.dlg-now__t'),
       text: text('.dlg-now__txt p'),
       acts: doc.querySelectorAll('.dlg-acts .btn').map((b) => [b.textContent, b.getAttribute('data-space-open') || b.getAttribute('href')]),
+      at: doc.querySelectorAll('.dlg-acts [data-space-disk]').map((b) => b.getAttribute('data-space-disk')),
       rows: doc.querySelectorAll('.dlg-also__t').map((t) => t.childNodes[0].textContent),
       tick: !!one('.dlg-mk use[href="#i-check"]'),
       line: [text('.stx-link__sub'), one('.stx-link__sub').className],
