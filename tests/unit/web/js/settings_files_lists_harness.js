@@ -1,4 +1,4 @@
-// Runs Quality & Files' first view, its titles, its finished downloads, its folder block and its rules card over its real
+// Runs Libraries' first view, its titles, its finished downloads, its folder block and its rules card over its real
 // core.js
 // against the small fake DOM and prints one scenario's outcome as JSON.
 // Usage: node settings_files_lists_harness.js <scenario>
@@ -75,14 +75,14 @@ function server(method, url, body) {
   });
 }
 
-/* The pane with Quality & Files on *view*. *answers* are the server's, by "METHOD url"; *real*
+/* The pane with Libraries on *view*. *answers* are the server's, by "METHOD url"; *real*
    keeps the views as they are, and with *ask* the requests go to *ask* instead. */
 async function page(view, data, answers, real, ask) {
   const doc = makeDocument();
   doc.body.appendChild(build(doc, ['div', { class: 'setg-pg', 'data-stx': '' },
-    ['a', { class: 'stx-link', 'data-sec': 'files' }, ['span', { class: 'stx-link__sub' }]],
-    ['div', { class: 'stx__body' }, ['section', { class: 'stx-sec', 'data-sec': 'files' }, ['div', { 'data-files': '' }]]]]));
-  doc.body.appendChild(build(doc, ['div', { id: 'setg-files-bar' }, ['b', { class: 'sb-msg' }],
+    ['a', { class: 'stx-link', 'data-sec': 'libraries' }, ['span', { class: 'stx-link__sub' }]],
+    ['div', { class: 'stx__body' }, ['section', { class: 'stx-sec', 'data-sec': 'libraries' }, ['div', { 'data-files': '' }]]]]));
+  doc.body.appendChild(build(doc, ['div', { id: 'setg-libraries-bar' }, ['b', { class: 'sb-msg' }],
     ['span', { class: 'stx-save__note' }], ['button', { 'data-discard': '' }], ['button', { 'data-save': '' }]]));
   const calls = [];
   const toasts = [];
@@ -133,7 +133,7 @@ async function page(view, data, answers, real, ask) {
       settings: { rows: { bytes: (n) => n / 1e9 + ' GB' } },
       you: {
         go: (to) => doc.listeners['mm:you-shown'].forEach((f) => f({ detail: { group: 'settings', view: to } })),
-        retitle() {}, up: () => ctx.MM.you.go('settings/files'), shown: () => true,
+        retitle() {}, up: () => ctx.MM.you.go('settings/libraries'), shown: () => true,
       },
     },
     MMWatch: { core: { tint: () => '2' } },
@@ -196,14 +196,15 @@ function quiet() {
 
 const scenarios = {
   async firstView() {
-    const p = await page('settings/files', {}, {}, true);
-    return { groups: p.text('h3'), nav: p.nav() };
+    const p = await page('settings/libraries', {}, {}, true);
+    return { line: p.text('.sub'), groups: p.text('h3'), nav: p.nav(),
+      connect: p.button('Connect Plex').getAttribute('data-you-go'), asSection: p.MM.settings.libraries === p.F };
   },
 
   // The folder note of each library, drawn from a read the server really answered with.
   async served() {
     const read = JSON.parse(process.argv[3]);
-    const p = await page('settings/files', {}, { 'GET /api/engine/quality-files': read });
+    const p = await page('settings/libraries', {}, { 'GET /api/engine/quality-files': read });
     return Object.fromEntries(read.libraries.map((l) => [l.plex_library_id,
       p.F.folderBlock(l.plex_library_id, false).el.querySelector('[data-state]').textContent]));
   },
@@ -211,7 +212,7 @@ const scenarios = {
   /* What is said of a library whose folder takes no writing, or whose disk is away. */
   async folderShut() {
     const root = { id: 4, kind: 'movie', path: '/media/films', exists: true, unmarked: true, deletable: 'no', free_bytes: null, libraries: ['1'] };
-    const p = await page('settings/files', { libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 4 }], roots: [root] });
+    const p = await page('settings/libraries', { libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 4 }], roots: [root] });
     const out = { shut: p.F.libs.trouble('1'), nav: p.nav() };
     Object.assign(p.F.data.roots[0], { unmarked: false, away: true });
     out.away = p.F.libs.trouble('1');
@@ -228,7 +229,7 @@ const scenarios = {
       libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 4, monitor_new: 'all' }],
       roots: [{ id: 4, kind: 'movie', path: '/media/films', exists: true, away, unmarked: false, deletable: 'yes',
         free_bytes: 9e10, total_bytes: 1e11, libraries: ['1'], titles: 0 }] });
-    const p = await page('settings/files', {}, {
+    const p = await page('settings/libraries', {}, {
       'GET /api/engine/quality-files': films,
       // Refused, then stored with the folder still away, then stored and back.
       'POST /api/engine/quality-files': () => {
@@ -240,13 +241,13 @@ const scenarios = {
       },
     });
     const block = folderView(p);
-    await p.go('settings/files/library-1');
+    await p.go('settings/libraries/library-1');
     const state = () => p.top().querySelector('[data-state]').textContent;
     const row = () => p.press(p.top().querySelector('.yo-pick-row'));
     const choose = () => p.press(p.top().querySelector('[data-choose]'));
     const open = () => p.top().querySelector('.stxf-pick').getAttribute('aria-expanded');
     const posts = () => p.calls.filter((c) => c[0] === 'POST');
-    const bar = () => p.doc.getElementById('setg-files-bar').classList.contains('on');
+    const bar = () => p.doc.getElementById('setg-libraries-bar').classList.contains('on');
     const said = () => ({ errors: p.errors.splice(0), told: p.toasts.splice(0).map((t) => t.message) });
     const out = { said: state(), room: p.text('[data-space]')[0] };
     await p.press(p.top().querySelector('[data-again]'));
@@ -281,14 +282,14 @@ const scenarios = {
       roots = roots.filter((r) => r.id !== id);
       return { ok: true };
     };
-    const p = await page('settings/files', {}, {
+    const p = await page('settings/libraries', {}, {
       'GET /api/engine/quality-files': () => ({ profiles: [], mappings: [], client: null, own: [], found: [], roots,
         libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 4 }] }),
       'DELETE /api/engine/roots/5': forgetting(5),
       'DELETE /api/engine/roots/6': forgetting(6),
     });
     folderView(p);
-    await p.go('settings/files/library-1');
+    await p.go('settings/libraries/library-1');
     // The dialog is held: the request is made only once it is confirmed.
     p.MM.reauth.run = (request, how) => new Promise((resolve, reject) => {
       p.dialogs.push({ what: how.what,
@@ -322,10 +323,10 @@ const scenarios = {
   async folderNoChoice() {
     const root = (id, path, more) => Object.assign({ id, kind: 'movie', path, exists: true, away: true, unmarked: false,
       deletable: 'yes', free_bytes: 9e10, total_bytes: 1e11, libraries: [], titles: 0 }, more);
-    const p = await page('settings/files', { found: [], libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 4 }],
+    const p = await page('settings/libraries', { found: [], libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 4 }],
       roots: [root(4, '/media/gone', { exists: false }), root(5, '/media/films')] }, {});
     folderView(p);
-    await p.go('settings/files/library-1');
+    await p.go('settings/libraries/library-1');
     const seen = () => ({ state: p.top().querySelector('[data-state]').textContent, choose: p.count('[data-choose]') });
     const gone = seen();
     await p.press(p.top().querySelectorAll('.yo-pick-row')[1]);
@@ -344,7 +345,7 @@ const scenarios = {
       roots: [root(4, '/media/films'), root(5, '/media/shut', { unmarked, away })],
       libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: saved }] });
     const refusal = (message) => new APIError('cannot_use', 'no', 409, null, { message });
-    const p = await page('settings/files', {}, {
+    const p = await page('settings/libraries', {}, {
       'GET /api/engine/quality-files': read,
       // Still shut, then gone away, then writable.
       'POST /api/engine/roots/5/connected': () => {
@@ -356,7 +357,7 @@ const scenarios = {
       },
     });
     const view = folderView(p);
-    await p.go('settings/files/library-1');
+    await p.go('settings/libraries/library-1');
     const state = () => p.top().querySelector('[data-state]').textContent;
     const retry = () => p.press(p.top().querySelector('[data-retry]'));
     const said = () => ({ errors: p.errors.splice(0), told: p.toasts.splice(0).map((t) => t.message) });
@@ -395,7 +396,7 @@ const scenarios = {
       libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 5 }],
       roots: [{ id: 5, kind: 'movie', path: '/media/shut', exists: true, away: false, unmarked, deletable: 'yes',
         free_bytes: 9e10, total_bytes: 1e11, libraries: ['1'], titles: 2 }] });
-    const p = await page('settings/files', {}, {
+    const p = await page('settings/libraries', {}, {
       'GET /api/engine/quality-files': read,
       'POST /api/engine/roots/5/connected': () => new APIError('cannot_use', 'no', 409, null, { message: 'It can’t be written to.' }),
       'POST /api/engine/quality-files': () => {
@@ -405,7 +406,7 @@ const scenarios = {
       },
     });
     folderView(p);
-    await p.go('settings/files/library-1');
+    await p.go('settings/libraries/library-1');
     const posts = () => p.calls.filter((c) => c[0] === 'POST');
     const choose = () => p.press(p.top().querySelector('[data-choose]'));
     await p.press(p.top().querySelector('[data-retry]'));
@@ -426,10 +427,10 @@ const scenarios = {
       preferred_language: null, prefer_original_language: false, refuse_without_preferred: false, refused_terms: [],
       min_mb_per_min: null, max_mb_per_min: 100, titles: [], for_titles: true };
     const quality = (name, tier, low, high) => ({ name, tier, mb_min: [low, high] });
-    const p = await page('settings/files', { profiles: [profile], stock: [],
+    const p = await page('settings/libraries', { profiles: [profile], stock: [],
       qualities: { movie: [quality('HDTV-720p', 1, 14, 32), quality('Bluray-1080p', 2, 40, 125)], tv: [] } }, {});
     p.F.register('library', { title: () => '', draw: (v) => v.body.appendChild(p.F.rulesCard({ pid: () => 7 }).el) });
-    await p.go('settings/files/library-1');
+    await p.go('settings/libraries/library-1');
     const input = p.top().querySelector('[data-size="max_mb_per_min"]');
     const err = p.top().querySelector('[data-sizeerr]');
     const type = (...texts) => {
@@ -449,14 +450,14 @@ const scenarios = {
 
   async folderAdd() {
     const look = (where) => 'GET /api/engine/folder?path=' + encodeURIComponent(where);
-    const p = await page('settings/files', { libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: null }],
+    const p = await page('settings/libraries', { libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: null }],
       found: [] }, {
       [look('/media/nowhere')]: { ok: true, found: false },
       [look('/media/asleep')]: { ok: true, found: null },
       [look('/media/films')]: { ok: true, found: true },
     });
     p.F.register('library', { title: () => '', draw: (v) => v.body.appendChild(p.F.folderBlock('1', true).el) });
-    await p.go('settings/files/library-1');
+    await p.go('settings/libraries/library-1');
     const input = p.top().querySelector('input');
     const add = async (where) => {
       input.value = where;
@@ -473,10 +474,10 @@ const scenarios = {
   async checkAgain() {
     const away = { id: 1, kind: 'movie', path: '/media/films', exists: false, total_bytes: null, free_bytes: null,
       deletable: null, libraries: ['1'], titles: 0 };
-    const p = await page('settings/files', { libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 1 }],
+    const p = await page('settings/libraries', { libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 1 }],
       roots: [away], found: [] }, {});
     p.F.register('library', { title: () => '', draw: (v) => v.body.appendChild(p.F.folderBlock('1', false).el) });
-    await p.go('settings/files/library-1');
+    await p.go('settings/libraries/library-1');
     await p.press(p.top().querySelector('[data-again]'));
     return p.errors;
   },
@@ -487,7 +488,7 @@ const scenarios = {
   async finishedRow() {
     const lost = { id: 3, client_id: 1, remote_prefix: '/downloads/done', local_prefix: '/data/done', exists: false };
     const of = async (mappings, problems) => {
-      const p = await page('settings/files', { mappings }, { 'GET /api/engine/downloading': { nzbget: { id: 1 }, problems } }, true);
+      const p = await page('settings/libraries', { mappings }, { 'GET /api/engine/downloading': { nzbget: { id: 1 }, problems } }, true);
       return p.count('.stxf-mend');
     };
     return {
@@ -502,7 +503,7 @@ const scenarios = {
   async finishedMend() {
     const lost = { id: 3, client_id: 1, remote_prefix: '/downloads/done', local_prefix: '/data/gone', exists: false };
     let read = () => ({ profiles: [], libraries: [], roots: [], own: [], mappings: [lost] });
-    const p = await page('settings/files', {}, {
+    const p = await page('settings/libraries', {}, {
       'GET /api/engine/quality-files': () => read(),
       'GET /api/engine/downloading': { nzbget: { id: 1 }, problems: [] },
       'POST /api/engine/path-mappings': (body) => {
@@ -510,7 +511,7 @@ const scenarios = {
         return { ok: true, mapping: {}, note: 'Not made.' };
       },
     });
-    await p.go('settings/files/paths');
+    await p.go('settings/libraries/paths');
     const field = () => p.top().querySelector('input');
     const out = { label: p.text('.fld-lbl')[0], filled: field().value };
     const submit = async (words) => {
@@ -535,7 +536,7 @@ const scenarios = {
 
   // What NZBGet finishes in and mediaman cannot see is asked for, with nothing saved before.
   async finishedUnseen() {
-    const p = await page('settings/files/paths', {}, {
+    const p = await page('settings/libraries/paths', {}, {
       'GET /api/engine/downloading': { nzbget: { id: 1 }, problems: [{ code: 'folder_unseen', path: '/nzb/done' }] },
     });
     return { fields: p.count('input'), label: p.text('.fld-lbl')[0] };
@@ -543,14 +544,14 @@ const scenarios = {
 
   // A saved entry can be read, and nothing is asked of a person when all is found.
   async finishedSaved() {
-    const p = await page('settings/files/paths', { mappings: [{ id: 3, client_id: 1, remote_prefix: '/downloads/done', local_prefix: '/data/done', exists: true }] }, {});
+    const p = await page('settings/libraries/paths', { mappings: [{ id: 3, client_id: 1, remote_prefix: '/downloads/done', local_prefix: '/data/done', exists: true }] }, {});
     return { fields: p.count('input'), words: p.top().textContent };
   },
 
   // The number of titles missing is asked for again with each new read, an Undo's among them.
   async countedAgain() {
     let asked = 0;
-    const p = await page('settings/files', {}, { 'GET /api/engine/turned-down': () => { asked += 1; return { items: [] }; } }, true);
+    const p = await page('settings/libraries', {}, { 'GET /api/engine/turned-down': () => { asked += 1; return { items: [] }; } }, true);
     const first = asked;
     await p.F.reload();
     await settle();
@@ -564,13 +565,13 @@ const scenarios = {
       upgrades_allowed: true, refused_terms: [], libraries: [], titles: [] };
     const of = async (n) => {
       const own = Array.from({ length: n }, (_, i) => ({ ref: 'tmdb-movie-' + i, kind: 'movie', name: 'Title ' + i, library: '1', profile_id: 9, poster: '' }));
-      const p = await page('settings/files', { own, profiles: [rules], libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 9 }],
+      const p = await page('settings/libraries', { own, profiles: [rules], libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 9 }],
         qualities: { movie: [{ name: 'SDTV', tier: 1, mb_min: [6, 14] }], tv: [] }, stock: [] }, {}, true);
       const rows = () => p.count('.stxf-title');
       const before = rows();
       const all = p.top().querySelector('[data-all]');
       if (all) await p.press(all);
-      return { before, more: !!all, after: rows(), choose: p.count('[data-you-go="settings/files/choose"]'), named: p.top().textContent.includes('Secret name') };
+      return { before, more: !!all, after: rows(), choose: p.count('[data-you-go="settings/libraries/choose"]'), named: p.top().textContent.includes('Secret name') };
     };
     return { none: await of(0), many: await of(10) };
   },
@@ -578,17 +579,17 @@ const scenarios = {
   /* The whole page over a real server: every view is opened and left, then one thing is changed. */
   async stored() {
     const change = process.argv[3];
-    const p = await page('settings/files', {}, {}, true, server);
+    const p = await page('settings/libraries', {}, {}, true, server);
     const idle = quiet();
     const go = async (view) => { await p.go(view); await idle(); };
     const press = async (el) => { await p.press(el); await idle(); };
     await idle();
-    const at = async (view) => { await go('settings/files/' + view); await go('settings/files'); };
+    const at = async (view) => { await go('settings/libraries/' + view); await go('settings/libraries'); };
     const views = p.F.data.libraries.map((l) => 'library-' + l.plex_library_id)
       .concat(p.F.data.own.map((t) => 'title-' + t.ref.slice(5)), ['paths', 'choose']);
     for (const view of views) await at(view);
     // A title that follows its library, found by the search and then opened.
-    await go('settings/files/choose');
+    await go('settings/libraries/choose');
     const input = p.top().querySelector('input');
     input.value = 'follows';
     fire(p.doc, input, 'input');
@@ -596,14 +597,14 @@ const scenarios = {
     await idle();
     await press(p.top().querySelector('[data-found-at]'));
     const chosen = p.top().querySelectorAll('[data-tog]').length;
-    await go('settings/files');
-    const bar = () => p.doc.getElementById('setg-files-bar').classList.contains('on');
+    await go('settings/libraries');
+    const bar = () => p.doc.getElementById('setg-libraries-bar').classList.contains('on');
     const out = { views: views.length, chosen, unsaved: bar() || p.F.isDirty() };
     if (change) {
-      await go('settings/files/' + change);
+      await go('settings/libraries/' + change);
       await press(p.top().querySelector('[data-tog="dolby_vision_allowed"]'));
-      await press(p.doc.getElementById('setg-files-bar').querySelector('[data-save]'));
-      await go('settings/files');
+      await press(p.doc.getElementById('setg-libraries-bar').querySelector('[data-save]'));
+      await go('settings/libraries');
       out.left = p.F.isDirty();
     }
     out.errors = p.errors;
@@ -613,17 +614,17 @@ const scenarios = {
   /* A title that differs by its overrides alone, over a real server: looked at, then as asked. */
   async swapped() {
     const what = process.argv[3];
-    const p = await page('settings/files', {}, {}, true, server);
+    const p = await page('settings/libraries', {}, {}, true, server);
     const idle = quiet();
     await idle();
     const rows = p.text('.stxf-title').length;
-    await p.go('settings/files/title-movie-4');
+    await p.go('settings/libraries/title-movie-4');
     await idle();
     const dv = () => p.top().querySelector('[data-tog="dolby_vision_allowed"]');
     const out = { rows, on: dv().getAttribute('aria-checked') };
     if (what === 'on') {
       await p.press(dv());
-      await p.press(p.doc.getElementById('setg-files-bar').querySelector('[data-save]'));
+      await p.press(p.doc.getElementById('setg-libraries-bar').querySelector('[data-save]'));
     } else if (what) {
       await p.press(p.top().querySelector('[data-same-as]'));
       await idle();
@@ -637,7 +638,7 @@ const scenarios = {
   /* The pane opened at a title's own address, as its page and a reload do; with "pick" the choice it stands at is pressed. */
   async byAddress() {
     const [at, pick] = process.argv[3].split(' ');
-    const p = await page('settings/files/' + at, {}, {}, true, server);
+    const p = await page('settings/libraries/' + at, {}, {}, true, server);
     const idle = quiet();
     await idle();
     const on = () => (p.top().querySelector('[data-seg="pick"] [aria-checked="true"]') || {}).textContent;
@@ -645,7 +646,7 @@ const scenarios = {
     if (pick) {
       await p.press(p.top().querySelector('[data-seg="pick"] [aria-checked="true"]'));
       out.pressed = p.F.isDirty();
-      await p.press(p.doc.getElementById('setg-files-bar').querySelector('[data-save]'));
+      await p.press(p.doc.getElementById('setg-libraries-bar').querySelector('[data-save]'));
       await idle();
       Object.assign(out, { left: p.F.isDirty(), after: p.text('p.stxf-foot').filter(Boolean), errors: p.errors });
     }
@@ -655,7 +656,7 @@ const scenarios = {
   /* The same address while the server does not answer, then tried again. */
   async byAddressRetried() {
     let down = true;
-    const p = await page('settings/files/title-movie-1', { profiles: [], qualities: { movie: [{ name: 'SDTV', tier: 1, mb_min: [6, 14] }], tv: [] }, stock: [] },
+    const p = await page('settings/libraries/title-movie-1', { profiles: [], qualities: { movie: [{ name: 'SDTV', tier: 1, mb_min: [6, 14] }], tv: [] }, stock: [] },
       { 'GET /api/engine/quality-files/titles/tmdb-movie-1': () => (down ? new APIError('gone', 'gone', 503)
         : { title: { ref: 'tmdb-movie-1', kind: 'movie', name: 'Comet', library: '1', profile_id: null } }) }, true);
     const lost = p.text('b')[0];
@@ -667,12 +668,12 @@ const scenarios = {
 
   /* A save whose set is stored and then not given to the title, pressed again. */
   async retried() {
-    const p = await page('settings/files', {}, {}, true, server);
+    const p = await page('settings/libraries', {}, {}, true, server);
     const idle = quiet();
     await idle();
-    await p.go('settings/files/title-movie-2');
+    await p.go('settings/libraries/title-movie-2');
     await idle();
-    const save = async () => { await p.press(p.doc.getElementById('setg-files-bar').querySelector('[data-save]')); await idle(); };
+    const save = async () => { await p.press(p.doc.getElementById('setg-libraries-bar').querySelector('[data-save]')); await idle(); };
     await p.press(p.top().querySelector('[data-tog="dolby_vision_allowed"]'));
     await save();
     const unsaved = p.F.isDirty();
@@ -687,11 +688,11 @@ const scenarios = {
       upgrades_allowed: true, upgrade_revisions: true, dolby_vision_allowed: true, preferred_language: null, prefer_original_language: false,
       refuse_without_preferred: false, refused_terms: [], min_mb_per_min: null, max_mb_per_min: null, libraries: [], titles: [] });
     let reads = 0;
-    const p = await page('settings/files', {}, { 'GET /api/engine/quality-files': () => ({ roots: [], stock: [], mappings: [], client: null,
+    const p = await page('settings/libraries', {}, { 'GET /api/engine/quality-files': () => ({ roots: [], stock: [], mappings: [], client: null,
       own: [{ ref: 'tmdb-movie-1', kind: 'movie', name: 'Comet', library: '1', profile_id: 9 }],
       libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7 }], qualities: { movie: [{ name: 'SDTV', tier: 1, mb_min: [6, 14] }], tv: [] },
       profiles: told && (reads += 1) > 1 ? [rules(7), Object.assign(rules(9), { dolby_vision_allowed: false })] : [rules(7)] }) }, true);
-    await p.go('settings/files/title-movie-1');
+    await p.go('settings/libraries/title-movie-1');
     const dv = p.top().querySelector('[data-tog="dolby_vision_allowed"]');
     return { ladder: p.count('[data-tog="dolby_vision_allowed"]'), on: dv && dv.getAttribute('aria-checked'), unread: p.top().textContent.includes('couldn’t be read'),
       unsaved: p.F.isDirty(), sent: p.calls.filter((c) => c[0] === 'POST').length };
@@ -704,14 +705,14 @@ const scenarios = {
       max_mb_per_min: 100, refuse_without_preferred: false, libraries: [], titles: [] }, more);
     const sets = [rules(7), rules(8, { refused_terms: [] }), rules(9, { dolby_vision_allowed: false }), rules(10, { max_mb_per_min: null })];
     const own = [8, 9, 10].map((id) => ({ ref: 'tmdb-movie-' + id, kind: 'movie', name: 'Title ' + id, library: '1', profile_id: id }));
-    const p = await page('settings/files', { own, profiles: sets, libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7 }],
+    const p = await page('settings/libraries', { own, profiles: sets, libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7 }],
       qualities: { movie: [{ name: 'SDTV', tier: 1, mb_min: [6, 14] }], tv: [] }, stock: [] }, {}, true);
     return p.text('.stxf-title small').map((words) => words.slice(words.indexOf(',') + 1).trim());
   },
 
   // A saved folder that is not there, in the finished downloads view.
   async savedGone() {
-    const p = await page('settings/files/paths', { mappings: [{ id: 1, client_id: 1, remote_prefix: '/nzb/done',
+    const p = await page('settings/libraries/paths', { mappings: [{ id: 1, client_id: 1, remote_prefix: '/nzb/done',
       local_prefix: '/media/gone', exists: false }] }, {}, true);
     return p.text('p.stxf-foot');
   },
@@ -721,7 +722,7 @@ const scenarios = {
     const rules = { id: 7, name: 'R7', kind: 'movie', min_quality: 'SDTV', cutoff_quality: 'SDTV', max_quality: 'SDTV',
       upgrades_allowed: true, upgrade_revisions: true, dolby_vision_allowed: true, preferred_language: null, prefer_original_language: false,
       refuse_without_preferred: false, refused_terms: [], min_mb_per_min: null, max_mb_per_min: null, libraries: [], titles: [] };
-    const p = await page('settings/files/choose', { profiles: [rules], libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7 }],
+    const p = await page('settings/libraries/choose', { profiles: [rules], libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7 }],
       qualities: { movie: [{ name: 'SDTV', tier: 1, mb_min: [6, 14] }], tv: [] }, stock: [] },
     { 'GET /api/engine/quality-files/titles?q=comet': { titles: [{ ref: 'tmdb-movie-1', kind: 'movie', name: 'Comet', library: '1', profile_id: null }] } }, true);
     p.ctx.matchMedia = () => ({ matches: true });
@@ -730,7 +731,7 @@ const scenarios = {
     fire(p.doc, input, 'input');
     await p.waited();
     await p.press(p.top().querySelector('[data-found-at]'));
-    await p.go('settings/files/title-movie-1');
+    await p.go('settings/libraries/title-movie-1');
     const at = p.doc.activeElement;
     return at === p.top().querySelector('h2') && at.textContent;
   },
@@ -739,11 +740,11 @@ const scenarios = {
     const rules = (id) => ({ id, name: 'R' + id, kind: 'movie', min_quality: 'SDTV', cutoff_quality: 'SDTV', max_quality: 'SDTV',
       upgrades_allowed: true, upgrade_revisions: true, dolby_vision_allowed: true, preferred_language: null, prefer_original_language: false,
       refuse_without_preferred: false, refused_terms: [], min_mb_per_min: null, max_mb_per_min: null, libraries: [], titles: [] });
-    const p = await page('settings/files', { own: [{ ref: 'tmdb-movie-1', kind: 'movie', name: 'Comet', library: '1', profile_id: 9 }],
+    const p = await page('settings/libraries', { own: [{ ref: 'tmdb-movie-1', kind: 'movie', name: 'Comet', library: '1', profile_id: 9 }],
       profiles: [rules(7), Object.assign(rules(9), { titles: [{ kind: 'movie', id: 1 }] })], stock: [], roots: [],
       libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7 }], qualities: { movie: [{ name: 'SDTV', tier: 1, mb_min: [6, 14] }], tv: [] } },
     { 'GET /api/engine/libraries': { libraries: [{ plex_library_id: '1', title: 'Films' }], plex_available: true } });
-    await p.go('settings/files/title-movie-1');
+    await p.go('settings/libraries/title-movie-1');
     const asked = [];
     p.MM.reauth.run = (request, how) => {
       asked.push(how.what);
@@ -761,11 +762,11 @@ const scenarios = {
     const rules = (id) => ({ id, name: 'R' + id, kind: 'movie', min_quality: 'SDTV', cutoff_quality: 'SDTV', max_quality: 'SDTV',
       upgrades_allowed: true, upgrade_revisions: true, dolby_vision_allowed: true, preferred_language: null, prefer_original_language: false,
       refuse_without_preferred: false, refused_terms: [], min_mb_per_min: null, max_mb_per_min: null, libraries: [], titles: [] });
-    const p = await page('settings/files', { own: [{ ref: 'tmdb-movie-1', kind: 'movie', name: 'Comet', library: '1', profile_id: 9 }],
+    const p = await page('settings/libraries', { own: [{ ref: 'tmdb-movie-1', kind: 'movie', name: 'Comet', library: '1', profile_id: 9 }],
       profiles: [rules(7), Object.assign(rules(9), { titles: [{ kind: 'movie', id: 1 }] })], stock: [], roots: [],
       libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7 }], qualities: { movie: [{ name: 'SDTV', tier: 1, mb_min: [6, 14] }], tv: [] } },
     { 'POST /api/watch/manage/tmdb-movie-1/profile': { ok: true }, 'GET /api/engine/libraries': { libraries: [{ plex_library_id: '1', title: 'Films' }], plex_available: true } });
-    await p.go('settings/files/title-movie-1');
+    await p.go('settings/libraries/title-movie-1');
     const press = p.top().querySelector('[data-same-as]');
     const words = press.textContent;
     await p.press(press);

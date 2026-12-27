@@ -1,5 +1,5 @@
 /**
- * settings/files/home.js — the first view of Quality & Files: a card for each library and what
+ * settings/files/home.js — the first view of Libraries: a card for each library and what
  * it takes, what needs a person's hand, and the titles with their own quality.
  *
  *   F.libs        the libraries Plex lists and the ones set up, and setting one up
@@ -124,7 +124,7 @@
       (sub ? '<span class="yo-row__sub' + (one ? ' yo-row__sub--one' : '') + '">' + sub + '</span>' : '') + '</span>' + end + '</button>';
   }
 
-  function to(path) { return 'data-you-go="settings/files/' + path + '"'; }
+  function to(path) { return 'data-you-go="settings/libraries/' + path + '"'; }
 
   function libraryRow(id) {
     var entry = F.library(id);
@@ -151,7 +151,7 @@
     var all = ids();
     var rows = all.length ? all.map(libraryRow).join('')
       : '<div class="tv-empty"><b>No libraries yet</b>Connect Plex, and its film and TV libraries show up here.' +
-        '<div class="stxf-empty-act"><button type="button" class="btn btn--secondary btn--sm" data-you-go="settings/integrations/plex">Connect Plex</button></div></div>';
+        '<div class="stxf-empty-act"><button type="button" class="btn btn--secondary btn--sm" data-you-go="settings/connections/plex">Connect Plex</button></div></div>';
     var guesses = all.filter(function (id) { return !saved(id) && guess(id).path; });
     var accept = '';
     if (guesses.length) {
@@ -189,7 +189,7 @@
 
   function paint() {
     if (!view || !view.body.isConnected) return;
-    var out = F.head(view, 'How good a copy must be, and where it goes.') +
+    var out = F.head(view, 'What mediaman looks after, where the files are, and how good a copy must be.') +
       libraries() + finished() + (ids().length ? F.titles.group(view.all) : '') +
       // Last, as it arrives after the rest: nothing moves when it does.
       '<div data-not-taken="' + turns + '"></div>';
@@ -229,13 +229,13 @@
     } else if (button.hasAttribute('data-all')) {
       view.all = true;
       paint();
-      var rows = view.body.querySelectorAll('[data-you-go^="settings/files/title-"]');
+      var rows = view.body.querySelectorAll('[data-you-go^="settings/libraries/title-"]');
       if (rows[LISTED]) rows[LISTED].focus({ preventScroll: true });
     }
   }
 
   F.register('home', {
-    title: function () { return 'Quality & Files'; },
+    title: function () { return 'Libraries'; },
     draw: function (v) {
       view = v;
       v.all = false;

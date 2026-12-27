@@ -1,4 +1,4 @@
-"""Quality & Files' first view, finished downloads, folder block and rules card, run under node
+"""Libraries' first view, finished downloads, folder block and rules card, run under node
 against a small fake DOM, over the page's real core."""
 
 from __future__ import annotations
@@ -19,7 +19,13 @@ def _run(*scenario: str):
 
 
 def test_the_first_view_is_drawn_from_a_read_that_asks_nothing_of_a_person() -> None:
-    assert _run("firstView") == {"groups": ["Libraries"], "nav": "How good, and where it goes"}
+    assert _run("firstView") == {
+        "line": ["What mediaman looks after, where the files are, and how good a copy must be."],
+        "groups": ["Libraries"],
+        "nav": "Folders, quality, sync",
+        "connect": "settings/connections/plex",
+        "asSection": True,
+    }
 
 
 def test_a_typed_folder_is_taken_only_once_the_server_finds_it() -> None:

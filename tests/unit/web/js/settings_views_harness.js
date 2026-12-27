@@ -1,4 +1,4 @@
-// Runs Quality & Files' pages (its views, parts and bar) with the real save bar against the small
+// Runs Libraries' pages (its views, parts and bar) with the real save bar against the small
 // fake DOM and prints one scenario's outcome as JSON. Usage: node settings_views_harness.js <scenario>
 'use strict';
 const fs = require('fs');
@@ -44,17 +44,17 @@ async function page(answers = {}, { sections = false } = {}) {
   const doc = makeDocument();
   doc.body.appendChild(build(doc, ['div', { 'data-you-group': 'settings' },
     ['div', { class: 'setg-pg', 'data-stx': '' },
-      ['div', { class: 'stx__nav' }, ['a', { class: 'stx-link', 'data-sec': 'files' }, ['span', { class: 'stx-link__sub' }]]],
+      ['div', { class: 'stx__nav' }, ['a', { class: 'stx-link', 'data-sec': 'libraries' }, ['span', { class: 'stx-link__sub' }]]],
       ['div', { class: 'stx__body' },
         ['section', { class: 'stx-sec', 'data-sec': 'general' }, ['input', { id: 'base_url' }]],
-        ['section', { class: 'stx-sec', 'data-sec': 'files', 'data-title': 'Quality & Files' }, ['div', { 'data-files': '', 'data-own-bar': '' }]]]],
+        ['section', { class: 'stx-sec', 'data-sec': 'libraries', 'data-title': 'Libraries' }, ['div', { 'data-files': '', 'data-own-bar': '' }]]]],
     ['div', { id: 'setg-savebar', class: 'stx-save' }, ['b', { class: 'sb-msg' }], ['span', { id: 'save-status' }],
       ['button', { id: 'btn-discard' }], ['button', { id: 'btn-save' }]],
-    ['div', { id: 'setg-files-bar', class: 'stx-save stx-save--own', hidden: '' }, ['b', { class: 'sb-msg' }], ['span', { class: 'stx-save__note' }],
+    ['div', { id: 'setg-libraries-bar', class: 'stx-save stx-save--own', hidden: '' }, ['b', { class: 'sb-msg' }], ['span', { class: 'stx-save__note' }],
       ['button', { 'data-discard': '' }], ['button', { 'data-save': '' }]]]));
   const general = doc.getElementById('base_url');
   general.value = general.defaultValue = '';
-  const bar = doc.getElementById('setg-files-bar');
+  const bar = doc.getElementById('setg-libraries-bar');
   const savebar = doc.getElementById('setg-savebar');
   bar.hidden = true;
   savebar.hidden = false;
@@ -133,27 +133,27 @@ async function page(answers = {}, { sections = false } = {}) {
 const scenarios = {
   async opensAndComesBack() {
     const p = await page();
-    await p.shown('settings/files');
-    await p.shown('settings/files/library-2');
+    await p.shown('settings/libraries');
+    await p.shown('settings/libraries/library-2');
     const deeper = p.panels();
     await p.press('.stx__body--view .stx-up');
-    await p.shown('settings/files');
+    await p.shown('settings/libraries');
     return { deeper, back: p.panels(), drawn: p.drawn, went: p.went, reads: p.gets.length };
   },
 
   async backToAViewOverAView() {
     const p = await page({}, { sections: true });
-    await p.shown('settings/files');
-    await p.shown('settings/files/turned');
-    await p.shown('settings/files/turned/library-2');
-    await p.shown('settings/files/turned');
+    await p.shown('settings/libraries');
+    await p.shown('settings/libraries/turned');
+    await p.shown('settings/libraries/turned/library-2');
+    await p.shown('settings/libraries/turned');
     const top = p.doc.querySelectorAll('.stx__body--view')[0];
     return { on: top.querySelector('.stx-sec').classList.contains('is-on'), under: top.classList.contains('is-under') };
   },
 
   async reloadedDeep() {
     const p = await page();
-    await p.shown('settings/files/turned/library-2');
+    await p.shown('settings/libraries/turned/library-2');
     const three = p.panels();
     await p.shown('settings/general');
     return { three, after: p.panels(), bars: p.bars() };
@@ -161,30 +161,30 @@ const scenarios = {
 
   async nowhere() {
     const p = await page();
-    await p.shown('settings/files/library-9');
-    await p.shown('settings/files');
-    await p.shown('settings/files/nothing');
+    await p.shown('settings/libraries/library-9');
+    await p.shown('settings/libraries');
+    await p.shown('settings/libraries/nothing');
     return p.went;
   },
 
   async failsThenReads() {
     let n = 0;
     const p = await page({ '/api/engine/quality-files': () => (n++ ? DATA : { ok: false, status: 500 }) });
-    await p.shown('settings/files');
+    await p.shown('settings/libraries');
     const body = p.doc.querySelector('[data-files]');
     const failed = body.textContent;
     await p.press('.setg-retry');
-    return { failed, then: p.drawn, title: p.F.title('settings/files') };
+    return { failed, then: p.drawn, title: p.F.title('settings/libraries') };
   },
 
   async bars() {
     const p = await page();
-    await p.shown('settings/files');
+    await p.shown('settings/libraries');
     await p.type(p.doc.querySelector('[data-files] .field'), 'x');
     await p.shown('settings/general');
     const typedInAView = p.bars();
     await p.type(p.general, 'http://media.example');
-    await p.shown('settings/files');
+    await p.shown('settings/libraries');
     const onFiles = p.bars();
     p.F.profile(7).max_quality = 'Bluray-1080p';
     p.F.changed();

@@ -1,9 +1,9 @@
 /**
- * settings/files/core.js — Quality & Files: the state and the save, on the frame of
+ * settings/files/core.js — Libraries: the state and the save, on the frame of
  * views, bar and parts in settings/views.js. All of it is MM.settings.files (F below).
  *
  * A view registers under a name, and its address picks it (v.arg is the id):
- *   home `settings/files`, library `…/library-<id>`, title `…/title-<movie|tv>-<tmdb id>`,
+ *   home `settings/libraries`, library `…/library-<id>`, title `…/title-<movie|tv>-<tmdb id>`,
  *   choose, paths.
  *
  *   F.register(name, {
@@ -16,7 +16,7 @@
  *   })
  *   v = {name, arg, path, body, el (what scrolls), state}
  *
- * Draw: start with F.head(v, sub). A button with data-you-go="settings/files/…" opens a view and
+ * Draw: start with F.head(v, sub). A button with data-you-go="settings/libraries/…" opens a view and
  * gets the focus back; F.open(path, state) does the same and hands the view v.state. F.up() goes
  * back one view.
  *
@@ -43,8 +43,9 @@
   var SERVERS = ['id', 'own_of', 'libraries', 'titles', 'for_titles'];
   var SLOW_MS = 10000; // then a save says that it takes longer than it should
 
-  var frame = MM.settings.views({ base: 'settings/files', name: 'files', attr: 'data-files', ids: ['library', 'title'], load: load });
+  var frame = MM.settings.views({ base: 'settings/libraries', name: 'libraries', attr: 'data-files', ids: ['library', 'title'], load: load });
   var F = MM.settings.files = frame.page;
+  MM.settings.libraries = F; // a section's frame is looked up by the section's id
   Object.assign(F, { plex: null, saved: null, draft: null, checks: [] });
   var bar = frame.bar;
   var plural = F.plural;
@@ -209,7 +210,7 @@
   /* ── The entry in the list of sections ── */
 
   function nav() {
-    var sub = document.querySelector('.setg-pg .stx-link[data-sec="files"] .stx-link__sub');
+    var sub = document.querySelector('.setg-pg .stx-link[data-sec="libraries"] .stx-link__sub');
     if (!sub || !F.data) return;
     var lost = F.data.roots.filter(function (r) { return r.exists === false && r.libraries.length; })[0];
     var shut = F.data.roots.filter(function (r) { return r.unmarked && r.libraries.length; })[0];
@@ -218,7 +219,7 @@
     sub.textContent = lost ? lost.path + ' can’t be found'
       : shut ? 'Can’t write to ' + shut.path
       : away ? away.path + ' isn’t connected'
-      : unset ? 'Not set up yet' : 'How good, and where it goes';
+      : unset ? 'Not set up yet' : 'Folders, quality, sync';
     sub.classList.toggle('is-bad', !!lost);
     sub.classList.toggle('is-warn', !lost && !!(shut || away));
   }

@@ -1,4 +1,4 @@
-// Runs Quality & Files' rules pages (what a change does, the range, setting a library up) under
+// Runs Libraries' rules pages (what a change does, the range, setting a library up) under
 // node, with no page drawn, and prints one scenario's outcome as JSON.
 // Usage: node settings_files_rules_harness.js <scenario>
 'use strict';

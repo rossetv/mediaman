@@ -1,4 +1,4 @@
-"""The views, parts and bar of Quality & Files, run under node against a small fake DOM."""
+"""The views, parts and bar of Libraries, run under node against a small fake DOM."""
 
 from __future__ import annotations
 
@@ -20,12 +20,12 @@ def test_a_view_opens_over_the_one_below_and_going_back_takes_it_away_and_redraw
 
     below, top = got["deeper"]
     assert below["under"] and below["inert"]
-    assert not top["under"] and top["up"] == "Quality & Files"
+    assert not top["under"] and top["up"] == "Libraries"
     assert got["went"] == [["up"]]
     assert got["back"][0] == {
         "under": False,
         "inert": False,
-        "heading": "Quality & Files",
+        "heading": "Libraries",
         "up": "",
     }
     assert got["drawn"] == ["draw home", "draw library", "gone library", "redraw home back"]
@@ -47,7 +47,7 @@ def test_a_reload_deep_down_draws_every_view_above_and_leaving_the_section_takes
 
 
 def test_an_id_that_is_gone_and_a_view_there_is_not_lead_to_the_first_one() -> None:
-    assert _run("nowhere") == [["settings/files", "replace"], ["settings/files", "replace"]]
+    assert _run("nowhere") == [["settings/libraries", "replace"], ["settings/libraries", "replace"]]
 
 
 def test_a_read_that_failed_says_so_and_try_again_reads_and_draws() -> None:

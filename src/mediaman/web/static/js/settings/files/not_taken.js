@@ -4,14 +4,14 @@
  *
  *   F.notTaken.row(data)  the first view's row for them, or null where there is none; data is the
  *                         read of GET /api/engine/turned-down
- *   F.notTaken.open()     opens their view, at settings/files/not-taken
+ *   F.notTaken.open()     opens their view, at settings/libraries/not-taken
  */
 (function () {
   'use strict';
 
   var F = window.MM.settings.files;
   var API = '/api/engine/turned-down';
-  var PATH = 'settings/files/not-taken';
+  var PATH = 'settings/libraries/not-taken';
   var NO_ANSWER = 'mediaman didn’t answer. Try again.';
   var GROUPED_FROM = 9;
   var SEARCHED_FROM = 20;
