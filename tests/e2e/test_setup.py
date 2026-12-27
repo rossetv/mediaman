@@ -245,15 +245,20 @@ def test_the_overview_opens_the_row_its_address_names(browser, tmp_path) -> None
 
 def test_an_indexer_added_on_the_overview_is_told_as_working(browser, tmp_path) -> None:
     for app, page, _ in _overview(browser, tmp_path):
+        # Overview has a row for an indexer only while none is connected.
+        with contextlib.closing(sqlite3.connect(app.data / "mediaman.db")) as db, db:
+            db.execute("DELETE FROM engine_indexers")
         page.goto(f"{app.url}/settings/overview/indexer")
-        _press(page, '#fs-row-indexer [data-go="ask"]')
         page.fill('#fs-row-indexer [name="address"]', "http://indexer.test/second")
         page.fill('#fs-row-indexer [name="key"]', "k")
 
         _press(page, "#fs-row-indexer button[type=submit]")
 
         page.wait_for_selector(".ui-toast:has-text('works')", timeout=20000)
-        page.wait_for_selector('[aria-controls="fs-row-indexer"][aria-expanded="false"]:focus')
+        expect(page.locator("#fs-row-indexer")).to_have_count(0)
+        expect(
+            page.locator("[data-ov-setup] [data-card] .fs-item__hd:visible").first
+        ).to_be_focused()
 
 
 def test_a_row_mended_on_the_overview_moves_down_and_keeps_the_keyboard(browser, tmp_path) -> None:
