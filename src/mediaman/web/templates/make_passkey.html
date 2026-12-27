@@ -9,6 +9,9 @@
 
 {% block head %}
 <link rel="stylesheet" href="/static/css/_password.css?v={{ asset_v('css/_password.css') }}">
+{# The styles of the "confirm it is you" dialog, which the signed-out bundle leaves out. #}
+<link rel="stylesheet" href="/static/css/_modal.css?v={{ asset_v('css/_modal.css') }}">
+<link rel="stylesheet" href="/static/css/_settings_pg.css?v={{ asset_v('css/_settings_pg.css') }}">
 {# Not deferred: both must have run before the first paint. #}
 <script src="/static/js/fade-in.js?v={{ asset_v('js/fade-in.js') }}"></script>
 <script src="/static/js/passkey-here.js?v={{ asset_v('js/passkey-here.js') }}"></script>
@@ -88,6 +91,8 @@
     {% endif %}
   </div>
 </div>
+{# Adding another passkey some minutes after the first asks them to confirm it is them. #}
+<script src="/static/js/core/reauth.js?v={{ asset_v('js/core/reauth.js') }}" defer></script>
 <script src="/static/js/passkey-parts.js?v={{ asset_v('js/passkey-parts.js') }}" defer></script>
 <script src="/static/js/make-passkey.js?v={{ asset_v('js/make-passkey.js') }}" defer></script>
 {% endblock %}

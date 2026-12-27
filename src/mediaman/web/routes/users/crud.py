@@ -33,7 +33,7 @@ from mediaman.domain.auth.password_hash import (
 )
 from mediaman.domain.auth.password_hash._user_crud import EmailRequiredError
 from mediaman.domain.auth.password_policy import password_issues
-from mediaman.domain.auth.reauth import has_recent_reauth
+from mediaman.domain.auth.reauth import has_fresh_reauth
 from mediaman.domain.auth.user_crud import find_username_by_user_id
 from mediaman.domain.library.plex_link import repository as plex_links
 from mediaman.domain.mail.sending import MailSender
@@ -110,12 +110,12 @@ def _reserve(
 ) -> float | Response:
     """Count one try of *action* against *limiter*, or return the refusal of it.
 
-    Without a recent reauth ticket the action's own limit is only looked at, since the front-end
-    asks first and comes back once it has the ticket; such tries have a limit of their own.
+    Without a ticket from the last few minutes the action's own limit is only looked at, since the
+    front-end asks first and comes back once it has one; such tries have a limit of their own.
     """
     conn = get_db()
     actor = _sanitise_log_field(admin)
-    ticketed = has_recent_reauth(conn, session_token, admin)
+    ticketed = has_fresh_reauth(conn, session_token, admin)
     if not ticketed and not _UNTICKETED_LIMITER.check(admin):
         refusal = too_many(_UNTICKETED_LIMITER, admin, "Too many tries.")
     else:

@@ -324,6 +324,57 @@ def test_a_touch_the_browser_wants_a_press_for_leaves_the_question_up_for_one(
     page.get_by_text("Deleted bob").wait_for()
 
 
+def test_minutes_after_a_touch_an_account_or_the_web_address_asks_again_and_goes_on(
+    opened: Callable[..., Any], app: WatchApp
+) -> None:
+    page = opened("iPhone", state="sign_in_passkeys")
+    _by_passkey(page, app)
+    app.later(6)
+    touches = _touches(page)
+
+    page.goto(f"{app.site}/?you=settings/users")
+    _change_a_setting(page, "same_network")
+    assert touches == []
+
+    _delete_bob(page, app)
+    page.get_by_text("Deleted bob").wait_for()
+    assert len(touches) == 1
+
+    app.later(6)
+    page.goto(f"{app.site}/?you=settings/general")
+    address = page.locator("#base_url")
+    address.fill(f"{app.site}/")
+    with page.expect_response(
+        lambda r: r.request.method == "PUT" and r.url.endswith("/api/settings") and r.ok
+    ):
+        page.get_by_role("button", name="Save Settings").click()
+    assert len(touches) == 2
+
+    app.later(6)
+    page.goto(f"{app.site}/?you=profile/security")
+    page.get_by_role("button", name="Remove: Mac").click()
+    page.get_by_role("button", name="Remove", exact=True).click()
+    page.get_by_text("Removed the passkey on Mac.").wait_for()
+    assert len(touches) == 3
+
+
+def test_a_second_passkey_asked_for_minutes_later_is_confirmed_on_the_same_page(
+    opened: Callable[..., Any], app: WatchApp
+) -> None:
+    page = opened(state="sign_in_first")
+    _password(page, app, "amy")
+    _make_passkey(page)
+    _save_codes(page)
+    _heading(page, "Add a second passkey")
+    app.later(6)
+    touches = _touches(page)
+
+    # The sheet for the new one follows only once the server has been told it is them.
+    with page.expect_response(lambda r: r.url.endswith("/api/account/passkeys/options") and r.ok):
+        page.get_by_role("button", name="Add another passkey").click()
+    assert len(touches) == 1
+
+
 def test_playing_a_film_asks_an_admin_for_nothing(
     opened: Callable[..., Any], app: WatchApp
 ) -> None:

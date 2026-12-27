@@ -31,7 +31,8 @@ deployments. The window is intentionally short — long enough to chain a
 "prompt for password, then perform the action" flow without a second
 prompt, short enough that a stolen session cookie observed once cannot be
 used hours later for privilege-establishing actions. An admin's passkey
-counts for 24 hours on the sign-in that gave it.
+counts for 24 hours on the sign-in that gave it, but for a change to an
+account or to the web address only as long as a password does.
 """
 
 from __future__ import annotations
@@ -337,6 +338,18 @@ def has_recent_reauth(
     """
     ends = _accepted_until(conn, session_token, username, max_age_seconds)
     return ends is not None and _now() <= ends
+
+
+def has_fresh_reauth(conn: sqlite3.Connection, session_token: str | None, username: str) -> bool:
+    """`has_recent_reauth` for a change to an account or to the web address: a passkey's
+    ticket counts for these only as long as a password does.
+
+    The first account's own ticket keeps its time: a password given in its place would not
+    count once an https address is saved, and set-up could not be finished.
+    """
+    passkey = read_passkey_ticket(conn, session_token, username) is not None
+    max_age = reauth_window_seconds() if passkey else None
+    return has_recent_reauth(conn, session_token, username, max_age_seconds=max_age)
 
 
 def reauth_seconds_left(conn: sqlite3.Connection, session_token: str | None, username: str) -> int:

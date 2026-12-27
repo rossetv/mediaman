@@ -28,7 +28,11 @@ from mediaman.domain.auth.passkeys import (
     remove,
 )
 from mediaman.domain.auth.password_hash import get_user_role
-from mediaman.domain.auth.reauth import grant_recent_reauth, has_recent_reauth, revoke_reauth
+from mediaman.domain.auth.reauth import (
+    grant_recent_reauth,
+    has_fresh_reauth,
+    revoke_reauth,
+)
 from mediaman.domain.auth.return_path import safe_return_path
 from mediaman.domain.auth.second_step import (
     codes_left,
@@ -83,13 +87,15 @@ def _signed_out() -> JSONResponse:
 def _may_change(
     conn: sqlite3.Connection, username: str, token: str, *, enrol_may: bool = False
 ) -> Carried | JSONResponse:
-    """The session's state, or the refusal: it has ended, or has given no proof lately."""
+    """The session's state, or the refusal: it has ended, or has given no proof in the last
+    few minutes.
+    """
     kept = carried(conn, token)
     if kept is None:
         return _signed_out()
     if kept.stage == "enrol" and enrol_may:
         return kept
-    if not has_recent_reauth(conn, token, username):
+    if not has_fresh_reauth(conn, token, username):
         return respond_err("reauth_required", status=403, reauth_required=True)
     return kept
 

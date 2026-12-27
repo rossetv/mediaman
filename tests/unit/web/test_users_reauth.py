@@ -312,11 +312,11 @@ class TestReplacedSession:
         return client
 
     def _ticket(self, conn, client, method: str) -> tuple[str, str]:
-        """A ticket given twenty hours ago, on the client's session."""
+        """A ticket given four minutes ago, on the client's session."""
         grant_recent_reauth(conn, client.cookies.get(HOST_SESSION_COOKIE), "admin", method=method)
         now = datetime.now(UTC)
         times = (
-            (now - timedelta(hours=20)).isoformat(),
+            (now - timedelta(minutes=4)).isoformat(),
             (now + timedelta(hours=4)).isoformat(),
         )
         conn.execute("UPDATE reauth_tickets SET granted_at = ?, expires_at = ?", times)
