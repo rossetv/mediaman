@@ -124,9 +124,9 @@ def test_the_side_list_and_the_weekly_email_speak_of_eviction_and_the_weekly_ema
     names = re.findall(r'class="stx-link__name">([^<]*)<', html)
     assert "Cleanup" in names and "Cleanup rules" not in names
     for said in (
-        "Storage, weekly email, services",
-        "Web address, weekly email, AI",
-        "Libraries, folders<",
+        "What needs you, and what runs",
+        "Web address, Plex, TMDB, OMDb",
+        "Folders, quality, sync<",
     ):
         assert said in html, said
     for gone in ("next scan", "scan schedule", "When a title can leave", "folders, limits"):
