@@ -1,0 +1,192 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="852" viewBox="0 0 830 852" role="img" aria-label="Two lanes. Settings: your saved settings go to Settings as values and come back as what you change; old links lead to the section that has it now; the disk check tells Overview the space, and Overview warns that the Films disk is almost full. Activity: the event log sends events to grouping, which joins two people finishing a film into one row."><style>:root{--page:#ffffff;--edge:#d1d9e0;--ink:#1f2328;--quiet:#59636e;--line:#6e7781;--shade:#1f23280f;--grey-tint:#f6f8fa;--grey-edge:#d1d9e0;--grey-ink:#59636e;--grey-solid:#6e7781;--blue-tint:#ddf4ff;--blue-edge:#a5d8ff;--blue-ink:#0969da;--blue-solid:#0969da;--orange-tint:#fff1e5;--orange-edge:#ffcfa3;--orange-ink:#bc4c00;--orange-solid:#d4622a;--purple-tint:#fbefff;--purple-edge:#e2c5ff;--purple-ink:#8250df;--purple-solid:#8250df;--green-tint:#e6fbeb;--green-edge:#9fe3b0;--green-ink:#1a7f37;--green-solid:#1f883d;--yellow-tint:#fff8d6;--yellow-edge:#ecd47e;--yellow-ink:#7d4e00;--yellow-solid:#bf8700;--pink-tint:#ffeff7;--pink-edge:#ffadda;--pink-ink:#a8388c;--pink-solid:#bf3989;--teal-tint:#d9f5f1;--teal-edge:#8bd6cc;--teal-ink:#0b6660;--teal-solid:#0d857c;--red-tint:#ffebe9;--red-edge:#ffc1bc;--red-ink:#cf222e;--red-solid:#cf222e}@media (prefers-color-scheme:dark){:root{--page:#0d1117;--edge:#3d444d;--ink:#f0f6fc;--quiet:#9198a1;--line:#7d8590;--shade:#00000000;--grey-tint:#151b23;--grey-edge:#3d444d;--grey-ink:#9198a1;--grey-solid:#656c76;--blue-tint:#121d2f;--blue-edge:#25487a;--blue-ink:#79c0ff;--blue-solid:#1f6feb;--orange-tint:#241810;--orange-edge:#70401d;--orange-ink:#ffa657;--orange-solid:#bd561d;--purple-tint:#1d1530;--purple-edge:#4b3480;--purple-ink:#d2a8ff;--purple-solid:#8957e5;--green-tint:#11231a;--green-edge:#245c35;--green-ink:#56d364;--green-solid:#238636;--yellow-tint:#211b0c;--yellow-edge:#5f4a14;--yellow-ink:#e3b341;--yellow-solid:#9e6a03;--pink-tint:#2a1322;--pink-edge:#6e2d53;--pink-ink:#f778ba;--pink-solid:#bf4b8a;--teal-tint:#0b2321;--teal-edge:#1d5a54;--teal-ink:#5fd6c9;--teal-solid:#127a71;--red-tint:#2a1517;--red-edge:#6e2b2e;--red-ink:#f85149;--red-solid:#da3633}}
+.f-title{font:700 22px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-sub{font:500 14px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-head{font:650 15px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-bold{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-text{font:400 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-small{font:400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-label{font:600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-code{font:600 13px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}.f-file{font:500 12px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}
+.c-ink{fill:var(--ink)}.c-quiet{fill:var(--quiet)}.c-white{fill:#fff}.s-ink{stroke:var(--ink)}.s-quiet{stroke:var(--quiet)}.s-white{stroke:#fff}.page,.card{fill:var(--page);stroke:var(--edge)}.shade{fill:var(--shade)}.on-page{fill:var(--page)}
+.tint-grey{fill:var(--grey-tint);stroke:var(--grey-edge)}.c-grey{fill:var(--grey-ink)}.s-grey{stroke:var(--grey-ink)}.solid-grey{fill:var(--grey-solid)}.l-grey{stroke:var(--grey-solid)}.tint-blue{fill:var(--blue-tint);stroke:var(--blue-edge)}.c-blue{fill:var(--blue-ink)}.s-blue{stroke:var(--blue-ink)}.solid-blue{fill:var(--blue-solid)}.l-blue{stroke:var(--blue-solid)}.tint-orange{fill:var(--orange-tint);stroke:var(--orange-edge)}.c-orange{fill:var(--orange-ink)}.s-orange{stroke:var(--orange-ink)}.solid-orange{fill:var(--orange-solid)}.l-orange{stroke:var(--orange-solid)}.tint-purple{fill:var(--purple-tint);stroke:var(--purple-edge)}.c-purple{fill:var(--purple-ink)}.s-purple{stroke:var(--purple-ink)}.solid-purple{fill:var(--purple-solid)}.l-purple{stroke:var(--purple-solid)}.tint-green{fill:var(--green-tint);stroke:var(--green-edge)}.c-green{fill:var(--green-ink)}.s-green{stroke:var(--green-ink)}.solid-green{fill:var(--green-solid)}.l-green{stroke:var(--green-solid)}.tint-yellow{fill:var(--yellow-tint);stroke:var(--yellow-edge)}.c-yellow{fill:var(--yellow-ink)}.s-yellow{stroke:var(--yellow-ink)}.solid-yellow{fill:var(--yellow-solid)}.l-yellow{stroke:var(--yellow-solid)}.tint-pink{fill:var(--pink-tint);stroke:var(--pink-edge)}.c-pink{fill:var(--pink-ink)}.s-pink{stroke:var(--pink-ink)}.solid-pink{fill:var(--pink-solid)}.l-pink{stroke:var(--pink-solid)}.tint-teal{fill:var(--teal-tint);stroke:var(--teal-edge)}.c-teal{fill:var(--teal-ink)}.s-teal{stroke:var(--teal-ink)}.solid-teal{fill:var(--teal-solid)}.l-teal{stroke:var(--teal-solid)}.tint-red{fill:var(--red-tint);stroke:var(--red-edge)}.c-red{fill:var(--red-ink)}.s-red{stroke:var(--red-ink)}.solid-red{fill:var(--red-solid)}.l-red{stroke:var(--red-solid)}
+.marked{stroke:var(--blue-solid);stroke-width:1.5}.icon{fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.line{fill:none;stroke:var(--line);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.dash{stroke-dasharray:5 4}.hot{fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}.ring{fill:none;stroke-width:2.2}.halo{opacity:.2}.play{opacity:0;animation:8s linear infinite}
+@keyframes k0{0%,6.21%{opacity:0}8.7%,13.67%{opacity:1}16.16%,100%{opacity:0}}@keyframes k1{0%,12.43%{opacity:0;stroke-dashoffset:180}12.68%{opacity:1;stroke-dashoffset:180}17.4%,21.13%{opacity:1;stroke-dashoffset:0}24.86%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k2{0%,12.43%{transform:translate(470px,174px);opacity:0}12.8%{transform:translate(470px,174px);opacity:1}17.4%{transform:translate(290px,174px);opacity:1}19.88%,100%{transform:translate(290px,174px);opacity:0}}@keyframes k3{0%,17.4%{opacity:0}19.88%,24.86%{opacity:1}27.34%,100%{opacity:0}}@keyframes k4{0%,28.58%{opacity:0}31.07%,35.42%{opacity:1}37.9%,100%{opacity:0}}@keyframes k5{0%,34.18%{opacity:0;stroke-dashoffset:180}34.42%{opacity:1;stroke-dashoffset:180}39.15%,42.87%{opacity:1;stroke-dashoffset:0}46.6%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k6{0%,34.18%{transform:translate(290px,378px);opacity:0}34.55%{transform:translate(290px,378px);opacity:1}39.15%{transform:translate(470px,378px);opacity:1}41.63%,100%{transform:translate(470px,378px);opacity:0}}@keyframes k7{0%,39.15%{opacity:0}41.63%,46.6%{opacity:1}49.09%,100%{opacity:0}}@keyframes k8{0%,45.36%{opacity:0}47.85%,52.82%{opacity:1}55.3%,100%{opacity:0}}@keyframes k9{0%,56.55%{opacity:0}59.03%,60.89%{opacity:1}63.38%,100%{opacity:0}}@keyframes k10{0%,59.65%{opacity:0}62.14%,64%{opacity:1}66.49%,100%{opacity:0}}@keyframes k11{0%,62.76%{opacity:0}65.24%,67.11%{opacity:1}69.59%,100%{opacity:0}}@keyframes k12{0%,65.87%{opacity:0;stroke-dashoffset:180}66.11%{opacity:1;stroke-dashoffset:180}70.84%,74.57%{opacity:1;stroke-dashoffset:0}78.29%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k13{0%,65.87%{transform:translate(290px,572px);opacity:0}66.24%{transform:translate(290px,572px);opacity:1}70.84%{transform:translate(470px,572px);opacity:1}73.32%,100%{transform:translate(470px,572px);opacity:0}}@keyframes k14{0%,70.84%{opacity:0}73.32%,77.05%{opacity:1}79.54%,100%{opacity:0}}@keyframes k15{0%,75.81%{opacity:0;stroke-dashoffset:42}76.06%{opacity:1;stroke-dashoffset:42}78.88%,82.61%{opacity:1;stroke-dashoffset:0}86.33%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k16{0%,75.81%{transform:translate(630px,624px);opacity:0}76.18%{transform:translate(630px,624px);opacity:1}78.88%{transform:translate(630px,666px);opacity:1}81.36%,100%{transform:translate(630px,666px);opacity:0}}@keyframes k17{0%,78.88%{opacity:0}81.36%,85.09%{opacity:1}87.58%,100%{opacity:0}}@keyframes k18{0%,83.85%{opacity:0}86.33%,91.3%{opacity:1}93.79%,100%{opacity:0}}@keyframes k19{0%,6.21%{opacity:0}8.7%,24.86%{opacity:1}27.34%,100%{opacity:0}}@keyframes k20{0%,28.58%{opacity:0}31.07%,52.82%{opacity:1}55.3%,100%{opacity:0}}@keyframes k21{0%,56.55%{opacity:0}59.03%,91.3%{opacity:1}93.79%,100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.play{animation:none}}</style>
+<rect x=".5" y=".5" width="829" height="851" rx="14" class="page"/>
+<text x="24" y="40" textLength="420.9" class="f-title c-ink">Settings and Activity: how they work now</text>
+<text x="24" y="63" textLength="411.8" class="f-sub c-quiet">Blue is what this change adds or alters. Grey was there before.</text>
+<circle cx="29" cy="85.8" r="4" class="solid-grey"/>
+<g class="play" style="animation-name:k19">
+<circle cx="29" cy="85.8" r="7.5" class="ring l-grey"/>
+</g>
+<text x="43" y="90" textLength="123.2" class="f-label c-grey">You change a setting</text>
+<circle cx="197.2" cy="85.8" r="4" class="solid-grey"/>
+<g class="play" style="animation-name:k20">
+<circle cx="197.2" cy="85.8" r="7.5" class="ring l-grey"/>
+</g>
+<text x="211.2" y="90" textLength="241.5" class="f-label c-grey">A disk fills up and nothing can be evicted</text>
+<circle cx="483.7" cy="85.8" r="4" class="solid-grey"/>
+<g class="play" style="animation-name:k21">
+<circle cx="483.7" cy="85.8" r="7.5" class="ring l-grey"/>
+</g>
+<text x="497.7" y="90" textLength="139" class="f-label c-grey">Two people finish a film</text>
+<g transform="translate(0 28)">
+<rect x="24" y="92" width="782" height="380" rx="14" class="tint-grey"/>
+<rect x="40" y="117.5" width="250" height="84" rx="10" class="shade"/>
+<rect x="40" y="116" width="250" height="84" rx="10" class="card"/>
+<rect x="52" y="143" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(57.4 148.4) scale(0.8)" class="icon s-white"><ellipse cx="12" cy="6.4" rx="7.6" ry="2.9"/><path d="M4.4 6.4v11.2c0 1.6 3.4 2.9 7.6 2.9s7.6-1.3 7.6-2.9V6.4M4.4 12c0 1.6 3.4 2.9 7.6 2.9s7.6-1.3 7.6-2.9"/></g>
+<text x="92" y="137.8" textLength="124.3" class="f-bold c-ink">Your saved settings</text>
+<text x="92" y="154.3" textLength="128.9" class="f-small c-quiet">Not touched: the same</text>
+<text x="92" y="170.8" textLength="93.9" class="f-small c-quiet">values under the</text>
+<text x="92" y="187.3" textLength="70.8" class="f-small c-quiet">same names</text>
+<rect x="470" y="117.5" width="320" height="194" rx="10" class="shade"/>
+<rect x="470" y="116" width="320" height="194" rx="10" class="card marked"/>
+<rect x="482" y="198" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(487.4 203.4) scale(0.8)" class="icon s-white"><path d="M3.6 8h16.8M3.6 16h16.8M7 5.4v5.2M15.4 13.4v5.2"/></g>
+<text x="522" y="184.5" textLength="53" class="f-bold c-ink">Settings</text>
+<text x="522" y="201" textLength="186.7" class="f-small c-quiet">Shows each value in one section:</text>
+<text x="522" y="217.5" textLength="223.2" class="f-small c-quiet">Libraries, Cleanup, Downloading, Email,</text>
+<text x="522" y="234" textLength="149.6" class="f-small c-quiet">AI, TVs &amp; Casting, Users &amp;</text>
+<text x="522" y="250.5" textLength="118.5" class="f-small c-quiet">Access, Connections</text>
+<rect x="40" y="215.5" width="250" height="96" rx="10" class="shade"/>
+<rect x="40" y="214" width="250" height="96" rx="10" class="tint-blue marked"/>
+<rect x="52" y="247" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(57.4 252.4) scale(0.8)" class="icon s-white"><circle cx="12" cy="12" r="8.8"/><path d="M3.2 12h17.6M12 3.2c5 5 5 12.6 0 17.6M12 3.2c-5 5-5 12.6 0 17.6"/></g>
+<text x="92" y="233.5" textLength="54.5" class="f-bold c-ink">Old links</text>
+<text x="92" y="250" textLength="98.5" class="f-small c-quiet">/settings/general,</text>
+<text x="92" y="266.5" textLength="122.1" class="f-small c-quiet">integrations, files and</text>
+<text x="92" y="283" textLength="122.8" class="f-small c-quiet">newsletter lead to the</text>
+<text x="92" y="299.5" textLength="74.2" class="f-small c-quiet">new sections</text>
+<rect x="40" y="335.5" width="250" height="88" rx="10" class="shade"/>
+<rect x="40" y="334" width="250" height="88" rx="10" class="card marked"/>
+<rect x="52" y="363" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(57.4 368.4) scale(0.8)" class="icon s-white"><path d="M4.6 18a8.8 8.8 0 1 1 14.8 0M12 14l4-5"/><circle cx="12" cy="14" r="1.4"/></g>
+<text x="92" y="357.8" textLength="68.9" class="f-bold c-ink">Disk check</text>
+<text x="92" y="374.3" textLength="156.8" class="f-small c-quiet">Reads each disk once, even</text>
+<text x="92" y="390.8" textLength="122.6" class="f-small c-quiet">when several libraries</text>
+<text x="92" y="407.3" textLength="41.9" class="f-small c-quiet">share it</text>
+<rect x="470" y="335.5" width="320" height="88" rx="10" class="shade"/>
+<rect x="470" y="334" width="320" height="88" rx="10" class="card marked"/>
+<rect x="482" y="363" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(487.4 368.4) scale(0.8)" class="icon s-white"><path d="M2.8 12c4.6-7.2 13.8-7.2 18.4 0-4.6 7.2-13.8 7.2-18.4 0z"/><circle cx="12" cy="12" r="2.7"/></g>
+<text x="522" y="357.8" textLength="59.1" class="f-bold c-ink">Overview</text>
+<text x="522" y="374.3" textLength="216.5" class="f-small c-quiet">Warns of a disk only when evicting old</text>
+<text x="522" y="390.8" textLength="174.7" class="f-small c-quiet">titles can't make enough room.</text>
+<text x="522" y="407.3" textLength="211.4" class="f-small c-quiet">Otherwise it says how much more fits</text>
+<rect x="470" y="431.5" width="320" height="30" rx="8" class="shade"/>
+<rect x="470" y="430" width="320" height="30" rx="8" class="tint-grey"/>
+<g transform="translate(481 437) scale(0.667)" class="icon s-grey"><path d="M6 16.6V11a6 6 0 0 1 12 0v5.6l1.6 1.6H4.4zM10 20.6h4"/></g>
+<text x="505" y="449.2" textLength="155.5" class="f-small c-ink">The Films disk is almost full</text>
+<path d="M290 140L470 140" class="line"/>
+<path d="M465.2 136.4L470 140L465.2 143.6" class="line"/>
+<text x="380" y="131" text-anchor="middle" textLength="36.1" class="f-small c-quiet">values</text>
+<path d="M470 174L290 174" class="line"/>
+<path d="M294.8 170.4L290 174L294.8 177.6" class="line"/>
+<text x="380" y="165" text-anchor="middle" textLength="96" class="f-small c-quiet">what you change</text>
+<path d="M290 262L470 262" class="line"/>
+<path d="M465.2 258.4L470 262L465.2 265.6" class="line"/>
+<text x="380" y="253" text-anchor="middle" textLength="149.4" class="f-small c-quiet">the section that has it now</text>
+<path d="M290 378L470 378" class="line"/>
+<path d="M465.2 374.4L470 378L465.2 381.6" class="line"/>
+<text x="380" y="369" text-anchor="middle" textLength="94.3" class="f-small c-quiet">free, reclaimable</text>
+<text x="380" y="394" text-anchor="middle" textLength="113.9" class="f-small c-quiet">and kept-free space</text>
+<rect x="24" y="496" width="782" height="312" rx="14" class="tint-grey"/>
+<rect x="40" y="521.5" width="250" height="104" rx="10" class="shade"/>
+<rect x="40" y="520" width="250" height="104" rx="10" class="card"/>
+<rect x="52" y="557" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(57.4 562.4) scale(0.8)" class="icon s-white"><path d="M9.6 6.2H20M9.6 12H20M9.6 17.8H20M4 6.2l1.2 1.2L7.4 5M4 12l1.2 1.2 2.2-2.4M4 17.8L5.2 19l2.2-2.4"/></g>
+<text x="92" y="543.5" textLength="58.5" class="f-bold c-ink">Event log</text>
+<text x="92" y="560" textLength="164.9" class="f-small c-quiet">Every play, sign-in, download</text>
+<text x="92" y="576.5" textLength="164.9" class="f-small c-quiet">and deletion, 100 at a time. A</text>
+<text x="92" y="593" textLength="132.1" class="f-small c-quiet">viewer is only ever sent</text>
+<text x="92" y="609.5" textLength="52.3" class="f-small c-quiet">their own</text>
+<rect x="40" y="633.5" width="250" height="30" rx="8" class="shade"/>
+<rect x="40" y="632" width="250" height="30" rx="8" class="tint-grey"/>
+<g transform="translate(51 639) scale(0.667)" class="icon s-grey"><circle cx="12" cy="7.8" r="4"/><path d="M4.4 20.4a7.6 7.6 0 0 1 15.2 0"/></g>
+<text x="75" y="651.2" textLength="160" class="f-small c-ink">Maya finished The Salt Road</text>
+<text x="278" y="651.2" text-anchor="end" textLength="31.8" class="f-small c-quiet">21:48</text>
+<rect x="40" y="671.5" width="250" height="30" rx="8" class="shade"/>
+<rect x="40" y="670" width="250" height="30" rx="8" class="tint-grey"/>
+<g transform="translate(51 677) scale(0.667)" class="icon s-grey"><circle cx="12" cy="7.8" r="4"/><path d="M4.4 20.4a7.6 7.6 0 0 1 15.2 0"/></g>
+<text x="75" y="689.2" textLength="158.9" class="f-small c-ink">Theo finished The Salt Road</text>
+<text x="278" y="689.2" text-anchor="end" textLength="31.7" class="f-small c-quiet">21:46</text>
+<rect x="470" y="521.5" width="320" height="104" rx="10" class="shade"/>
+<rect x="470" y="520" width="320" height="104" rx="10" class="tint-blue marked"/>
+<rect x="482" y="557" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(487.4 562.4) scale(0.8)" class="icon s-white"><circle cx="6.4" cy="5.8" r="2.4"/><circle cx="6.4" cy="18.2" r="2.4"/><circle cx="17.6" cy="18.2" r="2.4"/><path d="M6.4 8.2v7.6M17.6 15.8V9.4a3 3 0 0 0-3-3h-3M13.6 3.8L11 6.4 13.6 9"/></g>
+<text x="522" y="551.8" textLength="58.4" class="f-bold c-ink">Grouping</text>
+<text x="522" y="568.3" textLength="190" class="f-small c-quiet">Joins events of the same day that</text>
+<text x="522" y="584.8" textLength="205.7" class="f-small c-quiet">belong together, such as two people</text>
+<text x="522" y="601.3" textLength="183.6" class="f-small c-quiet">finishing a film within 15 minutes</text>
+<rect x="470" y="667.5" width="320" height="88" rx="10" class="shade"/>
+<rect x="470" y="666" width="320" height="88" rx="10" class="card marked"/>
+<rect x="482" y="695" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(487.4 700.4) scale(0.8)" class="icon s-white"><circle cx="12" cy="12" r="8.6"/><path d="M12 7v5.2l3.4 2"/></g>
+<text x="522" y="689.8" textLength="48.2" class="f-bold c-ink">Activity</text>
+<text x="522" y="706.3" textLength="204.5" class="f-small c-quiet">One sentence for each group, which</text>
+<text x="522" y="722.8" textLength="219.1" class="f-small c-quiet">opens to every single event. The count</text>
+<text x="522" y="739.3" textLength="120.2" class="f-small c-quiet">is of events, not rows</text>
+<rect x="470" y="763.5" width="320" height="30" rx="8" class="shade"/>
+<rect x="470" y="762" width="320" height="30" rx="8" class="tint-grey"/>
+<g transform="translate(481 769) scale(0.667)" class="icon s-grey"><path d="M5.2 12.6l4.4 4.4 9.2-9.8"/></g>
+<text x="505" y="781.2" textLength="216.4" class="f-small c-ink">Maya and Theo finished The Salt Road</text>
+<text x="778" y="781.2" text-anchor="end" textLength="48" class="f-small c-quiet">2 events</text>
+<path d="M290 572L470 572" class="line"/>
+<path d="M465.2 568.4L470 572L465.2 575.6" class="line"/>
+<text x="380" y="563" text-anchor="middle" textLength="110.4" class="f-small c-quiet">events, newest first</text>
+<path d="M630 624L630 666" class="line"/>
+<path d="M626.4 661.2L630 666L633.6 661.2" class="line"/>
+<text x="642" y="649" textLength="39.4" class="f-small c-quiet">groups</text>
+<g class="play" style="animation-name:k0">
+<rect x="469" y="115" width="322" height="196" rx="11" class="ring l-blue"/>
+</g>
+<path d="M470 174L290 174" stroke-dasharray="180" class="play hot l-grey" style="animation-name:k1"/>
+<g class="play" style="animation-name:k2"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k3">
+<rect x="39" y="115" width="252" height="86" rx="11" class="ring l-grey"/>
+</g>
+<g class="play" style="animation-name:k4">
+<rect x="39" y="333" width="252" height="90" rx="11" class="ring l-blue"/>
+</g>
+<path d="M290 378L470 378" stroke-dasharray="180" class="play hot l-blue" style="animation-name:k5"/>
+<g class="play" style="animation-name:k6"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k7">
+<rect x="469" y="333" width="322" height="90" rx="11" class="ring l-blue"/>
+</g>
+<g class="play" style="animation-name:k8">
+<rect x="469" y="429" width="322" height="32" rx="9" class="ring l-blue"/>
+</g>
+<g class="play" style="animation-name:k9">
+<rect x="39" y="631" width="252" height="32" rx="9" class="ring l-grey"/>
+</g>
+<g class="play" style="animation-name:k10">
+<rect x="39" y="669" width="252" height="32" rx="9" class="ring l-grey"/>
+</g>
+<g class="play" style="animation-name:k11">
+<rect x="39" y="519" width="252" height="106" rx="11" class="ring l-grey"/>
+</g>
+<path d="M290 572L470 572" stroke-dasharray="180" class="play hot l-grey" style="animation-name:k12"/>
+<g class="play" style="animation-name:k13"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k14">
+<rect x="469" y="519" width="322" height="106" rx="11" class="ring l-blue"/>
+</g>
+<path d="M630 624L630 666" stroke-dasharray="42" class="play hot l-blue" style="animation-name:k15"/>
+<g class="play" style="animation-name:k16"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k17">
+<rect x="469" y="665" width="322" height="90" rx="11" class="ring l-blue"/>
+</g>
+<g class="play" style="animation-name:k18">
+<rect x="469" y="761" width="322" height="32" rx="9" class="ring l-blue"/>
+</g>
+<rect x="40" y="81" width="75.4" height="22" rx="11" class="on-page"/>
+<text x="50" y="96.2" textLength="49.5" class="f-label c-grey">Settings</text>
+<rect x="698.9" y="105" width="77.1" height="22" rx="11" class="on-page"/>
+<text x="708.9" y="120.2" textLength="51" class="f-label c-blue">changed</text>
+<rect x="228.9" y="203" width="47.1" height="22" rx="11" class="on-page"/>
+<text x="238.9" y="218.2" textLength="24.2" class="f-label c-blue">new</text>
+<rect x="198.9" y="323" width="77.1" height="22" rx="11" class="on-page"/>
+<text x="208.9" y="338.2" textLength="51" class="f-label c-blue">changed</text>
+<rect x="698.9" y="323" width="77.1" height="22" rx="11" class="on-page"/>
+<text x="708.9" y="338.2" textLength="51" class="f-label c-blue">changed</text>
+<rect x="40" y="485" width="70.5" height="22" rx="11" class="on-page"/>
+<text x="50" y="500.2" textLength="45.1" class="f-label c-grey">Activity</text>
+<rect x="728.9" y="509" width="47.1" height="22" rx="11" class="on-page"/>
+<text x="738.9" y="524.2" textLength="24.2" class="f-label c-blue">new</text>
+<rect x="698.9" y="655" width="77.1" height="22" rx="11" class="on-page"/>
+<text x="708.9" y="670.2" textLength="51" class="f-label c-blue">changed</text>
+</g>
+</svg>
