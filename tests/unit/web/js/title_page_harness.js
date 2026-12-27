@@ -74,7 +74,9 @@ const scenarios = {
       out[name] = p.posts[0].body;
     }
     const p = await opened(show(3, [1], false));
-    await press(p, p.q('#sl-2 .tl-get'));
+    p.ctx.MM.title.seasons.open(2);
+    await settle();
+    await press(p, p.q('.sl-strip button'));
     out.one = p.posts[0].body;
     return out;
   },
@@ -87,8 +89,11 @@ const scenarios = {
       const p = await opened(show(13, [1, 2, 3, 4, 5, 6], false), { admin,
         routes: { '/api/watch/admin/title/tmdb-tv-90/size?seasons=7,8,9,10,11,12,13': { low: 7 * gb, high: 20 * gb, spare: 410 * gb } } });
       p.ctx.UIFeedback.confirm = (q) => { asked.push(q); return Promise.resolve(yes); };
-      await press(p, p.q('.tl-rest'));
-      return { asked, sent: p.posts.length, busy: p.q('.tl-rest').getAttribute('aria-disabled') };
+      // The press for many seasons stands at the foot of their list.
+      await press(p, p.q('.sa-pick'));
+      const rest = () => p.doc.querySelector('.tl-rest');
+      await press(p, rest());
+      return { asked, sent: p.posts.length, busy: rest().getAttribute('aria-disabled') };
     };
     return { no: await run(false, false), yes: await run(true, true) };
   },
@@ -151,19 +156,19 @@ const scenarios = {
       '/api/watch/title/show-1234/season/1': { key: '4401', episodes: [], missing: [] },
       '/api/watch/admin/title/show-1234': () => new Promise((resolve) => { send = () => resolve(copy(facts)); }),
     } });
-    const acts = () => { const span = p.q('#sl-1 .st__acts'); return span ? span.children.map((b) => b.textContent) : []; };
-    const before = !!p.q('#sl-1 .st__acts.is-wait');
+    const kept = () => { const n = p.q('.sh__facts .kept'); return n && n.textContent; };
+    const before = !!p.q('.sa-more');
     send();
     await settle();
-    const out = { before, come: acts() };
+    const out = { before, come: !!p.q('.sa-more') };
     const sheet = p.ctx.MM.title.sheet;
-    const row = p.q('#sl-1');
+    const pick = p.q('.sa-pick');
     sheet.show({ id: 'keep', title: () => 'Keep', draw: (node) => {
       const button = p.doc.createElement('button');
       button.setAttribute('data-k', 'keep');
       button.textContent = p.ctx.MM.title.page.facts().keep.label;
       node.appendChild(button);
-    } }, p.q('#sl-1 .sl__open'));
+    } }, pick);
     const said = () => p.doc.querySelector('#title-sheet .tl-view button');
     said().focus();
     facts.engine.seasons[0].keep = { label: 'Kept for 30 days' };
@@ -172,8 +177,8 @@ const scenarios = {
     await settle();
     send();
     await settle();
-    return Object.assign(out, { kept: acts(), sheet: said().textContent, focus: p.doc.activeElement === said(),
-      stayed: p.q('#sl-1') === row && row.querySelector('.sl__open').getAttribute('aria-expanded') });
+    return Object.assign(out, { kept: kept(), sheet: said().textContent, focus: p.doc.activeElement === said(),
+      stayed: p.q('.sa-pick') === pick });
   },
 
   // A film deleted from under its page stays as the title TMDB knows, with Get.

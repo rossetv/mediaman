@@ -61,6 +61,22 @@ def test_a_copy_that_waits_for_room_is_said_to_wait_and_not_to_be_stuck(season):
         assert "Another copy" in admins and admins.endswith("waits for space.")
 
 
+def test_a_season_s_words_are_cut_for_its_row_and_the_sentence_over_its_episodes():
+    part = {"number": 1, "status": "partly_held", "have": 14, "out": 22, "all": 22, "coming": []}
+    away = {"number": 2, "status": "not_asked", "askable": True, "have": 0, "out": 8, "all": 8}
+    soon = {**away, "status": "not_out", "airs": "2027-02-14", "asked": True, "out": 0}
+    gone = {**away, "evicted": {"said": "Evicted yesterday to make room."}}
+
+    rows = _ask(*(["season", s, False, {}] for s in ({**part, "askable": True}, away, soon, gone)))
+
+    assert [(r["short"], r["rest"], r["over"]) for r in rows] == [
+        ("14 of 22 here", "", "8 of 22 episodes aren’t here."),
+        ("Not here", "", "None of this season is here yet."),
+        ("Out 14 Feb", "", "Out on 14 February 2027. It’s looked for by itself once it’s out."),
+        ("Not here", "Evicted yesterday to make room", "Evicted yesterday to make room."),
+    ]
+
+
 def test_a_season_all_here_says_beside_that_what_waits_for_space():
     """A copy a person chose and a file they marked are told alike, and neither as trouble."""
     here = {"number": 1, "status": "held", "have": 8, "out": 8, "all": 8, "coming": []}

@@ -22,8 +22,8 @@ _PLACES = """() => {
   const sheet = ttl.querySelector('.ttl__sheet').getBoundingClientRect().top;
   const top = (s) => { const n = ttl.querySelector(s); return n ? n.getBoundingClientRect().top - sheet : null; };
   const left = (s) => { const n = ttl.querySelector(s); return n ? n.getBoundingClientRect().left : null; };
-  return { seasons: top('.ttl__seasons'), episode: top('.sl__s.is-open .watch-eprow'),
-    cast: top('.ttl__castsec'), more: left('.sl__s.is-open .st .ep-more'), busy: !!ttl.querySelector('.adm-card [aria-busy="true"]') };
+  return { seasons: top('.ttl__seasons'), episode: top('.sl .watch-eprow'),
+    cast: top('.ttl__castsec'), more: left('.sa-more'), busy: !!ttl.querySelector('.adm-card [aria-busy="true"]') };
 }"""
 
 

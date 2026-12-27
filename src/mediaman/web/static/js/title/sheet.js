@@ -18,7 +18,9 @@
  *
  * A view: {id, title(), draw(node), wide, closed()}, wide being its width in px and closed, which it
  * may have, called once it is gone. The focus goes to its title, or to what it marks with
- * data-modal-focus.
+ * data-modal-focus. A *quiet* view's title is for screen readers alone and it has no Close button:
+ * on a phone its head is left as a handle. A view with paint(node) draws over its pane in place, so
+ * that its scroll and a field's focus stay, in draw's stead.
  *
  * It is no <dialog>: a confirm, the password prompt and the toasts have to come over it.
  *
@@ -140,13 +142,15 @@
     if (!root) return;
     var view = top();
     parts.box.style.setProperty('--sheet-w', (view.wide || 372) + 'px');
-    redraw(parts.pane, view.draw);
+    parts.box.classList.toggle('tl-sheet--quiet', !!view.quiet);
+    if (view.paint) view.paint(parts.pane);
+    else redraw(parts.pane, view.draw);
     redraw(parts.head, function (node) {
       if (stack.length > 1) node.appendChild(headButton('play-on__back', 'i-chevron-left', 'Back to ' + stack[stack.length - 2].title(), pop));
-      node.appendChild(el('span', 'tl-sheet__name', view.title(), {
+      node.appendChild(el('span', view.quiet ? 'tl-sheet__name sr-only' : 'tl-sheet__name', view.title(), {
         id: ID + '-name', tabindex: '-1', 'data-modal-focus': parts.pane.querySelector('[data-modal-focus]') ? null : ''
       }));
-      node.appendChild(headButton('', 'i-xmark', 'Close', close));
+      if (!view.quiet) node.appendChild(headButton('', 'i-xmark', 'Close', close));
     });
   }
 
