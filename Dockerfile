@@ -42,8 +42,8 @@ RUN pip install --no-cache-dir --require-hashes -r requirements.lock \
 # official release tarball, pinned by SHA256 (the build fails on a mismatch).
 FROM python:3.12.16-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS ffmpeg
 
-ARG FFMPEG_VERSION=7.1.5
-ARG FFMPEG_SHA256=de668509caf9e35e3cd162473441fdb29538c6d96ed080292b3cf9e6fc5d558f
+ARG FFMPEG_VERSION=7.1.6
+ARG FFMPEG_SHA256=d1406dea139dba8b99409d78222272fe25fe30cc5dad7e11c70874f45e4ed17f
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends build-essential ca-certificates curl xz-utils zlib1g-dev \
