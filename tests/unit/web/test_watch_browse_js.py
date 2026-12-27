@@ -423,7 +423,7 @@ def test_a_refused_refresh_of_own_picks_says_why_and_keeps_the_focus() -> None:
     out = _run("ownRefused")
     assert (out["wait"]["button"], out["wait"]["focus"]) == ("Refresh in 6 days", "row-tool")
     assert out["few"]["text"] == "From what you told mediaman."
-    assert (out["few"]["button"], out["few"]["focus"]) == (None, "watch-row__scroll")
+    assert (out["few"]["button"], out["few"]["focus"]) == (None, "fpill")
     assert out["running"]["button"] == "Refreshing…"
     assert (out["broken"]["button"], out["broken"]["toasts"]) == ("Refresh my picks", 1)
     assert out["out"]["href"] == "/login?out=expired"
@@ -542,12 +542,12 @@ def test_one_page_is_asked_for_at_a_time_with_placeholders_and_next_still_shown(
     assert out["far"] == {"calls": 0}
     assert out["waiting"] == {
         "calls": [2],
-        "things": 16,
+        "things": 26,
         "busy": "true",
         "hidden": True,
         "next": True,
     }
-    assert (out["kept"], out["cards"], out["things"], out["busy"]) == (True, 30, 30, None)
+    assert (out["kept"], out["cards"], out["things"], out["busy"]) == (True, 40, 40, None)
 
 
 def test_a_row_with_plenty_left_to_scroll_asks_for_nothing() -> None:

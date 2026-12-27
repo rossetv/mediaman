@@ -337,7 +337,7 @@ const scenarios = {
   // While a page is on its way: one request, placeholders, and Next stays at the very end.
   async pageOnItsWay() {
     let answer;
-    const p = loadPages(drawn(...range(0, 10)), { 2: () => new Promise((resolve) => { answer = resolve; }) });
+    const p = loadPages(drawn(...range(0, 20)), { 2: () => new Promise((resolve) => { answer = resolve; }) });
     await settle();
     const scroller = scrollerOf(p, 'library');
     const far = { calls: pageCalls(p).length };
@@ -346,7 +346,7 @@ const scenarios = {
       hidden: scroller.querySelectorAll('.watch-card--skel').every((n) => n.getAttribute('aria-hidden') === 'true'),
       next: scroller.parentNode.classList.contains('has-next') };
     const left = scroller.scrollLeft;
-    answer({ items: movies(...range(10, 30)), next_page: 3 });
+    answer({ items: movies(...range(20, 40)), next_page: 3 });
     await settle();
     return { far, waiting, kept: scroller.scrollLeft === left, cards: refsOf(scroller).length, things: scroller.children.length,
       busy: scroller.getAttribute('aria-busy') };
