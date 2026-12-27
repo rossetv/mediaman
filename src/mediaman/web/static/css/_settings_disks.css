@@ -17,7 +17,7 @@
 .run [hidden] { display: none; }
 @media (min-width: 1000px) {
   .setg-pg .run { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .run > .yo-row:nth-child(even) { box-shadow: inset 1px 0 0 var(--hair); }
+  .run > .yo-row:nth-child(even)::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; border-left: 1px solid var(--hair); }
   .run > .yo-row:nth-child(2)::before { display: none; }
 }
 
