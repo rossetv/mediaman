@@ -2006,7 +2006,7 @@ def test_plex_not_set_up_keeps_the_search_and_discover_but_not_the_rows(
 
     assert "Plex isn’t set up yet." in html
     assert 'id="watch-search"' in html
-    assert 'data-wn-filter="trending"' not in html
+    assert 'data-wn-filter="trending"' in html
     assert 'data-row-open="movies"' not in html
     assert "Your library" not in html
 

@@ -153,7 +153,8 @@
       {% set recent = shelf | selectattr('id', 'equalto', 'recent') | first %}
       {% if recent or doors or (is_admin and library_total) %}{{ library_row(recent, doors, library_total) }}{% endif %}
     </div>
-    {% if not watch_error %}{% include "_watch_next.html" %}{% endif %}
+    {# TMDB and the stored picks need no Plex, so it stands under the set-up message too. #}
+    {% include "_watch_next.html" %}
   </div>
   {% if grid %}{{ g.section(grid, library_types, cuts) }}{% endif %}
 
