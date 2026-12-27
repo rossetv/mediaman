@@ -2369,6 +2369,9 @@
         counts.all = counts.movie + counts.tv;
         if (!counts.all) counts = null;
       }
+      // What stands under other parts glides after them when they grow or shrink.
+      var below = flip([live.groups.tmdb && live.groups.tmdb.sec, live.extra, live.askHost]
+        .filter(function (n) { return n && n.firstChild; }));
       drawFilter(counts);
 
       renderPanel(shown, !!model && !!model.loading);
@@ -2376,7 +2379,7 @@
       var who = filter === 'all' ? peopleFor(q, c) : [];
       live.pills.hidden = !pills.length;
       glide(live.pills, pills);
-      var alone = !lead && !libs.length && !outs.length && !(model && model.loading);
+      var alone = !lead &&!libs.length && !outs.length && !(model && model.loading);
       renderPeople(who, alone);
       live.lead.hidden = live.top.getAttribute('data-lead') === '' && !who.length;
       live.lead.classList.toggle('has-people', !!who.length && !alone);
@@ -2422,6 +2425,7 @@
       if (c && !settled && !status.textContent) status.textContent = suggestionCount();
       pick(at ? stops().filter(function (n) { return n.id === at; })[0] || null : null);
       foldHeads();
+      below();
       maybeMore();
     }
 
