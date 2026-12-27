@@ -152,6 +152,7 @@ function setUp(name, { admin = false, facts = null, only = null, change = null }
     },
     /* The menu under "...", filled as it opens, and a press of one of its items. */
     menu() {
+      if (!host.querySelector('.sa-more')) return null;
       calls.menu.opts.fill(host.querySelector('.sa-more'));
       return calls.menu.node.children.filter((n) => n.hasAttribute('data-sa')).map((n) => n.textContent);
     },
@@ -227,11 +228,14 @@ const scenarios = {
 
   /* A season whose episodes came with the title's answer is read from them at once. */
   async seeded() {
-    const t = setUp('ttl_mixed', { change: (f) => {
-      f.d.seasons.forEach((s) => { s.selected = s.number === 2; });
-      f.d.episodes = [held(1, true), held(2)];
-    } });
-    return { asked: t.calls.get.length, more: t.host.querySelectorAll('.sa-more').length, facts: t.facts() };
+    const run = (admin) => {
+      const t = setUp('ttl_mixed', { admin, change: (f) => {
+        f.d.seasons.forEach((s) => { s.selected = s.number === 2; });
+        f.d.episodes = [held(1, true), held(2)];
+      } });
+      return { asked: t.calls.get.length, more: t.host.querySelectorAll('.sa-more').length, facts: t.facts() };
+    };
+    return { viewer: run(false), admin: run(true) };
   },
 
   /* A season partly here counts all its episodes in the bar, not only those read. */
@@ -743,7 +747,7 @@ const scenarios = {
 
   /* The menu's languages stand for all the season's episodes here. */
   async languages() {
-    const t = setUp('ttl_mixed');
+    const t = setUp('ttl_mixed', { admin: true });
     await t.open(3, answer([held(1), held(2)], []));
     t.choose('langs');
     const [item] = t.calls.langs;

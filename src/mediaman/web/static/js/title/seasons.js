@@ -291,7 +291,8 @@
     var items = [];
     if (mark && all_) items.push({ k: 'mark' + mark, mark: mark, watched: !!seen, count: all_ });
     var keep = keptOf(s);
-    if (keep.library || held) items.push({ k: 'more' });
+    // A season's languages, as its Keep and Delete, are an admin's: a viewer's menu would be empty.
+    if (keep.library || (page().admin && held)) items.push({ k: 'more' });
     keyed(box, items, function (i) { return i.k; }, function (i) {
       if (i.k === 'more') {
         ensureMenu();
@@ -343,7 +344,7 @@
     // Its right edge stands in line with the button's.
     menu.style.setProperty('--sa-right', document.documentElement.clientWidth - trigger.getBoundingClientRect().right + 'px');
     if (keep.library) menu.appendChild(item('keep', 'i-lock', keep.kept ? 'Change how long it’s kept' : 'Keep ' + s.name));
-    if (data && (data.episodes || []).length) menu.appendChild(item('langs', 'i-captions', 'Languages and subtitles'));
+    if (page().admin && data && (data.episodes || []).length) menu.appendChild(item('langs', 'i-captions', 'Languages and subtitles'));
     if (keep.library) {
       if (menu.firstChild) menu.appendChild(el('span', 'sa-menu__line', null, { role: 'separator' }));
       var sent = episodes().removing(s.number);

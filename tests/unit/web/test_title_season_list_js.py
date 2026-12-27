@@ -30,10 +30,11 @@ def test_one_season_shows_the_one_play_starts_in_else_the_first_here():
     }
 
 
-def test_a_viewer_has_the_menu_at_once_where_the_episodes_came_with_the_title():
+def test_episodes_that_came_with_the_title_are_drawn_at_once_with_an_admin_s_menu():
     out = _run("seeded")
-    assert (out["asked"], out["more"]) == (0, 1)
-    assert "1 watched" in out["facts"]
+    assert (out["admin"]["asked"], out["admin"]["more"]) == (0, 1)
+    assert (out["viewer"]["asked"], out["viewer"]["more"]) == (0, 0)
+    assert "1 watched" in out["viewer"]["facts"]
 
 
 def test_a_season_partly_here_counts_all_of_its_episodes_in_the_bar():
@@ -72,11 +73,11 @@ def test_the_season_play_starts_in_is_next_up_and_says_what_is_here_under_it():
     assert (row["stands"], row["rest"]) == ("Next up", "5 of 8 here")
 
 
-def test_a_viewer_is_shown_no_keep_delete_or_kept_and_an_admin_may_delete_a_kept_season():
+def test_a_viewer_has_no_season_menu_and_an_admin_may_delete_a_kept_season():
     out = _run("keptSeen")
     for season in ("two", "three"):
         assert out["viewer"][season]["kept"] is None
-        assert out["viewer"][season]["menu"] == ["Languages and subtitles"]
+        assert out["viewer"][season]["menu"] is None
     assert out["viewer"]["two"]["inList"] is True
     admin = out["admin"]
     assert admin["two"]["kept"] == "Kept for 30 days"
@@ -91,7 +92,7 @@ def test_a_viewer_is_shown_no_keep_delete_or_kept_and_an_admin_may_delete_a_kept
     # A show kept whole keeps every season of it.
     assert out["whole"]["three"]["kept"] == "Kept"
     assert "Delete Season 3" in out["whole"]["three"]["menu"]
-    assert out["viewerWhole"]["three"]["menu"] == ["Languages and subtitles"]
+    assert out["viewerWhole"]["three"]["menu"] is None
 
 
 def test_the_menu_keeps_deletes_and_opens_the_languages_of_the_season_on_show():
