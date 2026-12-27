@@ -1011,7 +1011,11 @@
       var focused = group.contains(document.activeElement);
       function gone() {
         emptySlot();
-        if (watch.next) watch.next.bare();
+        if (watch.next) {
+          watch.next.bare();
+          // With the invitation gone, AI picks says there are none.
+          if (!refsOf(rec.payload)) watch.next.picksChanged();
+        }
         if (focused) focusTitles();
       }
       if (core.reduceMotion() || !group.animate) { gone(); return; }
@@ -1228,7 +1232,8 @@
     var had = refsOf(rec.payload);
     visiting = null;
     visit().then(function (payload) {
-      if (watch.next && refsOf(payload) !== had) watch.next.picksChanged();
+      // With no picks, what stands in their place may still have changed.
+      if (watch.next && (!had || refsOf(payload) !== had)) watch.next.picksChanged();
     }, function () { /* they stay as they were */ });
   }
 
