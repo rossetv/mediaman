@@ -51,10 +51,28 @@ def test_a_refused_second_save_says_what_was_stored_and_try_again_sends_the_rest
     assert got["writes"] == ["PUT", "POST"]
     assert got["said"] == [
         "Partly saved",
-        "Which libraries and their folders were saved. The rest was not: That name is taken.",
+        "How often libraries are synced was saved. The rest was not: That name is taken.",
     ]
     assert got["up"] is True
     assert got["again"] == ["POST"] and got["dirty"] is False
+
+
+def test_what_is_said_to_be_stored_is_what_the_first_save_sent() -> None:
+    rest = " The rest was not: That name is taken."
+
+    assert _run("librariesSent")["said"][1] == (
+        "Which libraries and their folders were saved." + rest
+    )
+    assert _run("librariesAndIntervalSent")["said"][1] == (
+        "Which libraries, their folders and how often they are synced were saved." + rest
+    )
+
+
+def test_a_first_save_that_sent_nothing_says_nothing_was_saved() -> None:
+    got = _run("maskPutBack")
+
+    assert got["writes"] == ["POST"]
+    assert got["said"] == ["Not saved", "That name is taken."]
 
 
 def test_an_unanswered_second_save_is_not_said_to_have_stored_nothing() -> None:

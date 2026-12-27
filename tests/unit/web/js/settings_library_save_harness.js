@@ -27,7 +27,8 @@ async function page(answers = {}) {
     ['div', { class: 'setg-pg', 'data-stx': '' }, ['div', { class: 'stx__body' },
       section('libraries', 'Libraries', ['div', { 'data-files': '', 'data-own-bar': '' }],
         ['input', { id: 'library_sync_interval' }]),
-      section('email', 'Email', ['input', { id: 'base_url' }])]],
+      section('email', 'Email', ['input', { id: 'base_url' }], ['input', { id: 'smtp_password' }],
+        ['button', { class: 'inp-reveal', 'data-reveal-target': 'smtp_password' }])]],
     ['div', { id: 'setg-savebar', class: 'stx-save' }, ['b', { class: 'sb-msg' }], ['span', { id: 'save-status' }],
       ['button', { id: 'btn-discard' }], ['button', { id: 'btn-save' }]],
     ['div', { id: 'setg-libraries-bar', class: 'stx-save stx-save--own', hidden: '' }, ['b', { class: 'sb-msg' }],
@@ -36,6 +37,8 @@ async function page(answers = {}) {
   const address = doc.getElementById('base_url');
   interval.value = interval.defaultValue = '30';
   address.value = address.defaultValue = '';
+  const secret = doc.getElementById('smtp_password');
+  secret.value = secret.defaultValue = '****';
   const bar = doc.getElementById('setg-libraries-bar');
   Object.defineProperty(bar, 'hidden', { get: () => bar.hasAttribute('hidden'), set: (v) => bar.toggleAttribute('hidden', !!v) });
   doc.dispatchEvent = (e) => (doc.listeners[e.type] || []).slice().forEach((fn) => fn(e));
@@ -80,11 +83,21 @@ async function page(answers = {}) {
   ctx.MM.you = { shown: () => true, go() {}, up() {}, retitle() {}, guard: (_group, o) => { guard = o; } };
   ctx.MM.settings = {};
   load('settings/savebar.js');
+  // The library pills, as far as the save bar asks them: which are looked after.
+  let picked = [];
+  const state = (libs) => ({ libs: libs.slice(), disk: {} });
+  ctx.MM.settings.diskThresholds = {
+    state: () => state(picked), changes: () => null, show: (s) => { picked = s.libs.slice(); },
+    restore: (s) => { picked = s.libs.slice(); }, fromServer: (d) => state(d.plex_libraries || []),
+    things: (s) => Object.fromEntries(s.libs.map((id) => ['lib:' + id, true])),
+    rebase: (mine, onto, keep) => state(onto.libs.filter((id) => !keep('lib:' + id))
+      .concat(mine.libs.filter((id) => keep('lib:' + id)))),
+  };
   load('settings/views.js');
   load('settings/files/core.js');
   const F = ctx.MM.settings.files;
   F.register('home', { title: () => '', draw() {} });
-  ctx.MM.settings.savebar.init({ getPayload: (now) => ({ ...now.values }) });
+  ctx.MM.settings.savebar.init({ getPayload: (now) => ({ ...now.values, plex_libraries: now.disk.libs }) });
   load('settings.js'); // starts Libraries and takes the leave guard
   const shown = async (view) => {
     doc.listeners['mm:you-shown'].forEach((fn) => fn({ detail: { group: 'settings', view } }));
@@ -92,7 +105,8 @@ async function page(answers = {}) {
   };
   await shown('settings/libraries');
   return {
-    F, doc, asked, shown, interval, address,
+    F, doc, asked, shown, interval, address, secret,
+    pick: async () => { picked.push('2'); ctx.MM.settings.savebar.markDirty(); await settle(); },
     sent: () => sent.map((c) => c.method + ' ' + c.url),
     writes: () => sent.filter((c) => c.method !== 'GET').map((c) => [c.method, c.body]),
     // Forgets what has been sent so far.
@@ -107,7 +121,24 @@ async function page(answers = {}) {
   };
 }
 
+const refusedSecond = () => page({ [SAVE]: { status: 409, error: 'name_taken', message: 'That name is taken.' } });
+
+// What a refused second save says of the first, after *change* made to the general settings.
+async function saidAfter(change) {
+  const p = await refusedSecond();
+  await change(p);
+  await p.rules();
+  p.clear();
+  await p.press();
+  return { writes: p.writes().map((w) => w[0]), said: p.said() };
+}
+
 const scenarios = {
+  librariesSent: () => saidAfter((p) => p.pick()),
+  librariesAndIntervalSent: () => saidAfter(async (p) => { await p.pick(); await p.type(p.interval, '60'); }),
+  // A mask typed over is put back, so the first save has nothing to send.
+  maskPutBack: () => saidAfter((p) => p.type(p.secret, '*****')),
+
   async both() {
     const p = await page();
     await p.type(p.interval, '60');

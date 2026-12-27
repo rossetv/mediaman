@@ -34,7 +34,9 @@
  *                                        edits; a Promise of {ok, message, partly}: ok once all it sent
  *                                        is stored (or there was nothing to send), else the words the bar
  *                                        says ('' where the person cancelled), partly where some of it was,
- *                                        unsure where it may have been with no answer
+ *                                        unsure where it may have been with no answer; once stored, `sent`
+ *                                        holds the keys sent and `sections` theirs, and `nothing` says
+ *                                        that what was typed was put back rather than sent
  *   MM.settings.savebar.names()        — the sections with unsaved changes
  *   MM.settings.savebar.tellPage()     — a section with a bar of its own (settings/views.js) calls it
  *                                        when that bar changes: this one hides, its edits kept, while
@@ -876,7 +878,7 @@
       }
       if (putBackMasks()) {
         markDirty();
-        if (!savebar.classList.contains('on')) { settleAfterHide(fromKeyboard); return answered(true); }
+        if (!savebar.classList.contains('on')) { settleAfterHide(fromKeyboard); return Promise.resolve({ ok: true, message: '', nothing: true }); }
       }
       var hadFocus = startAsking();
       saveBtn.textContent = 'Saving…';
@@ -990,6 +992,8 @@
           var result = refusedKeys.length
             ? { ok: false, message: words, partly: true }
             : answer(true, kept.length ? leftAsStored(kept) : '');
+          result.sent = Object.keys(payload).filter(function (key) { return key !== 'plex_libraries_base'; });
+          result.sections = sectionsOf(result.sent);
           leftOut = kept;
           if (refusal) showRefused(refusal);
           if (edited || refusedKeys.length) {

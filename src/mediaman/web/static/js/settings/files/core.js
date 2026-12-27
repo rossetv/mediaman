@@ -285,12 +285,18 @@
     frame.refused(at, message);
   }
 
-  /* What is said first of a save whose general part, for the sections *names*, is stored. */
-  function storedSoFar(names) {
-    if (names.indexOf('Libraries') === -1) return 'Your changes to ' + F.join(names) + ' were saved.';
-    var others = names.filter(function (name) { return name !== 'Libraries'; });
-    return 'Which libraries and their folders were saved.' +
-      (others.length ? ' So were your changes to ' + F.join(others) + '.' : '');
+  /* What is said first of a save whose general part, *got*, is stored; '' where it sent nothing. */
+  function storedSoFar(got) {
+    var keys = got.sent || [];
+    var chosen = keys.indexOf('plex_libraries') !== -1 || keys.indexOf('disk_thresholds') !== -1;
+    var often = keys.indexOf('library_sync_interval') !== -1;
+    var others = (got.sections || []).filter(function (name) { return name !== 'Libraries'; });
+    var said = [];
+    if (chosen && often) said.push('Which libraries, their folders and how often they are synced were saved.');
+    else if (chosen) said.push('Which libraries and their folders were saved.');
+    else if (often) said.push('How often libraries are synced was saved.');
+    if (others.length) said.push((said.length ? 'So were your' : 'Your') + ' changes to ' + F.join(others) + (said.length ? '.' : ' were saved.'));
+    return said.join(' ');
   }
 
   /* A read that starts now, not one that was out before what was just stored. */
@@ -397,9 +403,9 @@
     if (!also.length) return ofViews();
     return MM.settings.savebar.save().then(function (got) {
       if (!got.ok) return refusedGeneral(got);
-      before = storedSoFar(also);
+      before = storedSoFar(got) || before;
       if (got.message) window.UIFeedback.toast(got.message);
-      return holds ? ofViews() : generalOnly();
+      return holds ? ofViews() : generalOnly(got.nothing);
     });
 
     /* Nothing of the views' is sent; the general bar's words say why. */
@@ -419,9 +425,11 @@
       });
     }
 
-    function generalOnly() {
+    function generalOnly(nothing) {
       clearTimeout(slow);
       saving = false;
+      // With nothing sent, nothing is said to be saved.
+      if (nothing) { changed(); return true; }
       bar.stored();
       if (general().length) changed();
       else { seen = false; bar.saved('Saved', '', fromKeyboard); }
