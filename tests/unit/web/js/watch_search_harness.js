@@ -4774,6 +4774,24 @@ scenarios.bestMatchNeverUnheld = async () => {
   return panelOf(p);
 };
 
+scenarios.bestMatchDownload = async () => {
+  const p = withAsking(await ready(VIEWER_WITH_TMDB));
+  let sent = 0;
+  let data = null;
+  const asking = p.ctx.MMWatch.asking;
+  asking.dress = (b) => { const face = b.appendChild(p.doc.createElement('span')); face.className = 'ttl-go__face'; };
+  asking.send = () => { sent++; return Promise.resolve({ asked: true }); };
+  asking.read = (d) => { d.stand = { mode: 'way' }; d.now = { item: { state: 'queued' } }; return Promise.resolve(); };
+  await found(p, [], [{ ...TM, download_state: null }]);
+  data = { stand: { mode: 'get' }, now: {} };
+  await p.answer('/api/watch/preview/tmdb-movie-9', data);
+  const before = panelOf(p).buttons.map((b) => b[2]);
+  click(p.doc, p.doc.querySelector('.results-top__actions .watch-btn--play'));
+  await settle();
+  const first = p.doc.querySelector('.results-top__actions').children[0];
+  return { before, sent, after: panelOf(p).buttons.map((b) => b[2]), disabled: first.getAttribute('aria-disabled') };
+};
+
 scenarios.bestMatchRefused = async () => {
   const p = withAsking(await ready(VIEWER_WITH_TMDB));
   await found(p, [{ ...libFilm(1), subtitle: 'Movie · 2014' }], []);

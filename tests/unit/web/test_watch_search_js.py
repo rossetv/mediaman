@@ -2174,6 +2174,15 @@ def test_a_title_watch_cannot_open_is_never_the_best_match() -> None:
     assert _run("bestMatchNeverUnheld")["ref"] == "movie-2"
 
 
+def test_download_on_the_best_match_asks_once_and_then_says_how_the_title_stands() -> None:
+    assert _run("bestMatchDownload") == {
+        "before": ["Download", "Details"],
+        "sent": 1,
+        "after": ["Waiting its turn", "Details"],
+        "disabled": "true",
+    }
+
+
 def test_a_preview_that_is_refused_leaves_details_alone() -> None:
     out = _run("bestMatchRefused")
     assert out["buttons"] == [["A", "/#title=movie-1", "Details"]]
