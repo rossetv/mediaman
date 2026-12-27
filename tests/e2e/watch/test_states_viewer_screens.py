@@ -110,7 +110,8 @@ def test_search_many_has_a_word_for_each_kind_of_answer(watch_app: WatchApp) -> 
 
     held, outside = _search(watch_app, "marigold")
     assert held["total"] == 0
-    assert sorted(i["download_state"] for i in outside["items"]) == ["downloading", "searching"]
+    said = [i["download_says"]["text"] for i in outside["items"]]
+    assert sorted(said) == ["Downloading", "Still looking"]
 
     held, _ = _search(watch_app, "juniper")
     assert held["total"] > 60
@@ -149,17 +150,21 @@ def test_hard_posters_stand_together_with_every_state_of_a_card(watch_app: Watch
         "The Astonishing Winter Voyage of the Paper Lantern",
         "Letters From Ostrava",
     ]
-    states = {c["title"]: c["state"] for c in asked}
-    assert states == {
-        "Small Gardens": "ready",
-        "A Bridge to Autumn": "ready",
-        "Dead Signal": "downloading",
-        "Notes From Brno": "downloading",
-        "Perigee": "queued",
-        "The Fox at Number Nine": "queued",
-    }
-    marks = {c["title"]: c for c in [*row, *asked]}
-    assert marks["A Bridge to Autumn"]["watched"] and marks["Paper Boats"]["watched"]
+    states = {c["title"]: c.get("says") or c["state"] for c in asked}
+    # Beside what every state's amy asked for again.
+    assert (
+        states.items()
+        >= {
+            "Small Gardens": "ready",
+            "A Bridge to Autumn": "ready",
+            "Dead Signal": "Downloading",
+            "Notes From Brno": "Downloading",
+            "Perigee": "Waiting its turn",
+            "The Fox at Number Nine": "Still looking",
+        }.items()
+    )
+    marks = {c["title"]: c for c in row}
+    assert marks["Paper Boats"]["watched"]
     assert marks["The Harbour Choir"]["level"] == 1
     bare = row[6]["poster_url"]
     assert watch_app.get(bare, who="amy")[0] == 404
@@ -188,6 +193,11 @@ def test_the_titles_of_a_state_are_gone_after_it(watch_app: WatchApp) -> None:
         names = {i["title"] for i in (*held["items"], *outside["items"])}
         assert ("Lantern" in names) is (state == "search_many")
         assert bool(outside["people"]) is (state == "search_many")
+        # Nor what was read of the titles for the open box, nor what was searched for there.
+        explore = watch_app.get_json("/api/watch/explore", who="amy")
+        box = watch_app.get_json("/api/search/assist", who="amy")
+        assert bool(explore["people"]) is (state == "search_many")
+        assert bool(box["recent"]) is (state == "search_many")
     watch_app.state("long_show")
     trending = watch_app.get_json("/api/watch/discover", who="amy")
     assert "Harbour Watch" in str(trending)

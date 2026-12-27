@@ -147,7 +147,7 @@ _HARD = {
     "The Astonishing Winter Voyage of the Paper Lantern": "three",
     "Letters From Ostrava": "none",
 }
-_ARRIVED, _SEEN_READY = "Small Gardens", "A Bridge to Autumn"
+_ARRIVED = ("Small Gardens", "A Bridge to Autumn")
 _WATCHED, _RATED = "Paper Boats", "The Harbour Choir"
 _PART_WHITE, _PART_BLACK = "The White Room II", "Hollow Hour II"
 _ARRIVING, _ARRIVING_BARE = "Dead Signal", "Notes From Brno"
@@ -200,7 +200,7 @@ def _add_search_many() -> None:
 def _add_hard_posters() -> None:
     # The newest, so that they lead New in the library, side by side.
     lib.MOVIES.extend(_film(t, f"2026-12-12T11:{59 - n:02d}:00") for n, t in enumerate(_HARD))
-    for title in (_ARRIVED, _SEEN_READY):
+    for title in _ARRIVED:
         lib.MOVIES.append(_film(title, "2026-12-12T07:00:00"))
     for title in (_WATCHED, _RATED, _PART_WHITE, _PART_BLACK):
         lib.MOVIES.append(_film(title, "2026-12-05"))
@@ -228,6 +228,7 @@ _ADD: dict[str, Callable[[], None]] = {
 def prepare(world: World, name: str) -> None:
     """Make the made-up titles those of state *name*, and drop what the app and the fake TMDB
     hold of the titles before."""
+    from mediaman.web.routes.poster import fetch
     from tests.e2e.watch import tmdb
 
     lib.MOVIES[:] = _DEFAULT_MOVIES
@@ -238,6 +239,8 @@ def prepare(world: World, name: str) -> None:
         _ADD[name]()
     world.posters = _poster_styles()
     tmdb._titles.cache_clear()
+    # A key that had no poster is another title's now.
+    fetch._MISSING_POSTERS.clear()
     # TMDB's lists and searches live here for hours, and posters by the key of a title.
     data = Path(os.environ["MEDIAMAN_DATA_DIR"])
     for folder in ("watch_cache/meta", "watch_cache/img", "poster_cache"):
@@ -328,29 +331,26 @@ def _user(conn: sqlite3.Connection, name: str) -> int:
 def _played(conn: sqlite3.Connection, title: str, at: str, done: float, who: str = "amy") -> None:
     from tests.e2e.watch import states
 
-    states._progress(conn, states.keys()[title], None, at, done=done, watched=done >= 1, who=who)
+    key = states.keys()[title]
+    states._progress(conn, key, None, at, done=done, watched=done >= 1, who=who)
+    # What a person's taste is read from names the library's row too.
+    conn.execute("UPDATE watch_progress SET media_item_id = ? WHERE rating_key = ?", (key, key))
 
 
-def _asked(conn: sqlite3.Connection, world: World, title: str) -> None:
-    """amy asked for the film *title*, on its way or here."""
+def _asked(conn: sqlite3.Connection, world: World, title: str, *, here: bool = False) -> None:
+    """amy asked for the film *title*: it is on its way, or *here* and she was told."""
     from mediaman.domain.downloads import requested
     from tests.e2e.watch import states
 
     tmdb, _ = states.title_ids(title)
     assert tmdb is not None
-    requested.record(conn, "amy", "movie", tmdb, world.now() - timedelta(days=1))
-
-
-def _arrived(conn: sqlite3.Connection, world: World, title: str) -> None:
-    """The film *title* amy asked for is in the library, and she was told."""
-    from tests.e2e.watch import states
-
-    tmdb, _ = states.title_ids(title)
-    _asked(conn, world, title)
+    at = world.now() - timedelta(days=1)
+    requested.record(conn, "amy", "movie", tmdb, at)
+    # The row of what a person asked for is read from the mail they are owed.
     conn.execute(
         "INSERT INTO download_notifications (email, title, media_type, tmdb_id, service,"
-        " notified, created_at, username) VALUES ('', ?, 'movie', ?, 'radarr', 1, ?, 'amy')",
-        (title, tmdb, (world.now() - timedelta(days=1)).isoformat()),
+        " notified, created_at, username) VALUES ('', ?, 'movie', ?, 'radarr', ?, ?, 'amy')",
+        (title, tmdb, int(here), at.isoformat()),
     )
 
 
@@ -379,6 +379,8 @@ def _long_show(conn: sqlite3.Connection, world: World) -> None:
     from tests.e2e.watch import states
 
     j = next(j for j, s in enumerate(lib.SHOWS) if s.title == _LONG)
+    # A keep opens a transaction of its own.
+    conn.commit()
     states._apply_keep(conn, states.season_key(j, 2), world.now().isoformat())
     until = (world.now() + timedelta(days=30)).isoformat()
     apply_keep_in_tx(
@@ -413,6 +415,12 @@ def _long_show(conn: sqlite3.Connection, world: World) -> None:
                     watched=True,
                     who=who,
                 )
+        # A season not opened is counted as watched by the library's row of it.
+        conn.execute(
+            "UPDATE watch_progress SET media_item_id = substr(rating_key, 1, length(rating_key) - 2)"
+            " WHERE show_rating_key = ?",
+            (states.show_key(j),),
+        )
 
 
 def _search_many(conn: sqlite3.Connection, world: World) -> None:
@@ -432,9 +440,8 @@ def _search_many(conn: sqlite3.Connection, world: World) -> None:
 def _hard_posters(conn: sqlite3.Connection, world: World) -> None:
     from tests.e2e.watch import states
 
-    for title in (_ARRIVED, _SEEN_READY):
-        _arrived(conn, world, title)
-    _played(conn, _SEEN_READY, "2026-12-12T09:00:00", 1)
+    for title in _ARRIVED:
+        _asked(conn, world, title, here=True)
     _played(conn, _WATCHED, "2026-12-11T21:00:00", 1)
     _played(conn, _PART_WHITE, "2026-12-11T20:00:00", 0.35)
     _played(conn, _PART_BLACK, "2026-12-11T19:00:00", 0.64)
@@ -486,7 +493,7 @@ def _home_rows(conn: sqlite3.Connection, world: World) -> None:
 
     states._home(conn, world)
     _played(conn, _EVERYWHERE, "2026-12-12T10:00:00", 0.3)
-    _arrived(conn, world, _EVERYWHERE)
+    _asked(conn, world, _EVERYWHERE, here=True)
     _pick(
         conn,
         _EVERYWHERE,

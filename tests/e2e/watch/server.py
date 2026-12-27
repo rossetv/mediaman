@@ -585,7 +585,7 @@ def _plex(path: str, query: dict[str, list[str]]) -> requests.Response:
         width = int(query["width"][0])
         height = width * 9 // 16 if "/art/" in source else int(query["height"][0])
         key = next((p for p in source.split("/") if p.isdigit()), "")
-        if "/thumb/" in source and key in world.posters:
+        if "/thumb" in source and key in world.posters:
             return _poster(key, width, height)
         return base._answer(200, _picture(source, width, height), "image/jpeg")
     parts = path.strip("/").split("/")
