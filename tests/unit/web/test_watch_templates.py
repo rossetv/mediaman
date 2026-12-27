@@ -764,10 +764,10 @@ def test_the_watch_scripts_load_in_the_order_they_need_each_other() -> None:
 @pytest.mark.parametrize(
     ("picked", "tmdb", "leads", "never"),
     [
-        (True, True, ["/settings#setg-general"], ["Pick the libraries", "Connect TMDB"]),
-        (True, False, ["/settings/integrations/tmdb"], ["Pick the libraries", "Sync now"]),
+        (True, True, ["/settings/libraries"], ["Pick the libraries", "Connect TMDB"]),
+        (True, False, ["/settings/connections/tmdb"], ["Pick the libraries", "Sync now"]),
         (False, True, ["/settings/libraries"], ["Connect TMDB"]),
-        (False, False, ["/settings/libraries", "/settings/integrations/tmdb"], ["Sync now"]),
+        (False, False, ["/settings/libraries", "/settings/connections/tmdb"], ["Sync now"]),
     ],
 )
 def test_an_admin_s_empty_home_asks_only_for_what_is_missing_and_leads_there(
@@ -794,8 +794,8 @@ def test_an_admin_s_empty_home_asks_only_for_what_is_missing_and_leads_there(
 @pytest.mark.parametrize(
     ("picked", "tmdb", "leads"),
     [
-        (True, True, ["/settings/downloading", "/settings#setg-general"]),
-        (True, False, ["/settings/integrations/tmdb", "/settings/downloading"]),
+        (True, True, ["/settings/downloading", "/settings/libraries"]),
+        (True, False, ["/settings/connections/tmdb", "/settings/downloading"]),
         (False, True, ["/settings/libraries", "/settings/downloading"]),
     ],
 )
@@ -822,7 +822,7 @@ def test_an_empty_home_promises_no_download_while_downloads_are_switched_off(tmd
     assert empty
     assert "download" not in empty.group(1)
     # Its words name Settings, so a button opens it.
-    assert 'href="/settings#setg-general"' in empty.group(1)
+    assert 'href="/settings/libraries"' in empty.group(1)
 
 
 def test_a_viewer_s_empty_home_sends_them_to_whoever_runs_it() -> None:
