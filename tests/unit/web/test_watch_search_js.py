@@ -2308,3 +2308,8 @@ def test_the_best_match_stands_over_the_answer_and_the_loose_matches_in_page_and
         "watch-card__link:tmdb-movie-2",
         "watch-card__link:movie-8",
     ]
+
+
+def test_a_download_s_fill_stays_inside_the_best_match_s_button() -> None:
+    button = style(".results-top__go.ttl-go", "_watch_search.css")
+    assert (button["position"], button["overflow"]) == ("relative", "hidden")

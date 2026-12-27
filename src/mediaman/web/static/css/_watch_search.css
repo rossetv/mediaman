@@ -514,6 +514,8 @@ html.has-sheet { overflow: hidden; }
 .results-top__scores .watch-score > .ico { filter: none; }
 .results-top__actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
 .results-top__go { min-height: 44px; }
+/* A download's fill stays inside its button. */
+.results-top__go.ttl-go { position: relative; isolation: isolate; overflow: hidden; font-variant-numeric: tabular-nums; }
 .results-top__go.skel { color: transparent; }
 .results-top__go.skel > * { visibility: hidden; }
 
