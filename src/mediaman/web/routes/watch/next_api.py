@@ -420,9 +420,9 @@ def _rows_above(
             keys.add(f"{kind}:{tmdb_id}")
             return
         keys.add(f"ref:{ref}")
-        tmdb_id = index.tmdb_of.get(ref)
-        if tmdb_id:
-            keys.add(f"{'movie' if ref.startswith('movie-') else 'tv'}:{tmdb_id}")
+        held_id = index.tmdb_of.get(ref)
+        if held_id:
+            keys.add(f"{'movie' if ref.startswith('movie-') else 'tv'}:{held_id}")
 
     recent = recently_added(
         [*lib.library_movies(conn, libraries), *lib.library_shows(conn, libraries)], now

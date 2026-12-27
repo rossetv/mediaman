@@ -566,10 +566,12 @@ def _watching(conn, key: str, user: str = "viewer") -> None:
         conn,
         username=user,
         rating_key=key,
-        media_type="movie",
+        media_item_id=key,
         show_rating_key=None,
         position_s=1200,
         duration_s=6000,
+        played_s=1200,
+        now=now_utc(),
     )
 
 
@@ -615,7 +617,8 @@ class TestNoTitleTwice:
         assert [d["ref"] for d in page["dock"]] == ["movie-100"]
         assert page["page_data"]["up_next"] == ["movie-100"]
         assert recent == ["Fresh"]
-        assert next(r for r in page["rows"] if r["id"] == "recent")["total"] == 1
+        # See all opens everything new, so the row counts what it leaves out too.
+        assert next(r for r in page["rows"] if r["id"] == "recent")["total"] == 3
 
     def test_later_pages_of_the_home_s_row_leave_out_what_stands_above(self, shared):
         assert _later(shared, home=1) == ["Fresh"]

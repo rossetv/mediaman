@@ -345,6 +345,7 @@ class TestWatchRows:
         assert (tv[0]["href"], tv[0]["ref"]) == ("/show/the-long-coast-500", "show-500")
         assert tv[0]["poster_url"] == "/api/poster/500"
 
+    @pytest.mark.usefixtures("no_just_added")
     def test_nothing_scheduled_for_deletion_is_said_to_be_leaving(self, get, conn):
         _schedule(conn, "502", 2)
         _schedule(conn, "100", 5)

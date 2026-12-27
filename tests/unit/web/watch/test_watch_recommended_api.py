@@ -192,7 +192,8 @@ class TestOlderBatches:
     ):
         older = _get(viewer, batch="2020-01-04", start="2020-01-05")
 
-        assert set(older) == set(_get(viewer))
+        # The latest picks alone say how many there are of every pick.
+        assert set(older) | {"total"} == set(_get(viewer))
         assert set(older["items"][0]) == set(_get(viewer)["items"][0])
         assert "refresh" not in older
 
