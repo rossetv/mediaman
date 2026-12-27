@@ -31,10 +31,10 @@
         {% if heading %}<h3 class="stx-group__t">{{ heading }}</h3>{% endif %}
         <ul class="stx-list">
           {% for id, name, sub, ico, tone in sections %}
+          {% set budget = ai_budget_alert.level if id == "ai" and ai_budget_alert else "" %}
           <li><a class="stx-link" href="/?you=settings/{{ id }}" data-sec="{{ id }}">
             <span class="stx-link__ico stx-tone--{{ tone }}">{{ c.icon(ico) }}</span>
-            <span class="stx-link__text"><span class="stx-link__name">{{ name }}</span><span class="stx-link__sub">{{ sub }}</span></span>
-            {% if id == "ai" and ai_budget_alert %}{{ c.ai_dot(ai_budget_alert.level) }}{% endif %}
+            <span class="stx-link__text"><span class="stx-link__name">{{ name }}</span><span class="stx-link__sub{% if budget %} is-warn{% endif %}"{% if id == "ai" %} data-idle="{{ sub }}"{% endif %}>{{ ("Monthly limit reached" if budget == "cap" else "Near its monthly limit") if budget else sub }}</span></span>
             {{ c.icon("i-chevron-right", "stx-link__chev") }}
           </a></li>
           {% endfor %}

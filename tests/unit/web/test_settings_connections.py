@@ -195,6 +195,19 @@ def test_email_is_named_after_the_service_in_use(pane, conn, provider, name) -> 
     assert f'<span data-used-name="email">{name}</span>' in html
 
 
+@pytest.mark.parametrize(
+    ("level", "words"), [("warn", "Near its monthly limit"), ("cap", "Monthly limit reached")]
+)
+def test_the_ai_budget_is_told_once_on_the_list_s_ai_line(pane, monkeypatch, level, words) -> None:
+    monkeypatch.setitem(_TEMPLATES.env.globals, "ai_budget_alert", {"level": level})
+
+    html = pane()
+
+    line = re.search(r'data-sec="ai">.*?(<span class="stx-link__sub.*?)</a>', html, re.S)[1]
+    assert re.match(rf'<span class="stx-link__sub is-warn"[^>]*>{words}</span>', line)
+    assert "ai-dot" not in line
+
+
 def _render(**context: object) -> str:
     env = with_app_globals(Jinja2Templates(directory=str(_TEMPLATE_DIR))).env
     return env.get_template("settings/_sec_connections.html").render(**context)

@@ -138,6 +138,12 @@ def test_the_monthly_limit_line_goes_once_another_limit_is_saved() -> None:
     assert (out["back"]["open"], out["back"]["budget"]) == (True, "over")
 
 
+def test_the_section_list_s_ai_line_follows_the_saved_monthly_limit() -> None:
+    out = _run("raised")
+    assert out["raised"]["listed"] == ["Picks, search, spending", False]
+    assert out["back"]["listed"] == ["Monthly limit reached", True]
+
+
 def test_the_first_cards_own_words_are_hidden_while_the_line_is_open() -> None:
     rule = style(".setg-pg .ai-now .ai-need.is-open + .ai-say", "_settings_ai.css")
     assert rule["display"] == "none"

@@ -70,7 +70,6 @@
 .stx-link__sub.is-bad { color: var(--danger-text); }
 .stx-link__sub.is-warn { color: var(--g-warning-text); }
 .stx-link__chev { flex: none; font-size: 11px; color: var(--t4); }
-.stx-link > .ai-dot { margin-left: 0; }
 .stx-badge {
   flex: none; display: grid; place-items: center;
   min-width: calc(20rem / 17); height: calc(20rem / 17); padding: 0 6px; border-radius: var(--r-pill);

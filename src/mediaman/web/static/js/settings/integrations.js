@@ -576,6 +576,16 @@
     dot.setAttribute('aria-label', tone[1]);
   }
 
+  /* AI's list line says how full the month's budget is, unless a problem of its provider stands there. */
+  function paintBudgetLine(line) {
+    var card = aiLine();
+    var words = { near: 'Near its monthly limit', over: 'Monthly limit reached' }[card && card.getAttribute('data-budget')];
+    var idle = line.getAttribute('data-idle');
+    var bad = line.classList.contains('is-bad');
+    if (!bad && idle !== null) line.textContent = words || idle;
+    line.classList.toggle('is-warn', !!words && !bad);
+  }
+
   /* A list line speaks up only for a problem, and only once every check of its
      own has answered, so that its words do not change under the reader, or change once. */
   function paintListLine(item, said) {
@@ -585,6 +595,7 @@
     if (said.checking) return;
     line.textContent = said.problems ? said.text : line.getAttribute('data-idle');
     line.classList.toggle('is-bad', said.problems > 0);
+    if (item.getAttribute('data-sec') === 'ai') paintBudgetLine(line);
   }
 
   // Before the AI card redraws, which reads it from the line.
@@ -593,6 +604,8 @@
     if (!line || values.ai_monthly_budget === undefined) return;
     aiBudget = Number(values.ai_monthly_budget) === Number(aiLimitDrawn) ? aiBudgetDrawn : '';
     line.setAttribute('data-budget', aiBudget);
+    var listed = document.querySelector('.stx-link[data-sec="ai"] .stx-link__sub');
+    if (listed) paintBudgetLine(listed);
   }
 
   MM.settings.integrations = {
@@ -681,12 +694,9 @@
           item.insertBefore(badge, item.querySelector('.stx-link__chev'));
         }
         badge.textContent = String(failed);
-        // A label of its own hides the AI budget dot's words in the link: they are said in it too.
-        var dot = item.querySelector('[data-ai-dot]');
         var sub = item.querySelector('.stx-link__sub');
         // Until every check has answered the line says nothing of them, so the count of failures does.
-        item.setAttribute('aria-label', NAMES[sec] + ', ' + (sub && !said.checking ? sub.textContent : failureWords(f)) +
-          (dot ? dot.textContent : ''));
+        item.setAttribute('aria-label', NAMES[sec] + ', ' + (sub && !said.checking ? sub.textContent : failureWords(f)));
       });
     },
 
