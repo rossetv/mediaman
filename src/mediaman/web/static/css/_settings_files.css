@@ -103,7 +103,7 @@
 .setg-pg .stxf-chips form .inp { max-width: 260px; min-height: 40px; }
 .setg-pg [data-files] .setg-row .thresh-field .inp--num { width: 72px; }
 .stxf-err { padding: 8px 0 10px; font-size: calc(13rem / 17); line-height: 1.4; color: var(--danger-text); overflow-wrap: anywhere; }
-.setg-pg [data-files] .setg-row > div > .inp--fluid { min-height: 40px; font-size: calc(15rem / 17); }
+.setg-pg [data-files] .setg-row > div > .inp--fluid:not(.inp--mono) { min-height: 40px; font-size: calc(15rem / 17); }
 @keyframes stxf-flash { 0%, 55% { background-color: var(--rgba-accent-bg); box-shadow: 0 0 0 8px var(--rgba-accent-bg); } }
 .stxf-flashed { border-radius: 6px; animation: stxf-flash calc(var(--dur-draw) * 3) var(--ease-out); }
 
@@ -155,7 +155,7 @@
   .stxf-chip > button::before { content: ""; position: absolute; inset: -4px 0; }
   .stxf-end { padding-block: 5px; }
   .setg-pg [data-files] .aio-seg.stx-seg { height: 46px; }
-  .setg-pg .stxf-chips form .inp, .setg-pg .stxf-addf .inp, .setg-pg [data-files] .setg-row > div > .inp--fluid { min-height: 44px; font-size: max(16px, calc(16rem / 17)); }
+  .setg-pg .stxf-chips form .inp, .setg-pg .stxf-addf .inp, .setg-pg [data-files] .setg-row > div > .inp--fluid:not(.inp--mono) { min-height: 44px; font-size: max(16px, calc(16rem / 17)); }
   .setg-pg .btn.stxf-del { width: 44px; height: 44px; }
 }
 @media (max-width: 699.98px) {
