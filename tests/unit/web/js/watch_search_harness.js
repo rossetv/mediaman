@@ -243,6 +243,7 @@ async function ready(...args) {
 const MARA = { person_id: 9001, name: 'Mara Ellison', job: 'Actor', profile_url: '/api/watch/img/tmdb/w185/p.jpg', known_for: ['Salt'] };
 const ADMIN = { is_admin: true, view: 'rows', tmdb_configured: true, settings_tmdb_href: '/settings#setg-integrations' };
 const VIEWER = { is_admin: false, view: 'rows', tmdb_configured: false, settings_tmdb_href: '/settings#setg-integrations' };
+const VIEWER_WITH_TMDB = { ...VIEWER, tmdb_configured: true };
 
 const scenarios = {
   // The library group is on the page before TMDB answers; TMDB then fills its own place.
@@ -4752,6 +4753,117 @@ scenarios.tabNames = async () => {
   const like = await asking({}, {});
   like.ctx.MMWatch.search.like('movie-1', 'Nine Locks', ''); await settle();
   out.like = like.doc.title;
+  return out;
+};
+
+/* The best match and the two groups. */
+
+// Stands in for watch/spotlight.js: how a title stands is what its preview says it is.
+function withAsking(p) {
+  p.ctx.MMWatch.asking = {
+    stand: (d) => d.stand,
+    dress: (b, own, stand, text) => { b.className = 'btn ' + own; b.textContent = text; },
+    send: () => Promise.resolve({ asked: false }),
+    read: () => Promise.resolve(),
+  };
+  return p;
+}
+
+const previewsOf = (p) => p.calls.filter((c) => c.url.startsWith('/api/watch/preview/')).map((c) => c.url);
+const panelOf = (p) => {
+  const n = p.doc.querySelector('.results-top');
+  return n && {
+    ref: n.getAttribute('data-title-ref'),
+    label: n.querySelector('.results-top__label').textContent,
+    title: n.querySelector('.results-top__title').textContent,
+    buttons: n.querySelector('.results-top__actions').children.map((b) => [b.tagName, b.getAttribute('href'), b.textContent]),
+  };
+};
+
+async function found(p, items, outside, totals) {
+  await p.search('orchard');
+  await p.answer('/api/watch/search?', { items, total: totals ? totals.movie + totals.show : items.length, totals });
+  await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: outside });
+}
+
+const libFilm = (n) => ({ ref: 'movie-' + n, title: 'Orchard ' + n, href: '/#title=movie-' + n, subtitle: 'Movie' });
+
+scenarios.bestMatch = async () => {
+  const p = withAsking(await ready(VIEWER_WITH_TMDB));
+  p.type('orchard');
+  const typing = previewsOf(p);
+  await found(p, [libFilm(1), libFilm(2)], [TM]);
+  const waiting = panelOf(p);
+  await p.answer('/api/watch/preview/movie-1', { stand: { mode: 'play', text: 'Play', href: '/watch/play/1' } });
+  const answered = panelOf(p);
+  await p.search('orchard');
+  await p.answer('/api/watch/search?', { items: [libFilm(1), libFilm(2)] });
+  await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM] });
+  return {
+    typing, waiting, answered, asked: previewsOf(p),
+    cards: p.doc.querySelectorAll('.results-group .watch-card__link').map((a) => a.getAttribute('data-title-ref')),
+    heads: p.heads(),
+    panels: p.doc.querySelectorAll('.results-top').length,
+  };
+};
+
+scenarios.bestMatchNeverUnheld = async () => {
+  const p = withAsking(await ready(ADMIN));
+  const unheld = { key: 'id:900', title: 'Orchard', kind: 'movie', ref: null, admin: { id: '900' } };
+  await found(p, [unheld, libFilm(2)], []);
+  return panelOf(p);
+};
+
+scenarios.bestMatchRefused = async () => {
+  const p = withAsking(await ready(VIEWER_WITH_TMDB));
+  await found(p, [libFilm(1)], []);
+  p.calls.filter((c) => c.url.startsWith('/api/watch/preview/')).forEach((c) => c.reject({ status: 429 }));
+  await settle();
+  return panelOf(p);
+};
+
+scenarios.filtered = async () => {
+  const p = withAsking(await ready(VIEWER_WITH_TMDB));
+  await found(p, [libFilm(1), libFilm(2)], [TM, { ...TM, ref: 'tmdb-tv-5', kind: 'show', title: 'Orchard Show' }], { movie: 2, show: 0 });
+  const counts = () => p.doc.querySelectorAll('.results-filter__count').map((n) => n.textContent);
+  const shown = () => p.doc.querySelectorAll('.results-group .watch-card__link').map((a) => a.getAttribute('data-title-ref'));
+  const before = p.calls.length;
+  const out = { all: counts(), heads: p.heads() };
+  p.doc.querySelector('[data-value="tv"]').click();
+  await settle();
+  out.tv = shown();
+  out.tvPanel = panelOf(p).ref;
+  out.asked = p.calls.slice(before).map((c) => c.url);
+  await p.search('orchards');
+  await p.answer('/api/watch/search?', { items: [libFilm(1)] });
+  await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
+  out.newWords = p.doc.querySelector('[aria-pressed="true"]').getAttribute('data-value');
+  return out;
+};
+
+scenarios.theRest = async () => {
+  const p = withAsking(await ready(VIEWER_WITH_TMDB));
+  const sixty = Array.from({ length: 60 }, (_, i) => libFilm(i + 1));
+  await found(p, sixty, [], { movie: 62, show: 0 });
+  const count = () => p.doc.querySelector('.results-group__count').textContent;
+  const out = { count: count() };
+  p.doc.querySelector('.results-group__all').click();
+  await settle();
+  out.asked = p.calls.filter((c) => c.url.includes('offset=')).map((c) => c.url);
+  await p.answer('offset=60', { items: [libFilm(61), libFilm(62)], total: 62 });
+  out.cards = p.doc.querySelectorAll('.results-group .watch-card').length;
+  out.after = count();
+  return out;
+};
+
+scenarios.dropped = async () => {
+  const p = withAsking(await ready(VIEWER_WITH_TMDB));
+  await found(p, [libFilm(1), libFilm(2), libFilm(3)], [], { movie: 3, show: 0 });
+  const card = p.doc.querySelectorAll('.results-group .watch-card')[0];
+  const to = p.ctx.MMWatch.search.drop(card);
+  const out = { focus: to && to.getAttribute('data-title-ref'), count: p.doc.querySelector('.results-group__count').textContent };
+  p.ctx.MMWatch.search.drop(p.doc.querySelector('.results-top'));
+  out.panel = panelOf(p).ref;
   return out;
 };
 

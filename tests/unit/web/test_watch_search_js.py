@@ -2278,3 +2278,55 @@ def test_a_heading_over_a_card_that_arrives_with_tmdb_does_not_glide_beside_it()
 def test_a_badge_says_a_download_held_for_room_waits_for_space() -> None:
     # With no words from the server, nothing says that titles are going for it.
     assert _run("stateBadges")["room"] == "Waiting for space"
+
+
+def test_the_best_match_stands_once_above_its_groups_and_is_asked_about_once_settled() -> None:
+    out = _run("bestMatch")
+
+    assert out["typing"] == []
+    assert out["waiting"]["ref"] == "movie-1"
+    assert out["waiting"]["label"] == "Top match · in your library"
+    assert [b[2] for b in out["waiting"]["buttons"]] == ["Play", "Details"]
+    assert out["answered"]["buttons"] == [
+        ["A", "/watch/play/1", "Play"],
+        ["A", "/#title=movie-1", "Details"],
+    ]
+    # The same words again ask nothing more.
+    assert out["asked"] == ["/api/watch/preview/movie-1"]
+    assert out["panels"] == 1
+    assert out["cards"] == ["movie-2", "tmdb-movie-9"]
+    assert out["heads"] == ["More in your library", "Not in your library"]
+
+
+def test_a_title_watch_cannot_open_is_never_the_best_match() -> None:
+    assert _run("bestMatchNeverUnheld")["ref"] == "movie-2"
+
+
+def test_a_preview_that_is_refused_leaves_details_alone() -> None:
+    assert _run("bestMatchRefused")["buttons"] == [["A", "/#title=movie-1", "Details"]]
+
+
+def test_the_filter_counts_titles_asks_no_search_and_goes_back_to_all_on_new_words() -> None:
+    out = _run("filtered")
+
+    assert out["all"] == ["4", "3", "1"]
+    assert out["heads"] == ["More in your library", "Not in your library"]
+    assert out["tvPanel"] == "tmdb-tv-5"
+    assert out["tv"] == []
+    assert [u for u in out["asked"] if "/search" in u] == []
+    assert out["newWords"] == "all"
+
+
+def test_show_all_asks_for_the_titles_past_the_first_answer() -> None:
+    out = _run("theRest")
+
+    assert out["count"] == "61 titles"
+    assert out["asked"] == ["/api/watch/search?q=orchard&offset=60"]
+    assert out["cards"] == 61
+    assert out["after"] == "61 titles"
+
+
+def test_a_deleted_title_leaves_its_group_or_the_panel_and_the_counts_follow() -> None:
+    out = _run("dropped")
+
+    assert out == {"focus": "movie-3", "count": "1 title", "panel": "movie-3"}

@@ -450,98 +450,139 @@ html.has-sheet { overflow: hidden; }
 .watch-results { position: relative; }
 .results-page { position: relative; }
 .results-page.is-leaving { position: absolute; z-index: 1; pointer-events: none; }
-.results-page--results { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 36px; align-items: start; }
-.results-page--results.has-no-suggestions { grid-template-columns: minmax(0, 1fr); gap: 0; }
-.has-no-suggestions > .results-side { display: none; }
-.results-side,
-.results-main { position: relative; min-width: 0; }
 .results-ghosts { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
 /* A leaving copy keeps its classes, and a card's or a suggestion's own position would put it back in flow. */
 .results-ghosts > * { position: absolute !important; margin: 0; }
 
-.watch-suggestions { position: relative; display: flex; flex-direction: column; margin: 0 -10px; }
-/* One highlight, which glides from row to row. */
-.watch-suggestions__bar { position: absolute; left: 0; right: 0; top: 0; height: 56px; border-radius: var(--r-lg); background: var(--s3); outline: 1.5px solid var(--g-focus); outline-offset: -1.5px; opacity: 0; pointer-events: none; transition: transform var(--dur) var(--ease-spring), opacity var(--dur-fast) var(--ease-out); }
-.watch-suggestions__bar.is-on { opacity: 1; }
-.watch-suggestion { position: relative; display: flex; align-items: center; gap: 12px; width: 100%; height: 56px; padding: 0 10px; border-radius: var(--r-lg); color: inherit; text-align: left; }
+/* What is being replaced dims until the library answers. */
+.results-page--results > :is(.results-lead, .results-downloads, .results-body) { transition: opacity var(--dur-fast) var(--ease-out); }
+.results-page--results[aria-busy="true"] > :is(.results-lead, .results-downloads, .results-body) { opacity: .5; transition-delay: .1s; }
+
+.results-filter { display: flex; gap: 10px; margin-bottom: 22px; }
+.results-filter__count { margin-left: 6px; color: var(--t3); font-weight: 500; font-variant-numeric: tabular-nums; }
+[aria-pressed="true"] > .explore-seg__label > .results-filter__count { color: inherit; opacity: .6; }
+@media (max-width: 599.98px) { .results-filter__count { display: none; } }
+
+/* The categories the words name: a strip of pills. */
+.watch-suggestions { position: relative; display: flex; gap: 8px; margin: -4px calc(-1 * var(--pad)) 14px; padding: 4px var(--pad); overflow-x: auto; scrollbar-width: none; scroll-padding-inline: var(--pad); }
+.watch-suggestions::-webkit-scrollbar { display: none; }
+.watch-suggestion { position: relative; display: flex; flex: none; align-items: center; gap: 10px; max-width: min(300px, 82vw); height: 52px; padding: 0 16px 0 7px; border-radius: 26px; background: var(--s2); color: inherit; text-align: left; }
 .watch-suggestion::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--rgba-overlay-sm); opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
 .watch-suggestion > * { position: relative; }
-.watch-suggestion__pic { flex: none; display: grid; place-items: center; width: 40px; height: 40px; }
-.watch-suggestion__tag { display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--r-md); background: var(--s3); color: var(--accent-hi); }
+.watch-suggestion__pic { flex: none; display: grid; place-items: center; width: 38px; height: 38px; }
+.watch-suggestion__tag { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: var(--s3); color: var(--accent-hi); }
 .watch-line { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .watch-face { position: relative; display: grid; place-items: center; flex: none; width: 40px; height: 40px; overflow: hidden; border-radius: 50%; background: var(--s4); color: var(--t3); font-size: calc(15rem / 17); transition: transform var(--dur) var(--ease-spring); }
 .watch-face__letters { font-size: .95em; font-weight: 600; color: var(--t2); }
 .watch-face > img:not([data-broken]) ~ :is(.watch-face__letters, .ico) { visibility: hidden; }
 .watch-face img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 20%; }
-.watch-suggestion .watch-mini { width: 30px; height: 44px; }
+.watch-suggestion .watch-face { width: 38px; height: 38px; }
 .watch-suggestion__text { display: flex; flex: 1; flex-direction: column; min-width: 0; line-height: 1.25; }
-.watch-suggestion__text b { overflow: hidden; font-size: calc(15rem / 17); font-weight: 500; color: var(--t2); text-overflow: ellipsis; white-space: nowrap; }
+.watch-suggestion__text b { overflow: hidden; font-size: calc(14rem / 17); font-weight: 500; color: var(--t2); text-overflow: ellipsis; white-space: nowrap; }
 .watch-suggestion__text em { font-style: normal; font-weight: 600; color: var(--t1); }
 .watch-suggestion__text small { overflow: hidden; font-size: calc(12rem / 17); color: var(--t3); text-overflow: ellipsis; white-space: nowrap; }
-.watch-suggestion > .watch-suggestion__go { font-size: calc(13rem / 17); color: var(--t2); opacity: 0; transform: translateX(-6px); transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur) var(--ease-spring); }
+.watch-suggestion.is-picked { outline: 2px solid var(--g-focus); outline-offset: -2px; }
 .watch-suggestion.is-picked .watch-face { transform: scale(1.07); }
-.watch-suggestion.is-picked > .watch-suggestion__go { opacity: 1; transform: none; }
 @media (hover: hover) {
   .watch-suggestion:hover::before { opacity: 1; }
   .watch-suggestion:hover .watch-face { transform: scale(1.07); }
-  .watch-suggestion:hover > .watch-suggestion__go { opacity: 1; transform: none; }
 }
-/* A sideways strip of categories and people; titles are in the results below. */
-@media (max-width: 899.98px) {
-  .results-page--results { grid-template-columns: minmax(0, 1fr); gap: 20px; }
-  .watch-suggestions { flex-direction: row; gap: 8px; margin: -4px calc(-1 * var(--pad)); padding: 4px var(--pad); overflow-x: auto; scrollbar-width: none; scroll-padding-inline: var(--pad); }
-  .watch-suggestions::-webkit-scrollbar { display: none; }
-  .watch-suggestion { flex: none; gap: 10px; width: auto; max-width: min(300px, 82vw); height: 52px; padding: 0 16px 0 7px; border-radius: 26px; background: var(--s2); }
-  /* Two stand on a phone's screen. */
-  .watch-suggestion--person { max-width: min(190px, 46vw); }
-  .watch-suggestion > .watch-suggestion__go,
-  .watch-suggestions__bar,
-  .watch-suggestion--title,
-  .results-side.is-titles-only { display: none; }
-  .results-page--results:has(> .is-titles-only) { gap: 0; }
-  .watch-suggestion__pic,
-  .watch-suggestion__tag,
-  .watch-suggestion .watch-face { width: 38px; height: 38px; }
-  .watch-suggestion__tag { border-radius: 50%; }
-  .watch-suggestion__text b { font-size: calc(14rem / 17); }
-  .watch-suggestion.is-picked { outline: 2px solid var(--g-focus); outline-offset: -2px; }
-}
-/* Found alone, the people are the results: large, above the line that no title matches. */
-.results-page--results.is-people { grid-template-columns: minmax(0, 1fr); gap: 20px; }
-.is-people > .results-side { max-width: 640px; }
-.is-people .watch-suggestions { flex-direction: column; gap: 4px; margin: 0 -10px; padding: 0; overflow: visible; }
-.is-people .watch-suggestion { width: 100%; max-width: none; height: auto; min-height: 56px; padding: 8px 10px; border-radius: var(--r-lg); background: none; }
-.is-people .watch-suggestion--person { gap: 18px; min-height: 108px; padding: 10px; }
-.is-people .watch-suggestion--person :is(.watch-suggestion__pic, .watch-face) { width: 88px; height: 88px; font-size: calc(30rem / 17); }
-.is-people .watch-suggestion--person b { font-size: calc(22rem / 17); font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
-.is-people .watch-suggestion--person small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; margin-top: 4px; font-size: calc(14rem / 17); line-height: 1.35; white-space: normal; color: var(--t2); }
-.is-people .watch-suggestion > .watch-suggestion__go { display: block; }
-.is-people .watch-suggestions__bar { display: none; }
-.is-people .watch-suggestion.is-picked { background: var(--s3); outline: 1.5px solid var(--g-focus); outline-offset: -1.5px; }
-.is-people .results-none { color: var(--t3); }
 
-.results-grid { align-content: start; }
-/* What is being replaced dims until the library answers. */
-.watch-grid.results-grid[aria-busy="true"] { opacity: .5; transition-delay: .1s; }
-.results-group__head { display: flex; grid-column: 1 / -1; align-items: baseline; gap: 10px; margin-bottom: -8px; }
-.results-group__head:not(:first-child) { margin-top: 18px; }
+/* ── The best match, and the people beside it ── */
+
+.results-lead { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-bottom: 30px; }
+.results-lead.has-people { grid-template-columns: minmax(0, 1fr) 372px; }
+.results-lead__panel { display: grid; min-width: 0; }
+.results-lead.is-alone > .results-lead__panel { display: none; }
+.results-top__skel { display: block; height: 236px; border-radius: 18px; }
+.results-top { position: relative; display: flex; align-items: center; gap: 26px; min-width: 0; min-height: 236px; padding: 18px 28px 18px 18px; overflow: hidden; border-radius: 18px; background: var(--s1); }
+/* The poster again, behind everything, under a shade that keeps small words readable over a white one. */
+.results-top__tint { position: absolute; top: -60px; left: -60px; width: calc(100% + 120px); height: calc(100% + 120px); object-fit: cover; object-position: 50% 40%; filter: blur(34px) saturate(1.2); opacity: .75; }
+.results-top__tint[data-broken] { display: none; }
+.results-top::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--hair); pointer-events: none; }
+.results-top:has(> .results-top__tint)::before { content: ""; position: absolute; inset: 0; z-index: 1; background: linear-gradient(90deg, color-mix(in srgb, var(--scrim) 62%, transparent), color-mix(in srgb, var(--scrim) 78%, transparent)); }
+.results-top > :is(.results-top__art, .results-top__words) { position: relative; z-index: 2; }
+.results-top__art { flex: none; width: 133px; border-radius: var(--r-md); box-shadow: var(--shadow-card); }
+.results-top__art > .watch-card__poster { border-radius: var(--r-md); }
+.results-top__words { flex: 1; min-width: 0; }
+.results-top__label { margin: 0; color: var(--t2); font-size: calc(13rem / 17); font-weight: 600; }
+.results-top__title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; margin: 2px 0 6px; overflow: hidden; overflow-wrap: anywhere; font: 700 calc(36rem / 17)/1.1 var(--font-display); letter-spacing: -.02em; }
+.results-top__title:focus { outline: none; }
+.results-top__facts { margin: 0; color: var(--t2); font-size: calc(14.5rem / 17); }
+.results-top__scores { font-size: calc(13.5rem / 17); }
+.results-top__scores > .watch-card__scores { height: auto; text-shadow: none; }
+.results-top__scores .watch-score > .ico { filter: none; }
+.results-top__actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+.results-top__go { min-height: 44px; }
+.results-top__go.skel { color: transparent; }
+.results-top__go.skel > * { visibility: hidden; }
+
+.results-people { min-width: 0; padding: 14px 10px; border-radius: 18px; background: var(--s1); }
+.results-people__title { margin: 0 10px 6px; color: var(--t2); font-size: calc(13rem / 17); font-weight: 600; }
+.results-person { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 64px; padding: 8px 10px; border-radius: var(--r-lg); color: inherit; text-align: left; }
+.results-person .watch-face { width: 46px; height: 46px; }
+.results-person__text { display: flex; flex-direction: column; min-width: 0; line-height: 1.35; }
+.results-person__text b { overflow: hidden; font-size: calc(15rem / 17); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.results-person__text small { overflow: hidden; color: var(--t3); font-size: calc(12.5rem / 17); text-overflow: ellipsis; white-space: nowrap; }
+@media (hover: hover) { .results-person:hover { background: var(--s3); } }
+/* Found alone, the people are the results. */
+.results-lead.is-alone { grid-template-columns: minmax(0, 1fr); margin-bottom: 20px; }
+
+/* ── The groups ── */
+
+.results-group { position: relative; }
+.results-group__head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 6px; }
 .results-group__title { font-size: calc(19rem / 17); font-weight: 600; line-height: 1.47; }
 .results-group__title:focus { outline: none; }
 .results-group__count { font-size: calc(13rem / 17); color: var(--t3); }
+/* 44px to press without making the line taller. */
+.results-group__all { position: relative; margin-left: auto; color: var(--accent-text); font-size: calc(14rem / 17); font-weight: 500; white-space: nowrap; }
+.results-group__all::after { content: ""; position: absolute; inset: -12px -6px; }
+.results-group__row { margin: 0 calc(-1 * var(--pad)) 16px; }
+.results-group__grid { margin: 6px 0 34px; }
+@media (min-width: 1280px) { .results-group__row { --watch-card-w: 157px; } }
+/* Three cards, whole. */
+@media (max-width: 599.98px) { .results-group__row { --watch-card-w: calc((100vw - 2 * var(--pad) - 2 * var(--watch-gap)) / 3); } }
+.results-grid { align-content: start; }
 .results-grid .watch-card--skel .skel--line { font-size: calc(12rem / 17); margin-block: calc((1lh - 10px) / 2); }
+.results-group > .results-fail { margin-bottom: 24px; }
+
+.results-ask { display: flex; align-items: center; gap: 9px; max-width: 100%; height: 44px; margin-top: 26px; padding: 0 18px 0 14px; border-radius: 22px; background: var(--s2); color: var(--t2); font-size: calc(14rem / 17); }
+.results-ask > .ico { flex: none; color: color-mix(in srgb, var(--purple) 55%, var(--t1)); }
+.results-ask > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (hover: hover) { .results-ask:hover { background: var(--s3); color: var(--t1); } }
+
+.results-page .watch-card__link.is-picked > .watch-card__poster { outline: 2px solid var(--g-focus); outline-offset: 2px; }
+.results-page :is(.results-top__go, .results-person, .results-ask, .results-group__all).is-picked { outline: 2px solid var(--g-focus); outline-offset: -2px; }
+
+@media (max-width: 899.98px) {
+  .results-lead,
+  .results-lead.has-people { grid-template-columns: minmax(0, 1fr); gap: 12px; margin-bottom: 24px; }
+  .results-top { gap: 14px; min-height: 0; padding: 12px; }
+  .results-top__skel { height: 180px; }
+  .results-top__art { width: 104px; }
+  .results-top__title { font-size: calc(23rem / 17); }
+  .results-top__facts { font-size: calc(13rem / 17); }
+  .results-top__actions { gap: 8px; margin-top: 10px; }
+  .results-top__actions > .btn { padding-inline: 16px; font-size: calc(14rem / 17); }
+  .results-people { padding: 4px; }
+  .results-lead:not(.is-alone) .results-people__title { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .results-person { min-height: 56px; }
+}
 
 /* Try again is a ghost button whose word starts its own padding in: pulled back by that padding, it lines up
    with the sentence when it wraps under it, and the column gap (only ever between items on one line) gives
    that back beside it. */
-.results-fail { display: flex; flex-wrap: wrap; grid-column: 1 / -1; align-items: center; gap: 0 26px; width: fit-content; max-width: 100%; padding: 2px 8px 2px 16px; border-radius: var(--r-lg); background: var(--rgba-danger-bg); color: var(--danger-text); font-size: calc(15rem / 17); line-height: 1.35; }
+.results-fail { display: flex; flex-wrap: wrap; align-items: center; gap: 0 26px; width: fit-content; max-width: 100%; padding: 2px 8px 2px 16px; border-radius: var(--r-lg); background: var(--rgba-danger-bg); color: var(--danger-text); font-size: calc(15rem / 17); line-height: 1.35; }
 .results-fail > span { min-width: 0; padding: 10px 0; }
 .results-fail > .watch-results__retry { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 0 -12px; padding: 0 12px; border-radius: var(--r-pill); color: var(--accent-hi); }
 .results-fail .ico { font-size: 14px; transition: transform var(--dur-slow) var(--ease-spring); }
 @media (hover: hover) { .results-fail > .watch-results__retry:hover .ico { transform: rotate(60deg); } }
 
 /* What is downloading, as wide as a line of it is read. */
-.results-dl { display: flex; grid-column: 1 / -1; align-items: center; gap: 14px; width: 100%; max-width: 640px; min-height: 72px; margin-inline: -8px; padding: 6px 8px; border-radius: var(--r-lg); color: inherit; transition: background-color var(--dur-fast) var(--ease-out); }
-.results-dl + .results-dl { margin-top: -16px; }
+.results-downloads { position: relative; display: flex; flex-direction: column; gap: 4px; }
+.results-downloads:not(:empty) { margin-bottom: 24px; }
+.results-dl { display: flex; align-items: center; gap: 14px; width: 100%; max-width: 640px; min-height: 72px; margin-inline: -8px; padding: 6px 8px; border-radius: var(--r-lg); color: inherit; transition: background-color var(--dur-fast) var(--ease-out); }
 .results-dl > .watch-mini { width: 40px; height: 60px; border-radius: var(--r-xs); }
 .results-dl__text { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
 .results-dl__text b { overflow: hidden; font-size: calc(15rem / 17); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
@@ -553,8 +594,9 @@ html.has-sheet { overflow: hidden; }
 .results-dl:active { background: var(--s3); }
 @media (hover: hover) { .results-dl:hover { background: var(--s3); } }
 
-.results-none { grid-column: 1 / -1; color: var(--t2); font-size: calc(15rem / 17); }
-.results-empty { display: flex; flex-direction: column; grid-column: 1 / -1; align-items: center; gap: 6px; padding: 56px 0 24px; text-align: center; }
+.results-none { color: var(--t2); font-size: calc(15rem / 17); }
+.results-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 56px 0 24px; text-align: center; }
+.results-empty > .btn { margin-top: 14px; }
 .results-empty__lens { width: 56px; height: 56px; margin-bottom: 10px; stroke-width: 1.3; color: var(--t3); }
 .results-empty .watch-results__line { font-size: 1rem; }
 .results-empty .watch-tries { justify-content: center; max-width: 520px; margin-top: 18px; }
@@ -562,7 +604,6 @@ html.has-sheet { overflow: hidden; }
 /* A quiet line, under the library results, when only the library is searched. */
 .results-hint {
   display: flex;
-  grid-column: 1 / -1;
   align-items: baseline;
   gap: 10px;
   max-width: 640px;
@@ -584,9 +625,6 @@ html.has-sheet { overflow: hidden; }
 
 @media (max-width: 599.98px) {
   .results-group__title { font-size: 1rem; }
-  .is-people .watch-suggestion--person { gap: 14px; min-height: 92px; }
-  .is-people .watch-suggestion--person :is(.watch-suggestion__pic, .watch-face) { width: 72px; height: 72px; font-size: calc(25rem / 17); }
-  .is-people .watch-suggestion--person b { font-size: calc(19rem / 17); }
   /* Three across on a phone. */
   .results-page .watch-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 10px; }
 }
@@ -640,17 +678,25 @@ html.has-sheet { overflow: hidden; }
   .watch-tile,
   .watch-try,
   .watch-face,
-  .watch-search__token > span { border: 1px solid ButtonText; }
+  .watch-search__token > span,
+  .watch-suggestion,
+  .results-top,
+  .results-people,
+  .results-ask { border: 1px solid ButtonText; }
+  .results-top__tint,
+  .results-top::before { display: none; }
+  .results-top .results-top__go.skel { border: 1px solid ButtonText; }
   .watch-tile::before { content: none; }
   .watch-option.is-picked { outline: 2px solid Highlight; outline-offset: -2px; }
-  .watch-suggestions__bar { display: none; }
   .watch-line { color: CanvasText; }
   .watch-tile > .watch-line,
   .watch-tile.is-picked > .watch-line { forced-color-adjust: auto; color: CanvasText; }
   /* Unseen, but there to press: it closes the sheet, where a press would reach the page under it. */
   .watch-page.is-sheet-on .watch-veil { background: transparent; }
   .results-fail { border: 1px solid CanvasText; }
-  .results-dl:focus-visible { outline-color: Highlight; }
+  .results-dl:focus-visible,
+  .results-page .watch-card__link.is-picked > .watch-card__poster,
+  .results-page :is(.results-top__go, .results-person, .results-ask, .results-group__all).is-picked { outline-color: Highlight; }
 }
 @media (hover: hover) and (forced-colors: active) {
   .watch-tile:hover > .watch-line { forced-color-adjust: auto; color: CanvasText; }
@@ -792,14 +838,3 @@ html.has-sheet { overflow: hidden; }
 .watch-sheet > .tn-box:not(:first-child, .is-gone),
 .watch-sheet > .results-fail:not(:first-child) { margin-top: 22px; }
 
-/* The last suggestion: ask the AI about what is typed. */
-.watch-suggestion--ai .watch-suggestion__tag { background: var(--rgba-purple-bg); color: color-mix(in srgb, var(--purple) 45%, var(--t1)); }
-.watch-suggestion--ai .watch-suggestion__text b { color: var(--t1); }
-.watch-suggestion__key { flex: none; padding: 2px 7px; border: 1px solid var(--hair-strong); border-radius: var(--r-xs); font: 500 calc(12rem / 17) var(--font-text); color: var(--t3); opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
-.watch-suggestion.is-picked > .watch-suggestion__key { opacity: 1; }
-@media (hover: hover) { .watch-suggestion:hover > .watch-suggestion__key { opacity: 1; } }
-@media (max-width: 899.98px), (hover: none) { .watch-suggestion__key { display: none; } }
-
-/* What a request with no title of its words can do. */
-.results-none--ai { display: flex; align-items: center; gap: 8px; margin-top: 6px; color: var(--purple-text); }
-.results-none--ai > .ico { flex: none; font-size: 13px; }
