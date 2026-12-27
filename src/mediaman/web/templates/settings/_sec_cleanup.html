@@ -12,13 +12,13 @@
 
 {% call c.setg_block("setg-cleanup", "Cleanup", "Makes room when a disk runs short. Kept titles always stay.") %}
 
-  {# The storage panel's figures, bar and swatches, painted by overview.js; until the disks are read
-     a key of about its length holds its room unseen. #}
-  {% set bare = storage_shape == 'bare' %}
-  <div class="set-now is-loading" id="set-now"{% if not engine_on %} data-downloads="off"{% endif %}>
-    <div class="space-bar__track set-now__bar skel" id="set-now-bar" aria-hidden="true"{% if bare %} hidden{% endif %}></div>
-    <p class="set-now__key" id="set-now-key"{% if bare %} hidden{% endif %}><span><i class="space-sw"></i>Stays <b>000 GB</b></span><span><i class="space-sw space-hatch"></i>Reclaimable <b>0.00 TB</b></span><span><i class="space-sw space-sw--free"></i>Free <b>000 GB</b></span></p>
-    <p id="set-now-words">Reading the disks…</p>
+  {# The disks, as on Overview (settings/disks.js draws them); what is served holds their room. #}
+  <div class="setg-card dsk is-loading" id="set-disks">
+    <div class="dsk-sum"><span>Reading the disks…</span></div>
+    {% if storage_shape != 'bare' %}
+    <div class="dsk-row"><div class="dsk-row__l"><span class="dsk-row__n">&nbsp;</span></div><div class="space-disk__bar skel" aria-hidden="true"></div><p class="dsk-row__w">&nbsp;</p></div>
+    <div class="dsk-foot"><span>&nbsp;</span></div>
+    {% endif %}
   </div>
 
   {# overview.js shows the rows and the words of each switch's position as the switches are turned. #}
@@ -68,5 +68,40 @@
     {% endcall %}
     </div>
   {% endcall %}
+
+  {# What mediaman may delete in, and the line that lets it delete in more. #}
+  {% set delete = (setup_state or {}).get('delete') %}
+  {% if delete %}
+    {% set paths = settings.get('disk_thresholds') %}
+    {% set folders = [] %}
+    {% if paths is mapping %}
+      {% for id in plex_libraries_selected or [] %}
+        {% set entry = paths.get(id|string) %}
+        {% if entry is mapping and entry.get('path') and entry.get('path') not in folders %}{% set _ = folders.append(entry.get('path')) %}{% endif %}
+      {% endfor %}
+    {% endif %}
+    {% if delete.state == 'ok' %}
+      {% set may = 'mediaman may delete in ' ~ (folders[:-1]|join(', ') ~ ' and ' ~ folders[-1] if folders|length > 1 else folders|join) ~ '.' if folders else 'mediaman may delete in your libraries’ folders.' %}
+    {% elif delete.state == 'cannot' %}
+      {% set may = 'A library’s folder is one mediaman may not delete from. Put its files in a folder of their own.' %}
+    {% elif delete.state == 'some' %}
+      {% set may = 'mediaman may not delete in every library’s folder yet.' %}
+    {% elif delete.line %}
+      {% set may = 'mediaman may not delete in your libraries’ folders yet.' %}
+    {% else %}
+      {% set may = 'Once a library has a folder, the line to add shows here.' %}
+    {% endif %}
+  <div class="setg-card perm-row"><div class="setg-card-bd">
+    {% call c.setg_row("Permission to delete", may|e) %}
+      {% if delete.line %}<button type="button" class="btn-test" data-perm-how aria-expanded="false" aria-controls="perm-how">Show how</button>{% endif %}
+    {% endcall %}
+    {% if delete.line %}
+    <div class="perm-how" id="perm-how" hidden>
+      <p>Where mediaman runs, add this line and restart it.</p>
+      <button type="button" class="fs-copy" data-copy="{{ delete.line }}" aria-label="Copy the line: {{ delete.line }}"><code>{{ delete.line }}</code><span class="fs-copy__st" aria-live="polite">Copy</span></button>
+    </div>
+    {% endif %}
+  </div></div>
+  {% endif %}
 
 {% endcall %}

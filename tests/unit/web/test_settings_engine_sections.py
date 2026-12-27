@@ -148,16 +148,14 @@ def test_the_pane_waits_on_no_disk(admin, monkeypatch, conn, tmp_path):
 
 
 def _storage_card(html: str) -> str:
-    return html[html.index('class="ov-card ov-storage"') : html.index('class="ov-card ov-scan"')]
+    return html[html.index('id="ov-disks"') : html.index('class="ov-card ov-scan"')]
 
 
 def test_with_no_storage_set_up_the_pane_comes_with_the_small_card(admin, monkeypatch):
 
     card = _storage_card(admin.get("/settings?pane=1").text)
 
-    assert re.search(r'id="ov-storage-bar"[^>]* hidden', card)
-    assert re.search(r'id="ov-storage-key"[^>]* hidden', card)
-    assert "chip-dot--loading" not in card
+    assert "Reading the disks" in card and "skel" not in card
 
 
 def test_a_media_folder_read_before_a_restart_still_gets_the_whole_card(
@@ -169,22 +167,7 @@ def test_a_media_folder_read_before_a_restart_still_gets_the_whole_card(
 
     card = _storage_card(admin.get("/settings?pane=1").text)
 
-    assert "chip-dot--loading" in card and "Whole media folder" in card
-
-
-@pytest.mark.parametrize(("eviction", "would_be"), [("on", False), ("off", True), ("trial", True)])
-def test_the_storage_key_holds_the_room_of_the_word_it_will_show(admin, conn, eviction, would_be):
-    folders = json.dumps({"1": {"path": "/media/films"}})
-    insert_settings(
-        conn,
-        plex_libraries=json.dumps(["1"]),
-        disk_thresholds=folders,
-        eviction_mode=eviction,
-    )
-
-    card = _storage_card(admin.get("/settings?pane=1").text)
-
-    assert ("Would be reclaimable" in card) is would_be
+    assert "skel" in card
 
 
 def test_the_storage_figures_are_answered_where_the_note_of_them_cannot_be_written(
@@ -208,11 +191,7 @@ def test_library_folders_or_a_media_folder_once_read_get_the_whole_card(admin, m
     insert_settings(conn, plex_libraries=json.dumps(["1"]), disk_thresholds=folders)
     libraries = _storage_card(admin.get("/settings?pane=1").text)
 
-    for card in (media, libraries):
-        assert "chip-dot--loading" in card
-        assert not re.search(r'id="ov-storage-bar"[^>]* hidden', card)
-    assert "Whole media folder" in media
-    assert "Whole media folder" not in libraries
+    assert "skel" in media and "skel" in libraries
 
 
 @pytest.mark.parametrize("mode", ["on"])

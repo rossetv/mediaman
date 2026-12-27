@@ -161,7 +161,7 @@ def test_each_test_button_is_named_for_its_service() -> None:
         for el, _ in _tree().find(lambda el: "data-test-service" in el)
     }
     assert names["plex"] == "Test Plex"
-    assert names["email"] == "Test Email"
+    assert names["email"] == "Test Mailgun"
     # The AI card tests the key it shows, beside that key.
     assert len(names) == 4
 

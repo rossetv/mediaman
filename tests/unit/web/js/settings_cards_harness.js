@@ -178,7 +178,7 @@ const scenarios = {
   // The overview's services, what the list would say of them, and its lines, after each service has
   // answered as `arg.tones` says, or as the page's own checks answer for the saved `arg.settings`.
   async overview(arg) {
-    const p = load(['overview.js', 'integrations.js']);
+    const p = load(['disks.js', 'overview.js', 'integrations.js']);
     const services = ['plex', 'email', 'ai', 'tmdb', 'omdb'];
     const grid = p.doc.body.appendChild(build(p.doc, ['div', { class: 'setg-pg' },
       ...lines(),

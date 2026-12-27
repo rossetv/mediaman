@@ -386,17 +386,28 @@ def test_cleanups_rows_say_the_decided_words() -> None:
     assert 'data-say-range="Enter 10 to 10,000 GB."' in _tag(html, "input", id="daily_limit_gb")
 
 
-@pytest.mark.parametrize("engine_on", [True, False])
-def test_cleanup_tells_its_strip_only_while_downloads_are_switched_off(
-    engine_on: bool,
-) -> None:
+def _permission(state: str, line: str | None) -> str:
     env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
-    html = env.get_template("settings/_sec_cleanup.html").render(settings={}, engine_on=engine_on)
+    html = env.get_template("settings/_sec_cleanup.html").render(
+        settings={"disk_thresholds": {"1": {"path": "/media/films"}, "2": {"path": "/media/tv"}}},
+        plex_libraries_selected=["1", "2"],
+        setup_state={"delete": {"state": state, "line": line}},
+    )
+    return html[html.index("Permission to delete") :]
 
-    assert ('data-downloads="off"' in html) is not engine_on
-    # The saved choices stay as they are, to apply once downloads are on.
-    switch = _tag(html, "span", **{"data-target": "evict_only_recoverable"})
-    assert "tog on" in switch and "aria-disabled" not in switch
+
+def test_cleanup_says_what_may_be_deleted_in_and_offers_no_line_where_none_is_needed() -> None:
+    card = _permission("ok", None)
+    assert "mediaman may delete in /media/films and /media/tv." in card
+    assert "Show how" not in card and "data-copy" not in card
+
+
+def test_cleanup_offers_the_line_to_add_folded_away_with_copy() -> None:
+    line = "MEDIAMAN_DELETE_ROOTS: /media/films:/media/tv"
+    card = _permission("none", line)
+    assert "Show how" in card
+    assert f'data-copy="{line}"' in card
+    assert 'id="perm-how" hidden' in card
 
 
 @pytest.mark.parametrize(
