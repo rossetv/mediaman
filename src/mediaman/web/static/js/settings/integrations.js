@@ -11,7 +11,8 @@
  *   - How each service last answered, sent with the page (#ov-status), and a test, one after
  *     another, of those whose answer is old, failed, or of settings a save has changed
  *   - Plex library sync button (#btn-sync-library), with the server's reason on failure
- *   - The line by the AI switch (#setg-ai-need): a key to save, or the one the provider in use refused
+ *   - The line in AI's first card (#setg-ai-need): a key to save, the one the provider in use refused,
+ *     or the monthly limit
  *   - The badge on each of those lines, counting its services whose check failed
  *   - The Email card's provider cards, and its fields and mark for the provider chosen in them
  *
@@ -268,7 +269,7 @@
   function drawWhy(service, tone, label, short) {
     var card = document.getElementById('intg-' + service);
     var body = card && card.querySelector('.intg-card-bd');
-    // The AI card says why under the key it is about.
+    // AI says why under the key it is about.
     if (!body || service === 'ai') return;
     var why = body.querySelector('.intg-why');
     var say = (tone === 'err' || tone === 'refused' || tone === 'warn') && label !== short;
@@ -470,7 +471,7 @@
     document.addEventListener('visibilitychange', look);
   }
 
-  /* ── The line by the AI switch ── */
+  /* ── What AI lacks, in its first card ── */
   var aiRefused = false;
   var ai = { hasKey: false, provider: 'openai' };
   /* How full the month's AI budget is as the page was drawn: 'near', 'over' or '' (it cannot change under the page). */
@@ -501,16 +502,16 @@
     if (!need) return; // The words stay while the line shuts.
     var text = line.querySelector('p');
     var link = document.createElement('a');
-    link.href = '#intg-ai';
-    link.textContent = need === 'key' ? name + ' key' : 'AI card';
+    link.href = need === 'budget' ? '#ai-spending' : '#intg-ai';
+    link.textContent = need === 'key' ? name + ' key' : need === 'budget' ? 'Spending' : 'Provider';
     text.textContent = '';
     if (need === 'budget') {
       text.append(aiBudget === 'over'
-        ? 'This month’s AI spending has reached its limit; new AI work is paused until ' + aiResumes + '. See the '
-        : 'This month’s AI spending is near its limit. See the ', link, '.');
+        ? 'This month’s AI spending has reached its limit; new AI work is paused until ' + aiResumes + '. See '
+        : 'This month’s AI spending is near its limit. See ', link, '.');
       return;
     }
-    text.append(need === 'refused' ? name + ' refused the key. Check it in the ' : 'Needs ' + (ai.provider === 'openai' ? 'an ' : 'a '), link, '.');
+    text.append(need === 'refused' ? name + ' refused the key. Check it under ' : 'Needs ' + (ai.provider === 'openai' ? 'an ' : 'a '), link, '.');
   }
 
   function startAiNeed() {

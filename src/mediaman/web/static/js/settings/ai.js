@@ -1,13 +1,14 @@
 /**
- * settings/ai.js — the AI card in Integrations.
+ * settings/ai.js — the AI section of Settings: its first card, the provider and the models.
  *
  * Responsibilities:
  *   - The provider chosen: its card, its key's field, and #ai_provider, which a save sends once the
  *     provider chosen has a key saved or typed (the server refuses a switch to one with none)
- *   - Each provider's state on its card, the provider in use on the card's header
+ *   - Each provider's state on its card
+ *   - The first card: who answers and whether it works, by the saved settings and their check; its links
+ *     step to the provider or to Spending
  *   - The key's button (Save key, Remove key, Test) and the line under it; Test asks the provider of the key shown
  *   - Each job's model and thinking effort, with an estimate of a month's cost, and the chooser of them
- *   - The fold of the limits and extras, and the line that sums it up
  *
  * Cross-module dependencies:
  *   MM.api, MM.inertPage (modal-a11y.js), window.UIFeedback
@@ -213,7 +214,7 @@
     if (sb()) sb().markDirty();
   }
 
-  /* ── The provider cards and the header ── */
+  /* ── The provider cards ── */
   function stateOf(p) {
     if (!hasKey(p)) return { text: 'Needs a key', cls: 'is-off' };
     if (refused[p]) return { text: 'Key refused', cls: 'is-err' };
@@ -223,12 +224,80 @@
 
   function drawProviders() {
     MM.settings.providers.draw(root.querySelector('.ai2-provs'), shown, stateOf);
-    var chip = $('ai-using');
-    if (chip) {
-      var using = inUse();
-      chip.hidden = !using;
-      chip.textContent = using ? NAMES[using] : '';
+  }
+
+  /* ── The first card: who answers, and whether it works ── */
+  function savedNumber(id) {
+    var n = parseInt(savedValue(id), 10);
+    return isNaN(n) ? USE[id] : n;
+  }
+
+  function does(p) {
+    var picks = savedValue('suggestions_enabled') !== 'false';
+    var search = savedNumber('ai_questions_per_day') > 0 && savedNumber('ai_everyone_per_day') > 0;
+    if (picks && search) return NAMES[p] + ' makes the picks and answers in search';
+    if (picks) return NAMES[p] + ' makes the picks';
+    return search ? NAMES[p] + ' answers in search' : 'AI is switched off';
+  }
+
+  /* The lead word and its tone, the mark's, the title, and the words under it, which the line of what
+     the switch lacks (integrations.js) takes the place of while it has something to say. */
+  function standing() {
+    var p = savedProvider();
+    var cannot = NAMES[p] + ' can’t answer';
+    var need = $('setg-ai-need');
+    var budget = need ? need.getAttribute('data-budget') : '';
+    if (!hasKey(p)) return ['Not set up', '', 'is-none', 'AI is waiting for a key', ['Paste a key under ', toProvider(), ' to turn the AI on.']];
+    if (refused[p]) return ['Key refused', 'is-bad', 'is-bad', cannot, []];
+    if (conn === 'err') return ['Not answering', 'is-bad', 'is-bad', cannot, [(failed[p] || NAMES[p] + ' did not answer.')]];
+    if (conn === 'warn') return ['Rate limited', 'is-care', 'is-care', does(p), [failed[p] || '']];
+    if (budget === 'over') return ['Monthly limit reached', 'is-care', 'is-care', 'New AI work is paused', []];
+    if (budget === 'near') return ['Near its monthly limit', 'is-care', 'is-care', does(p), []];
+    if (conn !== 'ok') return ['Checking…', '', 'is-wait', does(p), ['Your key is saved.']];
+    return ['Working', 'is-ok', '', does(p), ['Your key is saved, and ' + NAMES[p] + ' answers.']];
+  }
+
+  function toProvider() {
+    var a = document.createElement('a');
+    a.href = '#intg-ai';
+    a.textContent = 'Provider';
+    return a;
+  }
+
+  function drawNow() {
+    var card = $('ai-now');
+    if (!card) return;
+    var s = standing();
+    function part(name) { return card.querySelector('[data-now="' + name + '"]'); }
+    var lead = part('lead');
+    var mark = part('mark');
+    var say = part('say');
+    lead.textContent = s[0];
+    lead.className = 'dlg-lead' + (s[1] ? ' ' + s[1] : '');
+    mark.className = 'dlg-mk ans-mark' + (s[2] ? ' ' + s[2] : '');
+    part('tick').hidden = !!s[2];
+    part('bang').hidden = s[2] !== 'is-care' && s[2] !== 'is-bad';
+    part('title').textContent = s[3];
+    say.textContent = '';
+    s[4].forEach(function (x) { say.append(x); });
+  }
+
+  /* A link of the section to its provider or its spending: the section is shown, so only its body moves. */
+  function stepTo(e) {
+    if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    var a = e.target.closest && e.target.closest('a[href="#intg-ai"], a[href="#ai-spending"]');
+    var to = a && $(a.getAttribute('href').slice(1));
+    if (!to) return;
+    e.preventDefault();
+    var body = to.closest('.stx__body');
+    if (body) {
+      body.scrollTo({
+        top: body.scrollTop + to.getBoundingClientRect().top - body.getBoundingClientRect().top - 12,
+        behavior: reduced() ? 'auto' : 'smooth',
+      });
     }
+    var field = to.id === 'intg-ai' ? root.querySelector('.ai2-prov[aria-checked="true"]') : $('ai_monthly_budget');
+    if (field) field.focus({ preventScroll: true });
   }
 
   /* ── The key of each provider: its button and the line under it ── */
@@ -337,7 +406,7 @@
   }
 
   function drawRows(animate) {
-    root.querySelectorAll('.ai2-row[data-job]').forEach(function (r) {
+    document.querySelectorAll('.ai2-row[data-job]').forEach(function (r) {
       var job = r.getAttribute('data-job');
       var j = jobOf(shown, job);
       var v = r.querySelector('[data-v]');
@@ -355,32 +424,6 @@
         [v, mo].forEach(function (n) { n.classList.remove('is-new'); void n.offsetWidth; n.classList.add('is-new'); });
       }
     });
-  }
-
-  /* ── The limits and extras ── */
-  function drawMore() {
-    var sum = $('ai2-more-sum');
-    if (!sum) return;
-    sum.textContent = (($('ai_questions_per_day') || {}).value || '0') +
-      ' questions a person · ' + (($('ai_everyone_per_day') || {}).value || '0') + ' calls a day';
-  }
-
-  var foldTimer = null;
-  function fold(open) {
-    var btn = $('ai2-more-btn');
-    var more = $('ai2-more');
-    if (!btn || !more || (btn.getAttribute('aria-expanded') === 'true') === open) return;
-    btn.setAttribute('aria-expanded', String(open));
-    clearTimeout(foldTimer);
-    if (open) {
-      more.classList.remove('is-gone');
-      void more.offsetHeight;
-      more.classList.remove('is-shut');
-      return;
-    }
-    more.classList.add('is-shut');
-    if (reduced()) { more.classList.add('is-gone'); return; }
-    foldTimer = setTimeout(function () { more.classList.add('is-gone'); }, 260);
   }
 
   /* ── The key's button: Save key saves everything, as the bar's Save does; Test asks the provider ── */
@@ -618,7 +661,7 @@
     drawProviders();
     PROVIDERS.forEach(drawKey);
     drawRows(false);
-    drawMore();
+    drawNow();
   }
 
   function init() {
@@ -645,16 +688,12 @@
       var btn = root.querySelector('[data-key-of="' + p + '"] [data-ai-key-btn]');
       btn.addEventListener('click', onKeyButton);
     });
-    root.querySelectorAll('.ai2-row[data-job]').forEach(function (r) {
+    document.querySelectorAll('.ai2-row[data-job]').forEach(function (r) {
       r.addEventListener('click', function () { open(r.getAttribute('data-job'), r); });
     });
-    var more = $('ai2-more-btn');
-    if (more) more.addEventListener('click', function () { fold(more.getAttribute('aria-expanded') !== 'true'); });
-    ['ai_questions_per_day', 'ai_everyone_per_day'].forEach(function (id) {
-      var n = $(id);
-      if (n) n.addEventListener('input', drawMore);
-    });
-    // The estimate follows the numbers of the AI features card.
+    var section = $('setg-ai');
+    if (section) section.addEventListener('click', stepTo);
+    // The estimate follows the section's numbers.
     ['input', 'change'].forEach(function (type) {
       document.addEventListener(type, function (e) {
         var id = e.target && e.target.id;
@@ -690,7 +729,7 @@
         if (tone === 'refused' && window.UIFeedback) window.UIFeedback.error(NAMES[p] + ' refused that key.');
         fresh = '';
       }
-      if (root) { drawProviders(); if (p) drawKey(p); }
+      if (root) { drawProviders(); if (p) drawKey(p); drawNow(); }
     },
 
     saved: function (keys) {
@@ -726,7 +765,6 @@
     showField: function (field) {
       if (MM.settings.aiOptions) MM.settings.aiOptions.showField(field);
       if (!root || !field || !root.contains(field)) return;
-      if (field.closest('#ai2-more')) fold(true);
       var box = field.closest('[data-key-of]');
       if (box) choose(box.getAttribute('data-key-of'));
     },

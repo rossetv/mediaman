@@ -1,4 +1,4 @@
-"""The AI card in Settings: what the server renders, and settings/ai.js run over it under node."""
+"""AI in Settings: what the server renders, and settings/ai.js run over it under node."""
 
 from __future__ import annotations
 
@@ -19,13 +19,13 @@ _VOID = {"input", "br", "img", "use", "path", "meta", "link", "hr"}
 
 
 def _card(settings: dict, **context) -> str:
-    html = _ENV.get_template("settings/_ai_card.html").render(settings=settings, **context)
-    start = html.index('<div class="intg-card is-collapsed" id="intg-ai">')
-    return html[start:]
+    return _ENV.get_template("settings/_sec_ai.html").render(
+        settings=settings, timezones=[], **context
+    )
 
 
 class _Spec(HTMLParser):
-    """The AI card's markup as [tag, attrs, ...children] arrays, for the fake DOM."""
+    """The section's markup as [tag, attrs, ...children] arrays, for the fake DOM."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -63,7 +63,7 @@ OPENAI_IN_USE = {"openai_api_key": "****", "ai_provider": "openai"}
 
 def test_choosing_a_provider_with_no_key_keeps_the_one_saved_until_a_key_is_typed() -> None:
     out = _run("switching", OPENAI_IN_USE)
-    assert out["first"]["provider"] == "openai" and out["first"]["chip"] == "OpenAI"
+    assert out["first"]["provider"] == "openai"
     chosen = out["chosen"]
     assert chosen["provider"] == "openai" and chosen["dirty"] == 0
     assert chosen["anthropic"]["shown"] and not chosen["openai"]["shown"]
@@ -140,32 +140,28 @@ def test_search_as_usual_is_priced_for_the_active_people_and_at_most_for_everyon
     assert out["row"].startswith("under 1¢ a month, at most $")
 
 
-def test_the_card_offers_no_shared_picks_and_no_web_search() -> None:
-    env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
-    html = env.get_template("settings/_ai_card.html").render(settings={})
-    ai = html.split('id="intg-ai"')[1].split('id="intg-tmdb"')[0]
-    assert 'id="intg-ai' in html and "ai2-more" in ai
+def test_ai_offers_no_shared_picks_and_no_web_search() -> None:
+    html = _card({})
     for gone in (
         "btn-refresh-picks",
         "Shared picks",
         "openai_web_search_enabled",
         "new and popular",
     ):
-        assert gone not in ai
+        assert gone not in html
 
 
 def test_the_ai_switch_and_its_numbers_speak_only_of_each_persons_own_picks() -> None:
-    general = _ENV.get_template("settings/_sec_ai.html").render(
-        settings={}, timezones=[], ai_people=2, ai_picks_people=2
-    )
+    html = _card({}, ai_people=2, ai_picks_people=2)
+    picks = html[html.index(">Picks</h3>") : html.index(">Search</h3>")]
     for gone in ("for everyone", "New and popular", "new and popular", "both kinds"):
-        assert gone not in general
-    assert "each person their own picks" in general
+        assert gone not in picks
+    assert "each person their own picks" in picks
 
 
 def test_with_no_key_the_card_asks_for_one_and_names_no_provider_in_use() -> None:
     out = _run("none", {})
-    assert out["provider"] == "openai" and out["chip"] == ""
+    assert out["provider"] == "openai"
     assert out["openai"]["note"].startswith("Paste a key to turn the AI on.")
     assert (out["openai"]["button"], out["openai"]["off"]) == ("Save key", True)
 
@@ -216,10 +212,11 @@ def _usage(html: str) -> str:
 def test_the_month_s_use_is_one_line_naming_each_provider_dearest_first() -> None:
     one = {"openai": {"calls": 14, "cost_usd": 0.4}}
     both = {"openai": {"calls": 5, "cost_usd": 0.12}, "anthropic": {"calls": 9, "cost_usd": 0.96}}
-    assert _usage(_card({}, ai_usage=one)) == "This month · 14 calls · about $0.40, all on OpenAI"
-    assert _usage(_card({}, ai_usage=both)) == (
-        "This month · 14 calls · about $1.08 (Claude $0.96, OpenAI $0.12)"
-    )
+    assert _usage(_card({}, ai_usage=one)) == "· 14 calls"
+    assert "about $0.40 this month" in _card({}, ai_usage=one)
+    assert _usage(_card({}, ai_usage=both)) == "· 14 calls (Claude $0.96, OpenAI $0.12)"
+    other = _card({"ai_provider": "anthropic"}, ai_usage=one)
+    assert _usage(other) == "· 14 calls, all on OpenAI"
     assert _usage(_card({})) == ""
 
 
@@ -227,14 +224,17 @@ def test_with_a_cap_the_month_s_spend_is_said_once_by_the_budget_line() -> None:
     cap = {"ai_monthly_budget": 200}
     one = {"openai": {"calls": 14, "cost_usd": 12.3}}
     html = _card(cap, ai_usage=one, ai_spent=12.3)
-    assert _usage(html) == "This month · 14 calls, all on OpenAI"
+    assert _usage(html) == "· 14 calls"
+    assert "about $12" not in html
     assert "$12 of $200 this month" in html
     both = {"openai": {"calls": 5, "cost_usd": 0.12}, "anthropic": {"calls": 9, "cost_usd": 0.96}}
     assert "$1.08" not in _usage(_card(cap, ai_usage=both, ai_spent=1.08))
 
 
 def _budget(html: str) -> str:
-    line = re.search(r'<div class="(ai2-budget[^"]*)" id="ai2-budget">(.*?)</p>', html, re.S)
+    line = re.search(
+        r'<div class="ai-spent (ai2-budget[^"]*)" id="ai2-budget">(.*?)</p>', html, re.S
+    )
     if not line:
         return ""
     return line.group(1) + "|" + re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", line.group(2))).strip()
@@ -246,11 +246,86 @@ def test_the_month_s_spend_shows_against_the_budget_and_warns_from_80_percent() 
         "ai2-budget|$12 of $200 this month"
     )
     near = _budget(_card(cap, ai_spent=170, ai_budget_warns=True, ai_resumes="1 January"))
-    assert near.startswith("ai2-budget is-near|$170 of $200 this month. Close to the limit")
+    assert near == "ai2-budget is-near|$170 of $200 this month"
     over = _budget(_card(cap, ai_spent=210, ai_budget_warns=True, ai_resumes="1 January"))
-    assert over.startswith("ai2-budget is-over|$210 of $200 this month.")
-    assert over.endswith("New AI work is paused until 1 January.")
+    assert over == "ai2-budget is-over|$210 of $200 this month"
 
 
 def test_no_budget_shows_no_bar() -> None:
     assert _budget(_card({"ai_monthly_budget": 0}, ai_spent=900)) == ""
+
+
+def _now(html: str) -> tuple[str, str]:
+    """The first card's lead words and title."""
+    lead = re.search(r'data-now="lead">(.*?)</span>', html).group(1)
+    return lead, re.search(r'data-now="title">(.*?)</h3>', html).group(1)
+
+
+def test_the_first_card_is_served_saying_who_answers_and_how_it_stands() -> None:
+    near = {"ai_budget_warns": True, "ai_spent": 9, "ai_resumes": "1 January"}
+    capped = {"ai_monthly_budget": 10, "ai_provider": "anthropic"}
+    assert _now(_card({}, ai_key_state="no_key")) == ("Not set up", "AI is waiting for a key")
+    assert _now(_card(capped, ai_key_state="refused", ai_provider_name="Claude"))[0] == (
+        "Key refused"
+    )
+    assert _now(_card(capped, ai_provider_name="Claude", **near)) == (
+        "Near its monthly limit",
+        "Claude makes the picks and answers in search",
+    )
+    assert _now(_card(capped, **{**near, "ai_spent": 12})) == (
+        "Monthly limit reached",
+        "New AI work is paused",
+    )
+    off = _card({"suggestions_enabled": "false"}, ai_key_state="ok")
+    assert _now(off) == ("Checking…", "OpenAI answers in search")
+
+
+def test_the_provider_comes_first_only_with_no_key_or_one_refused() -> None:
+    def first(state: str) -> bool:
+        html = _card({}, ai_key_state=state)
+        return html.index('id="intg-ai"') < html.index('id="aio"')
+
+    assert [first(s) for s in ("no_key", "refused", "ok")] == [True, True, False]
+
+
+def test_every_ai_setting_is_there_once_holding_its_stored_value() -> None:
+    stored = {
+        "suggestions_enabled": "false",
+        "ai_picks_every_days": "3",
+        "ai_picks_per_person": "18",
+        "ai_people_per_scan": "12",
+        "ai_history_titles": "60",
+        "ai_refresh_every_days": "9",
+        "ai_refreshes_per_day": "4",
+        "ai_questions_per_day": "7",
+        "ai_everyone_per_day": "250",
+        "ai_answer_titles": "30",
+        "ai_phrases": "0",
+        "ai_monthly_budget": 35,
+        "ai_provider": "anthropic",
+        "openai_model": "gpt-6.2-sol",
+        "openai_search_model": "gpt-6.2-sol",
+        "anthropic_model": "claude-opus-5-5",
+        "anthropic_search_model": "claude-opus-5-5",
+        "ai_picks_effort": "high",
+        "ai_search_effort": "high",
+        "anthropic_picks_effort": "high",
+        "anthropic_search_effort": "high",
+    }
+    html = _card(stored)
+    for key, value in stored.items():
+        tags = re.findall(rf'<input [^>]*id="{key}"[^>]*>', html)
+        assert len(tags) == 1, key
+        assert f'value="{value}"' in tags[0], key
+
+
+def test_the_first_card_follows_the_check_of_the_key() -> None:
+    out = _run("now", OPENAI_IN_USE)
+    assert out["waiting"] == ["Checking…", "OpenAI makes the picks and answers in search"]
+    assert out["ok"][0] == "Working"
+    assert out["down"] == ["Not answering", "OpenAI can’t answer"]
+    assert out["refused"] == ["Key refused", "OpenAI can’t answer"]
+
+
+def test_a_link_of_the_first_card_steps_to_the_field_it_names() -> None:
+    assert _run("linked", OPENAI_IN_USE) == {"spending": "ai_monthly_budget", "prevented": True}

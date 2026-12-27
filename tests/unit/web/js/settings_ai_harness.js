@@ -1,6 +1,6 @@
-// Runs settings/ai.js over the AI card as the server renders it (given on stdin as
+// Runs settings/ai.js over the AI section as the server renders it (given on stdin as
 // [tag, attrs, ...children] arrays) against the fake DOM, and prints one scenario's outcome
-// as JSON. Usage: node settings_ai_harness.js <scenario> < card.json
+// as JSON. Usage: node settings_ai_harness.js <scenario> < section.json
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -63,7 +63,7 @@ function load(spec) {
     return out;
   };
   const provider = (p) => doc.querySelector('.ai2-prov[data-prov="' + p + '"]');
-  return { doc, $, type, key, rows, provider, savebar, ai: ctx.MM.settings.ai, chip: () => ($('ai-using').hidden ? '' : $('ai-using').textContent) };
+  return { doc, $, type, key, rows, provider, savebar, ai: ctx.MM.settings.ai };
 }
 
 const scenarios = {
@@ -132,7 +132,7 @@ const scenarios = {
   // OpenAI answers with its saved key; Claude is chosen with none, then given one, then not.
   switching(spec) {
     const p = load(spec);
-    const first = { provider: p.$('ai_provider').value, openai: p.key('openai'), chip: p.chip(), rows: p.rows() };
+    const first = { provider: p.$('ai_provider').value, openai: p.key('openai'), rows: p.rows() };
     click(p.doc, p.provider('anthropic'));
     const chosen = { provider: p.$('ai_provider').value, anthropic: p.key('anthropic'), openai: p.key('openai'), dirty: p.savebar.dirty, rows: p.rows() };
     p.type('anthropic_api_key', 'sk-ant-typed');
@@ -145,7 +145,7 @@ const scenarios = {
   // No key is saved for either.
   none(spec) {
     const p = load(spec);
-    return { provider: p.$('ai_provider').value, openai: p.key('openai'), chip: p.chip() };
+    return { provider: p.$('ai_provider').value, openai: p.key('openai') };
   },
   // The check of the provider in use fails, then passes: the reason is said under its key.
   checked(spec) {
@@ -154,6 +154,26 @@ const scenarios = {
     const failed = { note: p.key('openai').note, state: p.provider('openai').getAttribute('aria-label') };
     p.ai.conn('ok', 'Connected');
     return { failed, passed: p.key('openai').note };
+  },
+  // The first card as the check of the saved key answers.
+  now(spec) {
+    const p = load(spec);
+    const read = () => ['lead', 'title'].map((n) => p.doc.querySelector('[data-now="' + n + '"]').textContent);
+    const waiting = read();
+    p.ai.conn('ok', 'Connected');
+    const ok = read();
+    p.ai.conn('err', 'OpenAI did not answer in time.');
+    const down = read();
+    p.ai.conn('refused', 'Key refused');
+    return { waiting, ok, down, refused: read() };
+  },
+  // A link to Spending, as integrations.js writes it, takes the person to the limit.
+  linked(spec) {
+    const p = load(spec);
+    const a = p.doc.querySelector('[data-now="say"]').appendChild(build(p.doc, ['a', { href: '#ai-spending' }, 'Spending']));
+    let prevented = false;
+    click(p.doc, a, { button: 0, preventDefault() { prevented = true; this.defaultPrevented = true; } });
+    return { spending: p.doc.activeElement.id, prevented };
   },
   // The saved key is pressed to be tested, and typing over it makes the button save instead.
   keyButton(spec) {

@@ -1,4 +1,4 @@
-"""The line by the AI switch in Settings: what the switch still needs from OpenAI."""
+"""The line in AI's first card: what AI still needs from its provider."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from tests.helpers.templates import with_app_globals
 
 HARNESS = Path(__file__).parent / "js" / "settings_ai_need_harness.js"
 NEEDS = "Needs an OpenAI key."
-REFUSED = "OpenAI refused the key. Check it in the AI card."
+REFUSED = "OpenAI refused the key. Check it under Provider."
 
 
 @pytest.fixture
@@ -43,7 +43,7 @@ def _line(client) -> tuple[bool, str, list[str]]:
     return "is-open" in tag.group(0), words, re.findall(r'href="([^"]+)"', body)
 
 
-def test_the_switch_on_with_no_key_says_it_needs_one_and_links_to_the_card(client) -> None:
+def test_the_switch_on_with_no_key_says_it_needs_one_and_links_to_the_provider(client) -> None:
     assert _line(client) == (True, NEEDS, ["#intg-ai"])
 
 
@@ -118,7 +118,7 @@ def test_the_line_names_claude_when_claude_is_the_provider(client, conn) -> None
     assert _line(client) == (True, "Needs a Claude key.", ["#intg-ai"])
 
 
-NEAR = "This month’s AI spending is near its limit. See the AI card."
+NEAR = "This month’s AI spending is near its limit. See Spending."
 OVER = "This month’s AI spending has reached its limit; new AI work is paused until"
 
 
@@ -138,7 +138,7 @@ def test_a_month_over_the_cap_says_new_ai_work_is_paused_not_that_it_is_near(cli
         (month,),
     )
     conn.commit()
-    assert _line(client)[1] == NEAR
+    assert _line(client)[1:] == (NEAR, ["#ai-spending"])
     conn.execute("UPDATE ai_usage SET cost_usd = 100")
     conn.commit()
     assert _line(client)[1].startswith(OVER)

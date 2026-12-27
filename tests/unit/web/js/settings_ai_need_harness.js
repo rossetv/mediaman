@@ -9,7 +9,7 @@ const { makeDocument, build, click, settle } = require('./fake_dom');
 const FILE = path.resolve(__dirname, '../../../../src/mediaman/web/static/js/settings/integrations.js');
 
 const NEEDS = ['p', {}, 'Needs an ', ['a', { href: '#intg-ai' }, 'OpenAI key'], '.'];
-const REFUSED = ['p', {}, 'OpenAI refused the key. Check it in the ', ['a', { href: '#intg-ai' }, 'AI card'], '.'];
+const REFUSED = ['p', {}, 'OpenAI refused the key. Check it under ', ['a', { href: '#intg-ai' }, 'Provider'], '.'];
 
 // The page as served: *need* is what the server found the switch lacks ('', 'key' or 'refused').
 async function load({ key = '', on = true, need = 'key', budget = '' } = {}) {

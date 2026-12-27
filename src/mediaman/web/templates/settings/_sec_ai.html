@@ -1,16 +1,17 @@
-{# AI — the switch and the picks’ and search’s numbers, then the card of the provider that answers. #}
+{# AI — whether it works and what it costs, then the picks, search, spending, the provider and what
+   it gets. With no key, or one refused, the provider comes right after the first card. #}
 {% import "_components.html" as c %}
 
-{# One number of the AI features card: its words, and a stepper − value + with its unit in words,
-   held to the range the server takes; settings/ai_options.js steps it and offers its default back. #}
-{% macro ai_option(key, label, sub, one, many, off="") -%}
-  {% set default, low, high = ai_options[key] %}
+{# One number: its words, and a stepper − value + with its unit in words, held to the range the server
+   takes; settings/ai_options.js steps it, and offers its default back where it has a Reset. #}
+{% macro ai_option(key, label, sub, one, many, off="", range=none, reset=true) -%}
+  {% set default, low, high = range or ai_options[key] %}
   {% set n = settings.get(key, default) | int %}
   <div class="setg-row aio-row">
     <div class="aio-words">
       <div class="aio-t">
         <label class="setg-row-lbl" for="{{ key }}">{{ label }}</label>
-        <button type="button" class="aio-reset" data-aio-reset="{{ key }}" aria-label="Reset {{ label | lower }} to {{ default }}"{% if n == default %} hidden{% endif %}>Reset to {{ default }}</button>
+        {% if reset %}<button type="button" class="aio-reset" data-aio-reset="{{ key }}" aria-label="Reset {{ label | lower }} to {{ default }}"{% if n == default %} hidden{% endif %}>Reset to {{ default }}</button>{% endif %}
       </div>
       <p class="setg-row-sub" id="{{ key }}-sub">{{ sub }}</p>
     </div>
@@ -26,72 +27,119 @@
   </div>
 {%- endmacro %}
 
-{% call c.setg_block("setg-ai", "AI", "Picks for each person, and answers in search.") %}
-  {% call c.setg_card(title="AI features", sub="AI recommendations in the weekly email and on Watch, and answers in search.") %}
-    {% set sugg_on = settings.get('suggestions_enabled', True) not in (False, 'false', 'False', 0, '0') %}
-    {% set ai_name = ai_provider_name or 'OpenAI' %}
-    {# Hand-made rather than setg_row: the fold comes after the switch, so on a phone the switch stays by its words. #}
-    <div class="setg-row">
-      <div>
-        <div class="setg-row-lbl">AI recommendations</div>
-        <div class="setg-row-sub"><p id="setg-ai-sub">{{ ai_name }} makes each person their own picks, from what they watch and what they told mediaman, using your key. It never gets an account name. Turning this off stops the picks, but people can still ask in search.</p></div>
-      </div>
-      <div>
-        <span class="tog {% if sugg_on %}on{% endif %}" role="switch" tabindex="0" aria-label="AI recommendations" aria-describedby="setg-ai-sub"
-              data-toggle data-target="suggestions_enabled"
-              aria-checked="{{ 'true' if sugg_on else 'false' }}"></span>
-        <input type="hidden" id="suggestions_enabled" value="{{ 'true' if sugg_on else 'false' }}">
-      </div>
-      {% set ai_need = 'refused' if ai_key_state == 'refused' else ('key' if sugg_on and ai_key_state == 'no_key' else ('budget' if ai_budget_warns else '')) %}
-      {# Kept for the script, which redraws the line as the switch flips and the settings are saved. #}
-      {% set ai_budget = '' if not ai_budget_warns else ('over' if (settings.ai_monthly_budget or 0) and (ai_spent or 0) >= settings.ai_monthly_budget else 'near') %}
-      <div class="setg-row-sub ai-need{% if ai_need %} is-open{% endif %}" id="setg-ai-need" data-need="{{ ai_need }}" data-budget="{{ ai_budget }}" data-resumes="{{ ai_resumes }}">
-        <div><p role="status">
-          {%- if ai_need == 'refused' %}{{ ai_name }} refused the key. Check it in the <a href="#intg-ai">AI card</a>.
-          {%- elif ai_need == 'budget' and ai_budget == 'over' %}This month’s AI spending has reached its limit; new AI work is paused until {{ ai_resumes }}. See the <a href="#intg-ai">AI card</a>.
-          {%- elif ai_need == 'budget' %}This month’s AI spending is near its limit. See the <a href="#intg-ai">AI card</a>.
-          {%- elif ai_need %}Needs {{ 'an' if ai_name == 'OpenAI' else 'a' }} <a href="#intg-ai">{{ ai_name }} key</a>.{% endif -%}
-        </p></div>
-      </div>
-      <details class="setg-row-sub fold-more" id="setg-ai-more">
-        <summary id="setg-ai-more-toggle">What {{ ai_name }} gets {{ c.icon("i-chevron-down") }}</summary>
-        <div>
-          <p class="fold-more-head">Always:</p>
-          <ul class="fold-more-list">
-            <li>The titles each person played or marked as watched. That includes plays in Plex’s own apps once they link their Plex account.</li>
-            <li>Their recent picks.</li>
-            <li>The titles {{ ai_name }} suggested before, with their year, description and reason, for it to choose from.</li>
-            <li>For each person’s picks, which of the titles they played led to each one it suggested.</li>
-            <li>The Plex server owner’s stars in Plex, once they link their Plex account. No one else’s stars.</li>
-            <li>When someone asks in search, their question. When what they type reads as a request, it is sent once they pause typing, unless their Ask AI as I type is off.</li>
-            <li>When they ask for titles like one, its title and year, so it can find more like it.</li>
-            <li>When they narrow an answer, their choice and the titles it already gave.</li>
-          </ul>
-          <p class="fold-more-head">Only for people with Use my history on, in their Profile:</p>
-          <ul class="fold-more-list">
-            <li>For picks, their searches, ratings and requests, and how their plays went: finished, watched again or stopped part way.</li>
-            <li>For questions in search, and the daily phrases to try there, their searches, plays, and the titles they liked and disliked.</li>
-          </ul>
-          <p class="fold-more-head">Never:</p>
-          <ul class="fold-more-list">
-            <li>An account name.</li>
-          </ul>
-        </div>
-      </details>
-    </div>
+{% macro money(n) %}{% if n < 0.005 %}under 1¢{% elif n < 10 %}${{ "%.2f" | format(n) }}{% else %}${{ n | round | int }}{% endif %}{% endmacro %}
 
-    {% set every_days = [1, 3, 7] %}
-    {% set every = settings.get('ai_picks_every_days', 1) | int %}
-    {% if every not in every_days %}{% set every = 1 %}{% endif %}
-    <div class="aio" id="aio" data-people="{{ ai_people or 1 }}" data-active-people="{{ ai_active_people or 0 }}" data-picks-people="{{ ai_picks_people or 0 }}">
-      <div class="aio-fold{% if not sugg_on %} is-shut is-gone{% endif %}" id="aio-picks"{% if not sugg_on %} inert{% endif %}><div>
-        <div class="aio-hd">
-          <h4 class="aio-lbl">Picks</h4>
-          <p class="aio-when" id="aio-when">{{ c.icon("i-clock-rotate-left") }}<span>
-            {%- if every == 7 %}New picks are made once a week for each person.
-            {%- else %}New picks are made {{ 'each day' if every == 1 else 'every 3 days' }} for anyone whose watching changed, and at least once a week.{% endif -%}
-          </span></p>
+{# A job's model and thinking; settings/ai.js writes what they are and cost, and opens the chooser. #}
+{% macro model_row(job, use) -%}
+  <div class="ai2">
+    <div class="ai2-list">
+      <button type="button" class="ai2-row" data-job="{{ job }}" aria-haspopup="dialog">
+        <span class="ai2-row-k">Model</span>
+        <span class="ai2-row-u">{{ use }}</span>
+        <span class="ai2-row-v" data-v></span>
+        <span class="ai2-row-m" data-m></span>
+        {{ c.icon("i-chevron-right", "ai2-row-c") }}
+      </button>
+    </div>
+  </div>
+{%- endmacro %}
+
+{% set names = {"openai": "OpenAI", "anthropic": "Claude"} %}
+{% set chosen = settings.get("ai_provider") or "openai" %}
+{% set ai_name = ai_provider_name or names.get(chosen, "OpenAI") %}
+{% set sugg_on = settings.get('suggestions_enabled', True) not in (False, 'false', 'False', 0, '0') %}
+{% set questions = settings.get('ai_questions_per_day', 20) | int %}
+{% set everyone = settings.get('ai_everyone_per_day', 100) | int %}
+{% set search_on = questions > 0 and everyone > 0 %}
+{% set cap = settings.ai_monthly_budget or 0 %}
+{% set ai_need = 'refused' if ai_key_state == 'refused' else ('key' if sugg_on and ai_key_state == 'no_key' else ('budget' if ai_budget_warns else '')) %}
+{# Kept for the script, which redraws the line as the switch flips and the settings are saved. #}
+{% set ai_budget = '' if not ai_budget_warns else ('over' if cap and (ai_spent or 0) >= cap else 'near') %}
+{% set provider_first = ai_key_state in ('refused', 'no_key') %}
+
+{# The first card as served; settings/ai.js redraws it as the check of the key answers. #}
+{% set does = ai_name ~ (" makes the picks and answers in search" if sugg_on and search_on
+    else " makes the picks" if sugg_on else " answers in search") if sugg_on or search_on else "AI is switched off" %}
+{% if ai_key_state == 'refused' %}{% set now = ("Key refused", "is-bad", "is-bad", ai_name ~ " can’t answer", "") %}
+{% elif ai_key_state == 'no_key' %}{% set now = ("Not set up", "", "is-none", "AI is waiting for a key", "key") %}
+{% elif ai_budget == 'over' %}{% set now = ("Monthly limit reached", "is-care", "is-care", "New AI work is paused", "") %}
+{% elif ai_budget == 'near' %}{% set now = ("Near its monthly limit", "is-care", "is-care", does, "") %}
+{% else %}{% set now = ("Checking…", "", "is-wait", does, "saved") %}{% endif %}
+{% set lead, lead_tone, mark_tone, title, say = now %}
+
+{% call c.setg_block("setg-ai", "AI", "Picks for each person, and answers in search.") %}
+<div class="dlg">
+
+  <div class="dlg-now ai-now" id="ai-now">
+    <div class="dlg-now__in">
+      <div class="dlg-now__top">
+        <div class="dlg-route" aria-hidden="true">
+          <span class="dlg-mk ans-mark {{ mark_tone }}" data-now="mark">{{ c.icon("i-sparkles") }}
+            <i data-now="tick"{% if mark_tone %} hidden{% endif %}>{{ c.icon("i-check") }}</i>
+            <i data-now="bang"{% if mark_tone not in ('is-care', 'is-bad') %} hidden{% endif %}><b>!</b></i>
+          </span>
         </div>
+        <div class="dlg-now__txt">
+          <span class="dlg-lead {{ lead_tone }}" data-now="lead">{{ lead }}</span>
+          <h3 class="dlg-now__t" data-now="title">{{ title }}</h3>
+          <div class="setg-row-sub ai-need{% if ai_need %} is-open{% endif %}" id="setg-ai-need" data-need="{{ ai_need }}" data-budget="{{ ai_budget }}" data-resumes="{{ ai_resumes }}">
+            <div><p role="status">
+              {%- if ai_need == 'refused' %}{{ ai_name }} refused the key. Check it under <a href="#intg-ai">Provider</a>.
+              {%- elif ai_need == 'budget' and ai_budget == 'over' %}This month’s AI spending has reached its limit; new AI work is paused until {{ ai_resumes }}. See <a href="#ai-spending">Spending</a>.
+              {%- elif ai_need == 'budget' %}This month’s AI spending is near its limit. See <a href="#ai-spending">Spending</a>.
+              {%- elif ai_need %}Needs {{ 'an' if ai_name == 'OpenAI' else 'a' }} <a href="#intg-ai">{{ ai_name }} key</a>.{% endif -%}
+            </p></div>
+          </div>
+          <p class="ai-say" data-now="say">
+            {%- if say == 'key' %}Paste a key under <a href="#intg-ai">Provider</a> to turn the AI on.
+            {%- elif say == 'saved' %}Your key is saved.{% endif -%}
+          </p>
+          {# This month's calls and their estimated cost, of each provider called in it. #}
+          {% set used = ai_usage or {} %}
+          {% if cap or used %}
+            {% set calls = used.values() | sum(attribute="calls") %}
+            {% set cost = used.values() | sum(attribute="cost_usd") %}
+            {% set share = (ai_spent or 0) / cap if cap else 0 %}
+            <div class="ai-spent{% if cap %} ai2-budget{% if share >= 1 %} is-over{% elif ai_budget_warns %} is-near{% endif %}{% endif %}"{% if cap %} id="ai2-budget"{% endif %}>
+              {% if cap %}<p>{{ money(ai_spent or 0) }} of {{ money(cap) }} this month</p>
+              {%- else %}<p>{{ "" if cost < 0.005 else "about " }}{{ money(cost) }} this month</p>{% endif %}
+              {% if used %}<p class="ai2-usage" id="ai2-usage">· {{ calls | int }} {{ "call" if calls == 1 else "calls" }}
+                {%- if used | length > 1 %} ({% for p, u in used.items() | sort(attribute="1.cost_usd", reverse=true) %}{{ ", " if not loop.first }}{{ names.get(p, p) }} {{ money(u.cost_usd) }}{% endfor %})
+                {%- elif chosen not in used %}, all on {{ names.get(used | first, used | first) }}{% endif %}</p>{% endif %}
+              {% if cap %}
+              <div class="ai2-budget-bar" role="progressbar" aria-label="Spent of the monthly AI budget" aria-valuemin="0" aria-valuemax="100"
+                   aria-valuenow="{{ [100, (share * 100) | round | int] | min }}"><i style="width: {{ [100, share * 100] | min }}%"></i></div>
+              {% endif %}
+            </div>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  {% if provider_first %}{% include "settings/_ai_card.html" %}{% endif %}
+
+  {% set every_days = [1, 3, 7] %}
+  {% set every = settings.get('ai_picks_every_days', 1) | int %}
+  {% if every not in every_days %}{% set every = 1 %}{% endif %}
+  <div class="aio" id="aio" data-people="{{ ai_people or 1 }}" data-active-people="{{ ai_active_people or 0 }}" data-picks-people="{{ ai_picks_people or 0 }}">
+
+    <h3 class="yo-group__head">Picks</h3>
+    <div class="setg-card ai-card"><div class="setg-card-bd">
+      {# Hand-made rather than setg_row: on a phone the switch stays by its words. #}
+      <div class="setg-row">
+        <div>
+          <div class="setg-row-lbl">AI recommendations</div>
+          <div class="setg-row-sub"><p id="setg-ai-sub">{{ ai_name }} makes each person their own picks, from what they watch and what they told mediaman, using your key. It never gets an account name. Turning this off stops the picks, but people can still ask in search.</p></div>
+        </div>
+        <div>
+          <span class="tog {% if sugg_on %}on{% endif %}" role="switch" tabindex="0" aria-label="AI recommendations" aria-describedby="setg-ai-sub"
+                data-toggle data-target="suggestions_enabled"
+                aria-checked="{{ 'true' if sugg_on else 'false' }}"></span>
+          <input type="hidden" id="suggestions_enabled" value="{{ 'true' if sugg_on else 'false' }}">
+        </div>
+      </div>
+      <div class="aio-fold{% if not sugg_on %} is-shut is-gone{% endif %}" id="aio-picks"{% if not sugg_on %} inert{% endif %}><div>
         <div class="setg-row aio-row">
           <div class="aio-words">
             <div class="aio-t"><span class="setg-row-lbl" id="ai_picks_every_days-lbl">New picks</span></div>
@@ -107,32 +155,99 @@
             <input type="hidden" id="ai_picks_every_days" value="{{ every }}" data-default="1">
           </div>
         </div>
-      </div></div>
-      {# Every number in one fold, always served shut: a save refused for a number in it opens it. The picks' are hidden while AI recommendations is off. #}
-      <details class="fold-more aio-more" id="aio-more">
-        <summary id="aio-more-toggle"><span data-shut-label="More settings" data-open-label="Fewer settings">More settings</span> {{ c.icon("i-chevron-down") }}</summary>
-        <div>
-          <div class="aio-fold{% if not sugg_on %} is-shut is-gone{% endif %}" id="aio-picks-more"{% if not sugg_on %} inert{% endif %}><div>
-            <div class="aio-hd"><h4 class="aio-lbl">Picks and refreshes</h4></div>
+        {{ model_row("picks", "For the picks") }}
+        {# Served shut, as search's fold is: a save refused for a number in it opens it. #}
+        <details class="fold-more aio-more" id="aio-more">
+          <summary id="aio-more-toggle">More for picks {{ c.icon("i-chevron-down") }}</summary>
+          <div>
             {{ ai_option("ai_picks_per_person", "Picks for each person", "Added to each person’s picks each time. Watch keeps about the newest 40; the weekly email shows up to 20.", "pick", "picks") }}
             {{ ai_option("ai_people_per_scan", "People each time", "Up to this many get new picks a day, longest waiting first. A run starts no one new after about 20 minutes; the rest get theirs the next day.", "person", "people") }}
             {{ ai_option("ai_history_titles", "Watch history sent", "Each person’s most recent titles, for their picks. More can sharpen them, and costs a little more.", "title", "titles") }}
             {{ ai_option("ai_refresh_every_days", "Wait between refreshes", "After someone asks for new picks, how long until they can ask again.", "day", "days") }}
             {{ ai_option("ai_refreshes_per_day", "Refreshes a day", "Asks for new picks, everyone together. 0 turns asking off.", "a day", "a day", "Off") }}
-          </div></div>
-          <div class="aio-grp">
-            <div class="aio-hd"><h4 class="aio-lbl">Search</h4></div>
-            {{ ai_option("ai_answer_titles", "Titles in an answer", "The most a question in search can bring back.", "title", "titles") }}
-            {{ ai_option("ai_phrases", "Suggested phrases", "Ideas to try, made once a day for each person with Use my history on. 0 turns them off.", "phrase", "phrases", "Off") }}
           </div>
+        </details>
+      </div></div>
+    </div></div>
+
+    <h3 class="yo-group__head">Search</h3>
+    <div class="setg-card ai-card"><div class="setg-card-bd">
+      {{ ai_option("ai_questions_per_day", "Questions a person can ask each day", "0 turns the AI in search off for everyone.", "a day", "a day", "Off", range=(20, 0, 200), reset=false) }}
+      {{ model_row("search", "For answers and suggested phrases") }}
+      <details class="fold-more aio-more" id="aio-more-search">
+        <summary>More for search {{ c.icon("i-chevron-down") }}</summary>
+        <div>
+          {{ ai_option("ai_everyone_per_day", "Calls for everyone each day", "Questions and suggested phrases, all people together. Starts again at midnight UTC.", "call", "calls", "Off", range=(100, 0, 500), reset=false) }}
+          {{ ai_option("ai_answer_titles", "Titles in an answer", "The most a question in search can bring back.", "title", "titles") }}
+          {{ ai_option("ai_phrases", "Suggested phrases", "Ideas to try, made once a day for each person with Use my history on. 0 turns them off.", "phrase", "phrases", "Off") }}
         </div>
       </details>
-      <p class="aio-cost"><span id="aio-cost" aria-live="polite"></span> <a href="#intg-ai">Models and limits</a></p>
-    </div>
-  {% endcall %}
+    </div></div>
 
-  <div class="svc-one">
-    {% include "settings/_ai_card.html" %}
+    <h3 class="yo-group__head" id="ai-spending">Spending</h3>
+    <div class="setg-card"><div class="setg-card-bd">
+      {% call c.setg_row("Monthly limit", "New AI work pauses for the rest of the month once the estimate reaches this. 0 means no limit.") %}
+        <div class="thresh-field">
+          <span class="unit">$</span>
+          <input class="inp inp--num" type="number" id="ai_monthly_budget" aria-label="Monthly AI limit in dollars"
+                 value="{{ settings.ai_monthly_budget }}" min="0" max="100000" step="1" inputmode="numeric">
+        </div>
+      {% endcall %}
+      <div class="setg-row aio-cost"><div id="aio-cost" aria-live="polite"></div></div>
+    </div></div>
   </div>
 
+  {% if not provider_first %}{% include "settings/_ai_card.html" %}{% endif %}
+
+  <div class="setg-card ai-card ai-gets"><div class="setg-card-bd">
+    <details class="fold-more" id="setg-ai-more">
+      <summary id="setg-ai-more-toggle">What {{ ai_name }} gets {{ c.icon("i-chevron-down") }}</summary>
+      <div class="setg-row-sub">
+        <p class="fold-more-head">Always:</p>
+        <ul class="fold-more-list">
+          <li>The titles each person played or marked as watched. That includes plays in Plex’s own apps once they link their Plex account.</li>
+          <li>Their recent picks.</li>
+          <li>The titles {{ ai_name }} suggested before, with their year, description and reason, for it to choose from.</li>
+          <li>For each person’s picks, which of the titles they played led to each one it suggested.</li>
+          <li>The Plex server owner’s stars in Plex, once they link their Plex account. No one else’s stars.</li>
+          <li>When someone asks in search, their question. When what they type reads as a request, it is sent once they pause typing, unless their Ask AI as I type is off.</li>
+          <li>When they ask for titles like one, its title and year, so it can find more like it.</li>
+          <li>When they narrow an answer, their choice and the titles it already gave.</li>
+        </ul>
+        <p class="fold-more-head">Only for people with Use my history on, in their Profile:</p>
+        <ul class="fold-more-list">
+          <li>For picks, their searches, ratings and requests, and how their plays went: finished, watched again or stopped part way.</li>
+          <li>For questions in search, and the daily phrases to try there, their searches, plays, and the titles they liked and disliked.</li>
+        </ul>
+        <p class="fold-more-head">Never:</p>
+        <ul class="fold-more-list">
+          <li>An account name.</li>
+        </ul>
+      </div>
+    </details>
+  </div></div>
+
+  {# Each provider's model and effort of each job, which the rows' chooser writes. A model no longer
+     offered is the default, as it is when the AI is called. An OpenAI search model saved empty is the picks one. #}
+  {% set fields = {
+    "openai": {"picks": ("openai_model", "ai_picks_effort"), "search": ("openai_search_model", "ai_search_effort")},
+    "anthropic": {"picks": ("anthropic_model", "anthropic_picks_effort"), "search": ("anthropic_search_model", "anthropic_search_effort")},
+  } %}
+  {% for p in ["openai", "anthropic"] %}
+    {% set offered = ai_models[p].models | map(attribute="id") | list %}
+    {% set picked = namespace(model="") %}
+    {% for job, label in [("picks", "recommendations"), ("search", "search")] %}
+      {% set model_key, effort_key = fields[p][job] %}
+      {% set saved = settings.get(model_key) %}
+      {% set model = picked.model if job == "search" and saved == "" else saved if saved in offered else ai_models[p].defaults[job].model %}
+      {% set picked.model = model %}
+      <input type="hidden" id="{{ model_key }}" aria-label="{{ names[p] }} model for {{ label }}"
+             value="{{ model }}">
+      <input type="hidden" id="{{ effort_key }}" aria-label="{{ names[p] }} thinking for {{ label }}"
+             value="{{ settings.get(effort_key) or ai_models[p].defaults[job].effort }}">
+    {% endfor %}
+  {% endfor %}
+  <script type="application/json" id="ai2-data">{{ {"models": ai_models, "refused": ai_key_refused or {}} | tojson }}</script>
+
+</div>
 {% endcall %}
