@@ -358,7 +358,8 @@ const scenarios = {
         click(p.doc, p.doc.querySelector('#watch-search-ai'));
         await settle();
       }
-      return { early, own, asked: asks(), titles: p.doc.querySelectorAll('.results-grid .watch-card__title').map((n) => n.textContent) };
+      // As the page reads: the best match, then the cards.
+      return { early, own, asked: asks(), titles: p.doc.querySelectorAll('.results-top__title, .results-grid .watch-card__title').map((n) => n.textContent) };
     };
     const whole = [film(2, 'Glass Orchard: Part Three', 2027, false), film(3, 'Glass Orchard', 2021, false)];
     const subtitled = [film(4, 'Glass Orchard: The Long Frost', 2021, false)];

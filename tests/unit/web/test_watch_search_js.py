@@ -134,10 +134,11 @@ def test_what_a_misspelt_title_may_have_meant_is_offered_as_a_guess_to_press() -
 
 def test_without_tmdb_the_hint_links_for_admins_and_never_says_tmdb_to_viewers() -> None:
     out = _run("notConfigured")
-    assert out["admin"]["calls"] == 1
+    # The one other question is the best match's preview.
+    assert out["admin"]["calls"] == 2
     assert out["admin"]["href"] == "/settings#setg-integrations"
     assert "Connect TMDB" in out["admin"]["text"]
-    assert out["viewer"]["calls"] == 1
+    assert out["viewer"]["calls"] == 2
     assert out["viewer"]["href"] is None
     assert "tmdb" not in out["viewer"]["text"].lower()
     assert out["empty"]["admin"]["line"] == "No matches for “zzqx”"
@@ -151,8 +152,11 @@ def test_without_tmdb_the_hint_links_for_admins_and_never_says_tmdb_to_viewers()
 
 def test_a_title_of_one_letter_is_searched_for_outside_the_library_too() -> None:
     out = _run("short")
-    assert out["urls"] == ["/api/watch/search?q=M", "/api/watch/search/tmdb?q=M"]
-    assert out["titles"] == ["M"]
+    assert [u for u in out["urls"] if "/search" in u] == [
+        "/api/watch/search?q=M",
+        "/api/watch/search/tmdb?q=M",
+    ]
+    assert (out["best"], out["titles"]) == ("M", ["Zeta Front"])
 
 
 def test_clearing_returns_to_browse_keeps_focus_and_drops_q_from_the_address() -> None:
@@ -269,7 +273,9 @@ def test_a_new_search_while_the_last_results_leave_ends_in_one_clean_view() -> N
     assert out["midway"] is False
     assert out["chained"] == {
         "heads": ["More in your library"],
-        "titles": ["Harrow"],
+        # Named in full, it is the best match; the other stays a card.
+        "best": "Harrow",
+        "titles": ["Zeta Front"],
         "line": None,
         **clean,
     }
@@ -607,8 +613,8 @@ def test_a_persons_page_lists_what_the_library_holds_first_under_its_own_heading
     assert [t.split("Movie")[0] for t in out["second"]] == [
         "T3",
         "Not in your library2 titles",
-        "T4Waiting its turn",
-        "T5Waiting its turn",
+        "Waiting its turnT4",
+        "Waiting its turnT5",
     ]
 
 
@@ -722,7 +728,7 @@ def test_a_persons_title_is_listed_once_and_a_page_of_repeats_leads_on_to_the_ne
         "T2",
     ]
     # Held, but found after the rest had begun: no heading, and its badge says so.
-    assert [t.split("Movie")[0] for t in out["cards"]] == ["T3", "T4Ready"]
+    assert [t.split("Movie")[0] for t in out["cards"]] == ["T3", "ReadyT4"]
     assert (out["next"], out["calls"]) == (4, 4)
     assert out["last"] == [0, None]
 
@@ -1721,7 +1727,8 @@ def test_what_is_downloading_leads_the_results_from_what_the_page_knows_already(
     salt = ["Salt", "Waiting its turn", None, "/?dl=1"]
     # Shown as it is typed, before anything is asked, and nothing is asked for it.
     assert out["typed"] == [gate]
-    assert out["calls"] == [0, 4]
+    # The two searches, and then the best match's preview.
+    assert out["calls"] == [0, 5]
     assert out["asked"] == ["/api/watch/search?q=orchard", "/api/watch/search/tmdb?q=orchard"]
     # The title is there once, not again among those to download.
     assert out["heads"] == ["Downloading", "More in your library"]
@@ -2278,10 +2285,14 @@ def test_the_best_match_stands_over_the_answer_and_the_loose_matches_in_page_and
     shown = [c for c in out["column"] if not c.endswith(":hidden")]
     order = ["results-lead", "ask", "ordinary", "results-body"]
     assert [c for c in shown if c in order] == order
+    # The best match's buttons, the ways to narrow the answer, its picks, then the loose matches.
     assert out["keys"] == [
         "btn:null",
         "btn:movie-5",
+        "chip:Funnier",
+        "chip:Newer",
+        "chip:null",
         "watch-card__link:movie-1",
         "watch-card__link:tmdb-movie-2",
-        "chip:Funnier",
+        "watch-card__link:movie-8",
     ]

@@ -229,6 +229,8 @@ function load(data, opened = '', at = null, categories = { tmdb_configured: true
     },
     titles(sel) { return doc.querySelectorAll(sel).map((c) => c.querySelector('.watch-card__title').textContent); },
     heads: () => doc.querySelectorAll('.results-group__title').map((h) => h.textContent),
+    // Without those kept off the screen: skeletons stand with no heading over them.
+    shownHeads: () => doc.querySelectorAll('.results-group__head').filter((h) => !h.hidden).map((h) => h.querySelector('.results-group__title').textContent),
     suggested: () => doc.querySelectorAll('.watch-suggestion').map((n) => n.querySelector('.watch-suggestion__text').children.map((c) => c.textContent).join(' | ')),
     line: () => { const n = doc.querySelector('.watch-results__line'); return n && n.textContent; },
   };
@@ -637,7 +639,7 @@ const scenarios = {
     p.calls.filter((c) => c.url.includes('/tmdb'))[0].reject(new Error('502'));
     await settle();
     const none = p.doc.querySelector('.results-none');
-    const body = p.doc.querySelector('.results-body').children;
+    const body = p.doc.querySelector('.results-body').children.filter((n) => !n.classList.contains('results-ghosts'));
     return {
       waiting: waiting === null,
       status: p.status.textContent,
@@ -720,7 +722,7 @@ const scenarios = {
       return p;
     };
     const view = (p) => ({
-      heads: p.heads(), titles: p.titles('.watch-card'), skeleton: p.doc.querySelectorAll('.watch-card--skel').length, pages: p.doc.querySelectorAll('.results-page').length,
+      best: (p.doc.querySelector('.results-top__title') || {}).textContent, heads: p.heads(), titles: p.titles('.watch-card'), skeleton: p.doc.querySelectorAll('.watch-card--skel').length, pages: p.doc.querySelectorAll('.results-page').length,
       leaving: p.doc.querySelectorAll('.results-ghosts').reduce((n, g) => n + g.children.length, 0), line: p.line(),
     });
     const out = {};
@@ -797,7 +799,7 @@ const scenarios = {
     await p.search('M');
     await p.answer('/api/watch/search?', { items: [TOP] });
     await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [{ ...TM, title: 'M' }] });
-    return { urls: p.calls.map((c) => c.url), titles: p.titles('.watch-card') };
+    return { urls: p.calls.map((c) => c.url), best: p.doc.querySelector('.results-top__title').textContent, titles: p.titles('.watch-card') };
   },
 
   // Clearing goes back to the rows, keeps focus in the field and takes ?q= off the address.
@@ -953,7 +955,7 @@ const scenarios = {
   async stateBadges() {
     const p = load(ADMIN);
     await p.search('orchard');
-    await p.answer('/api/watch/search?', { items: [] });
+    await p.answer('/api/watch/search?', { items: [TOP] });
     await p.answer('/api/watch/search/tmdb', {
       tmdb_configured: true,
       items: [
@@ -1140,9 +1142,11 @@ const scenarios = {
       const p = await ready(ADMIN, 'mara', null, undefined, { width: 390 });
       p.wait(1000);
       await settle();
-      const head = p.doc.querySelector('[data-results-head="tmdb"]');
-      let measured = 0;
-      head.getBoundingClientRect = () => (measured++ ? { top: 420, bottom: 440, left: 0, right: 200, width: 200, height: 20 } : { top: 641, bottom: 661, left: 0, right: 200, width: 200, height: 20 });
+      const group = p.doc.querySelector('.results-group--tmdb');
+      group.getBoundingClientRect = () => {
+        const top = p.doc.querySelector('.results-group--lib') ? 641 : 420;
+        return { top, bottom: top + 20, left: 0, right: 200, width: 200, height: 20 };
+      };
       const slides = [];
       withMotion(p);
       Node.prototype.animate = function (frames) {
@@ -1150,7 +1154,7 @@ const scenarios = {
         return { playState: 'running', cancel() {} };
       };
       await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
-      return slides.includes(head);
+      return slides.includes(group);
     };
     try {
       return { opened: await slid(true)() };
@@ -1172,17 +1176,17 @@ const scenarios = {
         p.wait(200);
         await settle();
         finish();
-        const seen = [[p.heads(), skeletons() > 0]];
+        const seen = [[p.shownHeads(), skeletons() > 0]];
         const answer = {
           tmdb: () => p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM, TM_TOO] }),
           lib: () => p.answer('/api/watch/search?', { items: [] }),
         };
         await answer[first]();
         finish();
-        seen.push([p.heads(), skeletons() > 0]);
+        seen.push([p.shownHeads(), skeletons() > 0]);
         await answer[first === 'tmdb' ? 'lib' : 'tmdb']();
         finish();
-        seen.push([p.heads(), skeletons() > 0]);
+        seen.push([p.shownHeads(), skeletons() > 0]);
         out[first] = seen;
       } finally {
         delete Node.prototype.animate;
@@ -1210,10 +1214,10 @@ const scenarios = {
         };
         await answer[first]();
         finish();
-        const seen = [[p.heads(), skeletons() > 0]];
+        const seen = [[p.shownHeads(), skeletons() > 0]];
         await answer[first === 'tmdb' ? 'lib' : 'tmdb']();
         finish();
-        seen.push([p.heads(), skeletons() > 0, p.doc.querySelectorAll('.watch-card--skel').length]);
+        seen.push([p.shownHeads(), skeletons() > 0, p.doc.querySelectorAll('.watch-card--skel').length]);
         out[first] = seen;
       } finally {
         delete Node.prototype.animate;
@@ -1501,12 +1505,14 @@ const scenarios = {
 
   // A heading whose card arrives with TMDB's answer stands where it is: it does not glide while the card appears in place.
   async headingStaysWithItsArrivingCard() {
-    const p = await ready(ADMIN, '', null, undefined, { width: 390 });
+    const item = (key, title) => ({ key, title, kind: 'movie', state: 'queued', percent: 0, ref: null, href: '/downloads', poster_url: '' });
+    let tell = null;
+    const strip = { items: [item('a', 'Mara Rises')] };
+    const p = await ready(ADMIN, '', null, undefined, { width: 390, downloading: { last: () => strip, subscribe(fn) { tell = fn; } } });
     await p.search('mara');
-    await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
-    p.wait(300);
-    await settle();
-    const head = p.doc.querySelector('[data-results-head="tmdb"]');
+    await p.answer('/api/watch/search?', { items: [] });
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
+    const head = p.doc.querySelector('.results-downloads .results-group__head');
     let measured = 0;
     head.getBoundingClientRect = () => (measured++ ? { top: 420, bottom: 440, left: 0, right: 200, width: 200, height: 20 } : { top: 438, bottom: 458, left: 0, right: 200, width: 200, height: 20 });
     const slides = [];
@@ -1516,7 +1522,8 @@ const scenarios = {
       return { playState: 'running', cancel() {} };
     };
     try {
-      await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM], people: [] });
+      strip.items = [item('b', 'Mara Falls'), ...strip.items];
+      tell();
       return { measured: measured > 0, slid: slides.includes(head) };
     } finally {
       delete Node.prototype.animate;
@@ -2042,7 +2049,7 @@ const scenarios = {
     const out = { typed: look(), calls: p.calls.length };
     await p.search('orchard');
     out.asked = p.calls.map((c) => c.url);
-    await p.answer('/api/watch/search?', { items: [LIB] });
+    await p.answer('/api/watch/search?', { items: [TOP, LIB] });
     await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM] });
     out.heads = p.heads();
     out.status = p.status.textContent;
@@ -2552,7 +2559,7 @@ const scenarios = {
     await who.search('mara');
     await answerBoth(who, [MARA]);
     await fail(who);
-    out.person = [text(who), who.suggested().length];
+    out.person = [text(who), who.doc.querySelectorAll('.results-person').length];
     // One letter names no category.
     const one = load(ADMIN, '', null, null);
     await fail(one);
@@ -4200,7 +4207,7 @@ scenarios.order = async () => {
     return { top, bottom: top + 20, left: 0, right: 20, width: 20, height: 20 };
   };
   const keys = [];
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 8; i++) {
     p.key('ArrowDown');
     const on = p.doc.querySelector('.is-picked');
     keys.push(on ? on.className.split(' ')[0] + ':' + (on.getAttribute('data-title-ref') || on.getAttribute('data-chip')) : null);
