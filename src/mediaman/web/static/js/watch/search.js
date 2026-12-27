@@ -2379,7 +2379,7 @@
       var who = filter === 'all' ? peopleFor(q, c) : [];
       live.pills.hidden = !pills.length;
       glide(live.pills, pills);
-      var alone = !lead &&!libs.length && !outs.length && !(model && model.loading);
+      var alone = !!who.length && !lead && !libs.length && !outs.length && !(model && model.loading);
       renderPeople(who, alone);
       live.lead.hidden = live.top.getAttribute('data-lead') === '' && !who.length;
       live.lead.classList.toggle('has-people', !!who.length && !alone);
