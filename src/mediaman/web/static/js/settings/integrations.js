@@ -313,6 +313,8 @@
   var pressed = {};
 
   function serviceName(btn) {
+    // The Email card is headed by the saved provider, which may not be the one tested.
+    if (btn.getAttribute('data-test-service') === 'email') return 'Email';
     var h = btn.closest('.intg-card') && btn.closest('.intg-card').querySelector('h3');
     return h ? h.textContent.trim() : btn.getAttribute('data-test-service');
   }
@@ -623,6 +625,11 @@
       MM.settings.integrations.paintListCount();
       if (service === 'ai' && MM.settings.ai) MM.settings.ai.conn(tone, label);
       if (mailOf && shownMail !== null) drawMailCards(shownMail, savedMail(mailProvider(fieldValue)));
+      // Found refused while the page is open: told as the served page tells it.
+      if (service === 'ai' && tone === 'refused' && !typed) {
+        aiRefused = true;
+        drawAiNeed();
+      }
       // The provider took the saved key, which the server has forgotten refusing.
       if (service === 'ai' && tone === 'ok' && aiRefused && !typed) {
         aiRefused = false;

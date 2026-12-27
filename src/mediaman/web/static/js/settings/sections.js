@@ -175,7 +175,8 @@
     // Ahead of the pane, which takes a link anywhere on the page.
     document.addEventListener('click', function (e) {
       var a = e.target.closest && e.target.closest('a[href]');
-      if (a && TO_PROVIDER.test(a.getAttribute('href'))) opening = 'ai';
+      // Pressed inside AI itself, the link has nothing left to open on a later visit.
+      if (a && TO_PROVIDER.test(a.getAttribute('href')) && !(path === 'settings/ai' && root.contains(a))) opening = 'ai';
     }, true);
     // The pane tells every step, Back and Forward too, with the path it shows.
     document.addEventListener('mm:you-shown', function (e) {

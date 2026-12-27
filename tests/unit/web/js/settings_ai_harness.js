@@ -165,7 +165,17 @@ const scenarios = {
     p.ai.conn('err', 'OpenAI did not answer in time.');
     const down = read();
     p.ai.conn('refused', 'Key refused');
-    return { waiting, ok, down, refused: read() };
+    const say = p.doc.querySelector('[data-now="say"]');
+    const to = say.querySelector('a');
+    return { waiting, ok, down, refused: read(), why: say.textContent, to: to && (to.href || to.getAttribute('href')) };
+  },
+  // The first card once the key passes, with the picks and search both off.
+  off(spec) {
+    const p = load(['div', {}, spec,
+      ['input', { id: 'suggestions_enabled', value: 'false' }],
+      ['input', { id: 'ai_questions_per_day', value: '0' }]]);
+    p.ai.conn('ok', 'Connected');
+    return ['lead', 'say'].map((n) => p.doc.querySelector('[data-now="' + n + '"]').textContent);
   },
   // A link to Spending, as integrations.js writes it, takes the person to the limit.
   linked(spec) {
@@ -195,7 +205,24 @@ const scenarios = {
       }
       return [p.doc.activeElement && p.doc.activeElement.getAttribute('data-prov'), scrolled.length];
     };
+    const again = () => {
+      const p = load(['div', { class: 'setg-pg', 'data-stx': '' },
+        ['div', { class: 'stx__body' }, ['section', { class: 'stx-sec', 'data-sec': 'ai' }, spec]]]);
+      const scrolled = [];
+      p.doc.querySelector('.stx__body').scrollTo = () => scrolled.push(true);
+      p.ctx.location = { search: '?you=settings/ai' };
+      p.ctx.performance = { getEntriesByType: () => [{ name: 'http://host/' }] };
+      p.ctx.MM.dom = { placed() {} };
+      vm.runInContext(fs.readFileSync(path.join(DIR, 'sections.js'), 'utf8'), p.ctx);
+      p.ctx.MM.settings.sections.init();
+      click(p.doc, p.$('setg-ai').appendChild(build(p.doc, ['a', { href: '#intg-ai' }, 'Provider'])));
+      const pressed = scrolled.length;
+      ['settings', 'settings/ai'].forEach((view) => p.doc.listeners['mm:you-shown']
+        .forEach((fn) => fn({ detail: { group: 'settings', view } })));
+      return scrolled.length - pressed;
+    };
     return {
+      again: again(),
       plain: run('http://host/?you=settings/ai'),
       oldAddress: run('http://host/settings#intg-ai'),
       link: run('http://host/', '/settings#intg-ai'),

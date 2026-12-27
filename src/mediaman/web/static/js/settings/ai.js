@@ -232,12 +232,14 @@
     return isNaN(n) ? USE[id] : n;
   }
 
+  var OFF = 'AI is switched off';
+
   function does(p) {
     var picks = savedValue('suggestions_enabled') !== 'false';
     var search = savedNumber('ai_questions_per_day') > 0 && savedNumber('ai_everyone_per_day') > 0;
     if (picks && search) return NAMES[p] + ' makes the picks and answers in search';
     if (picks) return NAMES[p] + ' makes the picks';
-    return search ? NAMES[p] + ' answers in search' : 'AI is switched off';
+    return search ? NAMES[p] + ' answers in search' : OFF;
   }
 
   /* The lead word and its tone, the mark's, the title, and the words under it, which the line of what
@@ -248,13 +250,15 @@
     var need = $('setg-ai-need');
     var budget = need ? need.getAttribute('data-budget') : '';
     if (!hasKey(p)) return ['Not set up', '', 'is-none', 'AI is waiting for a key', ['Paste a key under ', toProvider(), ' to turn the AI on.']];
-    if (refused[p]) return ['Key refused', 'is-bad', 'is-bad', cannot, []];
+    if (refused[p]) return ['Key refused', 'is-bad', 'is-bad', cannot, [NAMES[p] + ' refused the key. Check it under ', toProvider(), '.']];
     if (conn === 'err') return ['Not answering', 'is-bad', 'is-bad', cannot, [(failed[p] || NAMES[p] + ' did not answer.')]];
     if (conn === 'warn') return ['Rate limited', 'is-care', 'is-care', does(p), [failed[p] || '']];
     if (budget === 'over') return ['Monthly limit reached', 'is-care', 'is-care', 'New AI work is paused', []];
     if (budget === 'near') return ['Near its monthly limit', 'is-care', 'is-care', does(p), []];
     if (conn !== 'ok') return ['Checking…', '', 'is-wait', does(p), ['Your key is saved.']];
-    return ['Working', 'is-ok', '', does(p), ['Your key is saved, and ' + NAMES[p] + ' answers.']];
+    var answers = 'Your key is saved, and ' + NAMES[p] + ' answers.';
+    if (does(p) === OFF) return ['Connected', 'is-ok', '', OFF, [answers + ' Picks and search are both off.']];
+    return ['Working', 'is-ok', '', does(p), [answers]];
   }
 
   function toProvider() {

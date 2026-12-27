@@ -325,6 +325,17 @@ def test_the_first_card_follows_the_check_of_the_key() -> None:
     assert out["ok"][0] == "Working"
     assert out["down"] == ["Not answering", "OpenAI can’t answer"]
     assert out["refused"] == ["Key refused", "OpenAI can’t answer"]
+    assert "OpenAI refused the key" in out["why"] and out["to"] == "#intg-ai"
+
+
+def test_with_picks_and_search_off_a_passing_key_is_connected_and_not_working() -> None:
+    lead, say = _run("off", OPENAI_IN_USE)
+    assert lead == "Connected"
+    assert "both off" in say
+
+
+def test_a_provider_link_pressed_inside_ai_does_not_jump_there_on_a_later_visit() -> None:
+    assert _run("provider", OPENAI_IN_USE)["again"] == 0
 
 
 def test_a_link_of_the_first_card_steps_to_the_field_it_names() -> None:

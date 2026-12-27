@@ -87,6 +87,7 @@ def test_a_passing_check_of_the_saved_key_takes_the_refused_line_away_and_a_fail
     out = _run("tested")
     assert out["passed"]["open"] is False
     assert out["failed"] == {"open": True, "text": REFUSED}
+    assert out["found"] == {"open": True, "text": REFUSED}
 
 
 def test_a_passing_openai_test_forgets_the_refusal_of_that_key(client, conn, monkeypatch) -> None:

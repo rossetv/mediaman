@@ -103,7 +103,10 @@ const scenarios = {
       p.answered(tone, label);
       return p.look();
     };
-    return { passed: await at('ok', 'Connected'), failed: await at('refused', 'Key refused') };
+    // The same refusal found on a page served with nothing wrong.
+    const found = await load({ key: '****', need: '' });
+    found.answered('refused', 'Key refused');
+    return { passed: await at('ok', 'Connected'), failed: await at('refused', 'Key refused'), found: found.look() };
   },
 };
 

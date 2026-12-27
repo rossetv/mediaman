@@ -24,7 +24,7 @@ async function load({ saved, shown, answer = 'ok', auto = () => 'ok' }) {
       ['div', { class: 'intg-card-bd' }, ...ids.map(field)],
       ['div', { class: 'intg-acts' }, ['button', { class: 'btn-test', 'data-test-service': service }, 'Test']]]));
   card('plex', 'Plex', ['plex_url', 'plex_token']);
-  card('email', 'Email', ['mailgun_domain', 'mailgun_api_key', 'mailgun_from_address', 'smtp_host', 'smtp_port', 'smtp_from_address', 'smtp_password']);
+  card('email', 'Mailgun', ['mailgun_domain', 'mailgun_api_key', 'mailgun_from_address', 'smtp_host', 'smtp_port', 'smtp_from_address', 'smtp_password']);
   const select = doc.body.querySelector('#intg-email .intg-card-bd').appendChild(build(doc, ['input', { id: 'mail_provider', type: 'hidden' }]));
   doc.querySelectorAll('input, select').forEach((el) => { el.value = ''; });
   Object.keys(shown).forEach((id) => { doc.getElementById(id).value = shown[id]; });
@@ -33,6 +33,7 @@ async function load({ saved, shown, answer = 'ok', auto = () => 'ok' }) {
     const el = doc.getElementById(id);
     if (el && !(id in shown)) el.value = saved[id];
   });
+  const announced = doc.body.querySelector('#intg-email').appendChild(build(doc, ['span', { 'data-conn-announce': '' }]));
   const posts = [];
   const toasts = [];
   const asked = [];
@@ -114,7 +115,7 @@ async function load({ saved, shown, answer = 'ok', auto = () => 'ok' }) {
       await settle();
     }
   };
-  return { press, posts, toasts, asked, pill, passed, autos, pass, fail: async () => { fail(); await settle(); } };
+  return { press, posts, toasts, asked, pill, passed, announced, autos, pass, fail: async () => { fail(); await settle(); } };
 }
 
 const PLEX = { plex_url: 'http://10.0.0.5:32400', plex_token: '****' };
@@ -140,7 +141,7 @@ async function main() {
     shown: { mail_provider: 'smtp', smtp_host: 'mail.example.com', smtp_from_address: 'a@example.com', smtp_password: '  ' },
     answer: 'fail',
   });
-  out.otherMail = { button: await p.press('email'), posts: p.posts, toasts: p.toasts };
+  out.otherMail = { button: await p.press('email'), posts: p.posts, toasts: p.toasts, asked: p.asked, announced: p.announced.textContent };
 
   // Another read answers while a pressed test runs, after it has failed typed values, and with none.
   for (const [name, shown] of [['whileTyped', { plex_url: 'http://10.0.0.9:32400' }], ['whileSaved', {}]]) {
