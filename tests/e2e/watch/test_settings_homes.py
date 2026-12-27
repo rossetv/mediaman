@@ -258,7 +258,7 @@ def test_a_library_s_page_saves_both_its_parts_with_one_press(
 
     looked, quality = stored()
     assert "1" in looked and quality != "Bluray-2160p"
-    page = _open(browser, watch_state, viewport, "/settings/libraries/library-1")
+    page = _open(browser, watch_state, viewport, "/?you=settings/libraries/library-1")
     try:
         page.wait_for_selector(f"{VIEW} .stxf-own [data-tog='look']")
         capture.settle(page)
