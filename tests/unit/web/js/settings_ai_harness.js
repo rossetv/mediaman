@@ -70,6 +70,16 @@ function load(spec, given = {}) {
 }
 
 const scenarios = {
+  // The picks' row with AI recommendations switched off and on again, as toggles.js flips it.
+  switched(spec) {
+    const p = load(spec);
+    const press = (value) => {
+      p.$('suggestions_enabled').value = value;
+      click(p.doc, p.doc.querySelector('[data-target="suggestions_enabled"]'));
+      return p.rows().picks;
+    };
+    return { off: press('false'), on: press('true') };
+  },
   // The estimate with the numbers of the AI features card beside the card, as typed one after another.
   estimate(spec) {
     const before = load(spec).rows();

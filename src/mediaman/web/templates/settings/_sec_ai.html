@@ -139,6 +139,8 @@
           <input type="hidden" id="suggestions_enabled" value="{{ 'true' if sugg_on else 'false' }}">
         </div>
       </div>
+      {# Outside the fold: taste portraits use this model with the switch off too. #}
+      {{ model_row("picks", "For the picks and taste portraits") }}
       <div class="aio-fold{% if not sugg_on %} is-shut is-gone{% endif %}" id="aio-picks"{% if not sugg_on %} inert{% endif %}><div>
         <div class="setg-row aio-row">
           <div class="aio-words">
@@ -155,7 +157,6 @@
             <input type="hidden" id="ai_picks_every_days" value="{{ every }}" data-default="1">
           </div>
         </div>
-        {{ model_row("picks", "For the picks") }}
         {# Served shut, as search's fold is: a save refused for a number in it opens it. #}
         <details class="fold-more aio-more" id="aio-more">
           <summary id="aio-more-toggle">More for picks {{ c.icon("i-chevron-down") }}</summary>

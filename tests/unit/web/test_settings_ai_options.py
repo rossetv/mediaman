@@ -55,6 +55,12 @@ def test_with_ai_recommendations_off_the_picks_are_served_shut_and_search_open()
     assert "is-shut" not in _tag(_section({}), "aio-picks")
 
 
+def test_the_model_of_the_picks_stays_in_reach_with_ai_recommendations_off() -> None:
+    html = _section({"suggestions_enabled": "false"})
+    # Ahead of the fold, so not inside what is shut and inert.
+    assert html.index('data-job="picks"') < html.index('id="aio-picks"')
+
+
 def test_the_buttons_step_to_the_end_of_the_range_and_reset_brings_the_default_back() -> None:
     out = _run("steps")
     assert out["first"] == {

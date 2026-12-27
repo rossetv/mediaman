@@ -417,13 +417,15 @@
       var mo = r.querySelector('[data-m]');
       var level = EFFORT[j.effort] || EFFORT[MONTH[job].base];
       var name = j.model ? j.model.label : '';
-      var cost = j.model ? perMonth(job, j.model, j.effort) : '';
+      // With recommendations off, what a month of picks would cost is not what is spent.
+      var stopped = job === 'picks' && ($('suggestions_enabled') || {}).value === 'false';
+      var cost = j.model && !stopped ? perMonth(job, j.model, j.effort) : '';
       var was = v.textContent;
       v.textContent = '';
       v.appendChild(bold(name));
       v.appendChild(document.createElement('span')).textContent = ' · ' + level.label + ' thinking';
       mo.textContent = cost;
-      r.setAttribute('aria-label', JOBS[job].label + ': ' + name + ', ' + level.label + ' thinking, ' + cost + '. Change');
+      r.setAttribute('aria-label', JOBS[job].label + ': ' + name + ', ' + level.label + ' thinking' + (cost && ', ' + cost) + '. Change');
       if (animate && was !== v.textContent && !reduced()) {
         [v, mo].forEach(function (n) { n.classList.remove('is-new'); void n.offsetWidth; n.classList.add('is-new'); });
       }
@@ -702,6 +704,12 @@
       document.addEventListener(type, function (e) {
         var id = e.target && e.target.id;
         if (id && id in USE) drawRows(false);
+      });
+    });
+    // The switch tells of no input; on the document, so it has flipped by now.
+    ['click', 'keydown'].forEach(function (type) {
+      document.addEventListener(type, function (e) {
+        if (e.target && e.target.closest && e.target.closest('[data-target="suggestions_enabled"]')) drawRows(false);
       });
     });
     draw();

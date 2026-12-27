@@ -91,6 +91,12 @@ def test_each_job_s_row_names_its_model_effort_and_a_month_s_estimate() -> None:
     assert out["chosen"]["rows"]["search"][0] == "Claude Haiku 5.5 · Low thinking"
 
 
+def test_the_picks_row_names_no_cost_of_picks_while_recommendations_are_off() -> None:
+    out = _run("switched", OPENAI_IN_USE)
+    assert out["off"] == ["GPT-6.2 Sol · Medium thinking", ""]
+    assert out["on"][1] == "about $4.96 a month"
+
+
 def test_the_estimate_follows_the_ai_options_and_the_people() -> None:
     out = _run("estimate", OPENAI_IN_USE)
     # One person with new picks each day, as the page holds none of them.
