@@ -461,8 +461,9 @@
     if (!d) return;
     opener.focus({ preventScroll: true });
     forgetWhy();
-    var kept = admin.keptWords(d.title, null, [{ number: null, keep: isKept() ? facts().keep.label : null }]);
-    admin.confirmDelete(d.id, d.title, { kind: 'movie', kept: kept, body: admin.goesBody(facts().size_bytes), bytes: facts().size_bytes, started: sheet.close, say: sayWhy() });
+    var wrapper = (facts().actions || {}).keep_wrapper || {};
+    var told = [{ id: d.id, number: null, keep: isKept() ? Object.assign({}, wrapper.keep, { label: facts().keep.label }) : null }];
+    admin.confirmDelete(d.id, d.title, { kind: 'movie', kept: admin.keptWords(d.title, null, told), reads: admin.keptReads(told, null), body: admin.goesBody(facts().size_bytes), bytes: facts().size_bytes, started: sheet.close, say: sayWhy() });
   }
 
   /* The one season a show has here: there is nothing to choose, so it is asked about at once. */

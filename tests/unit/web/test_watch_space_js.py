@@ -501,7 +501,8 @@ def test_a_kept_title_is_deleted_from_the_list_only_once_told_it_is_kept():
     out = _plain("deleteKept")
     ((_title, body, *_),) = out["asked"]
     assert body.startswith("Sundial is kept forever. Deleting it ends its keep. ")
-    assert [c[2]["even_if_kept"] for c in out["posts"]] == [["1"]]
+    read = {"action": "protected_forever", "execute_at": None, "kept_at": None}
+    assert [c[2]["even_if_kept"] for c in out["posts"]] == [{"1": {"own": read, "show": None}}]
 
 
 def test_a_title_marked_keep_since_it_was_asked_about_is_asked_about_again_as_kept():
@@ -509,7 +510,7 @@ def test_a_title_marked_keep_since_it_was_asked_about_is_asked_about_again_as_ke
     first, again = (asked[1] for asked in out["asked"])
     assert "kept" not in first
     assert again.startswith("Sundial is kept forever. Deleting it ends its keep. ")
-    assert [c[2].get("even_if_kept") for c in out["posts"]] == [None, ["1"]]
+    assert [list(c[2].get("even_if_kept") or []) for c in out["posts"]] == [[], ["1"]]
 
 
 def test_a_title_already_deleted_leaves_the_list_and_is_no_error():

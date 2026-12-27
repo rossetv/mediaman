@@ -3,6 +3,8 @@ now, the password again after a few deletes, and a whole show taken in one reque
 
 from __future__ import annotations
 
+from dataclasses import asdict
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import pytest
@@ -16,6 +18,7 @@ from mediaman.domain.media_actions import deletion as delete_route
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.history_text import event_title
 from mediaman.web.repository.delete_intents import reconcile_pending_delete_intents
+from mediaman.web.repository.kept import KeptRead, fetch_keep, fetch_show_kept_status
 from mediaman.web.routes.library_api.delete import _DELETE_LIMITER
 from tests.helpers.factories import insert_kept_show, insert_scheduled_action
 from tests.unit.web.test_library_mutations import (
@@ -349,6 +352,27 @@ def _keep(conn, media_id: str) -> None:
     )
 
 
+def _told(conn, *media_ids: str, show: str | None = None) -> dict[str, dict[str, object]]:
+    """The keeps of each item as a page reads them now, as a delete sends them back."""
+    of_show = fetch_show_kept_status(conn, show) if show else None
+    told: dict[str, dict[str, object]] = {}
+    for each in media_ids:
+        own = fetch_keep(conn, each)
+        told[each] = {"own": own and asdict(own), "show": of_show and asdict(of_show)}
+    return told
+
+
+def _keep_for_days(conn, media_id: str, days: int) -> None:
+    ends = (datetime.now(UTC) + timedelta(days=days)).isoformat()
+    insert_scheduled_action(
+        conn,
+        media_item_id=media_id,
+        action="snoozed",
+        execute_at=ends,
+        token=f"days-{media_id}",
+    )
+
+
 def _show_is_kept(conn) -> bool:
     return conn.execute("SELECT 1 FROM kept_shows").fetchone() is not None
 
@@ -364,7 +388,7 @@ class TestKeptDeletedByAnAdmin:
         (film,) = _paths(conn, "m1")
         client = authed_client(_app(app_factory, conn), conn)
 
-        resp = client.post("/api/media/m1/delete", json={"even_if_kept": ["m1"]})
+        resp = client.post("/api/media/m1/delete", json={"even_if_kept": _told(conn, "m1")})
 
         assert resp.status_code == 200
         assert not film.exists()
@@ -384,7 +408,8 @@ class TestKeptDeletedByAnAdmin:
         _keep(conn, "s2")
         client = authed_client(_app(app_factory, conn), conn)
 
-        resp = client.post("/api/media/s1/delete", json={"seasons": ["s2"], "even_if_kept": ["s1"]})
+        told = _told(conn, "s1")
+        resp = client.post("/api/media/s1/delete", json={"seasons": ["s2"], "even_if_kept": told})
 
         assert resp.json()["error"] == "kept"
         assert all(path.exists() for each in ("s1", "s2") for path in _paths(conn, each))
@@ -396,9 +421,10 @@ class TestKeptDeletedByAnAdmin:
         insert_kept_show(conn, show_rating_key="show-rk", action="protected_forever")
         client = authed_client(_app(app_factory, conn), conn)
 
-        first = client.post("/api/media/s1/delete", json={"even_if_kept": ["s1"]})
+        told = _told(conn, "s1", "s2", show="show-rk")
+        first = client.post("/api/media/s1/delete", json={"even_if_kept": told})
         assert (first.status_code, _show_is_kept(conn)) == (200, True)
-        last = client.post("/api/media/s2/delete", json={"even_if_kept": ["s2"]})
+        last = client.post("/api/media/s2/delete", json={"even_if_kept": told})
 
         assert (last.status_code, _show_is_kept(conn)) == (200, False)
         assert _audit_actions(conn, "show-rk") == ["removed_show_keep"]
@@ -409,42 +435,117 @@ class TestKeptDeletedByAnAdmin:
         client = authed_client(_app(app_factory, conn), conn)
 
         with patch.object(delete_route, "delete_tracked_files", side_effect=OSError("busy")):
-            resp = client.post("/api/media/m1/delete", json={"even_if_kept": ["m1"]})
+            resp = client.post("/api/media/m1/delete", json={"even_if_kept": _told(conn, "m1")})
 
         assert resp.status_code == 409
         assert client.post("/api/media/m1/delete").json()["error"] == "kept"
         assert _paths(conn, "m1")[0].exists()
 
     def test_a_restart_never_finishes_a_kept_title_s_delete_by_itself(self, conn):
-        _insert_movie(conn)
-        _keep(conn, "m1")
+        _show(conn, 1)
+        _keep(conn, "s1")
+        first, second = _paths(conn, "s1")
+
+        def cut_short(*_args, **_kwargs):
+            first.unlink()
+            raise KeyboardInterrupt
 
         with (
-            patch.object(delete_route, "_run_delete", side_effect=KeyboardInterrupt),
+            patch.object(delete_route, "delete_tracked_files", side_effect=cut_short),
             pytest.raises(KeyboardInterrupt),
         ):
             delete_route.delete_confirm(
                 conn,
-                delete_route.DeletePlan(ids=("m1",), digest=None),
+                delete_route.DeletePlan(ids=("s1",), digest=None),
                 user="admin",
                 role="admin",
                 via="web",
                 reauthed=True,
                 even_if_playing=False,
                 secret_key="x",
-                even_if_kept=["m1"],
+                even_if_kept={"s1": KeptRead(fetch_keep(conn, "s1"), None)},
             )
         reconcile_pending_delete_intents(conn, secret_key="x")
 
-        assert _paths(conn, "m1")[0].exists()
+        assert second.exists()
         assert conn.execute("SELECT 1 FROM scheduled_actions").fetchone()
+        assert (
+            conn.execute("SELECT 1 FROM delete_intents WHERE completed_at IS NULL").fetchone()
+            is None
+        )
+        (detail,) = conn.execute(
+            "SELECT detail FROM audit_log WHERE action = 'delete_failed'"
+        ).fetchone()
+        assert "1 of 2 files were deleted before it was cut short, and it is kept now" in detail
+
+    def test_a_film_whose_keep_changed_since_it_was_read_is_refused(
+        self, app_factory, authed_client, conn
+    ):
+        _insert_movie(conn)
+        _keep_for_days(conn, "m1", 7)
+        told = _told(conn, "m1")
+        _keep(conn, "m1")
+        client = authed_client(_app(app_factory, conn), conn)
+
+        resp = client.post("/api/media/m1/delete", json={"even_if_kept": told})
+
+        assert resp.json()["error"] == "kept"
+        assert _paths(conn, "m1")[0].exists()
+
+    def test_a_season_read_as_kept_is_refused_once_its_whole_show_is_kept_too(
+        self, app_factory, authed_client, conn
+    ):
+        _show(conn, 1)
+        _keep_for_days(conn, "s1", 7)
+        told = _told(conn, "s1", show="show-rk")
+        insert_kept_show(conn, show_rating_key="show-rk", action="protected_forever")
+        client = authed_client(_app(app_factory, conn), conn)
+
+        resp = client.post("/api/media/s1/delete", json={"even_if_kept": told})
+
+        assert resp.json()["error"] == "kept"
+        assert all(path.exists() for path in _paths(conn, "s1"))
+
+    def test_the_copy_that_stays_gets_the_keep_of_the_one_deleted(
+        self, app_factory, authed_client, conn
+    ):
+        _insert_movie(conn, media_id="m1")
+        _insert_movie(conn, media_id="m2")
+        _keep(conn, "m1")
+        client = authed_client(_app(app_factory, conn), conn)
+
+        client.post("/api/media/m1/delete", json={"even_if_kept": _told(conn, "m1")})
+
+        assert not _row_exists(conn, "m1")
+        assert client.post("/api/media/m2/delete").json()["error"] == "kept"
+        assert (
+            conn.execute(
+                "SELECT action FROM scheduled_actions WHERE media_item_id = 'm2'"
+            ).fetchone()[0]
+            == "protected_forever"
+        )
+
+    def test_the_show_that_stays_gets_the_show_keep_of_the_one_deleted(
+        self, app_factory, authed_client, conn
+    ):
+        _show(conn, 1)
+        _insert_tv_season(conn, media_id="c1", season=1, show_rating_key="copy-rk")
+        insert_kept_show(conn, show_rating_key="show-rk", action="protected_forever")
+        client = authed_client(_app(app_factory, conn), conn)
+
+        told = _told(conn, "s1", show="show-rk")
+        resp = client.post("/api/media/s1/delete", json={"even_if_kept": told})
+
+        assert resp.status_code == 200
+        kept = [r[0] for r in conn.execute("SELECT show_rating_key FROM kept_shows")]
+        assert kept == ["copy-rk"]
 
     def test_a_viewer_cannot_delete_a_kept_title(self, app_factory, viewer_client, conn):
         _insert_movie(conn)
         _keep(conn, "m1")
         client = viewer_client(_app(app_factory, conn), conn)
 
-        resp = client.post("/api/media/m1/delete", json={"even_if_kept": ["m1"]})
+        resp = client.post("/api/media/m1/delete", json={"even_if_kept": _told(conn, "m1")})
 
         assert resp.status_code == 403
         assert _paths(conn, "m1")[0].exists()

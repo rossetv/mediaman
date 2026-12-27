@@ -133,7 +133,8 @@ def test_the_page_of_a_show_says_which_season_is_kept_under_another_key(client, 
 
     assert [s["number"] for s in facts["engine"]["seasons"] if s["keep"]] == kept_seasons
     assert [s["season_number"] for s in seasons if s["kept"]] == kept_seasons
-    assert (facts["keep"]["state"] == "show_kept") == (by == "show")
+    # Another copy holds it, so a delete is not said to end it.
+    assert all(s["keep"]["elsewhere"] for s in seasons if s["kept"])
 
 
 @pytest.mark.parametrize("by", ["season", "show"])
@@ -202,7 +203,7 @@ def test_the_card_of_a_film_kept_under_another_key_is_kept_and_takes_a_keep(clie
     (card,) = client.get(f"{row}&type=kept").json()["items"]
     admin = card["admin"]
     assert (admin["kept"], admin["unkeep"]) == (True, "item")
-    assert admin["delete"]["kept"] == "Kept forever"
+    assert admin["delete"]["keep"]["label"] == "Kept forever"
     # As the page sends it: with the keep the card showed.
     read = {f"read_{name}": value or "" for name, value in admin["keep"].items()}
     answer = client.post(f"/api/media/{FILM}/keep", data={"duration": "forever", **read})

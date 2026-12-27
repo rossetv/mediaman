@@ -9,7 +9,6 @@ from __future__ import annotations
 import logging
 import re
 import sqlite3
-from dataclasses import asdict
 from datetime import datetime
 from typing import Any
 
@@ -40,7 +39,12 @@ from mediaman.platform.db import get_db
 from mediaman.shared.format import format_bytes
 from mediaman.shared.time import now_utc, parse_iso_utc
 from mediaman.web.repository import watch_library as lib
-from mediaman.web.repository.kept import SeasonRow, fetch_keep, fetch_seasons_for_show
+from mediaman.web.repository.kept import (
+    SeasonRow,
+    fetch_keep,
+    fetch_seasons_for_show,
+    fetch_show_kept_status,
+)
 from mediaman.web.repository.library_query import protection_label
 from mediaman.web.repository.watch_progress import later, set_aside_last_watches
 from mediaman.web.responses import not_found, respond_err, respond_ok
@@ -215,6 +219,7 @@ def facts_of(conn: sqlite3.Connection, libraries: list[str], ref: str) -> dict[s
         "deletion": None,
         "deletions": [],
         "keep": keep,
+        "show_keep": _keep_reply(fetch_show_kept_status(conn, key), now) if is_show else None,
         "cleanup": _cleanup(conn, kind, key, facts, keep["state"] != "none", now),
         "evicted": None,
         "actions": {
@@ -224,7 +229,7 @@ def facts_of(conn: sqlite3.Connection, libraries: list[str], ref: str) -> dict[s
                 "show_rk": key if is_show else "",
                 "has_rk": is_show,
                 "show_title": facts.title,
-                "keep": asdict(read) if read else None,
+                "keep": read.as_read() if read else None,
                 "seasons": len(facts.item_ids) if is_show else None,
                 "has_keeps": facts.show_keep is not None or bool(facts.item_keeps),
             },

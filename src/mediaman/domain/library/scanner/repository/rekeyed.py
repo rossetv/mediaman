@@ -1201,6 +1201,34 @@ def _give_show_keep(conn: sqlite3.Connection, keep: sqlite3.Row, show_key: str) 
     return True
 
 
+def hand_keeps_to_copies(conn: sqlite3.Connection, media_id: str) -> None:
+    """Give what keeps *media_id* to the copies that stay, before its row goes.
+
+    They are kept through it (is_kept_under_another_key). Its own keep goes to each copy;
+    a show keep goes to the other shows with its ids once no other season of its show is left.
+    """
+    title = fetch_title(conn, media_id)
+    if title is None:
+        return
+    keeps = _live_item_keeps(conn, media_id)
+    for other in copies(conn, title) if keeps else ():
+        for keep in keeps:
+            _give_keep(conn, keep, other["id"])
+    show_key = title["show_rating_key"]
+    if not show_key or not is_show_kept_pure(conn, show_key):
+        return
+    if conn.execute(
+        "SELECT 1 FROM media_items WHERE show_rating_key = ? AND id != ?", (show_key, media_id)
+    ).fetchone():
+        return
+    keep = conn.execute(
+        "SELECT * FROM kept_shows WHERE show_rating_key = ?", (show_key,)
+    ).fetchone()
+    others = _titles_with_ids(conn, title_ids(title), "media_type != 'movie'", ())
+    for other_key in {other["show_rating_key"] for other in others} - {None, "", show_key}:
+        _give_show_keep(conn, keep, other_key)
+
+
 def _listed_title(season: Mapping[str, object]) -> dict[str, Any]:
     """Return *season* as Plex lists it in the columns _is_another_title reads."""
     return {

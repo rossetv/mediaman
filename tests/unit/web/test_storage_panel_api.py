@@ -60,6 +60,9 @@ class _HoldsEveryTitle:
     def states(self, keys):
         return dict.fromkeys(keys)
 
+    def queue(self):
+        return ()
+
 
 @pytest.fixture(autouse=True)
 def _downloads_on(monkeypatch):
@@ -1375,12 +1378,16 @@ class TestTheQuestionBeforeADelete:
         insert_kept_show(conn, show_rating_key=show, action="protected_forever")
         conn.commit()
 
-        said = [
-            get(f"/api/dashboard/delete-question?{of}")["items"][0]["kept"]
+        answers = [
+            get(f"/api/dashboard/delete-question?{of}")
             for of in ("media_id=kept", "media_id=not-kept", f"show={show}")
         ]
 
-        assert said == ["Kept forever", None, "Kept forever"]
+        def label(keep):
+            return keep and keep["label"]
+
+        said = [(label(a["items"][0]["keep"]), label(a["show_keep"])) for a in answers]
+        assert said == [("Kept forever", None), (None, None), (None, "Kept forever")]
 
     def test_what_has_left_the_library_is_not_counted(self, get, conn, world):
         _film(conn, world, "evicted", 5)

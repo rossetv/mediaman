@@ -201,18 +201,26 @@ const scenarios = {
   /* What the question says of the keeps: some seasons kept, each its own way; a season of a kept show, and all of it. */
   async keepsNamed() {
     const seasons = [season(1, FOREVER), season(2, TWENTY_DAYS), season(3, FOREVER), season(4)];
-    const asked = async (numbers, showKept, all) => {
-      const p = show(seasons);
-      if (showKept) p.page.f.keep = { state: 'show_kept', label: 'Kept forever' };
+    const asked = async (numbers, showKept, all, { held = seasons, stays } = {}) => {
+      const p = show(held);
+      if (showKept) {
+        p.page.f.keep = { state: 'show_kept', label: showKept.label };
+        p.page.f.show_keep = showKept;
+      }
+      if (stays) p.page.f.engine.stays = stays;
       p.win.MMWatch.admin.deleteSeasons('1234', 'Harbour Lights', numbers.map((n) => ({ id: String(4400 + n), number: n })), p.row('delete'), all);
       await p.wait(400);
       const body = p.question()[1];
       await p.answer(true);
-      return { body, kept: p.writes()[0][1].even_if_kept || null };
+      const sent = p.writes()[0][1].even_if_kept || null;
+      return { body, kept: sent && Object.keys(sent), reads: sent };
     };
     return {
       one: await asked([2]), mixed: await asked([1, 2, 3, 4], false, true), none: await asked([4]),
-      ofShow: await asked([4], true), wholeShow: await asked([1, 2, 3, 4], true, true),
+      ofShow: await asked([4], FOREVER), wholeShow: await asked([1, 2, 3, 4], FOREVER, true),
+      ownInKept: await asked([1], TWENTY_DAYS, false, { held: seasons }),
+      toCome: await asked([1, 2, 3, 4], FOREVER, true, { stays: [5] }),
+      heldElsewhere: await asked([1], null, false, { held: [season(1, { ...FOREVER, elsewhere: true }), season(2)] }),
     };
   },
   /* Marked Keep after the page was read: refused, then asked about anew; and refused so with a season gone. */
@@ -229,18 +237,20 @@ const scenarios = {
       const again = p.question();
       const sent = p.writes().length;
       if (again) await p.answer(true);
-      return { again, sent, flags: p.writes().map((c) => c[1].even_if_kept || null), toasts: p.toasts() };
+      return { again, sent, flags: p.writes().map((c) => c[1].even_if_kept ? Object.keys(c[1].even_if_kept) : null), toasts: p.toasts() };
     };
     const f = film();
     f.replies[DEL('501')] = [no(), [200, { ok: true, message: 'Gone' }]];
-    f.replies['GET /api/watch/admin/title/movie-501'] = [[200, { ...filmFacts(), keep: { state: 'forever', label: 'Kept forever' } }]];
+    const facts = filmFacts();
+    facts.actions.keep_wrapper.keep = FOREVER;
+    f.replies['GET /api/watch/admin/title/movie-501'] = [[200, { ...facts, keep: { state: 'forever', label: 'Kept forever' } }]];
     await f.press(f.row('delete'));
     await f.answer(true);
     const again = f.question();
     const sent = f.writes().length;
     await f.answer(true);
     return { seasons: await seasons(no()), halfway: await seasons(no({ deleted: ['4401'] })),
-      film: { again, sent, flags: f.writes().map((c) => c[1].even_if_kept || null), toasts: f.toasts() } };
+      film: { again, sent, flags: f.writes().map((c) => c[1].even_if_kept ? Object.keys(c[1].even_if_kept) : null), toasts: f.toasts() } };
   },
   async oneSeason() {
     const p = show();

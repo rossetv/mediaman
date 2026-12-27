@@ -33,6 +33,25 @@ class KeepRow:
     action: str
     execute_at: str | None
     kept_at: str | None = None
+    #: Another copy of the title holds this keep, not the item itself.
+    elsewhere: bool = False
+
+    def as_read(self) -> dict[str, object]:
+        """The keep as a page holds it, to send back with a change or a delete."""
+        read: dict[str, object] = {
+            "action": self.action,
+            "execute_at": self.execute_at,
+            "kept_at": self.kept_at,
+        }
+        return read | {"elsewhere": True} if self.elsewhere else read
+
+
+@dataclass(frozen=True)
+class KeptRead:
+    """The keeps of one item and of its show as a person who means to delete it read them."""
+
+    own: KeepRow | None = None
+    show: KeepRow | None = None
 
 
 @dataclass(frozen=True)
@@ -149,7 +168,7 @@ def fetch_keeps_elsewhere(
     is ``a_keep_could_reach`` where it was read already."""
     return {
         media_id: max(
-            (KeepRow(*keep) for keep in keeps_under_another_key(conn, media_id)),
+            (KeepRow(*keep, elsewhere=True) for keep in keeps_under_another_key(conn, media_id)),
             key=lambda k: (k.action == "protected_forever", k.execute_at or "", k.kept_at or ""),
         )
         for media_id in kept_under_another_key(conn, media_ids, could_reach)

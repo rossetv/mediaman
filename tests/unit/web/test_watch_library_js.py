@@ -283,6 +283,8 @@ def test_the_detail_can_keep_and_delete_with_a_plain_wrapper_and_no_grid_open() 
         "goesBody",
         "keep",
         "keepShow",
+        "keptReads",
+        "keptWords",
         "pickSeasonDelete",
         "postDelete",
         "removeKeep",
@@ -645,7 +647,7 @@ def test_a_saved_keep_that_could_not_be_read_again_shows_as_kept_to_its_delete_t
     out = _run("keepThenReadFails")
     assert out["errors"] == ["Couldn’t read the title again. Reload to see the change."]
     assert (out["busy"], out["held"], out["kept"]) == (False, None, True)
-    assert (out["del"]["id"], out["del"]["kept"], out["unkeep"]) == ("m1", "Kept", "item")
+    assert (out["del"]["id"], out["del"]["keep"]["label"], out["unkeep"]) == ("m1", "Kept", "item")
 
 
 def test_a_show_whose_seasons_were_kept_and_could_not_be_read_is_not_said_to_be_kept() -> None:
@@ -706,7 +708,7 @@ def test_an_older_read_of_a_title_that_lands_after_a_newer_one_says_nothing() ->
 def test_a_kept_title_is_deleted_from_its_card_only_once_told_it_is_kept() -> None:
     out = _run("deleteOfOneKept")
     assert out["body"].startswith("Glass Harbour is kept forever. Deleting it ends its keep. ")
-    assert out["sent"] == [["post", "/api/media/m3/delete", {"even_if_kept": ["m3"]}]]
+    assert out["sent"] == [["post", "/api/media/m3/delete", ["m3"]]]
     first, again = out["since"]["bodies"]
     assert "kept" not in first
     assert "marked Keep since" in again

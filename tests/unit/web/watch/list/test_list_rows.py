@@ -236,7 +236,7 @@ def test_item_the_scanner_keeps_reads_kept_to_its_delete_too(
     admin = admin_of()
 
     assert admin["kept"] is True
-    assert admin["delete"]["kept"].startswith("Kept ")
+    assert admin["delete"]["keep"]["label"].startswith("Kept ")
 
 
 def test_a_movie_with_a_deletion_on_its_row_says_nothing_of_leaving(read, conn):

@@ -45,10 +45,12 @@ from mediaman.web.repository.delete_intents import (
     build_verify_gone,
     reconcile_pending_delete_intents,
 )
+from mediaman.web.repository.kept import KeptRead, fetch_show_kept_status
 from mediaman.web.routes import library_api
 from mediaman.web.routes.watch import title_admin
 from tests.helpers.factories import (
     insert_admin_user,
+    insert_kept_show,
     insert_media_item,
     insert_scheduled_action,
     insert_settings,
@@ -166,10 +168,10 @@ def world(conn, tmp_path, monkeypatch):
         yield made
 
 
-def _confirm(conn, *names: str, **plan) -> DeleteResult:
+def _confirm(conn, *names: str, even_if_kept=None, **plan) -> DeleteResult:
     return delete_confirm(
         conn, DeletePlan(names, None, **plan), user="ann", role="admin", via="web", reauthed=True,
-        even_if_playing=False, secret_key="x",
+        even_if_playing=False, secret_key="x", even_if_kept=even_if_kept,
     )  # fmt: skip
 
 
@@ -1004,6 +1006,73 @@ def test_a_season_is_deleted_only_as_it_was_shown_and_asked_for_again_its_new_fi
         world.conn, build_verify_gone(world.conn), delete_roots=world.roots
     )
     assert os.path.getsize(path) == 300 and world.held() == [path]
+
+
+def _keep_show(world) -> dict[str, KeptRead]:
+    insert_kept_show(world.conn, show_rating_key="show", action="protected_forever")
+    world.conn.commit()
+    return {"s1": KeptRead(show=fetch_show_kept_status(world.conn, "show"))}
+
+
+def _show_kept(world) -> bool:
+    return world.conn.execute("SELECT 1 FROM kept_shows").fetchone() is not None
+
+
+@pytest.mark.parametrize("whole_show", [True, False])
+@pytest.mark.parametrize("coming", [True, False])
+def test_a_kept_show_keeps_its_keep_while_a_season_is_still_to_come(world, whole_show, coming):
+    show = world.show(11, "Salt Road")
+    world.item("s1", [world.episode(show, 1, 1)], tmdb=11, season=1)
+    if coming:
+        store.add_episode(world.conn, show, 2, 1, monitored=1)
+        world.conn.commit()
+        insert_admin_user(world.conn, username="bea", role="viewer")
+        requested.record_ask(world.conn, "bea", "tv", 11, NOW, asked_for=frozenset({2}))
+
+    press(world.conn, "s1", whole_show=whole_show, even_if_kept=_keep_show(world))
+
+    assert world.listed("s1") is None
+    assert _show_kept(world) is coming
+
+
+@pytest.mark.parametrize("coming", [True, False])
+def test_a_delete_booked_later_ends_the_show_keep_by_the_same_rule(world, coming):
+    show = world.show(11, "Salt Road")
+    world.item("s1", [world.episode(show, 1, 1)], tmdb=11, season=1)
+    if coming:
+        store.add_episode(world.conn, show, 2, 1, monitored=1)
+        insert_admin_user(world.conn, username="bea", role="viewer")
+        requested.record_ask(world.conn, "bea", "tv", 11, NOW, asked_for=frozenset({2}))
+        world.conn.commit()
+    read = _keep_show(world)
+    with (
+        patch.object(deletion, "_finalise_delete", side_effect=KeyboardInterrupt),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        _confirm(world.conn, "s1", even_if_kept=read)
+
+    reconcile_pending_delete_intents(
+        world.conn, build_verify_gone(world.conn), delete_roots=world.roots
+    )
+
+    assert world.listed("s1") is None
+    assert _show_kept(world) is coming
+
+
+@pytest.mark.parametrize("kept", [True, False])
+def test_a_disk_that_goes_mid_delete_promises_no_finish_of_a_kept_season(world, kept):
+    show = world.show(11, "Salt Road")
+    world.item("s1", [world.episode(show, 1, 1)], tmdb=11, season=1)
+    read = _keep_show(world) if kept else None
+
+    with (
+        patch.object(deletion, "delete_tracked_files", side_effect=OSError("gone")),
+        patch.object(deletion, "_what_is_left", return_value=("The disk is not there", {"x"})),
+    ):
+        said = press(world.conn, "s1", even_if_kept=read)
+
+    assert ("mediaman finishes it" in said) is not kept
+    assert ("It is kept: press Delete again" in said) is kept
 
 
 def _delete_all_here(world, app_factory, authed_client, client=None) -> str:

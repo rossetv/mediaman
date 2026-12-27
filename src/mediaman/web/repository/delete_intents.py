@@ -27,6 +27,7 @@ from mediaman.domain.library.scanner.removal import RemovalItem, engine_targets,
 from mediaman.domain.library.scanner.repository import (
     audit_lost_removals,
 )
+from mediaman.domain.library.scanner.repository.rekeyed import hand_keeps_to_copies
 from mediaman.platform.db import write_transaction
 from mediaman.platform.storage import (
     Stamp,
@@ -293,6 +294,19 @@ def _engine_forgets(
         forget_gone(engine, target, gone)
 
 
+def _end_show_keep_after(conn: sqlite3.Connection, item: sqlite3.Row) -> None:
+    """End the show's keep where *item*, just booked deleted, was the last there was of it."""
+    from mediaman.domain.media_actions.deletion import end_show_keep_unless_to_come
+
+    engine = current.engine()
+    title = engine.title_for(
+        "tv", tmdb_id=item["tmdb_id"], tvdb_id=item["tvdb_id"], path=item["file_path"]
+    )
+    keys = {title.key} if title else set()
+    gone = {item["season_number"]}
+    end_show_keep_unless_to_come(conn, engine, item["show_rating_key"], keys, gone, None)
+
+
 def _reconcile_one_intent(
     conn: sqlite3.Connection,
     intent: sqlite3.Row,
@@ -308,7 +322,7 @@ def _reconcile_one_intent(
     last_error = intent["last_error"]
     item = conn.execute(
         "SELECT title, media_type, tmdb_id, tvdb_id, season_number, file_size_bytes, "
-        "file_path, tracked_files FROM media_items WHERE id = ?",
+        "file_path, tracked_files, show_rating_key FROM media_items WHERE id = ?",
         (media_item_id,),
     ).fetchone()
     if item is None:
@@ -409,6 +423,7 @@ def _reconcile_one_intent(
                         (media_item_id,),
                     )
                 else:
+                    hand_keeps_to_copies(conn, media_item_id)
                     audit_lost_removals(conn, "media_item_id = ?", (media_item_id,), booked=True)
                     conn.execute(
                         "DELETE FROM scheduled_actions WHERE media_item_id = ?", (media_item_id,)
@@ -417,6 +432,8 @@ def _reconcile_one_intent(
                         "DELETE FROM watch_progress WHERE media_item_id = ?", (media_item_id,)
                     )
                     conn.execute("DELETE FROM media_items WHERE id = ?", (media_item_id,))
+            if not on_disk and item["show_rating_key"]:
+                _end_show_keep_after(conn, item)
             watch_catalog.clear_library_index()
             logger.info(
                 "delete_intent.reconciled intent_id=%s media_id=%s reason=verified_gone",

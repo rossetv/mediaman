@@ -1227,25 +1227,44 @@
       noMore(ends) + 'This can’t be undone.';
   }
 
-  /* What a delete says of the keeps it ends; nothing where nothing of it is kept. *showKeep*: what
-     the keep of the whole show *title* is called, or null; *items*: what goes, {number, keep}, number
-     null for what *title* names, keep what its own is called or null; *partly*: some of the show stays. */
+  function calledKept(keep) { return keep ? keep.label || 'Kept' : null; }
+
+  /* What a delete says of the keeps it ends; nothing where nothing of it is kept. *showKeep*: the
+     keep of the whole show *title*, or null; *items*: what goes, {number, keep}, number null for
+     what *title* names, keep its own, as the server says one, or null; *partly*: some of the show
+     stays. A keep that another copy holds is not ended. */
   function keptWords(title, showKeep, items, partly) {
     function stands(name, many, label) { return name + (many ? ' are ' : ' is ') + label.charAt(0).toLowerCase() + label.slice(1) + '. '; }
-    if (showKeep) return stands(title, false, showKeep) + (partly ? 'The show’s keep stays for the rest of it. ' : 'Deleting it ends its keep. ');
-    var kept = items.filter(function (i) { return i.keep; });
-    if (!kept.length) return '';
-    var labels = kept.map(function (i) { return i.keep; }).filter(function (l, n, all) { return all.indexOf(l) === n; });
-    return labels.map(function (label) {
-      var those = kept.filter(function (i) { return i.keep === label; });
-      var number = those[0].number;
-      return stands(typeof number === 'number' ? seasonNames(those.map(function (i) { return i.number; })) : title, those.length > 1, label);
-    }).join('') + (kept.length > 1 ? 'Deleting them ends their keeps. ' : 'Deleting it ends its keep. ');
+    function named(list) { return typeof list[0].number === 'number' ? seasonNames(list.map(function (i) { return i.number; })) : title; }
+    var ofShow = calledKept(showKeep);
+    var own = items.filter(function (i) { return i.keep && calledKept(i.keep) !== ofShow; });
+    var labels = own.map(function (i) { return calledKept(i.keep); }).filter(function (l, n, all) { return all.indexOf(l) === n; });
+    var words = (showKeep ? stands(title, false, ofShow) : '') + labels.map(function (label) {
+      var those = own.filter(function (i) { return calledKept(i.keep) === label; });
+      return stands(named(those), those.length > 1, label);
+    }).join('');
+    if (!words) return '';
+    var ending = own.filter(function (i) { return !i.keep.elsewhere; });
+    var held = own.length - ending.length + (showKeep && showKeep.elsewhere ? 1 : 0);
+    if (showKeep && !showKeep.elsewhere) {
+      if (!partly) return words + (ending.length ? 'Deleting it ends these keeps. ' : 'Deleting it ends its keep. ');
+      words += 'The show’s keep stays for the rest of it. ';
+      if (ending.length) words += 'Deleting ' + named(ending) + (ending.length > 1 ? ' ends their own keeps. ' : ' ends its own keep. ');
+    } else if (ending.length) {
+      words += ending.length > 1 ? 'Deleting them ends their keeps. ' : 'Deleting it ends its keep. ';
+    }
+    return held ? words + (held > 1 ? 'Other copies hold those keeps, which stay. ' : 'Another copy holds that keep, which stays. ') : words;
   }
 
-  /* The ids of the *items* a question called kept: the only ones the server deletes although they are. */
-  function keptIds(items, showKeep) {
-    return items.filter(function (i) { return showKeep || i.keep; }).map(function (i) { return i.id; });
+  /* For each of the *items* a question called kept, the keeps it was told of, as they were read:
+     the server deletes over those alone. Null where none is kept. */
+  function keptReads(items, showKeep) {
+    var read = function (keep) { return keep && keep.action ? readOf(keep) : null; };
+    var told = items.filter(function (i) { return showKeep || i.keep; });
+    if (!told.length) return null;
+    var reads = {};
+    told.forEach(function (i) { reads[i.id] = { own: read(i.keep), show: read(showKeep) }; });
+    return reads;
   }
 
   /* What a delete says of *ends*: true for every new episode, else the numbers of the seasons. */
@@ -1330,8 +1349,8 @@
       answered();
       ids.forEach(function (id) { delete _busy[id]; });
     }
-    /* *items*: the seasons as they are shown in this question; *showKeep*: what the show's keep is
-       called there, or null; *again*: why they are asked about once more. */
+    /* *items*: the seasons as they are shown in this question; *showKeep*: the show's keep, or
+       null; *again*: why they are asked about once more. */
     function ask(items, showKeep, again) {
       var ends;
       core.clearErrors();
@@ -1362,7 +1381,7 @@
         ids.forEach(retireToast);
         emit('busy', detail);
         if (working) working(true);
-        return postDelete(ids[0], ids.slice(1), items, whole, ends === true, names + ' of ' + title, keptIds(items, showKeep)).then(function (data) {
+        return postDelete(ids[0], ids.slice(1), items, whole, ends === true, names + ' of ' + title, keptReads(items, showKeep)).then(function (data) {
           emit('done', detail);
           core.sayDeleted(names + ' of ' + title, data);
           return done(DONE);
@@ -1380,9 +1399,11 @@
         });
       });
     }
-    /* Whether another season of the show is in the library, by *engine* or else as the page read it. */
+    /* Whether some of the show stays: a season still to come, or another in the library, by
+       *engine* or else as the page read it. */
     function othersHere(engine) {
-      return (engine.seasons || heldHere()).some(function (s) { return s.id !== null && ids.indexOf(String(s.id)) === -1; });
+      return !!(engine.stays || []).length ||
+        (engine.seasons || heldHere()).some(function (s) { return s.id !== null && ids.indexOf(String(s.id)) === -1; });
     }
     function failed(err) {
       var unknown = err.error === 'network_error' || (err.status >= 500 && !(err.data && err.data.message));
@@ -1393,9 +1414,8 @@
       emit('done', detail);
       return done(err.error === 'already_deleted' && ids.length === 1 ? DONE : REFUSED);
     }
-    var keep = MM.title.page.facts().keep || {};
-    return ask(seasons.map(function (s, i) { return { id: String(s.id), number: s.number, bytes: onIt[i].bytes || 0, keep: calledKept(onIt[i].keep) }; }),
-      keep.state === 'show_kept' ? keep.label || 'Kept' : null, '');
+    return ask(seasons.map(function (s, i) { return { id: String(s.id), number: s.number, bytes: onIt[i].bytes || 0, keep: onIt[i].keep || null }; }),
+      MM.title.page.facts().show_keep || null, '');
   }
 
   var CHANGED_SINCE = 'The library has changed since you were asked, so nothing was deleted.';
@@ -1408,8 +1428,6 @@
     return !!err && (err.error === 'plan_changed' || (err.error === 'kept' && !((err.data && err.data.deleted) || []).length));
   }
 
-  function calledKept(keep) { return keep ? keep.label || 'Kept' : null; }
-
   /* The *items* ({id, number, bytes}, number undefined where it is not known) as the library has them
      now, {items, showKeep, partly} as keptWords takes them; null where one of them is gone, is another
      season, or cannot be read. */
@@ -1417,15 +1435,16 @@
     return MM.api.get(showRk ? '/api/show/' + encodeURIComponent(showRk) + '/seasons'
       : '/api/watch/admin/title/movie-' + encodeURIComponent(items[0].id)).then(function (data) {
       if (!showRk) {
-        var keep = data.keep && data.keep.state !== 'none' ? calledKept(data.keep) : null;
+        var wrapper = data.actions.keep_wrapper || {};
+        var keep = data.keep && data.keep.state !== 'none' ? Object.assign({}, wrapper.keep, { label: data.keep.label }) : null;
         return data.actions.delete ? { items: [{ id: items[0].id, number: null, bytes: data.size_bytes, keep: keep }], showKeep: null, partly: false } : null;
       }
       var now = items.map(function (i) {
         var s = data.seasons.filter(function (x) { return String(x.id) === i.id; })[0];
         return s && (i.number === undefined || s.season_number === i.number)
-          ? { id: i.id, number: s.season_number, bytes: s.file_size_bytes, keep: s.kept ? calledKept(s.keep || {}) : null } : null;
+          ? { id: i.id, number: s.season_number, bytes: s.file_size_bytes, keep: s.keep || null } : null;
       });
-      return now.indexOf(null) !== -1 ? null : { items: now, showKeep: calledKept(data.show_kept), partly: data.seasons.length > now.length };
+      return now.indexOf(null) !== -1 ? null : { items: now, showKeep: data.show_kept || null, partly: data.seasons.length > now.length };
     }).catch(function () { return null; });
   }
 
@@ -1460,15 +1479,15 @@
      person was shown as they were asked: with them the server deletes nothing that is no longer
      that, and refuses with plan_changed. *whole*: of the show nothing more is wanted after.
      *endsFollowing*: the person was told so; where the show would stay followed, plan_changed too.
-     *name*: what "Confirm it’s you" says is to be deleted. *kept*: the ids the person was told are
-     kept; the server refuses any other that is. */
+     *name*: what "Confirm it’s you" says is to be deleted. *kept*: the keeps the person was told
+     of, as keptReads gives them; the server refuses an item kept any other way. */
   function postDelete(mediaId, others, items, whole, endsFollowing, name, kept) {
     var url = '/api/media/' + encodeURIComponent(mediaId) + '/delete';
     var what = {};
     if (others && others.length) what.seasons = others;
     if (whole) what.whole_show = true;
     if (endsFollowing) what.ends_following = true;
-    if (kept && kept.length) what.even_if_kept = kept;
+    if (kept) what.even_if_kept = kept;
     if (items) {
       what.shown = {};
       items.forEach(function (i) { what.shown[i.id] = { season: i.number, bytes: i.bytes }; });
@@ -1492,11 +1511,11 @@
     });
   }
 
-  /* opts: {kind: 'movie'|'season', size, showRk, started, body, number, bytes, ends, say, kept}, started
+  /* opts: {kind: 'movie'|'season', size, showRk, started, body, number, bytes, ends, say, kept, reads}, started
      being called once the person has confirmed, body the question's words in place of kind's, size's
      and ends', ends what is fetched no more once it is gone, as goesBody takes it,
-     say writing why it was refused in place of a message (false where it cannot), and kept what the
-     question says of the keep it ends, as keptWords gives it. With
+     say writing why it was refused in place of a message (false where it cannot), kept what the
+     question says of the keep it ends, as keptWords gives it, and reads that keep, as keptReads does. With
      bytes, the size they are shown, and number, a season's, it is deleted only while it still is
      that; else they are asked anew. Resolves true once the item is gone. */
   function confirmDelete(mediaId, title, opts) {
@@ -1510,7 +1529,7 @@
     }
     var detail = { action: 'delete', id: id, showRk: opts.showRk || '' };
     var visit = onShow();
-    function ask(items, kept, body) {
+    function ask(items, kept, reads, body) {
       core.clearErrors();
       return window.UIFeedback.confirm({
         title: 'Delete ' + (title || 'this item') + '?',
@@ -1523,7 +1542,7 @@
         _busy[id] = 'delete';
         retireToast(id);
         emit('busy', detail);
-        return postDelete(id, null, items, false, false, title, kept ? [id] : null).then(function (data) {
+        return postDelete(id, null, items, false, false, title, reads).then(function (data) {
           delete _busy[id];
           emit('done', detail);
           core.sayDeleted(title || 'the item', data);
@@ -1538,8 +1557,8 @@
             return readAgain(items || [{ id: id }], opts.showRk).then(function (now) {
               // Never a question about a title that is closed, or over another.
               if (now && onShow() === visit) {
-                var kept = keptWords(now.showKeep ? 'The show' : title || 'It', now.showKeep, [{ number: null, keep: now.items[0].keep }], now.partly);
-                return ask(now.items, kept, sinceOf(err) + ' ' + goesBody(now.items[0].bytes, false, null, opts.ends));
+                var kept = keptWords(now.showKeep ? 'The show' : title || 'It', now.showKeep, [{ number: now.items[0].number === undefined ? null : now.items[0].number, keep: now.items[0].keep }], now.partly);
+                return ask(now.items, '', keptReads(now.items, now.showKeep), sinceOf(err) + ' ' + kept + goesBody(now.items[0].bytes, false, null, opts.ends));
               }
               var why = sinceOf(err) + ' Look at ' + (title || 'the item') + ' again.';
               if (!opts.say || !opts.say(why)) window.UIFeedback.error(why);
@@ -1552,7 +1571,7 @@
       });
     }
     return ask(typeof opts.bytes === 'number' ? [{ id: id, number: typeof opts.number === 'number' ? opts.number : null, bytes: opts.bytes }] : null,
-      opts.kept || '', opts.body || deleteBody(opts));
+      opts.kept || '', opts.reads || null, opts.body || deleteBody(opts));
   }
 
   /* The per-season Delete list for a grouped show. Nothing is deleted from
@@ -1609,9 +1628,10 @@
       del.setAttribute('aria-label', 'Delete ' + name.textContent);
       del.addEventListener('click', function () {
         del.focus(); // Safari does not focus a button that is clicked, so a cancel would lose the place
+        var told = [{ id: String(s.id), number: s.season_number, keep: s.keep || null }];
         confirmDelete(String(s.id), title + ' — ' + name.textContent,
           { kind: 'season', size: s.file_size, number: s.season_number, bytes: s.file_size_bytes, showRk: showRk, ends: s.fetching ? [s.season_number] : null,
-            kept: kept ? keptWords(data.show_kept ? title : name.textContent, calledKept(data.show_kept), [{ number: null, keep: calledKept(s.keep || {}) }], data.seasons.length > 1) : '',
+            kept: keptWords(title, data.show_kept || null, told, data.seasons.length > 1), reads: keptReads(told, data.show_kept || null),
             started: function () { _seasonDeleteModal.close(); } });
       });
       row.appendChild(del);
@@ -1631,7 +1651,7 @@
     giveBack: giveBack,
     goesBody: goesBody,
     keptWords: keptWords,
-    keptIds: keptIds,
+    keptReads: keptReads,
     sizeOf: sizeOf
   };
 })();

@@ -63,7 +63,7 @@ function item(r) {
     key: keyOf(r), title: r.title, subtitle: r.sub || 'Movie', href: r.unheld ? null : '/watch/movie/' + r.id, ref: r.ref, watched: !!r.watched,
     admin: { id: r.id, is_tv: !!r.showRk, show_rk: r.showRk || '', has_rk: !!r.showRk, show_title: r.title, title: r.title,
       kept: !!r.kept, keep: r.keep || null, seasons: r.seasons || null, has_keeps: !!r.kept,
-      delete: several ? { show_rk: r.showRk } : { show_rk: '', id: r.id, kind: r.ends ? 'season' : 'movie', size: '22.1 GB', ends: r.ends, kept: r.kept ? 'Kept forever' : undefined },
+      delete: several ? { show_rk: r.showRk } : { show_rk: '', id: r.id, kind: r.ends ? 'season' : 'movie', size: '22.1 GB', ends: r.ends, keep: r.kept ? { ...FOREVER, label: 'Kept forever' } : undefined },
       unkeep: !r.kept ? null : several ? 'dialog' : 'item', facts: '22.1 GB' },
   };
 }
@@ -1637,14 +1637,15 @@ const scenarios = {
     await settle();
     const since = load();
     const url = '/api/media/m1/delete';
-    since.replies['get /api/watch/admin/title/movie-m1'] = () => Promise.resolve({ size_bytes: 1073741824, keep: { state: 'forever', label: 'Kept forever' }, actions: { delete: { id: 'm1' } } });
+    since.replies['get /api/watch/admin/title/movie-m1'] = () => Promise.resolve({ size_bytes: 1073741824, keep: { state: 'forever', label: 'Kept forever' }, actions: { delete: { id: 'm1' }, keep_wrapper: { keep: FOREVER } } });
     since.replies['post ' + url] = () => (since.calls.filter((c) => c[1] === url).length > 1
       ? Promise.resolve({ ok: true }) : Promise.reject(new since.ctx.MM.api.APIError('kept', 'It is kept', 409, null, {})));
     press(since, 'id:m1', 'delete');
     await settle();
     await settle();
-    return { sent: p.calls.filter((c) => c[0] === 'post'), body: p.confirms[0].body,
-      since: { bodies: since.confirms.map((c) => c.body), flags: since.calls.filter((c) => c[1] === url).map((c) => (c[2] || {}).even_if_kept || null) } };
+    const keys = (body) => ((body || {}).even_if_kept ? Object.keys(body.even_if_kept) : null);
+    return { sent: p.calls.filter((c) => c[0] === 'post').map((c) => [c[0], c[1], keys(c[2])]), body: p.confirms[0].body,
+      since: { bodies: since.confirms.map((c) => c.body), flags: since.calls.filter((c) => c[1] === url).map((c) => keys(c[2])) } };
   },
 
   // A kept season in the list of a show's seasons, and one of a show kept as a whole.
@@ -1659,7 +1660,7 @@ const scenarios = {
       const row = p.doc.querySelectorAll('#season-delete-list .keep-season-item')[1];
       click(p.doc, row.querySelector('button'));
       await settle();
-      out[name] = { pill: !!row.querySelector('.pill--kept'), body: p.confirms[0].body, sent: p.calls.find((c) => c[0] === 'post')[2].even_if_kept };
+      out[name] = { pill: !!row.querySelector('.pill--kept'), body: p.confirms[0].body, sent: Object.keys(p.calls.find((c) => c[0] === 'post')[2].even_if_kept) };
     }
     return out;
   },

@@ -236,8 +236,10 @@
     } else if (a['delete'].id === undefined) {
       admin.pickSeasonDelete(a['delete'].show_rk, a.title, a.seasons || 0);
     } else {
-      var kept = admin.keptWords(a.title, null, [{ number: null, keep: a['delete'].kept }]);
-      admin.confirmDelete(a['delete'].id, a.title, { kept: kept, kind: a['delete'].kind, size: a['delete'].size, showRk: a.is_tv ? a.show_rk : '', ends: a['delete'].ends });
+      var d = a['delete'];
+      var told = [{ id: d.id, number: typeof d.season === 'number' ? d.season : null, keep: d.keep || null }];
+      var show = d.show_keep || null;
+      admin.confirmDelete(d.id, a.title, { kept: admin.keptWords(a.title, show, told), reads: admin.keptReads(told, show), kind: a['delete'].kind, size: a['delete'].size, showRk: a.is_tv ? a.show_rk : '', ends: a['delete'].ends });
     }
   }
 
@@ -324,7 +326,7 @@
     var a = adminOf(card);
     if (a) {
       // A film's; of a show's seasons (show) only the server can tell.
-      if (d.action === 'keep') Object.assign(a, { kept: true, unkeep: 'item', 'delete': Object.assign({}, a['delete'], { kept: 'Kept' }) });
+      if (d.action === 'keep') Object.assign(a, { kept: true, unkeep: 'item', 'delete': Object.assign({}, a['delete'], { keep: Object.assign({ label: 'Kept' }, d.keep) }) });
       if (d.keep !== undefined) a.keep = d.keep;
       card.setAttribute('data-admin', JSON.stringify(a));
     }

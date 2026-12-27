@@ -2256,7 +2256,7 @@
       var late = setTimeout(reject, ASK_MS);
       MM.api.get('/api/dashboard/delete-question?' + of).then(function (data) {
         clearTimeout(late);
-        resolve(data.items);
+        resolve(data);
       }, function (err) { clearTimeout(late); reject(err); });
     });
   }
@@ -2293,7 +2293,8 @@
     asking = true;
     rowSays(slot, '');
     busyRow(slot, true);
-    readQuestion(item).then(function (found) {
+    readQuestion(item).then(function (read) {
+      var found = read.items;
       asking = false;
       busyRow(slot, false);
       // Never a question over a panel or a list that has gone meanwhile.
@@ -2303,7 +2304,7 @@
         refreshQuietly();
         return;
       }
-      confirmDelete(k, item, slot, del, found);
+      confirmDelete(k, item, slot, del, read);
     }, function () {
       asking = false;
       busyRow(slot, false);
@@ -2311,13 +2312,15 @@
     });
   }
 
-  function confirmDelete(k, item, slot, del, found) {
+  function confirmDelete(k, item, slot, del, read) {
+    var found = read.items;
+    var showKeep = read.show_keep || null;
     var ids = found.map(function (f) { return f.id; });
     var seasons = found[0].season === null ? null : found.length;
-    var shown = found.map(function (f) { return { id: f.id, number: f.season, bytes: f.bytes, keep: f.kept }; });
+    var shown = found.map(function (f) { return { id: f.id, number: f.season, bytes: f.bytes, keep: f.keep }; });
     window.UIFeedback.confirm({
       title: 'Delete ' + item.title + '?',
-      body: watch.admin.keptWords(item.title, null, shown) + deleteBody({ seasons: seasons, size_bytes: found.reduce(function (sum, f) { return sum + f.bytes; }, 0) }),
+      body: watch.admin.keptWords(item.title, showKeep, shown, read.partly) + deleteBody({ seasons: seasons, size_bytes: found.reduce(function (sum, f) { return sum + f.bytes; }, 0) }),
       confirmLabel: 'Delete',
       confirmVariant: 'danger'
     }).then(function (ok) {
@@ -2346,7 +2349,7 @@
         var layer = list && list.isConnected ? list.closest('.space-layer') : null;
         if (layer && drill === k) patchHeavy(layer, k);
       }
-      watch.admin.postDelete(ids[0], ids.slice(1).map(String), shown, seasons > 0, false, item.title, watch.admin.keptIds(shown)).then(function (data) {
+      watch.admin.postDelete(ids[0], ids.slice(1).map(String), shown, seasons > 0, false, item.title, watch.admin.keptReads(shown, showKeep)).then(function (data) {
         leave();
         core.sayDeleted(item.title, data);
       }, function (err) {

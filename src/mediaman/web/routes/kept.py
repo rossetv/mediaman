@@ -97,6 +97,7 @@ def _keep_reply(keep: KeepRow | None, now: datetime) -> dict[str, object] | None
         "kept_at": keep.kept_at,
         "days": math.ceil((ends - now) / timedelta(days=1)) if ends else None,
         "label": protection_label(keep.action, keep.execute_at),
+        **({"elsewhere": True} if keep.elsewhere else {}),
     }
 
 
