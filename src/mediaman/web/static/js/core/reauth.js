@@ -164,7 +164,7 @@
     } else {
       /* Only an admin's passkey holds for the day. */
       desc.textContent = 'Use your passkey to ' + what + '.' +
-        (method === 'passkey' ? ' mediaman won’t ask again today on this ' + MM.passkey.device() + '.' : '');
+        (method === 'passkey' ? ' For most changes, mediaman won’t ask again today on this ' + MM.passkey.device() + '.' : '');
     }
 
     backdrop.appendChild(sheet);
