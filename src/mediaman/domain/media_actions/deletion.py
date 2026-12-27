@@ -1393,13 +1393,12 @@ def end_show_keep_unless_to_come(
     engine: Engine,
     show: str,
     keys: Collection[TitleKey],
-    gone: set[int | None],
     username: str | None,
 ) -> None:
-    """End the keep of a show the library has no season left of. One with a season still to
-    come, besides those *gone*, keeps it: that season was not deleted."""
+    """End the keep of a show the library has no season left of. One the engine still wants,
+    fetches or holds something of keeps it, so that what comes later is kept too."""
     try:
-        if any(still_to_come(conn, engine, key, gone, username) for key in keys):
+        if any(_more_to_come(engine, key) for key in keys):
             return
     except EngineError as exc:
         logger.warning("media.delete_show_keep_left show=%s — %s", show, exc)
@@ -1419,13 +1418,12 @@ def _end_show_keeps(
         if not show:
             continue
         seasons = [(each, snap) for each, snap in found if snap.show_rating_key == show]
-        gone = {snap.season_number for _, snap in seasons}
         try:
             keys = _show_keys(engine, plan, seasons)
         except EngineError as exc:
             logger.warning("media.delete_show_keep_left show=%s — %s", show, exc)
             continue
-        end_show_keep_unless_to_come(conn, engine, show, keys, gone, username)
+        end_show_keep_unless_to_come(conn, engine, show, keys, username)
 
 
 def _still_followed(

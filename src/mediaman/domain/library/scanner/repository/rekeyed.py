@@ -771,7 +771,9 @@ def _removed_since(conn: sqlite3.Connection, media_id: str, made: str) -> bool:
     return removed_since is not None
 
 
-def _give_keep(conn: sqlite3.Connection, keep: sqlite3.Row, media_id: str) -> bool:
+def _give_keep(
+    conn: sqlite3.Connection, keep: sqlite3.Row, media_id: str, why: str | None = None
+) -> bool:
     """Keep *media_id* for as long as *keep* of pruned_keeps says, unless it already is for longer.
 
     Either way its scheduled deletion is cancelled, but for one being carried out.
@@ -791,7 +793,7 @@ def _give_keep(conn: sqlite3.Connection, keep: sqlite3.Row, media_id: str) -> bo
             "media_item_id = ? AND action = 'snoozed' AND execute_at >= ?",
             (media_id, now_iso()),
         )
-        restore_keeps(conn, media_id, [keep])
+        restore_keeps(conn, media_id, [keep], why)
     delete_unclaimed(
         conn,
         "media_item_id = ? AND action = 'scheduled_deletion' AND token_used = 0",
@@ -1162,7 +1164,12 @@ def _show_keep_removed_since(
     return removed_since is not None
 
 
-def _give_show_keep(conn: sqlite3.Connection, keep: sqlite3.Row, show_key: str) -> bool:
+def _give_show_keep(
+    conn: sqlite3.Connection,
+    keep: sqlite3.Row,
+    show_key: str,
+    why: str = "Plex lists it under a new key",
+) -> bool:
     """Keep *show_key* for as long as *keep* says, unless it is already kept for longer.
 
     Either way its scheduled deletions are cancelled, but for one being carried out.
@@ -1194,7 +1201,7 @@ def _give_show_keep(conn: sqlite3.Connection, keep: sqlite3.Row, show_key: str) 
             conn,
             show_key,
             "kept_show",
-            f"Show '{keep['show_title']}' kept: Plex lists it under a new key",
+            f"Show '{keep['show_title']}' kept: {why}",
         )
     # The deletion pass cancels these when they are due; until then a kept show reads as leaving.
     delete_show_scheduled_deletions(conn, show_key)
@@ -1204,16 +1211,21 @@ def _give_show_keep(conn: sqlite3.Connection, keep: sqlite3.Row, show_key: str) 
 def hand_keeps_to_copies(conn: sqlite3.Connection, media_id: str) -> None:
     """Give what keeps *media_id* to the copies that stay, before its row goes.
 
-    They are kept through it (is_kept_under_another_key). Its own keep goes to each copy;
-    a show keep goes to the other shows with its ids once no other season of its show is left.
+    Only to those kept through it (is_kept_under_another_key). Its own keep goes to each;
+    a show keep goes to the other shows once no other season of its show is left.
     """
     title = fetch_title(conn, media_id)
     if title is None:
         return
     keeps = _live_item_keeps(conn, media_id)
-    for other in copies(conn, title) if keeps else ():
-        for keep in keeps:
-            _give_keep(conn, keep, other["id"])
+    deleted = "the copy it was kept through was deleted"
+    # Which copy sees which depends on when each was first listed, so each is asked.
+    ids = title_ids(title)
+    others = _films_or_seasons_with_ids(conn, ids, title["season_number"]) if keeps else []
+    for other in others:
+        if any(copy["id"] == media_id for copy in copies(conn, other)):
+            for keep in keeps:
+                _give_keep(conn, keep, other["id"], f"Kept: {deleted}")
     show_key = title["show_rating_key"]
     if not show_key or not is_show_kept_pure(conn, show_key):
         return
@@ -1224,9 +1236,13 @@ def hand_keeps_to_copies(conn: sqlite3.Connection, media_id: str) -> None:
     keep = conn.execute(
         "SELECT * FROM kept_shows WHERE show_rating_key = ?", (show_key,)
     ).fetchone()
-    others = _titles_with_ids(conn, title_ids(title), "media_type != 'movie'", ())
-    for other_key in {other["show_rating_key"] for other in others} - {None, "", show_key}:
-        _give_show_keep(conn, keep, other_key)
+    kept_through = {
+        other["show_rating_key"]
+        for other in _titles_with_ids(conn, ids, "media_type != 'movie'", ())
+        if any(k["show_rating_key"] == show_key for k in _other_show_keeps(conn, other))
+    }
+    for other_key in kept_through - {None, "", show_key}:
+        _give_show_keep(conn, keep, other_key, deleted)
 
 
 def _listed_title(season: Mapping[str, object]) -> dict[str, Any]:

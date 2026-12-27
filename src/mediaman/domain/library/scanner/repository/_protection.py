@@ -312,10 +312,12 @@ def fetch_replaced_keep(
     return [row for row in rows if row["media_item_id"] not in listed][:1]
 
 
-def restore_keeps(conn: sqlite3.Connection, media_id: str, keeps: list[sqlite3.Row]) -> None:
+def restore_keeps(
+    conn: sqlite3.Connection, media_id: str, keeps: list[sqlite3.Row], why: str | None = None
+) -> None:
     """Put *keeps*, of take_pruned_keeps, fetch_replaced_keep or pruned_keeps, on the item.
 
-    Each is audited.
+    Each is audited, with *why* where it is not that Plex lists the title again.
     """
     # rationale: the interpolated column list is a fixed string; every value is bound
     conn.executemany(  # nosec B608
@@ -328,6 +330,7 @@ def restore_keeps(conn: sqlite3.Connection, media_id: str, keeps: list[sqlite3.R
             conn,
             media_id,
             "kept" if keep["action"] == "protected_forever" else "snoozed",
-            "Keep given back: Plex lists the title again"
+            why
+            or "Keep given back: Plex lists the title again"
             + ("" if keep["media_item_id"] == media_id else " under a new key"),
         )

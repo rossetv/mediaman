@@ -219,6 +219,7 @@ const scenarios = {
       one: await asked([2]), mixed: await asked([1, 2, 3, 4], false, true), none: await asked([4]),
       ofShow: await asked([4], FOREVER), wholeShow: await asked([1, 2, 3, 4], FOREVER, true),
       ownInKept: await asked([1], TWENTY_DAYS, false, { held: seasons }),
+      lastHere: await asked([4], FOREVER, false, { held: [season(4)] }),
       toCome: await asked([1, 2, 3, 4], FOREVER, true, { stays: [5] }),
       heldElsewhere: await asked([1], null, false, { held: [season(1, { ...FOREVER, elsewhere: true }), season(2)] }),
     };

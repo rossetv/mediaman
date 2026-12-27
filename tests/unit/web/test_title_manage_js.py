@@ -68,9 +68,13 @@ def test_a_season_of_a_kept_show_leaves_its_keep_and_the_whole_show_ends_it() ->
     assert out["ofShow"]["kept"] == ["4404"]
     assert out["wholeShow"]["body"].startswith(
         "Harbour Lights is kept forever. Season 2 is kept for 20 more days. "
-        "Deleting it ends these keeps. "
+        "Deleting Season 2 ends its own keep. The show’s keep ends too, "
+        "unless a season is still to come. "
     )
     assert out["wholeShow"]["kept"] == ["4401", "4402", "4403", "4404"]
+    assert out["lastHere"]["body"].startswith(
+        "Harbour Lights is kept forever. Its keep ends with it, unless a season is still to come. "
+    )
 
 
 def test_a_season_s_own_keep_is_named_beside_its_show_s() -> None:

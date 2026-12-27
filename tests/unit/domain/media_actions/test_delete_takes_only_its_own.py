@@ -45,7 +45,7 @@ from mediaman.web.repository.delete_intents import (
     build_verify_gone,
     reconcile_pending_delete_intents,
 )
-from mediaman.web.repository.kept import KeptRead, fetch_show_kept_status
+from mediaman.web.repository.kept import KeptRead, fetch_keep, fetch_show_kept_status
 from mediaman.web.routes import library_api
 from mediaman.web.routes.watch import title_admin
 from tests.helpers.factories import (
@@ -1057,6 +1057,42 @@ def test_a_delete_booked_later_ends_the_show_keep_by_the_same_rule(world, coming
 
     assert world.listed("s1") is None
     assert _show_kept(world) is coming
+
+
+def test_a_kept_show_keeps_its_keep_while_its_next_season_is_only_announced(world):
+    show = world.show(11, "Salt Road")
+    world.item("s1", [world.episode(show, 1, 1)], tmdb=11, season=1)
+    store.add_episode(world.conn, show, 2, 1, monitored=1, air_date_utc="2027-01-01T00:00:00Z")
+    world.conn.commit()
+
+    press(world.conn, "s1", even_if_kept=_keep_show(world))
+
+    assert world.listed("s1") is None
+    assert _show_kept(world)
+
+
+def test_a_kept_title_booked_later_leaves_history_its_removed_keep(world):
+    world.film("Heat", 5, "Heat", "Heat.mkv")
+    insert_scheduled_action(
+        world.conn, media_item_id="Heat", action="protected_forever", token="kept-heat"
+    )
+    world.conn.commit()
+    read = {"Heat": KeptRead(fetch_keep(world.conn, "Heat"), None)}
+    with (
+        patch.object(deletion, "_finalise_delete", side_effect=KeyboardInterrupt),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        _confirm(world.conn, "Heat", even_if_kept=read)
+
+    reconcile_pending_delete_intents(
+        world.conn, build_verify_gone(world.conn), delete_roots=world.roots
+    )
+
+    assert world.listed("Heat") is None
+    (said,) = world.conn.execute(
+        "SELECT detail FROM audit_log WHERE action = 'unprotected'"
+    ).fetchone()
+    assert said == "Protection removed from 'Heat' by mediaman"
 
 
 @pytest.mark.parametrize("kept", [True, False])

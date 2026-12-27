@@ -26,6 +26,7 @@ from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.library.scanner.removal import RemovalItem, engine_targets, forget_gone
 from mediaman.domain.library.scanner.repository import (
     audit_lost_removals,
+    is_protected,
 )
 from mediaman.domain.library.scanner.repository.rekeyed import hand_keeps_to_copies
 from mediaman.platform.db import write_transaction
@@ -303,8 +304,7 @@ def _end_show_keep_after(conn: sqlite3.Connection, item: sqlite3.Row) -> None:
         "tv", tmdb_id=item["tmdb_id"], tvdb_id=item["tvdb_id"], path=item["file_path"]
     )
     keys = {title.key} if title else set()
-    gone = {item["season_number"]}
-    end_show_keep_unless_to_come(conn, engine, item["show_rating_key"], keys, gone, None)
+    end_show_keep_unless_to_come(conn, engine, item["show_rating_key"], keys, None)
 
 
 def _reconcile_one_intent(
@@ -423,6 +423,16 @@ def _reconcile_one_intent(
                         (media_item_id,),
                     )
                 else:
+                    if is_protected(conn, media_item_id):
+                        season = item["season_number"]
+                        which = f" · Season {season}" if season else " · Specials"
+                        name = item["title"] + ("" if season is None else which)
+                        log_audit(
+                            conn,
+                            media_item_id,
+                            "unprotected",
+                            f"Protection removed from '{name}' by mediaman",
+                        )
                     hand_keeps_to_copies(conn, media_item_id)
                     audit_lost_removals(conn, "media_item_id = ?", (media_item_id,), booked=True)
                     conn.execute(

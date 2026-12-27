@@ -1247,9 +1247,10 @@
     var ending = own.filter(function (i) { return !i.keep.elsewhere; });
     var held = own.length - ending.length + (showKeep && showKeep.elsewhere ? 1 : 0);
     if (showKeep && !showKeep.elsewhere) {
-      if (!partly) return words + (ending.length ? 'Deleting it ends these keeps. ' : 'Deleting it ends its keep. ');
-      words += 'The show’s keep stays for the rest of it. ';
-      if (ending.length) words += 'Deleting ' + named(ending) + (ending.length > 1 ? ' ends their own keeps. ' : ' ends its own keep. ');
+      var ownEnd = ending.length ? 'Deleting ' + named(ending) + (ending.length > 1 ? ' ends their own keeps. ' : ' ends its own keep. ') : '';
+      // A season still to come holds the show's keep, which the page is not told of.
+      if (!partly) return words + ownEnd + (ownEnd ? 'The show’s keep ends too' : 'Its keep ends with it') + ', unless a season is still to come. ';
+      words += 'The show’s keep stays for the rest of it. ' + ownEnd;
     } else if (ending.length) {
       words += ending.length > 1 ? 'Deleting them ends their keeps. ' : 'Deleting it ends its keep. ';
     }

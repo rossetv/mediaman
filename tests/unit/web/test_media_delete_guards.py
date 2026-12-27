@@ -373,6 +373,15 @@ def _keep_for_days(conn, media_id: str, days: int) -> None:
     )
 
 
+def _listed(conn, media_id: str, *, in_library: int, first: str, last: str) -> None:
+    conn.execute(
+        "UPDATE media_items SET plex_library_id = ?, first_listed_at = ?, last_scanned_at = ?"
+        " WHERE id = ?",
+        (in_library, first, last, media_id),
+    )
+    conn.commit()
+
+
 def _show_is_kept(conn) -> bool:
     return conn.execute("SELECT 1 FROM kept_shows").fetchone() is not None
 
@@ -539,6 +548,40 @@ class TestKeptDeletedByAnAdmin:
         assert resp.status_code == 200
         kept = [r[0] for r in conn.execute("SELECT show_rating_key FROM kept_shows")]
         assert kept == ["copy-rk"]
+
+    def test_a_separate_show_in_another_library_is_not_marked_kept(
+        self, app_factory, authed_client, conn
+    ):
+        _show(conn, 1)
+        _insert_tv_season(conn, media_id="c1", season=1, show_rating_key="other-rk")
+        _listed(conn, "s1", in_library=1, first="2026-01-01", last="2026-03-01")
+        _listed(conn, "c1", in_library=2, first="2026-01-01", last="2026-03-01")
+        insert_kept_show(conn, show_rating_key="show-rk", action="protected_forever")
+        client = authed_client(_app(app_factory, conn), conn)
+
+        told = _told(conn, "s1", show="show-rk")
+        resp = client.post("/api/media/s1/delete", json={"even_if_kept": told})
+
+        assert resp.status_code == 200
+        assert not _show_is_kept(conn)
+
+    def test_a_copy_listed_after_the_kept_one_was_last_read_gets_its_keep(
+        self, app_factory, authed_client, conn
+    ):
+        _insert_movie(conn, media_id="m1")
+        _insert_movie(conn, media_id="m2")
+        _listed(conn, "m1", in_library=1, first="2026-01-01", last="2026-02-01")
+        _listed(conn, "m2", in_library=2, first="2026-03-01", last="2026-03-01")
+        _keep(conn, "m1")
+        client = authed_client(_app(app_factory, conn), conn)
+
+        client.post("/api/media/m1/delete", json={"even_if_kept": _told(conn, "m1")})
+
+        assert client.post("/api/media/m2/delete").json()["error"] == "kept"
+        (said,) = conn.execute(
+            "SELECT detail FROM audit_log WHERE media_item_id = 'm2' AND action = 'kept'"
+        ).fetchone()
+        assert "new key" not in said
 
     def test_a_viewer_cannot_delete_a_kept_title(self, app_factory, viewer_client, conn):
         _insert_movie(conn)
