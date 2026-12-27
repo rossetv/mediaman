@@ -294,3 +294,23 @@ def test_removed_files_still_on_a_disk_are_said_on_its_row_while_there_are_some(
     films, tv = out["ov"]["rows"]
     assert _plain(films["notes"][-1]) == "12 GB of removed files is still on its way."
     assert len(tv["notes"]) == 1
+
+
+def test_figures_that_cannot_be_read_after_a_save_stay_marked_old_with_a_way_to_ask_again() -> None:
+    same = _stats(_disk())
+    out = _run("lost", json.dumps({"answers": [same, {"fail": 500}, same]}))
+    kept, came = out["kept"], out["came"]
+    assert len(kept["rows"]) == 1 and kept["outdated"] is True and kept["retry"] is True
+    assert came["outdated"] is False and came["retry"] is False
+
+
+@pytest.mark.parametrize(
+    ("held_by", "said"), [("limit", "Today’s limit is reached"), ("stopped", "has stopped")]
+)
+def test_what_is_held_back_from_eviction_is_not_called_nothing(held_by, said) -> None:
+    held = _disk(held_by=held_by, state=held_by, reclaimable=0, evictable=200)
+    headline = _plain(_draw(held)["ov"]["headline"])
+    assert said in headline and "200 GB" in headline
+    assert "Nothing is reclaimable" not in headline
+    empty = _draw(_disk(reclaimable=0))["ov"]["headline"]
+    assert "Nothing is reclaimable" in empty

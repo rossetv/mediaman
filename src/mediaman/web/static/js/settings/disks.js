@@ -41,6 +41,7 @@
   var KINDS = [['movie', 'Films'], ['tv', 'TV'], ['anime', 'Anime'], ['other', 'Other']];
 
   var shown = null;
+  var stale = false; // the figures on show could not be read again
 
   // A size the way the storage panel writes it ("1.17 TB", "5 GB"), as the panel can open over this page.
   function size(n) {
@@ -279,6 +280,17 @@
     }).map(function (kind) { return [kind[1], s.kinds[kind[0]].size_bytes]; }));
   }
 
+  // What the headline adds: what evicting would free, or why what could go does not now.
+  function freeable(disks, reclaimable) {
+    if (reclaimable) return '. Evicting everything reclaimable would free ' + nb(reclaimable) + ' more.';
+    var going = disks.filter(function (d) { return evicts(d) && d.evictable_bytes; });
+    if (!going.length) return '. Nothing is reclaimable.';
+    var bytes = nb(going.reduce(function (n, d) { return n + d.evictable_bytes; }, 0));
+    return going.some(function (d) { return d.held_by === 'stopped'; })
+      ? '. Eviction has stopped; evicting could free ' + bytes + ' more once it runs again.'
+      : '. Today’s limit is reached; from tomorrow, evicting could free ' + bytes + ' more.';
+  }
+
   // The card's parts; *kinds* says whether it ends with the totals by kind.
   function card(kinds) {
     var s = figures();
@@ -305,9 +317,7 @@
     var reclaimable = sum('reclaimable_bytes');
     if (read.length) {
       var off = '. ' + (held(read[0]) || 'Eviction is off.');
-      out.push(headline(sum('free_bytes'), sum('total_bytes'), !on ? off
-        : reclaimable ? '. Evicting everything reclaimable would free ' + nb(reclaimable) + ' more.'
-          : '. Nothing is reclaimable.'));
+      out.push(headline(sum('free_bytes'), sum('total_bytes'), on ? freeable(read, reclaimable) : off));
     } else {
       var unread = saying(UNREAD + ' ');
       unread.appendChild(tryAgain(again));
@@ -338,7 +348,13 @@
       if (!box) return;
       if (box.classList.contains('is-loading') && box.offsetHeight) box.style.minHeight = box.offsetHeight + 'px';
       box.classList.remove('is-loading');
-      box.replaceChildren.apply(box, card(b[1]));
+      var parts = card(b[1]);
+      if (stale) {
+        var line = saying('Couldn’t read them again. ');
+        line.appendChild(tryAgain(function () { dim(true); read(); }));
+        parts.push(line);
+      }
+      box.replaceChildren.apply(box, parts);
     });
   }
 
@@ -376,6 +392,7 @@
     function take(data) {
       dim(data && data.outdated);
       shown = data;
+      if (stale) { stale = false; drawn = ''; }
       var now = data ? JSON.stringify([data.storage, data.mode, data.notices]) : 'none';
       if (now === drawn) return; // so what has the focus stays
       drawn = now;
@@ -399,7 +416,10 @@
         var silent = err.status === 503;
         var kept = !silent && drawn !== '' && drawn !== 'none';
         if (!kept) take(null);
-        else if (!count) dim(true); // they may lack what was just saved
+        else if (!count) {
+          dim(true); // they may lack what was just saved
+          if (!stale) { stale = true; draw(); }
+        }
         if (silent || kept || count) askAgain();
         told();
       });
@@ -418,9 +438,7 @@
   function refresh() { read(); }
 
   function repaint() {
-    if (!shown) return;
-    drawn = '';
-    draw();
+    if (shown) draw();
   }
 
   function wirePermission() {

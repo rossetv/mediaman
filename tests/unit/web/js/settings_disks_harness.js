@@ -129,6 +129,20 @@ const scenarios = {
     return { out, unseen, asked: p.asked };
   },
 
+  // A save, after which the figures cannot be read again, then Try again.
+  async lost(spec) {
+    const p = page(spec);
+    p.disks.init();
+    await settle();
+    p.disks.repaint();
+    p.disks.refresh();
+    await settle();
+    const kept = look(p.boxes[1]);
+    click(p.doc, p.boxes[1].querySelector('.dsk-again'));
+    await settle();
+    return { kept, came: look(p.boxes[1]) };
+  },
+
   async triedAgain(spec) {
     const p = page(spec);
     Object.defineProperty(p.boxes[0], 'offsetHeight', { value: 356 });
