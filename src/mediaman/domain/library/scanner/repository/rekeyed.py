@@ -1212,7 +1212,8 @@ def hand_keeps_to_copies(conn: sqlite3.Connection, media_id: str) -> None:
     """Give what keeps *media_id* to the copies that stay, before its row goes.
 
     Only to those kept through it (is_kept_under_another_key). Its own keep goes to each;
-    a show keep goes to the other shows once no other season of its show is left.
+    a show keep goes to the other shows once no other season of its show is left, and where
+    that season was is set aside for one still to come.
     """
     title = fetch_title(conn, media_id)
     if title is None:
@@ -1222,10 +1223,12 @@ def hand_keeps_to_copies(conn: sqlite3.Connection, media_id: str) -> None:
     # Which copy sees which depends on when each was first listed, so each is asked.
     ids = title_ids(title)
     others = _films_or_seasons_with_ids(conn, ids, title["season_number"]) if keeps else []
-    for other in others:
-        if any(copy["id"] == media_id for copy in copies(conn, other)):
-            for keep in keeps:
-                _give_keep(conn, keep, other["id"], f"Kept: {deleted}")
+    # Films with no ids are one title by their path alone, which copies() does not tell.
+    through = {other["id"] for other in other_keys(conn, media_id, ())} if keeps else set()
+    through |= {o["id"] for o in others if any(c["id"] == media_id for c in copies(conn, o))}
+    for other_id in through:
+        for keep in keeps:
+            _give_keep(conn, keep, other_id, f"Kept: {deleted}")
     show_key = title["show_rating_key"]
     if not show_key or not is_show_kept_pure(conn, show_key):
         return
@@ -1243,6 +1246,7 @@ def hand_keeps_to_copies(conn: sqlite3.Connection, media_id: str) -> None:
     }
     for other_key in kept_through - {None, "", show_key}:
         _give_show_keep(conn, keep, other_key, deleted)
+    save_pruned_show_seasons(conn, {media_id})
 
 
 def _listed_title(season: Mapping[str, object]) -> dict[str, Any]:

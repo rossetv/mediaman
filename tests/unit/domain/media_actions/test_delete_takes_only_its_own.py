@@ -26,8 +26,16 @@ from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.eviction import aside, removing
 from mediaman.domain.eviction.playing import PlayingNow
+from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.library.scanner import deletions
 from mediaman.domain.library.scanner.deletions import DeletionExecutor, recover_stuck_deletions
+from mediaman.domain.library.scanner.repository import is_protected
+from mediaman.domain.library.scanner.repository._protection import is_show_kept_pure
+from mediaman.domain.library.scanner.repository.rekeyed import (
+    carry_film_keeps,
+    carry_show_keeps,
+    carry_stray_keeps,
+)
 from mediaman.domain.library.scanner.repository.scheduled_actions import schedule_eviction
 from mediaman.domain.media_actions import deletion
 from mediaman.domain.media_actions.deletion import (
@@ -1654,3 +1662,79 @@ def test_the_librarys_own_folder_stays_though_nothing_is_left_in_it(world, monke
     _freed()
 
     assert world.booked() == 1 and list(world.tv.iterdir()) == []
+
+
+def test_a_kept_show_deleted_to_its_last_season_is_still_kept_under_a_new_key(world):
+    show = world.show(11, "Salt Road")
+    world.item("s1", [world.episode(show, 1, 1)], tmdb=11, season=1)
+    store.add_episode(world.conn, show, 2, 1, monitored=1, air_date_utc="2027-01-01T00:00:00Z")
+    world.conn.commit()
+    press(world.conn, "s1", even_if_kept=_keep_show(world))
+
+    world.item("s2", [world.episode(show, 2, 1)], tmdb=11, season=2)
+    world.conn.execute("UPDATE media_items SET show_rating_key = 'anew' WHERE id = 's2'")
+    carry_show_keeps(world.conn, [{"plex_rating_key": "s2", "show_rating_key": "anew"}], {"s2"})
+    carry_film_keeps(world.conn)
+    carry_stray_keeps(world.conn)
+
+    assert is_show_kept_pure(world.conn, "anew")
+
+
+@pytest.mark.parametrize("announced", [True, False])
+def test_the_copy_of_another_library_holds_no_keep_on_a_show_that_is_gone(world, announced):
+    show = world.show(11, "Salt Road")
+    world.episode(show, 1, 1)
+    world.item("s1", [_elsewhere(world, "Elsewhere")], tmdb=11, season=1)
+    if announced:
+        store.add_episode(world.conn, show, 2, 1, monitored=1, air_date_utc="2027-01-01T00:00:00Z")
+    world.conn.commit()
+
+    press(world.conn, "s1", even_if_kept=_keep_show(world))
+
+    assert world.listed("s1") is None
+    assert _show_kept(world) is announced
+
+
+def test_a_delete_booked_later_stands_though_the_engine_cannot_say_what_of_the_show_is_left(world):
+    show = world.show(11, "Salt Road")
+    world.item("s1", [world.episode(show, 1, 1)], tmdb=11, season=1)
+    read = _keep_show(world)
+    with (
+        patch.object(deletion, "_finalise_delete", side_effect=KeyboardInterrupt),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        _confirm(world.conn, "s1", even_if_kept=read)
+
+    real = world.engine.title_for
+
+    def once_booked(*args, **kwargs):
+        if world.listed("s1") is None:
+            raise EngineError("not answering")
+        return real(*args, **kwargs)
+
+    with (
+        patch.object(world.engine, "title_for", side_effect=once_booked),
+        patch.object(watch_catalog, "clear_library_index") as refreshed,
+    ):
+        reconcile_pending_delete_intents(
+            world.conn, build_verify_gone(world.conn), delete_roots=world.roots
+        )
+
+    assert world.listed("s1") is None and _show_kept(world)
+    refreshed.assert_called()
+
+
+def test_a_film_kept_only_through_the_one_beside_it_stays_kept_when_that_one_goes(world):
+    for name in ("Dusk", "Dawn"):
+        world.item(name, [world.write(world.films / "Pair" / f"{name}.mkv", 100)])
+    world.conn.execute("UPDATE media_items SET file_path = ?", (str(world.films / "Pair"),))
+    insert_scheduled_action(
+        world.conn, media_item_id="Dusk", action="protected_forever", token="kept-dusk"
+    )
+    world.conn.commit()
+    read = {"Dusk": KeptRead(fetch_keep(world.conn, "Dusk"), None)}
+
+    press(world.conn, "Dusk", even_if_kept=read)
+
+    assert world.listed("Dusk") is None
+    assert is_protected(world.conn, "Dawn")

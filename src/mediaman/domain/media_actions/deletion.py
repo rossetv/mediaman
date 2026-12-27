@@ -1222,11 +1222,12 @@ def delete_confirm(
             limiter.release(key, at)
 
 
-def _more_to_come(engine: Engine, key: TitleKey) -> bool:
-    """Whether the engine wants, fetches or holds anything of the show."""
+def _more_to_come(engine: Engine, key: TitleKey, gone: Collection[int | None] = ()) -> bool:
+    """Whether the engine wants, fetches or holds anything of the show, besides the seasons *gone*."""
     state = engine.states([key]).get(key)
     return state is not None and (
-        state.progress is not None or any(s.wanted or s.with_file for s in state.seasons)
+        state.progress is not None
+        or any(s.wanted or s.with_file for s in state.seasons if s.number not in gone)
     )
 
 
@@ -1393,12 +1394,14 @@ def end_show_keep_unless_to_come(
     engine: Engine,
     show: str,
     keys: Collection[TitleKey],
+    gone: Collection[int | None],
     username: str | None,
 ) -> None:
     """End the keep of a show the library has no season left of. One the engine still wants,
-    fetches or holds something of keeps it, so that what comes later is kept too."""
+    fetches or holds something of, besides the seasons *gone*, keeps it, so that what comes
+    later is kept too."""
     try:
-        if any(_more_to_come(engine, key) for key in keys):
+        if any(_more_to_come(engine, key, gone) for key in keys):
             return
     except EngineError as exc:
         logger.warning("media.delete_show_keep_left show=%s — %s", show, exc)
@@ -1423,7 +1426,8 @@ def _end_show_keeps(
         except EngineError as exc:
             logger.warning("media.delete_show_keep_left show=%s — %s", show, exc)
             continue
-        end_show_keep_unless_to_come(conn, engine, show, keys, username)
+        gone = {snap.season_number for _, snap in seasons}
+        end_show_keep_unless_to_come(conn, engine, show, keys, gone, username)
 
 
 def _still_followed(

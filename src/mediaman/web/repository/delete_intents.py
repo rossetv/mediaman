@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from mediaman.domain.engine import current
+from mediaman.domain.engine.api import EngineError
 from mediaman.domain.eviction import aside
 from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.library.scanner.removal import RemovalItem, engine_targets, forget_gone
@@ -304,7 +305,8 @@ def _end_show_keep_after(conn: sqlite3.Connection, item: sqlite3.Row) -> None:
         "tv", tmdb_id=item["tmdb_id"], tvdb_id=item["tvdb_id"], path=item["file_path"]
     )
     keys = {title.key} if title else set()
-    end_show_keep_unless_to_come(conn, engine, item["show_rating_key"], keys, None)
+    gone = {item["season_number"]}
+    end_show_keep_unless_to_come(conn, engine, item["show_rating_key"], keys, gone, None)
 
 
 def _reconcile_one_intent(
@@ -443,7 +445,11 @@ def _reconcile_one_intent(
                     )
                     conn.execute("DELETE FROM media_items WHERE id = ?", (media_item_id,))
             if not on_disk and item["show_rating_key"]:
-                _end_show_keep_after(conn, item)
+                try:
+                    _end_show_keep_after(conn, item)
+                except EngineError as exc:
+                    # The delete is booked; the keep stays, which loses nothing.
+                    logger.warning("delete_intent.show_keep_left intent_id=%s — %s", intent_id, exc)
             watch_catalog.clear_library_index()
             logger.info(
                 "delete_intent.reconciled intent_id=%s media_id=%s reason=verified_gone",
