@@ -77,7 +77,7 @@ function unset() {
   F.draft = JSON.parse(JSON.stringify(F.saved));
 }
 
-const blocked = () => F.checks.map((check) => check()).filter(Boolean)[0] || null;
+const blocked = () => F.checks.map((check) => check(F.draft)).filter(Boolean)[0] || null;
 
 // Forgetting, with no proof due and the server's answer held.
 function asked() {
