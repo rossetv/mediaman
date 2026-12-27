@@ -2148,8 +2148,8 @@ def test_the_best_match_stands_once_above_its_groups_and_is_asked_about_once_set
         ["A", "/watch/play/1", "Play"],
         ["A", "/#title=movie-1", "Details"],
     ]
-    # The same words again ask nothing more.
-    assert out["asked"] == ["/api/watch/preview/movie-1"]
+    # A second search asks once more.
+    assert out["asked"] == ["/api/watch/preview/movie-1"] * 2
     assert out["panels"] == 1
     assert out["carriers"] == [False, [True]]
     assert out["cards"] == ["movie-2", "tmdb-movie-9"]
@@ -2342,7 +2342,7 @@ def test_all_goes_on_past_a_page_of_titles_another_filter_already_had() -> None:
 
 
 def test_a_preview_that_fails_after_the_words_changed_leaves_no_button_loading() -> None:
-    assert _run("previewLostLate") == {"asked": 1, "buttons": ["Details"]}
+    assert _run("previewLostLate") == {"asked": 2, "buttons": ["Details"]}
 
 
 def test_the_ai_answer_stands_under_the_filter_and_the_category_pills() -> None:
@@ -2353,3 +2353,28 @@ def test_the_ai_answer_stands_under_the_filter_and_the_category_pills() -> None:
         "ordinary",
         "results-lead",
     ]
+
+
+def test_a_best_match_that_is_downloading_is_not_also_said_to_be_missing() -> None:
+    assert _run("onlyMatchComing") == {"panel": "tmdb-movie-9", "saysNone": False}
+
+
+def test_each_search_asks_how_the_best_match_stands_and_an_older_answer_never_wins() -> None:
+    assert _run("previewEachSearch") == {
+        "asked": 2,
+        "meanwhile": "/watch/play/1",
+        "after": "/watch/play/3",
+    }
+
+
+def test_marking_the_best_match_watched_asks_again_what_play_starts() -> None:
+    assert _run("previewAfterMark") == {"late": "/watch/play/2", "again": "/watch/play/3"}
+
+
+def test_the_offer_to_ask_the_ai_waits_for_the_results_it_follows() -> None:
+    assert _run("askAfterResults") == {
+        "none": False,
+        "waiting": False,
+        "answered": True,
+        "typing": True,
+    }

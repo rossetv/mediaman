@@ -4937,6 +4937,73 @@ scenarios.previewLostLate = async () => {
   return { asked: previewsOf(p).length, buttons: panelOf(p).buttons.map((b) => b[2]) };
 };
 
+// The only match is downloading: it is the best match, so nothing is said to be missing.
+scenarios.onlyMatchComing = async () => {
+  const strip = { items: [{ key: 'r::1', title: TM.title, kind: 'movie', state: 'downloading', percent: 42, ref: TM.ref, href: '/#title=' + TM.ref, poster_url: '' }] };
+  const p = withAsking(await ready(VIEWER_WITH_TMDB, '', undefined, undefined, { downloading: { last: () => strip, subscribe() {} } }));
+  await found(p, [], [TM]);
+  await settle();
+  return { panel: panelOf(p).ref, saysNone: /No (title )?match/.test(p.results.textContent) };
+};
+
+const goes = (p) => panelOf(p).buttons[0][1];
+const playAt = (n) => ({ stand: { mode: 'play', text: 'Play', href: '/watch/play/' + n } });
+const previewCalls = (p) => p.calls.filter((c) => c.url.startsWith('/api/watch/preview/'));
+
+// The same best match on three searches in one tab; the second's preview is answered last.
+scenarios.previewEachSearch = async () => {
+  const p = withAsking(await ready(VIEWER_WITH_TMDB));
+  const search = () => found(p, [libFilm(1)], []);
+  await search();
+  await p.answer('/api/watch/preview/movie-1', playAt(1));
+  await search();
+  const out = { asked: previewCalls(p).length, meanwhile: goes(p) };
+  await search();
+  previewCalls(p)[2].resolve(playAt(3));
+  previewCalls(p)[1].resolve(playAt(2));
+  await settle();
+  out.after = goes(p);
+  return out;
+};
+
+// Marked while a preview is on its way, then again after: each time the panel asks anew.
+scenarios.previewAfterMark = async () => {
+  const p = withAsking(await ready(VIEWER_WITH_TMDB));
+  const mark = async () => {
+    p.doc.dispatchEvent(new p.ctx.CustomEvent('mm:watch-marked', { detail: { ref: 'movie-1', refs: ['movie-1'] } }));
+    await settle();
+  };
+  await found(p, [libFilm(1)], []);
+  await mark();
+  previewCalls(p)[1].resolve(playAt(2));
+  previewCalls(p)[0].resolve(playAt(1));
+  await settle();
+  const out = { late: goes(p) };
+  await mark();
+  previewCalls(p)[2].resolve(playAt(3));
+  await settle();
+  out.again = goes(p);
+  return out;
+};
+
+// The offer to ask the AI, from before an answer to after it.
+scenarios.askAfterResults = async () => {
+  const p = await asking();
+  const offered = () => {
+    const row = p.doc.querySelector('.results-askrow');
+    return !!row && !row.hidden && !!row.querySelector('.results-ask');
+  };
+  await p.search('salt and ember');
+  const out = { none: offered() };
+  await p.answer('/api/watch/search?', { items: [] });
+  out.waiting = offered();
+  await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM] });
+  out.answered = offered();
+  p.type('salt and embers');
+  out.typing = offered();
+  return out;
+};
+
 // The answer's place under a category's pill.
 scenarios.askUnderPills = async () => {
   const p = withAsking(await asking());

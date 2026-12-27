@@ -1735,8 +1735,8 @@
 
     var TYPES = [['all', 'All'], ['movie', 'Movies'], ['tv', 'TV']];
     var ACROSS_PX = 240; // Up and Down never jump to something further than this to the side
-    var previews = new Map(); // ref -> the best match's preview, kept while the page is open
-    var previewing = new Set(); // refs whose preview is on its way
+    var previews = new Map(); // ref -> the best match's latest preview, drawn until a newer one is in
+    var questions = new Map(); // ref -> the last question asked about it: only its answer counts
     var telling = false; // a change of state this module is announcing
 
     function holdResults() {
@@ -2035,6 +2035,7 @@
         return window.MMWatch.asking.read(d).then(null, function () { d.sent = true; });
       }).then(function () {
         panel.sending = false;
+        askOver(item.ref);
         repaintPanel(item.ref);
       });
     }
@@ -2105,19 +2106,42 @@
       var c = current;
       if (!live || !live.panel || !c || c !== live.c || !settledOn(c.q)) return;
       var ref = live.panel.lead.item.ref;
-      if (previews.has(ref) || previewing.has(ref) || c.noPreview.has(ref)) return;
-      previewing.add(ref);
+      var before = questions.get(ref);
+      if ((before && before.by === c) || c.noPreview.has(ref)) return;
+      fetchPreview(c, ref);
+    }
+
+    function fetchPreview(c, ref) {
+      var question = { by: c, waiting: true };
+      questions.set(ref, question);
       MM.api.get('/api/watch/preview/' + encodeURIComponent(ref)).then(function (d) {
-        previewing.delete(ref);
+        if (questions.get(ref) !== question) return;
+        question.waiting = false;
         previews.set(ref, d);
         repaintPanel(ref);
       }, function () {
-        previewing.delete(ref);
+        if (questions.get(ref) !== question) return;
+        question.waiting = false;
         c.noPreview.add(ref);
-        // The words may have changed meanwhile, over the same best match.
-        if (current) current.noPreview.add(ref);
         repaintPanel(ref);
       });
+    }
+
+    /* An answer on its way may tell of the title as it was before a change: ask over it. */
+    function askOver(ref) {
+      var question = questions.get(ref);
+      if (question && question.waiting && current) fetchPreview(current, ref);
+    }
+
+    /* What was answered about *refs* no longer holds. */
+    function forgetPreviews(refs) {
+      refs.forEach(function (ref) {
+        previews.delete(ref);
+        questions.delete(ref);
+        if (current) current.noPreview.delete(ref);
+        repaintPanel(ref);
+      });
+      askPreview();
     }
 
     function buildPanel(lead) {
@@ -2190,9 +2214,16 @@
     document.addEventListener('mm:title-changed', function (e) {
       if (telling || !live || live.kind !== 'results' || !live.panel) return;
       var ref = live.panel.lead.item.ref;
+      if (e.detail.ref !== ref && e.detail.tmdb_ref !== ref) return;
+      askOver(ref);
       var d = previews.get(ref);
-      if ((e.detail.ref !== ref && e.detail.tmdb_ref !== ref) || !d || !d.now) return;
-      window.MMWatch.asking.read(d).then(function () { repaintPanel(ref); }, function () {});
+      if (d && d.now) window.MMWatch.asking.read(d).then(function () { repaintPanel(ref); }, function () {});
+    });
+
+    document.addEventListener('mm:watch-marked', function (e) { forgetPreviews(e.detail.refs); });
+    // An admin's change names no ref: what the panel shows is asked about again.
+    document.addEventListener('mm:watch-admin', function (e) {
+      if (e.detail.phase === 'done') forgetPreviews(Array.from(questions.keys()));
     });
 
     /* ── The people ── */
@@ -2516,6 +2547,7 @@
       live.named = askShown() && !!lead && (topTitle(q) || {}).ref === lead.item.ref;
       offerAsk(q);
       drawAskOffer(q);
+      live.askHost.hidden = !model || !!model.loading || (!!model.outSkel && !model.libs.length && !model.outBefore.length);
       sayList();
       // While the person types they are not read out.
       if (c && !settled && !status.textContent) status.textContent = suggestionCount();
@@ -3008,7 +3040,7 @@
             model.noneFirst = true;
             model.extra.push(plain('none', function () { return el('p', 'results-none', 'Nothing in your library matches'); }));
           }
-        } else if (settled && !all.out.length && !all.lib.length && lib.state === 'ok') {
+        } else if (settled && !outsAll.length && !all.lib.length && lib.state === 'ok') {
           if (peopleFor(c.q, c).length) {
             model.extra.push({ key: NO_TITLE, sig: c.q, make: function () {
               var box = el('div', 'results-none');
