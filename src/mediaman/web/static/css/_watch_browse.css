@@ -475,7 +475,7 @@
 .rec-top-room > .rec-top { --pad: 0px; }
 /* The row's height: its heading, a poster at 2:3, its caption and the heading after it. */
 /* --top-card-w: the width the cards will share, set by watch/browse.js while the row is on its way. */
-.rec-top-held { min-height: calc(var(--top-card-w, var(--top-w)) * 1.5 + 202px); border-radius: var(--r-lg); }
+.rec-top-held { min-height: calc(var(--top-card-w, var(--top-w)) * 1.5 + 186px); border-radius: var(--r-lg); }
 .rec-top-probe { width: var(--top-w); height: 0; visibility: hidden; }
 .rec-top-room { --top-w: clamp(150px, 41vw, 180px); }
 @media (min-width: 600px) { .rec-top-room { --top-w: clamp(178px, 17vw, 236px); } }
