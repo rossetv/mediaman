@@ -164,6 +164,18 @@ const scenarios = {
     return { asked: some.keys(), recent: recent(), emptied: [all.doc.querySelector('.watch-row__title').textContent, !!all.doc.querySelector('[data-row-id="recent"]')] };
   },
 
+  // The focus does not go with a card that leaves New in the library.
+  async recentFocus() {
+    const at = async (held, focused) => {
+      const t = load({ items: held.map((n) => ready(n, 0)) }, { recent: ['movie-1', 'movie-2', 'movie-3'] });
+      t.doc.querySelectorAll('[data-row-id="recent"] .watch-card__link')[focused].focus();
+      await settle();
+      const to = t.doc.activeElement;
+      return to.getAttribute('data-title-ref') || (to.closest('.asked-row') && to.className);
+    };
+    return { next: await at([2], 1), before: await at([2, 3], 1), none: await at([1, 2, 3], 1) };
+  },
+
   async behind() {
     const t = load({ items: [ready(1, 0)] }, { behind: true });
     await settle();

@@ -397,16 +397,35 @@
       return held.indexOf(a.getAttribute('data-title-ref')) >= 0;
     });
     if (!gone.length) return;
-    gone.forEach(function (a) { a.closest('.watch-card').remove(); });
+    var cards = gone.map(function (a) { return a.closest('.watch-card'); });
+    var held = cards.filter(function (c) { return c.contains(document.activeElement); })[0];
+    // The focus goes on to the next card that stays, else the one before.
+    var stays = held && (beyond(held, 'nextElementSibling', cards) || beyond(held, 'previousElementSibling', cards));
+    cards.forEach(function (c) { c.remove(); });
     var viewport = other.querySelector('.watch-row__viewport');
     if (viewport.querySelector('.watch-card') || viewport.hasAttribute('data-row-more')) {
       watch.expand.row(other);
-      return;
+    } else {
+      // With nothing left, the heading and its links stay.
+      viewport.remove();
+      other.removeAttribute('data-row-id');
+      other.querySelector('.watch-row__title').textContent = 'Your library';
     }
-    // With nothing left, the heading and its links stay.
-    viewport.remove();
-    other.removeAttribute('data-row-id');
-    other.querySelector('.watch-row__title').textContent = 'Your library';
+    if (!held) return;
+    core.focusSoftly(stays ? stays.querySelector('.watch-card__link')
+      : stripBeside(other, 'nextElementSibling') || stripBeside(other, 'previousElementSibling') || core.spareFocus());
+  }
+
+  function beyond(card, step, leaving) {
+    var n = card[step];
+    while (n && (leaving.indexOf(n) >= 0 || !n.querySelector('.watch-card__link'))) n = n[step];
+    return n;
+  }
+
+  function stripBeside(row, step) {
+    var found = null;
+    for (var n = row[step]; n && !found; n = n[step]) found = n.querySelector('.watch-row__scroll[tabindex]');
+    return found;
   }
 
   function put(fresh) {

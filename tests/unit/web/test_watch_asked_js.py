@@ -263,3 +263,12 @@ def test_no_title_stands_both_in_this_row_and_in_up_next_or_new_in_the_library()
     assert out["recent"] == ["movie-9"]
     # With nothing left there, the row's heading is the library's, and it is no row to scroll.
     assert out["emptied"] == ["Your library", False]
+
+
+def test_a_focused_card_that_leaves_new_in_the_library_hands_on_the_focus() -> None:
+    # The next card there, else the one before; with none left, the neighbouring row.
+    assert _run("recentFocus") == {
+        "next": "movie-3",
+        "before": "movie-1",
+        "none": "watch-row__scroll",
+    }
