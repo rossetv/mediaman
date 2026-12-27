@@ -196,6 +196,25 @@ def test_email_is_named_after_the_service_in_use(pane, conn, provider, name) -> 
 
 
 @pytest.mark.parametrize(
+    ("stored", "line"),
+    [
+        ({"eviction_mode": "on", "keep_free_gb": "100"}, "Keeps 100 GB free on each disk"),
+        ({"eviction_mode": "on"}, "Keeps 20 GB free on each disk"),
+        ({"eviction_mode": "off", "keep_free_gb": "100"}, "Automatic eviction is off"),
+    ],
+)
+def test_cleanup_s_line_is_served_with_what_is_kept_free(pane, conn, stored, line) -> None:
+    insert_settings(conn, **stored)
+
+    html = pane()
+
+    served = re.search(
+        r'data-sec="cleanup">.*?<span class="stx-link__sub[^>]*>([^<]*)<', html, re.S
+    )
+    assert served[1] == line
+
+
+@pytest.mark.parametrize(
     ("level", "words"), [("warn", "Near its monthly limit"), ("cap", "Monthly limit reached")]
 )
 def test_the_ai_budget_is_told_once_on_the_list_s_ai_line(pane, monkeypatch, level, words) -> None:

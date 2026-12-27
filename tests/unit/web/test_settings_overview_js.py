@@ -124,3 +124,7 @@ def test_a_refused_key_is_not_claimed_once_the_key_is_gone() -> None:
 
 def test_a_reached_limit_is_not_claimed_once_the_limit_is_changed() -> None:
     assert _out()["limitRaised"] == ["AI has reached its monthly limit", "Ready. Ask for anything."]
+
+
+def test_the_disks_are_told_which_disk_the_card_itself_opens_storage_for() -> None:
+    assert _out()["leading"] == ["films", None]

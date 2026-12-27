@@ -5,9 +5,12 @@
    their scripts and styles, are there only while the engine is on. #}
 {% import "_components.html" as c %}
 {% set mail_name = {"ses": "Amazon SES", "smtp": "SMTP"}.get(settings.get("mail_provider"), "Mailgun") %}
+{# Read as Cleanup's own switch reads it. #}
+{% set evicting = (settings.get("eviction_mode") or "")|string|trim|trim('"')|lower == "on" %}
+{% set cleanup_line = "Keeps " ~ settings.get("keep_free_gb", 20) ~ " GB free on each disk" if evicting else "Automatic eviction is off" %}
 {% set yours = [
   ("libraries", "Libraries", "Folders, quality, sync", "i-folder-tree", "blue"),
-  ("cleanup", "Cleanup", "Evict only when a disk needs room", "i-trash-can", "red"),
+  ("cleanup", "Cleanup", cleanup_line, "i-trash-can", "red"),
 ] + ([("downloading", "Downloading", "Indexers and NZBGet", "i-download", "green")] if engine_settings else []) %}
 {# Each group of the section list, under its heading; the sections follow the same order. #}
 {% set groups = [

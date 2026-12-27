@@ -21,6 +21,8 @@
  *   MM.settings.disks.near(disk)          — nearly full
  *   MM.settings.disks.trouble(disk)       — null, or { case, title, text, act: 'storage' | 'cleanup' }
  *   MM.settings.disks.troubles()          — those of all disks, worst first
+ *   MM.settings.disks.holding()           — eviction is on and held on every disk
+ *   MM.settings.disks.lead(key)           — Overview's card has a button to Storage for this disk
  *   MM.settings.disks.bar(disk), size(bytes)
  *
  * Sends 'mm:disks-read' on the document after each answer, and each failure to get one.
@@ -42,6 +44,7 @@
   var KINDS = [['movie', 'Films'], ['tv', 'TV'], ['anime', 'Anime'], ['other', 'Other']];
 
   var shown = null;
+  var led = ''; // the disk Overview's top card has its own button to Storage for
   var stale = false; // the figures on show could not be read again
 
   // A size the way the storage panel writes it ("1.17 TB", "5 GB"), as the panel can open over this page.
@@ -98,6 +101,12 @@
       return disk.free_bytes < LEAST_FREE || !!(stopped && (stopped.waiting || []).length);
     }
     return disk.state === 'stopped' || (disk.state === 'limit' && !!queued(disk));
+  }
+
+  // Whether eviction, switched on, is held on every disk.
+  function holding() {
+    var disks = (figures() && figures().disks) || [];
+    return disks.length > 0 && disks.every(held);
   }
 
   function near(disk) {
@@ -360,7 +369,19 @@
       }
       box.replaceChildren.apply(box, parts);
     });
+    spare();
   }
+
+  // A row on Overview has no way to Storage of its own where the card above has one for its disk.
+  function spare() {
+    var box = document.getElementById('ov-disks');
+    if (!box) return;
+    box.querySelectorAll('[data-space-disk]').forEach(function (button) {
+      button.parentNode.hidden = button.getAttribute('data-space-disk') === led;
+    });
+  }
+
+  function lead(key) { led = key || ''; spare(); }
 
   function paintLoading() {
     drawn = '';
@@ -473,6 +494,8 @@
     near: near,
     trouble: trouble,
     troubles: troubles,
+    holding: holding,
+    lead: lead,
     bar: bar,
     size: size,
   };

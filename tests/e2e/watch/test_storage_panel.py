@@ -1194,7 +1194,7 @@ def test_storage_settings_opens_the_panel_over_itself_and_escape_returns(
     try:
         page.goto(f"{watch_state.url}/settings")
         capture.settle(page)
-        page.click("text=Evict only when a disk needs room")
+        page.click('.stx-link[data-sec="cleanup"]')
         page.wait_for_selector("#you #set-disks [data-space-open]")
         capture.settle(page)
         page.click("#you #set-disks [data-space-open]")

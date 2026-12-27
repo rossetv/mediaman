@@ -311,6 +311,18 @@ def test_a_trouble_storage_solves_has_a_way_there_from_both_cards() -> None:
     assert row["opens"] == []
 
 
+def test_overview_s_row_drops_its_button_only_for_the_disk_its_card_already_opens() -> None:
+    spec = {"answers": [_stats(_disk(state="stopped"), _disk("tv", state="stopped"))]}
+    out = _run("led", json.dumps({**spec, "lead": "films"}))
+
+    def shut(box: dict[str, Any]) -> dict[str, list[bool]]:
+        return {row["at"][0]: row["shut"] for row in box["rows"]}
+
+    for box in (out["told"]["ov"], out["redrawn"]):
+        assert shut(box) == {"films": [True], "tv": [False]}
+    assert shut(out["told"]["set"]) == {"films": [False], "tv": [False]}
+
+
 @pytest.mark.parametrize(
     ("held_by", "said"),
     [

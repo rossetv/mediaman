@@ -254,6 +254,9 @@
     var rest = all.slice(1);
     var signature = JSON.stringify([first, rest]);
     paintLine(first);
+    var D = MM.settings.disks;
+    var toStorage = (first.acts || []).filter(function (a) { return a.storage; })[0];
+    if (D && D.lead) D.lead(toStorage && toStorage.storage);
     if (signature === drawn) return; // so what has the focus stays
     drawn = signature;
     var holder = box.querySelector('[data-ov-card]');
@@ -384,11 +387,20 @@
     });
   }
 
+  // Cleanup's line tells the stored amount kept free, never one still being typed.
+  function paintCleanupLine() {
+    var on = switchOn('eviction_mode');
+    var line = document.querySelector('.stx-link[data-sec="cleanup"] .stx-link__sub');
+    if (on === null || !line) return;
+    var disks = MM.settings.disks;
+    var keep = saved('keep_free_gb');
+    var held = !!(disks && disks.holding && disks.holding());
+    line.textContent = !on ? SIDE_LINES.off : keep && !held ? 'Keeps ' + keep + ' GB free on each disk' : SIDE_LINES.on;
+  }
+
   // The side list and the rows say what the switches are set to, as they are turned.
   function paintSideLine() {
-    var tog = document.querySelector('[data-toggle][data-target="eviction_mode"]');
-    var line = document.querySelector('.stx-link[data-sec="cleanup"] .stx-link__sub');
-    if (tog && line) line.textContent = SIDE_LINES[tog.getAttribute('aria-checked') === 'true' ? 'on' : 'off'];
+    paintCleanupLine();
     paintRows();
     if (MM.settings.disks) MM.settings.disks.repaint();
     render();
@@ -408,6 +420,7 @@
 
   document.addEventListener('mm:disks-read', function () {
     disksRead = true;
+    paintCleanupLine();
     render();
   });
   document.addEventListener('mm:email-standing', runEmail);

@@ -2448,8 +2448,14 @@ const scenarios = {
     const item = h.add('a', { className: 'stx-link' });
     item.setAttribute('data-sec', 'cleanup');
     const line = h.add('span', { className: 'stx-link__sub' }, item);
+    const field = h.add('input', { id: 'keep_free_gb', value: '100', type: 'number' }, page);
+    let stored = '100';
+    let held = false;
     h.ctx.MM.api = { poll: (fn) => fn, get: () => Promise.reject({}) };
-    h.ctx.MM.settings = { savebar: { markDirty: () => {} } };
+    h.ctx.MM.settings = {
+      savebar: { markDirty: () => {}, savedValue: (id) => (id === 'keep_free_gb' ? stored : undefined) },
+      disks: { init() {}, refresh() {}, repaint() {}, data: () => null, holding: () => held },
+    };
     h.load('core/dom.js'); h.load('settings/overview.js'); h.load('settings/toggles.js');
     h.ctx.MM.settings.overview.init({ boot: {} });
     h.ctx.MM.settings.toggles.init();
@@ -2459,6 +2465,15 @@ const scenarios = {
     input.value = 'on';
     h.ctx.MM.settings.toggles.sync();
     out.discarded = line.textContent;
+    field.value = '999';
+    h.ctx.MM.settings.overview.paintSideLine();
+    out.typed = line.textContent;
+    stored = '150';
+    h.ctx.MM.settings.overview.refreshOverviewHero();
+    out.saved = line.textContent;
+    held = true;
+    h.ctx.MM.settings.overview.paintSideLine();
+    out.held = line.textContent;
     return out;
   },
 

@@ -1318,9 +1318,12 @@ def test_a_path_whose_disk_cannot_be_read_is_marked_with_the_servers_words_until
 def test_the_side_list_line_follows_the_eviction_switch_and_discard() -> None:
     out = _run("sideLine")
     assert out == {
-        "start": "Evict only when a disk needs room",
+        "start": "Keeps 100 GB free on each disk",
         "turnedOff": "Automatic eviction is off",
-        "discarded": "Evict only when a disk needs room",
+        "discarded": "Keeps 100 GB free on each disk",
+        "typed": "Keeps 100 GB free on each disk",
+        "saved": "Keeps 150 GB free on each disk",
+        "held": "Evict only when a disk needs room",
     }
 
 

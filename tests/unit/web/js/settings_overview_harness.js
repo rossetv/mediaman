@@ -8,8 +8,10 @@ const DISK = { path: 'Films', readable: true };
 const trouble = { title: 'The Films disk is full', text: 'Too little can be evicted.', act: 'storage', disk: 'films' };
 
 function open({ attrs = {}, troubles = [], near = false, disksRead = true, failed = false, email, limit } = {}) {
+  let led;
   const disks = {
     init() {}, refresh() {}, repaint() {}, retry() {},
+    lead: (key) => { led = key; },
     data: () => (failed ? null : { storage: { configured: true, disks: [DISK] } }),
     near: () => near,
     troubles: () => troubles,
@@ -37,6 +39,7 @@ function open({ attrs = {}, troubles = [], near = false, disksRead = true, faile
   return {
     ...page,
     overview: MM.settings.overview,
+    led: () => led || null,
     card: () => ({
       lead: text('.dlg-lead'),
       title: text('.dlg-now__t'),
@@ -112,6 +115,14 @@ const scenarios = {
     const t = open({ troubles: [trouble] });
     t.overview.say('answer', [], {});
     return t.card();
+  },
+  // The disk whose button the card has, with the disk first and with setup ahead of it.
+  leading() {
+    return [{}, { 'data-waiting': 'yes' }].map((attrs) => {
+      const t = open({ troubles: [trouble], attrs });
+      t.overview.say('answer', [], {});
+      return t.led();
+    });
   },
   aiAlone() {
     const t = open({ attrs: { 'data-ai-refused': 'yes', 'data-ai-name': 'Claude' } });

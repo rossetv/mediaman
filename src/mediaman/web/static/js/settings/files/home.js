@@ -160,7 +160,7 @@
     var tone = !wrong ? '' : wrong.full ? (stuck ? 'stxf-warn' : '') : wrong.bad ? 'stxf-bad' : 'stxf-warn';
     var sub = wrong ? '<span class="' + tone + '">' + F.esc(wrong.bad || wrong.warn) + '</span>'
       : !on ? 'Left alone'
-      : F.esc(gone ? looked().folderOf(id) || 'No folder' : F.bars.word(rules) + ' · ' + (at ? at.path : ''));
+      : F.esc(gone ? looked().folderOf(id) || 'No folder' : [at && at.path, F.bars.word(rules)].filter(Boolean).join(' · '));
     var free = on && !wrong && root && root.free_bytes !== null
       ? '<span class="stxf-free' + (low ? ' stxf-warn' : '') + '">' + F.effect.size(root.free_bytes) + ' free</span>' : '';
     var look = gone ? ['blue', 'i-folder-tree'] : TILES[as.kind] || TILES.tv;

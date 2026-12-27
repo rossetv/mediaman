@@ -67,6 +67,7 @@ function look(box) {
       notes: row.querySelectorAll('.dsk-row__w').map((p) => p.textContent),
       opens: row.querySelectorAll('[data-space-open]').map((b) => b.getAttribute('data-space-open')),
       at: row.querySelectorAll('[data-space-disk]').map((b) => b.getAttribute('data-space-disk')),
+      shut: row.querySelectorAll('[data-space-disk]').map((b) => !!b.parentNode.hidden),
       bar: row.querySelectorAll('.space-disk__part').map((p) => p.style['--w']),
     })),
     feet: box.querySelectorAll('.dsk-foot').map((foot) => foot.children.map((c) => c.textContent)),
@@ -128,6 +129,17 @@ const scenarios = {
     p.disks.refresh();
     await note();
     return { out, unseen, asked: p.asked };
+  },
+
+  // Overview's card told to have its own button for a disk, then the card drawn again.
+  async led(spec) {
+    const p = page(spec);
+    p.disks.init();
+    await settle();
+    p.disks.lead(spec.lead);
+    const told = { ov: look(p.boxes[0]), set: look(p.boxes[1]) };
+    p.disks.repaint();
+    return { told, redrawn: look(p.boxes[0]) };
   },
 
   // A save, after which the figures cannot be read again, then Try again.
