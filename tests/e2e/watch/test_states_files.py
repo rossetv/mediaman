@@ -175,11 +175,14 @@ _ASKED_MS = 60000
 
 
 @pytest.mark.parametrize(
-    ("state", "title"),
-    [("settings_well", "All well"), ("settings_full", "The Films disk is almost full")],
+    ("state", "part", "words"),
+    [
+        ("settings_well", ".dlg-lead", "All well"),
+        ("settings_full", ".dlg-now__t", "The Films disk is almost full"),
+    ],
 )
 def test_overview_says_how_the_state_stands(
-    browser: Browser, watch_app: WatchApp, state: str, title: str
+    browser: Browser, watch_app: WatchApp, state: str, part: str, words: str
 ) -> None:
     watch_app.state(state)
     context = capture.new_context(
@@ -189,6 +192,6 @@ def test_overview_says_how_the_state_stands(
         page = context.new_page()
         page.goto(f"{watch_app.url}/settings/overview")
 
-        expect(page.locator("#ov-now .dlg-now__t")).to_have_text(title, timeout=_ASKED_MS)
+        expect(page.locator(f"#ov-now {part}")).to_have_text(words, timeout=_ASKED_MS)
     finally:
         context.close()
