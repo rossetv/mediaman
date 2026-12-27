@@ -131,5 +131,5 @@ def test_the_side_list_and_the_weekly_email_speak_of_eviction_and_the_weekly_ema
         assert said in html, said
     for gone in ("next scan", "scan schedule", "When a title can leave", "folders, limits"):
         assert gone not in html, gone
-    assert "whenever there is something to tell" in html
+    assert "It goes when something is new" in html
     assert "when a scan finds items" not in html
