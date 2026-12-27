@@ -65,6 +65,8 @@ def test_see_all_reads_its_own_first_page_when_none_is_in_hand_or_a_title_change
     out = _run("libraryGridAhead")
     for case in ("notCome", "changed"):
         assert (out[case]["refs"], out[case]["next"]) == ([], ""), case
+        # The header's count and its sort button stand from the start: the row says how many.
+        assert out[case]["total"] == 9, case
 
 
 def test_no_card_says_when_its_title_leaves_or_offers_a_keep() -> None:

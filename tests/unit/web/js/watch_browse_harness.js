@@ -92,7 +92,7 @@ function watchNext(opts) {
 /* A library row of the home: *kind*, where it goes on from (*next*) and its first cards: shows by
    number (*keys*), or films with a poster (*films*, each [number, src, srcset]). */
 function libraryRow(library) {
-  const { kind = 'tv', next, keys = [], films = [] } = library;
+  const { kind = 'tv', next, total, keys = [], films = [] } = library;
   const shows = keys.map((k) => ['article', { class: 'watch-card', 'data-mark': 'show/' + k },
     ['a', { class: 'watch-card__link', href: '/watch/show/' + k, 'data-title-ref': 'show-' + k },
       ['span', { class: 'watch-card__poster' }, ['span', { class: 'watch-card__title' }, 'Show ' + k]], ['span', { class: 'watch-card__sub' }, 'TV']]]);
@@ -100,7 +100,7 @@ function libraryRow(library) {
     ['a', { class: 'watch-card__link', href: '/watch/movie/' + n, 'data-title-ref': 'movie-' + n },
       ['span', { class: 'watch-card__poster' }, ['img', srcset ? { src, srcset } : { src }], ['span', { class: 'watch-card__title' }, 'Film ' + n]],
       ['span', { class: 'watch-card__sub' }, 'Movie']]]);
-  return ['section', { class: 'watch-row', 'data-row-id': kind },
+  return ['section', { class: 'watch-row', 'data-row-id': kind, ...(total ? { 'data-row-total': String(total) } : {}) },
     ['div', { class: 'watch-row__viewport', 'data-row-kind': kind, 'data-row-next': next },
       ['div', { class: 'watch-row__scroll', 'aria-label': kind }, ...shows, ...movies]]];
 }
@@ -1512,7 +1512,7 @@ const scenarios = {
     const at = 'GET /api/watch/library/recent/row?after=';
     async function press(before) {
       let answer = null;
-      const p = load({ grids: { recent: 'Row' }, library: { kind: 'recent', next: 'p2', films: drawn(1) }, routes: {
+      const p = load({ grids: { recent: 'Row' }, library: { kind: 'recent', next: 'p2', total: 9, films: drawn(1) }, routes: {
         [at + '&limit=60']: () => new Promise((go) => { answer = () => go({ items: movies(1, 2), next: 'k', total: 9 }); }),
         [at + 'k&limit=60']: () => Promise.resolve({ items: movies(3), next: null, total: 9 }) } });
       await settle();

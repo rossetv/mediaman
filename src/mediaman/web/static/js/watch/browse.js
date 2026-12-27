@@ -182,8 +182,9 @@
   /* The grid of trending; of one kind ("movie" or "tv") when given. */
   function discoverGrid(at) {
     function from(kind) {
-      return { cards: [], next: 'first', fetchPage: function (page) {
-        var got = page === 'first' ? discover().then(trendingOf) : discoverPage(page);
+      // '': asked for at once, with placeholders in its place (grid.js).
+      return { cards: [], next: '', fetchPage: function (page) {
+        var got = page === '' ? discover().then(trendingOf) : discoverPage(page);
         return got.then(function (answer) { return { cards: ofKind(cardsOf(answer.items), kind), next: answer.next }; });
       } };
     }
@@ -245,7 +246,7 @@
     function pages(sort) { return libraryPages(at.id, '&limit=' + GRID_PAGE + (sort === 'added' ? '' : '&sort=' + sort)); }
     var made = {
       fetchPage: pages(at.sort),
-      total: at.drawn ? at.drawn.total : 0,
+      total: at.drawn ? at.drawn.total : at.row ? Number(at.row.getAttribute('data-row-total')) : 0,
       sort: {
         label: 'Sort',
         choose: function (sort) {
