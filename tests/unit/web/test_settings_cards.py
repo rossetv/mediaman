@@ -147,7 +147,7 @@ def test_no_card_header_is_a_button_holding_another_button() -> None:
 def test_each_cards_title_is_the_button_that_folds_it() -> None:
     tree = _tree()
     folds = tree.find(lambda el: _has_class(el, "intg-fold"))
-    assert len(folds) == 5
+    assert len(folds) == 4
     for fold, around in folds:
         assert fold["tag"] == "button" and fold.get("aria-expanded") == "false"
         assert fold["aria-controls"].startswith("intg-body-")
@@ -162,7 +162,7 @@ def test_each_test_button_is_named_for_its_service() -> None:
     }
     assert names["plex"] == "Test Plex"
     assert names["email"] == "Test Mailgun"
-    # The AI card tests the key it shows, beside that key.
+    # AI tests the key it shows, beside that key.
     assert len(names) == 4
 
 
@@ -188,7 +188,8 @@ def _logos() -> set[str]:
 
 def test_each_card_shows_its_service_s_logo_not_a_letter() -> None:
     tree = _tree()
-    for service in SERVICES:
+    # AI is no card with a tile of its own: its providers are drawn on their choice.
+    for service in (s for s in SERVICES if s != "ai"):
         card = next(el for el, _ in tree.find(lambda el, s=service: el.get("id") == f"intg-{s}"))
         uses = [
             el["href"]
@@ -198,7 +199,7 @@ def test_each_card_shows_its_service_s_logo_not_a_letter() -> None:
         assert uses == [f"#logo-{MARKS.get(service, service)}"], service
     # A tile holds its mark and no letters.
     assert not re.search(r'class="glyph[^"]*"[^>]*>\s*\w', _integrations())
-    # The AI and Email cards draw each provider's glyph on its choice.
+    # AI and Email draw each provider's glyph on its choice.
     assert {f"logo-{s}" for s in SERVICES} | {
         "logo-mailgun",
         "logo-openai",
