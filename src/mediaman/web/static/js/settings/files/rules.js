@@ -521,6 +521,8 @@
     var entry = F.library(id);
     var had = { root_folder_id: entry.root_folder_id, new_folder: entry.new_folder };
     var was = saved(id) || v.base;
+    // Followed by itself, a set-up nobody touched stays one.
+    var untouched = !pressed && !!v.mark && JSON.stringify([entry, F.profile(entry.profile_id)]) === v.mark;
     var path = looked().folderOf(id);
     // As saved first, so that the folder it follows now is not in the way of the next.
     entry.root_folder_id = was.root_folder_id || null;
@@ -534,6 +536,7 @@
       entry.root_folder_id = got.root === undefined ? null : got.root;
       entry.new_folder = got.root === undefined ? got.path : null;
     } else if (pressed) Object.assign(entry, had);
+    if (untouched) v.mark = JSON.stringify([entry, F.profile(entry.profile_id)]);
     F.changed();
     v.folder.sync();
     showSame(v);
@@ -634,6 +637,7 @@
       var entry = F.library(id);
       v.mark = made ? JSON.stringify([entry, F.profile(entry.profile_id)]) : null;
       open[id] = v;
+      delete F.passed[id];
       var none = !entry.root_folder_id && !entry.new_folder;
       var at = F.libs.folder(entry);
       v.base = { root_folder_id: entry.root_folder_id, new_folder: entry.new_folder };

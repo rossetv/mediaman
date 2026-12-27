@@ -188,6 +188,21 @@ const scenarios = {
     return { toggled: await toggled(), unguessed: await toggled({ unguessed: true }), offered: await offered.save() };
   },
 
+  async correctedPath() {
+    const p = await open('settings/libraries/library-4');
+    await p.type('/media/newer');
+    return Object.assign(await p.save(), { titles: p.titles('4') });
+  },
+
+  async savedTwice() {
+    const p = await open('settings/libraries/library-4');
+    await p.press(p.top().querySelector('[data-tog="look"]'));
+    await p.save();
+    const bar = p.doc.getElementById('setg-libraries-bar').querySelector('.sb-msg').textContent;
+    const again = await p.save();
+    return { bar, general: again.general, views: again.views };
+  },
+
   async savedWhileTyping() {
     const p = await open('settings/libraries/library-1');
     p.path().value = '/media/typed';

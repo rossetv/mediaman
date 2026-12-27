@@ -139,3 +139,14 @@ def test_a_full_disk_the_figures_leave_out_is_coloured() -> None:
         got["unread"],
         got["unread"],
     )
+
+
+def test_a_path_corrected_on_a_set_up_nobody_touched_does_not_send_it() -> None:
+    got = _run("correctedPath")
+
+    assert (got["general"], got["views"], got["errors"]) == (1, None, [])
+    assert got["titles"] == {"root": None, "add": "/media/newer"}
+
+
+def test_a_save_that_left_a_set_up_out_says_saved_and_keeps_leaving_it() -> None:
+    assert _run("savedTwice") == {"bar": "Saved", "general": 0, "views": None}

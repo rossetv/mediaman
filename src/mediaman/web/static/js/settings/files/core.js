@@ -32,7 +32,8 @@
  * added. `ids` in redraw('saved') maps the ids of new rules to those the server gave them.
  * F.checks takes functions that, given the draft a save would send, return {message, at} to
  * stop it. F.before takes functions run before a save is built. F.offered(), where set, names
- * the libraries whose set-up only opening their page has made.
+ * the libraries whose set-up only opening their page has made. F.passed marks those a save has
+ * left out.
  *
  * The bar stands for the general save bar too (settings/savebar.js: which libraries are looked
  * after, their folders, the sync interval, and what else is unsaved there), which is hidden here:
@@ -55,7 +56,7 @@
   var frame = MM.settings.views({ base: 'settings/libraries', name: 'libraries', attr: 'data-files', ids: ['library', 'title'], load: load });
   var F = MM.settings.files = frame.page;
   MM.settings.libraries = F; // a section's frame is looked up by the section's id
-  Object.assign(F, { plex: null, saved: null, draft: null, checks: [], before: [] });
+  Object.assign(F, { plex: null, saved: null, draft: null, checks: [], before: [], passed: {} });
   var bar = frame.bar;
   var plural = F.plural;
 
@@ -268,14 +269,18 @@
   }
 
   /* The draft a save sends: without the set-ups nobody has touched, while there is anything else
-     to save. Alone, such a set-up is what the bar offers. */
+     to save. Alone, such a set-up is what the bar offers, until a save has gone by it. */
   function toSave() {
     var only = F.offered ? F.offered() : [];
     if (!only.length) return F.draft;
-    var draft = clone(F.draft);
-    draft.libraries = draft.libraries.filter(function (l) { return only.indexOf(String(l.plex_library_id)) === -1; });
-    var rest = changes(F.saved, draft);
-    return rest.profiles.length || rest.libraries.length || general().length ? draft : F.draft;
+    function without(ids) {
+      var draft = clone(F.draft);
+      draft.libraries = draft.libraries.filter(function (l) { return ids.indexOf(String(l.plex_library_id)) === -1; });
+      return draft;
+    }
+    var rest = changes(F.saved, without(only));
+    if (rest.profiles.length || rest.libraries.length || general().length) return without(only);
+    return without(only.filter(function (id) { return F.passed[id]; }));
   }
 
   /* The bar as the draft and the general bar have it now. */
@@ -404,6 +409,8 @@
       sent = clone(toSave());
       body = changes(F.saved, sent);
     }
+    var goneBy = sent && F.offered ? F.offered().filter(function (id) { return !libraryIn(sent.libraries, id); }) : [];
+    function passBy() { goneBy.forEach(function (id) { F.passed[id] = true; }); }
     var holds = !!(body.profiles.length || body.libraries.length);
     var also = general();
     if (!holds && !also.length) { changed(); return Promise.resolve(!!F.saved); }
@@ -454,6 +461,7 @@
       saving = false;
       // With nothing sent, nothing is said to be saved.
       if (nothing) { changed(); return true; }
+      passBy();
       bar.stored();
       if (general().length) changed();
       else { seen = false; bar.saved('Saved', '', fromKeyboard); }
@@ -531,10 +539,12 @@
       F.data = answer;
       F.saved = picked(answer);
       saving = false;
+      passBy();
       bar.stored();
       frame.renderAll('saved', ids);
       nav();
-      if (isDirty() || general().length) { changed(); return true; }
+      var left = changes(F.saved, toSave());
+      if (left.profiles.length || left.libraries.length || general().length) { changed(); return true; }
       seen = false;
       bar.saved('Saved', 'Counts from the next search.', fromKeyboard);
       tell(news(answer));
