@@ -205,6 +205,12 @@ def test_only_overview_ends_with_the_totals_by_kind() -> None:
     ]
 
 
+def test_the_totals_by_kind_are_left_out_while_a_disk_cannot_be_read() -> None:
+    gone = _disk(readable=False, total=0, free=0)
+    (parts,) = _draw(gone, _disk("tv"))["ov"]["feet"]
+    assert not any(part.startswith("Films") for part in parts)
+
+
 def test_turning_the_eviction_switch_redraws_both_cards_before_it_is_saved() -> None:
     spec = {"answers": [_stats(_disk(free=10, evictable=0))], "toggle": True}
     out = _run("turned", json.dumps(spec))

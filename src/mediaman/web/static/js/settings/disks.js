@@ -330,7 +330,8 @@
       out.push(foot([['Stays', sum('stays_bytes'), 'space-sw'],
         [on ? 'Reclaimable' : 'Would be reclaimable', reclaimable, 'space-sw space-hatch'],
         ['Free', sum('free_bytes'), 'space-sw space-sw--free']].filter(function (p) { return p[1] > 0; })));
-      if (kinds) out.push(byKind(s));
+      // By kind counts every title, so beside sums that leave a disk out it would not add up.
+      if (kinds && read.length === rows.length) out.push(byKind(s));
     }
     return out;
   }
