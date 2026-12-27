@@ -101,7 +101,7 @@ function pane(opts) {
   // Another part of Watch holding edits of its own, loaded before Settings.
   if (opts.elsewhere) ctx.MM.api.hasUnsavedChanges = () => true;
   doc.body.appendChild(build(doc, fragment()));
-  ['settings/savebar.js', 'settings/toggles.js', 'settings/connections.js', 'settings/sections.js'].forEach(load);
+  ['settings/savebar.js', 'settings/toggles.js', 'settings/general.js', 'settings/sections.js'].forEach(load);
   ctx.MM.settings.rows = { open: (b) => b.classList.add('is-open'), close: (b) => b.classList.remove('is-open') };
   load('settings.js');
   doc.live = true;
