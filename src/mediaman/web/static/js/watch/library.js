@@ -219,11 +219,9 @@
     // A show's dialog has how long, and which seasons.
     node.appendChild(item(a.is_tv ? 'admin-keep' : 'keep-for', 'i-check', a.kept ? 'Change keep…' : 'Keep…'));
     if (a.unkeep) node.appendChild(item('admin-unkeep', 'i-xmark', 'Remove keep' + (a.unkeep === 'dialog' ? '…' : '')));
-    if (a['delete']) {
-      var del = item('admin-delete', 'i-trash', 'Delete…');
-      del.classList.add('is-danger');
-      node.appendChild(del);
-    }
+    var del = item('admin-delete', 'i-trash', 'Delete…');
+    del.classList.add('is-danger');
+    node.appendChild(del);
   }
 
   function act(card, what, item) {
@@ -235,13 +233,11 @@
       /* The dialog's Remove all clears the show's and every season's keep. */
       if (a.unkeep === 'dialog') admin.keep(a);
       else admin.removeKeep(a);
-    } else if (!a['delete']) {
-      // Kept while its menu was open.
-      window.UIFeedback.toast(a.title + ' is kept now, so it can’t be deleted.');
     } else if (a['delete'].id === undefined) {
       admin.pickSeasonDelete(a['delete'].show_rk, a.title, a.seasons || 0);
     } else {
-      admin.confirmDelete(a['delete'].id, a.title, { kind: a['delete'].kind, size: a['delete'].size, showRk: a.is_tv ? a.show_rk : '', ends: a['delete'].ends });
+      var kept = admin.keptWords(a.title, null, [{ number: null, keep: a['delete'].kept }]);
+      admin.confirmDelete(a['delete'].id, a.title, { kept: kept, kind: a['delete'].kind, size: a['delete'].size, showRk: a.is_tv ? a.show_rk : '', ends: a['delete'].ends });
     }
   }
 
@@ -328,7 +324,7 @@
     var a = adminOf(card);
     if (a) {
       // A film's; of a show's seasons (show) only the server can tell.
-      if (d.action === 'keep') Object.assign(a, { kept: true, unkeep: 'item', 'delete': null });
+      if (d.action === 'keep') Object.assign(a, { kept: true, unkeep: 'item', 'delete': Object.assign({}, a['delete'], { kept: 'Kept' }) });
       if (d.keep !== undefined) a.keep = d.keep;
       card.setAttribute('data-admin', JSON.stringify(a));
     }

@@ -266,7 +266,7 @@ const scenarios = {
       await t.open(3, answer([held(1)], []));
       return { two, three: { kept: t.kept(), menu: t.menu() } };
     };
-    return { viewer: await run(false), admin: await run(true), whole: await run(true, true) };
+    return { viewer: await run(false), admin: await run(true), whole: await run(true, true), viewerWhole: await run(false, true) };
   },
 
   /* What the menu's presses do. */

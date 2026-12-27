@@ -63,7 +63,7 @@ function item(r) {
     key: keyOf(r), title: r.title, subtitle: r.sub || 'Movie', href: r.unheld ? null : '/watch/movie/' + r.id, ref: r.ref, watched: !!r.watched,
     admin: { id: r.id, is_tv: !!r.showRk, show_rk: r.showRk || '', has_rk: !!r.showRk, show_title: r.title, title: r.title,
       kept: !!r.kept, keep: r.keep || null, seasons: r.seasons || null, has_keeps: !!r.kept,
-      delete: r.kept ? null : several ? { show_rk: r.showRk } : { show_rk: '', id: r.id, kind: r.ends ? 'season' : 'movie', size: '22.1 GB', ends: r.ends },
+      delete: several ? { show_rk: r.showRk } : { show_rk: '', id: r.id, kind: r.ends ? 'season' : 'movie', size: '22.1 GB', ends: r.ends, kept: r.kept ? 'Kept forever' : undefined },
       unkeep: !r.kept ? null : several ? 'dialog' : 'item', facts: '22.1 GB' },
   };
 }
@@ -1630,12 +1630,38 @@ const scenarios = {
     return [second, [keptNow(p, 'id:m2'), p.bar.fact]];
   },
 
-  // Kept while its menu, which has Delete, was open.
-  async deleteOfOneKeptMeanwhile() {
+  // A kept film, from its card; and one kept since its card was drawn.
+  async deleteOfOneKept() {
     const p = load();
     press(p, 'id:m3', 'delete');
     await settle();
-    return { calls: p.calls, confirms: p.confirms.length, told: p.toasts.map((t) => t.message) };
+    const since = load();
+    const url = '/api/media/m1/delete';
+    since.replies['get /api/watch/admin/title/movie-m1'] = () => Promise.resolve({ size_bytes: 1073741824, keep: { state: 'forever', label: 'Kept forever' }, actions: { delete: { id: 'm1' } } });
+    since.replies['post ' + url] = () => (since.calls.filter((c) => c[1] === url).length > 1
+      ? Promise.resolve({ ok: true }) : Promise.reject(new since.ctx.MM.api.APIError('kept', 'It is kept', 409, null, {})));
+    press(since, 'id:m1', 'delete');
+    await settle();
+    await settle();
+    return { sent: p.calls.filter((c) => c[0] === 'post'), body: p.confirms[0].body,
+      since: { bodies: since.confirms.map((c) => c.body), flags: since.calls.filter((c) => c[1] === url).map((c) => (c[2] || {}).even_if_kept || null) } };
+  },
+
+  // A kept season in the list of a show's seasons, and one of a show kept as a whole.
+  async keptSeasonDelete() {
+    const out = {};
+    for (const [name, showKept] of [['season', null], ['show', FOREVER]]) {
+      const p = load();
+      p.replies['get /api/show/77/seasons'] = () => Promise.resolve({ show_title: 'Night Shift', show_kept: showKept,
+        seasons: [{ id: 's1', season_number: 1, kept: false }, { id: 's2', season_number: 2, kept: !showKept, keep: showKept ? null : FOREVER }] });
+      press(p, 'show:77', 'delete');
+      await settle();
+      const row = p.doc.querySelectorAll('#season-delete-list .keep-season-item')[1];
+      click(p.doc, row.querySelector('button'));
+      await settle();
+      out[name] = { pill: !!row.querySelector('.pill--kept'), body: p.confirms[0].body, sent: p.calls.find((c) => c[0] === 'post')[2].even_if_kept };
+    }
+    return out;
   },
 
   // Done while the grid is closed: nothing is read, and nothing is left busy.

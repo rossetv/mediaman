@@ -1300,10 +1300,8 @@ def test_storage_delete_asks_first_then_the_title_leaves_its_kind(
         gone = _gone_on_delete(page)
         _movies(page)
         rows = f"{_MOVIES} .space-heavy__slot:not(.is-moving)"
-        # A kept title cannot be deleted, so it has no Delete.
         for slot in page.locator(rows).all():
-            kept = slot.locator(".space-tag").inner_text() == "Kept"
-            assert slot.locator(".space-heavy__del").count() == (0 if kept else 1)
+            assert slot.locator(".space-heavy__del").count() == 1
         slot = page.locator(rows).filter(has=page.locator(".space-heavy__del")).first
         title = slot.locator(".space-heavy__row b").inner_text()
         slot.hover()

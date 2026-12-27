@@ -189,7 +189,8 @@ def test_remove_keep_of_a_fully_kept_show_opens_the_keep_dialog(admin_of, conn):
     for media_id in _SEASON_IDS:
         _keep(conn, media_id)
 
-    assert (admin_of()["unkeep"], admin_of()["delete"]) == ("dialog", None)
+    admin = admin_of()
+    assert (admin["unkeep"], admin["delete"]) == ("dialog", {"show_rk": "show-rk"})
 
 
 def test_remove_keep_of_a_single_season_show_kept_as_a_whole_opens_the_keep_dialog(admin_of, conn):
@@ -219,7 +220,7 @@ def test_remove_keep_of_a_single_season_show_kept_as_a_whole_opens_the_keep_dial
     ],
     ids=["forever-keep-from-email", "snooze-ending-today", "snooze-from-email-ending-today"],
 )
-def test_item_the_scanner_keeps_reads_kept_and_offers_no_delete(
+def test_item_the_scanner_keeps_reads_kept_to_its_delete_too(
     admin_of, conn, action, execute_in, token_used
 ):
     _insert_movie(conn, "m1", "Dune")
@@ -234,7 +235,8 @@ def test_item_the_scanner_keeps_reads_kept_and_offers_no_delete(
 
     admin = admin_of()
 
-    assert (admin["kept"], admin["delete"]) == (True, None)
+    assert admin["kept"] is True
+    assert admin["delete"]["kept"].startswith("Kept ")
 
 
 def test_a_movie_with_a_deletion_on_its_row_says_nothing_of_leaving(read, conn):

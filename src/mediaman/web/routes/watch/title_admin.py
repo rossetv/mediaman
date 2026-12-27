@@ -199,10 +199,8 @@ def facts_of(conn: sqlite3.Connection, libraries: list[str], ref: str) -> dict[s
         return None
     keep = _keep(facts)
     is_show = kind == "show"
-    delete: dict[str, Any] | None
-    if keep["state"] != "none":
-        delete = None
-    elif is_show:
+    delete: dict[str, Any]
+    if is_show:
         delete = {"kind": "seasons", "show_rk": key, "title": facts.title}
     else:
         delete = {"kind": "movie", "id": key, "title": facts.title}

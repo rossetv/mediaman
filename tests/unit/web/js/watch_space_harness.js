@@ -919,8 +919,13 @@ const heavyItem = (id, title, over) => ({ media_item_id: id, ref: 'movie-' + id,
 const REAUTH = { status: 403, error: 'reauth_required', data: { reauth_required: true }, message: 'Enter your password again.' };
 const PLAYING = { status: 409, error: 'playing', data: { playing: true }, message: 'Sundial is playing now. Delete it anyway?' };
 
-async function deleting({ replies, answer, items, reauth = 'ok', kind = 'movie' }) {
-  const p = await page((s) => { s.heavy[kind] = items || [heavyItem(1, 'Sundial'), heavyItem(2, 'Windward')]; s.deletes = replies; });
+async function deleting({ replies, answer, items, question, reauth = 'ok', kind = 'movie' }) {
+  const p = await page((s) => {
+    s.heavy[kind] = items || [heavyItem(1, 'Sundial'), heavyItem(2, 'Windward')];
+    s.deletes = replies;
+    // What the keep of the film is called, at each ask.
+    if (question) Object.defineProperty(s, 'question', { get: () => [{ id: '1', season: null, bytes: 40 * GB, kept: question.length > 1 ? question.shift() : question[0] }] });
+  });
   const prompts = [];
   if (reauth) {
     p.ctx.MM.reauth = { run: (fn, words) => fn().catch((err) => {
@@ -956,7 +961,10 @@ scenarios.deleteWithNoPasswordPrompt = () => deleting({ replies: [], reauth: nul
 scenarios.deleteAsksAgainWhenPlaying = () => deleting({ replies: [PLAYING] });
 scenarios.deletePlayingDeclined = () => deleting({ replies: [PLAYING], answer: [true, false] });
 scenarios.deleteBackedOutOfThePassword = () => deleting({ replies: [REAUTH], reauth: 'cancel' });
-scenarios.deleteRefused = () => deleting({ replies: [{ status: 409, error: 'kept' }] });
+scenarios.deleteRefused = () => deleting({ replies: [{ status: 409, error: 'delete_refused' }] });
+/* A kept film's row; and one marked Keep after it was asked about, which the library then says is kept. */
+scenarios.deleteKept = () => deleting({ replies: [], items: [heavyItem(1, 'Sundial', { tag: 'kept' })], question: ['Kept forever'] });
+scenarios.deleteKeptSince = () => deleting({ replies: [{ status: 409, error: 'kept' }], question: [null, 'Kept forever'] });
 const refused = (error, message) => ({ status: 409, error, message });
 scenarios.deleteAlreadyDeleted = () => deleting({ replies: [{ ...refused('already_deleted', 'It is already deleted.'), unlisted: true }] });
 const GONE = refused('not_in_library', 'This item is no longer in the library. Refresh the page.');

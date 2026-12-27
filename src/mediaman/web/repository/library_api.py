@@ -31,7 +31,14 @@ from mediaman.platform.db import write_transaction
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_utc
-from mediaman.web.repository.kept import KeepRow, fetch_keep, same_keep
+from mediaman.web.repository.kept import (
+    KeepRow,
+    delete_kept_show,
+    fetch_keep,
+    fetch_show_keep_row,
+    same_keep,
+    show_rating_key_exists,
+)
 
 
 class NotFound(Exception):
@@ -200,13 +207,13 @@ def _parse_tracked_files(raw: str | None) -> list[dict[str, object]] | None:
 
 
 def _refuse_if_not_deletable(
-    conn: sqlite3.Connection, media_id: str, show_rating_key: str | None
+    conn: sqlite3.Connection, media_id: str, show_rating_key: str | None, even_if_kept: bool
 ) -> None:
-    """Raise when the item is kept or the deletion pass is removing it now.
+    """Raise when the item is kept, unless *even_if_kept*, or the deletion pass is removing it now.
 
     A delete racing the deletion pass would book the item deleted twice.
     """
-    if (
+    if not even_if_kept and (
         is_protected(conn, media_id)
         or is_show_kept_pure(conn, show_rating_key)
         or is_kept_under_another_key(conn, media_id)
@@ -220,7 +227,9 @@ def _refuse_if_not_deletable(
         raise DeletionRunning(media_id)
 
 
-def snapshot_media_for_delete(conn: sqlite3.Connection, media_id: str) -> MediaDeleteSnapshot:
+def snapshot_media_for_delete(
+    conn: sqlite3.Connection, media_id: str, *, even_if_kept: bool = False
+) -> MediaDeleteSnapshot:
     """Read the media row needed for a delete and release the write-lock.
 
     Runs under ``BEGIN IMMEDIATE`` so concurrent writers cannot mutate the
@@ -229,7 +238,8 @@ def snapshot_media_for_delete(conn: sqlite3.Connection, media_id: str) -> MediaD
 
     An item the scanner keeps (its own keep, or a keep on its show) is
     refused: dropping its row and keep would let the next scan re-add it
-    unkept and schedule its files for deletion.
+    unkept and schedule its files for deletion. Only an admin told that it
+    is kept may delete it, with *even_if_kept*.
 
     Raises:
         NotFound: when no row matches *media_id*.
@@ -250,7 +260,7 @@ def snapshot_media_for_delete(conn: sqlite3.Connection, media_id: str) -> MediaD
         ).fetchone()
         if row is None:
             raise NotFound(media_id)
-        _refuse_if_not_deletable(conn, media_id, row["show_rating_key"])
+        _refuse_if_not_deletable(conn, media_id, row["show_rating_key"], even_if_kept)
         return MediaDeleteSnapshot(
             title=row["title"],
             media_type=row["media_type"],
@@ -265,7 +275,9 @@ def snapshot_media_for_delete(conn: sqlite3.Connection, media_id: str) -> MediaD
         )
 
 
-def recheck_deletable(conn: sqlite3.Connection, media_id: str) -> None:
+def recheck_deletable(
+    conn: sqlite3.Connection, media_id: str, *, even_if_kept: bool = False
+) -> None:
     """Check again, just before the delete, that nothing now forbids it.
 
     A keep or a deletion run may have started while the item's files were
@@ -273,7 +285,7 @@ def recheck_deletable(conn: sqlite3.Connection, media_id: str) -> None:
 
     Raises:
         NotFound: when the row is gone.
-        Kept: when the item is now kept.
+        Kept: when the item is now kept, unless *even_if_kept*.
         DeletionRunning: when the deletion pass is now removing the item.
     """
     row = conn.execute(
@@ -281,7 +293,7 @@ def recheck_deletable(conn: sqlite3.Connection, media_id: str) -> None:
     ).fetchone()
     if row is None:
         raise NotFound(media_id)
-    _refuse_if_not_deletable(conn, media_id, row["show_rating_key"])
+    _refuse_if_not_deletable(conn, media_id, row["show_rating_key"], even_if_kept)
 
 
 def record_files_left(
@@ -322,6 +334,28 @@ def deleted_before(conn: sqlite3.Connection, media_id: str) -> bool:
     )
 
 
+def _end_show_keep(
+    conn: sqlite3.Connection, show_rating_key: str | None, actor: str | None
+) -> None:
+    """End the keep of a show the library holds nothing more of, and tell the history."""
+    if not show_rating_key or not is_show_kept_pure(conn, show_rating_key):
+        return
+    if show_rating_key_exists(conn, show_rating_key):
+        return
+    keep = fetch_show_keep_row(conn, show_rating_key)
+    if keep is None:
+        return
+    kept_id, show_title = keep
+    delete_kept_show(conn, kept_id)
+    log_audit(
+        conn,
+        show_rating_key,
+        "removed_show_keep",
+        f"Show keep removed for '{show_title}' by {actor or 'mediaman'}",
+        actor=actor,
+    )
+
+
 def finalise_delete_in_tx(
     conn: sqlite3.Connection,
     snapshot: MediaDeleteSnapshot,
@@ -331,8 +365,9 @@ def finalise_delete_in_tx(
     audit_detail: str,
     actor: str | None,
 ) -> None:
-    """Run the cleanup transaction: audit, deleted-media identity, prune scheduled_actions,
-    drop row, complete the delete intent.
+    """Run the cleanup transaction: audit, deleted-media identity, end the item's keep, prune
+    scheduled_actions, drop row, complete the delete intent. A show's keep ends with the last
+    season the library has of it.
 
     Called after the delete succeeds (or is detected
     as already-gone), so the files are gone and the row must go too. All
@@ -356,6 +391,16 @@ def finalise_delete_in_tx(
             return
         if conn.execute("SELECT 1 FROM media_items WHERE id = ?", (media_id,)).fetchone() is None:
             raise NotFound(media_id)
+        if is_protected(conn, media_id):
+            season = snapshot.season_number
+            which = "" if season is None else f" · Season {season}" if season else " · Specials"
+            log_audit(
+                conn,
+                media_id,
+                "unprotected",
+                f"Protection removed from '{snapshot.title}{which}' by {actor or 'mediaman'}",
+                actor=actor,
+            )
         audit_id = log_audit(
             conn,
             media_id,
@@ -385,6 +430,7 @@ def finalise_delete_in_tx(
         conn.execute("DELETE FROM scheduled_actions WHERE media_item_id = ?", (media_id,))
         conn.execute("DELETE FROM watch_progress WHERE media_item_id = ?", (media_id,))
         conn.execute("DELETE FROM media_items WHERE id = ?", (media_id,))
+        _end_show_keep(conn, snapshot.show_rating_key, actor)
         conn.execute(
             "UPDATE delete_intents SET completed_at = ?, last_error = NULL WHERE id = ?",
             (now_utc().isoformat(), intent_id),

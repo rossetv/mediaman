@@ -183,9 +183,9 @@ def _not_there(conn: sqlite3.Connection, media_id: str) -> DeleteRefused:
     )
 
 
-def _recheck(conn: sqlite3.Connection, media_id: str) -> None:
+def _recheck(conn: sqlite3.Connection, media_id: str, even_if_kept: Collection[str]) -> None:
     try:
-        recheck_deletable(conn, media_id)
+        recheck_deletable(conn, media_id, even_if_kept=media_id in even_if_kept)
     except Kept as exc:
         raise _kept() from exc
     except NotFound as exc:
@@ -306,6 +306,7 @@ def _begin(
     media_id: str,
     snapshot: MediaDeleteSnapshot,
     whole_show: bool,
+    even_if_kept: Collection[str],
 ) -> tuple[int, dict[str, IntentFile]]:
     """Record the files that are to go, unless something now forbids the delete; the intent's id
     and those files, with what an earlier try that was cut short removed."""
@@ -317,7 +318,7 @@ def _begin(
     target += _WHOLE_SHOW if whole_show and not movie else ""
     # One transaction, so a deletion pass cannot claim the item in between.
     with write_transaction(conn):
-        _recheck(conn, media_id)
+        _recheck(conn, media_id, even_if_kept)
         return _record_delete_intent(conn, media_id, target, files), files
 
 
@@ -884,19 +885,20 @@ def _ids(item_refs: list[str], seasons: list[str]) -> list[str]:
 
 
 def _snapshots(
-    conn: sqlite3.Connection, ids: list[str], batch: bool
+    conn: sqlite3.Connection, ids: list[str], batch: bool, even_if_kept: Collection[str]
 ) -> list[tuple[str, MediaDeleteSnapshot]]:
     """The rows to delete by id, first id first.
 
     Raises:
         DeleteRefused: when an id is unknown (answered as forbidden, so nobody learns which
-            ids exist), already deleted, kept or being deleted, or, unless *batch*, the ids are
-            not seasons of one show.
+            ids exist), already deleted, kept and not in *even_if_kept*, or being deleted, or,
+            unless *batch*, the ids are not seasons of one show.
     """
     found: list[tuple[str, MediaDeleteSnapshot]] = []
     for each in ids:
         try:
-            found.append((each, snapshot_media_for_delete(conn, each)))
+            kept_too = each in even_if_kept
+            found.append((each, snapshot_media_for_delete(conn, each, even_if_kept=kept_too)))
         except NotFound:
             if deleted_before(conn, each):
                 raise _not_there(conn, each) from None
@@ -1155,6 +1157,7 @@ def delete_confirm(
     session_key: str | None = None,
     batch: bool = False,
     before: Callable[[], None] | None = None,
+    even_if_kept: Collection[str] = (),
 ) -> DeleteResult:
     """Delete the items of *plan*, the first with the seasons of its show named after it.
 
@@ -1162,6 +1165,8 @@ def delete_confirm(
     title counts against the deletes made without a recent password (all of them, or none,
     and none when nothing is deleted); a recent password, *reauthed*, lets it past that count. A title playing
     now, or any while Plex cannot say what plays, is deleted only with *even_if_playing*.
+    *even_if_kept* are the ids a person was told are kept and still wants deleted: their keep
+    ends with them, and any other kept one is refused. Only the web page of an admin may send it.
     *batch* lets the plan hold several titles; otherwise it is one title, or seasons of one show.
     *via* names the door the delete came through, for the log. *before* runs once every check
     has passed, and just before the first title is sent, so that whatever it spends is spent
@@ -1184,7 +1189,17 @@ def delete_confirm(
     sent: list[str] = []
     try:
         return _delete_all(
-            conn, plan, user, via, even_if_playing, secret_key, batch, sent, len(groups), before
+            conn,
+            plan,
+            user,
+            via,
+            even_if_playing,
+            even_if_kept,
+            secret_key,
+            batch,
+            sent,
+            len(groups),
+            before,
         )
     finally:
         # The list of downloads is told of what went at once, not at its next build.
@@ -1396,6 +1411,7 @@ def _delete_all(
     username: str,
     via: str,
     even_if_playing: bool,
+    even_if_kept: Collection[str],
     secret_key: str,
     batch: bool,
     sent: list[str],
@@ -1421,7 +1437,7 @@ def _delete_all(
             )
         taken.append(at)
 
-    found = _snapshots(conn, list(plan.ids), batch)
+    found = _snapshots(conn, list(plan.ids), batch, even_if_kept)
     if not plan.is_still(found):
         raise _changed()
     if not even_if_playing and (why := _playing(conn, secret_key, found)) is not None:
@@ -1455,7 +1471,7 @@ def _delete_all(
         begun: dict[str, tuple[int, dict[str, IntentFile]]] = {}
         try:
             for each, snapshot in found:
-                begun[each] = _begin(conn, removal, each, snapshot, plan.whole_show)
+                begun[each] = _begin(conn, removal, each, snapshot, plan.whole_show, even_if_kept)
         except Exception as exc:
             _drop_unbegun(conn, removal, begun)
             if isinstance(exc, DeleteRefused):
@@ -1463,7 +1479,7 @@ def _delete_all(
             raise
         for each, snapshot in found:
             try:
-                _recheck(conn, each)
+                _recheck(conn, each, even_if_kept)
                 intent_id, files = begun.pop(each)
                 sent.append(each)
                 done = _run_delete(

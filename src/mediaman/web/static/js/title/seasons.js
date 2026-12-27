@@ -337,7 +337,7 @@
     menu.style.setProperty('--sa-right', document.documentElement.clientWidth - trigger.getBoundingClientRect().right + 'px');
     if (keep.library) menu.appendChild(item('keep', 'i-lock', keep.kept ? 'Change how long it’s kept' : 'Keep ' + s.name));
     if (data && (data.episodes || []).length) menu.appendChild(item('langs', 'i-captions', 'Languages and subtitles'));
-    if (keep.library && !keep.kept) {
+    if (keep.library) {
       if (menu.firstChild) menu.appendChild(el('span', 'sa-menu__line', null, { role: 'separator' }));
       var sent = episodes().removing(s.number);
       menu.appendChild(item('delete', 'i-trash-can', sent === 'asking' ? 'Asking…' : sent ? 'Deleting…' : 'Delete ' + s.name, !!sent));

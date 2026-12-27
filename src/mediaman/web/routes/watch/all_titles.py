@@ -740,22 +740,22 @@ def _admin_fields(
     """What an admin's Keep and Delete of the title need, as watch/admin.js takes them."""
     tv = bool(item["is_tv"])
     several = tv and item["season_count"] != 1
-    delete: dict[str, Any] | None = None
     # A show of several seasons carries no item to delete, only the show whose seasons are listed.
-    if not item["protected"]:
-        delete = {"show_rk": item["show_rating_key"]}
-        if not several:
-            delete |= {
-                "id": item["id"],
-                "kind": "season" if tv else "movie",
-                "size": item["file_size"],
-            }
-            if tv and (fetched := still_fetched(conn, item["show_rating_key"])):
-                (number,) = conn.execute(
-                    "SELECT season_number FROM media_items WHERE id = ?", (item["id"],)
-                ).fetchone()
-                if number in fetched:
-                    delete["ends"] = [number]
+    delete: dict[str, Any] = {"show_rk": item["show_rating_key"]}
+    if not several:
+        delete |= {
+            "id": item["id"],
+            "kind": "season" if tv else "movie",
+            "size": item["file_size"],
+        }
+        if item["protected"]:
+            delete["kept"] = item["protection_label"] or "Kept"
+        if tv and (fetched := still_fetched(conn, item["show_rating_key"])):
+            (number,) = conn.execute(
+                "SELECT season_number FROM media_items WHERE id = ?", (item["id"],)
+            ).fetchone()
+            if number in fetched:
+                delete["ends"] = [number]
     unkeep = None
     if item["protected"]:
         # A show's keeps can sit on several seasons and on the show itself.

@@ -62,7 +62,7 @@ def test_the_season_play_starts_in_is_next_up_and_says_what_is_here_under_it():
     assert (row["stands"], row["rest"]) == ("Next up", "5 of 8 here")
 
 
-def test_a_viewer_is_shown_no_keep_delete_or_kept_and_a_kept_season_offers_no_delete():
+def test_a_viewer_is_shown_no_keep_delete_or_kept_and_an_admin_may_delete_a_kept_season():
     out = _run("keptSeen")
     for season in ("two", "three"):
         assert out["viewer"][season]["kept"] is None
@@ -71,12 +71,17 @@ def test_a_viewer_is_shown_no_keep_delete_or_kept_and_a_kept_season_offers_no_de
     admin = out["admin"]
     assert admin["two"]["kept"] == "Kept for 30 days"
     assert admin["two"]["inList"] is False
-    assert admin["two"]["menu"] == ["Change how long it’s kept", "Languages and subtitles"]
+    assert admin["two"]["menu"] == [
+        "Change how long it’s kept",
+        "Languages and subtitles",
+        "Delete Season 2",
+    ]
     assert admin["three"]["kept"] is None
     assert admin["three"]["menu"] == ["Keep Season 3", "Languages and subtitles", "Delete Season 3"]
     # A show kept whole keeps every season of it.
     assert out["whole"]["three"]["kept"] == "Kept"
-    assert "Delete Season 3" not in out["whole"]["three"]["menu"]
+    assert "Delete Season 3" in out["whole"]["three"]["menu"]
+    assert out["viewerWhole"]["three"]["menu"] == ["Languages and subtitles"]
 
 
 def test_the_menu_keeps_deletes_and_opens_the_languages_of_the_season_on_show():

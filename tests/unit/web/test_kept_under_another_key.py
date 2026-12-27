@@ -114,13 +114,12 @@ def test_several_seasons_are_not_deleted_while_one_is_kept_under_another_key(cli
     assert _row_exists(conn, S1) and _row_exists(conn, S2)
 
 
-def test_the_page_of_a_film_kept_under_another_key_offers_no_delete(client, conn):
+def test_the_page_of_a_film_kept_under_another_key_says_it_is_kept(client, conn):
     _film_kept_elsewhere(conn)
 
     facts = _facts(client, f"movie-{FILM}")
 
     assert facts["keep"] == {"state": "forever", "label": "Kept forever"}
-    assert facts["actions"]["delete"] is None
 
 
 @pytest.mark.parametrize("by", ["season", "show"])
@@ -134,7 +133,7 @@ def test_the_page_of_a_show_says_which_season_is_kept_under_another_key(client, 
 
     assert [s["number"] for s in facts["engine"]["seasons"] if s["keep"]] == kept_seasons
     assert [s["season_number"] for s in seasons if s["kept"]] == kept_seasons
-    assert (facts["actions"]["delete"] is None) == (by == "show")
+    assert (facts["keep"]["state"] == "show_kept") == (by == "show")
 
 
 @pytest.mark.parametrize("by", ["season", "show"])
@@ -202,7 +201,8 @@ def test_the_card_of_a_film_kept_under_another_key_is_kept_and_takes_a_keep(clie
 
     (card,) = client.get(f"{row}&type=kept").json()["items"]
     admin = card["admin"]
-    assert (admin["kept"], admin["delete"], admin["unkeep"]) == (True, None, "item")
+    assert (admin["kept"], admin["unkeep"]) == (True, "item")
+    assert admin["delete"]["kept"] == "Kept forever"
     # As the page sends it: with the keep the card showed.
     read = {f"read_{name}": value or "" for name, value in admin["keep"].items()}
     answer = client.post(f"/api/media/{FILM}/keep", data={"duration": "forever", **read})

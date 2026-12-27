@@ -18,6 +18,8 @@ from typing import NamedTuple
 from mediaman.domain.eviction.line import ARRIVED_TODAY_FOR
 from mediaman.shared.evicted import not_evicted
 from mediaman.shared.time import now_utc, parse_iso_utc
+from mediaman.web.repository.kept import fetch_keep, fetch_show_kept_status
+from mediaman.web.repository.library_query import protection_label
 from mediaman.web.repository.watch_progress import set_aside_film_watches
 
 # The redownload index only needs the most-recent timestamp per title to
@@ -203,6 +205,8 @@ class Held(NamedTuple):
     id: str
     season: int | None
     bytes: int
+    #: What its keep is called, its own or its show's; None where it is not kept.
+    kept: str | None
 
 
 def fetch_delete_question(
@@ -217,7 +221,13 @@ def fetch_delete_question(
         f" WHERE {column} = ? AND unlisted = 0 AND {not_evicted()} ORDER BY season_number",
         (value,),
     )
-    return [Held(r["id"], r["season_number"], r["file_size_bytes"] or 0) for r in rows]
+    of_show = fetch_show_kept_status(conn, show_rating_key) if show_rating_key else None
+    held = []
+    for r in rows.fetchall():
+        keep = of_show or fetch_keep(conn, r["id"])
+        kept = (protection_label(keep.action, keep.execute_at) or "Kept") if keep else None
+        held.append(Held(r["id"], r["season_number"], r["file_size_bytes"] or 0, kept))
+    return held
 
 
 def fetch_pruned_places(
