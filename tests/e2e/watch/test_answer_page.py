@@ -479,6 +479,8 @@ def test_a_search_refused_while_mediaman_answers_a_message_says_ai_is_busy(
     )
     try:
         page.goto(f"{watch_state.url}/")
+        # Keeps the check-in that comes by itself away, as in open_page.
+        page.focus("#watch-search")
         capture.settle(page)
         page.fill("#watch-search", _QUESTION)
         page.press("#watch-search", "Enter")

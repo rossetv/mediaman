@@ -63,7 +63,9 @@ def test_killed_before_the_job_is_cleared_from_nzbget(rig: Rig):
     name = "Amber.Turnip.2012.1080p.BluRay.x264-MADEUP"
     rig.usenet.post(Post(name, ids, {f"{name}.mkv": video(90, "gold")}))
     rig.app.stop()
-    rig.app.start("die-before-clearing")
+    # A test may end before mediaman has cleared its job away.
+    others = [str(job["NZBID"]) for job in rig.nzbget.call("history")]
+    rig.app.start("die-before-clearing", *others)
     rig.get_film(123, "Amber Turnip")
 
     rig.app.process.wait(60)

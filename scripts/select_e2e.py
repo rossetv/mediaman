@@ -24,7 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ALL = "all"
-MAX_SHARDS = 6
+MAX_SHARDS = 20
 
 W = "src/mediaman/web/"
 AUTH = "src/mediaman/domain/auth/"
@@ -294,10 +294,18 @@ def select(changed: list[str]) -> str | list[str]:
 
 
 def shard_count(selection: str | list[str]) -> int:
-    """About two test files a slice, as many slices as a full run at most."""
+    """As many slices as make each about as long as a full run's, by what the files took."""
     if selection == ALL:
         return MAX_SHARDS
-    return min(MAX_SHARDS, math.ceil(len(selection) / 2))
+    took = {
+        f"tests/{file}": sum(seconds.values())
+        for file, seconds in json.loads((ROOT / "tests/seconds.json").read_text()).items()
+        if file.startswith("e2e/")
+    }
+    every = sum(took.values())
+    # A file too new to be known counts as the mean one.
+    picked = sum(took.get(file, every / len(took)) for file in selection)
+    return min(MAX_SHARDS, math.ceil(MAX_SHARDS * picked / every))
 
 
 def outputs(changed: list[str]) -> str:

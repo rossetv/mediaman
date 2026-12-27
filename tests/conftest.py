@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import ipaddress
+import json
 import os
 import socket
 import sys
 import threading
+from collections import Counter
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import bcrypt
@@ -26,6 +29,11 @@ def pytest_addoption(parser):
         help="run only the K-th of N even slices of the selected tests (1-based), for CI",
     )
     parser.addoption(
+        "--shard-files",
+        metavar="K/N",
+        help="as --shard, but cut by file before any is loaded, so no slice loads the whole suite",
+    )
+    parser.addoption(
         "--engine",
         action="append",
         choices=["chromium", "webkit"],
@@ -33,8 +41,36 @@ def pytest_addoption(parser):
     )
 
 
+#: What each browser test file took on a CI machine, by engine, and each NZBGet one, in seconds. A
+#: figure gone stale only makes the slices less even: the jobs print what every test took.
+_SECONDS = json.loads((Path(__file__).parent / "seconds.json").read_text())
+_SECONDS_OF_A_NEW_TEST = 5.0
+
+
+def _file_and_engine(item) -> tuple[str, str]:
+    """As ``_SECONDS`` names them."""
+    file = item.path.relative_to(Path(__file__).parent).as_posix()
+    callspec = getattr(item, "callspec", None)
+    return file, callspec.params.get("browser", "none") if callspec else "none"
+
+
+def _cut(weights: list[float], n: int) -> list[int]:
+    """The slice, from 0, of each of the tests that take *weights*: *n* runs of neighbours that
+    take about as long, none of them empty where there are tests enough."""
+    total, before = sum(weights), 0.0
+    slices: list[int] = []
+    for i, weight in enumerate(weights):
+        even = int((before + weight / 2) * n / total)
+        after_the_last = slices[-1] + 1 if slices else 0
+        # So many tests are left that each of the last slices still gets one.
+        slices.append(max(min(even, after_the_last, n - 1), n - (len(weights) - i), 0))
+        before += weight
+    return slices
+
+
 class _Shard:
-    """Keeps every N-th selected test from the K-th on, so N runs together run each test once."""
+    """Keeps the K-th of N runs of neighbouring tests, so N runs together run each test once.
+    Neighbours share what their file starts, such as an app, which few slices then start."""
 
     def __init__(self, k: int, n: int) -> None:
         self.k, self.n = k, n
@@ -42,17 +78,71 @@ class _Shard:
     # Last, so the slices are cut from what -m and -k left, not from everything collected.
     @pytest.hookimpl(trylast=True)
     def pytest_collection_modifyitems(self, config, items):
-        kept = items[self.k - 1 :: self.n]
-        dropped = [item for i, item in enumerate(items) if i % self.n != self.k - 1]
+        of = [_file_and_engine(item) for item in items]
+        tests = Counter(of)
+        weights = [
+            _SECONDS[file][engine] / tests[file, engine]
+            if engine in _SECONDS.get(file, {})
+            else _SECONDS_OF_A_NEW_TEST
+            for file, engine in of
+        ]
+        slices = _cut(weights, self.n)
+        dropped = [item for item, at in zip(items, slices, strict=True) if at != self.k - 1]
+        kept = [item for item, at in zip(items, slices, strict=True) if at == self.k - 1]
         if dropped:
             config.hook.pytest_deselected(items=dropped)
         items[:] = kept
 
 
+# What a file costs is told by its size, but for these: about how many seconds of one processor
+# each takes on a CI machine, and how many bytes of any other file take a second.
+_SLOW_FILES = {
+    "unit/test_imports_alone.py": 190,
+    "unit/domain/engine/search/test_few.py": 80,
+    "unit/domain/engine/search/test_further.py": 70,
+    "unit/domain/engine/test_right_copy_for_a_foreign_file.py": 55,
+    "unit/domain/engine/search/test_everyday_weekly.py": 35,
+}
+_BYTES_A_SECOND = 3500
+
+
+def _file_shards(sizes: dict[Path, int], n: int) -> list[set[Path]]:
+    """The files in *n* slices of about the same cost: the largest first, each to the slice that
+    holds the least so far. The same on every machine that has the same files."""
+    shards: list[set[Path]] = [set() for _ in range(n)]
+    held = [0] * n
+    for path in sorted(sizes, key=lambda p: (-sizes[p], p.as_posix())):
+        least = held.index(min(held))
+        shards[least].add(path)
+        held[least] += sizes[path]
+    return shards
+
+
+class _FileShard:
+    """Leaves the other slices' test files unread. A file in no slice is read in each of them."""
+
+    def __init__(self, k: int, n: int, tests: Path) -> None:
+        # The browser tests and those beside NZBGet have jobs of their own, cut by --shard.
+        apart = (tests / "e2e", tests / "nzbget")
+        sizes = {
+            path: max(
+                path.stat().st_size,
+                _BYTES_A_SECOND * _SLOW_FILES.get(path.relative_to(tests).as_posix(), 0),
+            )
+            for path in tests.rglob("test_*.py")
+            if not any(path.is_relative_to(folder) for folder in apart)
+        }
+        shards = _file_shards(sizes, n)
+        self.others = set().union(*shards) - shards[k - 1]
+
+    def pytest_ignore_collect(self, collection_path: Path) -> bool | None:
+        return True if collection_path in self.others else None
+
+
 def _parse_shard(value: str) -> tuple[int, int]:
     k, sep, n = value.partition("/")
     if not (sep and k.isdigit() and n.isdigit() and 1 <= int(k) <= int(n)):
-        raise pytest.UsageError(f"--shard wants K/N with 1 <= K <= N, not {value!r}")
+        raise pytest.UsageError(f"a shard is K/N with 1 <= K <= N, not {value!r}")
     return int(k), int(n)
 
 
@@ -63,6 +153,10 @@ def pytest_configure(config):
     shard = config.getoption("--shard")
     if shard:
         config.pluginmanager.register(_Shard(*_parse_shard(shard)), "shard")
+    files = config.getoption("--shard-files")
+    if files:
+        tests = Path(__file__).resolve().parent
+        config.pluginmanager.register(_FileShard(*_parse_shard(files), tests), "shard-files")
 
 
 _CHEAP_DUMMY_HASH = bcrypt.hashpw(b"dummy", bcrypt.gensalt(rounds=4))
