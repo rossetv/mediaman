@@ -100,3 +100,42 @@ def test_room_is_coloured_only_where_mediaman_cannot_make_it() -> None:
     assert got["stuck"]["warned"] == 1
     assert "Left alone" in got["roomy"]["rows"][4]
     assert "Left alone" not in got["roomy"]["rows"][0]
+    assert got["roomy"]["rows"][5].startswith("Music") and "Left alone" in got["roomy"]["rows"][5]
+
+
+def test_a_library_of_another_type_can_be_looked_after_from_its_page() -> None:
+    assert _run("music") == {
+        "shown": "/media/music",
+        "looked": "false",
+        "quality": 0,
+        "same": 0,
+        "edits": 0,
+        "dirty": False,
+        "on": True,
+        "after": {"edits": True, "rules": False},
+    }
+
+
+def test_a_set_up_nobody_touched_is_not_saved_with_another_change() -> None:
+    got = _run("savedUntouched")
+
+    for kept in (got["toggled"], got["unguessed"]):
+        assert (kept["general"], kept["views"], kept["errors"]) == (1, None, [])
+    # Alone, the set-up is what Save is offered for.
+    assert [entry["plex_library_id"] for entry in got["offered"]["views"]] == ["4"]
+
+
+def test_save_follows_a_path_still_being_typed() -> None:
+    got = _run("savedWhileTyping")
+
+    assert [entry["new_folder"] for entry in got["views"]] == ["/media/typed"]
+
+
+def test_a_full_disk_the_figures_leave_out_is_coloured() -> None:
+    got = _run("full")
+
+    assert (got["unknown"], got["roomy"], got["unread"]) == (
+        got["unread"] + 1,
+        got["unread"],
+        got["unread"],
+    )

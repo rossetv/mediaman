@@ -33,6 +33,7 @@
  *   MM.settings.diskThresholds.selected(id)             — whether it is looked after
  *   MM.settings.diskThresholds.lookedAfter()            — the ids of those that are
  *   MM.settings.diskThresholds.lib(id)                  — Plex's library, or null
+ *   MM.settings.diskThresholds.listedIds()              — the ids of all Plex lists, of any type
  *   MM.settings.diskThresholds.init({ selectedLibs, diskThresholds })
  *   MM.settings.diskThresholds.state() / restore(state) — for save and Discard
  *   MM.settings.diskThresholds.show(state)              — draws it round what is being typed
@@ -718,6 +719,7 @@
     selected: selected,
     lookedAfter: function () { return SELECTED_LIBS.slice(); },
     lib: function (id) { return libOf(String(id)); },
+    listedIds: function () { return PLEX_LIBRARIES.map(function (l) { return String(l.id); }); },
     loadLibraries: function () { if (WANTED) loadPlexLibraries(); },
   };
 })();

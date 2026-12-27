@@ -29,8 +29,9 @@
 
   function ids() {
     var out = F.plex.libraries.map(function (l) { return String(l.plex_library_id); });
-    // One looked after that neither lists is still to be turned off.
-    F.draft.libraries.map(function (l) { return String(l.plex_library_id); }).concat(looked().lookedAfter()).forEach(function (id) {
+    // Of any type, so each can be looked after; and one that is, listed or not, can be turned off.
+    F.draft.libraries.map(function (l) { return String(l.plex_library_id); })
+      .concat(looked().listedIds(), looked().lookedAfter()).forEach(function (id) {
       if (out.indexOf(id) === -1) out.push(id);
     });
     return out;
@@ -87,7 +88,8 @@
   function trouble(id) {
     var entry = F.library(id);
     var plex = listed(id);
-    if (!entry && !plex) return F.plex.plex_available ? { warn: 'Plex no longer has this library' } : null;
+    // One of a type mediaman fetches nothing for has no rules or folder of its own to fault.
+    if (!entry && !plex) return F.plex.plex_available && !looked().lib(id) ? { warn: 'Plex no longer has this library' } : null;
     if (!entry) return plex.guess_path ? null : { warn: 'Not set up, so nothing is downloaded' };
     if (F.plex.plex_available && plex && plex.title === null) return { warn: 'Plex no longer has this library' };
     var at = folder(entry);
@@ -111,7 +113,7 @@
 
   F.libs = {
     besides: besides,
-    has: function (id) { return !!(listed(id) || F.library(id)) || looked().selected(id); },
+    has: function (id) { return !!(listed(id) || F.library(id) || looked().lib(id)) || looked().selected(id); },
     name: name,
     listed: listed,
     ids: ids,
@@ -151,14 +153,17 @@
     var root = at && at.root;
     var disks = window.MM.settings.disks;
     // Coloured only where mediaman cannot make room on the disk by itself.
-    var low = !!(root && disks && disks.trouble(disks.of(root.path)));
-    var tone = !wrong ? '' : wrong.full ? (low ? 'stxf-warn' : '') : wrong.bad ? 'stxf-bad' : 'stxf-warn';
+    var disk = root && disks ? disks.of(root.path) : null;
+    var low = !!(disk && disks.trouble(disk));
+    // A disk the figures leave out has no looked-after library to evict from: full is full.
+    var stuck = low || !!(root && !disk && disks && disks.data && disks.data());
+    var tone = !wrong ? '' : wrong.full ? (stuck ? 'stxf-warn' : '') : wrong.bad ? 'stxf-bad' : 'stxf-warn';
     var sub = wrong ? '<span class="' + tone + '">' + F.esc(wrong.bad || wrong.warn) + '</span>'
       : !on ? 'Left alone'
-      : F.esc(gone ? looked().folderOf(id) : F.bars.word(rules) + ' · ' + (at ? at.path : ''));
+      : F.esc(gone ? looked().folderOf(id) || 'No folder' : F.bars.word(rules) + ' · ' + (at ? at.path : ''));
     var free = on && !wrong && root && root.free_bytes !== null
       ? '<span class="stxf-free' + (low ? ' stxf-warn' : '') + '">' + F.effect.size(root.free_bytes) + ' free</span>' : '';
-    var look = TILES[as.kind] || TILES.tv;
+    var look = gone ? ['blue', 'i-folder-tree'] : TILES[as.kind] || TILES.tv;
     var html = row('id="stxf-lib-' + F.esc(id) + '" ' + to('library-' + F.esc(id)), tile(on ? look[0] : 'grey', look[1]),
       '<span class="stxf-name">' + F.esc(name(id)) + '</span>', sub,
       free + (on && (entry || as.path) ? F.bars.mini(rules, F.data.qualities[kind]) : '') + chev(), !wrong);
@@ -174,7 +179,7 @@
     var accept = '';
     if (guesses.length) {
       var what = guesses.length === 1 ? F.esc(F.libraryName(guesses[0]))
-        : (guesses.length === all.length ? 'all ' : 'these ') + (COUNTS[guesses.length] || guesses.length);
+        : (guesses.length === all.filter(function (id) { return listed(id) || F.library(id); }).length ? 'all ' : 'these ') + (COUNTS[guesses.length] || guesses.length);
       var also = besides(guesses);
       accept = '<div class="stxf-accept"><p>Worked out from Plex. Open one to change it.' +
         (also.length ? ' This also saves your unsaved changes to ' + F.esc(F.join(also)) + '.' : '') + '</p>' +

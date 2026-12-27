@@ -105,7 +105,8 @@ async function page(view, data, answers, real, ask, setup = {}) {
   const call = (method) => (url, body, how) => {
     // A delete takes no body: its options come second.
     if (method === 'DELETE') { how = body; body = undefined; }
-    if (body !== undefined || method !== 'GET') calls.push([method, url].concat(body === undefined ? [] : [body], how && how.keepalive ? 'keepalive' : []));
+    // The list of Plex's libraries is asked for with options, which is no write.
+    if ((body !== undefined && url !== '/api/plex/libraries') || method !== 'GET') calls.push([method, url].concat(body === undefined ? [] : [body], how && how.keepalive ? 'keepalive' : []));
     if (ask) return ask(method, url, body);
     const answer = all[method + ' ' + url];
     const got = typeof answer === 'function' ? answer(body) : answer || {};

@@ -129,8 +129,8 @@
   }
 
   /* What Save must not send. */
-  F.checks.push(function () {
-    var bad = F.draft.profiles.filter(function (p) {
+  F.checks.push(function (draft) {
+    var bad = draft.profiles.filter(function (p) {
       return p.min_mb_per_min !== null && p.max_mb_per_min !== null && p.min_mb_per_min > p.max_mb_per_min;
     })[0];
     return bad ? { message: 'The smallest file is bigger than the largest.', at: { profile: String(bad.id) } } : null;
@@ -598,6 +598,25 @@
       : shows ? 'Shows you already have stay where they are, and keep how they count.' : 'Films you already have stay where they are.';
   }
 
+  /* The library pages on show, by their id. */
+  var open = {};
+
+  // A library set up by opening its page, and nothing on it changed since.
+  F.offered = function () {
+    return Object.keys(open).filter(function (id) {
+      var entry = F.library(id);
+      return !!(open[id].mark && entry) && JSON.stringify([entry, F.profile(entry.profile_id)]) === open[id].mark;
+    });
+  };
+
+  // Save may be pressed while a path is still being typed, before it was followed.
+  F.before.push(function () {
+    Object.keys(open).forEach(function (id) {
+      var v = open[id];
+      if (v.same && v.edited && F.library(id)) follow(v);
+    });
+  });
+
   F.register('library', {
     title: function (v) { return F.libs.name(v.arg); },
     exists: function (v) { return F.libs.has(v.arg); },
@@ -614,6 +633,7 @@
       var made = F.libs.setUp(id);
       var entry = F.library(id);
       v.mark = made ? JSON.stringify([entry, F.profile(entry.profile_id)]) : null;
+      open[id] = v;
       var none = !entry.root_folder_id && !entry.new_folder;
       var at = F.libs.folder(entry);
       v.base = { root_folder_id: entry.root_folder_id, new_folder: entry.new_folder };
@@ -666,7 +686,8 @@
         setTimeout(F.up, 0);
         return;
       }
-      if (why === 'saved') v.mark = null;
+      // Not where that save left it out.
+      if (why === 'saved' && saved(v.arg)) v.mark = null;
       if (why === 'saved' || why === 'discard') {
         v.off = false;
         v.edited = false;
@@ -693,6 +714,7 @@
     gone: function (v) {
       // Left before the path typed was followed.
       if (!v.extra && v.same && v.edited && F.draft && F.library(v.arg)) follow(v);
+      if (open[v.arg] === v) delete open[v.arg];
       var entry = !v.extra && F.draft && F.library(v.arg);
       if (!v.mark || !entry || JSON.stringify([entry, F.profile(entry.profile_id)]) !== v.mark) return;
       F.libs.drop(v.arg);

@@ -33,6 +33,7 @@ function disks(holder, trouble = []) {
   return {
     of: (path) => path ? (read[path.split('/')[2]] = read[path.split('/')[2]] || one(path)) : null,
     trouble: (disk) => disk && trouble.includes(disk.path) ? { title: 'No room' } : null,
+    data: () => ({}),
     bar: () => holder.doc.createElement('div'),
     size: (n) => n + ' B',
   };
@@ -45,20 +46,45 @@ async function open(view, more = {}) {
     looked: more.looked || ['1', '2', '3', '4'],
     thresholds: JSON.parse(JSON.stringify(more.thresholds || PATHS)),
     savebar: { markDirty: () => { edits.told += 1; }, names: () => [], tellPage() {} },
-    disks: more.unread ? { of: () => null, trouble: () => null } : disks(holder, more.trouble),
+    disks: more.unread ? { of: () => null, trouble: () => null, data: () => null }
+      : more.unknown ? { of: () => null, trouble: () => null, data: () => ({}) } : disks(holder, more.trouble),
   };
-  const p = await page('settings/libraries', DATA, {
-    'GET /api/engine/libraries': { libraries: PLEX, plex_available: true },
-    'GET /api/plex/libraries': { libraries: PLEX.map((l) => ({ id: l.plex_library_id, title: l.title, folders: [] })) },
+  const data = JSON.parse(JSON.stringify(DATA));
+  if (more.full) data.roots[0].free_bytes = 1;
+  // A library Plex could tell no folder of.
+  const plex = PLEX.map((l) => (more.unguessed ? { ...l, guess_path: null } : l));
+  const sent = [];
+  const bar = more.sections || [];
+  setup.savebar.names = () => (edits.told ? ['Libraries'] : bar);
+  setup.savebar.save = () => { sent.push(setup.libs()); edits.told = 0;
+    return Promise.resolve({ ok: true, message: '', sent: ['plex_libraries'], sections: ['Libraries'] }); };
+  const p = await page('settings/libraries', data, {
+    'POST /api/engine/quality-files': (body) => Object.assign(JSON.parse(JSON.stringify(data)), {
+      libraries: data.libraries.concat(body.libraries.filter((l) => !data.libraries.some((d) => d.plex_library_id === l.plex_library_id))) }),
+    'GET /api/engine/libraries': { libraries: plex, plex_available: true },
+    // Plex also has a music library, which the engine does not list.
+    'GET /api/plex/libraries': { libraries: PLEX.map((l) => ({ id: l.plex_library_id, title: l.title, folders: [] }))
+      .concat({ id: '6', title: 'Music', type: 'artist', folders: [] }) },
   }, true, undefined, setup);
   holder.doc = p.doc;
   // A page draws its disk's bar, which needs the document.
   await p.go(view);
   await settle();
   const libs = p.MM.settings.diskThresholds;
+  setup.libs = () => Array.from(libs.state().libs);
   const at = () => p.top().querySelector('[data-field="path"]');
   return Object.assign(p, {
     edits,
+    // Presses the bar's Save; what the two parts of it sent.
+    save: async () => {
+      sent.length = 0;
+      p.calls.length = 0;
+      await p.press(p.doc.getElementById('setg-libraries-bar').querySelector('[data-save]'));
+      await settle();
+      const post = p.calls.filter((c) => c[0] === 'POST')[0];
+      return { general: sent.length, views: post ? post[2].libraries : null, errors: p.errors,
+        said: p.doc.getElementById('setg-libraries-bar').querySelector('.stx-save__note').textContent };
+    },
     libs,
     path: at,
     same: () => p.top().querySelector('[data-tog="same"]'),
@@ -138,6 +164,43 @@ const scenarios = {
     const look = p.top().querySelector('[data-tog="look"]');
     await p.press(look);
     return { looked: Array.from(p.libs.state().libs), edits: p.edits.told > 0 };
+  },
+
+  async music() {
+    const p = await open('settings/libraries/library-6', { thresholds: { 6: { path: '/media/music' } } });
+    const look = p.top().querySelector('[data-tog="look"]');
+    const got = { shown: p.path().value, looked: look.getAttribute('aria-checked'), quality: p.count('.stxf-rules'),
+      same: p.count('[data-tog="same"]'), edits: p.edits.told, dirty: p.F.isDirty() };
+    await p.press(look);
+    got.on = Array.from(p.libs.state().libs).includes('6');
+    got.after = { edits: p.edits.told > 0, rules: p.F.isDirty() };
+    return got;
+  },
+
+  async savedUntouched() {
+    const view = 'settings/libraries/library-4';
+    const toggled = async (more) => {
+      const p = await open(view, more);
+      await p.press(p.top().querySelector('[data-tog="look"]'));
+      return p.save();
+    };
+    const offered = await open(view);
+    return { toggled: await toggled(), unguessed: await toggled({ unguessed: true }), offered: await offered.save() };
+  },
+
+  async savedWhileTyping() {
+    const p = await open('settings/libraries/library-1');
+    p.path().value = '/media/typed';
+    fire(p.doc, p.path(), 'input');
+    return p.save();
+  },
+
+  async full() {
+    const read = async (more) => {
+      const p = await open('settings/libraries', { full: true, ...more });
+      return p.count('.stxf-warn');
+    };
+    return { unknown: await read({ unknown: true }), roomy: await read({}), unread: await read({ unread: true }) };
   },
 
   async listed() {

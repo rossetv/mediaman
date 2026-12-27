@@ -30,7 +30,9 @@
  * entry in F.draft.libraries. A key starting with _ is never sent. New rules with `_title`
  * {ref, name} are given to that title once stored, and are not sent while they are as they were
  * added. `ids` in redraw('saved') maps the ids of new rules to those the server gave them.
- * F.checks takes functions that return {message, at} to stop a save.
+ * F.checks takes functions that, given the draft a save would send, return {message, at} to
+ * stop it. F.before takes functions run before a save is built. F.offered(), where set, names
+ * the libraries whose set-up only opening their page has made.
  *
  * The bar stands for the general save bar too (settings/savebar.js: which libraries are looked
  * after, their folders, the sync interval, and what else is unsaved there), which is hidden here:
@@ -53,7 +55,7 @@
   var frame = MM.settings.views({ base: 'settings/libraries', name: 'libraries', attr: 'data-files', ids: ['library', 'title'], load: load });
   var F = MM.settings.files = frame.page;
   MM.settings.libraries = F; // a section's frame is looked up by the section's id
-  Object.assign(F, { plex: null, saved: null, draft: null, checks: [] });
+  Object.assign(F, { plex: null, saved: null, draft: null, checks: [], before: [] });
   var bar = frame.bar;
   var plural = F.plural;
 
@@ -265,10 +267,21 @@
     return names.concat(also.filter(function (name) { return names.indexOf(name) === -1; }));
   }
 
+  /* The draft a save sends: without the set-ups nobody has touched, while there is anything else
+     to save. Alone, such a set-up is what the bar offers. */
+  function toSave() {
+    var only = F.offered ? F.offered() : [];
+    if (!only.length) return F.draft;
+    var draft = clone(F.draft);
+    draft.libraries = draft.libraries.filter(function (l) { return only.indexOf(String(l.plex_library_id)) === -1; });
+    var rest = changes(F.saved, draft);
+    return rest.profiles.length || rest.libraries.length || general().length ? draft : F.draft;
+  }
+
   /* The bar as the draft and the general bar have it now. */
   function changed() {
     if (!ready || saving) return;
-    var diff = F.saved ? changes(F.saved, F.draft) : { profiles: [], libraries: [] };
+    var diff = F.saved ? changes(F.saved, toSave()) : { profiles: [], libraries: [] };
     var also = general();
     seen = also.length > 0;
     if (!diff.profiles.length && !diff.libraries.length && !also.length) { bar.clear(); return; }
@@ -377,8 +390,10 @@
     var body = { profiles: [], libraries: [] };
     // With nothing read there is nothing of the views' to send, and the general changes still go.
     if (F.saved) {
+      F.before.forEach(function (bring) { bring(); });
+      var draft = toSave();
       for (var i = 0; i < F.checks.length; i++) {
-        var no = F.checks[i]();
+        var no = F.checks[i](draft);
         if (no) { failRest(no.message, no.at, bar.label()); return Promise.resolve(false); }
       }
       // Rules made since, from elsewhere, have taken the name.
@@ -386,7 +401,7 @@
         var taken = p._title && !kept[p.id] && !untouched(p) && F.saved.profiles.some(function (q) { return q.name === p.name; });
         if (taken) p.name = free(p._title.name);
       });
-      sent = clone(F.draft);
+      sent = clone(toSave());
       body = changes(F.saved, sent);
     }
     var holds = !!(body.profiles.length || body.libraries.length);
@@ -656,7 +671,7 @@
     reload: load,
     save: save,
     chooseAgain: chooseAgain,
-    pending: function () { return allNames(changes(F.saved, F.draft), general()); },
+    pending: function () { return allNames(changes(F.saved, toSave()), general()); },
     addProfile: addProfile,
     untouched: untouched,
     freeName: free,

@@ -394,8 +394,8 @@
     };
   }
 
-  F.checks.push(function () {
-    var lost = F.draft.libraries.filter(function (l) {
+  F.checks.push(function (draft) {
+    var lost = draft.libraries.filter(function (l) {
       var was = F.saved.libraries.filter(function (s) { return s.plex_library_id === l.plex_library_id; })[0];
       return !l.root_folder_id && !l.new_folder && (!was || !!was.root_folder_id);
     })[0];
