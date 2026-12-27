@@ -691,3 +691,12 @@ def test_a_viewers_own_failed_sign_ins_are_said_by_name() -> None:
     rows = _rows("lotsViewer")
     assert rows[("1", "2")]["line"] == "Sign-in failed twice for ana"
     assert rows[("3", "4")]["line"] == "Signed in twice"
+
+
+def test_a_removed_person_with_no_name_to_say_is_still_somebody_who_asked() -> None:
+    [row] = _run("lotsGone")
+    assert row["sub"] == "A former user asked at 14:40"
+
+
+def test_an_event_with_no_readable_time_stands_alone() -> None:
+    assert [row["ids"] for row in _run("lotsNoTime")] == [["1"], ["2"], ["3"], ["4"]]

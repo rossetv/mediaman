@@ -548,6 +548,8 @@
     /* What events of one day must share to stand on one row; '' for one that always stands alone. */
     function lotKey(item) {
       var a = item.action;
+      /* A row says when its events were, so one with no readable time stands alone. */
+      if (!momentOf(item)) return '';
       if (a === 'play') {
         var parts = (item.episodes || []).map(function (e) { return [e.season, e.episode, e.title].join(':'); });
         return item.plex_rating_key ? ['play', item.media_type, item.plex_rating_key, parts.join()].join('|') : '';
@@ -692,7 +694,7 @@
       if (STORY.test(a)) {
         var asked = items.filter(function (i) { return /^(re_)?downloaded$/.test(i.action); }).pop();
         var bad = items.slice(1).some(function (i) { return /^chosen_/.test(i.action); });
-        var by = asked && asked !== top ? (data.admin ? whoOf(asked).name + ' asked at ' : 'Asked at ') + clock(momentOf(asked)) : '';
+        var by = asked && asked !== top ? (data.admin ? (whoOf(asked).name || 'A former user') + ' asked at ' : 'Asked at ') + clock(momentOf(asked)) : '';
         return { line: lineOf(top, what), sub: dotted(['before' in top ? top.summary : '', by, bad ? 'a chosen copy was no good' : '']) };
       }
       var deed = { kept: 'kept', unkept: 'stopped keeping', scheduled: 'scheduled the deletion of' }[SAME_DEED[a]] || what.verb;

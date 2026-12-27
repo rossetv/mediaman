@@ -1093,6 +1093,18 @@ const scenarios = {
     click(h.doc, h.root.querySelector('.hist--lot').querySelector('[data-title]'));
     return { copied: h.copied.length, url: h.url().split('/history')[1] };
   },
+  // A request of a removed person whose name was an address, which no line says.
+  lotsGone: () => told(open({
+    items: [got(1, '09:20', 'Low Tide'),
+      deed(2, 'downloaded', '09:10', 'Low Tide', { actor: 'old@x.org', who: { kind: 'former', name: 'old@x.org', value: '~former:old@x.org' } })],
+  })),
+  lotsNoTime: () => {
+    const fields = [{ ...at('not a time'), value: 'stored as sent' }];
+    return told(open({
+      items: [sec(1, 'login.success', '10:00', { fields }), sec(2, 'login.success', '09:00', { fields }),
+        sec(3, 'reauth.granted', '08:00', { fields }), sec(4, 'reauth.granted', '07:00', { fields })],
+    }));
+  },
   lotsViewer: () => told(open({
     admin: false, people: [], total: 4,
     items: [sec(1, 'login.failed', '10:00', { actor: 'ana' }), sec(2, 'login.failed', '09:00', { actor: 'ana' }),
