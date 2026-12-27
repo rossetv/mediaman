@@ -8,8 +8,8 @@
  *   faceOf(button, ref)  draw on a thumb button how the title is rated
  *   moveStop(card)   bring its buttons' Tab stop to the first there is
  *   SHOW_MS          how long a level just given is looked at before it folds
- *   cover(button, words, lines, column)  mark .is-covered those of *lines* a lift's name lies
- *                    over, as its option onName is told (ratings.js), or its column of levels
+ *   cover(button, words, lines)  mark .is-covered those of *lines* a lift's name lies over,
+ *                    as its option onName is told (ratings.js)
  *
  * Needs watch/core.js and ratings.js; on window.MMWatch.cardTools.
  */
@@ -300,11 +300,8 @@
     if (at.bottom <= 0 || at.top >= window.innerHeight || at.right <= 0 || at.left >= (document.documentElement.clientWidth || window.innerWidth)) shut();
     else place(open);
   }, true);
-  // A title wrapped anew may have other words under the levels.
   window.addEventListener('resize', function () {
-    if (!open) return;
-    place(open);
-    open.measure();
+    if (open) place(open);
   });
 
   /* ── The levels, over the poster ── */
@@ -328,8 +325,7 @@
     var over = el('div', 'card-over');
     over.appendChild(el('span', 'card-over__scrim'));
     var column = el('div', 'card-over__col');
-    // Over a touch screen's scrim the poster's own title is too dim to read: its name stands over
-    // the buttons, clear of the levels.
+    // A touch screen's panel says whose it is: the name stands over the buttons, clear of the levels.
     var name = el('span', 'card-over__name');
     titleOf(card).split(/\s+/).forEach(function (word, i) {
       if (i) name.appendChild(document.createTextNode(' '));
@@ -338,22 +334,14 @@
     name.setAttribute('aria-hidden', 'true');
     column.appendChild(name);
     toArray(card.querySelectorAll('.card-tool:not([data-card-rate])')).forEach(function (b) { column.appendChild(copyTool(b)); });
-    var named = [null, null];
-    // The levels stand over the poster's scores while it is lifted, and the name of one beside them
-    // over its words; the title gives way to that name alone, so the card still says what it is.
-    function measure() {
-      cover(named[0], named[1], posterWords(card, 'title'));
-      cover(named[0], named[1], posterWords(card, 'scores'), card.classList.contains('is-lifted') && set.node);
-    }
     var set = ratings.mount(refOf(card), {
       variant: 'lift',
       label: 'Your rating of ' + titleOf(card),
-      onName: function (b, words) { named = [b, words]; measure(); },
     });
     over.appendChild(set.node);
     over.appendChild(column);
     card.appendChild(over);
-    open = { card: card, row: card.closest('.watch-row'), thumb: thumbOf(card), over: over, set: set, measure: measure, opened: performance.now(), timer: null };
+    open = { card: card, row: card.closest('.watch-row'), thumb: thumbOf(card), over: over, set: set, opened: performance.now(), timer: null };
     // The card's hover lift settles after the levels first stand; they take their gap from where it ends.
     var o = open;
     o.settle = function (e) { if (e.target === card && e.propertyName === 'transform' && open === o) place(o); };
@@ -369,7 +357,6 @@
     void over.offsetWidth; // so that it rises
     set.node.classList.add('is-open');
     MM.dom.placed(set.node);
-    measure();
     open.thumb.setAttribute('aria-expanded', 'true');
     if (focus) set.enter();
     else if (!mouse()) {
@@ -416,18 +403,11 @@
     node.style.setProperty('--oy', at.top + at.height / 2 - box.top + 'px');
   }
 
-  /* With a mouse, a level's name stands over these; a touch screen's stands at the top, and only
-     the badges give way to it. */
-  function posterWords(card, part) {
-    return toArray(card.querySelectorAll('.watch-card__poster > .watch-card__' + part));
-  }
-
-  /* Those of *lines* the name of level *b* lies over, or the *column* of levels when one is given,
-     give way to it (.is-covered), and the rest stay, so that the title is seen whenever nothing is
-     on it. *words* is the name, which stands level with its button at the right of its own box; it
+  /* Those of *lines* the name of level *b* lies over give way to it (.is-covered), and the rest
+     stay. *words* is the name, which stands level with its button at the right of its own box; it
      is measured where it comes to rest. */
-  function cover(b, words, lines, column) {
-    var boxes = column ? [column.getBoundingClientRect()] : [];
+  function cover(b, words, lines) {
+    var boxes = [];
     if (b && words.getClientRects().length && getComputedStyle(words).visibility !== 'hidden') {
       var at = b.getBoundingClientRect();
       var mid = (at.top + at.bottom) / 2;

@@ -27,9 +27,9 @@
 
 /* The card: Watch's own, with one line of why under its caption. */
 .wn .watch-card { gap: 6px; }
-.wn .watch-card__link { gap: 4px; }
+.wn .watch-card.has-why { --under: calc(32rem / 17 + 3px); }
 .wn-why {
-  display: flex; align-items: flex-start; gap: 5px; min-width: 0; min-height: 32px;
+  display: flex; align-items: flex-start; gap: 5px; min-width: 0; min-height: calc(32rem / 17);
   font-size: calc(12rem / 17); line-height: calc(16rem / 17); color: var(--t3);
 }
 .wn-why > .ico { flex: none; width: 11px; height: 11px; margin-top: 2.5px; font-size: 11px; color: var(--t3); }
@@ -37,7 +37,8 @@
 .wn-why__t { min-width: 0; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 .wn-why__short { display: none; }
 @media (max-width: 599.98px) {
-  .wn-why { gap: 4px; min-height: 15px; font-size: calc(11rem / 17); line-height: calc(15rem / 17); }
+  .wn .watch-card.has-why { --under: calc(15rem / 17 + 3px); }
+  .wn-why { gap: 4px; min-height: calc(15rem / 17); font-size: calc(11rem / 17); line-height: calc(15rem / 17); }
   .wn-why > .ico { width: 10px; height: 10px; }
   /* Read out whole, drawn short. */
   .wn-why__long { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -58,7 +59,7 @@
 .wn .watch-grid.is-static .watch-card--skel.is-spare { display: none; }
 
 /* Far off: no picture and no layout work; the box keeps the height of a card. */
-.wn .watch-grid .watch-card[data-far] { content-visibility: auto; contain-intrinsic-height: auto var(--wn-h, 290px); }
+.wn .watch-grid .watch-card[data-far] { content-visibility: auto; contain-intrinsic-height: auto var(--wn-h, 350px); }
 
 /* Arriving: a short rise and fade, a step later for each column and row. */
 .wn .watch-card.is-pending { opacity: 0; }

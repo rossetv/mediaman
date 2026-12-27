@@ -127,22 +127,29 @@ def test_a_watched_badge_is_its_icon_alone_on_the_narrowest_phones_and_still_say
 CARDS = SHEET.with_name("_watch_cards.css")
 
 
-def test_a_caption_ends_before_the_thumb_of_any_card_that_has_one() -> None:
-    rules = _of(".watch-card.has-tools .watch-card__sub", sheet=CARDS)
+# The line beside the buttons: the scores, or the caption of a card that has none.
+BESIDE = (" .watch-card__scores", ":not(.has-scores) .watch-card__sub")
+
+
+@pytest.mark.parametrize("line", BESIDE)
+def test_the_line_beside_the_buttons_ends_before_the_thumb_of_any_card_that_has_one(line) -> None:
+    rules = _of(f".watch-card.has-tools{line}", sheet=CARDS)
     pad = re.search(r"padding-right: (\d+)px", rules)
-    # The widest thumb is 21px, in the middle of 30 that end 5px past the card.
-    assert pad and int(pad.group(1)) >= (30 + 21) / 2 - 5
+    # The widest thumb is 25px, in the middle of 30 that end 5px past the card.
+    assert pad and int(pad.group(1)) >= (30 + 25) / 2 - 5
 
 
-def test_on_a_touch_screen_a_caption_ends_before_every_button_of_a_card_without_a_thumb() -> None:
+@pytest.mark.parametrize("line", BESIDE)
+def test_on_a_touch_screen_that_line_ends_before_every_button_of_a_card_without_a_thumb(
+    line,
+) -> None:
     touch = "not all and (hover: hover) and (pointer: fine)"
-    for selector, buttons in (
-        (".watch-card.has-tool-row .watch-card__sub", 2),
-        (".watch-card.has-tool-row.has-three-tools .watch-card__sub", 3),
-    ):
-        pad = re.search(r"padding-right: (\d+)px", _of(selector, touch, sheet=CARDS))
+    for card, buttons in (("has-tool-row", 2), ("has-tool-row.has-three-tools", 3)):
+        pad = re.search(
+            r"padding-right: (\d+)px", _of(f".watch-card.{card}{line}", touch, sheet=CARDS)
+        )
         # Each button is 30px wide, and the row ends 5px past the card.
-        assert pad and int(pad[1]) >= buttons * 30 - 5, selector
+        assert pad and int(pad[1]) >= buttons * 30 - 5, card
 
 
 def _compounds(css: str) -> list[str]:
@@ -480,11 +487,6 @@ def test_tonight_s_times_wrap_rather_than_overlap_where_five_44px_ones_do_not_fi
     assert px(basis) >= 44 and shrink == "0"
 
 
-def test_an_ai_pick_s_sparkle_has_a_backplate_of_its_own_in_forced_colours() -> None:
-    spark = _of(".watch-card__spark", FORCED, ASK)
-    assert "background: Canvas" in spark and "color: CanvasText" in spark
-
-
 def test_a_question_s_head_on_a_phone_holds_two_lines_of_words_and_one_under_them() -> None:
     height = _last("min-height", _of(".ask__row", "(max-width: 599.98px)", ASK))
     two_lines_and_one = 2 * 1.3 * 16 + 1 + 1.35 * 13 + 2 * 8 + 2 * 1
@@ -592,52 +594,35 @@ def test_a_phone_card_s_badges_come_back_only_once_the_level_s_name_over_them_ha
     assert delay and fade and _seconds(delay[2]) >= _seconds(fade[1])
 
 
-def test_a_lifted_card_s_poster_words_give_way_only_where_a_level_s_name_lies_over_them() -> None:
-    covered = ".is-lifted > .watch-card__link .watch-card__poster > .is-covered"
-    assert style(covered, "_watch_cards.css", MOUSE)["opacity"] == "0"
-    # Nothing else of the poster goes: its badges, which no name reaches, say how long it stays.
-    gone = [
-        sel
-        for where, sels, decls in rules("_watch_cards.css")
-        if where == (MOUSE,) and decls.get("opacity") == "0"
-        for sel in sels
-        if ".watch-card__poster" in sel or ".watch-badge" in sel
-    ]
-    assert gone == [covered]
-
-
-def test_a_level_s_name_moving_over_a_lifted_card_never_lays_its_words_out_anew() -> None:
-    # Words a level's name reaches fade where they are (watch/card-tools.js), so pointing from
-    # level to level never jumps them; only the lift itself rewraps the title, clear of the levels.
-    covered = {
-        prop
-        for _, sels, decls in rules("_watch_cards.css")
-        for sel in sels
-        if ".is-lifted" in sel and ".is-covered" in sel.rsplit(">", 1)[-1]
-        for prop in decls
-    }
-    assert covered == {"opacity", "transition-delay"}
-    words = (".watch-card__title", ".watch-card__scores")
-    laid = {
-        (where, prop)
-        for where, sels, decls in rules("_watch_cards.css")
-        for sel in sels
-        if ".is-lifted" in sel and any(w in sel.rsplit(">", 1)[-1] for w in words)
-        for prop in decls
-        if prop not in ("opacity", "transition-delay")
-    }
-    lifted = ".is-lifted > .watch-card__link .watch-card__poster > .watch-card__title"
-    assert laid == {((MOUSE,), prop) for prop in style(lifted, "_watch_cards.css", MOUSE)}
-
-
-def test_under_a_mouse_a_lifted_card_s_title_wraps_clear_of_its_levels() -> None:
-    lifted = ".is-lifted > .watch-card__link .watch-card__poster > .watch-card__title"
-    pad = re.fullmatch(
-        r"calc\((\d+)px - var\(--card-pad\)\)",
-        style(lifted, "_watch_cards.css", MOUSE)["padding-right"],
-    )
-    # The levels' right edge is their thumb's, 5px past the poster's.
-    assert pad and int(pad[1]) >= px(style(".rate--lift", "_watch_cards.css")["width"]) - 5 + 4
+@pytest.mark.parametrize(
+    ("sheet", "card", "reason", "lines", "media", "gap"),
+    [
+        ("_watch_ask.css", ".watch-card.has-why", ".watch-card__why", 2, None, 7),
+        (
+            "_watch_ask.css",
+            ".watch-card.has-why",
+            ".watch-card__why",
+            3,
+            "(max-width: 599.98px)",
+            7,
+        ),
+        ("_watch_next.css", ".wn .watch-card.has-why", ".wn-why", None, None, 3),
+        ("_watch_next.css", ".wn .watch-card.has-why", ".wn-why", None, "(max-width: 599.98px)", 3),
+    ],
+)
+def test_a_card_s_buttons_stand_above_exactly_the_room_its_reason_takes(
+    sheet, card, reason, lines, media, gap
+) -> None:
+    assert style(".card-tools", "_watch_cards.css")["bottom"] == "calc(var(--under) - 5px)"
+    under = style(card, sheet, media)["--under"]
+    held = style(reason, sheet, media)["min-height"]
+    if lines:
+        size = style(reason, sheet, media)["font-size"].removeprefix("calc(").removesuffix(")")
+        assert held == f"calc({lines} * 1.35em)"
+        assert under == f"calc({lines} * 1.35 * {size} + {gap}px)"
+    else:
+        room = held.removeprefix("calc(").removesuffix(")")
+        assert under == f"calc({room} + {gap}px)"
 
 
 def test_on_a_touch_screen_a_card_s_name_over_its_buttons_ends_clear_of_its_levels() -> None:
@@ -654,27 +639,12 @@ def test_covered_words_go_at_once_and_come_back_only_once_the_name_over_them_has
         r"opacity (\S+)", style(".rate__name > span", "_watch_cards.css")["transition"]
     )
     assert fade
-    for sheet, words, covered, media in [
-        (
-            "_watch_cards.css",
-            ".watch-card__poster > :is(.watch-card__title, .watch-card__scores)",
-            ".is-lifted > .watch-card__link .watch-card__poster > .is-covered",
-            MOUSE,
-        ),
-        ("_watch_preview.css", ".pv__head > *", ".pv .pv__head > .is-covered", None),
-    ]:
-        back = re.search(r"opacity (\S+) \S+ (\S+)", style(words, sheet)["transition"])
-        assert back and _seconds(back[2]) >= _seconds(fade[1]), sheet
-        assert _seconds(style(covered, sheet, media)["transition-delay"]) == 0, sheet
-        # Where motion is unwanted the name goes at once, so they need not wait for it.
-        assert _seconds(style(words, sheet, STILL)["transition-delay"]) == 0, sheet
-
-
-def test_on_a_touch_screen_a_lifted_card_s_title_and_scores_give_way_as_its_badges_do() -> None:
-    words = ".is-lifted > .watch-card__link .watch-card__poster > "
-    words += ":is(.watch-card__title, .watch-card__scores)"
-    lifted = style(words, "_watch_cards.css", FINGER)
-    assert lifted["opacity"] == "0" and _seconds(lifted["transition-delay"]) == 0
+    sheet, words, covered = "_watch_preview.css", ".pv__head > *", ".pv .pv__head > .is-covered"
+    back = re.search(r"opacity (\S+) \S+ (\S+)", style(words, sheet)["transition"])
+    assert back and _seconds(back[2]) >= _seconds(fade[1])
+    assert _seconds(style(covered, sheet)["transition-delay"]) == 0
+    # Where motion is unwanted the name goes at once, so they need not wait for it.
+    assert _seconds(style(words, sheet, STILL)["transition-delay"]) == 0
 
 
 def test_on_a_touch_screen_a_card_s_badges_go_at_once_when_its_levels_open() -> None:

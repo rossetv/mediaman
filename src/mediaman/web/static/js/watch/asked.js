@@ -115,7 +115,7 @@
       mark(card, 'asked-edge', true, function () {
         var edge = el('span', 'asked-edge');
         edge.setAttribute('aria-hidden', 'true');
-        poster.insertBefore(edge, poster.querySelector('.watch-card__title'));
+        poster.insertBefore(edge, colour ? colour.nextSibling : poster.firstChild);
         return edge;
       });
       return;
@@ -170,7 +170,7 @@
     node.classList.add('watch-card--asked');
     node.setAttribute('data-asked', item.key);
     var link = node.querySelector('.watch-card__link');
-    link.insertBefore(el('span', 'asked-state'), link.querySelector('.watch-card__poster').nextSibling);
+    link.insertBefore(el('span', 'asked-state'), link.querySelector('.watch-card__cap') || link.querySelector('.watch-card__sub'));
     paint(node, item);
     return node;
   }
@@ -289,7 +289,7 @@
     if (filling && shown) {
       ['.asked-grey', '.asked-edge'].forEach(function (part) {
         var old = node.querySelector(part);
-        if (old) made.querySelector('.watch-card__poster').insertBefore(old, part === '.asked-grey' ? shown : made.querySelector('.watch-card__title'));
+        if (old) made.querySelector('.watch-card__poster').insertBefore(old, part === '.asked-grey' ? shown : shown.nextSibling);
       });
       made.style.setProperty('--fill', node.style.getPropertyValue('--fill'));
       made.classList.add('is-filling');

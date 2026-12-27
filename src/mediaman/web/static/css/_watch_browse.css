@@ -243,7 +243,7 @@
 }
 /* A row that did not load keeps a row's height, so the rows below stay put. */
 .watch-row__note--failed {
-  min-height: calc(var(--watch-card-w) * 3 / 2 + 6px + 18px);
+  min-height: calc(var(--watch-card-w) * 3 / 2 + 84px);
   justify-content: center;
   margin-inline: var(--pad);
   padding: 0 16px;
@@ -288,7 +288,7 @@
 
 /* Next to go: how long each has gone untouched takes the whole line; a card's tools do not show. */
 #watch-all[data-sort="next"] .card-tools { display: none; }
-#watch-all[data-sort="next"] .watch-card .watch-card__sub { padding-right: 0; }
+#watch-all[data-sort="next"] .watch-card :is(.watch-card__sub, .watch-card__scores) { padding-right: 0; }
 
 /* More of a row on its way: placeholders past its last card, each the size of a
    card; or, when they did not come, a tile with Try again. */
@@ -315,7 +315,7 @@
 @keyframes card-arriving { from { opacity: 0; } }
 
 /* A card far off the screen is not drawn until it comes near. */
-.watch-card[data-far] { content-visibility: auto; contain-intrinsic-height: calc(var(--watch-card-w) * 1.5); }
+.watch-card[data-far] { content-visibility: auto; contain-intrinsic-height: calc(var(--watch-card-w) * 1.5 + 66px); }
 
 /* New: a pick made since the person's visit before, on its poster and over the spotlight. Solid,
    as it stands on a picture: white on the CTA blue keeps 4.5:1 whatever is behind it. */
@@ -533,7 +533,7 @@
 .rec-top-room > .rec-top { --pad: 0px; }
 /* The row's height: its heading, a poster at 2:3, its caption and the heading after it. */
 /* --top-card-w: the width the cards will share, set by watch/browse.js while the row is on its way. */
-.rec-top-held { min-height: calc(var(--top-card-w, var(--top-w)) * 1.5 + 142px); border-radius: var(--r-lg); }
+.rec-top-held { min-height: calc(var(--top-card-w, var(--top-w)) * 1.5 + 202px); border-radius: var(--r-lg); }
 .rec-top-probe { width: var(--top-w); height: 0; visibility: hidden; }
 .rec-top-room { --top-w: clamp(150px, 41vw, 180px); }
 @media (min-width: 600px) { .rec-top-room { --top-w: clamp(178px, 17vw, 236px); } }

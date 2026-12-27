@@ -1562,8 +1562,7 @@ const scenarios = {
     return [...rec(p.doc).querySelectorAll('.watch-card'), scrollerOf(p, 'trending').querySelector('.watch-card')].map(look);
   },
 
-  // What critics scored each title, over its poster before its name; nothing where none is known.
-  // A long title on a poster: each word in a box of its own, so a line breaks only between words.
+  // A long title under a poster: each word in a box of its own, so a line breaks only between words.
   async titleWords() {
     const items = [card('tmdb-movie-1', { title: 'Supercalifragilistic  Nights ' })];
     const discover = { ...DISCOVER, rows: [{ id: 'trending', title: 'Trending this week', items }] };
@@ -1582,10 +1581,13 @@ const scenarios = {
     const discover = { ...DISCOVER, rows: [{ id: 'trending', title: 'Trending this week', items }] };
     const p = load({ routes: { 'GET /api/watch/discover': () => Promise.resolve(discover) } });
     await settle();
-    return p.doc.querySelectorAll('[data-discover-row="trending"] .watch-card__poster').map((poster) => {
-      const scores = poster.querySelector('.watch-card__scores');
-      return scores && {
-        before: scores.nextSibling.className,
+    // What stands under each poster, in order, and what each score says; null where none is known.
+    return p.doc.querySelectorAll('[data-discover-row="trending"] .watch-card').map((card) => {
+      const scores = card.querySelector('.watch-card__scores');
+      if (!scores) return card.classList.contains('has-scores') ? 'marked' : null;
+      return {
+        under: Array.from(card.querySelector('.watch-card__link').children).map((n) => n.className),
+        marked: card.classList.contains('has-scores'),
         each: scores.querySelectorAll('.watch-score').map((s) => [s.className, s.querySelector('use').getAttribute('href'), text(s)]),
       };
     });

@@ -101,18 +101,13 @@ def test_the_phones_callout_and_text_selection_are_kept_off_cards_by_touch() -> 
         assert "-webkit-touch-callout: none" in rule and "user-select: none" in rule
 
 
-def test_card_titles_keep_their_own_look_over_the_poster_in_forced_colours() -> None:
+def test_in_forced_colours_a_poster_s_edge_is_a_border_and_its_title_takes_the_system_s() -> None:
     css = CSS.read_text()
     start = css.index("@media (forced-colors: active) {")
     forced = css[css.index("{", start) + 1 :]
     forced = forced[: forced.index("\n}\n")]
-    title = [
-        body
-        for selectors, body in re.findall(r"([^{}]+)\{([^}]*)\}", forced)
-        if ".watch-card__title" in [s.strip() for s in selectors.split(",")]
-    ]
-    assert any("forced-color-adjust: none" in body for body in title)
-    assert any("color: var(--t1)" in body for body in title)
+    assert ".watch-card__poster::after { border: 1px solid CanvasText; }" in forced
+    assert ".watch-card__title" not in forced
 
 
 def test_a_fingers_round_buttons_are_44_px_square() -> None:

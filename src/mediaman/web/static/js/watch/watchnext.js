@@ -112,6 +112,7 @@
     line.appendChild(el('span', 'wn-why__t wn-why__long', words));
     line.appendChild(el('span', 'wn-why__t wn-why__short', text(why.short) || words)).setAttribute('aria-hidden', 'true');
     link.appendChild(line);
+    node.classList.add('has-why');
     // A pick's preview asks for the AI's own words.
     if (kind !== 'ai' && text(why.why)) {
       link.setAttribute('data-why', why.why);

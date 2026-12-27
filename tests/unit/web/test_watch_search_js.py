@@ -2003,10 +2003,11 @@ def test_where_no_title_has_a_wish_s_words_it_says_how_the_ai_answers_and_does_o
 
 
 def test_a_found_title_shows_what_critics_scored_it_and_nothing_where_none_is_known() -> None:
+    under = ["watch-card__poster", "watch-card__title", "watch-card__sub", "watch-card__scores"]
     assert _run("scores") == [
-        ["watch-card__title", ["Rotten Tomatoes 91%", "IMDb 8.1"]],
+        [under, ["Rotten Tomatoes 91%", "IMDb 8.1"]],
         None,
-        ["watch-card__title", ["Rotten Tomatoes 40%", "TMDB 6.3"]],
+        [under, ["Rotten Tomatoes 40%", "TMDB 6.3"]],
     ]
 
 

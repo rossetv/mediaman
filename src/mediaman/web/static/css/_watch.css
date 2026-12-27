@@ -63,14 +63,9 @@
 }
 .watch-card__poster > .watch-bar::-webkit-progress-bar,
 .watch-ep__thumb > .watch-bar::-webkit-progress-bar { background: none; }
-/* The bar lines up with the title, which sits just above it on a deeper shade. */
-.watch-card__poster:has(> .watch-bar) { padding-bottom: 20px; }
-.watch-card__poster > .watch-bar { left: var(--card-pad); width: calc(100% - 2 * var(--card-pad)); }
-.watch-card__poster:has(> .watch-bar)::after {
-  background:
-    linear-gradient(to bottom, color-mix(in srgb, var(--scrim) 35%, transparent), transparent 25%),
-    linear-gradient(to bottom, transparent 35%, color-mix(in srgb, var(--scrim) 34%, transparent) 46%, color-mix(in srgb, var(--scrim) 62%, transparent) 58%, color-mix(in srgb, var(--scrim) 82%, transparent) 76%, color-mix(in srgb, var(--scrim) 92%, transparent));
-}
+/* On a card its track is solid enough to show on a white poster, over a short shade. */
+.watch-card__poster > .watch-bar { left: var(--card-pad); width: calc(100% - 2 * var(--card-pad)); background: color-mix(in srgb, var(--t1) 38%, #333); }
+.watch-card__poster:has(> .watch-bar)::after { background: linear-gradient(transparent 82%, color-mix(in srgb, var(--scrim) 55%, transparent)); }
 /* A title barely begun still shows a mark; one not begun shows none. */
 .watch-bar::-webkit-progress-value { border-radius: var(--r-pill); }
 .watch-bar::-moz-progress-bar { border-radius: var(--r-pill); }
@@ -137,7 +132,8 @@
   .skel::after { display: none; }
   .skel { animation: loading-pulse 1.6s ease-in-out infinite; }
 }
-.watch-card--skel { display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
+/* Room for the title and scores of the card to come. */
+.watch-card--skel { display: flex; flex-direction: column; gap: 6px; padding-bottom: 42px; pointer-events: none; }
 .watch-row__scroll > .watch-card--skel { flex: 0 0 var(--watch-card-w); }
 .watch-card--skel .skel--poster { width: 100%; aspect-ratio: 2 / 3; }
 .watch-card--skel .skel--line { width: 62%; height: 10px; }
@@ -341,8 +337,10 @@
 .has-prev > .watch-row__scroll { --watch-fade-l: var(--pad); }
 .has-next > .watch-row__scroll { --watch-fade-r: var(--pad); }
 .watch-row__scroll > .watch-card { flex: 0 0 var(--watch-card-w); scroll-snap-align: start; }
-/* Cards in a row share its height, so Keep buttons line up along the bottom. */
-
+/* A row has room for a two-line title before its cards arrive, so nothing below moves as they
+   do. The row holds it, not the card, whose buttons stand by its foot. */
+.watch-row:not(.watch-lead__row) .watch-row__scroll { min-height: calc(var(--watch-card-w) * 1.5 + 106px); }
+@media (max-width: 599.98px) { .watch-row:not(.watch-lead__row) .watch-row__scroll { min-height: calc(var(--watch-card-w) * 1.5 + 103px); } }
 .watch-row__arrow { display: none; }
 @media (hover: hover) and (pointer: fine) {
   .watch-row__arrow {
@@ -385,22 +383,20 @@
 
 /* Card */
 .watch-card { display: flex; flex-direction: column; gap: 6px; width: var(--watch-card-w); min-width: 0; }
-.watch-card__link { display: flex; flex-direction: column; gap: 6px; min-width: 0; border-radius: var(--r-md); }
+/* A card is as tall as its own words: its buttons stand by its foot. */
+.watch-card:not(.watch-lead__th) { align-self: start; }
+.watch-card__link { display: flex; flex-direction: column; gap: 3px; min-width: 0; border-radius: var(--r-md); }
 .watch-card__poster {
   position: relative;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  align-content: flex-end;
+  display: block;
   width: 100%;
   aspect-ratio: 2 / 3;
   container: poster / inline-size;
   --card-pad: 10px;
-  padding: var(--card-pad);
   overflow: hidden;
   border-radius: var(--r-md);
   background: linear-gradient(160deg, var(--s4), var(--s1));
-  transition: transform var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out), filter var(--dur-fast) var(--ease-out), padding-bottom var(--dur) var(--ease-out);
+  transition: transform var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out), filter var(--dur-fast) var(--ease-out);
 }
 /* A shadow alone does not show on the black page, so a hovered poster also
    lifts a little and takes a hairline ring. The row's block padding leaves
@@ -437,8 +433,8 @@
     linear-gradient(165deg, color-mix(in srgb, var(--tint) 30%, var(--s3)), color-mix(in srgb, var(--tint) 10%, var(--s1)) 75%);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tint) 18%, transparent);
 }
-/* A card's title stands at its foot, so the glyph goes higher. */
-.watch-card__poster[data-noart] { background-position: 50% 30%, 0 0, 0 0; background-size: 38% auto, auto, auto; }
+/* Smaller than on a wide box, and a little above the middle. */
+.watch-card__poster[data-noart] { background-position: 50% 46%, 0 0, 0 0; background-size: 38% auto, auto, auto; }
 /* A cast card's poster says the title's name in its place: that is glyph enough. */
 .cast-card__poster[data-tint][data-noart] { --glyph: none; }
 /* Posters and the banner backdrop fade in as they arrive; watch-rows.js sets
@@ -449,21 +445,22 @@
 .has-poster-fade .watch-card__poster > img:not(.is-loaded),
 .has-poster-fade .watch-ep__thumb > img:not(.is-loaded),
 .has-poster-fade .watch-banner__bg:not(.is-loaded) { opacity: 0; }
+/* A thin edge, so that a dark poster ends somewhere on the black page. */
 .watch-card__poster::after {
   content: "";
   position: absolute;
+  z-index: 1;
   inset: 0;
-  /* A title of four lines reaches a third of the way up, so the dark is already half there. */
-  background: linear-gradient(to bottom, color-mix(in srgb, var(--scrim) 35%, transparent) 0%, transparent 25%, transparent 42%, color-mix(in srgb, var(--scrim) 52%, transparent) 62%, color-mix(in srgb, var(--scrim) 72%, transparent) 78%, color-mix(in srgb, var(--scrim) 88%, transparent) 100%);
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--t1) 18%, transparent);
   pointer-events: none;
 }
 .watch-card__title {
-  position: relative;
-  z-index: 1;
+  margin-top: 5px;
+  color: var(--t1);
   font-size: calc(14rem / 17);
-  font-weight: 700;
-  line-height: 1.15;
-  text-shadow: 0 1px 6px color-mix(in srgb, var(--scrim) 60%, transparent);
+  font-weight: 600;
+  line-height: 1.25;
   overflow-wrap: anywhere;
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -471,23 +468,25 @@
   line-clamp: 4;
   overflow: hidden;
 }
-/* What critics scored the title: a line of its own over the name, in the dark at the poster's foot. */
+@media (max-width: 599.98px) { .watch-card__title { font-size: calc(13rem / 17); } }
+/* What critics scored the title. */
 .watch-card__scores {
-  position: relative;
-  z-index: 1;
-  flex: 0 0 100%;
+  flex: none;
   display: flex;
+  align-items: center;
   gap: 8px;
-  margin-bottom: 5px;
+  height: 1rem;
+  overflow: hidden;
+  color: var(--t2);
   font-size: calc(11rem / 17);
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  text-shadow: 0 1px 4px color-mix(in srgb, var(--scrim) 70%, transparent);
 }
 .watch-score { display: inline-flex; align-items: center; gap: 3px; }
 .watch-score > .ico { width: 1.1em; height: 1.1em; vertical-align: 0; filter: drop-shadow(0 1px 1px color-mix(in srgb, var(--scrim) 60%, transparent)); fill: var(--warning); }
+.watch-card .watch-score > .ico { filter: none; }
 .watch-score--rt.is-fresh > .ico { fill: var(--danger); }
 .watch-score--rt.is-rotten > .ico { fill: var(--success); }
 .watch-card__sub {

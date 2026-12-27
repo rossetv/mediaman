@@ -27,7 +27,7 @@
   var AWAKE_SCREENS = 3; // cards further off than this have their posters unloaded
   var HEARD_MS = 3000; // how long what a grid says of itself as it opens is left to be heard
   var POSTER = 1.5; // its height, of its width
-  var SAID = '.watch-card__poster > :not(img), .watch-card__sub, .card-tools';
+  var SAID = '.watch-card__poster > :not(img), .watch-card__link > :not(.watch-card__poster), .card-tools';
 
   /* ── Cards ── */
 
@@ -1079,8 +1079,9 @@
         rows: { transform: upright, opacity: edge ? 0.5 : 1 }, grid: { transform: upright, opacity: 0 },
         open: 200, close: 200, openAfter: 30, closeAfter: BACK_MS - 200
       });
-      var sub = link.querySelector('.watch-card__sub');
-      if (sub) fade(sub, { transform: NONE, opacity: 0 }, { transform: NONE, opacity: 1 }, { openAfter: 30, close: 200, closeAfter: BACK_MS - 200 });
+      toArray(link.querySelectorAll('.watch-card__link > :not(.watch-card__poster)')).forEach(function (words) {
+        fade(words, { transform: NONE, opacity: 0 }, { transform: NONE, opacity: 1 }, { openAfter: 30, close: 200, closeAfter: BACK_MS - 200 });
+      });
     });
 
     var first = onGrid.length ? onGrid[0].getBoundingClientRect() : null;

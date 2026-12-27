@@ -321,9 +321,14 @@ const scenarios = {
     await p.search('orchard');
     await p.answer('/api/watch/search?', { items: [{ ...LIB, rt: 91, imdb: '8.1' }, { ...LIB, ref: 'movie-2', title: 'Orchard Two' }], total: 2 });
     await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [{ ...TM, rt: 40, rating: 6.25 }] });
-    return p.doc.querySelectorAll('.watch-card__poster').map((poster) => {
-      const scores = poster.querySelector('.watch-card__scores');
-      return scores && [scores.nextSibling.className, scores.querySelectorAll('.watch-score').map((s) => s.textContent)];
+    // What stands under each poster, in order, and what each score says; null where none is known.
+    return p.doc.querySelectorAll('.watch-card').map((card) => {
+      const scores = card.querySelector('.watch-card__scores');
+      if (!scores) return card.classList.contains('has-scores') ? 'marked' : null;
+      return [
+        Array.from(card.querySelector('.watch-card__link').children).map((n) => n.className).filter((c) => c !== 'sr-only'),
+        scores.querySelectorAll('.watch-score').map((s) => s.textContent),
+      ];
     });
   },
 

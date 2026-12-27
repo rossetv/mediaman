@@ -698,16 +698,20 @@ def test_the_page_is_held_before_the_discover_rows_fade_in_and_before_they_settl
 def test_a_card_shows_what_critics_scored_it_and_nothing_where_none_is_known() -> None:
     out = _run("scores")
     rt = "watch-score watch-score--rt"
+    # The title and caption stand under the poster, and the scores under them.
+    under = ["watch-card__poster", "watch-card__title", "watch-card__sub", "watch-card__scores"]
     assert out == [
         {
-            "before": "watch-card__title",
+            "under": under,
+            "marked": True,
             "each": [
                 [rt + " is-fresh", "#i-tomato", "Rotten Tomatoes 85%"],
                 ["watch-score", "#i-star", "IMDb 7.8"],
             ],
         },
         {
-            "before": "watch-card__title",
+            "under": under,
+            "marked": True,
             "each": [
                 [rt + " is-rotten", "#i-splat", "Rotten Tomatoes 59%"],
                 ["watch-score", "#i-star", "TMDB 6.4"],

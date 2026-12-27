@@ -47,10 +47,16 @@
   }
 
   /* A title's picture, over a drawn box where there is none or it fails (broken-poster.js). */
-  function poster(t, named) {
+  function poster(t) {
     return '<span class="watch-card__poster" data-tint="0"' + (t.kind === 'movie' ? '' : ' data-tv') + (t.poster_url ? '' : ' data-noart') + '>' +
-      (t.poster_url ? '<img src="' + esc(t.poster_url) + '" alt="" decoding="async" data-broken-on-error>' : '') +
-      (named ? '<span class="watch-card__title">' + esc(t.title) + '</span>' : '') + '</span>';
+      (t.poster_url ? '<img src="' + esc(t.poster_url) + '" alt="" decoding="async" data-broken-on-error>' : '') + '</span>';
+  }
+
+  /* A card's title, a box for each word, as watch/core.js builds it. */
+  function cardTitle(title) {
+    return '<span class="watch-card__title">' + String(title).trim().split(/\s+/).map(function (word) {
+      return '<span class="watch-card__word">' + esc(word) + '</span>';
+    }).join(' ') + '</span>';
   }
 
   /* ── Before one can be chosen ── */
@@ -143,9 +149,11 @@
   function card(c, i) {
     var about = c.held ? 'Already in your library'
       : (c.kind === 'movie' ? 'film' : 'show, first season') + (c.year ? ', ' + c.year : '');
+    var kind = c.kind === 'movie' ? 'Movie' : 'TV';
+    var sub = c.held ? about : kind + (c.year ? ' · ' + esc(c.year) : '');
     return '<button type="button" class="watch-card fs-title" data-i="' + i + '"' + (c.held ? ' disabled' : '') +
-      ' aria-label="' + esc(c.held ? c.title + ', ' + about : 'Get ' + c.title + ', ' + about) + '">' + poster(c, true) +
-      (c.held ? '<span class="watch-card__sub">' + about + '</span>' : '') + '</button>';
+      ' aria-label="' + esc(c.held ? c.title + ', ' + about : 'Get ' + c.title + ', ' + about) + '">' + poster(c) +
+      cardTitle(c.title) + '<span class="watch-card__sub">' + sub + '</span></button>';
   }
 
   function pick(body) {
@@ -284,7 +292,7 @@
   function track(body, d) {
     var mine = d.first || body.ctx.state.first;
     return {
-      html: '<div class="fs-first"><span class="fs-first__p">' + poster(mine, false) + '</span><div class="fs-first__t"><h3>' + esc(mine.title) +
+      html: '<div class="fs-first"><span class="fs-first__p">' + poster(mine) + '</span><div class="fs-first__t"><h3>' + esc(mine.title) +
         '</h3><p data-sub></p><p class="fs-first__say" role="status"></p></div></div>' +
         '<div class="fs-track" aria-hidden="true"><div class="fs-track__bar"><i></i></div><ol>' +
         POINTS.map(function (p) { return '<li><span></span>' + p[1] + '</li>'; }).join('') + '</ol></div>' +

@@ -90,9 +90,6 @@
       img.setAttribute('data-broken-on-error', '');
       poster.appendChild(img);
     }
-    var scores = core.scores(item);
-    if (scores) poster.appendChild(scores);
-    poster.appendChild(core.posterTitle(item.title));
     var badge = core.stateBadge(item.download_state, item.download_pct, item.in_library, item.download_says);
     if (badge) poster.appendChild(badge);
     // A pick made since the person's visit before.
@@ -100,7 +97,7 @@
     link.appendChild(poster);
     var kind = item.kind === 'movie' ? 'Movie' : 'TV';
     var sub = el('span', 'watch-card__sub', typeof item.year === 'number' ? kind + ' · ' + item.year : kind);
-    link.appendChild(item.ai_pick ? pickCaption(sub) : sub);
+    core.cardWords(article, link, item, item.ai_pick ? pickCaption(sub) : sub);
     article.appendChild(link);
     core.addMarks(article, poster, item);
     return article;

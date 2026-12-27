@@ -74,7 +74,7 @@
   {%- endif -%}
 {%- endmacro %}
 
-{# What critics scored the title, over its poster above the name: Rotten Tomatoes, fresh from 60%,
+{# What critics scored the title, under its caption: Rotten Tomatoes, fresh from 60%,
    and IMDb, else TMDB. Nothing where it has neither. watch/core.js builds the same. #}
 {% macro scores(item) -%}
 {%- set rated = item.imdb or ("%.1f"|format(item.rating) if item.rating is number and item.rating > 0 else none) -%}
@@ -161,7 +161,8 @@
 {# One poster card. #}
 {% macro card(item, cuts=none) -%}
 {%- set tools_shown = [item.tmdb_ref, item.mark_key or item.tmdb_ref, item.admin, item.dismiss_ref]|select|list|length -%}
-<article class="watch-card{% if tools_shown %} has-tools{% if tools_shown > 1 and not item.tmdb_ref %} has-tool-row{% endif %}{% if tools_shown > 2 %} has-three-tools{% endif %}{% endif %}"{% if item.mark_key %} data-mark="{{ item.mark_kind }}/{{ item.mark_key }}"{% elif item.tmdb_ref %} data-mark="{{ item.tmdb_ref }}"{% endif %}{% if item.tmdb_ref %} data-tmdb-ref="{{ item.tmdb_ref }}"{% if item.level %} data-level="{{ item.level }}"{% endif %}{% endif %}{% if item.dismiss_ref %} data-dismiss-ref="{{ item.dismiss_ref }}"{% endif %}{% if item.key %} data-key="{{ item.key }}"{% endif %}{% if item.tone %} data-tone="{{ item.tone }}"{% endif %}{% if item.admin %} data-admin="{{ item.admin|tojson|forceescape }}"{% endif %}>
+{%- set scored = scores(item) -%}
+<article class="watch-card{% if scored %} has-scores{% endif %}{% if tools_shown %} has-tools{% if tools_shown > 1 and not item.tmdb_ref %} has-tool-row{% endif %}{% if tools_shown > 2 %} has-three-tools{% endif %}{% endif %}"{% if item.mark_key %} data-mark="{{ item.mark_kind }}/{{ item.mark_key }}"{% elif item.tmdb_ref %} data-mark="{{ item.tmdb_ref }}"{% endif %}{% if item.tmdb_ref %} data-tmdb-ref="{{ item.tmdb_ref }}"{% if item.level %} data-level="{{ item.level }}"{% endif %}{% endif %}{% if item.dismiss_ref %} data-dismiss-ref="{{ item.dismiss_ref }}"{% endif %}{% if item.key %} data-key="{{ item.key }}"{% endif %}{% if item.tone %} data-tone="{{ item.tone }}"{% endif %}{% if item.admin %} data-admin="{{ item.admin|tojson|forceescape }}"{% endif %}>
   {% set ref = title_ref(item) %}
   <a class="watch-card__link"{% if item.href %} href="{{ item.href }}"{% else %} tabindex="0"{% endif %}{% if ref %} data-title-ref="{{ ref }}"{% endif %}>
     {#- With no picture, or one that fails, the poster is a gradient in its title's tint, with a glyph of its kind. #}
@@ -169,15 +170,15 @@
       {%- if item.poster_url %}{% set sized = item.poster_url.startswith('/api/poster/') and '?' not in item.poster_url %}
       <img src="{{ item.poster_url }}{{ '?w=200' if sized }}"{% if sized %} srcset="{{ item.poster_url }}?w=200 1x, {{ item.poster_url }}?w=480 2x"{% endif %} alt="" loading="lazy" decoding="async" data-broken-on-error>
       {%- endif %}
-      {{ scores(item) }}
-      <span class="watch-card__title">{% for word in item.title.split() %}{% if not loop.first %} {% endif %}<span class="watch-card__word">{{ word }}</span>{% endfor %}</span>
       {{ state_badge(item) }}
       {% if item.together %}{{ with_badge(item.together) }}{% endif %}
       {% if item.watched %}{{ watched_badge() }}{% endif %}
       {% if item.progress_pct %}<progress class="watch-bar" max="100" value="{{ item.progress_pct }}" aria-hidden="true"></progress>{% endif %}
     </span>
+    <span class="watch-card__title">{% for word in item.title.split() %}{% if not loop.first %} {% endif %}<span class="watch-card__word">{{ word }}</span>{% endfor %}</span>
     {% set said = item.subtitle or "" %}
     <span class="watch-card__sub">{{ caption(said ~ ((" · " ~ dur(item.minutes_left) ~ " left") if item.minutes_left and not said.endswith(" left") else "")) }}</span>
+    {{ scored }}
   </a>
   {{ tools(item, cuts) }}
 </article>

@@ -73,9 +73,6 @@
       img.setAttribute('data-broken-on-error', '');
       poster.appendChild(img);
     }
-    var scores = core.scores(item);
-    if (scores) poster.appendChild(scores);
-    poster.appendChild(core.posterTitle(item.title));
     // One on its way back from an eviction says how its download stands, as any download's card does.
     if (/^(queued|downloading|waiting_for_space)$/.test(item.download_state || '')) {
       poster.appendChild(core.stateBadge(item.download_state, item.download_pct, false, item.download_says));
@@ -93,7 +90,7 @@
     if (item.minutes_left && !/ left$/.test(sub)) {
       sub += ' · ' + dur(item.minutes_left) + ' left';
     }
-    link.appendChild(core.caption(el('span', 'watch-card__sub'), sub));
+    core.cardWords(card, link, item, core.caption(el('span', 'watch-card__sub'), sub));
     sayApart(link, item);
     card.appendChild(link);
     core.addMarks(card, poster, item);
@@ -131,13 +128,10 @@
       img.setAttribute('data-broken-on-error', '');
       poster.appendChild(img);
     }
-    var scores = core.scores(item);
-    if (scores) poster.appendChild(scores);
-    poster.appendChild(core.posterTitle(item.title));
     var badge = plain ? null : core.stateBadge(item.download_state, item.download_pct, item.in_library, item.download_says);
     if (badge) poster.appendChild(badge);
     link.appendChild(poster);
-    link.appendChild(el('span', 'watch-card__sub', kindLine(item)));
+    core.cardWords(card, link, item, el('span', 'watch-card__sub', kindLine(item)));
     sayApart(link, item);
     card.appendChild(link);
     core.addMarks(card, poster, item);

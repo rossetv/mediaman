@@ -379,11 +379,14 @@ a.chip { text-decoration: none; }
   .ask__thin { border-color: CanvasText; }
   .ask__taste,
   .ask__news { outline: 1px solid ButtonText; }
-  /* Outside the title's backplate it would stand on the poster: it has one of its own. */
-  .watch-card__spark { forced-color-adjust: none; padding: 1px 2px; border-radius: 3px; background: Canvas; color: CanvasText; }
 }
 
-/* Why each title was picked, under its card. */
-.watch-card__why { display: -webkit-box; margin: 4px 0 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; font-size: calc(12rem / 17); line-height: 1.35; color: var(--t2); }
+/* Why each title was picked, last on its card. It always takes the lines it may use, so the
+   card's buttons know where the scores are. */
+.watch-card.has-why { --under: calc(2 * 1.35 * 12rem / 17 + 7px); }
+.watch-card__why { display: -webkit-box; min-height: calc(2 * 1.35em); margin: 4px 0 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; font-size: calc(12rem / 17); line-height: 1.35; color: var(--t2); }
 .watch-card__why > b { font-weight: 600; color: var(--purple-text); }
-@media (max-width: 599.98px) { .watch-card__why { -webkit-line-clamp: 3; line-clamp: 3; font-size: calc(11.5rem / 17); } }
+@media (max-width: 599.98px) {
+  .watch-card.has-why { --under: calc(3 * 1.35 * 11.5rem / 17 + 7px); }
+  .watch-card__why { min-height: calc(3 * 1.35em); -webkit-line-clamp: 3; line-clamp: 3; font-size: calc(11.5rem / 17); }
+}

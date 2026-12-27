@@ -7,27 +7,31 @@
   --ease-pop: cubic-bezier(.3, 1.6, .5, 1);
 }
 
-.watch-card { position: relative; }
+/* --under: the room a reason takes at the card's foot, with its gap. */
+.watch-card { position: relative; --under: 0px; }
 /* What a card is, or is doing, it says by a class, never by a :has() of its own: one costs every
    card of the page each time one is added, marked or pointed at. */
-.watch-card.has-tools .watch-card__sub { padding-right: 26px; min-height: 1lh; }
+.watch-card.has-tools .watch-card__sub { min-height: 1lh; }
+/* The line beside the buttons keeps their room: the scores, or the caption where there are none. */
+.watch-card.has-tools .watch-card__scores,
+.watch-card.has-tools:not(.has-scores) .watch-card__sub { padding-right: 26px; }
 /* A touch screen shows a card's buttons in a row where it has no thumb (.has-tool-row). */
 @media not all and (hover: hover) and (pointer: fine) {
-  .watch-card.has-tool-row .watch-card__sub { padding-right: 56px; }
-  .watch-card.has-tool-row.has-three-tools .watch-card__sub { padding-right: 86px; }
+  .watch-card.has-tool-row .watch-card__scores,
+  .watch-card.has-tool-row:not(.has-scores) .watch-card__sub { padding-right: 56px; }
+  .watch-card.has-tool-row.has-three-tools .watch-card__scores,
+  .watch-card.has-tool-row.has-three-tools:not(.has-scores) .watch-card__sub { padding-right: 86px; }
 }
 
-/* Level with the caption's first line, at its end. The percentage is of the card's width, so it
-   finds the poster's foot at every size. */
+/* Level with the scores, or the caption's last line, at its end. */
 .card-tools {
   position: absolute;
   z-index: 3;
-  top: 0;
+  bottom: calc(var(--under) - 5px);
   right: -5px;
   display: flex;
   align-items: center;
   height: 28px;
-  margin-top: calc(150% + 1px);
   pointer-events: none;
 }
 .card-tool {
@@ -91,6 +95,13 @@
 .card-tool[aria-busy="true"] > .ico { transform: scaleY(.06); transition: transform var(--dur-fast) var(--ease-out) var(--dur); }
 .card-tool--eye[aria-pressed="true"] { --eye-open: none; --eye-seen: inline; }
 html.is-grid-moving .card-tool { pointer-events: none; }
+/* Larger and brighter under a finger; what it can press stays as above. */
+@media not all and (hover: hover) and (pointer: fine) {
+  .card-tool { color: var(--t2); }
+  .card-tool > .rate-th { width: 21px; height: 20px; }
+  .card-tool > .rate-th--2 { width: 25px; height: 19px; }
+  .card-tool > .ico { width: 20px; height: 16px; }
+}
 
 /* Its preview grows out of it, or it is a copy on the move. */
 .is-previewed ~ .card-tools > .card-tool { opacity: 0; pointer-events: none; transition-duration: calc(var(--dur-fast) * .5); }
@@ -122,14 +133,16 @@ html.is-grid-moving .card-tool { pointer-events: none; }
   .card-tool:hover > .ico { transform: scale(1.18); }
   .card-tool[aria-busy="true"]:hover > .ico { transform: scaleY(.06); }
   .card-tool:active > :is(.ico, .rate-th) { transform: scale(.8); }
-  /* The caption goes under them, and does not move. */
-  .watch-card.has-tools:is(.has-focus, .is-lifted, .is-touched) > .watch-card__link:not(.is-previewed) .watch-card__sub,
-  :where(html:not(.is-by-touch)) .watch-card.has-tools:hover > .watch-card__link:not(.is-previewed) .watch-card__sub {
+  /* The line beside them goes under them, and does not move. */
+  .watch-card.has-tools:is(.has-focus, .is-lifted, .is-touched) > .watch-card__link:not(.is-previewed) .watch-card__scores,
+  .watch-card.has-tools:not(.has-scores):is(.has-focus, .is-lifted, .is-touched) > .watch-card__link:not(.is-previewed) .watch-card__sub,
+  :where(html:not(.is-by-touch)) .watch-card.has-tools:hover > .watch-card__link:not(.is-previewed) .watch-card__scores,
+  :where(html:not(.is-by-touch)) .watch-card.has-tools:not(.has-scores):hover > .watch-card__link:not(.is-previewed) .watch-card__sub {
     --tools-w: 56px;
     -webkit-mask-image: linear-gradient(to left, transparent var(--tools-w), #000 calc(var(--tools-w) + 18px));
     mask-image: linear-gradient(to left, transparent var(--tools-w), #000 calc(var(--tools-w) + 18px));
   }
-  .watch-card.has-three-tools .watch-card__sub { --tools-w: 86px !important; }
+  .watch-card.has-three-tools :is(.watch-card__sub, .watch-card__scores) { --tools-w: 86px !important; }
   /* Off the picture and on its buttons, the card is still the one under the mouse. */
   .watch-card:is(.is-lifted, .is-on-tools) .watch-card__link[href] > .watch-card__poster,
   .watch-card.is-lifted > .card-over { transform: scale(1.03); }
@@ -299,24 +312,12 @@ html.is-grid-moving .card-tool { pointer-events: none; }
   .card-over .rate__name { display: none; }
 }
 
-/* A score stands where the poster's dark is only half there: on a light poster it takes a dark
-   edge of its own to be read. */
-.watch-card__poster > .watch-card__scores {
-  text-shadow: 0 0 1px var(--scrim), 0 0 2px var(--scrim), 0 0 4px var(--scrim), 0 0 8px color-mix(in srgb, var(--scrim) 60%, transparent);
-}
-/* They come back only once what lay over them has gone by: a level's name glides on, and the levels fold. */
-.watch-card__poster > :is(.watch-card__title, .watch-card__scores) { transition: opacity var(--dur-fast) var(--ease-out) var(--dur-fast); }
 @media (hover: hover) and (pointer: fine) {
   /* Off the levels a press is the card's. */
   .card-over { pointer-events: none; }
   .card-over > .rate--lift.is-open > .rate__set { pointer-events: auto; }
   .card-over__col { display: none; }
   .card-over__scrim { background: linear-gradient(to left, color-mix(in srgb, var(--scrim) 72%, transparent), color-mix(in srgb, var(--scrim) 45%, transparent) 45%, color-mix(in srgb, var(--scrim) 10%, transparent)); }
-  /* The levels, and a level's name, lie over the poster's words where they reach, which give way rather than peek out round them, and keep their place (watch/card-tools.js). */
-  .is-lifted > .watch-card__link .watch-card__poster > .is-covered { opacity: 0; transition-delay: 0s; }
-  /* The title wraps clear of the levels, which stand over the poster's right 49px, so the card
-     still says what it is. */
-  .is-lifted > .watch-card__link .watch-card__poster > .watch-card__title { padding-right: calc(55px - var(--card-pad)); }
 }
 @media (hover: none), (pointer: coarse) {
   /* Over the buttons of the cards above it, and the closing levels of another. */
@@ -334,8 +335,6 @@ html.is-grid-moving .card-tool { pointer-events: none; }
   /* Back only once the level's name over it has gone. */
   .watch-card__poster > .watch-badge { transition: opacity var(--dur-fast) var(--ease-out) var(--dur-fast); }
   .is-lifted > .watch-card__link .watch-badge { opacity: 0; transition-delay: 0s; }
-  /* Under the scrim they show only in pieces round the eye and the levels, too dim to read. */
-  .is-lifted > .watch-card__link .watch-card__poster > :is(.watch-card__title, .watch-card__scores) { opacity: 0; transition-delay: 0s; }
 }
 
 /* The thumb just given, on its way to the caption. */
@@ -344,9 +343,8 @@ html.is-grid-moving .card-tool { pointer-events: none; }
 
 /* ── Marked as watched ── */
 .watch-card__poster > .card-lights { position: absolute; z-index: 2; inset: 0; background: var(--scrim); opacity: 0; pointer-events: none; }
-.card-barend { position: absolute; z-index: 2; left: var(--card-pad); bottom: 8px; width: calc(100% - 2 * var(--card-pad)); height: 4px; border-radius: var(--r-xxs); overflow: hidden; background: color-mix(in srgb, var(--t1) 30%, transparent); }
+.card-barend { position: absolute; z-index: 2; left: var(--card-pad); bottom: 8px; width: calc(100% - 2 * var(--card-pad)); height: 4px; border-radius: var(--r-xxs); overflow: hidden; background: color-mix(in srgb, var(--t1) 38%, #333); }
 .card-barend > i { display: block; height: 100%; background: var(--accent); transform-origin: 0 50%; }
-.watch-card__poster:has(> .card-barend) { padding-bottom: 20px; }
 
 @media (prefers-reduced-motion: no-preference) {
   .rate--lift .rate__b { --aside: 0 !important; }
@@ -377,9 +375,8 @@ html.is-grid-moving .card-tool { pointer-events: none; }
   .watch-card.is-lifted .watch-card__link[href] > .watch-card__poster,
   .watch-card.is-on-tools .watch-card__link[href] > .watch-card__poster,
   .card-tool > :is(.ico, .rate-th) { transform: none !important; }
-  /* A name over the poster's words goes at once, so they need not wait for it. */
-  .watch-card__poster > .watch-badge,
-  .watch-card__poster > :is(.watch-card__title, .watch-card__scores) { transition-delay: 0s; }
+  /* A name over the poster's badges goes at once, so they need not wait for it. */
+  .watch-card__poster > .watch-badge { transition-delay: 0s; }
 }
 @keyframes lift-grow { from { opacity: 0; transform: translateY(16px) scale(.5); } }
 @keyframes eye-blink {
@@ -407,11 +404,8 @@ html.is-grid-moving .card-tool { pointer-events: none; }
 }
 
 @media (forced-colors: active) {
-  /* The title keeps its white on the poster's darkened foot: the system's colours would take the
-     dark away and put a plate behind each line. */
-  .watch-card__poster::after,
-  .watch-card__title { forced-color-adjust: none; }
-  .watch-card__title { color: var(--t1); }
+  /* A shadow is not drawn here, so the poster's edge is a border. */
+  .watch-card__poster::after { border: 1px solid CanvasText; }
   .card-tool { color: ButtonText; }
   .card-tool::before { border: 1px solid ButtonBorder; background: ButtonFace; }
   .card-tool > .rate-th { forced-color-adjust: none; }
