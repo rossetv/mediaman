@@ -313,7 +313,9 @@ def test_a_search_that_swaps_two_neighbours_keeps_every_card_in_its_section_and_
     assert {t for t in last if first[t] != last[t]} == {"Midnight at the Orchard", "Orchard Street"}
 
     # All of them dim together while the library is slow to answer; neither of these fades as itself.
-    for title in ("Orchard Hours", "Glass Orchard"):
+    # The best match stands in its panel, out of the group, and is no card.
+    best = page.locator(".results-top__title").inner_text().strip()
+    for title in {"Orchard Hours", "Glass Orchard"} - {best}:
         least = min(
             max([c["own"] for c in f["cards"] if c["title"] == title] or [0]) for f in frames
         )
@@ -471,10 +473,9 @@ def test_a_first_search_arrives_as_one_set_in_order_with_no_skeleton_for_a_quick
     assert quick < 130, quick
     skeleton = max([c["o"] for f in frames for c in f["cards"] if c["skel"]] or [0])
     assert skeleton < 0.05, f"a skeleton showed at {skeleton:.2f} for an answer in {quick:.0f} ms"
-    groups = page.eval_on_selector_all(
-        "#watch-results .results-group",
-        "gs => gs.map(g => [...g.querySelectorAll('.results-group__title, .watch-card__title')]"
-        ".map(n => n.textContent.trim()))",
+    end = page.eval_on_selector_all(
+        "#watch-results .results-group__title, #watch-results .watch-card__title",
+        "ns => ns.map(n => n.textContent.trim())",
     )
     seen: dict[str, float] = {}
     for f in frames:
@@ -484,12 +485,9 @@ def test_a_first_search_arrives_as_one_set_in_order_with_no_skeleton_for_a_quick
         for h in f["heads"]:
             if h["o"] > 0.05:
                 seen.setdefault(h["title"], f["t"])
-    # The two groups arrive side by side, each in its own order, its heading first.
-    assert groups
-    for end in groups:
-        order = [seen[t] for t in end if t in seen]
-        assert len(order) == len(end)
-        assert order == sorted(order), f"arrived out of order: {sorted(end, key=lambda t: seen[t])}"
+    order = [seen[t] for t in end if t in seen]
+    assert len(order) == len(end)
+    assert order == sorted(order), f"arrived out of order: {sorted(end, key=lambda t: seen[t])}"
     assert page.errors == []
 
 
