@@ -9,7 +9,7 @@ const trouble = { title: 'The Films disk is full', text: 'Too little can be evic
 
 function open({ attrs = {}, troubles = [], near = false, disksRead = true, failed = false, email, limit } = {}) {
   const disks = {
-    init() {}, refresh() {}, repaint() {},
+    init() {}, refresh() {}, repaint() {}, retry() {},
     data: () => (failed ? null : { storage: { configured: true, disks: [DISK] } }),
     near: () => near,
     troubles: () => troubles,
@@ -64,6 +64,9 @@ const scenarios = {
     t.overview.say('answer', [item('answer')], {});
     t.overview.say('setup', [item('setup')]);
     return t.card();
+  },
+  unreadDisk() {
+    return open({ troubles: [{ case: 'unread', title: 'The Films disk can’t be read', act: 'storage' }] }).card();
   },
   waitingLast() {
     const t = open({ troubles: [trouble] });

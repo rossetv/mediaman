@@ -77,6 +77,13 @@ def test_a_disk_no_room_can_be_made_on_is_a_warning_here_and_in_the_list() -> No
     assert card["line"] == ["The Films disk is full", "stx-link__sub is-warn"]
 
 
+def test_a_disk_that_cannot_be_read_offers_another_try_not_what_goes_next() -> None:
+    assert _out()["unreadDisk"]["acts"] == [
+        ["Try again", None],
+        ["Cleanup settings", "#setg-cleanup"],
+    ]
+
+
 def test_a_refused_ai_key_and_plex_trouble_each_lead_to_their_section() -> None:
     assert _out()["aiAlone"]["title"] == "Claude refused the key"
     assert _out()["aiAlone"]["acts"] == [["Open AI", "#intg-ai"]]

@@ -15,6 +15,7 @@
  * Exposes:
  *   MM.settings.disks.init() / refresh()  — refresh() after a save
  *   MM.settings.disks.repaint()           — the eviction switch was turned and not saved
+ *   MM.settings.disks.retry()             — ask for newer figures, as a row's Try again does
  *   MM.settings.disks.data()              — the last answer, or null
  *   MM.settings.disks.of(path)            — the disk whose folders hold path, or null
  *   MM.settings.disks.near(disk)          — nearly full
@@ -235,7 +236,7 @@
     if (!unread && disk.leaving_bytes) {
       node.appendChild(el('p', 'dsk-row__w', nb(disk.leaving_bytes) + ' of removed files is still on its way.'));
     }
-    if (unread) node.appendChild(tryAgain(function () { dim(true); read(1); }));
+    if (unread) node.appendChild(tryAgain(retry));
     if (found && found.act === 'storage') node.appendChild(openStorage());
     return node;
   }
@@ -373,6 +374,9 @@
     boxes().forEach(function (box) { box.classList.toggle('is-outdated', !!on); });
   }
 
+  // Ask for newer figures, those on show dimmed until they come.
+  function retry() { dim(true); read(1); }
+
   /* ── Reading ── */
 
   var asked = 0;
@@ -459,6 +463,7 @@
   MM.settings.disks = {
     init: init,
     refresh: refresh,
+    retry: retry,
     repaint: repaint,
     data: function () { return shown; },
     of: of,

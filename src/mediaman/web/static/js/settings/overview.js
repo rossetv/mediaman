@@ -79,6 +79,8 @@
     return D.troubles().map(function (t) {
       var settings = open('Cleanup settings', '#setg-cleanup', t.act === 'cleanup');
       var acts = t.act === 'cleanup' ? [settings]
+        // Nothing goes from a disk that cannot be read.
+        : t.case === 'unread' ? [{ label: 'Try again', press: D.retry, primary: true }, settings]
         : [{ label: 'See what goes next', storage: true, primary: true }, settings];
       return { tone: 'warn', title: t.title, text: t.text, to: '#setg-cleanup', acts: acts, icon: 'i-hard-drive' };
     });
