@@ -5,6 +5,7 @@ every path field, on a library's page and under its folders, is drawn in one sty
 from __future__ import annotations
 
 import io
+import math
 import sys
 from typing import Any
 
@@ -54,9 +55,11 @@ def test_cleanups_disk_bars_are_round_at_both_ends_and_every_part_shows_at_full_
             scale = shot.width / row.evaluate("row => row.getBoundingClientRect().width")
             bx, by, bw, bh = (n * scale for n in where["bar"])
             ground = shot.getpixel((int(bx + bw / 2), int(by - 3 * scale)))
-            # Just inside each outer corner of the bar lies the card, not a square end of a part.
-            for cx in (bx + scale, bx + bw - 2 * scale):
-                assert _near(shot.getpixel((int(cx), int(by + scale))), ground), cx
+            # In each outer corner of the bar lies the card, not a square end. Sampled no further
+            # in than one CSS pixel, where at scale 1 the curve's smoothed edge already shades.
+            inset = int(scale) - 1
+            for cx in (math.ceil(bx) + inset, math.floor(bx + bw) - 1 - inset):
+                assert _near(shot.getpixel((cx, math.ceil(by) + inset)), ground), cx
             assert len(where["parts"]) == 2
             for x, _, w, _ in where["parts"]:
                 # Down the middle of each part, it is drawn from the bar's top edge to its bottom.
