@@ -149,7 +149,8 @@
 @media (max-width: 699.98px) {
   .sa-bar { top: 0; min-height: 56px; margin: 0 -20px; padding: 4px 20px; }
   .sh__facts { display: none; }
-  .sa-line { display: flex; }
+  /* As high as with "Kept", which comes later with an admin's facts. */
+  .sa-line { display: flex; min-height: 26px; }
   .sh .mk-season { justify-content: center; width: 44px; min-height: 44px; padding: 0; }
   .sh .mk-season__off, .sh .mk-season__on { display: none; }
   .sh .mk-season__ico { width: 22px; height: 22px; }

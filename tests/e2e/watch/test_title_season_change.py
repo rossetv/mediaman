@@ -17,6 +17,43 @@ _AT_THE_BAR = """() => {
   const top = (s) => document.querySelector(s).getBoundingClientRect().top;
   return Math.abs(top('.tl-seasons') - top('.ttl')) <= 1;
 }"""
+_SCROLLED = "() => document.querySelector('.ttl').scrollTop"
+
+
+@pytest.mark.parametrize("scrolled", [False, True], ids=["left-alone", "scrolled-meanwhile"])
+def test_a_link_to_a_season_lands_at_its_bar_unless_the_page_was_scrolled_meanwhile(
+    browser: Any, watch_app: WatchApp, watch_state: WatchApp, scrolled: bool
+) -> None:
+    found = watch_app.get_json(f"/api/watch/search?q={quote('Harbour Watch')}", who="amy")
+    ref = next(i["ref"] for i in found["items"] if i["title"] == "Harbour Watch")
+    context = capture.new_context(
+        browser, watch_app.url, viewport="390", token=watch_app.token("amy"), clock=False
+    )
+    page = context.new_page()
+    held: list[Any] = []
+    try:
+        page.route("**/api/watch/title/show-*/season/12", held.append)
+        page.goto(f"{watch_app.url}/show/harbour-watch-{ref.split('-')[1]}/season-12")
+        page.wait_for_selector(".ttl-epskels")
+        # What stands above the bar goes on arriving while the season is read.
+        page.wait_for_timeout(800)
+        if scrolled:
+            was = page.evaluate(_SCROLLED)
+            page.mouse.move(195, 500)
+            page.mouse.wheel(0, -300)
+            page.wait_for_function(f"was => ({_SCROLLED})() !== was", arg=was)
+            page.wait_for_timeout(300)
+        left = page.evaluate(_SCROLLED)
+
+        held[0].continue_()
+        page.wait_for_selector(".sl .watch-eprow")
+        capture.settle(page)
+        if scrolled:
+            assert page.evaluate(_SCROLLED) == left
+        else:
+            assert page.evaluate(_AT_THE_BAR)
+    finally:
+        capture.close(page)
 
 
 @pytest.mark.parametrize("width", ["1440", "390"])

@@ -25,7 +25,7 @@
   var host = null;
   var title = null;     // the title the state below is of
   var current = null;   // the number of the season on show
-  var short_ = null;    // the season the page was too short to bring to the bar, until it is read
+  var due = null;       // a season to bring to the bar once more when read, unless the page is scrolled first
   var back = null;      // what was on show of the title that a Back is about to draw
   var refused = {};     // why a press on a season did nothing, by number: { text, again }
   var sending = {};     // presses on their way, by season number or "rest"
@@ -157,7 +157,7 @@
     title = page().ref();
     var was = back && back.ref === title ? back : {};
     current = was.current === undefined ? null : was.current;
-    short_ = null;
+    due = null;
     refused = {};
     sending = {};
     find = '';
@@ -207,8 +207,8 @@
     steps(section.querySelector('.sl-step'), list, s);
     episodes().words(section.querySelector('.sh__about'), s);
     if (listed()) sheet().render();
-    if (short_ === current && episodes().data(current)) {
-      short_ = null;
+    if (due === current && episodes().data(current)) {
+      due = null;
       toBar(true);
     }
     if (had && (!host.contains(document.activeElement) || document.activeElement.closest('[hidden]'))) focus(s.number, after);
@@ -565,24 +565,24 @@
     redraw();
   }
 
-  /* The page to where the bar just sticks; unless *always*, only back to there. Says whether the
-     page is too short to get there. */
+  /* The page to where the bar just sticks; unless *always*, only back to there. Says whether it
+     had to move. */
   function toBar(always) {
     var scroller = host.closest('.ttl');
     var section = host.querySelector('.tl-seasons');
     if (!scroller || !section || !scroller.scrollTo) return;
     var by = section.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
     if (by < 0 || (always && by > 0)) {
-      var to = scroller.scrollTop + by;
-      var tooShort = to > scroller.scrollHeight - scroller.clientHeight + 1;
-      scroller.scrollTo({ top: to, behavior: window.MMWatch.core.reduceMotion() ? 'auto' : 'smooth' });
-      return tooShort;
+      scroller.scrollTo({ top: scroller.scrollTop + by, behavior: window.MMWatch.core.reduceMotion() ? 'auto' : 'smooth' });
+      return true;
     }
+    return false;
   }
 
   function show(n, always) {
     change(n);
-    short_ = toBar(always) && !episodes().data(n) ? n : null;
+    // What stands above may still move until the season is read: then it is brought there again.
+    due = toBar(always) && !episodes().data(n) ? n : null;
     focus(n);
   }
 
@@ -599,6 +599,10 @@
     if (!scroller || scroller.saWatched) return;
     scroller.saWatched = true;
     scroller.addEventListener('scroll', stuck, { passive: true });
+    // Whoever takes hold of the page is left where they go.
+    ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach(function (type) {
+      scroller.addEventListener(type, function () { due = null; }, { passive: true });
+    });
     if (window.addEventListener) window.addEventListener('resize', stuck);
   }
 
@@ -886,6 +890,8 @@
       return;
     }
     change(n);
+    // The page is to stand at the episode, not at the bar.
+    due = null;
     episodes().show(n, episode);
     redraw();
     var calm = window.MMWatch.core.reduceMotion();
