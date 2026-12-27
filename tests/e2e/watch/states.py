@@ -21,7 +21,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from tests.e2e.watch import library as lib
-from tests.e2e.watch import states_setup, states_sign_in
+from tests.e2e.watch import states_setup, states_sign_in, states_viewer_screens
 from tests.e2e.watch.library import GB
 
 if TYPE_CHECKING:
@@ -66,6 +66,7 @@ STATES = (
     "files_many",  # seven named rules and 34 refused words
     "files_long",  # long folders, rules and words
     "files_titles",  # as files, with four of the library's titles in the engine's own tables too
+    *states_viewer_screens.STATES,
     *states_setup.STATES,
     *states_sign_in.STATES,
 )
@@ -79,7 +80,7 @@ DOWNLOAD_STEPS = ("queued", "downloading", "ready")
 # Seconds after the state is applied that each making-room step lands, when played by itself.
 MAKING_ROOM_EVERY = 2.0
 # Episodes in every season.
-EPISODES = 8
+EPISODES = lib.EPISODES
 # How long before the state's time the library came in: its imports are then no longer listed as
 # recent, and every episode it holds has aired.
 _SEEDED = timedelta(days=100)
@@ -150,6 +151,9 @@ _TABLES = (
     "sign_in_steps",
     "reauth_tickets",
     "login_failures",
+    # What a state may have read of TMDB for the library, and its scores.
+    "title_meta",
+    "ratings_cache",
 )
 
 
@@ -173,6 +177,8 @@ class World:
     steps: list[Callable[[sqlite3.Connection], str]] = field(default_factory=list)
     #: (title, person) of each Plex session playing now
     playing: list[tuple[str, str]] = field(default_factory=list)
+    #: the drawn poster of a title, by its Plex key, where the usual gradient will not do
+    posters: dict[str, str] = field(default_factory=dict)
     #: the Plex key of each evicted title that has come back since the state began
     returned: set[str] = field(default_factory=set)
     #: how plex.tv answers a sign-in: "approve", or "no_server" for an account that owns none
@@ -238,7 +244,10 @@ def evicted_key(k: int) -> str:
 
 
 def season_key(j: int, n: int) -> str:
-    return str(4000 + j * 10 + n)
+    # A state's own shows run past nine seasons, which would reach into the next show's keys.
+    if j < lib.DEFAULT_SHOWS:
+        return str(4000 + j * 10 + n)
+    return str(7_000_000 + j * 100 + n)
 
 
 def _season_title(n: int) -> str:
@@ -294,7 +303,7 @@ def _insert_season(
         "INSERT INTO media_items (id, title, media_type, show_title, season_number,"
         " plex_library_id, plex_rating_key, show_rating_key, added_at, file_path,"
         " file_size_bytes, last_watched_at, tvdb_id, year, episode_count, first_listed_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 8, ?)",
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             key,
             s.title,
@@ -310,6 +319,7 @@ def _insert_season(
             _at(s.watched).isoformat() if s.watched else None,
             7000 + j,
             s.year,
+            s.episodes_here(n),
             _at(added or s.added).isoformat(),
         ),
     )
@@ -379,9 +389,15 @@ def title_ids(title: str) -> tuple[int | None, int | None]:
     made_up = zlib.crc32(show.encode()) % 900
     if season:
         j = next((j for j, s in enumerate(lib.SHOWS) if s.title == show), None)
-        return None, 7000 + j if j is not None else 8000 + made_up
+        if j is not None:
+            return None, 7000 + j
+        k = next((k for k, s in enumerate(lib.OUTSIDE_SHOWS) if s.title == show), None)
+        return None, 7800 + k if k is not None else 8000 + made_up
     i = next((i for i, m in enumerate(lib.MOVIES) if m.title == title), None)
-    return (5000 + i if i is not None else 9000 + made_up), None
+    if i is not None:
+        return 5000 + i, None
+    k = next((k for k, m in enumerate(lib.OUTSIDE_MOVIES) if m.title == title), None)
+    return (5500 + k if k is not None else 9000 + made_up), None
 
 
 def _evict(conn: sqlite3.Connection, world: World, e: lib.Eviction, media_id: str) -> None:
@@ -733,12 +749,12 @@ def _know_show(
     show: str,
     tvdb: int,
     year: int,
-    seasons: dict[int, int],
+    seasons: dict[int, list[date]],
     *,
     anime: bool = False,
 ) -> None:
-    """Have the metadata source know *show*, begun in *year*, each season of *seasons* aired in
-    the year given."""
+    """Have the metadata source know *show*, begun in *year*, each season of *seasons* with its
+    episodes' air dates."""
     from mediaman.domain.engine.api import EpisodeRef
 
     engine.know_show(
@@ -747,9 +763,11 @@ def _know_show(
         tvdb_id=tvdb,
         year=year,
         anime=anime,
-        seasons={n: _air_dates(aired) for n, aired in seasons.items()},
+        seasons=seasons,
         titles={
-            EpisodeRef(n, e): f"Episode {e}" for n in range(1, 10) for e in range(1, EPISODES + 1)
+            EpisodeRef(n, e): f"Episode {e}"
+            for n, dates in seasons.items()
+            for e in range(1, len(dates) + 1)
         },
     )
 
@@ -768,7 +786,9 @@ def _track(engine: FakeEngine, title: str) -> tuple[TitleKey, frozenset[int] | N
     if tracked is None:
         tvdb = title_ids(title)[1]
         assert tvdb is not None
-        _know_show(engine, key, title.partition(" · Season ")[0], tvdb, 2018, {season: 2026})
+        _know_show(
+            engine, key, title.partition(" · Season ")[0], tvdb, 2018, {season: _air_dates(2026)}
+        )
         engine.add_title(key, seasons)
     elif season not in {s.number for s in engine.states([key])[key].seasons}:
         engine.add_episodes(key.tmdb_id, season, _air_dates(2026))
@@ -796,6 +816,9 @@ def _download(engine: FakeEngine, title: str, size_gb: float, done: float) -> st
         # Wanted again, as Download again asks; an evicted title or season is no longer.
         engine.set_wanted(key, True, seasons)
         season = None if seasons is None else min(seasons)
+        show = title.partition(" · Season ")[0]
+        spec = next((s for s in lib.SHOWS if s.title == show), None)
+        count = EPISODES if spec is None or season is None else spec.episodes_here(season)
         release = Release(
             key,
             guid=title,
@@ -807,7 +830,7 @@ def _download(engine: FakeEngine, title: str, size_gb: float, done: float) -> st
             age_days=1,
             episodes=()
             if season is None
-            else tuple(EpisodeRef(season, e) for e in range(1, EPISODES + 1)),
+            else tuple(EpisodeRef(season, e) for e in range(1, count + 1)),
             season_pack=season is not None,
         )
         engine.offer(release)
@@ -859,11 +882,18 @@ def _library_engine(world: World) -> FakeEngine:
         assert tvdb is not None
         key = TitleKey("tv", show_tmdb(tvdb))
         year = s.year if s else 2018
-        aired = {n: year + n - 1 for n in numbers}
+        unheld = s.unheld if s else {}
+        aired = {
+            n: s.air_dates(n) if s else _air_dates(year + n - 1)
+            for n in sorted({*numbers, *unheld})
+        }
         _know_show(engine, key, show, tvdb, year, aired, anime=s is not None and s.anime)
-        engine.add_title(key)
+        engine.add_title(key, frozenset(aired) if 0 in aired else None)
         for n, gb in sizes.items():
             _land(engine, f"{show} · Season {n}", gb)
+        # Not wanted, so the page offers them.
+        if s and (lacking := frozenset({*unheld, *s.here})):
+            engine.set_wanted(key, False, lacking)
         for n in gone:
             engine.forget_files(key, n)
     engine.advance(_SEEDED)
@@ -1322,12 +1352,14 @@ def _progress(
     *,
     done: float,
     watched: bool = False,
+    who: str = "amy",
 ) -> None:
-    """amy has played *done* of the episode or film *key* (of the show *show*) by *played*."""
+    """*who* has played *done* of the episode or film *key* (of the show *show*) by *played*."""
     conn.execute(
         "INSERT INTO watch_progress (username, rating_key, show_rating_key, position_s,"
-        " duration_s, watched, updated_at, seen_at) VALUES ('amy', ?, ?, ?, ?, ?, ?, ?)",
+        " duration_s, watched, updated_at, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         (
+            who,
             key,
             show,
             done * 6000,
@@ -2034,6 +2066,7 @@ _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
     "files_many": _files_many,
     "files_long": _files_long,
     "files_titles": _files_titles,
+    **states_viewer_screens.STATES,
 }
 # Theirs take nothing from the world, and want the secret key: see apply.
 _ADDS.update({n: (lambda c, w: None) for n in (*states_setup.STATES, *states_sign_in.STATES)})
@@ -2053,6 +2086,7 @@ def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) ->
     world.disks = {disk: (total * GB, free * GB) for disk, (total, free) in lib.DISKS.items()}
     world.folders = {}
     _stand_in_folders(world)
+    states_viewer_screens.prepare(world, name)
     os.environ["MEDIAMAN_ENGINE"] = "on"
     # An install with no account has no library yet.
     world.engine = FakeEngine(now=world.now()) if name in FRESH else _library_engine(world)
@@ -2093,8 +2127,10 @@ def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) ->
         states_setup.STATES[name](conn, secret_key)
     if name in states_sign_in.STATES:
         states_sign_in.STATES[name](conn, secret_key)
-    if name in ("ai_anthropic", *TASTE):
+    if name in ("ai_anthropic", "search_many", *TASTE):
         _ai_anthropic(conn, secret_key)
+    if name == "search_many":
+        states_viewer_screens.read_titles(conn, secret_key)
     # What the evictor's pass keeps of the disks.
     remember_disks(conn, library_disks(conn))
     conn.commit()

@@ -30,7 +30,7 @@ _PEOPLE = (
 )
 _GENRES = ((18, "Drama"), (35, "Comedy"), (53, "Thriller"), (9648, "Mystery"), (10749, "Romance"))
 _TV_GENRES = (18, 35, 9648)
-_EPISODES = 8
+_EPISODES = lib.EPISODES
 
 
 @dataclass(frozen=True)
@@ -41,6 +41,8 @@ class _Title:
     #: a show's season numbers; None for a film
     seasons: tuple[int, ...] | None = None
     tvdb_id: int | None = None
+    #: a show of the library's or of TMDB's alone, as a state has it
+    spec: lib.Show | None = None
 
 
 @cache
@@ -49,8 +51,11 @@ def _titles() -> dict[tuple[str, int], _Title]:
     out: dict[tuple[str, int], _Title] = {}
     for i, m in enumerate(lib.MOVIES):
         out["movie", 5000 + i] = _Title(5000 + i, m.title, m.year)
-    seasons: dict[str, set[int]] = {s.title: set(s.seasons) for s in lib.SHOWS}
-    years = {s.title: s.year for s in lib.SHOWS}
+    for k, m in enumerate(lib.OUTSIDE_MOVIES):
+        out["movie", 5500 + k] = _Title(5500 + k, m.title, m.year)
+    specs = {s.title: s for s in (*lib.SHOWS, *lib.OUTSIDE_SHOWS)}
+    seasons: dict[str, set[int]] = {t: {*s.seasons, *s.unheld} for t, s in specs.items()}
+    years = {t: s.year for t, s in specs.items()}
     for e in lib.EVICTIONS:
         tmdb, tvdb = states.evicted_ids(e)
         if e.show is None and tmdb is not None:
@@ -61,8 +66,14 @@ def _titles() -> dict[tuple[str, int], _Title]:
         tvdb = states.title_ids(f"{show} · Season {min(numbers)}")[1]
         assert tvdb is not None
         tmdb = states.show_tmdb(tvdb)
-        out["tv", tmdb] = _Title(tmdb, show, years.get(show, 2018), tuple(sorted(numbers)), tvdb)
+        out["tv", tmdb] = _Title(
+            tmdb, show, years.get(show, 2018), tuple(sorted(numbers)), tvdb, specs.get(show)
+        )
     return out
+
+
+def _poster_path(kind: str, t: _Title) -> str | None:
+    return None if t.title in lib.NO_POSTER else f"/poster-{kind}-{t.tmdb_id}.jpg"
 
 
 def overview(title: str) -> str:
@@ -107,7 +118,7 @@ def _details(kind: str, t: _Title) -> dict[str, object]:
         "id": t.tmdb_id,
         "overview": f"{t.title} follows a few people through one long, quiet season of change.",
         "tagline": "Some things come back.",
-        "poster_path": f"/poster-{kind}-{t.tmdb_id}.jpg",
+        "poster_path": _poster_path(kind, t),
         "backdrop_path": f"/backdrop-{kind}-{t.tmdb_id}.jpg",
         "vote_average": 6.5 + (zlib.crc32(t.title.encode()) % 25) / 10,
         "genres": genres,
@@ -135,13 +146,13 @@ def _details(kind: str, t: _Title) -> dict[str, object]:
         "last_air_date": f"{t.year + max(t.seasons) - 1}-04-19",
         "episode_run_time": [45],
         "created_by": [{"id": director["id"], "name": director["name"]}],
-        "number_of_seasons": len(t.seasons),
+        "number_of_seasons": len([n for n in t.seasons if n]),
         "seasons": [
             {
                 "season_number": n,
-                "name": f"Season {n}",
-                "episode_count": _EPISODES,
-                "air_date": f"{t.year + n - 1}-03-01",
+                "name": _season_name(n),
+                "episode_count": t.spec.episodes(n) if t.spec else _EPISODES,
+                "air_date": _season_start(t, n),
                 "poster_path": f"/poster-tv-{t.tmdb_id}-{n}.jpg",
             }
             for n in t.seasons
@@ -151,22 +162,32 @@ def _details(kind: str, t: _Title) -> dict[str, object]:
     }
 
 
+def _season_name(n: int) -> str:
+    return f"Season {n}" if n else "Specials"
+
+
+def _season_start(t: _Title, n: int) -> str:
+    told = t.spec.unheld.get(n) if t.spec else None
+    return told or f"{t.year + max(n, 1) - 1}-03-01"
+
+
 def _season(t: _Title, n: int) -> dict[str, object]:
+    spec = t.spec or lib.Show(t.title, {}, "", year=t.year)
     return {
         "season_number": n,
-        "name": f"Season {n}",
-        "air_date": f"{t.year + n - 1}-03-01",
+        "name": _season_name(n),
+        "air_date": _season_start(t, n),
         "episodes": [
             {
                 "episode_number": e,
                 "season_number": n,
                 "name": f"Episode {e}",
                 "overview": f"Episode {e} of {t.title}'s season {n}.",
-                "air_date": f"{t.year + n - 1}-03-{e * 3:02d}",
+                "air_date": aired.isoformat(),
                 "runtime": 45,
                 "still_path": f"/still-{t.tmdb_id}-{n}-{e}.jpg",
             }
-            for e in range(1, _EPISODES + 1)
+            for e, aired in enumerate(spec.air_dates(n), start=1)
         ],
     }
 
@@ -180,7 +201,7 @@ def _results(
             **({"media_type": k} if media_type else {}),
             "title" if k == "movie" else "name": t.title,
             "release_date" if k == "movie" else "first_air_date": f"{t.year}-03-01",
-            "poster_path": f"/poster-{k}-{t.tmdb_id}.jpg",
+            "poster_path": _poster_path(k, t),
             "overview": f"{t.title} follows a few people through one long, quiet season of change.",
             "vote_average": 6.5,
         }
@@ -219,6 +240,18 @@ def answer(path: str, query: dict[str, list[str]]) -> tuple[int, str]:
         found = _results(
             lambda t: bool(words) and all(w in t.title.casefold() for w in words), media_type=True
         )
+        found += [
+            {
+                "id": 200 + k,
+                "media_type": "person",
+                "name": name,
+                "known_for_department": department,
+                "profile_path": f"/person-{200 + k}.jpg",
+                "known_for": [{"title": known}] if known else [],
+            }
+            for k, (name, department, known) in enumerate(lib.PEOPLE_FOUND)
+            if words and all(w in name.casefold() for w in words)
+        ]
         return 200, _page(found)
     # Rows the home page lists: a real TMDB list is never empty, and the app reads an empty one
     # as TMDB being down.

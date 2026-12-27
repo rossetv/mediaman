@@ -76,7 +76,7 @@ import requests
 from tests.e2e import fake_transcode
 from tests.e2e import server as base
 from tests.e2e.watch import library as lib
-from tests.e2e.watch import states, states_setup, states_sign_in, tmdb
+from tests.e2e.watch import states, states_setup, states_sign_in, states_viewer_screens, tmdb
 from tests.e2e.watch.states_sign_in import PASSWORDS, ROLES
 
 if TYPE_CHECKING:
@@ -426,8 +426,8 @@ def _plex_node(key: str) -> str | None:
                 return (
                     f'<MediaContainer librarySectionID="{section}"><Directory type="season"'
                     f' ratingKey="{key}" parentRatingKey="{states.show_key(j)}" index="{n}"'
-                    f' title="Season {n}" parentTitle="{_xml(s.title)}" leafCount="{states.EPISODES}"'
-                    f" {pics}/></MediaContainer>"
+                    f' title="{f"Season {n}" if n else "Specials"}" parentTitle="{_xml(s.title)}"'
+                    f' leafCount="{s.episodes_here(n)}" {pics}/></MediaContainer>'
                 )
     return None
 
@@ -450,14 +450,13 @@ def _episodes(season: str) -> str | None:
         for n in s.seasons:
             if states.season_key(j, n) != season:
                 continue
-            year = s.year + n - 1
             nodes = "".join(
                 f'<Video type="episode" ratingKey="{season}{e:02d}" parentRatingKey="{season}"'
                 f' grandparentRatingKey="{states.show_key(j)}" index="{e}" parentIndex="{n}"'
                 f' title="Episode {e}" summary="Episode {e} of {_xml(s.title)}." duration="2700000"'
-                f' originallyAvailableAt="{year}-03-{e * 3:02d}"'
+                f' originallyAvailableAt="{aired.isoformat()}"'
                 f' thumb="/library/metadata/{season}{e:02d}/thumb/1"/>'
-                for e in range(1, states.EPISODES + 1)
+                for e, aired in enumerate(s.air_dates(n)[: s.episodes_here(n)], start=1)
             )
             return f'<MediaContainer parentIndex="{n}">{nodes}</MediaContainer>'
     return None
@@ -494,6 +493,13 @@ def _seed_posters(conn: sqlite3.Connection, db_path: str) -> None:
         if not path.exists():
             picture = _picture(f"/library/metadata/{key}/thumb/1", *base.ORIGINAL_POSTER)
             write_poster_cache(cache_dir, path, key, picture, "image/jpeg")
+
+
+def _poster(key: str, width: int, height: int) -> requests.Response:
+    style = world.posters[key]
+    if style == "none":
+        return base._answer(404, "", "application/xml")
+    return base._answer(200, states_viewer_screens.poster(style, width, height), "image/jpeg")
 
 
 def _sessions() -> str:
@@ -578,11 +584,16 @@ def _plex(path: str, query: dict[str, list[str]]) -> requests.Response:
         source = query["url"][0]
         width = int(query["width"][0])
         height = width * 9 // 16 if "/art/" in source else int(query["height"][0])
+        key = next((p for p in source.split("/") if p.isdigit()), "")
+        if "/thumb/" in source and key in world.posters:
+            return _poster(key, width, height)
         return base._answer(200, _picture(source, width, height), "image/jpeg")
     parts = path.strip("/").split("/")
     if parts[:2] != ["library", "metadata"] or len(parts) < 3:
         return base._answer(404, "", xml)
     key = parts[2]
+    if len(parts) > 3 and parts[3] == "thumb" and key in world.posters:
+        return _poster(key, *base.ORIGINAL_POSTER)
     if len(parts) > 3 and parts[3] in ("thumb", "art"):
         size = base.ORIGINAL_ART if parts[3] == "art" else base.ORIGINAL_POSTER
         return base._answer(200, _picture(path, *size), "image/jpeg")
