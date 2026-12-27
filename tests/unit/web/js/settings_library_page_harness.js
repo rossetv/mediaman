@@ -206,6 +206,23 @@ const scenarios = {
     return { bar, general: again.general, views: again.views };
   },
 
+  async leftOut() {
+    const saved = async () => {
+      const p = await open('settings/libraries/library-4');
+      await p.press(p.top().querySelector('[data-tog="look"]'));
+      await p.save();
+      return p;
+    };
+    const p = await saved();
+    const quiet = p.F.isDirty();
+    await p.press(p.top().querySelector('[data-tog="get"]'));
+    const q = await saved();
+    await q.go('settings/libraries');
+    await q.go('settings/libraries/library-1');
+    await q.press(q.top().querySelector('[data-tog="get"]'));
+    return { quiet, own: p.F.isDirty(), another: q.F.isDirty() };
+  },
+
   async savedWhileTyping() {
     const p = await open('settings/libraries/library-1');
     p.path().value = '/media/typed';

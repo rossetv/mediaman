@@ -151,3 +151,7 @@ def test_a_path_corrected_on_a_set_up_nobody_touched_does_not_send_it() -> None:
 
 def test_a_save_that_left_a_set_up_out_says_saved_and_keeps_leaving_it() -> None:
     assert _run("savedTwice") == {"bar": "Saved", "general": 0, "views": None}
+
+
+def test_leaving_warns_of_a_real_change_only_after_a_set_up_was_left_out() -> None:
+    assert _run("leftOut") == {"quiet": False, "own": True, "another": True}

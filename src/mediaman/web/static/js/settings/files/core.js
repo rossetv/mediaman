@@ -195,7 +195,7 @@
 
   function isDirty() {
     if (!F.saved) return false;
-    var diff = changes(F.saved, F.draft);
+    var diff = changes(F.saved, toSave());
     return !!(diff.profiles.length || diff.libraries.length);
   }
 
