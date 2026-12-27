@@ -1,97 +1,40 @@
-{# Overview block — the disks, the next weekly email and the services.
-   The disks and the email's day are hydrated by JS at page load. #}
+{# Overview block: what needs the admin, the setup rows still to do, the disks and what runs.
+   The card and the rows of what runs are filled by settings/overview.js. #}
 {% import "_components.html" as c %}
+{% macro money(n) %}{% if n < 0.005 %}under 1¢{% elif n < 10 %}${{ "%.2f" | format(n) }}{% else %}${{ n | round | int }}{% endif %}{% endmacro %}
 
-{% call c.setg_block("setg-overview", "Overview", "Jump to any section to make changes") %}
-
-  {% if plex_trouble %}
-  <section class="setup-card" aria-labelledby="plex-card-title">
-    <div class="setup-card-hd">
-      <div>
-        <h3 id="plex-card-title">Nothing is deleted from Plex’s libraries</h3>
-        <p class="setup-card-count">{{ plex_trouble }}</p>
-      </div>
-    </div>
-  </section>
-  {% endif %}
-
-  {% if setup_waiting %}
-  <section class="setup-card" aria-labelledby="waiting-card-title">
-    <div class="setup-card-hd">
-      <div>
-        <h3 id="waiting-card-title">Nothing is searched for yet</h3>
-        <p class="setup-card-count">Setup isn’t finished, so mediaman looks for nothing and deletes nothing by itself. A download you ask for still starts.</p>
-      </div>
-      <p class="setup-card-acts"><a class="btn btn--primary btn--sm" href="/setup">Finish setup</a></p>
-    </div>
-  </section>
-  {% endif %}
-
-  {# What stands in the way of downloading, leading to its section
-     (settings/downloading/summary.js). #}
-  {% if engine_settings %}
-  <a class="yo-row ov-alert" href="#setg-downloading" data-ov-downloading hidden>
-    <span class="yo-row__ico ov-alert__i" aria-hidden="true"><b>!</b>{{ c.icon("i-download") }}</span>
-    <span class="yo-row__label"><span data-title></span><span class="yo-row__sub" data-sub></span></span>
-    {{ c.icon("i-chevron-right", "yo-row__chev") }}
-  </a>
-  {% endif %}
-
-  {# What is left to connect, what is connected and what can wait (js/setup/overview.js). #}
-  <div class="ov-setup" data-ov-setup{% if setup_state %} data-state='{{ setup_state|tojson }}'{% endif %}{% if downloads_well %} data-downloads-well{% endif %}></div>
+{% call c.setg_block("setg-overview", "Overview") %}
 
   {% set s = settings or {} %}
+  {% set cap = s.ai_monthly_budget or 0 %}
+  {% set used = ai_usage or {} %}
+  {% set cost = used.values() | sum(attribute="cost_usd") %}
+  {% set ai_short = (money(ai_spent or 0) ~ " of " ~ money(cap)) if cap else "" %}
+  {% set ai_spent_words = ai_short ~ " this month" if cap else ("about " ~ money(cost) ~ " this month" if used else "") %}
+  {% set budget = "" if not ai_budget_warns else ("over" if cap and (ai_spent or 0) >= cap else "near") %}
+
+  <div class="dlg ov-now" id="ov-now"
+       {%- if setup_waiting %} data-waiting="yes"{% endif %}
+       {%- if plex_trouble %} data-trouble="{{ plex_trouble }}"{% endif %}
+       data-ai-name="{{ ai_provider_name or '' }}" data-ai-short="{{ ai_short }}" data-ai-spent="{{ ai_spent_words }}"
+       data-budget="{{ budget }}" data-resumes="{{ ai_resumes or '' }}"
+       {%- if ai_key_state == 'refused' %} data-ai-refused="yes"{% endif %}>
+    <p class="sr-only" role="status"></p>
+    <div data-ov-card>
+      <div class="dlg-now"><div class="dlg-now__in"><div class="dlg-now__top">
+        <div class="dlg-route" aria-hidden="true"><span class="dlg-mk ans-mark is-wait">{{ c.icon("i-hard-drive") }}</span></div>
+        <div class="dlg-now__txt"><h3 class="dlg-now__t">Looking…</h3></div>
+      </div></div></div>
+    </div>
+  </div>
+
+  {# What is left to connect and what can wait (js/setup/overview.js). #}
+  <div class="ov-setup" data-ov-setup{% if setup_state %} data-state='{{ setup_state|tojson }}'{% endif %}{% if downloads_well %} data-downloads-well{% endif %}></div>
+
   {# As the eviction run reads it: eviction deletes files, so a mode that is unset or unknown is off. #}
   {% set eviction_mode = (s.get('eviction_mode') or '')|string|trim|trim('"')|lower %}
   {% set paths = s.get('disk_thresholds') %}
   {% set has_paths = paths is mapping and (paths.values() | select('mapping') | map(attribute='path') | map('string') | map('trim') | select | list | length) > 0 %}
-
-  {# The disks (settings/disks.js draws them); what is served holds their room. #}
-  <h3 class="yo-group__head">Disks</h3>
-  <div class="setg-card dsk is-loading" id="ov-disks">
-    <div class="dsk-sum"><span>Reading the disks…</span></div>
-    {% if storage_shape != 'bare' %}
-    <div class="dsk-row"><div class="dsk-row__l"><span class="dsk-row__n">&nbsp;</span></div><div class="space-disk__bar skel" aria-hidden="true"></div><p class="dsk-row__w">&nbsp;</p></div>
-    <div class="dsk-foot"><span>&nbsp;</span></div>
-    <div class="dsk-foot"><span>&nbsp;</span></div>
-    {% endif %}
-  </div>
-
-  {# The next weekly email; its values are populated by JS on load. #}
-  <div class="ov-hero">
-    <div class="ov-card ov-scan">
-      <div class="lbl">Next weekly email</div>
-      <div class="big" id="ov-scan-big">—</div>
-      <div class="when" id="ov-scan-when">—</div>
-      <div class="support" id="ov-scan-support">Goes out every week when something is new: next episodes, picks and new arrivals.</div>
-      <div class="ov-foot">
-        {{ c.btn("Edit schedule", variant="ghost", size="sm",
-                 tag="a", href="#setg-email") }}
-      </div>
-    </div>
-  </div>
-
-  {# What mediaman does more with: a tile for each such service, painted by JS with how it last
-     answered, sent here, and again as it is tested; then a quiet row for each thing until it is
-     set up. #}
-  <div class="ov-services" id="ov-status" data-answers='{{ (service_answers or {})|tojson }}'>
-    <div class="ov-services-hd">
-      <h3 id="ov-extras-h">Extras</h3>
-    </div>
-    <ul class="ov-services-grid">
-      {% for id, name in [('omdb', 'OMDb'), ('ai', 'AI')] %}
-      <li data-ov-service="{{ id }}">
-        <a class="ov-svc" href="#intg-{{ id }}">
-          {{ c.logo_tile(id) }}
-          <span class="nm">{{ name }}</span>
-          <span class="ov-svc-word" data-ov-word>&nbsp;</span>
-          <span class="conn-dot"></span>
-        </a>
-      </li>
-      {% endfor %}
-    </ul>
-  </div>
-
   {% set extras = [
     ('i-folder-tree', 'Library folders', 'Lets mediaman see how full each disk is.', '#setg-libraries', 'Add', has_paths),
     ('i-trash-can', 'Cleanup', 'Makes room on a full disk by evicting what nobody watches.', '#setg-cleanup', 'Turn on', eviction_mode == 'on'),
@@ -109,5 +52,40 @@
     </ul>
   </section>
   {% endif %}
+
+  {# The disks (settings/disks.js draws them); what is served holds their room. #}
+  <h3 class="yo-group__head">Disks</h3>
+  <div class="setg-card dsk is-loading" id="ov-disks">
+    <div class="dsk-sum"><span>Reading the disks…</span></div>
+    {% if storage_shape != 'bare' %}
+    <div class="dsk-row"><div class="dsk-row__l"><span class="dsk-row__n">&nbsp;</span></div><div class="space-disk__bar skel" aria-hidden="true"></div><p class="dsk-row__w">&nbsp;</p></div>
+    <div class="dsk-foot"><span>&nbsp;</span></div>
+    <div class="dsk-foot"><span>&nbsp;</span></div>
+    {% endif %}
+  </div>
+
+  {# What runs, each row leading to its section. How each service last answered is sent here
+     (settings/integrations.js reads it). #}
+  <h3 class="yo-group__head">Running</h3>
+  <div class="yo-group run" id="ov-status" data-answers='{{ (service_answers or {})|tojson }}'>
+    {% set rows = [
+      ("email", "Weekly email", "#setg-email", "email"),
+      ("downloading", "Downloading", "#setg-downloading", "nzbget"),
+      ("plex", "Plex", "#intg-plex", "plex"),
+      ("ai", "AI", "#setg-ai", "ai"),
+      ("tmdb", "Titles and posters", "#intg-tmdb", "tmdb"),
+      ("omdb", "Rotten Tomatoes ratings", "#intg-omdb", "omdb"),
+    ] %}
+    {% for id, name, href, logo in rows %}
+    {% if id != "downloading" or engine_settings %}
+    <a class="yo-row" href="{{ href }}" data-run="{{ id }}">
+      <span class="fs-tile fs-tile--{{ logo }}" aria-hidden="true"><svg class="fs-logo" focusable="false"><use href="#logo-{{ logo }}"/></svg></span>
+      <span class="yo-row__label">{{ name }}<span class="yo-row__sub">Checking…</span></span>
+      <span class="conn-dot off"></span>
+      <span class="btn-test" hidden>Set up</span>
+    </a>
+    {% endif %}
+    {% endfor %}
+  </div>
 
 {% endcall %}

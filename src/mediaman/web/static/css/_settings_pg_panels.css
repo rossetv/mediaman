@@ -1,5 +1,5 @@
 /* SETTINGS v2 PANELS — page-specific composed components scoped
-   under `.setg-pg`. Owns the overview hero (`.ov-*`), brand glyph
+   under `.setg-pg`. Owns brand glyph
    tints (`.gy-*`), the integration config card (`.intg-card`),
    library pills, the library path card (`.dt-*`), the recipient
    picker (`.recipient-*`), the users
@@ -9,191 +9,10 @@
    save bar, card, row, input, field, toggle, conn, btn-test,
    reauth-sheet) live in _settings_pg.css. */
 
-.setg-pg .ov-hero {
-  display: grid; gap: 16px;
-  grid-template-columns: minmax(0, 1fr);
-}
-.setg-pg .ov-card {
-  background: var(--s1);
-  border: 1px solid var(--hair);
-  border-radius: var(--r-lg);
-  padding: 28px 28px 24px;
-  display: flex; flex-direction: column;
-  min-height: 196px;
-  min-width: 0;
-}
-.setg-pg .ov-card .lbl {
-  font-size: calc(11rem / 17); font-weight: 600; color: var(--t3);
-  text-transform: uppercase; letter-spacing: .12em; margin-bottom: 18px;
-}
-.setg-pg .ov-card .big {
-  font-size: calc(36rem / 17); font-weight: 600; letter-spacing: -.03em; line-height: 1.02;
-  font-family: var(--font-display);
-  overflow-wrap: anywhere;
-  /* The figure and its note wrap as whole pieces, the note starting flush left under it. */
-  display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; row-gap: 6px;
-}
-.setg-pg .ov-card .big small { font-size: calc(15rem / 17); font-weight: 400; color: var(--t3); letter-spacing: -.01em; white-space: nowrap; }
-.setg-pg .ov-card .support { font-size: calc(13rem / 17); color: var(--t3); margin-top: 8px; line-height: 1.5; }
-.setg-pg .ov-card .ov-foot { margin-top: auto; padding-top: 18px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.setg-pg .ov-card .ov-foot .btn { max-width: 100%; white-space: normal; }
-
-/* The three textures: solid stays, hatched is reclaimable, and free is an empty track with only
-   its edge drawn. */
-.setg-pg {
-  --set-free-line: color-mix(in srgb, var(--t1) 40%, transparent);
-  --set-stays: color-mix(in srgb, var(--t1) 72%, transparent);
-  --set-other: #6c6c72;
-}
-.setg-pg .ov-hatch {
-  --hc: var(--c, var(--set-stays));
-  background-color: color-mix(in srgb, var(--hc) 20%, transparent);
-  background-image: repeating-linear-gradient(-45deg, var(--hc) 0, var(--hc) 1.3px, transparent 2.3px, transparent 5px, var(--hc) 6px);
-}
-.setg-pg .ov-storage .bar {
-  height: 14px; border-radius: var(--r-pill); overflow: hidden;
-  background: transparent; box-shadow: inset 0 0 0 1px var(--set-free-line);
-  display: flex; margin: 22px 0 14px;
-}
-.setg-pg .ov-storage .bar span { display: block; height: 100%; }
-/* While the disks are read: filled, as an empty track says all of it is free. */
-.setg-pg .ov-storage .bar.skel { background: var(--s4); box-shadow: none; }
-/* The served stand-ins for what is to be read, holding its room. */
-.setg-pg .ov-storage .bar.skel ~ :is(#ov-storage-sum, #ov-storage-note),
-.setg-pg .ov-storage .bar.skel ~ .chips .chip-note,
-.setg-pg .ov-storage .bar.skel ~ .ov-key b { visibility: hidden; }
-.setg-pg .ov-storage .big { min-height: 1lh; }
-.setg-pg .ov-storage :is(.bar, .ov-key)[hidden] { display: none; }
-.setg-pg .ov-storage .ov-key { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 12px; }
-.setg-pg .ov-storage .ov-key span { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
-.setg-pg .ov-storage .ov-key b { color: var(--t2); font-weight: 600; }
-.setg-pg .ov-sw { flex: none; width: 16px; height: 9px; border-radius: 2.5px; background: var(--set-stays); }
-.setg-pg .ov-sw--hatch {
-  --hc: var(--set-stays);
-  background-color: color-mix(in srgb, var(--hc) 20%, transparent);
-  background-image: repeating-linear-gradient(-45deg, var(--hc) 0, var(--hc) 1.3px, transparent 2.3px, transparent 5px, var(--hc) 6px);
-}
-.setg-pg .ov-sw--free { background: transparent; box-shadow: inset 0 0 0 1.5px var(--set-free-line); }
-
-.setg-pg .ov-storage .chip-note button { padding: 0; border: 0; background: none; font: inherit; color: var(--accent-text); cursor: pointer; }
-
-/* Cleanup's strip: the same figures above the settings that govern them, drawn with the storage
-   panel's bar and swatches (_watch_space.css) so the two read as one. */
-.setg-pg .set-now {
-  position: relative; display: flex; flex-direction: column; gap: 9px; margin: 0 0 14px; padding: 13px 16px 12px;
-  border-radius: var(--r-lg); background: var(--s2); font-size: calc(13rem / 17); line-height: 1.45; color: var(--t2);
-}
-.setg-pg .set-now p { margin: 0; text-wrap: pretty; }
-.setg-pg .set-now b { font-weight: 600; color: var(--t1); }
-.setg-pg .set-now button { background: none; border: 0; padding: 0; font: inherit; color: var(--accent-text); white-space: nowrap; cursor: pointer; }
-/* The line is the way into Storage, and its press covers the strip. */
-.setg-pg .set-now button.set-now__open { color: inherit; white-space: normal; text-align: left; }
-.setg-pg .set-now__open::before { content: ""; position: absolute; inset: 0; z-index: 1; border-radius: var(--r-lg); }
-.setg-pg .set-now__open::after { content: " ›"; color: var(--t3); }
-.setg-pg .set-now__open:focus-visible { outline: none; }
-.setg-pg .set-now__open:focus-visible::before { outline: 2px solid var(--g-focus); outline-offset: -2px; }
-@media (hover: hover) {
-  .setg-pg .set-now:has(.set-now__open:hover) { background: var(--s3); }
-}
-/* The panel's 22px parts drawn 14px tall: its parts size themselves from --k. */
-.setg-pg .set-now__bar { flex: none; height: 14px; border-radius: 7px; }
-.setg-pg .set-now__bar[hidden] { display: none; }
-.setg-pg .set-now__bar .space-seg { --c: var(--set-stays); --k: calc(7 / 11); --rr: 7px; }
-.setg-pg .set-now__bar .space-seg--free { min-width: 26px; }
-/* What would be, not what is: the hatch is lighter. */
-.setg-pg .set-now.is-idle .space-seg__room { opacity: .4; }
-.setg-pg .set-now__key { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; font-size: calc(12.5rem / 17); }
-.setg-pg .set-now__key[hidden] { display: none; }
-.setg-pg .set-now__key > span { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
-.setg-pg .set-now.is-loading { opacity: .6; }
-.setg-pg :is(.ov-storage, .set-now).is-outdated { opacity: .5; }
-.setg-pg .set-now.is-loading .set-now__key { visibility: hidden; }
 /* A switch's two wordings hold one place, so its row is as tall in either position. */
 .setg-pg .set-words { display: grid; }
 .setg-pg .set-words > * { grid-area: 1 / 1; }
 .setg-pg .set-words > [data-away] { visibility: hidden; }
-/* Where the line can take two, it holds two, so the switch under it stays put. */
-@media (max-width: 559.98px) { .setg-pg #set-now-words { min-height: 2lh; } }
-/* Columns set by the card's width alone, so the figures arriving never re-wrap the legend. */
-.setg-pg .ov-storage .chips {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(170px, 100%), 1fr)); gap: 8px 20px;
-  font-size: calc(12.5rem / 17); color: var(--t2);
-}
-.setg-pg .ov-storage .chips > :only-child { grid-column: 1 / -1; }
-.setg-pg .ov-storage .chip-note { color: var(--t3); }
-.setg-pg .ov-storage .chip-dot {
-  display: inline-block; width: 8px; height: 8px; border-radius: 50%;
-  margin-right: 7px; vertical-align: middle;
-}
-.setg-pg .ov-storage .chip-dot--loading { background: var(--t4); }
-
-.setg-pg .ov-scan {
-  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 5%, transparent), color-mix(in srgb, var(--accent) 0%, transparent) 80%), var(--s1);
-  border-color: color-mix(in srgb, var(--accent) 14%, transparent);
-  min-height: 0;
-  padding: 22px 28px 20px;
-}
-.setg-pg .ov-scan .lbl { margin-bottom: 12px; }
-.setg-pg .ov-scan .big { font-size: calc(28rem / 17); }
-.setg-pg .ov-scan .big small { font-size: 1rem; font-weight: 500; color: var(--t2); font-variant-numeric: tabular-nums; }
-.setg-pg .ov-scan .when { font-size: calc(14rem / 17); color: var(--t2); margin-top: 10px; overflow-wrap: anywhere; }
-.setg-pg .ov-scan .support { margin-top: 4px; }
-.setg-pg .ov-scan .ov-foot { padding-top: 14px; }
-.setg-pg .ov-scan .when b { color: var(--t1); font-weight: 500; }
-/* A finger's 44px, and the focus ring clear of the heading above and the words after. */
-.setg-pg .ov-scan .when a { display: inline-block; min-width: 44px; padding: 12px 6px; margin: -4px 4px -4px -6px; color: var(--accent-text); }
-
-/* The services: a quiet line saying how they stand, then a tile each, logo, name and dot on one line.
-   A tile is the way to its service's row. */
-.setg-pg .ov-services {
-  container-type: inline-size;
-  margin-top: 16px;
-  background: var(--s1);
-  border: 1px solid var(--hair);
-  border-radius: var(--r-lg);
-  padding: 24px 20px 14px;
-}
-.setg-pg .ov-services-hd {
-  display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 2px 12px;
-  padding: 0 8px 12px;
-}
-/* Named as the cards above are. */
-.setg-pg .ov-services-hd h3 { font-size: calc(11rem / 17); font-weight: 600; color: var(--t3); text-transform: uppercase; letter-spacing: .12em; }
-/* One column on a phone, else two. */
-.setg-pg .ov-services-grid {
-  list-style: none; margin: 0; padding: 0;
-  display: grid; gap: 2px 8px;
-  grid-template-columns: minmax(0, 1fr);
-}
-@container (min-width: 440px) { .setg-pg .ov-services-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-/* Logo, name and dot on one line, and how it stands under the name, so that nothing in a tile
-   moves as an answer comes. */
-.setg-pg .ov-svc {
-  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 10px;
-  min-height: 44px; padding: 6px 8px;
-  border-radius: var(--r-sm);
-  color: var(--t1); text-decoration: none;
-  transition: background var(--dur-fast) var(--ease-out), transform var(--dur) var(--ease-out);
-}
-/* The same gentle lift as the other tiles that open something. */
-@media (hover: hover) {
-  .setg-pg .ov-svc:hover { background: var(--rgba-overlay-xs); transform: translateY(-1px); }
-}
-@media (hover: hover) and (prefers-reduced-motion: reduce) {
-  .setg-pg .ov-svc:hover { transform: none; }
-}
-.setg-pg .ov-svc:active { background: var(--rgba-overlay-sm); }
-.setg-pg .ov-svc:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; }
-.setg-pg .ov-svc .glyph {
-  width: 28px; height: 28px; border-radius: 8px;
-  display: grid; place-items: center; flex-shrink: 0;
-}
-.setg-pg .ov-svc .glyph { grid-column: 1; grid-row: 1 / span 2; }
-.setg-pg .ov-svc .conn-dot { grid-column: 3; grid-row: 1 / span 2; }
-.setg-pg .ov-svc .nm { grid-column: 2; grid-row: 1; align-self: end; font-size: calc(14rem / 17); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.setg-pg .ov-svc-word { grid-column: 2; grid-row: 2; align-self: start; font-size: calc(12.5rem / 17); font-weight: 500; line-height: 1.3; color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.setg-pg :is([data-tone="err"], [data-tone="refused"]) > .ov-svc .ov-svc-word { font-weight: 600; color: var(--danger-text); }
-.setg-pg [data-tone="warn"] > .ov-svc .ov-svc-word { font-weight: 600; color: var(--warning); }
 
 /* On glass a brand's mark is lifted toward white and its tint gets a floor, so each holds 4.5:1
    over a white page on the lit row of an open card. */
@@ -386,12 +205,6 @@
   display: grid; gap: 18px;
   padding: 18px 20px;
 }
-
-.setg-pg .setg-card + .nl-wrap,
-.setg-pg .nl-wrap + .setg-card { margin-top: 14px; }
-.setg-pg .nl-summary { margin: 0; }
-.setg-pg .nl-summary:empty { display: none; }
-.setg-pg .nl-summary:not(:empty) + .setg-fold:not([hidden]) { margin-top: 14px; }
 
 .setg-pg .recipient-list {
   display: flex; flex-direction: column; gap: 4px;
@@ -797,14 +610,6 @@
 @media (pointer: coarse) {
   .setg-pg .tv-ppl__x { width: 44px; height: 44px; margin: -10px -10px -10px -8px; }
 }
-
-/* Overview's line on downloading (settings/downloading/summary.js). */
-.setg-pg .ov-alert { min-height: 60px; margin-bottom: 14px; border-radius: 14px; background: var(--s2); }
-.setg-pg .ov-alert__i { font: 800 14px/1 var(--font-text); }
-.setg-pg .ov-alert__i.is-stop { background: var(--danger-solid); }
-.setg-pg .ov-alert__i.is-warn { background: var(--warning); color: var(--color-on-warning); }
-.setg-pg .ov-alert__i.is-setup { background: var(--success); }
-.setg-pg .ov-alert__i:not(.is-setup) .ico, .setg-pg .ov-alert__i.is-setup b { display: none; }
 
 /* Text that is big for the screen, as at a large text size on a phone. */
 @media (max-width: 19.9em) {

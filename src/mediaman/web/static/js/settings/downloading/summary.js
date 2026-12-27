@@ -1,6 +1,6 @@
 /**
  * settings/downloading/summary.js — how downloading stands, outside its own section: the entry in
- * the list of sections, and Overview's line. It says what the page's read says, in
+ * the list of sections, and Overview's card and row. It says what the page's read says, in
  * the page's words (words.js), and reads again as the list or Overview is shown.
  *
  * Exposes:
@@ -32,9 +32,14 @@
     });
   }
 
-  // A full disk is no problem of the read's, so only what stops or is not set up outranks it.
+  // A full disk is no problem of the read's, so only what stops or is not set up outranks it. One
+  // that mediaman can make room on by itself (settings/disks.js) is not said to be full.
   function saysFull(p, data) {
-    return !(p && (p.level === 'stop' || p.level === 'setup')) && (data.libraries || []).some(W.diskFull);
+    if (p && (p.level === 'stop' || p.level === 'setup')) return false;
+    var disks = MM.settings.disks;
+    return (data.libraries || []).some(function (library) {
+      return W.diskFull(library) && (!disks || !disks.data() || !!disks.trouble(disks.of(library.folder)));
+    });
   }
 
   /* ── The entry in the list ── */
@@ -63,37 +68,43 @@
 
   /* ── Overview ── */
 
-  function line(data, all) {
-    var row = document.querySelector('[data-ov-downloading]');
-    if (!row) return;
+  // What the card of Overview says of downloading, or nothing: one thing, and not one that its
+  // answer above already says.
+  function said(data, all) {
+    var overview = MM.settings.overview;
+    var answer = overview.answered();
     // What may not be deleted from has a row of its own, "Permission to delete".
     all = all.filter(function (x) { return x.code !== 'may_not_delete'; });
-    var p = all[0];
-    // Where the answer over Overview's rows already says something is wrong, or is still to
-    // come, a second line would say it twice.
-    var dot = document.querySelector('[data-ov-setup] .conn-dot');
-    function tone(name) { return !!dot && dot.classList.contains(name); }
-    var show = !!p && (!dot || tone('ok') || tone('checking'));
-    // Decided as that answer is first drawn (setup/overview.js takes the mark off when the section
-    // is come to again): coming in or going later, the line would move all under it.
-    if (!row.hasAttribute('data-placed')) {
-      row.hidden = !show;
-      row.style.visibility = '';
-      if (tone('ok') || tone('checking') || tone('warn') || tone('off')) row.setAttribute('data-placed', '');
-    // One whose problem has passed keeps its room, unseen.
-    } else if (!row.hidden) row.style.visibility = p ? '' : 'hidden';
-    if (!p) return;
+    var told = all.filter(function (x) {
+      if (answer.about === x.about) return false;
+      var setting = x.level === 'setup' || ['tmdb', 'nzbget', 'indexer'].indexOf(x.about) !== -1;
+      if (answer.about === 'missing' && setting) return false;
+      return !(answer.unfinished && x.level === 'setup');
+    });
+    var p = told[0];
+    if (!p) return [];
     var words = W.problem(p, data);
-    var how = saysFull(p, data) ? 'The disk is full'
-      : p.level === 'setup' ? 'Downloading isn’t ready yet'
-      // Where the answer over the rows says nothing could be read ('lost'), nor was NZBGet.
-      : p.level === 'warn' && tone('lost') ? 'Couldn’t check NZBGet'
+    var how = p.level === 'setup' ? 'Downloading isn’t ready yet'
+      // Where nothing could be read ('lost'), nor was NZBGet.
+      : p.level === 'warn' && answer.lost ? 'Couldn’t check NZBGet'
       : p.level === 'warn' && data.checking ? 'Still checking NZBGet'
       : p.level === 'warn' && ['folder_checking', 'nzbget_news_unproven'].indexOf(p.code) === -1 ? 'Downloading works' : words.lead[1];
-    var more = all.length > 1 ? ' · ' + (all.length - 1) + ' more to look at' : '';
-    row.querySelector('.ov-alert__i').className = 'yo-row__ico ov-alert__i is-' + p.level;
-    row.querySelector('[data-title]').textContent = words.title;
-    row.querySelector('[data-sub]').textContent = how + more;
+    var more = told.length > 1 ? ' · ' + (told.length - 1) + ' more to look at' : '';
+    return [{ tone: p.level === 'setup' ? 'off' : 'warn', bad: p.level === 'stop', title: words.title, text: how + more,
+      to: '#setg-downloading', acts: [{ label: 'Open Downloading', href: '#setg-downloading', primary: true }] }];
+  }
+
+  function running(data) {
+    var levels = (data.problems || []).filter(function (p) {
+      return p.code !== 'may_not_delete';
+    }).map(function (p) { return p.level; });
+    if (levels.indexOf('setup') !== -1) return { sub: 'Not set up', setUp: true };
+    var n = (data.indexers || []).filter(function (x) { return x.enabled !== false; }).length;
+    var parts = (data.nzbget ? ['NZBGet'] : []).concat(n ? [n + (n === 1 ? ' indexer' : ' indexers')] : []);
+    return {
+      sub: parts.join(' and ') || 'Not set up',
+      tone: levels.indexOf('stop') !== -1 || levels.indexOf('warn') !== -1 ? 'warn' : data.checking ? 'off' : 'ok',
+    };
   }
 
   /* ── When ── */
@@ -103,7 +114,9 @@
     if (!data) return;
     var all = needs(data);
     entry(data, all);
-    line(data, all);
+    if (!MM.settings.overview) return;
+    MM.settings.overview.running('downloading', running(data));
+    MM.settings.overview.say('downloading', said(data, all));
   }
 
   function ask() {
@@ -112,6 +125,7 @@
   }
 
   document.addEventListener('mm:downloading-read', paint);
+  document.addEventListener('mm:disks-read', paint);
   document.addEventListener('mm:you-shown', function (e) {
     var d = e.detail || {};
     if (d.group !== 'settings') return;

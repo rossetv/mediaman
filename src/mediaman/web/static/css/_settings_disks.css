@@ -1,8 +1,28 @@
-/* Settings: the disks card of Overview and Cleanup, drawn with the storage panel's bar and
-   swatches (_watch_space.css) so the two read as one. */
+/* Settings: Overview's card and what runs, and the disks card of Overview and Cleanup, drawn with the
+   storage panel's bar and swatches (_watch_space.css) so the two read as one. */
+
+.setg-pg .ov-now { margin-bottom: 14px; }
+.ov-now .dlg-lead.is-ok { color: var(--success); }
+
+/* What runs: a row each, two abreast where there is room. */
+.setg-pg .run { display: grid; }
+.run .yo-row { min-height: 60px; }
+.setg-pg .run > .yo-row { border-radius: 0; }
+.run .fs-tile { width: 30px; height: 30px; border-radius: 8px; }
+.run .fs-tile--ai { --c: var(--purple); }
+.run .fs-tile--omdb { --c: var(--brand-omdb); }
+.run .yo-row__label { min-width: 0; }
+.run .conn-dot { flex: none; }
+.run .btn-test { flex: none; pointer-events: none; }
+.run [hidden] { display: none; }
+@media (min-width: 1000px) {
+  .setg-pg .run { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .run > .yo-row:nth-child(even) { box-shadow: inset 1px 0 0 var(--hair); }
+  .run > .yo-row:nth-child(2)::before { display: none; }
+}
 
 .setg-pg .dsk { padding: 0; }
-.setg-pg .dsk + .setg-card, .setg-pg .dsk + .ov-hero { margin-top: 14px; }
+.setg-pg .dsk + .setg-card { margin-top: 14px; }
 .dsk.is-loading { opacity: .6; }
 .dsk.is-outdated { opacity: .5; }
 
@@ -45,3 +65,8 @@
   .dsk-row.is-low .space-disk__part--stays { background: Highlight; }
   .dsk-row.is-low .space-disk__part--room.space-hatch { --hc: CanvasText; }
 }
+
+/* A row with two things to press: side by side, and close where they wrap. */
+.dsk-row:has(> .dsk-again) { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; }
+.dsk-row:has(> .dsk-again) > :not(.dsk-again, .dlg-acts) { flex: 0 0 100%; }
+.dsk-row:has(> .dsk-again) > :is(.dsk-again, .dlg-acts) { margin-top: 8px; }

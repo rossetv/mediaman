@@ -211,21 +211,22 @@ def test_each_card_shows_its_service_s_logo_not_a_letter() -> None:
     } == _logos()
 
 
-def test_the_overview_shows_each_extra_service_s_logo_and_links_to_its_row() -> None:
-    # Plex, TMDB and email are rows of their own, drawn by the page.
-    extras = ("omdb", "ai")
+def test_each_row_of_what_runs_shows_its_logo_and_leads_to_its_section() -> None:
     env = with_app_globals(
         jinja2.Environment(loader=jinja2.FileSystemLoader(WEB / "templates"), autoescape=True)
     )
-    html = env.get_template("settings/_sec_overview.html").render(settings={})
-    assert sorted(re.findall(r'data-ov-service="(\w+)"', html)) == sorted(extras)
-    for service in extras:
-        tile = html[html.index(f'data-ov-service="{service}"') :]
-        tile = tile[: tile.index("</li>")]
-        assert f'href="#intg-{service}"' in tile, service
-        assert f'href="#logo-{MARKS.get(service, service)}"' in tile, service
-        # Each is listed once.
-        assert html.count(f'href="#intg-{service}"') == 1, service
+    html = env.get_template("settings/_sec_overview.html").render(settings={}, engine_settings=True)
+    rows = dict(re.findall(r'<a class="yo-row" href="([^"]+)" data-run="(\w+)"', html))
+    assert rows == {
+        "#setg-email": "email",
+        "#setg-downloading": "downloading",
+        "#intg-plex": "plex",
+        "#setg-ai": "ai",
+        "#intg-tmdb": "tmdb",
+        "#intg-omdb": "omdb",
+    }
+    for logo in ("email", "nzbget", "plex", "ai", "tmdb", "omdb"):
+        assert f'href="#logo-{logo}"' in html, logo
     assert "OMDB" not in html
 
 
@@ -329,7 +330,7 @@ def _overview_saved(settings: dict[str, str]):
     return _plain(_cards("overview", json.dumps({"settings": settings})))
 
 
-def test_every_tile_says_how_its_service_stands() -> None:
+def test_overview_is_told_how_every_service_stands() -> None:
     out = _overview({**dict.fromkeys(SERVICES, "ok"), "plex": "untested"})
     words = {service: t["word"] for service, t in out["tiles"].items()}
     assert words.pop("plex") == "Something went wrong"
@@ -338,22 +339,12 @@ def test_every_tile_says_how_its_service_stands() -> None:
 
 def test_an_unset_optional_service_is_shown_as_not_set_up_and_not_as_a_problem() -> None:
     out = _overview({**dict.fromkeys(SERVICES, "ok"), "ai": "off"})
-    assert out["tiles"]["ai"] == {
-        "href": "#intg-ai",
-        "word": "Not set up",
-        "tone": "off",
-        "dot": "off",
-    }
+    assert out["tiles"]["ai"] == {"word": "Not set up", "tone": "off"}
 
 
-def test_one_service_down_is_named_in_the_line_above_the_tiles() -> None:
+def test_one_service_down_is_named_in_the_summary() -> None:
     out = _overview({**dict.fromkeys(SERVICES, "ok"), "tmdb": "err"})
-    assert out["tiles"]["tmdb"] == {
-        "href": "#intg-tmdb",
-        "word": "Not answering",
-        "tone": "err",
-        "dot": "err",
-    }
+    assert out["tiles"]["tmdb"] == {"word": "Not answering", "tone": "err"}
     assert out["summary"] == "TMDB not answering · 4 of 5 connected"
 
 
@@ -546,18 +537,6 @@ def test_every_service_tile_is_tinted_in_its_own_colour() -> None:
     for service in (s for s in SERVICES if s != "ai"):
         tint = style(f".setg-pg .gy-{service}", PANELS)["background-color"]
         assert tint == f"var(--brand-{service}-bg)", service
-
-
-def test_a_service_tile_on_the_overview_lifts_under_the_pointer_but_not_with_reduced_motion() -> (
-    None
-):
-    lift = style(".setg-pg .ov-svc:hover", PANELS, "(hover: hover)")["transform"]
-    assert lift.startswith("translateY(-")
-    assert "transform" in style(".setg-pg .ov-svc", PANELS)["transition"]
-    still = style(
-        ".setg-pg .ov-svc:hover", PANELS, "(hover: hover) and (prefers-reduced-motion: reduce)"
-    )
-    assert still["transform"] == "none"
 
 
 def test_the_list_s_row_changes_once_when_every_service_has_answered() -> None:

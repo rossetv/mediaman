@@ -9,7 +9,7 @@
  * The heavy lifting lives in:
  *   - settings/savebar.js          — dirty tracking, save submit, reauth retry
  *   - settings/disk_thresholds.js  — Plex pills + per-library folder cards
- *   - settings/overview.js         — weekly email summary + storage figures
+ *   - settings/overview.js         — Overview's card and what runs
  *   - settings/newsletter.js       — the weekly email's next date and who gets it
  *   - settings/toggles.js          — toggle switches, collapse, reveal
  *
@@ -114,7 +114,7 @@
 
   function refreshOverviewHero() {
     if (MM.settings.overview && MM.settings.overview.refreshOverviewHero) {
-      MM.settings.overview.refreshOverviewHero(SENT);
+      MM.settings.overview.refreshOverviewHero();
     }
     if (MM.settings.newsletter && MM.settings.newsletter.refresh) MM.settings.newsletter.refresh(SENT);
   }
@@ -122,9 +122,9 @@
   function init() {
     BOOT = parseBootstrap();
 
-    // Order matters: overview reads boot, savebar reads collectSettings, the
+    // Order matters: savebar reads collectSettings, and the
     // toggles/disk_thresholds modules call into savebar.markDirty.
-    if (MM.settings.overview)        MM.settings.overview.init({ boot: BOOT });
+    if (MM.settings.overview)        MM.settings.overview.init();
     if (MM.settings.diskThresholds)  MM.settings.diskThresholds.init({
       selectedLibs: BOOT.selected_libraries || [],
       diskThresholds: BOOT.disk_thresholds || {},
@@ -134,8 +134,6 @@
       getPayload: collectSettings,
       refreshOverviewHero: refreshOverviewHero,
     });
-    // Drawn now: until the switches and the save bar are set up, a saved secret reads as blank.
-    if (MM.settings.overview)        MM.settings.overview.paintSchedule();
     if (MM.settings.newsletter && MM.settings.newsletter.follow) MM.settings.newsletter.follow(BOOT);
   }
 

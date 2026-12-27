@@ -413,7 +413,7 @@ def test_cleanup_offers_the_line_to_add_folded_away_with_copy() -> None:
 @pytest.mark.parametrize(
     ("given", "says"),
     [
-        ({"setup_waiting": True}, "Nothing is searched for yet"),
+        ({"setup_waiting": True}, 'data-waiting="yes"'),
         ({"plex_trouble": "Plex is another server."}, "Plex is another server."),
     ],
 )
@@ -435,7 +435,11 @@ def test_the_page_is_told_that_searching_waits_for_setup(client, templates_stub)
 def _extras(**context: object) -> str:
     env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
     html = env.get_template("settings/_sec_overview.html").render(**context)
-    return html[html.index('id="ov-extras-h"') :] if 'id="ov-extras-h"' in html else ""
+    return (
+        html[html.index('class="ov-extras"') :].split("</section>")[0]
+        if 'class="ov-extras"' in html
+        else ""
+    )
 
 
 def test_the_overview_offers_cleanup_only_while_eviction_is_off() -> None:

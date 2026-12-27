@@ -182,11 +182,12 @@ const scenarios = {
     const services = ['plex', 'email', 'ai', 'tmdb', 'omdb'];
     const grid = p.doc.body.appendChild(build(p.doc, ['div', { class: 'setg-pg' },
       ...lines(),
-      ['ul', {}, ...services.map((s) => ['li', { 'data-ov-service': s },
-        ['a', { class: 'ov-svc', href: '#intg-' + s },
-          ['span', { class: 'glyph' }], ['span', { class: 'nm' }, s],
-          ['span', { 'data-ov-word': '' }], ['span', { class: 'conn-dot' }]]])],
       ...services.map((s) => ['span', { class: 'conn untested', 'data-conn': s }])]));
+    // What Overview is told of each service.
+    const tiles = {};
+    const overview = p.ctx.MM.settings.overview;
+    const paint = overview.paintService;
+    overview.paintService = (service, tone, word) => { tiles[service] = { word, tone }; paint(service, tone, word); };
     if (arg.settings) {
       Object.keys(arg.settings).forEach((id) => { p.doc.body.appendChild(build(p.doc, ['input', { id }])).value = arg.settings[id]; });
       p.ctx.MM.settings.integrations.init();
@@ -196,16 +197,6 @@ const scenarios = {
       const set = p.ctx.MM.settings.integrations.setConnStatus;
       Object.keys(arg.tones).forEach((s) => set(s, arg.tones[s], arg.tones[s] === 'ok' ? 'Connected' : 'Something went wrong'));
     }
-    const tiles = {};
-    grid.querySelectorAll('[data-ov-service]').forEach((li) => {
-      const a = li.querySelector('a');
-      const word = li.querySelector('[data-ov-word]');
-      const dot = li.querySelector('.conn-dot');
-      tiles[li.getAttribute('data-ov-service')] = li.hidden ? null : {
-        href: a.getAttribute('href'), word: word.textContent, tone: li.getAttribute('data-tone'),
-        dot: ['ok', 'warn', 'err', 'off'].filter((c) => dot.classList.contains(c)).join(' '),
-      };
-    });
     return {
       summary: p.ctx.MM.settings.integrations.summary().text,
       list: Object.fromEntries(Object.keys(LINES).map((sec) => [sec, sub(grid, sec)])),

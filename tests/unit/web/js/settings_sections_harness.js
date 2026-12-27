@@ -151,69 +151,6 @@ const scenarios = {
     };
   },
 
-  async overview() {
-    const p = page([
-      ['div', { id: 'ov-scan-big' }], ['div', { id: 'ov-scan-when' }], ['div', { id: 'ov-scan-support' }],
-      ['div', { id: 'ov-storage-big' }], ['div', { id: 'ov-storage-bar' }], ['div', { id: 'ov-storage-chips' }],
-      ['div', { id: 'ov-storage-key' }], ['div', { id: 'ov-storage-note' }],
-      ['select', { id: 'scan_day' }], ['input', { id: 'scan_time' }], ['select', { id: 'scan_timezone' }],
-      ['div', { id: 'plex-library-pills' }], ['div', { id: 'disk-threshold-rows' }],
-      ...['base_url', 'mailgun_domain', 'mailgun_api_key', 'mailgun_from_address'].map((id) => ['input', { id }]),
-      ['script', { id: 'setg-bootstrap' }, JSON.stringify({
-        scan_day: 'mon,thu', scan_time: '09:00', scan_timezone: 'Asia/Kolkata', disk_thresholds: {}, selected_libraries: ['1'],
-      })],
-    ], ['disk_thresholds', 'overview', 'general', 'integrations']);
-    ['base_url', 'mailgun_domain', 'mailgun_api_key', 'mailgun_from_address'].forEach((id) => { p.id(id).value = 'x'; });
-    // Saturday 12 December 2026, 10:00 in London
-    const NOW = Date.UTC(2026, 11, 12, 10, 0, 0);
-    p.ctx.Date = class extends Date {
-      constructor(...args) { super(...(args.length ? args : [NOW])); }
-      static now() { return NOW; }
-    };
-    const edited = [];
-    let savebar;
-    p.ctx.MM.settings.savebar = { init: (o) => { savebar = o; }, isEdited: (el) => edited.includes(el.id), markDirty() {} };
-    p.ctx.MM.api = {
-      get: (u) => (u === '/api/settings/storage' ? Promise.resolve({ disks: 0 }) : Promise.resolve({ libraries: [] })),
-      messageOf: (e, w) => w,
-    };
-    const set = (day, time, zone) => { p.id('scan_day').value = day; p.id('scan_time').value = time; p.id('scan_timezone').value = zone; };
-    const scan = () => p.id('ov-scan-big').textContent + ' ' + p.id('ov-scan-when').textContent;
-    const save = async (values) => {
-      savebar.getPayload({ values, disk: { libs: [], disk: {} } }, { disk: { disk: {} } });
-      savebar.refreshOverviewHero();
-      await settle();
-      return { scan: scan(), support: !p.id('ov-scan-support').hidden };
-    };
-    // what a browser put back over the served values
-    set('fri', '01:00', 'UTC');
-    p.ctx.MM.settings.general.init();
-    await settle();
-    const out = { loaded: { scan: scan() } };
-    set('tue', '10:00', 'Europe/London');
-    out.saved = await save({ scan_day: 'tue', scan_time: '10:00', scan_timezone: 'Europe/London' });
-    // the day of the week it is already, once the time has gone, is next week's
-    set('sat', '10:00', 'Europe/London');
-    out.sameDay = await save({ scan_day: 'sat', scan_time: '10:00', scan_timezone: 'Europe/London' });
-    set('sat', '10:01', 'Europe/London');
-    out.laterToday = await save({ scan_day: 'sat', scan_time: '10:01', scan_timezone: 'Europe/London' });
-    // changed again while its save is under way
-    set('wed', '10:00', 'Europe/London');
-    edited.push('scan_day');
-    out.during = await save({ scan_day: 'sun', scan_time: '10:00', scan_timezone: 'Europe/London' });
-    edited.length = 0;
-    set('', '10:00', 'Europe/London');
-    out.unscheduled = await save({ scan_day: '', scan_time: '10:00', scan_timezone: 'Europe/London' });
-    set('tue', '10:00', 'Europe/London');
-    out.rescheduled = await save({ scan_day: 'tue', scan_time: '10:00', scan_timezone: 'Europe/London' });
-    for (const [name, id] of [['noAddress', 'base_url'], ['noKey', 'mailgun_api_key']]) {
-      p.id(id).value = '';
-      out[name] = await save({ scan_day: 'tue', scan_time: '10:00', scan_timezone: 'Europe/London' });
-      p.id(id).value = 'x';
-    }
-    return out;
-  },
-
   async recipients() {
     const p = await newsletter();
     const q = await newsletter([]);
