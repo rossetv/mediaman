@@ -253,12 +253,45 @@
 
   var glides = new WeakMap();
 
+  /* How much of *node* shows through what dims it, up to *stop*. */
+  function through(node, stop) {
+    var shown = 1;
+    for (var n = node; n && n !== stop; n = n.parentNode) {
+      var o = parseFloat(getComputedStyle(n).opacity);
+      if (o >= 0) shown *= o;
+    }
+    return shown;
+  }
+
+  /* Where a card stands this instant, even mid-flight, and how much of itself shows. */
+  function look(held) {
+    held.rect = held.node.getBoundingClientRect();
+    held.opacity = [held.rising, held.moving].some(function (a) { return a && a.playState === 'running'; })
+      ? parseFloat(getComputedStyle(held.node).opacity) : 1;
+  }
+
+  /* Looks at what *root* holds before the page changes around it; its next glide starts from there. */
+  function note(root) {
+    var g = glides.get(root);
+    if (!g || !moves(root)) return;
+    g.nodes.forEach(function (held) {
+      look(held);
+      held.noted = true;
+    });
+  }
+
+  function riseIn(node, delay) {
+    return play(node, [{ opacity: 0, transform: 'translateY(14px) scale(.97)' }, { opacity: 1, transform: 'none' }], 240,
+      { delay: delay, fill: 'backwards' });
+  }
+
   /* Make *root* hold *list*, [{ key, sig, make, update, keepFocus, late }], keeping the node of
      each key that stays; one redrawn with *keepFocus* keeps the focus it had. What stays glides from where it is on the screen this
      instant, even mid-flight; what is new rises, one *late* only once an answer is slow; what is gone fades. A change of
      *sig* redraws a node where it stands. *first* changes the page around them,
-     once it is known where they are. *step* is how far apart, in ms, the new ones rise. */
-  function glide(root, list, first, step) {
+     once it is known where they are. *step* is how far apart, in ms, the new ones rise, and *from*
+     how many rose before them; answers how many have now. */
+  function glide(root, list, first, step, from) {
     var g = glides.get(root);
     if (!g) {
       g = { nodes: new Map(), leaving: new Map(), ghosts: el('div', 'results-ghosts') };
@@ -276,13 +309,11 @@
     });
 
     // How much of the whole shows, dimmed while it waits: a copy taken out of it fades from that.
-    var shown = go ? parseFloat(getComputedStyle(root).opacity) : 1;
-    if (!(shown >= 0)) shown = 1;
+    var shown = go ? through(root, g.ghosts.parentNode) : 1;
     if (go) {
       g.nodes.forEach(function (held) {
-        held.rect = held.node.getBoundingClientRect();
-        held.opacity = [held.rising, held.moving].some(function (a) { return a && a.playState === 'running'; })
-          ? parseFloat(getComputedStyle(held.node).opacity) : 1;
+        if (!held.noted) look(held);
+        held.noted = false;
       });
     }
     if (first) first();
@@ -335,7 +366,7 @@
       if (node.parentNode !== root || node.nextSibling !== after) root.insertBefore(node, after);
       after = node;
     }
-    if (!go) return;
+    if (!go) return from || 0;
 
     // All are measured before any moves, so the page is laid out once. One still rising where it
     // was goes on rising: a slide would show at once what was to rise only later.
@@ -373,12 +404,12 @@
     var vacated = gone.concat(still.filter(function (held) { return !held.leaves; }).map(function (held) { return held.rect; }));
     // What arrives comes as one set, in order: where one of it must wait, all of it does.
     var wait = fresh.some(function (held) { return near(held.to) && clearOf(held.to, vacated); }) ? CLEAR_MS : 0;
-    var n = 0;
+    var n = from || 0;
     fresh.forEach(function (held) {
       if (!near(held.to)) return;
-      held.rising = play(held.node, [{ opacity: 0, transform: 'translateY(14px) scale(.97)' }, { opacity: 1, transform: 'none' }], 240,
-        { delay: wait + (held.late ? LATE_MS : 0) + Math.min(n++, 10) * (step || 22), fill: 'backwards' });
+      held.rising = riseIn(held.node, wait + (held.late ? LATE_MS : 0) + Math.min(n++, 10) * (step || 22));
     });
+    return n;
   }
 
   var CLEAR_MS = 100; // by then a leaving copy, fading out over 130 to 160 ms, is all but gone
@@ -2239,6 +2270,10 @@
         if (G.scroller.scrollLeft + 2 * G.scroller.clientWidth >= G.scroller.scrollWidth) loadMore(live && live.c, null);
       }, { passive: true });
       if (window.MMWatch.rows) window.MMWatch.rows.init(G.viewport);
+      // Copies fade from the page, which outlives the group and does not glide with it.
+      [G.scroller, G.grid].forEach(function (list) {
+        glides.set(list, { nodes: new Map(), leaving: new Map(), ghosts: live.gone });
+      });
       live.groups[key] = G;
       return G;
     }
@@ -2258,22 +2293,20 @@
     }
 
     /* *g* is null for a group with no titles, else { title, total, cards, fail }. */
-    function renderGroup(key, g) {
+    /* *arrived*: how many of this draw's headings and cards have risen; answers the new number. */
+    function renderGroup(key, g, arrived) {
       var G = live.groups[key];
       if (!g) {
         if (G) {
-          [G.scroller, G.grid].forEach(function (list) {
-            var held = glides.get(list);
-            if (!held) return;
-            held.ghosts = live.gone;
-            glide(list, []);
-          });
+          glide(G.scroller, []);
+          glide(G.grid, []);
           G.sec.remove();
           delete live.groups[key];
         }
-        return;
+        return arrived;
       }
       G = G || makeGroup(key, g.title);
+      var unheaded = !G.sec.parentNode || G.head.hidden;
       if (!G.sec.parentNode) {
         var tmdb = live.groups.tmdb;
         var after = key === 'lib' && tmdb && tmdb.sec.parentNode ? tmdb.sec : live.extra.nextSibling ? null : live.extra;
@@ -2287,10 +2320,14 @@
       var from = open ? G.scroller : G.grid;
       var to = open ? G.grid : G.scroller;
       handOver(from, to);
-      glide(to, g.cards, function () {
+      // A heading that only now shows leads its cards in.
+      if (unheaded && !g.noHead && moves(G.head) && near(G.head.getBoundingClientRect())) {
+        riseIn(G.head, Math.min(arrived++, 10) * 22);
+      }
+      arrived = glide(to, g.cards, function () {
         G.viewport.hidden = open;
         G.grid.hidden = !open;
-      });
+      }, 0, arrived);
       if (open) restoreStops(G.grid);
       if (G.fail && (!g.fail || G.failText !== g.fail.text)) {
         G.fail.remove();
@@ -2304,6 +2341,7 @@
       G.size = g.total;
       G.shown = g.cards.length;
       measure(key);
+      return arrived;
     }
 
     /* "Show all" is there only when the row holds more than fits; "Show fewer" while it is open. */
@@ -2403,10 +2441,11 @@
         counts.all = counts.movie + counts.tv;
         if (!counts.all) counts = null;
       }
-      // What stands under other parts glides after them when they grow or shrink. The second
-      // group by its parts: the copies fading inside it must stay where they were.
-      var second = live.groups.tmdb;
-      var below = flip((second ? [second.head, second.scroller, second.grid, second.fail] : []).concat(live.extra, live.askHost)
+      // Looked at before the filter and the panel push them: they glide from here.
+      var groups = [live.groups.lib, live.groups.tmdb].filter(Boolean);
+      [live.pills, live.dl, live.extra].concat(groups.map(function (G) { return G.scroller; }),
+        groups.map(function (G) { return G.grid; })).forEach(note);
+      var below = flip(groups.reduce(function (all, G) { return all.concat(G.head, G.fail); }, [live.askHost])
         .filter(function (n) { return n && n.firstChild; }));
       drawFilter(counts);
 
@@ -2442,8 +2481,7 @@
         } else if (model.outFail) outGroup = { title: outTitle, fail: model.outFail, cards: cardRows(outs) };
         else if (outs.length) outGroup = { title: outTitle, total: outs.length, cards: cardRows(outs) };
       }
-      renderGroup('lib', libGroup);
-      renderGroup('tmdb', outGroup);
+      renderGroup('tmdb', outGroup, renderGroup('lib', libGroup, 0));
 
       var extra = m.extra;
       if (counts && want && !counts[filter]) extra = [noneOfType(q, counts)];
