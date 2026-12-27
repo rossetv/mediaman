@@ -10,6 +10,7 @@
  *   - settings/savebar.js          — dirty tracking, save submit, reauth retry
  *   - settings/disk_thresholds.js  — Plex pills + per-library folder cards
  *   - settings/overview.js         — weekly email summary + storage figures
+ *   - settings/newsletter.js       — the weekly email's next date and who gets it
  *   - settings/toggles.js          — toggle switches, collapse, reveal
  *
  * Cross-module dependencies:
@@ -115,6 +116,7 @@
     if (MM.settings.overview && MM.settings.overview.refreshOverviewHero) {
       MM.settings.overview.refreshOverviewHero(SENT);
     }
+    if (MM.settings.newsletter && MM.settings.newsletter.refresh) MM.settings.newsletter.refresh(SENT);
   }
 
   function init() {
@@ -134,6 +136,7 @@
     });
     // Drawn now: until the switches and the save bar are set up, a saved secret reads as blank.
     if (MM.settings.overview)        MM.settings.overview.paintSchedule();
+    if (MM.settings.newsletter && MM.settings.newsletter.follow) MM.settings.newsletter.follow(BOOT);
   }
 
   MM.settings.general = {

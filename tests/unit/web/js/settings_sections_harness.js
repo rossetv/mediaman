@@ -393,7 +393,7 @@ const scenarios = {
   // A send refused for the reason the note gives says it once, beside the button.
   async refusedOnce() {
     const p = await newsletter();
-    const words = 'Set a Web address under General & Schedule first';
+    const words = 'Set a Web address under Connections first';
     p.id('base_url').value = '';
     p.ctx.MM.api.post = () => refused('base_url_missing', words, 400);
     p.ctx.MM.api.messageOf = (e) => e.message;

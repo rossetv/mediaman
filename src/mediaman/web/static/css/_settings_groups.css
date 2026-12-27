@@ -15,6 +15,7 @@
 @media (max-width: 999.98px) { .setg-pg .setg-block-hd:not(:has(.sub)) { margin: 0; } }
 
 /* People, one a line. */
+#newsletter-people:focus { outline: none; }
 .ppl { padding: 4px 0; }
 .ppl li { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 7px 0; }
 .ppl li + li { border-top: 1px solid var(--hair); }
@@ -24,6 +25,10 @@
 .ppl em { flex: none; font-style: normal; font-size: calc(13rem / 17); color: var(--t2); }
 .ppl em.is-off { color: var(--t3); }
 
+/* The answer at the head of a section. */
+.ans-mark { font-size: calc(18rem / 17); }
 .dlg-last { margin-top: 10px; font-size: calc(13rem / 17); color: var(--t3); }
+.nl-goes { margin-top: 7px; max-width: 60ch; font-size: calc(15rem / 17); line-height: 1.45; color: var(--t2); overflow-wrap: anywhere; }
+.nl-who { display: inline; }
 .fld-pad { padding: 2px 0 14px; }
 .ico-row .yo-row__sub { overflow-wrap: anywhere; }
