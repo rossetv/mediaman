@@ -551,7 +551,11 @@
       /* A row says when its events were, so one with no readable time stands alone. */
       if (!momentOf(item)) return '';
       if (a === 'play') {
-        var parts = (item.episodes || []).map(function (e) { return [e.season, e.episode, e.title].join(':'); });
+        var parts = (item.episodes || []).map(function (e) {
+          /* Only one record of an episode may carry its name, so the numbers tell it where they are known. */
+          var numbered = e.season != null && e.episode != null;
+          return [e.season, e.episode, numbered ? '' : e.title].join(':');
+        });
         return item.plex_rating_key ? ['play', item.media_type, item.plex_rating_key, parts.join()].join('|') : '';
       }
       if (SIGNING.test(a)) return 'sign|' + item.who.value;
@@ -658,7 +662,12 @@
         var names = items.map(function (i) { return whoOf(i).name || 'A former user'; });
         var done = items.every(function (i) { return i.finished; });
         var eps = (top.episodes || []).length;
-        var facts = top.media_type === 'movie' ? ['Movie', String(top.year || '')] : [(top.episodes || []).map(function (e) { return e.label; }).join(', ')];
+        /* The records of a row hold the same episodes in one order, but not all of them the names. */
+        var labels = (top.episodes || []).map(function (e, n) {
+          var named = items.filter(function (i) { return i.episodes[n].title; })[0];
+          return named ? named.episodes[n].label : e.label;
+        });
+        var facts = top.media_type === 'movie' ? ['Movie', String(top.year || '')] : [labels.join(', ')];
         if (eps > 1) facts = [];
         if (done && eps < 2) facts.push(top.runtime_text);
         if (!done) items.forEach(function (i, n) { facts.push(names[n] + ' ' + (i.finished ? 'finished' : i.summary || 'started')); });

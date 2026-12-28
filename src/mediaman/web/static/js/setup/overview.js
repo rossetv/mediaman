@@ -43,7 +43,7 @@
     ['plex', 'tmdb'].forEach(function (name) { if (parts[name].unchecked) say('warn', parts[name].line, name); });
     if (asked('plex')) say('checking', 'Checking Plex…', 'plex');
     if (asked('tmdb')) say('checking', 'Checking TMDB…', 'tmdb');
-    if (parts.library.fix) say('warn', parts.library.fix, 'library');
+    if (bad('library')) say('warn', parts.library.fix || 'None of your library could be taken in', 'library');
     if (asked('nzbget')) say('checking', 'Checking NZBGet…', 'nzbget');
     return out;
   }
@@ -180,6 +180,53 @@
     },
   });
 
+  /* ── Cleanup's "Permission to delete" ── */
+
+  function named(folders) {
+    return folders.length > 1 ? folders.slice(0, -1).join(', ') + ' and ' + folders[folders.length - 1] : folders[0];
+  }
+
+  /* The sentence for *d*, or '' where the one on show says more than can be said here. */
+  function mayDelete(d, now) {
+    if (d.state === 'cannot') return 'A library’s folder is one mediaman may not delete from. Put its files in a folder of their own.';
+    if (d.state === 'some') return 'mediaman may not delete in every library’s folder yet.';
+    if (d.state !== 'ok') {
+      return d.line ? 'mediaman may not delete in your libraries’ folders yet.' : 'Once a library has a folder, the line to add shows here.';
+    }
+    var disks = MM.settings && MM.settings.disks, data = disks && disks.data && disks.data();
+    var folders = data && data.storage.configured
+      ? data.storage.disks.reduce(function (all, disk) { return all.concat(disk.folders || []); }, []) : [];
+    if (folders.length) return 'mediaman may delete in ' + named(folders) + '.';
+    return now.indexOf('mediaman may delete in ') === 0 ? '' : 'mediaman may delete in your libraries’ folders.';
+  }
+
+  /* The card is served with the page: it follows what is read since, and stays open if it is. */
+  function paintPermission(d) {
+    var card = document.querySelector('.perm-row');
+    if (!card) return;
+    var sub = card.querySelector('.setg-row-sub'), words = mayDelete(d, sub.textContent);
+    if (words && sub.textContent !== words) sub.textContent = words;
+    var press = card.querySelector('[data-perm-how]'), how = card.querySelector('.perm-how');
+    if (!d.line) {
+      if (press) press.remove();
+      if (how) how.remove();
+      return;
+    }
+    if (!press) {
+      press = el('button', 'btn-test', 'Show how', { type: 'button', 'data-perm-how': '', 'aria-expanded': 'false', 'aria-controls': 'perm-how' });
+      card.querySelector('.setg-row').lastElementChild.appendChild(press);
+    }
+    if (!how) {
+      how = el('div', 'perm-how', null, { id: 'perm-how' });
+      how.hidden = true;
+      card.querySelector('.setg-card-bd').appendChild(how);
+    }
+    var copy = how.querySelector('[data-copy]');
+    if (!copy || copy.getAttribute('data-copy') !== d.line) {
+      how.innerHTML = '<p>Where mediaman runs, add this line and restart it.</p>' + ui.copy(d.line, 'Copy the line');
+    }
+  }
+
   /* ── The rows ── */
 
   function mount(box) {
@@ -278,7 +325,16 @@
         var found = findings(parts, s);
         cardSays(unfinished ? [] : itemsOf(found, parts, s), { abouts: found.map(function (f) { return f[2]; }), unfinished: unfinished });
       }
-      var at = document.activeElement, held = box.contains(at);
+      /* Setup finished: what is left to do stands under what runs, in the page's order as on screen. */
+      var at = document.activeElement, extras = document.querySelector('.ov-extras');
+      var held = box.contains(at), heldBelow = !!extras && extras.contains(at);
+      var run = document.getElementById('ov-status');
+      if (s.finished && run && run.nextElementSibling !== box) {
+        run.after(box);
+        if (extras) box.after(extras);
+        if (heldBelow) at.focus({ preventScroll: true });
+      }
+      if (s.delete) paintPermission(s.delete);
       readAgain(lost || ORDER.some(function (name) { return parts[name] && (parts[name].state === 'bad' || parts[name].mark === 'bad' || parts[name].unchecked); }));
       var lists = { left: s.mode === 'off' ? [off] : [], more: [] };
       ORDER.forEach(function (name) {
@@ -455,6 +511,8 @@
       if (at[1] && at[1] !== 'overview') {
         gone = true;
         wanted = null;
+        /* Cleanup's card says what the state says: a folder may have been saved since. */
+        if (at[1] === 'cleanup') read();
         return;
       }
       wanted = at[2] || null;
@@ -473,6 +531,10 @@
       wanted = null;
     });
     document.addEventListener('visibilitychange', function () { if (!document.hidden) read(true); });
+    /* The folders the card names are the disks'. */
+    document.addEventListener('mm:disks-read', function () {
+      if (ctx.state && ctx.state.delete) paintPermission(ctx.state.delete);
+    });
     /* Left, Overview still says in the list how things stand, by what is read elsewhere. */
     document.addEventListener('mm:downloading-read', function () {
       var downloading = MM.settings && MM.settings.downloading;

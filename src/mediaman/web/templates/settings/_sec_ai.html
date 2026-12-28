@@ -82,7 +82,7 @@
         <div class="dlg-now__txt">
           <span class="dlg-lead {{ lead_tone }}" data-now="lead">{{ lead }}</span>
           <h3 class="dlg-now__t" data-now="title">{{ title }}</h3>
-          <div class="setg-row-sub ai-need{% if ai_need %} is-open{% endif %}" id="setg-ai-need" data-need="{{ ai_need }}" data-budget="{{ ai_budget }}" data-resumes="{{ ai_resumes }}">
+          <div class="setg-row-sub ai-need{% if ai_need %} is-open{% endif %}" id="setg-ai-need" data-need="{{ ai_need }}" data-budget="{{ ai_budget }}" data-spent="{{ ai_spent or 0 }}" data-resumes="{{ ai_resumes }}">
             <div><p role="status">
               {%- if ai_need == 'refused' %}{{ ai_name }} refused the key. Check it under <a href="#intg-ai">Provider</a>.
               {%- elif ai_need == 'budget' and ai_budget == 'over' %}This month’s AI spending has reached its limit; new AI work is paused until {{ ai_resumes }}. See <a href="#ai-spending">Spending</a>.
@@ -96,22 +96,19 @@
           </p>
           {# This month's calls and their estimated cost, of each provider called in it. #}
           {% set used = ai_usage or {} %}
-          {% if cap or used %}
-            {% set calls = used.values() | sum(attribute="calls") %}
-            {% set cost = used.values() | sum(attribute="cost_usd") %}
-            {% set share = (ai_spent or 0) / cap if cap else 0 %}
-            <div class="ai-spent{% if cap %} ai2-budget{% if share >= 1 %} is-over{% elif ai_budget_warns %} is-near{% endif %}{% endif %}"{% if cap %} id="ai2-budget"{% endif %}>
-              {% if cap %}<p>{{ money(ai_spent or 0) }} of {{ money(cap) }} this month</p>
-              {%- else %}<p>{{ "" if cost < 0.005 else "about " }}{{ money(cost) }} this month</p>{% endif %}
-              {% if used %}<p class="ai2-usage" id="ai2-usage">· {{ calls | int }} {{ "call" if calls == 1 else "calls" }}
-                {%- if used | length > 1 %} ({% for p, u in used.items() | sort(attribute="1.cost_usd", reverse=true) %}{{ ", " if not loop.first }}{{ names.get(p, p) }} {{ money(u.cost_usd) }}{% endfor %})
-                {%- elif chosen not in used %}, all on {{ names.get(used | first, used | first) }}{% endif %}</p>{% endif %}
-              {% if cap %}
-              <div class="ai2-budget-bar" role="progressbar" aria-label="Spent of the monthly AI budget" aria-valuemin="0" aria-valuemax="100"
-                   aria-valuenow="{{ [100, (share * 100) | round | int] | min }}"><i style="width: {{ [100, share * 100] | min }}%"></i></div>
-              {% endif %}
-            </div>
-          {% endif %}
+          {% set calls = used.values() | sum(attribute="calls") %}
+          {% set cost = used.values() | sum(attribute="cost_usd") %}
+          {% set share = (ai_spent or 0) / cap if cap else 0 %}
+          {# Served hidden with nothing to say, for a limit saved later. #}
+          <div class="ai-spent{% if cap %} ai2-budget{% if share >= 1 %} is-over{% elif ai_budget_warns %} is-near{% endif %}{% endif %}"{% if cap %} id="ai2-budget"{% endif %}{% if not (cap or used) %} hidden{% endif %}>
+            {% if cap %}<p>{{ money(ai_spent or 0) }} of {{ money(cap) }} this month</p>
+            {%- else %}<p>{{ "" if cost < 0.005 else "about " }}{{ money(cost) }} this month</p>{% endif %}
+            {% if used %}<p class="ai2-usage" id="ai2-usage">· {{ calls | int }} {{ "call" if calls == 1 else "calls" }}
+              {%- if used | length > 1 %} ({% for p, u in used.items() | sort(attribute="1.cost_usd", reverse=true) %}{{ ", " if not loop.first }}{{ names.get(p, p) }} {{ money(u.cost_usd) }}{% endfor %})
+              {%- elif chosen not in used %}, all on {{ names.get(used | first, used | first) }}{% endif %}</p>{% endif %}
+            <div class="ai2-budget-bar" role="progressbar" aria-label="Spent of the monthly AI budget" aria-valuemin="0" aria-valuemax="100"
+                 aria-valuenow="{{ [100, (share * 100) | round | int] | min }}"{% if not cap %} hidden{% endif %}><i style="width: {{ [100, share * 100] | min }}%"></i></div>
+          </div>
         </div>
       </div>
     </div>
@@ -139,8 +136,6 @@
           <input type="hidden" id="suggestions_enabled" value="{{ 'true' if sugg_on else 'false' }}">
         </div>
       </div>
-      {# Outside the fold: taste portraits use this model with the switch off too. #}
-      {{ model_row("picks", "For the picks and taste portraits") }}
       <div class="aio-fold{% if not sugg_on %} is-shut is-gone{% endif %}" id="aio-picks"{% if not sugg_on %} inert{% endif %}><div>
         <div class="setg-row aio-row">
           <div class="aio-words">
@@ -157,6 +152,10 @@
             <input type="hidden" id="ai_picks_every_days" value="{{ every }}" data-default="1">
           </div>
         </div>
+      </div></div>
+      {# Between the folds: taste portraits use this model with the switch off too. #}
+      {{ model_row("picks", "For the picks and taste portraits") }}
+      <div class="aio-fold{% if not sugg_on %} is-shut is-gone{% endif %}" id="aio-picks-more"{% if not sugg_on %} inert{% endif %}><div>
         {# Served shut, as search's fold is: a save refused for a number in it opens it. #}
         <details class="fold-more aio-more" id="aio-more">
           <summary id="aio-more-toggle">More for picks {{ c.icon("i-chevron-down") }}</summary>

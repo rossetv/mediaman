@@ -64,9 +64,18 @@ def mailer(monkeypatch, conn):
 
 
 def _mail(what: str, username: str = "bob") -> threading.Thread:
-    before = set(threading.enumerate())
-    MAILS[what](username, name="Lantern", secret_key="secret")
-    (thread,) = set(threading.enumerate()) - before
+    # Noted as it starts: a mail that is not sent can be over before a list of threads is read.
+    begun: list[threading.Thread] = []
+    start = threading.Thread.start
+
+    def noted(thread: threading.Thread) -> None:
+        begun.append(thread)
+        start(thread)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(threading.Thread, "start", noted)
+        MAILS[what](username, name="Lantern", secret_key="secret")
+    (thread,) = [t for t in begun if t.name == f"{what}-mail"]
     return thread
 
 

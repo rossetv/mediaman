@@ -66,7 +66,7 @@ function load(spec, given = {}) {
     return out;
   };
   const provider = (p) => doc.querySelector('.ai2-prov[data-prov="' + p + '"]');
-  return { doc, $, type, key, rows, provider, savebar, ctx, ai: ctx.MM.settings.ai };
+  return { doc, $, type, key, rows, provider, savebar, saved, ctx, ai: ctx.MM.settings.ai };
 }
 
 const scenarios = {
@@ -169,6 +169,24 @@ const scenarios = {
     const say = p.doc.querySelector('[data-now="say"]');
     const to = say.querySelector('a');
     return { waiting, ok, down, refused: read(), why: say.textContent, to: to && (to.href || to.getAttribute('href')) };
+  },
+  // The month's spending redrawn after other limits are saved; integrations.js writes the budget.
+  limit(spec) {
+    const p = load(spec);
+    const box = p.doc.querySelector('.ai-spent');
+    const save = (limit, budget) => {
+      p.saved.ai_monthly_budget = limit;
+      p.$('setg-ai-need').setAttribute('data-budget', budget);
+      p.ai.saved(['ai_monthly_budget']);
+      const bar = box.querySelector('.ai2-budget-bar');
+      return {
+        line: box.querySelector('p').textContent, hidden: !!box.hidden, classes: box.className,
+        bar: bar.hidden ? null : [bar.getAttribute('aria-valuenow'), bar.querySelector('i').style.width],
+        lead: p.doc.querySelector('[data-now="lead"]').textContent,
+      };
+    };
+    p.ai.conn('ok', 'Connected');
+    return { under: save('10', 'over'), above: save('200', ''), none: save('0', '') };
   },
   // The first card once the key passes, with the picks and search both off.
   off(spec) {

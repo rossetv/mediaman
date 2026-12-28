@@ -91,6 +91,11 @@ async function page(answers = {}) {
 }
 
 const copy = (value) => JSON.parse(JSON.stringify(value));
+const writes = (p) => p.sent.filter((c) => c.method !== 'GET').map((c) => c.method + ' ' + c.url);
+function newForTitle(p) {
+  const id = p.F.addProfile({ kind: 'movie', name: 'Comet', max_quality: 'WEBDL-1080p', _title: { ref: 'tmdb-movie-1', name: 'Comet' } });
+  p.F.profile(id).max_quality = 'Bluray-1080p';
+}
 
 const scenarios = {
   async onlyWhatChanged() {
@@ -223,6 +228,41 @@ const scenarios = {
     const second = await p.F.save();
     return { first, bar, second, sets: p.saves().filter((b) => b.profiles).map((b) => b.profiles[0].key),
       given: p.saves().filter((b) => !b.profiles).map((b) => b.profile_id), dirty: p.F.isDirty() };
+  },
+
+  // Settings left with Discard confirmed while a title's new rules are being stored.
+  async discardedWhileStoring() {
+    let release;
+    const stored = answer({ profiles: [rules(7), rules(20, { kind: 'movie', name: 'Comet' })] });
+    const p = await page({ [SAVE]: () => new Promise((r) => { release = r; }),
+      'DELETE /api/engine/quality-files/rules/20': { ok: true } });
+    newForTitle(p);
+    p.F.save();
+    await settle();
+    p.F.discard();
+    release(stored);
+    await settle();
+    return { sent: writes(p), rules: p.F.draft.profiles.map((r) => r.id), dirty: p.F.isDirty() };
+  },
+
+  // The title did not get its rules, then the change is discarded; or it got them on the next try.
+  async discardedAfterTitleNotGiven() {
+    const out = {};
+    for (const retried of [false, true]) {
+      let tries = 0;
+      const made = answer({ profiles: [rules(7), rules(20, { kind: 'movie', name: 'Comet' })] });
+      let reads = 0;
+      const p = await page({ [READ]: () => (reads++ ? made : answer()), [SAVE]: made,
+        'POST /api/watch/manage/tmdb-movie-1/profile': () => (tries++ ? { ok: true } : { ok: false, status: 503 }),
+        'DELETE /api/engine/quality-files/rules/20': { ok: true } });
+      newForTitle(p);
+      await p.F.save();
+      if (retried) await p.F.save();
+      p.F.discard();
+      await settle();
+      out[retried ? 'retried' : 'discarded'] = p.sent.filter((c) => c.method === 'DELETE').map((c) => c.url);
+    }
+    return out;
   },
 
   async refused() {

@@ -22,7 +22,7 @@ type Rule = tuple[str, str]
 @dataclass(frozen=True)
 class Library:
     """A library's folders: Plex's own, the root folder mediaman has it in, and the one typed for
-    it under Libraries & Paths."""
+    it under Libraries."""
 
     plex: tuple[str, ...] = ()
     root: str | None = None

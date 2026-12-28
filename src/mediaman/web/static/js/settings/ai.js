@@ -286,6 +286,29 @@
     s[4].forEach(function (x) { say.append(x); });
   }
 
+  /* The month's spending against the limit saved, which may not be the one the page was served with. */
+  function drawSpent() {
+    var card = $('ai-now');
+    var box = card && card.querySelector('.ai-spent');
+    var need = $('setg-ai-need');
+    if (!box || !need) return;
+    var cap = Number(savedValue('ai_monthly_budget')) || 0;
+    var spent = Number(need.getAttribute('data-spent')) || 0;
+    var budget = need.getAttribute('data-budget');
+    box.hidden = !cap && !box.querySelector('.ai2-usage');
+    box.classList.toggle('ai2-budget', !!cap);
+    box.classList.toggle('is-over', budget === 'over');
+    box.classList.toggle('is-near', budget === 'near');
+    if (cap) box.id = 'ai2-budget'; else box.removeAttribute('id');
+    box.querySelector('p').textContent = cap ? money(spent) + ' of ' + money(cap) + ' this month'
+      : (spent < 0.005 ? '' : 'about ') + money(spent) + ' this month';
+    var bar = box.querySelector('.ai2-budget-bar');
+    var percent = cap ? Math.min(100, spent / cap * 100) : 0;
+    bar.hidden = !cap;
+    bar.setAttribute('aria-valuenow', Math.round(percent));
+    bar.querySelector('i').style.width = percent + '%';
+  }
+
   /* A link of the section to its provider or its spending: the section is shown, so only its body moves. */
   function stepTo(e) {
     if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
@@ -668,6 +691,7 @@
     PROVIDERS.forEach(drawKey);
     drawRows(false);
     drawNow();
+    drawSpent();
   }
 
   function init() {

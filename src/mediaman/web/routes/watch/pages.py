@@ -1531,7 +1531,7 @@ _SETTINGS_SECTIONS = frozenset(
 _ENGINE_SETTINGS_SECTIONS = frozenset(
     {"downloading", "indexers", "clients", "engine", "files", "profiles", "media"}
 )
-# Quality & Files' views, below Libraries, that have a path. One with a number in it stays a
+# The views below Libraries that have a path. One with a number in it stays a
 # query. "new", "doubts" and "turned" are gone: the script steps up to Libraries.
 _LIBRARIES_SUBS = frozenset({"new", "doubts", "turned", "choose", "paths", "not-taken"})
 _DOWNLOADING_SUBS = frozenset(
@@ -1550,7 +1550,7 @@ _SETTINGS_CARDS = frozenset(
         "omdb",
         "openai",
         "anthropic",
-        # No card any more: the page opens Integrations for an old link.
+        # No card any more: the page opens Connections for an old link.
         "docker",
     }
 )

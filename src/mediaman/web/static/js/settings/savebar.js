@@ -29,7 +29,9 @@
  *   MM.settings.savebar.isEdited(el)   — el differs, or may differ, from what was last saved
  *   MM.settings.savebar.isDirty()      — the bar is up: Settings holds edits not saved
  *   MM.settings.savebar.discardNow()   — puts back what was last saved, without asking; a Promise of
- *                                        {ok, message}, ok false where it could not
+ *                                        {ok, message}, ok false where it could not. While a save is
+ *                                        out it answers ok false with no message: that save sends
+ *                                        nothing more, and the values are put back once it ends
  *   MM.settings.savebar.save(fromKeyboard) — the bar's Save, for a button elsewhere that saves the same
  *                                        edits; a Promise of {ok, message, partly}: ok once all it sent
  *                                        is stored (or there was nothing to send), else the words the bar
@@ -712,7 +714,7 @@
       });
       return names;
     }
-    // The sections holding what is not saved, as "In General & Schedule, Integrations".
+    // The sections holding what is not saved, as "In Libraries, Connections".
     function standing() {
       var names = sectionsOf(unsavedKeys());
       return names.length ? 'In ' + names.join(', ') : STANDING_TEXT;
@@ -788,6 +790,7 @@
     // The bar shows while anything differs from what was saved. A save under way keeps it and its words.
     var saving = false;
     var underWay = null; // the save or discard the server is being asked about, as a Promise
+    var dropped = null; // the page as it was when the save out now was discarded
 
     function answer(ok, message) { return { ok: ok, message: message || '' }; }
     function answered(ok, message) { return Promise.resolve(answer(ok, message)); }
@@ -840,6 +843,8 @@
         var words = 'Couldn’t check what the last save stored, so nothing was ' + not + '.';
         saving = false;
         setSaveError(words);
+        // Try again would save what was to be discarded.
+        if (not === 'discarded') saveBtn.textContent = SAVE_LABEL;
         reenable(hadFocus);
         return answer(false, words);
       });
@@ -854,8 +859,27 @@
     }
 
     function runSave(fromKeyboard) {
-      underWay = startSave(fromKeyboard);
+      dropped = null;
+      underWay = startSave(fromKeyboard).then(function (result) {
+        if (!dropped) return result;
+        return putBackDropped().then(function () { return result; });
+      });
       return underWay;
+    }
+
+    // Ends a save that was discarded while it was out: the fields go to what the server holds.
+    function putBackDropped() {
+      if (isUnsure()) return discardUnsure(false);
+      if (!changedKeys(saved, snapshot()).length) return Promise.resolve();
+      // What was edited since the Discard stays.
+      if (!changedKeys(dropped, snapshot()).length) putBackSaved(false);
+      else {
+        unmark();
+        clearSaveError();
+        show(saved, dropped);
+        markDirty();
+      }
+      return Promise.resolve();
     }
 
     function startSave(fromKeyboard) {
@@ -892,6 +916,14 @@
     }
 
     function send(sent, fromKeyboard, hadFocus, done, kept) {
+      if (dropped) {
+        saving = false;
+        reenable(hadFocus);
+        // Nothing may be left to put back, so the bar is settled here.
+        clearSaveError();
+        markDirty();
+        return answer(false);
+      }
       var cleared = clearedSecrets(sent);
       if (!cleared.length) return deliver(sent, fromKeyboard, hadFocus, done, kept);
       saveBtn.textContent = SAVE_LABEL;
@@ -920,6 +952,8 @@
 
     // While the password is asked for, the bar says so rather than that it is saving.
     function putSettings(payload) {
+      // Asked before each PUT: the password box and a refused address both put off a send.
+      if (dropped) return Promise.reject({ error: 'discarded' });
       saveBtn.textContent = 'Saving…';
       return MM.api.put('/api/settings', payload).catch(function (err) {
         if (err && err.status === 403 && err.data && err.data.reauth_required) {
@@ -1017,6 +1051,10 @@
         .catch(function (err) {
           saving = false;
           askToCheck(kept);
+          if (err && err.error === 'discarded') {
+            reenable(hadFocus);
+            return answer(false);
+          }
           // MM.reauth.run() rejects with 'reauth_cancelled' when the user
           // dismisses the modal — show a polite message rather than a server
           // error. All other rejections are APIError instances from MM.api.
@@ -1088,9 +1126,12 @@
       return unsavedKeys().length ? runSave(fromKeyboard) : answered(true);
     };
 
-    // The pane's own question has been asked before this is called. What is being sent can't be put back.
+    // The pane's own question has been asked before this is called. What is being sent can't be recalled.
     discardNow = function () {
-      if (saving) return answered(false);
+      if (saving) {
+        dropped = snapshot();
+        return answered(false);
+      }
       if (isUnsure()) return discardUnsure(false);
       putBackSaved(false);
       return answered(true);

@@ -28,6 +28,8 @@ function words() {
     nzbgetPaused: answer(made(), nzbget([down('nzbget_paused', 'nzbget')])),
     diskAway: answer(made(), nzbget([{ code: 'folder_missing', level: 'stop', about: 'folder', what: 'away', kinds: ['movie'], text: 'x' }])),
     lost: answer(made({ library: { state: 'reading', open: true, apps: [], unfound: 2 } }), nzbget([])),
+    untaken: MM.setup.overview.answer(MM.setup.partsOf(made({ library: { state: 'plex', held: false } }), nzbget([]),
+      { job: null, last: { read: { skipped_total: 2 } } }, heard), made()),
   };
 }
 
@@ -408,7 +410,48 @@ async function firstReadFails() {
   return [t.told.running.plex, t.told.running.tmdb];
 }
 
-const scenarios = { plexAgain, readAgain, readWhileAway,twoTroubles, leftBeforeAnswer, firstReadFails, notAsked, stayedOpen, keptAnswers, knownFaultUnread, knownFaultBesideFolders, recovered, stillDown, sentWithThePage, healthy, knownFault, stateUnread, downloadingUnread, words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed, back, homes };
+/* Cleanup's card as it was served before any library had a folder, then as the state is read again. */
+async function permission() {
+  const t = await open({ delete: { state: 'none', line: null } });
+  const { build } = require('./fake_dom');
+  const card = t.doc.body.appendChild(build(t.doc, ['div', { class: 'perm-row' }, ['div', { class: 'setg-card-bd' },
+    ['div', { class: 'setg-row' }, ['div', {}, ['div', { class: 'setg-row-sub' }, 'Once a library has a folder, the line to add shows here.']], ['div', {}]]]]));
+  const see = () => {
+    const how = card.querySelector('.perm-how'), copy = how && how.querySelector('[data-copy]');
+    return [card.querySelector('.setg-row-sub').textContent, !!card.querySelector('[data-perm-how]'),
+      copy && copy.getAttribute('data-copy'), how && !!how.hidden];
+  };
+  const again = async (d) => {
+    t.server.state = { ...t.server.state, delete: d };
+    await t.emit('settings/cleanup');
+    return see();
+  };
+  const first = await again({ state: 'none', line: 'ROOTS: /media/films' });
+  card.querySelector('.perm-how').hidden = false;
+  const kept = await again({ state: 'some', line: 'ROOTS: /media/films' });
+  t.MM.settings.disks = { data: () => ({ storage: { configured: true, disks: [{ folders: ['/media/films', '/media/tv'] }] } }) };
+  return { first, kept, allowed: await again({ state: 'ok', line: null }) };
+}
+
+/* Setup finished elsewhere while Overview stays open. */
+async function finishes() {
+  const t = await open({ finished: false });
+  const { build } = require('./fake_dom');
+  const page = t.doc.body.appendChild(build(t.doc, ['div', {}]));
+  page.appendChild(t.root);
+  for (const attrs of [{ class: 'ov-extras' }, { id: 'ov-disks' }, { id: 'ov-status' }]) page.appendChild(build(t.doc, ['div', attrs]));
+  page.querySelector('.ov-extras').appendChild(build(t.doc, ['a', { href: '#setg-cleanup' }]));
+  const order = () => Array.from(page.children).map((n) => (n === t.root ? 'setup' : n.getAttribute('id') || n.getAttribute('class')));
+  await t.emit('settings/overview');
+  const before = order();
+  const link = page.querySelector('a');
+  link.focus();
+  t.server.state = { ...t.server.state, finished: true };
+  await t.emit('settings/overview');
+  return { before, after: order(), held: t.doc.activeElement === link };
+}
+
+const scenarios = { permission, finishes, plexAgain, readAgain, readWhileAway,twoTroubles, leftBeforeAnswer, firstReadFails, notAsked, stayedOpen, keptAnswers, knownFaultUnread, knownFaultBesideFolders, recovered, stillDown, sentWithThePage, healthy, knownFault, stateUnread, downloadingUnread, words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed, back, homes };
 (async () => {
   const out = {};
   /* One that breaks says so under its own name and leaves the others to run. */

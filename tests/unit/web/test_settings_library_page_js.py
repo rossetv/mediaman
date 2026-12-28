@@ -191,3 +191,54 @@ def test_a_refused_set_up_stays_unsaved_after_its_switch_is_stored() -> None:
     assert got["dirty"] is True
     assert got["said"].startswith("Which libraries and their folders were saved.")
     assert sorted(e["plex_library_id"] for e in got["again"]) == ["1", "4"]
+
+
+def test_why_a_path_cannot_hold_new_titles_is_still_said_after_a_save() -> None:
+    got = _run("refusedPathSaved")
+
+    assert got["on"] is False and "inside" in got["why"]
+
+
+def test_a_path_written_untidily_is_the_same_folder() -> None:
+    assert _run("untidyPath") is True
+
+
+def test_a_save_of_a_corrected_path_alone_shows_the_switch_as_it_was_stored() -> None:
+    assert _run("correctedLeftAlone") == {
+        "views": None,
+        "on": True,
+        "titles": {"root": None, "add": "/media/newer"},
+        "bar": "Saved",
+        "dirty": False,
+    }
+
+
+def test_a_discarded_set_up_is_not_sent_by_a_later_save() -> None:
+    assert [e["plex_library_id"] for e in _run("refusedThenDiscarded")] == ["1"]
+
+
+def test_a_library_s_row_holds_its_free_space_on_its_second_line() -> None:
+    got = _run("listed")
+
+    assert got["roomy"]["second"][0].endswith(" free")
+
+
+def test_a_discard_after_a_set_up_from_the_list_leaves_libraries_saving() -> None:
+    got = _run("discardedAfterSetUp")
+
+    assert got["errors"] == []
+    assert [e["plex_library_id"] for e in got["views"]] == ["1"]
+    assert [(e["plex_library_id"], e.get("new_folder")) for e in got["corrected"]] == [
+        ("4", "/media/newer")
+    ]
+
+
+def test_new_titles_go_to_the_stored_path_of_a_library_turned_on_where_they_can() -> None:
+    assert _run("correctedThenTurnedOn") == {"fits": ["/media/newer"], "nested": ["/media/new"]}
+
+
+def test_only_a_library_plex_lists_is_set_up_from_its_stored_path() -> None:
+    # Library 4 is the only one not set up that Plex lists.
+    offered = {"label": "Use Library 4", "sent": ["4"]}
+
+    assert _run("useWithStrays") == [offered, offered]

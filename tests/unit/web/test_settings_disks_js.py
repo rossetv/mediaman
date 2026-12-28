@@ -361,3 +361,11 @@ def test_what_is_held_back_from_eviction_is_not_called_nothing(held_by, said) ->
     assert "Nothing is reclaimable" not in headline
     empty = _draw(_disk(reclaimable=0))["ov"]["headline"]
     assert "Nothing is reclaimable" in empty
+
+
+def test_a_first_reading_still_being_taken_is_waited_for_and_not_called_failed() -> None:
+    reading = {"fail": 503, "data": {"detail": {"reading": True}}}
+    out = _run("stillReading", json.dumps({"answers": [reading, _stats(_disk())]}))
+
+    assert out["waiting"] == {"text": "", "events": [], "waits": [2000]}
+    assert out["came"]["headline"]

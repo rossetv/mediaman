@@ -23,12 +23,15 @@ function load(spec, estimate, openAtLoad) {
   const edits = [];
   doc.addEventListener('input', (e) => edits.push(e.target.id));
   Node.prototype.dispatchEvent = function (e) { fire(doc, this, e.type); };
+  // What is saved: the page as served, until a scenario says a save changed it.
+  const saved = {};
+  doc.body.querySelectorAll('input[id]').forEach((el) => { saved[el.id] = el.value; });
   const ctx = {
     document: doc, console, JSON,
     setTimeout: () => 0, clearTimeout: () => {},
     matchMedia: () => ({ matches: true }),
     Event: class { constructor(type) { this.type = type; } },
-    MM: { settings: { ai: { estimate: () => estimate || null } } },
+    MM: { settings: { ai: { estimate: () => estimate || null }, savebar: { savedValue: (id) => saved[id] } } },
   };
   ctx.window = ctx;
   vm.createContext(ctx);
@@ -50,7 +53,7 @@ function load(spec, estimate, openAtLoad) {
   const type = (id, value) => { $(id).value = value; fire(doc, $(id), 'input'); };
   const key = (id, k) => fire(doc, $(id), 'keydown', { key: k });
   const words = (id) => $(id).textContent.replace(/\s+/g, ' ').trim();
-  return { doc, $, stepper, press, type, key, words, edits, ctx };
+  return { doc, $, stepper, press, type, key, words, edits, ctx, saved };
 }
 
 const scenarios = {
@@ -81,6 +84,25 @@ const scenarios = {
     p.type('ai_answer_titles', '');
     p.key('ai_answer_titles', 'Enter');
     return { high, typing, low, none: p.stepper('ai_answer_titles') };
+  },
+  // The search limits emptied, one saved as 0 since the page was served.
+  emptied(spec) {
+    const p = load(spec);
+    p.saved.ai_questions_per_day = '0';
+    for (const id of ['ai_questions_per_day', 'ai_everyone_per_day']) {
+      p.type(id, '');
+      p.key(id, 'Enter');
+    }
+    return { questions: p.$('ai_questions_per_day').value, everyone: p.$('ai_everyone_per_day').value };
+  },
+  // A step from an emptied search limit, by the button and by the key.
+  emptiedStep(spec) {
+    const p = load(spec);
+    p.type('ai_questions_per_day', '');
+    p.press('ai_questions_per_day', 1);
+    p.type('ai_everyone_per_day', '');
+    p.key('ai_everyone_per_day', 'ArrowDown');
+    return { questions: p.$('ai_questions_per_day').value, everyone: p.$('ai_everyone_per_day').value };
   },
   keys(spec) {
     const p = load(spec);
@@ -114,7 +136,7 @@ const scenarios = {
     const sw = p.doc.querySelector('[data-target="suggestions_enabled"]');
     p.$('suggestions_enabled').value = 'false';
     click(p.doc, sw);
-    const off = { shut: picks.classList.contains('is-shut'), inert: picks.inert, searchShut: p.$('ai_answer_titles').closest('.aio-fold') !== null, cost: p.words('aio-cost') };
+    const off = { shut: picks.classList.contains('is-shut'), inert: picks.inert, more: p.$('aio-picks-more').classList.contains('is-shut') && p.$('aio-picks-more').inert, searchShut: p.$('ai_answer_titles').closest('.aio-fold') !== null, cost: p.words('aio-cost') };
     p.$('suggestions_enabled').value = 'true';
     click(p.doc, sw);
     return { was, off, on: { shut: picks.classList.contains('is-shut'), inert: picks.inert } };

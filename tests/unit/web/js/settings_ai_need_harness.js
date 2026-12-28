@@ -26,7 +26,7 @@ async function load({ key = '', on = true, need = 'key', budget = '' } = {}) {
     sw.setAttribute('aria-checked', String(now));
     input.value = String(now);
   });
-  add(['div', { id: 'setg-ai-need', class: 'setg-row-sub ai-need' + (need ? ' is-open' : ''), 'data-need': need, 'data-budget': budget, 'data-resumes': '1 January' },
+  add(['div', { id: 'setg-ai-need', class: 'setg-row-sub ai-need' + (need ? ' is-open' : ''), 'data-need': need, 'data-budget': budget, 'data-spent': '100', 'data-resumes': '1 January' },
     ['div', {}, need === 'refused' ? REFUSED : need === 'budget' ? ['p', {}, 'This month’s AI spending is near its limit.'] : NEEDS]]);
   add(['input', { id: 'ai_monthly_budget' }]).value = '100';
   // AI's line in the section list, as served.
@@ -83,6 +83,16 @@ const scenarios = {
       return Object.assign(p.look(), { budget: p.doc.getElementById('setg-ai-need').getAttribute('data-budget'), listed: p.listed() });
     };
     return { raised: save('200'), back: save('100') };
+  },
+  // Limits saved on a page served with nothing warned: under, at and near what is spent.
+  async lowered() {
+    const p = await load({ key: '****', need: '' });
+    const out = {};
+    for (const limit of ['50', '100', '120', '126']) {
+      p.recheck(['ai_monthly_budget'], { openai_api_key: '****', ai_monthly_budget: limit });
+      out[limit] = [p.doc.getElementById('setg-ai-need').getAttribute('data-budget'), p.listed()[0]];
+    }
+    return out;
   },
   async flip() {
     const p = await load();

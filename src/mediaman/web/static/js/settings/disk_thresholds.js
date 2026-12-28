@@ -719,6 +719,7 @@
     selected: selected,
     lookedAfter: function () { return SELECTED_LIBS.slice(); },
     lib: function (id) { return libOf(String(id)); },
+    norm: norm,
     listedIds: function () { return PLEX_LIBRARIES.map(function (l) { return String(l.id); }); },
     loadLibraries: function () { if (WANTED) loadPlexLibraries(); },
   };
