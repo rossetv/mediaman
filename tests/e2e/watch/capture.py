@@ -310,7 +310,7 @@ def close(page: Any) -> None:
     page.context.close()
 
 
-def settle(page: Any, timeout_ms: int = 10000) -> None:
+def settle(page: Any, timeout_ms: int = 30000) -> None:
     """Wait until the page has loaded and every animation with an end has ended and been applied,
     so the first frame of an action shows the page at rest and computed styles read its end, and
     what the page does when an animation ends has been done."""

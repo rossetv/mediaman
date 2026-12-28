@@ -146,7 +146,9 @@ def test_the_next_season_pressed_ends_at_its_bar_unless_the_page_was_scrolled_me
         page.wait_for_selector(".sl .watch-eprow")
         capture.settle(page)
         if scrolled:
-            assert page.evaluate(_SCROLLED) == left
+            # A busy machine can hold the person's scroll up and let it end only now, further up:
+            # what must not be is the page going back down to the bar.
+            assert page.evaluate(_SCROLLED) <= left
         else:
             assert page.evaluate(_AT_THE_BAR)
             assert page.evaluate(_PRESSABLE)

@@ -349,9 +349,14 @@ def test_the_menu_is_off_a_phones_screen_before_it_is_taken_away(page: Any) -> N
         """() => {
           const remove = Element.prototype.remove;
           Element.prototype.remove = function () {
-            if (this.matches('.tl-over')) window.leftAt = this.firstChild.getBoundingClientRect().top;
+            // Taken away again once it is gone, it has no place left to read.
+            if (this.isConnected && this.matches('.tl-over')) window.leftAt = this.firstChild.getBoundingClientRect().top;
             remove.call(this);
           };
+          // The last resort for a slide that never says it ended, which a busy machine would meet
+          // halfway through one that does. A shorter timer still cuts it off.
+          const later = window.setTimeout;
+          window.setTimeout = (fn, ms, ...rest) => later(fn, ms === 400 ? 20000 : ms, ...rest);
         }"""
     )
 

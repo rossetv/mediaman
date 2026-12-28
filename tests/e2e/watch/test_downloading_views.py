@@ -189,7 +189,8 @@ def test_save_takes_the_first_click_while_a_field_still_has_the_focus(
 ) -> None:
     with _opened(browser, watch_state, "laptop", f"{HOME}/indexer-1", "usual") as (page, writes):
         page.locator(f"{VIEW} [data-f=name]").fill("Renamed")
-        with page.expect_request(lambda r: r.method == "PUT"):
+        # Answered, not only sent: the write is noted as it is answered.
+        with page.expect_response(lambda r: r.request.method == "PUT"):
             page.locator("#setg-downloading-bar [data-save]").click()
         assert writes[0] == ("PUT", "indexers/1")
 

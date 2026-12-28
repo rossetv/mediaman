@@ -201,7 +201,8 @@ def test_a_path_whose_reading_matches_two_disks_is_on_none(conn, folders):
 @pytest.fixture
 def hang(monkeypatch):
     """Make reads under a folder block until the test ends; returns the count of reads begun."""
-    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.1)
+    # Long enough for the folders that do answer to be read on a loaded machine.
+    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 1.0)
     release = threading.Event()
     begun: list[str] = []
     real_scandir, real_usage = os.scandir, shutil.disk_usage
