@@ -232,7 +232,7 @@
     };
   }
 
-  /* Resolves true where the change may go: nothing more can be evicted by it, the page has said what
+  /* Resolves true where the change may go: nothing more can be evicted by it, the page has named what
      would, the server says nothing would, or the person says yes. *rest* shows that the server is
      being asked. */
   function gate(to, from, undoing, seen, rest) {
@@ -242,7 +242,8 @@
     if (!unread && keys.every(function (key) { return letsNoneGo(key, to[key], (from || {})[key]); })) {
       return Promise.resolve(true);
     }
-    if (!unread && known(seen)) return Promise.resolve(true);
+    // What was nothing may have become something since, as when eviction was switched on.
+    if (!unread && known(seen) && seen.count > 0) return Promise.resolve(true);
     var changes = {};
     keys.forEach(function (key) { changes[key] = to[key]; });
     if (rest && !unread) rest(true);

@@ -218,9 +218,9 @@ def ask(home: Home, changes: dict[str, object] | None = None, **kwargs) -> previ
     return preview.would_go(home.conn, changes or {}, secret_key="secret", now=NOW, **kwargs)
 
 
-def passes(home: Home, monkeypatch) -> dict[str, int]:
-    """Run real passes, day after day, until none evicts any more; what they took, each with the
-    day it went."""
+def passes(home: Home, monkeypatch, *, at_least: int = 1) -> dict[str, int]:
+    """Run real passes, day after day and for *at_least* so many days, until none evicts any more;
+    what they took, each with the day it went."""
     went: dict[str, int] = {}
     for day in range(20):
         at = NOW + timedelta(days=day)
@@ -236,7 +236,7 @@ def passes(home: Home, monkeypatch) -> dict[str, int]:
             read_libraries=lambda: {"1": "movie", "2": "movie"},
         )
         went |= dict.fromkeys(home.gone() - before, day)
-        if day and home.gone() == before:
+        if day >= at_least and home.gone() == before:
             return went
     raise AssertionError("the passes never came to rest")
 
@@ -564,7 +564,10 @@ def test_no_title_goes_sooner_than_it_would_have_after_being_told_that_none_woul
         took = passes(home, monkeypatch)
 
         sooner = {key for key, day in took.items() if day < anyway.get(key, day + 1)}
-        assert found.known or home.unchecked or home.changed, (changes, found.reason)
+        assert found.known or home.unchecked or home.changed or not sooner, (
+            changes,
+            found.reason,
+        )
         if found.known and not (home.unchecked and counted):
             assert sooner <= counted, changes
 
@@ -586,6 +589,59 @@ def test_none_is_not_said_where_a_title_not_yet_checked_may_let_others_go(make_h
 
     save(home, {"keep_free_gb": 35})
     assert passes(home, monkeypatch).keys() == {"a", "b"}
+
+
+def _three_films(home: Home) -> None:
+    home.base[home.folder("films")] = 25 * GB
+    for key, days in (("a", 300), ("b", 250), ("c", 200)):
+        home.movie(key, days=days)
+
+
+def copy_checks_that_failed(home: Home) -> None:
+    _three_films(home)
+    home.conn.execute("UPDATE copy_checks SET found = 0, reason = 'error'")
+    home.conn.commit()
+
+
+def _keep_all(home: Home, action: str, until: datetime | None) -> None:
+    _three_films(home)
+    for key in home.paths:
+        home.conn.execute(
+            "INSERT INTO scheduled_actions (media_item_id, action, scheduled_at, execute_at)"
+            " VALUES (?, ?, ?, ?)",
+            (key, action, NOW.isoformat(), until and until.isoformat()),
+        )
+    home.conn.commit()
+
+
+def kept_for_four_days(home: Home) -> None:
+    _keep_all(home, "snoozed", NOW + timedelta(days=4))
+
+
+def kept_for_good(home: Home) -> None:
+    _keep_all(home, "protected_forever", None)
+
+
+@pytest.mark.parametrize("build", [copy_checks_that_failed, kept_for_four_days])
+def test_none_is_not_said_where_titles_are_held_only_for_a_while(make_home, monkeypatch, build):
+    home = make_home(build)
+
+    found = ask(home, {"keep_free_gb": 50})
+
+    save(home, {"keep_free_gb": 50})
+    assert passes(home, monkeypatch, at_least=8).keys() == {"a", "b", "c"}
+    assert passes(make_home(build), monkeypatch, at_least=8) == {}
+    _cannot_tell(found)
+
+
+def test_none_is_said_where_every_title_is_kept_for_good(make_home, monkeypatch):
+    home = make_home(kept_for_good)
+
+    found = ask(home, {"keep_free_gb": 50})
+
+    assert (found.known, found.count) == (True, 0)
+    save(home, {"keep_free_gb": 50})
+    assert passes(home, monkeypatch, at_least=8) == {}
 
 
 def test_a_disk_short_of_nothing_is_told_for_sure_whatever_is_not_yet_checked(make_home):

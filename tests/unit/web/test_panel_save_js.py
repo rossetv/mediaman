@@ -137,6 +137,11 @@ def test_what_the_page_already_showed_is_not_asked_twice_but_an_unknown_one_is()
     assert _run("seen", answer="unknown")["asked"] == 1
 
 
+def test_a_nothing_the_page_already_showed_is_asked_again() -> None:
+    assert _run("seen", answer="none", now="two")["asked"] == 1
+    assert _run("seen", answer="none", now="none") == {"asked": 0, "stored": 400}
+
+
 def test_what_evicts_is_judged_by_what_the_server_holds_now() -> None:
     assert _run("staleRead") == {"asked": 1, "stored": 20}
 

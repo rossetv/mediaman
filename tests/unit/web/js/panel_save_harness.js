@@ -263,12 +263,12 @@ const scenarios = {
     return w.asked[0];
   },
 
-  /* The page has shown what would go: asked again only where it could not tell. */
-  async seen({ answer }) {
+  /* The page has shown what would go: asked again where it named no title. */
+  async seen({ answer, now = 'two' }) {
     const w = world({ keep_free_gb: 100 });
     await w.keys(['keep_free_gb']);
-    w.wouldGo = 'two';
-    const seen = { two: { known: true, count: 2, bytes: 1, titles: [{ title: 'Monsoon Hotel' }, { title: 'Snowblind' }], today: { count: 2 } }, unknown: { known: false } }[answer];
+    w.wouldGo = now;
+    const seen = { none: ANSWERS.none, two: { known: true, count: 2, bytes: 1, titles: [{ title: 'Monsoon Hotel' }, { title: 'Snowblind' }], today: { count: 2 } }, unknown: { known: false } }[answer];
     await w.run({ keep_free_gb: 400 }, { seen }, 0);
     return { asked: w.asked.length, stored: w.server.keep_free_gb };
   },

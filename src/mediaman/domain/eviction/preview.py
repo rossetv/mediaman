@@ -6,8 +6,8 @@ answer is what goes sooner under the proposed ones than it surely would have.
 
 A title counts for its size though it may turn out to stay, as when nobody has looked for
 another copy of it, so the answer may be an estimate. From the first such title on, nothing more
-is taken to go anyway under the saved settings; and where the estimate comes to nothing the
-answer is that it cannot be told.
+is taken to go anyway under the saved settings; and where the estimate comes to nothing, or a disk
+stays short beside titles that may be held only for a while, the answer is that it cannot be told.
 
 It reads through a connection that can only read, on which the proposed settings hide the saved
 ones, so that the code which reads a disk and its line answers for them unchanged.
@@ -52,6 +52,10 @@ from mediaman.domain.eviction.playing import PlayingNow, playing_now, plex_sessi
 from mediaman.domain.eviction.removed import read_there
 from mediaman.domain.eviction.run import _Look, _named, _Pass, _plan, _Room
 from mediaman.domain.library.activity.sources import PlexSession
+from mediaman.domain.library.scanner.repository._protection import (
+    fetch_kept_show_keys,
+    fetch_protected_media_ids,
+)
 from mediaman.shared.time import now_utc
 
 logger = logging.getLogger(__name__)
@@ -60,6 +64,8 @@ logger = logging.getLogger(__name__)
 WITHIN_S = 6.0
 _NAMED = 3
 _NOTHING_PLAYS = PlayingNow(frozenset(), frozenset(), True)
+#: Later than any date a title is kept until.
+_FOR_GOOD = "9999-12-31"
 
 
 @dataclass(frozen=True)
@@ -153,6 +159,8 @@ class _Course:
     sure: set[str] = field(default_factory=set)
     #: Whether the disk was short of anything.
     short: bool = False
+    #: Whether it is still short of something after the last of them.
+    waits: bool = False
     #: Whether a title that may turn out to stay was counted on.
     doubt: bool = False
 
@@ -246,8 +254,21 @@ class _Disk:
                     break
             if not waits or (day and before == by_yesterday):
                 break
-        found.short, found.doubt = line.asked, line.doubt
+        found.short, found.waits, found.doubt = line.asked, waits, line.doubt
         return found
+
+    def may_yet_go(self) -> bool:
+        """Whether the disk stays short beside a title that is not kept for good: what holds one
+        now, such as a failed copy check or a keep with an end, may end."""
+        if not self.course.waits:
+            return False
+        stay = [t for t in self.line if t.media_item_id not in self.course.days]
+        conn = self.run.conn
+        kept = fetch_protected_media_ids(conn, [t.media_item_id for t in stay], _FOR_GOOD)
+        shows = fetch_kept_show_keys(
+            conn, sorted({t.show_rating_key for t in stay if t.show_rating_key}), _FOR_GOOD
+        )
+        return any(t.media_item_id not in kept and t.show_rating_key not in shows for t in stay)
 
     def _pass(
         self, line: _Line, look: _Look, left: int | None, day: int, found: _Course
@@ -378,6 +399,8 @@ def _compare(new: Sequence[_Disk], old: Sequence[_Disk]) -> Preview:
     doubt = any(disk.course.doubt for disk in asks)
     if doubt and not going:
         raise _CannotTell("mediaman has yet to check whether the next titles in line may go.")
+    if not going and any(disk.may_yet_go() for disk in asks):
+        raise _CannotTell("A disk stays short of space, and titles held now may go later.")
     titles = [title for title, _ in going.values()]
     today = [title for title, day in going.values() if day == 0]
     return Preview(
