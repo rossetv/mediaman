@@ -4,7 +4,7 @@
  * name. On window.MM.title.seasons:
  *
  *   draw(host)   draws the section into *host*, and called again draws over it in place
- *   open(n)      shows season *n* and goes to it
+ *   open(n)      shows season *n*, the page left where it is
  *
  * Reads MM.title.page and says what MM.title.words says. Needs title/episodes.js for a season's
  * episodes, title/sheet.js for the list and watch/core.js.
@@ -25,7 +25,7 @@
   var host = null;
   var title = null;     // the title the state below is of
   var current = null;   // the number of the season on show
-  var due = null;       // a season to bring to the bar once more, once read and the sheet in, unless the page is taken first
+  var due = null;       // a season to bring to the bar once more when read, unless the page is scrolled first
   var back = null;      // what was on show of the title that a Back is about to draw
   var refused = {};     // why a press on a season did nothing, by number: { text, again }
   var sending = {};     // presses on their way, by season number or "rest"
@@ -207,7 +207,10 @@
     steps(section.querySelector('.sl-step'), list, s);
     episodes().words(section.querySelector('.sh__about'), s);
     if (listed()) sheet().render();
-    bringDue();
+    if (due === current && episodes().data(current)) {
+      due = null;
+      toBar(true);
+    }
     if (had && (!host.contains(document.activeElement) || document.activeElement.closest('[hidden]'))) focus(s.number, after);
   }
 
@@ -570,33 +573,13 @@
     redraw();
   }
 
-  /* Where *node* is laid out: unlike its box on screen, not moved by what is still easing in. */
-  function laidAt(node) {
-    var y = 0;
-    // offsetTop counts from inside the parent's border, which the desktop sheet has.
-    for (; node; node = node.offsetParent) y += node.offsetTop + (node.offsetParent ? node.offsetParent.clientTop : 0);
-    return y;
-  }
-
-  /* Whether the sheet is still on its way in: WebKit may land a scroll short meanwhile. */
-  function entering() {
-    var scroller = host.closest('.ttl');
-    return !!scroller && scroller.classList.contains('is-entering');
-  }
-
-  function bringDue() {
-    if (due !== current || !episodes().data(current)) return;
-    if (!entering()) due = null;
-    toBar(true);
-  }
-
   /* The page to where the bar just sticks; unless *always*, only back to there. Says whether it
      had to move. */
   function toBar(always, glide) {
     var scroller = host.closest('.ttl');
     var section = host.querySelector('.tl-seasons');
     if (!scroller || !section || !scroller.scrollTo) return;
-    var by = laidAt(section) - laidAt(scroller) - scroller.scrollTop;
+    var by = section.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
     if (by < 0 || (always && by > 0)) {
       scroller.scrollTo({ top: scroller.scrollTop + by, behavior: glide && !window.MMWatch.core.reduceMotion() ? 'smooth' : 'auto' });
       return true;
@@ -606,10 +589,10 @@
 
   function show(n, always) {
     change(n);
-    var settled = !!episodes().data(n) && !entering();
+    var read = !!episodes().data(n);
     // What stands above may still move until the season is read: then it is brought there again.
     // No glide until then: WebKit drops one still under way when asked for another, and both are lost.
-    due = toBar(always, settled) && !settled ? n : null;
+    due = toBar(always, read) && !read ? n : null;
     focus(n);
   }
 
@@ -618,8 +601,7 @@
     var scroller = host && host.closest('.ttl');
     var bar = host && host.querySelector('.sa-bar');
     if (!scroller || !bar) return;
-    // By layout, as the sheet may still be sliding in; to 1 px, as offsetTop is whole pixels.
-    bar.classList.toggle('is-stuck', laidAt(bar) - laidAt(scroller) - scroller.scrollTop <= 1);
+    bar.classList.toggle('is-stuck', bar.getBoundingClientRect().top <= scroller.getBoundingClientRect().top + 0.5);
   }
 
   function watchScroll() {
@@ -627,9 +609,6 @@
     if (!scroller || scroller.saWatched) return;
     scroller.saWatched = true;
     scroller.addEventListener('scroll', stuck, { passive: true });
-    scroller.addEventListener('animationend', function (e) {
-      if (e.target.classList.contains('ttl__sheet')) bringDue();
-    });
     // Whoever takes hold of the page is left where they go.
     ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach(function (type) {
       scroller.addEventListener(type, function () { due = null; }, { passive: true });
@@ -972,7 +951,11 @@
     /* What is on show of the title; null where the seasons drawn last are another's. */
     kept: function () { return title === page().ref() ? { ref: title, current: current, episodes: episodes().kept() } : null; },
     comeBack: function (was) { back = was; },
-    open: function (n) { if (host && byNumber(n)) show(n, true); },
+    open: function (n) {
+      if (!host || !byNumber(n)) return;
+      change(n);
+      focus(n);
+    },
     ref: ref,
     here: here,
     openable: openable,
