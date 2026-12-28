@@ -91,7 +91,7 @@ def write_transaction(conn: sqlite3.Connection) -> Iterator[None]:
 
 # The version PRAGMA user_version holds. To change a table that exists: raise it, have init_db
 # step a database of the version before up to it, and let _refuse_old_schema pass that one too.
-SCHEMA_VERSION = 40
+SCHEMA_VERSION = 41
 # The oldest version init_db steps up from.
 _STEPS_FROM = 39
 
@@ -176,7 +176,16 @@ def _step_to_40(conn: sqlite3.Connection) -> None:
         )
         conn.execute("DELETE FROM admin_sessions")
         conn.execute("DELETE FROM reauth_tickets")
-        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        conn.execute("PRAGMA user_version = 40")
+
+
+def _step_to_41(conn: sqlite3.Connection) -> None:
+    """Add who may ask for titles: everyone there already may."""
+    with write_transaction(conn):
+        if conn.execute("PRAGMA user_version").fetchone()[0] != 40:
+            return
+        conn.execute("ALTER TABLE admin_users ADD COLUMN may_ask INTEGER NOT NULL DEFAULT 1")
+        conn.execute("PRAGMA user_version = 41")
 
 
 def init_db(db_path: str) -> sqlite3.Connection:
@@ -199,6 +208,8 @@ def init_db(db_path: str) -> sqlite3.Connection:
         # Before the schema's script, which expects the columns this adds.
         if version == _STEPS_FROM:
             _step_to_40(conn)
+        if version in (_STEPS_FROM, 40):
+            _step_to_41(conn)
         # A new database gets its stamp with its tables: tables without one are refused.
         stamp = f"PRAGMA user_version = {SCHEMA_VERSION};" if version == 0 else ""
         conn.executescript(f"BEGIN IMMEDIATE;{SCHEMA}{ENGINE_SCHEMA}{stamp}COMMIT;")
