@@ -398,9 +398,9 @@
     });
     if (!gone.length) return;
     var cards = gone.map(function (a) { return a.closest('.watch-card'); });
-    var held = cards.filter(function (c) { return c.contains(document.activeElement); })[0];
+    var focused = cards.filter(function (c) { return c.contains(document.activeElement); })[0];
     // The focus goes on to the next card that stays, else the one before.
-    var stays = held && (beyond(held, 'nextElementSibling', cards) || beyond(held, 'previousElementSibling', cards));
+    var stays = focused && (beyond(focused, 'nextElementSibling', cards) || beyond(focused, 'previousElementSibling', cards));
     cards.forEach(function (c) { c.remove(); });
     var viewport = other.querySelector('.watch-row__viewport');
     if (viewport.querySelector('.watch-card') || viewport.hasAttribute('data-row-more')) {
@@ -411,7 +411,7 @@
       other.removeAttribute('data-row-id');
       other.querySelector('.watch-row__title').textContent = 'Your library';
     }
-    if (!held) return;
+    if (!focused) return;
     core.focusSoftly(stays ? stays.querySelector('.watch-card__link')
       : stripBeside(other, 'nextElementSibling') || stripBeside(other, 'previousElementSibling') || core.spareFocus());
   }
