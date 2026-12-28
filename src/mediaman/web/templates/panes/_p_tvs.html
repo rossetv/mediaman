@@ -1,4 +1,14 @@
-<div data-you-group="tvs" data-styles="" data-scripts="">
-<div class="you-view" data-view="tvs" data-title="TVs"></div>
-<div class="you-view" data-view="tvs/pair" data-title="Pair a TV"></div>
+<div data-you-group="tvs" data-admin="{{ 'true' if is_admin else 'false' }}" data-user="{{ username }}" data-address="{{ request.state.tv_address }}" data-styles="/static/css/_panel_tvs.css?v={{ asset_v('css/_panel_tvs.css') }}" data-scripts="/static/js/panel/pair.js?v={{ asset_v('js/panel/pair.js') }} /static/js/panel/tvs.js?v={{ asset_v('js/panel/tvs.js') }}">
+<div class="you-view setg-pg" data-view="tvs" data-title="TVs">
+<div class="stx__body"><section class="stx-sec is-on" aria-label="TVs"><div class="setg-block">
+<div class="tv-wall" data-tv-wall><p class="gl-note">Loading…</p></div>
+<div class="setg-card"><div class="setg-card-bd">
+<div class="setg-row"><div><div class="setg-row-lbl">Pair a TV</div><div class="setg-row-sub">Open {{ request.state.tv_address }} in its browser.</div></div><div><button type="button" class="gl-btn gl-btn--main" data-tv-pair data-changes>Pair</button></div></div>
+{% if is_admin %}
+<div class="setg-row"><div><div class="setg-row-lbl">Allow Chromecast</div><div class="setg-row-sub" id="tv-cast-says">Loads Google’s cast scripts.</div></div><div data-tv-cast></div></div>
+{% endif %}
+</div></div>
+</div></section></div>
+</div>
+<div class="you-view setg-pg" data-view="tvs/pair" data-title="Pair a TV"></div>
 </div>
