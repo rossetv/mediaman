@@ -37,6 +37,9 @@ html.has-you .em-pick input:checked { background: var(--accent); box-shadow: non
 html.has-you .em-pick input:checked::after { content: ""; width: 9px; height: 5px; margin-top: -3px; border: solid var(--t1); border-width: 0 0 2px 2px; transform: rotate(-45deg); }
 html.has-you .em-pick input:disabled { opacity: .42; cursor: default; }
 html.has-you .em-pick input:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
+/* A long web address breaks inside its row. */
+#you .setg-pg .ico-row .yo-row__label { flex: 1 1 0; min-width: 0; }
+#you .setg-pg .ico-row .yo-row__sub { overflow-wrap: anywhere; }
 @media (hover: hover) {
   html.has-you .em-pick label:not(.is-off):hover { background: rgb(255 255 255 / .08); }
 }

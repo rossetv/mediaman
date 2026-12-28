@@ -537,7 +537,7 @@
     }
 
     function fieldsOf(item) {
-      var fields = el('dl', 'ac-fields hist-fields');
+      var fields = el('dl', 'ac-fields');
       item.fields.forEach(function (f) {
         if (f.empty) return;
         var moment = f.at ? new Date(f.at) : NaN;
@@ -556,7 +556,7 @@
     /* A row that opens in place: its summary, and the fold that holds *inside*. */
     function opening(className, inside) {
       var summary = button('gl-row hist-sum', [], { 'aria-expanded': 'false' });
-      var fold = el('div', 'gl-fold hist-body', el('div', '', el('div', 'ac-in', inside)));
+      var fold = el('div', 'gl-fold', el('div', '', el('div', 'ac-in', inside)));
       fold.inert = true;
       return el('div', 'ac-e ' + className, [summary, fold]);
     }
@@ -959,7 +959,7 @@
       empty(more);
       if (cursor) {
         more.appendChild(skelRows(2));
-        more.appendChild(button('gl-btn hx-more__btn', 'Show earlier events', { 'data-hist-more': '' }));
+        more.appendChild(button('gl-btn', 'Show earlier events', { 'data-hist-more': '' }));
         return;
       }
       if (!lastRow || filtered()) return;

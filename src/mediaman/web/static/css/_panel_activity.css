@@ -121,6 +121,10 @@
 #you .hx-none[hidden] { display: none; }
 #you .hx-none .gl-btn { margin-left: 12px; }
 #you .hx-opt-skel { display: flex; align-items: center; height: 40px; padding: 0 10px; }
+/* The list of titles comes late and shrinks as it is searched: its menu keeps one height, and a
+   quick answer shows no placeholder at all. */
+#you .hx-menu--titles { height: min(440px, calc(100dvh - 90px)); }
+#you .hx-opt-skel.is-late { animation: fade-in var(--dur) var(--ease-out) .35s backwards; }
 #you .hx-opt-skel .skel { width: 55%; height: 12px; border-radius: var(--r-pill); }
 #you .hx-opt-skel:nth-child(even) .skel { width: 40%; }
 #you .hx-dates { margin-top: 4px; border-top: 1px solid var(--line); }
@@ -145,6 +149,7 @@
 @media (max-width: 699.98px), (max-height: 519.98px) {
   #you .hx-menu, #you .hx-menu:has(.hx-dates) { left: 8px !important; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); width: auto; max-width: 640px; max-height: min(520px, 70dvh); padding: 8px; border-radius: 26px; }
   #you .hx-menu__h { display: none; }
+  #you .hx-menu--titles { height: min(520px, 70dvh); }
   #you .hx-opt, #you .hx-opt-skel { min-height: 50px; font-size: calc(16rem / 17); }
   #you .hx-menu__f input, #you .hx-dates input { height: 44px; font-size: max(16px, calc(16rem / 17)); }
 }
