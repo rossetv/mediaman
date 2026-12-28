@@ -474,11 +474,14 @@
         NOT_A_TITLE.indexOf(item.action) === -1 && !(item.action === 'eviction_waiting' && !/^for:/.test(item.detail));
     }
 
-    /* The poster of a title the library holds; none where its number is not known. */
+    /* The poster of the title a row is of; its tinted stand-in where none is known or it fails. */
     function posterOf(items) {
-      var item = items.filter(function (i) { return hasTitle(i) && i.plex_rating_key; })[0];
+      var titled = items.filter(hasTitle);
+      var item = titled.filter(function (i) { return i.poster; })[0] || titled[0];
       if (!item) return null;
-      var box = el('span', 'gl-poster', picture('/api/poster/' + encodeURIComponent(item.plex_rating_key) + '?w=100'));
+      var box = el('span', 'gl-poster', item.poster ? picture(item.poster) : null);
+      var title = item.line_title.split(/\s\u00b7\s(?:Season |Specials)/)[0];
+      window.MMWatch.core.standIn(box, { title: title, media_type: item.media_type }, item.poster);
       box.setAttribute('aria-hidden', 'true');
       return box;
     }

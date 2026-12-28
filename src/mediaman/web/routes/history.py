@@ -45,6 +45,7 @@ from mediaman.web.repository import history as repo
 from mediaman.web.repository.activity import Outcome, identities
 from mediaman.web.repository.avatars import avatar_url
 from mediaman.web.responses import respond_err
+from mediaman.web.routes._history_posters import add_posters
 from mediaman.web.routes._history_view import (
     EvictionFacts,
     describe,
@@ -432,6 +433,7 @@ def _items(
                 item = own_item(item, viewer.username)
         avatar = avatars.get(who.name) if who.kind == "account" else None
         items.append({**with_who(item, who), "avatar": avatar})
+    add_posters(conn, items)
     return items
 
 

@@ -122,6 +122,10 @@ function open(opts) {
     },
   };
   win.MM.history = { address };
+  win.MMWatch = { core: { standIn: (box, item, src) => {
+    box.setAttribute('data-tint', item.title);
+    if (!src) box.setAttribute('data-noart', item.media_type || '');
+  } } };
   const run = () => vm.runInContext(fs.readFileSync(path.join(JS, 'history.js'), 'utf8'), ctx);
   run();
   const q = (s) => doc.querySelector(s);
@@ -361,9 +365,11 @@ const scenarios = {
     return { admin: rows(true), viewer: rows(false) };
   },
   posters: () => {
-    const h = open({ items: [item(1, { action: 'play', episodes: [], media_type: 'movie', line_title: 'P', plex_rating_key: '7/8' }),
-      item(2, { action: 'deleted', plex_rating_key: null }), item(3, { action: 'sec:logout', is_security: true, plex_rating_key: '9' })] });
-    return h.root.querySelectorAll('.gl-poster img').map((i) => i.getAttribute('src'));
+    const h = open({ items: [item(1, { action: 'play', episodes: [], media_type: 'movie', line_title: 'P', poster: '/p/1' }),
+      item(2, { action: 'deleted', media_type: 'tv', line_title: 'Q\u00a0\u00b7\u00a0Season 2', poster: '' }),
+      item(3, { action: 'sec:logout', is_security: true, poster: '/p/3' })] });
+    return h.root.querySelectorAll('.gl-poster').map((b) => [
+      b.getAttribute('data-tint'), b.getAttribute('data-noart'), b.querySelector('img') && b.querySelector('img').getAttribute('src')]);
   },
   find: async () => {
     const h = open({ items: [], total: 0 });

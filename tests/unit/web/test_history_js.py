@@ -52,8 +52,8 @@ def test_an_event_leads_to_its_page_only_for_somebody_who_has_that_page() -> Non
     }
 
 
-def test_only_an_event_of_a_title_the_library_holds_shows_its_poster() -> None:
-    assert _run("posters") == ["/api/poster/7%2F8?w=100"]
+def test_an_event_of_a_title_shows_its_poster_or_its_stand_in() -> None:
+    assert _run("posters") == [["P", None, "/p/1"], ["Q", "tv", None]]
 
 
 def test_find_something_to_watch_closes_the_panel() -> None:
