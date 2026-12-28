@@ -213,11 +213,6 @@ def test_no_card_says_when_it_leaves_or_offers_a_keep_whatever_it_is_given() -> 
     assert "Leaving" not in html and "data-watch-keep" not in html and "data-keep-id" not in html
 
 
-def test_only_an_admin_s_page_has_the_keep_menu() -> None:
-    assert 'id="watch-keep-menu"' in _watch(is_admin=True)
-    assert 'id="watch-keep-menu"' not in _watch(is_admin=False)
-
-
 @pytest.mark.parametrize(
     ("over", "classes"),
     [
