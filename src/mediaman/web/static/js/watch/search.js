@@ -964,7 +964,7 @@
         nodes.push(all);
       }
       var link = option(el('a', 'watch-try watch-try--row'), 'downloads');
-      link.setAttribute('href', '/?dl=1');
+      link.setAttribute('href', '/?you=downloads');
       link.setAttribute('data-dl-open', '');
       link.appendChild(MM.dom.icon('i-download'));
       link.appendChild(el('span', '', 'Downloads'));
@@ -2003,7 +2003,7 @@
         return get;
       }
       var go = el(listed ? 'a' : 'button');
-      if (listed) go.setAttribute('href', '/?dl=1');
+      if (listed) go.setAttribute('href', '/?you=downloads');
       else go.setAttribute('type', 'button');
       var badge = stand.mode === 'off' ? null : core.stateBadge(
         (d.now.item && d.now.item.state) || item.download_state, stand.pct || item.download_pct, false, item.download_says);

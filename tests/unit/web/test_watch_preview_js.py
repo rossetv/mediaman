@@ -287,10 +287,10 @@ def test_the_button_and_its_line_say_what_the_titles_page_does() -> None:
     assert viewer == {
         "none": ["Get this film", mail, None],
         # Asked for already with email on: nothing more to say of it.
-        "looking": ["Still looking", None, "/?dl=1"],
-        "downloading": ["34% · 12 min left", None, "/?dl=1"],
+        "looking": ["Still looking", None, "/?you=downloads"],
+        "downloading": ["34% · 12 min left", None, "/?you=downloads"],
         "held": ["Play", None, "/watch/play/1"],
-        "stuck": ["Getting it", None, "/?dl=1"],
+        "stuck": ["Getting it", None, "/?you=downloads"],
         "partly": ["Get Season 2", "Season 2 is out, but not here yet. Get it", None],
         "off": [None, "This isn’t in the library yet.", None],
     }

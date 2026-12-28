@@ -9,7 +9,7 @@
   var core = window.MMWatch.core;
 
   var REF_RE = /^(movie|show)-[0-9]{1,18}$|^tmdb-(movie|tv)-[0-9]{1,10}$/;
-  var HREF = '/?dl=1';
+  var HREF = '/?you=downloads';
   var HEADS = [['ready', 'Ready to watch'], ['downloading', 'Downloading'], ['way', 'On the way'], ['looking', 'Still looking'], ['coming', 'Coming up']];
 
   /* The title as Downloads has it; where it has no row of it, what the item itself tells. */

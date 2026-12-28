@@ -91,8 +91,8 @@ def test_one_button_goes_from_get_to_play_where_it_stands() -> None:
     out = _run("oneButton")
     assert [(f["text"], f["mode"], f["href"], f["role"]) for f in out["seen"]] == [
         ("Get this film", "is-get", None, "button"),
-        ("Still looking", "is-way", "/?dl=1", None),
-        ("34% · 12 min left", "is-way", "/?dl=1", None),
+        ("Still looking", "is-way", "/?you=downloads", None),
+        ("34% · 12 min left", "is-way", "/?you=downloads", None),
         ("Play", "is-play", "/watch/play/501", None),
     ]
     assert out["fill"] == "scaleX(0.34)"
@@ -123,7 +123,10 @@ def test_the_line_s_get_and_try_again_wait_out_a_double_tap_as_they_come() -> No
 
 def test_what_is_looked_for_leads_to_downloads_and_its_line_is_not_said_twice() -> None:
     out = _run("line")
-    assert out["button"] == {"href": "/?dl=1", "label": "Still looking. See it in Downloads"}
+    assert out["button"] == {
+        "href": "/?you=downloads",
+        "label": "Still looking. See it in Downloads",
+    }
     assert out["text"] == "No copy found yet. We’ll keep looking." and out["kept"]
 
 

@@ -981,7 +981,7 @@
     }
     var downloads = stand.listed && (stand.mode === 'way' || stand.mode === 'stuck');
     var go = el(downloads ? 'a' : 'button');
-    if (downloads) go.setAttribute('href', '/?dl=1');
+    if (downloads) go.setAttribute('href', '/?you=downloads');
     else go.setAttribute('type', 'button');
     go.setAttribute('tabindex', '-1');
     watch.asking.dress(go, '', stand, stand.text);

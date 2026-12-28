@@ -22,9 +22,9 @@ logger = logging.getLogger(__name__)
 
 
 def _settings_page(place: str = "") -> str:
-    """Settings' Downloading page, or the *place* in it, through sign-in for an admin signed out.
+    """The Downloads page, or the *place* in it, through sign-in for an admin signed out.
     Opening it changes nothing."""
-    return "/login?next=" + quote(f"/?you=settings/downloading{place}", safe="")
+    return "/login?next=" + quote(f"/?you=downloads{place}", safe="")
 
 
 def local_today(conn: sqlite3.Connection, now: datetime | None = None) -> date:

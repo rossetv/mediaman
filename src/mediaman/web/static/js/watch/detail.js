@@ -813,7 +813,7 @@
     if (afterClose) {
       afterClose = false;
       var link = document.body.appendChild(el('a'));
-      link.setAttribute('href', '/?dl=1');
+      link.setAttribute('href', '/?you=downloads');
       link.setAttribute('data-dl-open', '');
       link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
       link.remove();

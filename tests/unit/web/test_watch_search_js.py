@@ -1782,7 +1782,7 @@ def test_a_title_downloading_shows_what_critics_scored_it_over_its_name() -> Non
 def test_the_empty_search_leads_to_all_titles_and_to_downloads() -> None:
     out = _run("libraryBlock")
     # Downloads holds what is looked for and what is ready too: nothing is said to be downloading.
-    assert out["look"] == [["All titles36", None, False], ["Downloads", "/?dl=1", True]]
+    assert out["look"] == [["All titles36", None, False], ["Downloads", "/?you=downloads", True]]
     assert out["column"] is True
     assert out["later"] == "Downloads"
     # All titles opens in place, with the sheet shut, and nothing is asked for.
