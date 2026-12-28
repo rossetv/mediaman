@@ -283,6 +283,90 @@ class TestSearch:
         }
 
 
+def _answer(client, **params) -> dict:
+    resp = client.get("/api/watch/search", params={"q": "glass", **params})
+    assert resp.status_code == 200
+    return resp.json()
+
+
+class TestSearchByTypeAndPastTheCap:
+    @pytest.fixture(autouse=True)
+    def _capped_at_two(self, monkeypatch):
+        monkeypatch.setattr(browse_api, "SEARCH_LIMIT", 2)
+
+    def _library(self, conn) -> None:
+        for n, title in enumerate(["Glass", "Glass Bay", "Glass Dune"]):
+            _movie(conn, str(100 + n), title)
+        for n, title in enumerate(["Glass Coast", "Glass Elm"]):
+            _season(conn, str(500 + n), str(600 + n), title)
+        # What Watch cannot open: two films outside its libraries and a show without a key.
+        _movie(conn, "900", "Glass Attic", library=9)
+        _movie(conn, "901", "Glass Fern", library=9)
+        _season(conn, "700", None, "Glass Cove")
+
+    @pytest.mark.parametrize(
+        ("type_", "titles", "total"),
+        [
+            (None, ["Glass", "Glass Bay", "Glass Coast", "Glass Dune", "Glass Elm"], 5),
+            ("movie", ["Glass", "Glass Bay", "Glass Dune"], 3),
+            ("show", ["Glass Coast", "Glass Elm"], 2),
+        ],
+    )
+    def test_a_viewer_neither_gets_nor_counts_what_watch_cannot_open(
+        self, client, conn, type_, titles, total
+    ):
+        self._library(conn)
+        params = {} if type_ is None else {"type": type_}
+
+        pages = [_answer(client, offset=offset, **params) for offset in (0, 2, 4, 6)]
+
+        assert [i["title"] for page in pages for i in page["items"]] == titles
+        for page in pages:
+            assert (page["total"], page["totals"]) == (total, {"movie": 3, "show": 2})
+
+    @pytest.mark.parametrize(
+        ("type_", "total"), [(None, 8), ("movie", 5), ("show", 3)], ids=["all", "movie", "show"]
+    )
+    def test_an_admins_pages_join_to_the_one_long_answer(
+        self, client, conn, monkeypatch, type_, total
+    ):
+        self._library(conn)
+        admin = _as_admin(client, conn)
+        params = {} if type_ is None else {"type": type_}
+
+        pages = [_answer(admin, offset=offset, **params) for offset in range(0, 10, 2)]
+        monkeypatch.setattr(browse_api, "SEARCH_LIMIT", 60)
+        everything = _answer(admin)
+        long = _answer(admin, **params)
+
+        joined = [i for page in pages for i in page["items"]]
+        assert joined == long["items"]
+        assert len({i["title"] for i in joined}) == len(joined) == total
+        assert long["items"] == [
+            i
+            for i in everything["items"]
+            if type_ is None or (i["kind"] == "movie") == (type_ == "movie")
+        ]
+        for page in pages:
+            assert (page["total"], page["totals"]) == (total, {"movie": 5, "show": 3})
+
+    def test_nothing_typed_counts_nothing(self, client):
+        assert _answer(client, q=" ") == {
+            "items": [],
+            "total": 0,
+            "totals": {"movie": 0, "show": 0},
+        }
+
+    @pytest.mark.parametrize(
+        ("params", "status"),
+        [({"type": "anime"}, 400), ({"type": ""}, 400), ({"offset": -1}, 422)],
+    )
+    def test_a_type_or_offset_that_names_nothing_is_refused(self, client, params, status):
+        resp = client.get("/api/watch/search", params={"q": "glass", **params})
+
+        assert resp.status_code == status
+
+
 def _fake_plex(monkeypatch, *, section="1", thumb="/library/metadata/511/thumb/1", error=None):
     def get_item(key):
         if error is not None:

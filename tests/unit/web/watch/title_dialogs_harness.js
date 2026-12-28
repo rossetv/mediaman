@@ -152,6 +152,22 @@ const scenarios = {
     }
     return out;
   },
+  // Deleted while the search shows it as the best match, with a card of it in a group.
+  async deletedMatch() {
+    const p = await asked();
+    p.ctx.history.back();
+    await settle();
+    const card = ['article', { class: 'watch-card' }, ['a', { class: 'watch-card__link', 'data-title-ref': 'movie-120', id: 'movie-120' }]];
+    p.doc.body.appendChild(build(p.doc, ['div', {}, ['div', { class: 'results-top', 'data-result-ref': 'movie-120' }], ['div', { class: 'results-group' }, card]]));
+    const dropped = [];
+    p.ctx.MMWatch.search = { drop: (node) => { dropped.push(node.getAttribute('class')); node.remove(); return null; } };
+    click(p.doc, p.doc.getElementById('movie-120'));
+    await settle();
+    delete p.routes['/api/watch/title/movie-120'];
+    p.doc.dispatchEvent(new p.ctx.CustomEvent('mm:watch-admin', { detail: { phase: 'done', action: 'delete', id: '120' } }));
+    await settle();
+    return dropped.sort();
+  },
   // Back to the title before.
   async backToTitle() {
     const p = await asked();

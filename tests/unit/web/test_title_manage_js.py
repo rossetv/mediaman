@@ -24,19 +24,100 @@ _run = partial(run_harness, HARNESS)
 
 def test_seasons_are_named_in_one_question_and_deleted_by_one_request() -> None:
     out = _run("deleteSome")
-    assert out["question"][0] == "Delete Season 1 and Season 3 of Harbour Lights?"
-    assert "and 40 GB comes free" in out["question"][1]
+    assert out["question"][0] == "Delete Seasons 1 and 3 to 4 of Harbour Lights?"
+    assert "and 80 GB comes free" in out["question"][1]
     assert "can’t be undone" in out["question"][1]
     assert out["before"] == 0
-    assert out["sent"] == [[DELETE, BOTH]]
+    [[url, body]] = out["sent"]
+    assert (url, list(body.pop("even_if_kept"))) == (DELETE, ["4404"])
+    assert body == {
+        "seasons": ["4403", "4404"],
+        "shown": BOTH["shown"] | {"4404": {"season": 4, "bytes": 40 * GB}},
+    }
     assert out["toasts"] == ["2 seasons of Harbour Lights deleted"], "the server's own words"
     assert (out["open"], out["refreshed"]) == (False, 1)
 
 
-def test_a_kept_season_cannot_be_ticked_and_ticking_all_leaves_it_out() -> None:
+def test_a_kept_season_says_so_and_can_be_ticked_and_is_named_kept_in_the_question() -> None:
     out = _run("deleteSome")
-    assert out["kept"] is True
-    assert out["all"] == ["all", "season-4401", "season-4402", "season-4403"]
+    off, row = out["kept"]
+    assert (off, "Kept forever" in row) == (False, True)
+    assert out["all"] == ["all", "season-4401", "season-4402", "season-4403", "season-4404"]
+
+
+def test_the_question_names_each_keep_it_ends_and_only_those_are_sent_as_kept() -> None:
+    out = _run("keepsNamed")
+    assert out["one"]["body"].startswith(
+        "Season 2 is kept for 20 more days. Deleting it ends its keep. "
+    )
+    assert out["one"]["kept"] == ["4402"]
+    assert out["mixed"]["body"].startswith(
+        "Season 1 and Season 3 are kept forever. Season 2 is kept for 20 more days. "
+        "Deleting them ends their keeps. "
+    )
+    assert out["mixed"]["kept"] == ["4401", "4402", "4403"]
+    assert "kept" not in out["none"]["body"]
+    assert out["none"]["kept"] is None
+
+
+def test_a_season_of_a_kept_show_leaves_its_keep_and_the_whole_show_ends_it() -> None:
+    out = _run("keepsNamed")
+    assert out["ofShow"]["body"].startswith(
+        "Harbour Lights is kept forever. The show’s keep stays for the rest of it. "
+    )
+    assert out["ofShow"]["kept"] == ["4404"]
+    assert out["wholeShow"]["body"].startswith(
+        "Harbour Lights is kept forever. Season 2 is kept for 20 more days. "
+        "Deleting Season 2 ends its own keep. The show’s keep ends too, "
+        "unless a season is still to come. "
+    )
+    assert out["wholeShow"]["kept"] == ["4401", "4402", "4403", "4404"]
+    assert out["lastHere"]["body"].startswith(
+        "Harbour Lights is kept forever. Its keep ends with it, unless a season is still to come. "
+    )
+
+
+def test_a_season_s_own_keep_is_named_beside_its_show_s() -> None:
+    out = _run("keepsNamed")["ownInKept"]
+    assert out["body"].startswith(
+        "Harbour Lights is kept for 20 more days. Season 1 is kept forever. "
+        "The show’s keep stays for the rest of it. Deleting Season 1 ends its own keep. "
+    )
+    assert out["reads"]["4401"]["own"]["action"] == "protected_forever"
+    assert out["reads"]["4401"]["show"]["action"] == "snoozed"
+
+
+def test_a_season_still_to_come_keeps_the_show_s_keep() -> None:
+    body = _run("keepsNamed")["toCome"]["body"]
+    assert "The show’s keep stays for the rest of it. " in body
+    assert "ends its keep" not in body
+
+
+def test_a_keep_another_copy_holds_is_not_said_to_end() -> None:
+    body = _run("keepsNamed")["heldElsewhere"]["body"]
+    assert body.startswith("Season 1 is kept forever. Another copy holds that keep, which stays. ")
+    assert "ends its keep" not in body
+
+
+def test_what_was_marked_keep_since_is_said_to_be_kept_and_asked_about_again() -> None:
+    out = _run("keptSinceAsked")
+    since = "It was marked Keep since you were asked, so nothing was deleted. "
+    seasons = out["seasons"]
+    assert seasons["again"][1].startswith(
+        since + "Season 3 is kept forever. Deleting it ends its keep. "
+    )
+    assert (seasons["sent"], seasons["flags"]) == (1, [None, ["4403"]])
+    film = out["film"]
+    assert film["again"][1].startswith(
+        since + "Quarry is kept forever. Deleting it ends its keep. "
+    )
+    assert (film["sent"], film["flags"], film["toasts"]) == (1, [None, ["501"]], ["Gone"])
+
+
+def test_a_keep_met_with_a_season_gone_already_is_never_said_to_have_deleted_nothing() -> None:
+    out = _run("keptSinceAsked")["halfway"]
+    assert out["again"] is None
+    assert "Only part of Harbour Lights was deleted" in out["toasts"][0]
 
 
 def test_every_season_to_go_is_named_however_many() -> None:
@@ -59,11 +140,13 @@ def test_a_show_with_one_season_here_is_asked_about_at_once_with_nothing_to_choo
     assert out["sent"] == [[DELETE, one]]
 
 
-def test_a_kept_season_that_is_all_there_is_of_a_show_is_not_offered_for_a_delete() -> None:
+def test_a_kept_season_that_is_all_there_is_of_a_show_is_deleted_once_told_it_is_kept() -> None:
     out = _run("oneKeptSeason")
-    assert "Kept. Stop keeping it first" in out["row"]
-    assert out["title"] == "Keep Season 1"
-    assert (out["question"], out["sent"]) == (None, [])
+    assert out["row"] == "Delete"
+    assert out["question"][1].startswith("Season 1 is kept forever. Deleting it ends its keep. ")
+    assert out["before"] == 0
+    [[url, body]] = out["sent"]
+    assert (url, list(body["even_if_kept"])) == (DELETE, ["4401"])
 
 
 def test_a_size_is_written_as_the_server_writes_it() -> None:
@@ -214,8 +297,10 @@ def test_a_delete_that_is_not_answered_is_not_sent_again_and_is_not_said_to_have
 
 def test_a_title_that_changed_under_the_question_has_nothing_but_what_was_named_deleted() -> None:
     out = _run("changedUnderTheQuestion")
-    assert out.pop("added") == [[DELETE, BOTH]], "a season come since is no part of it"
-    assert out == {"kept": [], "renumbered": [], "gone": [], "showKept": [], "another": []}
+    for name in ("added", "kept", "showKept"):
+        # Only what was named, and not as kept: the server refuses what became so since.
+        assert out.pop(name) == [[DELETE, BOTH]], name
+    assert out == {"renumbered": [], "gone": [], "another": []}
 
 
 def test_what_changed_in_the_library_is_asked_about_anew_and_never_deleted_by_itself() -> None:
@@ -227,7 +312,8 @@ def test_what_changed_in_the_library_is_asked_about_anew_and_never_deleted_by_it
     assert (asked["focus"], asked["sent"], asked["refreshed"]) == ("Cancel", 1, 1)
     assert asked["shown"] == [{"season": 3, "bytes": 30 * GB}, {"season": 3, "bytes": 50 * GB}]
     assert asked["after"] == ["Gone"]
-    for name in ("kept", "another", "unread"):
+    assert "Season 3 is kept forever. Deleting it ends its keep." in out["kept"]["asked"][1]
+    for name in ("another", "unread"):
         assert (out[name]["asked"], out[name]["sent"]) == (None, 1), name
         assert "nothing was deleted" in out[name]["toasts"][0], name
 
@@ -272,7 +358,7 @@ def test_a_title_the_engine_does_not_track_has_its_size_and_no_files_to_open() -
 
 
 def test_a_tick_is_of_the_season_not_of_its_place_in_the_list() -> None:
-    assert _run("ticksFollowTheSeason") == {"go": "Choose what to delete", "dead": "true"}
+    assert _run("ticksFollowTheSeason") == {"go": "Delete 1 season · 10 GB", "dead": None}
 
 
 def test_a_film_is_asked_about_by_name_with_what_comes_free() -> None:
@@ -286,9 +372,13 @@ def test_a_film_is_asked_about_by_name_with_what_comes_free() -> None:
     assert out["toasts"] == ["Deleted ‘Quarry’; its files were removed"]
 
 
-def test_delete_of_a_kept_title_opens_its_keep_and_there_is_none_without_the_engine() -> None:
-    out = _run("keptIsNotDeleted")
-    assert (out["asked"], out["title"]) == (None, "Keep")
+def test_a_kept_film_is_deleted_once_told_it_is_kept_and_there_is_none_without_the_engine() -> None:
+    out = _run("keptFilm")
+    assert out["asked"][1].startswith("Quarry is kept forever. Deleting it ends its keep. ")
+    assert out["before"] == 0
+    [[_url, body]] = out["sent"]
+    assert list(body["even_if_kept"]) == ["501"]
+    assert body["even_if_kept"]["501"]["own"]["action"] == "protected_forever"
     assert out["off"] == [None, False, "DeleteNot while downloading is off"]
 
 

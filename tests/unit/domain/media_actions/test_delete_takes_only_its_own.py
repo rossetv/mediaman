@@ -26,8 +26,16 @@ from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.eviction import aside, removing
 from mediaman.domain.eviction.playing import PlayingNow
+from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.library.scanner import deletions
 from mediaman.domain.library.scanner.deletions import DeletionExecutor, recover_stuck_deletions
+from mediaman.domain.library.scanner.repository import is_protected
+from mediaman.domain.library.scanner.repository._protection import is_show_kept_pure
+from mediaman.domain.library.scanner.repository.rekeyed import (
+    carry_film_keeps,
+    carry_show_keeps,
+    carry_stray_keeps,
+)
 from mediaman.domain.library.scanner.repository.scheduled_actions import schedule_eviction
 from mediaman.domain.media_actions import deletion
 from mediaman.domain.media_actions.deletion import (
@@ -45,10 +53,12 @@ from mediaman.web.repository.delete_intents import (
     build_verify_gone,
     reconcile_pending_delete_intents,
 )
+from mediaman.web.repository.kept import KeepsAsRead, fetch_keep, fetch_show_kept_status
 from mediaman.web.routes import library_api
 from mediaman.web.routes.watch import title_admin
 from tests.helpers.factories import (
     insert_admin_user,
+    insert_kept_show,
     insert_media_item,
     insert_scheduled_action,
     insert_settings,
@@ -166,10 +176,10 @@ def world(conn, tmp_path, monkeypatch):
         yield made
 
 
-def _confirm(conn, *names: str, **plan) -> DeleteResult:
+def _confirm(conn, *names: str, even_if_kept=None, **plan) -> DeleteResult:
     return delete_confirm(
         conn, DeletePlan(names, None, **plan), user="ann", role="admin", via="web", reauthed=True,
-        even_if_playing=False, secret_key="x",
+        even_if_playing=False, secret_key="x", even_if_kept=even_if_kept,
     )  # fmt: skip
 
 
@@ -1006,6 +1016,109 @@ def test_a_season_is_deleted_only_as_it_was_shown_and_asked_for_again_its_new_fi
     assert os.path.getsize(path) == 300 and world.held() == [path]
 
 
+def _keep_show(world) -> dict[str, KeepsAsRead]:
+    insert_kept_show(world.conn, show_rating_key="show", action="protected_forever")
+    world.conn.commit()
+    return {"s1": KeepsAsRead(show=fetch_show_kept_status(world.conn, "show"))}
+
+
+def _show_kept(world) -> bool:
+    return world.conn.execute("SELECT 1 FROM kept_shows").fetchone() is not None
+
+
+@pytest.mark.parametrize("whole_show", [True, False])
+@pytest.mark.parametrize("coming", [True, False])
+def test_a_kept_show_keeps_its_keep_while_a_season_is_still_to_come(world, whole_show, coming):
+    show = world.show(11, "Salt Road")
+    world.item("s1", [world.episode(show, 1, 1)], tmdb=11, season=1)
+    if coming:
+        store.add_episode(world.conn, show, 2, 1, monitored=1)
+        world.conn.commit()
+        insert_admin_user(world.conn, username="bea", role="viewer")
+        requested.record_ask(world.conn, "bea", "tv", 11, NOW, asked_for=frozenset({2}))
+
+    press(world.conn, "s1", whole_show=whole_show, even_if_kept=_keep_show(world))
+
+    assert world.listed("s1") is None
+    assert _show_kept(world) is coming
+
+
+@pytest.mark.parametrize("coming", [True, False])
+def test_a_delete_booked_later_ends_the_show_keep_by_the_same_rule(world, coming):
+    show = world.show(11, "Salt Road")
+    world.item("s1", [world.episode(show, 1, 1)], tmdb=11, season=1)
+    if coming:
+        store.add_episode(world.conn, show, 2, 1, monitored=1)
+        insert_admin_user(world.conn, username="bea", role="viewer")
+        requested.record_ask(world.conn, "bea", "tv", 11, NOW, asked_for=frozenset({2}))
+        world.conn.commit()
+    read = _keep_show(world)
+    with (
+        patch.object(deletion, "_finalise_delete", side_effect=KeyboardInterrupt),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        _confirm(world.conn, "s1", even_if_kept=read)
+
+    reconcile_pending_delete_intents(
+        world.conn, build_verify_gone(world.conn), delete_roots=world.roots
+    )
+
+    assert world.listed("s1") is None
+    assert _show_kept(world) is coming
+
+
+def test_a_kept_show_keeps_its_keep_while_its_next_season_is_only_announced(world):
+    show = world.show(11, "Salt Road")
+    world.item("s1", [world.episode(show, 1, 1)], tmdb=11, season=1)
+    store.add_episode(world.conn, show, 2, 1, monitored=1, air_date_utc="2027-01-01T00:00:00Z")
+    world.conn.commit()
+
+    press(world.conn, "s1", even_if_kept=_keep_show(world))
+
+    assert world.listed("s1") is None
+    assert _show_kept(world)
+
+
+def test_a_kept_title_booked_later_leaves_history_its_removed_keep(world):
+    world.film("Heat", 5, "Heat", "Heat.mkv")
+    insert_scheduled_action(
+        world.conn, media_item_id="Heat", action="protected_forever", token="kept-heat"
+    )
+    world.conn.commit()
+    read = {"Heat": KeepsAsRead(fetch_keep(world.conn, "Heat"), None)}
+    with (
+        patch.object(deletion, "_finalise_delete", side_effect=KeyboardInterrupt),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        _confirm(world.conn, "Heat", even_if_kept=read)
+
+    reconcile_pending_delete_intents(
+        world.conn, build_verify_gone(world.conn), delete_roots=world.roots
+    )
+
+    assert world.listed("Heat") is None
+    (said,) = world.conn.execute(
+        "SELECT detail FROM audit_log WHERE action = 'unprotected'"
+    ).fetchone()
+    assert said == "Protection removed from 'Heat' by mediaman"
+
+
+@pytest.mark.parametrize("kept", [True, False])
+def test_a_disk_that_goes_mid_delete_promises_no_finish_of_a_kept_season(world, kept):
+    show = world.show(11, "Salt Road")
+    world.item("s1", [world.episode(show, 1, 1)], tmdb=11, season=1)
+    read = _keep_show(world) if kept else None
+
+    with (
+        patch.object(deletion, "delete_tracked_files", side_effect=OSError("gone")),
+        patch.object(deletion, "_what_is_left", return_value=("The disk is not there", {"x"})),
+    ):
+        said = press(world.conn, "s1", even_if_kept=read)
+
+    assert ("mediaman finishes it" in said) is not kept
+    assert ("It is kept: press Delete again" in said) is kept
+
+
 def _delete_all_here(world, app_factory, authed_client, client=None) -> str:
     """An admin deletes season 1, all that is here of the show, from its page."""
     client = client or authed_client(app_factory(library_api.router, conn=world.conn), world.conn)
@@ -1549,3 +1662,79 @@ def test_the_librarys_own_folder_stays_though_nothing_is_left_in_it(world, monke
     _freed()
 
     assert world.booked() == 1 and list(world.tv.iterdir()) == []
+
+
+def test_a_kept_show_deleted_to_its_last_season_is_still_kept_under_a_new_key(world):
+    show = world.show(11, "Salt Road")
+    world.item("s1", [world.episode(show, 1, 1)], tmdb=11, season=1)
+    store.add_episode(world.conn, show, 2, 1, monitored=1, air_date_utc="2027-01-01T00:00:00Z")
+    world.conn.commit()
+    press(world.conn, "s1", even_if_kept=_keep_show(world))
+
+    world.item("s2", [world.episode(show, 2, 1)], tmdb=11, season=2)
+    world.conn.execute("UPDATE media_items SET show_rating_key = 'anew' WHERE id = 's2'")
+    carry_show_keeps(world.conn, [{"plex_rating_key": "s2", "show_rating_key": "anew"}], {"s2"})
+    carry_film_keeps(world.conn)
+    carry_stray_keeps(world.conn)
+
+    assert is_show_kept_pure(world.conn, "anew")
+
+
+@pytest.mark.parametrize("announced", [True, False])
+def test_the_copy_of_another_library_holds_no_keep_on_a_show_that_is_gone(world, announced):
+    show = world.show(11, "Salt Road")
+    world.episode(show, 1, 1)
+    world.item("s1", [_elsewhere(world, "Elsewhere")], tmdb=11, season=1)
+    if announced:
+        store.add_episode(world.conn, show, 2, 1, monitored=1, air_date_utc="2027-01-01T00:00:00Z")
+    world.conn.commit()
+
+    press(world.conn, "s1", even_if_kept=_keep_show(world))
+
+    assert world.listed("s1") is None
+    assert _show_kept(world) is announced
+
+
+def test_a_delete_booked_later_stands_though_the_engine_cannot_say_what_of_the_show_is_left(world):
+    show = world.show(11, "Salt Road")
+    world.item("s1", [world.episode(show, 1, 1)], tmdb=11, season=1)
+    read = _keep_show(world)
+    with (
+        patch.object(deletion, "_finalise_delete", side_effect=KeyboardInterrupt),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        _confirm(world.conn, "s1", even_if_kept=read)
+
+    real = world.engine.title_for
+
+    def once_booked(*args, **kwargs):
+        if world.listed("s1") is None:
+            raise EngineError("not answering")
+        return real(*args, **kwargs)
+
+    with (
+        patch.object(world.engine, "title_for", side_effect=once_booked),
+        patch.object(watch_catalog, "clear_library_index") as refreshed,
+    ):
+        reconcile_pending_delete_intents(
+            world.conn, build_verify_gone(world.conn), delete_roots=world.roots
+        )
+
+    assert world.listed("s1") is None and _show_kept(world)
+    refreshed.assert_called()
+
+
+def test_a_film_kept_only_through_the_one_beside_it_stays_kept_when_that_one_goes(world):
+    for name in ("Dusk", "Dawn"):
+        world.item(name, [world.write(world.films / "Pair" / f"{name}.mkv", 100)])
+    world.conn.execute("UPDATE media_items SET file_path = ?", (str(world.films / "Pair"),))
+    insert_scheduled_action(
+        world.conn, media_item_id="Dusk", action="protected_forever", token="kept-dusk"
+    )
+    world.conn.commit()
+    read = {"Dusk": KeepsAsRead(fetch_keep(world.conn, "Dusk"), None)}
+
+    press(world.conn, "Dusk", even_if_kept=read)
+
+    assert world.listed("Dusk") is None
+    assert is_protected(world.conn, "Dawn")

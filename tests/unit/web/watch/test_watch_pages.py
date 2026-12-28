@@ -47,7 +47,7 @@ from mediaman.web.repository.watch_progress import (
     save_progress,
 )
 from mediaman.web.routes.dashboard import _data
-from mediaman.web.routes.watch import catalog_api, list_page, pages
+from mediaman.web.routes.watch import catalog_api, home_rows, list_page, pages
 from tests.helpers.assets import loaded_files
 from tests.helpers.factories import (
     insert_admin_user,
@@ -297,6 +297,12 @@ def _share_a_tv(conn, owner: int, *others: int) -> None:
         )
 
 
+@pytest.fixture
+def no_just_added(monkeypatch):
+    """With nothing in progress the lead would take these few titles out of New in the library."""
+    monkeypatch.setattr(home_rows, "DOCK_ADDED", 0)
+
+
 def _rows(ctx: dict) -> dict[str, list[dict]]:
     return {row["title"]: row["items"] for row in ctx["rows"]}
 
@@ -317,7 +323,7 @@ class TestWatchRows:
 
         ctx = get("/").json()
 
-        # The library's own rows are doors under them, each a grid.
+        # The library's own rows are links on the home, each to a grid.
         assert [r["title"] for r in ctx["rows"]] == ["Up next", "New in the library"]
         assert [(d["name"], d["count"], d["unit"]) for d in ctx["doors"]] == [
             ("Movies", 2, "films"),
@@ -338,9 +344,8 @@ class TestWatchRows:
         assert _titles(tv) == ["The Long Coast"]
         assert (tv[0]["href"], tv[0]["ref"]) == ("/show/the-long-coast-500", "show-500")
         assert tv[0]["poster_url"] == "/api/poster/500"
-        doors = {d["id"]: d["posters"] for d in get("/").json()["doors"]}
-        assert (doors["tv"], doors["anime"]) == (["/api/poster/500"], ["/api/poster/600"])
 
+    @pytest.mark.usefixtures("no_just_added")
     def test_nothing_scheduled_for_deletion_is_said_to_be_leaving(self, get, conn):
         _schedule(conn, "502", 2)
         _schedule(conn, "100", 5)
@@ -921,6 +926,7 @@ class TestLibraryRowOrder:
         assert _titles(_door(get, "tv")) == ["Zebra Street", "Badger", "The Long Coast"]
         assert [t for t in _titles(listed) if t != "Hidden Show"] == _titles(_door(get, "tv"))
 
+    @pytest.mark.usefixtures("no_just_added")
     def test_a_long_row_says_where_its_first_page_ends(self, get, conn, monkeypatch):
         monkeypatch.setattr(pages, "ROW_PAGE_SIZE", 1)
 
@@ -932,6 +938,7 @@ class TestLibraryRowOrder:
         assert (long["kind"], long["page_size"]) == ("recent", 1)
         assert long["next"] is not None
 
+    @pytest.mark.usefixtures("no_just_added")
     def test_a_long_row_carries_its_full_count_not_its_first_page(self, get, conn, monkeypatch):
         monkeypatch.setattr(pages, "ROW_PAGE_SIZE", 1)
         _add_movie(conn, "103", "Zephyr", NOW - timedelta(days=3))
@@ -976,6 +983,7 @@ class TestLibraryRowOrder:
         # Five films and the two shows.
         assert len(get("/?all=library").json()["grid"]["items"]) == 7
 
+    @pytest.mark.usefixtures("no_just_added")
     def test_recently_added_mixes_films_and_shows_newest_first_and_pages(
         self, get, conn, monkeypatch
     ):
@@ -1003,6 +1011,7 @@ class TestLibraryRowOrder:
 
         assert {c["title"]: c["subtitle"] for c in _door(get, "movies")}["Zephyr"] == "Movie · 2026"
 
+    @pytest.mark.usefixtures("no_just_added")
     def test_the_year_plex_gave_stands_over_the_folders_in_every_row(self, get, conn):
         _add_movie(conn, "103", "Zephyr", NOW, file_path="/films/Zephyr (2026)/Zephyr.mkv")
         _add_movie(conn, "104", "Bare", NOW, file_path="/films/Bare.mkv")
@@ -1791,6 +1800,7 @@ class TestWatchShell:
         assert get("/?q=%20%20glass%20").json()["q"] == "glass"
         assert len(get("/?q=" + "a" * 5000).json()["q"]) == 200
 
+    @pytest.mark.usefixtures("no_just_added")
     def test_library_rows_are_marked_to_sit_under_their_divider(self, get):
         rows = get("/").json()["rows"]
 
@@ -1832,19 +1842,22 @@ def test_the_root_is_the_watch_page_for_a_viewer_and_an_admin(
     assert 'id="watch-page"' in resp.text
 
 
-def test_discover_comes_before_new_in_the_library_and_the_library_s_doors_after(
+def test_what_was_asked_for_new_in_the_library_and_watch_next_stand_in_that_order(
     app_factory, conn, library, plex, monkeypatch
 ):
     insert_settings(conn, tmdb_read_token="tok")
     _play(conn, "aoife", "100", position=900, duration=3600, item="100")
     html = _page(app_factory, conn, monkeypatch, "/", "aoife").text
 
-    slot = html.index('id="watch-discover-slot"')
+    asked = html.index('id="watch-asked"')
     recent = html.index('aria-label="New in the library"')
-    divider = html.index(">Your library<")
     movies = html.index('href="/?all=movies" data-row-open="movies"')
-    assert slot < recent < divider < movies
-    assert "watch-row--skel" in html[slot:recent]
+    watch_next = html.index('id="watch-next"')
+    assert asked < recent < watch_next
+    assert asked < movies < watch_next
+    assert json.loads(re.search(r'id="watch-page-data">(.*?)</script>', html, re.S)[1])[
+        "up_next"
+    ] == ["movie-100"]
 
 
 def _asked(conn, username: str) -> None:
@@ -1983,45 +1996,6 @@ def test_the_row_of_what_was_asked_for_opens_as_a_grid(get):
     assert ctx["page_data"]["grid"]["id"] == "asked"
 
 
-@pytest.mark.parametrize(
-    ("tmdb", "picks", "as_admin", "rows", "recommended", "note"),
-    [
-        (True, True, False, 2, 1, 0),
-        (False, True, False, 1, 1, 0),
-        (True, False, False, 1, 0, 0),
-        (False, False, False, 0, 0, 0),
-        (False, False, True, 1, 0, 1),
-        (True, False, True, 2, 0, 1),
-    ],
-)
-def test_the_discover_skeleton_holds_a_place_for_each_row_that_will_arrive(
-    app_factory,
-    conn,
-    library,
-    plex,
-    monkeypatch,
-    admin,
-    tmdb,
-    picks,
-    as_admin,
-    rows,
-    recommended,
-    note,
-):
-    if tmdb:
-        insert_settings(conn, tmdb_read_token="tok")
-    if not picks:
-        insert_settings(conn, suggestions_enabled="false")
-
-    html = _page(app_factory, conn, monkeypatch, "/", admin if as_admin else "aoife").text
-
-    slot = html[html.index('id="watch-discover-slot"') : html.index(">Your library<")]
-    assert slot.count('class="watch-row watch-row--skel') == rows
-    assert slot.count("watch-row--skel-tools") == recommended
-    assert slot.count("watch-row--skel-note") == note
-    assert ('aria-busy="true"' in slot) is (rows > 0)
-
-
 def test_plex_not_set_up_keeps_the_search_and_discover_but_not_the_rows(
     app_factory, conn, library, plex, monkeypatch
 ):
@@ -2032,7 +2006,7 @@ def test_plex_not_set_up_keeps_the_search_and_discover_but_not_the_rows(
 
     assert "Plex isn’t set up yet." in html
     assert 'id="watch-search"' in html
-    assert "watch-row--skel" in html
+    assert 'data-wn-filter="trending"' in html
     assert 'data-row-open="movies"' not in html
     assert "Your library" not in html
 
@@ -2048,12 +2022,14 @@ def test_an_admin_can_go_to_the_titles_the_scans_found_where_watch_can_show_none
 
     html = _page(app_factory, conn, monkeypatch, "/", admin).text
 
-    link = re.search(r'<a class="watch-all-link" href="/\?all=library"[^>]*>(.*?)<svg', html)
+    link = re.search(
+        r'<a class="lib-link watch-all-link" href="/\?all=library"[^>]*>(.*?)</a>', html
+    )
     assert link
-    assert link[1] == "<span>All 1 title</span>"
+    assert link[1] == "All titles<small>1</small>"
     assert "Your library is empty" not in html
     insert_media_item(conn, id="901", plex_rating_key="901", title="Other", plex_library_id=9)
-    assert "All 2 titles" in _page(app_factory, conn, monkeypatch, "/", admin).text
+    assert 'aria-label="All titles, 2"' in _page(app_factory, conn, monkeypatch, "/", admin).text
     insert_admin_user(conn, username="aoife", role="viewer")
     assert "watch-all-link" not in _page(app_factory, conn, monkeypatch, "/", "aoife").text
 
@@ -2332,3 +2308,22 @@ def test_an_empty_home_asks_for_libraries_only_while_none_is_ticked(
     assert "Pick the libraries" in _page(app_factory, conn, monkeypatch, "/", admin).text
     insert_settings(conn, plex_libraries='["1"]')
     assert "Pick the libraries" not in _page(app_factory, conn, monkeypatch, "/", admin).text
+
+
+@pytest.mark.parametrize(("rt", "marked"), [("85%", True), (None, False)])
+def test_the_asked_row_s_place_is_as_tall_as_its_cards_with_or_without_scores(
+    app_factory, conn, library, plex, monkeypatch, rt, marked
+):
+    _asked(conn, "aoife")
+    _play(conn, "aoife", "100", position=900, duration=3600, item="100")
+    if rt:
+        conn.execute(
+            "INSERT INTO ratings_cache (tmdb_id, media_type, imdb_rating, rt_rating, metascore,"
+            " fetched_at) VALUES (11, 'movie', NULL, ?, NULL, '2026-01-01T00:00:00+00:00')",
+            (rt,),
+        )
+        conn.commit()
+    html = _page(app_factory, conn, monkeypatch, "/", "aoife").text
+
+    assert ('class="asked-skel is-scored"' in html) is marked
+    assert 'class="asked-skel' in html

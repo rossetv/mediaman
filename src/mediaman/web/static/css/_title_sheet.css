@@ -60,9 +60,7 @@
 .tk__t small { display: block; font-size: calc(13rem / 17); color: var(--t3); }
 .tk__v { flex: none; font-size: calc(14rem / 17); color: var(--t3); font-variant-numeric: tabular-nums; }
 .tk--all { font-weight: 600; }
-.tk.is-off { cursor: default; color: var(--t3); }
-.tk.is-off input { opacity: .4; }
-@media (hover: hover) { .tk:not(.is-off):hover { background: var(--s2); } }
+@media (hover: hover) { .tk:hover { background: var(--s2); } }
 .tl-foot { position: sticky; bottom: -14px; margin: 0 -12px -14px; padding: 14px 12px; background: linear-gradient(transparent, color-mix(in srgb, var(--g-opaque) 94%, transparent) 14px); }
 .tl-foot .tl-wide { margin: 0; }
 

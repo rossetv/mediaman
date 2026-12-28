@@ -149,7 +149,16 @@ def test_a_card_draws_its_scores_fresh_from_sixty(scores, want):
 
 
 def test_a_card_with_no_score_draws_no_place_for_one():
-    assert "watch-card__scores" not in _card(rt=None, imdb=None)
+    html = _card(rt=None, imdb=None)
+    assert "watch-card__scores" not in html and "has-scores" not in html
+
+
+def test_a_card_s_words_stand_under_its_poster_title_then_caption_then_scores():
+    html = _card(rt=60)
+    at = [html.index(f'class="watch-card__{part}') for part in ("poster", "title", "sub", "scores")]
+    assert at == sorted(at)
+    # The poster has closed before the title, and the article says there are scores.
+    assert "</span>" in html[at[0] : at[1]] and "watch-card has-scores" in html
 
 
 def test_a_card_s_title_is_a_box_for_each_word_so_a_line_breaks_only_between_words():

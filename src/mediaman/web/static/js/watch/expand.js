@@ -82,8 +82,10 @@
   /* How many titles a row's grid has; null: nobody knows. */
   function totalOf(section) {
     var viewport = section.querySelector('.watch-row__viewport');
-    if (section.hasAttribute('data-discover-row') || !viewport) return null;
-    return viewport.hasAttribute('data-row-kind') ? Number(section.getAttribute('data-row-total')) : cardsIn(section).length;
+    if (!viewport) return null;
+    // New in the library's row leaves some out, so its grid holds more than the row's cards.
+    var counted = viewport.hasAttribute('data-row-kind') || section.getAttribute('data-row-id') === 'recent';
+    return counted ? Number(section.getAttribute('data-row-total')) : cardsIn(section).length;
   }
 
   /* ── The way in ── */

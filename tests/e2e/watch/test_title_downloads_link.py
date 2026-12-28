@@ -14,11 +14,25 @@ pytestmark = pytest.mark.e2e
 
 
 def _open_windward(page: Any) -> None:
-    """Press Windward's card, far along its row, as a person reaches it: the focus brought to it
-    (WebKit gives a link no focus on a click), then the press."""
+    """Press Windward's card, far down the home grid, as a person reaches it: scrolled until the
+    grid has loaded it, the focus brought to it (WebKit gives a link no focus on a click), then the
+    press."""
+    page.wait_for_function(
+        """() => {
+          const there = [...document.querySelectorAll('a[data-title-ref]')]
+            .some((a) => a.textContent.includes('Windward'));
+          if (!there) scrollTo(0, document.documentElement.scrollHeight);
+          return there;
+        }""",
+        polling=200,
+    )
     card = page.locator('a[data-title-ref]:has-text("Windward")').first
     card.focus()
     card.click()
+    page.wait_for_selector("#ttl:not([hidden]) [data-dl-open]")
+    capture.settle(page)
+    # The page drops a press on a button that has only just been drawn or moved.
+    page.wait_for_timeout(800)
 
 
 @pytest.mark.parametrize("reduced", [False, True])
@@ -35,8 +49,6 @@ def test_following_a_downloading_title_to_downloads_shuts_the_card_and_leaves_th
         page.goto(f"{watch_state.url}/")
         capture.settle(page)
         _open_windward(page)
-        page.wait_for_selector("#ttl:not([hidden]) [data-dl-open]")
-        capture.settle(page)
         page.click("#ttl [data-dl-open]")
         page.wait_for_selector(".dlp.is-open")
         page.wait_for_function("() => document.getElementById('ttl').hidden")
@@ -77,8 +89,6 @@ def test_opening_another_title_while_the_card_shuts_does_not_open_downloads_behi
         page.goto(f"{watch_state.url}/")
         capture.settle(page)
         _open_windward(page)
-        page.wait_for_selector("#ttl:not([hidden]) [data-dl-open]")
-        capture.settle(page)
         ref = page.locator('a[data-title-ref]:not(:has-text("Windward"))').first.get_attribute(
             "data-title-ref"
         )
@@ -118,8 +128,6 @@ def test_a_slow_step_back_through_the_history_still_opens_downloads_once_the_car
         page.goto(f"{watch_state.url}/")
         capture.settle(page)
         _open_windward(page)
-        page.wait_for_selector("#ttl:not([hidden]) [data-dl-open]")
-        capture.settle(page)
         # A busy browser can take most of a second to step back, so the card only starts to
         # shut late; the press must still be made once it has shut.
         page.evaluate(
@@ -148,8 +156,6 @@ def test_a_step_back_the_browser_never_makes_still_opens_downloads_once_the_card
         page.goto(f"{watch_state.url}/")
         capture.settle(page)
         _open_windward(page)
-        page.wait_for_selector("#ttl:not([hidden]) [data-dl-open]")
-        capture.settle(page)
         # A history lost to the browser: the step is given up and the card shut without it.
         page.evaluate("() => { history.go = () => {}; }")
         page.click("#ttl [data-dl-open]")

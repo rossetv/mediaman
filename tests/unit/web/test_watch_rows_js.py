@@ -104,3 +104,11 @@ def test_a_poster_that_came_before_its_card_was_on_the_page_is_shown() -> None:
     # Its load event went nowhere, so the page has to see it was loaded when the card arrives.
     assert out["before"] == {"early": True, "late": False, "failed": True}
     assert out["lateAfterLoad"] is True
+
+
+def test_a_card_still_sliding_in_shows_no_arrow_that_would_move_nothing() -> None:
+    assert _run("sliding") == {
+        "fits": [False, False],
+        "start": [False, True],
+        "end": [True, False],
+    }

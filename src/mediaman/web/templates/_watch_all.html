@@ -4,10 +4,12 @@
 {% import "_watch_card.html" as w %}
 
 {# The heading of a row, a link to its grid. Whether there is more to see is known only
-   when the row is laid out: watch/expand.js then takes the link off a row that is all there. #}
+   when the row is laid out: watch/expand.js then takes the link off a row that is all there.
+   A caller gives the heading something for its right end. #}
 {% macro row_head(row) -%}
-<div class="watch-row__head">
+<div class="watch-row__head{% if caller %} watch-row__head--lib{% endif %}">
   <h2 class="watch-row__title"><a class="row-open" href="/?all={{ row.id }}" data-row-open="{{ row.id }}" aria-label="{{ row.title }}, see all {{ row['items']|length }}"><span data-row-title>{{ row.title }}</span><span class="row-open__cue" data-grid-fade><span class="row-open__word">See all</span>{{ icon("i-chevron-right") }}</span></a></h2>
+  {% if caller %}{{ caller() }}{% endif %}
 </div>
 {%- endmacro %}
 

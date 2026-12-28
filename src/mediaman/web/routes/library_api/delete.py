@@ -28,7 +28,9 @@ from mediaman.domain.media_actions.deletion import (
 )
 from mediaman.platform.db import get_db
 from mediaman.web.cookies import read_session_token
+from mediaman.web.repository.kept import KeepsAsRead
 from mediaman.web.responses import respond_err, respond_ok
+from mediaman.web.routes.kept_show import KeepRead
 
 logger = logging.getLogger(__name__)
 
@@ -43,15 +45,29 @@ class _Shown(BaseModel):
     bytes: int
 
 
+class _KeptAsRead(BaseModel):
+    """The keeps of a kept item and of its show as the person deleting it read them."""
+
+    own: KeepRead | None = None
+    show: KeepRead | None = None
+
+    def read(self) -> KeepsAsRead:
+        return KeepsAsRead(
+            self.own.row() if self.own else None, self.show.row() if self.show else None
+        )
+
+
 class _DeleteBody(BaseModel):
     """Optional: the other seasons of the same show to delete with this one, a yes to delete
-    a title that is playing now, that the whole show is meant, so that nothing more of it is
-    wanted after, that the person was told its new episodes end with it, and by id what the person was shown of each item, which are then deleted only
-    while every one still is that."""
+    a title that is playing now, by id the keeps the person was told of and deletes over all the same,
+    that the whole show is meant, so that nothing more of it is wanted after, that the person was
+    told its new episodes end with it, and by id what the person was shown of each item, which are
+    then deleted only while every one still is that."""
 
     model_config = ConfigDict(extra="forbid")
     seasons: list[str] = Field(default_factory=list, max_length=MAX_SEASONS)
     even_if_playing: bool = False
+    even_if_kept: dict[str, _KeptAsRead] = Field(default_factory=dict, max_length=MAX_SEASONS + 1)
     whole_show: bool = False
     ends_following: bool = False
     shown: dict[str, _Shown] | None = Field(default=None, max_length=MAX_SEASONS + 1)
@@ -105,6 +121,7 @@ def api_media_delete(
             even_if_playing=body.even_if_playing,
             secret_key=request.app.state.config.secret_key,
             session_key=session_token,
+            even_if_kept={each: was.read() for each, was in body.even_if_kept.items()},
         )
     except DeleteRefused as refused:
         # Only an admin gets here, so an unknown id can be told for what it is: a title that has

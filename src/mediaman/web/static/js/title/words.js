@@ -16,6 +16,9 @@
  *                            the title's own answer holds of it: {episode_count, year, air_date}
  *                              mark     here, part, dl, wait, room, look, lost, off
  *                              press    {act, text} or null, act: get, keep, cancel
+ *                              short    a few words of how it stands, '' where all of it is here
+ *                              rest     what else is said of it there, or ''
+ *                              over     the sentence over its episodes, or ''
  *   run(list, now, admin)    alike seasons folded into one row: {mark, text}
  *   episode(m, s, now)       what is said of an episode of season *s* that is not here
  *   told()                   what is said over a season nothing of which is to be had yet
@@ -63,7 +66,7 @@
   function D() { return window.MM.downloads; }
   function known(n) { return typeof n === 'number' && isFinite(n); }
   function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many || one + 's'); }
-  function stopped(text) { return /[.!?]$/.test(text) ? text : text + '.'; }
+  function stopped(text) { return /[.!?…]$/.test(text) ? text : text + '.'; }
 
   /* "14 March", or "14 Mar" where *short*; with its year when that is another one, but a short
    * day to come only where it is not in the coming eleven months. */
@@ -614,8 +617,54 @@
     var copy = s.status === 'held' ? W.copyOf(s, now) : '';
     if (copy) r.text += (r.text ? ' · ' : '') + copy;
     if (admin && !r.press && s.asked && s.part && s.part.state !== 'almost_ready' && !isWhole(s) && W.takes(now)) r.press = { act: 'cancel', text: 'Cancel' };
+    brief(r, s, admin, now);
     return r;
   };
+
+  /* *r*'s words cut for a season's row, its header and the sentence over its episodes. */
+  function brief(r, s, admin, now) {
+    r.short = r.text;
+    r.rest = '';
+    r.over = r.text && stopped(r.text);
+    if (s.status === 'partly_held') {
+      var cut = r.text.indexOf(' · ');
+      if (cut >= 0) {
+        r.short = r.text.slice(0, cut);
+        r.rest = r.text.slice(cut + 3);
+      }
+      var count = s.all || s.out;
+      var missing = count && known(s.have) ? count - s.have : 0;
+      var said = missing > 0 ? missing + ' of ' + plural(count, 'episode') + (missing === 1 ? ' isn’t here.' : ' aren’t here.') : 'Some of this season isn’t here.';
+      r.over = !s.part && r.press && r.press.act === 'get' || !r.rest ? said : stopped(r.rest);
+    } else if (isWhole(s)) {
+      r.short = r.over = '';
+      r.rest = W.copyOf(s, { copy: asCopy(s), outage: now.outage });
+    } else if (s.part) {
+      if (r.mark === 'room') {
+        r.short = 'On hold';
+        r.rest = r.text;
+      } else if (r.mark === 'dl') r.over = r.text;
+    } else if (s.refusal === 'leaving') {
+      r.short = 'Leaving soon';
+      r.rest = 'About to be evicted';
+      r.over = stopped(r.rest);
+    } else if (s.refusal || s.evicted && s.status !== 'held') {
+      r.short = 'Not here';
+      r.rest = s.refusal === 'removed' ? deletedSaid(admin) : s.refusal === 'not_listed' ? 'Can’t be asked for yet' : s.evicted.said.replace(/\.$/, '');
+      r.over = stopped(r.rest);
+    } else if (s.status === 'held') {
+      r.short = r.over = '';
+      r.rest = W.copyOf(s, now);
+    } else if (s.status === 'not_out') {
+      r.over = (s.airs ? 'Out on ' + day(s.airs) + '.' : 'Not out yet.') + (s.asked ? ' It’s looked for by itself once it’s out.' : '');
+    } else if (s.status === 'waiting_for_space') {
+      r.short = 'On hold';
+      r.rest = r.text;
+    } else if (r.mark === 'off') {
+      r.short = 'Not here';
+      r.over = 'None of this season is here yet.';
+    }
+  }
 
   /* Said apart of the episodes the guide lists no longer: the season is whole without them. */
   W.unlisted = function (s, now) {

@@ -5,10 +5,17 @@ const fs = require('fs');
 const path = require('path');
 
 const source = fs.readFileSync(path.join(__dirname, 'watch_browse_harness.js'), 'utf8')
-  .replace(/const name = process\.argv\[2\];[\s\S]*$/, 'module.exports = { load, settle };');
+  .replace(/const name = process\.argv\[2\];[\s\S]*$/, 'module.exports = { load, choose };');
 const mod = { exports: {} };
 new Function('require', 'module', '__dirname', source)(require, mod, __dirname);
-const { load, settle } = mod.exports;
+const { load, choose } = mod.exports;
+
+/* The page with Trending chosen, which holds tmdb-movie-5. */
+async function trending() {
+  const p = load();
+  await choose(p, 'trending');
+  return p;
+}
 
 const badgeOf = (p, ref) => {
   const link = p.doc.querySelectorAll('[data-title-ref]').find((a) => a.getAttribute('data-title-ref') === ref);
@@ -18,15 +25,13 @@ const badgeOf = (p, ref) => {
 const scenarios = {
   // All of it in, as the downloads say it: the badge says Almost ready, by the rule every page shares.
   async importing() {
-    const p = load();
-    await settle();
+    const p = await trending();
     (p.doc.listeners['mm:title-changed'] || []).forEach((fn) => fn({ detail: { ref: 'tmdb-movie-5', download_state: 'almost_ready', download_pct: null } }));
     return badgeOf(p, 'tmdb-movie-5');
   },
   // A detail reports the download needs attention: the cards of that title say so, in the queued look.
   async needsAttention() {
-    const p = load();
-    await settle();
+    const p = await trending();
     (p.doc.listeners['mm:title-changed'] || []).forEach((fn) => fn({ detail: { ref: 'tmdb-movie-5', download_state: 'needs_attention', download_pct: null } }));
     const link = p.doc.querySelectorAll('[data-title-ref]').find((a) => a.getAttribute('data-title-ref') === 'tmdb-movie-5');
     const badge = link && link.querySelector('.watch-badge--state');

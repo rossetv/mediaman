@@ -689,7 +689,8 @@
       var k = s * pw / media.w;
       var r = 12 / k;
       p.media.style.transform = 'translate(' + (mx - media.x) + 'px,' + (my - media.y) + 'px) scale(' + k + ')';
-      p.media.style.clipPath = 'inset(' + cutT / k + 'px ' + cutX / k + 'px ' + cutB / k + 'px round ' + r + 'px ' + r + 'px 0 0)';
+      // Cut a screen pixel short of the shade's own cut, which WebKit may round the other way.
+      p.media.style.clipPath = 'inset(' + cutT / k + 'px ' + cutX / k + 'px ' + (cutB + at) / k + 'px round ' + r + 'px ' + r + 'px 0 0)';
 
       if (under) {
         Object.assign(under.n.style, {

@@ -19,11 +19,13 @@ from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.line import Storage, eviction_day, scan_zone
+from mediaman.domain.media_actions.deletion import season_to_come
 from mediaman.platform.db import get_db, open_thread_connection
 from mediaman.shared.time import now_utc
 from mediaman.web.repository.dashboard import (
     StorageMark,
     fetch_delete_question,
+    fetch_delete_question_show_keep,
     fetch_notices,
     last_press,
     storage_mark,
@@ -38,6 +40,7 @@ from mediaman.web.routes.dashboard._data import (
 )
 from mediaman.web.routes.dashboard._lists import evicted_list, heaviest, reclaimable_lines
 from mediaman.web.routes.dashboard._one_read import KeptRead, StillReading
+from mediaman.web.routes.kept import _keep_reply
 
 logger = logging.getLogger(__name__)
 
@@ -156,8 +159,15 @@ def api_dashboard_delete_question(
 ) -> JSONResponse:
     """What a Delete of a film (*media_id*) or a *show* in the panel would take, read for the
     press that asks and never from the kept reading: none once it has left the library."""
-    items = fetch_delete_question(get_db(), media_id, show)
-    return JSONResponse({"items": [item._asdict() for item in items]})
+    conn, now = get_db(), now_utc()
+    items = fetch_delete_question(conn, media_id, show)
+    show_keep = fetch_delete_question_show_keep(conn, media_id, show)
+    reply = {
+        "items": [item._asdict() | {"keep": _keep_reply(item.keep, now)} for item in items],
+        "show_keep": _keep_reply(show_keep, now),
+        "partly": bool(show and show_keep and season_to_come(conn, show, username)),
+    }
+    return JSONResponse(reply)
 
 
 @router.get("/api/dashboard/evicted")

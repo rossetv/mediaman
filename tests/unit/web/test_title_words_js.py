@@ -61,6 +61,31 @@ def test_a_copy_that_waits_for_room_is_said_to_wait_and_not_to_be_stuck(season):
         assert "Another copy" in admins and admins.endswith("waits for space.")
 
 
+def test_a_season_s_words_are_cut_for_its_row_and_the_sentence_over_its_episodes():
+    part = {"number": 1, "status": "partly_held", "have": 14, "out": 22, "all": 22, "coming": []}
+    away = {"number": 2, "status": "not_asked", "askable": True, "have": 0, "out": 8, "all": 8}
+    soon = {**away, "status": "not_out", "airs": "2027-02-14", "asked": True, "out": 0}
+    gone = {**away, "evicted": {"said": "Evicted yesterday to make room."}}
+
+    rows = _ask(*(["season", s, False, {}] for s in ({**part, "askable": True}, away, soon, gone)))
+
+    assert [(r["short"], r["rest"], r["over"]) for r in rows] == [
+        ("14 of 22 here", "", "8 of 22 episodes aren’t here."),
+        ("Not here", "", "None of this season is here yet."),
+        ("Out 14 Feb", "", "Out on 14 February 2027. It’s looked for by itself once it’s out."),
+        ("Not here", "Evicted yesterday to make room", "Evicted yesterday to make room."),
+    ]
+
+
+def test_a_sentence_over_a_season_s_episodes_ends_with_one_full_stop():
+    found = {"number": 1, "status": "downloading", "have": 0, "out": 8, "all": 8}
+    part = {"state": "looking", "wait": "finding"}
+
+    rows = _ask(["season", {**found, "part": part}, False, {}])
+
+    assert rows[0]["over"] == "Finding it…"
+
+
 def test_a_season_all_here_says_beside_that_what_waits_for_space():
     """A copy a person chose and a file they marked are told alike, and neither as trouble."""
     here = {"number": 1, "status": "held", "have": 8, "out": 8, "all": 8, "coming": []}
@@ -787,7 +812,7 @@ def test_a_better_copy_nobody_waits_for_is_told_of_only_once_it_comes():
 
 
 def test_a_title_whose_disk_is_away_is_on_hold_and_not_without_a_copy() -> None:
-    asks = {"folder": "films", "page": "settings/files/library-7"}
+    asks = {"folder": "films", "page": "settings/libraries/library-7"}
     part = {"state": "given_up", "looking": False, "told": None, "asks": asks}
     _, now = _title("ttl_mixed")
     none, some = [

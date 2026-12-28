@@ -35,7 +35,12 @@ It is always Saturday 12 December 2026.
 | **Home and downloads** | |
 | `searching` | A title searched 20 times without luck, and two coming out later |
 | `home` | amy is part way through four films, with two on their way |
-| `picks`, `picks_pool` | 13 picks for amy, four of them new; or 44, of which 40 show |
+| `picks`, `picks_pool` | 13 picks for amy, four of them new; or 44, in four batches |
+| **Screens with their own titles** | |
+| `long_show` | Harbour Watch, 22 seasons, watched up to season 7's eleventh episode; shows of 14, 2 and 1 seasons, one with Specials |
+| `search_many` | Type `lantern` (14 in the library, 8 not, 2 people), `meadow` (one match in the library, 9 not), `marigold` (none; two on their way) or `juniper` (64) |
+| `hard_posters` | New in the library starts with posters that are hard to set words beside; cards in every state |
+| `home_rows` | Every row of home full, and Tidewater Nights in all of them |
 | **AI and taste** | |
 | `ai_anthropic` | Both keys set, Claude in use, and this month's calls |
 | `ai_budget_near` | $170 of the $200 cap spent, so admins are warned |

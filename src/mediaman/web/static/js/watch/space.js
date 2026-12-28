@@ -2121,7 +2121,7 @@
     slot.__json = JSON.stringify(item);
     slot.__ids = item.media_ids || [];
     slot.append(heavyRow(k, item, max));
-    if (item.tag !== 'kept' && (item.media_ids || []).length) {
+    if ((item.media_ids || []).length) {
       var del = el('button', 'space-heavy__del');
       del.type = 'button';
       del.setAttribute('aria-label', 'Delete ' + item.title);
@@ -2273,7 +2273,7 @@
       var late = setTimeout(reject, ASK_MS);
       MM.api.get('/api/dashboard/delete-question?' + of).then(function (data) {
         clearTimeout(late);
-        resolve(data.items);
+        resolve(data);
       }, function (err) { clearTimeout(late); reject(err); });
     });
   }
@@ -2310,7 +2310,8 @@
     asking = true;
     rowSays(slot, '');
     busyRow(slot, true);
-    readQuestion(item).then(function (found) {
+    readQuestion(item).then(function (read) {
+      var found = read.items;
       asking = false;
       busyRow(slot, false);
       // Never a question over a panel or a list that has gone meanwhile.
@@ -2320,7 +2321,7 @@
         refreshQuietly();
         return;
       }
-      confirmDelete(k, item, slot, del, found);
+      confirmDelete(k, item, slot, del, read);
     }, function () {
       asking = false;
       busyRow(slot, false);
@@ -2328,12 +2329,15 @@
     });
   }
 
-  function confirmDelete(k, item, slot, del, found) {
+  function confirmDelete(k, item, slot, del, read) {
+    var found = read.items;
+    var showKeep = read.show_keep || null;
     var ids = found.map(function (f) { return f.id; });
     var seasons = found[0].season === null ? null : found.length;
+    var shown = found.map(function (f) { return { id: f.id, number: f.season, bytes: f.bytes, keep: f.keep }; });
     window.UIFeedback.confirm({
       title: 'Delete ' + item.title + '?',
-      body: deleteBody({ seasons: seasons, size_bytes: found.reduce(function (sum, f) { return sum + f.bytes; }, 0) }),
+      body: watch.admin.keptWords(item.title, showKeep, shown, read.partly) + deleteBody({ seasons: seasons, size_bytes: found.reduce(function (sum, f) { return sum + f.bytes; }, 0) }),
       confirmLabel: 'Delete',
       confirmVariant: 'danger'
     }).then(function (ok) {
@@ -2362,8 +2366,7 @@
         var layer = list && list.isConnected ? list.closest('.space-layer') : null;
         if (layer && drill === k) patchHeavy(layer, k);
       }
-      var shown = found.map(function (f) { return { id: f.id, number: f.season, bytes: f.bytes }; });
-      watch.admin.postDelete(ids[0], ids.slice(1).map(String), shown, seasons > 0, false, item.title).then(function (data) {
+      watch.admin.postDelete(ids[0], ids.slice(1).map(String), shown, seasons > 0, false, item.title, watch.admin.keptReads(shown, showKeep)).then(function (data) {
         leave();
         core.sayDeleted(item.title, data);
       }, function (err) {
@@ -2384,6 +2387,11 @@
         if (del && del.isConnected && (watch.admin.backedOut(err) || document.activeElement === document.body)) del.focus({ preventScroll: true });
         if (slot.isConnected && document.activeElement === document.body) slot.querySelector('.space-heavy__row').focus({ preventScroll: true });
         if (watch.admin.backedOut(err)) return;
+        // Marked Keep since it was asked about: the question is put again, and says so.
+        if (err && err.error === 'kept' && !gone.length) {
+          askDelete(k, item, slot);
+          return;
+        }
         // It may be to delete again, and too small now to be among the heaviest.
         var rest = ids.filter(function (id) { return gone.indexOf(String(id)) < 0; })[0];
         if (rest !== undefined) (undone[k] = undone[k] || []).push(rest);

@@ -59,7 +59,7 @@ from mediaman.domain.library.metadata.plex_watch import (
     PlexWatch,
     is_in_libraries,
 )
-from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.domain.library.metadata.tmdb import TmdbClient, year_of
 from mediaman.domain.mail.choices import user_choices
 from mediaman.domain.mail.links import site_of
 from mediaman.domain.mail.provider import load_mailer
@@ -1135,6 +1135,10 @@ def _show_title(
                     season.update(_season_about(selected, episodes, found))
             out["episodes"] = _described_rows(episodes, progress, origin, found)
         tmdb_seasons = fields["tmdb_seasons"]
+        aired = {s["number"]: s.get("air_date") for s in tmdb_seasons}
+        for season in out["seasons"]:
+            if season["year"] is None:
+                season["year"] = year_of(aired.get(season["number"]))
         if show is not None:
             out["more_seasons"] = missing_seasons(out["seasons"], tmdb_seasons)
     fill_seasons_request(

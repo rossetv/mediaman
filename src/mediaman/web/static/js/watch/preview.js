@@ -1056,7 +1056,7 @@
       p.link.click(); // its row knows where its card leads: the detail stays, with this title or the next
       return;
     }
-    watch.detail.open(p.card.ref, { origin: p.link, title: p.card.title, kind: p.link.getAttribute('data-kind'), pick: p.card.pick, why: p.card.why, grow: false });
+    watch.detail.open(p.card.ref, { origin: p.link, title: p.card.title, kind: p.link.getAttribute('data-kind'), pick: p.card.pick, why: askedWhy(p.card), grow: false });
     if (detailOpen()) handOver(p);
   }
 
@@ -1138,6 +1138,9 @@
   }
 
   function seen(p) { return !!posterOf(p.link).querySelector('.watch-badge--watched'); }
+
+  /* The title's page marks a reason it is given as the AI's, which one said otherwise is not. */
+  function askedWhy(card) { return card.said ? '' : card.why; }
 
   /* The title a Dismiss on this card takes out of Up next, or null. */
   function dismissOf(card) {
@@ -1711,7 +1714,7 @@
   function pickUp(p) {
     var tmdb = cardOf(p.link).getAttribute('data-tmdb-ref');
     var drawn = watch.detail.draw(p.card.ref, {
-      origin: p.link, title: p.card.title, kind: p.link.getAttribute('data-kind'), pick: p.card.pick, why: p.card.why,
+      origin: p.link, title: p.card.title, kind: p.link.getAttribute('data-kind'), pick: p.card.pick, why: askedWhy(p.card),
       preview: p.data, poster: p.card.upright, noWide: !!p.media.querySelector('.pv__standin'), watched: seen(p), tmdbRef: tmdb || p.card.ref
     });
     if (!drawn) return false;

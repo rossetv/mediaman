@@ -12,7 +12,7 @@ import json
 import logging
 import sqlite3
 from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, tzinfo
 from typing import Any, Literal, cast, get_args
 
@@ -30,7 +30,12 @@ from mediaman.shared.settings_reader import plex_is_configured
 from mediaman.shared.time import now_iso, now_utc, parse_iso_utc
 from mediaman.shared.title_path import title_path
 from mediaman.web.repository import watch_library as lib
-from mediaman.web.repository.kept import fetch_keeps, fetch_keeps_elsewhere
+from mediaman.web.repository.kept import (
+    fetch_keep,
+    fetch_keeps,
+    fetch_keeps_elsewhere,
+    fetch_show_kept_status,
+)
 from mediaman.web.repository.library_query import (
     TitleSearch,
     days_ago,
@@ -41,6 +46,7 @@ from mediaman.web.repository.library_query import (
     title_ref,
 )
 from mediaman.web.repository.watch_progress import later, set_aside_film_watches
+from mediaman.web.routes.kept import _keep_reply
 from mediaman.web.routes.watch.library_order import library_page
 from mediaman.web.routes.watch.title_seasons import seasons_on_card
 
@@ -740,22 +746,30 @@ def _admin_fields(
     """What an admin's Keep and Delete of the title need, as watch/admin.js takes them."""
     tv = bool(item["is_tv"])
     several = tv and item["season_count"] != 1
-    delete: dict[str, Any] | None = None
     # A show of several seasons carries no item to delete, only the show whose seasons are listed.
-    if not item["protected"]:
-        delete = {"show_rk": item["show_rating_key"]}
-        if not several:
-            delete |= {
-                "id": item["id"],
-                "kind": "season" if tv else "movie",
-                "size": item["file_size"],
-            }
-            if tv and (fetched := still_fetched(conn, item["show_rating_key"])):
-                (number,) = conn.execute(
+    delete: dict[str, Any] = {"show_rk": item["show_rating_key"]}
+    if not several:
+        delete |= {
+            "id": item["id"],
+            "kind": "season" if tv else "movie",
+            "size": item["file_size"],
+        }
+        if item["protected"]:
+            now = now_utc()
+            delete["keep"] = _keep_reply(fetch_keep(conn, item["id"]), now)
+            show = item["show_rating_key"]
+            of_show = fetch_show_kept_status(conn, show) if show else None
+            delete["show_keep"] = _keep_reply(of_show, now)
+            if tv:
+                (delete["season"],) = conn.execute(
                     "SELECT season_number FROM media_items WHERE id = ?", (item["id"],)
                 ).fetchone()
-                if number in fetched:
-                    delete["ends"] = [number]
+        if tv and (fetched := still_fetched(conn, item["show_rating_key"])):
+            (number,) = conn.execute(
+                "SELECT season_number FROM media_items WHERE id = ?", (item["id"],)
+            ).fetchone()
+            if number in fetched:
+                delete["ends"] = [number]
     unkeep = None
     if item["protected"]:
         # A show's keeps can sit on several seasons and on the show itself.
@@ -820,7 +834,7 @@ def _cards(
             card["subtitle"] = said
         keep = keeps.get(cast(str, item["id"]))
         card["tone"] = tone
-        card["admin"] = _admin_fields(conn, title, item, asdict(keep) if keep else None)
+        card["admin"] = _admin_fields(conn, title, item, keep.as_read() if keep else None)
         cards.append(card)
     return cards
 

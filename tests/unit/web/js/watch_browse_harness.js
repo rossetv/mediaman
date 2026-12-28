@@ -1,4 +1,4 @@
-// Runs the Watch page's browse scripts (core, address, keep, search, rows-load, grid, expand, making, browse, watch-rows) against the fake DOM and
+// Runs the Watch page's browse scripts (core, address, keep, search, rows-load, grid, expand, making, browse, watchnext, watch-rows) against the fake DOM and
 // prints the outcome of one scenario as JSON. Usage: node watch_browse_harness.js <scenario>
 'use strict';
 const fs = require('fs');
@@ -14,7 +14,10 @@ const realDownloading = (() => {
   return c.window.MM.downloading;
 })();
 const { importing, label, left } = realDownloading;
-const { Node, makeDocument, build, click, settle } = require('./fake_dom');
+const { Node, makeDocument, build, click: fireClick, fire, settle } = require('./fake_dom');
+
+let pressed = null; // the element clicked last
+const click = (doc, target) => { pressed = target; fireClick(doc, target); };
 
 const HOUR = 3600 * 1000;
 
@@ -63,15 +66,50 @@ function apiError(status, data) {
   return err;
 }
 
-/* The Watch page around the Discover slot, as the server sends it. */
+/* Watch next as _watch_next.html sends it: the AI picks choice only while picks are on, Trending
+   only with TMDB, and with neither no grid. */
+function watchNext(opts) {
+  const picks = opts.enabled !== false;
+  const trending = opts.tmdb !== false;
+  const line = ['div', { class: 'rec-line' }, ['p', { class: 'rec-line__text', role: 'status' }]];
+  if (!picks && !trending) return opts.admin ? [['section', { class: 'wn', id: 'watch-next' }, line]] : [];
+  const pill = (id, words, on) => ['button', { class: on ? 'fpill on' : 'fpill', 'data-wn-filter': id, 'aria-pressed': on ? 'true' : 'false' }, words];
+  return [['section', { class: 'wn', id: 'watch-next', 'data-wn-who': 'ann' },
+    ['div', { class: 'watch-row__head wn__head' },
+      ['h2', { class: 'watch-row__title', id: 'watch-next-title' }, 'Watch next'],
+      ['div', { class: 'wn__filter' }, pill('all', 'All', true), pill('movie', 'Movies'), pill('tv', 'TV'),
+        ...(picks ? [pill('ai', 'AI picks')] : []), ...(trending ? [pill('trending', 'Trending')] : [])],
+      ['a', { class: 'wn__act wn__see', hidden: '' }, ['span', {}]],
+      ['div', { class: 'wn__tools' }]],
+    line,
+    ['div', { class: 'wn__invite' }],
+    ['p', { class: 'wn__note', hidden: '' }],
+    ['div', { class: 'wn__body watch-grid-host' },
+      ['div', { class: 'watch-grid', id: 'watch-next-grid' }],
+      ['div', { id: 'watch-next-tail' }],
+      ['div', { id: 'watch-next-end' }],
+      ['p', { id: 'watch-next-said' }]],
+    ['button', { class: 'wn-top', id: 'watch-next-top', 'aria-hidden': 'true' }, 'Back to top']]];
+}
+
+/* A library row of the home: *kind*, where it goes on from (*next*) and its first cards: shows by
+   number (*keys*), or films with a poster (*films*, each [number, src, srcset]). */
+function libraryRow(library) {
+  const { kind = 'tv', next, total, keys = [], films = [] } = library;
+  const shows = keys.map((k) => ['article', { class: 'watch-card', 'data-mark': 'show/' + k },
+    ['a', { class: 'watch-card__link', href: '/watch/show/' + k, 'data-title-ref': 'show-' + k },
+      ['span', { class: 'watch-card__poster' }, ['span', { class: 'watch-card__title' }, 'Show ' + k]], ['span', { class: 'watch-card__sub' }, 'TV']]]);
+  const movies = films.map(([n, src, srcset]) => ['article', { class: 'watch-card', 'data-mark': 'movie/' + n },
+    ['a', { class: 'watch-card__link', href: '/watch/movie/' + n, 'data-title-ref': 'movie-' + n },
+      ['span', { class: 'watch-card__poster' }, ['img', srcset ? { src, srcset } : { src }], ['span', { class: 'watch-card__title' }, 'Film ' + n]],
+      ['span', { class: 'watch-card__sub' }, 'Movie']]]);
+  return ['section', { class: 'watch-row', 'data-row-id': kind, ...(total ? { 'data-row-total': String(total) } : {}) },
+    ['div', { class: 'watch-row__viewport', 'data-row-kind': kind, 'data-row-next': next },
+      ['div', { class: 'watch-row__scroll', 'aria-label': kind }, ...shows, ...movies]]];
+}
+
+/* The Watch page under its lead, as the server sends it. */
 function page(doc, opts) {
-  const libraryRow = opts.library ? [['section', { class: 'watch-row' },
-    ['div', { class: 'watch-row__viewport', 'data-row-kind': 'tv', 'data-row-next': opts.library.next },
-      ['div', { class: 'watch-row__scroll', 'aria-label': 'TV' }, ...opts.library.keys.map((k) => ['article', { class: 'watch-card', 'data-mark': 'show/' + k },
-        ['a', { class: 'watch-card__link', href: '/watch/show/' + k, 'data-title-ref': 'show-' + k },
-          ['span', { class: 'watch-card__poster' }, ['span', { class: 'watch-card__title' }, 'Show ' + k]], ['span', { class: 'watch-card__sub' }, 'TV']]])]]]] : [];
-  const skelRow = ['div', { class: 'watch-row watch-row--skel' },
-    ['div', { class: 'watch-row__viewport' }, ['div', { class: 'watch-row__scroll' }, ['div', { class: 'watch-card--skel' }]]]];
   const leaving = (id, title) => ['article', { class: 'watch-card', 'data-keep-id': id },
     ['a', { class: 'watch-card__link', href: '/watch/movie/' + id, 'data-title-ref': 'movie-' + id }, ['span', { class: 'watch-card__poster' }, title]]];
   doc.body.appendChild(build(doc, ['div', { class: 'watch-page', id: 'watch-page' },
@@ -80,18 +118,18 @@ function page(doc, opts) {
       ['section', { class: 'watch-row', 'data-watch-leaving-row': '' },
         ['div', { class: 'watch-row__viewport' },
           ['div', { class: 'watch-row__scroll' }, leaving('1100', 'Leaving Film'), leaving('1101', 'Northbound')]]],
-      ['div', { class: 'watch-discover-slot', id: 'watch-discover-slot', 'aria-busy': 'true' },
-        ['div', { class: 'watch-discover-skel', 'aria-hidden': 'true' },
-          ['p', { class: 'watch-group-label' }, 'Discover'], skelRow, skelRow, skelRow]],
-      ...libraryRow]],
+      ...(opts.library ? [libraryRow(opts.library)] : [])], ...watchNext(opts)],
     ['div', { class: 'watch-keep-menu', id: 'watch-keep-menu', hidden: '' },
       ['button', { class: 'watch-keep-menu__item', 'data-days': '30' }, 'Keep 30 days']]]));
   doc.body.appendChild(build(doc, ['script', { id: 'watch-page-data' },
     JSON.stringify({ is_admin: !!opts.admin, tmdb_configured: opts.tmdb !== false, grids: opts.grids, taste_invite: opts.invite || null })]));
 }
 
-/* *routes* maps a URL to a function returning a promise; calls are recorded. */
+/* *routes* maps a URL to a function returning a promise; calls are recorded, but for Watch next's
+   own mix, which has nothing here. The page lands on AI picks (where they are on) unless *search*
+   says otherwise. */
 function load(opts = {}) {
+  opts = { search: '?row=recommended', ...opts };
   const doc = makeDocument();
   page(doc, opts);
   const toasts = [];
@@ -115,6 +153,7 @@ function load(opts = {}) {
     asked.push(method + ' ' + url);
     // The page's first ask for the picks is the person's visit; it is answered as any other.
     url = url.replace(/\?visit=1$/, '');
+    if (/^\/api\/watch\/next\?/.test(url)) return Promise.resolve({ items: [], end: true, personal: true });
     calls.push(method + ' ' + url);
     const fn = routes[method + ' ' + url];
     return fn ? fn() : Promise.reject(apiError(404, {}));
@@ -151,7 +190,7 @@ function load(opts = {}) {
   ctx.performance = ctx.performance || performance;
   ctx.MM.downloading = { importing, label, left };
   const checkins = [];
-  if (opts.checkin) ctx.MMTaste = { openCheckin: (o) => checkins.push(o) };
+  if (opts.checkin) ctx.MMTaste = { openCheckin: (o) => checkins.push({ from: o.from, opener: !!o.opener && o.opener === pressed }) };
   // The sign-in address as the real api.js builds it from the page's place.
   const pageApi = { location: ctx.location, URL, addEventListener() {} };
   pageApi.window = pageApi;
@@ -159,7 +198,7 @@ function load(opts = {}) {
   vm.runInNewContext(fs.readFileSync(path.join(JS, 'core/api.js'), 'utf8'), pageApi);
   ctx.MM.api.loginUrl = pageApi.MM.api.loginUrl;
   vm.createContext(ctx);
-  ['core/dom.js', 'watch/core.js', 'watch/address.js', 'watch/keep.js', 'watch/search.js', 'watch/rows-load.js', 'watch/grid.js', 'watch/expand.js', 'watch/making.js', 'watch/spotlight.js', 'watch/browse.js', 'watch/top-picks.js', 'watch-rows.js']
+  ['core/dom.js', 'watch/core.js', 'watch/address.js', 'watch/keep.js', 'watch/search.js', 'watch/rows-load.js', 'watch/grid.js', 'watch/expand.js', 'watch/making.js', 'watch/spotlight.js', 'watch/browse.js', 'watch/watchnext.js', 'watch/top-picks.js', 'watch-rows.js']
     .forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));
   return { ctx, doc, toasts, timers, beats, calls, asked, bodies, routes, replaced, pushed, scrolls, checkins };
 }
@@ -171,13 +210,18 @@ async function tick(p) {
   await settle();
 }
 
-function rowIds(doc) {
-  return doc.querySelectorAll('[data-discover-row]').map((s) => s.getAttribute('data-discover-row'));
+/* Watch next, where the picks and what goes with them stand. */
+function rec(doc) {
+  return doc.getElementById('watch-next');
 }
 
-function rec(doc) {
-  return doc.querySelector('[data-discover-row="recommended"]');
+/* Press one of Watch next's choices, and let what it asks for come. */
+async function choose(p, filter) {
+  click(p.doc, p.doc.querySelector('[data-wn-filter="' + filter + '"]'));
+  for (let i = 0; i < 4; i += 1) await settle();
 }
+
+const noPicksNote = (p) => text(p.doc.querySelector('[data-no-picks] span'));
 
 function text(node) { return node ? node.textContent.replace(/\s+/g, ' ').trim() : null; }
 
@@ -199,11 +243,18 @@ function layout() {
   Node.prototype.scrollTo = function (o) { this.scrollLeft = o.left; };
 }
 
-function scrollerOf(p, id) { return p.doc.querySelector('[data-discover-row="' + id + '"] .watch-row__scroll'); }
+/* 'library': the scroller of the home's library row; any other: Watch next's grid, which holds
+   whatever is chosen. */
+function scrollerOf(p, id) {
+  return p.doc.querySelector(id === 'library' ? '[data-row-kind] .watch-row__scroll' : '#watch-next-grid');
+}
 
 async function scroll(scroller, left) {
   scroller.scrollLeft = left;
-  scroller.listeners.scroll.forEach((fn) => fn());
+  const heard = scroller.listeners.scroll;
+  // The grid has no scroll of its own: its later pages come by themselves here.
+  if (heard) heard.forEach((fn) => fn());
+  else for (let i = 0; i < 4; i += 1) await settle();
   await settle();
 }
 
@@ -211,22 +262,26 @@ function refsOf(scroller) { return scroller.querySelectorAll('.watch-card__link'
 
 function range(from, to) { return Array.from({ length: to - from }, (_, i) => from + i); }
 
-/* The page with one TMDB row, Trending, of *first* and the later *pages* by number: each
-   {items, next_page}, or a function returning a promise. */
+/* The page with New in the library's row of the films *first* and the later *pages* by number:
+   each {items, next_page}, or a function returning a promise. */
 function loadPages(first, pages, extra = {}) {
   layout();
-  const routes = { 'GET /api/watch/discover': () => Promise.resolve({ rows: [
-    { id: 'trending', title: 'Trending this week', items: first, next_page: 2 }] }) };
+  const routes = {};
+  const answer = (got) => ({ items: got.items, next: got.next_page === null ? null : 'p' + got.next_page, total: 100 });
   Object.keys(pages).forEach((n) => {
     const page = pages[n];
-    routes['GET /api/watch/discover?row=trending&page=' + n] = () => (typeof page === 'function' ? page() : Promise.resolve(page));
+    routes['GET /api/watch/library/recent/row?after=p' + n + '&home=1'] = () => (typeof page === 'function' ? page() : Promise.resolve(page)).then(answer);
   });
-  return load({ ...extra, routes: { ...routes, ...extra.routes } });
+  return load({ ...extra, library: { kind: 'recent', next: 'p2', films: first }, routes: { ...routes, ...extra.routes } });
 }
 
-function pageCalls(p) { return p.calls.filter((c) => /page=/.test(c)).map((c) => Number(/page=([0-9]+)/.exec(c)[1])); }
+function pageCalls(p) { return p.calls.filter((c) => /after=/.test(c)).map((c) => Number(/after=p([0-9]+)/.exec(c)[1])); }
 
-const movies = (...ids) => ids.map((id) => card('tmdb-movie-' + id));
+/* Library films: as the row's later pages give them, and as its first cards stand in the page. */
+const film = (n) => ({ kind: 'movie', title: 'Film ' + n, href: '/watch/movie/' + n, poster_url: '/api/watch/img/tmdb/w342/a.jpg',
+  mark_kind: 'movie', mark_key: String(n) });
+const movies = (...ids) => ids.map(film);
+const drawn = (...ids) => ids.map((n) => [n, '/api/watch/img/tmdb/w342/a.jpg']);
 
 const MINE = {
   ready: { available: true, reason: null, next_available_at: null, running: false },
@@ -240,9 +295,8 @@ const pick = (ref, over) => card(ref, { ai_pick: true, own: /^pick/.test(ref), p
 const OWN_ITEMS = [pick('pick-1', { ref: 'movie-11', in_library: true, library_ref: 'movie-11' }), pick('pick-2'), pick('rec-7')];
 
 function lineOf(p) {
-  const line = rec(p.doc).querySelector('.rec-line');
-  const button = line.querySelector('[data-own-refresh]');
-  return { text: text(line.querySelector('.rec-line__text')), button: text(button), off: button && button.getAttribute('aria-disabled') === 'true' };
+  const button = rec(p.doc).querySelector('[data-own-refresh]');
+  return { text: text(rec(p.doc).querySelector('.rec-line__text')), button: text(button), off: button && button.getAttribute('aria-disabled') === 'true' };
 }
 
 /* A menu of *n* choices on the shared menu, opened by a trigger low on a 390x844 phone. */
@@ -268,16 +322,15 @@ async function longMenuOf(n) {
 }
 
 const scenarios = {
-  // Pages shift (a title again), one is all repeats, one title is scanned meanwhile: none twice.
+  // Pages shift (a title again) and one is all repeats: none twice.
   async pagesToTheEnd() {
-    const p = loadPages([...movies(1, 2), card('tmdb-movie-2')], {
+    const p = loadPages(drawn(1, 2, 2), {
       2: { items: movies(2, 3), next_page: 3 },
       3: { items: movies(1, 3), next_page: 4 },
-      4: { items: [card('movie-70', { title: 'Title tmdb-movie-3', in_library: true }), ...movies(4),
-        card('tmdb-movie-5', { title: 'Title tmdb-movie-4' })], next_page: null },
+      4: { items: movies(4), next_page: null },
     });
     await settle();
-    const scroller = scrollerOf(p, 'trending');
+    const scroller = scrollerOf(p, 'library');
     await scroll(scroller, 0);
     await scroll(scroller, 0);
     return { refs: refsOf(scroller), calls: pageCalls(p), things: scroller.children.length,
@@ -287,16 +340,16 @@ const scenarios = {
   // While a page is on its way: one request, placeholders, and Next stays at the very end.
   async pageOnItsWay() {
     let answer;
-    const p = loadPages(movies(...range(0, 10)), { 2: () => new Promise((resolve) => { answer = resolve; }) });
+    const p = loadPages(drawn(...range(0, 20)), { 2: () => new Promise((resolve) => { answer = resolve; }) });
     await settle();
-    const scroller = scrollerOf(p, 'trending');
+    const scroller = scrollerOf(p, 'library');
     const far = { calls: pageCalls(p).length };
     for (const left of [100, 700, 800, 1760]) await scroll(scroller, left);
     const waiting = { calls: pageCalls(p), things: scroller.children.length, busy: scroller.getAttribute('aria-busy'),
       hidden: scroller.querySelectorAll('.watch-card--skel').every((n) => n.getAttribute('aria-hidden') === 'true'),
       next: scroller.parentNode.classList.contains('has-next') };
     const left = scroller.scrollLeft;
-    answer({ items: movies(...range(10, 30)), next_page: 3 });
+    answer({ items: movies(...range(20, 40)), next_page: 3 });
     await settle();
     return { far, waiting, kept: scroller.scrollLeft === left, cards: refsOf(scroller).length, things: scroller.children.length,
       busy: scroller.getAttribute('aria-busy') };
@@ -304,9 +357,9 @@ const scenarios = {
 
   // A row with plenty left to scroll asks for nothing.
   async pageNotNear() {
-    const p = loadPages(movies(...range(0, 40)), { 2: { items: [], next_page: null } });
+    const p = loadPages(drawn(...range(0, 40)), { 2: { items: [], next_page: null } });
     await settle();
-    await scroll(scrollerOf(p, 'trending'), 0);
+    await scroll(scrollerOf(p, 'library'), 0);
     return pageCalls(p);
   },
 
@@ -314,9 +367,9 @@ const scenarios = {
   async pagesOfRepeats() {
     const pages = {};
     range(2, 40).forEach((n) => { pages[n] = { items: movies(1), next_page: n + 1 }; });
-    const p = loadPages(movies(1), pages);
+    const p = loadPages(drawn(1), pages);
     await settle();
-    const scroller = scrollerOf(p, 'trending');
+    const scroller = scrollerOf(p, 'library');
     await scroll(scroller, 0);
     for (let i = 0; i < 10; i++) await settle();
     return { calls: pageCalls(p).length, things: scroller.children.length, more: scroller.parentNode.hasAttribute('data-row-more') };
@@ -325,12 +378,12 @@ const scenarios = {
   // A page that fails: Try again at the end of the row, by its button and by Next.
   async pageFailed() {
     let fail = true;
-    const p = loadPages(movies(1), {
+    const p = loadPages(drawn(1), {
       2: () => (fail ? Promise.reject(apiError(502, {})) : Promise.resolve({ items: movies(1, 2, 3), next_page: 3 })),
       3: () => Promise.reject(apiError(502, {})),
     });
     await settle();
-    const scroller = scrollerOf(p, 'trending');
+    const scroller = scrollerOf(p, 'library');
     await scroll(scroller, 0);
     await scroll(scroller, 10);
     const tile = () => scroller.querySelector('.watch-row__more');
@@ -352,9 +405,9 @@ const scenarios = {
 
   // Asked too often: it waits longer each time, says nothing, and after a while offers Try again.
   async pageTooMany() {
-    const p = loadPages(movies(1), { 2: () => Promise.reject(apiError(429, {})) });
+    const p = loadPages(drawn(1), { 2: () => Promise.reject(apiError(429, {})) });
     await settle();
-    const scroller = scrollerOf(p, 'trending');
+    const scroller = scrollerOf(p, 'library');
     await scroll(scroller, 0);
     const quiet = { tile: !!scroller.querySelector('.watch-row__more'), skel: scroller.querySelectorAll('.watch-card--skel').length };
     await scroll(scroller, 5);
@@ -371,9 +424,10 @@ const scenarios = {
   // With argv[3] 'own', each a library poster, which has widths to choose from.
   async farPosters() {
     const own = process.argv[3] === 'own';
-    const p = loadPages(movies(...range(0, 100)).map((m) => (own ? { ...m, poster_url: '/api/poster/1' } : m)), { 2: { items: [], next_page: null } });
+    const first = range(0, 100).map((n) => (own ? [n, '/api/poster/1?w=200', '/api/poster/1?w=200 1x, /api/poster/1?w=480 2x'] : drawn(n)[0]));
+    const p = loadPages(first, { 2: { items: [], next_page: null } });
     await settle();
-    const scroller = scrollerOf(p, 'trending');
+    const scroller = scrollerOf(p, 'library');
     const src = (i) => scroller.querySelectorAll('.watch-card')[i].querySelector('img').getAttribute(own ? 'srcset' : 'src');
     await scroll(scroller, 0);
     const atStart = [src(0), src(99)];
@@ -386,8 +440,9 @@ const scenarios = {
   // A library poster is asked for at card size; TMDB's own are left as they come.
   async cardPosters() {
     const own = (ref, url) => card('tmdb-movie-' + ref, { poster_url: url });
-    const p = loadPages([own('1', '/api/poster/1'), own('2', '/api/poster/2?w=200'), card('tmdb-movie-3')], { 2: { items: [], next_page: null } });
-    await settle();
+    const items = [own('1', '/api/poster/1'), own('2', '/api/poster/2?w=200'), card('tmdb-movie-3')];
+    const p = load({ routes: { 'GET /api/watch/discover': () => Promise.resolve({ rows: [{ id: 'trending', items }] }) } });
+    await choose(p, 'trending');
     const scroller = scrollerOf(p, 'trending');
     return [...scroller.querySelectorAll('.watch-card')].map((c) => [c.querySelector('img').getAttribute('src'), c.querySelector('img').getAttribute('srcset')]);
   },
@@ -433,7 +488,7 @@ const scenarios = {
     } });
     await settle();
     await scroll(scrollerOf(p, 'recommended'), 0);
-    return { refs: refsOf(scrollerOf(p, 'recommended')), asked: p.calls.length, more: scrollerOf(p, 'recommended').parentNode.hasAttribute('data-row-more') };
+    return { refs: refsOf(scrollerOf(p, 'recommended')), asked: p.calls.length };
   },
 
   // The row has no batch to start at, and the first older batch is gone: the same address is not asked twice.
@@ -463,7 +518,7 @@ const scenarios = {
     return refsOf(scrollerOf(p, 'recommended'));
   },
 
-  // New picks arrive while an older batch is on its way: the row starts again without it.
+  // New picks arrive while an older batch is on its way: the grid starts again without it.
   async refreshedWhileLoading() {
     layout();
     let answer;
@@ -476,69 +531,96 @@ const scenarios = {
       'GET /api/watch/picks/refresh': () => Promise.resolve({ ok: true, status: 'done' }),
     } });
     await settle();
-    const old = scrollerOf(p, 'recommended');
-    await scroll(old, 0);
+    const old = refsOf(scrollerOf(p, 'recommended'));
     click(p.doc, rec(p.doc).querySelector('[data-own-refresh]'));
     await settle();
     done = true;
     await tick(p);
     answer({ ...recommended({ batch: '2026-11-14', items: [card('rec-9')] }), next_batch: null });
     await settle();
-    return { old: refsOf(old), now: refsOf(scrollerOf(p, 'recommended')) };
+    return { old, now: refsOf(scrollerOf(p, 'recommended')) };
   },
 
-  // Try again, pressed with the keyboard, works: the focus goes to the row it was pressed in. The
-  // row it replaces fades out inert, which takes the focus from the button in it.
-  async focusAfterRetry() {
-    const run = async (id, url, ok) => {
+  // Titles that could not be had say so with Try again; pressed with the keyboard it brings them,
+  // and the focus goes to the first.
+  async failedThenTriedAgain() {
+    const run = async (filter, url, ok) => {
       let fail = true;
-      const p = load({ routes: { ['GET ' + url]: () => (fail ? Promise.reject(apiError(502, {})) : Promise.resolve(ok)) } });
-      await settle();
-      p.ctx.MMWatch.core.swap = (old, node) => {
-        if (old.contains(p.doc.activeElement)) p.doc.activeElement.blur();
-        old.replaceWith(node);
-        return Promise.resolve();
-      };
-      const button = p.doc.querySelector('[data-discover-row="' + id + '"] [data-discover-retry]');
+      const p = load({ search: '', routes: { ['GET ' + url]: () => (fail ? Promise.reject(apiError(502, {})) : Promise.resolve(ok)) } });
+      await choose(p, filter);
+      const said = text(p.doc.querySelector('#watch-next-tail .grid-fail span'));
+      const button = p.doc.querySelector('[data-wn-retry]');
       button.focus();
       fail = false;
       click(p.doc, button);
-      await settle();
-      const row = p.doc.activeElement.closest('[data-discover-row]');
-      return row && row.getAttribute('data-discover-row');
+      for (let i = 0; i < 4; i += 1) await settle();
+      return { said, left: p.doc.querySelectorAll('.grid-fail').length, focus: p.doc.activeElement.getAttribute('data-title-ref') };
     };
-    return { discover: await run('trending', '/api/watch/discover', DISCOVER),
-      recommended: await run('recommended', '/api/watch/recommended', recommended()) };
+    return { trending: await run('trending', '/api/watch/discover', DISCOVER),
+      ai: await run('ai', '/api/watch/recommended', recommended()) };
   },
 
-  // Discover and Recommended arrive: the skeleton is replaced by real rows with badges.
-  async loaded() {
+  // Trending's cards: their refs, addresses, kinds and badges, and a title that looks like markup.
+  async trendingCards() {
     const p = load({ admin: true });
-    await settle();
-    // A row started twice (by watch-rows.js and by browse.js) still has one pair of arrows.
-    p.doc.querySelectorAll('[data-discover-row] .watch-row__viewport').forEach(p.ctx.MMWatch.rows.init);
-    const slot = p.doc.getElementById('watch-discover-slot');
-    const trending = p.doc.querySelector('[data-discover-row="trending"]');
+    await choose(p, 'trending');
+    const links = scrollerOf(p, 'trending').querySelectorAll('[data-title-ref]');
     return {
-      rows: rowIds(p.doc),
-      skeleton: !!slot.querySelector('.watch-discover-skel'),
-      busy: slot.getAttribute('aria-busy'),
-      label: text(slot.querySelector('.watch-group-label')),
-      refs: trending.querySelectorAll('[data-title-ref]').map((a) => a.getAttribute('data-title-ref')),
-      hrefs: trending.querySelectorAll('[data-title-ref]').map((a) => a.getAttribute('href')),
-      kinds: p.doc.querySelectorAll('[data-discover-row] [data-title-ref]').map((a) => [a.getAttribute('data-title-ref'), a.getAttribute('data-kind')]),
+      refs: links.map((a) => a.getAttribute('data-title-ref')),
+      hrefs: links.map((a) => a.getAttribute('href')),
+      kinds: links.map((a) => [a.getAttribute('data-title-ref'), a.getAttribute('data-kind')]),
       badges: ['movie-11', 'tmdb-movie-2', 'tmdb-tv-3', 'tmdb-movie-4'].map((r) => badgeOf(p.doc, r)),
-      hostileTitle: trending.querySelectorAll('.watch-card__title')[3].querySelectorAll('*').filter((n) => !n.classList.contains('watch-card__word') || n.children.length).length,
-      arrows: p.doc.querySelectorAll('[data-discover-row] .watch-row__viewport').map((v) => v.querySelectorAll('.watch-row__arrow').length),
+      hostileTitle: scrollerOf(p, 'trending').querySelectorAll('.watch-card__title')[3].querySelectorAll('*')
+        .filter((n) => !n.classList.contains('watch-card__word') || n.children.length).length,
     };
+  },
+
+  // The line under the heading with each choice pressed.
+  async lineByChoice() {
+    const at = async (mine, opts = {}) => {
+      const p = load({ mine, items: OWN_ITEMS, ...opts });
+      for (let i = 0; i < 4; i += 1) await settle();
+      const said = {};
+      for (const filter of ['ai', 'all', 'movie', 'tv', 'trending']) {
+        if (filter !== 'ai') await choose(p, filter);
+        said[filter] = text(rec(p.doc).querySelector('.rec-line__text'));
+      }
+      return said;
+    };
+    return {
+      plays: await at(MINE.ready),
+      off: await at({ ...MINE.noKey, reason: 'off' }),
+      paused: await at({ ...MINE.noKey, reason: 'paused', resumes: '1 January' }),
+      noKeyViewer: await at(MINE.noKey),
+      noKeyAdmin: await at(MINE.noKey, { admin: true }),
+      busy: await at(MINE.running),
+    };
+  },
+
+  // See all is there only under AI picks, with the count of them all, and under Trending.
+  async seeAll() {
+    const look = (p) => {
+      const see = rec(p.doc).querySelector('.wn__see');
+      return see.hasAttribute('hidden') ? null : [text(see), see.getAttribute('href'), see.getAttribute('data-row-open')];
+    };
+    const p = load({ routes: { 'GET /api/watch/recommended': () => Promise.resolve({ ...recommended(), total: 41 }) } });
+    for (let i = 0; i < 4; i += 1) await settle();
+    const ai = look(p);
+    await choose(p, 'all');
+    const all = look(p);
+    await choose(p, 'trending');
+    const trending = look(p);
+    const none = load({ items: [], batches: [] });
+    for (let i = 0; i < 4; i += 1) await settle();
+    return { ai, all, trending, none: look(none) };
   },
 
   // /recommended lands with ?row=recommended: the marker leaves the address, keeping an old
-  // #recommendation-<id>, and the Recommended row (970px down) comes up under the top bar.
+  // #recommendation-<id>, and Watch next (970px down) comes up under the top bar.
   async landOnRecommended() {
     const rect = Node.prototype.getBoundingClientRect;
     Node.prototype.getBoundingClientRect = function () {
-      return this.getAttribute('data-discover-row') === 'recommended'
+      return this.getAttribute('id') === 'watch-next'
         ? { top: 970, bottom: 1200, left: 0, right: 1280, width: 1280, height: 230 } : rect.call(this);
     };
     const run = async (opts) => {
@@ -550,7 +632,7 @@ const scenarios = {
     return {
       landed: await run({ search: '?row=recommended', hash: '#recommendation-5' }),
       withMotion: await run({ search: '?view=rows&row=recommended', motion: true }),
-      plain: await run({}),
+      plain: await run({ search: '' }),
       picksOff: await run({ search: '?row=recommended', enabled: false }),
       alreadyScrolled: await run({ search: '?row=recommended', scrollY: 300 }),
     };
@@ -560,15 +642,20 @@ const scenarios = {
   async leavingCards() {
     const items = [card('movie-11', { in_library: true, href: '/watch/movie/11', leaving_days: 2, keep_id: '11' }), card('tmdb-movie-2', { leaving_days: null, keep_id: null })];
     const p = load({ items, routes: { 'GET /api/watch/discover': () => Promise.resolve({ ...DISCOVER, rows: [{ ...DISCOVER.rows[0], items }] }) } });
-    await settle();
-    return ['recommended', 'trending'].map((id) => scrollerOf(p, id).querySelectorAll('.watch-card').map((c) => [
-      c.getAttribute('data-keep-id'), text(c.querySelector('.watch-badge--leaving .watch-badge__short')), c.querySelectorAll('.watch-badge--leaving').length]));
+    for (let i = 0; i < 4; i += 1) await settle();
+    const seen = [];
+    for (const filter of ['ai', 'trending']) {
+      if (filter !== 'ai') await choose(p, filter);
+      seen.push(scrollerOf(p, filter).querySelectorAll('.watch-card').map((c) => [
+        c.getAttribute('data-keep-id'), text(c.querySelector('.watch-badge--leaving .watch-badge__short')), c.querySelectorAll('.watch-badge--leaving').length]));
+    }
+    return seen;
   },
 
   // A detail reports a new download state: every card of that title changes its badge.
   async titleChanged() {
     const p = load();
-    await settle();
+    await choose(p, 'trending');
     const send = (detail) => (p.doc.listeners['mm:title-changed'] || []).forEach((fn) => fn({ detail }));
     send({ ref: 'tmdb-movie-5', download_state: 'queued', download_pct: null });
     const queued = badgeOf(p.doc, 'tmdb-movie-5');
@@ -586,7 +673,9 @@ const scenarios = {
   async titleChangedOnAnotherRef() {
     const same = { title: 'Title tmdb-movie-5' };
     const p = load({ items: [card('rec-9', same), card('rec-10', { ...same, year: 1999 }), card('rec-11', { ...same, kind: 'show' })] });
-    await settle();
+    for (let i = 0; i < 4; i += 1) await settle();
+    // The title itself stands elsewhere on the page: the grid holds no title twice.
+    p.doc.querySelector('[data-watch-leaving-row] .watch-row__scroll').appendChild(p.ctx.MMWatch.browse.card(card('tmdb-movie-5')));
     const send = (detail) => (p.doc.listeners['mm:title-changed'] || []).forEach((fn) => fn({ detail }));
     send({ ref: 'tmdb-movie-5', download_state: 'queued', download_pct: null, title: same.title, kind: 'movie', year: 2024 });
     const at = () => ['tmdb-movie-5', 'rec-9', 'rec-10', 'rec-11'].map((ref) => badgeOf(p.doc, ref));
@@ -598,111 +687,59 @@ const scenarios = {
   // Two titles of one name, kind and year: a card follows the one of its own id, whatever its ref.
   async titleChangedOfANamesake() {
     const same = { title: 'Title tmdb-movie-5' };
-    const p = load({ items: [card('tmdb-movie-6', same), card('movie-100', { ...same, tmdb_ref: 'tmdb-movie-6' }),
-      card('movie-101', { title: 'Renamed', tmdb_ref: 'tmdb-movie-5' }), card('rec-9', { ...same, tmdb_ref: 'tmdb-movie-6' })] });
+    const p = load();
     await settle();
+    const shelf = p.doc.querySelector('[data-watch-leaving-row] .watch-row__scroll');
+    [card('tmdb-movie-6', same), card('movie-100', { ...same, tmdb_ref: 'tmdb-movie-6' }),
+      card('movie-101', { title: 'Renamed', tmdb_ref: 'tmdb-movie-5' }), card('rec-9', { ...same, tmdb_ref: 'tmdb-movie-6' })]
+      .forEach((item) => shelf.appendChild(p.ctx.MMWatch.browse.card(item)));
     const detail = { ref: 'rec-50', tmdb_ref: 'tmdb-movie-5', download_state: 'queued', download_pct: null,
       title: same.title, kind: 'movie', year: 2024 };
     (p.doc.listeners['mm:title-changed'] || []).forEach((fn) => fn({ detail }));
     return ['tmdb-movie-6', 'movie-100', 'movie-101', 'rec-9'].map((ref) => badgeOf(p.doc, ref));
   },
 
-  // TMDB fails: each discover row says so with Try again, which loads them in place.
-  async discoverFailed() {
-    let fail = true;
-    const p = load({ routes: { 'GET /api/watch/discover': () => (fail ? Promise.reject(apiError(502, {})) : Promise.resolve(DISCOVER)) } });
-    await settle();
-    const notes = p.doc.querySelectorAll('.watch-row__note--failed').map(text);
-    fail = false;
-    click(p.doc, p.doc.querySelector('[data-discover-retry="discover"]'));
-    await settle();
-    return {
-      notes,
-      rec: !!rec(p.doc),
-      after: rowIds(p.doc),
-      failedLeft: p.doc.querySelectorAll('.watch-row__note--failed').length,
-      cards: p.doc.querySelectorAll('[data-discover-row="trending"] .watch-card').length,
-    };
-  },
-
-  // No TMDB and no picks for a viewer: the skeleton goes and nothing takes its place.
-  async nothing() {
-    const p = load({ tmdb: false, enabled: false });
-    await settle();
-    const slot = p.doc.getElementById('watch-discover-slot');
-    return { children: slot.children.length, calls: p.calls };
-  },
-
-  // Recommendations switched off.
+  // Recommendations switched off, with and without TMDB: an admin is told, with the way to
+  // Settings; a viewer is told nothing and has no tool for picks.
   async recsOff() {
-    const viewer = load({ enabled: false });
-    const admin = load({ enabled: false, admin: true });
-    await settle();
-    const note = rec(admin.doc) && rec(admin.doc).querySelector('.watch-row__note');
+    const look = async (opts) => {
+      const p = load({ enabled: false, checkin: true, ...opts });
+      for (let i = 0; i < 4; i += 1) await settle();
+      const line = rec(p.doc) && rec(p.doc).querySelector('.rec-line__text');
+      const link = line && line.querySelector('a');
+      return { said: text(line) || '', link: link && link.getAttribute('href'),
+        tools: p.doc.querySelectorAll('.row-tool, [data-wn-taste]').length };
+    };
     return {
-      viewerRow: !!rec(viewer.doc),
-      viewerRows: rowIds(viewer.doc),
-      adminNote: text(note),
-      adminLink: note && note.querySelector('a') && note.querySelector('a').getAttribute('href'),
-      adminTools: rec(admin.doc).querySelectorAll('.row-tool').length,
+      viewer: await look({}),
+      admin: await look({ admin: true }),
+      viewerNoTmdb: await look({ tmdb: false }),
+      adminNoTmdb: await look({ admin: true, tmdb: false }),
     };
-  },
-
-  // A row scrolled while the skeleton fades out is moved to its place and stays where it was.
-  async rowsMovedIn() {
-    const append = Node.prototype.appendChild;
-    const p = load({ motion: true });
-    await settle();
-    const scroller = scrollerOf(p, 'trending');
-    let left = 300;
-    Object.defineProperty(scroller, 'scrollLeft', { get: () => left, set: (v) => { left = v; } });
-    scroller.scrollTo = (o) => { left = o.left; };
-    Node.prototype.appendChild = function (n) {
-      if (n.contains && n.contains(scroller)) left = 0;
-      return append.call(this, n);
-    };
-    const before = p.doc.querySelector('.watch-discover-layer') !== null;
-    await tick(p);
-    Node.prototype.appendChild = append;
-    return { before, after: p.doc.querySelector('.watch-discover-layer') !== null, left };
-  },
-
-  // The page is held before each of the two swaps.
-  async heldAroundTheSwaps() {
-    const p = load({ motion: true });
-    const slot = p.doc.getElementById('watch-discover-slot');
-    const held = [];
-    p.ctx.MMWatch.address.hold = (n) => held.push([n === slot, !!slot.querySelector('.watch-discover-layer'), !!slot.querySelector('.watch-discover-skel')]);
-    await settle();
-    await tick(p);
-    return held;
   },
 
   // No picks at all: what the first ones are, and for an admin the way to make them.
   async noPicks() {
     const at = async (opts) => {
       const p = load({ items: [], batches: [], ...opts });
-      await settle();
-      const note = rec(p.doc).querySelector('.watch-row__note');
-      const link = note.querySelector('a');
-      const go = note.querySelector('button');
+      for (let i = 0; i < 4; i += 1) await settle();
+      const go = rec(p.doc).querySelector('[data-no-picks] button');
       if (go) click(p.doc, go);
-      return [text(note.children[0]), link && link.getAttribute('href'), text(rec(p.doc).querySelector('.rec-line__text')),
-        go && text(go), p.checkins, note.hidden === true, note.children[0].hidden === true];
+      return [noPicksNote(p), text(rec(p.doc).querySelector('.rec-line__text')), go && text(go), p.checkins];
     };
     return { viewer: await at({}), admin: await at({ admin: true }), noKey: await at({ admin: true, mine: MINE.noKey }),
       checkin: await at({ checkin: true }) };
   },
 
-  // Someone mediaman does not know yet: the invitation stands in the empty slot, or as the last
-  // card where there are picks; someone whose picture moved gets the strip under the line.
+  // Someone mediaman does not know yet: with no picks the invitation stands over the titles, with
+  // picks a strip does; someone whose picture moved gets the strip too.
   async invite() {
     const send = (doc, name, detail) => (doc.listeners[name] || []).forEach((fn) => fn({ detail }));
     const empty = load({ items: [], batches: [], invite: { state: 'unknown' }, checkin: true });
     await settle();
     const ci = rec(empty.doc);
     const button = ci.querySelector('[data-taste-checkin]');
-    const words = [text(ci.querySelector('.watch-row__title')), text(ci.querySelector('.rec-ci__title')), text(ci.querySelector('.rec-ci__text')),
+    const words = [text(ci.querySelector('.rec-ci__title')), text(ci.querySelector('.rec-ci__text')),
       text(button), text(ci.querySelector('[data-taste-later]'))];
     click(empty.doc, button);
     const withPicks = load({ invite: { state: 'unknown' }, checkin: true });
@@ -710,7 +747,7 @@ const scenarios = {
     const card = rec(withPicks.doc).querySelectorAll('.rec-ci-card').length;
     const learning = rec(withPicks.doc).querySelector('.rec-strip');
     const learningSays = learning && [text(learning.querySelector('.rec-strip__words')), text(learning.querySelector('.rec-strip__go')),
-      learning.querySelector('.rec-strip__x').getAttribute('aria-label'), learning.previousElementSibling.className];
+      learning.querySelector('.rec-strip__x').getAttribute('aria-label'), learning.parentNode.className];
     const moved = load({ invite: { state: 'moved' }, checkin: true });
     await settle();
     const strip = rec(moved.doc).querySelectorAll('.rec-strip').length;
@@ -720,17 +757,18 @@ const scenarios = {
     const nothing = load({ items: [], batches: [], checkin: true });
     await settle();
     return {
-      invitation: ci.classList.contains('rec-ci'),
+      invitation: !!ci.querySelector('.rec-ci'),
       opened: empty.checkins,
       words, card, strip, learningSays,
       stripAfterSeen: rec(moved.doc).querySelectorAll('.rec-strip').length,
-      withoutTaste: rec(noTaste.doc).classList.contains('rec-ci'),
-      withoutInvite: rec(nothing.doc).classList.contains('rec-ci'),
+      withoutTaste: !!rec(noTaste.doc).querySelector('.rec-ci'),
+      withoutInvite: !!rec(nothing.doc).querySelector('.rec-ci'),
     };
   },
 
-  // Not now on the invitation: kept on the server, then the invitation goes and the focus moves
-  // on to the next row's heading; one the server refused stays, and says so.
+  // Not now on the invitation: kept on the server, then the invitation goes, the focus moves on to
+  // the chosen filter and the titles' place says there are no picks; one the server refused stays,
+  // and says so.
   async inviteLater() {
     const at = async (answer) => {
       const p = load({ items: [], batches: [], invite: { state: 'unknown' }, checkin: true,
@@ -749,6 +787,7 @@ const scenarios = {
         focus: active === p.doc.body ? 'body' : active.getAttribute('data-row-open') || active.id || active.className,
         toasts: p.toasts.map((t) => t.opts && t.opts.variant),
         opened: p.checkins.length,
+        note: noPicksNote(p),
       };
     };
     return { ok: await at(() => Promise.resolve({ state: null, auto_open: false })), refused: await at(() => Promise.reject(apiError(500, {}))) };
@@ -800,17 +839,18 @@ const scenarios = {
       const before = asks;
       send(p.doc, 'mm:taste-changed', { answered: true, picks: true });
       await settle();
-      const making = rec(p.doc);
-      const out = { invitation: p.doc.querySelectorAll('.rec-ci').length, making: making.classList.contains('rec-making'),
-        says: text(making.querySelector('.rec-making__line')), skeletons: making.querySelectorAll('.watch-card--skel').length, waits: [] };
+      const out = { invitation: p.doc.querySelectorAll('.rec-ci').length, working: !!rec(p.doc).querySelector('.rec-line .ai-label'),
+        says: text(rec(p.doc).querySelector('.rec-line__text')), waits: [] };
       for (let i = 0; i < 40 && p.timers.length; i += 1) {
         const due = p.timers.splice(0);
         due.forEach((t) => out.waits.push(t.ms));
         due.forEach((t) => t.fn());
         await settle();
       }
+      for (let i = 0; i < 4; i += 1) await settle();
       out.asked = asks - before;
-      out.after = rec(p.doc).classList.contains('rec-making') ? 'making' : rec(p.doc).querySelectorAll('.watch-card').length + ' cards';
+      out.still = !!rec(p.doc).querySelector('.rec-line .ai-label');
+      out.after = rec(p.doc).querySelectorAll('.watch-card').length;
       return out;
     };
     return { comes: await at(3), never: await at(Infinity) };
@@ -827,14 +867,13 @@ const scenarios = {
     send(p.doc, 'mm:taste-changed', { answered: true, picks: false, held });
     await settle();
     send(p.doc, 'mm:taste-seen', { state: null });
-    await settle();
-    const row = rec(p.doc);
-    const out = { invitation: p.doc.querySelectorAll('.rec-ci').length, says: text(row.querySelector('.watch-row__note')),
-      offers: row.querySelectorAll('[data-taste-checkin]').map(text) };
+    for (let i = 0; i < 4; i += 1) await settle();
+    const out = { invitation: p.doc.querySelectorAll('.rec-ci').length, says: noPicksNote(p),
+      offers: rec(p.doc).querySelectorAll('[data-taste-checkin]').map(text) };
     const visit = async (h) => {
       const v = load({ items: [], batches: [], invite: { state: 'held', held: h }, checkin: true });
-      await settle();
-      return [v.doc.querySelectorAll('.rec-ci, .rec-strip').length, text(rec(v.doc).querySelector('.watch-row__note'))];
+      for (let i = 0; i < 4; i += 1) await settle();
+      return [v.doc.querySelectorAll('.rec-ci, .rec-strip').length, noPicksNote(v)];
     };
     out.today = await visit({ reason: 'wait', until: day(0, 23, 59) });
     out.tomorrow = await visit(held);
@@ -854,13 +893,13 @@ const scenarios = {
           asks += 1;
           return Promise.resolve(asks > 1 ? recommended({ items: [pick('pick-1')] }) : recommended({ items: [], batches: [] }));
         } } });
-      await settle();
-      const row = rec(p.doc);
-      const out = { posts: p.calls.filter((c) => c.startsWith('POST')), making: row.classList.contains('rec-making'),
-        invitation: p.doc.querySelectorAll('.rec-ci, .rec-strip').length, offers: row.querySelectorAll('[data-taste-checkin]').length,
-        says: text(row.querySelector('.watch-row__note')) };
+      for (let i = 0; i < 4; i += 1) await settle();
+      const out = { posts: p.calls.filter((c) => c.startsWith('POST')),
+        making: text(rec(p.doc).querySelector('.rec-line__text')),
+        invitation: p.doc.querySelectorAll('.rec-ci, .rec-strip').length, offers: rec(p.doc).querySelectorAll('[data-taste-checkin]').length,
+        says: noPicksNote(p) };
       p.timers.splice(0).forEach((t) => t.fn());
-      await settle();
+      for (let i = 0; i < 4; i += 1) await settle();
       out.after = rec(p.doc).querySelectorAll('.watch-card').length;
       return out;
     };
@@ -896,7 +935,7 @@ const scenarios = {
     const scroller = scrollerOf(p, 'recommended');
     await scroll(scroller, 0);
     return { refs: refsOf(scroller), picks: scroller.querySelectorAll('.watch-card__link').map((a) => a.getAttribute('data-pick-ref')),
-      marked: scroller.querySelectorAll('.watch-card__ai').map(text), line: lineOf(p), chip: text(rec(p.doc).querySelector('.ai-label')),
+      marked: scroller.querySelectorAll('.wn-why--ai .wn-why__long').map(text), line: lineOf(p),
       updated: (p.doc.listeners['mm:title-changed'].forEach((fn) => fn({ detail: { ref: 'x', title: 'Title pick-2', kind: 'movie', year: 2024, download_state: 'queued' } })), badgeOf(p.doc, 'pick-2')) };
   },
 
@@ -915,8 +954,8 @@ const scenarios = {
       s.p = p;
       s.look = () => {
         const line = rec(p.doc).querySelector('.rec-line');
-        const b = line.querySelector('[data-own-refresh]');
-        return { text: text(line.querySelector('.rec-line__text')), flagged: line.classList.contains('is-taste'), reel: !!line.querySelector('.making-reel'),
+        const b = rec(p.doc).querySelector('[data-own-refresh]');
+        return { text: text(line.querySelector('.rec-line__text')), flagged: line.classList.contains('is-taste'), reel: !!rec(p.doc).querySelector('.making-reel'),
           refresh: b && { off: b.getAttribute('aria-disabled') === 'true', label: b.getAttribute('aria-label'), title: b.getAttribute('title'), words: text(b) } };
       };
       s.refs = () => rec(p.doc).querySelectorAll('[data-title-ref]').map((a) => a.getAttribute('data-title-ref'));
@@ -1015,9 +1054,9 @@ const scenarios = {
     const at = async (mine, opts = {}) => {
       const p = load({ mine, checkin: true, ...opts });
       await settle();
-      const taste = rec(p.doc).querySelector('.rec-line__taste');
+      const taste = rec(p.doc).querySelector('.wn__taste');
       click(p.doc, taste);
-      return { words: text(taste), checkins: p.checkins, icon: taste.querySelector('.rec-line__taste-ico use').getAttribute('href') };
+      return { words: text(taste), checkins: p.checkins, icon: taste.querySelector('.wn__taste-ico use').getAttribute('href') };
     };
     return {
       ready: await at(MINE.ready),
@@ -1040,8 +1079,6 @@ const scenarios = {
       if (button) click(p.doc, button);
       return { ...lineOf(p), toasts: p.toasts.map((t) => t.message), posts: p.calls.filter((c) => /^POST/.test(c)).length };
     };
-    const off = load({ enabled: false, admin: true });
-    await settle();
     return {
       wait: await at(MINE.wait, { items: OWN_ITEMS }),
       limit: await at({ ...MINE.wait, reason: 'daily_limit', next_available_at: new Date(Date.now() + 5 * HOUR - 60000).toISOString() }),
@@ -1053,7 +1090,6 @@ const scenarios = {
       noTmdbViewer: await at(MINE.noKey, { tmdb: false }),
       refused: await at({ ...MINE.noKey, reason: 'unavailable' }),
       paused: await at({ ...MINE.noKey, reason: 'paused', resumes: '1 January' }),
-      off: !!rec(off.doc).querySelector('.rec-line'),
     };
   },
 
@@ -1096,11 +1132,11 @@ const scenarios = {
       const said = line.querySelector('.rec-line__text');
       const told = []; // what a polite region says as its words change
       const look = () => ({ shown: text(line.querySelectorAll('.making__words').pop()), status: said.textContent, heard: !said.classList.contains('sr-only'),
-        live: said.getAttribute('aria-live'), role: said.getAttribute('role'), reel: !!line.querySelector('.making-reel'),
+        live: said.getAttribute('aria-live'), role: said.getAttribute('role'), reel: !!rec(p.doc).querySelector('.making-reel'),
         twinkles: line.classList.contains('is-making') });
       const listen = () => { if (said.getAttribute('aria-live') !== 'off' && told[told.length - 1] !== said.textContent) told.push(said.textContent); };
       const before = look();
-      click(p.doc, line.querySelector('[data-own-refresh]'));
+      click(p.doc, rec(p.doc).querySelector('[data-own-refresh]'));
       await settle();
       const busy = look();
       listen();
@@ -1138,31 +1174,32 @@ const scenarios = {
     await settle();
     const line = rec(p.doc).querySelector('.rec-line');
     const shown = () => text(line.querySelectorAll('.making__words').pop());
-    click(p.doc, line.querySelector('[data-own-refresh]'));
+    click(p.doc, rec(p.doc).querySelector('[data-own-refresh]'));
     await settle();
     await tick(p);
     const first = shown();
-    click(p.doc, line.querySelector('[data-own-refresh]'));
+    click(p.doc, rec(p.doc).querySelector('[data-own-refresh]'));
     const busy = { shown: shown(), heard: !line.querySelector('.rec-line__text').classList.contains('sr-only') };
     await settle();
     return { first, busy, second: shown(), heard: !line.querySelector('.rec-line__text').classList.contains('sr-only') };
   },
 
-  // It made none: the row stays as it was, says so, and can be tried again.
+  // It made none: the picks stay as they were, and it says so and can be tried again.
   async ownRefreshFailed() {
     const p = load({ mine: MINE.ready, routes: {
       'POST /api/watch/picks/refresh': () => Promise.resolve({ ok: true, status: 'started' }),
       'GET /api/watch/picks/refresh': () => Promise.resolve({ ok: true, status: 'failed' }),
     } });
     await settle();
-    const scroller = rec(p.doc).querySelector('.watch-row__scroll');
+    for (let i = 0; i < 4; i += 1) await settle();
+    const first = scrollerOf(p, 'recommended').querySelector('.watch-card');
     click(p.doc, rec(p.doc).querySelector('[data-own-refresh]'));
     await settle();
     await tick(p);
     const failed = { ...lineOf(p), variant: p.toasts[0].opts.variant };
     click(p.doc, rec(p.doc).querySelector('[data-own-refresh]'));
     await settle();
-    return { failed, sameCards: rec(p.doc).querySelector('.watch-row__scroll') === scroller, again: lineOf(p) };
+    return { failed, sameCards: !!first && scrollerOf(p, 'recommended').querySelector('.watch-card') === first, again: lineOf(p) };
   },
 
   async ownRefreshOff() {
@@ -1363,8 +1400,8 @@ const scenarios = {
       'GET /api/watch/discover': () => Promise.reject(apiError(401, {})),
       'GET /api/watch/recommended': () => Promise.reject(apiError(401, {})),
     } });
-    await settle();
-    return { href: p.ctx.location.href, failed: p.doc.querySelectorAll('.watch-row__note--failed').length };
+    for (let i = 0; i < 4; i += 1) await settle();
+    return { href: p.ctx.location.href, failed: p.doc.querySelectorAll('.grid-fail').length };
   },
 
   // Seventeen choices on a 390x844 phone, the trigger low on the screen: the menu stays on the
@@ -1445,21 +1482,64 @@ const scenarios = {
       third: [third.getAttribute('data-mark'), !!third.querySelector('.watch-badge--watched'), !!third.querySelector('.card-tool--eye'), !!third.querySelector('[data-watch-keep]')] };
   },
 
-  // A row whose rest the server has goes on from there as a grid too, in the grid's pages and orders.
+  // New in the library's row asks for what it goes on with as the home's own.
+  async newRow() {
+    const p = loadPages(drawn(1), { 2: { items: movies(2), next_page: null } });
+    await settle();
+    await scroll(scrollerOf(p, 'library'), 0);
+    return p.calls.filter((c) => /library/.test(c));
+  },
+
+  // New in the library's grid starts from its own first page, not from the row's cards, as the row
+  // leaves some titles out; its later pages and orders hold everything too.
   async libraryGrids() {
-    const out = {};
-    for (const id of ['recent']) {
-      const p = load({ grids: { [id]: 'Row' }, routes: { [`GET /api/watch/library/${id}/row?after=k&limit=60`]: () => Promise.resolve({ items: [], next: null, total: 9 }),
-        [`GET /api/watch/library/${id}/row?after=&limit=60&sort=az`]: () => Promise.resolve({ items: [], next: 'z', total: 9 }) } });
+    const at = 'GET /api/watch/library/recent/row?after=';
+    const p = load({ grids: { recent: 'Row' }, library: { kind: 'recent', next: 'p2', films: drawn(1, 2) }, routes: {
+      [at + '&limit=60']: () => Promise.resolve({ items: movies(1, 2, 3), next: 'k', total: 3 }),
+      [at + 'k&limit=60']: () => Promise.resolve({ items: [], next: null, total: 9 }),
+      [at + '&limit=60&sort=az']: () => Promise.resolve({ items: [], next: 'z', total: 9 }) } });
+    await settle();
+    let made = null;
+    p.ctx.MMWatch.grid.open = (o) => { made = o; };
+    p.doc.body.appendChild(build(p.doc, ['div', {}, ['div', { class: 'watch-all__body' }], ['a', { href: '/?all=recent', 'data-row-open': 'recent' }, 'Row']]));
+    p.doc.querySelector('.watch-all__body').toggleAttribute = () => {};
+    click(p.doc, p.doc.querySelector('a[data-row-open="recent"]'));
+    const start = [made.cards.length, made.next];
+    const first = (await made.fetchPage('')).cards.map((c) => c.querySelector('[data-title-ref]').getAttribute('data-title-ref'));
+    return { start, first, later: (await made.fetchPage('k')).total, az: (await made.sort.choose('az')).next };
+  },
+
+  // The first page read as See all is about to be pressed is what the grid opens with, unless it
+  // has not come or a title changed since.
+  async libraryGridAhead() {
+    const at = 'GET /api/watch/library/recent/row?after=';
+    async function press(before) {
+      let answer = null;
+      const p = load({ grids: { recent: 'Row' }, library: { kind: 'recent', next: 'p2', total: 9, films: drawn(1) }, routes: {
+        [at + '&limit=60']: () => new Promise((go) => { answer = () => go({ items: movies(1, 2), next: 'k', total: 9 }); }),
+        [at + 'k&limit=60']: () => Promise.resolve({ items: movies(3), next: null, total: 9 }) } });
       await settle();
       let made = null;
       p.ctx.MMWatch.grid.open = (o) => { made = o; };
-      p.doc.body.appendChild(build(p.doc, ['div', {}, ['div', { class: 'watch-all__body' }], ['a', { href: '/?all=' + id, 'data-row-open': id }, 'Row']]));
+      p.doc.body.appendChild(build(p.doc, ['div', {}, ['div', { class: 'watch-all__body' }], ['a', { href: '/?all=recent', 'data-row-open': 'recent' }, 'Row']]));
       p.doc.querySelector('.watch-all__body').toggleAttribute = () => {};
-      click(p.doc, p.doc.querySelector('[data-row-open="' + id + '"]'));
-      out[id] = made.fetchPage ? [(await made.fetchPage('k')).total, (await made.sort.choose('az')).next] : null;
+      const see = p.doc.querySelector('a[data-row-open="recent"]');
+      const early = p.calls.filter((c) => /library/.test(c)).length;
+      fire(p.doc, see, 'pointerover');
+      fire(p.doc, see, 'pointerdown');
+      await before(p, () => answer && answer());
+      await settle();
+      click(p.doc, see);
+      const refs = made.cards.map((c) => c.querySelector('[data-title-ref]').getAttribute('data-title-ref'));
+      const reads = p.calls.filter((c) => /library/.test(c)).length;
+      const later = made.next ? (await made.fetchPage(made.next)).cards.length : 0;
+      return { early, reads, refs, next: made.next, total: made.total, later };
     }
-    return out;
+    return {
+      inHand: await press((p, come) => come()),
+      notCome: await press(() => {}),
+      changed: await press((p, come) => { come(); (p.doc.listeners['mm:title-changed'] || []).forEach((fn) => fn({ detail: { ref: 'movie-2' } })); }),
+    };
   },
 
   // Three picks, two new: the spotlight leads the top row, the rest follow by how well they fit,
@@ -1473,8 +1553,9 @@ const scenarios = {
       pick('pick-4'),
     ];
     const p = load({ grids: { recommended: 'Recommended for you' }, checkin: true,
-      routes: { 'GET /api/watch/recommended': () => Promise.resolve({ ...recommended({ items }), spotlight: 'pick-2' }) } });
-    await settle();
+      routes: { 'GET /api/watch/recommended': () => Promise.resolve({ ...recommended({ items }), spotlight: 'pick-2' }),
+        'GET /api/watch/recommended?flat=1': () => Promise.resolve(recommended({ items })) } });
+    for (let i = 0; i < 4; i += 1) await settle();
     const row = refsOf(scrollerOf(p, 'recommended'));
     const fresh = scrollerOf(p, 'recommended').querySelectorAll('.watch-card').map((c) => text(c.querySelector('.rec-new') || { textContent: '' }));
     let made = null;
@@ -1482,6 +1563,7 @@ const scenarios = {
     p.doc.body.appendChild(build(p.doc, ['div', {}, ['div', { class: 'watch-all__body' }], ['a', { href: '/?all=recommended', 'data-row-open': 'recommended' }, 'Row']]));
     click(p.doc, p.doc.querySelector('[data-row-open="recommended"][href]'));
     await settle();
+    const held = (await made.fetchPage('first')).cards;
     const top = made.lead.querySelector('.rec-top');
     const intro = made.lead.querySelector('.rec-intro');
     const taste = intro && intro.querySelector('button');
@@ -1491,7 +1573,7 @@ const scenarios = {
       introOpens: p.checkins,
       visits: p.asked.filter((c) => /recommended\?visit=1$/.test(c)).length,
       row, fresh,
-      grid: made.cards.filter((c) => c.querySelector).map((c) => c.querySelector('[data-pick-ref]')).filter(Boolean).map((l) => l.getAttribute('data-pick-ref')),
+      grid: held.map((c) => c.querySelector('[data-pick-ref]')).filter(Boolean).map((l) => l.getAttribute('data-pick-ref')),
       top: top.querySelectorAll('.rec-top__card [data-pick-ref]').map((l) => l.getAttribute('data-pick-ref')),
       ranks: top.querySelectorAll('.rec-rank').map((r) => text(r)),
       first: top.querySelectorAll('.rec-rank--top').length,
@@ -1516,7 +1598,7 @@ const scenarios = {
       const go = build(p.doc, ['div', { class: 'grid-empty' }, ['button', { 'data-taste-checkin': '' }, made.empty.checkin || '']]);
       p.doc.body.appendChild(go);
       if (made.empty.checkin) click(p.doc, go.querySelector('button'));
-      return [made.empty.title, made.empty.text, made.empty.checkin || null, p.checkins.map((o) => o.from)];
+      return [made.empty.title, made.empty.text, made.empty.checkin || null, p.checkins];
     };
     return {
       noTaste: await at({ mine: MINE.noKey }),
@@ -1533,7 +1615,7 @@ const scenarios = {
       card('tmdb-movie-2', { mark_kind: null, mark_key: null, watched: false }),
       card('tmdb-movie-4', { tmdb_ref: 'tmdb-movie-4', level: -2, mark_kind: null, mark_key: null, watched: true }),
       card('tmdb-movie-3', { mark_kind: 'movie', mark_key: '1/../x', tmdb_ref: 'tmdb-movie-3/x', watched: true })] }] }) } });
-    await settle();
+    await choose(p, 'trending');
     return scrollerOf(p, 'trending').querySelectorAll('.watch-card').map((c) => [c.getAttribute('data-mark'), !!c.querySelector('.watch-badge--watched'),
       c.querySelectorAll('.card-tool').map((b) => b.getAttribute('aria-label')), c.getAttribute('data-level'), !!c.querySelector('.watch-card__link .card-tool')]);
   },
@@ -1557,19 +1639,20 @@ const scenarios = {
     const p = load({ routes: {
       'GET /api/watch/recommended': () => Promise.resolve(recommended({ items: [pick('rec-1', { tmdb_ref: 'tmdb-tv-5' }), pick('pick-2', { ref: 'movie-11', in_library: true, mark_kind: 'movie', mark_key: '11', tmdb_ref: 'tmdb-movie-6' })] })),
       'GET /api/watch/discover': () => Promise.resolve({ rows: [{ id: 'trending', items: [card('tmdb-movie-2')] }] }) } });
-    await settle();
+    for (let i = 0; i < 4; i += 1) await settle();
     const look = (c) => [c.getAttribute('data-mark'), c.querySelectorAll('.card-tool').map((b) => b.getAttribute('aria-label')), c.querySelector('.watch-card__sub').children.map((n) => n.className)];
-    return [...rec(p.doc).querySelectorAll('.watch-card'), scrollerOf(p, 'trending').querySelector('.watch-card')].map(look);
+    const picks = scrollerOf(p, 'recommended').querySelectorAll('.watch-card').map(look);
+    await choose(p, 'trending');
+    return [...picks, look(scrollerOf(p, 'trending').querySelector('.watch-card'))];
   },
 
-  // What critics scored each title, over its poster before its name; nothing where none is known.
-  // A long title on a poster: each word in a box of its own, so a line breaks only between words.
+  // A long title under a poster: each word in a box of its own, so a line breaks only between words.
   async titleWords() {
     const items = [card('tmdb-movie-1', { title: 'Supercalifragilistic  Nights ' })];
     const discover = { ...DISCOVER, rows: [{ id: 'trending', title: 'Trending this week', items }] };
     const p = load({ routes: { 'GET /api/watch/discover': () => Promise.resolve(discover) } });
-    await settle();
-    const title = p.doc.querySelector('[data-discover-row="trending"] .watch-card__title');
+    await choose(p, 'trending');
+    const title = scrollerOf(p, 'trending').querySelector('.watch-card__title');
     return { words: title.children.map((w) => [w.className, w.textContent]), text: title.textContent };
   },
   async scores() {
@@ -1581,11 +1664,14 @@ const scenarios = {
     ];
     const discover = { ...DISCOVER, rows: [{ id: 'trending', title: 'Trending this week', items }] };
     const p = load({ routes: { 'GET /api/watch/discover': () => Promise.resolve(discover) } });
-    await settle();
-    return p.doc.querySelectorAll('[data-discover-row="trending"] .watch-card__poster').map((poster) => {
-      const scores = poster.querySelector('.watch-card__scores');
-      return scores && {
-        before: scores.nextSibling.className,
+    await choose(p, 'trending');
+    // What stands under each poster, in order, and what each score says; null where none is known.
+    return scrollerOf(p, 'trending').querySelectorAll('.watch-card').map((card) => {
+      const scores = card.querySelector('.watch-card__scores');
+      if (!scores) return card.classList.contains('has-scores') ? 'marked' : null;
+      return {
+        under: Array.from(card.querySelector('.watch-card__link').children).map((n) => n.className),
+        marked: card.classList.contains('has-scores'),
         each: scores.querySelectorAll('.watch-score').map((s) => [s.className, s.querySelector('use').getAttribute('href'), text(s)]),
       };
     });

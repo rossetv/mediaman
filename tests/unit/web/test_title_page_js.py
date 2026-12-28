@@ -71,14 +71,14 @@ def test_an_admin_s_card_stands_beside_the_text_and_leaves_no_room_where_there_i
 
 def test_an_admin_s_facts_are_drawn_on_the_open_season_and_sheet_as_they_come() -> None:
     assert _run("adminFacts") == {
-        # The season's row of presses has its place before the facts say what it offers.
-        "before": True,
-        "come": ["Keep", "Delete"],
-        "kept": ["Kept"],
+        # No "..." until the facts say there is something under it.
+        "before": False,
+        "come": True,
+        "kept": "Kept for 30 days",
         "sheet": "1 of 2 seasons kept",
         "focus": True,
-        # The same row, still open.
-        "stayed": "true",
+        # The same season button, drawn over in place.
+        "stayed": True,
     }
 
 

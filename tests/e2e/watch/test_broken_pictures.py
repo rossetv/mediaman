@@ -112,7 +112,7 @@ def test_a_check_in_poster_that_loads_keeps_its_title_out_of_sight(
         capture.close(page)
 
 
-def test_a_search_suggestion_with_no_poster_to_load_shows_none(
+def test_a_search_result_with_no_poster_to_load_shows_none(
     browser: Any, watch_state: WatchApp
 ) -> None:
     page = _page(browser, watch_state, "amy", "1280")
@@ -122,9 +122,15 @@ def test_a_search_suggestion_with_no_poster_to_load_shows_none(
         page.focus("#watch-search")
         capture.settle(page)
         page.fill("#watch-search", "la")
-        picture = page.locator(".watch-mini > img").first
-        expect(picture).to_have_attribute("data-broken", "")
-        expect(picture).to_be_hidden()
+        best = page.locator(".results-top")
+        listed = page.locator(".results-body .watch-card__poster").first
+        for picture in (
+            best.locator(".results-top__art img"),
+            best.locator(".results-top__tint"),
+            listed.locator("img"),
+        ):
+            expect(picture).to_have_attribute("data-broken", "")
+            expect(picture).to_be_hidden()
     finally:
         capture.close(page)
 
@@ -152,5 +158,20 @@ def test_a_copy_on_its_way_shows_no_picture_that_did_not_load(
             picture = page.locator(f".lp-onway-view {part}")
             expect(picture).to_have_attribute("data-broken", "")
             expect(picture).to_be_hidden()
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["home"], indirect=True)
+def test_a_download_row_with_no_poster_to_load_shows_none(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _page(browser, watch_state, "amy", "1280")
+    try:
+        _no_pictures(page)
+        page.goto(f"{watch_state.url}/?q=ow")
+        picture = page.locator(".results-downloads .results-dl .watch-mini img").first
+        expect(picture).to_have_attribute("data-broken", "")
+        expect(picture).to_be_hidden()
     finally:
         capture.close(page)

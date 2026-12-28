@@ -1,31 +1,4 @@
-/* Watch page: the Discover rows and the row badges. */
-
-/* The Discover rows sit in the row stack as if they were its own children.
-   While they replace their skeleton, both share one grid cell, each laid out
-   as the row stack would lay it out, so nothing below moves. */
-.watch-discover { display: contents; }
-.watch-discover-layer > .watch-discover,
-.watch-discover-layer > .watch-discover-skel { display: flex; flex-direction: column; gap: 30px; }
-@media (max-width: 599.98px) {
-  .watch-discover-layer > .watch-discover,
-  .watch-discover-layer > .watch-discover-skel { gap: 22px; }
-}
-
-/* The Discover skeleton keeps the real rows' line boxes: a row title is one
-   line of the heading's type, a card's sub-line one line of its 12px text. */
-.watch-discover-skel .watch-row__title-skel { font-size: calc(19rem / 17); line-height: 1.1; height: 1lh; }
-.watch-discover-skel .watch-card--skel .skel--line { font-size: calc(12rem / 17); margin-block: calc((1lh - 10px) / 2); }
-/* Recommended's heading stands over the line of what its picks are. */
-.watch-discover-skel .watch-row--skel-tools .watch-row__title-skel { margin-bottom: calc(12px + var(--rec-line-h)); }
-/* Picks switched off, for an admin: the row is a heading over a 44px note
-   (on a phone, a line over its 44px link). A flex column, so no margins collapse. */
-.watch-row--skel-note { display: flex; flex-direction: column; align-items: flex-start; }
-.watch-row__note-skel { width: 260px; max-width: calc(100% - 2 * var(--pad)); margin: 16px var(--pad); }
-@media (max-width: 599.98px) {
-  .watch-discover-skel .watch-row__title-skel { font-size: 1rem; }
-  .watch-row__note-skel { margin-block: 28px 28.5px; }
-  .watch-discover-skel .watch-row--skel-tools .watch-row__title-skel { margin-bottom: calc(10px + var(--rec-line-h)); }
-}
+/* Watch page: the rows' headings, the row badges and what AI picks brings. */
 
 /* A row's heading. */
 .watch-row__head {
@@ -38,6 +11,27 @@
   margin-bottom: 12px;
 }
 .watch-row__head > .watch-row__title { padding: 0; margin: 0; min-width: 0; }
+
+/* The whole library, by kind, at the right end of New in the library's heading. */
+.lib-links { display: flex; align-items: center; gap: 6px; margin-left: auto; flex: none; }
+.lib-link {
+  position: relative; display: inline-flex; align-items: baseline; gap: 6px; padding: 7px 13px; white-space: nowrap;
+  border-radius: var(--r-pill); background: var(--rgba-overlay-sm); color: var(--t1);
+  font-size: calc(13rem / 17); font-weight: 500;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+.lib-link[hidden] { display: none; }
+.lib-link > small { color: var(--t3); font-size: calc(12rem / 17); font-variant-numeric: tabular-nums; }
+.lib-link::after { content: ""; position: absolute; inset: -6px -2px; }
+@media (hover: hover) { .lib-link:hover { background: var(--s3); } }
+.lib-link:active { background: var(--s4); }
+.lib-link:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
+/* The links take a line of their own under the title, sliding from edge to edge. */
+@media (max-width: 699.98px) {
+  .watch-row__head--lib { flex-wrap: wrap; }
+  .lib-links { order: 3; flex: 0 0 calc(100% + 2 * var(--pad)); margin: 0 calc(-1 * var(--pad)); padding: 4px var(--pad); overflow-x: auto; scrollbar-width: none; }
+  .lib-link { padding: 10px 14px; }
+}
 
 /* The way into a row's grid: its heading. See all keeps room for the chip it takes
    under the pointer, on focus, and once the row was scrolled far; until then its
@@ -171,47 +165,6 @@
   .row-tool__face[data-narrow]::after { content: attr(data-narrow); }
 }
 
-/* Under Recommended's heading: what the picks are, and the person's own Refresh. Two lines of
-   text fit its height, so no state of it moves the row. */
-.watch-page { --rec-line-h: 38px; }
-.watch-row__head:has(+ .rec-line) { margin-bottom: 0; }
-.rec-line { display: flex; align-items: center; gap: 10px; min-height: var(--rec-line-h); padding: 0 var(--pad); margin-bottom: 12px; }
-.rec-line__text { min-width: 0; flex: 0 1 auto; font-size: calc(13rem / 17); line-height: 1.3; color: var(--t2); }
-.rec-line > .row-tool { flex: none; margin-left: auto; }
-/* The way to What you like: quiet as See all is, at the line's end. */
-.rec-line__taste { order: 2; position: relative; flex: none; display: inline-flex; align-items: center; gap: 4px; margin-left: auto; padding: 4px 10px; border-radius: var(--r-pill); font-size: calc(13rem / 17); line-height: calc(18rem / 17); font-weight: 500; letter-spacing: -.01em; color: var(--t3); white-space: nowrap; transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out); }
-.rec-line__taste::after { content: ""; position: absolute; inset: -9px -2px; } /* 44px to tap */
-.rec-line__taste-chev { font-size: 10px; }
-.rec-line__taste-ico { display: none; }
-.rec-line__taste:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; color: var(--t1); }
-@media (hover: hover) { .rec-line__taste:hover { color: var(--t1); background: var(--rgba-overlay-md); } }
-/* Before the text, which changes its length. */
-@media (min-width: 700px) {
-  .rec-line > .row-tool { margin-left: 0; }
-  .rec-line__text { order: 1; }
-}
-/* Below 700px Refresh is 44px tall: a gap keeps it off the heading over it. */
-@media (max-width: 699.98px) {
-  .watch-page { --rec-line-h: 60px; }
-  .rec-line { padding-top: 8px; }
-  /* With the way to What you like there is room for the chip's sparkle alone, which still says
-     AI picks to a screen reader, and beside Refresh for the way's icon alone, a tool as Refresh
-     is: the text keeps to three lines. */
-  .rec-line:has(> .rec-line__taste) > .ai-label { font-size: 0; gap: 0; padding: 5px 7px; }
-  .rec-line > .row-tool ~ .rec-line__taste { width: 44px; height: 44px; margin-left: 0; padding: 0; justify-content: center; background: var(--rgba-overlay-sm); color: var(--t2); }
-  .rec-line > .row-tool ~ .rec-line__taste::after { content: none; }
-  .rec-line > .row-tool ~ .rec-line__taste .rec-line__taste-ico { display: inline-block; font-size: calc(15rem / 17); }
-  .rec-line > .row-tool ~ .rec-line__taste .rec-line__taste-chev { display: none; }
-  .rec-line > .row-tool ~ .rec-line__taste .rec-line__taste-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-}
-@media (max-width: 599.98px) { .rec-line { gap: 8px; margin-bottom: 10px; } }
-/* On the narrowest phones it is three lines of text. */
-@media (max-width: 359.98px) {
-  .watch-page { --rec-line-h: 56px; }
-  .rec-line { gap: 6px; }
-  .rec-line > .ai-label { gap: 4px; padding-inline: 5px 6px; }
-  .rec-line__text { font-size: calc(12rem / 17); }
-}
 /* A pick's caption. */
 .watch-card__cap { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
 .watch-card__cap > .watch-card__sub { flex: 1; min-width: 0; }
@@ -241,20 +194,9 @@
   font-size: calc(14rem / 17);
   color: var(--t3);
 }
-/* A row that did not load keeps a row's height, so the rows below stay put. */
-.watch-row__note--failed {
-  min-height: calc(var(--watch-card-w) * 3 / 2 + 6px + 18px);
-  justify-content: center;
-  margin-inline: var(--pad);
-  padding: 0 16px;
-  border: 1px dashed var(--hair-strong);
-  border-radius: var(--r-md);
-  color: var(--t2);
-}
 /* On a phone the line sits over its action, at the same height whatever the width. */
 @media (max-width: 599.98px) {
   .watch-row__note { flex-direction: column; align-items: flex-start; justify-content: center; gap: 4px; }
-  .watch-row__note--failed { align-items: center; }
 }
 .watch-row__retry,
 .watch-row__link {
@@ -288,7 +230,7 @@
 
 /* Next to go: how long each has gone untouched takes the whole line; a card's tools do not show. */
 #watch-all[data-sort="next"] .card-tools { display: none; }
-#watch-all[data-sort="next"] .watch-card .watch-card__sub { padding-right: 0; }
+#watch-all[data-sort="next"] .watch-card :is(.watch-card__sub, .watch-card__scores) { padding-right: 0; }
 
 /* More of a row on its way: placeholders past its last card, each the size of a
    card; or, when they did not come, a tile with Try again. */
@@ -315,7 +257,7 @@
 @keyframes card-arriving { from { opacity: 0; } }
 
 /* A card far off the screen is not drawn until it comes near. */
-.watch-card[data-far] { content-visibility: auto; contain-intrinsic-height: calc(var(--watch-card-w) * 1.5); }
+.watch-card[data-far] { content-visibility: auto; contain-intrinsic-height: calc(var(--watch-card-w) * 1.5 + 66px); }
 
 /* New: a pick made since the person's visit before, on its poster and over the spotlight. Solid,
    as it stands on a picture: white on the CTA blue keeps 4.5:1 whatever is behind it. */
@@ -532,8 +474,12 @@
 /* In the grid's page, whose own edges are already kept. */
 .rec-top-room > .rec-top { --pad: 0px; }
 /* The row's height: its heading, a poster at 2:3, its caption and the heading after it. */
-/* --top-card-w: the width the cards will share, set by watch/browse.js while the row is on its way. */
-.rec-top-held { min-height: calc(var(--top-card-w, var(--top-w)) * 1.5 + 142px); border-radius: var(--r-lg); }
+/* --top-card-w: the width the cards share, set by watch/browse.js where the row was waited for.
+   The row has room for a two-line title from the start, so one that comes moves nothing under it. */
+.rec-top-held,
+.rec-top-room > .rec-top { min-height: calc(var(--top-card-w, var(--top-w)) * 1.5 + 204px); }
+.rec-top-held { border-radius: var(--r-lg); }
+.rec-top-room .rec-top__row { flex-grow: 1; }
 .rec-top-probe { width: var(--top-w); height: 0; visibility: hidden; }
 .rec-top-room { --top-w: clamp(150px, 41vw, 180px); }
 @media (min-width: 600px) { .rec-top-room { --top-w: clamp(178px, 17vw, 236px); } }
@@ -668,10 +614,6 @@
   .btn.rec-strip__go { margin-left: 38px; }
 }
 @media (prefers-reduced-motion: reduce) { .rec-strip { animation: none; } }
-
-/* The person's first picks being made from their answers, in the invitation's place. */
-.rec-making__line { display: flex; align-items: center; gap: 10px; min-height: var(--rec-line-h); padding: 0 var(--pad); margin: 0 0 12px; font-size: calc(14rem / 17); color: var(--t2); }
-.rec-making .watch-row__scroll { overflow: hidden; }
 
 /* Over Recommended's top picks: whose they are, how many are new, and the way to What you like.
    Always as tall, words or none yet, so the room held for the row does not change with them. */

@@ -28,25 +28,37 @@ _FOCUS = """() => {
 
 
 @pytest.mark.parametrize("viewport", ["390", "768", "1280"])
-@pytest.mark.parametrize("href", ["/show/little-hours-3015", "/movie/the-blue-hour-2019-1008"])
+# Each title's home card: its address, and the ref it carries.
+@pytest.mark.parametrize(
+    ("href", "ref"),
+    [
+        ("/show/salt-marsh-detectives-3005", "tmdb-tv-17005"),
+        ("/movie/the-blue-hour-2019-1008", "tmdb-movie-5008"),
+    ],
+)
 def test_closing_a_title_opened_from_its_address_leaves_the_focus_on_the_screen(
-    browser: Any, watch_app: WatchApp, viewport: str, href: str
+    browser: Any, watch_app: WatchApp, viewport: str, href: str, ref: str
 ) -> None:
     context = capture.new_context(
         browser, watch_app.url, viewport=viewport, token=watch_app.token("amy"), clock=False
     )
     try:
         page = context.new_page()
+        card = f'a[data-title-ref="{ref}"][href="{href}"]'
         page.goto(f"{watch_app.url}/")
-        page.wait_for_selector(f'a[data-title-ref][href="{href}"]')
+        page.wait_for_selector(card)
         # Else this would not test a card off the screen.
         assert page.evaluate(_BELOW, href) > 0
 
-        page.goto(f"{watch_app.url}{href}")
+        # The address that names the title by the card's own ref: only then is the card its card.
+        own = f"{href.rsplit('-', 1)[0]}-tmdb{ref.rsplit('-', 1)[1]}"
+        page.goto(f"{watch_app.url}{own}")
         page.wait_for_function(
             "() => !document.getElementById('ttl').hidden"
             " && document.activeElement === document.getElementById('ttl-title')"
         )
+        # The home's grid arrives by itself: without the card there is nothing to stray to.
+        page.wait_for_selector(card, state="attached")
         page.keyboard.press("Escape")
         page.wait_for_function("() => document.getElementById('ttl').hidden")
 

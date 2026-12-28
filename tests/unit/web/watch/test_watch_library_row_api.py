@@ -10,8 +10,19 @@ from fastapi.testclient import TestClient
 from mediaman.domain.auth.session_store import create_session
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
-from mediaman.web.repository.watch_progress import MarkTarget, mark_watched, unmark_watched
-from mediaman.web.routes.watch import browse_api, library_order, library_row_api, pages
+from mediaman.web.repository.watch_progress import (
+    MarkTarget,
+    mark_watched,
+    save_progress,
+    unmark_watched,
+)
+from mediaman.web.routes.watch import (
+    browse_api,
+    home_rows,
+    library_order,
+    library_row_api,
+    pages,
+)
 from tests.helpers.factories import (
     insert_admin_user,
     insert_media_item,
@@ -47,6 +58,8 @@ def _season(conn, key, show, title, kind, library=1):
 def client(app_factory, conn, templates_stub, monkeypatch):
     for module in (pages, library_row_api):
         monkeypatch.setattr(module, "now_utc", lambda: NOW)
+    # With nothing in progress the lead would take these few titles out of the row.
+    monkeypatch.setattr(home_rows, "DOCK_ADDED", 0)
     insert_settings(conn, plex_libraries='["1"]')
     for n in range(5):
         _movie(conn, f"10{n}", f"Film {n}", NOW - timedelta(days=n // 2))
@@ -94,12 +107,11 @@ def test_the_pages_of_new_in_the_library_are_the_watch_pages_row(client):
 
 
 @pytest.mark.parametrize(("kind", "name"), [("movies", "Movies"), ("tv", "TV"), ("anime", "Anime")])
-def test_a_door_on_the_watch_page_counts_its_row_and_shows_its_first_posters(client, kind, name):
+def test_a_link_on_the_watch_page_counts_its_row(client, kind, name):
     door = next(d for d in _home(client)["doors"] if d["id"] == kind)
     items = _all(client, kind, 2)
     assert door["name"] == name
     assert door["count"] == len(items) == _page(client, kind)["total"]
-    assert door["posters"] == [i["poster_url"] for i in items[:3]]
 
 
 def test_a_show_with_a_deletion_on_a_season_says_nothing_of_leaving(client, conn):
@@ -414,3 +426,44 @@ def test_films_alike_in_everything_are_each_there_once_in_every_order(client, co
     _seen(conn, "302")
     hrefs = [i["href"][-1] for i in _all(client, "movies", 1, sort=sort)]
     assert hrefs == (["1", "3", "2"] if sort == "unwatched" else ["1", "2", "3"])
+
+
+def _progress(conn, key, minutes_ago=10):
+    save_progress(
+        conn,
+        username="aoife",
+        rating_key=key,
+        media_item_id=key,
+        show_rating_key=None,
+        position_s=900,
+        duration_s=3600,
+        played_s=900,
+        now=NOW - timedelta(minutes=minutes_ago),
+    )
+
+
+def test_another_copy_of_a_film_in_up_next_is_left_out_of_new_in_the_library(client, conn):
+    conn.execute("UPDATE media_items SET tmdb_id = 11 WHERE id IN ('100', '103')")
+    conn.commit()
+    _progress(conn, "100")
+
+    later = [i["title"] for i in _all(client, "recent", 2, home=1)]
+    home = _home(client)
+    [first] = [r["items"] for r in home["rows"] if r["id"] == "recent"]
+
+    # The page's script leaves out of You asked for what this names.
+    assert home["page_data"]["up_next"] == ["movie-100", "movie-103"]
+    assert (
+        later == [i["title"] for i in first] == ["Film 1", "Film 2", "Film 4", "Lanterns", "Coast"]
+    )
+
+
+def test_every_title_in_progress_is_left_out_however_many_there_are(client, conn):
+    keys = [str(n) for n in range(200, 221)]
+    for n, key in enumerate(keys):
+        _movie(conn, key, f"Begun {key}", NOW)
+        _progress(conn, key, minutes_ago=10 + n)
+
+    titles = {i["title"] for i in _all(client, "recent", 60, home=1)}
+
+    assert not [t for t in titles if t.startswith("Begun")]

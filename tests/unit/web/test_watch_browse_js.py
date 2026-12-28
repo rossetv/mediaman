@@ -1,5 +1,5 @@
-"""The Watch page's Discover rows, Recommended row and Keep from Leaving soon, run under node
-against a fake DOM."""
+"""The home's AI picks and Trending in Watch next, its library row and Keep from Leaving soon, run
+under node against a fake DOM."""
 
 from __future__ import annotations
 
@@ -19,37 +19,54 @@ HARNESS = Path(__file__).parent / "js" / "watch_browse_harness.js"
 _run = partial(run_harness, HARNESS)
 
 
-def test_the_skeleton_gives_way_to_the_discover_rows_with_their_badges() -> None:
-    out = _run("loaded")
-    # Trending is the one discover row the home draws: the popular ones are left to search.
-    assert out["rows"] == ["recommended", "trending"]
-    assert (out["skeleton"], out["busy"], out["label"]) == (False, None, None)
+def test_trending_cards_carry_their_badges_and_drop_a_bad_ref() -> None:
+    out = _run("trendingCards")
+    assert out["refs"] == ["movie-11", "tmdb-movie-2", "tmdb-tv-3", "tmdb-movie-4", "tmdb-movie-5"]
     assert out["badges"] == ["Ready", "Waiting its turn", "Downloading 42%", None]
 
 
-def test_cards_open_by_title_ref_keep_a_link_and_drop_a_bad_ref() -> None:
-    out = _run("loaded")
-    assert out["refs"] == ["movie-11", "tmdb-movie-2", "tmdb-tv-3", "tmdb-movie-4", "tmdb-movie-5"]
+def test_cards_open_by_title_ref_keep_a_link_and_say_their_kind() -> None:
+    out = _run("trendingCards")
     assert out["hrefs"][0] == "/watch/movie/11"
     assert out["hrefs"][1] == "/movie/title-tmdb-movie-2-2024-tmdb2"
-
-
-def test_each_card_carries_its_kind_for_the_detail_to_show_while_loading() -> None:
-    kinds = dict(_run("loaded")["kinds"])
-    assert (kinds["rec-7"], kinds["tmdb-tv-3"], kinds["tmdb-movie-2"]) == ("movie", "show", "movie")
+    kinds = dict(out["kinds"])
+    assert (kinds["tmdb-tv-3"], kinds["tmdb-movie-2"]) == ("show", "movie")
 
 
 def test_a_title_from_the_server_is_text_never_markup() -> None:
-    assert _run("loaded")["hostileTitle"] == 0
+    assert _run("trendingCards")["hostileTitle"] == 0
 
 
-def test_rows_added_after_load_get_the_row_arrows_once() -> None:
-    assert _run("loaded")["arrows"] == [2, 2]
+def test_new_in_the_library_asks_for_its_later_pages_as_the_home_s_row() -> None:
+    assert _run("newRow") == ["GET /api/watch/library/recent/row?after=p2&home=1"]
 
 
-def test_a_row_the_server_has_more_of_opens_as_a_grid_that_loads_the_rest() -> None:
-    out = _run("libraryGrids")
-    assert out == {"recent": [9, "z"]}
+def test_see_all_of_new_in_the_library_reads_the_full_page_from_its_first_cards() -> None:
+    assert _run("libraryGrids") == {
+        "start": [0, ""],
+        "first": ["movie-1", "movie-2", "movie-3"],
+        "later": 9,
+        "az": "z",
+    }
+
+
+def test_see_all_opens_with_the_first_page_read_as_it_was_pressed() -> None:
+    assert _run("libraryGridAhead")["inHand"] == {
+        "early": 0,
+        "reads": 1,
+        "refs": ["movie-1", "movie-2"],
+        "next": "k",
+        "total": 9,
+        "later": 1,
+    }
+
+
+def test_see_all_reads_its_own_first_page_when_none_is_in_hand_or_a_title_changed() -> None:
+    out = _run("libraryGridAhead")
+    for case in ("notCome", "changed"):
+        assert (out[case]["refs"], out[case]["next"]) == ([], ""), case
+        # The header's count and its sort button stand from the start: the row says how many.
+        assert out[case]["total"] == 9, case
 
 
 def test_no_card_says_when_its_title_leaves_or_offers_a_keep() -> None:
@@ -77,52 +94,63 @@ def test_a_title_change_reaches_no_card_of_a_namesake_with_another_id() -> None:
     assert _run("titleChangedOfANamesake") == [None, None, "Waiting its turn", None]
 
 
-def test_a_failed_discover_row_says_which_and_try_again_loads_it_in_place() -> None:
-    out = _run("discoverFailed")
-    assert out["notes"][0].startswith("Couldn’t load Trending this week.")
-    assert len(out["notes"]) == 1
-    assert out["rec"] is True
-    assert out["after"] == ["recommended", "trending"]
-    assert (out["failedLeft"], out["cards"]) == (0, 5)
+def test_titles_that_could_not_be_had_come_with_try_again_and_take_the_focus() -> None:
+    out = _run("failedThenTriedAgain")
+    assert out["trending"] == {"said": "Couldn’t load titles.", "left": 0, "focus": "movie-11"}
+    assert out["ai"] == {"said": "Couldn’t load your picks.", "left": 0, "focus": "rec-7"}
 
 
-def test_without_tmdb_or_picks_the_slot_is_emptied_and_tmdb_is_not_asked() -> None:
-    out = _run("nothing")
-    assert out["children"] == 0
-    assert out["calls"] == ["GET /api/watch/recommended"]
-
-
-def test_recommendations_off_hide_the_row_from_viewers_and_point_admins_to_settings() -> None:
+def test_only_an_admin_is_told_that_recommendations_are_switched_off() -> None:
     out = _run("recsOff")
-    assert out["viewerRow"] is False
-    assert out["viewerRows"] == ["trending"]
-    assert out["adminLink"] == "/settings/ai"
-    assert out["adminTools"] == 0
+    told = "Recommendations are switched off. Turn them on in Settings"
+    for name in ("admin", "adminNoTmdb"):
+        assert out[name] == {"said": told, "link": "/settings/ai", "tools": 0}
+    for name in ("viewer", "viewerNoTmdb"):
+        assert out[name] == {"said": "", "link": None, "tools": 0}
+
+
+def test_under_another_choice_the_line_says_only_what_must_be_known_or_acted_on() -> None:
+    out = _run("lineByChoice")
+
+    def said(ai: str, other: str) -> dict[str, str]:
+        return {"ai": ai, "all": other, "movie": other, "tv": other, "trending": other}
+
+    assert out["plays"] == said("From your plays.", "")
+    assert out["off"] == said(
+        "From your plays. New picks on request are turned off.",
+        "New picks on request are turned off.",
+    )
+    paused = "New picks are paused until 1 January."
+    assert out["paused"] == said(paused, paused)
+    assert out["noKeyViewer"] == said("From your plays.", "")
+    key = "New ones need an OpenAI key, set in Settings."
+    assert out["noKeyAdmin"] == said(key, key)
+    busy = "Making your picks. It can take a minute or two."
+    assert out["busy"] == said(busy, busy)
+
+
+def test_see_all_counts_every_pick_and_stands_only_under_ai_picks_and_trending() -> None:
+    assert _run("seeAll") == {
+        "ai": ["Best fits and all 41 picks", "/?all=recommended", "recommended"],
+        "all": None,
+        "trending": ["See all", "/?all=trending", "trending"],
+        "none": None,
+    }
 
 
 def test_no_picks_is_said_once_and_points_to_the_check_in_that_makes_them() -> None:
     out = _run("noPicks")
     plays = "No picks yet. Play a few titles and your own start here."
-    # Where the line over the row has nothing else to say, it says so, beside its chip, and the
-    # row's own note goes, all but the check-in it offers.
-    assert out["viewer"] == [plays, None, plays, None, [], True, True]
-    assert out["admin"] == [plays, None, plays, None, [], True, True]
+    # The titles' place says it, and the line over it has nothing to add.
+    assert out["viewer"] == [plays, "", None, []]
+    assert out["admin"] == [plays, "", None, []]
     told = "No picks yet. Tell mediaman what you like, and your own start here."
-    assert out["checkin"] == [
-        told,
-        None,
-        told,
-        "Get to know you",
-        [{"from": "invite"}],
-        False,
-        True,
-    ]
-    # Where picks cannot be made, no check-in is offered for them; an admin's line says why, and
-    # the row says there are none.
+    assert out["checkin"] == [told, "", "Get to know you", [{"from": "invite", "opener": True}]]
+    # Where picks cannot be made, no check-in is offered for them; an admin's line says why.
     nokey = "No picks yet. Play a few titles, or tell mediaman what you like."
     assert out["noKey"][0] == nokey
-    assert "OpenAI key" in out["noKey"][2]
-    assert (out["noKey"][3], out["noKey"][5], out["noKey"][6]) == (None, False, False)
+    assert "OpenAI key" in out["noKey"][1]
+    assert out["noKey"][2] is None
 
 
 def test_recommended_opened_with_no_picks_says_what_the_home_row_says() -> None:
@@ -131,40 +159,55 @@ def test_recommended_opened_with_no_picks_says_what_the_home_row_says() -> None:
     told = "Tell mediaman what you like, and your own start here."
     # Where no check-in is offered, What you like is, as beside the home row's words.
     assert out["noTaste"] == ["No picks yet", played, None, []]
-    assert out["noKey"] == ["No picks yet", played, "What you like", ["link"]]
-    assert out["few"] == ["No picks yet", told, "Get to know you", ["invite"]]
-    assert out["invited"] == ["No picks yet", played, "Get to know you", ["invite"]]
+    assert out["noKey"] == [
+        "No picks yet",
+        played,
+        "What you like",
+        [{"from": "link", "opener": True}],
+    ]
+    assert out["few"] == [
+        "No picks yet",
+        told,
+        "Get to know you",
+        [{"from": "invite", "opener": True}],
+    ]
+    assert out["invited"] == [
+        "No picks yet",
+        played,
+        "Get to know you",
+        [{"from": "invite", "opener": True}],
+    ]
 
 
 def test_someone_not_known_yet_is_invited_to_check_in_and_the_strip_goes_once_seen() -> None:
     out = _run("invite")
     assert out["invitation"] is True
     assert out["words"] == [
-        "Recommended for you",
         "Let mediaman get to know you",
         "A few quick cards, about a minute. Your own picks start here, from what you say.",
         "Get started",
         "Not now",
     ]
-    assert out["opened"] == [{"from": "invite"}]
-    # With picks of their own already, a strip under the row's line, not a card in it.
+    assert out["opened"] == [{"from": "invite", "opener": True}]
+    # With picks of their own already, a strip over the titles, not a card among them.
     assert (out["card"], out["strip"], out["stripAfterSeen"]) == (0, 1, 0)
     assert out["learningSays"] == [
         "mediaman is still getting to know you. A few quick cards, about a minute, and your picks fit better.",
         "Get to know you",
         "Not now",
-        "rec-line",
+        "wn__invite",
     ]
     # Never without the check-in to open, nor without the server's word.
     assert (out["withoutTaste"], out["withoutInvite"]) == (False, False)
 
 
-def test_not_now_puts_the_invitation_aside_on_the_server_and_moves_on_to_the_next_row() -> None:
+def test_not_now_puts_the_invitation_aside_on_the_server_and_says_there_are_no_picks() -> None:
     out = _run("inviteLater")
     ok = out["ok"]
     assert ok["label"] == "Not now"
     assert (ok["put"], ok["bodies"]) == (["PUT /api/account/taste/invite"], [{"did": "later"}])
-    assert (ok["invitation"], ok["focus"], ok["opened"]) == (0, "trending", 0)
+    assert (ok["invitation"], ok["focus"], ok["opened"]) == (0, "fpill on", 0)
+    assert ok["note"] == "No picks yet. Tell mediaman what you like, and your own start here."
     refused = out["refused"]
     assert (refused["invitation"], refused["toasts"]) == (1, ["error"])
 
@@ -177,7 +220,7 @@ def test_the_strip_says_what_moved_and_its_x_puts_it_aside_on_the_server() -> No
         " Broad silly comedy is new.",
         "Check in",
     ]
-    assert moved["opened"] == [{"from": "invite"}]
+    assert moved["opened"] == [{"from": "invite", "opener": True}]
     # Put aside: the portrait as it is now is seen, so neither the strip nor the dot comes back.
     assert (moved["put"], moved["bodies"]) == (
         ["PUT /api/account/taste/seen"],
@@ -199,10 +242,9 @@ def test_the_strip_says_what_moved_and_its_x_puts_it_aside_on_the_server() -> No
 def test_answers_from_the_invitation_show_picks_being_made_until_they_come() -> None:
     out = _run("making")
     comes = out["comes"]
-    assert (comes["invitation"], comes["making"]) == (0, True)
+    assert (comes["invitation"], comes["working"]) == (0, True)
     assert comes["says"] == "Making your picks. It can take a minute or two."
-    assert comes["skeletons"] > 0
-    assert comes["after"] == "2 cards"
+    assert (comes["after"], comes["still"]) == (2, False)
     assert comes["asked"] == 3
     # Asked again soon, then less often: never a tight loop, and not for ever.
     never = out["never"]
@@ -211,7 +253,7 @@ def test_answers_from_the_invitation_show_picks_being_made_until_they_come() -> 
     assert waits == sorted(waits)
     assert sum(waits) <= 10 * 60 * 1000
     assert never["asked"] == len(waits)
-    assert never["after"] != "making"
+    assert never["still"] is False
 
 
 def test_answers_whose_picks_were_held_say_where_they_stand_in_the_invitation_s_place() -> None:
@@ -242,16 +284,17 @@ def test_answers_owed_picks_have_them_made_on_the_row_without_being_asked_again(
     out = _run("owedPicks")
     made = out["made"]
     assert made["posts"] == ["POST /api/account/taste/picks"]
-    assert (made["making"], made["invitation"], made["offers"]) == (True, 0, 0)
+    being_made = "Making your picks. It can take a minute or two."
+    assert (made["making"], made["invitation"], made["offers"]) == (being_made, 0, 0)
     assert made["after"] == 1
     held = out["held"]
-    assert (held["making"], held["invitation"], held["offers"]) == (False, 0, 0)
+    assert (held["making"], held["invitation"], held["offers"]) == ("", 0, 0)
     assert held["says"] == (
         "No picks yet. Your answers are kept. New picks can’t be made for you just now."
     )
 
 
-def test_the_row_has_one_refresh_the_person_s_own_for_everyone_and_no_menu_of_batches() -> None:
+def test_watch_next_has_one_refresh_the_person_s_own_for_everyone_and_no_menu_of_batches() -> None:
     assert _run("tools") == [[0, ["Refresh my picks"], []]] * 3
 
 
@@ -282,8 +325,7 @@ def test_a_person_s_own_picks_open_by_their_own_refs_marked_as_ai_picks() -> Non
     # An older batch repeats a title under another number, and lists a ref that is none.
     assert out["refs"] == ["movie-11", "pick-2", "rec-7", "pick-31"]
     assert out["picks"] == ["pick-1", "pick-2", "rec-7", "pick-31"]
-    assert out["marked"] == ["AI pick,"] * 4
-    assert out["chip"] == "AI picks"
+    assert out["marked"] == ["AI pick"] * 4
     assert out["line"]["text"] == "From your plays."
     # The mark is no part of what a card of the same title is found by.
     assert out["updated"] == "Waiting its turn"
@@ -313,8 +355,7 @@ def test_the_line_says_why_there_are_no_new_picks_to_be_had() -> None:
         "New picks are paused until 1 January.",
         None,
     )
-    assert {v["posts"] for k, v in out.items() if k != "off"} == {0}
-    assert out["off"] is False
+    assert {v["posts"] for v in out.values()} == {0}
 
 
 def test_the_way_to_what_you_like_promises_own_picks_only_where_they_can_be_made() -> None:
@@ -329,7 +370,9 @@ def test_the_way_to_what_you_like_promises_own_picks_only_where_they_can_be_made
         "off": "What you like",
         "paused": "What you like",
     }
-    assert {tuple(c["from"] for c in v["checkins"]) for v in out.values()} == {("link",)}
+    assert {tuple((c["from"], c["opener"]) for c in v["checkins"]) for v in out.values()} == {
+        (("link", True),)
+    }
     # Not the thumb a card is liked with: this tunes the picks, it likes none of them.
     assert {v["icon"] for v in out.values()} == {"#i-sliders"}
 
@@ -416,7 +459,7 @@ def test_a_refused_refresh_of_own_picks_says_why_and_keeps_the_focus() -> None:
     out = _run("ownRefused")
     assert (out["wait"]["button"], out["wait"]["focus"]) == ("Refresh in 6 days", "row-tool")
     assert out["few"]["text"] == "From what you told mediaman."
-    assert (out["few"]["button"], out["few"]["focus"]) == (None, "watch-row__scroll")
+    assert (out["few"]["button"], out["few"]["focus"]) == (None, "fpill")
     assert out["running"]["button"] == "Refreshing…"
     assert (out["broken"]["button"], out["broken"]["toasts"]) == ("Refresh my picks", 1)
     assert out["out"]["href"] == "/login?out=expired"
@@ -500,13 +543,6 @@ def test_on_a_phone_refresh_says_its_state_in_fewer_words_and_keeps_its_width() 
     assert re.search(r"\.row-tool--refresh::before \{ content: attr\(data-widest\)", css)
 
 
-def test_the_own_refresh_stands_before_the_text_that_changes_from_700px() -> None:
-    css = (STATIC / "css" / "_watch_browse.css").read_text(encoding="utf-8")
-    wide = re.search(r"@media \(min-width: 700px\) \{([^\n]*(?:\n  [^\n]*)*)", css)
-    assert wide and ".rec-line__text { order: 1; }" in wide[1]
-    assert "margin-left: 0" in wide[1]
-
-
 def test_a_pick_has_its_icon_beside_the_words_of_its_caption_at_every_width() -> None:
     css = (STATIC / "css" / "_watch_browse.css").read_text(encoding="utf-8")
     hidden = [
@@ -517,14 +553,7 @@ def test_a_pick_has_its_icon_beside_the_words_of_its_caption_at_every_width() ->
     assert hidden == []
 
 
-def test_the_narrowest_phones_keep_the_icon_of_the_ai_mark() -> None:
-    css = (STATIC / "css" / "_watch_browse.css").read_text(encoding="utf-8")
-    narrow = "".join(re.findall(r"@media \(max-width: 359\.98px\) \{((?:[^{}]*\{[^{}]*\})*)", css))
-    assert ".rec-line > .ai-label" in narrow
-    assert ".ico" not in narrow
-
-
-def test_landing_from_recommended_scrolls_its_row_into_view_and_cleans_the_address() -> None:
+def test_landing_from_recommended_scrolls_watch_next_into_view_and_cleans_the_address() -> None:
     out = _run("landOnRecommended")
     # The marker goes before anything reads the address; an old pick link's hash stays.
     assert out["landed"]["replacedAtOnce"] == ["/#recommendation-5"]
@@ -532,7 +561,7 @@ def test_landing_from_recommended_scrolls_its_row_into_view_and_cleans_the_addre
     assert out["withMotion"]["replacedAtOnce"] == ["/?view=rows"]
     assert out["withMotion"]["scrolls"] == [{"top": 958, "behavior": "smooth"}]
     assert out["plain"] == {"replacedAtOnce": [], "scrolls": []}
-    # No Recommended row for a viewer with picks off, and nobody is pulled back from where they scrolled.
+    # No AI picks for a viewer with picks off, and nobody is pulled back from where they scrolled.
     assert out["picksOff"] == {"replacedAtOnce": ["/"], "scrolls": []}
     assert out["alreadyScrolled"]["scrolls"] == []
 
@@ -540,9 +569,8 @@ def test_landing_from_recommended_scrolls_its_row_into_view_and_cleans_the_addre
 def test_a_row_loads_page_after_page_to_the_last_and_never_shows_a_title_twice() -> None:
     out = _run("pagesToTheEnd")
     assert out["calls"] == [2, 3, 4]
-    # Two titles of one name are two titles when their TMDB ids differ.
-    assert out["refs"] == [f"tmdb-movie-{n}" for n in range(1, 6)]
-    assert (out["things"], out["more"], out["next"]) == (5, False, False)
+    assert out["refs"] == [f"movie-{n}" for n in range(1, 5)]
+    assert (out["things"], out["more"], out["next"]) == (4, False, False)
 
 
 def test_one_page_is_asked_for_at_a_time_with_placeholders_and_next_still_shown() -> None:
@@ -550,12 +578,12 @@ def test_one_page_is_asked_for_at_a_time_with_placeholders_and_next_still_shown(
     assert out["far"] == {"calls": 0}
     assert out["waiting"] == {
         "calls": [2],
-        "things": 16,
+        "things": 26,
         "busy": "true",
         "hidden": True,
         "next": True,
     }
-    assert (out["kept"], out["cards"], out["things"], out["busy"]) == (True, 30, 30, None)
+    assert (out["kept"], out["cards"], out["things"], out["busy"]) == (True, 40, 40, None)
 
 
 def test_a_row_with_plenty_left_to_scroll_asks_for_nothing() -> None:
@@ -582,9 +610,9 @@ def test_a_page_that_fails_offers_try_again_and_waits_for_it() -> None:
 
 def test_next_at_the_end_tries_a_failed_page_again_and_focus_goes_on_to_the_new_cards() -> None:
     out = _run("pageFailed")
-    assert out["refs"] == ["tmdb-movie-1", "tmdb-movie-2", "tmdb-movie-3"]
+    assert out["refs"] == ["movie-1", "movie-2", "movie-3"]
     assert out["calls"] == [2, 2, 2, 3]
-    assert out["focus"] == "tmdb-movie-2"
+    assert out["focus"] == "movie-2"
     assert out["tiles"] == 1
 
 
@@ -620,22 +648,21 @@ def test_a_library_poster_in_a_row_is_asked_for_at_card_size_for_the_screen() ->
     ]
 
 
-def test_the_picks_go_on_to_older_batches_from_the_one_the_row_starts_at() -> None:
+def test_the_picks_go_on_to_older_batches_from_the_latest() -> None:
     out = _run("olderPicks")
     # rec-10 is rec-7 again and rec-13 rec-9; the batch between them is gone.
     assert out == {"refs": ["rec-7", "rec-8", "rec-9", "rec-12"], "more": False}
 
 
-def test_a_row_whose_first_batch_is_gone_starts_at_the_older_one_it_goes_on_to() -> None:
+def test_picks_whose_first_batch_is_gone_start_at_the_older_one_they_go_on_to() -> None:
     assert _run("goneStart") == ["rec-7", "rec-8", "rec-9", "rec-10"]
 
 
-def test_a_row_whose_older_batches_are_gone_ends() -> None:
-    out = _run("goneBatches")
-    assert out == {"refs": ["rec-7", "rec-8"], "asked": 4, "more": False}
+def test_picks_whose_older_batches_are_gone_end() -> None:
+    assert _run("goneBatches") == {"refs": ["rec-7", "rec-8"], "asked": 3}
 
 
-def test_a_gone_batch_is_not_asked_for_twice_when_the_row_has_no_start() -> None:
+def test_a_gone_batch_is_not_asked_for_twice_when_the_picks_have_no_start() -> None:
     assert _run("goneWithoutStart") == ["GET /api/watch/recommended?batch=2026-11-14"]
 
 
@@ -643,12 +670,8 @@ def test_picks_of_one_name_kind_and_year_are_told_apart_by_their_tmdb_id() -> No
     assert _run("picksOfOneName") == ["pick-1", "rec-1", "rec-3", "rec-6"]
 
 
-def test_an_older_batch_on_its_way_when_the_row_starts_again_is_not_added() -> None:
+def test_an_older_batch_on_its_way_when_the_picks_start_again_is_not_added() -> None:
     assert _run("refreshedWhileLoading") == {"old": ["rec-7", "rec-8"], "now": ["pick-30"]}
-
-
-def test_focus_moves_into_the_row_that_try_again_brought_back() -> None:
-    assert _run("focusAfterRetry") == {"discover": "trending", "recommended": "recommended"}
 
 
 def test_a_library_row_loads_on_from_the_page_s_cards_to_its_end() -> None:
@@ -687,27 +710,29 @@ def test_a_pick_has_its_thumb_and_eye_whether_the_library_holds_it_or_not() -> N
     ]
 
 
-def test_the_discover_rows_keep_their_scroll_when_they_take_the_skeletons_place() -> None:
-    assert _run("rowsMovedIn") == {"before": True, "after": False, "left": 300}
-
-
-def test_the_page_is_held_before_the_discover_rows_fade_in_and_before_they_settle() -> None:
-    assert _run("heldAroundTheSwaps") == [[True, False, True], [True, True, True]]
-
-
 def test_a_card_shows_what_critics_scored_it_and_nothing_where_none_is_known() -> None:
     out = _run("scores")
     rt = "watch-score watch-score--rt"
+    # The title and caption stand under the poster, the scores under them, and why it is there last.
+    under = [
+        "watch-card__poster",
+        "watch-card__title",
+        "watch-card__sub",
+        "watch-card__scores",
+        "wn-why wn-why--trending",
+    ]
     assert out == [
         {
-            "before": "watch-card__title",
+            "under": under,
+            "marked": True,
             "each": [
                 [rt + " is-fresh", "#i-tomato", "Rotten Tomatoes 85%"],
                 ["watch-score", "#i-star", "IMDb 7.8"],
             ],
         },
         {
-            "before": "watch-card__title",
+            "under": under,
+            "marked": True,
             "each": [
                 [rt + " is-rotten", "#i-splat", "Rotten Tomatoes 59%"],
                 ["watch-score", "#i-star", "TMDB 6.4"],
@@ -778,7 +803,7 @@ def test_the_top_picks_go_by_fit_alone_so_a_visit_never_reorders_them() -> None:
         "2 new since your last visit",
         "What you like",
     ]
-    assert out["introOpens"] == [{"from": "link"}]
+    assert out["introOpens"] == [{"from": "link", "opener": True}]
 
 
 def test_a_pick_made_since_the_last_visit_says_new_on_its_poster() -> None:

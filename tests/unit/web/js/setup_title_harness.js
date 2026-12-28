@@ -79,7 +79,11 @@ async function searched() {
   t.q('[name="q"]').value = 'light';
   t.fire(t.doc, t.q('[name="q"]'), 'input');
   await t.tick();
-  return { cards: t.cards(), disabled: t.all('[data-i]').map((b) => b.disabled) };
+  return {
+    cards: t.cards(), disabled: t.all('[data-i]').map((b) => b.disabled),
+    under: t.all('[data-i]').map((b) => Array.from(b.children).map((n) => n.className)),
+    captions: t.all('.watch-card__sub').map((n) => n.textContent),
+  };
 }
 
 // TMDB goes away between one search and the next.

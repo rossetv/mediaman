@@ -261,7 +261,7 @@ const scenarios = {
       p.scroll(2400);
       p.fire('pagehide');
       p = open(tab, { unstarted: true });
-      const slot = p.doc.body.appendChild(build(p.doc, ['div', { id: 'watch-discover-slot', 'aria-busy': 'true' }]));
+      const slot = p.doc.body.appendChild(build(p.doc, ['div', { id: 'watch-next', 'data-filling': '' }]));
       p.address.start();
       return { p, slot };
     };
@@ -272,7 +272,7 @@ const scenarios = {
     p.scroll(1460);
     p.frame(4);
     const swapping = p.win.scrollY;
-    slot.removeAttribute('aria-busy');
+    slot.removeAttribute('data-filling');
     p.frame(4);
     p.scroll(1500);
     p.frame(4);
@@ -299,7 +299,7 @@ const scenarios = {
       p.scroll(2400);
       p.fire('pagehide');
       p = open(tab, { unstarted: true });
-      p.doc.body.appendChild(build(p.doc, ['div', { id: 'watch-discover-slot', 'aria-busy': 'true' }]));
+      p.doc.body.appendChild(build(p.doc, ['div', { id: 'watch-next', 'data-filling': '' }]));
       p.address.start();
       p.frame(4);
       return p;

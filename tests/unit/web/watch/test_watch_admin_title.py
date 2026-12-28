@@ -101,14 +101,14 @@ def test_a_movie_not_kept_can_be_deleted_and_says_nothing_of_leaving(admin, libr
     assert body["actions"]["keep_wrapper"]["id"] == "100"
 
 
-def test_a_kept_movie_offers_no_delete(admin, library):
+def test_a_kept_movie_says_so_and_can_be_deleted(admin, library):
     later = (datetime.now(UTC) + timedelta(days=20)).isoformat()
     insert_scheduled_action(library, media_item_id="100", action="snoozed", execute_at=later)
 
     body = _facts(admin, "movie-100")
 
     assert body["keep"]["state"] == "kept"
-    assert body["actions"]["delete"] is None
+    assert body["actions"]["delete"]["id"] == "100"
 
 
 def test_the_keep_control_is_given_the_keep_as_read_to_send_it_back(admin, library):
@@ -170,7 +170,7 @@ def test_a_show_kept_as_a_whole_reads_show_kept(admin, library):
 
     assert body["keep"]["state"] == "show_kept"
     assert body["actions"]["keep_wrapper"]["has_keeps"] is True
-    assert body["actions"]["delete"] is None
+    assert body["actions"]["delete"]["show_rk"] == "500"
 
 
 def test_a_show_with_some_seasons_kept_is_not_kept(admin, library):

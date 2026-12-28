@@ -12,8 +12,8 @@ from tests.e2e.watch.app import WatchApp
 
 pytestmark = [pytest.mark.e2e]
 
-# The Discover rows have taken their skeletons' places, and every animation with an end has ended.
-_LANDED = """() => !document.querySelector('.watch-discover-skel') && document.getAnimations().every(
+# Watch next's first titles are in, and every animation with an end has ended.
+_LANDED = """() => !!document.querySelector('#watch-next-grid .watch-card') && document.getAnimations().every(
   (a) => a.playState !== 'running' || !Number.isFinite(a.effect.getComputedTiming().endTime))"""
 
 # How wide the storage meter is.
@@ -24,7 +24,7 @@ _UNDER = """() => {
   const drawn = (n) => n.getClientRects().length;
   const top = (selector) => [...document.querySelectorAll(selector)].find(drawn)
     .getBoundingClientRect().top;
-  return top('.watch-discover-slot .watch-row') - top('.asked-row, .asked-skel');
+  return top('[data-row-id="recent"], [aria-labelledby="watch-library-title"]') - top('.asked-row, .asked-skel');
 }"""
 
 

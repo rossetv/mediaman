@@ -10,7 +10,6 @@ mediaman's answers to a message are stood in for by a route, so no model is aske
 from __future__ import annotations
 
 import json
-import re
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -25,6 +24,7 @@ from tests.e2e.watch.app import WatchApp
 pytestmark = pytest.mark.e2e
 
 _DIALOG = "dialog.ck"
+_MAKING = "Making your picks. It can take a minute or two."
 _ROW = '.you-view[data-view="profile"] [data-you-go="profile/taste"]'
 _TOMORROW_9 = (datetime.fromisoformat(lib.NOW) + timedelta(days=1)).isoformat()
 #: The sizes the check-in is drawn at: a phone, a small laptop and a desktop.
@@ -913,6 +913,8 @@ def test_it_opens_by_itself_once_for_someone_mediaman_does_not_know_and_never_ag
 ) -> None:
     taste_data.forget(watch_state, "amy")
     page = context(browser, watch_state, "1440").new_page()
+    # Short enough that What you like, under the rows' head, is off the screen.
+    page.set_viewport_size({"width": 1280, "height": 620})
     _knowing(page)
     try:
         _watch(page, watch_state)
@@ -924,6 +926,9 @@ def test_it_opens_by_itself_once_for_someone_mediaman_does_not_know_and_never_ag
         page.keyboard.press("Escape")
         expect(page.locator(_DIALOG)).to_have_count(0)
         expect(page.locator(".ui-toast")).to_contain_text("It won’t open by itself again.")
+        # Never a button off the screen: the profile button, which is always on it.
+        expect(page.locator(".profile-btn")).to_be_focused()
+        assert not _on_screen(page, "#watch-next .wn__taste")
 
         _watch(page, watch_state)
         page.wait_for_timeout(500)
@@ -1045,9 +1050,10 @@ def test_escape_on_the_check_in_that_opened_by_itself_leaves_the_page_and_focus_
         expect(page.locator(_DIALOG)).to_have_attribute("open", "", timeout=8000)
         page.keyboard.press("Escape")
         expect(page.locator(_DIALOG)).to_have_count(0)
-        # The invitation waits further down: the person is not taken to it.
-        expect(page.locator(".profile-btn")).to_be_focused()
-        assert _on_screen(page, ".profile-btn")
+        # The invitation waits further down: the person is not taken to it, but has What you
+        # like, the button in view that opens the same.
+        expect(page.locator("#watch-next .wn__taste")).to_be_focused()
+        assert _on_screen(page, "#watch-next .wn__taste")
         assert page.evaluate("() => window.scrollY") == 0
     finally:
         capture.close(page)
@@ -1099,11 +1105,11 @@ def test_not_now_on_the_check_in_that_opened_by_itself_leaves_the_invitation_wai
         expect(dialog).to_have_attribute("open", "", timeout=8000)
         dialog.get_by_role("button", name="Not now").click()
         expect(page.locator(_DIALOG)).to_have_count(0)
-        expect(page.locator(".ui-toast")).to_contain_text("It waits here, in Recommended.")
+        expect(page.locator(".ui-toast")).to_contain_text("It waits here, in Watch next.")
         expect(page.locator(".rec-ci")).to_be_visible()
         # Nobody asked for it: the page stays where it was, the keyboard on something in view.
-        expect(page.locator(".profile-btn")).to_be_focused()
-        assert _on_screen(page, ".profile-btn")
+        expect(page.locator("#watch-next .wn__taste")).to_be_focused()
+        assert _on_screen(page, "#watch-next .wn__taste")
         assert page.evaluate("() => window.scrollY") == 0
         assert _invite(watch_state) == (_invite(watch_state)[0], None)
         assert _invite(watch_state)[0] is not None
@@ -1331,13 +1337,13 @@ def test_not_now_on_the_home_invitation_puts_it_away_and_it_stays_away(
         later.focus()
         later.press("Enter")
         expect(invitation).to_have_count(0)
-        # The focus goes on to the next row, never back to the top of the page.
+        # The focus goes on, never back to the top of the page.
         assert page.evaluate("() => document.activeElement !== document.body")
         assert _invite(watch_state)[1] is not None
         expect(page.locator(_DIALOG)).to_have_count(0)
 
         _watch(page, watch_state)
-        expect(page.locator('[data-discover-row="recommended"]')).to_be_attached(timeout=8000)
+        expect(page.locator("#watch-next")).to_be_attached(timeout=8000)
         expect(page.locator(".rec-ci")).to_have_count(0)
     finally:
         capture.close(page)
@@ -1345,7 +1351,7 @@ def test_not_now_on_the_home_invitation_puts_it_away_and_it_stays_away(
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
 @pytest.mark.parametrize("held", [False, True])
-def test_answered_from_the_invitation_the_focus_goes_to_recommended_where_it_stood(
+def test_answered_from_the_invitation_the_focus_goes_to_watch_next(
     browser: Any, watch_state: WatchApp, held: bool
 ) -> None:
     _unknown_without_picks(watch_state)
@@ -1368,14 +1374,16 @@ def test_answered_from_the_invitation_the_focus_goes_to_recommended_where_it_sto
         dialog.get_by_role("button", name="Finish").click()
         dialog.get_by_role("button", name="Done").click()
         expect(page.locator(_DIALOG)).to_have_count(0)
-        row = page.locator('[data-discover-row="recommended"]:not([inert])')
+        row = page.locator("#watch-next:not([inert])")
         expect(page.locator(".rec-ci")).to_have_count(0)
-        # The row, or its What you like where it has one: never the top of the page.
-        expect(page.locator('[data-discover-row="recommended"]:focus-within')).to_have_count(1)
+        # Watch next, or its What you like: never the top of the page.
+        expect(page.locator("#watch-next:focus-within")).to_have_count(1)
         if held:
+            # Where the picks stand is said in their place, under AI picks.
+            page.get_by_role("button", name="AI picks").click()
             expect(row).to_contain_text("Your answers are kept.")
         else:
-            expect(row).to_have_class(re.compile(r"\brec-making\b"))
+            expect(row.locator(".rec-line__text")).to_have_text(_MAKING)
     finally:
         capture.close(page)
 
@@ -1394,7 +1402,7 @@ def test_answers_given_while_picks_were_held_make_them_once_the_hold_has_passed(
     page = context(browser, watch_state, "1440").new_page()
     try:
         _watch(page, watch_state)
-        expect(page.locator(".rec-making")).to_be_visible(timeout=8000)
+        expect(page.locator("#watch-next .rec-line__text")).to_have_text(_MAKING, timeout=8000)
         expect(page.locator(".rec-ci, .rec-strip")).to_have_count(0)
         made = []
         for _ in range(50):
@@ -1411,7 +1419,7 @@ def test_answers_given_while_picks_were_held_make_them_once_the_hold_has_passed(
 
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
-def test_closed_from_the_moved_strip_the_focus_goes_to_recommended_s_what_you_like(
+def test_closed_from_the_moved_strip_the_focus_goes_to_watch_next_s_what_you_like(
     browser: Any, watch_state: WatchApp
 ) -> None:
     taste_data.give_long_portrait(watch_state, moved=True)
@@ -1424,13 +1432,11 @@ def test_closed_from_the_moved_strip_the_focus_goes_to_recommended_s_what_you_li
     page = context(browser, watch_state, "1440").new_page()
     try:
         _watch(page, watch_state)
-        page.locator('[data-discover-row="recommended"] [data-taste-checkin]').click(timeout=8000)
+        page.locator("#watch-next [data-taste-checkin]").click(timeout=8000)
         expect(page.locator(_DIALOG)).to_have_attribute("open", "", timeout=8000)
         page.keyboard.press("Escape")
         expect(page.locator(_DIALOG)).to_have_count(0)
-        expect(
-            page.locator('[data-discover-row="recommended"] [data-taste-checkin]')
-        ).to_have_count(0)
-        expect(page.locator('[data-discover-row="recommended"] .rec-line__taste')).to_be_focused()
+        expect(page.locator("#watch-next [data-taste-checkin]")).to_have_count(0)
+        expect(page.locator("#watch-next .wn__taste")).to_be_focused()
     finally:
         capture.close(page)

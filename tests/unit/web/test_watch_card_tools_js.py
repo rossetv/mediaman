@@ -1,5 +1,5 @@
-"""watch/card-tools.js run under node against a fake DOM: Escape and a card's open levels, and the
-poster's words under a level's name."""
+"""watch/card-tools.js run under node against a fake DOM: Escape and a card's open levels, and lines
+of words under a level's name."""
 
 from __future__ import annotations
 
@@ -26,27 +26,11 @@ def test_on_a_touch_screen_a_card_s_name_stands_over_its_buttons_for_sight_alone
     assert named == {"cls": "card-over__name", "says": "Fieldwork", "hidden": "true"}
 
 
-def test_a_poster_s_scores_give_way_to_the_levels_and_its_words_to_a_level_s_name_over_them() -> (
-    None
-):
+def test_a_line_gives_way_to_a_level_s_name_only_where_its_words_reach_under_it() -> None:
     result = subprocess.run(["node", str(COVER)], capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
     out = json.loads(result.stdout)
-    assert out["opened"]
-    scores, both = ["watch-card__scores"], ["watch-card__scores", "watch-card__title"]
-    # The scores reach under the column of levels, from the moment it rises until it is shut.
-    assert out["lifted"] == out["off"] == scores
-    # Best first: the top two names lie over nothing, the badge at the top included.
-    assert out["at"] == [scores, scores, both, both]
-    # A name the page does not draw, too narrow for its words or too small a poster, covers nothing.
-    assert out["invisible"] == out["undrawn"] == scores
-    # A title wrapped anew by a resize is measured again.
-    assert out["resized"] == scores
-    # The words that say a level was taken back are wider than its name, and measured as they are.
-    assert out["given"] == scores
-    assert out["removedSays"] == "Rating removed" and out["removed"] == both
-    # The title stays under the column: only a level's name over it hides it.
-    assert out["titleUnderColumn"] == scores
-    assert out["shut"] == []
-    # Beside the name, a line is covered only where its words reach under it.
+    assert out["opened"] and out["shut"]
     assert out["lines"] == ["line-1"]
+    # A name the page does not draw, too narrow for its words or too small a poster, covers nothing.
+    assert out["invisible"] == out["undrawn"] == []

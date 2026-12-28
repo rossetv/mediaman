@@ -19,7 +19,7 @@ _LONG = "The harbour keeps its own hours and nobody on the night shift will say 
 _MIDDLING = "The harbour keeps its own hours, and nobody on the night shift will say why."
 _WIDTHS = (1440, 820, 390, 360)
 # Each pair of boxes, one of More and one of the row's words, that share any room.
-_OVERLAPS = """() => [...document.querySelectorAll('.sl__s.is-open .watch-eprow')].flatMap((row) => {
+_OVERLAPS = """() => [...document.querySelectorAll('.sl .watch-eprow')].flatMap((row) => {
   const more = row.querySelector('.ttl-more');
   if (!more || !more.getClientRects().length) return [];
   const b = more.getBoundingClientRect();
@@ -31,16 +31,16 @@ _OVERLAPS = """() => [...document.querySelectorAll('.sl__s.is-open .watch-eprow'
     })
     .map((text) => `${more.getAttribute('aria-label')} over ${text.className}`);
 })"""
-_OFFERED = """() => [...document.querySelectorAll('.sl__s.is-open .watch-eprow')].slice(0, 2)
+_OFFERED = """() => [...document.querySelectorAll('.sl .watch-eprow')].slice(0, 2)
   .map((row) => !!row.querySelector('.ttl-more').getClientRects().length)"""
 # How far right of its text each More stands.
-_ASIDE = """() => [...document.querySelectorAll('.sl__s.is-open .watch-eprow')].flatMap((row) => {
+_ASIDE = """() => [...document.querySelectorAll('.sl .watch-eprow')].flatMap((row) => {
   const more = row.querySelector('.ttl-more');
   if (!more || !more.getClientRects().length) return [];
   const about = row.querySelector('.watch-ep__about').getBoundingClientRect();
   return [Math.round(more.getBoundingClientRect().left - about.left)];
 })"""
-_MIDDLING_OFFERED = """() => !!document.querySelectorAll('.sl__s.is-open .watch-eprow')[2]
+_MIDDLING_OFFERED = """() => !!document.querySelectorAll('.sl .watch-eprow')[2]
   .querySelector('.ttl-more').getClientRects().length"""
 
 
@@ -97,7 +97,7 @@ def page(browser: Any, watch_app: WatchApp) -> Iterator[Any]:
     )
     page.goto(f"{watch_app.url}/")
     page.goto(f"{watch_app.url}/show/little-hours-3015")
-    page.wait_for_selector(".sl__s.is-open .watch-eprow .ep-more")
+    page.wait_for_selector(".sl .watch-eprow .ep-more")
     page.wait_for_timeout(700)
     _drawn(page)
     yield page
@@ -109,7 +109,7 @@ def test_more_never_stands_over_an_episodes_text(page: Any) -> None:
         _sized(page, width, 900)
         assert page.evaluate(_OFFERED) == [True, False], width
         assert page.evaluate(_OVERLAPS) == [], f"folded at {width}"
-        more = page.locator(".sl__s.is-open .watch-eprow .ttl-more").first
+        more = page.locator(".sl .watch-eprow .ttl-more").first
         more.click()
         page.wait_for_timeout(700)
         assert page.evaluate(_OVERLAPS) == [], f"opened at {width}"
@@ -135,18 +135,16 @@ def test_a_turned_phone_offers_more_for_what_is_now_cut_off(page: Any) -> None:
 
 
 def test_an_opened_description_stays_whole_through_a_turn(page: Any) -> None:
-    page.locator(".sl__s.is-open .watch-eprow .ttl-more").first.click()
+    page.locator(".sl .watch-eprow .ttl-more").first.click()
     page.wait_for_timeout(700)
     _sized(page, 360, 844)
-    hidden = page.eval_on_selector(
-        ".sl__s.is-open .watch-ep__about", "(t) => t.scrollHeight - t.clientHeight"
-    )
+    hidden = page.eval_on_selector(".sl .watch-ep__about", "(t) => t.scrollHeight - t.clientHeight")
 
     assert hidden <= 1
 
 
 def _menu(page: Any) -> None:
-    page.locator(".sl__s.is-open .watch-eprow .ep-more").first.click()
+    page.locator(".sl .watch-eprow .ep-more").first.click()
     page.wait_for_selector("#title-sheet")
 
 
@@ -354,7 +352,7 @@ def test_the_trailer_button_holds_its_words(page: Any, width: int) -> None:
 
 # The first episode on show under the bar, and the part of the season it is in.
 _PLACE = """() => {
-  const rows = [...document.querySelectorAll('.sl__s.is-open .watch-eprow')];
+  const rows = [...document.querySelectorAll('.sl .watch-eprow')];
   const row = rows.find((li) => li.getBoundingClientRect().bottom > innerHeight / 3);
   const part = document.querySelector('.ep-range [aria-pressed="true"]');
   return [part && part.textContent, row && row.querySelector('.watch-ep__title').textContent];
@@ -384,7 +382,7 @@ def test_back_from_another_title_finds_a_huge_season_where_it_was_left(
         page.route("**/api/watch/title/show-*/season/*", swollen)
         page.goto(f"{watch_app.url}/show/little-hours-3015")
         page.locator(".ep-range .fpill", has_text="376 to 400").click()
-        row = page.locator(".sl__s.is-open .watch-eprow", has_text="Episode 392")
+        row = page.locator(".sl .watch-eprow", has_text="Episode 392")
         row.evaluate("li => li.scrollIntoView({block: 'center'})")
         capture.settle(page)
         left = page.evaluate(_PLACE)
@@ -400,7 +398,7 @@ def test_back_from_another_title_finds_a_huge_season_where_it_was_left(
         page.wait_for_function(
             "t => document.querySelector('#ttl-title').textContent === t", arg=title
         )
-        page.wait_for_selector(".sl__s.is-open .ep-range")
+        page.wait_for_selector(".sl .ep-range")
         capture.settle(page)
         assert page.evaluate(_PLACE) == left
     finally:

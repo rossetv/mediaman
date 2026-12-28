@@ -34,6 +34,7 @@ from mediaman.web.routes.dashboard import router as dashboard_router
 from tests.helpers.factories import (
     insert_admin_user,
     insert_audit_log,
+    insert_kept_show,
     insert_media_item,
     insert_scheduled_action,
     insert_settings,
@@ -58,6 +59,9 @@ class _HoldsEveryTitle:
 
     def states(self, keys):
         return dict.fromkeys(keys)
+
+    def queue(self):
+        return ()
 
 
 @pytest.fixture(autouse=True)
@@ -1374,6 +1378,28 @@ class TestTheQuestionBeforeADelete:
         items = client.get(f"/api/dashboard/delete-question?show={show}").json()["items"]
 
         assert [(i["season"], i["bytes"]) for i in items] == [(1, 9), (2, 7 * GB)]
+
+    def test_it_says_what_is_kept(self, get, conn, world):
+        _film(conn, world, "kept", 5)
+        _film(conn, world, "not-kept", 5)
+        _keep(conn, "kept")
+        self.season(conn, world, 1, 5)
+        (show,) = conn.execute(
+            "SELECT show_rating_key FROM media_items WHERE season_number = 1"
+        ).fetchone()
+        insert_kept_show(conn, show_rating_key=show, action="protected_forever")
+        conn.commit()
+
+        answers = [
+            get(f"/api/dashboard/delete-question?{of}")
+            for of in ("media_id=kept", "media_id=not-kept", f"show={show}")
+        ]
+
+        def label(keep):
+            return keep and keep["label"]
+
+        said = [(label(a["items"][0]["keep"]), label(a["show_keep"])) for a in answers]
+        assert said == [("Kept forever", None), (None, None), (None, "Kept forever")]
 
     def test_what_has_left_the_library_is_not_counted(self, get, conn, world):
         _film(conn, world, "evicted", 5)

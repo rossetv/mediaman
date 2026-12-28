@@ -3,9 +3,7 @@
 
 /* ── In the sheet ── */
 
-.watch-sheet__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 20px 4px 10px; }
-.watch-sheet > .watch-sheet__head:first-child,
-.watch-sheet > .watch-recent:first-child .watch-sheet__head { margin-top: 0; }
+.watch-sheet__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 18px 4px 9px; }
 .watch-sheet__head > .watch-sheet__title { flex: none; margin: 0; }
 .watch-sheet__head > small { font-size: calc(12rem / 17); color: var(--t3); text-align: right; }
 .txt { position: relative; flex: none; border-radius: var(--r-xxs); color: var(--accent-text); font-size: calc(13rem / 17); font-weight: 500; }
@@ -35,32 +33,44 @@
 .tn-note { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 0 18px 0 16px; border: 1px solid var(--hair); border-radius: 16px; font-size: calc(13.5rem / 17); color: var(--t3); }
 .tn-note > .txt { margin-right: -8px; padding: 4px 8px; font: inherit; font-weight: 500; }
 
-.tn { padding: 14px; border: 1px solid var(--hair); border-radius: 16px; background: var(--s2); }
-.tn__head { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; }
-.tn__head > b { font-size: calc(15rem / 17); font-weight: 600; }
+.tn { container-type: inline-size; }
+/* The words and the way to hide it, then the times across. */
+.tn__head { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 10px; min-height: 56px; padding: 10px 6px 8px 12px; border: 1px solid var(--hair); border-radius: 18px; background: var(--s2); }
+.tn__head > b { font-size: calc(14rem / 17); font-weight: 600; }
 /* Hide: 44px to press, standing out into the box's padding so the title's line keeps its height. */
-.tn__x { grid-area: 1 / 2; display: grid; place-items: center; width: 44px; height: 44px; margin: -12px -8px -12px 0; border-radius: 50%; color: var(--t3); font-size: calc(15rem / 17); transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.tn__x { grid-area: 1 / 2; display: grid; place-items: center; width: 44px; height: 44px; margin: -6px 0; border-radius: 50%; color: var(--t3); font-size: calc(15rem / 17); transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
 @media (hover: hover) {
   .tn__x:hover { background: var(--s3); color: var(--t1); }
 }
 .tn__x.is-picked { color: var(--t1); }
-.tn__seg { grid-column: 1 / -1; justify-self: start; position: relative; display: grid; grid-template-columns: repeat(5, 1fr); padding: 3px; border-radius: 22px; background: var(--rgba-overlay-sm); }
+.tn__seg { grid-column: 1 / -1; justify-self: stretch; position: relative; display: grid; grid-template-columns: repeat(5, 1fr); padding: 3px; border-radius: 22px; background: var(--rgba-overlay-sm); }
 .tn__seg > i { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / 5); border-radius: 19px; background: var(--s5); opacity: 0; transition: transform var(--dur) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
-.tn__seg > button { position: relative; min-width: 72px; min-height: 38px; padding: 0 10px; border-radius: 19px; color: var(--t2); font-size: calc(13rem / 17); font-weight: 500; white-space: nowrap; transition: color var(--dur-fast) var(--ease-out); }
+.tn__seg > button { position: relative; min-width: 0; min-height: 38px; padding: 0 4px; border-radius: 19px; color: var(--t2); font-size: calc(13rem / 17); font-weight: 500; white-space: nowrap; transition: color var(--dur-fast) var(--ease-out); }
 .tn__seg > button::after { content: ""; position: absolute; inset: -3.5px 0; }
 .tn__seg > button:is([aria-checked="true"], .is-picked) { color: var(--t1); }
 @media (hover: hover) {
   .tn__seg > button:hover { color: var(--t1); }
 }
+/* The evening's last time is long for five in a line: a short word shows, and the whole is read out. */
+.tn__seg > button[data-short] { font-size: 0; }
+.tn__seg > button[data-short]::before { content: attr(data-short); content: attr(data-short) / ""; font-size: calc(13rem / 17); }
+/* One line where the column holds it. */
+@media (min-width: 900px) {
+  @container (min-width: 580px) {
+    .tn__head { display: flex; gap: 10px; padding: 6px 4px 6px 16px; border-radius: 28px; }
+    .tn__head > b { flex: 1; }
+    .tn__seg > button { min-width: 58px; padding: 0 6px; }
+  }
+}
 .tn__out { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--dur-slow) var(--ease-out); }
 .tn.is-on > .tn__out { grid-template-rows: 1fr; }
 .tn__out > div { min-height: 0; margin: 0 -4px; padding: 0 4px; overflow: hidden; }
 .tn__out .is-old { opacity: .5; transition: opacity var(--dur-fast) var(--ease-out) .1s; }
-.tn__group { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 16px 0 10px; font-size: calc(13rem / 17); font-weight: 600; color: var(--t2); }
+.tn__group { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 12px 0 10px; font-size: calc(13rem / 17); font-weight: 600; color: var(--t2); }
 .tn__group > small { font-weight: 400; color: var(--t3); }
 /* As wide as the rows' cards, so a title wraps between its words and never inside one. */
 .tn__list { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 16px 10px; }
-.tn__list[aria-hidden] { padding-top: 16px; }
+.tn__list[aria-hidden] { padding-top: 12px; }
 .tn__card { animation: watch-ask-rise var(--dur-slow) var(--ease-out) backwards; }
 .tn__list .watch-card__title { overflow-wrap: normal; }
 /* What a begun one has left stays whole, on the one line: the episode's number gives way first. */
@@ -71,7 +81,7 @@
 /* What clips the list cuts whatever reaches out of its line. */
 .tn__foot > .txt { align-self: stretch; }
 .tn__foot > .txt::after { inset: 0 -8px; }
-.tn__none { padding: 16px 4px 2px; font-size: calc(14rem / 17); line-height: 1.45; color: var(--t2); }
+.tn__none { padding: 12px 4px 2px; font-size: calc(14rem / 17); line-height: 1.45; color: var(--t2); }
 .tn__none > button { margin-top: 10px; }
 :is(.tn__seg > button, .tn__x, .txt, .tn__none > .chip).is-picked { outline: 2px solid var(--g-focus); outline-offset: -2px; }
 .txt.is-picked { outline-offset: 4px; }
@@ -80,21 +90,7 @@
 /* ── A question, over the titles that only have its words ── */
 
 .ask { --ai-a: var(--purple); --ai-b: var(--pink); margin-bottom: 34px; }
-.ask-top-wrap { margin-bottom: 28px; }
 
-/* The title all that is typed names, before what the AI makes of it. */
-.ask-top { display: flex; align-items: center; gap: 16px; max-width: 640px; padding: 10px 16px 10px 10px; border-radius: var(--r-lg); background: var(--s1); color: inherit; text-decoration: none; transition: background-color var(--dur-fast) var(--ease-out); animation: watch-ask-rise var(--dur-slow) var(--ease-out) backwards; }
-.ask-top.is-picked { background: var(--s3); }
-@media (hover: hover) {
-  .ask-top:hover { background: var(--s3); }
-}
-.ask-top.is-picked { outline: 1.5px solid var(--g-focus); outline-offset: -1.5px; }
-.ask-top > .watch-mini { flex: none; width: 64px; height: 96px; border-radius: var(--r-sm); }
-.ask-top__words { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
-.ask-top__words > small { font-size: calc(12.5rem / 17); font-weight: 600; color: var(--t3); }
-.ask-top__words > b { overflow: hidden; font: 600 calc(20rem / 17)/1.25 var(--font-display); text-overflow: ellipsis; white-space: nowrap; }
-.ask-top__words > span { font-size: calc(13rem / 17); color: var(--t3); }
-.ask-top__go { flex: none; padding: 9px 18px; border-radius: var(--r-pill); background: var(--accent); color: var(--color-on-accent); font-size: calc(14rem / 17); font-weight: 600; }
 
 /* Its heading: what it is, the AI's words for it, how it stands, and the title it is like. */
 .ask__row { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 16px; }
@@ -249,8 +245,6 @@ a.chip { text-decoration: none; }
 .watch-search__token .watch-face--art { border-radius: 5px; font-size: calc(13rem / 17); }
 
 @media (max-width: 599.98px) {
-  .tn__seg { justify-self: stretch; }
-  .tn__seg > button { min-width: 0; padding: 0 4px; }
   /* A row to swipe, as the page's own rows are on a phone: the next card peeks in. */
   .tn__list { display: flex; margin: -4px -4px; padding: 4px; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scroll-padding-inline: 4px; scrollbar-width: none; }
   .tn__list::-webkit-scrollbar { display: none; }
@@ -295,8 +289,6 @@ a.chip { text-decoration: none; }
   .ask__rows { gap: 26px; }
   .ask__off > .ask__off-words { flex-basis: calc(100% - 44px); }
   .ask__off > :is(.chip, .ask__link) { margin-left: 44px; }
-  .ask-top > .ask-top__go { display: none; }
-  .ask-top__words > b { font-size: 1rem; }
   .refine { flex-wrap: nowrap; margin-inline: calc(-1 * var(--pad)); padding-inline: var(--pad); overflow-x: auto; scrollbar-width: none; scroll-padding-inline: var(--pad); }
   .refine::-webkit-scrollbar { display: none; }
   .refine > * { flex: none; }
@@ -322,11 +314,10 @@ a.chip { text-decoration: none; }
   .ask__tries > * { flex: none; }
   .ask__tries > small { display: none; }
 }
-@media (max-width: 419.98px) { .tn__seg > button { padding: 0; font-size: calc(12.5rem / 17); } }
-/* Too narrow for "All evening" on one line: "Evening" shows, and the whole is still read out. */
-@container (max-width: 409.98px) {
+@media (max-width: 419.98px) {
+  .tn__seg > button { padding: 0; font-size: calc(12.5rem / 17); }
   .tn__seg > button[data-short] { font-size: 0; }
-  .tn__seg > button[data-short]::before { content: attr(data-short); content: attr(data-short) / ""; font-size: calc(12.5rem / 17); }
+  .tn__seg > button[data-short]::before { font-size: calc(12.5rem / 17); }
 }
 /* Too narrow for five 44 px times in a line: they wrap, and the picked one is painted itself, as the sliding pill cannot follow. */
 @container (max-width: 259.98px) {
@@ -335,9 +326,8 @@ a.chip { text-decoration: none; }
   .tn__seg > button { flex: 1 0 44px; }
   .tn__seg > button[aria-checked="true"] { background: var(--s5); }
 }
-/* The box's own padding gives way so five times keep 44 px each at 320. */
 @media (max-width: 339.98px) {
-  .tn { padding-inline: 10px; }
+  .tn__head { padding-inline: 6px; }
   .tn__seg > button[data-short]::before { font-size: calc(11.5rem / 17); }
 }
 /* Two where three would cut a long word of a title, as the grid does. */
@@ -350,7 +340,6 @@ a.chip { text-decoration: none; }
 @media (prefers-reduced-motion: reduce) {
   .tn-box { transition: none; }
   .tn__card,
-  .ask-top,
   .ask__off,
   .ask__news { animation: none; }
   /* Fades alone: the step, the sparkle and the light over the outlines. */
@@ -369,8 +358,7 @@ a.chip { text-decoration: none; }
   .tn__seg { outline: 1px solid ButtonText; }
   .tn__x.is-picked { outline-color: Highlight; }
   .tn__seg > button[aria-checked="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
-  :is(.tn, .ask) .watch-card__link.is-picked > .watch-card__poster,
-  .ask-top.is-picked { outline-color: Highlight; }
+  :is(.tn, .ask) .watch-card__link.is-picked > .watch-card__poster { outline-color: Highlight; }
   .chip[aria-pressed="true"] { forced-color-adjust: none; border-color: Highlight; background: Highlight; color: HighlightText; }
   .ask__orb > .ico,
   .watch-try--ai > .ico { color: CanvasText; }
@@ -379,11 +367,14 @@ a.chip { text-decoration: none; }
   .ask__thin { border-color: CanvasText; }
   .ask__taste,
   .ask__news { outline: 1px solid ButtonText; }
-  /* Outside the title's backplate it would stand on the poster: it has one of its own. */
-  .watch-card__spark { forced-color-adjust: none; padding: 1px 2px; border-radius: 3px; background: Canvas; color: CanvasText; }
 }
 
-/* Why each title was picked, under its card. */
-.watch-card__why { display: -webkit-box; margin: 4px 0 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; font-size: calc(12rem / 17); line-height: 1.35; color: var(--t2); }
+/* Why each title was picked, last on its card. It always takes the lines it may use, so the
+   card's buttons know where the scores are. */
+.watch-card.has-why { --under: calc(2 * 1.35 * 12rem / 17 + 7px); }
+.watch-card__why { display: -webkit-box; min-height: calc(2 * 1.35em); margin: 4px 0 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; font-size: calc(12rem / 17); line-height: 1.35; color: var(--t2); }
 .watch-card__why > b { font-weight: 600; color: var(--purple-text); }
-@media (max-width: 599.98px) { .watch-card__why { -webkit-line-clamp: 3; line-clamp: 3; font-size: calc(11.5rem / 17); } }
+@media (max-width: 599.98px) {
+  .watch-card.has-why { --under: calc(3 * 1.35 * 11.5rem / 17 + 7px); }
+  .watch-card__why { min-height: calc(3 * 1.35em); -webkit-line-clamp: 3; line-clamp: 3; font-size: calc(11.5rem / 17); }
+}

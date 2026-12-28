@@ -28,11 +28,12 @@ def test_a_search_the_page_opens_with_has_its_download_rows_before_the_strip_ans
     try:
         page.route("**/api/downloads/strip", held.append)  # not answered until asked for below
         page.goto(f"{watch_state.url}/?q=Northern")
-        row = page.locator(".results-dl")
+        # Not the copy that fades where a row was, as the layout takes it elsewhere.
+        row = page.locator(".results-downloads .results-dl")
         row.wait_for(timeout=10000)
         assert page.locator(".results-group__title").first.inner_text() == "Still looking"
         assert row.locator("small").inner_text() == "Still looking"
-        card = page.locator(".watch-results .watch-card:not(.watch-card--skel)").first
+        card = page.locator(".results-top, .watch-results .watch-card:not(.watch-card--skel)").first
         card.wait_for()
         page.wait_for_function("() => !document.querySelector('.watch-card--skel')")
         top = card.bounding_box()["y"]

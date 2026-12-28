@@ -63,6 +63,12 @@ def test_a_search_counts_what_is_left_of_it_and_the_last_one_leaves_the_focus_to
     assert _run("deletedResult") == [["1 title", "movie-9"], ["No title matches", "watch-search"]]
 
 
+def test_a_deleted_title_leaves_the_search_s_best_match_and_its_groups_by_the_search_s_own_way() -> (
+    None
+):
+    assert _run("deletedMatch") == ["results-top", "watch-card"]
+
+
 def test_a_deleted_title_s_banner_above_the_screen_goes_without_moving_what_is_on_it() -> None:
     assert _run("bannerAbove") == {
         "folded": 0,

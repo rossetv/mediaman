@@ -62,7 +62,6 @@
   "e2e/watch/test_title_downloads_link.py": {"chromium": 37, "webkit": 55},
   "e2e/watch/test_title_episode_rows.py": {"chromium": 117, "webkit": 120},
   "e2e/watch/test_title_facts_room.py": {"chromium": 11, "webkit": 22},
-  "e2e/watch/test_title_fold.py": {"chromium": 6, "webkit": 7},
   "e2e/watch/test_title_presses.py": {"chromium": 96, "webkit": 152},
   "e2e/watch/test_title_quality.py": {"chromium": 57, "webkit": 103},
   "e2e/watch/test_top_bar_panels.py": {"chromium": 118, "webkit": 182},

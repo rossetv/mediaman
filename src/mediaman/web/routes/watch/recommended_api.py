@@ -303,7 +303,8 @@ def api_watch_recommended(
     best. *visit*:
     the person has come to their picks, so another is put there. *seen* False: a reader that
     shows no New marks, so what it reads stays new for the next visit. *flat*: every batch's picks
-    at once, from the latest, in one list of the newest hundred titles, each once."""
+    at once, from the latest, in one list of the newest hundred titles, each once. An answer of
+    the latest picks says in ``total`` how many that list holds."""
     conn = get_db()
     enabled = get_bool_setting(conn, "suggestions_enabled", default=True)
     payload: dict[str, object] = {"enabled": enabled, "batch": None, "batches": [], "items": []}
@@ -353,12 +354,14 @@ def api_watch_recommended(
     payload["batch"] = batches[chosen]["id"]
     held = held_fields(conn, username, libraries)
     marks = card_marks(own, client)
-    parted: list[list[tuple[dict[str, object], dict[str, object]]]] = []
-    for rows in parts:
+
+    def pairs_of(
+        rows: list[dict[str, object]], *, pool: bool
+    ) -> list[tuple[dict[str, object], dict[str, object]]]:
         _attach_states(conn, rows, view, username)
         pairs = [(row, _card(row, index, view, held, marks)) for row in rows]
         pairs = [(row, card) for row, card in pairs if card["poster_url"]]
-        if flat or (chosen == latest and not parted):
+        if pool:
             # The person's pool of picks, and the list of every pick, leave out what the library
             # has come to hold, except a title still marked as fetched, so its badge says it is ready.
             pairs = [
@@ -366,9 +369,25 @@ def api_watch_recommended(
                 for row, card in pairs
                 if not (card["in_library"] and not card["download_state"])
             ]
-        parted.append(pairs)
-        if flat and sum(map(len, parted)) >= _EVERY_PICK_MOST:
-            break
+        return pairs
+
+    def every_listed(
+        every: list[list[dict[str, object]]],
+    ) -> list[list[tuple[dict[str, object], dict[str, object]]]]:
+        """The pairs of the list of every pick, as far as the batch that fills it."""
+        listed: list[list[tuple[dict[str, object], dict[str, object]]]] = []
+        for rows in every:
+            listed.append(pairs_of(rows, pool=True))
+            if sum(map(len, listed)) >= _EVERY_PICK_MOST:
+                break
+        return listed
+
+    parted = every_listed(parts) if flat else [pairs_of(r, pool=chosen == latest) for r in parts]
+    newest = chosen == latest and (start is None or places[start] == chosen)
+    if newest:
+        # As many as the list of every pick holds.
+        listed = parted if flat else every_listed(_every_pick(batches)[latest:])
+        payload["total"] = min(sum(map(len, listed)), _EVERY_PICK_MOST)
     items = [card for pairs in parted for _row, card in pairs]
     scored(conn, items)
     median = scored_median(everything)
@@ -378,7 +397,7 @@ def api_watch_recommended(
         new = visits.is_new(row.get("created_at"), since)
         return effective_fit(row, new=new, median=median, rated=rated)
 
-    if chosen == latest and (start is None or places[start] == chosen):
+    if newest:
         fresh, tops, since = _freshen(
             conn, username, parted[0], view, visit=visit, seen=seen, fit=fit
         )

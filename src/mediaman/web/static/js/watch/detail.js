@@ -872,10 +872,19 @@
         return;
       }
       leave(card, function () {
+        var search = window.MMWatch.search;
+        // The search's own groups set their counts right themselves.
+        if (search && search.drop && card.closest('.results-group')) return search.drop(card);
         if (card.parentNode.querySelector('[data-results-head]')) return dropResult(card);
         return window.MMWatch.keep.fromRow(card, card.closest('.watch-row'), card.getClientRects().length > 0, '.watch-card__link').focus;
       });
     });
+    // The best match of a search stands large, and is no card.
+    var best = document.querySelector('.results-top[data-result-ref]');
+    var search = window.MMWatch.search;
+    if (best && search && search.drop && best.getAttribute('data-result-ref') === ref && !root.contains(best)) {
+      leave(best, function () { return search.drop(best); });
+    }
     // Opened from what stays but leads nowhere now, such as a suggestion.
     if (!mine || mine.fallback) return;
     var from = mine.origin && mine.origin.closest('[data-title-ref]');

@@ -108,7 +108,8 @@ async function load(opts = {}) {
       serverRow('continue', 'Continue watching', [['The Zebra', 41], ['Orchard', 42], ['An Apple', 43], ['Éclair', 44], ['Fig', 45], ['Gnu', 46]]
         .map(([title, n]) => libraryCard(n, { title, dismiss: 'movie-' + n })), 6),
       serverRow('later', 'Saved for later', [51, 52].map((n) => libraryCard(n)), 2),
-      ['div', { id: 'watch-discover-slot' }],
+      // Watch next's See all, which stands on no row: its grid starts with nothing drawn.
+      ...['recommended', 'trending'].map((id) => ['a', { class: 'wn__see', href: '/?all=' + id, 'data-row-open': id }, 'See all']),
       serverRow('movies', 'Movies', range(1, 31).map((n) => libraryCard(n)), 32, 'c30')]],
     ...server,
     ['div', { class: 'watch-keep-menu', id: 'watch-keep-menu', hidden: '' }, ['button', { class: 'watch-keep-menu__item', 'data-days': '7' }, '7 days']]]));
@@ -159,7 +160,7 @@ async function load(opts = {}) {
   const p = { doc, ctx, calls, tab, fire, toasts };
   p.at = () => tab.entries[tab.index].url;
   p.row = (id) => doc.querySelectorAll('#watch-browse [data-row-id]').find((s) => s.getAttribute('data-row-id') === id);
-  p.open = async (id) => { const link = p.row(id).querySelector('.row-open'); link.focus(); const e = press(link); await settle(); fire('scroll'); await p.settle(); return e; };
+  p.open = async (id) => { const link = p.row(id) ? p.link(id) : doc.querySelector('.wn__see[data-row-open="' + id + '"]'); link.focus(); const e = press(link); await settle(); fire('scroll'); await p.settle(); return e; };
   const press = (node, keys) => {
     const e = { target: node, button: 0, ...keys, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
     for (let a = node; a; a = a.parentNode) (a.listeners.click || []).forEach((fn) => fn(e));
@@ -456,21 +457,6 @@ const scenarios = {
     return { n: things.length, first: things[0], last: things[things.length - 1], twice: things.length - new Set(things).size };
   },
 
-  // A pick taken out of the row before its grid opens: Undo puts it back in the grid too, where it
-  // stands in the row.
-  async pickBack() {
-    const p = await load({ routes: { '/api/watch/recommended?flat=1': () => recommended('b3', [pick(1), pick(3), { ...pick(4), title: 'Apple' }], null) } });
-    const row = p.row('recommended');
-    const taken = row.querySelectorAll('.watch-card').find((c) => c.querySelector('.watch-card__title').textContent === 'P2');
-    const kept = p.ctx.MMWatch.keep.fromRow(taken, row, false, '.watch-card__link');
-    await p.open('recommended');
-    await p.settle();
-    const before = p.grid().things;
-    kept.undo();
-    await p.settle();
-    return { before, after: p.grid().things };
-  },
-
   // A to Z and back put the cards the grid holds in order, asking the server for nothing.
   async picksResorted() {
     const p = await load();
@@ -498,50 +484,6 @@ const scenarios = {
     return { before, after: p.grid().things };
   },
 
-  // Undo of a pick taken out of the row while its grid is A to Z puts it where A to Z has it,
-  // and Latest then where the row has it.
-  async pickBackSorted() {
-    const p = await load({ routes: {
-      '/api/watch/recommended': () => recommended('b3', [pick(1), { ...pick(2), title: 'Zebra' }], 'b2'),
-      '/api/watch/recommended?flat=1': () => recommended('b3', [pick(1), pick(3), { ...pick(4), title: 'Apple' }], null),
-    } });
-    const row = p.row('recommended');
-    const taken = row.querySelectorAll('.watch-card').find((c) => c.querySelector('.watch-card__title').textContent === 'Zebra');
-    const kept = p.ctx.MMWatch.keep.fromRow(taken, row, false, '.watch-card__link');
-    await p.open('recommended');
-    await p.settle();
-    await p.choose('az');
-    const before = p.grid().things;
-    kept.undo();
-    await p.settle();
-    const after = p.grid().things;
-    await p.choose('added');
-    return { before, after, latest: p.grid().things };
-  },
-
-  // Two picks put back one after the other while A to Z: Latest has them as the row does.
-  async picksBackSorted() {
-    const named = (n, title) => ({ ...pick(n), title });
-    const p = await load({ routes: {
-      '/api/watch/recommended': () => recommended('b3', [pick(1), named(2, 'Mango'), named(3, 'Kiwi'), named(4, 'X')], 'b2'),
-      '/api/watch/recommended?flat=1': () => recommended('b3', [pick(1), named(4, 'X')], null),
-    } });
-    const row = p.row('recommended');
-    const out = (title) => p.ctx.MMWatch.keep.fromRow(row.querySelectorAll('.watch-card')
-      .find((c) => c.querySelector('.watch-card__title').textContent === title), row, false, '.watch-card__link');
-    const mango = out('Mango');
-    const kiwi = out('Kiwi');
-    await p.open('recommended');
-    await p.settle();
-    await p.choose('az');
-    kiwi.undo();
-    mango.undo();
-    await p.settle();
-    const az = p.grid().things;
-    await p.choose('added');
-    return { az, latest: p.grid().things };
-  },
-
   // Best for you goes by the rank the server gives each pick; those without one follow, newest first.
   async picksBest() {
     const p = await load({ routes: { '/api/watch/recommended?flat=1': () => recommended('b3',
@@ -555,58 +497,6 @@ const scenarios = {
     return { best, latest, again: { things: p.grid().things, at: p.at() } };
   },
 
-  // Opened from the row, Best for you shows the row's picks by rank at once, and the rest among them once here.
-  async picksBestFromRow() {
-    let release = null;
-    const later = new Promise((resolve) => { release = resolve; });
-    const p = await load({ routes: {
-      '/api/watch/recommended': () => recommended('b3', [{ ...pick(1), fit: 3 }, { ...pick(2), fit: 1 }], 'b2'),
-      '/api/watch/recommended?flat=1': () => later,
-    } });
-    await p.open('recommended');
-    const first = p.grid().things;
-    release(recommended('b3', [{ ...pick(1), fit: 3 }, { ...pick(2), fit: 1 }, { ...pick(3), fit: 2 }, { ...pick(4), title: 'Apple' }], null));
-    await p.settle();
-    return { first, after: p.grid().things };
-  },
-
-  // A pick put back while the grid is Best for you goes where its rank has it.
-  async pickBackBest() {
-    const p = await load({ routes: {
-      '/api/watch/recommended': () => recommended('b3', [{ ...pick(1), fit: 2 }, { ...pick(2), fit: 1 }], 'b2'),
-      '/api/watch/recommended?flat=1': () => recommended('b3', [{ ...pick(1), fit: 2 }, { ...pick(3), fit: 3 }, { ...pick(4), title: 'Apple', fit: 4 }], null),
-    } });
-    const row = p.row('recommended');
-    const taken = row.querySelectorAll('.watch-card').find((c) => c.querySelector('.watch-card__title').textContent === 'P2');
-    const kept = p.ctx.MMWatch.keep.fromRow(taken, row, false, '.watch-card__link');
-    await p.open('recommended');
-    await p.settle();
-    const before = p.grid().things;
-    kept.undo();
-    await p.settle();
-    return { before, after: p.grid().things };
-  },
-
-  // A pick put back while the grid is Latest keeps its row place through A to Z and back.
-  async pickBackLatest() {
-    const p = await load({ routes: {
-      '/api/watch/recommended': () => recommended('b3', [pick(1), { ...pick(2), title: 'Zebra' }], 'b2'),
-      '/api/watch/recommended?flat=1': () => recommended('b3', [pick(1), pick(3), { ...pick(4), title: 'Apple' }], null),
-    } });
-    const row = p.row('recommended');
-    const taken = row.querySelectorAll('.watch-card').find((c) => c.querySelector('.watch-card__title').textContent === 'Zebra');
-    const kept = p.ctx.MMWatch.keep.fromRow(taken, row, false, '.watch-card__link');
-    await p.open('recommended');
-    await p.settle();
-    await p.choose('added');
-    kept.undo();
-    await p.settle();
-    await p.choose('az');
-    const az = p.grid().things;
-    await p.choose('added');
-    return { az, latest: p.grid().things };
-  },
-
   // A row that shows whole has a plain heading and opens by its address alone.
   async whole() {
     const p = await load();
@@ -616,6 +506,20 @@ const scenarios = {
     return { plain, prevented, at: p.at(), grid: p.grid() };
   },
 
+  // Titles added since the page was drawn: the grid says what its first page counts, not what the row did.
+  async recounted() {
+    const p = await load({ grids: { ...GRIDS, recent: 'New in the library' }, routes: {
+      '/api/watch/library/recent/row?after=&limit=60': () => ({ items: [film(1), film(2), film(3)], next: null, total: 3 }),
+    } });
+    const section = build(p.doc, serverRow('recent', 'New in the library', [1, 2, 3, 4, 5, 6].map((n) => libraryCard(n)), 2));
+    p.doc.querySelector('.watch-rows').appendChild(section);
+    p.ctx.MMWatch.expand.row(section);
+    await p.open('recent');
+    await settle();
+    const open = p.grid();
+    return { count: open.count, n: open.things.length };
+  },
+
   // Three screens of one row bring the offer; another row's scroll takes it away and starts the count again.
   async offered() {
     const p = await load();
@@ -623,7 +527,6 @@ const scenarios = {
     for (const left of [800, 1600, 2400]) { await p.scroll('movies', left); seen.push(p.offer('movies')); }
     const cue = (id) => p.link(id).querySelector('.row-open__cue');
     const text = cue('movies').textContent;
-    const endless = cue('trending').textContent;
     const label = p.link('movies').getAttribute('aria-label');
     const ways = p.row('movies').querySelectorAll('[data-row-open]').length;
     await p.scroll('continue', 100);
@@ -634,7 +537,7 @@ const scenarios = {
     const back = p.offer('movies');
     const prevented = p.press(cue('movies').querySelector('.row-open__word'));
     await p.settle();
-    return { seen, text, endless, label, ways, taken, again, back, prevented, at: p.at(), title: p.grid().title, left: p.offer('movies') };
+    return { seen, text, label, ways, taken, again, back, prevented, at: p.at(), title: p.grid().title, left: p.offer('movies') };
   },
 
   // The heading moves once for each row; the offer itself comes back without it.
@@ -654,8 +557,8 @@ const scenarios = {
     seen.push(look());
     await deep('movies');
     seen.push(look());
-    await deep('trending');
-    return { seen, other: [p.offer('trending'), p.call('trending')] };
+    await deep('continue');
+    return { seen, other: [p.offer('continue'), p.call('continue')] };
   },
 
   // Gone back to the row's start while its heading moves; a page hidden meanwhile; a grid opened meanwhile.

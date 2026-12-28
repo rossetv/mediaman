@@ -204,7 +204,7 @@ def test_a_delete_asked_again_because_plex_could_not_be_read_does_not_say_the_ti
 
 def test_a_season_deleted_from_the_show_dialog_updates_only_that_show_s_card() -> None:
     out = _run("seasonDelete")
-    assert (out["opened"], out["deletes"], out["closed"]) == (True, 1, True)
+    assert (out["opened"], out["deletes"], out["closed"]) == (True, 2, True)
     assert out["confirm"] == "Delete Night Shift — Season 1?"
     assert "New episodes of Season 1 are no longer fetched." in out["body"]
     assert (out["deleteWord"], out["deleteName"]) == ("Delete", "Delete Season 1")
@@ -283,6 +283,8 @@ def test_the_detail_can_keep_and_delete_with_a_plain_wrapper_and_no_grid_open() 
         "goesBody",
         "keep",
         "keepShow",
+        "keptReads",
+        "keptWords",
         "pickSeasonDelete",
         "postDelete",
         "removeKeep",
@@ -641,11 +643,11 @@ def test_a_saved_keep_stays_busy_until_the_title_as_it_is_now_is_in() -> None:
     assert (out["busy"], out["kept"], out["focus"]) == (False, True, True)
 
 
-def test_a_saved_keep_that_could_not_be_read_again_shows_as_kept_with_no_delete() -> None:
+def test_a_saved_keep_that_could_not_be_read_again_shows_as_kept_to_its_delete_too() -> None:
     out = _run("keepThenReadFails")
     assert out["errors"] == ["Couldn’t read the title again. Reload to see the change."]
     assert (out["busy"], out["held"], out["kept"]) == (False, None, True)
-    assert (out["del"], out["unkeep"]) == (None, "item")
+    assert (out["del"]["id"], out["del"]["keep"]["label"], out["unkeep"]) == ("m1", "Kept", "item")
 
 
 def test_a_show_whose_seasons_were_kept_and_could_not_be_read_is_not_said_to_be_kept() -> None:
@@ -703,12 +705,25 @@ def test_an_older_read_of_a_title_that_lands_after_a_newer_one_says_nothing() ->
     assert _run("readsOutOfOrder") == [[True, "second"], [True, "second"]]
 
 
-def test_delete_of_a_title_kept_while_its_menu_was_open_says_so_and_deletes_nothing() -> None:
-    out = _run("deleteOfOneKeptMeanwhile")
-    assert (out["calls"], out["confirms"]) == ([], 0)
-    (told,) = out["told"]
-    assert "Glass Harbour" in told
-    assert "kept" in told
+def test_a_kept_title_is_deleted_from_its_card_only_once_told_it_is_kept() -> None:
+    out = _run("deleteOfOneKept")
+    assert out["body"].startswith("Glass Harbour is kept forever. Deleting it ends its keep. ")
+    assert out["sent"] == [["post", "/api/media/m3/delete", ["m3"]]]
+    first, again = out["since"]["bodies"]
+    assert "kept" not in first
+    assert "marked Keep since" in again
+    assert "Copperline is kept forever. Deleting it ends its keep." in again
+    assert out["since"]["flags"] == [None, ["m1"]]
+
+
+def test_a_kept_season_in_the_show_s_list_is_deleted_only_once_told_it_is_kept() -> None:
+    out = _run("keptSeasonDelete")
+    assert out["season"]["pill"] is out["show"]["pill"] is True
+    assert out["season"]["body"].startswith("Season 2 is kept forever. Deleting it ends its keep. ")
+    assert out["show"]["body"].startswith(
+        "Night Shift is kept forever. The show’s keep stays for the rest of it. "
+    )
+    assert out["season"]["sent"] == out["show"]["sent"] == ["s2"]
 
 
 def test_a_change_made_while_the_grid_is_closed_reads_nothing() -> None:
@@ -729,9 +744,9 @@ def test_the_menu_offers_an_admin_what_there_is_to_do_of_each_title() -> None:
     out = _run("menus")
     facts = ["Admins only", "22.1 GB"]
     assert out["film"] == out["show"] == [*facts, "Keep…", "Delete…"]
-    assert out["keptFilm"] == [*facts, "Change keep…", "Remove keep"]
+    assert out["keptFilm"] == [*facts, "Change keep…", "Remove keep", "Delete…"]
     # A show's keeps can sit on several seasons: its dialog has them.
-    assert out["keptShow"] == [*facts, "Change keep…", "Remove keep…"]
+    assert out["keptShow"] == [*facts, "Change keep…", "Remove keep…", "Delete…"]
     assert out["none"] == []
     assert [d for d, _ in out["lengths"][1]] == ["7 days", "30 days", "90 days", "forever"]
     assert (out["lengths"][0], out["notThere"]) == (True, False)
@@ -802,9 +817,9 @@ def test_a_card_s_panel_offers_no_menu_while_it_is_changed() -> None:
 
 def test_how_many_titles_there_are_follows_what_is_deleted_wherever_it_is_said() -> None:
     out = _run("totals")
-    assert out["open"] == ["All 3 titles", False]
+    assert out["open"] == ["3", False]
     assert out["opens"] == [3, None]
-    assert out["one"] == ["All 1 title", False]
+    assert out["one"] == ["1", False]
     assert out["none"][1] is True
     assert out["heard"] == [1, 0]
 

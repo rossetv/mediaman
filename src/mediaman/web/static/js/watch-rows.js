@@ -127,8 +127,24 @@
     if (step) moveBy(scroller, direction * cardsInView(scroller, step));
   }
 
+  /* The width of what scrolls, by where the cards are laid out: scrollWidth also counts how far
+     one sliding in still is, and nothing looks again once it has arrived. */
+  function laidWidth(scroller) {
+    var from = Infinity;
+    var to = -Infinity;
+    Array.prototype.forEach.call(scroller.children, function (card) {
+      if (!card.offsetWidth) return;
+      from = Math.min(from, card.offsetLeft);
+      to = Math.max(to, card.offsetLeft + card.offsetWidth);
+    });
+    var style = getComputedStyle(scroller);
+    var width = to - from + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+    // Not a number, or nothing laid out: scrollWidth is all there is.
+    return width > 0 && width < scroller.scrollWidth ? width : scroller.scrollWidth;
+  }
+
   function refresh(viewport, scroller) {
-    var max = scroller.scrollWidth - scroller.clientWidth;
+    var max = laidWidth(scroller) - scroller.clientWidth;
     viewport.classList.toggle('has-prev', scroller.scrollLeft > EDGE_SLACK);
     // data-row-more: more cards will load past the last one.
     viewport.classList.toggle('has-next', scroller.scrollLeft < max - EDGE_SLACK || viewport.hasAttribute('data-row-more'));

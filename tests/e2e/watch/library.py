@@ -14,8 +14,11 @@ line is longest untouched first.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 
 GB = 1 << 30
+# How many episodes a season has, unless its show says otherwise.
+EPISODES = 8
 TODAY = "2026-12-12"
 # The instant the app believes it is when a state is applied; its clock runs on from there.
 NOW = "2026-12-12T12:00:00+00:00"
@@ -58,6 +61,25 @@ class Show:
     year: int = 2018
     #: seasons whose copy cannot be found, though the show may go
     stuck: dict[int, str] = field(default_factory=dict)
+    #: season number: its episodes, where not ``EPISODES``
+    counts: dict[int, int] = field(default_factory=dict)
+    #: season number: how many of its episodes are here, where not all
+    here: dict[int, int] = field(default_factory=dict)
+    #: season number: its first air date, of a season TMDB lists and the library holds none of
+    unheld: dict[int, str] = field(default_factory=dict)
+
+    def episodes(self, n: int) -> int:
+        return self.counts.get(n, EPISODES)
+
+    def episodes_here(self, n: int) -> int:
+        return self.here.get(n, self.episodes(n))
+
+    def air_dates(self, n: int) -> list[date]:
+        """The day each episode of season *n* airs: three days apart, from March unless told."""
+        first = self.unheld.get(n)
+        year = self.year + max(n, 1) - 1
+        start = date.fromisoformat(first) if first else date(year, 3, 3)
+        return [start + timedelta(days=3 * e) for e in range(self.episodes(n))]
 
 
 MOVIES = [
@@ -132,6 +154,15 @@ SHOWS = [
     Show("Eight Crows", {1: 18}, "2025-07-01", "2026-10-01", anime=True),
     Show("Moonlit Ronin", {1: 25}, "2022-01-01", "2026-09-09", "kept", anime=True),
 ]
+#: How many of MOVIES and SHOWS every state has; a state may add its own after them.
+DEFAULT_MOVIES, DEFAULT_SHOWS = len(MOVIES), len(SHOWS)
+#: Titles only TMDB knows, and the people its search finds: (name, department, known for).
+#: Each is one state's alone.
+OUTSIDE_MOVIES: list[Movie] = []
+OUTSIDE_SHOWS: list[Show] = []
+PEOPLE_FOUND: list[tuple[str, str, str]] = []
+#: Titles that have no poster.
+NO_POSTER: set[str] = set()
 
 
 @dataclass(frozen=True)

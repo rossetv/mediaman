@@ -45,11 +45,15 @@ def test_a_season_asked_about_again_has_the_last_refusal_out_of_its_way(
 ) -> None:
     page = _open(browser, watch_state, "390", SHOW)
     try:
-        delete = page.locator('[aria-label="Delete Season 1"]')
-        delete.click()
+
+        def delete() -> None:
+            page.click(".sa-more")
+            page.click(".sa-menu [data-sa='delete']")
+
+        delete()
         _yes(page)
         page.wait_for_selector(".ui-toast--error.is-visible")
-        delete.click()
+        delete()
         page.wait_for_selector(".ui-confirm-card")
         # Sooner than it would leave by itself.
         page.wait_for_selector(".ui-toast--error", state="detached", timeout=3000)

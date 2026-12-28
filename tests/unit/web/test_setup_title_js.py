@@ -32,6 +32,9 @@ def test_a_search_shows_what_the_library_holds_as_held_and_not_to_be_fetched():
     out = _out()["searched"]
     assert out["cards"] == ["Get movie-8, film, 2019", "Held, Already in your library"]
     assert out["disabled"] == [False, True]
+    # Under each poster its title, then what it is.
+    assert out["under"] == [["watch-card__poster", "watch-card__title", "watch-card__sub"]] * 2
+    assert out["captions"] == ["Movie · 2019", "Already in your library"]
 
 
 def test_a_show_picked_before_downloads_are_connected_waits_and_then_goes():

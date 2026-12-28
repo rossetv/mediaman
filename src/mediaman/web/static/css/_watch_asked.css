@@ -12,7 +12,6 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  margin-bottom: -3px;
   font-size: min(calc(13rem / 17), calc((100cqi - 18px) / 10));
   font-weight: 600;
   line-height: 1.3;
@@ -23,9 +22,6 @@
 .asked-state.is-long { font-size: min(calc(13rem / 17), calc((100cqi - 10px) / 13)); }
 .asked-state__dot { flex: none; width: 6px; height: 6px; margin: 0 3px; border-radius: 50%; background: var(--success); box-shadow: var(--glow-success); }
 .watch-card--asked.is-soft .asked-state { font-weight: 500; color: var(--t2); }
-/* The card's buttons stay level with the caption, a line further down. */
-.watch-card--asked > .card-tools { margin-top: calc(150% + 20px); }
-
 /* What the line under the poster already says. */
 .watch-card--asked .watch-badge--state { display: none; }
 
@@ -40,13 +36,13 @@
 /* No line over an empty card: it waits for the picture, or the stand-in for one. */
 .has-poster-fade .watch-card--asked .watch-card__poster:not([data-noart]) > .asked-colour:not(.is-loaded) ~ .asked-edge { opacity: 0; }
 /* With no picture it is the stand-in that fills: grey, under its own tint. */
-.watch-card--asked.is-filling .watch-card__poster[data-noart] { background: var(--glyph) 50% 30% / 38% auto no-repeat, linear-gradient(165deg, var(--s3), var(--s1) 75%); box-shadow: none; }
+.watch-card--asked.is-filling .watch-card__poster[data-noart] { background: var(--glyph) 50% 46% / 38% auto no-repeat, linear-gradient(165deg, var(--s3), var(--s1) 75%); box-shadow: none; }
 .watch-card--asked.is-filling .watch-card__poster[data-noart]::before {
   content: "";
   position: absolute;
   inset: 0;
   background:
-    var(--glyph) 50% 30% / 38% auto no-repeat,
+    var(--glyph) 50% 46% / 38% auto no-repeat,
     radial-gradient(120% 70% at 20% 0%, color-mix(in srgb, var(--tint) 60%, transparent), transparent 70%),
     linear-gradient(165deg, color-mix(in srgb, var(--tint) 82%, var(--s3)), color-mix(in srgb, var(--tint) 52%, var(--s1)) 75%);
   clip-path: inset(calc(100% - var(--fill, 100) * 1%) 0 0);
@@ -96,7 +92,12 @@
   from { opacity: 0; transform: translateY(5px); }
 }
 
-/* The row's place while it loads. */
+/* The row's place while it loads: as tall as its cards, with their line of scores where they
+   have one. */
+/* The room a row keeps for a two-line title would hold the place taller than the row that comes. */
+.asked-skel .watch-row--skel .watch-row__scroll { min-height: 0; }
+.asked-skel .watch-row__scroll > .watch-card--skel { padding-bottom: 27.4px; }
+.asked-skel.is-scored .watch-row__scroll > .watch-card--skel { padding-bottom: calc(27.4px + 1rem + 3px); }
 .asked-skel .watch-row__title-skel { font-size: calc(19rem / 17); line-height: 1.1; height: 1lh; }
 .asked-skel .watch-card--skel .skel--line { font-size: calc(12rem / 17); margin-block: calc((1lh - 10px) / 2); }
 .asked-skel .watch-card--skel::after { content: ""; width: 78%; height: 10px; margin-block: 0 3px; border-radius: var(--r-xxs); background: var(--s2); }
@@ -109,6 +110,8 @@
 @media (max-width: 599.98px) {
   .asked-new { left: 6px; }
   .asked-skel .watch-row__title-skel { font-size: 1rem; }
+  .asked-skel .watch-row__scroll > .watch-card--skel { padding-bottom: 26.4px; }
+  .asked-skel.is-scored .watch-row__scroll > .watch-card--skel { padding-bottom: calc(26.4px + 1rem + 3px); }
   .asked-skel .watch-card--skel::after { margin-bottom: 1px; }
 }
 

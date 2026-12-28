@@ -203,6 +203,9 @@ html.has-ttl:not(.has-player, .has-tv-rem) .ui-toast--error:not(.is-leaving, :ha
     var(--glyph) right 32px bottom 50% / auto min(96px, 60%) no-repeat,
     radial-gradient(ellipse at 75% 40%, color-mix(in srgb, var(--tint) 42%, var(--s1)) 0%, color-mix(in srgb, var(--tint) 16%, var(--s1)) 45%, var(--s1) 80%);
 }
+/* That is all of it: a card's stand-in ([data-noart], _watch.css) under it would end the hero on its
+   ring, a light line where the hero fades into the glass, and draw a second glyph. */
+.ttl__hero[data-tint][data-noart] { background: none; box-shadow: none; }
 /* On a phone the title and the close button take that place. */
 @media (max-width: 599.98px) {
   .ttl__hero[data-tint]:has(> .ttl__hero-skel[hidden]):not(:has(> img:not([hidden])))::before { background: radial-gradient(ellipse at 75% 40%, color-mix(in srgb, var(--tint) 42%, var(--s1)) 0%, color-mix(in srgb, var(--tint) 16%, var(--s1)) 45%, var(--s1) 80%); }
@@ -433,8 +436,10 @@ html.has-ttl:not(.has-player, .has-tv-rem) .ui-toast--error:not(.is-leaving, :ha
 .cry-shade > i::after { content: ""; position: absolute; inset: 100% 0 -100vh; background: var(--g-solid); }
 .cry-shade > i > i { position: absolute; inset: auto 0 0; background: linear-gradient(0deg, var(--ttl-shade), var(--ttl-shade) var(--ttl-foot), color-mix(in srgb, var(--ttl-shade) 86%, transparent) calc(var(--ttl-foot) + 40px), color-mix(in srgb, var(--ttl-shade) 70%, transparent) calc(100% - 72px), color-mix(in srgb, var(--ttl-shade) 42%, transparent) calc(100% - 46px), color-mix(in srgb, var(--ttl-shade) 14%, transparent) calc(100% - 18px), transparent); }
 /* The glass's tone over the scrim, not inside its fade, which would let the picture through unshaded
-   at the foot: the plate's tint over black, so never lighter than the plate beside it. */
-.cry-shade > b { position: absolute; background: linear-gradient(0deg, color-mix(in srgb, var(--g-opaque) calc((var(--g-a) + (1 - var(--g-a)) * var(--cry-at, 0)) * 100%), #000), transparent var(--ttl-foot)); }
+   at the foot: the plate's tint over black, so never lighter than the plate beside it. In one piece
+   past the foot, as far as the picture goes: two that met there would let a line of it through. */
+.cry-shade > b { position: absolute; }
+.cry-shade > b::before { content: ""; position: absolute; inset: 0 0 -100vh; background: linear-gradient(0deg, color-mix(in srgb, var(--g-opaque) calc((var(--g-a) + (1 - var(--g-a)) * var(--cry-at, 0)) * 100%), #000) 100vh, transparent calc(100vh + var(--ttl-foot))); }
 /* The preview's picture, scaled over the hero, leaves its last row of pixels past its own foot: a
    light line there, where the hero's picture is glass. */
 .pv.is-carried .pv__media {

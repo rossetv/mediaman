@@ -224,7 +224,7 @@
 .setg-pg .fs-find .inp:focus-visible { border-radius: var(--r-pill); }
 /* Three in a row, fewer where large text would split an ordinary word of a name. */
 .fs-titles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, max(4.4rem, (100% - 20px) / 3)), 1fr)); gap: 10px; margin-top: 14px; align-content: start; }
-.fs-title { width: auto; border-radius: var(--r-md); text-align: left; }
+.fs-title { width: auto; gap: 3px; border-radius: var(--r-md); text-align: left; }
 .fs-title .watch-card__poster { --card-pad: 9px; }
 .fs-title .watch-card__title { font-size: calc(13rem / 17); }
 .fs-title:focus-visible { border-radius: var(--r-md); }

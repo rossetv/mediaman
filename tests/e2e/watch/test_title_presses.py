@@ -132,7 +132,7 @@ def test_one_press_gets_another_copy(page: Any, watch_app: WatchApp, frames: Pat
 
     page.route("**/api/watch/another-copy/*", answer)
     page.goto(f"{watch_app.url}/show/little-hours-3015")
-    page.locator(".sl__s.is-open .watch-eprow .ep-more").first.click()
+    page.locator(".sl .watch-eprow .ep-more").first.click()
     _shot(page, frames, "copy-1-more")
     page.get_by_text("Something’s wrong").click()
     page.get_by_text("Looking for another copy").first.wait_for()
@@ -148,15 +148,14 @@ def test_a_show_nobody_asked_for_shows_its_episodes_and_a_season_is_got_and_canc
     page: Any, watch_app: WatchApp, frames: Path, who: str
 ) -> None:
     page.goto(f"{watch_app.url}/show/low-tide-radio-tmdb{_low_tide()}")
-    season = page.locator("#sl-1")
-    season.locator(".sl__open").click()
+    season = page.locator(".tl-seasons")
     season.locator(".ep-miss").first.wait_for()
     _shot(page, frames, "show-1-episodes")
-    season.locator(".tl-get").click()
+    season.locator(".sl-strip button").click()
     # A viewer cancels their whole request, by the title's one button.
-    cancel = season.locator(".tl-get") if who == "amy" else page.locator(".ttl-cancel")
+    cancel = season.locator(".sl-strip button") if who == "amy" else page.locator(".ttl-cancel")
     cancel.filter(has_text="Cancel").wait_for(timeout=20_000)
-    # Its open episodes say it too.
+    # Its episodes say it too.
     season.get_by_text("Looking for it").first.wait_for()
     assert not season.get_by_text("Not fetched").count()
     _shot(page, frames, "show-2-coming")
@@ -175,12 +174,23 @@ def test_a_season_cancelled_part_way_says_what_had_arrived(
     page: Any, watch_app: WatchApp, frames: Path
 ) -> None:
     page.goto(f"{watch_app.url}/show/low-tide-radio-tmdb{_low_tide()}")
-    season = page.locator("#sl-1")
-    season.locator(".tl-get").click()
+    season = page.locator(".tl-seasons")
+    season.locator(".sl-strip button").click()
     cancel = season.get_by_role("button", name="Cancel")
     cancel.wait_for(timeout=20_000)
 
+    pressed: list[str] = []
+
+    def note_press(route: Any) -> None:
+        pressed.append(route.request.url)
+        route.continue_()
+
     def two_are_here(route: Any) -> None:
+        # The page asks by itself too. Told before the press that two had arrived, it would
+        # have nothing left to count as arrived.
+        if not pressed:
+            route.continue_()
+            return
         # The stand-in engine lands a season whole: two of its episodes are said to be in.
         answer = route.fetch()
         said = answer.json()
@@ -189,10 +199,12 @@ def test_a_season_cancelled_part_way_says_what_had_arrived(
         route.fulfill(response=answer, json=said)
 
     page.route(re.compile(r"/api/watch/title/tmdb-tv-\d+(/now)?$"), two_are_here)
+    page.route("**/api/watch/manage/*/wanted", note_press)
     cancel.click()
     page.get_by_text("Season 1: 2 arrived, the rest is cancelled").wait_for()
-    season.get_by_text(re.compile("^2 of ")).wait_for()
-    season.get_by_role("button", name="Get").wait_for()
+    # On a phone the facts stand on a line of their own.
+    season.locator(":is(.sh__facts, .sa-line):visible").get_by_text(re.compile("^2 of ")).wait_for()
+    season.locator(".sl-strip button", has_text="Get").wait_for()
     assert not season.get_by_role("button", name="Cancel").count()
     _shot(page, frames, "show-4-part-way")
 
@@ -209,7 +221,7 @@ def test_an_admin_s_page_asks_nothing_and_offers_nothing_to_tune(
     page: Any, watch_app: WatchApp, frames: Path
 ) -> None:
     page.goto(f"{watch_app.url}/show/little-hours-3015")
-    page.wait_for_selector(".sl__s.is-open .watch-eprow")
+    page.wait_for_selector(".sl .watch-eprow")
     _shot(page, frames, "page-show")
 
     text = page.locator("#ttl").inner_text()

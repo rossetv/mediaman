@@ -35,7 +35,7 @@
   var GROW_MS = 3000; // how long a page, or a row, may go without growing on its way back to its scroll
   var ROWS_KEY = 'mm:watch:rows';
   var TITLES_KEY = 'mm:watch:titles';
-  var HEADINGS = { grid: '.watch-all__title', explore: '.explore-title', search: '.results-group__title' }; // of the layers that are views
+  var HEADINGS = { grid: '.watch-all__title', explore: '.explore-title', search: '.results-top__title, .results-group__title' }; // of the layers that are views
   var HOLD_MS = 1000; // how long a page, or a row, stays where it was put before it is left there
   var MOST_MS = 5000; // how long the page is held at most, from when it last grew on its way
   var STILL_FRAMES = 3; // frames of standing still that are rest; the first can be the one it moved in
@@ -561,8 +561,8 @@
     current = (mark() || {}).id || null;
   }
 
-  /* The rows that load after the page are still on their way. */
-  function filling() { return !!document.querySelector('#watch-discover-slot[aria-busy="true"]'); }
+  /* Watch next's first titles are still on their way. */
+  function filling() { return !!document.querySelector('#watch-next[data-filling]'); }
 
   /* Watches what stands at read(): once it has moved and come to rest, rest() is called; moving
      the same way frame after frame, it is the person, whatever they scroll with, and theirs(). */

@@ -12,7 +12,7 @@ from tests.e2e.watch.app import WatchApp
 
 pytestmark = [pytest.mark.e2e]
 
-_CARDS = ".watch-grid a[data-pick-ref^='pick-']"
+_CARDS = "#watch-all a[data-pick-ref^='pick-']"
 
 # From now, every pick told opened, in the order the page tells them.
 _SPY = """() => {

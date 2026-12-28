@@ -15,9 +15,9 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Sequence
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from starlette.responses import Response
 
@@ -38,6 +38,7 @@ from mediaman.platform.storage import disk_cache
 from mediaman.shared.time import now_utc
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.library_query import FORGIVEN, TitleSearch, title_distance
+from mediaman.web.responses import respond_err
 from mediaman.web.routes.poster import is_not_modified
 from mediaman.web.routes.poster.fetch import (
     ART_WIDTHS,
@@ -87,34 +88,59 @@ class _PlexBusy(PlexUnavailable):
 
 
 @router.get("/api/watch/search")
-def api_watch_search(q: str = "", username: str = Depends(get_current_user)) -> JSONResponse:
+def api_watch_search(
+    q: str = "",
+    type_: Annotated[str | None, Query(alias="type")] = None,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    username: str = Depends(get_current_user),
+) -> Response:
+    """The titles *q* finds, ``SEARCH_LIMIT`` of them from *offset* on, of one *type_* ("movie"
+    or "show") if asked. ``total`` counts all of that type, ``totals`` all of each."""
+    if type_ not in (None, "movie", "show"):
+        return respond_err("invalid_request", status=400)
     term = q.strip()
     if not term:
-        return JSONResponse({"items": [], "total": 0})
+        return JSONResponse({"items": [], "total": 0, "totals": {"movie": 0, "show": 0}})
     conn = get_db()
     libraries = lib.scanned_library_ids(conn)
-    admin = get_user_role(conn, username) == "admin"
-    # An admin's search has every title it finds, to tell those Watch cannot open from the rest.
-    found, total = lib.search_library(conn, libraries, term, sys.maxsize if admin else SEARCH_LIMIT)
-    items = library_items(conn, username, libraries, found[:SEARCH_LIMIT])
-    if admin:
+    # All of them, to count each type; cards are made only of those sent.
+    found, _ = lib.search_library(conn, libraries, term, sys.maxsize)
+    # A library title, or the ready card of one Watch cannot open.
+    matches: list[lib.LibraryMovie | lib.LibraryShow | dict[str, Any]] = [*found]
+    if get_user_role(conn, username) == "admin":
         search = TitleSearch(conn, term, forgiving=True)
         unheld = all_titles.in_one_read(
             conn, lambda: all_titles.unheld(conn, libraries, term, found)
         )
 
-        def rank(item: dict[str, Any]) -> tuple[int, str]:
-            near = search.distance(item["title"])
-            return FORGIVEN if near is None else near, lib.sort_title(item["title"])
+        def rank(match: lib.LibraryMovie | lib.LibraryShow | dict[str, Any]) -> tuple[int, str]:
+            title = match["title"] if isinstance(match, dict) else match.title
+            near = search.distance(title)
+            return FORGIVEN if near is None else near, lib.sort_title(title)
 
         # Merged, not sorted: the held keep search_library's order, a typed year's titles first.
         others = sorted(({**card, "ref": None} for card in unheld), key=rank)
         # Nothing that cannot be opened stands above the very title asked for.
-        asked = [at for at, title in enumerate(found[: len(items)]) if _is_asked_for(term, title)]
+        asked = [at for at, title in enumerate(found[:SEARCH_LIMIT]) if _is_asked_for(term, title)]
         first = asked[-1] + 1 if asked else 0
-        items = [*items[:first], *heapq.merge(items[first:], others, key=rank)]
-        total += len(unheld)
-    return JSONResponse({"items": items[:SEARCH_LIMIT], "total": total})
+        matches = [*matches[:first], *heapq.merge(matches[first:], others, key=rank)]
+    totals = {"movie": 0, "show": 0}
+    for match in matches:
+        totals[_type_of(match)] += 1
+    # Cut after the merge, so the pages of one type join to that type of the whole answer.
+    if type_ is not None:
+        matches = [match for match in matches if _type_of(match) == type_]
+    page = matches[offset : offset + SEARCH_LIMIT]
+    held = [match for match in page if not isinstance(match, dict)]
+    cards = iter(library_items(conn, username, libraries, held))
+    items = [match if isinstance(match, dict) else next(cards) for match in page]
+    return JSONResponse({"items": items, "total": len(matches), "totals": totals})
+
+
+def _type_of(match: lib.LibraryMovie | lib.LibraryShow | dict[str, Any]) -> str:
+    if isinstance(match, dict):
+        return "movie" if match["kind"] == "movie" else "show"
+    return "movie" if isinstance(match, lib.LibraryMovie) else "show"
 
 
 def _is_asked_for(term: str, title: lib.LibraryMovie | lib.LibraryShow) -> bool:

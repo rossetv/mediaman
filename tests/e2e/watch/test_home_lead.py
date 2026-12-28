@@ -29,11 +29,8 @@ _ORDER = """() => {
   return {
     lead: at('.watch-lead'),
     asked: at('.asked-row'),
-    recommended: at('[data-discover-row="recommended"]'),
-    trending: at('[data-discover-row="trending"]'),
+    next: at('#watch-next'),
     recent: at('[data-row-id="recent"]'),
-    doors: at('.watch-doors'),
-    popular: document.querySelectorAll('[data-discover-row^="popular"]').length,
   };
 }"""
 
@@ -42,7 +39,7 @@ def _home(browser: Any, app: WatchApp, who: str, viewport: str = "1280") -> Any:
     context = capture.new_context(browser, app.url, viewport=viewport, token=app.token(who))
     page = context.new_page()
     page.goto(f"{app.url}/")
-    page.wait_for_selector('[data-discover-row="trending"]')
+    page.wait_for_selector("#watch-next-grid .watch-card")
     capture.settle(page)
     return page
 
@@ -172,8 +169,7 @@ def test_the_rows_come_in_their_order_under_the_lead(browser: Any, watch_state: 
         page.wait_for_selector(".asked-row")
         order = page.evaluate(_ORDER)
 
-        assert order["popular"] == 0
-        places = [order[k] for k in ("lead", "asked", "recommended", "trending", "recent", "doors")]
+        places = [order[k] for k in ("lead", "asked", "recent", "next")]
         assert -1 not in places and places == sorted(places), order
     finally:
         capture.close(page)

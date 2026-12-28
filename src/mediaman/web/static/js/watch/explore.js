@@ -1042,6 +1042,7 @@
     person: person,
     born: born,
     openGenre: openGenre,
-    openPerson: openPerson
+    openPerson: openPerson,
+    segments: segments
   };
 })();

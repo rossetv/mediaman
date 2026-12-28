@@ -855,9 +855,9 @@
   /* The why goes under a card once, so a card drawn while checking keeps its place when the answer says why. */
   function addWhy(node, t) {
     if (!t.reason || node.querySelector('.watch-card__why')) return;
-    var sub = node.querySelector('.watch-card__sub');
-    if (sub) sub.after(whyLine(t.reason, t.reason_lead));
-    else node.appendChild(whyLine(t.reason, t.reason_lead));
+    var link = node.querySelector('.watch-card__link');
+    (link || node).appendChild(whyLine(t.reason, t.reason_lead));
+    node.classList.add('has-why');
   }
 
   /* Why the AI picked it, under the card. The server names the "Because you liked …" it starts with,

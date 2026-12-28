@@ -114,10 +114,11 @@ class Server {
   }
   answer(url) {
     if (url.startsWith('/api/dashboard/delete-question?')) {
-      if (this.question) return { items: this.question };
+      const held = this.question;
+      if (held) return { items: held, show_keep: null, partly: false };
       const of = decodeURIComponent(url.split('=')[1]);
       const item = Object.values(this.heavy).flat().find((i) => i.media_ids.includes(of));
-      return { items: item ? item.media_ids.map((id, n) => ({ id, season: item.seasons ? n + 1 : null, bytes: item.size_bytes / item.media_ids.length })) : [] };
+      return { items: item ? item.media_ids.map((id, n) => ({ id, season: item.seasons ? n + 1 : null, bytes: item.size_bytes / item.media_ids.length, keep: null })) : [], show_keep: null, partly: false };
     }
     if (url === '/api/dashboard/stats') return this.stats;
     if (url.startsWith('/api/dashboard/reclaimable')) return this.recl;
@@ -919,8 +920,13 @@ const heavyItem = (id, title, over) => ({ media_item_id: id, ref: 'movie-' + id,
 const REAUTH = { status: 403, error: 'reauth_required', data: { reauth_required: true }, message: 'Enter your password again.' };
 const PLAYING = { status: 409, error: 'playing', data: { playing: true }, message: 'Sundial is playing now. Delete it anyway?' };
 
-async function deleting({ replies, answer, items, reauth = 'ok', kind = 'movie' }) {
-  const p = await page((s) => { s.heavy[kind] = items || [heavyItem(1, 'Sundial'), heavyItem(2, 'Windward')]; s.deletes = replies; });
+async function deleting({ replies, answer, items, question, reauth = 'ok', kind = 'movie' }) {
+  const p = await page((s) => {
+    s.heavy[kind] = items || [heavyItem(1, 'Sundial'), heavyItem(2, 'Windward')];
+    s.deletes = replies;
+    // The keep of the film, at each ask.
+    if (question) Object.defineProperty(s, 'question', { get: () => [{ id: '1', season: null, bytes: 40 * GB, keep: question.length > 1 ? question.shift() : question[0] }] });
+  });
   const prompts = [];
   if (reauth) {
     p.ctx.MM.reauth = { run: (fn, words) => fn().catch((err) => {
@@ -956,7 +962,11 @@ scenarios.deleteWithNoPasswordPrompt = () => deleting({ replies: [], reauth: nul
 scenarios.deleteAsksAgainWhenPlaying = () => deleting({ replies: [PLAYING] });
 scenarios.deletePlayingDeclined = () => deleting({ replies: [PLAYING], answer: [true, false] });
 scenarios.deleteBackedOutOfThePassword = () => deleting({ replies: [REAUTH], reauth: 'cancel' });
-scenarios.deleteRefused = () => deleting({ replies: [{ status: 409, error: 'kept' }] });
+scenarios.deleteRefused = () => deleting({ replies: [{ status: 409, error: 'delete_refused' }] });
+/* A kept film's row; and one marked Keep after it was asked about, which the library then says is kept. */
+const HELD = { action: 'protected_forever', execute_at: null, kept_at: null, label: 'Kept forever' };
+scenarios.deleteKept = () => deleting({ replies: [], items: [heavyItem(1, 'Sundial', { tag: 'kept' })], question: [HELD] });
+scenarios.deleteKeptSince = () => deleting({ replies: [{ status: 409, error: 'kept' }], question: [null, HELD] });
 const refused = (error, message) => ({ status: 409, error, message });
 scenarios.deleteAlreadyDeleted = () => deleting({ replies: [{ ...refused('already_deleted', 'It is already deleted.'), unlisted: true }] });
 const GONE = refused('not_in_library', 'This item is no longer in the library. Refresh the page.');

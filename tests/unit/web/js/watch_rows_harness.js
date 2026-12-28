@@ -175,6 +175,18 @@ const scenarios = {
     return { start: r.ends(), middle: at(100 + GAP), end: at(last), back: at(0) };
   },
 
+  // A card sliding in from the right widens what scrolls, and leaves where the cards are laid out.
+  sliding() {
+    const read = (count, left) => {
+      const r = row(count);
+      r.scroller.scrollWidth += 300;
+      r.scroller.scrollLeft = left;
+      r.scrolled();
+      return [r.prev(), r.next()];
+    };
+    return { fits: read(3, 0), start: read(8, 0), end: read(8, 5 * (100 + GAP)) };
+  },
+
   keys() {
     const r = row(6, { eye: true });
     r.enter();

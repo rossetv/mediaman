@@ -369,8 +369,8 @@ function primary(p) {
   return n && !n.hasAttribute('hidden') ? { text: n.textContent.trim(), cls: n.className, disabled: n.getAttribute('aria-disabled') === 'true' } : null;
 }
 
-/* The seasons of the list that stand open, by their rows' ids. */
-const openSeasons = (p) => p.q('.ttl__seasons').querySelectorAll('.sl__s').filter((n) => n.classList.contains('is-open')).map((n) => n.id);
+/* What the button of the season on show says. */
+const shownSeason = (p) => p.text('.sa-pick');
 
 async function openCard(p, ref) {
   click(p.doc, p.doc.querySelector('[data-title-ref="' + ref + '"]'));
@@ -787,7 +787,7 @@ const scenarios = {
     return { second, first: { title: p.text('#ttl-title'), scroll: p.ttl().scrollTop, hidden: p.ttl().hidden, play: p.text('.watch-btn--play') } };
   },
 
-  // A season opened, another show looked at, and Back: once read through, once still being read.
+  // A season chosen, another show looked at, and Back: once read through, once still being read.
   async otherShowBetween() {
     const run = async (slow) => {
       const one = { key: '301', episodes: [{ ...LIB_SHOW.episodes[0], title: 'One One' }] };
@@ -797,9 +797,7 @@ const scenarios = {
         '/api/watch/title/show-400': { ...LIB_SHOW, ref: 'show-400', library_ref: 'show-400', title: 'Saltmarsh' } } });
       p.run();
       await openCard(p, 'show-300');
-      const head = (n) => p.q('#sl-' + n).querySelector('.sl__open');
-      click(p.doc, head(2));
-      click(p.doc, head(1));
+      p.ctx.MM.title.seasons.open(1);
       await settle();
       p.ctx.MMWatch.detail.open('show-400');
       await settle();
@@ -807,7 +805,7 @@ const scenarios = {
       await settle();
       p.gets.length = 0;
       p.ctx.history.back();
-      const atOnce = { title: p.text('#ttl-title'), open: openSeasons(p), shown: p.text('.ttl__seasons').includes('One One') };
+      const atOnce = { title: p.text('#ttl-title'), season: shownSeason(p), shown: p.text('.ttl__seasons').includes('One One') };
       await settle();
       return { atOnce, then: p.text('.ttl__seasons').includes('One One'), reread: p.gets.includes('/api/watch/title/show-300/season/1') };
     };
@@ -1905,7 +1903,7 @@ const scenarios = {
       p.run();
       click(p.doc, link);
       await settle();
-      return { on: openSeasons(p), first: p.q('.ttl__seasons').textContent.includes('One One'),
+      return { on: shownSeason(p), first: p.q('.ttl__seasons').textContent.includes('One One'),
         asked: p.gets.filter((c) => c.includes('/season/')).length };
     };
     const one = { key: '301', episodes: [{ ...LIB_SHOW.episodes[0], title: 'One One' }] };
@@ -1921,7 +1919,7 @@ const scenarios = {
     p.run();
     await settle();
     return { open: !p.ttl().hidden, title: p.gets[0],
-      on: openSeasons(p), first: p.q('.ttl__seasons').textContent.includes('One One') };
+      on: shownSeason(p), first: p.q('.ttl__seasons').textContent.includes('One One') };
   },
 
   // Opened by a link to its episodes: where it is scrolled and what has the focus once it has come;

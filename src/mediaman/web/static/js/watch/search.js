@@ -27,13 +27,12 @@
   var HINT_IN_DELAY_MS = 60;
   var STEP_MS = 10000; // a step back this late was never made: a Back after it is the person's
   var SKELETONS = 6;
-  var SIDE_WAIT_MS = 300; // the longest the first results wait to know whether suggestions stand by them
   var LIB_WAIT_MS = 1000; // the longest they wait for the library, which heads them
   var GUESS_MS = 500; // a pause in the typing after nothing was found, before a guess is asked for
   var TOGETHER_MS = 300; // the longest the library's answer, over results on the page, waits for TMDB's
-  var NARROW = '(max-width: 899.98px)'; // the suggestions are a strip over the results, without titles: _watch_search.css
-  // The categories the sheet opens on; the rest stand below what else it offers.
+  // The categories that lead the sheet's list, in the usual order.
   var FIRST = ['action', 'comedy', 'thriller', 'science-fiction', 'drama', 'horror', 'family', 'crime', 'romance', 'fantasy', 'animation', 'documentary'];
+  var CATEGORY_SPOTS = 24; // held for the categories on their way
   var PEOPLE = 6;
   var NO_PEOPLE = 'mm.watch.no-people'; // stored while none of the library are known, so no place is held for them
   var SEARCH_FAILED = 'Couldn’t search just now.';
@@ -73,9 +72,6 @@
       img.setAttribute('data-broken-on-error', '');
       poster.appendChild(img);
     }
-    var scores = core.scores(item);
-    if (scores) poster.appendChild(scores);
-    poster.appendChild(core.posterTitle(item.title));
     // One on its way back from an eviction says how its download stands, as any download's card does.
     if (/^(queued|downloading|waiting_for_space)$/.test(item.download_state || '')) {
       poster.appendChild(core.stateBadge(item.download_state, item.download_pct, false, item.download_says));
@@ -93,7 +89,7 @@
     if (item.minutes_left && !/ left$/.test(sub)) {
       sub += ' · ' + dur(item.minutes_left) + ' left';
     }
-    link.appendChild(core.caption(el('span', 'watch-card__sub'), sub));
+    core.cardWords(card, link, item, core.caption(el('span', 'watch-card__sub'), sub));
     sayApart(link, item);
     card.appendChild(link);
     core.addMarks(card, poster, item);
@@ -131,13 +127,10 @@
       img.setAttribute('data-broken-on-error', '');
       poster.appendChild(img);
     }
-    var scores = core.scores(item);
-    if (scores) poster.appendChild(scores);
-    poster.appendChild(core.posterTitle(item.title));
     var badge = plain ? null : core.stateBadge(item.download_state, item.download_pct, item.in_library, item.download_says);
     if (badge) poster.appendChild(badge);
     link.appendChild(poster);
-    link.appendChild(el('span', 'watch-card__sub', kindLine(item)));
+    core.cardWords(card, link, item, el('span', 'watch-card__sub', kindLine(item)));
     sayApart(link, item);
     card.appendChild(link);
     core.addMarks(card, poster, item);
@@ -260,12 +253,45 @@
 
   var glides = new WeakMap();
 
+  /* How much of *node* shows through what dims it, up to *stop*. */
+  function through(node, stop) {
+    var shown = 1;
+    for (var n = node; n && n !== stop; n = n.parentNode) {
+      var o = parseFloat(getComputedStyle(n).opacity);
+      if (o >= 0) shown *= o;
+    }
+    return shown;
+  }
+
+  /* Where a card stands this instant, even mid-flight, and how much of itself shows. */
+  function look(held) {
+    held.rect = held.node.getBoundingClientRect();
+    held.opacity = [held.rising, held.moving].some(function (a) { return a && a.playState === 'running'; })
+      ? parseFloat(getComputedStyle(held.node).opacity) : 1;
+  }
+
+  /* Looks at what *root* holds before the page changes around it; its next glide starts from there. */
+  function note(root) {
+    var g = glides.get(root);
+    if (!g || !moves(root)) return;
+    g.nodes.forEach(function (held) {
+      look(held);
+      held.noted = true;
+    });
+  }
+
+  function riseIn(node, delay) {
+    return play(node, [{ opacity: 0, transform: 'translateY(14px) scale(.97)' }, { opacity: 1, transform: 'none' }], 240,
+      { delay: delay, fill: 'backwards' });
+  }
+
   /* Make *root* hold *list*, [{ key, sig, make, update, keepFocus, late }], keeping the node of
      each key that stays; one redrawn with *keepFocus* keeps the focus it had. What stays glides from where it is on the screen this
      instant, even mid-flight; what is new rises, one *late* only once an answer is slow; what is gone fades. A change of
      *sig* redraws a node where it stands. *first* changes the page around them,
-     once it is known where they are. *step* is how far apart, in ms, the new ones rise. */
-  function glide(root, list, first, step) {
+     once it is known where they are. *step* is how far apart, in ms, the new ones rise, and *from*
+     how many rose before them; answers how many have now. */
+  function glide(root, list, first, step, from) {
     var g = glides.get(root);
     if (!g) {
       g = { nodes: new Map(), leaving: new Map(), ghosts: el('div', 'results-ghosts') };
@@ -283,13 +309,11 @@
     });
 
     // How much of the whole shows, dimmed while it waits: a copy taken out of it fades from that.
-    var shown = go ? parseFloat(getComputedStyle(root).opacity) : 1;
-    if (!(shown >= 0)) shown = 1;
+    var shown = go ? through(root, g.ghosts.parentNode) : 1;
     if (go) {
       g.nodes.forEach(function (held) {
-        held.rect = held.node.getBoundingClientRect();
-        held.opacity = [held.rising, held.moving].some(function (a) { return a && a.playState === 'running'; })
-          ? parseFloat(getComputedStyle(held.node).opacity) : 1;
+        if (!held.noted) look(held);
+        held.noted = false;
       });
     }
     if (first) first();
@@ -342,7 +366,7 @@
       if (node.parentNode !== root || node.nextSibling !== after) root.insertBefore(node, after);
       after = node;
     }
-    if (!go) return;
+    if (!go) return from || 0;
 
     // All are measured before any moves, so the page is laid out once. One still rising where it
     // was goes on rising: a slide would show at once what was to rise only later.
@@ -380,12 +404,12 @@
     var vacated = gone.concat(still.filter(function (held) { return !held.leaves; }).map(function (held) { return held.rect; }));
     // What arrives comes as one set, in order: where one of it must wait, all of it does.
     var wait = fresh.some(function (held) { return near(held.to) && clearOf(held.to, vacated); }) ? CLEAR_MS : 0;
-    var n = 0;
+    var n = from || 0;
     fresh.forEach(function (held) {
       if (!near(held.to)) return;
-      held.rising = play(held.node, [{ opacity: 0, transform: 'translateY(14px) scale(.97)' }, { opacity: 1, transform: 'none' }], 240,
-        { delay: wait + (held.late ? LATE_MS : 0) + Math.min(n++, 10) * (step || 22), fill: 'backwards' });
+      held.rising = riseIn(held.node, wait + (held.late ? LATE_MS : 0) + Math.min(n++, 10) * (step || 22));
     });
+    return n;
   }
 
   var CLEAR_MS = 100; // by then a leaving copy, fading out over 130 to 160 ms, is all but gone
@@ -401,6 +425,17 @@
   /* What arrives at *rect* waits for what fades there, so two never show in the same place. */
   function clearOf(rect, gone) {
     return gone.some(function (r) { return meets(r, rect); }) ? CLEAR_MS : 0;
+  }
+
+  /* What glide keeps of *from*'s children, given to *to*, so that the same cards move between a
+     row and a grid and their posters do not load again. */
+  function handOver(from, to) {
+    var was = glides.get(from);
+    if (!was || !was.nodes.size) return;
+    if (!glides.has(to)) glide(to, []);
+    var now = glides.get(to);
+    now.nodes = was.nodes;
+    was.nodes = new Map();
   }
 
   function stopMoving(held) {
@@ -665,7 +700,6 @@
     var evening = null; // Tonight, once drawn
     var asking = null; // the place of a question over the results
     var ordinary = null; // what parts it from them
-    var top = null; // the title all that is typed names, over the AI's answer
     var recorded = ''; // the search kept last
     var ownWords = ''; // what was typed or pressed last on this page: other words came with the address
     var shutByKey = false; // a phone's field shut by Escape, the focus left in it so that Tab goes on from there
@@ -850,7 +884,7 @@
 
     function tryButton(text) { return pill('watch-try', 'i-magnifying-glass', text, fill); }
 
-    function recentButton(text) { return pill('watch-try', 'i-clock-rotate-left', text, fill); }
+    function recentButton(text) { return pill('watch-try watch-try--row', 'i-clock-rotate-left', text, fill); }
 
     /* One made for the person, which is asked. */
     function phraseButton(text) { return pill('watch-try watch-try--ai', 'i-sparkles', text, fillAsk); }
@@ -885,7 +919,7 @@
         b.setAttribute('aria-label', called);
       }
       b.addEventListener('click', function () { explore.openGenre(genre.id, {}, name); });
-      return staged(b, 40 + (i % 4 + Math.floor(i / 4)) * 24);
+      return staged(b, 40 + Math.min(i, 11) * 16);
     }
 
     /* Shuts the sheet and leads to all the library's titles, over what is open. */
@@ -899,24 +933,45 @@
     document.addEventListener('mm:watch-total', function (e) {
       data.library_total = e.detail.total;
       var link = byId('watch-option-library');
-      if (link && data.library_total) link.querySelector('span').textContent = allWords(data.library_total);
+      if (link && data.library_total) numberRow(link, data.library_total, allWords(data.library_total));
       else if (link) link.remove();
       if (!link || !data.library_total) outdated = true;
     });
 
-    function drawLibrary(again) {
+    /* A row of Your library with its number at the right, where there is one. */
+    function numberRow(row, n, called) {
+      var small = row.querySelector('small');
+      if (n && !small) small = row.appendChild(el('small'));
+      if (small) small.textContent = n || '';
+      row.setAttribute('aria-label', called);
+    }
+
+    /* What is only looked for is not on its way. */
+    function countComing() {
+      var row = byId('watch-option-downloads');
+      if (!row) return;
+      var state = downloads && window.MM.downloading.last();
+      var n = ((state && state.rows) || []).filter(function (r) { return r.state !== 'looking' && r.state !== 'later'; }).length;
+      numberRow(row, n, n ? 'Downloads, ' + n + ' on the way' : 'Downloads');
+    }
+
+    function drawLibrary(into, again) {
       var nodes = [];
       var n = data.library_total;
       if (n && data.grids && data.grids.library) {
-        nodes.push(option(pill('watch-try', 'i-table-cells-large', allWords(n), openLibrary), 'library'));
+        var all = option(pill('watch-try watch-try--row', 'i-table-cells-large', 'All titles', openLibrary), 'library');
+        numberRow(all, n, allWords(n));
+        nodes.push(all);
       }
-      var link = option(el('a', 'watch-try'), 'downloads');
+      var link = option(el('a', 'watch-try watch-try--row'), 'downloads');
       link.setAttribute('href', '/?dl=1');
       link.setAttribute('data-dl-open', '');
       link.appendChild(MM.dom.icon('i-download'));
       link.appendChild(el('span', '', 'Downloads'));
       nodes.push(link);
-      drawPart('Your library', 'watch-tries', again ? nodes : nodes.map(function (b, i) { return staged(b, 130 + i * 22); }));
+      var wrap = into.appendChild(el('div', 'watch-sheet__lib'));
+      drawPart(wrap, 'Your library', 'watch-tries', again ? nodes : nodes.map(function (b, i) { return staged(b, 130 + i * 22); }));
+      countComing();
     }
 
     function outline(className, parts) {
@@ -932,9 +987,9 @@
       return outline('watch-person watch-person--skel', ['watch-face skel skel--circle', 'skel skel--line', 'skel skel--line']);
     }
 
-    /* A heading of the sheet over *nodes*, in the row or grid *className*. *beside* stands
+    /* A heading in *into* over *nodes*, in the row or list *className*. *beside* stands
        at the heading's end. */
-    function drawPart(title, className, nodes, beside) {
+    function drawPart(into, title, className, nodes, beside) {
       if (!nodes.length) return null;
       var part = el('div', className);
       part.setAttribute('role', 'group');
@@ -945,18 +1000,18 @@
         var line = el('div', 'watch-sheet__head');
         line.appendChild(head);
         line.appendChild(beside);
-        sheet.appendChild(line);
+        into.appendChild(line);
       } else {
-        sheet.appendChild(head);
+        into.appendChild(head);
       }
-      sheet.appendChild(part);
+      into.appendChild(part);
       return part;
     }
 
     /* What the AI knows, as the sheet is drawn from it. */
     function assist() { return (ai && ai.state()) || null; }
 
-    function drawTonight(knows) {
+    function drawTonight(into, knows) {
       if (!evening) {
         evening = window.MMWatch.tonight.make({
           hidden: knows.tonightHidden,
@@ -975,24 +1030,24 @@
         });
       }
       evening.follow(!!knows.tonightHidden);
-      evening.place().forEach(function (node) { sheet.appendChild(node); });
+      evening.place().forEach(function (node) { into.appendChild(node); });
     }
 
     function shows(node) { return node.isConnected && node.getClientRects().length > 0; }
 
     /* The person's own searches, and how to have them forgotten. */
-    function drawRecent(list, again) {
+    function drawRecent(into, list, again) {
       var wipe = option(el('button', 'txt', 'Clear'), 'clear-recent');
       wipe.type = 'button';
       wipe.setAttribute('aria-label', 'Clear recent searches');
-      var part = drawPart('Recent', 'watch-tries', list.map(function (text, i) {
+      var part = drawPart(into, 'Recent', 'watch-tries', list.map(function (text, i) {
         var b = option(recentButton(text), 'recent-' + i);
         return again ? b : staged(b, 20 + i * 22);
       }), wipe);
       if (!part) return;
       var wrap = el('div', 'watch-recent');
       var inner = wrap.appendChild(el('div'));
-      sheet.insertBefore(wrap, part.previousElementSibling);
+      into.insertBefore(wrap, part.previousElementSibling);
       inner.appendChild(part.previousElementSibling);
       inner.appendChild(part);
       wipe.addEventListener('click', function () { clearRecent(wrap, wipe); });
@@ -1017,11 +1072,11 @@
       });
     }
 
-    /* *first*: they lead, with the person's own where there are any; else they close. */
-    function drawTries(first, knows, again, delay) {
+    /* *first*: there is an AI, so the person's own phrases stand here where there are any. */
+    function drawTries(into, first, knows, again, delay) {
       var own = first && knows.phrases.length > 0;
       var texts = own ? knows.phrases : TRIES;
-      drawPart(first && !knows.recent.length ? 'Try' : 'Or try', 'watch-tries', texts.map(function (text, i) {
+      drawPart(into, knows && knows.recent.length ? 'Or try' : 'Try', 'watch-tries', texts.map(function (text, i) {
         var b = option(own ? phraseButton(text) : tryButton(text), 'try-' + i);
         return again ? b : staged(b, delay + i * 22);
       }), own ? el('small', '', 'From what you’ve watched and searched') : null);
@@ -1033,7 +1088,7 @@
 
     /* What their taste suggests, at the top, with the AI's phrases for them where there are any.
        Nothing here asks the AI: "More like" and a phrase ask only when pressed. */
-    function drawForYou(knows, again) {
+    function drawForYou(into, knows, again) {
       var taste = data.taste;
       var nodes = [];
       (taste.chips || []).forEach(function (c) {
@@ -1062,7 +1117,7 @@
       }
       var phrases = knows && knows.available && knows.personal !== false ? (knows.phrases || []).slice(0, 2) : [];
       phrases.forEach(function (text) { nodes.push(phraseButton(text)); });
-      drawPart('For you', 'watch-tries', nodes.map(function (b, i) {
+      drawPart(into, 'For you', 'watch-tries', nodes.map(function (b, i) {
         b.type = 'button';
         option(b, 'for-' + i);
         return again ? b : staged(b, 20 + i * 22);
@@ -1070,16 +1125,16 @@
     }
 
     /* Someone with too little watched yet: plain searches to start from. */
-    function drawNewcomer(again) {
-      drawPart('Try', 'watch-tries', TRIES.map(function (text, i) {
+    function drawNewcomer(into, again) {
+      drawPart(into, 'Try', 'watch-tries', TRIES.map(function (text, i) {
         var b = option(tryButton(text), 'try-' + i);
         return again ? b : staged(b, 60 + i * 22);
       }));
-      sheet.appendChild(el('p', 'watch-sheet__hint', 'Watch a few things and ideas for you will show here.'));
+      into.appendChild(el('p', 'watch-sheet__hint', 'Watch a few things and ideas for you will show here.'));
     }
 
     /* The categories that lead: the usual ones, or the first of the person's own order. Only the
-       order is theirs: those after them all still show under More. */
+       order is theirs: all of them show. */
     function leading(genres) {
       if (!ownOrder()) return FIRST.map(function (id) { return genres.filter(function (g) { return g.id === id; })[0]; }).filter(Boolean);
       return byTaste(genres).slice(0, FIRST.length);
@@ -1121,32 +1176,42 @@
       var first = leading(all.genres);
       var more = all.genres.filter(function (g) { return first.indexOf(g) === -1; });
       if (ownOrder()) more = byTaste(more);
+      var categories = first.concat(more);
       var folk = all.people.slice(0, PEOPLE);
       var held = waiting && peopleComing();
       if (!waiting) rememberPeople(all);
       var offers = !!knows && knows.available;
       sheet.textContent = '';
+      // Two columns where there is room, else one after the other (the CSS).
+      var left = sheet.appendChild(el('div', 'watch-sheet__col watch-sheet__col--own'));
+      var right = sheet.appendChild(el('div', 'watch-sheet__col watch-sheet__col--more'));
+      if (knows && knows.recent.length) drawRecent(left, knows.recent, again);
+      else if (knows && knows.records) drawNoRecent(left);
+      drawLibrary(left, again);
       if (!data.taste) {
-        // Their history is not to be used: the sheet as it is for anyone.
-        if (knows && knows.tonight) drawTonight(knows);
-        if (knows) drawRecent(knows.recent, again);
-        if (offers) drawTries(true, knows, again, 60);
+        // Their history is not to be used: the plain searches stand where their taste would.
+        drawTries(right, offers, knows, again, 60);
+      } else if (mine()) {
+        drawForYou(right, knows, again);
       } else {
-        if (mine()) drawForYou(knows, again);
-        if (knows) drawRecent(knows.recent, again);
-        if (!mine()) drawNewcomer(again);
-        if (knows && knows.tonight) drawTonight(knows);
+        drawNewcomer(right, again);
       }
-      if (!waiting && !explore.known()) sheet.appendChild(categoriesFailed());
+      if (knows && knows.tonight) drawTonight(right, knows);
+      if (!waiting && !explore.known()) right.appendChild(categoriesFailed());
       else {
-        drawPart('Browse by category', 'watch-tiles', waiting ? times(FIRST.length, tileOutline) : first.map(genreTile),
+        drawPart(right, 'Browse by category', 'watch-tiles', waiting ? times(CATEGORY_SPOTS, tileOutline) : categories.map(genreTile),
           ownOrder() && !waiting ? el('small', '', 'Most watched first') : null);
       }
-      drawLibrary(again);
-      drawPart('People in your library', 'watch-people', held ? times(PEOPLE, personOutline) : folk.map(personTile));
-      if (!offers && !data.taste) drawTries(false, knows, again, held || folk.length ? 190 : 130);
-      drawPart('More categories', 'watch-tiles', more.map(genreTile));
+      drawPart(right, 'People in your library', 'watch-people', held ? times(PEOPLE, personOutline) : folk.map(personTile));
       if (at) pick(byId(at));
+    }
+
+    /* History is kept and nothing is in it yet; a narrow sheet leaves this out (the CSS). */
+    function drawNoRecent(into) {
+      var wrap = into.appendChild(el('div', 'watch-recent watch-recent--none'));
+      var inner = wrap.appendChild(el('div'));
+      inner.appendChild(el('p', 'watch-sheet__title', 'Recent'));
+      inner.appendChild(el('p', 'watch-sheet__hint', 'What you search for shows here.'));
     }
 
     /* In the categories' place: a line that says they could not be had, and an option to ask again.
@@ -1323,7 +1388,7 @@
 
     /* ── Ask AI ── */
 
-    function heldPage() { return [top, ordinary, live && live.node]; }
+    function heldPage() { return [ordinary, live && live.node]; }
 
     /* As core.flip, of those of *nodes* that show. */
     function flip(nodes) {
@@ -1333,7 +1398,9 @@
 
     /* *change* makes what is asked taller or shorter: what stands below glides after it. */
     function around(change, nodes) {
-      var move = flip(heldPage().concat(nodes || []));
+      // Within the results, what follows the answer's place moves as its height does.
+      var under = asking && live && live.kind === 'results' && live.node.contains(asking.host) ? [live.lead, live.dl, live.body, live.askHost] : [];
+      var move = flip(heldPage().concat(under, nodes || []));
       change();
       quietWhileAsked();
       move();
@@ -1360,8 +1427,8 @@
     /* Under the line over the titles that only have the words, one group of them is named by that
        line, with its count, and has no heading of its own. */
     function foldHeads() {
-      if (!ordinary || !live || !live.grid) return;
-      var heads = core.toArray(live.grid.querySelectorAll('.results-group__head'));
+      if (!ordinary || !live || live.kind !== 'results') return;
+      var heads = core.toArray(live.body.querySelectorAll('.results-group__head'));
       var one = !ordinary.hidden && heads.length === 1;
       heads.forEach(function (h) { h.hidden = one; });
       ordinary.querySelector('.ordinary__count').textContent = one ? heads[0].querySelector('.results-group__count').textContent : '';
@@ -1370,15 +1437,12 @@
     function askPlace() {
       var host = el('section', 'ask');
       host.setAttribute('aria-label', 'AI answer');
-      top = el('div', 'ask-top-wrap');
-      top.hidden = true;
       ordinary = el('div', 'ordinary');
       ordinary.appendChild(el('h2', 'ordinary__title', 'Matching your words'));
       ordinary.appendChild(el('span', 'ordinary__count'));
       ordinary.hidden = true;
       results.insertBefore(ordinary, results.firstChild);
       results.insertBefore(host, ordinary);
-      results.insertBefore(top, host);
       asking = ai.view(host, {
         admin: data.is_admin === true,
         ask: fillAsk,
@@ -1390,15 +1454,15 @@
       });
     }
 
-    /* The top match, the AI's answer and the line over the titles that only have the words stand
-       in that order over those titles: in the results' own column, beside the suggestions, or
-       over what stands in the results' place. */
+    /* The AI's answer and the line over the titles that only have the words stand in that order
+       over those titles: under the filter and the pills, under the best match too where it is the
+       title the words name in full, or over what stands in the results' place. */
     function placeAsk() {
       if (!asking) return;
-      var main = live && live.kind === 'results' ? live.main : null;
-      var parent = main || results;
-      var at = main ? live.grid : (live && live.node.parentNode === results ? live.node : null);
-      [ordinary, asking.host, top].forEach(function (n) {
+      var main = live && live.kind === 'results' ? live : null;
+      var parent = main ? main.node : results;
+      var at = main ? (main.named ? main.dl : main.lead) : (live && live.node.parentNode === results ? live.node : null);
+      [ordinary, asking.host].forEach(function (n) {
         if (n.parentNode !== parent || n.nextSibling !== at) parent.insertBefore(n, at);
         at = n;
       });
@@ -1407,12 +1471,11 @@
     /* Out of what the results hold, before it goes: a question goes on through it. */
     function unplaceAsk() {
       if (!asking || !live || !live.node.contains(asking.host)) return;
-      [top, asking.host, ordinary].forEach(function (n) { results.insertBefore(n, live.node); });
+      [asking.host, ordinary].forEach(function (n) { results.insertBefore(n, live.node); });
     }
 
     function hideAsk() {
       if (asking && asking.item) asking.hide();
-      if (top) drawTop('');
     }
 
     /* The title whose name is all that is typed, or else the one its name and year ask for, among
@@ -1430,47 +1493,6 @@
     /* Whether *q* is a title the search found, whole, begun or with its year: no wish then, without a strong cue. */
     function isTitle(q) {
       return !!ai && ai.titled(q, titles(current).filter(function (t) { return t.ref; }));
-    }
-
-    /* Over a wish's answer, the title it names in full, which comes first. */
-    function drawTop(q) {
-      var t = q && askShown() ? topTitle(q) : null;
-      var key = t ? t.ref : '';
-      if ((top.getAttribute('data-top') || '') === key) return;
-      top.setAttribute('data-top', key);
-      top.textContent = '';
-      top.hidden = !t;
-      if (!t) return;
-      var link = top.appendChild(el('a', 'ask-top'));
-      link.href = safePath(t.href) || '#title=' + encodeURIComponent(t.ref);
-      link.setAttribute('data-title-ref', t.ref);
-      link.setAttribute('data-title', t.title);
-      if (t.kind === 'movie' || t.kind === 'show') link.setAttribute('data-kind', t.kind);
-      link.appendChild(small(t.poster_url, t));
-      var words = link.appendChild(el('span', 'ask-top__words'));
-      words.appendChild(el('small', '', 'Top match'));
-      words.appendChild(el('b', '', t.title));
-      // Of the library: the search's own titles, or one TMDB found that it holds.
-      var own = isHeld(t) || /^(movie|show)-[0-9]+$/.test(t.ref);
-      words.appendChild(el('span', '', [aboutLine(t)].concat(own ? ['In your library'] : []).join(' · ')));
-      var go = link.appendChild(el('span', 'ask-top__go', own ? 'Play' : 'Open'));
-      go.setAttribute('aria-hidden', 'true');
-      if (own) playTop(key, link, go);
-    }
-
-    /* Play goes where the title's own Play does, as its preview has it; one that cannot be played opens. */
-    function playTop(key, link, go) {
-      MM.api.get('/api/watch/preview/' + encodeURIComponent(key)).then(function (d) {
-        if (top.getAttribute('data-top') !== key || !top.contains(link)) return;
-        var href = d && d.in_library && d.play && safePath(d.play.href);
-        if (!href) { go.textContent = 'Open'; return; }
-        link.href = href;
-        // Without its ref the title sheet leaves the click to the link.
-        link.removeAttribute('data-title-ref');
-        go.textContent = String(d.play.label || 'Play').split(' ')[0];
-      }, function () {
-        if (top.getAttribute('data-top') === key) go.textContent = 'Open';
-      });
     }
 
     /* The field itself says what the AI does with what is typed: a wish is asked ("Ask AI ↵",
@@ -1549,7 +1571,6 @@
       if (!asking) askPlace();
       asking.row(q, exact);
       placeAsk();
-      drawTop(q);
       quietWhileAsked();
     }
 
@@ -1651,7 +1672,8 @@
     function pickedAs(q, node) {
       var link = node.closest('[data-title-ref]');
       var card = node.closest('.watch-card');
-      var shown = card && card.querySelector('.watch-card__title');
+      var best = node.closest('.results-top');
+      var shown = card ? card.querySelector('.watch-card__title') : best && best.querySelector('.results-top__title');
       var name = ((link && link.getAttribute('data-title')) || (shown && shown.textContent) || '').trim();
       return name && wordStarts(name).indexOf(wordStarts(q)) > -1 ? name : q;
     }
@@ -1708,46 +1730,57 @@
       showLike(ref, name, poster || '', true);
     }
 
-    /* ── Suggestions ── */
+    /* ── Results: the filter, the category pills, the best match and the people, what is
+       downloading, then the two groups ── */
+
+    var TYPES = [['all', 'All'], ['movie', 'Movies'], ['tv', 'TV']];
+    var ACROSS_PX = 240; // Up and Down never jump to something further than this to the side
+    var previews = new Map(); // ref -> the best match's latest preview, drawn until a newer one is in
+    var questions = new Map(); // ref -> the last question asked about it: only its answer counts
+    var telling = false; // a change of state this module is announcing
 
     function holdResults() {
       if (!hold('results', 'Search results')) return;
-      var side = el('div', 'results-side');
-      var list = el('div', 'watch-suggestions');
-      list.setAttribute('id', 'watch-suggestions');
-      list.setAttribute('role', 'listbox');
-      list.setAttribute('aria-label', 'Suggestions');
-      var bar = el('div', 'watch-suggestions__bar');
-      bar.setAttribute('aria-hidden', 'true');
-      list.appendChild(bar);
-      side.appendChild(list);
-      var main = el('div', 'results-main');
-      var grid = el('div', 'watch-grid results-grid');
-      main.appendChild(grid);
-      live.node.appendChild(side);
-      live.node.appendChild(main);
-      live.side = side;
-      live.list = list;
-      live.bar = bar;
-      live.grid = grid;
-      live.main = main;
-      live.drawn = false; // whether the grid shows an answer
-      live.rows = []; // what the grid shows
+      var n = live.node;
+      live.filterHost = n.appendChild(el('div', 'results-filter'));
+      live.filterHost.hidden = true;
+      live.pills = n.appendChild(el('div', 'watch-suggestions'));
+      live.pills.setAttribute('id', 'watch-suggestions');
+      live.pills.setAttribute('role', 'listbox');
+      live.pills.setAttribute('aria-label', 'Suggestions');
+      live.pills.hidden = true;
+      live.lead = n.appendChild(el('div', 'results-lead'));
+      live.lead.hidden = true;
+      live.top = live.lead.appendChild(el('div', 'results-lead__panel'));
+      live.who = live.lead.appendChild(el('div', 'results-people'));
+      live.who.hidden = true;
+      live.dl = n.appendChild(el('div', 'results-downloads'));
+      live.body = n.appendChild(el('div', 'results-body'));
+      live.extra = live.body.appendChild(el('div', 'results-extra'));
+      live.askHost = n.appendChild(el('div', 'results-askrow'));
+      // Copies of a group that goes fade from here, which outlives the group.
+      live.gone = n.appendChild(el('div', 'results-ghosts'));
+      live.gone.setAttribute('aria-hidden', 'true');
+      live.gone.inert = true;
+      live.groups = {};
+      live.panel = null;
+      live.seg = null;
+      live.model = null;
+      live.c = null;
+      live.q = null;
+      live.filter = 'all';
+      live.open = {};
+      live.named = false;
+      live.settled = false;
+      live.drawn = false; // whether it shows an answer
     }
 
     function suggestion(key, kind, o) {
-      var tag = o.ref ? 'a' : 'button';
       return {
         key: key,
         make: function () {
-          var b = option(el(tag, 'watch-suggestion watch-suggestion--' + kind), key);
-          if (o.ref) {
-            b.setAttribute('data-title-ref', o.ref);
-            b.setAttribute('data-title', o.name);
-            b.href = safePath(o.href) || '#title=' + encodeURIComponent(o.ref);
-          } else {
-            b.type = 'button';
-          }
+          var b = option(el('button', 'watch-suggestion watch-suggestion--' + kind), key);
+          b.type = 'button';
           var pic = el('span', 'watch-suggestion__pic');
           pic.appendChild(o.pic());
           b.appendChild(pic);
@@ -1755,18 +1788,13 @@
           text.appendChild(el('b'));
           text.appendChild(el('small'));
           b.appendChild(text);
-          if (o.key) {
-            b.appendChild(el('kbd', 'watch-suggestion__key', o.key)).setAttribute('aria-hidden', 'true');
-          } else b.appendChild(MM.dom.icon('i-chevron-right', 'watch-suggestion__go'));
-          if (o.act) b.addEventListener('click', function () { b.act(b); });
+          b.addEventListener('click', function () { b.act(b); });
           return b;
         },
         update: function (b) {
           b.act = o.act;
           b.querySelector('.watch-suggestion__text b').replaceWith(marked(o.name, o.typed));
-          var small = b.querySelector('.watch-suggestion__text small');
-          small.textContent = o.sub;
-          sayApart(small, o);
+          b.querySelector('.watch-suggestion__text small').textContent = o.sub;
         }
       };
     }
@@ -1787,14 +1815,6 @@
       });
     }
 
-    function personSuggestion(p, sub, typed) {
-      return suggestion('p-' + p.person_id, 'person', {
-        name: p.name, sub: sub, typed: typed,
-        pic: function () { return face(p.profile_url, p.name); },
-        act: function (b) { explore.openPerson(p, b.querySelector('.watch-face')); }
-      });
-    }
-
     /* The people *q* names. */
     function peopleFor(q, c) {
       var typed = q.toLowerCase();
@@ -1811,69 +1831,50 @@
       return canExplore() ? who.slice(0, 3) : [];
     }
 
-    /* *lead*: the people come first. */
-    function suggestionsFor(q, c, lead) {
-      var typed = q.toLowerCase();
+    /* The categories *q* names, with their other orders and who is often in them. */
+    function pillsFor(q, c) {
       var asked = canExplore() ? explore.parse(q) : { genres: [], words: '' };
       var cats = asked.genres.slice(0, 2);
-      var who = peopleFor(q, c);
       var list = cats.map(function (genre) { return genreSuggestion(genre, asked, asked.sort, asked.words); });
-      if (cats.length === 1 && !who.length) {
+      if (cats.length === 1 && !peopleFor(q, c).length) {
         ['top_rated', 'newest'].forEach(function (sort) {
           if (sort !== asked.sort) list.push(genreSuggestion(cats[0], asked, sort, ''));
         });
         (cats[0].actors || []).slice(0, 3).forEach(function (p) {
-          list.push(personSuggestion(p, 'In ' + p.titles + ' ' + lower(cats[0].name) + ' titles', ''));
+          list.push(suggestion('p-' + p.person_id, 'person', {
+            name: p.name, sub: 'In ' + p.titles + ' ' + lower(cats[0].name) + ' titles', typed: '',
+            pic: function () { return face(p.profile_url, p.name); },
+            act: function (b) { explore.openPerson(p, b.querySelector('.watch-face')); }
+          }));
         });
       }
-      var named = who.map(function (p) {
-        return personSuggestion(p, [p.job].concat((p.known_for || []).slice(0, 2).join(', ')).filter(Boolean).join(' · '), typed);
-      });
-      list = lead ? named.concat(list) : list.concat(named);
-      var seen = new Set(); // a title can come from both lists
-      var found = titles(c).filter(function (t) {
-        if (!t.ref || !begins(t.title, typed) || seen.has(t.ref)) return false;
-        seen.add(t.ref);
-        return true;
-      });
-      var apart = toldApart(found);
-      found.slice(0, 3).forEach(function (t, i) {
-        list.push(suggestion('t-' + t.ref, 'title', {
-          name: t.title, ref: t.ref, href: t.href, typed: typed, apart: apart[i],
-          sub: aboutLine(t),
-          pic: function () { return small(t.poster_url, t); }
-        }));
-      });
-      if (askable(q)) list.push(askSuggestion(q));
       return list;
     }
 
-    /* Whether any of *list* shows: a narrow screen shows no titles among the suggestions. */
-    function suggestionsShow(list) {
-      var narrow = window.matchMedia(NARROW).matches;
-      return list.some(function (x) { return !narrow || x.key.charAt(0) !== 't'; });
-    }
-
-    /* What is typed is no wish, yet the AI may be asked for it: the last suggestion says so. */
+    /* What is typed is no wish, yet the AI may be asked for it: a pill after the groups says so. */
     function askable(q) {
       return !!ai && !tokened && ai.canAsk(q) && !ai.fits(q, isTitle(q)) && ai.question('ask', q).state === 'new';
     }
 
-    function askSuggestion(q) {
-      return suggestion('ask', 'ai', {
-        name: 'Ask AI about “' + q + '”', sub: 'Titles that fit, yours first', typed: '', key: 'return',
-        pic: function () {
-          var tag = el('span', 'watch-suggestion__tag');
-          tag.appendChild(MM.dom.icon('i-sparkles'));
-          return tag;
-        },
-        act: function () {
-          pick(null);
-          askTyped(true);
-          // It has been asked: the row goes.
-          if (live && live.kind === 'results') draw(q, current, live.rows, false);
-        }
+    function drawAskOffer(q) {
+      var on = askable(q);
+      var held = live.askHost.firstElementChild;
+      if (held && (!on || held.getAttribute('data-q') !== q)) {
+        held.remove();
+        held = null;
+      }
+      if (!on || held) return;
+      var b = el('button', 'results-ask');
+      b.type = 'button';
+      b.setAttribute('data-q', q);
+      b.appendChild(MM.dom.icon('i-sparkles'));
+      b.appendChild(el('span', '', 'Not what you meant? Ask AI about “' + q + '”'));
+      b.addEventListener('click', function () {
+        pick(null);
+        askTyped(true);
+        if (live && live.kind === 'results') redraw();
       });
+      live.askHost.appendChild(b);
     }
 
     /* The titles known while *c* runs: its own and those of the search before. */
@@ -1927,78 +1928,726 @@
       });
     }
 
-    function withDownloads(q, rows) {
-      var list = downloadsFor(q);
-      if (!list.length) return rows;
-      return downloadRows(list).concat(rows.filter(function (x) { return x.key !== NO_TITLE && x.key.indexOf(NOTHING) !== 0; }));
+    /* ── Which title is the best match ── */
+
+    function typeOf(item) {
+      if (item.kind === 'movie' || item.kind === 'show') return item.kind;
+      return /^(tmdb-)?movie-/.test(item.ref || '') ? 'movie' : 'show';
     }
 
-    /* The suggestions for *q*, and *rows* in the grid, which moves with them.
-       Their column goes only once it is known to stay empty. */
-    function draw(q, c, rows, settled) {
-      live.rows = rows;
+    function ofType(list, filter) {
+      if (filter === 'all') return list;
+      var want = filter === 'tv' ? 'show' : 'movie';
+      return list.filter(function (x) { return typeOf(x.item) === want; });
+    }
+
+    /* The whole name typed, the library's first; then name and year; else the library's first,
+       else TMDB's. Never one Watch cannot open, and none where the words name only a category. */
+    function chooseLead(q, libs, outs) {
+      function openable(x) { return !!x.item.ref && !x.item.admin; }
+      var lib = libs.filter(openable);
+      var out = outs.filter(openable);
+      var all = lib.concat(out);
+      var typed = bare(q);
+      var exact = typed && all.filter(function (x) { return bare(x.item.title) === typed; })[0];
+      var year = ai && (all.filter(function (x) { return ai.ofYear(q, x.item) === 2; })[0] ||
+        all.filter(function (x) { return ai.ofYear(q, x.item); })[0]);
+      if (!exact && !year && canExplore() && explore.parse(q).exact &&
+          !all.some(function (x) { return folded(x.item.title).indexOf(folded(q)) !== -1; })) return null;
+      return exact || year || lib[0] || out[0] || null;
+    }
+
+    /* ── The best match ── */
+
+    function mayDownload(item) { return (data.can_download || {})[typeOf(item)] !== false; }
+
+    function panelButton(tag, className, iconName, text) {
+      var b = el(tag, 'btn btn--lg results-top__go ' + className);
+      if (tag === 'button') b.type = 'button';
+      if (iconName) b.appendChild(MM.dom.icon(iconName));
+      b.appendChild(el('span', '', text));
+      return b;
+    }
+
+    /* Stands where the first button will, while the preview loads. */
+    function waiting(lead) {
+      if (!lead.own && !mayDownload(lead.item)) return null;
+      var b = panelButton('button', 'skel skel--pill', lead.own ? 'i-play' : 'i-download', lead.own ? 'Play' : 'Download');
+      b.setAttribute('aria-disabled', 'true');
+      return b;
+    }
+
+    /* Play, Download, or how the title stands, as the card's preview has it. */
+    function primary(panel, d) {
+      var asking = window.MMWatch.asking;
+      var item = panel.lead.item;
+      var stand = asking && asking.stand(d);
+      if (!stand || stand.mode === 'none') return null;
+      if (stand.mode === 'play') {
+        var href = safePath(stand.href);
+        if (!href) return null;
+        var play = panelButton('a', 'watch-btn--play', 'i-play', stand.text.split(' ')[0]);
+        play.setAttribute('href', href);
+        return play;
+      }
+      if (stand.mode !== 'way' && stand.mode !== 'stuck' && !mayDownload(item)) return null;
+      var listed = stand.listed && (stand.mode === 'way' || stand.mode === 'stuck');
+      if (stand.mode === 'get') {
+        var get = panelButton('button', 'watch-btn--play', 'i-download', 'Download');
+        if (panel.sending || d.sent) {
+          get.setAttribute('aria-busy', 'true');
+          get.setAttribute('aria-disabled', 'true');
+        }
+        get.addEventListener('click', function () { getLead(panel, d, stand, get); });
+        return get;
+      }
+      var go = el(listed ? 'a' : 'button');
+      if (listed) go.setAttribute('href', '/?dl=1');
+      else go.setAttribute('type', 'button');
+      var badge = stand.mode === 'off' ? null : core.stateBadge(
+        (d.now.item && d.now.item.state) || item.download_state, stand.pct || item.download_pct, false, item.download_says);
+      var words = badge ? badge.textContent.trim() : stand.text;
+      asking.dress(go, 'btn--lg results-top__go', stand, words);
+      if (badge) {
+        var face_ = go.querySelector('.ttl-go__face');
+        face_.textContent = '';
+        core.toArray(badge.childNodes).forEach(function (n) { face_.appendChild(n); });
+      }
+      if (!listed) go.setAttribute('aria-disabled', 'true');
+      return go;
+    }
+
+    function getLead(panel, d, stand, button) {
+      var item = panel.lead.item;
+      if (panel.sending || d.sent) return;
+      panel.sending = true;
+      button.setAttribute('aria-busy', 'true');
+      button.setAttribute('aria-disabled', 'true');
+      window.MMWatch.asking.send(d, stand.seasons).then(function (r) {
+        if (!r.asked) return;
+        if (!r.setup) {
+          telling = true;
+          document.dispatchEvent(new CustomEvent('mm:title-changed', {
+            detail: { ref: item.ref, download_state: 'queued', download_pct: null, title: d.title, kind: d.kind, year: d.year, tmdb_ref: item.tmdb_ref || item.ref }
+          }));
+          telling = false;
+        }
+        return window.MMWatch.asking.read(d).then(null, function () { d.sent = true; });
+      }).then(function () {
+        panel.sending = false;
+        askOver(item.ref);
+        repaintPanel(item.ref);
+      });
+    }
+
+    function detailsLink(lead) {
+      var item = lead.item;
+      var a = panelButton('a', 'watch-btn--grey results-top__details', null, 'Details');
+      a.setAttribute('href', safePath(item.href) || '#title=' + encodeURIComponent(item.ref));
+      a.setAttribute('data-title-ref', item.ref);
+      a.setAttribute('data-title', item.title);
+      a.setAttribute('data-kind', typeOf(item));
+      if (lead.own) a.setAttribute('data-in-library', '');
+      return a;
+    }
+
+    function drawFacts(panel) {
+      var item = panel.lead.item;
+      var d = previews.get(item.ref);
+      var movie = typeOf(item) === 'movie';
+      var parts = [movie ? 'Movie' : 'TV'];
+      // A library film's answer names its year in the line under its card alone.
+      var year = item.year || (/ · (\d{4})$/.exec(item.subtitle || '') || [])[1] || (d && d.year);
+      if (year) parts.push(year);
+      var n =movie ? (d && d.runtime_min) || item.runtime_min : (d && d.season_count) || item.season_count;
+      if (n) parts.push(movie ? dur(n) : core.plural(n, 'season'));
+      panel.querySelector('.results-top__facts').textContent = parts.join(' · ');
+      var scores = panel.querySelector('.results-top__scores');
+      if (!scores.firstChild) {
+        var found = core.scores(item) || (d && core.scores(d));
+        if (found) scores.appendChild(found);
+      }
+    }
+
+    function drawActions(panel) {
+      var box = panel.querySelector('.results-top__actions');
+      var had = document.activeElement && box.contains(document.activeElement)
+        ? core.toArray(box.children).indexOf(document.activeElement) : -1;
+      var stood = picked ? core.toArray(box.children).indexOf(picked) : -1;
+      var ref = panel.lead.item.ref;
+      var d = previews.get(ref);
+      var first = null;
+      if (d) first = primary(panel, d);
+      else if (!(live.c && live.c.noPreview.has(ref))) first = waiting(panel.lead);
+      box.textContent = '';
+      if (first) box.appendChild(first);
+      box.appendChild(detailsLink(panel.lead));
+      if (had > -1) (box.children[had] || box.lastElementChild).focus({ preventScroll: true });
+      if (stood > -1) pickAgain(box, stood);
+    }
+
+    /* The arrows stood on a button that was drawn anew: they stand on the one now in its place,
+       under the same id, and the page is not scrolled to it. */
+    function pickAgain(box, at) {
+      var node = box.children[at] || box.lastElementChild;
+      node.id = picked.id;
+      pick(node, true);
+    }
+
+    function repaintPanel(ref) {
+      if (!live || live.kind !== 'results' || !live.panel || live.panel.lead.item.ref !== ref) return;
+      drawFacts(live.panel);
+      drawActions(live.panel);
+    }
+
+    /* One question a settled search, never while typing: it counts against what a person may
+       ask in a minute. The answer is for its ref, so the picture and what Play plays cannot differ. */
+    function askPreview() {
+      var c = current;
+      if (!live || !live.panel || !c || c !== live.c || !settledOn(c.q)) return;
+      var ref = live.panel.lead.item.ref;
+      var before = questions.get(ref);
+      if ((before && before.by === c) || c.noPreview.has(ref)) return;
+      fetchPreview(c, ref);
+    }
+
+    function fetchPreview(c, ref) {
+      var question = { by: c, waiting: true };
+      questions.set(ref, question);
+      MM.api.get('/api/watch/preview/' + encodeURIComponent(ref)).then(function (d) {
+        if (questions.get(ref) !== question) return;
+        question.waiting = false;
+        previews.set(ref, d);
+        repaintPanel(ref);
+      }, function () {
+        if (questions.get(ref) !== question) return;
+        question.waiting = false;
+        // Drawn from before an admin's change, it is not to be trusted without a newer one.
+        if ((previews.get(ref) || {}).old) previews.delete(ref);
+        c.noPreview.add(ref);
+        repaintPanel(ref);
+      });
+    }
+
+    /* An answer on its way may tell of the title as it was before a change: ask over it. */
+    function askOver(ref) {
+      var question = questions.get(ref);
+      if (question && question.waiting && current) fetchPreview(current, ref);
+    }
+
+    /* What was answered about *refs* no longer holds. */
+    function forgetPreviews(refs) {
+      refs.forEach(function (ref) {
+        previews.delete(ref);
+        questions.delete(ref);
+        if (current) current.noPreview.delete(ref);
+        repaintPanel(ref);
+      });
+      askPreview();
+    }
+
+    function buildPanel(lead) {
+      var item = lead.item;
+      var panel = el('div', 'results-top');
+      panel.setAttribute('data-result-ref', item.ref);
+      panel.lead = lead;
+      panel.sending = false;
+      var url = safePath(item.poster_url);
+      if (url) {
+        var tint = panel.appendChild(el('img', 'results-top__tint'));
+        tint.src = url;
+        tint.alt = '';
+        tint.setAttribute('aria-hidden', 'true');
+        tint.setAttribute('data-broken-on-error', '');
+      }
+      var art = panel.appendChild(el('a', 'results-top__art'));
+      art.setAttribute('href', safePath(item.href) || '#title=' + encodeURIComponent(item.ref));
+      // The poster opens what Details does: only that one carries what a title is opened by.
+      art.addEventListener('click', function (e) {
+        if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        panel.querySelector('.results-top__details').click();
+      });
+      art.setAttribute('tabindex', '-1');
+      art.setAttribute('aria-hidden', 'true');
+      var poster = art.appendChild(core.posterBox(item));
+      if (url) {
+        var img = poster.appendChild(el('img'));
+        core.cardPoster(img, url);
+        img.alt = '';
+        img.decoding = 'async';
+        img.setAttribute('data-broken-on-error', '');
+      }
+      var words = panel.appendChild(el('div', 'results-top__words'));
+      words.appendChild(el('p', 'results-top__label', 'Top match · ' + (lead.own ? 'in your library' : 'not in your library')));
+      words.appendChild(el('h2', 'results-top__title', item.title)).tabIndex = -1;
+      words.appendChild(el('p', 'results-top__facts'));
+      words.appendChild(el('div', 'results-top__scores'));
+      words.appendChild(el('div', 'results-top__actions'));
+      drawFacts(panel);
+      drawActions(panel);
+      return panel;
+    }
+
+    function renderPanel(lead, loading) {
+      var item = lead && lead.item;
+      var key = lead ? JSON.stringify([item.ref, item.title, item.year, item.poster_url, lead.own, item.rt, item.imdb, item.rating])
+        : loading ? 'skel' : '';
+      if (live.top.getAttribute('data-lead') !== key) {
+        var had = !!document.activeElement && live.top.contains(document.activeElement);
+        var was = live.panel;
+        var stood = picked && was && item && was.lead.item.ref === item.ref
+          ? core.toArray(was.querySelector('.results-top__actions').children).indexOf(picked) : -1;
+        live.top.setAttribute('data-lead', key);
+        live.top.textContent = '';
+        live.panel = null;
+        if (lead) live.panel = live.top.appendChild(buildPanel(lead));
+        else if (loading) live.top.appendChild(el('span', 'skel results-top__skel')).setAttribute('aria-hidden', 'true');
+        if (had && live.panel) live.panel.querySelector('.results-top__details').focus({ preventScroll: true });
+        if (stood > -1) pickAgain(live.panel.querySelector('.results-top__actions'), stood);
+      } else if (live.panel) {
+        live.panel.lead = lead;
+        drawFacts(live.panel);
+        drawActions(live.panel);
+      }
+      askPreview();
+    }
+
+    document.addEventListener('mm:title-changed', function (e) {
+      if (telling || !live || live.kind !== 'results' || !live.panel) return;
+      var ref = live.panel.lead.item.ref;
+      if (e.detail.ref !== ref && e.detail.tmdb_ref !== ref) return;
+      askOver(ref);
+      var d = previews.get(ref);
+      if (d && d.now) window.MMWatch.asking.read(d).then(function () { repaintPanel(ref); }, function () {});
+    });
+
+    document.addEventListener('mm:watch-marked', function (e) { forgetPreviews(e.detail.refs); });
+    // An admin's change names no ref: what the panel shows stays drawn and is asked about again.
+    document.addEventListener('mm:watch-admin', function (e) {
+      if (e.detail.phase !== 'done') return;
+      var shown = live && live.kind === 'results' && live.panel ? live.panel.lead.item.ref : null;
+      forgetPreviews(Array.from(questions.keys()).filter(function (ref) { return ref !== shown; }));
+      if (!shown) return;
+      if (previews.has(shown)) previews.get(shown).old = true;
+      questions.delete(shown);
+      if (current) current.noPreview.delete(shown);
+      askPreview();
+    });
+
+    /* ── The people ── */
+
+    function renderPeople(who, alone) {
+      live.who.hidden = !who.length;
+      live.who.classList.toggle('is-alone', alone);
+      var key = JSON.stringify(who.map(function (p) { return [p.person_id, p.job, p.known_for, p.profile_url]; }));
+      if (live.who.getAttribute('data-people') === key) return;
+      var had = document.activeElement && live.who.contains(document.activeElement) && document.activeElement.getAttribute('data-person');
+      live.who.setAttribute('data-people', key);
+      live.who.textContent = '';
+      if (!who.length) return;
+      live.who.appendChild(el('h2', 'results-people__title', 'People'));
+      who.forEach(function (p) {
+        var b = live.who.appendChild(el('button', 'results-person'));
+        b.type = 'button';
+        b.setAttribute('data-person', p.person_id);
+        var photo = b.appendChild(face(p.profile_url, p.name));
+        var text = b.appendChild(el('span', 'results-person__text'));
+        text.appendChild(el('b', '', p.name));
+        text.appendChild(el('small', '', [p.job, (p.known_for || []).slice(0, 2).join(', ')].filter(Boolean).join(' · ')));
+        b.addEventListener('click', function () { explore.openPerson(p, photo); });
+        if (String(p.person_id) === had) b.focus({ preventScroll: true });
+      });
+    }
+
+    /* ── The filter ── */
+
+    function drawFilter(counts) {
+      live.filterHost.hidden = !counts;
+      if (!counts) {
+        live.filterHost.textContent = '';
+        live.seg = null;
+        return;
+      }
+      if (!live.seg || live.seg.current !== live.filter) {
+        live.filterHost.textContent = '';
+        live.seg = explore.segments('Type', TYPES, live.filter, function (v) {
+          live.filter = live.seg.current = v;
+          redraw();
+          toTop();
+        });
+        live.seg.current = live.filter;
+        live.filterHost.appendChild(live.seg);
+      }
+      core.toArray(live.seg.querySelectorAll('.explore-seg__item')).forEach(function (b) {
+        var label = b.querySelector('.explore-seg__label');
+        var mark = label.querySelector('.results-filter__count');
+        if (!mark) mark = label.appendChild(el('span', 'results-filter__count'));
+        mark.textContent = counts[b.getAttribute('data-value')].toLocaleString('en-GB');
+      });
+    }
+
+    function noneOfType(q, counts) {
+      return { key: 'none-' + live.filter, sig: q + counts.all, make: function () {
+        var box = el('div', 'results-empty');
+        box.appendChild(el('p', 'watch-results__line', (live.filter === 'tv' ? 'No TV matches “' : 'No movies match “') + q + '”'));
+        var all = box.appendChild(el('button', 'btn btn--secondary btn--lg', 'Show all ' + core.plural(counts.all, 'title')));
+        all.type = 'button';
+        all.addEventListener('click', function () {
+          var b = live.seg.querySelector('[data-value="all"]');
+          b.click();
+          b.focus({ preventScroll: true });
+        });
+        return box;
+      } };
+    }
+
+    /* ── The groups ── */
+
+    function makeGroup(key, title) {
+      var G = { sec: el('section', 'results-group results-group--' + key), failText: null, fail: null };
+      var head = G.sec.appendChild(groupHead(title));
+      head.setAttribute('data-results-head', key);
+      G.head = head;
+      G.title = head.querySelector('.results-group__title');
+      G.all = head.appendChild(el('button', 'results-group__all', 'Show all'));
+      G.all.type = 'button';
+      G.all.hidden = true;
+      G.all.addEventListener('click', function () {
+        live.open[key] = !live.open[key];
+        redraw();
+      });
+      G.viewport = G.sec.appendChild(el('div', 'watch-row__viewport results-group__row'));
+      G.scroller = G.viewport.appendChild(el('div', 'watch-row__scroll results-grid'));
+      G.scroller.setAttribute('tabindex', '0');
+      G.scroller.setAttribute('role', 'region');
+      G.scroller.setAttribute('aria-label', title);
+      G.grid = G.sec.appendChild(el('div', 'watch-grid results-grid results-group__grid'));
+      G.grid.hidden = true;
+      G.scroller.addEventListener('scroll', function () {
+        if (G.scroller.scrollLeft + 2 * G.scroller.clientWidth >= G.scroller.scrollWidth) loadMore(live && live.c, null);
+      }, { passive: true });
+      if (window.MMWatch.rows) window.MMWatch.rows.init(G.viewport);
+      // Copies fade from the page, which outlives the group and does not glide with it.
+      [G.scroller, G.grid].forEach(function (list) {
+        glides.set(list, { nodes: new Map(), leaving: new Map(), ghosts: live.gone });
+      });
+      live.groups[key] = G;
+      return G;
+    }
+
+    /* The cards a row has taken out of the Tab order get their stops back in a grid. */
+    function restoreStops(grid) {
+      core.toArray(grid.querySelectorAll('.watch-card')).forEach(function (card) {
+        var link = card.querySelector('.watch-card__link');
+        if (link && link.getAttribute('href')) link.removeAttribute('tabindex');
+        else if (link) link.tabIndex = 0;
+        var tools = card.querySelector('.card-tools');
+        core.toArray(tools ? tools.children : []).forEach(function (b, i) {
+          if (i) b.setAttribute('tabindex', '-1');
+          else b.removeAttribute('tabindex');
+        });
+      });
+    }
+
+    /* *g* is null for a group with no titles, else { title, total, cards, fail }. */
+    /* *arrived*: how many of this draw's headings and cards have risen; answers the new number. */
+    function renderGroup(key, g, arrived) {
+      var G = live.groups[key];
+      if (!g) {
+        if (G) {
+          glide(G.scroller, []);
+          glide(G.grid, []);
+          G.sec.remove();
+          delete live.groups[key];
+        }
+        return arrived;
+      }
+      G = G || makeGroup(key, g.title);
+      var unheaded = !G.sec.parentNode || G.head.hidden;
+      if (!G.sec.parentNode) {
+        var tmdb = live.groups.tmdb;
+        var after = key === 'lib' && tmdb && tmdb.sec.parentNode ? tmdb.sec : live.extra.nextSibling ? null : live.extra;
+        live.body.insertBefore(G.sec, after);
+      }
+      var open = live.filter !== 'all' || !!live.open[key];
+      G.head.hidden = !!g.noHead;
+      G.title.textContent = g.title;
+      G.scroller.setAttribute('aria-label', g.title);
+      setCount(G.head, g.total);
+      var from = open ? G.scroller : G.grid;
+      var to = open ? G.grid : G.scroller;
+      handOver(from, to);
+      // A heading that only now shows leads its cards in.
+      if (unheaded && !g.noHead && moves(G.head) && near(G.head.getBoundingClientRect())) {
+        riseIn(G.head, Math.min(arrived++, 10) * 22);
+      }
+      arrived = glide(to, g.cards, function () {
+        G.viewport.hidden = open;
+        G.grid.hidden = !open;
+      }, 0, arrived);
+      if (open) restoreStops(G.grid);
+      if (G.fail && (!g.fail || G.failText !== g.fail.text)) {
+        G.fail.remove();
+        G.fail = G.failText = null;
+      }
+      if (g.fail && !G.fail) {
+        G.failText = g.fail.text;
+        G.fail = G.sec.appendChild(failure(g.fail.text, g.fail.again));
+        G.fail.setAttribute('data-results-fail', key);
+      }
+      G.size = g.total;
+      G.shown = g.cards.length;
+      measure(key);
+      return arrived;
+    }
+
+    /* "Show all" is there only when the row holds more than fits; "Show fewer" while it is open. */
+    function measure(key) {
+      var G = live.groups[key];
+      if (!G || !G.sec.parentNode) return;
+      if (live.filter !== 'all') {
+        G.all.hidden = true;
+        return;
+      }
+      var open = !!live.open[key];
+      G.all.textContent = open ? 'Show fewer' : 'Show all';
+      G.all.setAttribute('aria-expanded', open ? 'true' : 'false');
+      G.all.hidden = !open && !(G.size > G.shown || overflows(G.scroller));
+    }
+
+    /* By where the cards are laid out: scrollWidth also counts how far one sliding in still is. */
+    function overflows(row) {
+      var cards = row.children;
+      if (!cards.length) return false;
+      var first = cards[0];
+      var last = cards[cards.length - 1];
+      var pad = getComputedStyle(row);
+      var needs = last.offsetLeft + last.offsetWidth - first.offsetLeft + parseFloat(pad.paddingLeft) + parseFloat(pad.paddingRight);
+      return needs > row.clientWidth + 1;
+    }
+
+    /* More of the library's than the first answer held, a page at a time. */
+    function loadMore(c, type) {
+      if (!c || c !== current || c.lib.state !== 'ok' || c.busy || c.moreFail || c.done.has(type || 'all')) return;
+      var items = c.lib.items || [];
+      var offset = type ? items.filter(function (i) { return typeOf(i) === type; }).length : c.lib.paged;
+      var total = type ? (c.lib.totals || {})[type] : c.lib.total;
+      if (!(offset < total)) return;
+      c.busy = true;
+      var url = SEARCH_URL + encodeURIComponent(c.find) + (type ? '&type=' + type : '') + '&offset=' + offset;
+      MM.api.get(url, { signal: c.ctrl.signal }).then(function (reply) {
+        c.busy = false;
+        if (current !== c) return;
+        var seen = new Set(c.lib.items.map(keyOf));
+        var fresh = (reply.items || []).filter(function (i) { return !seen.has(keyOf(i)); });
+        // A type is paged by what is held of it, so a page of nothing new would be asked for again.
+        // All is paged by what was answered, which goes on past what another type already brought.
+        if (!(type ? fresh : reply.items || []).length) c.done.add(type || 'all');
+        c.lib.items = c.lib.items.concat(fresh);
+        if (!type) c.lib.paged += (reply.items || []).length;
+        paint(c);
+      }, function (err) {
+        c.busy = false;
+        if ((err && err.name === 'AbortError') || current !== c) return;
+        c.moreFail = { text: MM.api.messageOf(err, SEARCH_FAILED), type: type };
+        paint(c);
+      });
+    }
+
+    function keyOf(item) { return item.ref || item.href || item.key; }
+
+    /* The grid of the library's, near its end on the screen, asks for the next page. */
+    function maybeMore() {
+      var G = live && live.kind === 'results' && live.groups.lib;
+      if (!G || !G.sec.parentNode || (live.filter === 'all' && !live.open.lib)) return;
+      if (G.grid.getBoundingClientRect().bottom < window.innerHeight * 2) {
+        loadMore(live.c, live.filter === 'all' ? null : live.filter === 'tv' ? 'show' : 'movie');
+      }
+    }
+
+    /* ── Drawing it ── */
+
+    function redraw() {
+      if (live && live.kind === 'results') draw(live.q, live.c, live.model, live.settled);
+    }
+
+    /* The suggestions for *q*, and the answer *model* holds, which may be of the words before. */
+    function draw(q, c, model, settled) {
+      if (q !== live.q) {
+        live.filter = 'all';
+        live.open = {};
+        live.q = q;
+      }
+      live.model = model;
+      live.c = c;
+      live.settled = !!settled;
+      var at = picked && picked.id;
+      var filter = live.filter;
+      var m = model || { libs: [], outs: [], outsAll: [], totals: { movie: 0, show: 0 }, extra: [] };
+      var libs = ofType(m.libs, filter);
+      var outs = ofType(m.outs, filter);
+      var all = model && !model.loading;
+      // Drawn once the library has answered.
+      var lead = all && !model.noLead ? chooseLead(model.q, libs, ofType(model.outsAll, filter)) : null;
+      var own = !!lead && m.libs.indexOf(lead) > -1;
+      var key = lead ? lead.key : null;
+      var shown = lead ? { item: lead.item, own: own } : null;
+      var without = function (x) { return x.key !== key; };
+      libs = libs.filter(without);
+      outs = outs.filter(without);
+
+      var want = filter === 'all' ? null : filter === 'tv' ? 'show' : 'movie';
+      // As the page knows it now, so it shows as the words are typed.
+      var coming = downloadsFor(q).filter(function (item) {
+        return (!want || (item.kind === 'movie' ? 'movie' : 'show') === want) && !(lead && downloads.ref(item) === lead.item.ref);
+      });
+      var libTotal = want ? m.totals[want] : m.totals.movie + m.totals.show;
+      var counts = null;
+      if (all) {
+        counts = {
+          movie: m.totals.movie + ofType(m.outsAll, 'movie').length,
+          tv: m.totals.show + ofType(m.outsAll, 'tv').length
+        };
+        counts.all = counts.movie + counts.tv;
+        if (!counts.all) counts = null;
+      }
+      // Looked at before the filter and the panel push them: they glide from here.
+      var groups = [live.groups.lib, live.groups.tmdb].filter(Boolean);
+      [live.pills, live.dl, live.extra].concat(groups.map(function (G) { return G.scroller; }),
+        groups.map(function (G) { return G.grid; })).forEach(note);
+      // The answer's place stands under the filter and the pills, so it glides when they come or go.
+      var answer = askShown() ? [ordinary, asking.host, live.lead] : [];
+      var below = flip(groups.reduce(function (all, G) { return all.concat(G.head, G.fail); }, [live.askHost].concat(answer))
+        .filter(function (n) { return n && n.firstChild; }));
+      drawFilter(counts);
+
+      renderPanel(shown, !!model && !!model.loading);
+      var pills = filter === 'all' ? pillsFor(q, c) : [];
+      var who = filter === 'all' ? peopleFor(q, c) : [];
+      live.pills.hidden = !pills.length;
+      glide(live.pills, pills);
+      var alone = !!who.length && !lead && !libs.length && !outs.length && !(model && model.loading);
+      renderPeople(who, alone);
+      live.lead.hidden = live.top.getAttribute('data-lead') === '' && !who.length;
+      live.lead.classList.toggle('has-people', !!who.length && !alone);
+      live.lead.classList.toggle('is-alone', alone);
+
+      glide(live.dl, coming.length ? downloadRows(coming) : []);
+
+      var libGroup = null;
+      var outGroup = null;
+      if (model && model.loading) {
+        libGroup = { title: 'In your library', noHead: true, cards: skeletonRows('lib') };
+      } else if (model) {
+        var libTitle = lead && own ? 'More in your library' : 'In your library';
+        if (model.libSkel) libGroup = { title: libTitle, cards: skeletonRows('lib') };
+        else if (model.libFail) libGroup = { title: libTitle, fail: model.libFail, cards: cardRows(libs) };
+        else if (libs.length || (want && libTotal > (lead && own ? 1 : 0))) {
+          // A type none of which was among the first 60 waits for its own page.
+          var total = Math.max(libTotal - (lead && own ? 1 : 0), libs.length);
+          libGroup = { title: libTitle, total: total, cards: libs.length ? cardRows(libs) : skeletonRows('lib') };
+          if (model.moreFail) libGroup.fail = model.moreFail;
+        }
+        if (model.outSkel) {
+          outGroup = { title: outTitle, noHead: !model.outHead, cards: model.outBefore.length ? cardRows(model.outBefore) : skeletonRows('tmdb') };
+        } else if (model.outFail) outGroup = { title: outTitle, fail: model.outFail, cards: cardRows(outs) };
+        else if (outs.length) outGroup = { title: outTitle, total: outs.length, cards: cardRows(outs) };
+      }
+      renderGroup('tmdb', outGroup, renderGroup('lib', libGroup, 0));
+
+      var extra = m.extra;
+      if (counts && want && !counts[filter]) extra = [noneOfType(q, counts)];
+      else if (coming.length) extra = extra.filter(function (x) { return x.key !== NO_TITLE && x.key.indexOf(NOTHING) !== 0; });
+      // What says the library has nothing stands above what failed outside it.
+      if (model && model.noneFirst) live.body.insertBefore(live.extra, live.body.firstChild);
+      else if (live.extra.nextSibling) live.body.appendChild(live.extra);
+      glide(live.extra, extra);
+
+      live.named = askShown() && !!lead && (topTitle(q) || {}).ref === lead.item.ref;
       offerAsk(q);
-      rows = withDownloads(q, rows);
-      glide(live.grid, rows, function () {
-        // With no title to show, the people are what was found.
-        var lead = rows.some(function (x) { return x.key === NO_TITLE; }) && peopleFor(q, c).length > 0;
-        var list = suggestionsFor(q, c, lead);
-        var at = picked && picked.id;
-        if (list.length || settled) live.node.classList.toggle('has-no-suggestions', !list.length);
-        live.side.classList.toggle('is-titles-only', list.every(function (x) { return x.key.charAt(0) === 't'; }));
-        resize(lead, function () { glide(live.list, list, function () { live.node.classList.toggle('is-people', lead); }); });
-        sayList();
-        // While the person types they are not read out.
-        if (c && !settled && !status.textContent) status.textContent = suggestionCount();
-        pick(at ? stops().filter(function (n) { return n.id === at; })[0] || null : null);
-      });
+      drawAskOffer(q);
+      live.askHost.hidden = !model || !!model.loading || (!!model.outSkel && !model.libs.length && !model.outBefore.length);
+      sayList();
+      // While the person types they are not read out.
+      if (c && !settled && !status.textContent) status.textContent = suggestionCount();
+      pick(at ? stops().filter(function (n) { return n.id === at; })[0] || null : null);
       foldHeads();
+      below();
+      maybeMore();
     }
 
-    /* Where people come to lead, or no longer do, *change* gives their photos and
-       their words another size: they grow or shrink to it. */
-    function resize(lead, change) {
-      var node = live.node;
-      if (node.classList.contains('is-people') === lead || !moves(node)) { change(); return; }
-      var faces = core.toArray(node.querySelectorAll('.watch-suggestion .watch-face'));
-      var was = faces.map(function (n) { return n.getBoundingClientRect().height; });
-      change();
-      faces.forEach(function (n, i) {
-        var to = n.getBoundingClientRect().height;
-        if (!was[i] || !to || was[i] === to || !node.contains(n)) return;
-        n.animate([{ transform: 'scale(' + was[i] / to + ')', transformOrigin: '0 0' }, { transform: 'none', transformOrigin: '0 0' }], { duration: 300, easing: spring() });
-        play(n.closest('.watch-suggestion').querySelector('.watch-suggestion__text'), [{ opacity: 0 }, { opacity: 1 }], 220);
-      });
+    /* ── A title deleted from the results ── */
+
+    /* Takes *node*'s title (the best match's panel, or a card of a group) out of what was found,
+       and answers where the focus should go, or null. */
+    function drop(node) {
+      var c = live && live.kind === 'results' ? live.c : null;
+      if (!c || c !== current) return null;
+      var panel = node.classList.contains('results-top');
+      var link = panel ? null : node.querySelector('.watch-card__link');
+      var ref = panel ? node.getAttribute('data-result-ref') : link && link.getAttribute('data-title-ref');
+      var key = node.getAttribute('data-key') || ref;
+      if (!key) return null;
+      var beside_ = panel ? null : cardFrom(node, 'nextElementSibling') || cardFrom(node, 'previousElementSibling');
+      var next = beside_ && (beside_.getAttribute('data-key') || beside_.querySelector('.watch-card__link').getAttribute('data-title-ref'));
+      var items = c.lib.items || [];
+      var kept = items.filter(function (i) { return keyOf(i) !== key; });
+      if (kept.length < items.length) {
+        var type = typeOf(items.filter(function (i) { return keyOf(i) === key; })[0]);
+        c.lib.items = kept;
+        c.lib.total--;
+        c.lib.paged = Math.max(0, c.lib.paged - 1);
+        if (c.lib.totals) c.lib.totals[type]--;
+      }
+      c.dropped.add(key);
+      paint(c);
+      if (!live || live.kind !== 'results') return null;
+      var cards = core.toArray(live.node.querySelectorAll('.watch-card'));
+      var to = next && cards.filter(function (card) {
+        var at = card.querySelector('.watch-card__link');
+        return card.getAttribute('data-key') === next || (at && at.getAttribute('data-title-ref') === next);
+      })[0];
+      var details = live.panel && live.panel.querySelector('.results-top__details');
+      if (to) return core.controlIn(to, '.watch-card__link');
+      if (panel && details) return details;
+      return cards[0] ? core.controlIn(cards[0], '.watch-card__link') : details || null;
     }
 
     /* ── The highlight ── */
 
     function options() {
-      var root = sheetOn ? sheet : live && live.kind === 'results' ? live.list : null;
+      var root = sheetOn ? sheet : live && live.kind === 'results' ? live.pills : null;
       // Not one folding away.
       return root ? core.toArray(root.querySelectorAll('.watch-option')).filter(function (n) { return n.getClientRects().length && !n.closest('.is-gone'); }) : [];
     }
 
-    /* What the arrow keys go through, in groups: the options; under an AI answer, the top match,
-       the AI's picks, the ways to narrow them and the titles that only have the words. */
-    function stopGroups() {
-      var groups = [options()];
-      if (!sheetOn && askShown()) {
-        [top.querySelectorAll('.ask-top'), asking.host.querySelectorAll('.ask__grid .watch-card__link'),
-          asking.host.querySelectorAll('.refine .chip'), live && live.kind === 'results' ? live.grid.querySelectorAll('.watch-card__link') : []]
-          .forEach(function (list) { groups.push(core.toArray(list).filter(shows)); });
+    /* What the arrow keys go through: the pills, the best match's buttons, the people, what is
+       downloading, the cards and the offer to ask AI, with the AI's picks among them. */
+    function stops() {
+      if (sheetOn) return options();
+      var all = options();
+      if (live && live.kind === 'results') {
+        all = all.concat(core.toArray(live.top.querySelectorAll('.results-top__actions .btn')),
+          core.toArray(live.who.querySelectorAll('.results-person')));
       }
-      return groups.filter(function (g) { return g.length; });
+      if (askShown()) {
+        all = all.concat(core.toArray(asking.host.querySelectorAll('.ask__grid .watch-card__link')),
+          core.toArray(asking.host.querySelectorAll('.refine .chip')));
+      }
+      if (live && live.kind === 'results') {
+        all = all.concat(core.toArray(live.dl.querySelectorAll('.results-dl')),
+          core.toArray(live.body.querySelectorAll('.results-grid .watch-card__link')),
+          core.toArray(live.askHost.querySelectorAll('.results-ask')));
+      }
+      return all.filter(shows);
     }
 
-    function stops() { return [].concat.apply([], stopGroups()); }
-
-    /* The suggested title whose name is all that was typed, if there is one: Return opens it. */
+    /* The title whose name is all that was typed, if it is the best match: Return opens it. */
     function exactTitle() {
       var typed = folded(input.value);
-      return (typed && options().filter(function (n) {
-        return n.hasAttribute('data-title-ref') && folded(n.getAttribute('data-title') || '') === typed;
-      })[0]) || null;
+      var a = live && live.kind === 'results' && !sheetOn && live.panel && live.panel.querySelector('.results-top__details');
+      return typed && a && folded(a.getAttribute('data-title') || '') === typed ? a : null;
     }
 
     /* Tell the field's readers of the list that shows, if one does. */
@@ -2008,26 +2657,10 @@
       input.setAttribute('aria-controls', open && !sheetOn ? 'watch-suggestions' : 'watch-sheet');
     }
 
-    function pick(node) {
+    function pick(node, still) {
       if (picked && picked !== node) {
         picked.classList.remove('is-picked');
         picked.setAttribute('aria-selected', 'false');
-      }
-      var bar = live && live.kind === 'results' ? live.bar : null;
-      if (bar) {
-        var listed = !sheetOn && !!node && options().indexOf(node) > -1;
-        if (listed) {
-          var at = 'translateY(' + node.offsetTop + 'px)';
-          if (!bar.classList.contains('is-on')) {
-            // It shows where it is wanted, and glides from there.
-            bar.style.transition = 'none';
-            bar.style.transform = at;
-            void bar.offsetWidth;
-            bar.style.transition = '';
-          }
-          bar.style.transform = at;
-        }
-        bar.classList.toggle('is-on', listed);
       }
       picked = node;
       if (!node) { input.removeAttribute('aria-activedescendant'); return; }
@@ -2035,11 +2668,11 @@
       node.classList.add('is-picked');
       node.setAttribute('aria-selected', 'true');
       input.setAttribute('aria-activedescendant', node.id);
-      node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      if (!still) node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
 
-    /* The option beside *from* that way, nearest first. */
-    function beside(all, from, way) {
+    /* The option beside *from* that way, nearest first; *reach*: how far to the side Up and Down go. */
+    function beside(all, from, way, reach) {
       var a = from.getBoundingClientRect();
       var ax = a.left + a.width / 2;
       var ay = a.top + a.height / 2;
@@ -2052,6 +2685,7 @@
         var y = r.top + r.height / 2 - ay;
         var across = way === 'ArrowLeft' || way === 'ArrowRight';
         var ok = across ? Math.abs(y) < 20 && (way === 'ArrowLeft' ? x < -8 : x > 8) : way === 'ArrowUp' ? y < -20 : y > 20;
+        if (!across && reach && Math.abs(x) > reach) ok = false;
         var far = across ? Math.abs(x) : Math.abs(y) * 4 + Math.abs(x);
         if (ok && far < least) {
           best = node;
@@ -2061,42 +2695,50 @@
       return best;
     }
 
+    /* The best match and the people stand side by side but not level. */
+    function over(all, from, key) {
+      var action = from.closest('.results-top__actions');
+      var person = from.classList.contains('results-person');
+      var want = key === 'ArrowRight' && action ? '.results-person' : key === 'ArrowLeft' && person ? '.results-top__go' : null;
+      return want && all.filter(function (n) { return n.matches(want); })[0];
+    }
+
+    /* The first recent search, else the first of the chips and what follows them: never Clear, nor
+       the library's rows, which stand before them in the sheet. */
+    function firstDown(all) {
+      return all.filter(function (n) { return n.closest('.watch-recent') && n.id !== 'watch-option-clear-recent'; })[0] ||
+        all.filter(function (n) { return n.closest('.watch-sheet__col--more'); })[0];
+    }
+
+    function sideBySide() {
+      var columns = sheet.querySelectorAll('.watch-sheet__col');
+      return columns.length > 1 && columns[0].getBoundingClientRect().left !== columns[1].getBoundingClientRect().left;
+    }
+
     /* Whether the key moved the highlight. */
     function step(key) {
-      var groups = stopGroups();
-      var all = [].concat.apply([], groups);
+      var all = stops();
       if (!all.length) return false;
       if (picked && !shows(picked)) pick(null);
       var across = key === 'ArrowLeft' || key === 'ArrowRight';
       var down = key === 'ArrowDown';
       if (!picked) {
         if (across) return false;
-        pick(down ? all[0] : all[all.length - 1]);
+        pick(down ? (sheetOn && firstDown(all)) || all[0] : all[all.length - 1]);
         return true;
       }
       if (sheetOn) {
-        var to = beside(all, picked, key);
-        if (to || key === 'ArrowUp') pick(to);
+        // Up and Down keep to their column: the other is reached from it only where it stands under or over it.
+        var column = picked.closest('.watch-sheet__col');
+        var own = across ? [] : all.filter(function (n) { return n.closest('.watch-sheet__col') === column; });
+        var there = beside(own, picked, key) || (!across && sideBySide() ? null : beside(all, picked, key));
+        if (there || key === 'ArrowUp') pick(there);
         return true;
       }
-      var at = 0;
-      groups.forEach(function (g, i) { if (g.indexOf(picked) > -1) at = i; });
-      // Through a group as it is laid out, then on to the next: up from the first goes back.
-      if (at > 0) {
-        var near = beside(groups[at], picked, key);
-        if (near || across) {
-          if (near) pick(near);
-          return true;
-        }
-        var next = groups[at + (down ? 1 : -1)];
-        if (next) pick(down ? next[0] : next[next.length - 1]);
-        return true;
-      }
-      var listed = options();
-      var strip = listed.length > 1 && listed[0].offsetTop === listed[1].offsetTop;
-      if (across && !strip) return false;
-      var i = all.indexOf(picked) + (key === 'ArrowDown' || key === 'ArrowRight' ? 1 : -1);
-      pick(all[i] || null);
+      var to = beside(all, picked, key, ACROSS_PX) || over(all, picked, key);
+      if (to) pick(to);
+      // Up from the first goes back to the field.
+      else if (key === 'ArrowUp' && !beside(all, picked, key)) pick(null);
       return true;
     }
 
@@ -2107,7 +2749,7 @@
       if (current) current.ctrl.abort();
       current = null;
       setPending(false);
-      if (live && live.grid) live.grid.removeAttribute('aria-busy');
+      if (live && live.kind === 'results') live.node.removeAttribute('aria-busy');
     }
 
     /* *lone*: no suggestion stands beside it, so it says what to try. */
@@ -2220,13 +2862,20 @@
     /* The two lists as they are shown. What TMDB knows joins the one it belongs
        to; titles of a category that was named in full come after the matches. */
     function gather(c) {
-      var held = c.tmdb.held || []; // what the library's own search did not find
-      var lib = (c.lib.items || []).concat(held).map(function (item) { return { item: item, key: item.ref || item.href || item.key, build: item.admin ? buildUnheldCard : libraryCard }; });
+      var gone = c.dropped;
+      var here = function (item) { return !gone.has(keyOf(item)) && !(item.library_ref && gone.has(item.library_ref)); };
+      var held = (c.tmdb.held || []).filter(here); // what the library's own search did not find
+      var found = (c.lib.items || []).filter(here);
+      var lib = found.concat(held).map(function (item) { return { item: item, key: keyOf(item), build: item.admin ? buildUnheldCard : libraryCard }; });
       var out = [];
-      var total = (c.lib.total || 0) + held.length;
+      // The server's count of each type, or where it gives none, of what came.
+      var totals = { movie: 0, show: 0 };
+      if (c.lib.totals) totals = { movie: c.lib.totals.movie, show: c.lib.totals.show };
+      else found.forEach(function (item) { totals[typeOf(item)]++; });
+      held.forEach(function (item) { totals[typeOf(item)]++; });
       var seen = new Set(lib.map(function (x) { return x.key; }));
       [c.tmdb.items, c.cat && c.cat.items].forEach(function (items) {
-        (items || []).forEach(function (item) {
+        (items || []).filter(here).forEach(function (item) {
           var key = item.library_ref || item.ref;
           if (seen.has(key) || seen.has(item.ref)) return;
           seen.add(key).add(item.ref);
@@ -2234,7 +2883,7 @@
             // Found by its category, in the library: its heading says so.
             lib.push({ item: item, key: key, build: function (x) { return buildTmdbCard(x, true); } });
             // One of the library's that matches by name too is among those found and not shown.
-            if (!item.in_library || folded(item.title).indexOf(folded(c.q)) === -1) total++;
+            if (!item.in_library || folded(item.title).indexOf(folded(c.q)) === -1) totals[typeOf(item)]++;
           } else out.push({ item: item, key: key, build: buildTmdbCard });
         });
       });
@@ -2242,7 +2891,10 @@
       toldApart(both.map(function (x) { return x.item; })).forEach(function (apart, i) {
         if (apart) both[i].item = Object.assign({}, both[i].item, { apart: apart });
       });
-      return { lib: lib, out: out, total: Math.max(total, lib.length) };
+      ['movie', 'show'].forEach(function (type) {
+        totals[type] = Math.max(totals[type], lib.filter(function (x) { return typeOf(x.item) === type; }).length);
+      });
+      return { lib: lib, out: out, totals: totals, total: totals.movie + totals.show };
     }
 
     function suggestionCount() {
@@ -2287,18 +2939,6 @@
       });
     }
 
-    function failRow(c, key, text, again) {
-      return {
-        key: 'fail-' + key,
-        sig: text,
-        make: function () {
-          var line = failure(text, function () { c.refocus = key; again(); });
-          line.setAttribute('data-results-fail', key);
-          return line;
-        }
-      };
-    }
-
     function plain(key, node) { return { key: key, sig: key, make: function () { return node(); } }; }
 
     /* Put what is known about search *c* on the page. The library group goes
@@ -2316,6 +2956,7 @@
       var tmdbQuiet = tmdb.state === 'unconfigured' || (tmdb.state === 'ok' && !tmdb.items.length);
       var settled = lib.state !== 'loading' && tmdb.state !== 'loading' && cat !== 'loading';
       var coming = downloadsFor(c.q);
+      var outsAll = all.out;
       all.out = all.out.filter(function (x) { return !coming.some(function (item) { return downloads.ref(item) === x.item.ref; }); });
       setPending(!settled);
 
@@ -2323,7 +2964,7 @@
         var said = true;
         if (lib.state === 'failed' && (tmdbQuiet || tmdb.state === 'failed')) showFailed(SEARCH_FAILED);
         else if (lib.state === 'ok' && tmdbQuiet && cat === 'failed') showFailed(SEARCH_FAILED);
-        else if (lib.state === 'ok' && tmdbQuiet && !suggestionsFor(c.q, c).length) {
+        else if (lib.state === 'ok' && tmdbQuiet && !pillsFor(c.q, c).length && !peopleFor(c.q, c).length) {
           if (cat === 'unknown') showFailed(CATEGORIES_FAILED);
           else {
             showNothing(c, tmdb.state === 'unconfigured');
@@ -2337,10 +2978,8 @@
         }
       }
       // The first results of a page opened on a search wait for the library, which heads them, so
-      // TMDB's heading is never drawn below a skeleton that then goes; and, a moment at most, to know
-      // whether suggestions take a place of their own, so as not to move once they are there. A
-      // typed search shows its skeleton at once; under reduced motion nothing may flash or snap,
-      // so it waits the same way.
+      // TMDB's heading is never drawn below a skeleton that then goes. A typed search shows its
+      // skeleton at once; under reduced motion nothing may flash or snap, so it waits the same way.
       var libLate = lib.state === 'loading' && !lib.items;
       if (libLate && !c.opened && !c.lateTimer) {
         c.lateTimer = setTimeout(function () {
@@ -2350,13 +2989,8 @@
         }, LIB_WAIT_MS);
       }
       var firstDraw = (c.opened && !(live && live.kind === 'results')) || (core.reduceMotion() && !(live && live.drawn));
-      if (firstDraw && !c.waited && (libLate || (!settled && !suggestionsShow(suggestionsFor(c.q, c))))) {
-        var ms = libLate ? LIB_WAIT_MS : SIDE_WAIT_MS;
-        if (c.waitMs !== ms) {
-          clearTimeout(c.waiting);
-          c.waitMs = ms;
-          c.waiting = setTimeout(function () { c.waited = true; paint(c); }, ms);
-        }
+      if (firstDraw && !c.waited && libLate) {
+        if (!c.waiting) c.waiting = setTimeout(function () { c.waited = true; paint(c); }, LIB_WAIT_MS);
         return;
       }
       clearTimeout(c.waiting);
@@ -2364,7 +2998,7 @@
       holdResults();
       // Old results stay, dimmed, until the library answers.
       if (lib.state === 'loading' && live.drawn && !lib.items) {
-        draw(c.q, c, live.rows, false);
+        draw(c.q, c, live.model, false);
         return;
       }
       // And, a moment at most, until TMDB's answer is in too, so that the two are drawn in one step:
@@ -2376,73 +3010,81 @@
             if (c.tmdb.state === 'loading') paint(c);
           }, TOGETHER_MS);
         }
-        draw(c.q, c, live.rows, false);
+        draw(c.q, c, live.model, false);
         return;
       }
 
-      // People who lead are there until a title is.
-      if (!settled && !all.lib.length && !all.out.length && live.node.classList.contains('is-people') && peopleFor(c.q, c).length) {
-        live.grid.removeAttribute('aria-busy');
-        draw(c.q, c, live.rows, false);
+      // People who are found alone are there until a title is.
+      if (!settled && !all.lib.length && !all.out.length && live.who.classList.contains('is-alone') && peopleFor(c.q, c).length) {
+        live.node.removeAttribute('aria-busy');
+        draw(c.q, c, live.model, false);
         return;
       }
 
-      var rows = [];
+      var model = {
+        q: c.q, loading: false, libs: all.lib, outs: all.out, outsAll: outsAll, noLead: false, noneFirst: false,
+        totals: all.totals, libSkel: false, libFail: null, moreFail: null, outSkel: false, outFail: null,
+        outHead: false, outBefore: c.before, extra: []
+      };
       // A typed search shows only skeletons until the library answers: no heading over nothing, and
       // nothing below that would have to move up once the library has none. One the address
       // opened has waited for the library already, and goes on to draw what TMDB found.
       var libWaiting = lib.state === 'loading' && !lib.items;
       var libFirst = libWaiting && !c.opened && !(c.late && (all.out.length || tmdb.state === 'failed'));
-      if (libFirst) rows = skeletonRows('lib');
-      // Past the wait, with something from TMDB to show, the library's own section is left out: what
-      // TMDB found stands in place and the library's, if it has any, arrives above it.
-      else if (libWaiting && !c.opened) rows = [];
-      else if (libWaiting) rows = rows.concat(headRow('lib', 'In your library'), skeletonRows('lib'));
-      else if (lib.state === 'failed') {
-        rows.push(headRow('lib', 'In your library'), failRow(c, 'lib', lib.text, function () { fetchLibrary(c); paint(c); }));
-        rows = rows.concat(cardRows(all.lib));
-      } else if (all.lib.length) {
-        rows = rows.concat(headRow('lib', 'In your library', all.lib.length, all.total), cardRows(all.lib));
-      } else if (tmdb.state === 'failed') {
-        rows.push(plain('none', function () { return el('p', 'results-none', 'Nothing in your library matches'); }));
-      }
-
-      var outAt = rows.length;
       if (libFirst) {
-        // The outside results wait for the library, which heads them.
-      } else if (tmdb.state === 'loading' && !tmdb.items) {
-        // With nothing over them, skeletons stand alone: a heading waits for what it heads.
-        if (rows.length || c.before.length) rows.push(headRow('tmdb', outTitle));
-        rows = rows.concat(c.before.length ? cardRows(c.before) : skeletonRows('tmdb'));
-      } else if (tmdb.state === 'failed') {
-        rows.push(headRow('tmdb', outTitle), failRow(c, 'tmdb', TMDB_FAILED, function () { fetchTmdb(c); paint(c); }));
-        rows = rows.concat(cardRows(all.out));
-      } else if (all.out.length) {
-        rows = rows.concat(headRow('tmdb', outTitle, all.out.length), cardRows(all.out));
-      } else if (settled && !all.lib.length && lib.state === 'ok') {
-        if (peopleFor(c.q, c).length) {
-          rows.push({ key: NO_TITLE, sig: c.q, make: function () {
-            var box = el('div', 'results-none');
-            box.appendChild(el('p', '', 'No title matches “' + c.q + '”'));
-            return meant(c, box);
-          } });
-        } else {
-          rows.push(plain(NOTHING + c.q, function () { return meant(c, nothing(c.q, false)); }));
+        model.loading = true;
+        model.libs = model.outs = model.outsAll = [];
+      } else {
+        // Past the wait, with something from TMDB to show, the library's own section is left out:
+        // what TMDB found stands in place and the library's, if it has any, arrives above it.
+        model.noLead = libWaiting;
+        if (libWaiting && !c.opened) model.libs = [];
+        else if (libWaiting) model.libSkel = true;
+        else if (lib.state === 'failed') {
+          model.libFail = { text: lib.text, again: function () { c.refocus = 'lib'; fetchLibrary(c); paint(c); } };
+        } else if (c.moreFail) {
+          model.moreFail = { text: c.moreFail.text, again: function () {
+            var type = c.moreFail && c.moreFail.type;
+            c.moreFail = null;
+            loadMore(c, type);
+            paint(c);
+          } };
+        }
+        if (tmdb.state === 'loading' && !tmdb.items) {
+          model.outSkel = true;
+          // With nothing over them, skeletons stand alone: a heading waits for what it heads.
+          model.outHead = !!(model.libs.length || model.libSkel || model.libFail || c.before.length);
+        } else if (tmdb.state === 'failed') {
+          model.outFail = { text: TMDB_FAILED, again: function () { c.refocus = 'tmdb'; fetchTmdb(c); paint(c); } };
+          if (lib.state === 'ok' && !model.libs.length) {
+            model.noneFirst = true;
+            model.extra.push(plain('none', function () { return el('p', 'results-none', 'Nothing in your library matches'); }));
+          }
+        } else if (settled && !outsAll.length && !all.lib.length && lib.state === 'ok') {
+          if (peopleFor(c.q, c).length) {
+            model.extra.push({ key: NO_TITLE, sig: c.q, make: function () {
+              var box = el('div', 'results-none');
+              box.appendChild(el('p', '', 'No title matches “' + c.q + '”'));
+              return meant(c, box);
+            } });
+          } else {
+            model.extra.push(plain(NOTHING + c.q, function () { return meant(c, nothing(c.q, false)); }));
+          }
+        }
+        // Said once there is a library result to put it under.
+        if (tmdb.state === 'unconfigured' && (all.lib.length || (settled && lib.state === 'ok'))) {
+          model.extra.push(plain('hint', function () { return hint(data); }));
         }
       }
-      if (named(all.out[0]) > named(all.lib[0])) rows = rows.slice(outAt).concat(rows.slice(0, outAt));
-      // Said once there is a library result to put it under.
-      if (tmdb.state === 'unconfigured' && (all.lib.length || (settled && lib.state === 'ok'))) {
-        rows.push(plain('hint', function () { return hint(data); }));
-      }
-      live.grid.removeAttribute('aria-busy');
+      live.node.removeAttribute('aria-busy');
       live.drawn = lib.state !== 'loading';
-      draw(c.q, c, rows, settled);
+      draw(c.q, c, model, settled);
       afterLib(c);
       refocus(c, 'lib', lib);
       refocus(c, 'tmdb', tmdb);
       if (settled) {
         last = c;
+        askPreview();
         readOut(c, all, coming);
         autoAsk();
       }
@@ -2462,8 +3104,8 @@
       var a = document.activeElement;
       c.refocus = null;
       if (a && a !== document.body && document.body.contains(a)) return;
-      var target = live.grid.querySelector('[data-results-fail="' + which + '"] .watch-results__retry') ||
-        live.grid.querySelector('[data-results-head="' + which + '"] .results-group__title');
+      var target = live.node.querySelector('[data-results-fail="' + which + '"] .watch-results__retry') ||
+        live.node.querySelector('[data-results-head="' + which + '"] .results-group__title');
       if (target) target.focus({ preventScroll: true });
     }
 
@@ -2523,14 +3165,15 @@
 
     function fetchLibrary(c) {
       ask(c, 'lib', searchAll(c, SEARCH_URL, true), function (reply) {
-        return { state: 'ok', items: reply.items || [], total: reply.total };
+        var items = reply.items || [];
+        return { state: 'ok', items: items, total: reply.total, totals: reply.totals, paged: items.length };
       }, function (err) {
         return { state: 'failed', text: MM.api.messageOf(err, SEARCH_FAILED) };
       });
     }
 
     function cardOf(key) {
-      return core.toArray(live && live.grid ? live.grid.querySelectorAll('.watch-card') : []).filter(function (card) {
+      return core.toArray(live && live.kind === 'results' ? live.node.querySelectorAll('.watch-card') : []).filter(function (card) {
         return card.getAttribute('data-key') === key;
       })[0] || null;
     }
@@ -2558,15 +3201,12 @@
         else more.removeAttribute('aria-disabled');
       });
       if (d.phase !== 'done') return;
-      var after = cardFrom(card, 'nextElementSibling');
-      var before = cardFrom(card, 'previousElementSibling');
-      // The one beside it in its group, before one past a heading.
-      var next = after && after === card.nextElementSibling ? after : (before && before === card.previousElementSibling ? before : after || before);
+      var next = cardFrom(card, 'nextElementSibling') || cardFrom(card, 'previousElementSibling');
       current.afterLib = function () {
         var to = cardOf(key) || next;
         // The menu or the dialog gave the focus back to a button that is gone, or to an Undo that is going.
         if (!focusIsFree()) return;
-        var control = to && live.grid && live.grid.contains(to) && core.controlIn(to, '[data-watch-more]');
+        var control = to && live && live.node.contains(to) && core.controlIn(to, '[data-watch-more]');
         if (control) control.focus({ preventScroll: true });
         else input.focus({ preventScroll: true });
       };
@@ -2656,9 +3296,10 @@
         q: q, ctrl: new AbortController(), refocus: null, opened: !!inPlace,
         // Of "similar to …", the title it names is searched for too, with or without the AI.
         find: (ai && ai.similarOf(q)) || q,
-        lib: known && { items: known.lib.items, total: known.lib.total }, tmdb: known && { items: known.tmdb.items, held: known.tmdb.held }, cat: null,
+        lib: known && { items: known.lib.items, total: known.lib.total, totals: known.lib.totals }, tmdb: known && { items: known.tmdb.items, held: known.tmdb.held }, cat: null,
         // What is on the page already and fits may stay while TMDB is asked.
-        before: last && !known ? gather(last).out.filter(function (x) { return begins(x.item.title, q.toLowerCase()); }) : []
+        before: last && !known ? gather(last).out.filter(function (x) { return begins(x.item.title, q.toLowerCase()); }) : [],
+        busy: false, moreFail: null, done: new Set(), dropped: new Set(), noPreview: new Set()
       };
       current = c;
       setPending(true);
@@ -2669,7 +3310,7 @@
       else fetchTmdb(c);
       if (canExplore()) askCategory(c, known && known.cat);
       paint(c);
-      if (live && live.grid && live.drawn && !c.lib.items) live.grid.setAttribute('aria-busy', 'true');
+      if (live && live.kind === 'results' && live.drawn && !c.lib.items) live.node.setAttribute('aria-busy', 'true');
     }
 
     /* Every key: the bar and the suggestions answer at once, the server is asked
@@ -2706,10 +3347,10 @@
       else show('results');
       offerAsk(q);
       holdResults();
-      draw(q, null, live.rows, false);
+      draw(q, null, live.model, false);
       if (canExplore() && !explore.known()) {
         explore.categories().then(function () {
-          if (!current && live && live.kind === 'results' && input.value.trim() === q) draw(q, null, live.rows, false);
+          if (!current && live && live.kind === 'results' && input.value.trim() === q) draw(q, null, live.model, false);
         });
       }
       setPending(true);
@@ -2854,7 +3495,7 @@
     });
     results.addEventListener('click', function (e) {
       var q = input.value.trim();
-      if (view === 'results' && q === ownWords && e.target.closest('.watch-suggestion, [data-title-ref], .ask-top')) record(pickedAs(q, e.target));
+      if (view === 'results' && q === ownWords && e.target.closest('.watch-suggestion, [data-title-ref], a.results-top__go')) record(pickedAs(q, e.target));
     });
     veil.addEventListener('click', leaveSheet);
     clear.addEventListener('click', function () {
@@ -2887,11 +3528,13 @@
     }
     fitSheet();
     window.addEventListener('resize', function () {
-      // A narrow window shows no titles among the suggestions.
-      sayList();
       if (!focused()) hintText.textContent = rest();
       fitAgain();
+      // What a row holds more than fits changes with its width.
+      if (live && live.kind === 'results') Object.keys(live.groups).forEach(measure);
     });
+    window.addEventListener('scroll', maybeMore, { passive: true });
+    window.MMWatch.search.drop = drop;
     // The meter's words arrive after the page, and change; so do the bar's insets.
     if (window.ResizeObserver) {
       // In the next frame: it may change the meter's size itself.
@@ -2947,6 +3590,7 @@
     // They come in, or are there, while the search is on show.
     if (downloads) {
       window.MM.downloading.subscribe(function () {
+        countComing();
         var c = current;
         if (!c || view !== 'results' || shownDownloads === downloadsOf(c.q)) return;
         paint(c);

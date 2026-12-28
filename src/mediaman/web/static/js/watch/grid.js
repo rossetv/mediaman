@@ -27,7 +27,7 @@
   var AWAKE_SCREENS = 3; // cards further off than this have their posters unloaded
   var HEARD_MS = 3000; // how long what a grid says of itself as it opens is left to be heard
   var POSTER = 1.5; // its height, of its width
-  var SAID = '.watch-card__poster > :not(img), .watch-card__sub, .card-tools';
+  var SAID = '.watch-card__poster > :not(img), .watch-card__link > :not(.watch-card__poster), .card-tools';
 
   /* ── Cards ── */
 
@@ -514,7 +514,7 @@
   var OUT_MS = 200;
   var IN_MS = 260;
   var NONE = 'translate(0px, 0px) scale(1)';
-  var BLOCKS = '.watch-banner, .watch-notice, .watch-group-label, .watch-row, .watch-empty, [data-grid-block]';
+  var BLOCKS = '.watch-banner, .watch-notice, .wn, .watch-row, .watch-empty, [data-grid-block]';
 
   var html = document.documentElement;
   var dom = null; // the layer's own nodes
@@ -831,6 +831,14 @@
     });
   }
 
+  /* The open grid *id* holds *total* titles, as a read of it found. */
+  function recount(id, total) {
+    if (!now || now.opts.id !== id) return;
+    now.opts.total = total;
+    now.list.setTotal(total);
+    setTotal(total);
+  }
+
   /* Take *card* out of the open grid, as out of its row (watch/keep.js). Null: it is not in
      there. *control*: the button that was pressed, as the other cards have it. */
   function take(card, control) {
@@ -1079,8 +1087,9 @@
         rows: { transform: upright, opacity: edge ? 0.5 : 1 }, grid: { transform: upright, opacity: 0 },
         open: 200, close: 200, openAfter: 30, closeAfter: BACK_MS - 200
       });
-      var sub = link.querySelector('.watch-card__sub');
-      if (sub) fade(sub, { transform: NONE, opacity: 0 }, { transform: NONE, opacity: 1 }, { openAfter: 30, close: 200, closeAfter: BACK_MS - 200 });
+      toArray(link.querySelectorAll('.watch-card__link > :not(.watch-card__poster)')).forEach(function (words) {
+        fade(words, { transform: NONE, opacity: 0 }, { transform: NONE, opacity: 1 }, { openAfter: 30, close: 200, closeAfter: BACK_MS - 200 });
+      });
     });
 
     var first = onGrid.length ? onGrid[0].getBoundingClientRect() : null;
@@ -1518,6 +1527,7 @@
     take: take,
     bring: bring,
     setBar: setBar,
+    recount: recount,
     rest: function () { settle(); },
     shows: function (id) { return now && now.opts.id === id && !(move && move.to === 'rows') ? { sort: now.value, filter: now.filter } : null; },
     isOpen: function () { return !!now && !(move && move.to === 'rows'); },

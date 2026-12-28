@@ -10,8 +10,8 @@ from pathlib import Path
 import pytest
 
 from tests.helpers.node_batch import run_harness
-from tests.unit.web._css import px, style
 from tests.unit.web._css import rules as css_rules
+from tests.unit.web._css import style
 
 HARNESS = Path(__file__).parent / "js" / "watch_search_harness.js"
 
@@ -24,21 +24,19 @@ def test_the_library_group_shows_before_tmdb_answers_and_tmdb_fills_its_own_plac
     assert out["debounce"] == 200
     assert out["urls"] == ["/api/watch/search?q=orchard", "/api/watch/search/tmdb?q=orchard"]
     early = out["afterLibrary"]
-    assert early["heads"] == ["In your library", "Not in your library"]
+    assert early["heads"] == ["More in your library", "Not in your library"]
     assert early["libraryRefs"] == ["movie-1"]
     assert early["skeleton"] is True
     assert early["shown"] is True
     # Keep is an admin's, and never on a search card, whatever the title carries.
     late = out["afterTmdb"]
-    assert late["heads"] == ["In your library", "Not in your library"]
+    assert late["heads"] == ["More in your library", "Not in your library"]
     assert late["counts"] == ["1 title", "1 title"]
     assert late["skeleton"] is False
     assert late["href"] == "#title=tmdb-movie-9"
     assert late["badge"] is True
     assert late["sub"] == "Movie · 2020"
-    assert late["status"] == (
-        "1 in your library, 1 not in your library for “orchard”. 2 suggestions"
-    )
+    assert late["status"] == ("2 in your library, 1 not in your library for “orchard”")
 
 
 def test_two_titles_read_in_the_same_words_are_told_apart_and_no_other_is_added_to() -> None:
@@ -51,17 +49,16 @@ def test_two_titles_read_in_the_same_words_are_told_apart_and_no_other_is_added_
         ", 1 of 2 with this name",
         ", 2 of 2 with this name",
     ]
-    assert out["suggestions"] == out["cards"][:3]
 
 
 def test_a_library_group_that_shows_only_some_of_what_was_found_says_of_how_many() -> None:
     out = _run("someOfMany")
-    assert out["count"] == "2 of 297 titles"
-    assert out["status"].startswith("2 of 297 in your library for")
+    assert out["count"] == "296 titles"
+    assert out["status"].startswith("3 of 297 in your library for")
     # Asked again, it says so until the answer is in.
-    assert out["again"] == "2 of 297 titles"
+    assert out["again"] == "296 titles"
     # Of a category's own titles, one that matches by name was counted already.
-    assert out["category"] == "3 of 298 titles"
+    assert out["category"] == "297 titles"
 
 
 def test_a_title_watch_cannot_open_leads_nowhere_and_has_its_menu() -> None:
@@ -70,7 +67,7 @@ def test_a_title_watch_cannot_open_leads_nowhere_and_has_its_menu() -> None:
     assert (out["href"], out["ref"], out["tabIndex"]) == (None, None, 0)
     assert (out["more"], out["id"]) == ("More for Orchard Elsewhere", "900")
     assert out["libraryHasNone"] is True
-    assert not any("Elsewhere" in s for s in out["suggested"])
+    assert out["best"] == "Zeta Front"
 
 
 def test_a_change_to_a_title_watch_cannot_open_shows_where_it_was_found() -> None:
@@ -78,7 +75,7 @@ def test_a_change_to_a_title_watch_cannot_open_shows_where_it_was_found() -> Non
     assert out["busy"] == [True, "true", False]
     assert out["failed"] == [False, None, False, 1]
     assert out["done"] == [False, None, False, 2]
-    assert out["kept"] == [True, True, ["In your library"]]
+    assert out["kept"] == [True, True, ["More in your library"]]
     assert out["gone"] == [["Orchard Keepers", "Orchard Other"], True]
     assert out["other"] == 0
 
@@ -101,12 +98,12 @@ def test_a_reply_to_an_older_or_shorter_query_is_dropped() -> None:
     out = _run("staleReply")
     assert out["afterOlder"] == ["New"]
     assert out["shortCalls"] == ["/api/watch/search?q=a", "/api/watch/search/tmdb?q=a"]
-    assert out["afterShort"] == {"titles": ["Short"], "heads": ["In your library"]}
+    assert out["afterShort"] == {"titles": ["Short"], "heads": ["More in your library"]}
 
 
 def test_a_failed_tmdb_group_keeps_the_library_and_retries_alone() -> None:
     out = _run("tmdbFailed")
-    assert out["heads"] == ["In your library", "Not in your library"]
+    assert out["heads"] == ["More in your library", "Not in your library"]
     assert out["libraryCards"] == ["Orchard Keepers"]
     assert out["alert"] == 1
     assert out["retryUrls"] == ["/api/watch/search/tmdb?q=orchard"]
@@ -137,14 +134,15 @@ def test_what_a_misspelt_title_may_have_meant_is_offered_as_a_guess_to_press() -
 
 def test_without_tmdb_the_hint_links_for_admins_and_never_says_tmdb_to_viewers() -> None:
     out = _run("notConfigured")
-    assert out["admin"]["calls"] == 1
-    assert out["admin"]["href"] == "/settings#setg-integrations"
+    # The one other question is the best match's preview.
+    assert out["admin"]["calls"] == 2
+    assert out["admin"]["href"] == "/settings/connections/tmdb"
     assert "Connect TMDB" in out["admin"]["text"]
-    assert out["viewer"]["calls"] == 1
+    assert out["viewer"]["calls"] == 2
     assert out["viewer"]["href"] is None
     assert "tmdb" not in out["viewer"]["text"].lower()
     assert out["empty"]["admin"]["line"] == "No matches for “zzqx”"
-    assert out["empty"]["admin"]["href"] == "/settings#setg-integrations"
+    assert out["empty"]["admin"]["href"] == "/settings/connections/tmdb"
     assert "Connect TMDB" in out["empty"]["admin"]["text"]
     assert out["empty"]["viewer"]["href"] is None
     assert "tmdb" not in out["empty"]["viewer"]["text"].lower()
@@ -154,8 +152,11 @@ def test_without_tmdb_the_hint_links_for_admins_and_never_says_tmdb_to_viewers()
 
 def test_a_title_of_one_letter_is_searched_for_outside_the_library_too() -> None:
     out = _run("short")
-    assert out["urls"] == ["/api/watch/search?q=M", "/api/watch/search/tmdb?q=M"]
-    assert out["titles"] == ["M"]
+    assert [u for u in out["urls"] if "/search" in u] == [
+        "/api/watch/search?q=M",
+        "/api/watch/search/tmdb?q=M",
+    ]
+    assert (out["best"], out["titles"]) == ("M", ["Zeta Front"])
 
 
 def test_clearing_returns_to_browse_keeps_focus_and_drops_q_from_the_address() -> None:
@@ -211,7 +212,7 @@ def test_after_a_retry_focus_goes_to_the_rebuilt_group() -> None:
     assert out["heldPage"] == {"preventScroll": True}
     assert out["headingFocusable"] == -1
     assert out["failedAgain"] is True
-    assert out["library"] == "results-group__title|In your library"
+    assert out["library"] == "results-group__title|More in your library"
 
 
 def test_both_searches_failing_is_one_line_with_one_try_again_that_runs_both() -> None:
@@ -271,8 +272,10 @@ def test_a_new_search_while_the_last_results_leave_ends_in_one_clean_view() -> N
     # What is leaving is a picture: nothing finds a title or a Keep button in it.
     assert out["midway"] is False
     assert out["chained"] == {
-        "heads": ["In your library"],
-        "titles": ["Harrow"],
+        "heads": ["More in your library"],
+        # Named in full, it is the best match; the other stays a card.
+        "best": "Harrow",
+        "titles": ["Zeta Front"],
         "line": None,
         **clean,
     }
@@ -302,7 +305,7 @@ def test_a_search_in_the_address_opens_on_its_results_with_the_rows_never_shown(
 
 def test_what_radarr_or_sonarr_has_is_never_under_available_to_download() -> None:
     out = _run("heldByArr")
-    assert out["heads"] == ["In your library", "Not in your library"]
+    assert out["heads"] == ["More in your library", "Not in your library"]
     assert out["titles"] == ["in_library", "partial", "null"]
     assert out["counts"] == ["2 titles", "1 title"]
     assert out["badge"] == "Ready"
@@ -342,79 +345,22 @@ def test_a_poster_both_searches_found_stays_and_one_whose_state_changed_is_drawn
     assert out["titles"] == ["Orchard Rise", "Orchard Keepers", "Orchard Road"]
 
 
-def test_categories_are_suggested_on_the_keystroke_and_people_once_they_are_known() -> None:
-    out = _run("suggestions")
-    assert out["atOnce"] == [
-        "Action | Category · Popular",
-        "Action | Category · Top rated",
-        "Action | Category · Newest",
-    ]
-    assert out["calls"] == 0
-    assert out["expanded"] == "true"
-    assert out["named"] == ["Mara Ellison | Actor · Salt", "Marrow | Movie"]
-    assert out["known"] == ["Mara Ellison | Actor · Salt"]
-    assert out["phrase"][0] == "Action movies | Category · Top rated"
-    assert out["alias"][0] == "Horror | Category · Popular"
-    assert out["begun"] == "Action | Category · Popular"
-
-
-def test_what_is_typed_begins_a_word_whatever_its_accents_and_punctuation() -> None:
-    assert _run("foldedSuggestions") == [
-        "Amé",
-        "Ame",
-        "Handmaid’s",
-        "Spider-Man",
-        "Spiderman",
-        "WALL·E",
-        "Law &",
-        "Law and O",
-        "B",
-        "S.W.A.T",
-        "Se7en",
-        "…",
-        None,
-        None,
-        None,
-        "Smørr",
-        "Straße",
-        "Xʼs Own",
-    ]
-
-
 def test_a_held_title_that_only_tmdb_found_stands_in_the_library_group() -> None:
     out = _run("heldByTmdb")
-    assert out["heads"] == ["In your library", "Not in your library"]
+    assert out["heads"] == ["More in your library", "Not in your library"]
     assert out["titles"] == ["Orchard Keepers", "Le Verger", "Orchard Road"]
     assert out["counts"] == ["2 titles", "1 title"]
-    assert out["status"].startswith("2 in your library, 1 not in your library")
-    assert out["alone"] == [["In your library"], None, "/watch/movie/2", ["Amélie | Movie"]]
-    assert out["again"] == ["Amélie"]
-    assert out["many"] == "2 of 81 titles"
-
-
-def test_the_column_beside_the_grid_goes_only_once_it_is_known_to_stay_empty() -> None:
-    assert _run("column") == {
-        "first": False,
-        "typing": [False, 0],
-        "early": False,
-        "settled": True,
-    }
-
-
-def test_the_first_results_wait_for_tmdb_to_know_where_the_suggestions_stand() -> None:
-    out = _run("firstDrawWaits")
-    assert out["narrow"] == [True, "results", 1, ["In your library", "Not in your library"]]
-    assert out["wide"] == [True, True, "Nothing in your library matches"]
-    assert out["slow"] == [["In your library", "Not in your library"], True]
-    assert out["titled"] == [True, 1]
-    assert out["typed"] == [True, ["In your library", "Not in your library"]]
+    assert out["status"].startswith("3 in your library, 1 not in your library")
+    assert out["alone"] == [[], None, "/watch/movie/2", "Amélie"]
+    assert out["again"] == "Amélie"
+    assert out["many"] == "80 titles"
 
 
 def test_without_motion_a_typed_search_draws_nothing_until_the_library_answers() -> None:
     out = _run("firstDrawWaits")
     assert out["still"] == [0, []]
-    assert out["stillAnswered"][0][0] == "In your library"
-    assert out["stillAnswered"][1] == ["Mara"]
+    assert out["stillAnswered"][0][0] == "More in your library"
+    assert out["stillAnswered"][1] == ["Mara Rises"]
     assert out["stillSlow"] is True
 
 
@@ -422,8 +368,8 @@ def test_a_search_the_address_opened_waits_a_moment_for_the_library_when_tmdb_an
     None
 ):
     out = _run("firstWaitsForLibrary")
-    assert out["early"] == [True, 0, ["In your library", "Not in your library"], 0]
-    assert out["late"] == [True, 0, ["In your library", "Not in your library"], 0]
+    assert out["early"] == [True, 0, ["More in your library", "Not in your library"], 0]
+    assert out["late"] == [True, 0, ["More in your library", "Not in your library"], 0]
     assert out["slow"] == [["In your library", "Not in your library"], True]
 
 
@@ -442,16 +388,16 @@ def test_a_typed_search_with_titles_in_both_sections_draws_the_library_first_in_
     None
 ):
     out = _run("typedSearchBothSections")
-    both = [["In your library", "Not in your library"], False, 0]
+    both = [["More in your library", "Not in your library"], False, 0]
     assert out["tmdb"] == [[[], True], both]
-    assert out["lib"] == [[["In your library", "Not in your library"], True], both]
+    assert out["lib"] == [[["More in your library", "Not in your library"], True], both]
 
 
 def test_a_library_that_never_answers_does_not_hold_back_what_tmdb_found() -> None:
     out = _run("typedLibraryHangs")
     assert out["held"] == [[], False]
     assert out["capped"] == [["Not in your library"], False]
-    assert out["late"] == [["In your library", "Not in your library"], False]
+    assert out["late"] == [["More in your library", "Not in your library"], False]
 
 
 def test_no_matches_is_drawn_once_though_the_wait_for_the_library_runs_out_after_it() -> None:
@@ -525,7 +471,7 @@ def test_arrows_move_one_highlight_esc_undoes_a_step_at_a_time_and_enter_opens_i
     out = _run("keys")
     # The rows behind the sheet are hidden from assistive tech, not made inert, which restyles them all.
     assert out["open"] == [True, False, False, "true", "true"]
-    assert out["tile"] == [["watch-option-genre-action=true"], "watch-option-genre-action"]
+    assert out["tile"] == [["watch-option-try-0=true"], "watch-option-try-0"]
     assert out["dropped"] == [[], True]
     # The sheet closes and the focus stays in the field, so Tab goes on from there.
     assert out["closed"] == [False, False, None, True]
@@ -667,8 +613,8 @@ def test_a_persons_page_lists_what_the_library_holds_first_under_its_own_heading
     assert [t.split("Movie")[0] for t in out["second"]] == [
         "T3",
         "Not in your library2 titles",
-        "T4Waiting its turn",
-        "T5Waiting its turn",
+        "Waiting its turnT4",
+        "Waiting its turnT5",
     ]
 
 
@@ -753,19 +699,6 @@ def test_every_category_has_its_own_drawing_and_no_picture() -> None:
     assert len({t[3] for t in tiles}) == 3
 
 
-def test_people_lead_where_no_title_matches() -> None:
-    out = _run("peopleLead")
-    assert out["person"] == {
-        "leads": True,
-        "empty": 0,
-        "none": ["No title matches “mara”"],
-        "kinds": ["person"],
-    }
-    assert (out["both"]["leads"], out["both"]["none"]) == (False, [])
-    assert (out["mixed"]["leads"], out["mixed"]["kinds"]) == (True, ["person", "category"])
-    assert (out["category"]["leads"], out["category"]["empty"]) == (False, 1)
-
-
 def test_people_who_lead_stay_while_more_is_typed() -> None:
     out = _run("peopleLead")
     assert [out[state]["leads"] for state in ("asked", "half", "still", "title", "nobody")] == [
@@ -795,7 +728,7 @@ def test_a_persons_title_is_listed_once_and_a_page_of_repeats_leads_on_to_the_ne
         "T2",
     ]
     # Held, but found after the rest had begun: no heading, and its badge says so.
-    assert [t.split("Movie")[0] for t in out["cards"]] == ["T3", "T4Ready"]
+    assert [t.split("Movie")[0] for t in out["cards"]] == ["T3", "ReadyT4"]
     assert (out["next"], out["calls"]) == (4, 4)
     assert out["last"] == [0, None]
 
@@ -912,7 +845,6 @@ def test_the_field_names_a_list_only_while_it_can_be_seen() -> None:
     assert out["category"] == shut
     assert out["nothing"] == shut
     assert out["titles"] == ["false", "watch-sheet"]
-    assert out["wide"] == ["true", "watch-suggestions"]
 
 
 def test_what_loads_on_a_category_or_person_is_said_after_what_the_page_is() -> None:
@@ -958,15 +890,15 @@ def test_the_library_is_not_offered_until_it_is_known_and_a_link_to_it_says_so()
 def test_the_people_the_library_has_most_of_stand_in_the_sheet() -> None:
     out = _run("libraryPeople")
     assert out["heads"] == [
-        "Browse by category",
         "Your library",
+        "Try",
+        "Browse by category",
         "People in your library",
-        "Or try",
     ]
     assert len(out["sheet"]) == 6
     assert (out["first"], out["option"]) == ("P1Person 18 titles", "option")
     assert out["opened"] == ["/person/9001-person-1", "Person 1"]
-    assert out["bare"] == ["Browse by category", "Your library", "Or try", "More categories"]
+    assert out["bare"] == ["Your library", "Try", "Browse by category"]
 
 
 def test_a_category_suggested_alone_offers_who_is_often_in_it() -> None:
@@ -1030,11 +962,11 @@ def test_a_place_is_held_for_people_unless_the_library_had_none_the_last_time() 
 
 def test_the_place_of_late_categories_is_held_and_the_highlight_stays_where_it_was() -> None:
     out = _run("redrawnUnderTheHighlight")
-    heads = ["Browse by category", "Your library", "People in your library", "Or try"]
-    assert out["before"] == ["watch-option-try-2", heads, [12, 6, 2]]
+    heads = ["Your library", "Try", "Browse by category", "People in your library"]
+    assert out["before"] == ["watch-option-try-2", heads, [24, 6, 2]]
     assert out["after"] == ["watch-option-try-2", True, [0, 0, 2]]
     assert out["entered"] == "top rated sci-fi"
-    assert out["failed"] == ["results-fail"] + ["watch-sheet__title", "watch-tries"] * 2
+    assert out["failed"] == ["watch-sheet__title", "watch-tries", "results-fail"]
 
 
 def test_categories_that_fail_say_so_and_try_again_asks_once_more() -> None:
@@ -1093,13 +1025,6 @@ def test_the_cards_of_the_library_alone_do_not_say_they_are_in_the_library() -> 
     assert out["heldLinked"] is True
 
 
-def test_how_many_suggestions_there_are_is_said_at_once_and_with_the_results() -> None:
-    assert _run("suggestions")["status"] == "1 in your library for “mar”. 2 suggestions"
-    waiting, early, done = _run("lateCategories")["status"]
-    assert (waiting, early) == ("", "3 suggestions")
-    assert done == "1 not in your library for “popular action movies”. 3 suggestions"
-
-
 def test_a_word_being_composed_is_searched_for_when_it_is_done_or_rested_on() -> None:
     out = _run("composition")
     assert (out["during"], out["calls"]) == ([400], 0)
@@ -1110,10 +1035,9 @@ def test_a_word_being_composed_is_searched_for_when_it_is_done_or_rested_on() ->
     assert out["page"] == ["/genre/action", False]
 
 
-def test_the_people_and_what_to_try_stand_before_the_less_used_categories() -> None:
+def test_every_category_stands_in_one_list() -> None:
     assert _run("libraryPeople")["bareTiles"] == [
-        ["Browse by category", ["action", "science-fiction", "horror"]],
-        ["More categories", ["news"]],
+        ["Browse by category", ["action", "science-fiction", "horror", "news"]],
     ]
 
 
@@ -1336,7 +1260,7 @@ def test_without_a_key_nothing_of_the_ai_shows() -> None:
     # The sheet as ever, with the person's own searches before it.
     tonight, heads = _run("askPanel")["off"]
     assert tonight is None
-    assert heads == ["Recent", "Browse by category", "Your library", "Or try", "More categories"]
+    assert heads == ["Recent", "Your library", "Or try", "Browse by category"]
 
 
 def test_tonight_shows_without_an_ai_where_tmdb_is_set() -> None:
@@ -1514,8 +1438,7 @@ def test_a_film_of_an_answer_queued_from_its_page_says_so_on_its_card() -> None:
 
 def test_the_sheet_opens_on_tonight_the_recent_searches_and_the_person_s_own_phrases() -> None:
     out = _run("askPanel")
-    assert out["first"] == "tn-box"
-    assert out["titles"][:2] == ["Recent", "Or try"]
+    assert out["titles"][:3] == ["Recent", "Your library", "Or try"]
     assert out["tries"] == [
         ["heist", "option", False],
         ["tessera", "option", False],
@@ -1560,7 +1483,7 @@ def test_a_longer_search_replaces_the_half_typed_one_in_recent_at_once() -> None
 
 def test_tonight_shows_what_fits_the_time_pressed_last() -> None:
     out = _run("tonight")
-    assert out["first"] == "watch-option-tonight-0"
+    assert out["first"] == "watch-option-recent-0"
     assert out["names"] == ["30 min", "1 h", "1½ h", "2 h", "All evening"]
     assert out["times"] == [
         "option,false",
@@ -1592,7 +1515,7 @@ def test_tonight_is_hidden_for_the_account_on_every_device_and_brought_back() ->
     out = _run("tonightHidden")
     put = "/api/search/assist/history"
     assert out["button"] == ["Hide this", "option"]
-    assert out["first"] == "watch-option-tonight-0"
+    assert out["first"] == "watch-option-recent-0"
     hidden, saved = out["hidden"]
     assert hidden["card"] is False
     assert hidden["note"] == "Tonight is hiddenUndo"
@@ -1802,14 +1725,15 @@ def test_what_is_downloading_leads_the_results_from_what_the_page_knows_already(
     salt = ["Salt", "Waiting its turn", None, "/?dl=1"]
     # Shown as it is typed, before anything is asked, and nothing is asked for it.
     assert out["typed"] == [gate]
-    assert out["calls"] == [0, 4]
+    # The two searches, and then the best match's preview.
+    assert out["calls"] == [0, 5]
     assert out["asked"] == ["/api/watch/search?q=orchard", "/api/watch/search/tmdb?q=orchard"]
     # The title is there once, not again among those to download.
-    assert out["heads"] == ["Downloading", "In your library"]
-    assert out["status"].startswith("1 downloading, 1 in your library")
+    assert out["heads"] == ["Downloading", "More in your library"]
+    assert out["status"].startswith("1 downloading, 2 in your library")
     assert out["later"] == "50% · 14 min left"
     assert out["allIn"] == "100% · <1 min left"
-    assert out["done"] == [[], ["In your library", "Not in your library"]]
+    assert out["done"] == [[], ["More in your library", "Not in your library"]]
     # Found alone, it is not said that nothing matches.
     assert out["alone"] == [[salt], ["On the way"], False]
     assert out["gone"] == [[], True]
@@ -1858,12 +1782,12 @@ def test_a_title_downloading_shows_what_critics_scored_it_over_its_name() -> Non
 def test_the_empty_search_leads_to_all_titles_and_to_downloads() -> None:
     out = _run("libraryBlock")
     # Downloads holds what is looked for and what is ready too: nothing is said to be downloading.
-    assert out["look"] == [["All 36 titles", None, False], ["Downloads", "/?dl=1", True]]
-    assert out["before"] == "Browse by category"
+    assert out["look"] == [["All titles36", None, False], ["Downloads", "/?dl=1", True]]
+    assert out["column"] is True
     assert out["later"] == "Downloads"
     # All titles opens in place, with the sheet shut, and nothing is asked for.
     assert out["opened"] == [[["", "", {"fromSearch": True}]], False, 0]
-    assert out["changed"] == ["All 1 title", None, "All 2 titles"]
+    assert out["changed"] == ["All titles1", None, "All titles2"]
     assert out["bare"] == "Downloads"
 
 
@@ -1886,7 +1810,7 @@ def test_the_field_hint_for_asking_is_short_enough_for_a_narrow_phone() -> None:
 
 def test_the_sheet_leads_with_what_the_person_s_taste_suggests() -> None:
     out = _run("forYou")["withAi"]
-    assert out["heads"][:3] == ["For you", "Recent", "Tonight"]
+    assert out["heads"][:3] == ["Recent", "Your library", "For you"]
     assert "Or try" not in out["heads"]
     # Four made without the AI, "More like" after the first, then two of the AI's phrases.
     assert [text for text, _ai, _role in out["forYou"]] == [
@@ -1931,11 +1855,11 @@ def test_a_suggestion_for_you_opens_its_category_sorted_its_person_or_titles_lik
 
 def test_categories_stand_in_the_person_s_order_and_none_is_left_out() -> None:
     out = _run("forYou")["withAi"]
-    assert out["first"] == [
+    assert out["order"] == [
         "comedy", "anime", "science-fiction", "fantasy", "animation", "family",
         "action", "thriller", "drama", "crime", "romance", "documentary",
+        "mystery", "war", "horror",  # rated down, last
     ]  # fmt: skip
-    assert out["more"] == ["mystery", "war", "horror"]  # rated down, last
     assert out["favs"] == [
         ["comedy", "You watch a lot", "Comedy, one of your favourites"],
         ["anime", "You watch a lot", "Anime, one of your favourites"],
@@ -1969,8 +1893,9 @@ def test_a_category_tile_s_name_never_wraps_and_trails_off_when_it_must(name: st
 def test_a_new_person_is_given_plain_searches_and_told_why_with_the_usual_order() -> None:
     out = _run("forYouNewbie")["newbie"]
     assert "For you" not in out["heads"]
-    assert out["heads"][:4] == [
+    assert out["heads"][:5] == [
         "Recent",
+        "Your library",
         "Try",
         "Watch a few things and ideas for you will show here.",
         "Tonight",
@@ -1980,14 +1905,14 @@ def test_a_new_person_is_given_plain_searches_and_told_why_with_the_usual_order(
         ["popular comedy movies", False],
         ["top rated sci-fi", False],
     ]
-    assert out["first"][:3] == ["action", "comedy", "thriller"]
-    assert out["more"] == ["anime", "mystery", "war"]
+    assert out["order"][:3] == ["action", "comedy", "thriller"]
+    assert out["order"][-3:] == ["anime", "mystery", "war"]
     assert out["favs"] == []
 
 
 def test_with_history_not_used_the_sheet_is_as_it_is_for_anyone() -> None:
     out = _run("forYouNewbie")["off"]
-    assert out["heads"][:3] == ["Tonight", "Recent", "Or try"]
+    assert out["heads"][:3] == ["Recent", "Your library", "Or try"]
     assert (out["hint"], out["favs"]) == (None, [])
 
 
@@ -2003,10 +1928,11 @@ def test_where_no_title_has_a_wish_s_words_it_says_how_the_ai_answers_and_does_o
 
 
 def test_a_found_title_shows_what_critics_scored_it_and_nothing_where_none_is_known() -> None:
+    under = ["watch-card__poster", "watch-card__title", "watch-card__sub", "watch-card__scores"]
     assert _run("scores") == [
-        ["watch-card__title", ["Rotten Tomatoes 91%", "IMDb 8.1"]],
+        [under, ["Rotten Tomatoes 91%", "IMDb 8.1"]],
         None,
-        ["watch-card__title", ["Rotten Tomatoes 40%", "TMDB 6.3"]],
+        [under, ["Rotten Tomatoes 40%", "TMDB 6.3"]],
     ]
 
 
@@ -2049,10 +1975,11 @@ def test_a_title_found_with_all_its_words_is_not_asked_but_a_strong_cue_asks_und
     assert {k: out["plain"][k] for k in ("asked", "head", "top")} == {
         "asked": 0,
         "head": None,
-        "top": None,
+        "top": "The Dark Knight",
     }
     assert out["strong"]["asked"] == 1
-    assert out["strong"]["top"].startswith("Top matchIn the Mood for Love")
+    assert out["strong"]["top"] == "In the Mood for Love"
+    assert out["strong"]["tops"] == 1
 
 
 def test_a_title_begun_or_named_with_its_year_is_not_asked_of_the_ai() -> None:
@@ -2067,31 +1994,6 @@ def test_a_wish_over_its_top_match_names_that_title_as_the_one_the_person_likes(
     assert out["strong"]["sent"] == [{"q": "in the mood for love", "like": like, "auto": True}]
     assert out["strong"]["because"] == "In the Mood for Love"
     assert out["elsewhere"]["sent"][0]["like"] == like
-
-
-def test_the_top_match_plays_a_library_title_and_opens_any_other() -> None:
-    out = _run("autoExact")
-    assert out["strong"]["go"] == "Play"
-    assert out["elsewhere"]["go"] == "Open"
-
-
-def test_the_top_match_play_goes_to_the_player_as_the_titles_own_play_does() -> None:
-    out = _run("autoExact")["strong"]
-    assert out["previews"] == ["/api/watch/preview/movie-5"]
-    assert out["href"] == "/watch/play/5?from=%2F%23title%3Dmovie-5"
-    # Not the title sheet, which a ref on the link opens instead.
-    assert out["sheet"] is None
-
-
-def test_a_held_top_match_that_cannot_be_played_opens_its_title() -> None:
-    out = _run("autoExact")
-    for way in ("unplayable", "unknown"):
-        assert (out[way]["go"], out[way]["href"], out[way]["sheet"]) == (
-            "Open",
-            "/watch/movie/5",
-            "movie-5",
-        )
-    assert out["elsewhere"]["previews"] == []
 
 
 def test_switched_off_or_with_few_answers_left_a_wish_waits_for_return() -> None:
@@ -2131,20 +2033,6 @@ def test_with_few_answers_left_or_another_run_going_an_answer_asked_on_its_own_w
         }, way
 
 
-def test_a_plain_query_may_be_asked_of_the_ai_from_its_last_suggestion() -> None:
-    out = _run("askPlain")
-    assert out["rows"][-1] == "Ask AI about “salt and ember” | Titles that fit, yours first"
-    assert out["head"] is None
-    assert out["pill"] == ["false", True]
-    assert out["enter"] == 0  # Return searches
-    assert out["asked"] == [
-        [{"q": "salt and ember"}],
-        ["salt and ember"],
-        "“salt and ember” | Reading what you watch…",
-    ]
-    assert out["rowsAfter"] == 0
-
-
 def test_a_single_word_may_be_asked_of_the_ai_when_the_person_asks() -> None:
     out = _run("askPlain")
     assert out["oneWord"] == 1
@@ -2161,23 +2049,6 @@ def test_the_pill_asks_then_thinks_and_goes_once_answered() -> None:
 def test_the_pill_is_named_for_a_screen_reader_where_it_shows_its_sparkle_alone() -> None:
     out = _run("pill")
     assert (out["wish"][4], out["thinking"][4]) == ("Ask AI", "AI is thinking")
-
-
-def test_the_top_match_then_the_answer_then_the_loose_matches_in_page_and_key_order() -> None:
-    out = _run("order")
-    assert [c for c in out["column"] if not c.endswith(":hidden")][-4:] == [
-        "ask-top-wrap",
-        "ask",
-        "ordinary",
-        "watch-grid",
-    ]
-    assert out["keys"] == [
-        "watch-suggestion:movie-5",
-        "ask-top:movie-5",
-        "watch-card__link:movie-1",
-        "chip:Funnier",
-        "watch-card__link:movie-5",
-    ]
 
 
 def test_a_viewer_s_answer_says_how_many_are_left_and_different_picks_asks_again() -> None:
@@ -2223,20 +2094,7 @@ def test_a_wish_typed_before_the_ai_is_known_is_asked_once_it_is() -> None:
 def test_one_group_of_titles_under_an_answer_is_named_by_the_line_over_them() -> None:
     out = _run("oneGroup")
     assert out["one"] == {"line": "Matching your words1 title", "heads": []}
-    assert out["two"]["heads"] == ["In your library", "Not in your library"]
-
-
-def test_a_favourite_tile_s_second_line_has_room_to_stand_whole_on_the_narrowest_phone() -> None:
-    narrow = "(max-width: 359.98px)"
-    small = style(".watch-tile__text > small", "_watch_search.css")
-    assert px(small["font-size"]) >= 12
-    tile = style(".watch-tile", "_watch_search.css", narrow)
-    icon = style(".watch-tile > .watch-line", "_watch_search.css", narrow)
-    gap = px(style(".watch-tiles", "_watch_search.css", narrow)["gap"])
-    # At 320px the sheet holds 252px of tiles, two to a row; "You watch a lot" is 88px at 12px.
-    cell = (252 - gap) / 2
-    room = cell - 2 * px(tile["padding"].split()[1]) - px(tile["gap"]) - px(icon["width"])
-    assert room >= 89
+    assert out["two"]["heads"] == ["More in your library", "Not in your library"]
 
 
 def test_the_tab_names_a_search_and_a_like_page_and_follows_the_words() -> None:
@@ -2277,3 +2135,259 @@ def test_a_heading_over_a_card_that_arrives_with_tmdb_does_not_glide_beside_it()
 def test_a_badge_says_a_download_held_for_room_waits_for_space() -> None:
     # With no words from the server, nothing says that titles are going for it.
     assert _run("stateBadges")["room"] == "Waiting for space"
+
+
+def test_the_best_match_stands_once_above_its_groups_and_is_asked_about_once_settled() -> None:
+    out = _run("bestMatch")
+
+    assert out["typing"] == []
+    assert out["waiting"]["ref"] == "movie-1"
+    assert out["waiting"]["label"] == "Top match · in your library"
+    assert [b[2] for b in out["waiting"]["buttons"]] == ["Play", "Details"]
+    assert out["answered"]["buttons"] == [
+        ["A", "/watch/play/1", "Play"],
+        ["A", "/#title=movie-1", "Details"],
+    ]
+    # A second search asks once more.
+    assert out["asked"] == ["/api/watch/preview/movie-1"] * 2
+    assert out["panels"] == 1
+    assert out["carriers"] == [False, [True]]
+    assert out["cards"] == ["movie-2", "tmdb-movie-9"]
+    assert out["heads"] == ["More in your library", "Not in your library"]
+
+
+def test_a_title_watch_cannot_open_is_never_the_best_match() -> None:
+    assert _run("bestMatchNeverUnheld")["ref"] == "movie-2"
+
+
+def test_download_on_the_best_match_asks_once_and_then_says_how_the_title_stands() -> None:
+    assert _run("bestMatchDownload") == {
+        "before": ["Download", "Details"],
+        "sent": 1,
+        "after": ["Waiting its turn", "Details"],
+        "disabled": "true",
+    }
+
+
+def test_a_preview_that_is_refused_leaves_details_alone() -> None:
+    out = _run("bestMatchRefused")
+    assert out["buttons"] == [["A", "/#title=movie-1", "Details"]]
+    # A library film's year is known before any preview, from the line under its card.
+    assert out["facts"] == "Movie · 2014"
+
+
+def test_the_filter_counts_titles_asks_no_search_and_goes_back_to_all_on_new_words() -> None:
+    out = _run("filtered")
+
+    assert out["all"] == ["4", "3", "1"]
+    assert out["heads"] == ["More in your library", "Not in your library"]
+    assert out["tvPanel"] == "tmdb-tv-5"
+    assert out["tv"] == []
+    assert [u for u in out["asked"] if "/search" in u] == []
+    assert out["newWords"] == "all"
+
+
+def test_show_all_asks_for_the_titles_past_the_first_answer() -> None:
+    out = _run("theRest")
+
+    assert out["count"] == "61 titles"
+    assert out["asked"] == ["/api/watch/search?q=orchard&offset=60"]
+    assert out["cards"] == 61
+    assert out["after"] == "61 titles"
+
+
+def test_a_deleted_title_leaves_its_group_or_the_panel_and_the_counts_follow() -> None:
+    out = _run("dropped")
+
+    assert out == {"focus": "movie-3", "count": "1 title", "panel": "movie-3"}
+
+
+def test_categories_are_pills_on_the_keystroke_and_people_stand_once_they_are_known() -> None:
+    out = _run("suggestions")
+    assert out["atOnce"] == [
+        "Action | Category · Popular",
+        "Action | Category · Top rated",
+        "Action | Category · Newest",
+    ]
+    assert out["calls"] == 0
+    assert out["expanded"] == "true"
+    assert out["named"] == [["Mara Ellison | Actor · Salt"], "Marrow"]
+    assert out["known"] == ["Mara Ellison | Actor · Salt"]
+    assert out["phrase"][0] == "Action movies | Category · Top rated"
+    assert out["alias"][0] == "Horror | Category · Popular"
+    assert out["begun"] == "Action | Category · Popular"
+
+
+def test_how_many_suggestions_there_are_is_said_at_once_and_with_the_results() -> None:
+    assert _run("suggestions")["status"] == "1 in your library for “mar”"
+    waiting, early, done = _run("lateCategories")["status"]
+    assert (waiting, early) == ("", "3 suggestions")
+    assert done == "1 not in your library for “popular action movies”. 3 suggestions"
+
+
+def test_what_is_typed_begins_a_word_whatever_its_accents_and_punctuation() -> None:
+    found = [True] * 10 + [False] * 3 + [True] * 3
+    assert _run("foldedSuggestions") == found
+
+
+def test_people_stand_alone_where_no_title_matches() -> None:
+    out = _run("peopleLead")
+    assert out["person"] == {
+        "leads": True,
+        "empty": 0,
+        "none": ["No title matches “mara”"],
+        "people": 1,
+        "pills": [],
+    }
+    assert (out["both"]["leads"], out["both"]["none"]) == (False, [])
+    assert (out["mixed"]["leads"], out["mixed"]["people"], out["mixed"]["pills"]) == (
+        True,
+        1,
+        ["category"],
+    )
+    assert (out["category"]["leads"], out["category"]["empty"]) == (False, 1)
+
+
+def test_the_best_match_plays_a_library_title_and_downloads_any_other() -> None:
+    out = _run("autoExact")
+    assert out["strong"]["go"] == "Play"
+    assert out["strong"]["previews"] == ["/api/watch/preview/movie-5"]
+    assert out["strong"]["href"] == "/watch/play/5?from=%2F%23title%3Dmovie-5"
+    assert out["elsewhere"]["go"] == "Download"
+
+
+def test_a_held_best_match_that_cannot_be_played_keeps_details() -> None:
+    out = _run("autoExact")
+    for way in ("unplayable", "unknown"):
+        assert (out[way]["go"], out[way]["details"]) == (None, "movie-5")
+
+
+def test_a_plain_query_may_be_asked_of_the_ai_from_the_pill_after_the_groups() -> None:
+    out = _run("askPlain")
+    assert out["rows"] == ["Not what you meant? Ask AI about “salt and ember”"]
+    assert out["head"] is None
+    assert out["pill"] == ["false", True]
+    assert out["enter"] == 0  # Return searches
+    assert out["asked"] == [
+        [{"q": "salt and ember"}],
+        ["salt and ember"],
+        "“salt and ember” | Reading what you watch…",
+    ]
+    assert out["rowsAfter"] == 0
+
+
+def test_the_best_match_stands_over_the_answer_and_the_loose_matches_in_page_and_key_order() -> (
+    None
+):
+    out = _run("order")
+    shown = [c for c in out["column"] if not c.endswith(":hidden")]
+    order = ["results-lead", "ask", "ordinary", "results-body"]
+    assert [c for c in shown if c in order] == order
+    # The best match's buttons, the ways to narrow the answer, its picks, then the loose matches.
+    assert out["keys"] == [
+        "btn:null",
+        "btn:movie-5",
+        "chip:Funnier",
+        "chip:Newer",
+        "chip:null",
+        "watch-card__link:movie-1",
+        "watch-card__link:tmdb-movie-2",
+        "watch-card__link:movie-8",
+    ]
+
+
+def test_a_download_s_fill_stays_inside_the_best_match_s_button() -> None:
+    button = style(".results-top__go.ttl-go", "_watch_search.css")
+    assert (button["position"], button["overflow"]) == ("relative", "hidden")
+
+
+def test_the_open_sheet_holds_searches_and_library_apart_from_everything_to_find() -> None:
+    out = _run("sheetColumns")
+    assert out["heads"] == [
+        ["Recent", "Your library"],
+        ["Or try", "Browse by category"],
+    ]
+    # Every category in the one list, with none held back under another heading.
+    assert out["tiles"] == ["action", "science-fiction", "horror", "news"]
+    # Only what is on its way is counted: not what is looked for or not yet out.
+    assert out["rows"] == [["All 36 titles", "36"], ["Downloads, 1 on the way", "1"]]
+
+
+def test_the_first_key_down_lands_on_a_search_and_not_on_clear() -> None:
+    assert _run("sheetColumns")["first"] == "watch-option-recent-0"
+
+
+def test_recent_says_what_will_show_there_only_where_searches_are_kept() -> None:
+    out = _run("sheetNoRecent")
+    assert out["kept"] == ["RecentWhat you search for shows here.", 2]
+    assert out["off"] == [None, 1]
+
+
+def test_a_button_picked_while_it_loads_stays_picked_and_return_presses_it() -> None:
+    out = _run("pickedWhileLoading")
+    assert out["waiting"] == ["Play", True, True]
+    assert out["answered"] == ["Play", True, True]
+    assert out["redrawn"] == ["Play", True, True]
+    assert out["pressed"] == 1
+
+
+def test_the_arrows_reach_the_offer_to_ask_ai_after_the_groups() -> None:
+    assert _run("lastStop") == ["orchard", True]
+
+
+def test_all_goes_on_past_a_page_of_titles_another_filter_already_had() -> None:
+    out = _run("pageOfHeld")
+    assert out["onward"] == [60, 120]
+    assert out["asked"] == [60, 120]
+
+
+def test_a_preview_that_fails_after_the_words_changed_leaves_no_button_loading() -> None:
+    assert _run("previewLostLate") == {"asked": 2, "buttons": ["Details"]}
+
+
+def test_the_ai_answer_stands_under_the_filter_and_the_category_pills() -> None:
+    assert _run("askUnderPills") == [
+        "results-filter",
+        "watch-suggestions",
+        "ask",
+        "ordinary",
+        "results-lead",
+    ]
+
+
+def test_a_best_match_that_is_downloading_is_not_also_said_to_be_missing() -> None:
+    assert _run("onlyMatchComing") == {"panel": "tmdb-movie-9", "saysNone": False}
+
+
+def test_each_search_asks_how_the_best_match_stands_and_an_older_answer_never_wins() -> None:
+    assert _run("previewEachSearch") == {
+        "asked": 2,
+        "meanwhile": "/watch/play/1",
+        "after": "/watch/play/3",
+    }
+
+
+def test_marking_the_best_match_watched_asks_again_what_play_starts() -> None:
+    assert _run("previewAfterMark") == {"late": "/watch/play/2", "again": "/watch/play/3"}
+
+
+def test_an_admin_s_change_asks_how_the_best_match_stands_with_its_button_left_drawn() -> None:
+    assert _run("previewAfterAdmin") == {
+        "busy": 1,
+        "meanwhile": [2, ["Play", "Details"], "/watch/play/1"],
+        "after": "/watch/play/2",
+        "lost": ["Details"],
+    }
+
+
+def test_the_offer_to_ask_the_ai_waits_for_the_results_it_follows() -> None:
+    assert _run("askAfterResults") == {
+        "none": False,
+        "waiting": False,
+        "answered": True,
+        "typing": True,
+    }
+
+
+def test_show_all_goes_by_where_the_cards_are_laid_out_and_follows_the_window() -> None:
+    assert _run("showAllWhileSliding") == {"fits": False, "narrowed": True, "widened": False}

@@ -100,28 +100,6 @@ def test_the_picks_grid_shows_no_more_than_the_newest_hundred_each_once() -> Non
     assert _run("picksCapped") == {"n": 100, "first": "P1", "last": "P100", "twice": 0}
 
 
-def test_undo_puts_a_pick_back_in_the_open_grid_where_it_stands_in_the_row() -> None:
-    assert _run("pickBack") == {
-        "before": ["P1", "P3", "Apple"],
-        "after": ["P1", "P2", "P3", "Apple"],
-    }
-
-
-def test_an_a_to_z_put_back_keeps_its_row_place_for_latest() -> None:
-    assert _run("pickBackSorted") == {
-        "before": ["Apple", "P1", "P3"],
-        "after": ["Apple", "P1", "P3", "Zebra"],
-        "latest": ["P1", "Zebra", "P3", "Apple"],
-    }
-
-
-def test_two_picks_put_back_while_the_grid_is_a_to_z_keep_their_row_order_for_latest() -> None:
-    assert _run("picksBackSorted") == {
-        "az": ["Kiwi", "Mango", "P1", "X"],
-        "latest": ["P1", "Mango", "Kiwi", "X"],
-    }
-
-
 def test_best_for_you_goes_by_rank_with_unranked_picks_after_newest_first() -> None:
     order = ["P3", "Apple", "P1", "P2", "P5"]
     assert _run("picksBest") == {
@@ -131,29 +109,6 @@ def test_best_for_you_goes_by_rank_with_unranked_picks_after_newest_first() -> N
             "at": "/all/recommended?sort=added",
         },
         "again": {"things": order, "at": "/all/recommended"},
-    }
-
-
-def test_best_for_you_opened_from_the_row_shows_its_picks_by_rank_at_once_then_the_rest_among_them() -> (
-    None
-):
-    assert _run("picksBestFromRow") == {
-        "first": ["P2", "P1"],
-        "after": ["P2", "P3", "P1", "Apple"],
-    }
-
-
-def test_a_pick_put_back_while_the_grid_is_best_for_you_goes_where_its_rank_has_it() -> None:
-    assert _run("pickBackBest") == {
-        "before": ["P1", "P3", "Apple"],
-        "after": ["P2", "P1", "P3", "Apple"],
-    }
-
-
-def test_a_pick_put_back_while_the_grid_is_latest_keeps_its_row_place_through_a_to_z() -> None:
-    assert _run("pickBackLatest") == {
-        "az": ["Apple", "P1", "P3", "Zebra"],
-        "latest": ["P1", "Zebra", "P3", "Apple"],
     }
 
 
@@ -167,7 +122,7 @@ def test_the_picks_grid_changes_order_without_asking_the_server_again() -> None:
 
 def test_an_order_chosen_while_the_rest_of_the_picks_loads_keeps_every_pick() -> None:
     assert _run("picksResortedWhileLoading") == {
-        "before": ["P1", "P2"],
+        "before": [],
         "after": ["Apple", "P1", "P2", "P3"],
     }
 
@@ -181,10 +136,14 @@ def test_a_row_that_is_all_on_the_screen_offers_no_grid() -> None:
     }
 
 
+def test_new_in_the_library_s_grid_counts_the_titles_its_first_page_found() -> None:
+    assert _run("recounted") == {"count": "3 titles", "n": 3}
+
+
 def test_three_screens_of_one_row_bring_the_offer_and_another_row_takes_it_away() -> None:
     out = _run("offered")
     assert out["seen"] == [False, False, True]
-    assert (out["text"], out["endless"]) == ("See all32", "See all")
+    assert out["text"] == "See all32"
     assert (out["label"], out["ways"]) == ("Movies, see all 32", 1)
     assert (out["taken"], out["again"], out["back"]) == (False, False, True)
     assert out["prevented"] is True

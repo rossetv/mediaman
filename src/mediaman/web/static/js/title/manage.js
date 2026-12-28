@@ -210,28 +210,24 @@
 
   /* A deletion is the download engine's work: without it the server refuses one. */
   function deleteRow(show, e, now) {
-    var one = show && onlySeason();
-    var kept = isKept() || !!(one && one.keep);
-    var off = !kept && !e;
+    var off = !e;
     var choose = show && heldSeasons().length > 1;
     var b = row('delete', choose ? 'Delete…' : 'Delete', '',
-      kept ? 'Kept. Stop keeping it first' : off ? (now.outage === 'starting' ? 'Not while mediaman starts up' : 'Not while downloading is off') : '',
+      off ? (now.outage === 'starting' ? 'Not while mediaman starts up' : 'Not while downloading is off') : '',
       function (b) {
-        if (isKept()) keep(null, b);
-        else if (isShow()) {
+        if (isShow()) {
           var only = onlySeason();
           forgetWhy();
-          if (only && only.keep) keep(only.number, b);
-          else if (only) deleteOnly(only, b);
+          if (only) deleteOnly(only, b);
           else {
             mine().picks = {};
             open(deleteView(), b);
           }
         } else deleteFilm(b);
       }, choose ? null : el('span'));
-    b.classList.add(kept || off ? 'is-held' : 'is-bad');
+    b.classList.add(off ? 'is-held' : 'is-bad');
     if (off) b.setAttribute('aria-disabled', 'true');
-    return choose || kept ? opens(b, kept ? 'keep' : 'delete') : b;
+    return choose ? opens(b, 'delete') : b;
   }
 
   function summary() {
@@ -465,7 +461,9 @@
     if (!d) return;
     opener.focus({ preventScroll: true });
     forgetWhy();
-    admin.confirmDelete(d.id, d.title, { kind: 'movie', body: admin.goesBody(facts().size_bytes), bytes: facts().size_bytes, started: sheet.close, say: sayWhy() });
+    var wrapper = (facts().actions || {}).keep_wrapper || {};
+    var told = [{ id: d.id, number: null, keep: isKept() ? Object.assign({}, wrapper.keep, { label: facts().keep.label }) : null }];
+    admin.confirmDelete(d.id, d.title, { kind: 'movie', kept: admin.keptWords(d.title, null, told), reads: admin.keptReads(told, null), body: admin.goesBody(facts().size_bytes), bytes: facts().size_bytes, started: sheet.close, say: sayWhy() });
   }
 
   /* The one season a show has here: there is nothing to choose, so it is asked about at once. */
@@ -474,7 +472,7 @@
       .then(function (out) { if (out.ok) sheet.close(); });
   }
 
-  /* The seasons held, to tick: a kept one cannot be. */
+  /* The seasons held, to tick; each that is kept says so. */
   function deleteView() {
     var busy = false;
     var deleting = false; // 'asking' the server, then true as it is sent; not while the question is open
@@ -490,24 +488,23 @@
         var stays = (engine() || {}).stays;
         var counted = ((engine() || {}).here || []).length ? many(held.length, 'season') : '';
         var allOfIt = stays && !stays.length ? 'all of it' : counted || 'all that is here';
-        var can = isKept() ? [] : held.filter(function (s) { return !s.keep; });
-        var on = can.filter(function (s) { return picks[s.id]; });
-        var all = on.length > 0 && on.length === can.length;
+        var on = held.filter(function (s) { return picks[s.id]; });
+        var all = on.length > 0 && on.length === held.length;
         var bytes = function (list) { return list.reduce(function (sum, s) { return sum + (s.bytes || 0); }, 0); };
-        function tick(key, name, sub, value, checked, off, press) {
-          var box = el('input', '', null, { type: 'checkbox', 'data-k': key, checked: checked ? '' : null, disabled: off || busy ? '' : null });
+        function tick(key, name, sub, value, checked, press) {
+          var box = el('input', '', null, { type: 'checkbox', 'data-k': key, checked: checked ? '' : null, disabled: busy ? '' : null });
           box.addEventListener('change', function () { press(box.checked); sheet.render(); });
-          return el('label', 'recipient-item tk' + (off ? ' is-off' : ''), [
+          return el('label', 'recipient-item tk', [
             box, el('span', 'tk__t', [name, sub && el('small', '', sub)]), el('span', 'tk__v', value ? admin.sizeOf(value) : '')
           ]);
         }
         var list = held.map(function (s) {
-          return tick('season-' + s.id, seasonName(s.number), s.keep || isKept() ? (s.keep && s.keep.label) || 'Kept' : '', s.bytes, !!picks[s.id] && can.indexOf(s) !== -1, can.indexOf(s) === -1,
+          return tick('season-' + s.id, seasonName(s.number), s.keep || isKept() ? (s.keep && s.keep.label) || 'Kept' : '', s.bytes, !!picks[s.id],
             function (checked) { picks[s.id] = checked; });
         });
-        if (can.length > 1) {
-          var every = tick('all', can.length === held.length ? (counted ? 'All ' + counted : upper(allOfIt)) : 'All that isn’t kept', '', bytes(can), all, false, function (checked) {
-            can.forEach(function (s) { picks[s.id] = checked; });
+        if (held.length > 1) {
+          var every = tick('all', counted ? 'All ' + counted : upper(allOfIt), '', bytes(held), all, function (checked) {
+            held.forEach(function (s) { picks[s.id] = checked; });
           });
           every.classList.add('tk--all');
           list.unshift(every);

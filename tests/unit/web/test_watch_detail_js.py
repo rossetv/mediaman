@@ -101,9 +101,9 @@ def test_back_from_a_title_opened_inside_another_finds_that_one_as_it_was_left()
     assert out["first"] == {"title": "Meridian", "scroll": 420, "hidden": False, "play": None}
 
 
-def test_back_from_another_show_finds_the_seasons_opened_and_their_episodes() -> None:
+def test_back_from_another_show_finds_the_season_chosen_and_its_episodes() -> None:
     out = _run("otherShowBetween")
-    as_left = {"title": "Brightwater", "open": ["sl-1"]}
+    as_left = {"title": "Brightwater", "season": "Season 1 of 2"}
     # The episodes are there as it comes back, so that the place in them can be found again.
     assert out["read"]["atOnce"] == {**as_left, "shown": True}
     # One read before is shown as it was and read again; one still being read is read again.
@@ -444,10 +444,10 @@ def test_the_bar_of_close_is_marked_anew_when_the_window_turns() -> None:
 
 def test_a_link_that_names_a_season_opens_the_show_on_it() -> None:
     out = _run("openOnSeason")
-    assert out["named"] == {"on": ["sl-1", "sl-2"], "first": True, "asked": 1}
-    own = {"on": ["sl-2"], "first": False, "asked": 0}
+    assert out["named"] == {"on": "Season 1 of 2", "first": True, "asked": 1}
+    own = {"on": "Season 2 of 2", "first": False, "asked": 0}
     assert (out["own"], out["none"], out["gone"]) == (own, own, own)
-    assert out["failed"] == {"on": ["sl-1", "sl-2"], "first": False, "asked": 1}
+    assert out["failed"] == {"on": "Season 1 of 2", "first": False, "asked": 1}
     assert out["path"] == out["named"]
     # A show whose name is "Season" names no season in its own path.
     assert out["slug"] == own
@@ -457,7 +457,7 @@ def test_an_address_that_names_a_season_opens_the_show_on_it() -> None:
     assert _run("openOnSeasonByAddress") == {
         "open": True,
         "title": "/api/watch/title/show-300",
-        "on": ["sl-1", "sl-2"],
+        "on": "Season 1 of 2",
         "first": True,
     }
 

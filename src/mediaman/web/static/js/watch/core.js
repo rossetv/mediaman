@@ -26,8 +26,8 @@
   /* "1 season", "3 seasons": *many* is the word for more than one, where it is not *one* and an s. */
   function plural(n, one, many) { n = Number(n || 0); return n.toLocaleString('en-GB') + ' ' + (n === 1 ? one : many || one + 's'); }
 
-  /* A poster's title, a box for each word, as _watch_card.html draws it: a line breaks only
-     between words, and a word wider than the poster ends in an ellipsis. */
+  /* A card's title, a box for each word, as _watch_card.html draws it: a line breaks only
+     between words, and a word wider than the card ends in an ellipsis. */
   function posterTitle(text) {
     var title = el('span', 'watch-card__title');
     String(text || '').trim().split(/\s+/).forEach(function (word, i) {
@@ -36,6 +36,16 @@
       title.appendChild(el('span', 'watch-card__word', word));
     });
     return title;
+  }
+
+  /* What stands under a card's poster, in _watch_card.html's order: title, caption, scores. */
+  function cardWords(card, link, item, caption) {
+    link.appendChild(posterTitle(item.title));
+    link.appendChild(caption);
+    var box = scores(item);
+    if (!box) return;
+    link.appendChild(box);
+    card.classList.add('has-scores');
   }
 
   /* The download state on a poster, or null when the title can be downloaded. *inLibrary* counts
@@ -927,6 +937,7 @@
     toArray: toArray,
     plural: plural,
     posterTitle: posterTitle,
+    cardWords: cardWords,
     stateBadge: stateBadge,
     copy: copy,
     safePath: safePath,

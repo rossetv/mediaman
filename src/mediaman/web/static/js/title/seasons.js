@@ -1,12 +1,13 @@
-/* Title page: the list of a show's seasons, each with how it stands and its one press. Alike
- * neighbours of a long show fold into one row of numbered tiles, and a season or an episode is
- * found by number or name. On window.MM.title.seasons:
+/* Title page: a show's seasons, one on the page at a time. Its bar names it, says how it stands and
+ * holds its presses; under it stand its words, its episodes, and the seasons here before and after it.
+ * The list of all of them opens under the bar's button, and finds a season or an episode by number or
+ * name. On window.MM.title.seasons:
  *
  *   draw(host)   draws the section into *host*, and called again draws over it in place
- *   open(n)      opens season *n* and goes to it
+ *   open(n)      shows season *n*, the page left where it is
  *
- * Reads MM.title.page and says what MM.title.words says. Needs title/episodes.js for an opened
- * season and watch/core.js.
+ * Reads MM.title.page and says what MM.title.words says. Needs title/episodes.js for a season's
+ * episodes, title/sheet.js for the list and watch/core.js.
  */
 (function () {
   'use strict';
@@ -14,32 +15,31 @@
   var MM = window.MM;
   MM.title = MM.title || {};
 
-  var FIND_FROM = 12;   // a show of more seasons than this folds and can be searched
-  var FOLD_FROM = 3;    // alike neighbours fewer than this stay rows of their own
+  var FIND_FROM = 12;   // a show of more seasons than this can be searched
   var MOST_HITS = 7;
   var SEARCH_MS = 200;
-  var FOLD_MS = 280;    // as --dur-slow has it
-  var letRoomGo = function () {}; // gives up the room kept at the page's end: see holdRoom
   var SVG = 'http://www.w3.org/2000/svg';
-  var ICONS = { here: 'i-check', wait: 'i-clock-regular', room: 'i-hard-drive', look: 'i-magnifying-glass', lost: 'i-magnifying-glass' };
-  var DISCS = { here: 'is-here', wait: 'is-wait', room: 'is-wait', look: 'is-wait is-live', lost: 'is-wait', off: 'is-off' };
+  var ICONS = { wait: 'i-clock-regular', room: 'i-hard-drive', look: 'i-magnifying-glass', lost: 'i-magnifying-glass' };
+  var LIST = 'seasons'; // the sheet's view
 
   var host = null;
   var title = null;     // the title the state below is of
-  var opened = {};      // by season number
-  var back = null;      // what was open of the title that a Back is about to draw
-  var closing = {};
-  var runsOpen = {};    // by the first season of the run
-  var picked = {};      // the season shown under a run's tiles, by the run's first
+  var current = null;   // the number of the season on show
+  var due = null;       // a season to bring to the bar once more when read, unless the page is scrolled first
+  var back = null;      // what was on show of the title that a Back is about to draw
   var refused = {};     // why a press on a season did nothing, by number: { text, again }
-  var sending = {};     // presses on their way, by season number, "rest" or "run<first>"
+  var sending = {};     // presses on their way, by season number or "rest"
   var find = '';
   var names = null;     // the server's episodes of that name: { q, items }
   var searching = null; // the timer before the next one is asked
+  var menu = null;      // the node of the menu under "..."
+  var byKey = false;    // whether its last item was pressed by keyboard
 
   function page() { return MM.title.page; }
   var el = MM.dom.el;
   function episodes() { return MM.title.episodes; }
+  function sheet() { return MM.title.sheet; }
+  function listed() { return !!sheet() && !!sheet().top() && sheet().top().id === LIST; }
 
   /* The ref the season and find routes take: a pick's or a recommendation's title has another. */
   function ref() {
@@ -103,6 +103,7 @@
   }
 
   function byNumber(number) { return all().filter(function (s) { return s.number === number; })[0] || null; }
+  function numberedOf(list) { return list.filter(function (s) { return s.number; }); }
 
   function size(s) { return (s.now && (s.now.all || s.now.out)) || s.episode_count || 0; }
 
@@ -116,28 +117,54 @@
     var now = page().now();
     if (s.now) return MM.title.words.season(episodes().stands(s), page().admin, now, s);
     // Before `now` is read, or of a season it does not know: what the title's answer holds.
-    return { mark: s.key ? 'here' : 'off', pct: null, text: '', press: null };
+    return { mark: s.key ? 'here' : 'off', pct: null, text: '', short: '', rest: '', over: '', press: null };
   }
 
-  /* The season the show opens on by itself. */
+  /* The season Play starts in. */
   function next(s) { return !!s.selected && !!page().data().play; }
 
+  function first(list) {
+    return list.filter(next)[0] || list.filter(here)[0] || list[0];
+  }
+
+  function watched(s) {
+    var data = episodes().data(s.number);
+    return !!(data ? data.watched : s.watched);
+  }
+
+  function leaving(s) { return !!s.now && s.now.refusal === 'leaving'; }
+
+  function count(n) { return n === 1 ? '1 episode' : n + ' episodes'; }
+
+  function yearOf(s) {
+    var data = episodes().data(s.number);
+    var year = (data && data.year) || s.year || (s.air_date || '').slice(0, 4);
+    return year ? String(year) : '';
+  }
+
+  /* What of an admin's facts says about season *s*: its library row and whether it is kept. */
+  function keptOf(s) {
+    var facts = page().admin ? page().facts() : null;
+    var row = facts ? episodes().cardRow(s.number) : null;
+    var keep = (facts && facts.keep) || {};
+    var library = !!(row && row.id) && here(s);
+    var own = row && row.keep;
+    var label = own && !/forever$/.test(own.label) && keep.state !== 'show_kept' ? own.label : 'Kept';
+    return { row: row, library: library, kept: keep.state === 'show_kept' || !!own, label: label };
+  }
+
   function reset() {
-    var d = page().data();
     title = page().ref();
-    letRoomGo();
     var was = back && back.ref === title ? back : {};
-    opened = was.opened || {};
-    closing = {};
-    runsOpen = was.runsOpen || {};
-    picked = was.picked || {};
+    current = was.current === undefined ? null : was.current;
+    due = null;
     refused = {};
     sending = {};
     find = '';
     names = null;
     clearTimeout(searching);
+    if (listed()) sheet().close();
     episodes().reset(was.episodes);
-    if (!was.ref) (d.seasons || []).forEach(function (s) { if (s.selected && d.play) opened[s.number] = true; });
   }
 
   /* ── The section ── */
@@ -157,81 +184,312 @@
       return;
     }
     if (!section) {
-      // Built anew, the page may have been away a while: the open seasons are read again.
+      // Built anew, the page may have been away a while: the season on show is read again.
       episodes().stale();
       section = host.appendChild(build());
     }
+    watchScroll();
     var active = document.activeElement;
-    var had = seasonOf(active);
+    var had = section.contains(active);
     // Of a press on one episode the focus stays with that episode: never on a press for more.
-    var own = '.sl__row > .tl-get';
-    var row = had !== null && active.closest('.ep-miss');
-    var after = had !== null && active.matches(own) ? own : row ? '[data-episode="' + row.getAttribute('data-episode') + '"]' : null;
-    var numbered = list.filter(function (s) { return s.number; });
-    var many = numbered.length > FIND_FROM;
-    var head = section.firstChild;
-    head.querySelector('.sl-find').hidden = !many;
-    head.querySelector('.sl-find').classList.toggle('has-q', !!find);
-    var others = head.querySelector('.tl-rest');
-    var onRest = active === others;
-    rest(others, list);
-    var found = many && find.trim() ? hits(list) : null;
-    var sum = section.querySelector('.sl-sum');
-    sum.hidden = !many || !!found;
-    if (many) {
-      var whole = numbered.filter(function (s) { return s.now && s.now.status === 'held'; }).length;
-      text(sum, whole + ' of ' + numbered.length + ' seasons here');
+    var row = had && active.closest('.ep-miss');
+    var after = had && active.closest('.sl-strip') ? '.sl-strip button' : row ? '[data-episode="' + row.getAttribute('data-episode') + '"]' : null;
+    var s = list.filter(function (one) { return one.number === current; })[0];
+    if (!s) {
+      s = first(list);
+      current = s.number;
     }
-    results(section.querySelector('.sl-found'), found);
-    var ul = section.querySelector('.sl--all');
-    ul.hidden = !!found;
-    // It is of the whole list, and would stand between the field and what was found.
-    if (found) others.hidden = true;
-    if (!found) rows(ul, many ? runs(list) : list.map(function (s) { return [s]; }));
-    // A press that took its own button away leaves the focus in the list.
-    if (onRest && others.hidden) focus(list[0].number);
-    else if (had !== null && !host.contains(document.activeElement)) focus(had, after);
-  }
-
-  /* The season of the row that holds *node*, a run's its first; null for none. */
-  function seasonOf(node) {
-    var li = node && node.closest && node.closest('.sl__s');
-    var n = li && (li.id ? li.id.slice('sl-'.length) : li.getAttribute('data-run'));
-    return n ? Number(n) : null;
+    var card = section.querySelector('.card');
+    episodes().draw(card.firstChild, s, strip(s));
+    card.hidden = !card.firstChild.firstChild || !card.firstChild.firstChild.firstChild;
+    // After the card: the bar counts what the card may just have read.
+    paintBar(section, s, list);
+    steps(section.querySelector('.sl-step'), list, s);
+    episodes().words(section.querySelector('.sh__about'), s);
+    if (listed()) sheet().render();
+    if (due === current && episodes().data(current)) {
+      due = null;
+      toBar(true);
+    }
+    if (had && (!host.contains(document.activeElement) || document.activeElement.closest('[hidden]'))) focus(s.number, after);
   }
 
   function build() {
-    var input = el('input', null, null, { type: 'search', placeholder: 'Season or episode', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Find a season or an episode by number or name' });
-    var clear = el('button', 'hx-x', MM.dom.icon('i-xmark'), { type: 'button', 'aria-label': 'Clear' });
-    input.addEventListener('input', function () { seek(input.value); });
-    input.addEventListener('keydown', function (e) {
-      if (e.key !== 'Escape' || !input.value) return;
-      // Escape empties the field, and only an empty one lets it close the title.
-      e.preventDefault();
-      e.stopPropagation();
-      input.value = '';
-      seek('');
-    });
-    clear.addEventListener('click', function () {
-      input.value = '';
-      seek('');
-      input.focus();
-    });
-    var others = el('button', 'btn btn--sm btn--ghost tl-rest', null, { type: 'button' });
-    others.addEventListener('click', function () {
-      var list = askable(all()).filter(ofMany);
-      var d = page().data();
-      var now = page().now();
-      // A show of which nothing is here or asked for, and not followed yet, is asked for whole.
-      var whole = !now.tracked && !d.in_library && all().every(function (s) { return !s.now || (!s.now.asked && !s.now.have); });
-      ask('rest', whole ? null : list.map(number), list, others);
-    });
+    var facts = el('div', 'sh__facts');
+    var bar = el('div', 'sa-bar', el('div', 'sh', [el('span', 'sh__name'), facts, el('span', 'sh__acts')]));
+    var heading = el('h2', 'sr-only ttl__sec-title', 'Seasons');
     return el('section', 'tl-seasons', [
-      el('div', 'ttl__sec-head', [el('h2', 'ttl__sec-title', 'Seasons'), el('div', 'hx-search sl-find', [MM.dom.icon('i-magnifying-glass'), input, clear]), others]),
-      el('p', 'sl-sum'),
-      el('div', 'sl-found', null, { role: 'region', 'aria-live': 'polite', 'aria-label': 'Found' }),
-      el('ul', 'sl sl--all')
+      heading, bar, el('div', 'sa-line'), el('div', 'sh__about'),
+      el('div', 'card sl', el('div', 'sl__in')),
+      el('div', 'sl-step')
     ]);
+  }
+
+  /* ── The bar ── */
+
+  function paintBar(section, s, list) {
+    var sh = section.querySelector('.sh');
+    var lead = sh.firstChild;
+    var many = list.length > 1;
+    if ((lead.tagName === 'BUTTON') !== many) {
+      var made = many ? pickButton() : el('span', 'sh__name', null, { tabindex: '-1' });
+      lead.replaceWith(made);
+      lead = made;
+    }
+    var of = numberedOf(list).length;
+    if (many) {
+      text(lead.firstChild.firstChild, s.name);
+      text(lead.firstChild.lastChild, s.number && of > 1 ? ' of ' + of : '');
+      attr(lead, 'aria-expanded', String(listed()));
+    } else text(lead, s.name);
+    paintFacts(sh.querySelector('.sh__facts'), s, !many);
+    paintFacts(section.querySelector('.sa-line'), s, !many);
+    paintActs(sh.querySelector('.sh__acts'), s);
+    stuck();
+  }
+
+  function pickButton() {
+    var b = el('button', 'sa-pick', [el('span', null, [el('span'), el('i')]), MM.dom.icon('i-chevron-down')],{ type: 'button', 'aria-haspopup': 'dialog', 'aria-expanded': 'false' });
+    b.addEventListener('click', function () { openList(b); });
+    return b;
+  }
+
+  /* The name of its own that season *s* has, less what is on the page already. */
+  function ownName(s) {
+    var own = s.number ? s.own.replace(new RegExp('^' + s.name + '(?![0-9])[\\s:.,–—-]*', 'i'), '') : s.own;
+    return own.toLowerCase() === String(page().data().title).toLowerCase() ? '' : own;
+  }
+
+  function paintFacts(box, s, alone) {
+    var data = episodes().data(s.number);
+    var said = [];
+    // One season alone has no list to name it in.
+    if (alone && ownName(s)) said.push(ownName(s));
+    if (yearOf(s)) said.push(yearOf(s));
+    var n = size(s) || (data && data.episode_count);
+    if (n) said.push(count(n));
+    var held = (data && data.episodes) || [];
+    var seen = held.filter(function (e) { return e.watched; }).length;
+    if (seen && seen < n) said.push(seen + ' watched');
+    var w = words(s);
+    var items = [{ k: 'text', text: said.join(' · ') }];
+    if (s.now && (w.mark !== 'here' || leaving(s))) items.push({ k: 'state', w: w });
+    var keep = keptOf(s);
+    if (keep.library && keep.kept) items.push({ k: 'kept', label: keep.label });
+    keyed(box, items, function (i) { return i.k; }, function (i) {
+      if (i.k === 'text') return el('span');
+      if (i.k === 'state') return el('span', 'sw');
+      var b = el('button', 'kept', [MM.dom.icon('i-lock'), el('span')], { type: 'button', 'aria-haspopup': 'dialog' });
+      b.addEventListener('click', function () { episodes().keep(byNumber(current), b); });
+      return b;
+    }, function (node, i) {
+      if (i.k === 'text') text(node, i.text);
+      else if (i.k === 'state') paintState(node, i.w, s, false);
+      else text(node.lastChild, i.label);
+    });
+  }
+
+  function paintActs(box, s) {
+    var data = episodes().data(s.number);
+    var key = data ? data.key : s.key;
+    var held = data ? (data.episodes || []).length : 0;
+    var all_ = (data && data.episode_count) || held || size(s);
+    var mark = here(s) && key ? window.MMWatch.core.markOf({ mark_kind: 'season', mark_key: key }) : null;
+    var seen = data ? data.watched : s.watched;
+    var items = [];
+    if (mark && all_) items.push({ k: 'mark' + mark, mark: mark, watched: !!seen, count: all_ });
+    var keep = keptOf(s);
+    // A season's languages, as its Keep and Delete, are an admin's: a viewer's menu would be empty.
+    if (keep.library || (page().admin && held)) items.push({ k: 'more' });
+    keyed(box, items, function (i) { return i.k; }, function (i) {
+      if (i.k === 'more') {
+        ensureMenu();
+        return el('button', 'ep-more sa-more', MM.dom.icon('i-ellipsis'), { type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false' });
+      }
+      var b = window.MMWatch.core.markWords(i.mark, i.watched, s.name, i.count);
+      b.setAttribute('data-mark-ref', page().data().library_ref);
+      return b;
+    }, function (node, i) {
+      if (i.k === 'more') {
+        attr(node, 'aria-label', 'More for ' + s.name);
+        attr(node, 'aria-busy', episodes().removing(s.number) ? 'true' : null);
+      } else if (node.getAttribute('aria-busy') !== 'true') {
+        // A mark whose change is still on its way already shows what it will be.
+        attr(node, 'aria-pressed', i.watched ? 'true' : 'false');
+      }
+    });
+  }
+
+  /* ── The menu under "..." ── */
+
+  function ensureMenu() {
+    var keep = window.MMWatch.keep;
+    if (!keep || !keep.menu) return;
+    var page_ = host.closest('.ttl') || document.body;
+    if (menu) {
+      if (!page_.contains(menu)) page_.appendChild(menu);
+      return;
+    }
+    menu = page_.appendChild(el('div', 'watch-keep-menu watch-more-menu sa-menu', null, { role: 'menu' }));
+    menu.hidden = true;
+    menu.addEventListener('click', function (e) { byKey = e.detail === 0; });
+    keep.menu(menu, { trigger: '.sa-more', fill: fillMenu, choose: choose, spare: window.MMWatch.core.spareFocus });
+  }
+
+  function item(act, icon, label, busy) {
+    var b = el('button', 'watch-keep-menu__item' + (act === 'delete' ? ' is-danger' : ''),
+      [busy ? el('span', 'btn-spinner', null, { 'aria-hidden': 'true' }) : MM.dom.icon(icon), label],
+      { type: 'button', role: 'menuitem', tabindex: '-1', 'data-sa': act });
+    if (busy) b.setAttribute('aria-disabled', 'true');
+    return b;
+  }
+
+  function fillMenu(trigger) {
+    var s = byNumber(current);
+    var keep = keptOf(s);
+    var data = episodes().data(s.number);
+    menu.textContent = '';
+    // Its right edge stands in line with the button's.
+    menu.style.setProperty('--sa-right', document.documentElement.clientWidth - trigger.getBoundingClientRect().right + 'px');
+    if (keep.library) menu.appendChild(item('keep', 'i-lock', keep.kept ? 'Change how long it’s kept' : 'Keep ' + s.name));
+    if (page().admin && data && (data.episodes || []).length) menu.appendChild(item('langs', 'i-captions', 'Languages and subtitles'));
+    if (keep.library) {
+      if (menu.firstChild) menu.appendChild(el('span', 'sa-menu__line', null, { role: 'separator' }));
+      var sent = episodes().removing(s.number);
+      menu.appendChild(item('delete', 'i-trash-can', sent === 'asking' ? 'Asking…' : sent ? 'Deleting…' : 'Delete ' + s.name, !!sent));
+    }
+  }
+
+  function choose(trigger, chosen) {
+    if (chosen.getAttribute('aria-disabled') === 'true') return;
+    var act = chosen.getAttribute('data-sa');
+    var s = byNumber(current);
+    if (act === 'keep') episodes().keep(s, trigger);
+    else if (act === 'delete') episodes().remove(s, trigger);
+    else episodes().languages(s, trigger, byKey);
+  }
+
+  /* ── How a season stands ── */
+
+  function svg(tag, attrs) {
+    var node = document.createElementNS(SVG, tag);
+    Object.keys(attrs).forEach(function (k) { node.setAttribute(k, attrs[k]); });
+    return node;
+  }
+
+  function ring(cls) {
+    var box = svg('svg', { 'class': 'pie ' + cls, viewBox: '0 0 20 20', 'aria-hidden': 'true' });
+    box.appendChild(svg('circle', { 'class': 'pie__track', cx: 10, cy: 10, r: 8 }));
+    if (cls !== 'is-none') box.appendChild(svg('circle', { 'class': 'pie__on', cx: 10, cy: 10, r: 8, pathLength: 100 }));
+    return box;
+  }
+
+  /* The mark and words of *w* into *node*; *list* for a row, which says "Watched" and "Next up". */
+  function paintState(node, w, s, list) {
+    var kind = '';
+    var said = w.short;
+    if (list && next(s)) {
+      kind = 'next';
+      said = 'Next up';
+    } else if (leaving(s)) kind = 'i-clock-regular';
+    else if (w.mark === 'here') {
+      kind = list && watched(s) ? 'i-check' : '';
+      said = kind ? 'Watched' : '';
+    } else if (s.now) {
+      if (w.mark === 'part' || w.mark === 'dl') kind = w.mark;
+      else if (w.mark === 'off') kind = s.now.status === 'not_out' ? 'i-clock-regular' : 'none';
+      else kind = ICONS[w.mark];
+    } else said = '';
+    var cls = 'sw' + (kind === 'next' ? ' sw--next' : kind === 'i-check' ? ' sw--watched' : w.mark === 'off' && !leaving(s) && kind ? ' sw--off' : '');
+    attr(node, 'class', cls);
+    if (node.getAttribute('data-mark') !== kind) {
+      node.textContent = '';
+      if (kind === 'part' || kind === 'dl') node.appendChild(ring('is-' + kind));
+      else if (kind === 'none') node.appendChild(ring('is-none'));
+      else if (kind && kind !== 'next') node.appendChild(MM.dom.icon(kind));
+      node.appendChild(el('span'));
+      node.setAttribute('data-mark', kind);
+    }
+    if (kind === 'part' || kind === 'dl') node.firstChild.childNodes[1].style.strokeDashoffset = (100 - (w.pct || 0)).toFixed(1);
+    text(node.lastChild, said);
+    node.hidden = !said;
+  }
+
+  /* ── A season's one press ── */
+
+  /* A refused asking offers itself again, or nothing where trying again cannot help. */
+  function offerOf(s, w) {
+    var why = refused[s.number];
+    var offer = why && why.again !== undefined ? why.again && { act: 'again', text: 'Try again' } : w.press;
+    if (!offer || (offer.act === 'get' && !takes())) return null;
+    return offer;
+  }
+
+  function busyFor(s, act) {
+    return !!sending[s.number] || episodes().sending(s.number) || (!!sending.rest && act === 'get' && ofMany(s));
+  }
+
+  function spinner(button, on) {
+    var spin = button.querySelector('.btn-spinner');
+    if (on && !spin) button.insertBefore(el('span', 'btn-spinner', null, { 'aria-hidden': 'true' }), button.firstChild);
+    else if (!on && spin) spin.remove();
+  }
+
+  function paintPress(button, s, act, said) {
+    var busy = busyFor(s, act);
+    text(button.querySelector('.sl-press__t'), said);
+    attr(button, 'aria-label', said.indexOf(s.name) < 0 ? said + ' ' + s.name : said);
+    attr(button, 'aria-busy', busy ? 'true' : null);
+    attr(button, 'aria-disabled', busy ? 'true' : null);
+    spinner(button, busy);
+  }
+
+  function pressButton(cls, act, s) {
+    var button = el('button', cls, el('span', 'sl-press__t'), { type: 'button', 'data-act': act });
+    var n = s.number;
+    button.addEventListener('click', function () { pressed(n, button.getAttribute('data-act'), button); });
+    return button;
+  }
+
+  /* What stands over the episodes of a season not wholly here; null where nothing does. */
+  function strip(s) {
+    var w = words(s);
+    var why = refused[s.number];
+    if (!why && (!s.now || (w.mark === 'here' && !leaving(s)))) return null;
+    var offer = offerOf(s, w);
+    var said = why ? why.text : w.over;
+    var label = offer && offer.text;
+    var cls = 'btn btn--sm tl-get';
+    if (offer && offer.act === 'get' && s.now.status === 'partly_held') label = 'Get the rest';
+    else if (offer && offer.act === 'get' && offer.text === 'Get') {
+      label = 'Get ' + s.name;
+      cls = 'btn btn--sm btn--primary';
+    } else if (offer && offer.act === 'cancel') cls = 'btn btn--sm btn--ghost';
+    if (!said && !offer) return null;
+    return function (node) {
+      var words_ = node.firstChild || node.appendChild(el('p', 'sl-strip__t'));
+      text(words_, said);
+      words_.classList.toggle('tl-err', !!why);
+      attr(words_, 'role', why ? 'alert' : null);
+      var button = node.querySelector('button');
+      if (button && (!offer || button.getAttribute('data-act') !== offer.act)) {
+        button.remove();
+        button = null;
+      }
+      if (!offer) return;
+      button = button || node.appendChild(pressButton(cls, offer.act, s));
+      paintPress(button, s, offer.act, label);
+    };
+  }
+
+  function pressed(n, act, button) {
+    var s = byNumber(n);
+    if (act === 'cancel') episodes().fetch(s, false);
+    // One of which some is asked for already is no new request: its other episodes are switched on.
+    else if (act === 'get' && !s.now.askable) episodes().fetch(s, true);
+    else if (act === 'get') ask(n, [n], [s], button);
+    else if (act === 'again') refused[n].again(button);
+    else episodes().keep(s, button);
   }
 
   function number(s) { return s.number; }
@@ -258,174 +516,23 @@
   function rest(button, list) {
     var can = others(list);
     button.hidden = !can.length;
-    var all = nothing(list) && !list.some(function (s) { return s.now && s.now.refusal === 'removed'; });
+    var all_ = nothing(list) && !list.some(function (s) { return s.now && s.now.refusal === 'removed'; });
     var half = can.some(function (s) { return s.now.status === 'partly_held'; });
-    text(button, half ? 'Get the rest' : (all ? 'Get all ' : 'Get the other ') + can.length + ' seasons');
+    text(button, half ? 'Get the rest' : (all_ ? 'Get all ' : 'Get the other ') + can.length + ' seasons');
     attr(button, 'aria-disabled', sending.rest ? 'true' : null);
   }
 
-  /* ── Folding ── */
-
-  function kind(s) {
-    var n = s.now;
-    if (!n || !s.number || next(s) || refused[s.number] !== undefined) return null;
-    if (n.part) {
-      var waits = (n.part.state === 'searching' || n.part.state === 'queued') && !n.part.stuck && !n.have;
-      return waits ? 'way|' + n.status + '|' + n.part.state : null;
-    }
-    if (n.status === 'held') return n.refusal ? null : 'here';
-    if (n.status !== 'not_asked' || !n.askable) return null;
-    return n.evicted ? 'evicted|' + n.evicted.said : n.refusal || 'none';
-  }
-
-  function runs(list) {
-    var grouped = [];
-    var last = null;
-    var before = null;
-    list.forEach(function (s) {
-      var k = kind(s);
-      if (k && k === before && s.number === last[last.length - 1].number + 1) last.push(s);
-      else grouped.push(last = [s]);
-      before = k;
-    });
-    return grouped.reduce(function (folded, r) {
-      return folded.concat(r.length >= FOLD_FROM ? [r] : r.map(function (s) { return [s]; }));
-    }, []);
-  }
-
-  function rows(ul, list) {
-    keyed(ul, list, function (r) { return (r.length > 1 ? 'run' : 's') + r[0].number; }, function (r) {
-      return r.length > 1 ? runRow(r[0].number) : el('li', 'sl__s', null, { id: 'sl-' + r[0].number });
-    }, function (li, r) {
-      if (r.length > 1) paintRun(li, r);
-      else paintSeason(li, r[0]);
-    });
-  }
-
-  /* ── A season's row ── */
-
-  function paintSeason(li, s) {
-    var w = words(s);
-    var can = openable(s);
-    var on = can && !!opened[s.number];
-    var row = li.firstChild;
-    var stood = !!row;
-    if (!row) {
-      row = li.appendChild(el('div', 'sl__row'));
-      li.appendChild(el('div', 'sl-fold', el('div')));
-    }
-    var head = row.querySelector('.sl__open');
-    if (!head || (head.tagName === 'BUTTON') !== can) {
-      var made = can ? el('button', 'sl__open', null, { type: 'button' }) : el('div', 'sl__open');
-      made.appendChild(el('span', 'gl'));
-      made.appendChild(el('span', 'sl__t', [el('b'), el('small'), el('small')]));
-      if (can) made.addEventListener('click', function () { toggle(s.number); });
-      if (head) head.replaceWith(made);
-      else row.appendChild(made);
-      head = made;
-    }
-    li.classList.toggle('is-open', on);
-    row.classList.toggle('is-away', w.mark === 'off');
-    attr(head, 'aria-expanded', can ? String(on) : null);
-    mark(head, w, s);
-    var name = head.querySelector('b');
-    var said = s.name + (s.own ? ' ' + s.own : '');
-    if (name.textContent !== said) {
-      name.textContent = s.name;
-      if (s.own) name.append(' ', el('i', null, s.own));
-    }
-    var small = head.querySelector('small');
-    var why = refused[s.number];
-    text(small, why ? why.text : w.text);
-    small.classList.toggle('tl-err', !!why);
-    attr(small, 'role', why ? 'alert' : null);
-    text(small.nextSibling, MM.title.words.unlisted(s.now, page().now()));
-    press(row, s, w);
-    var chev = row.querySelector('.sl__chev');
-    if (can && !chev) row.appendChild(MM.dom.icon('i-chevron-down', 'sl__chev'));
-    else if (!can && chev) chev.remove();
-    fold(li.lastChild, s, on, stood);
-  }
-
-  function mark(head, w, s) {
-    var gl = head.firstChild;
-    var clock = w.mark === 'off' && s.now && s.now.status === 'not_out';
-    var ring = w.mark === 'part' || w.mark === 'dl';
-    var sig = w.mark + (clock ? '-soon' : '');
-    if (gl.getAttribute('data-mark') !== sig) {
-      var made = ring ? ringMark(w.mark) : el('span', 'gl ' + DISCS[w.mark], ICONS[w.mark] ? MM.dom.icon(ICONS[w.mark]) : clock ? MM.dom.icon('i-clock-regular') : null);
-      made.setAttribute('data-mark', sig);
-      made.setAttribute('aria-hidden', 'true');
-      gl.replaceWith(made);
-      gl = made;
-    }
-    if (ring) gl.childNodes[1].style.strokeDashoffset = (100 - (w.pct || 0)).toFixed(1);
-  }
-
-  function svg(tag, attrs) {
-    var node = document.createElementNS(SVG, tag);
-    Object.keys(attrs).forEach(function (k) { node.setAttribute(k, attrs[k]); });
-    return node;
-  }
-
-  function ringMark(kind_) {
-    var box = svg('svg', { 'class': 'gl gl--ring is-' + kind_, viewBox: '0 0 30 30' });
-    box.appendChild(svg('circle', { cx: 15, cy: 15, r: 12.5 }));
-    box.appendChild(svg('circle', { 'class': 'on', cx: 15, cy: 15, r: 12.5, pathLength: 100 }));
-    if (kind_ === 'dl') box.appendChild(svg('path', { d: 'M15 9.6v9.4M11 15.4l4 4 4-4' }));
-    return box;
-  }
-
-  /* The row's one press, before its arrow. A refused asking offers itself again, or nothing
-     where trying again cannot help. */
-  function press(row, s, w) {
-    var why = refused[s.number];
-    var offer = why && why.again !== undefined ? why.again && { act: 'again', text: 'Try again' } : w.press;
-    var act = offer && offer.act;
-    if (act === 'get' && !takes()) act = null;
-    var button = row.querySelector('.tl-get');
-    if (button && button.getAttribute('data-act') !== act) {
-      button.remove();
-      button = null;
-    }
-    if (!act) return;
-    if (!button) {
-      button = el('button', 'btn btn--sm tl-get' + (act === 'cancel' ? ' btn--ghost' : ''), el('span'), { type: 'button', 'data-act': act });
-      button.addEventListener('click', function () { pressed(s.number, act, button); });
-      row.insertBefore(button, row.querySelector('.sl__chev'));
-    }
-    var busy = !!sending[s.number] || episodes().sending(s.number) || (!!sending.rest && act === 'get' && ofMany(s));
-    text(button.querySelector('span'), offer.text);
-    attr(button, 'aria-label', offer.text + ' ' + s.name);
-    attr(button, 'aria-busy', busy ? 'true' : null);
-    attr(button, 'aria-disabled', busy ? 'true' : null);
-    spinner(button, busy);
-  }
-
-  function spinner(button, on) {
-    var spin = button.querySelector('.btn-spinner');
-    if (on && !spin) button.insertBefore(el('span', 'btn-spinner', null, { 'aria-hidden': 'true' }), button.firstChild);
-    else if (!on && spin) spin.remove();
-  }
-
-  function pressed(n, act, button) {
-    var s = byNumber(n);
-    if (act === 'cancel') episodes().fetch(s, false);
-    // One of which some is asked for already is no new request: its other episodes are switched on.
-    else if (act === 'get' && !s.now.askable) episodes().fetch(s, true);
-    else if (act === 'get') ask(n, [n], [s], button);
-    else if (act === 'again') refused[n].again(button);
-    else keep(s, button);
-  }
-
-  function keep(s, opener) {
-    var engine = (page().facts() || {}).engine;
-    var row = engine && engine.seasons.filter(function (one) { return one.number === s.number; })[0];
-    if (row && row.id) window.MMWatch.admin.keepShow(row.id, page().data().title, null, s.number, opener);
+  function askRest(button) {
+    var list = askable(all()).filter(ofMany);
+    var d = page().data();
+    var now = page().now();
+    // A show of which nothing is here or asked for, and not followed yet, is asked for whole.
+    var whole = !now.tracked && !d.in_library && all().every(function (s) { return !s.now || (!s.now.asked && !s.now.have); });
+    ask('rest', whole ? null : list.map(number), list, button);
   }
 
   /* Ask for the seasons of *list*; *numbers* is what is sent, null for the whole show. The page
-     asks what it has to first, and draws the new state; what it refuses is said in the row. */
+     asks what it has to first, and draws the new state; what it refuses is said by the season. */
   function ask(key, numbers, list, from) {
     if (sending[key] || list.some(function (s) { return sending[s.number]; })) return;
     var mine = title;
@@ -449,164 +556,261 @@
     });
   }
 
-  /* Why a switch or a look did nothing, said in the season's row; '' takes it back. */
+  /* Why a switch or a look did nothing, said by the season; '' takes it back. */
   function fail(n, why) {
     if (why) refused[n] = { text: why };
     else delete refused[n];
     redraw();
   }
 
-  /* ── Opening ── */
+  /* ── Changing season ── */
 
-  function fold(box, s, on, stood) {
-    var inner = box.firstChild;
-    var panel = inner.firstChild;
-    if ((on || closing[s.number]) && !panel) {
-      panel = inner.appendChild(el('div', 'sl__in'));
-      // Laid out shut first, for a press to ease it open.
-      if (on && stood) void box.offsetHeight;
-    }
-    if (panel) {
-      if (on || closing[s.number]) episodes().draw(panel, s);
-      else panel.remove();
-    }
-    box.classList.toggle('is-open', on);
-    panel = inner.firstChild;
-    if (panel) panel.inert = !on;
-  }
-
-  function toggle(n) {
-    if (opened[n]) {
-      holdRoom();
-      delete opened[n];
-      closing[n] = true;
-      setTimeout(function () {
-        delete closing[n];
-        redraw();
-      }, FOLD_MS);
-    } else {
-      opened[n] = true;
-      delete closing[n];
-    }
+  /* Season *n* in the place of the one on show. */
+  function change(n) {
+    if (n === current) return;
+    current = n;
+    episodes().unfold(n);
     redraw();
   }
 
-  /* What folds near the page's end would scroll the page back, and put an episode under the finger
-     that is about to press again. So its room is kept at the end until it is scrolled out of sight. */
-  function holdRoom() {
-    var sheet = host.closest('.ttl__sheet');
-    var page = sheet && sheet.closest('.ttl');
-    if (!page || !(page.scrollHeight > page.clientHeight)) return;
-    letRoomGo();
-    var spacer = sheet.appendChild(el('div', '', null, { 'aria-hidden': 'true' }));
-    spacer.style.height = host.offsetHeight + 'px';
-    function trim() {
-      var end = page.scrollHeight - spacer.offsetHeight;
-      var need = Math.max(0, Math.ceil(page.scrollTop + page.clientHeight - end));
-      if (need < spacer.offsetHeight) spacer.style.height = need + 'px';
-      if (!need) letRoomGo();
+  /* The page to where the bar just sticks; unless *always*, only back to there. Says whether it
+     had to move. */
+  function toBar(always, glide) {
+    var scroller = host.closest('.ttl');
+    var section = host.querySelector('.tl-seasons');
+    if (!scroller || !section || !scroller.scrollTo) return;
+    var by = section.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    if (by < 0 || (always && by > 0)) {
+      scroller.scrollTo({ top: scroller.scrollTop + by, behavior: glide && !window.MMWatch.core.reduceMotion() ? 'smooth' : 'auto' });
+      return true;
     }
-    var folded = setTimeout(function () {
-      page.addEventListener('scroll', trim, { passive: true });
-      trim();
-    }, FOLD_MS + 40);
-    letRoomGo = function () {
-      clearTimeout(folded);
-      page.removeEventListener('scroll', trim);
-      spacer.remove();
-      letRoomGo = function () {};
-    };
+    return false;
   }
 
-  /* ── A run of alike seasons ── */
+  function show(n, always) {
+    change(n);
+    var read = !!episodes().data(n);
+    // What stands above may still move until the season is read: then it is brought there again.
+    // No glide until then: WebKit drops one still under way when asked for another, and both are lost.
+    due = toBar(always, read) && !read ? n : null;
+    focus(n);
+  }
 
-  function runRow(first) {
-    var head = el('button', 'sl__open', [el('span', 'gl'), el('span', 'sl__t', [el('b'), el('small')])], { type: 'button' });
-    head.addEventListener('click', function () {
-      if (runsOpen[first]) holdRoom();
-      runsOpen[first] = !runsOpen[first];
-      redraw();
+  /* Whether the bar is stuck at the top, where it gets its line and clears Close. */
+  function stuck() {
+    var scroller = host && host.closest('.ttl');
+    var bar = host && host.querySelector('.sa-bar');
+    if (!scroller || !bar) return;
+    // WebKit scrolls to whole pixels only, so at rest the bar may stand up to one short.
+    bar.classList.toggle('is-stuck', bar.getBoundingClientRect().top <= scroller.getBoundingClientRect().top + 1);
+  }
+
+  function watchScroll() {
+    var scroller = host.closest('.ttl');
+    if (!scroller || scroller.saWatched) return;
+    scroller.saWatched = true;
+    scroller.addEventListener('scroll', stuck, { passive: true });
+    // Whoever takes hold of the page is left where they go.
+    ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach(function (type) {
+      scroller.addEventListener(type, function () { due = null; }, { passive: true });
     });
-    var tiles = el('div', 'sl-tiles');
-    tiles.addEventListener('keydown', arrows);
-    return el('li', 'sl__s', [
-      el('div', 'sl__row', [head, MM.dom.icon('i-chevron-down', 'sl__chev')]),
-      el('div', 'sl-fold', el('div', null, el('div', 'sl__in', [tiles, el('ul', 'sl sl--in')])))
-    ], { 'data-run': first });
+    if (window.addEventListener) window.addEventListener('resize', stuck);
   }
 
-  function arrows(e) {
-    var step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
-    var tiles = Array.prototype.slice.call(e.currentTarget.children);
-    var to = step && tiles[tiles.indexOf(e.target) + step];
-    if (!to) return;
+  function steps(box, list, s) {
+    var at = list.map(number).indexOf(s.number);
+    var found = [
+      { k: 'prev', s: list.slice(0, at).reverse().filter(here)[0] },
+      { k: 'next', s: list.slice(at + 1).filter(here)[0] }
+    ].filter(function (one) { return one.s; });
+    keyed(box, found, function (one) { return one.k; }, function (one) {
+      var back_ = one.k === 'prev';
+      var label = el('span');
+      var icon = MM.dom.icon(back_ ? 'i-chevron-left' : 'i-chevron-right');
+      var b = el('button', 'sl-step__b sl-step__b--' + one.k, back_ ? [icon, label] : [label, icon], { type: 'button' });
+      b.addEventListener('click', function () { show(Number(b.getAttribute('data-n')), true); });
+      return b;
+    }, function (b, one) {
+      attr(b, 'data-n', String(one.s.number));
+      text(b.querySelector('span'), one.s.name);
+    });
+    box.hidden = !found.length;
+  }
+
+  /* ── The list ── */
+
+  function manyOf(list) { return numberedOf(list).length > FIND_FROM; }
+
+  function openList(button) {
+    find = '';
+    names = null;
+    sheet().show({
+      id: LIST,
+      quiet: true,
+      wide: 440,
+      title: function () { return 'Seasons'; },
+      paint: paintList,
+      closed: function () {
+        find = '';
+        names = null;
+        clearTimeout(searching);
+        button.setAttribute('aria-expanded', 'false');
+      }
+    }, button);
+    if (!listed()) return;
+    button.setAttribute('aria-expanded', 'true');
+    var rows = document.querySelector('.sa-rows');
+    var on = rows && rows.querySelector('.sr.is-current');
+    if (on) rows.scrollTop = on.offsetTop - (rows.clientHeight - on.offsetHeight) / 2;
+  }
+
+  function paintList(pane) {
+    pane.classList.add('sa-list');
+    if (!pane.saKeys) {
+      pane.saKeys = true;
+      pane.addEventListener('keydown', function (e) { listKey(pane, e); });
+    }
+    var list = all();
+    var numbered = numberedOf(list);
+    var many = manyOf(list);
+    var found = many && find.trim() ? hits(list) : null;
+    var active = document.activeElement;
+    var had = pane.contains(active);
+    var row = had && active.closest('.sr');
+    var key = row && row.getAttribute('data-k');
+    var foot = many || others(list).length;
+    var parts = [many && 'find', 'rows', foot && 'foot'].filter(Boolean);
+    keyed(pane, parts, String, function (p) {
+      if (p === 'find') return findBox();
+      if (p === 'rows') return el('div', 'sa-rows', [el('div', 'sl-found', null, { role: 'region', 'aria-live': 'polite', 'aria-label': 'Found' }), el('ul', 'sa-all')]);
+      var others_ = el('button', 'btn btn--sm btn--ghost tl-rest', null, { type: 'button' });
+      others_.addEventListener('click', function () { askRest(others_); });
+      return el('div', 'sa-foot', [el('p', 'sl-sum'), others_]);
+    }, function (node, p) {
+      if (p === 'find') {
+        node.classList.toggle('has-q', !!find);
+        var input = node.querySelector('input');
+        if (input.value !== find) input.value = find;
+      } else if (p === 'rows') {
+        results(node.firstChild, found);
+        var ul = node.lastChild;
+        ul.hidden = !!found;
+        if (!found) keyed(ul, list, function (s) { return 's' + s.number; }, seasonRow, paintRow);
+      } else {
+        var whole = numbered.filter(function (s) { return s.now && s.now.status === 'held'; }).length;
+        node.firstChild.hidden = !many;
+        text(node.firstChild, many ? whole + ' of ' + numbered.length + ' seasons here' : '');
+        rest(node.lastChild, list);
+      }
+    });
+    var on = pane.querySelector('.sr.is-current .sr__go') || pane.querySelector('.sr__go');
+    var field = !window.matchMedia('(pointer: coarse)').matches && pane.querySelector('input');
+    var lead = field || on;
+    pane.querySelectorAll('[data-modal-focus]').forEach(function (n) { if (n !== lead) n.removeAttribute('data-modal-focus'); });
+    if (lead) lead.setAttribute('data-modal-focus', '');
+    // A press that took its own button away leaves the focus in the list.
+    if (had && (!pane.contains(document.activeElement) || document.activeElement.closest('[hidden]'))) {
+      var again = key && MM.dom.findByAttr(pane, 'data-k', key);
+      var to = (again && again.querySelector('.sr__go')) || on;
+      if (to) to.focus({ preventScroll: true });
+    }
+  }
+
+  function findBox() {
+    var input = el('input', null, null, { type: 'search', placeholder: 'Season or episode', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Find a season or an episode by number or name' });
+    var clear = el('button', 'hx-x', MM.dom.icon('i-xmark'), { type: 'button', 'aria-label': 'Clear' });
+    input.addEventListener('input', function () { seek(input.value); });
+    input.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape' || !input.value) return;
+      // Escape empties the field, and only an empty one lets it close the list.
+      e.preventDefault();
+      e.stopPropagation();
+      input.value = '';
+      seek('');
+    });
+    clear.addEventListener('click', function () {
+      input.value = '';
+      seek('');
+      input.focus();
+    });
+    return el('div', 'hx-search sl-find', [MM.dom.icon('i-magnifying-glass'), input, clear]);
+  }
+
+  /* Up and down go through the rows, from the field to the season on show; Enter in the field
+     takes the first hit. */
+  function listKey(pane, e) {
+    var gos = Array.prototype.filter.call(pane.querySelectorAll('.sr__go'), function (b) { return !b.closest('[hidden]'); });
+    var field = e.target.tagName === 'INPUT';
+    if (e.key === 'Enter' && field) {
+      e.preventDefault();
+      if (find && gos[0]) gos[0].click();
+      return;
+    }
+    var step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (!step || !gos.length) return;
     e.preventDefault();
+    var at = gos.indexOf(e.target);
+    var on = gos.filter(function (b) { return b.getAttribute('aria-current') === 'true'; })[0] || gos[0];
+    var to = at < 0 ? on : gos[Math.max(0, Math.min(gos.length - 1, at + step))];
     to.focus();
   }
 
-  function paintRun(li, r) {
-    var first = r[0].number;
-    var on = !!runsOpen[first];
-    var k = kind(r[0]).split('|')[0];
-    var row = li.firstChild;
-    var head = row.firstChild;
-    var said = MM.title.words.run(r.map(function (s) { return s.now; }), page().now(), page().admin);
-    var eps = r.reduce(function (n, s) { return n + size(s); }, 0);
-    li.classList.toggle('is-open', on);
-    row.classList.toggle('is-away', k === 'none' || k === 'evicted');
-    attr(head, 'aria-expanded', String(on));
-    mark(head, { mark: said.mark }, r[0]);
-    text(head.querySelector('b'), 'Seasons ' + first + ' to ' + r[r.length - 1].number);
-    text(head.querySelector('small'), said.text + (eps ? ' · ' + (eps === 1 ? '1 episode' : eps + ' episodes') : ''));
-    var get = row.querySelector('.tl-get');
-    // Not where the press over the list asks for these very seasons.
-    var can = (k === 'none' || k === 'evicted') && takes() && others(all()).map(number).join() !== r.map(number).join();
-    if (can && !get) {
-      get = row.insertBefore(el('button', 'btn btn--sm tl-get', el('span'), { type: 'button' }), row.querySelector('.sl__chev'));
-      get.addEventListener('click', function () {
-        var run = runs(all()).filter(function (one) { return one[0].number === first; })[0];
-        if (run) ask('run' + first, run.map(number), run, get);
-      });
-    } else if (!can && get) {
-      get.remove();
-      get = null;
-    }
-    if (get) {
-      var busy = !!sending['run' + first];
-      text(get.querySelector('span'), 'Get all ' + r.length);
-      attr(get, 'aria-label', 'Get all ' + r.length + ', seasons ' + first + ' to ' + r[r.length - 1].number);
-      attr(get, 'aria-busy', busy ? 'true' : null);
-      attr(get, 'aria-disabled', busy ? 'true' : null);
-      spinner(get, busy);
-    }
-    var box = row.nextSibling;
-    var tiles = box.querySelector('.sl-tiles');
-    var under = box.querySelector('.sl--in');
-    var chosen = r.filter(function (s) { return s.number === picked[first]; })[0];
-    // Shut, its tiles are nowhere: not drawn until it opens, and left to fold away.
-    if (on) {
-      keyed(tiles, r, function (s) { return 't' + s.number; }, function (s) {
-        var tile = el('button', 'sl-tile', s.number, { type: 'button' });
-        tile.addEventListener('click', function () { pick(first, s.number); });
-        return tile;
-      }, function (tile, s) {
-        attr(tile, 'aria-pressed', String(s.number === picked[first]));
-        attr(tile, 'aria-label', s.name + (s.own ? ', ' + s.own : ''));
-      });
-      keyed(under, chosen ? [chosen] : [], function (s) { return 's' + s.number; },
-        function (s) { return el('li', 'sl__s', null, { id: 'sl-' + s.number }); }, paintSeason);
-    }
-    box.classList.toggle('is-open', on);
-    box.firstChild.inert = !on;
+  function seasonRow(s) {
+    var go = el('button', 'sr__go', el('span', 'sr__t', [el('b'), el('small'), el('small', 'sr__rest')]), { type: 'button' });
+    var n = s.number;
+    go.addEventListener('click', function () {
+      sheet().close();
+      show(n, false);
+    });
+    return el('li', 'sr', [go, el('span', 'sr__end', [el('span', 'sw'), el('span', 'sw')])]);
   }
 
-  function pick(first, n) {
-    if (picked[first] === n) delete picked[first];
-    else {
-      picked[first] = n;
-      opened[n] = true;
+  function paintRow(li, s) {
+    var w = words(s);
+    var why = refused[s.number];
+    var go = li.firstChild;
+    var on = s.number === current;
+    li.classList.toggle('is-current', on);
+    li.classList.toggle('is-away', w.mark === 'off');
+    attr(go, 'aria-current', on ? 'true' : null);
+    var name = go.querySelector('b');
+    var said = s.name + (s.own ? ' ' + s.own : '');
+    if (name.textContent !== said) {
+      name.textContent = s.name;
+      if (s.own) name.append(' ', el('i', null, s.own));
     }
-    redraw();
+    var small = go.querySelector('small');
+    text(small, [yearOf(s), size(s) ? count(size(s)) : ''].filter(Boolean).join(' · '));
+    var under = next(s) && w.mark === 'part' ? [w.short, w.rest].filter(Boolean).join(' · ') : w.rest;
+    text(small.nextSibling, under);
+
+    var end = li.childNodes[1];
+    var keep = keptOf(s);
+    var lock = end.firstChild;
+    if (!lock.firstChild) {
+      lock.appendChild(MM.dom.icon('i-lock'));
+      lock.appendChild(el('span', null, 'Kept'));
+    }
+    lock.hidden = !(keep.library && keep.kept);
+    paintState(end.childNodes[1], w, s, true);
+
+    var offer = offerOf(s, w);
+    // A partly here season's Get stands over its episodes.
+    if (offer && offer.act === 'get' && s.now && s.now.status === 'partly_held') offer = null;
+    var button = li.querySelector('.tl-get');
+    if (button && (!offer || button.getAttribute('data-act') !== offer.act)) {
+      button.remove();
+      button = null;
+    }
+    if (offer) {
+      button = button || li.appendChild(pressButton('btn btn--sm tl-get' + (offer.act === 'cancel' ? ' btn--ghost' : ''), offer.act, s));
+      paintPress(button, s, offer.act, offer.text);
+    }
+    var err = li.querySelector('.tl-err');
+    if (why) {
+      err = err || li.appendChild(el('p', 'tl-err', null, { role: 'alert' }));
+      text(err, why.text);
+    } else if (err) err.remove();
   }
 
   /* ── Finding ── */
@@ -621,32 +825,34 @@
         MM.api.get('/api/watch/title/' + encodeURIComponent(ref()) + '/find?q=' + encodeURIComponent(q)).then(function (got) {
           if (mine !== title || q !== find.trim()) return;
           names = { q: q, items: got.items };
-          redraw();
+          repaint();
         }, function () {
           if (mine !== title || q !== find.trim()) return;
           names = { q: q, items: [] };
-          redraw();
+          repaint();
         });
       }, SEARCH_MS);
     }
-    redraw();
+    repaint();
   }
+
+  function repaint() { if (listed()) sheet().render(); }
 
   /* What is found, and whether the server is still to answer. A season is found by its number or
      name here, an episode by its number in the whole show; an episode's name is the server's. */
   function hits(list) {
     var q = find.trim().toLowerCase();
     var n = /^\d+$/.test(q) ? Number(q) : 0;
-    var numbered = list.filter(function (s) { return s.number; });
+    var numbered = numberedOf(list);
     var found = numbered.filter(function (s) {
       return n ? s.number === n : (s.name + ' ' + s.own).toLowerCase().indexOf(q) >= 0;
     }).map(function (s) { return { season: s, episode: null }; });
     if (n) {
       var before = 0;
       numbered.forEach(function (s) {
-        var count = size(s);
-        if (n > before && n <= before + count) found.push({ season: s, episode: n - before, whole: n });
-        before += count;
+        var many = size(s);
+        if (n > before && n <= before + many) found.push({ season: s, episode: n - before, whole: n });
+        before += many;
       });
     }
     var asked = !n && q.length >= 3;
@@ -665,94 +871,75 @@
   function results(box, found) {
     var parts = !found ? [] : found.length ? ['list'] : found.waiting ? [] : ['none'];
     keyed(box, parts, String, function (p) {
-      return p === 'list' ? el('ul', 'sl') : el('p', 'lg-none');
+      return p === 'list' ? el('ul') : el('p', 'lg-none');
     }, function (node, p) {
       if (p === 'none') {
         text(node, 'Nothing called “' + find.trim() + '”.');
         return;
       }
       keyed(node, found, function (h) { return h.season.number + '-' + h.episode; }, function (h) {
-        var button = el('button', 'sl__open', [el('span', 'gl'), el('span', 'sl__t', [el('b'), el('small')])], { type: 'button' });
-        button.addEventListener('click', function () { jump(h.season.number, h.episode); });
-        return el('li', 'sl__s', el('div', 'sl__row', [button, MM.dom.icon('i-chevron-right', 'sl__chev')]));
+        var go = el('button', 'sr__go', el('span', 'sr__t', [el('b'), el('small')]), { type: 'button' });
+        go.addEventListener('click', function () { jump(h.season.number, h.episode); });
+        return el('li', 'sr', go);
       }, function (li, h) {
-        var head = li.firstChild.firstChild;
+        var go = li.firstChild;
         var s = h.season;
         var at = s.name + ', episode ' + h.episode;
-        mark(head, words(s), s);
-        text(head.querySelector('b'), h.episode === null ? s.name + (s.own ? ' ' + s.own : '') : h.name || at);
-        var under = size(s) === 1 ? '1 episode' : size(s) + ' episodes';
+        text(go.querySelector('b'), h.episode === null ? s.name + (s.own ? ' ' + s.own : '') : h.name || at);
+        var under = count(size(s));
         if (h.episode !== null) under = h.whole ? 'Episode ' + h.whole : at;
-        text(head.querySelector('small'), h.episode !== null && h.name && h.whole ? under + ' · ' + at : under);
+        text(go.querySelector('small'), h.episode !== null && h.name && h.whole ? under + ' · ' + at : under);
       });
     });
   }
 
-  /* Go to a season, or to an episode of it: its run unfolded, it opened, and it scrolled to. */
+  /* Go to what was found: a season, or an episode of it, its season shown and it scrolled to. */
   function jump(n, episode) {
-    if (find) {
-      find = '';
-      var input = host.querySelector('.sl-find input');
-      input.value = '';
+    sheet().close();
+    if (episode === null) {
+      show(n, false);
+      return;
     }
-    var list = all();
-    var run = list.filter(function (s) { return s.number; }).length > FIND_FROM && runs(list).filter(function (r) {
-      return r.length > 1 && r.some(function (s) { return s.number === n; });
-    })[0];
-    if (run) {
-      runsOpen[run[0].number] = true;
-      picked[run[0].number] = n;
-    }
-    opened[n] = true;
-    delete closing[n];
-    if (episode !== null) episodes().show(n, episode);
+    change(n);
+    // The page is to stand at the episode, not at the bar.
+    due = null;
+    episodes().show(n, episode);
     redraw();
-    var calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    setTimeout(function () { reach(n, episode, calm, 20); }, calm ? 30 : FOLD_MS + 20);
+    var calm = window.MMWatch.core.reduceMotion();
+    setTimeout(function () { reach(episode, calm, 20); }, 30);
   }
 
   /* The episode's row may still be on its way from the server: looked for a while. */
-  function reach(n, episode, calm, tries) {
-    var li = host.querySelector('#sl-' + n);
-    if (!li) return;
-    var row = episode === null ? null : li.querySelector('[data-k="h' + episode + '"], [data-k="m' + episode + '"]');
-    if (episode !== null && !row && tries) {
-      setTimeout(function () { reach(n, episode, calm, tries - 1); }, 100);
+  function reach(episode, calm, tries) {
+    var row = host.querySelector('[data-k="h' + episode + '"], [data-k="m' + episode + '"]');
+    if (!row) {
+      if (tries) setTimeout(function () { reach(episode, calm, tries - 1); }, 100);
       return;
     }
-    var to = row || li;
-    to.scrollIntoView({ block: row ? 'center' : 'start', behavior: calm ? 'auto' : 'smooth' });
-    // Its head, or an episode here: never a press that asks for something, which a second Enter would send.
-    var control = row ? row.querySelector('a.watch-ep') || row : li.querySelector('.sl__open');
+    row.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' });
+    // The episode here: never a press that asks for something, which a second Enter would send.
+    var control = row.querySelector('a.watch-ep') || row;
     if (!/^(A|BUTTON)$/.test(control.tagName)) control.setAttribute('tabindex', '-1');
     control.focus({ preventScroll: true });
-    to.classList.add('is-found');
-    setTimeout(function () { to.classList.remove('is-found'); }, 1400);
+    row.classList.add('is-found');
+    setTimeout(function () { row.classList.remove('is-found'); }, 1400);
   }
 
   function redraw() {
     if (!host || title !== page().ref()) return;
-    // A season asked for may leave its run, and another's Get come where its own was.
-    var still = MM.dom.moving();
     draw(host);
-    still();
   }
 
-  /* The focus to *sel* in season *n*'s row, else to the row's head, or to that of the run it has
-     folded into, where what had it has gone. */
+  /* The focus to *sel* in the section, else to the season's button, or its name. */
   function focus(n, sel) {
-    var li = host.querySelector('#sl-' + n);
-    var to = li ? (sel && li.querySelector(sel)) || li.querySelector('.sl__open')
-      : Array.prototype.filter.call(host.querySelectorAll('[data-run]'), function (run) {
-        return Number(run.getAttribute('data-run')) <= n;
-      }).map(function (run) { return run.querySelector('.sl__open'); }).pop();
+    var to = (sel && host.querySelector(sel)) || host.querySelector('.sa-pick') || host.querySelector('.sh__name');
     if (!to) return;
     // A row that opens nothing is no button, and takes the focus all the same.
     if (to.tagName === 'DIV' || to.tagName === 'LI') to.setAttribute('tabindex', '-1');
     to.focus({ preventScroll: true });
   }
 
-  /* A mark changes what the seasons on show say. */
+  /* A mark changes what the season on show says. */
   document.addEventListener('mm:watch-marked', function (e) {
     var d = host && page().data();
     if (!d || e.detail.refs.indexOf(d.library_ref || page().ref()) < 0) return;
@@ -762,12 +949,17 @@
 
   MM.title.seasons = {
     draw: draw,
-    /* What is open of the title on show; null where the seasons drawn last are another's. */
-    kept: function () { return title === page().ref() ? { ref: title, opened: opened, runsOpen: runsOpen, picked: picked, episodes: episodes().kept() } : null; },
+    /* What is on show of the title; null where the seasons drawn last are another's. */
+    kept: function () { return title === page().ref() ? { ref: title, current: current, episodes: episodes().kept() } : null; },
     comeBack: function (was) { back = was; },
-    open: function (n) { if (host && byNumber(n)) jump(n, null); },
+    open: function (n) {
+      if (!host || !byNumber(n)) return;
+      change(n);
+      focus(n);
+    },
     ref: ref,
     here: here,
+    openable: openable,
     redraw: redraw,
     fail: fail,
     focus: focus,

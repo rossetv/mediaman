@@ -103,12 +103,14 @@ from mediaman.web.repository.delete_intents import (
     intent_files,
     open_intent_files,
 )
+from mediaman.web.repository.kept import KeepsAsRead, fetch_keep, fetch_show_kept_status
 from mediaman.web.repository.library_api import (
     DeletionRunning,
     Kept,
     MediaDeleteSnapshot,
     NotFound,
     deleted_before,
+    end_show_keep,
     finalise_delete_in_tx,
     recheck_deletable,
     record_files_left,
@@ -183,9 +185,11 @@ def _not_there(conn: sqlite3.Connection, media_id: str) -> DeleteRefused:
     )
 
 
-def _recheck(conn: sqlite3.Connection, media_id: str) -> None:
+def _recheck(
+    conn: sqlite3.Connection, media_id: str, even_if_kept: Mapping[str, KeepsAsRead]
+) -> None:
     try:
-        recheck_deletable(conn, media_id)
+        recheck_deletable(conn, media_id, read=even_if_kept.get(media_id))
     except Kept as exc:
         raise _kept() from exc
     except NotFound as exc:
@@ -306,6 +310,7 @@ def _begin(
     media_id: str,
     snapshot: MediaDeleteSnapshot,
     whole_show: bool,
+    even_if_kept: Mapping[str, KeepsAsRead],
 ) -> tuple[int, dict[str, IntentFile]]:
     """Record the files that are to go, unless something now forbids the delete; the intent's id
     and those files, with what an earlier try that was cut short removed."""
@@ -317,7 +322,7 @@ def _begin(
     target += _WHOLE_SHOW if whole_show and not movie else ""
     # One transaction, so a deletion pass cannot claim the item in between.
     with write_transaction(conn):
-        _recheck(conn, media_id)
+        _recheck(conn, media_id, even_if_kept)
         return _record_delete_intent(conn, media_id, target, files), files
 
 
@@ -483,6 +488,9 @@ def _run_delete(
             still = {path: _size_of(path, files[path].size_bytes) for path in left - unknown}
             record_files_left(conn, media_id, gone, still)
         if unknown:
+            # A kept one is closed by finish_delete, which finishes none.
+            if _is_kept(conn, media_id, snapshot.show_rating_key):
+                raise _unconfirmed(f"{said}. It is kept: press Delete again once the disk is back.")
             raise _unconfirmed(f"{said}. mediaman finishes it once the disk is back.")
         _fail_delete_intent(
             conn,
@@ -507,6 +515,10 @@ class _Done:
     freed: int
     #: The files that came while it was deleted, and stay.
     came: list[str]
+
+
+def _is_kept(conn: sqlite3.Connection, media_id: str, show: str | None) -> bool:
+    return bool(fetch_keep(conn, media_id) or (show and fetch_show_kept_status(conn, show)))
 
 
 def _size_of(path: str, otherwise: int) -> int:
@@ -884,19 +896,20 @@ def _ids(item_refs: list[str], seasons: list[str]) -> list[str]:
 
 
 def _snapshots(
-    conn: sqlite3.Connection, ids: list[str], batch: bool
+    conn: sqlite3.Connection, ids: list[str], batch: bool, even_if_kept: Mapping[str, KeepsAsRead]
 ) -> list[tuple[str, MediaDeleteSnapshot]]:
     """The rows to delete by id, first id first.
 
     Raises:
         DeleteRefused: when an id is unknown (answered as forbidden, so nobody learns which
-            ids exist), already deleted, kept or being deleted, or, unless *batch*, the ids are
-            not seasons of one show.
+            ids exist), already deleted, kept other than *even_if_kept* says, being deleted, or,
+            unless *batch*, the ids are not seasons of one show.
     """
     found: list[tuple[str, MediaDeleteSnapshot]] = []
     for each in ids:
         try:
-            found.append((each, snapshot_media_for_delete(conn, each)))
+            read = even_if_kept.get(each)
+            found.append((each, snapshot_media_for_delete(conn, each, read=read)))
         except NotFound:
             if deleted_before(conn, each):
                 raise _not_there(conn, each) from None
@@ -1155,6 +1168,7 @@ def delete_confirm(
     session_key: str | None = None,
     batch: bool = False,
     before: Callable[[], None] | None = None,
+    even_if_kept: Mapping[str, KeepsAsRead] | None = None,
 ) -> DeleteResult:
     """Delete the items of *plan*, the first with the seasons of its show named after it.
 
@@ -1162,6 +1176,9 @@ def delete_confirm(
     title counts against the deletes made without a recent password (all of them, or none,
     and none when nothing is deleted); a recent password, *reauthed*, lets it past that count. A title playing
     now, or any while Plex cannot say what plays, is deleted only with *even_if_playing*.
+    *even_if_kept* are, by id, the keeps a person was told of and still wants deleted over: such
+    a keep ends with its title, and a title kept otherwise is refused. Only the web page of an
+    admin may send it.
     *batch* lets the plan hold several titles; otherwise it is one title, or seasons of one show.
     *via* names the door the delete came through, for the log. *before* runs once every check
     has passed, and just before the first title is sent, so that whatever it spends is spent
@@ -1184,7 +1201,17 @@ def delete_confirm(
     sent: list[str] = []
     try:
         return _delete_all(
-            conn, plan, user, via, even_if_playing, secret_key, batch, sent, len(groups), before
+            conn,
+            plan,
+            user,
+            via,
+            even_if_playing,
+            even_if_kept or {},
+            secret_key,
+            batch,
+            sent,
+            len(groups),
+            before,
         )
     finally:
         # The list of downloads is told of what went at once, not at its next build.
@@ -1197,11 +1224,12 @@ def delete_confirm(
             limiter.release(key, at)
 
 
-def _more_to_come(engine: Engine, key: TitleKey) -> bool:
-    """Whether the engine wants, fetches or holds anything of the show."""
+def _more_to_come(engine: Engine, key: TitleKey, gone: Collection[int | None] = ()) -> bool:
+    """Whether the engine wants, fetches or holds anything of the show, besides the seasons *gone*."""
     state = engine.states([key]).get(key)
     return state is not None and (
-        state.progress is not None or any(s.wanted or s.with_file for s in state.seasons)
+        state.progress is not None
+        or any(s.wanted or s.with_file for s in state.seasons if s.number not in gone)
     )
 
 
@@ -1342,6 +1370,68 @@ def _stop_following(
     return staying, here
 
 
+def season_to_come(conn: sqlite3.Connection, show: str, username: str) -> bool:
+    """Whether a delete of every season the library holds of *show* leaves one still to come."""
+    rows = conn.execute(
+        "SELECT season_number, tmdb_id, tvdb_id, file_path FROM media_items"
+        " WHERE show_rating_key = ?",
+        (show,),
+    ).fetchall()
+    gone = {r["season_number"] for r in rows}
+    try:
+        engine = current.engine()
+        for r in rows:
+            title = engine.title_for(
+                "tv", tmdb_id=r["tmdb_id"], tvdb_id=r["tvdb_id"], path=r["file_path"]
+            )
+            if title is not None:
+                return bool(still_to_come(conn, engine, title.key, gone, username))
+    except EngineError as exc:
+        logger.info("media.delete_to_come_unknown show=%s — %s", show, exc)
+    return False
+
+
+def end_show_keep_unless_to_come(
+    conn: sqlite3.Connection,
+    engine: Engine,
+    show: str,
+    keys: Collection[TitleKey],
+    gone: Collection[int | None],
+    username: str | None,
+) -> None:
+    """End the keep of a show the library has no season left of. One the engine still wants,
+    fetches or holds something of, besides the seasons *gone*, keeps it, so that what comes
+    later is kept too."""
+    try:
+        if any(_more_to_come(engine, key, gone) for key in keys):
+            return
+    except EngineError as exc:
+        logger.warning("media.delete_show_keep_left show=%s — %s", show, exc)
+        return
+    with write_transaction(conn):
+        end_show_keep(conn, show, username)
+
+
+def _end_show_keeps(
+    conn: sqlite3.Connection,
+    engine: Engine,
+    plan: RemovalPlan,
+    found: list[tuple[str, MediaDeleteSnapshot]],
+    username: str | None,
+) -> None:
+    for show in {snap.show_rating_key for _, snap in found if snap.media_type != "movie"}:
+        if not show:
+            continue
+        seasons = [(each, snap) for each, snap in found if snap.show_rating_key == show]
+        try:
+            keys = _show_keys(engine, plan, seasons)
+        except EngineError as exc:
+            logger.warning("media.delete_show_keep_left show=%s — %s", show, exc)
+            continue
+        gone = {snap.season_number for _, snap in seasons}
+        end_show_keep_unless_to_come(conn, engine, show, keys, gone, username)
+
+
 def _still_followed(
     conn: sqlite3.Connection,
     engine: Engine,
@@ -1396,6 +1486,7 @@ def _delete_all(
     username: str,
     via: str,
     even_if_playing: bool,
+    even_if_kept: Mapping[str, KeepsAsRead],
     secret_key: str,
     batch: bool,
     sent: list[str],
@@ -1421,7 +1512,7 @@ def _delete_all(
             )
         taken.append(at)
 
-    found = _snapshots(conn, list(plan.ids), batch)
+    found = _snapshots(conn, list(plan.ids), batch, even_if_kept)
     if not plan.is_still(found):
         raise _changed()
     if not even_if_playing and (why := _playing(conn, secret_key, found)) is not None:
@@ -1455,7 +1546,7 @@ def _delete_all(
         begun: dict[str, tuple[int, dict[str, IntentFile]]] = {}
         try:
             for each, snapshot in found:
-                begun[each] = _begin(conn, removal, each, snapshot, plan.whole_show)
+                begun[each] = _begin(conn, removal, each, snapshot, plan.whole_show, even_if_kept)
         except Exception as exc:
             _drop_unbegun(conn, removal, begun)
             if isinstance(exc, DeleteRefused):
@@ -1463,7 +1554,7 @@ def _delete_all(
             raise
         for each, snapshot in found:
             try:
-                _recheck(conn, each)
+                _recheck(conn, each, even_if_kept)
                 intent_id, files = begun.pop(each)
                 sent.append(each)
                 done = _run_delete(
@@ -1501,6 +1592,7 @@ def _delete_all(
             deleted.append(each)
             outcome, came = done.message, came + done.came
         staying, here = _stop_following(conn, engine, removal, found, username, plan.whole_show)
+        _end_show_keeps(conn, engine, removal, found, username)
     if len(deleted) > 1:
         outcome = (
             _batch_summary([snap for _, snap in found])

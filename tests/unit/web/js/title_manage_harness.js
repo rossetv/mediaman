@@ -184,7 +184,7 @@ const scenarios = {
     const focus = p.focus();
     const before = p.writes().length;
     await p.answer(true);
-    return { kept: kept.hasAttribute('disabled'), all, go, question, focus, before, sent: p.writes(), toasts: p.toasts(), open: !!p.sheet(), refreshed: p.page.refreshed };
+    return { kept: [kept.hasAttribute('disabled'), kept.parentNode.textContent], all, go, question, focus, before, sent: p.writes(), toasts: p.toasts(), open: !!p.sheet(), refreshed: p.page.refreshed };
   },
   async oneKeptSeason() {
     const p = show();
@@ -193,7 +193,65 @@ const scenarios = {
     p.page.changed();
     const row = p.row('delete').textContent;
     await p.press(p.row('delete'));
-    return { row, title: p.sheet().querySelector('.tl-sheet__name').textContent, question: p.question(), sent: p.writes() };
+    const question = p.question();
+    const before = p.writes().length;
+    await p.answer(true);
+    return { row, question, before, sent: p.writes() };
+  },
+  /* What the question says of the keeps: some seasons kept, each its own way; a season of a kept show, and all of it. */
+  async keepsNamed() {
+    const seasons = [season(1, FOREVER), season(2, TWENTY_DAYS), season(3, FOREVER), season(4)];
+    const asked = async (numbers, showKept, all, { held = seasons, stays } = {}) => {
+      const p = show(held);
+      if (showKept) {
+        p.page.f.keep = { state: 'show_kept', label: showKept.label };
+        p.page.f.show_keep = showKept;
+      }
+      if (stays) p.page.f.engine.stays = stays;
+      p.win.MMWatch.admin.deleteSeasons('1234', 'Harbour Lights', numbers.map((n) => ({ id: String(4400 + n), number: n })), p.row('delete'), all);
+      await p.wait(400);
+      const body = p.question()[1];
+      await p.answer(true);
+      const sent = p.writes()[0][1].even_if_kept || null;
+      return { body, kept: sent && Object.keys(sent), reads: sent };
+    };
+    return {
+      one: await asked([2]), mixed: await asked([1, 2, 3, 4], false, true), none: await asked([4]),
+      ofShow: await asked([4], FOREVER), wholeShow: await asked([1, 2, 3, 4], FOREVER, true),
+      ownInKept: await asked([1], TWENTY_DAYS, false, { held: seasons }),
+      lastHere: await asked([4], FOREVER, false, { held: [season(4)] }),
+      toCome: await asked([1, 2, 3, 4], FOREVER, true, { stays: [5] }),
+      heldElsewhere: await asked([1], null, false, { held: [season(1, { ...FOREVER, elsewhere: true }), season(2)] }),
+    };
+  },
+  /* Marked Keep after the page was read: refused, then asked about anew; and refused so with a season gone. */
+  async keptSinceAsked() {
+    const no = (more) => [409, { ok: false, error: 'kept', message: 'This item is kept', ...more }];
+    const reply = { show_title: 'Harbour Lights', show_kept: null, seasons: [
+      { id: '4401', season_number: 1, kept: false, keep: null, file_size_bytes: 10 * 1073741824 }, { id: '4403', season_number: 3, kept: true, keep: FOREVER, file_size_bytes: 30 * 1073741824 }] };
+    const seasons = async (first) => {
+      const p = show();
+      p.replies[DEL('4401')] = [first, [200, { ok: true, message: 'Gone' }]];
+      p.replies['GET /api/show/1234/seasons'] = [[200, reply]];
+      await twoAsked(p);
+      await p.answer(true);
+      const again = p.question();
+      const sent = p.writes().length;
+      if (again) await p.answer(true);
+      return { again, sent, flags: p.writes().map((c) => c[1].even_if_kept ? Object.keys(c[1].even_if_kept) : null), toasts: p.toasts() };
+    };
+    const f = film();
+    f.replies[DEL('501')] = [no(), [200, { ok: true, message: 'Gone' }]];
+    const facts = filmFacts();
+    facts.actions.keep_wrapper.keep = FOREVER;
+    f.replies['GET /api/watch/admin/title/movie-501'] = [[200, { ...facts, keep: { state: 'forever', label: 'Kept forever' } }]];
+    await f.press(f.row('delete'));
+    await f.answer(true);
+    const again = f.question();
+    const sent = f.writes().length;
+    await f.answer(true);
+    return { seasons: await seasons(no()), halfway: await seasons(no({ deleted: ['4401'] })),
+      film: { again, sent, flags: f.writes().map((c) => c[1].even_if_kept ? Object.keys(c[1].even_if_kept) : null), toasts: f.toasts() } };
   },
   async oneSeason() {
     const p = show();
@@ -332,13 +390,14 @@ const scenarios = {
     }
     return out;
   },
-  /* All of it, and all but a season that is kept. */
+  /* All of it, and all but one season. */
   async wholeShow() {
     const out = [];
-    for (const seasons of [[season(1), season(2)], [season(1), season(2), season(3, FOREVER)]]) {
+    for (const seasons of [[season(1), season(2)], [season(1), season(2), season(3)]]) {
       const p = show(seasons);
       await p.press(p.row('delete'));
       await p.tick('all');
+      if (seasons.length > 2) await p.tick('season-4403');
       await p.press(p.row('go', p.sheet()));
       await p.answer(true);
       out.push(p.writes().map(([, body]) => [body.seasons, body.whole_show]));
@@ -662,14 +721,15 @@ const scenarios = {
     await p.answer(true);
     return { question, focus, sent: p.writes(), toasts: p.toasts() };
   },
-  async keptIsNotDeleted() {
+  async keptFilm() {
     const p = film();
     p.page.f.keep = { state: 'forever', label: 'Kept forever' };
     p.page.f.actions.keep_wrapper.keep = FOREVER;
-    p.page.f.actions.delete = null;
     p.page.changed();
     await p.press(p.row('delete'));
-    const out = { asked: p.question(), title: p.sheet().querySelector('.tl-sheet__name').textContent };
+    const out = { asked: p.question(), before: p.writes().length };
+    await p.answer(true);
+    out.sent = p.writes();
     const off = show();
     off.page.f.engine = null;
     off.page.changed();
@@ -685,7 +745,7 @@ const scenarios = {
       p.page.changed();
       p.replies['GET /api/show/1234/seasons'] = [[200, { show_title: 'Harbour Lights', show_kept: FOREVER, seasons }]];
       if (how === 'changed') p.replies['POST /api/show/1234/remove'] = [[409, { ok: false, error: 'keep_changed', message: 'This keep was changed meanwhile, so it was left as it is.' }]];
-      await p.press(p.row('delete'));
+      await p.press(p.row('keep'));
       const pick = p.row('pick-0', p.sheet());
       click(p.doc, pick);
       click(p.doc, pick);

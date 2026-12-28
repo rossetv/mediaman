@@ -18,6 +18,7 @@ from typing import NamedTuple
 from mediaman.domain.eviction.line import ARRIVED_TODAY_FOR
 from mediaman.shared.evicted import not_evicted
 from mediaman.shared.time import now_utc, parse_iso_utc
+from mediaman.web.repository.kept import KeepRow, fetch_keep, fetch_show_kept_status
 from mediaman.web.repository.watch_progress import set_aside_film_watches
 
 # The redownload index only needs the most-recent timestamp per title to
@@ -203,13 +204,15 @@ class Held(NamedTuple):
     id: str
     season: int | None
     bytes: int
+    #: Its own keep, or another copy's that holds it, as read; None where it has none.
+    keep: KeepRow | None
 
 
 def fetch_delete_question(
     conn: sqlite3.Connection, media_id: str | None, show_rating_key: str | None
 ) -> list[Held]:
     """Return the seasons the library holds of a show, or, with no *show_rating_key*, the item
-    *media_id*; none of what has left."""
+    *media_id*; none of what has left. A show's own keep is not told of them."""
     column, value = ("show_rating_key", show_rating_key) if show_rating_key else ("id", media_id)
     # rationale: *column* is one of two names written here; the value is bound
     rows = conn.execute(  # nosec B608
@@ -217,7 +220,22 @@ def fetch_delete_question(
         f" WHERE {column} = ? AND unlisted = 0 AND {not_evicted()} ORDER BY season_number",
         (value,),
     )
-    return [Held(r["id"], r["season_number"], r["file_size_bytes"] or 0) for r in rows]
+    return [
+        Held(r["id"], r["season_number"], r["file_size_bytes"] or 0, fetch_keep(conn, r["id"]))
+        for r in rows.fetchall()
+    ]
+
+
+def fetch_delete_question_show_keep(
+    conn: sqlite3.Connection, media_id: str | None, show_rating_key: str | None
+) -> KeepRow | None:
+    """The keep of the whole show the question is about."""
+    if not show_rating_key:
+        row = conn.execute(
+            "SELECT show_rating_key FROM media_items WHERE id = ?", (media_id,)
+        ).fetchone()
+        show_rating_key = row and row["show_rating_key"]
+    return fetch_show_kept_status(conn, show_rating_key) if show_rating_key else None
 
 
 def fetch_pruned_places(

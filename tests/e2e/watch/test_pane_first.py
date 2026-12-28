@@ -17,7 +17,7 @@ from tests.e2e.watch.app import WatchApp
 
 pytestmark = pytest.mark.e2e
 
-_HOME_ONLY = re.compile(r"/api/(poster/|watch/(img/|asked|discover|recommended))")
+_HOME_ONLY = re.compile(r"/api/(poster/|watch/(img/|asked|discover|recommended|next))")
 _PANE = re.compile(r"[?&]pane=1")
 _TITLE = re.compile(r"/api/watch/title/(movie|show)-[0-9]+$")
 _TITLE_OR_ITS_ART = re.compile(r"/api/watch/title/movie-1021$|/api/poster/1021\?kind=art")
@@ -25,7 +25,7 @@ _LEAD_DRAWN = """() => {
   const picture = document.querySelector('.watch-banner__bg--art');
   return picture.checkVisibility() && picture.complete && picture.naturalWidth > 0;
 }"""
-_ROWS_DRAWN = "() => !!document.querySelector('.watch-discover .watch-card')"
+_ROWS_DRAWN = "() => !!document.querySelector('#watch-next-grid .watch-card')"
 
 
 def _opened(
@@ -91,7 +91,7 @@ def test_shutting_a_pane_that_still_loads_brings_the_home_at_once(
         lead = page.locator(".watch-banner__bg--art")
         expect(lead).to_be_hidden()
 
-        with page.expect_request("**/api/watch/discover"):
+        with page.expect_request("**/api/watch/recommended*"):
             page.locator(".you [aria-label=Close]").click()
 
         expect(lead).to_be_visible()
@@ -139,7 +139,7 @@ def test_the_home_waits_for_a_title_s_picture_too(browser: Any, watch_state: Wat
         expect(page.locator(".ttl")).not_to_have_attribute("aria-busy", "true")
         # Far longer than the quiet the home comes after.
         page.clock.run_for(3000)
-        assert not any("/api/watch/discover" in url for url in asked)
+        assert not any("/api/watch/recommended" in url for url in asked)
 
         picture.continue_()
         page.wait_for_function("() => document.querySelector('.ttl__art').complete")
@@ -162,7 +162,7 @@ def test_shutting_a_title_that_still_loads_brings_the_home_at_once(
         lead = page.locator(".watch-banner__bg--art")
         expect(lead).to_be_hidden()
 
-        with page.expect_request("**/api/watch/discover"):
+        with page.expect_request("**/api/watch/recommended*"):
             page.locator(".ttl__close").click()
 
         expect(lead).to_be_visible()

@@ -18,7 +18,8 @@ from mediaman.platform.db import get_db
 from mediaman.shared.time import now_utc
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.responses import respond_err, respond_ok
-from mediaman.web.routes.watch import all_titles
+from mediaman.web.routes.watch import all_titles, home_rows
+from mediaman.web.routes.watch.catalog_api import _tmdb_client
 from mediaman.web.routes.watch.library_order import is_place, library_page
 from mediaman.web.routes.watch.pages import (
     ROW_PAGE_SIZE,
@@ -43,10 +44,12 @@ def api_watch_library_row(
     type_: Annotated[str, Query(alias="type")] = "",
     only: str = "",
     limit: Annotated[int, Query(ge=1, le=60)] = ROW_PAGE_SIZE,
+    home: bool = False,
     username: str = Depends(get_current_user),
 ) -> JSONResponse:
     """The cards of one row (movies, tv, anime or recent) past *after*, where a page of
-    the same *sort* ended. Of library, which is All titles, those of *type*, or the one named *only*."""
+    the same *sort* ended. Of library, which is All titles, those of *type*, or the one named *only*.
+    *home* asks for recent as the home page's row has it: less what stands above it."""
     if kind not in ("movies", "tv", "anime", "recent", "library"):
         return respond_err("not_found", status=404)
     if kind != "library" and sort in all_titles.ADMIN_SORTS:
@@ -71,6 +74,13 @@ def api_watch_library_row(
         ]
     if kind == "recent":
         titles = recently_added(titles, now)
+        if home:
+            client = _tmdb_client(request, conn)
+            index = catalog.library_index(
+                conn, client, libraries, lib.library_movies, lib.library_shows
+            )
+            above = home_rows.above_recent(conn, username, libraries, index, titles, now)
+            titles = [t for t in titles if home_rows.ref_of(t) not in above]
     order = cast(lib.RowOrder, sort)
     page, end = library_page(conn, username, libraries, titles, order, limit, after)
     items = title_cards(conn, username, libraries, page, now)

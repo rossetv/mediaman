@@ -1,60 +1,73 @@
-/* A title's page: the list of a show's seasons, a season's mark and words, and its episodes. */
+/* A title's page: a show's seasons, one at a time. The bar that stays at the top, the list of all of
+ * them, the season's card of episodes and the seasons before and after it. */
 
-.tl-seasons .ttl__sec-head { min-height: 44px; margin-bottom: 8px; }
-.sl { list-style: none; margin: 0; padding: 0; border-radius: 14px; background: var(--s2); overflow: hidden; overflow: clip; }
-.sl__s { position: relative; }
-.sl__s + .sl__s::before { content: ""; position: absolute; z-index: 1; top: 0; right: 0; left: 56px; border-top: 1px solid var(--hair); }
-.sl__row { position: relative; display: flex; align-items: center; gap: 12px; padding-right: 14px; }
-.sl__open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 0 8px 14px; text-align: left; color: inherit; }
-button.sl__open::after { content: ""; position: absolute; inset: 0; transition: background-color var(--dur-fast) var(--ease-out); }
-@media (hover: hover) { button.sl__open:hover::after { background: rgb(255 255 255 / .035); } }
-button.sl__open:active::after { background: rgb(255 255 255 / .06); }
-/* Drawn inside: the list cuts off what is outside it. */
-.sl__open:focus-visible { outline-offset: -3px; border-radius: 14px; }
-/* Over the row's own press. */
-.sl__row > .tl-get { position: relative; z-index: 1; }
-.sl__t { flex: 1; min-width: 0; line-height: 1.3; }
-.sl__t > b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: calc(16rem / 17); font-weight: 600; letter-spacing: -.01em; }
-.sl__t > b > i { font-style: normal; font-weight: 400; color: var(--t2); margin-left: 4px; }
-/* Read whole: why a season was evicted, or why a press on it did nothing. */
-.sl__t > small { display: block; margin-top: 2px; font-size: calc(13rem / 17); color: var(--t3); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.sl__t > small:empty { display: none; }
-.sl__t > small.tl-err { color: var(--danger-text); }
-.is-away .sl__t > b { color: var(--t2); font-weight: 500; }
-.sl__chev { flex: none; width: 14px; font-size: 11px; color: var(--t3); transition: transform var(--dur-slow) var(--ease-push); pointer-events: none; }
-.sl__s.is-open > .sl__row > .sl__chev { transform: rotate(180deg); }
+/* ── The bar ── */
+
+/* From under the sheet's own top padding, which sticky counts from. */
+.sa-bar { position: sticky; top: -40px; z-index: 4; margin: 0 -32px; padding: 8px 32px; background: var(--g-opaque); border-bottom: 1px solid transparent; }
+.sa-bar.is-stuck { border-bottom-color: var(--hair); }
+.sa-bar .sh { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px 12px; min-height: 44px; }
+.sa-pick { display: inline-flex; flex: none; align-items: center; gap: 10px; min-height: 44px; padding: 0 16px 0 18px; border-radius: var(--r-pill); background: var(--s4); color: var(--t1); font-size: 1rem; font-weight: 600; letter-spacing: -.01em; white-space: nowrap; }
+.sa-pick i { font-style: normal; font-weight: 400; color: var(--t2); }
+.sa-pick > .ico { font-size: 11px; color: var(--t2); transition: transform var(--dur-slow) var(--ease-push); }
+.sa-pick[aria-expanded="true"] > .ico { transform: rotate(180deg); }
+@media (hover: hover) { .sa-pick:hover { background: var(--s5); } }
+.sa-pick:active { background: var(--s3); }
+.sh__name { color: var(--t1); font-size: calc(19rem / 17); font-weight: 600; letter-spacing: -.01em; white-space: nowrap; }
+.sh__facts, .sa-line { flex-wrap: wrap; align-items: center; font-size: calc(14rem / 17); color: var(--t3); font-variant-numeric: tabular-nums; }
+.sh__facts { display: flex; flex: 1; min-width: 0; gap: 2px 12px; }
+.sa-line { display: none; gap: 4px 12px; margin: 2px 0 8px; }
+.sh__acts { display: flex; flex: none; align-items: center; gap: 4px; margin: 0 -8px 0 auto; }
+.sh .mk-season { min-height: 36px; margin: 0; }
+.sh__about { display: grid; max-width: 68ch; margin: 2px 0 12px; font-size: calc(15rem / 17); line-height: 1.45; color: var(--t2); overflow-wrap: anywhere; }
+.kept { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 10px; border-radius: var(--r-pill); background: var(--s3); color: var(--t1); font-size: calc(12rem / 17); font-weight: 600; }
+.kept::after { content: ""; position: absolute; inset: -9px 0; }
+.kept > .ico { font-size: 10px; }
+
+/* ── How a season stands ── */
+
+.sw { display: inline-flex; align-items: center; gap: 6px; font-size: calc(13rem / 17); color: var(--t2); white-space: nowrap; }
+.sw > .ico { font-size: 12px; }
+.sw--watched > .ico { color: var(--accent-hi); }
+.sw--next { padding: 3px 10px; border-radius: var(--r-pill); background: var(--rgba-accent-bg); color: var(--accent-text); font-size: calc(12rem / 17); font-weight: 600; }
+.sw--off { color: var(--t3); }
+.pie { flex: none; width: 15px; height: 15px; fill: none; stroke-width: 3; }
+.pie__track { stroke: color-mix(in srgb, var(--t1) 26%, transparent); }
+.pie__on { stroke: var(--t1); stroke-dasharray: 100; transform: rotate(-90deg); transform-origin: 50% 50%; transition: stroke-dashoffset var(--dur-draw) var(--ease-out); }
+.pie.is-dl .pie__on { stroke: var(--accent-hi); }
+.pie.is-none .pie__track { stroke: color-mix(in srgb, var(--t1) 50%, transparent); stroke-width: 1.8; stroke-dasharray: 4.2 3.65; }
+
+/* ── The card ── */
+
+.card.sl { border-radius: 14px; background: var(--s2); overflow: hidden; overflow: clip; }
+.sl__in { padding: 8px 14px; }
+/* While a season is read the page stays tall enough to keep its scroll, the bar at the top. */
+.sl__in:has(.ttl-epskels) { min-height: 100dvh; }
+.sl-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-bottom: 4px; padding: 8px 0 14px; border-bottom: 1px solid var(--hair); font-size: calc(14rem / 17); color: var(--t2); }
+.sl-strip:last-child { margin-bottom: 0; padding-bottom: 8px; border-bottom: 0; }
+.sl-strip__t { flex: 1 1 200px; }
+.sl-strip__t.tl-err { color: var(--danger-text); }
+.sl-strip > .btn { position: relative; min-height: 40px; }
 .tl-get { min-width: 64px; padding: 0 14px; font-size: calc(13rem / 17); font-weight: 600; background: var(--s4); color: var(--t1); }
 .tl-get[aria-disabled="true"] { opacity: 1; cursor: progress; }
-.tl-get .btn-spinner { margin: 0 6px 0 0; }
+.tl-get .btn-spinner, .sl-strip .btn-spinner { margin: 0 6px 0 0; }
 @media (hover: hover) { .tl-get:not([data-act="cancel"]):hover { background: var(--accent-cta); } }
 .tl-rest { position: relative; font-size: calc(13rem / 17); }
 /* 44px to press, whatever a button or a switch shows. */
-.tl-get::after, .tl-rest::after, .ep-range > .fpill::after { content: ""; position: absolute; inset: min(0px, calc((100% - 44px) / 2)) 0; }
+.tl-get::after, .sl-strip > .btn::after, .tl-rest::after, .ep-range > .fpill::after { content: ""; position: absolute; inset: min(0px, calc((100% - 44px) / 2)) 0; }
 .sl .tog::before { content: ""; position: absolute; inset: -9px -4px; }
 
-/* The mark a season or a run of them leads with. */
-.gl { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; font-size: calc(13rem / 17); color: var(--t2); }
-.gl.is-here { background: var(--s4); color: var(--t1); font-size: calc(12rem / 17); }
-.gl.is-off { border: 1.5px dashed color-mix(in srgb, var(--t1) 38%, transparent); color: var(--t3); }
-.gl.is-wait { background: var(--rgba-accent-bg); color: var(--accent-text); }
-.gl--ring { fill: none; stroke: color-mix(in srgb, var(--t1) 20%, transparent); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
-.gl--ring > .on { stroke: var(--t1); stroke-dasharray: 100; transform: rotate(-90deg); transform-origin: 50% 50%; transition: stroke-dashoffset var(--dur-draw) var(--ease-out); }
-.gl--ring.is-dl > .on, .gl--ring > path { stroke: var(--accent-hi); }
-.gl--ring > path { stroke-width: 1.9; }
+.ep-fold { position: relative; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 0 4px; border-radius: var(--r-md); text-align: left; font-size: calc(15rem / 17); color: var(--t2); }
+.ep-fold > .sw { margin-left: auto; }
+.ep-fold__chev { margin: 0 10px 0 6px; font-size: 11px; color: var(--t3); transition: transform var(--dur-slow) var(--ease-push); }
+.ep-fold[aria-expanded="true"] > .ep-fold__chev { transform: rotate(180deg); }
+@media (hover: hover) { .ep-fold:hover { background: rgb(255 255 255 / .05); color: var(--t1); } }
 
-.sl-fold { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--dur-slow) var(--ease-push); }
-.sl-fold > * { min-height: 0; overflow: hidden; }
-.sl-fold.is-open { grid-template-rows: 1fr; }
-/* The room over the first control is what it takes to press it: the fold cuts off what is outside. */
-.sl__in { padding: 6px 14px 12px; }
 /* What a search led to stands lit for a moment, and fades. */
-.sl__row, .ep-miss { transition: background-color var(--dur-draw) var(--ease-out); }
-.sl__s.is-found > .sl__row, .ttl .sl .watch-eprow.is-found, .sl .ep-miss.is-found { background-color: var(--rgba-accent-bg); }
+.ep-miss { transition: background-color var(--dur-draw) var(--ease-out); }
+.ttl .sl .watch-eprow.is-found, .sl .ep-miss.is-found { background-color: var(--rgba-accent-bg); }
 
-/* An opened season: its words, what an admin can do, its episodes. */
 .ttl .sl .ttl__season { display: block; }
-.ttl .sl .ttl__season-about { max-width: none; margin-bottom: 10px; }
-.ttl .sl .ttl__season-text { max-width: 68ch; }
 .ttl .sl .watch-episodes { padding: 0; margin: 0; }
 .ttl .sl .watch-eprow { margin-inline: -6px; grid-template-columns: minmax(0, 1fr) 96px; background: none; }
 .ttl .sl .watch-eprow { --ep-num: 22px; --ep-thumb: 148px; --ep-gap: 14px; --ep-pad: 6px; }
@@ -79,36 +92,69 @@ button.sl__open:active::after { background: rgb(255 255 255 / .06); }
 .ep-range > .fpill.on { background: var(--t1); color: #000; }
 .sl-fail { padding: 8px 0; font-size: calc(14rem / 17); color: var(--t2); }
 
-/* What an admin can do to a season. */
+/* What is said of lost files, with their press, and of a copy or the guide. */
 .st { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 8px; padding: 4px 0 12px; border-bottom: 1px solid var(--hair); }
-.st__acts { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
-.st-b { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
-.st-b[data-bad] { color: var(--danger-text); }
-.st-b .btn-spinner { margin: 0; width: 12px; height: 12px; }
-.st > .is-wait { visibility: hidden; }
-.st__said { flex-basis: 100%; font-size: calc(13rem / 17); color: var(--t2); }
-/* What lost files say to anyone, with their press. */
-.st--lost > .st__said { flex: 1 1 200px; }
+.st__said { margin: 4px 0 8px; font-size: calc(13rem / 17); color: var(--t2); }
+.st--lost > .st__said { flex: 1 1 200px; margin: 0; }
 :is(.st--lost, .ep-miss) > .tl-get { position: relative; flex: none; }
 
-/* A long show: find, the count, and the tiles of a folded run. */
-.sl-find { flex: 0 1 260px; }
+/* ── Before and after ── */
+
+.sl-step { display: flex; justify-content: space-between; margin-top: 12px; }
+.sl-step__b { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border-radius: var(--r-pill); background: var(--s2); color: var(--t1); font-size: calc(14rem / 17); font-weight: 500; }
+.sl-step__b--next { margin-left: auto; }
+.sl-step__b > .ico { font-size: 11px; color: var(--t3); }
+@media (hover: hover) { .sl-step__b:hover { background: var(--s4); } }
+
+/* ── The menu ── */
+
+/* Its right edge in line with the button's, where the shared menu would line up the left ones. */
+.watch-keep-menu.sa-menu { right: var(--sa-right) !important; left: auto !important; transform-origin: top right; }
+.sa-menu__line { flex: none; height: 1px; margin: 4px 8px; background: var(--hair-strong); }
+.sa-menu .btn-spinner { margin: 0; width: 14px; height: 14px; }
+
+/* ── The list ── */
+
+.tl-over > .tl-sheet.tl-sheet.tl-sheet--quiet { border-radius: 14px; }
+.tl-sheet.tl-sheet--quiet .play-on__head { height: 0; min-height: 0; padding: 0; border: 0; }
+.tl-over .tl-view.sa-list { display: flex; flex-direction: column; max-height: min(560px, var(--sheet-max)); padding: 0; overflow: hidden; }
+.sa-list .sl-find { flex: none; margin: 12px 12px 8px; }
 .sl-find input { font-size: calc(14rem / 17); min-height: 40px; border-color: transparent; border-radius: var(--r-pill); }
 .sl-find .hx-x { top: -2px; }
 .sl-find.has-q .hx-x { opacity: 1; visibility: visible; transform: none; }
-.sl-sum { margin: -2px 0 10px; font-size: calc(13rem / 17); color: var(--t3); }
-.sl-found:empty { display: none; }
+.sa-rows { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 6px 6px; }
+.sa-rows:first-child { padding-top: 6px; }
+.sa-rows ul { list-style: none; margin: 0; padding: 0; }
+.sr { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; padding-right: 12px; border-radius: 10px; }
+@media (hover: hover) { .sr:hover { background: rgb(255 255 255 / .06); } }
+.sr.is-current { background: rgb(255 255 255 / .12); }
+.sr__go { flex: 1; min-width: 0; min-height: 50px; padding: 6px 0 6px 12px; text-align: left; color: inherit; }
+.sr__go::after { content: ""; position: absolute; inset: 0; border-radius: 10px; }
+.sr__go:focus-visible { outline: 0; }
+.sr__go:focus-visible::after { outline: 2px solid var(--g-focus); outline-offset: -2px; }
+.sr__t { display: block; line-height: 1.3; }
+.sr__t > b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(15rem / 17); font-weight: 600; }
+.sr__t > b > i { margin-left: 6px; font-style: normal; font-weight: 400; color: var(--t2); }
+.sr__t > small { display: block; font-size: calc(13rem / 17); color: var(--t3); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.sr__t > small:empty { display: none; }
+.sr.is-away .sr__t > b { color: var(--t2); font-weight: 500; }
+.sr__end { display: flex; align-items: center; gap: 12px; }
+/* Over the row's own press. */
+.sr > .tl-get { position: relative; z-index: 1; min-height: 32px; }
+.sr > .tl-err { flex-basis: 100%; padding: 0 0 6px 12px; font-size: calc(13rem / 17); color: var(--danger-text); }
 .lg-none { padding: 14px 8px; font-size: calc(14rem / 17); color: var(--t3); }
-.sl-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 6px; padding: 2px 0 4px; }
-.sl-tile { height: 44px; border-radius: var(--r-md); background: var(--s2); font-size: calc(15rem / 17); font-variant-numeric: tabular-nums; color: var(--t1); transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
-@media (hover: hover) { .sl-tile:hover { background: var(--s4); } }
-.sl-tile:active { transform: scale(.94); }
-.sl-tile[aria-pressed="true"] { background: var(--t1); color: var(--bg); font-weight: 600; }
-.sl--in { margin-top: 10px; }
-.sl--in:empty { display: none; }
+.sa-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; padding: 6px 12px 6px 18px; border-top: 1px solid var(--hair-strong); font-size: calc(13rem / 17); color: var(--t2); }
+.sa-foot .tl-rest { margin-left: auto; }
 
 @media (max-width: 699.98px) {
-  .sl__row { gap: 8px; padding-right: 12px; }
+  .sa-bar { top: 0; min-height: 56px; margin: 0 -20px; padding: 4px 20px; }
+  .sh__facts { display: none; }
+  /* As high as with "Kept", which comes later with an admin's facts. */
+  .sa-line { display: flex; min-height: 26px; }
+  .sh .mk-season { justify-content: center; width: 44px; min-height: 44px; padding: 0; }
+  .sh .mk-season__off, .sh .mk-season__on { display: none; }
+  .sh .mk-season__ico { width: 22px; height: 22px; }
+  .sh .mk-season .mk-eye { font-size: calc(17rem / 17); }
   .sl__in { padding-inline: 12px; }
   .ep-range { margin-inline: -12px; padding-inline: 12px; }
   .tl-get, .tl-rest { min-height: 36px; }
@@ -124,20 +170,41 @@ button.sl__open:active::after { background: rgb(255 255 255 / .06); }
   .ep-miss__n { width: 18px; font-size: calc(13rem / 17); }
   .ep-miss__t > b { font-size: calc(14rem / 17); }
   .st { row-gap: 4px; }
-  .st__acts { width: 100%; margin: 0; }
-  .st__acts > .ep-more { margin-left: auto; }
-  .st-b { flex: 1 1 auto; min-height: 36px; padding-inline: 8px; white-space: nowrap; }
-  .sl-find { order: 3; flex: 1 1 100%; }
   .sl-find input { font-size: max(16px, calc(16rem / 17)); min-height: 44px; }
   .sl-find .hx-x { top: 0; }
+  .tl-over > .tl-sheet.tl-sheet.tl-sheet--quiet { --sheet-max: 82dvh; border-radius: 14px 14px 0 0; }
+  .tl-sheet.tl-sheet--quiet .play-on__head { height: 20px; min-height: 20px; }
+  .tl-over .tl-view.sa-list { max-height: calc(82dvh - 20px); }
+  /* A search narrows the rows and leaves the field where it is. */
+  .tl-over .tl-view.sa-list:has(.sl-find) { height: calc(82dvh - 20px); }
+  /* A pull that starts on the grab line reaches the head under it. */
+  .tl-sheet.tl-sheet--quiet::before { pointer-events: none; }
+  .sr__go { min-height: 54px; }
+  .sr > .tl-get { min-height: 36px; }
+  .sa-foot { padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px)); }
+}
+@media (max-height: 500px) { .sa-bar { top: 0; } }
+/* The season's button and two presses fit beside Close. */
+@media (max-width: 359.98px) {
+  .sa-bar .sh { column-gap: 4px; }
+  .sa-pick { gap: 5px; padding: 0 8px 0 10px; font-size: calc(15rem / 17); }
+}
+/* Stuck, it takes the empty band beside Close, which is left to take its own presses. */
+@media (max-width: 699.98px), (max-height: 500px) {
+  .sa-bar.is-stuck { padding-top: calc(4px + env(safe-area-inset-top, 0px)); padding-right: 68px; }
+  .ttl.is-past:has(.sa-bar.is-stuck) .ttl__bar { pointer-events: none; }
+  .ttl.is-past:has(.sa-bar.is-stuck) .ttl__bar::before { opacity: 0; }
 }
 @media (pointer: coarse) { .sl-find input { min-height: 44px; } }
 @media (prefers-reduced-motion: reduce) {
-  .sl__chev, .gl--ring > .on, .sl-fold, .sl__row, .ep-miss { transition: none; }
+  .sa-pick > .ico, .ep-fold__chev, .pie__on, .ep-miss { transition: none; }
 }
 @media (forced-colors: active) {
-  .sl-tile[aria-pressed="true"], .ep-range > .fpill.on { forced-color-adjust: none; background: Highlight; color: HighlightText; }
-  .gl { border: 1px solid CanvasText; }
+  .ep-range > .fpill.on { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  .pie__track, .pie__on, .pie.is-none .pie__track, .pie.is-dl .pie__on { stroke: CanvasText; }
+  .pie__track { stroke-width: 1; }
+  .sr.is-current { outline: 1px solid CanvasText; }
+  .sa-pick, .sl-step__b, .kept { border: 1px solid ButtonText; }
 }
 
 /* On the narrowest phones what an episode is about goes under its picture. */

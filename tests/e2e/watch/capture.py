@@ -36,8 +36,10 @@ from tests.e2e.watch import library as lib
 # Name: (width, height). The TV is a desktop-sized screen seen from the sofa.
 VIEWPORTS = {
     "390": (390, 844),
+    "1440": (1440, 900),
     "768": (768, 1024),
     "1280": (1280, 900),
+    "1280-short": (1280, 800),
     "1920": (1920, 1080),
     "tv": (1920, 1080),
 }

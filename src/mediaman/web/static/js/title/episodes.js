@@ -1,6 +1,7 @@
-/* Title page: an opened season. Its own words and Watched mark, what an admin can do to it, and
- * its episodes 25 at a time, those not here among them. On window.MM.title.episodes; drawn by
- * title/seasons.js into the season's fold, in place. Needs watch/core.js and title/go.js.
+/* Title page: the season on show. Its own words, and its episodes, those not here among them: the
+ * watched ones before Next up folded into one row, the rest 25 at a time. And what an admin does to
+ * the season. On window.MM.title.episodes; drawn by title/seasons.js, in place. Needs watch/core.js,
+ * title/go.js and title/more.js.
  */
 (function () {
   'use strict';
@@ -106,7 +107,8 @@
 
   function isNext(e) {
     var play = (page().data() || {}).play;
-    return !!play && play.href === e.href && !e.watched;
+    // Where each leads back to differs; the episode is in the path.
+    return !!play && play.href.split('?')[0] === String(e.href).split('?')[0] && !e.watched;
   }
 
   /* Which 25 are on show: at first those with the episode that plays next. */
@@ -126,14 +128,16 @@
 
   /* ── The panel ── */
 
-  function draw(box, s) {
+  /* *strip*, where the season is not wholly here, paints what stands over its episodes. */
+  function draw(box, s, strip) {
     var c = at(s.number);
     var panel = box.firstChild;
     if (!panel || panel.getAttribute('data-season') !== String(s.number)) {
       box.textContent = '';
       panel = box.appendChild(el('div', 'ttl__season', null, { 'data-season': s.number }));
     }
-    if (!c.busy && !c.error && (!c.data || c.sig !== sigOf(s))) {
+    var readable = kit().openable(s);
+    if (readable && !c.busy && !c.error && (!c.data || c.sig !== sigOf(s))) {
       var seed = c.data ? null : seeded(s);
       if (seed) {
         c.data = seed;
@@ -142,20 +146,26 @@
       } else load(s);
     }
     var parts = [];
-    if (c.data && (c.data.year || c.data.summary || (c.data.key && (c.data.episodes || []).length))) {
-      parts.push(['about', function () { return el('div', 'ttl__season-about'); }, function (node) { about(node, s, c); }]);
-    }
-    if (page().admin) parts.push(['tools', function () { return el('div', 'st'); }, function (node) { tools(node, s); }]);
-    if (!c.data) {
+    if (strip) parts.push(['strip', function () { return el('div', 'sl-strip'); }, strip]);
+    var said = page().admin ? MM.title.words.copyOf(s.now || {}, page().now() || {}) : '';
+    var note = MM.title.words.unlisted(s.now, page().now());
+    if (!readable) {
+      // Nothing is read of a season that has neither.
+    } else if (!c.data) {
       parts.push(c.error
         ? ['failed', function () { return failed(s.number); }, function () {}]
         : ['wait', skeleton, function () {}]);
     } else {
       var list = rows(c.data);
+      var run = folded(c, list);
       if (c.jumpTo != null) {
-        list.forEach(function (r, i) { if (r.n === c.jumpTo) c.range = Math.floor(i / STEP); });
+        var found = -1;
+        list.forEach(function (r, i) { if (r.n === c.jumpTo) found = i; });
+        if (found >= 0 && found < run) c.fold.open = true;
+        if (found >= 0) c.range = Math.floor((found - (run && !c.fold.open ? run : 0)) / STEP);
         delete c.jumpTo;
       }
+      var rest = run && !c.fold.open ? list.slice(run) : list;
       var gone = again(c.data);
       if (gone.length > 1) {
         parts.push(['lost', function () { return el('div', 'st st--lost', [el('p', 'st__said', null, { role: 'status' }), againButton()]); }, function (node) {
@@ -163,13 +173,28 @@
           paintAgain(node.lastChild, s, gone, 'Get them again', 'Get the lost episodes of ' + s.name + ' again');
         }]);
       }
-      var part = range(c, list);
-      if (list.length > PARTS_FROM) {
-        parts.push(['range', function () { return el('div', 'ep-range', null, { role: 'group', 'aria-label': 'Which episodes' }); },
-          function (node) { pills(node, c, list, part); }]);
+      if (said) parts.push(sayPart(said));
+      if (note) parts.push(notePart(note));
+      said = note = '';
+      if (run) {
+        parts.push(['fold', foldRow, function (node) {
+          kit().text(node.firstChild, 'Episodes ' + list[0].n + ' to ' + list[run - 1].n);
+          kit().attr(node, 'aria-expanded', String(c.fold.open));
+          node.press = function () {
+            c.fold.open = !c.fold.open;
+            // Opened, it is read from its start.
+            c.range = c.fold.open ? 0 : null;
+            kit().redraw();
+          };
+        }]);
       }
-      var from = list.length > PARTS_FROM ? part * STEP : 0;
-      var shown = list.length > PARTS_FROM ? list.slice(from, from + STEP) : list;
+      var part = range(c, rest);
+      if (rest.length > PARTS_FROM) {
+        parts.push(['range', function () { return el('div', 'ep-range', null, { role: 'group', 'aria-label': 'Which episodes' }); },
+          function (node) { pills(node, c, rest, part); }]);
+      }
+      var from = rest.length > PARTS_FROM ? part * STEP : 0;
+      var shown = rest.length > PARTS_FROM ? rest.slice(from, from + STEP) : rest;
       parts.push(['list', function () { return el('ul', 'watch-episodes'); }, function (node) {
         node.setAttribute('aria-label', s.name + ' episodes');
         kit().keyed(node, shown, function (r) { return (r.held ? 'h' : 'm') + r.n; }, function (r) {
@@ -180,7 +205,53 @@
         });
       }]);
     }
+    // Where no episodes stand, what is said of them stands all the same.
+    if (said) parts.push(sayPart(said));
+    if (note) parts.push(notePart(note));
     kit().keyed(panel, parts, function (p) { return p[0]; }, function (p) { return p[1](); }, function (node, p) { p[2](node); });
+  }
+
+  function sayPart(said) {
+    return ['said', function () { return el('p', 'st__said', null, { role: 'status' }); }, function (p) { kit().text(p, said); }];
+  }
+
+  function notePart(note) {
+    return ['note', function () { return el('p', 'st__said'); }, function (p) { kit().text(p, note); }];
+  }
+
+  /* ── The episodes watched before Next up ── */
+
+  /* How many at the start of *list* fold into one row: an unbroken run of episodes here and
+     watched, three or more, in the season with Next up. It is fixed when the season is shown, and
+     only ends sooner where one of it is unmarked. */
+  function folded(c, list) {
+    function watched(i) { return i < list.length && !!list[i].held && !!list[i].held.watched; }
+    var run = 0;
+    if (c.fold === undefined) {
+      var on = -1;
+      list.forEach(function (r, i) { if (on < 0 && r.held && isNext(r.held)) on = i; });
+      while (run < on && watched(run)) run++;
+      c.fold = run >= 3 ? { count: run, open: false } : null;
+    }
+    if (!c.fold) return 0;
+    for (run = 0; run < c.fold.count && watched(run);) run++;
+    return run >= 3 ? run : 0;
+  }
+
+  function foldRow() {
+    return pressable(el('button', 'ep-fold', [
+      el('span'),
+      el('span', 'sw sw--watched', [MM.dom.icon('i-check'), el('span', null, 'Watched')]),
+      MM.dom.icon('i-chevron-down', 'ep-fold__chev')
+    ], { type: 'button' }));
+  }
+
+  /* A season shown anew starts with its run folded, at the part that plays next. */
+  function unfold(number) {
+    var c = loaded[number];
+    if (!c) return;
+    delete c.fold;
+    c.range = null;
   }
 
   function skeleton() {
@@ -207,26 +278,22 @@
     return el('p', 'sl-fail', ['Couldn’t load these episodes. ', retry], { role: 'status' });
   }
 
-  /* The season's line of facts with its Watched mark, and its own words. */
-  function about(box, s, c) {
-    var data = c.data;
-    // The season's row already counts its episodes.
-    var count = data.episode_count || (data.episodes || []).length;
-    var line = box.firstChild || box.appendChild(el('div', 'ttl__season-line', el('p', 'ttl__season-facts')));
-    kit().text(line.firstChild, data.year ? String(data.year) : '');
-    var mark = core().markOf({ mark_kind: 'season', mark_key: data.key });
-    var button = line.querySelector('.mk-season');
-    if (button && button.getAttribute('data-mark-toggle') !== mark) { button.remove(); button = null; }
-    if (mark && !button && count) {
-      button = line.appendChild(core().markWords(mark, data.watched, s.name, count));
-      button.setAttribute('data-mark-ref', page().data().library_ref);
-    } else if (button) pressed(button, data.watched);
-    var text = box.querySelector('.ttl__season-text');
-    var summary = data.summary && data.summary !== page().data().overview ? data.summary : '';
+  /* The season's own words, where they are not the show's. */
+  function about(box, s) {
+    var data = (loaded[s.number] || {}).data || {};
+    var said = data.summary || s.summary || '';
+    var summary = said !== page().data().overview ? said : '';
+    if (box.getAttribute('data-season') !== String(s.number)) {
+      box.textContent = '';
+      box.className = 'sh__about';
+      box.setAttribute('data-season', s.number);
+    }
+    var text = box.querySelector('.ttl-clamp');
     if (summary && !text) {
-      text = box.appendChild(el('p', 'ttl__season-text ttl-clamp', null, { id: 'sl-about-' + s.number }));
+      text = box.appendChild(el('p', 'ttl-clamp', null, { id: 'sl-about-' + s.number }));
       box.appendChild(more(text, box, s.name));
     }
+    box.hidden = !summary;
     if (text) {
       kit().text(text, summary);
       clamp(box, text);
@@ -579,7 +646,7 @@
       }
       send(s, episode, true, back);
       // The toast takes its Undo with it: the focus goes back to the switch, not to the title's top.
-      kit().focus(s.number, episode === null ? '.sl__row > .tl-get' : '[data-episode="' + episode + '"] .tog');
+      kit().focus(s.number, episode === null ? '.sl-strip button' : '[data-episode="' + episode + '"] .tog');
     }
     kit().fail(s.number, '');
     // One press of this switch at a time.
@@ -601,80 +668,21 @@
     kit().redraw();
   }
 
-  /* The row over the episodes: keep, delete. */
-  function tools(box, s) {
-    var now = s.now || {};
-    var row = cardRow(s.number);
-    var here = kit().here(s);
-    var parts = [];
-    var held = here && (at(s.number).data || {}).episodes || [];
-    // The row's place, held till an admin's facts say what it offers: its episodes' own press does so.
-    if (page().facts() === undefined && here && !held.length) {
-      parts.push(['wait-acts', function () { return el('span', 'st__acts is-wait', el('span', 'yo-mini st-b', '\u00a0')); }, function () {}]);
-    }
-    var acts = [];
-    var library = row && row.id;
-    var showKept = ((page().facts() || {}).keep || {}).state === 'show_kept';
-    var kept = showKept || !!(row && row.keep);
-    if (here && library) {
-      acts.push('keep');
-      if (!kept) acts.push('delete');
-    }
-    if (held.length) acts.push('more');
-    if (acts.length) {
-      parts.push(['acts', function () { return el('span', 'st__acts'); }, function (span) {
-        kit().keyed(span, acts, String, function (act) {
-          if (act === 'more') return pressable(el('button', 'ep-more', MM.dom.icon('i-ellipsis'), { type: 'button', 'aria-haspopup': 'dialog', 'aria-label': 'More for ' + s.name }));
-          var b = pressable(el('button', 'yo-mini st-b', [el('span', 'st-b__ico'), el('span')], { type: 'button' }));
-          if (act === 'delete') b.setAttribute('data-bad', '');
-          return b;
-        }, function (b, act) {
-          if (act === 'more') {
-            b.press = function () { languages(s, held, b); };
-            return;
-          }
-          var sent = act === 'delete' && removalOf(s.number) ? removing[s.number].state : false;
-          var face = {
-            keep: [kept ? 'Kept' : 'Keep', 'i-lock'],
-            delete: [sent === 'asking' ? 'Asking…' : sent ? 'Deleting…' : 'Delete', 'i-trash-can']
-          }[act];
-          kit().text(b.lastChild, face[0]);
-          var ico = sent ? 'spin' : face[1];
-          if (b.firstChild.getAttribute('data-ico') !== ico) {
-            b.firstChild.setAttribute('data-ico', ico);
-            b.firstChild.textContent = '';
-            b.firstChild.appendChild(sent ? el('span', 'btn-spinner', null, { 'aria-hidden': 'true' }) : MM.dom.icon(ico));
-          }
-          kit().attr(b, 'aria-label', face[0] + ' ' + s.name);
-          kit().attr(b, 'aria-busy', sent ? 'true' : null);
-          b.setAttribute('aria-haspopup', 'dialog');
-          b.press = function () {
-            if (act === 'keep') keep(s, row, b);
-            else remove(s, row, b);
-          };
-        });
-      }]);
-    }
-    var said = MM.title.words.copyOf(now, page().now() || {});
-    if (said) {
-      parts.push(['said', function () { return el('p', 'st__said', null, { role: 'status' }); }, function (p) { kit().text(p, said); }]);
-    }
-    kit().keyed(box, parts, function (p) { return p[0]; }, function (p) { return p[1](); }, function (node, p) { p[2](node); });
-    box.hidden = !parts.length;
-  }
-
   /* Its copies are asked for by the episode that plays next, and what each of them has is read. */
-  function languages(s, held, opener) {
+  function languages(s, opener, byKey) {
+    var held = (at(s.number).data || {}).episodes || [];
     var next = held.filter(function (e) { return !e.watched; })[0] || held[0];
-    MM.title.more.open({
+    if (!next) return;
+    MM.title.more.langs({
       key: next.key, title: page().data().title, episode: { number: next.number, title: next.title }, art: core().safePath(next.thumb_url) || undefined,
       season: { name: s.name, keys: held.map(function (e) { return e.key; }) }
-    }, opener);
+    }, opener, byKey);
   }
 
   /* The dialogs say their own refusals and read the page again after a change. */
-  function keep(s, row, opener) {
-    window.MMWatch.admin.keepShow(row.id, page().data().title, null, s.number, opener);
+  function keep(s, opener) {
+    var row = cardRow(s.number);
+    if (row && row.id) window.MMWatch.admin.keepShow(row.id, page().data().title, null, s.number, opener);
   }
 
   /* Which opening of the title is on show. */
@@ -686,9 +694,10 @@
     return held && held.visit === visit() ? held : null;
   }
 
-  function remove(s, row, opener) {
+  function remove(s, opener) {
     var n = s.number;
-    if (removalOf(n)) return; // its button says it is asking, or deleting
+    var row = cardRow(n);
+    if (!row || !row.id || removalOf(n)) return; // its menu says it is asking, or deleting
     var mine = removing[n] = { visit: visit(), state: false, drop: null };
     function say(state, drop) {
       if (removing[n] !== mine) return;
@@ -704,6 +713,8 @@
       });
   }
 
-  MM.title.episodes = { draw: draw, reset: reset, kept: function () { return loaded; }, stale: stale, show: show, stands: stands,
+  MM.title.episodes = { draw: draw, words: about, reset: reset, kept: function () { return loaded; }, stale: stale, show: show, unfold: unfold, stands: stands,
+    data: function (n) { return loaded[n] && loaded[n].data || null; }, cardRow: cardRow, keep: keep, remove: remove, languages: languages,
+    removing: function (n) { var held = removalOf(n); return held ? held.state : false; },
     fetch: function (s, on) { flip(s, null, on); }, sending: function (n) { return !!fetching[String(n)]; } };
 })();

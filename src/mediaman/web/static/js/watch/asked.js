@@ -30,6 +30,7 @@
   // What a card asked for may change without being drawn anew.
   var LIVE = ['state', 'download_state', 'download_pct', 'started', 'arrived_at', 'ready_note', 'release_date', 'comes', 'play', 'says'];
   var anchor = core.byId('watch-asked');
+  var upNext = core.pageData().up_next || [];
 
   var section = null;
   var known = []; // what the server last said
@@ -115,7 +116,7 @@
       mark(card, 'asked-edge', true, function () {
         var edge = el('span', 'asked-edge');
         edge.setAttribute('aria-hidden', 'true');
-        poster.insertBefore(edge, poster.querySelector('.watch-card__title'));
+        poster.insertBefore(edge, colour ? colour.nextSibling : poster.firstChild);
         return edge;
       });
       return;
@@ -170,7 +171,7 @@
     node.classList.add('watch-card--asked');
     node.setAttribute('data-asked', item.key);
     var link = node.querySelector('.watch-card__link');
-    link.insertBefore(el('span', 'asked-state'), link.querySelector('.watch-card__poster').nextSibling);
+    link.insertBefore(el('span', 'asked-state'), link.querySelector('.watch-card__cap') || link.querySelector('.watch-card__sub'));
     paint(node, item);
     return node;
   }
@@ -289,7 +290,7 @@
     if (filling && shown) {
       ['.asked-grey', '.asked-edge'].forEach(function (part) {
         var old = node.querySelector(part);
-        if (old) made.querySelector('.watch-card__poster').insertBefore(old, part === '.asked-grey' ? shown : made.querySelector('.watch-card__title'));
+        if (old) made.querySelector('.watch-card__poster').insertBefore(old, part === '.asked-grey' ? shown : shown.nextSibling);
       });
       made.style.setProperty('--fill', node.style.getPropertyValue('--fill'));
       made.classList.add('is-filling');
@@ -384,7 +385,48 @@
     put(known.filter(notContinued));
   }
 
-  function notContinued(item) { return !watch.marks.continues(item.held_ref); }
+  /* Not what stands at the lead's foot: what is in progress, or with nothing so, what came of late. */
+  function notContinued(item) { return upNext.indexOf(item.held_ref) < 0 && !watch.marks.continues(item.held_ref); }
+
+  /* A title that has entered this row while the page is open leaves New in the library's. */
+  function leaveRecent() {
+    var other = document.querySelector('[data-row-id="recent"]');
+    if (!other) return;
+    var held = items.slice(0, ROW_MAX).map(function (item) { return item.held_ref; }).filter(Boolean);
+    var gone = toArray(other.querySelectorAll('.watch-row__scroll .watch-card__link')).filter(function (a) {
+      return held.indexOf(a.getAttribute('data-title-ref')) >= 0;
+    });
+    if (!gone.length) return;
+    var cards = gone.map(function (a) { return a.closest('.watch-card'); });
+    var focused = cards.filter(function (c) { return c.contains(document.activeElement); })[0];
+    // The focus goes on to the next card that stays, else the one before.
+    var stays = focused && (beyond(focused, 'nextElementSibling', cards) || beyond(focused, 'previousElementSibling', cards));
+    cards.forEach(function (c) { c.remove(); });
+    var viewport = other.querySelector('.watch-row__viewport');
+    if (viewport.querySelector('.watch-card') || viewport.hasAttribute('data-row-more')) {
+      watch.expand.row(other);
+    } else {
+      // With nothing left, the heading and its links stay.
+      viewport.remove();
+      other.removeAttribute('data-row-id');
+      other.querySelector('.watch-row__title').textContent = 'Your library';
+    }
+    if (!focused) return;
+    core.focusSoftly(stays ? stays.querySelector('.watch-card__link')
+      : stripBeside(other, 'nextElementSibling') || stripBeside(other, 'previousElementSibling') || core.spareFocus());
+  }
+
+  function beyond(card, step, leaving) {
+    var n = card[step];
+    while (n && (leaving.indexOf(n) >= 0 || !n.querySelector('.watch-card__link'))) n = n[step];
+    return n;
+  }
+
+  function stripBeside(row, step) {
+    var found = null;
+    for (var n = row[step]; n && !found; n = n[step]) found = n.querySelector('.watch-row__scroll[tabindex]');
+    return found;
+  }
 
   function put(fresh) {
     if (section && section.isConnected && fresh.length) {
@@ -400,6 +442,7 @@
     } else {
       noRow();
     }
+    leaveRecent();
   }
 
   /* The strip has a newer word: each card says it where it stands. A title that has come or

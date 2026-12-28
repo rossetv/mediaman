@@ -58,6 +58,8 @@ function page(opts) {
   const observers = [];
   const scrolls = [];
   const toasts = [];
+  const chosen = [];
+  const sizes = new Set(); // the ResizeObservers still watching
   const ctx = {
     document: doc, console, cols: opts.cols || 3, scrollY: opts.scrollY || 0, innerHeight: VIEW_H,
     location: { hash: '' },
@@ -82,6 +84,11 @@ function page(opts) {
       observe(n) { this.seen.add(n); }
       unobserve(n) { this.seen.delete(n); }
     },
+    ResizeObserver: class {
+      constructor(fn) { this.fn = fn; }
+      observe() { sizes.add(this); }
+      disconnect() { sizes.delete(this); }
+    },
     UIFeedback: { toast: (m) => toasts.push(m) },
     MM: {
       dom: { icon: (name) => build(doc, ['svg', { class: 'ico', 'data-icon': name }]) },
@@ -93,14 +100,16 @@ function page(opts) {
   ctx.window = ctx;
   layout(doc, ctx);
   doc.body.appendChild(build(doc, ['a', { class: 'brand', href: '/' }]));
-  doc.body.appendChild(build(doc, ['div', { id: 'watch-browse' },
-    ['section', { class: 'wn wn--wait', id: 'watch-next', 'data-wn-who': opts.who || 'ann' },
-      ['div', { class: 'watch-group-label wn__label' },
+  doc.body.appendChild(build(doc, ['div', { id: 'watch-browse', ...(opts.hidden ? { hidden: '' } : {}) },
+    ['section', { class: 'wn', id: 'watch-next', 'data-wn-who': opts.who || 'ann' },
+      ['div', { class: 'watch-row__head wn__head' },
         ['h2', { id: 'watch-next-title' }, 'Watch next'],
         ['div', { class: 'wn__filter' },
           ['button', { class: 'fpill on', 'data-wn-filter': 'all', 'aria-pressed': 'true' }, 'All'],
           ['button', { class: 'fpill', 'data-wn-filter': 'movie', 'aria-pressed': 'false' }, 'Movies'],
-          ['button', { class: 'fpill', 'data-wn-filter': 'tv', 'aria-pressed': 'false' }, 'TV']]],
+          ['button', { class: 'fpill', 'data-wn-filter': 'tv', 'aria-pressed': 'false' }, 'TV'],
+          ['button', { class: 'fpill', 'data-wn-filter': 'ai', 'aria-pressed': 'false' }, 'AI picks'],
+          ['button', { class: 'fpill', 'data-wn-filter': 'trending', 'aria-pressed': 'false' }, 'Trending']]],
       ['p', { class: 'wn__note', hidden: '' }, 'New here'],
       ['div', { class: 'wn__body watch-grid-host' },
         ['div', { class: 'watch-grid', id: 'watch-next-grid' }],
@@ -119,16 +128,28 @@ function page(opts) {
       ['a', { class: 'watch-card__link', 'data-title-ref': item.ref, ...(item.pick_ref ? { 'data-pick-ref': item.pick_ref } : {}) },
         ['span', { class: 'watch-card__poster' }, ['img', { src: '/p/' + item.ref }], ['span', { class: 'watch-card__title' }, item.title]],
         ['span', { class: 'watch-card__sub' }, 'Movie' + (item.ai_pick ? ' AI' : '')]]]),
+    // AI picks and Trending are browse.js's to read: here each asking is held to be answered.
+    pages: {
+      ai: (cursor) => new Promise((resolve, reject) => { asked.push({ url: 'ai?cursor=' + (cursor || ''), resolve, reject }); }),
+      trending: (cursor) => new Promise((resolve, reject) => { asked.push({ url: 'trending?cursor=' + (cursor || ''), resolve, reject }); }),
+    },
+    chosen: (filter) => chosen.push(filter),
+    noPicks: () => build(doc, ['p', { 'data-no-picks': '' }, 'No picks yet.']),
+    quiet: () => opts.quiet !== false,
+    landing: !!opts.landing,
   };
   vm.runInContext(fs.readFileSync(path.join(JS, 'watch/watchnext.js'), 'utf8'), ctx);
 
   const p = {
-    doc, ctx, asked, timers, store, observers, scrolls, toasts,
+    doc, ctx, asked, timers, store, observers, scrolls, toasts, chosen,
+    pill: (to) => click(doc, doc.querySelector('[data-wn-filter="' + to + '"]')),
     grid: doc.getElementById('watch-next-grid'),
     sec: doc.getElementById('watch-next'),
     tail: doc.getElementById('watch-next-tail'),
     fire: (type, e) => (listeners[type] || []).forEach((fn) => fn(e || {})),
     frames: () => { while (frames.length) frames.shift()(); },
+    // The section's size changed: what watches it hears, and the frame it asks for runs.
+    boxed: () => { sizes.forEach((o) => o.fn([])); p.frames(); },
     // The person scrolls to *y*, a while after the last scroll.
     scroll: (y, ms) => { ctx.clock += ms || 1000; ctx.scrollY = y; p.fire('scroll'); p.frames(); },
     refs: () => p.grid.querySelectorAll('.watch-card__link').map((a) => a.getAttribute('data-title-ref')),
@@ -152,24 +173,85 @@ const pageOf = (from, n, more) => ({ items: titles(from, n), cursor: 'c' + (from
 const near = (p) => p.scroll(GRID_TOP + p.grid.children.length / p.ctx.cols * PITCH - VIEW_H);
 
 const scenarios = {
-  // Nothing is asked as the page opens; a scroll far from the end asks nothing; near it, the head.
-  async firstOnlyNear() {
-    const p = page();
+  // The head is asked as the page opens, with no scroll; the page after it only once the end is near.
+  async firstAtOnce() {
+    const p = page({ scrollY: GRID_TOP - VIEW_H });
     const onLoad = p.asked.length;
-    p.scroll(1000);
-    const far = p.asked.length;
+    const head = [p.params(0).get('type'), p.params(0).get('cursor'), p.skels().length, p.sec.hasAttribute('data-filling')];
+    await p.answer(pageOf(0, 24));
+    return { onLoad, head, filling: p.sec.hasAttribute('data-filling'), more: p.asked.length };
+  },
+
+  // AI picks and Trending are read through browse.js; Back to All asks the server again. A pick made
+  // since the last visit says New.
+  async sources() {
+    const p = page();
+    await p.answer(pageOf(0, 6));
+    p.pill('ai');
+    const dimmed = p.sec.classList.contains('is-switching');
+    await p.answer({ items: [{ ref: 'pick-1', pick_ref: 'pick-1', title: 'A', new: true, reason: { kind: 'ai', text: 'AI pick', short: 'AI pick' } }], cursor: 'b2', end: false });
+    const ai = { refs: p.refs(), badge: p.grid.querySelector('.rec-new') && p.grid.querySelector('.rec-new').textContent };
     near(p);
-    // Opened with the end of the rows in reach, it still waits for a scroll; a page too short to scroll asks once loaded.
-    const reach = page({ scrollY: GRID_TOP - VIEW_H });
-    reach.doc.documentElement.scrollHeight = 20000;
-    reach.fire('load');
-    const short = page({ scrollY: GRID_TOP - VIEW_H });
-    short.doc.documentElement.scrollHeight = VIEW_H;
-    short.fire('load');
-    return {
-      onLoad, far, near: p.asked.length, type: p.params(0).get('type'), cursor: p.params(0).get('cursor'), skels: p.skels().length,
-      inReach: reach.asked.length, short: short.asked.length,
+    const older = p.asked[p.asked.length - 1].url;
+    await p.answer({ items: titles(50, 2), cursor: null, end: true });
+    near(p);
+    const after = p.asked.length;
+    p.pill('trending');
+    const trending = p.asked[p.asked.length - 1].url;
+    await p.answer({ items: titles(80, 2), cursor: null, end: true });
+    p.pill('all');
+    return { dimmed, ai, older, after, trending, back: p.params(p.asked.length - 1).get('type'), chosen: p.chosen };
+  },
+
+  // No picks: AI picks says so where the titles would be, and the heading stays.
+  async noPicks() {
+    const p = page();
+    await p.answer(pageOf(0, 6));
+    p.pill('ai');
+    await p.answer({ items: [], cursor: null, end: true });
+    return { note: p.tail.textContent, gone: p.sec.hasAttribute('hidden'), cards: p.refs().length };
+  },
+
+  // Nothing to give under All: the section goes, unless something stands over the titles.
+  async dry() {
+    const run = async (quiet) => {
+      const p = page({ quiet });
+      await p.answer({ items: [], cursor: 'c', personal: true, tmdb_configured: false });
+      return p.sec.hasAttribute('hidden');
     };
+    return [await run(true), await run(false)];
+  },
+
+  // Without TMDB and with no picks every choice is empty: What you like stays, the choices go, and
+  // picks made meanwhile bring them back.
+  async dryWithoutTmdb() {
+    const p = page({ quiet: true });
+    const taste = p.sec.appendChild(build(p.doc, ['button', { 'data-wn-taste': '' }, 'What you like']));
+    const choices = p.sec.querySelector('.wn__filter');
+    const look = () => ({ gone: p.sec.hasAttribute('hidden'), choices: !choices.hasAttribute('hidden'), cards: p.refs().length });
+    await p.answer({ items: [], cursor: 'c', personal: false, tmdb_configured: false });
+    const empty = look();
+    p.ctx.MMWatch.next.picksChanged();
+    await p.answer({ items: titles(0, 2), cursor: 'd', personal: true, tmdb_configured: false, end: true });
+    return { empty, picked: look(), taste: taste.parentNode === p.sec };
+  },
+
+  // /recommended lands with AI picks chosen.
+  async landed() {
+    const p = page({ landing: true });
+    return { url: p.asked[0].url, pressed: p.doc.querySelector('[data-wn-filter="ai"]').getAttribute('aria-pressed'), chosen: p.chosen };
+  },
+
+  // Other picks than a moment ago: under AI picks the grid starts again, elsewhere it does not.
+  async picksChanged() {
+    const p = page();
+    await p.answer(pageOf(0, 6));
+    p.ctx.MMWatch.next.picksChanged();
+    const elsewhere = p.asked.length;
+    p.pill('ai');
+    await p.answer({ items: titles(0, 2), cursor: null, end: true });
+    p.ctx.MMWatch.next.picksChanged();
+    return { elsewhere, asked: p.asked.length, url: p.asked[p.asked.length - 1].url };
   },
 
   // While a page is on its way no other is asked; its answer's cursor asks for the one after.
@@ -327,10 +409,23 @@ const scenarios = {
     return { asked: p.asked.length, gone: p.sec.hasAttribute('hidden'), noTmdb: { asked: q.asked.length, gone: q.sec.hasAttribute('hidden') } };
   },
 
+  // A page opened under a search or a grid asks once the section has a box, with no scroll, and once.
+  async boxAsksOnce() {
+    const p = page({ hidden: true, scrollY: GRID_TOP - VIEW_H });
+    p.boxed();
+    const under = p.asked.length;
+    p.doc.getElementById('watch-browse').removeAttribute('hidden');
+    p.boxed();
+    const shown = p.asked.length;
+    await p.answer(pageOf(0, 6));
+    const after = p.asked.length;
+    p.boxed();
+    return { under, shown, again: p.asked.length - after };
+  },
+
   // A hidden section (a search or a grid open over the rows) asks for nothing.
   async hiddenAsksNothing() {
-    const p = page();
-    p.doc.getElementById('watch-browse').setAttribute('hidden', '');
+    const p = page({ hidden: true });
     near(p);
     return p.asked.length;
   },
@@ -460,29 +555,10 @@ const scenarios = {
     const back = p.refs();
     return {
       all, shedWhole: (all - left) % 4 === 0 && left < all, roomIsRows: room === (all - left) / 4 * PITCH,
-      edge: firstTop > -10 * VIEW_H - PITCH && firstTop < -10 * VIEW_H + PITCH, backAll: back.length === all,
+      // Rows go two at a time at least, so one that lies wholly past the line may be left.
+      edge: firstTop > -10 * VIEW_H - CARD_H - PITCH && firstTop < -10 * VIEW_H + PITCH, backAll: back.length === all,
       inOrder: back.every((r, i) => r === 'tmdb-movie-' + i), room: p.grid.style['--wn-shed'],
     };
-  },
-
-  // The section stands collapsed until a first page has titles; a recalled grid or a failure to
-  // retry shows it at once; a first page with nothing leaves it collapsed.
-  async revealsOnFirstTitles() {
-    const waits = (p) => p.sec.classList.contains('wn--wait');
-    const p = page();
-    const before = waits(p);
-    near(p);
-    const asking = waits(p);
-    await p.answer(pageOf(0, 6));
-    const q = page();
-    near(q);
-    await q.answer({ items: [], cursor: 'c', personal: true, tmdb_configured: true });
-    const f = page();
-    near(f);
-    await f.answer({ items: [], cursor: 'c0', personal: true, tmdb_configured: true, failed: true });
-    const kept = { id: 'e1', who: 'ann', filter: 'all', cursor: 'c3', items: titles(0, 3), room: 0, opened: '', tmdb: true, fresh: false };
-    const r = page({ entry: 'e1', who: 'ann', stored: { 'mm:watch:next': JSON.stringify(kept) } });
-    return { before, asking, filled: waits(p), empty: waits(q), failed: waits(f), recalled: waits(r) };
   },
 
   // Two screens into the section a button goes back to the top and to the wordmark.
