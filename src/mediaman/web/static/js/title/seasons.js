@@ -25,7 +25,7 @@
   var host = null;
   var title = null;     // the title the state below is of
   var current = null;   // the number of the season on show
-  var due = null;       // a season to bring to the bar once more when read, unless the page is scrolled first
+  var due = null;       // a season to bring to the bar once more, once read and the sheet in, unless the page is taken first
   var back = null;      // what was on show of the title that a Back is about to draw
   var refused = {};     // why a press on a season did nothing, by number: { text, again }
   var sending = {};     // presses on their way, by season number or "rest"
@@ -207,10 +207,7 @@
     steps(section.querySelector('.sl-step'), list, s);
     episodes().words(section.querySelector('.sh__about'), s);
     if (listed()) sheet().render();
-    if (due === current && episodes().data(current)) {
-      due = null;
-      toBar(true);
-    }
+    bringDue();
     if (had && (!host.contains(document.activeElement) || document.activeElement.closest('[hidden]'))) focus(s.number, after);
   }
 
@@ -573,6 +570,18 @@
     return y;
   }
 
+  /* Whether the sheet is still on its way in: WebKit may land a scroll short meanwhile. */
+  function entering() {
+    var scroller = host.closest('.ttl');
+    return !!scroller && scroller.classList.contains('is-entering');
+  }
+
+  function bringDue() {
+    if (due !== current || !episodes().data(current)) return;
+    if (!entering()) due = null;
+    toBar(true);
+  }
+
   /* The page to where the bar just sticks; unless *always*, only back to there. Says whether it
      had to move. */
   function toBar(always, glide) {
@@ -589,10 +598,10 @@
 
   function show(n, always) {
     change(n);
-    var read = !!episodes().data(n);
+    var settled = !!episodes().data(n) && !entering();
     // What stands above may still move until the season is read: then it is brought there again.
     // No glide until then: WebKit drops one still under way when asked for another, and both are lost.
-    due = toBar(always, read) && !read ? n : null;
+    due = toBar(always, settled) && !settled ? n : null;
     focus(n);
   }
 
@@ -601,7 +610,8 @@
     var scroller = host && host.closest('.ttl');
     var bar = host && host.querySelector('.sa-bar');
     if (!scroller || !bar) return;
-    bar.classList.toggle('is-stuck', bar.getBoundingClientRect().top <= scroller.getBoundingClientRect().top + 0.5);
+    // By layout, as the sheet may still be sliding in; to 1 px, as offsetTop is whole pixels.
+    bar.classList.toggle('is-stuck', laidAt(bar) - laidAt(scroller) - scroller.scrollTop <= 1);
   }
 
   function watchScroll() {
@@ -609,6 +619,9 @@
     if (!scroller || scroller.saWatched) return;
     scroller.saWatched = true;
     scroller.addEventListener('scroll', stuck, { passive: true });
+    scroller.addEventListener('animationend', function (e) {
+      if (e.target.classList.contains('ttl__sheet')) bringDue();
+    });
     // Whoever takes hold of the page is left where they go.
     ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach(function (type) {
       scroller.addEventListener(type, function () { due = null; }, { passive: true });

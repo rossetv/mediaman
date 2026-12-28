@@ -132,3 +132,40 @@ def test_a_season_read_during_a_glide_still_ends_at_its_bar(
         assert page.evaluate(_AT_THE_BAR)
     finally:
         capture.close(page)
+
+
+# The bar stands stuck, so what Close hides under itself leaves it alone and its button takes a press.
+_PRESSABLE = """() => {
+  const button = document.querySelector('.sa-pick');
+  const box = button.getBoundingClientRect();
+  const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+  return document.querySelector('.sa-bar').classList.contains('is-stuck') && button.contains(hit);
+}"""
+_SHEET_IS_IN = "() => !document.querySelector('.ttl').classList.contains('is-entering')"
+
+
+@pytest.mark.parametrize("size", [(390, 844), (844, 390)], ids=["upright", "landscape"])
+@pytest.mark.parametrize("by", ["link", "reload"])
+def test_a_season_read_as_the_sheet_slides_in_lands_with_its_button_to_press(
+    browser: Any, watch_app: WatchApp, watch_state: WatchApp, by: str, size: tuple[int, int]
+) -> None:
+    found = watch_app.get_json(f"/api/watch/search?q={quote('Harbour Watch')}", who="amy")
+    ref = next(i["ref"] for i in found["items"] if i["title"] == "Harbour Watch")
+    context = capture.new_context(
+        browser, watch_app.url, viewport="390", token=watch_app.token("amy"), clock=False
+    )
+    page = context.new_page()
+    try:
+        page.set_viewport_size({"width": size[0], "height": size[1]})
+        page.goto(f"{watch_app.url}/show/harbour-watch-{ref.split('-')[1]}/season-12")
+        if by == "reload":
+            page.wait_for_selector(".sl .watch-eprow")
+            capture.settle(page)
+            page.reload()
+        page.wait_for_selector(".sl .watch-eprow")
+        page.wait_for_function(_SHEET_IS_IN)
+        capture.settle(page)
+        assert page.evaluate(_AT_THE_BAR)
+        assert page.evaluate(_PRESSABLE)
+    finally:
+        capture.close(page)
