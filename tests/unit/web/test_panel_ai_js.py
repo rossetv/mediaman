@@ -327,3 +327,37 @@ def test_search_is_priced_for_the_active_people_and_at_most_for_everyone() -> No
     )
 
     assert one[0] < everyone[0] and one[1] == everyone[1]
+
+
+BOTH = {"openai_api_key": "x", "anthropic_api_key": "x", "ai_provider": "openai"}
+
+
+def test_the_key_not_in_use_can_be_tested_where_one_is_saved() -> None:
+    out = _run("other", stored=BOTH, press="test-other")
+    assert out["items"] == ["Replace", "Remove", "Test the Claude key", "Remove the Claude key"]
+    assert out["tested"] == ["/api/settings/test/anthropic"]
+    assert out["said"] == ["The Claude key works."]
+    assert out["prov"] == "OpenAI" and out["puts"] == []
+
+    refused = _run("other", stored=BOTH, press="test-other", fails=True)
+    assert refused["errors"] == ["Claude refused its key."]
+
+
+def test_the_key_not_in_use_is_removed_after_the_same_question() -> None:
+    out = _run("other", stored=BOTH, press="no-other")
+    [question] = out["asked"]
+    assert question["title"] == "Remove the Claude API key?"
+    # The one in use stays, so nothing is said to stop.
+    assert "stop" not in question["text"]
+    assert out["puts"] == [{"anthropic_api_key": "__CLEAR__"}]
+    assert _run("other", stored=BOTH, press="no-other", yes=False)["puts"] == []
+
+
+def test_without_another_key_the_menu_holds_only_the_key_in_use() -> None:
+    assert _run("other")["items"] == ["Replace", "Remove"]
+
+
+def test_with_no_key_in_use_the_other_one_is_still_within_reach() -> None:
+    out = _run("other", stored={"anthropic_api_key": "x", "ai_provider": "openai"})
+    assert out["items"] == ["Add key", "Test the Claude key", "Remove the Claude key"]
+    assert out["chevron"] is True

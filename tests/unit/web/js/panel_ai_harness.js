@@ -147,6 +147,27 @@ const scenarios = {
     return { asked: w.asked, puts: w.puts(), said: w.said, keysay: text(w, 'pai-keysay'), note: note(w) };
   },
 
+  // The key row's menu, and one press in it.
+  async other({ press, yes = true, fails = false, ...a }) {
+    const w = await page(a);
+    w.answerYes = yes;
+    w.test = fails ? { fail: 200, error: 'auth_failed', message: 'The service rejected the credentials.' } : null;
+    const asked = () => w.sent('POST', '/api/settings/test/').map((r) => r[1]);
+    const before = asked().length;
+    const button = w.$('pai-key');
+    await w.press(button);
+    const menu = w.menus[w.menus.length - 1];
+    const items = menu ? menu.items.map((i) => i.label) : null;
+    if (press) {
+      menu.then(press);
+      await w.advance(1000);
+    }
+    return {
+      items, tested: asked().slice(before), asked: w.asked, puts: w.puts(), said: w.said, errors: w.errors,
+      prov: text(w, 'pai-prov-name'), key: button.textContent, chevron: !button.querySelector('.ico').hasAttribute('hidden'),
+    };
+  },
+
   async typing(a) {
     const w = await page(a);
     const budget = w.slot('ai_monthly_budget').querySelector('input');

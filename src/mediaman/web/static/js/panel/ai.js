@@ -79,6 +79,7 @@
 
   function chosen() { return values.ai_provider === 'anthropic' ? 'anthropic' : 'openai'; }
   function hasKey(p) { return !!values[p + '_api_key']; }
+  function other(p) { return p === 'openai' ? 'anthropic' : 'openai'; }
   function isOff(v) { return ['false', '0', 'off', 'no'].indexOf(String(v).toLowerCase()) !== -1; }
   function picksOn() { return !isOff(values.suggestions_enabled); }
   function searchOn() { return Number(values.ai_questions_per_day) > 0 && Number(values.ai_everyone_per_day) > 0; }
@@ -370,8 +371,11 @@
     $('pai-test').hidden = !hasKey(p);
     var key = $('pai-key');
     var words = hasKey(p) ? 'Change ' : 'Add key';
-    if (key.firstChild.textContent !== words) key.firstChild.textContent = words;
-    MM.dom.q('.ico', key).toggleAttribute('hidden', !hasKey(p));
+    // While it waits it holds the wait's words, which are not to be written over.
+    if (!key.hasAttribute('aria-busy')) {
+      if (key.firstChild.textContent !== words) key.firstChild.textContent = words;
+      MM.dom.q('.ico', key).toggleAttribute('hidden', !hasKey(p) && !hasKey(other(p)));
+    }
     $('pai-gets-name').textContent = 'What ' + NAMES[p] + ' gets';
   }
 
@@ -440,20 +444,41 @@
 
   function keyMenu(button) {
     var p = chosen();
-    if (!hasKey(p)) return askKey(p, false);
-    MM.parts.menu(button, [
+    var spare = other(p);
+    if (!hasKey(p) && !hasKey(spare)) return askKey(p, false);
+    var items = hasKey(p) ? [
       { value: 'new', label: 'Replace', icon: 'i-key', changes: true },
       { value: 'no', label: 'Remove', icon: 'i-trash', danger: true, changes: true },
-    ], null, function (what) {
+    ] : [{ value: 'new', label: 'Add key', icon: 'i-key', changes: true }];
+    if (hasKey(spare)) {
+      items.push({ value: 'test-other', label: 'Test the ' + NAMES[spare] + ' key', icon: 'i-check', changes: true },
+        { value: 'no-other', label: 'Remove the ' + NAMES[spare] + ' key', icon: 'i-trash', danger: true, changes: true });
+    }
+    MM.parts.menu(button, items, null, function (what) {
       if (what === 'new') return askKey(p, false);
-      removeKey(p);
+      if (what === 'test-other') return testSpare(button, spare);
+      removeKey(what === 'no' ? p : spare);
+    });
+  }
+
+  // The page shows nothing of the provider not in use, so its answer is told.
+  function testSpare(button, p) {
+    var done = MM.parts.wait(button, 'Testing…');
+    MM.panel.services.test(p, {}).then(function (answer) {
+      done();
+      if (answer.ok) data.refused[p] = false;
+      paintStatus();
+      var said = answer.ok ? 'The ' + NAMES[p] + ' key works.'
+        : answer.tone === 'refused' ? NAMES[p] + ' refused its key.' : NAMES[p] + ': ' + answer.message;
+      MM.parts.say(said, { error: !answer.ok });
     });
   }
 
   function removeKey(p) {
     MM.parts.confirm({
       title: 'Remove the ' + NAMES[p] + ' API key?',
-      text: 'New AI picks and AI search stop for everybody until a key is saved again.',
+      text: p === chosen() ? 'New AI picks and AI search stop for everybody until a key is saved again.'
+        : NAMES[p] + ' isn’t in use. Choosing it again will ask for a key.',
       ok: 'Remove',
       danger: true,
     }).then(function (yes) {
