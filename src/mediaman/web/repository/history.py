@@ -121,6 +121,9 @@ class Filters:
     title: str = ""
     since: datetime | None = None
     until: datetime | None = None
+    #: Leave out what mediaman did by itself, and the events whose action begins so.
+    people_only: bool = False
+    without: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -484,6 +487,10 @@ def _event_filters(where: _Where, viewer: Viewer, filters: Filters) -> None:
         # The copies chosen by hand are an admin's.
         hidden += ["copy_chosen", "copy_given_up"]
     where.add(f"al.action NOT IN ({','.join('?' * len(hidden))})", *hidden)
+    if filters.people_only:
+        where.add(f"NOT {_IS_SYSTEM}")
+    for start in filters.without:
+        where.add("substr(al.action, 1, ?) != ?", len(start), start)
     if filters.action == "security":
         where.add("al.action >= 'sec:' AND al.action < 'sec;'")
     elif filters.action in GROUPS:
@@ -859,7 +866,7 @@ def _seconds(value: object) -> float | None:
 def read_outcomes(conn: sqlite3.Connection, viewer: Viewer, filters: Filters) -> list[Outcome]:
     """The outcomes *filters* match, the newest first: mediaman's own doing for an admin, and
     anyone else's own."""
-    if filters.action not in ("", "downloads"):
+    if filters.action not in ("", "downloads") or filters.people_only:
         return []
     if filters.user:
         theirs = SYSTEM if viewer.is_admin else Who("account", viewer.username)

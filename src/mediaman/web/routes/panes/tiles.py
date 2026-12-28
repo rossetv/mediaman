@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import re
 import sqlite3
+from collections.abc import Iterator
 from datetime import datetime
 from typing import Any, cast
 
@@ -30,17 +31,20 @@ from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.engine.health_check import kept_json
 from mediaman.domain.engine.on_fire import SILENT_KEY
 from mediaman.domain.library.personal import HistoryScope, history
+from mediaman.domain.library.scanner.repository.audit import AuditRow
 from mediaman.domain.mail.choices import weekly_recipients
 from mediaman.domain.mail.provider import missing_settings, read_mail_settings
 from mediaman.domain.setup.progress import SOURCE_KEY
 from mediaman.domain.setup.state import read_state
 from mediaman.shared.settings_reader import get_string_setting
 from mediaman.shared.time import now_utc
+from mediaman.web.history_text import EVICTED_ACTIONS, EVICTION_DISK_ACTIONS
 from mediaman.web.repository import history as history_repo
 from mediaman.web.repository import tv as tv_repo
 from mediaman.web.repository.avatars import avatar_urls
+from mediaman.web.routes._history_view import shown_name
 from mediaman.web.routes.downloads_strip import sized_poster
-from mediaman.web.routes.history import _items
+from mediaman.web.routes.history import _avatars, _items
 from mediaman.web.routes.panes.setup import steps_left
 from mediaman.web.routes.settings.api import service_answers
 from mediaman.web.routes.watch.pages import engine_settings_shown
@@ -52,8 +56,14 @@ router = APIRouter()
 _FACES = 5
 _POSTERS = 3
 _POSTER_DRAWN = 92
-#: How far back the latest lines are looked for, past the routine ones.
+#: How many of people's events are read to fill the tile's lines.
 _EVENTS_READ = 40
+#: What a person does about a disk, said without its name: that is read from the folders.
+_OF_A_DISK = {
+    "eviction_allowed": "Daily limit raised",
+    "eviction_resumed": "Disk to be checked again",
+    "room_asked": "Titles to be removed",
+}
 #: What happens all day and tells nobody anything.
 _ROUTINE = (
     "sec:login.",
@@ -108,33 +118,50 @@ def _names(names: list[str]) -> str:
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
+def _said(
+    conn: sqlite3.Connection, viewer: history_repo.Viewer, entries: list[history_repo.Entry]
+) -> Iterator[tuple[str, str, str | None]]:
+    """What each of *entries* says, who did it and their picture, reading nothing but the database."""
+    of_disks = {
+        e.id: _OF_A_DISK.get(e.action, "Eviction")
+        for e in entries
+        if isinstance(e, AuditRow) and e.action in (*EVICTED_ACTIONS, *EVICTION_DISK_ACTIONS)
+    }
+    rest = [e for e in entries if not (isinstance(e, AuditRow) and e.id in of_disks)]
+    items = iter(_items(conn, viewer, rest))
+    whose, avatars = history_repo.whose(conn, entries), _avatars(conn, viewer)
+    for entry in entries:
+        if isinstance(entry, AuditRow) and entry.id in of_disks:
+            who = whose[entry.id]
+            yield of_disks[entry.id], shown_name(who), avatars.get(who.name)
+            continue
+        item = next(items)
+        line = item["line_title"]
+        said = str(line) if item["is_security"] else f"{item['action_label']} {line}"
+        by = cast("dict[str, str]", item["who"])
+        yield said, by["name"], cast("str | None", item["avatar"])
+
+
 def _events(conn: sqlite3.Connection, username: str, limit: int) -> list[dict[str, Any]]:
     """The latest things people did, those who did one thing together told in one line."""
     viewer = history_repo.viewer_for(conn, username)
     if viewer is None:
         return []
     scope: HistoryScope = "everyone" if viewer.is_admin else "own"
-    listing = history(conn, viewer, per_page=_EVENTS_READ, scope=scope)
+    told = history_repo.Filters(people_only=True, without=_ROUTINE)
+    listing = history(conn, viewer, per_page=_EVENTS_READ, scope=scope, filters=told)
     lines: list[dict[str, Any]] = []
-    for item in _items(conn, viewer, listing.entries):
-        who = cast("dict[str, str]", item["who"])
-        action = str(item["action"])
-        if who["kind"] == "system" or action.startswith(_ROUTINE):
-            continue
-        if item["is_security"]:
-            said = str(item["line_title"])
-        else:
-            said = f"{item['action_label']} {item['line_title']}"
+    for said, who, avatar in _said(conn, viewer, listing.entries):
         same = next((line for line in lines if line["line"] == said), None)
         if same is None:
             if len(lines) == limit:
                 break
             same = {"line": said, "names": [], "faces": []}
             lines.append(same)
-        if who["name"] not in same["names"]:
-            same["names"].append(who["name"])
+        if who not in same["names"]:
+            same["names"].append(who)
             if len(same["faces"]) < 2:
-                same["faces"].append(item["avatar"])
+                same["faces"].append(avatar)
     for line in lines:
         line["who"] = _names(sorted(line.pop("names"), key=str.casefold))
     return lines

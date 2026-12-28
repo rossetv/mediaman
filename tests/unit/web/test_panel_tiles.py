@@ -12,7 +12,7 @@ from mediaman.app import create_app
 from mediaman.domain.auth.password_hash import create_user
 from mediaman.domain.auth.session_store import create_session
 from mediaman.platform.db import set_connection
-from mediaman.shared.audit import security_event
+from mediaman.shared.audit import log_audit, security_event
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from tests.helpers.factories import insert_media_item, insert_settings
@@ -144,6 +144,25 @@ def test_activity_names_who_did_what_and_puts_those_who_did_one_thing_together(h
     html = home("amy")
     assert re.search(r"<b>amy and bob</b><small>Passkey added</small>", html)
     assert re.search(r"<b>bob</b><small>Passkey added</small>", home("bob"))
+
+
+def test_real_events_are_found_behind_any_number_of_routine_ones(home, conn) -> None:
+    for _ in range(30):
+        security_event(conn, event="login.success", actor="amy", ip="192.0.2.1")
+        log_audit(conn, "_scan", "scan_completed", "")
+    conn.commit()
+    assert re.search(r"<b>amy and bob</b><small>Passkey added</small>", home("amy"))
+
+
+def test_a_disk_event_on_the_tile_reads_no_library_folder(home, conn, monkeypatch) -> None:
+    def read(_conn):
+        raise AssertionError("a library folder was read")
+
+    monkeypatch.setattr("mediaman.web.routes.history.library_disks", read)
+    log_audit(conn, "disk:films", "evicted", "keep_free:films")
+    log_audit(conn, "disk:films", "eviction_allowed", "allowed:1000", actor="amy")
+    conn.commit()
+    assert re.search(r"<b>amy</b><small>Daily limit raised</small>", home("amy"))
 
 
 def test_the_setup_count_drops_as_steps_are_turned_away(home, conn) -> None:
