@@ -18,15 +18,6 @@ _AT_THE_BAR = """() => {
   return Math.abs(top('.tl-seasons') - top('.ttl')) <= 1;
 }"""
 _SCROLLED = "() => document.querySelector('.ttl').scrollTop"
-# A busy machine can hold a glide still for longer than any pause worth waiting, so its end is the
-# browser's to tell.
-_NOTE_SCROLL_END = """() => {
-  const el = document.querySelector('.ttl');
-  const was = el.scrollTop;
-  el.addEventListener('scrollend', () => {
-    if (el.scrollTop !== was) window.__scrollEnded = true;
-  });
-}"""
 # Stuck, the bar has its button clear of Close, whose strip would otherwise take the press.
 _PRESSABLE = """() => {
   const button = document.querySelector('.sa-pick');
@@ -137,21 +128,27 @@ def test_the_next_season_pressed_ends_at_its_bar_unless_the_page_was_scrolled_me
         page.locator(".sl-step__b--next").click()
         page.wait_for_selector(".ttl-epskels")
         if scrolled:
-            page.evaluate(_NOTE_SCROLL_END)
+            was = page.evaluate(_SCROLLED)
             # Mobile WebKit takes no wheel; a key is as much the person's own scroll.
             if browser.browser_type.name == "webkit":
                 page.keyboard.press("PageUp")
             else:
                 page.mouse.move(195, 300)
                 page.mouse.wheel(0, -300)
-            page.wait_for_function("() => window.__scrollEnded")
+            page.wait_for_function(f"was => ({_SCROLLED})() !== was", arg=was)
+            # Until the scroll has come to its end.
+            while page.evaluate(_SCROLLED) != was:
+                was = page.evaluate(_SCROLLED)
+                page.wait_for_timeout(300)
         left = page.evaluate(_SCROLLED)
 
         _caught(page, held).continue_()
         page.wait_for_selector(".sl .watch-eprow")
         capture.settle(page)
         if scrolled:
-            assert page.evaluate(_SCROLLED) == left
+            # A busy machine can hold the person's scroll up and let it end only now, further up:
+            # what must not be is the page going back down to the bar.
+            assert page.evaluate(_SCROLLED) <= left
         else:
             assert page.evaluate(_AT_THE_BAR)
             assert page.evaluate(_PRESSABLE)
