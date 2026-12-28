@@ -18,6 +18,22 @@ _AT_THE_BAR = """() => {
   return Math.abs(top('.tl-seasons') - top('.ttl')) <= 1;
 }"""
 _SCROLLED = "() => document.querySelector('.ttl').scrollTop"
+# Stuck, the bar has its button clear of Close, whose strip would otherwise take the press.
+_PRESSABLE = """() => {
+  const button = document.querySelector('.sa-pick');
+  const box = button.getBoundingClientRect();
+  return button.contains(
+    document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+}"""
+
+
+def _caught(page: Any, held: list[Any]) -> Any:
+    """The request for the season, once the page has sent it."""
+    for _ in range(100):
+        if held:
+            return held[0]
+        page.wait_for_timeout(50)
+    raise AssertionError("the season was never asked for")
 
 
 @pytest.mark.parametrize("by", ["link", "reload"])
@@ -68,7 +84,7 @@ def test_a_season_not_yet_read_is_chosen_with_the_bar_left_at_the_top(
 
         page.wait_for_function(_AT_THE_BAR)
 
-        held[0].continue_()
+        _caught(page, held).continue_()
         page.wait_for_selector(".sl .watch-eprow")
         capture.settle(page)
         assert page.evaluate(_AT_THE_BAR)
@@ -84,9 +100,14 @@ _NO_GLIDE = """(() => {
 })()"""
 
 
+@pytest.mark.parametrize("size", [(390, 844), (844, 390)], ids=["upright", "landscape"])
 @pytest.mark.parametrize("scrolled", [False, True], ids=["left-alone", "scrolled-meanwhile"])
 def test_the_next_season_pressed_ends_at_its_bar_unless_the_page_was_scrolled_meanwhile(
-    browser: Any, watch_app: WatchApp, watch_state: WatchApp, scrolled: bool
+    browser: Any,
+    watch_app: WatchApp,
+    watch_state: WatchApp,
+    scrolled: bool,
+    size: tuple[int, int],
 ) -> None:
     found = watch_app.get_json(f"/api/watch/search?q={quote('Harbour Watch')}", who="amy")
     ref = next(i["ref"] for i in found["items"] if i["title"] == "Harbour Watch")
@@ -96,6 +117,7 @@ def test_the_next_season_pressed_ends_at_its_bar_unless_the_page_was_scrolled_me
     page = context.new_page()
     held: list[Any] = []
     try:
+        page.set_viewport_size({"width": size[0], "height": size[1]})
         page.add_init_script(_NO_GLIDE)
         page.goto(f"{watch_app.url}/")
         page.evaluate("ref => window.MMWatch.detail.open(ref)", ref)
@@ -111,18 +133,22 @@ def test_the_next_season_pressed_ends_at_its_bar_unless_the_page_was_scrolled_me
             if browser.browser_type.name == "webkit":
                 page.keyboard.press("PageUp")
             else:
-                page.mouse.move(195, 500)
+                page.mouse.move(195, 300)
                 page.mouse.wheel(0, -300)
             page.wait_for_function(f"was => ({_SCROLLED})() !== was", arg=was)
-            page.wait_for_timeout(300)
+            # Until the scroll has come to its end.
+            while page.evaluate(_SCROLLED) != was:
+                was = page.evaluate(_SCROLLED)
+                page.wait_for_timeout(300)
         left = page.evaluate(_SCROLLED)
 
-        held[0].continue_()
+        _caught(page, held).continue_()
         page.wait_for_selector(".sl .watch-eprow")
         capture.settle(page)
         if scrolled:
             assert page.evaluate(_SCROLLED) == left
         else:
             assert page.evaluate(_AT_THE_BAR)
+            assert page.evaluate(_PRESSABLE)
     finally:
         capture.close(page)

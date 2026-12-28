@@ -601,7 +601,8 @@
     var scroller = host && host.closest('.ttl');
     var bar = host && host.querySelector('.sa-bar');
     if (!scroller || !bar) return;
-    bar.classList.toggle('is-stuck', bar.getBoundingClientRect().top <= scroller.getBoundingClientRect().top + 0.5);
+    // WebKit scrolls to whole pixels only, so at rest the bar may stand up to one short.
+    bar.classList.toggle('is-stuck', bar.getBoundingClientRect().top <= scroller.getBoundingClientRect().top + 1);
   }
 
   function watchScroll() {
