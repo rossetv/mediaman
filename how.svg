@@ -1,0 +1,210 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="818" viewBox="0 0 830 818" role="img" aria-label="How the parts work together. A person searches, opens home or a show; each page asks its part of the server, which reads the library. Only an admin who was told of a keep can delete a kept title; its keep then ends and History says so. A viewer is refused, and the automatic clean-up passes kept titles by."><style>:root{--page:#ffffff;--edge:#d1d9e0;--ink:#1f2328;--quiet:#59636e;--line:#6e7781;--shade:#1f23280f;--grey-tint:#f6f8fa;--grey-edge:#d1d9e0;--grey-ink:#59636e;--grey-solid:#6e7781;--blue-tint:#ddf4ff;--blue-edge:#a5d8ff;--blue-ink:#0969da;--blue-solid:#0969da;--orange-tint:#fff1e5;--orange-edge:#ffcfa3;--orange-ink:#bc4c00;--orange-solid:#d4622a;--purple-tint:#fbefff;--purple-edge:#e2c5ff;--purple-ink:#8250df;--purple-solid:#8250df;--green-tint:#e6fbeb;--green-edge:#9fe3b0;--green-ink:#1a7f37;--green-solid:#1f883d;--yellow-tint:#fff8d6;--yellow-edge:#ecd47e;--yellow-ink:#7d4e00;--yellow-solid:#bf8700;--pink-tint:#ffeff7;--pink-edge:#ffadda;--pink-ink:#a8388c;--pink-solid:#bf3989;--teal-tint:#d9f5f1;--teal-edge:#8bd6cc;--teal-ink:#0b6660;--teal-solid:#0d857c;--red-tint:#ffebe9;--red-edge:#ffc1bc;--red-ink:#cf222e;--red-solid:#cf222e}@media (prefers-color-scheme:dark){:root{--page:#0d1117;--edge:#3d444d;--ink:#f0f6fc;--quiet:#9198a1;--line:#7d8590;--shade:#00000000;--grey-tint:#151b23;--grey-edge:#3d444d;--grey-ink:#9198a1;--grey-solid:#656c76;--blue-tint:#121d2f;--blue-edge:#25487a;--blue-ink:#79c0ff;--blue-solid:#1f6feb;--orange-tint:#241810;--orange-edge:#70401d;--orange-ink:#ffa657;--orange-solid:#bd561d;--purple-tint:#1d1530;--purple-edge:#4b3480;--purple-ink:#d2a8ff;--purple-solid:#8957e5;--green-tint:#11231a;--green-edge:#245c35;--green-ink:#56d364;--green-solid:#238636;--yellow-tint:#211b0c;--yellow-edge:#5f4a14;--yellow-ink:#e3b341;--yellow-solid:#9e6a03;--pink-tint:#2a1322;--pink-edge:#6e2d53;--pink-ink:#f778ba;--pink-solid:#bf4b8a;--teal-tint:#0b2321;--teal-edge:#1d5a54;--teal-ink:#5fd6c9;--teal-solid:#127a71;--red-tint:#2a1517;--red-edge:#6e2b2e;--red-ink:#f85149;--red-solid:#da3633}}
+.f-title{font:700 22px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-sub{font:500 14px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-head{font:650 15px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-bold{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-text{font:400 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-small{font:400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-label{font:600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-code{font:600 13px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}.f-file{font:500 12px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}
+.c-ink{fill:var(--ink)}.c-quiet{fill:var(--quiet)}.c-white{fill:#fff}.s-ink{stroke:var(--ink)}.s-quiet{stroke:var(--quiet)}.s-white{stroke:#fff}.page,.card{fill:var(--page);stroke:var(--edge)}.shade{fill:var(--shade)}.on-page{fill:var(--page)}
+.tint-grey{fill:var(--grey-tint);stroke:var(--grey-edge)}.c-grey{fill:var(--grey-ink)}.s-grey{stroke:var(--grey-ink)}.solid-grey{fill:var(--grey-solid)}.l-grey{stroke:var(--grey-solid)}.tint-blue{fill:var(--blue-tint);stroke:var(--blue-edge)}.c-blue{fill:var(--blue-ink)}.s-blue{stroke:var(--blue-ink)}.solid-blue{fill:var(--blue-solid)}.l-blue{stroke:var(--blue-solid)}.tint-orange{fill:var(--orange-tint);stroke:var(--orange-edge)}.c-orange{fill:var(--orange-ink)}.s-orange{stroke:var(--orange-ink)}.solid-orange{fill:var(--orange-solid)}.l-orange{stroke:var(--orange-solid)}.tint-purple{fill:var(--purple-tint);stroke:var(--purple-edge)}.c-purple{fill:var(--purple-ink)}.s-purple{stroke:var(--purple-ink)}.solid-purple{fill:var(--purple-solid)}.l-purple{stroke:var(--purple-solid)}.tint-green{fill:var(--green-tint);stroke:var(--green-edge)}.c-green{fill:var(--green-ink)}.s-green{stroke:var(--green-ink)}.solid-green{fill:var(--green-solid)}.l-green{stroke:var(--green-solid)}.tint-yellow{fill:var(--yellow-tint);stroke:var(--yellow-edge)}.c-yellow{fill:var(--yellow-ink)}.s-yellow{stroke:var(--yellow-ink)}.solid-yellow{fill:var(--yellow-solid)}.l-yellow{stroke:var(--yellow-solid)}.tint-pink{fill:var(--pink-tint);stroke:var(--pink-edge)}.c-pink{fill:var(--pink-ink)}.s-pink{stroke:var(--pink-ink)}.solid-pink{fill:var(--pink-solid)}.l-pink{stroke:var(--pink-solid)}.tint-teal{fill:var(--teal-tint);stroke:var(--teal-edge)}.c-teal{fill:var(--teal-ink)}.s-teal{stroke:var(--teal-ink)}.solid-teal{fill:var(--teal-solid)}.l-teal{stroke:var(--teal-solid)}.tint-red{fill:var(--red-tint);stroke:var(--red-edge)}.c-red{fill:var(--red-ink)}.s-red{stroke:var(--red-ink)}.solid-red{fill:var(--red-solid)}.l-red{stroke:var(--red-solid)}
+.marked{stroke:var(--blue-solid);stroke-width:1.5}.icon{fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.line{fill:none;stroke:var(--line);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.dash{stroke-dasharray:5 4}.hot{fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}.ring{fill:none;stroke-width:2.2}.halo{opacity:.2}.play{opacity:0;animation:7.7s linear infinite}
+@keyframes k0{0%,6.5%{opacity:0;stroke-dashoffset:52}6.76%{opacity:1;stroke-dashoffset:52}9.36%,13.26%{opacity:1;stroke-dashoffset:0}17.17%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k1{0%,6.5%{transform:translate(147px,150px);opacity:0}6.89%{transform:translate(147px,150px);opacity:1}9.36%{transform:translate(147px,202px);opacity:1}11.96%,100%{transform:translate(147px,202px);opacity:0}}@keyframes k2{0%,9.36%{opacity:0}11.96%,13.91%{opacity:1}16.51%,100%{opacity:0}}@keyframes k3{0%,12.61%{opacity:0;stroke-dashoffset:80}12.87%{opacity:1;stroke-dashoffset:80}15.47%,19.38%{opacity:1;stroke-dashoffset:0}23.28%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k4{0%,12.61%{transform:translate(50px,324px);opacity:0}13%{transform:translate(50px,324px);opacity:1}15.47%{transform:translate(50px,404px);opacity:1}18.08%,100%{transform:translate(50px,404px);opacity:0}}@keyframes k5{0%,15.47%{opacity:0}18.08%,20.03%{opacity:1}22.63%,100%{opacity:0}}@keyframes k6{0%,18.73%{opacity:0;stroke-dashoffset:80}18.99%{opacity:1;stroke-dashoffset:80}21.59%,25.49%{opacity:1;stroke-dashoffset:0}29.39%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k7{0%,18.73%{transform:translate(158px,404px);opacity:0}19.12%{transform:translate(158px,404px);opacity:1}21.59%{transform:translate(158px,324px);opacity:1}24.19%,100%{transform:translate(158px,324px);opacity:0}}@keyframes k8{0%,26.79%{opacity:0;stroke-dashoffset:52}27.05%{opacity:1;stroke-dashoffset:52}29.65%,33.55%{opacity:1;stroke-dashoffset:0}37.45%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k9{0%,26.79%{transform:translate(415px,150px);opacity:0}27.18%{transform:translate(415px,150px);opacity:1}29.65%{transform:translate(415px,202px);opacity:1}32.25%,100%{transform:translate(415px,202px);opacity:0}}@keyframes k10{0%,29.65%{opacity:0;stroke-dashoffset:80}29.91%{opacity:1;stroke-dashoffset:80}32.51%,36.41%{opacity:1;stroke-dashoffset:0}40.31%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k11{0%,29.65%{transform:translate(318px,324px);opacity:0}30.04%{transform:translate(318px,324px);opacity:1}32.51%{transform:translate(318px,404px);opacity:1}35.11%,100%{transform:translate(318px,404px);opacity:0}}@keyframes k12{0%,32.51%{opacity:0}35.11%,37.06%{opacity:1}39.66%,100%{opacity:0}}@keyframes k13{0%,35.76%{opacity:0;stroke-dashoffset:80}36.02%{opacity:1;stroke-dashoffset:80}38.62%,42.52%{opacity:1;stroke-dashoffset:0}46.42%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k14{0%,35.76%{transform:translate(426px,404px);opacity:0}36.15%{transform:translate(426px,404px);opacity:1}38.62%{transform:translate(426px,324px);opacity:1}41.22%,100%{transform:translate(426px,324px);opacity:0}}@keyframes k15{0%,38.62%{opacity:0}41.22%,43.17%{opacity:1}45.77%,100%{opacity:0}}@keyframes k16{0%,47.07%{opacity:0;stroke-dashoffset:52}47.33%{opacity:1;stroke-dashoffset:52}49.93%,53.84%{opacity:1;stroke-dashoffset:0}57.74%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k17{0%,47.07%{transform:translate(683px,150px);opacity:0}47.46%{transform:translate(683px,150px);opacity:1}49.93%{transform:translate(683px,202px);opacity:1}52.54%,100%{transform:translate(683px,202px);opacity:0}}@keyframes k18{0%,49.93%{opacity:0}52.54%,54.49%{opacity:1}57.09%,100%{opacity:0}}@keyframes k19{0%,53.19%{opacity:0;stroke-dashoffset:80}53.45%{opacity:1;stroke-dashoffset:80}56.05%,59.95%{opacity:1;stroke-dashoffset:0}63.85%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k20{0%,53.19%{transform:translate(586px,324px);opacity:0}53.58%{transform:translate(586px,324px);opacity:1}56.05%{transform:translate(586px,404px);opacity:1}58.65%,100%{transform:translate(586px,404px);opacity:0}}@keyframes k21{0%,56.05%{opacity:0}58.65%,60.6%{opacity:1}63.2%,100%{opacity:0}}@keyframes k22{0%,59.3%{opacity:0;stroke-dashoffset:60}59.56%{opacity:1;stroke-dashoffset:60}62.16%,66.06%{opacity:1;stroke-dashoffset:0}69.96%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k23{0%,59.3%{transform:translate(683px,526px);opacity:0}59.69%{transform:translate(683px,526px);opacity:1}62.16%{transform:translate(683px,586px);opacity:1}64.76%,100%{transform:translate(683px,586px);opacity:0}}@keyframes k24{0%,62.16%{opacity:0}64.76%,66.71%{opacity:1}69.31%,100%{opacity:0}}@keyframes k25{0%,70.61%{opacity:0;stroke-dashoffset:80}70.87%{opacity:1;stroke-dashoffset:80}73.47%,77.37%{opacity:1;stroke-dashoffset:0}81.27%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k26{0%,70.61%{transform:translate(586px,324px);opacity:0}71%{transform:translate(586px,324px);opacity:1}73.47%{transform:translate(586px,404px);opacity:1}76.07%,100%{transform:translate(586px,404px);opacity:0}}@keyframes k27{0%,73.47%{opacity:0}76.07%,78.02%{opacity:1}80.62%,100%{opacity:0}}@keyframes k28{0%,76.72%{opacity:0;stroke-dashoffset:80}76.98%{opacity:1;stroke-dashoffset:80}79.58%,83.49%{opacity:1;stroke-dashoffset:0}87.39%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k29{0%,76.72%{transform:translate(694px,404px);opacity:0}77.11%{transform:translate(694px,404px);opacity:1}79.58%{transform:translate(694px,324px);opacity:1}82.18%,100%{transform:translate(694px,324px);opacity:0}}@keyframes k30{0%,79.58%{opacity:0}82.18%,84.14%{opacity:1}86.74%,100%{opacity:0}}@keyframes k31{0%,82.83%{opacity:0;stroke-dashoffset:56}83.09%{opacity:1;stroke-dashoffset:56}85.7%,89.6%{opacity:1;stroke-dashoffset:0}93.5%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k32{0%,82.83%{transform:translate(415px,696px);opacity:0}83.22%{transform:translate(415px,696px);opacity:1}85.7%{transform:translate(415px,640px);opacity:1}88.3%,100%{transform:translate(415px,640px);opacity:0}}@keyframes k33{0%,6.5%{opacity:0}9.1%,22.89%{opacity:1}25.49%,100%{opacity:0}}@keyframes k34{0%,26.79%{opacity:0}29.39%,43.17%{opacity:1}45.77%,100%{opacity:0}}@keyframes k35{0%,47.07%{opacity:0}49.67%,66.71%{opacity:1}69.31%,100%{opacity:0}}@keyframes k36{0%,70.61%{opacity:0}73.21%,87%{opacity:1}89.6%,100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.play{animation:none}}</style>
+<rect x=".5" y=".5" width="829" height="817" rx="14" class="page"/>
+<text x="24" y="40" textLength="456" class="f-title c-ink">How search, home, seasons and Delete work</text>
+<text x="24" y="63" textLength="508.2" class="f-sub c-quiet">Blue is this change: filled is new, outlined is changed. Grey was there already.</text>
+<circle cx="29" cy="85.8" r="4" class="solid-blue"/>
+<g class="play" style="animation-name:k33">
+<circle cx="29" cy="85.8" r="7.5" class="ring l-blue"/>
+</g>
+<text x="43" y="90" textLength="145.9" class="f-label c-blue">Search: best match first.</text>
+<circle cx="219.9" cy="85.8" r="4" class="solid-blue"/>
+<g class="play" style="animation-name:k34">
+<circle cx="219.9" cy="85.8" r="7.5" class="ring l-blue"/>
+</g>
+<text x="233.9" y="90" textLength="121.9" class="f-label c-blue">Home: no title twice.</text>
+<circle cx="386.8" cy="85.8" r="4" class="solid-blue"/>
+<g class="play" style="animation-name:k35">
+<circle cx="386.8" cy="85.8" r="7.5" class="ring l-blue"/>
+</g>
+<text x="400.8" y="90" textLength="172.8" class="f-label c-blue">Admin deletes a kept season.</text>
+<circle cx="29" cy="105.8" r="4" class="solid-grey"/>
+<g class="play" style="animation-name:k36">
+<circle cx="29" cy="105.8" r="7.5" class="ring l-grey"/>
+</g>
+<text x="43" y="110" textLength="213.9" class="f-label c-grey">Viewer refused; clean-up passes by.</text>
+<g transform="translate(0 48)">
+<rect x="24" y="97.5" width="782" height="54" rx="10" class="shade"/>
+<rect x="24" y="96" width="782" height="54" rx="10" class="card"/>
+<rect x="36" y="108" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(41.4 113.4) scale(0.8)" class="icon s-white"><circle cx="12" cy="7.8" r="4"/><path d="M4.4 20.4a7.6 7.6 0 0 1 15.2 0"/></g>
+<text x="76" y="119.3" textLength="44" class="f-bold c-ink">Person</text>
+<text x="76" y="135.8" textLength="432.7" class="f-small c-quiet">Types a search, opens home, opens a show. An admin can also press Delete.</text>
+<rect x="24" y="203.5" width="246" height="122" rx="10" class="shade"/>
+<rect x="24" y="202" width="246" height="122" rx="10" class="card marked"/>
+<rect x="36" y="248" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(41.4 253.4) scale(0.8)" class="icon s-white"><circle cx="10.6" cy="10.6" r="6.4"/><path d="M15.4 15.4l5 5"/></g>
+<text x="76" y="226.3" textLength="78.9" class="f-bold c-ink">Search page</text>
+<text x="76" y="242.8" textLength="142.7" class="f-small c-quiet">Puts the best match first,</text>
+<text x="76" y="259.3" textLength="154.4" class="f-small c-quiet">then two groups: yours and</text>
+<text x="76" y="275.8" textLength="142" class="f-small c-quiet">the rest. Checks the best</text>
+<text x="76" y="292.3" textLength="161.7" class="f-small c-quiet">match on each search, so its</text>
+<text x="76" y="308.8" textLength="109" class="f-small c-quiet">button is never old.</text>
+<rect x="292" y="203.5" width="246" height="122" rx="10" class="shade"/>
+<rect x="292" y="202" width="246" height="122" rx="10" class="card marked"/>
+<rect x="304" y="248" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(309.4 253.4) scale(0.8)" class="icon s-white"><rect x="3.6" y="3.6" width="7" height="7" rx="1.6"/><rect x="13.4" y="3.6" width="7" height="7" rx="1.6"/><rect x="3.6" y="13.4" width="7" height="7" rx="1.6"/><rect x="13.4" y="13.4" width="7" height="7" rx="1.6"/></g>
+<text x="344" y="234.5" textLength="71.9" class="f-bold c-ink">Home page</text>
+<text x="344" y="251" textLength="157" class="f-small c-quiet">Draws the rows. Watch next</text>
+<text x="344" y="267.5" textLength="122.1" class="f-small c-quiet">narrows to the choice</text>
+<text x="344" y="284" textLength="138.8" class="f-small c-quiet">pressed, such as Movies</text>
+<text x="344" y="300.5" textLength="68.2" class="f-small c-quiet">or Trending.</text>
+<rect x="560" y="203.5" width="246" height="122" rx="10" class="shade"/>
+<rect x="560" y="202" width="246" height="122" rx="10" class="tint-blue marked"/>
+<rect x="572" y="248" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(577.4 253.4) scale(0.8)" class="icon s-white"><path d="M9.6 6.2H20M9.6 12H20M9.6 17.8H20M4 6.2l1.2 1.2L7.4 5M4 12l1.2 1.2 2.2-2.4M4 17.8L5.2 19l2.2-2.4"/></g>
+<text x="612" y="234.5" textLength="69" class="f-bold c-ink">Season list</text>
+<text x="612" y="251" textLength="132.7" class="f-small c-quiet">Shows one season, and</text>
+<text x="612" y="267.5" textLength="154.8" class="f-small c-quiet">leads to any other. Before a</text>
+<text x="612" y="284" textLength="152" class="f-small c-quiet">delete, the question says if</text>
+<text x="612" y="300.5" textLength="106.1" class="f-small c-quiet">the season is kept.</text>
+<rect x="24" y="405.5" width="246" height="122" rx="10" class="shade"/>
+<rect x="24" y="404" width="246" height="122" rx="10" class="card marked"/>
+<rect x="36" y="450" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(41.4 455.4) scale(0.8)" class="icon s-white"><path d="M4.6 18a8.8 8.8 0 1 1 14.8 0M12 14l4-5"/><circle cx="12" cy="14" r="1.4"/></g>
+<text x="76" y="444.8" textLength="91.9" class="f-bold c-ink">Server: search</text>
+<text x="76" y="461.3" textLength="150.3" class="f-small c-quiet">Finds the titles, counts the</text>
+<text x="76" y="477.8" textLength="147.5" class="f-small c-quiet">movies and the TV shows,</text>
+<text x="76" y="494.3" textLength="141.7" class="f-small c-quiet">and sends further pages.</text>
+<rect x="292" y="405.5" width="246" height="122" rx="10" class="shade"/>
+<rect x="292" y="404" width="246" height="122" rx="10" class="tint-blue marked"/>
+<rect x="304" y="450" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(309.4 455.4) scale(0.8)" class="icon s-white"><rect x="3.4" y="4.6" width="17.2" height="14.8" rx="2.2"/><circle cx="8.8" cy="9.6" r="1.6"/><path d="M4 17.4l4.8-4.2 3.2 2.8 3.8-4 4.6 4.6"/></g>
+<text x="344" y="444.8" textLength="128.6" class="f-bold c-ink">Server: home’s rows</text>
+<text x="344" y="461.3" textLength="150.7" class="f-small c-quiet">Fills the rows from the top.</text>
+<text x="344" y="477.8" textLength="153.1" class="f-small c-quiet">Each leaves out what a row</text>
+<text x="344" y="494.3" textLength="132" class="f-small c-quiet">above it already shows.</text>
+<rect x="560" y="405.5" width="246" height="122" rx="10" class="shade"/>
+<rect x="560" y="404" width="246" height="122" rx="10" class="card marked"/>
+<rect x="572" y="450" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(577.4 455.4) scale(0.8)" class="icon s-white"><path d="M12 3l7.6 2.8v5.6c0 4.5-3.1 7.8-7.6 9.6-4.5-1.8-7.6-5.1-7.6-9.6V5.8zM8.6 12l2.5 2.5 4.4-4.7"/></g>
+<text x="612" y="436.5" textLength="88.8" class="f-bold c-ink">Server: delete</text>
+<text x="612" y="453" textLength="157.1" class="f-small c-quiet">Only for admins. A kept title</text>
+<text x="612" y="469.5" textLength="163.8" class="f-small c-quiet">goes only if they were told of</text>
+<text x="612" y="486" textLength="147.1" class="f-small c-quiet">its keep, which then ends.</text>
+<text x="612" y="502.5" textLength="89.5" class="f-small c-quiet">History says so.</text>
+<rect x="24" y="587.5" width="782" height="54" rx="10" class="shade"/>
+<rect x="24" y="586" width="782" height="54" rx="10" class="card"/>
+<rect x="36" y="598" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(41.4 603.4) scale(0.8)" class="icon s-white"><ellipse cx="12" cy="6.4" rx="7.6" ry="2.9"/><path d="M4.4 6.4v11.2c0 1.6 3.4 2.9 7.6 2.9s7.6-1.3 7.6-2.9V6.4M4.4 12c0 1.6 3.4 2.9 7.6 2.9s7.6-1.3 7.6-2.9"/></g>
+<text x="76" y="609.3" textLength="101.8" class="f-bold c-ink">Library and Plex</text>
+<text x="76" y="625.8" textLength="397.3" class="f-small c-quiet">The titles, their files, what is kept, and what each person has watched.</text>
+<rect x="24" y="697.5" width="782" height="54" rx="10" class="shade"/>
+<rect x="24" y="696" width="782" height="54" rx="10" class="card"/>
+<rect x="36" y="708" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(41.4 713.4) scale(0.8)" class="icon s-white"><circle cx="12" cy="12" r="8.6"/><path d="M12 7v5.2l3.4 2"/></g>
+<text x="76" y="719.3" textLength="124.3" class="f-bold c-ink">Automatic clean-up</text>
+<text x="76" y="735.8" textLength="362" class="f-small c-quiet">Deletes old titles to make room, and never touches what is kept.</text>
+<path d="M147 150L147 202" class="line"/>
+<path d="M143.4 197.2L147 202L150.6 197.2" class="line"/>
+<text x="159" y="176" textLength="109.3" class="f-small c-quiet">words to search for</text>
+<path d="M415 150L415 202" class="line"/>
+<path d="M411.4 197.2L415 202L418.6 197.2" class="line"/>
+<text x="427" y="176" textLength="69.4" class="f-small c-quiet">opens home</text>
+<path d="M683 150L683 202" class="line"/>
+<path d="M679.4 197.2L683 202L686.6 197.2" class="line"/>
+<text x="695" y="176" textLength="108.7" class="f-small c-quiet">a season, or Delete</text>
+<path d="M50 324L50 404" class="line"/>
+<path d="M46.4 399.2L50 404L53.6 399.2" class="line"/>
+<path d="M158 404L158 324" class="line"/>
+<path d="M154.4 328.8L158 324L161.6 328.8" class="line"/>
+<text x="60" y="368" textLength="55.8" class="f-small c-quiet">the words</text>
+<text x="168" y="360" textLength="52.2" class="f-small c-quiet">titles and</text>
+<text x="168" y="376" textLength="38.3" class="f-small c-quiet">counts</text>
+<path d="M318 324L318 404" class="line"/>
+<path d="M314.4 399.2L318 404L321.6 399.2" class="line"/>
+<path d="M426 404L426 324" class="line"/>
+<path d="M422.4 328.8L426 324L429.6 328.8" class="line"/>
+<text x="328" y="368" textLength="69.4" class="f-small c-quiet">home opens</text>
+<text x="436" y="360" textLength="47.7" class="f-small c-quiet">rows, no</text>
+<text x="436" y="376" textLength="55.1" class="f-small c-quiet">title twice</text>
+<path d="M586 324L586 404" class="line"/>
+<path d="M582.4 399.2L586 404L589.6 399.2" class="line"/>
+<path d="M694 404L694 324" class="line"/>
+<path d="M690.4 328.8L694 324L697.6 328.8" class="line"/>
+<text x="596" y="360" textLength="77.7" class="f-small c-quiet">a yes, naming</text>
+<text x="596" y="376" textLength="48.9" class="f-small c-quiet">the keep</text>
+<text x="704" y="360" textLength="46.2" class="f-small c-quiet">deleted,</text>
+<text x="704" y="376" textLength="58.1" class="f-small c-quiet">or refused</text>
+<path d="M147 586L147 526" class="line"/>
+<path d="M143.4 530.8L147 526L150.6 530.8" class="line"/>
+<text x="159" y="560" textLength="92.1" class="f-small c-quiet">titles that match</text>
+<path d="M415 586L415 526" class="line"/>
+<path d="M411.4 530.8L415 526L418.6 530.8" class="line"/>
+<text x="427" y="560" textLength="138.9" class="f-small c-quiet">titles, what was watched</text>
+<path d="M683 526L683 586" class="line"/>
+<path d="M679.4 581.2L683 586L686.6 581.2" class="line"/>
+<text x="695" y="560" textLength="106.2" class="f-small c-quiet">files go, keep ends</text>
+<path d="M415 696L415 640" class="line"/>
+<path d="M411.4 644.8L415 640L418.6 644.8" class="line"/>
+<text x="427" y="672" textLength="217.4" class="f-small c-quiet">takes old titles, passes by what is kept</text>
+<path d="M147 150L147 202" stroke-dasharray="52" class="play hot l-grey" style="animation-name:k0"/>
+<g class="play" style="animation-name:k1"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k2">
+<rect x="23" y="201" width="248" height="124" rx="11" class="ring l-blue"/>
+</g>
+<path d="M50 324L50 404" stroke-dasharray="80" class="play hot l-blue" style="animation-name:k3"/>
+<g class="play" style="animation-name:k4"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k5">
+<rect x="23" y="403" width="248" height="124" rx="11" class="ring l-blue"/>
+</g>
+<path d="M158 404L158 324" stroke-dasharray="80" class="play hot l-blue" style="animation-name:k6"/>
+<g class="play" style="animation-name:k7"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<path d="M415 150L415 202" stroke-dasharray="52" class="play hot l-grey" style="animation-name:k8"/>
+<g class="play" style="animation-name:k9"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<path d="M318 324L318 404" stroke-dasharray="80" class="play hot l-blue" style="animation-name:k10"/>
+<g class="play" style="animation-name:k11"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k12">
+<rect x="291" y="403" width="248" height="124" rx="11" class="ring l-blue"/>
+</g>
+<path d="M426 404L426 324" stroke-dasharray="80" class="play hot l-blue" style="animation-name:k13"/>
+<g class="play" style="animation-name:k14"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k15">
+<rect x="291" y="201" width="248" height="124" rx="11" class="ring l-blue"/>
+</g>
+<path d="M683 150L683 202" stroke-dasharray="52" class="play hot l-grey" style="animation-name:k16"/>
+<g class="play" style="animation-name:k17"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k18">
+<rect x="559" y="201" width="248" height="124" rx="11" class="ring l-blue"/>
+</g>
+<path d="M586 324L586 404" stroke-dasharray="80" class="play hot l-blue" style="animation-name:k19"/>
+<g class="play" style="animation-name:k20"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k21">
+<rect x="559" y="403" width="248" height="124" rx="11" class="ring l-blue"/>
+</g>
+<path d="M683 526L683 586" stroke-dasharray="60" class="play hot l-blue" style="animation-name:k22"/>
+<g class="play" style="animation-name:k23"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k24">
+<rect x="23" y="585" width="784" height="56" rx="11" class="ring l-grey"/>
+</g>
+<path d="M586 324L586 404" stroke-dasharray="80" class="play hot l-grey" style="animation-name:k25"/>
+<g class="play" style="animation-name:k26"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k27">
+<rect x="559" y="403" width="248" height="124" rx="11" class="ring l-grey"/>
+</g>
+<path d="M694 404L694 324" stroke-dasharray="80" class="play hot l-grey" style="animation-name:k28"/>
+<g class="play" style="animation-name:k29"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k30">
+<rect x="23" y="695" width="784" height="56" rx="11" class="ring l-grey"/>
+</g>
+<path d="M415 696L415 640" stroke-dasharray="56" class="play hot l-grey" style="animation-name:k31"/>
+<g class="play" style="animation-name:k32"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<rect x="178.9" y="191" width="77.1" height="22" rx="11" class="on-page"/>
+<text x="188.9" y="206.2" textLength="51" class="f-label c-blue">changed</text>
+<rect x="446.9" y="191" width="77.1" height="22" rx="11" class="on-page"/>
+<text x="456.9" y="206.2" textLength="51" class="f-label c-blue">changed</text>
+<rect x="744.9" y="191" width="47.1" height="22" rx="11" class="on-page"/>
+<text x="754.9" y="206.2" textLength="24.2" class="f-label c-blue">new</text>
+<rect x="178.9" y="393" width="77.1" height="22" rx="11" class="on-page"/>
+<text x="188.9" y="408.2" textLength="51" class="f-label c-blue">changed</text>
+<rect x="476.9" y="393" width="47.1" height="22" rx="11" class="on-page"/>
+<text x="486.9" y="408.2" textLength="24.2" class="f-label c-blue">new</text>
+<rect x="714.9" y="393" width="77.1" height="22" rx="11" class="on-page"/>
+<text x="724.9" y="408.2" textLength="51" class="f-label c-blue">changed</text>
+</g>
+</svg>
