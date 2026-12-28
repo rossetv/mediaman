@@ -2359,15 +2359,6 @@ def test_a_best_match_that_is_downloading_is_not_also_said_to_be_missing() -> No
     assert _run("onlyMatchComing") == {"panel": "tmdb-movie-9", "saysNone": False}
 
 
-def test_the_best_match_s_percent_moves_with_the_downloads_poll_one_read_at_a_time() -> None:
-    assert _run("bestMatchPercent") == {
-        "same": 0,
-        "inFlight": 1,
-        "read": ["Downloading 50%", True],
-        "after": [2, "Downloading 60%", 1],
-    }
-
-
 def test_each_search_asks_how_the_best_match_stands_and_an_older_answer_never_wins() -> None:
     assert _run("previewEachSearch") == {
         "asked": 2,

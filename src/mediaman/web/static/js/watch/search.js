@@ -2117,7 +2117,6 @@
       MM.api.get('/api/watch/preview/' + encodeURIComponent(ref)).then(function (d) {
         if (questions.get(ref) !== question) return;
         question.waiting = false;
-        d.coming = comingOf(ref);
         previews.set(ref, d);
         repaintPanel(ref);
       }, function () {
@@ -2128,31 +2127,6 @@
         c.noPreview.add(ref);
         repaintPanel(ref);
       });
-    }
-
-    /* How the downloads poll has the title of *ref*, '' where it has none of it. */
-    function comingOf(ref) {
-      var state = downloads && window.MM.downloading.last();
-      return ((state && state.items) || []).filter(function (item) { return item.ref === ref || item.tmdb_ref === ref; })
-        .map(function (item) { return item.state + ' ' + item.percent; }).join();
-    }
-
-    /* The best match's button says how far its download is: the title is read again once the
-       poll has it otherwise, one read at a time. */
-    function followDownload() {
-      var panel = live && live.kind === 'results' && live.panel;
-      if (!panel) return;
-      var ref = panel.lead.item.ref;
-      var d = previews.get(ref);
-      if (!d || !d.now || d.reading) return;
-      var coming = comingOf(ref);
-      if (d.coming === coming) return;
-      d.coming = coming;
-      d.reading = true;
-      window.MMWatch.asking.read(d).then(function () {
-        d.reading = false;
-        repaintPanel(ref);
-      }, function () { d.reading = false; });
     }
 
     /* An answer on its way may tell of the title as it was before a change: ask over it. */
@@ -3618,9 +3592,8 @@
       window.MM.downloading.subscribe(function () {
         countComing();
         var c = current;
-        if (!c || view !== 'results') return;
-        followDownload();
-        if (shownDownloads !== downloadsOf(c.q)) paint(c);
+        if (!c || view !== 'results' || shownDownloads === downloadsOf(c.q)) return;
+        paint(c);
       });
     }
 
