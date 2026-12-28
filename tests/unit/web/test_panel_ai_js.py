@@ -192,7 +192,7 @@ def test_removing_the_key_sends_the_clearing_mark_and_asks_for_a_new_one() -> No
             {**KEYS, "ai_monthly_budget": 3},
             {},
             OK,
-            "Monthly limit reached|New AI work is paused until 1 January.",
+            "Monthly limit reached|New picks and AI search stop until 1 January.|Change limit",
         ),
         ({**KEYS, "ai_monthly_budget": 3.5}, {}, OK, "This month’s AI spending is near its limit|"),
         ({**KEYS, "ai_monthly_budget": 100}, {}, OK, ""),

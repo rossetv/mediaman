@@ -312,6 +312,17 @@
     return tone === 'refused' || (tone === 'untested' && !!data.refused[p]);
   }
 
+  function toLimit() {
+    return {
+      label: 'Change limit',
+      onPress: function () {
+        var input = MM.dom.q('input', controls.budget.el);
+        input.scrollIntoView({ block: 'center' });
+        input.focus({ preventScroll: true });
+      },
+    };
+  }
+
   /* What is wrong with the AI, the one thing that matters most; null while all is well. */
   function wrong() {
     var p = chosen();
@@ -331,7 +342,7 @@
     var cap = Number(values.ai_monthly_budget) || 0;
     var used = cap ? data.spent / cap : 0;
     if (used >= 1) {
-      return { title: 'Monthly limit reached', text: 'New AI work is paused until ' + data.resumes + '.' };
+      return { title: 'Monthly limit reached', text: 'New picks and AI search stop until ' + data.resumes + '.', action: toLimit() };
     }
     var state = MM.panel.services.state(p);
     if (state.tone === 'err' || state.tone === 'warn') {
@@ -341,7 +352,7 @@
         action: { label: 'Test', changes: true, onPress: function (button) { test(button); } },
       };
     }
-    return used && used >= data.warn_at ? { title: 'This month’s AI spending is near its limit' } : null;
+    return used && used >= data.warn_at ? { title: 'This month’s AI spending is near its limit', action: toLimit() } : null;
   }
 
   function paintStatus() {
