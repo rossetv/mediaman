@@ -1,7 +1,7 @@
 /* The header's Downloads control, always there. At rest it is only an arrow; while something
  * comes, a ring that fills, the soonest one's word or time and how many; else "Ready", "On hold" or
  * "Offline". It tells of the very rows Downloads lists, in the same words. A press opens Downloads in
- * the pane over Watch (watch/you.js), as every link to /?dl=1 does; on a page without the pane it
+ * the pane over Watch (watch/you.js), as every link to /?you=downloads does; on a page without the pane it
  * is a link there. It also says when one of this person's own becomes ready.
  *
  * Needs core/dom.js, downloading.js, ui-feedback.js and say.js.
@@ -118,7 +118,7 @@
 
   // Only an address of this site: what the answer says is opened as a link.
   function safeHref(href) {
-    return typeof href === 'string' && /^\/(?![\/\\])[^\t\n\r]*$/.test(href) ? href : '/?dl=1';
+    return typeof href === 'string' && /^\/(?![\/\\])[^\t\n\r]*$/.test(href) ? href : '/?you=downloads';
   }
 
   var DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];

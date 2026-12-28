@@ -829,7 +829,7 @@
       var note = under[words[0]];
       if (note) note.line += ' ' + words[1];
       else {
-        note = under[words[0]] = { title: words[0], line: words[1], retry: false, link: ITSELF[code] ? null : { href: '/settings#setg-downloading', text: 'Settings' }, tone: 'off' };
+        note = under[words[0]] = { title: words[0], line: words[1], retry: false, link: ITSELF[code] ? null : { href: '/?you=downloads', text: 'Settings' }, tone: 'off' };
         out.push(note);
       }
       note.retry = note.retry || code === 'nzbget_down';
@@ -856,11 +856,11 @@
     if (code === 'off') return out('Downloads are switched off on this server.', '');
     if (code === 'starting') return out('Starting. A moment.', '', false, null, 'care');
     if (code === 'paused') {
-      return out('NZBGet is paused.', '', false, { href: '/settings#setg-downloading', text: 'Settings' });
+      return out('NZBGet is paused.', '', false, { href: '/?you=downloads', text: 'Settings' });
     }
     if (code === 'client') return out('Nothing is moving', 'NZBGet isn’t answering.', true);
     if (code === 'news_server') {
-      return out('Nothing is moving', 'NZBGet gets nothing from its news server.', false, { href: '/settings#setg-downloading', text: 'Settings' });
+      return out('Nothing is moving', 'NZBGet gets nothing from its news server.', false, { href: '/?you=downloads', text: 'Settings' });
     }
     return out('Nothing is moving', 'mediaman’s downloader isn’t answering.', true);
   };

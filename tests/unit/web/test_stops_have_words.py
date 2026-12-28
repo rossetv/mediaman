@@ -78,7 +78,7 @@ def test_what_cannot_be_put_in_the_library_is_said_so_to_both(told):
     assert outage == "filing"
     assert (admins["title"], admins["href"]) == (
         "Nothing can be put in the library",
-        "/settings#setg-downloading",
+        "/?you=downloads",
     )
     assert (members["title"], members["line"], members["href"]) == (
         "Nothing new gets into the library right now",

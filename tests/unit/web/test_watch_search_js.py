@@ -1722,7 +1722,7 @@ def test_a_title_picked_from_half_its_name_is_kept_by_its_name() -> None:
 def test_what_is_downloading_leads_the_results_from_what_the_page_knows_already() -> None:
     out = _run("downloading")
     gate = ["The Órchard Gate", "42% · 14 min left", "tmdb-movie-9", "/#title=tmdb-movie-9"]
-    salt = ["Salt", "Waiting its turn", None, "/?dl=1"]
+    salt = ["Salt", "Waiting its turn", None, "/?you=downloads"]
     # Shown as it is typed, before anything is asked, and nothing is asked for it.
     assert out["typed"] == [gate]
     # The two searches, and then the best match's preview.

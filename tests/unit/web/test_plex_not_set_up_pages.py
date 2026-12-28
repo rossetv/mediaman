@@ -150,5 +150,5 @@ class TestEmptyHome:
         monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
         _plex(conn)
         html = page("/")
-        assert 'href="/settings/downloading">Set up downloading</a>' in html
+        assert 'href="/downloads">Set up downloading</a>' in html
         assert "something to download" not in html

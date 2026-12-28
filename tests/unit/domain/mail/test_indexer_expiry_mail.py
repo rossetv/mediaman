@@ -145,7 +145,7 @@ def test_with_no_address_set_the_mail_says_where_to_go_and_has_no_button(conn, m
     _check(conn, _before(14))
 
     (mail,) = mailer.sent
-    assert "Settings, Downloading" in mail["html"]
+    assert "Settings, Downloads" in mail["html"]
     assert "<a " not in mail["html"]
 
 

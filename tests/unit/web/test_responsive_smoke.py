@@ -263,7 +263,7 @@ def test_nav_template_emits_all_surfaces():
     # Every primary destination still routes from the nav.
     for href in (
         'href="/"',
-        'href="/?dl=1"',
+        'href="/downloads"',
         'href="/history"',
         'href="/settings"',
     ):
@@ -271,7 +271,7 @@ def test_nav_template_emits_all_surfaces():
     assert "}}Watch<" in nav, "missing nav label: Watch"
     # Downloads left the profile menu; without scripts Downloading on Watch is still a link of
     # the bar
-    assert 'href="/?dl=1">Downloads<' in nav
+    assert 'href="/downloads">Downloads<' in nav
     menu = nav.split('id="profile-menu-items"')[1].split("</div>")[0]
     assert "dl=1" not in menu and "/downloads" not in menu and "Downloads" not in menu
 

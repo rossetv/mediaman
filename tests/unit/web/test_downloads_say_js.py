@@ -272,7 +272,7 @@ def test_an_outage_is_named_and_offers_try_again_only_where_that_can_help() -> N
     }
     assert made["outage"]["unreached"]["line"] == "As it was 2 min ago."
     assert "news server" in made["outage"]["news_server"]["line"]
-    assert made["outage"]["paused"]["link"]["href"] == "/settings#setg-downloading"
+    assert made["outage"]["paused"]["link"]["href"] == "/?you=downloads"
     assert made["viewerOutage"]["retry"] is False
     assert made["viewerOutage"]["link"] is None
 
@@ -364,7 +364,7 @@ def test_each_thing_that_stops_all_downloading_has_its_note_naming_the_cause() -
     assert "login" in causes["nzbget_login"] and "address" in causes["nzbget_address"]
     assert "switched off" in causes["nzbget_off"] and "connected" in causes["no_nzbget"]
     assert all(
-        line and note[2] == "/settings#setg-downloading"
+        line and note[2] == "/?you=downloads"
         for line, note in zip(causes.values(), notes["causes"].values(), strict=True)
     )
     assert len(set(causes.values())) == len(causes)

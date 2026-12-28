@@ -297,7 +297,11 @@ def test_one_of_theirs_that_becomes_ready_is_told_by_a_toast_offering_play() -> 
 
 def test_a_ready_link_or_poster_with_control_characters_is_refused() -> None:
     # and with nothing it can play, the button does not say Play
-    assert _run("unsafeReady") == {"poster": None, "label": "Open title", "went": ["/?dl=1"]}
+    assert _run("unsafeReady") == {
+        "poster": None,
+        "label": "Open title",
+        "went": ["/?you=downloads"],
+    }
 
 
 def test_an_admin_is_told_only_of_their_own_that_are_ready() -> None:

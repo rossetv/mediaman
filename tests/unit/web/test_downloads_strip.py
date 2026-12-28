@@ -619,7 +619,7 @@ def test_only_an_admin_is_told_what_mediaman_cannot_get_over_alone(
     fire = _get(viewer).json()["chip"].get("fire", "absent")
 
     if admin:
-        assert fire["text"].startswith("NZBGet refuses") and fire["href"].startswith("/settings/")
+        assert fire["text"].startswith("NZBGet refuses") and fire["href"] == "/downloads/nzbget"
     else:
         assert fire == "absent"
 

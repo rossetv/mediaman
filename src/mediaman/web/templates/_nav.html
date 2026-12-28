@@ -44,7 +44,7 @@
   <a class="brand" href="/" aria-label="mediaman, home"{{ current('watch') }}>{# Not from the sprite: WebKit does not animate the strokes of what is, and the name draws as Watch opens and undraws on log-out. #}<svg class="ico wordmark" viewBox="0 -735 4210 970" aria-hidden="true" focusable="false">{% include "_wordmark.html" %}</svg></a>
   {% block nav_center %}<a class="nav-back" href="/">{{ icon("i-chevron-left") }}Watch</a>{% endblock %}
   {# The menu needs its script. #}
-  <noscript><a class="nav-noscript" href="/?dl=1">Downloads</a></noscript>
+  <noscript><a class="nav-noscript" href="/downloads">Downloads</a></noscript>
   <div class="nav-end">
   {% block nav_end %}{% endblock %}
   {# Always there; downloads/chip.js draws its ring, mark, word and count. #}

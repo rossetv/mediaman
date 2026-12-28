@@ -122,7 +122,7 @@ def test_a_strip_card_opens_downloading_on_watch_unless_it_knows_its_title():
 def test_the_noscript_link_opens_downloading_on_watch():
     nav = (_TEMPLATES / "_nav.html").read_text()
 
-    assert '<noscript><a class="nav-noscript" href="/?dl=1">' in nav
+    assert '<noscript><a class="nav-noscript" href="/downloads">' in nav
 
 
 @pytest.mark.parametrize("path", ["/", "/downloads"])

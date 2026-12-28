@@ -11,7 +11,7 @@
 {%- for i in indexers %}{% set edge="padding:12px 0;" if loop.first else "padding:12px 0;border-top:1px solid " ~ m.C.ln ~ ";" %}<tr><td align="left"{% if not loop.first %} class="ln"{% endif %} style="{{ edge }}"><p {{ m.tx("t1",15,"line-height:1.4;font-weight:600;") }}>{{ i.name }}</p><p {{ m.tx("t3",13,"line-height:1.4;padding-top:2px;") }}>{{ i.date }}</p></td><td align="right" width="96"{% if not loop.first %} class="ln"{% endif %} style="width:96px;{{ edge }}"><p {{ m.tx("t2",15,"line-height:1.4;") }}>{{ i.when }}</p></td></tr>{% endfor -%}
 </table></div>{{ m.line("After that mediaman can’t search them. Renew each with its provider, then enter the new dates into mediaman.","t2",10) }}{% endif %}
 {%- if url %}{{ m.go(url,"Enter the new date" if one else "Enter the new dates") }}
-{%- else %}{{ m.line("To enter it: Settings, Downloading." if one else "To enter them: Settings, Downloading.","t2",12) }}{% endif %}
+{%- else %}{{ m.line("To enter it: Settings, Downloads." if one else "To enter them: Settings, Downloads.","t2",12) }}{% endif %}
 {%- endcall -%}
 {%- endcall -%}
 {{ m.foot("You get this because you’re an admin of this mediaman.") }}
