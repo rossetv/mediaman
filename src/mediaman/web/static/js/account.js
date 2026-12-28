@@ -712,6 +712,15 @@
 
     function signOut(s, row, button) {
       if (isBusy(button)) return;
+      UIFeedback.confirm({
+        title: 'Sign out a device?',
+        body: (s.device_label || 'It') + ' will need to sign in again.',
+        confirmLabel: 'Sign out',
+        confirmVariant: 'danger',
+      }).then(function (yes) { if (yes && !isBusy(button)) end(s, row, button); });
+    }
+
+    function end(s, row, button) {
       setBusy(button, 'Signing out…', true);
       confirmed('sign out a device', function () {
         return MM.api.delete('/api/users/sessions/' + encodeURIComponent(s.public_id));
@@ -736,6 +745,15 @@
 
     revoke.addEventListener('click', function () {
       if (isBusy(revoke)) return;
+      UIFeedback.confirm({
+        title: 'Sign out other devices?',
+        body: 'They will need to sign in again. This device stays signed in.',
+        confirmLabel: 'Sign out',
+        confirmVariant: 'danger',
+      }).then(function (yes) { if (yes && !isBusy(revoke)) signOutOthers(); });
+    });
+
+    function signOutOthers() {
       setBusy(revoke, 'Signing out…');
       working(result, 'Signing out…');
       reveal(revoke);
@@ -751,7 +769,7 @@
         if (err && err.error === 'reauth_cancelled') { say(''); return; }
         answer(result, revoke.parentNode, MM.api.messageOf(err, 'Couldn’t sign the others out. Try again.'), 'err');
       });
-    });
+    }
 
     function listed() { return Object.keys(shown).map(function (key) { return shown[key]; }); }
 

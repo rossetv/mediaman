@@ -59,7 +59,15 @@ def test_one_device_is_signed_out_by_its_own_button() -> None:
     # only a spinner at the width the button had, and the words for a screen reader
     assert out["busy"] == ["", "20px", "Signing out…"]
     assert out["labelAfter"] == out["label"]
-    assert out["words"] == {"what": "sign out a device"}
+    question, password = out["words"]
+    assert question["confirmLabel"] == "Sign out"
+    assert password == {"what": "sign out a device"}
+
+
+def test_a_sign_in_stays_where_the_question_about_ending_it_is_turned_down() -> None:
+    out = _run("signOutNo")
+    assert (out["sent"], out["rows"]) == ([], 2)
+    assert out["asked"] == ["Sign out a device?", "Sign out other devices?"]
 
 
 def test_a_device_that_would_not_sign_out_stays_and_says_so() -> None:
