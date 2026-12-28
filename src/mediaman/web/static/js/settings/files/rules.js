@@ -616,6 +616,8 @@
 
   /* Whether it was turned on, or its path changed while on: that asks for its set-up. */
   function asks(id) {
+    // Forgotten on a Discard, which left nothing of a set-up to ask for.
+    if (!stood[id]) return false;
     var is = switched(id);
     if (is.on) return !stood[id].on || stood[id].path !== is.path;
     if (asSaved()) stood[id] = is;

@@ -206,8 +206,8 @@ def test_a_path_written_untidily_is_the_same_folder() -> None:
 def test_a_save_of_a_corrected_path_alone_shows_the_switch_as_it_was_stored() -> None:
     assert _run("correctedLeftAlone") == {
         "views": None,
-        "on": False,
-        "titles": {"root": None, "add": "/media/new"},
+        "on": True,
+        "titles": {"root": None, "add": "/media/newer"},
         "bar": "Saved",
         "dirty": False,
     }
@@ -221,3 +221,17 @@ def test_a_library_s_row_holds_its_free_space_on_its_second_line() -> None:
     got = _run("listed")
 
     assert got["roomy"]["second"][0].endswith(" free")
+
+
+def test_a_discard_after_a_set_up_from_the_list_leaves_libraries_saving() -> None:
+    got = _run("discardedAfterSetUp")
+
+    assert got["errors"] == []
+    assert [e["plex_library_id"] for e in got["views"]] == ["1"]
+    assert [(e["plex_library_id"], e.get("new_folder")) for e in got["corrected"]] == [
+        ("4", "/media/newer")
+    ]
+
+
+def test_new_titles_go_to_the_stored_path_of_a_library_turned_on_where_they_can() -> None:
+    assert _run("correctedThenTurnedOn") == {"fits": ["/media/newer"], "nested": ["/media/new"]}

@@ -66,8 +66,14 @@ async function open(view, more = {}) {
   setup.savebar.discardNow = () => { p.libs.restore(stored); edits.told = 0; return Promise.resolve({ ok: true }); };
   let refusals = more.viewsRefused ? 1 : 0;
   const p = await page('settings/libraries', data, {
-    'POST /api/engine/quality-files': (body) => refusals-- > 0 ? Object.assign(new Error('refused'), { status: 400, data: {} }) : Object.assign(JSON.parse(JSON.stringify(data)), {
-      libraries: data.libraries.concat(body.libraries.filter((l) => !data.libraries.some((d) => d.plex_library_id === l.plex_library_id))) }),
+    // What is saved is read back.
+    'GET /api/engine/quality-files': () => JSON.parse(JSON.stringify(data)),
+    'POST /api/engine/quality-files': (body) => {
+      if (refusals-- > 0) return Object.assign(new Error('refused'), { status: 400, data: {} });
+      data.libraries = data.libraries.concat(body.libraries.filter((l) => !data.libraries.some((d) => d.plex_library_id === l.plex_library_id))
+        .map((l) => ({ profile_id: 7, ...l })));
+      return JSON.parse(JSON.stringify(data));
+    },
     'GET /api/engine/libraries': { libraries: plex, plex_available: true },
     // Plex also has a music library, which the engine does not list.
     'GET /api/plex/libraries': { libraries: PLEX.map((l) => ({ id: l.plex_library_id, title: l.title, folders: [] }))
@@ -334,6 +340,39 @@ const scenarios = {
     await p.go('settings/libraries/library-1');
     await p.press(p.top().querySelector('[data-tog="get"]'));
     return (await p.save()).views;
+  },
+
+  // Set up from the list after its page was left, then a later change discarded.
+  async discardedAfterSetUp() {
+    const p = await open('settings/libraries/library-4', { looked: ['1', '2', '3'] });
+    await p.press(p.top().querySelector('[data-tog="look"]'));
+    await p.go('settings/libraries');
+    await p.save();
+    const change = async () => {
+      await p.go('settings/libraries/library-1');
+      await p.press(p.top().querySelector('[data-tog="get"]'));
+      await p.go('settings/libraries');
+    };
+    await change();
+    await p.press(p.doc.getElementById('setg-libraries-bar').querySelector('[data-discard]'));
+    await change();
+    const got = await p.save();
+    // Its own page again, and its path corrected: that goes with the next save.
+    await p.go('settings/libraries/library-4');
+    await p.type('/media/newer');
+    return { views: got.views, errors: got.errors, corrected: (await p.save()).views };
+  },
+
+  // The path of a library left alone is corrected and saved, then it is turned on.
+  async correctedThenTurnedOn() {
+    const run = async (path) => {
+      const p = await open('settings/libraries/library-4', { looked: ['1', '2', '3'] });
+      await p.type(path);
+      await p.save();
+      await p.press(p.top().querySelector('[data-tog="look"]'));
+      return (await p.save()).views.map((e) => e.new_folder);
+    };
+    return { fits: await run('/media/newer'), nested: await run('/media/films/sub') };
   },
 
   async full() {

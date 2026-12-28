@@ -43,7 +43,8 @@ function load() {
   ctx = { document: makeDocument(), console, matchMedia: () => ({ matches: false }), setTimeout: () => 0, addEventListener() {} };
   ctx.window = ctx;
   ctx.AbortController = AbortController;
-  ctx.MM = { settings: {} };
+  // No folder is stored for any library's files.
+  ctx.MM = { settings: { diskThresholds: { folderOf: () => '' } } };
   vm.createContext(ctx);
   ['core/quality-words.js','settings/views.js'].concat(['core', 'effect', 'meter', 'rules', 'home', 'folders']
     .map((n) => 'settings/files/' + n + '.js')).map((f) => path.join(JS, f)).filter((f) => fs.existsSync(f))
