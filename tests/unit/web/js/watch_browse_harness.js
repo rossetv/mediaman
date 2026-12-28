@@ -187,7 +187,7 @@ function load(opts = {}) {
   ctx.performance = ctx.performance || performance;
   ctx.MM.downloading = { importing, label, left };
   const checkins = [];
-  if (opts.checkin) ctx.MMTaste = { openCheckin: (o) => checkins.push(o) };
+  if (opts.checkin) ctx.MMTaste = { openCheckin: (o) => checkins.push({ from: o.from }) };
   // The sign-in address as the real api.js builds it from the page's place.
   const pageApi = { location: ctx.location, URL, addEventListener() {} };
   pageApi.window = pageApi;

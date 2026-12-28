@@ -537,7 +537,7 @@
       taste.appendChild(el('span', null, 'What you like'));
       taste.appendChild(icon('i-chevron-right'));
       taste.addEventListener('click', function () {
-        window.MMTaste.openCheckin({ from: 'link' });
+        window.MMTaste.openCheckin({ from: 'link', opener: taste });
       });
     }
     return line;
@@ -877,7 +877,8 @@
   var invite = null; // page_data.taste_invite: { state: 'unknown' | 'held' | 'owed' | 'moved' | null, held }
   var WHAT_YOU_LIKE = 'What you like';
 
-  function checkIn(from) { if (window.MMTaste) window.MMTaste.openCheckin({ from: from || 'invite' }); }
+  /* With the button pressed, which gets the keyboard back: Safari gives a pressed one no focus. */
+  function checkIn(from, opener) { if (window.MMTaste) window.MMTaste.openCheckin({ from: from, opener: opener }); }
 
 
   /* A strip under the row's line: *title* and *text*, a button that opens the check-in, and an X
@@ -1219,8 +1220,9 @@
     if (own) refreshOwn(own);
     var ck = target.closest('[data-taste-checkin]');
     // Recommended's page with no picks offers What you like, not the invitation.
-    if (ck) checkIn(ck.closest('.grid-empty') && ck.textContent === WHAT_YOU_LIKE ? 'link' : 'invite');
-    if (target.closest('[data-wn-taste]')) checkIn('link');
+    if (ck) checkIn(ck.closest('.grid-empty') && ck.textContent === WHAT_YOU_LIKE ? 'link' : 'invite', ck);
+    var mine = target.closest('[data-wn-taste]');
+    if (mine) checkIn('link', mine);
     var later = target.closest('[data-taste-later]');
     if (later) putAside(later);
     var x = target.closest('[data-strip-x]');
