@@ -226,6 +226,20 @@ const scenarios = {
     };
   },
 
+  /* What the bar says of a season that has a name of its own. */
+  async ownName() {
+    const facts = (name, only = [2]) => setUp('ttl_mixed', { only, change: (f) => {
+      f.d.seasons.concat(f.d.more_seasons).forEach((s) => { if (s.number === 2) { s.name = name; s.selected = true; } });
+    } }).facts();
+    return {
+      own: facts('The Long Winter'),
+      numbered: facts('Season 2 The Long Winter'),
+      asTitle: facts(setUp('ttl_mixed').state.d.title),
+      plain: facts('Season 2'),
+      listed: facts('The Long Winter', [1, 2]),
+    };
+  },
+
   /* A season whose episodes came with the title's answer is read from them at once. */
   async seeded() {
     const run = (admin) => {

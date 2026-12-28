@@ -242,8 +242,8 @@
       text(lead.firstChild.lastChild, s.number && of > 1 ? ' of ' + of : '');
       attr(lead, 'aria-expanded', String(listed()));
     } else text(lead, s.name);
-    paintFacts(sh.querySelector('.sh__facts'), s);
-    paintFacts(section.querySelector('.sa-line'), s);
+    paintFacts(sh.querySelector('.sh__facts'), s, !many);
+    paintFacts(section.querySelector('.sa-line'), s, !many);
     paintActs(sh.querySelector('.sh__acts'), s);
     stuck();
   }
@@ -254,9 +254,17 @@
     return b;
   }
 
-  function paintFacts(box, s) {
+  /* The name of its own that season *s* has, less what is on the page already. */
+  function ownName(s) {
+    var own = s.number ? s.own.replace(new RegExp('^' + s.name + '(?![0-9])[\\s:.,–—-]*', 'i'), '') : s.own;
+    return own.toLowerCase() === String(page().data().title).toLowerCase() ? '' : own;
+  }
+
+  function paintFacts(box, s, alone) {
     var data = episodes().data(s.number);
     var said = [];
+    // One season alone has no list to name it in.
+    if (alone && ownName(s)) said.push(ownName(s));
     if (yearOf(s)) said.push(yearOf(s));
     var n = size(s) || (data && data.episode_count);
     if (n) said.push(count(n));

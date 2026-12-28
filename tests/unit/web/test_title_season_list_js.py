@@ -30,6 +30,16 @@ def test_one_season_shows_the_one_play_starts_in_else_the_first_here():
     }
 
 
+def test_a_one_season_show_says_the_season_s_own_name_once_in_the_bar():
+    out = _run("ownName")
+    plain = out["plain"]
+    assert out["own"] == f"The Long Winter · {plain}"
+    assert out["numbered"] == f"The Long Winter · {plain}"
+    assert out["asTitle"] == plain
+    # A show of more seasons names it in its list.
+    assert "Long Winter" not in out["listed"]
+
+
 def test_episodes_that_came_with_the_title_are_drawn_at_once_with_an_admin_s_menu():
     out = _run("seeded")
     assert (out["admin"]["asked"], out["admin"]["more"]) == (0, 1)
