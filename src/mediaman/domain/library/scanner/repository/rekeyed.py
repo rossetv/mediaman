@@ -1365,6 +1365,28 @@ def save_pruned_show_seasons(conn: sqlite3.Connection, media_ids: Collection[str
             )
 
 
+def end_handed_on_show_keeps(conn: sqlite3.Connection, show_key: str) -> None:
+    """End the keep of *show_key* on the old keys it came from, as it ends for good.
+
+    Only where a new key took it over for good, so that nothing of the old one is
+    waited for: no season is left of it, and the ids of those it had are used up.
+    One in another library, which may come back, has its keep still.
+    """
+    conn.execute(
+        "DELETE FROM kept_shows WHERE show_rating_key != ? "
+        "AND (created_at, show_title) IN "
+        "  (SELECT created_at, show_title FROM kept_shows WHERE show_rating_key = ?) "
+        "AND NOT EXISTS (SELECT 1 FROM media_items mi "
+        "  WHERE mi.show_rating_key = kept_shows.show_rating_key) "
+        "AND EXISTS (SELECT 1 FROM pruned_show_seasons ps "
+        "  WHERE ps.show_rating_key = kept_shows.show_rating_key) "
+        "AND NOT EXISTS (SELECT 1 FROM pruned_show_seasons ps "
+        "  WHERE ps.show_rating_key = kept_shows.show_rating_key "
+        "  AND (ps.tvdb_id IS NOT NULL OR ps.tmdb_id IS NOT NULL))",
+        (show_key, show_key),
+    )
+
+
 def forget_pruned_show_season(
     conn: sqlite3.Connection, media_id: str, file_path: str, season_number: object
 ) -> None:
