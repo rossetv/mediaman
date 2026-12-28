@@ -24,6 +24,13 @@ Object.defineProperty(Node.prototype, 'value', {
   set(v) { this._value = String(v); },
 });
 
+// An input answers for its kind, as a browser does.
+Object.defineProperty(Node.prototype, 'type', {
+  configurable: true,
+  get() { return this.getAttribute('type'); },
+  set(v) { this.setAttribute('type', v); },
+});
+
 function page() {
   const doc = makeDocument();
   const winKeys = [];
@@ -114,6 +121,23 @@ const scenarios = {
     const radios = g.el.querySelectorAll('button');
     fire(doc, radios[1], 'keydown', { key: 'ArrowRight' });
     return { seen, checked: radios.map((r) => r.getAttribute('aria-checked')), stops: radios.map((r) => r.tabIndex), now: g.get() };
+  },
+
+  secret() {
+    const { doc, ctx, you } = page();
+    const s = ctx.MM.controls.secret({ label: 'Token', saved: true });
+    you.appendChild(s.el);
+    const q = (name) => s.el.querySelector(name);
+    const input = q('input');
+    const look = () => [input.type, q('.inp-reveal').textContent, q('.inp-reveal').getAttribute('aria-label')];
+    press(doc, q('.inp-replace'));
+    input.value = 'made-up';
+    fire(doc, input, 'input');
+    const out = { shown: (press(doc, q('.inp-reveal')), look()), hidden: (press(doc, q('.inp-reveal')), look()) };
+    press(doc, q('.inp-reveal'));
+    press(doc, q('.inp-cancel'));
+    const has = (name) => s.el.classList.contains(name);
+    return Object.assign(out, { cancelled: look(), value: s.get(), saved: has('is-saved'), replacing: has('is-replacing'), save: !q('.gl-btn').hidden });
   },
 
   field() {

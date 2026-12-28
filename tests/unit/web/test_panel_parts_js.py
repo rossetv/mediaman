@@ -85,3 +85,12 @@ def test_more_opens_its_fold_and_a_waiting_button_takes_no_second_press() -> Non
     assert seen["opened"] == {"expanded": "true", "inert": False}
     assert seen["busy"] == {"words": "Sending…", "disabled": "true", "heard": 0}
     assert seen["back"] == {"words": "Send", "disabled": None}
+
+
+def test_show_and_hide_turn_a_secret_to_text_and_back_and_cancel_keeps_the_saved_one() -> None:
+    secret = _seen()["secret"]
+    assert secret["shown"] == ["text", "Hide", "Hide Token"]
+    assert secret["hidden"] == ["password", "Show", "Show Token"]
+    assert secret["cancelled"] == ["password", "Show", "Show Token"]
+    assert secret["value"] == "" and secret["save"] is False
+    assert secret["saved"] is True and secret["replacing"] is False

@@ -191,3 +191,37 @@ def test_a_library_another_admin_left_alone_is_not_switched_on_again() -> None:
 
 def test_what_is_typed_and_not_saved_outlives_a_redraw() -> None:
     assert _run("typing")["path"] == "/media/elsewhere"
+
+
+_LOST = {"id": "1", "title": "Films", "folders": ["/lib/films"], "lost": True}
+
+
+@pytest.mark.parametrize(
+    ("library", "path", "warned", "advice"),
+    [
+        (_LOST, "/lib", "can’t work for this library", "as mediaman sees it."),
+        (
+            {**_LOST, "found_in": "/media/films"},
+            "/lib/films",
+            "can’t work for this library",
+            "Enter /media/films here",
+        ),
+        (
+            {
+                "id": "1",
+                "title": "Films",
+                "folders": ["/one/films", "/two/more"],
+                "folders_here": ["/media/films", "/two/more"],
+            },
+            "/media/films",
+            "Plex also keeps this library in /two/more.",
+            "Delete refuses the titles there",
+        ),
+    ],
+)
+def test_titles_mediaman_cannot_place_are_warned_of(library, path, warned, advice) -> None:
+    stored = {"plex_libraries": ["1"], "disk_thresholds": {"1": {"path": path}}}
+
+    warning = _run("show", stored=stored, plex={"libraries": [library]})["warn"]
+
+    assert warned in warning and advice in warning

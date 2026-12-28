@@ -176,3 +176,9 @@ def test_everything_that_changes_something_is_marked_to_rest_while_offline() -> 
     assert out["digits"] == [True] * 6
     pair = TEMPLATE.read_text().split("data-tv-pair", 1)[1].split(">", 1)[0]
     assert "data-changes" in pair
+
+
+def test_each_person_of_a_tv_is_shown_with_their_own_picture() -> None:
+    faces = _run("faces")
+
+    assert [face.split("&")[0] for face in faces] == ["/api/avatars/1?v=a", "/api/avatars/2?v=b"]

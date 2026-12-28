@@ -296,3 +296,256 @@ def test_a_typed_folder_may_not_nest_in_another_or_hold_both_films_and_shows() -
     assert got["chosen"] == {"root": 3} and got["fresh"] == {"path": "/media/kids"}
     assert "error" in got["relative"] and "error" in got["inside"]
     assert "error" in got["around"] and "error" in got["films"]
+
+
+def _library(sent: list[dict[str, Any]]) -> list[tuple[Any, Any]]:
+    return [(entry["root_folder_id"], entry["new_folder"]) for entry in sent]
+
+
+def test_new_titles_go_to_the_files_folder_only_where_that_folder_can_hold_them() -> None:
+    got = _page("sameFolder")
+
+    assert got["other"]["before"] is False and got["other"]["on"] is True
+    assert _library(got["other"]["sent"]) == [(None, "/media/films2")]
+    assert got["slash"] is True
+    for kept in (got["nested"], got["unknown"]):
+        assert (kept["on"], kept["sent"]) == (False, [])
+    assert "inside /media/films" in got["nested"]["note"][0]
+    assert got["unknown"]["note"] == ["Fill in where its files are first."]
+
+
+def test_new_titles_that_go_with_the_files_follow_when_the_files_folder_changes() -> None:
+    got = _page("followed")
+
+    assert got["on"] is True
+    assert _library(got["sent"]) == [(None, "/media/films-b")]
+
+
+@pytest.mark.parametrize(
+    ("value", "found", "said", "sent"),
+    [
+        ("/media/new", True, None, [(None, "/media/new")]),
+        ("/media/new", False, "can’t find that folder", []),
+        ("/media/new", None, "didn’t answer", []),
+        ("/media/films/../new", True, "“..”", []),
+    ],
+)
+def test_a_typed_folder_for_new_titles_is_taken_only_once_the_server_finds_it(
+    value, found, said, sent
+) -> None:
+    got = _page("typedNewFolder", value=value, found=found)
+
+    assert _library(got["sent"]) == sent
+    assert not got["note"] if said is None else said in got["note"][0]
+
+
+def test_a_size_that_is_no_size_keeps_the_limit_there_was_and_says_so() -> None:
+    got = _page("typedSize")
+
+    assert got["lots"]["limit"] == 100
+    assert got["lots"]["note"][0].startswith("Largest file: that isn’t a size")
+    assert got["0,5"] == {"limit": 0.5 * 1024 / 120, "note": []}
+    assert got["cleared"] == {"limit": None, "note": []}
+
+
+def test_each_library_s_row_says_what_is_wrong_with_its_folder() -> None:
+    assert _page("troubles") == [
+        "Your own",
+        "/media/f2 can’t be found",
+        "mediaman can’t write to /media/f3. Check its permissions.",
+        "/media/f4 isn’t connected",
+        "The disk is full",
+        "Old copies can’t be deleted",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("more", "press", "refused", "offered", "errors"),
+    [
+        (
+            {"exists": False},
+            "Check again",
+            None,
+            ["Check again"],
+            ["/media/films still can’t be found"],
+        ),
+        (
+            {"away": True},
+            "Check again",
+            None,
+            ["Check again", "Choose it again"],
+            ["/media/films still isn’t connected"],
+        ),
+        (
+            {"unmarked": True},
+            "Try again",
+            "It can’t be written to.",
+            ["Try again", "Choose it again"],
+            ["It can’t be written to."],
+        ),
+    ],
+)
+def test_a_folder_still_at_fault_is_said_to_be_and_only_a_sound_disk_s_is_offered_again(
+    more, press, refused, offered, errors
+) -> None:
+    got = _page("folderFault", more=more, press=press, refused=refused)
+
+    assert got == {"offered": offered, "errors": errors}
+
+
+def test_forgetting_a_folder_that_is_gone_offers_no_undo_and_one_already_forgotten_is_quiet() -> (
+    None
+):
+    (told,) = _page("forgetGone", answered=None)["toasts"]
+
+    assert "/media/old forgotten" in told["text"] and told["undo"] is False
+    assert _page("forgetGone", answered=404)["toasts"] == []
+
+
+def test_a_title_s_own_changes_go_into_its_new_rules_and_are_no_longer_laid_over_them() -> None:
+    got = _page("overridden")
+
+    assert got["rules"]["dolby_vision_allowed"] is True
+    assert got["rules"]["max_quality"] == "Bluray-2160p"
+    assert [(sent["overrides"], sent["profile_id"] > 100) for sent in got["given"]] == [({}, True)]
+
+
+def test_a_title_goes_back_to_what_its_library_gets_and_undo_gives_it_its_own_again() -> None:
+    got = _page("takenBack")
+
+    assert got["taken"] == [{"profile_id": None, "overrides": {}}]
+    assert got["undone"] == [{"profile_id": 8, "overrides": {"dolby_vision_allowed": True}}]
+
+
+def test_new_rules_a_title_did_not_get_are_deleted_and_the_reason_said() -> None:
+    got = _page("notGiven")
+
+    assert got["deleted"] == ["/api/engine/quality-files/rules/101"]
+    assert got["errors"] == ["That title is gone."]
+
+
+@pytest.mark.parametrize("told", [True, False])
+def test_a_title_given_rules_elsewhere_is_read_before_its_rules_open(told) -> None:
+    got = _page("newerRules", told=told)
+
+    assert got["quality"] is told and got["sent"] == 0
+    assert ("couldn’t be read" in got["words"]) is not told
+
+
+def test_a_library_that_leaves_shared_rules_gets_a_copy_and_the_others_keep_theirs() -> None:
+    (sent,) = _page("useItsOwn")
+
+    (copy,) = sent["profiles"]
+    assert (copy["for_library"], copy["max_quality"]) == ("1", "Remux-2160p")
+    assert sent["libraries"] == [{"plex_library_id": "1", "profile": copy["key"]}]
+
+
+def test_using_the_guessed_folders_sets_up_only_libraries_plex_lists_from_the_stored_ones() -> None:
+    assert _page("useGuessed") == [["1", 1], ["2", "/media/shows"]]
+
+
+def test_a_library_of_another_type_can_be_looked_after_and_has_no_quality() -> None:
+    got = _page("otherType")
+
+    assert got == {
+        "quality": False,
+        "same": False,
+        "puts": [{"plex_libraries": ["1", "5"], "plex_libraries_base": ["1"]}],
+        "saved": [],
+    }
+
+
+@pytest.mark.parametrize(
+    ("follow_new", "episodes", "films"), [(False, "all", True), (True, "future", False)]
+)
+def test_a_library_nobody_chose_for_shows_what_setting_it_up_will_get(
+    follow_new, episodes, films
+) -> None:
+    assert _page("unchosen", followNew=follow_new) == {"episodes": episodes, "films": films}
+
+
+def test_a_change_made_while_a_save_is_out_is_sent_next_under_the_new_rules_own_id() -> None:
+    got = _page("whileSaving")
+
+    assert got["out"] == 1
+    assert got["second"] == {
+        "profiles": [{"key": "101", "preferred_language": "fr"}],
+        "libraries": [],
+    }
+
+
+@pytest.mark.parametrize(
+    ("sync", "button", "line", "toasts"),
+    [
+        ({"synced": 3, "errors": 0}, "Synced", "Synced 3 items from Plex just now.", []),
+        (
+            {"synced": 0, "errors": 0},
+            "0 synced",
+            "Last sync: nothing synced.",
+            [["Nothing synced. Choose libraries to look after above.", False]],
+        ),
+        (
+            {"fail": 500, "error": "bad", "message": "Plex is away."},
+            "Failed",
+            "Never deletes anything.",
+            [["Plex is away.", True]],
+        ),
+    ],
+)
+def test_a_sync_says_how_it_went(sync, button, line, toasts) -> None:
+    assert _page("synced", sync=sync) == {"button": button, "line": line, "toasts": toasts}
+
+
+def test_a_stored_sync_interval_nobody_offers_is_still_the_one_shown() -> None:
+    assert _page("storedInterval") == ["Every 45 minutes"]
+
+
+@pytest.mark.parametrize(
+    ("count", "expected"),
+    [
+        (0, {"line": "No title is missing because of a setting.", "rows": 0, "grouped": False}),
+        (8, {"rows": 8, "grouped": False, "search": False}),
+        (9, {"rows": 9, "grouped": True, "search": False}),
+        (25, {"rows": 6, "grouped": True, "search": True, "all": 25, "found": ["Film 25"]}),
+    ],
+)
+def test_the_copies_not_taken_are_grouped_and_searched_once_there_are_many(count, expected) -> None:
+    got = _page("counted", count=count)
+
+    assert expected.items() <= got.items()
+
+
+def test_titles_kept_out_by_their_own_quality_are_grouped_apart_from_the_library() -> None:
+    got = _page("ownQuality")
+
+    assert got["groups"] == [
+        ["Films · Only in 4K", "settings/libraries/not-taken/library-1", "9 titles"],
+        ["Titles with their own quality · Only “hindi” and “dubbed” copies", None, "2 titles"],
+        [
+            "Film 10’s own quality · Only in Dolby Vision",
+            "settings/libraries/not-taken/title-movie-10",
+            "1 title",
+        ],
+    ]
+    assert got["words"] == ["hindi", "dubbed"]
+    assert got["said"][-1] == "Film 11 is as before. The copy already found still arrives."
+
+
+def test_a_saved_pair_of_folders_is_put_right_only_with_a_folder_mediaman_can_find() -> None:
+    got = _page("mendPair")
+
+    assert got["relative"]["writes"] == [] and "starting with a slash" in got["relative"]["note"][0]
+    assert "can’t find that folder" in got["unfound"][0]
+    # Saved in its place; under another name in NZBGet the old one goes once the new one is in.
+    assert got["writes"] == ["POST", "POST", "DELETE"]
+
+
+def test_the_copies_not_taken_are_counted_again_each_time_the_libraries_are_come_to() -> None:
+    first, again = _page("countedAgain")
+
+    assert "1 title is missing" in first
+    assert "2 titles are missing" in again
+
+
+def test_with_no_libraries_the_way_to_connect_plex_is_offered() -> None:
+    assert _page("noLibraries") == "settings/connections/plex"

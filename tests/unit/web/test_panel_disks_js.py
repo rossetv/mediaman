@@ -163,6 +163,18 @@ def test_where_eviction_does_not_run_only_the_free_share_counts(over, mode, case
     assert _case(_disk(**over), mode=mode) == cases
 
 
+@pytest.mark.parametrize(
+    ("held_by", "why"),
+    [
+        ("downloads_off", "Downloads are off, so nothing is evicted."),
+        ("not_moved_in", "A library is being brought in, so nothing is evicted."),
+    ],
+)
+def test_a_nearly_full_disk_where_eviction_is_held_says_what_holds_it(held_by, why) -> None:
+    (trouble,) = _look(_disk(free=10, held_by=held_by))["troubles"]
+    assert why in trouble["text"] and "Eviction is off" not in trouble["text"]
+
+
 def test_eviction_held_on_every_disk_is_said() -> None:
     held = _disk(held_by="downloads_off")
     assert _look(held)["holding"] is True

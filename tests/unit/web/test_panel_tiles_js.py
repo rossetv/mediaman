@@ -71,3 +71,7 @@ def test_the_disk_tile_counts_the_disks_it_can_read_and_names_the_one_it_cannot(
     assert seen["anime"] is True
     assert seen["ends"] == [True, True]
     assert seen["label"] == "4 TB Films, 7 TB TV, 1 TB Other, 4 TB free"
+
+
+def test_a_disk_tile_without_figures_says_why() -> None:
+    assert _seen()["noDisks"] == ["Can’t load the disks", "Not set up", "The disks can’t be read"]

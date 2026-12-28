@@ -25,12 +25,13 @@ async function page({ markup, stored = STORED, overview = {}, test = null, confi
     stored,
     routes: (method, url) => {
       if (url === '/api/panel/ai') return { ...OVERVIEW, ...overview };
-      if (url.startsWith('/api/settings/test/')) return test;
+      if (url.startsWith('/api/settings/test/')) return w.test;
       return null;
     },
     scripts: [],
   });
   w.confirms = confirms;
+  w.test = test;
   w.menus = [];
   w.ctx.MM.parts.menu = (at, items, now, then) => w.menus.push({ at, items, now, then });
   w.ctx.MM.parts.note = (o) => {
@@ -76,6 +77,11 @@ const scenarios = {
     return {
       top: top(w), costs: costs(w), note: note(w), prov: text(w, 'pai-prov-name'), keysay: text(w, 'pai-keysay'),
       gets: text(w, 'pai-gets-name'), picksModel: value('picks'), searchModel: value('search'),
+      numbers: Object.fromEntries(['ai_questions_per_day', 'ai_picks_per_person', 'ai_people_per_scan', 'ai_history_titles',
+        'ai_refresh_every_days', 'ai_refreshes_per_day', 'ai_everyone_per_day', 'ai_answer_titles', 'ai_phrases', 'ai_monthly_budget']
+        .map((key) => [key, Number(w.slot(key).querySelector('input').value)])),
+      every: w.slot('ai_picks_every_days').querySelectorAll('button')
+        .filter((b) => b.getAttribute('aria-checked') === 'true').map((b) => b.textContent),
       testHidden: w.$('pai-test').hidden, keyButton: text(w, 'pai-key'),
       unmarked: w.q('#pai').querySelectorAll('button, input, select')
         .filter((n) => !n.hasAttribute('data-changes')).map((n) => n.getAttribute('id') || n.getAttribute('class')),
@@ -155,6 +161,28 @@ const scenarios = {
   async note(a) {
     const w = await page(a);
     return note(w);
+  },
+
+  // The line before and after the provider answers *then* to a press of *press*: the line's own
+  // button, the Test beside the key, or a new key typed into the dialog.
+  async again({ press, then, ...a }) {
+    const w = await page(a);
+    const before = note(w);
+    const asked = w.sent('POST', '/api/settings/test/').length;
+    w.test = then;
+    if (press === 'line') {
+      const { action } = w.$('pai-wrong').firstChild;
+      action.onPress(w.$('pai-test'));
+      await w.advance(1000);
+    } else if (press === 'test') await w.press(w.$('pai-test'));
+    else {
+      await w.pick(w.$('pai-key'), 'new');
+      const sheet = w.sheets[w.sheets.length - 1];
+      sheet.input.value = 'sk-new';
+      sheet.submit();
+      await w.advance(1000);
+    }
+    return { before, after: note(w), asked: w.sent('POST', '/api/settings/test/').length - asked };
   },
 };
 

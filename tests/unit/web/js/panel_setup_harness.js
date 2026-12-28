@@ -5,14 +5,23 @@
 const fs = require('fs');
 const path = require('path');
 const { load } = require('./setup_dom');
-const { settle, fire } = require('./fake_dom');
+const { Node, settle, fire } = require('./fake_dom');
+
+// As a browser does, and fake_dom does not: a node taken out of its place loses the keyboard, one
+// that is only moved too.
+const take = Node.prototype.remove;
+Node.prototype.remove = function () {
+  const doc = this.ownerDocument;
+  if (this.parentNode && this.contains(doc.activeElement)) doc.activeElement = doc.body;
+  take.call(this);
+};
 
 const { state: STATE } = JSON.parse(fs.readFileSync(path.join(__dirname, 'setup_fixtures.json'), 'utf8'));
 const made = (more) => ({ ...STATE.ready_for_a_title, finished: true, delete: { state: 'ok', line: null }, email: null, address: null, hidden: [], ...more });
 const WELL = { nzbget: { id: 1 }, indexers: [{ id: 1, name: 'Example Indexer' }], problems: [] };
 
-async function open(over = {}, downloading = WELL, settings = {}) {
-  const server = { state: made(over), settings: { overview_hidden: [], base_url: '', ...settings } };
+async function open(over = {}, downloading = WELL, settings = {}, answers = {}) {
+  const server = { state: made(over), downloading, fails: false, settings: { overview_hidden: [], base_url: '', ...settings } };
   const toasts = [], notes = [], went = [], bodies = {};
   const page = load([
     (win) => {
@@ -39,8 +48,8 @@ async function open(over = {}, downloading = WELL, settings = {}) {
     },
     'panel/save.js', 'panel/setup.js',
   ], {
-    'GET /api/setup/state': () => ({ ...server.state }),
-    'GET /api/engine/downloading': () => downloading,
+    'GET /api/setup/state': () => (server.fails ? { fail: { status: 500 } } : { ...server.state }),
+    'GET /api/engine/downloading': () => server.downloading,
     'GET /api/setup/import': { job: null, elsewhere: null },
     'GET /api/setup/libraries': { libraries: [], server: 'Attic Box' },
     'POST /api/settings/test/tmdb?auto=1': { ok: true },
@@ -51,6 +60,7 @@ async function open(over = {}, downloading = WELL, settings = {}) {
       if (body.base_url) server.state = { ...server.state, address: body.base_url };
       return { ok: true };
     },
+    ...answers,
   });
   const { doc, click } = page;
   const q = (s) => doc.body.querySelector(s);
@@ -58,7 +68,15 @@ async function open(over = {}, downloading = WELL, settings = {}) {
   const show = async (p) => { fire(doc, doc.body, 'mm:you-shown', { detail: { group: 'setup', path: p, view: p } }); await wait(); };
   await show('settings/setup');
   return {
-    ...page, toasts, notes, went, bodies, q, show, wait,
+    ...page, server, toasts, notes, went, bodies, q, show, wait,
+    /* A run of the timers now waiting, as if their minute had passed. */
+    later: async () => { await page.tick(); await wait(); },
+    asked: (url) => page.calls.filter((c) => c[1] === url).length,
+    minutes: () => page.timers.filter((t) => t.ms === 60000).length,
+    /* The tab is looked at again. */
+    looked: async () => { doc.listeners.visibilitychange.forEach((fn) => fn({})); await wait(); },
+    keyboard: () => (doc.activeElement.getAttribute('aria-controls') || doc.activeElement.tagName).replace('fs-row-', ''),
+    said: () => [q('.gl-lead h3') ? q('.gl-lead h3').textContent : '', q('.gl-lead button') ? q('.gl-lead button').textContent : ''],
     group: (name) => (q('[data-card="' + name + '"]').hidden ? [] : q('[data-card="' + name + '"]').querySelectorAll('button.fs-item__hd').map((b) => b.getAttribute('aria-controls').slice(7))),
     open: () => doc.body.querySelectorAll('.fs-item.is-open .fs-item__hd').map((b) => b.getAttribute('aria-controls').slice(7)),
     row: (name) => q('[aria-controls="fs-row-' + name + '"]'),
@@ -146,6 +164,59 @@ const scenarios = {
     await t.wait();
     await t.tick();
     return { first, link, went: t.went };
+  },
+  // A fault that ends while the page stays open, and one it is not looked at meanwhile.
+  async stayedOpen() {
+    const down = { ...WELL, problems: [{ code: 'nzbget_down', level: 'stop', about: 'nzbget', text: 'x' }] };
+    const t = await open({}, down);
+    const reads = () => t.asked('/api/setup/state');
+    const failing = () => t.row('nzbget').querySelector('.fs-item__s').classList.contains('is-bad');
+    const bad = { left: t.group('left'), said: failing(), armed: t.minutes() };
+    t.doc.hidden = true;
+    const before = reads();
+    await t.later();
+    const unseen = reads() - before;
+    t.doc.hidden = false;
+    await t.looked();
+    t.server.downloading = WELL;
+    const seen = reads();
+    await t.later();
+    return { bad, unseen, more: reads() - seen, then: failing(), armed: t.minutes() };
+  },
+  // TMDB's check gets no answer.
+  async notAsked() {
+    const t = await open({}, WELL, {}, { 'POST /api/settings/test/tmdb?auto=1': { fail: { status: 429 } } });
+    const asks = () => t.asked('/api/settings/test/tmdb?auto=1');
+    const first = asks();
+    await t.later();
+    return { first, again: asks() - first };
+  },
+  // The keyboard on a row that a new read moves up a group, and on one that it takes away.
+  async keyboard() {
+    const t = await open();
+    t.row('email').focus();
+    t.server.state = { ...t.server.state, plex: { state: 'none' } };
+    await t.looked();
+    const moved = { left: t.group('left'), at: t.keyboard() };
+    t.row('plex').focus();
+    t.server.state = { ...t.server.state, plex: made().plex };
+    await t.looked();
+    return { moved, gone: { shown: !!t.row('plex'), at: t.keyboard() } };
+  },
+  async unread() {
+    const t = await open();
+    const well = t.said();
+    t.server.fails = true;
+    await t.looked();
+    const state = t.said();
+    t.server.fails = false;
+    await t.press(t.q('.gl-lead button'));
+    const again = t.said();
+    t.server.downloading = { fail: { status: 500 } };
+    await t.looked();
+    const downloading = t.said();
+    const never = await open({}, WELL, {}, { 'GET /api/setup/state': { fail: { status: 500 } } });
+    return { well, state, again, downloading, never: never.said() };
   },
 };
 

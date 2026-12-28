@@ -3,17 +3,22 @@
 from __future__ import annotations
 
 import re
+from html.parser import HTMLParser
+from time import monotonic
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.app import _STATIC_DIR, create_app
+from mediaman.domain.ai import client as openai_client
 from mediaman.domain.auth.password_hash import create_user
 from mediaman.domain.auth.session_store import create_session
 from mediaman.platform.db import set_connection
+from mediaman.web.bundles import BUNDLES
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.panes import router as panes_router
+from tests.helpers.factories import insert_settings
 
 #: Each pane with the places of the panel it holds; "*" stands for an id.
 _PANES = {
@@ -207,3 +212,119 @@ def test_the_disk_pane_names_its_files(signed_in):
         "js/panel/disk.js",
         "js/panel/disk_lists.js",
     ]
+
+
+# Buttons whose words a script writes as the page opens.
+_NAMED_BY_SCRIPT = {"pai-prov"}
+
+
+class _Controls(HTMLParser):
+    """Each control and switch of a fragment, with whether something names it."""
+
+    def __init__(self, html: str) -> None:
+        super().__init__()
+        self.found: list[dict] = []
+        self.labelled_for: set[str] = set()
+        self._labels = 0
+        self._open: list[dict] = []
+        self.feed(html)
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "label":
+            self._labels += 1
+            self.labelled_for.add(a.get("for"))
+        field = tag in ("input", "select", "textarea") and a.get("type") not in ("hidden", "submit")
+        pressed = tag == "button" or a.get("role") in ("switch", "radio")
+        # What is hidden is nobody's to reach until a script shows it.
+        if not (field or pressed) or "hidden" in a or a.get("aria-hidden") == "true":
+            return
+        named = bool(a.get("aria-label") or a.get("aria-labelledby"))
+        named = named or (field and self._labels > 0)
+        self.found.append({"tag": tag, "attrs": a, "named": named})
+        if tag == "button":
+            self._open.append(self.found[-1])
+
+    def handle_endtag(self, tag):
+        if tag == "label":
+            self._labels -= 1
+        elif tag == "button" and self._open:
+            self._open.pop()
+
+    def handle_data(self, data):
+        if self._open and data.strip():
+            self._open[-1]["named"] = True
+
+    def unnamed(self) -> list[dict]:
+        return [
+            c["attrs"]
+            for c in self.found
+            if not (c["named"] or c["attrs"].get("id") in self.labelled_for | _NAMED_BY_SCRIPT)
+        ]
+
+
+def test_every_control_and_switch_a_pane_draws_has_a_name(signed_in):
+    admin = signed_in("admin")
+
+    pages = {name: _Controls(admin.get(f"/pane/{name}").text) for name in _PANES}
+
+    assert sum(len(page.found) for page in pages.values()) > 50
+    assert {name: page.unnamed() for name, page in pages.items() if page.unnamed()} == {}
+
+
+def test_no_script_a_pane_loads_is_also_in_a_bundle_of_the_watch_page(signed_in):
+    admin = signed_in("admin")
+    bundled = {*BUNDLES["app-cast.js"], *BUNDLES["watch-admin.js"]}
+
+    twice = {
+        name: sorted(bundled & set(_named(admin.get(f"/pane/{name}").text, "scripts")))
+        for name in _PANES
+    }
+
+    assert {name: files for name, files in twice.items() if files} == {}
+
+
+def test_every_password_field_of_the_profile_has_its_eye(signed_in):
+    html = signed_in("viewer").get("/pane/profile").text
+
+    fields = re.findall(r'<input[^>]*type="password"[^>]*>', html)
+    eyes = re.findall(r'<button[^>]*class="pwd-eye"[^>]*aria-controls="([^"]+)"', html)
+
+    assert fields
+    assert [re.search(r'id="([^"]+)"', field)[1] for field in fields] == eyes
+
+
+def test_the_email_pane_offers_the_real_time_zones(signed_in):
+    html = signed_in("admin").get("/pane/email").text
+
+    zones = re.findall(r'<option value="([^"]+/[^"]+)">', html)
+    assert {"Europe/London", "America/New_York", "Asia/Kolkata"} <= set(zones)
+
+
+def _tile_line(html: str, tile: str) -> str:
+    return re.search(rf'data-tile="{tile}".*?<span class="bd-line">(.*?)</span>', html, re.S)[1]
+
+
+def test_the_ai_tile_says_a_refused_key(signed_in, conn, monkeypatch):
+    insert_settings(conn, openai_api_key="sk-test")
+    monkeypatch.setattr(openai_client, "_refused_key", openai_client._digest("sk-test"))
+    monkeypatch.setattr(openai_client, "_refused_at", monotonic())
+
+    assert _tile_line(signed_in("admin").get("/pane/tiles").text, "ai") == "Key refused"
+
+
+@pytest.mark.parametrize(
+    ("service", "error", "line"),
+    [
+        ("tmdb", "auth_failed", "TMDB refused the key"),
+        ("omdb", "connection_refused", "OMDb isn’t answering"),
+    ],
+)
+def test_the_connections_tile_names_the_service_that_failed_and_how(
+    signed_in, conn, monkeypatch, service, error, line
+):
+    insert_settings(conn, plex_url="http://plex.example.com:32400")
+    answers = {service: {"ok": False, "error": error}}
+    monkeypatch.setattr("mediaman.web.routes.panes.tiles.service_answers", lambda *_: answers)
+
+    assert _tile_line(signed_in("admin").get("/pane/tiles").text, "connections") == line

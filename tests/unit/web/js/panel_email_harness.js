@@ -33,6 +33,12 @@ async function page({ spec, stored = {}, answers = {}, how = {} }) {
   Object.keys(all).forEach((k) => { if (all[k] === null) delete all[k]; });
   const w = world({ stored: all, routes });
   w.drawn = [];
+  // The fake DOM splits a selector at its commas, and a saved day may hold one.
+  const { q } = w.ctx.MM.dom;
+  w.ctx.MM.dom.q = (selector, within) => {
+    const option = /^option\[value="(.*)"\]$/.exec(selector);
+    return option ? within.children.find((o) => o.getAttribute('value') === option[1]) || null : q(selector, within);
+  };
   w.ctx.Date.now = () => Date.parse('2026-12-12T10:00:00Z') + w.now();
   w.build(spec);
   const parts = w.ctx.MM.parts;
@@ -90,6 +96,10 @@ const scenarios = {
         : [w.$('em-lacks-to').textContent, w.$('em-lacks-to').getAttribute('href')],
       address: w.text('em-address'), fold: w.$('intg-email').querySelector('.intg-fold').textContent,
       open: !w.$('intg-email').classList.contains('is-collapsed'), sub: w.text('intg-sub-email'),
+      made: w.$('intg-sub-email').querySelectorAll('img').length, last: w.$('em-last').textContent,
+      // What each list of the schedule shows, where it offers it.
+      chosen: ['em-day', 'em-zone'].map((id) => w.$(id).children
+        .filter((o) => o.getAttribute('value') === w.$(id).value).map((o) => o.getAttribute('value'))),
     };
   },
 
@@ -178,6 +188,19 @@ const scenarios = {
       boxes, title: sheet && sheet.options.title, posts: w.sent('POST', '/api/newsletter/send').map((r) => r[2]),
       said: w.said, errors: w.errors, button: w.waited.slice(-1)[0] && w.waited.slice(-1)[0].said,
     };
+  },
+
+  // Select none and Select all of the dialog, and what each leaves ticked.
+  async quick(args) {
+    const w = await page(args);
+    await w.press(w.$('em-send'));
+    const sheet = w.sheets[0];
+    const [all, none] = sheet.el.querySelectorAll('button');
+    const look = () => ({ ticked: sheet.el.querySelectorAll('input').filter((b) => b.checked).map((b) => b.value), send: !sheet.ok.disabled });
+    await w.press(none);
+    const off = look();
+    await w.press(all);
+    return { none: off, all: look() };
   },
 
   async letter(args) {

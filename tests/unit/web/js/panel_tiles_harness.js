@@ -183,8 +183,22 @@ async function disks() {
   };
 }
 
+// The disk tile where there are no figures: none read, no disk set up, none that can be read.
+async function noDisks() {
+  const none = { configured: false, readable: false, disks: [], kinds: {} };
+  const said = [];
+  for (const stats of [{}, { storage: none }, { storage: Object.assign({}, none, { configured: true }) }]) {
+    const p = page({ stats });
+    p.shown();
+    await settle();
+    said.push(p.tile('disk').querySelector('[data-v="disk-fig"]').textContent);
+  }
+  return said;
+}
+
 (async () => {
   const out = {
+    noDisks: await noDisks(),
     downloads: await downloads(),
     setup: await setupLine(),
     reread: await reread(),

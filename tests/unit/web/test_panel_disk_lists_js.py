@@ -546,3 +546,235 @@ def test_a_list_that_did_not_come_is_asked_for_again(first, said):
 
 def test_a_list_nobody_looks_at_asks_nothing():
     assert _run("hidden")["more"] == 0
+
+
+# -- Held, empty and stopped disks --
+
+
+def _held_line(**disk: Any) -> dict[str, Any]:
+    line = _line()
+    line["disks"][0].update(disk)
+    return line
+
+
+@pytest.mark.parametrize(
+    ("held_by", "sum_words", "front"),
+    [
+        ("limit", "held for today", True),
+        ("stopped", "eviction stopped", False),
+        ("untrusted", "eviction stopped", False),
+        ("downloads_off", "eviction stopped", False),
+    ],
+)
+def test_a_held_disk_says_so_and_only_a_day_s_limit_keeps_what_goes_next(
+    held_by, sum_words, front
+) -> None:
+    stats = _stats(_disk(held_by=held_by))
+
+    out = _run("drawn", place="storage/reclaimable", line=_line(), stats=stats)
+
+    assert f"/media/films{sum_words}" in out["text"]
+    assert ("Goes next" in out["rows"][0]) is front
+
+
+@pytest.mark.parametrize(
+    ("held_by", "would_be", "room", "words"),
+    [
+        ("limit", False, 0, "Eviction is held on its disk for now."),
+        (None, False, 0, "Nothing can go now."),
+        (None, True, 1000 * G, "would go if automatic eviction were on."),
+        (None, True, 0, "Nothing would go."),
+    ],
+)
+def test_a_kind_says_why_nothing_of_it_can_go(held_by, would_be, room, words) -> None:
+    stats = _stats(_disk(held_by=held_by))
+    stats["storage"]["would_be"] = would_be
+    stats["storage"]["kinds"]["movie"]["reclaimable_bytes"] = room
+
+    out = _run("drawn", stats=stats)
+
+    assert out["say"].endswith(words)
+
+
+def test_with_no_title_that_can_go_the_head_says_nothing_can_go_now() -> None:
+    line = _line(summary={"titles": 0, "bytes": 0}, disks=[], not_reclaimable=[])
+
+    out = _run("drawn", place="storage/reclaimable", line=line)
+
+    assert out["head"] == "Nothing can go now"
+
+
+@pytest.mark.parametrize(
+    ("disk", "kinds_on", "words"),
+    [
+        ({"readable": False}, ["films"], "This disk can’t be read, so nothing on it is evicted."),
+        ({}, [], "Nothing of your library is on this disk yet."),
+        (
+            {},
+            ["films"],
+            "Nothing here can go: what is left is kept, being watched or arrived today.",
+        ),
+    ],
+)
+def test_a_disk_with_no_line_says_whether_it_is_unread_empty_or_all_kept(
+    disk, kinds_on, words
+) -> None:
+    stats = _stats(_disk(**disk))
+    stats["storage"]["kinds"]["movie"]["disks"] = kinds_on
+
+    out = _run("drawn", place="storage/reclaimable", line=_held_line(items=[]), stats=stats)
+
+    assert words in out["text"]
+
+
+@pytest.mark.parametrize(
+    ("amount", "words"),
+    [(20 * G, "to keep 20 GB free on /media/tv"), (None, "to keep space free on /media/tv")],
+)
+def test_titles_evicted_to_keep_room_say_the_amount_of_that_time(amount, words) -> None:
+    evicted = _evicted()
+    evicted["groups"][0].update(for_title=None, keep_free_disk="/media/tv", keep_free_bytes=amount)
+
+    out = _run("drawn", place="storage/evicted", evicted=evicted)
+
+    assert words in out["text"].replace("\u00a0", " ")
+
+
+# -- A show, deleted --
+
+_SHOW = _title("11", "Fable Street", seasons=2, show_rating_key="rk", media_ids=["11", "12"])
+_SEASONS = {
+    "items": [{"id": i, "season": n, "bytes": G, "keep": None} for n, i in enumerate(("11", "12"))],
+    "show_keep": None,
+    "partly": False,
+}
+_LIST = "/api/dashboard/heaviest?kind=movie&limit=8"
+
+
+def _delete_show(*answers: dict[str, Any], stays: bool = True, **given: Any) -> Any:
+    routes: dict[str, Any] = {"POST /api/media/11/delete": list(answers)}
+    if not stays:
+        routes[f"GET {_LIST}"] = [_heavy(_SHOW), _heavy()]
+        routes[f"GET {_LIST}&also=12"] = _heavy()
+    heavy = {"all": _heavy(_SHOW)}
+    return _run("remove", heavy=heavy, question=_SEASONS, routes=routes, **given)
+
+
+def test_a_whole_show_is_asked_about_by_its_key_and_deleted_in_one_post() -> None:
+    routes = {f"GET {_LIST}": [_heavy(_SHOW), _heavy()], "POST /api/media/11/delete": {"ok": True}}
+
+    out = _run("remove", heavy={"all": _heavy(_SHOW)}, question=_SEASONS, routes=routes)
+
+    assert "all 2 seasons" in out["asked"][0][1]
+    ((url, body),) = out["posts"]
+    assert url == "/api/media/11/delete"
+    assert (body["seasons"], body["whole_show"]) == (["12"], True)
+    assert set(body["shown"]) == {"11", "12"}
+    assert out["rows"] == []
+
+
+def test_a_show_that_is_playing_is_sent_again_whole_once_confirmed() -> None:
+    playing = {"fail": 409, "error": "playing", "message": "amy is watching it."}
+
+    out = _delete_show(playing, {"ok": True}, stays=False)
+
+    first, second = (body for _, body in out["posts"])
+    assert second == {**first, "even_if_playing": True}
+
+
+@pytest.mark.parametrize("stays", [True, False])
+def test_a_show_only_partly_deleted_is_listed_as_long_as_the_server_lists_it(stays) -> None:
+    cut = {"fail": 500, "error": "delete_failed", "message": "Stuck.", "data": {"deleted": ["11"]}}
+    routes: dict[str, Any] = {"POST /api/media/11/delete": cut}
+    routes[f"GET {_LIST}&also=12"] = _heavy(_SHOW) if stays else _heavy()
+
+    out = _run("remove", heavy={"all": _heavy(_SHOW)}, question=_SEASONS, routes=routes)
+
+    # the season left is asked after however small the show is now
+    assert out["gets"][-1] == f"{_LIST}&also=12"
+    assert len(out["rows"]) == (1 if stays else 0)
+    assert out["busy"] == 0
+
+
+@pytest.mark.parametrize("stays", [True, False])
+def test_a_show_with_a_season_already_deleted_leaves_only_once_the_server_drops_it(stays) -> None:
+    gone = {"fail": 409, "error": "already_deleted", "message": "Gone."}
+    routes: dict[str, Any] = {"POST /api/media/11/delete": gone}
+    routes[f"GET {_LIST}&also=11"] = _heavy(_SHOW) if stays else _heavy()
+
+    out = _run("remove", heavy={"all": _heavy(_SHOW)}, question=_SEASONS, routes=routes)
+
+    assert len(out["rows"]) == (1 if stays else 0)
+
+
+def test_a_question_not_answered_in_five_seconds_says_it_could_not_be_checked() -> None:
+    out = _run("late", question={"hang": True})
+
+    assert "Couldn’t check it" not in out["early"][0]
+    assert "Couldn’t check it. Try again." in out["rows"][0]
+    assert out["asked"] == 0 and out["posts"] == []
+
+
+# -- Keeping the list right --
+
+
+def test_an_undo_of_a_keep_given_up_leaves_the_title_kept_and_says_nothing() -> None:
+    keep = {"action": "snoozed", "execute_at": "x", "kept_at": "y"}
+
+    out = _run("keep", routes={"POST /api/media/7/keep": {"keep": keep}}, confirms=False)
+
+    assert out["after"] == ["Monsoon Hotel stays for 30 days"] and out["errors"] == []
+    assert [post[0] for post in out["posts"]] == ["/api/media/7/keep"]
+
+
+def test_deletes_that_end_together_read_the_figures_once() -> None:
+    assert _run("ended") == 1
+
+
+def test_the_open_list_is_asked_for_again_only_once_the_figures_change() -> None:
+    changed = _stats(_disk(free_bytes=900 * G))
+    routes = {"GET /api/dashboard/stats": [_stats(), _stats(), changed]}
+
+    assert _run("polls", routes=routes) == [[1, 1], [2, 1], [3, 2]]
+
+
+@pytest.mark.parametrize(
+    ("others", "focus"),
+    [
+        ([_title("8", "Opal")], {"key": "del:8", "tag": "BUTTON"}),
+        ([], {"key": None, "tag": "H3"}),
+    ],
+)
+def test_the_focus_of_a_row_that_leaves_goes_to_the_next_one_or_the_head(others, focus) -> None:
+    heavy = _heavy(_title(), *others)
+    routes = {f"GET {_LIST}": [heavy, _heavy(*others)]}
+
+    assert _run("focus", heavy={"all": heavy}, question=_question(), routes=routes) == focus
+
+
+# -- On the way back --
+
+
+def _coming(step: str, **download: Any) -> Any:
+    title = {"tmdb_id": 5, "tvdb_id": None, "season": None, "step": step, "pct": None}
+    return _run(
+        "coming",
+        place="storage/evicted",
+        evicted=_evicted(),
+        downloads=[{"key": "movie-5", **download}] if download else [],
+        routes={"GET /api/watch/again?movie=5": {"titles": [title]}},
+    )
+
+
+def test_a_title_coming_back_says_how_far_it_is_and_is_asked_after_less_in_time() -> None:
+    out = _coming("queued", state="downloading", percent=40)
+
+    assert out["word"] == "Downloading 40%"
+    assert (out["soon"], out["late"]) == (15, 2)
+
+
+def test_a_title_an_admin_deleted_since_leaves_the_list_unannounced() -> None:
+    out = _coming("gone")
+
+    assert out["rows"] == []
+    assert not any("ready" in words for words in out["said"])

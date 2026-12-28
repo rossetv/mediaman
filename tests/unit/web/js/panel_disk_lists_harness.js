@@ -115,6 +115,7 @@ const scenarios = {
     then(items[1].value);
     await w.advance();
     const said = w.said.slice();
+    w.confirms = given.confirms !== false;
     if (w.undo) w.undo();
     await w.advance();
     return { items: items.map((i) => [i.value, !!i.changes]), said, posts: w.posts(), after: w.said.slice(), errors: w.errors };
@@ -140,6 +141,66 @@ const scenarios = {
       posts: w.posts(), rows: w.rows(), toasts: w.toasts, gets: w.gets('heaviest'),
       busy: w.all('.is-deleting').length,
     };
+  },
+
+  // The question is left unanswered: what the row says just before and at five seconds.
+  async late(given) {
+    const w = await page(given);
+    await w.press(w.q('.dk-del'));
+    await w.advance(4999);
+    const early = w.rows();
+    await w.advance(1);
+    return { early, rows: w.rows(), asked: w.asked.length, posts: w.posts() };
+  },
+
+  // Three deletes end elsewhere, one straight after another.
+  async ended(given) {
+    const w = await page(given);
+    const reads = () => w.gets('/api/dashboard/stats').length;
+    const before = reads();
+    for (let i = 0; i < 3; i++) {
+      w.emit('mm:watch-admin', { phase: 'done', id: String(i) });
+      await w.advance(10);
+    }
+    await w.advance(1000);
+    return reads() - before;
+  },
+
+  // The list's and the figures' requests after each quiet wait.
+  async polls(given) {
+    const w = await page(given);
+    const count = () => [w.gets('/api/dashboard/stats').length, w.gets('heaviest').length];
+    const out = [count()];
+    for (let i = 0; i < 2; i++) {
+      await w.advance(15000);
+      out.push(count());
+    }
+    return out;
+  },
+
+  // Deletes the first title from its button, which has the focus.
+  async focus(given) {
+    const w = await page(given);
+    const button = w.q('.dk-del');
+    button.focus();
+    await w.press(button);
+    await w.advance(1000);
+    const at = w.doc.activeElement;
+    return { key: at.getAttribute('data-f'), tag: at.tagName };
+  },
+
+  // One title asked for again, watched while it comes and for long after.
+  async coming(given) {
+    const w = await page(given);
+    await w.press(w.q('.dk-go'));
+    await w.advance(2000);
+    const word = w.q('.dk-go') && plain(w.q('.dk-go'));
+    const asked = () => w.gets('/api/watch/again').length;
+    const over = async (ms) => { const before = asked(); await w.advance(ms); return asked() - before; };
+    const soon = await over(30000);
+    await w.advance(5 * 60 * 1000);
+    const late = await over(30000);
+    return { word, soon, late, rows: w.rows(), said: w.said };
   },
 
   async again(given) {

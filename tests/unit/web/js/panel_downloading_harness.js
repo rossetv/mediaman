@@ -89,8 +89,9 @@ async function page(place, { data = body(), answer = () => null, mappings = [] }
     say: (text, o) => w.says.push({ text, undo: o && o.undo, error: !!(o && o.error) }),
     menu: (button, items, now, then) => w.menus.push({ items, then }),
     more: () => ({ set() {} }),
-    note: (o) => ctx.MM.dom.el('div', 'st-note', o.title),
+    note: (o) => { w.notes.push(o); return ctx.MM.dom.el('div', 'st-note', o.title); },
   });
+  w.notes = [];
   ctx.MM.you = {
     shown: () => true, retitle() {}, frame() {}, go: (path) => w.gone.push(path), up: () => w.gone.push('up'),
   };
@@ -131,6 +132,21 @@ const changes = (w) => w.all('button').concat(w.all('input')).filter((n) => !n.h
   .map((n) => n.textContent || n.getAttribute('data-f') || n.getAttribute('class'));
 
 const refusal = (name, message) => ({ fail: 422, error: 'not_working', message, data: { field: name, message } });
+
+const problem = (code, about, more) => Object.assign(
+  { code, level: 'stop', about, at: 'find', id: about === 'indexer' ? 1 : null, kinds: [], worked: true, text: '' }, more);
+/* A page whose first indexer has *code* wrong with it. */
+const broken = (code, more) => body({
+  indexers: [indexer(1, 'Harbour Index', { state: code })], problems: [problem(code, 'indexer', more)],
+});
+const lead = (w) => (w.q('.gl-lead h3') || { textContent: '' }).textContent;
+const fixField = (w) => w.q('.dl-fix input');
+async function submitFix(w, value) {
+  await w.type(fixField(w), value);
+  w.fire(w.q('.dl-fix'), 'submit');
+  await w.advance();
+}
+const posted = (w) => w.requests.filter((r) => r[0] !== 'GET');
 
 run({
   async words() {
@@ -255,7 +271,7 @@ run({
     await w.press(w.q('[data-act="remove"]'));
     return {
       asked: w.asked.map((a) => [a.title, a.ok, a.danger]), writes: w.writes(), gone: w.gone,
-      undo: w.says.filter((s) => s.undo).length, says: w.says.map((s) => s.text),
+      undo: w.says.filter((s) => s.undo).length, says: w.says.map((s) => s.text), text: w.asked[0].text,
     };
   },
 
@@ -356,5 +372,338 @@ run({
     out.writes = w.writes();
     await settle();
     return out;
+  },
+
+  async fixkey({ how }) {
+    let fixed = false;
+    const w = await page('downloads/indexer-1', {
+      data: broken('indexer_key'),
+      answer: (method, url, sent, server) => {
+        if (method === 'PUT') {
+          if (how === 'refused') return refusal('key', 'That key is refused, so nothing was saved.');
+          fixed = how === 'ok';
+          return { indexer: { id: 1 }, checked: how === 'ok' };
+        }
+        if (method === 'GET' && url === '/api/engine/downloading' && fixed) return body();
+        if (method === 'POST' && how === 'limited') return { fail: 429, error: 'rate_limited', message: 'Too many tests.' };
+        return null;
+      },
+    });
+    const input = fixField(w);
+    await submitFix(w, 'made-up-key');
+    return {
+      sent: posted(w), said: saidAt(w), held: input.value, form: !!w.q('.dl-fix'), title: lead(w),
+      toasts: w.says.map((s) => s.text),
+    };
+  },
+
+  async fixaddress({ typed, what }) {
+    const data = broken(what ? 'indexer_address' : 'indexer_never', { what });
+    const w = await page('downloads/indexer-1', { data });
+    await submitFix(w, typed);
+    return { writes: w.writes(), said: saidAt(w) };
+  },
+
+  async mapping({ typed, refuse }) {
+    const data = body({ problems: [problem('folder_unseen', 'library', { at: 'file', kinds: ['tv'], path: '/share/tv' })] });
+    const w = await page('downloads/library-tv', {
+      data,
+      answer: (method, url) => (refuse && url === '/api/engine/path-mappings' && method === 'POST'
+        ? { fail: 422, error: 'not_a_folder', message: 'No folder there.' } : null),
+    });
+    await submitFix(w, typed);
+    return { sent: posted(w), said: saidAt(w), held: (fixField(w) || {}).value };
+  },
+
+  async early() {
+    const full = broken('indexer_key', { level: 'warn' });
+    const w = await page('downloads/indexer-1', {
+      data: full,
+      answer: (method, url) => {
+        if (url.endsWith('?known=true')) return Object.assign(clone(full), { checking: true });
+        return url === '/api/engine/downloading' ? { hang: true, then: full } : null;
+      },
+    });
+    await w.type(fixField(w), 'half-a-ke');
+    w.release();
+    await w.advance();
+    const kept = fixField(w).value;
+    let held = false;
+    w.fire(w.q('.dl-fix'), 'submit', { preventDefault() { held = true; } });
+    await w.advance();
+    return { kept, held };
+  },
+
+  async asking() {
+    const w = await page('downloads/nzbget', {
+      answer: (method, url) => {
+        if (url.endsWith('?known=true')) return body({ checking: true });
+        return url === '/api/engine/downloading' ? { hang: true, then: body() } : null;
+      },
+    });
+    const early = lead(w);
+    w.release();
+    await w.advance();
+    return [early, lead(w)];
+  },
+
+  async lost() {
+    let up = false;
+    const w = await page('downloads/nzbget', {
+      answer: (method) => (method === 'GET' && !up ? { fail: 500, error: 'server_error', message: 'No.' } : null),
+    });
+    const failed = w.box.textContent;
+    up = true;
+    await w.press(w.q('[data-retry]'));
+    return { failed, after: lead(w) };
+  },
+
+  async stale() {
+    let held = false;
+    const w = await page('downloads/indexer-1', {
+      answer: (method, url) => (held && url === '/api/engine/downloading'
+        ? { hang: true, then: body({ indexers: [indexer(1, 'Old Name')] }) } : null),
+    });
+    const D = w.ctx.MM.panel.downloading;
+    held = true;
+    D.reload();
+    held = false;
+    D.reload();
+    await w.advance();
+    w.release();
+    await w.advance();
+    return D.data.indexers[0].name;
+  },
+
+  async redraw() {
+    let later = false;
+    const w = await page('downloads/indexer-1', {
+      answer: (method, url, sent, server) => { if (later) server.indexers[0].daily_query_limit = 9; return null; },
+    });
+    await w.type(field(w, 'name'), 'Half typ');
+    later = true;
+    await w.ctx.MM.panel.downloading.reload();
+    await w.advance();
+    return field(w, 'name').value;
+  },
+
+  async waiting() {
+    const busy = body({ problems: [problem('folder_checking', 'library', { level: 'wait', at: 'file', kinds: ['tv'] })] });
+    const w = await page('downloads/library-tv', { data: busy });
+    const reads = () => w.requests.filter((r) => r[1] === '/api/engine/downloading').length;
+    w.doc.hidden = true;
+    let before = reads();
+    await w.advance(60000);
+    const hidden = reads() - before;
+    w.doc.hidden = false;
+    w.emit('visibilitychange');
+    const early = w.box.textContent;
+    await w.advance(120000);
+    return { hidden, shown: reads() - before, early, late: w.box.textContent, again: !!w.button('Check again') };
+  },
+
+  async polls({ of }) {
+    const problems = {
+      nothing: [],
+      away: [problem('library_away', 'library', { level: 'warn', kinds: ['tv'] })],
+      setting_up: [problem('category_missing', 'library', { level: 'wait', what: 'setting', kinds: ['tv'] })],
+    }[of];
+    let over = false;
+    const w = await page('downloads', {
+      data: body({ problems }), answer: (method, url) => (over && url === '/api/engine/downloading' ? body() : null),
+    });
+    const reads = () => w.requests.filter((r) => r[1] === '/api/engine/downloading').length;
+    const first = reads();
+    await w.advance(60000);
+    const asked = reads() - first;
+    over = true;
+    await w.advance(60000);
+    const settled = reads();
+    await w.advance(60000);
+    return { asked, after: reads() - settled };
+  },
+
+  async test({ how }) {
+    const w = await page('downloads/indexer-1', {
+      answer: (method, url) => {
+        if (!url.endsWith('/check')) return null;
+        return how === 'skipped' ? body({ unchecked: ['indexer-1'] })
+          : { fail: 429, error: 'rate_limited', message: 'Too many tests.' };
+      },
+    });
+    await w.press(w.q('[data-act="test"]'));
+    await w.press(w.q('[data-act="test"]'));
+    const word = w.waited[0];
+    return {
+      ended: Object.prototype.hasOwnProperty.call(word, 'said'), word: word.said || '', toasts: w.says.map((s) => s.text),
+      checks: w.requests.filter((r) => r[1].endsWith('/check')).length,
+    };
+  },
+
+  async resume() {
+    const data = body({ problems: [problem('nzbget_paused', 'nzbget', { at: 'get' })] });
+    const w = await page('downloads/nzbget', { data });
+    await w.press(w.q('[data-act="resume"]'));
+    return posted(w);
+  },
+
+  async date({ half }) {
+    const data = body({ indexers: [indexer(1, 'Harbour Index', { expires_on: '2027-02-20', expires_in: 70 })] });
+    const w = await page('downloads/indexer-1', { data });
+    const input = field(w, 'exp');
+    if (half) input.validity = { badInput: true };
+    await w.type(input, '', 'change');
+    return { writes: w.writes(), said: saidAt(w) };
+  },
+
+  async fields() {
+    const w = await page('downloads/indexer-1');
+    const save = async (f, value) => {
+      await w.type(field(w, f), value);
+      await w.press(saveOf(w, f));
+    };
+    await save('cats', 'films');
+    await save('path', 'nab/api');
+    const unsent = w.writes().length;
+    await save('name', 'Renamed');
+    await save('cats', '2000, 5000');
+    await save('path', '/nab/api');
+    await w.type(field(w, 'exp'), '2027-03-01', 'change');
+    await w.type(field(w, 'daily_grab_limit'), '25', 'change');
+    await save('name', '');
+    return { unsent, bodies: w.writes().map((r) => r[2]) };
+  },
+
+  async addwhole() {
+    const w = await page('downloads/indexer-new');
+    await w.type(field(w, 'url'), 'https://index.example.com/nab/api?apikey=made-up-key');
+    const split = ['url', 'key', 'path', 'name'].map((f) => field(w, f).value);
+    await w.type(field(w, 'url'), 'https://lantern.example.com');
+    const followed = field(w, 'name').value;
+    await w.type(field(w, 'name'), 'Mine');
+    await w.type(field(w, 'url'), 'https://beacon.example.com');
+    const own = field(w, 'name').value;
+    await w.type(field(w, 'exp'), '2027-03-01');
+    await w.type(field(w, 'cats'), '2000,5000');
+    w.fire(w.q('form'), 'submit');
+    await w.advance();
+    return { split, followed, own, post: w.writes()[0] };
+  },
+
+  async limits() {
+    const out = {};
+    for (const [name, more] of Object.entries({
+      few: { daily_query_limit: 2 },
+      few_no_releases: { daily_query_limit: 2, rss_enabled: false },
+      enough: {},
+      spent: { daily_query_limit: 1, used: { searches: 23, downloads: 0 } },
+    })) {
+      const w = await page('downloads/indexer-1', { data: body({ indexers: [indexer(1, 'Harbour Index', more)] }) });
+      out[name] = w.box.textContent;
+    }
+    return out;
+  },
+
+  async headings() {
+    const out = [];
+    for (const code of ['indexer_used_up', 'indexer_key']) {
+      out.push(lead(await page('downloads/indexer-1', { data: broken(code) })));
+    }
+    return out;
+  },
+
+  async refusedconnect() {
+    const w = await page('downloads/nzbget', {
+      data: body({ nzbget: null }),
+      answer: (method, url) => (method === 'POST' && url === '/api/engine/clients'
+        ? refusal('password', 'NZBGet refuses the login, so nothing was saved.') : null),
+    });
+    await w.type(field(w, 'url'), 'http://nzbget.example.com:6789');
+    await w.type(field(w, 'key'), 'wrong');
+    w.fire(w.q('form'), 'submit');
+    await w.advance();
+    const input = field(w, 'key');
+    return { said: saidAt(w), wrong: input.getAttribute('aria-invalid'), held: input.value, gone: w.gone };
+  },
+
+  async changed({ lost }) {
+    const w = await page('downloads/nzbget', { answer: (method) => (method === 'PUT' && lost ? { silent: true } : null) });
+    await w.type(field(w, 'user'), 'other');
+    await w.press(saveOf(w, 'user'));
+    const user = w.writes()[0];
+    await w.press(w.q('[data-act="password"]'));
+    w.sheets[0].input.value = 'made-up-password';
+    w.sheets[0].submit();
+    await w.advance();
+    return { user, password: w.writes()[1], toasts: w.says.map((s) => s.text) };
+  },
+
+  async proven() {
+    const w = await page('downloads/nzbget', { data: body({ proven_at: '2026-12-03T10:00:00+00:00' }) });
+    return w.box.textContent;
+  },
+
+  async ownfolder() {
+    const data = body({
+      libraries: [
+        { kind: 'movie', folder: null, more: 0, state: 'no_folder' },
+        Object.assign(library('tv'), { state: 'may_not_delete' }),
+        { kind: 'anime', folder: null, more: 0, state: 'with_tv' },
+      ],
+      problems: [problem('may_not_delete', 'library', {
+        level: 'warn', at: 'file', kinds: ['movie', 'tv'], path: '/media/movie', folders: [['movie', '/media/movie'], ['tv', '/media/tv']],
+      })],
+    });
+    const out = {};
+    for (const kind of ['movie', 'tv', 'anime']) {
+      const w = await page('downloads/library-' + kind, { data });
+      out[kind] = w.q('.gl-lead').textContent;
+    }
+    return out;
+  },
+
+  async answers() {
+    const w = await page('downloads');
+    const three = (more) => ({
+      indexers: ['Beacon', 'Copper', 'Harbor'].map((name, n) => indexer(n + 1, name, more[n])),
+    });
+    return [
+      three([{ priority: 1, enabled: false }, { priority: 2 }, { priority: 3 }]),
+      three([{ priority: 2 }, { priority: 2 }, { priority: 1, enabled: false }]),
+      three([{ enabled: false }, {}, { enabled: false }]),
+      three([{ enabled: false }, { enabled: false }, { enabled: false }]),
+    ].map((data) => w.ctx.MM.panel.downloading.order.answer(data));
+  },
+
+  async together() {
+    const data = body({ indexers: [indexer(1, 'Harbour Index', { priority: 1 }), indexer(2, 'Northgate', { priority: 2 })] });
+    const w = await page('downloads/order', { data });
+    await w.press(w.q('[data-id="2"]'));
+    w.menus[0].then('all');
+    await w.advance();
+    return w.writes();
+  },
+
+  async held() {
+    let name = 'Northgate';
+    const w = await page('downloads/order', {
+      answer: (method, url, sent, server) => { if (server.indexers) server.indexers[1].name = name; return null; },
+    });
+    const board = w.q('#or');
+    const event = (type, target) => (board.listeners[type] || []).forEach((fn) => fn({
+      type, target, dataTransfer: { setData() {} }, preventDefault() {},
+    }));
+    const reload = async () => { await w.ctx.MM.panel.downloading.reload(); await w.advance(); return board.textContent; };
+    event('dragstart', w.q('[data-id="2"]'));
+    name = 'Renamed';
+    const during = await reload();
+    event('dragend', board);
+    return { during, after: await reload() };
+  },
+
+  async over({ what, code }) {
+    const w = await page('downloads', { data: body({ problems: [problem(code, 'folders', { level: 'setup', what })] }) });
+    const { title, text, action } = w.notes[0];
+    return { title, text, go: action.go };
   },
 });

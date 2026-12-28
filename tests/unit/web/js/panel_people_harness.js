@@ -24,12 +24,14 @@ const PAGE = {
 /* *answers* maps "METHOD url" to what the server says, in place of the usual. */
 function page({ users = USERS, person = {}, answers = {}, stored = { keep_signed_in: 'anywhere' }, yes = true } = {}) {
   const shown = { ...clone(PAGE), ...person };
+  const known = clone(users);
   const w = world({
     stored,
     routes: (method, url, body) => {
       const [verb, at] = url.startsWith('PATCH ') || url.startsWith('DELETE ') ? url.split(' ') : [method, url];
       if (answers[verb + ' ' + at]) return answers[verb + ' ' + at];
-      if (at === '/api/users' && verb === 'GET') return { users: clone(users), current: 'amy' };
+      if (at === '/api/users' && verb === 'GET') return { users: clone(known), current: 'amy' };
+      if (at === '/api/users' && verb === 'POST') known.push({ id: 3, username: body.username, role: body.role });
       if (at.startsWith('/api/history')) return { items: [{ title: 'Copper Moon', action_label: 'finished', created_at: '2026-03-05T10:00:00+00:00' }] };
       if (/\/page$/.test(at)) return clone(shown);
       if (at.endsWith('/reset-password')) return { password: 'maple-4821-river-0000' };
@@ -135,7 +137,52 @@ const scenarios = {
       why: { name: why('name'), pass: why('pass'), rest: why('rest') },
       focused: w.doc.activeElement === n ? 'name' : w.doc.activeElement === p ? 'pass' : '',
       kept: p.value,
+      rows: w.all('a.gl-row').map((r) => r.getAttribute('href')),
     };
+  },
+
+  // What the dialog found wrong at a field, before and after typing there.
+  async retype() {
+    const w = page();
+    await w.open('settings/users');
+    await w.press(w.$('[data-pp-add]'));
+    const sheet = w.sheets[0];
+    const out = [];
+    for (const [type, id] of [['text', 'name'], ['password', 'pass']]) {
+      const input = sheet.el.querySelector('input[type="' + type + '"]');
+      sheet.el.querySelector('input[type="text"]').value = type === 'text' ? 'ri' : 'riley';
+      sheet.el.querySelector('input[type="password"]').value = 'short';
+      sheet.submit();
+      await w.advance(1000);
+      const look = () => [!!sheet.el.querySelector('#pp-why-' + id).textContent, input.getAttribute('aria-invalid')];
+      const before = look();
+      w.fire(input, 'input');
+      out.push([before, look()]);
+    }
+    return out;
+  },
+
+  // A row taken out of a list: its fade ends first, then its height; a second one gets no event.
+  async leave() {
+    const w = page();
+    vm.runInContext(fs.readFileSync(path.join(JS, 'settings/rows.js'), 'utf8'), w.ctx);
+    w.ctx.MM.dom.reducedMotion = () => false;
+    const list = w.build(['ul', {}, ...['amy', 'bob', 'cy'].map((n) => ['li', {}, ['button', { class: 'del' }, n]])]);
+    const rows = list.children.slice();
+    let done = 0;
+    const focused = () => w.doc.activeElement.textContent;
+    const out = {};
+    rows[1].firstChild.focus();
+    w.ctx.MM.settings.rows.leave(rows[1], { focusSelector: '.del', done: () => { done += 1; } });
+    w.fire(rows[1], 'transitionend', { propertyName: 'opacity' });
+    out.faded = [rows[1].isConnected, done];
+    w.fire(rows[1], 'transitionend', { propertyName: 'height' });
+    out.closed = [rows[1].isConnected, done, focused()];
+    rows[2].firstChild.focus();
+    w.ctx.MM.settings.rows.leave(rows[2], { focusSelector: '.del' });
+    await w.advance(1000);
+    out.silent = [rows[2].isConnected, focused()];
+    return out;
   },
 
   async person({ person, users }) {

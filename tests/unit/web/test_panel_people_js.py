@@ -89,6 +89,7 @@ def test_a_person_added_is_sent_once_said_and_the_password_left_nowhere() -> Non
     ]
     assert out["open"] is False and out["kept"] == ""
     assert out["said"] == ["riley can sign in now"]
+    assert out["rows"][-1] == "/?you=settings/users/3"
 
 
 def test_confirming_backed_out_of_leaves_the_dialog_as_it_was() -> None:
@@ -237,3 +238,17 @@ def test_a_person_no_longer_there_is_said_so() -> None:
 
 def test_your_own_page_is_your_profile() -> None:
     assert _run("own")["went"] == ["profile"]
+
+
+def test_typing_where_the_dialog_found_something_wrong_takes_the_error_away() -> None:
+    for before, after in _run("retype"):
+        assert before == [True, "true"]
+        assert after == [False, None]
+
+
+def test_a_leaving_row_goes_when_its_height_has_closed_or_after_a_while() -> None:
+    out = _run("leave")
+
+    assert out["faded"] == [True, 0]
+    assert out["closed"] == [False, 1, "cy"]
+    assert out["silent"] == [False, "amy"]

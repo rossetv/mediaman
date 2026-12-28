@@ -151,3 +151,26 @@ def test_every_control_that_changes_something_is_marked_as_one(html) -> None:
     )
     # The folds of the three cards only show and hide.
     assert out["leads"] == ["cn-omdb-bd", "cn-plex-bd", "cn-tmdb-bd"]
+
+
+@pytest.mark.parametrize(
+    ("service", "how", "title", "line"),
+    [
+        ("tmdb", ("auth_failed", 200), "TMDB refused the token", "Token refused"),
+        ("omdb", ("auth_failed", 200), "OMDb refused the key", "Key refused"),
+        ("tmdb", ("rate_limited", 429), "TMDB is limiting requests", "Rate limited"),
+    ],
+)
+def test_a_service_that_refuses_or_limits_is_said_as_that(html, service, how, title, line) -> None:
+    error, status = how
+    down = {"error": error, "message": "No.", "status": status}
+
+    out = _run("status", html, tests={service: down})
+
+    assert out["title"] == title
+    assert out["subs"][["plex", "tmdb", "omdb"].index(service)] == line
+
+
+def test_the_page_warns_what_a_new_web_address_takes_and_leads_to_signing_in_to_plex(html) -> None:
+    assert "new passkeys" in html and "recovery code" in html
+    assert 'href="/?you=settings/setup/plex"' in html

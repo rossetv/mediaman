@@ -146,6 +146,10 @@ const fail = (status, error, data) => ({ fail: status, error, data });
 
 const scenarios = {
   /* ── the list ── */
+  async faces() {
+    const w = await page({ tvs: [{ ...LIVING, avatars: { amy: '/api/avatars/1?v=a', bob: '/api/avatars/2?v=b' } }] });
+    return w.all('.tv-who img').map((i) => i.getAttribute('src'));
+  },
   async wall() {
     const tvs = [LIVING, BEDROOM,
       { ...BEDROOM, id: 3, name: 'Den', on: true, last_seen_at: null },

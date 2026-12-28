@@ -373,3 +373,205 @@ def test_a_disk_that_cannot_be_read_keeps_what_was_available_when_it_was_last_re
 
     assert "Last read " in got["disks"]
     assert "1 TB was available of 4 TB" in got["disks"]
+
+
+# -- What is wrong --
+
+
+@pytest.mark.parametrize(
+    ("stats", "title", "label", "place"),
+    [
+        pytest.param({"fail": 500}, "Couldn’t load storage", "Try again", None, id="failed"),
+        pytest.param({"configured": True}, "Can’t read the disks", "Look again", None, id="unread"),
+        pytest.param(
+            {"configured": False, "show_storage": True},
+            "No library paths are set",
+            "Open Libraries",
+            "settings/libraries",
+            id="no-folders",
+        ),
+        pytest.param(
+            {"configured": False},
+            "Connect Plex",
+            "Open Connections",
+            "settings/connections",
+            id="no-plex",
+        ),
+    ],
+)
+def test_with_no_figures_the_page_says_why_and_offers_the_way_on(
+    stats, title, label, place
+) -> None:
+    if "configured" in stats:
+        empty = _stats(show_storage=stats.get("show_storage", False))
+        empty["storage"].update(configured=stats["configured"], disks=[], total_bytes=0)
+        stats = empty
+
+    got = _run("wrong", stats=[stats], press=label)
+
+    assert title in got["note"] and label in got["note"]
+    assert got["went"] == ([place] if place else [])
+    assert got["again"] == (0 if place else 1)
+
+
+def test_downloads_switched_off_on_the_server_is_why_nothing_is_evicted() -> None:
+    got = _run("drawn", stats=[_stats(notices=[{"kind": "downloads_off"}])])
+
+    assert got["say"] == "Downloads are switched off on this server, so nothing is evicted."
+
+
+def test_a_disk_held_while_a_library_is_brought_in_says_so() -> None:
+    got = _run("drawn", stats=[_stats(_disk("films", held_by="not_moved_in"))])
+
+    assert got["lines"] == (
+        "A library is being brought in, so nothing is evicted on the Films disk."
+    )
+
+
+@pytest.mark.parametrize(
+    ("notice", "words", "links"),
+    [
+        (
+            {"kind": "no_folder", "libraries": ["1", "2"]},
+            "2 libraries have no folder set, so nothing in them is evicted.",
+            [["Libraries", "/?you=settings/libraries"]],
+        ),
+        (
+            {"kind": "plex_server", "reason": "Plex is another server."},
+            "mediaman is deleting nothing. Plex is another server.",
+            [["Connections", "/?you=settings/connections"]],
+        ),
+        (
+            {"kind": "stopped", "disk": "films", "name": "Films", "waiting": ["Opal", "Windward"]},
+            "Eviction has stopped on the Films disk",
+            [],
+        ),
+    ],
+)
+def test_each_thing_wrong_has_its_line_and_the_way_to_put_it_right(notice, words, links) -> None:
+    got = _run("wrong", stats=[_stats(notices=[notice])])
+
+    (line,) = got["lines"]
+    assert words in line and got["links"] == links
+    if notice["kind"] == "stopped":
+        assert "Opal and Windward are waiting." in line
+
+
+@pytest.mark.parametrize(
+    ("over", "words"),
+    [
+        ({"title": None}, "The Films disk has evicted its 250 GB for today. It goes on by itself"),
+        (
+            {"goes_on": False, "need_bytes": 300 * G},
+            "Paper Lanterns waits: it needs 300 GB on the Films disk, more than the 250 GB a day.",
+        ),
+        (
+            {"title": None, "goes_on": False, "next_bytes": 260 * G},
+            "The next title to go on the Films disk is 260 GB, more than the 250 GB a day.",
+        ),
+    ],
+)
+def test_a_limit_hold_says_whether_it_goes_on_by_itself_or_what_is_too_big(over, words) -> None:
+    got = _run("act", stats=[_stats(notices=[_limit(**over)])], would={"any": {"known": False}})
+
+    assert got["before"]["lines"].startswith(words)
+    assert ("by itself" in got["before"]["lines"]) is (over == {"title": None})
+
+
+_STOPPED = {"kind": "stopped", "disk": "films", "name": "Films", "title": None, "reason": None}
+_ALLOW = ("Allow 250 GB more today", "POST /api/eviction/allow", _limit())
+_CHECK = ("Check the disk again", "POST /api/eviction/check-again", _STOPPED)
+
+
+@pytest.mark.parametrize(
+    ("act", "answer", "said", "errors"),
+    [
+        (_ALLOW, {"allowed_gb": 250}, ["Allowed 250 GB more today on Films."], []),
+        (_ALLOW, {"fail": 409}, ["The daily limit is off, so nothing needs allowing."], []),
+        (
+            _ALLOW,
+            {"fail": 409, "error": "limit_changed", "message": "Nothing was allowed."},
+            [],
+            ["Nothing was allowed."],
+        ),
+        (_CHECK, {"ok": True}, ["Films is fine again."], []),
+        (_CHECK, {"fail": 409}, ["Films is not stopped any more."], []),
+    ],
+)
+def test_allowing_more_and_checking_a_disk_say_what_came_of_it(act, answer, said, errors) -> None:
+    press, url, notice = act
+
+    got = _run("act", stats=[_stats(notices=[notice])], routes={url: answer}, press=press)
+
+    assert [words.replace("\u00a0", " ") for words in got["said"]] == said
+    assert got["errors"] == errors
+
+
+@pytest.mark.parametrize("act", [_ALLOW, _CHECK])
+def test_a_password_turned_down_sends_nothing_and_says_nothing(act) -> None:
+    press, _url, notice = act
+
+    got = _run("act", stats=[_stats(notices=[notice])], press=press, confirms=False)
+
+    assert [p[1] for p in got["posts"] if "/eviction/" in p[1]] == []
+    assert got["said"] == got["errors"] == []
+
+
+def test_an_undo_of_a_keep_given_up_leaves_the_title_kept_and_says_nothing() -> None:
+    routes = {"POST /api/media/7/keep": {"ok": True, "keep": {"action": "protected"}}}
+
+    got = _run("keep", routes=routes, confirms=False)
+
+    assert got["after"] == ["Monsoon Hotel stays for 30 days"] and got["errors"] == []
+    assert [url for url, _ in got["posts"]] == ["/api/media/7/keep"]
+
+
+def test_room_being_made_is_told_with_its_progress_and_read_every_two_seconds() -> None:
+    making = {
+        "kind": "making_room",
+        "disk": "films",
+        "name": "Films",
+        "title": "Paper Lanterns",
+        "evicted": 2,
+        "freed_bytes": 20 * G,
+        "need_bytes": 10 * G,
+    }
+    stats = [_stats(notices=[making])]
+
+    assert _run("drawn", stats=stats)["lines"] == (
+        "Making room for Paper Lanterns: 2 titles evicted, 20 GB freed, 10 GB still short."
+    )
+    assert _run("poll", stats=stats) == [1, 1, 1]
+    assert _run("poll") != [1, 1, 1]
+
+
+# -- The settings --
+
+
+@pytest.mark.parametrize(
+    ("values", "evict", "hidden"),
+    [
+        ({"eviction_mode": "trial"}, "false", ["keep-row", "only-on", "limit-row"]),
+        ({"daily_limit_on": False}, "true", ["limit-row"]),
+        ({"daily_limit_on": True}, "true", []),
+    ],
+)
+def test_only_the_rows_the_switches_call_for_are_shown(values, evict, hidden) -> None:
+    got = _run("switches", values=values)
+
+    assert got == {"evict": evict, "hidden": hidden}
+
+
+_ROOTS = "MEDIAMAN_DELETE_ROOTS: /media/films"
+
+
+def test_the_line_to_add_for_permission_is_folded_away_behind_show_how() -> None:
+    got = _run("permit", permission={"state": "none", "line": _ROOTS})
+
+    assert got == {"folded": True, "open": True, "line": _ROOTS, "copied": []}
+
+
+def test_copy_puts_the_permission_line_on_the_clipboard() -> None:
+    got = _run("permit", permission={"state": "none", "line": _ROOTS}, copy=True)
+
+    assert got["copied"] == [_ROOTS]

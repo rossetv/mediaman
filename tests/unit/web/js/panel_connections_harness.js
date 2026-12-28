@@ -87,6 +87,7 @@ const scenarios = {
     return {
       ...lead(t),
       plex: t.text('#cn-plex .sub'),
+      subs: ['plex', 'tmdb', 'omdb'].map((s) => t.text('#cn-' + s + ' .sub')),
       omdb: { setUp: !t.q('#cn-set').hidden },
       trouble: t.text('#cn-trouble'),
       mail: t.text('#cn-mail'),

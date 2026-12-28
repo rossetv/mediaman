@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
@@ -216,3 +217,113 @@ def test_a_number_being_typed_is_kept_when_the_page_is_read_again() -> None:
     out = _run("typing", stored={**KEYS, "ai_monthly_budget": 10})
 
     assert out == {"value": "3", "puts": []}
+
+
+def test_stored_numbers_and_choices_off_their_defaults_are_shown_as_stored() -> None:
+    stored = {
+        "ai_questions_per_day": 7,
+        "ai_picks_per_person": 18,
+        "ai_people_per_scan": 12,
+        "ai_history_titles": 60,
+        "ai_refresh_every_days": 9,
+        "ai_refreshes_per_day": 4,
+        "ai_everyone_per_day": 250,
+        "ai_answer_titles": 30,
+        "ai_phrases": 0,
+        "ai_monthly_budget": 35,
+    }
+
+    out = _run("drawn", stored={**KEYS, **stored, "ai_picks_every_days": 3})
+
+    assert out["numbers"] == stored
+    assert out["every"] == ["Every 3 days"]
+
+
+def test_a_model_no_longer_offered_reads_as_the_default() -> None:
+    stored = {**KEYS, "openai_model": "gpt-5-retired", "openai_search_model": "gpt-5-gone"}
+
+    out = _run("drawn", stored=stored)
+
+    assert (out["picksModel"][0], out["searchModel"][0]) == ("gpt-6.2-sol", "gpt-6.1-terra")
+
+
+def test_a_search_model_saved_empty_reads_as_the_picks_one() -> None:
+    stored = {**KEYS, "openai_model": "gpt-6-luna", "openai_search_model": ""}
+
+    out = _run("drawn", stored=stored, overview={"search_follows_picks": True})
+
+    assert out["searchModel"][0] == "gpt-6-luna"
+
+
+@pytest.mark.parametrize("press", ["test", "key"])
+def test_a_refused_key_stops_being_said_once_one_passes(press) -> None:
+    out = _run("again", stored=KEYS, test=REFUSED, then=OK, press=press)
+
+    assert out["before"].startswith("OpenAI refused the key|") and out["after"] == ""
+
+
+def test_a_key_the_server_remembers_as_refused_is_said_before_it_is_tested_again() -> None:
+    out = _run("note", stored=KEYS, overview={"refused": {"openai": True}}, test={"hang": True})
+
+    assert out.startswith("OpenAI refused the key|")
+
+
+@pytest.mark.parametrize(
+    ("stored", "test", "line"),
+    [
+        (
+            KEYS,
+            {"fail": 502, "error": "unreachable", "message": "It did not answer in time."},
+            "OpenAI isn’t answering|It did not answer in time.|Test",
+        ),
+        (
+            {**KEYS, "ai_provider": "anthropic"},
+            {"fail": 429, "error": "rate_limited", "message": "Too many requests."},
+            "Claude is rate limiting|Too many requests.|Test",
+        ),
+    ],
+)
+def test_a_provider_down_or_limiting_is_named_with_why_and_tested_again_from_the_line(
+    stored, test, line
+) -> None:
+    out = _run("again", stored=stored, test=test, then=OK, press="line")
+
+    assert out == {"before": line, "after": "", "asked": 1}
+
+
+def _dollars(said: str) -> list[float]:
+    return [float(n) for n in re.findall(r"\$([\d.]+)", said)]
+
+
+def test_the_estimate_grows_with_the_highest_numbers() -> None:
+    highest = {
+        "ai_picks_per_person": 40,
+        "ai_people_per_scan": 50,
+        "ai_history_titles": 100,
+        "ai_refresh_every_days": 1,
+        "ai_refreshes_per_day": 50,
+        "ai_questions_per_day": 200,
+        "ai_everyone_per_day": 500,
+        "ai_answer_titles": 60,
+        "ai_phrases": 12,
+    }
+
+    usual = _run("estimate", stored=KEYS)
+    most = _run("estimate", stored={**KEYS, **highest})
+
+    assert _dollars(most["picks"])[0] > _dollars(usual["picks"])[0]
+    assert all(
+        high > low
+        for high, low in zip(_dollars(most["search"]), _dollars(usual["search"]), strict=True)
+    )
+
+
+def test_search_is_priced_for_the_active_people_and_at_most_for_everyone() -> None:
+    one, everyone = (
+        _dollars(
+            _run("estimate", stored=KEYS, overview={"people": 3, "active_people": n})["search"]
+        )
+        for n in (1, 3)
+    )
+
+    assert one[0] < everyone[0] and one[1] == everyone[1]

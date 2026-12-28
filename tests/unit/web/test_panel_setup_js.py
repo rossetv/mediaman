@@ -110,3 +110,34 @@ def test_every_control_of_this_page_s_own_rows_is_marked_as_one_that_changes() -
     assert out["email"] == {"changes": ["I don’t need this"], "leads": []}
     assert out["address"] == {"changes": ["I don’t need this", "Save", "url"], "leads": []}
     assert out["delete"]["changes"] == ["I don’t need this"]
+
+
+UNSURE = ["Couldn’t check just now.", "Try again"]
+
+
+def test_a_fault_goes_by_itself_while_the_page_stays_open_and_nothing_is_read_unseen() -> None:
+    out = _run("stayedOpen")
+
+    assert out["bad"] == {"left": ["nzbget"], "said": True, "armed": 1}
+    assert out["unseen"] == 0
+    assert (out["more"], out["then"]) == (1, False)
+    # With all well there is nothing to read again for.
+    assert out["armed"] == 0
+
+
+def test_a_check_that_got_no_answer_is_made_again_in_a_minute() -> None:
+    assert _run("notAsked") == {"first": 1, "again": 1}
+
+
+def test_a_redraw_keeps_the_keyboard_on_its_row_or_on_one_still_there() -> None:
+    out = _run("keyboard")
+
+    assert out["moved"] == {"left": ["plex"], "at": "email"}
+    assert out["gone"] == {"shown": False, "at": "email"}
+
+
+def test_a_read_that_gets_no_answer_claims_nothing_and_offers_to_try_again() -> None:
+    out = _run("unread")
+
+    assert out["well"] == ["", ""] == out["again"]
+    assert out["state"] == out["downloading"] == out["never"] == UNSURE

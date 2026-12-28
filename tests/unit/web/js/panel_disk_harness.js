@@ -46,7 +46,10 @@ async function page(given) {
       return node;
     },
   });
-  ctx.MM.you = { shown: () => true, go() {} };
+  w.went = [];
+  w.copied = [];
+  ctx.MM.you = { shown: () => true, go: (place) => w.went.push(place) };
+  ctx.MM.dom.copyText = (text) => { w.copied.push(text); return Promise.resolve(); };
   ctx.MM.api.postForm = (url, body) => ctx.MM.api.post(url, body);
   ctx.matchMedia = () => ({ matches: true });
   Object.assign(w.kept, given.kept);
@@ -150,11 +153,55 @@ const scenarios = {
     return { before, after: w.shown(), waited: w.waited.length, events: w.events.length };
   },
 
-  async act({ press, ...given }) {
+  async act({ press, confirms = true, ...given }) {
     const w = await page(given);
+    w.confirms = confirms;
     const before = w.shown();
     if (press) await w.press(w.button(press));
-    return { before, posts: w.requests.filter((r) => r[0] === 'POST'), said: w.said };
+    return { before, posts: w.requests.filter((r) => r[0] === 'POST'), said: w.said, errors: w.errors };
+  },
+
+  // The notices and lines as they stand, their links, and where the notice's button leads.
+  async wrong({ press, ...given }) {
+    const w = await page(given);
+    const before = w.shown();
+    const links = w.q('lines').querySelectorAll('a').map((a) => [plain(a), a.getAttribute('href')]);
+    const lines = w.q('lines').querySelectorAll('p').map(plain);
+    const asks = w.sent('GET', '/api/dashboard/stats').length;
+    if (press) await w.press(w.button(press));
+    return { ...before, lines, links, went: w.went, again: w.sent('GET', '/api/dashboard/stats').length - asks };
+  },
+
+  // How many times the disks are read in each two seconds once the first quiet wait has passed.
+  async poll(given) {
+    const w = await page(given);
+    const reads = () => w.sent('GET', '/api/dashboard/stats').length;
+    await w.advance(15000);
+    const steps = [];
+    for (let i = 0; i < 3; i++) {
+      const before = reads();
+      await w.advance(2000);
+      steps.push(reads() - before);
+    }
+    return steps;
+  },
+
+  async switches(given) {
+    const w = await page(given);
+    return {
+      evict: w.doc.querySelectorAll('button.tog')[0].getAttribute('aria-checked'),
+      hidden: ['keep-row', 'only-on', 'limit-row'].filter((name) => w.q(name).hidden),
+    };
+  },
+
+  async permit(given) {
+    const w = await page(given);
+    const how = () => w.doc.querySelector('.dk-how');
+    const folded = how().hidden;
+    await w.press(w.button('Show how'));
+    const open = !how().hidden;
+    if (given.copy) await w.press(w.button('Copy'));
+    return { folded, open, line: plain(how().querySelector('code')), copied: w.copied };
   },
 
   async keep(given) {
@@ -164,9 +211,10 @@ const scenarios = {
     then(items[1].value);
     await w.advance();
     const said = w.said.slice();
+    w.confirms = given.confirms !== false;
     if (w.undo) w.undo();
     await w.advance();
-    return { items: items.map((i) => [i.value, !!i.changes]), said, errors: w.errors,
+    return { after: w.said, items: items.map((i) => [i.value, !!i.changes]), said, errors: w.errors,
       posts: w.requests.filter((r) => r[0] === 'POST').map((r) => [r[1], r[2]]) };
   },
 

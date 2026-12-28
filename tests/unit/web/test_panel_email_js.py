@@ -13,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
 from jinja2 import Environment, FileSystemLoader
 
 from mediaman.app import _TEMPLATE_DIR
@@ -227,3 +228,56 @@ def test_everything_that_changes_something_is_marked_as_doing_so() -> None:
         "",
         "Mailgun",
     ]
+
+
+def test_a_stored_day_or_zone_the_lists_do_not_offer_is_still_the_one_chosen() -> None:
+    out = _run("head", stored={"scan_day": "mon,thu", "scan_timezone": "Asia/Kolkata"})
+
+    assert out["chosen"] == [["mon,thu"], ["Asia/Kolkata"]]
+
+
+def test_select_all_and_none_never_tick_somebody_who_turned_it_off() -> None:
+    out = _run("quick")
+
+    assert out["none"] == {"ticked": [], "send": False}
+    assert out["all"] == {"ticked": ["amy@example.com"], "send": True}
+
+
+@pytest.mark.parametrize(
+    ("answer", "said"),
+    [
+        (
+            {"fail": 429, "error": "rate_limited", "message": "Three sends a day."},
+            "Three sends a day.",
+        ),
+        ({"ok": True, "sent_to": 1, "failed": 2}, "Sent to 1 of 3 (2 failed)"),
+    ],
+)
+def test_a_send_refused_or_partly_failed_is_said_as_an_error(answer, said) -> None:
+    out = _run("send", answers={"POST /api/newsletter/send": answer})
+
+    assert (out["errors"], out["said"]) == ([said], [])
+
+
+@pytest.mark.parametrize(("to", "people"), [(1, "1 person"), (3, "3 people")])
+def test_the_head_says_when_the_last_one_went_and_to_how_many(to, people) -> None:
+    last = {"at": "2026-12-07T09:00:00+00:00", "to": to}
+
+    out = _run("head", answers={"GET /api/newsletter/last": {"last": last}})
+
+    assert out["last"].startswith("Last sent ") and out["last"].endswith(f" to {people}.")
+
+
+def test_a_web_address_that_is_not_http_blocks_the_send_and_says_why() -> None:
+    out = _run("send", stored={"base_url": "mediaman.example.com"})
+
+    assert out["posts"] == []
+    assert out["errors"] == ["Make the Web address start with http:// or https:// first"]
+
+
+def test_markup_in_the_from_address_stays_text() -> None:
+    hostile = "<img src=x onerror=a()>"
+
+    out = _run("head", stored={"mailgun_from_address": hostile})
+
+    assert hostile in out["sub"] and out["made"] == 0
