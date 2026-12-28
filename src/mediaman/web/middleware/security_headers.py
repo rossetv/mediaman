@@ -79,7 +79,8 @@ _CAST_SCRIPTS = (
 
 GOOGLE_CAST_SETTING = "google_cast_enabled"
 
-# The pages a Cast can be started from or goes on beside. Never one where a password is typed.
+# The pages a Cast can be started from or goes on beside. The home page's panel, where passwords
+# and keys are typed, is the same document.
 _CAST_PAGES = frozenset({"/", "/downloads"})
 
 
