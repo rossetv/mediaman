@@ -196,7 +196,7 @@
     var saved = document.getElementById('account-notify-saved');
     var sub = document.getElementById('account-email-sub');
     var input = document.getElementById('account-email');
-    if (!group || !why || !saved || !input) return { addressChanged: function () {}, shownAgain: function () {} };
+    if (!group || !why || !saved || !input) return { addressChanged: function () {}, shownAgain: function () {}, reread: function () {} };
     var switches = [].slice.call(group.querySelectorAll('[data-notify]'));
     var hasEmail = Boolean(input.defaultValue);
     var timer = 0;
@@ -218,6 +218,12 @@
       group.classList.toggle('is-off', !hasEmail);
       why.textContent = hasEmail ? 'Each one saves as you switch it.' :
         why.hasAttribute('data-no-address') ? 'These go to your email.' : 'Add an email to get these.';
+      // An admin is told where the day of the weekly email is set instead.
+      if (hasEmail && why.hasAttribute('data-admin')) {
+        why.textContent = 'When the weekly email goes out is set in ';
+        why.appendChild(el('a', 'yo-link', 'Email', { href: '/?you=settings/email' }));
+        why.appendChild(document.createTextNode('.'));
+      }
       if (sub && sub.hasAttribute('data-live')) {
         sub.textContent = hasEmail ? 'Where your emails go.' : 'Add the address you want these sent to.';
       }
@@ -276,12 +282,18 @@
       });
     });
 
+    function reread() {
+      var mine = ++asked;
+      MM.api.get(NOTIFY_URL).then(function (data) { answer(mine, data); }, function () { /* The switches stay. */ });
+    }
+
     return {
+      reread: reread,
       // The address was saved: the switches come on for a person who had none, with what the server holds.
       // A web address saved in Settings since lifts what this pane says of there being none.
       shownAgain: function () {
         if (!sub || !why.hasAttribute('data-no-address')) return;
-        window.fetch('/account?pane=1', { credentials: 'same-origin' }).then(function (res) {
+        window.fetch('/pane/profile', { credentials: 'same-origin' }).then(function (res) {
           return res.ok && !res.redirected ? res.text() : '';
         }).then(function (html) {
           var now = new DOMParser().parseFromString(html, 'text/html');
@@ -511,8 +523,10 @@
 
     function fill(c) {
       var row = el('div', 'yo-row yo-apps__row');
+      row.appendChild(el('span', 'yo-row__ico', MM.dom.icon('i-globe')));
       row.appendChild(el('span', 'yo-row__label', [c.display_name, el('span', 'yo-row__sub', note(c))]));
-      var button = el('button', 'btn btn--sm btn--danger', 'Revoke');
+      var button = el('button', 'btn btn--ghost btn--sm', 'Revoke');
+      button.setAttribute('data-changes', '');
       button.type = 'button';
       button.setAttribute('aria-label', 'Revoke: ' + c.display_name);
       button.addEventListener('click', function () { revoke(c, row, button); });
@@ -522,6 +536,15 @@
 
     function revoke(c, row, button) {
       if (isBusy(button)) return;
+      UIFeedback.confirm({
+        title: 'Revoke ' + c.display_name + '?',
+        body: 'It is cut off at once. To get it back, connect it again.',
+        confirmLabel: 'Revoke',
+        confirmVariant: 'danger',
+      }).then(function (yes) { if (yes && !isBusy(button)) cutOff(c, row, button); });
+    }
+
+    function cutOff(c, row, button) {
       setBusy(button, 'Revoking…', true);
       confirmed('disconnect ' + c.display_name, function () {
         return MM.api.delete('/api/account/connections/' + encodeURIComponent(c.public_id));
@@ -608,6 +631,7 @@
       var button = el('button', 'btn btn--ghost btn--sm', 'Sign out');
       button.type = 'button';
       button.setAttribute('aria-label', 'Sign out: ' + nameOf(s));
+      button.setAttribute('data-changes', '');
       button.addEventListener('click', function () { signOut(s, row, button); });
       row.appendChild(button);
     }
@@ -765,6 +789,7 @@
       var button = el('button', 'btn btn--' + kind + ' btn--sm', words);
       button.type = 'button';
       button.setAttribute('aria-label', words + ': ' + tv.name);
+      button.setAttribute('data-changes', '');
       button.addEventListener('click', function () { if (!isBusy(button)) run(button); });
       return button;
     }
@@ -782,7 +807,7 @@
       var acts = el('div', 'dev-acts');
       var rename = action('Rename', 'ghost', tv, function () { edit(tv); });
       acts.appendChild(rename);
-      acts.appendChild(action(leaves(tv) ? 'Leave' : 'Unpair', 'danger', tv, function (button) { unpair(tv, button); }));
+      acts.appendChild(action(leaves(tv) ? 'Leave' : 'Unpair', 'ghost', tv, function (button) { unpair(tv, button); }));
       row.appendChild(acts);
       return rename;
     }
@@ -799,6 +824,7 @@
       input.autocomplete = 'off';
       var save = el('button', 'btn btn--primary btn--sm', 'Save');
       save.type = 'submit';
+      save.setAttribute('data-changes', '');
       var cancel = el('button', 'btn btn--ghost btn--sm', 'Cancel');
       cancel.type = 'button';
       [input, cancel, save].forEach(function (node) { form.appendChild(node); });
@@ -948,7 +974,7 @@
     var section = document.getElementById('account-ai');
     var toggle = document.getElementById('account-history');
     var clear = document.getElementById('account-clear-searches');
-    if (!section || !toggle || !clear) return;
+    if (!section || !toggle || !clear) return function () {};
     var more = document.getElementById('account-history-more');
     if (more) MM.dom.fold(more, document.getElementById('account-history-more-toggle'));
     var HISTORY = '/api/search/assist/history';
@@ -974,11 +1000,14 @@
       done(on ? 'The AI uses your history.' : 'The AI no longer uses your history.');
     }
 
-    MM.api.get(HISTORY).then(function (data) {
-      take(Boolean(data.enabled));
-      if (tonight) drawTonight(data.tonight !== false);
-      section.hidden = !data.available;
-    }, function () { /* Stays hidden. */ });
+    function read() {
+      MM.api.get(HISTORY).then(function (data) {
+        if (!isBusy(toggle)) take(Boolean(data.enabled));
+        if (tonight && !isBusy(tonight)) drawTonight(data.tonight !== false);
+        section.hidden = !data.available;
+      }, function () { /* Stays as it is. */ });
+    }
+    read();
 
     toggle.addEventListener('click', function () {
       if (isBusy(toggle)) return;
@@ -1058,6 +1087,7 @@
         }).then(function () { setBusy(clear, ''); });
       });
     });
+    return read;
   }
 
   // How many sign-ins and TVs there are, on the hub's row of them.
@@ -1155,7 +1185,7 @@
     var notify = initNotify(document.getElementById('account-row-email'));
     var email = initEmail(notify);
     var tiles = initTiles();
-    initAi();
+    var ai = initAi();
     initLogout();
 
     // The first view shown comes with the lists just read above.
@@ -1164,6 +1194,15 @@
       if (!e.detail || e.detail.group !== 'profile') return;
       var justRead = fresh;
       fresh = false;
+      // Mediaman answers again: what was read is read anew, and what is typed stays.
+      if (e.detail.again) {
+        apps.load();
+        sessions.load();
+        tvs.load();
+        notify.reread();
+        ai();
+        return;
+      }
       if (!justRead) notify.shownAgain();
       if (e.detail.view === 'profile') {
         tiles();

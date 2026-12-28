@@ -593,7 +593,7 @@ def test_leaving_a_tv_as_your_film_plays_says_it_stopped_and_your_place_is_saved
 
 def test_an_unpaired_tv_leaves_the_list_and_the_last_takes_the_section_with_it() -> None:
     out = _run("tvUnpair")
-    assert out["look"] == ["btn btn--danger btn--sm", "btn btn--ghost btn--sm"]
+    assert out["look"] == ["btn btn--ghost btn--sm", "btn btn--ghost btn--sm"]
     assert out["failed"] == [2, ["error: Couldn’t unpair it. Try again."]]
     assert out["one"] == [1, False, ["Unpaired. That TV now says it was signed out."]]
     assert out["sent"] == ["/api/tvs/1", "/api/tvs/1", "/api/tvs/2"]
@@ -733,6 +733,17 @@ def test_connected_apps_are_listed_and_revoked_one_by_one_down_to_the_connect_ro
     assert out["last"] == ["Connect Claude"]
     assert out["notedLast"] is False
     assert out["words"] == {"what": "disconnect Claude on iPhone"}
+    assert out["question"] == "Revoke Claude on iPhone?"
+
+
+def test_a_connection_is_revoked_only_after_a_yes() -> None:
+    assert _run("connectionsNo") == {"sent": [], "rows": 2}
+
+
+def test_mediaman_answering_again_reads_the_lists_and_leaves_typing_alone() -> None:
+    out = _run("answeredAgain")
+    assert set(out["urls"]) >= {"/api/users/sessions", "/api/tvs", "/api/account/connections"}
+    assert out["focused"] == "account-open-password"
 
 
 def test_the_settings_tile_still_says_a_service_is_down_when_setup_cannot_be_read() -> None:

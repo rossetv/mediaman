@@ -80,6 +80,7 @@
     b.type = 'button';
     b.className = 'yo-pick-row';
     b.setAttribute('role', 'radio');
+    b.setAttribute('data-changes', '');
     b.setAttribute(attr, value);
     b.setAttribute('aria-checked', 'false');
     b.tabIndex = -1;
@@ -313,23 +314,31 @@
     });
   }
 
-  document.addEventListener('mm:you-shown', function (e) { shownView = e.detail && e.detail.view || ''; });
+  document.addEventListener('mm:you-shown', function (e) {
+    shownView = e.detail && e.detail.view || '';
+    if (e.detail && e.detail.again && e.detail.group === 'profile') read();
+  });
   document.addEventListener('mm:you-hidden', function () { shownView = ''; });
 
-  MM.api.get(URL_).then(function (data) {
-    take(data);
-    // Fresher than the page, unless a press is on its way.
-    if (skip && skip.getAttribute('aria-disabled') !== 'true') drawSkip(data.auto_skip !== false);
-    langs = (data.languages || []).map(function (l) { return { code: l.code, name: l.name, own: l.native || ownName(l.code, l.name) }; });
-    library = data.library_languages || [];
-    byCode = {};
-    langs.forEach(function (l) { byCode[l.code] = l; });
-    fill();
-  }, function () {
-    [views.audio, views.sub].forEach(function (view) {
-      var none = view.querySelector('[data-lang-none]');
-      none.textContent = UNLOADED;
-      none.hidden = false;
+  function read() {
+    MM.api.get(URL_).then(function (data) {
+      take(data);
+      // Fresher than the page, unless a press is on its way.
+      if (skip && skip.getAttribute('aria-disabled') !== 'true') drawSkip(data.auto_skip !== false);
+      langs = (data.languages || []).map(function (l) { return { code: l.code, name: l.name, own: l.native || ownName(l.code, l.name) }; });
+      library = data.library_languages || [];
+      byCode = {};
+      langs.forEach(function (l) { byCode[l.code] = l; });
+      fill();
+      // What is being searched for is still searched for.
+      Array.prototype.forEach.call(pane.querySelectorAll('[data-lang-q]'), filter);
+    }, function () {
+      [views.audio, views.sub].forEach(function (view) {
+        var none = view.querySelector('[data-lang-none]');
+        none.textContent = UNLOADED;
+        none.hidden = false;
+      });
     });
-  });
+  }
+  read();
 })();

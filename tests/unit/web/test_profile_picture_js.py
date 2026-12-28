@@ -39,6 +39,10 @@ def test_a_removed_picture_goes_back_to_the_default() -> None:
     assert out["last"] == {"told": [["mm:avatar", "/d2"]], "toasts": ["Picture removed."]}
 
 
+def test_a_picture_picked_and_not_saved_stays_when_mediaman_answers_again() -> None:
+    assert _run("answeredAgain") == {"state": ["Your pick", False, False], "checked": "4"}
+
+
 def test_leaving_the_view_unsaved_keeps_the_picture() -> None:
     out = _run("cancel")
     assert out == {

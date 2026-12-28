@@ -4,7 +4,7 @@
   <div class="plex-link-moved" id="plex-moved" hidden>
     <p>Someone else here signed in to the Plex account you had linked, on <span id="plex-moved-when"></span>, and it moved to them. If it is yours, link it again to take it back.</p>
     <div class="plex-link-actions">
-      {{ c.btn("Dismiss", variant="ghost", size="sm", id="plex-moved-dismiss") }}
+      <button type="button" class="btn btn--ghost btn--sm" id="plex-moved-dismiss" data-changes>Dismiss</button>
     </div>
   </div>
 
@@ -19,7 +19,7 @@
         <div class="me-sub">Your plays in Plex apps can help choose your recommendations. Continue watching and watched marks stay separate.</div>
       </div>
       <div class="me-end plex-link-go">
-        <button type="button" class="btn btn--primary btn--sm" id="plex-start" aria-describedby="plex-terms">Link Plex account</button>
+        <button type="button" class="btn btn--primary btn--sm" id="plex-start" aria-describedby="plex-terms" data-changes>Link Plex account</button>
         <button type="button" class="btn btn--ghost btn--sm" id="plex-start-stop" hidden>Cancel</button>
       </div>
     </div>
@@ -46,7 +46,7 @@
     <p class="plex-link-fine">Plex will name the app “<span id="plex-app">mediaman</span>”. Only approve a sign-in you started yourself.</p>
     <div class="plex-link-actions">
       <a class="btn btn--secondary btn--sm" id="plex-open" target="_blank" rel="noopener noreferrer">Open Plex again</a>
-      {{ c.btn("Cancel", variant="ghost", size="sm", id="plex-cancel") }}
+      <button type="button" class="btn btn--ghost btn--sm" id="plex-cancel" data-changes>Cancel</button>
     </div>
   </div>
 
@@ -55,15 +55,15 @@
     <p id="plex-moves" tabindex="-1" hidden>This Plex account is linked to another person here; linking moves it to you.</p>
     <p class="plex-link-fine">Only confirm a sign-in you started yourself.</p>
     <div class="plex-link-actions">
-      {{ c.btn("Yes, link it", variant="primary", size="sm", id="plex-confirm") }}
-      {{ c.btn("No, cancel", variant="ghost", size="sm", id="plex-decline") }}
+      <button type="button" class="btn btn--primary btn--sm" id="plex-confirm" data-changes>Yes, link it</button>
+      <button type="button" class="btn btn--ghost btn--sm" id="plex-decline" data-changes>No, cancel</button>
     </div>
   </div>
 
   <div data-plex-panel="failed" hidden>
     <p id="plex-failed"></p>
     <div class="plex-link-actions">
-      {{ c.btn("Try again", variant="primary", size="sm", id="plex-retry") }}
+      <button type="button" class="btn btn--primary btn--sm" id="plex-retry" data-changes>Try again</button>
       <button type="button" class="btn btn--ghost btn--sm" id="plex-retry-stop" hidden>Cancel</button>
     </div>
   </div>
@@ -74,7 +74,7 @@
         <div class="me-lbl"><span>Linked to <strong class="plex-link-name" id="plex-name"></strong></span></div>
         <div class="me-sub">Since <span id="plex-since"></span>. <span id="plex-read"></span></div>
       </div>
-      <div class="me-end">{{ c.btn("Unlink", variant="danger", size="sm", id="plex-unlink") }}</div>
+      <div class="me-end"><button type="button" class="btn btn--ghost btn--sm" id="plex-unlink" data-changes>Unlink</button></div>
     </div>
     <p class="plex-link-fine">Your plays in Plex apps, in the libraries mediaman looks after, help choose your recommendations. Continue watching and watched marks stay separate. Plays in Plex count for clean-up for everyone, linked or not.</p>
   </div>

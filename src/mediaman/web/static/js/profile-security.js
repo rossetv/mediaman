@@ -185,7 +185,7 @@
         name, MM.dom.el('div', 'me-sub', 'Added ' + MM.dom.day(p.added) + ', ' + lastUsed(p.last_used)),
       ]));
       if (!p.can_remove) return;
-      var button = MM.dom.el('button', 'btn btn--ghost btn--sm', 'Remove', { type: 'button', 'aria-label': 'Remove: ' + p.name });
+      var button = MM.dom.el('button', 'btn btn--ghost btn--sm', 'Remove', { type: 'button', 'aria-label': 'Remove: ' + p.name, 'data-changes': '' });
       button.addEventListener('click', function () { remove(p, row, button); });
       row.appendChild(button);
     }
@@ -196,7 +196,7 @@
       var input = MM.dom.el('input', 'inp', null, { 'aria-label': 'Passkey name', autocomplete: 'off', maxlength: '40' });
       input.value = p.name;
       var cancel = MM.dom.el('button', 'btn btn--ghost btn--sm', 'Cancel', { type: 'button' });
-      var save = MM.dom.el('button', 'btn btn--primary btn--sm', 'Save', { type: 'submit' });
+      var save = MM.dom.el('button', 'btn btn--primary btn--sm', 'Save', { type: 'submit', 'data-changes': '' });
       [input, cancel, save].forEach(function (node) { box.appendChild(node); });
       row.appendChild(box);
 
@@ -571,6 +571,8 @@
     document.addEventListener('mm:you-shown', function (e) {
       if (!e.detail || e.detail.group !== 'profile') return;
       var next = e.detail.view;
+      // A code being typed, or codes on show, are not opened afresh.
+      if (e.detail.again && (next === TWO_VIEW || next === CODES_VIEW)) return;
       moved(next);
       // These two are opened by what they show; by their address alone, Security stands in their place.
       if (next === TWO_VIEW) {

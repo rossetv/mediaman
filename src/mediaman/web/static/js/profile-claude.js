@@ -287,6 +287,11 @@
 
     document.addEventListener('mm:you-shown', function (e) {
       if (!e.detail || e.detail.group !== 'profile') return;
+      // Mediaman answers again: the window is asked about anew, and the view on show stays.
+      if (e.detail.again) {
+        askAgain();
+        return;
+      }
       view = e.detail.view;
       if (!timer) timer = setInterval(tick, 1000);
       seconds = 0;

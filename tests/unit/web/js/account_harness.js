@@ -132,7 +132,7 @@ function page(api, { ai = false, yes = true, tvs = '', changed = '', tiles = '',
     says: () => ['account-old-password-why', 'account-new-password-why', 'account-password-result'].filter((id) => $(id).textContent),
     line: () => $('account-password-sub').lastElementChild.textContent,
     sub: () => $('account-password-sub').children.filter((n) => !n.hidden).map((n) => n.textContent).join(' '),
-    shown: (view) => (doc.listeners['mm:you-shown'] || []).forEach((fn) => fn({ detail: { group: view.split('/')[0], view } })),
+    shown: (view, again = false) => (doc.listeners['mm:you-shown'] || []).forEach((fn) => fn({ detail: { group: view.split('/')[0], view, again } })),
     focused: () => doc.activeElement.id || 'body',
     active: () => doc.activeElement,
     press: (id) => {
@@ -302,7 +302,32 @@ const scenarios = {
     await press(0);
     const one = { rows: text().length, toasts: p.toasts.splice(0) };
     await press(0);
-    return { first, noted, label, sent, words: p.asked[0], refused, one, last: text(), notedLast: why() };
+    return { first, noted, label, sent, words: p.asked.find((a) => a.what), question: p.asked[0].title, refused, one, last: text(), notedLast: why() };
+  },
+  // Nothing is cut off where the question is turned down.
+  async connectionsNo() {
+    const sent = [];
+    const list = [{ public_id: 'a', display_name: 'Claude on iPhone', created_at: at(-24), last_used_at: null }];
+    const p = page({
+      get: (url) => Promise.resolve(url === '/api/account/connections' ? { connections: list } : { sessions: [] }),
+      delete: (url) => { sent.push(url); return Promise.resolve(DONE); },
+    }, { apps: true, yes: false });
+    await settle();
+    push(p.$('account-apps-list').children[0].querySelector('button'));
+    await p.rest();
+    return { sent, rows: p.$('account-apps-list').children.length };
+  },
+  // Mediaman answering again reads the lists anew and leaves the field being typed in alone.
+  async answeredAgain() {
+    const urls = [];
+    const p = page({ get: (url) => { urls.push(url); return url === '/api/tvs' ? Promise.resolve({ tvs: [] }) : Promise.resolve({ sessions: [], connections: [] }); } }, { tvs: 'viewer', apps: true });
+    await settle();
+    p.shown('profile');
+    p.$('account-open-password').focus();
+    urls.length = 0;
+    p.shown('profile/password', true);
+    await settle();
+    return { urls, focused: p.focused() };
   },
   // The sign-ins and the TVs are read again each time the Devices view is shown.
   async devicesShown() {
