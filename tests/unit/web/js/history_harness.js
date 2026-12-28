@@ -1070,6 +1070,12 @@ const scenarios = {
       pair(9, part(1, null, 'One'), part(1, null, 'Two')), pair(11, part(null, 3, 'One'), part(null, 3, 'Two')));
     return told(open({ items, total: items.length }));
   },
+  // One episode on one row, its name only on the older record.
+  episodeNamed: () => {
+    const items = [['ana', 'S1E3', null], ['bob', 'S1E3 · The Crossing', 'The Crossing']].map(([who, label, title], i) =>
+      play(i + 1, who, '10:00', { media_type: 'tv', episodes: [{ label, season: 1, episode: 3, title, finished: true }] }));
+    return told(open({ items, total: items.length }));
+  },
   // The same events a page of three at a time, the newest first.
   lotsPaged: async () => {
     const pages = [];

@@ -652,6 +652,11 @@ def test_an_episode_s_name_keeps_plays_apart_only_where_its_number_is_not_known(
     assert ids == [("1", "2"), *((str(n),) for n in range(3, 13))]
 
 
+def test_a_shared_row_names_the_episode_though_only_an_older_record_does() -> None:
+    [row] = _run("episodeNamed")
+    assert row["sub"].startswith("S1E3\u00a0·\u00a0The Crossing")
+
+
 def test_a_shared_row_says_who_did_what_and_counts_its_events() -> None:
     rows = _rows("lots")
     watched = rows[("1", "2")]
