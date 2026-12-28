@@ -24,7 +24,7 @@ from mediaman.web.repository.history import (
     viewer_for,
 )
 from mediaman.web.routes._history_view import outcome_item
-from mediaman.web.routes.history import _build_item, router
+from mediaman.web.routes.history import _build_item
 from mediaman.web.routes.panes.activity import router as activity_pane
 from tests.helpers.factories import insert_audit_log
 
@@ -482,15 +482,6 @@ def test_a_deleted_season_is_named_with_its_title(people):
     (entry,) = history_page(people, viewer_for(people, "root"), Filters()).entries
 
     assert _build_item(entry)["line_title"] == "Old Tide · Season 2"
-
-
-def test_the_page_draws_outcomes_before_its_script_does(app_factory, authed_client, conn):
-    _event(conn, "imported", "<b>Glass</b> Harbour", replaced=True)
-    app = app_factory(router, conn=conn, state_extras={"templates": _TEMPLATES})
-
-    page = authed_client(app, conn).get("/history?pane=1").text
-
-    assert "A new copy of <b>&lt;b&gt;Glass&lt;/b&gt; Harbour</b> replaced the old one" in page
 
 
 def _island(client, url):

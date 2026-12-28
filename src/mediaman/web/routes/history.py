@@ -6,11 +6,10 @@ import sqlite3
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, tzinfo
-from typing import Literal, cast
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
-from fastapi.templating import Jinja2Templates
 from starlette.responses import Response
 
 from mediaman.domain.auth.middleware import (
@@ -23,7 +22,6 @@ from mediaman.domain.eviction.disks import LibraryDisk, disk_name, disk_of_path,
 from mediaman.domain.eviction.line import scan_zone
 from mediaman.domain.eviction.playing import own_plays
 from mediaman.domain.library.personal import history, pages
-from mediaman.domain.library.plex_link import sync
 from mediaman.domain.library.scanner.repository.audit import (
     AuditRow,
 )
@@ -100,20 +98,6 @@ _GROUP_LABELS = {
 }
 
 _FILTER_NAMES = ("q", "user", "action", "title", "since", "until")
-
-# The group that lights for an old link's filter; "security" spans several.
-_GROUP_COVERING = {
-    "scheduled": "deletions",
-    ACTION_SNOOZED: "keeps",
-    "kept": "keeps",
-    "deleted": "deletions",
-    "delete_failed": "deletions",
-    "downloaded": "downloads",
-    "re_downloaded": "downloads",
-    "unkept": "keeps",
-    "kept_show": "keeps",
-    "removed_show_keep": "keeps",
-}
 
 ACTION_LABELS = {
     # A snooze is recorded when an admin or viewer keeps an item for a while.
@@ -453,62 +437,14 @@ def _items(
 
 @router.get("/history", response_class=HTMLResponse)
 def history_page(request: Request) -> Response:
+    """The Watch page, open at Activity."""
     resolved = resolve_page_session(request)
     if isinstance(resolved, RedirectResponse):
         return resolved
     username, conn = resolved
-    viewer = repo.viewer_for(conn, username)
-    if viewer is None:
+    if repo.viewer_for(conn, username) is None:
         return RedirectResponse("/login", status_code=302)
-
-    params = request.query_params
-    if params.get("pane") != "1" or request.headers.get("sec-fetch-mode") == "navigate":
-        return watch_shell(request, username, conn)
-    sync.read_when_opened(conn, request.app.state, username)
-    filters = _filters(viewer, **{k: params.get(k, "") for k in _FILTER_NAMES})
-    try:
-        page = min(max(1, int(params.get("page", 1))), _PAGE_MAX)
-    except ValueError:
-        page = 1
-
-    event = params.get("event", "")
-    listing = history(
-        conn, viewer, page=page, per_page=_PER_PAGE_DEFAULT, filters=filters, event=event
-    )
-    total_pages = pages(listing.total, _PER_PAGE_DEFAULT)
-
-    avatars = _avatars(conn, viewer)
-    action = filters.action
-    templates = cast(Jinja2Templates, request.app.state.templates)
-    response = templates.TemplateResponse(
-        request,
-        "panes/_history.html",
-        {
-            "username": username,
-            "is_admin": viewer.is_admin,
-            "items": _items(conn, viewer, listing.entries),
-            "people": [_person(who, avatars) for who in repo.people(conn, viewer)],
-            "open_id": listing.open_id,
-            "action_types": [
-                (name, label)
-                for name, label in _GROUP_LABELS.items()
-                if viewer.is_admin or name in repo.OWN_GROUPS
-            ],
-            "filters": {k: params.get(k, "") for k in ("since", "until")}
-            | {"q": filters.q, "user": filters.user, "action": action, "title": filters.title},
-            "action_filter": action,
-            "pill_on": _GROUP_COVERING.get(action, action),
-            "filter_label": _GROUP_LABELS.get(
-                action, ACTION_LABELS.get(action, action.replace("_", " "))
-            ),
-            "page": listing.page,
-            "total": listing.total,
-            "total_pages": total_pages,
-            "next_cursor": listing.next_cursor,
-        },
-    )
-    response.headers["Cache-Control"] = "no-store, private"
-    return response
+    return watch_shell(request, username, conn)
 
 
 @router.get("/api/history")
