@@ -1,0 +1,134 @@
+/* Watch: the storage meter in the top bar, for admins (watch/meter.js), and the colour and the
+   texture each kind of title takes on any bar: solid stays, hatched is reclaimable, and free is an
+   empty track with only an outline. */
+:root { --space-free-line: color-mix(in srgb, var(--t1) 40%, transparent); }
+
+/* ── The meter ── */
+
+.space-meter {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  min-width: 140px;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: var(--r-pill);
+  font-size: calc(13rem / 17);
+  color: var(--t2);
+  white-space: nowrap;
+  isolation: isolate;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.space-meter[aria-expanded="true"] { color: var(--t1); }
+.has-old-figures :is(.space-meter__bar, .space-meter__free) { opacity: .5; }
+.wbar .profile-ava { transition: transform var(--dur-open) var(--ease-spring); }
+/* Under a pointer the bar thickens a hair and its fill brightens; the sign comes forward. */
+@media (hover: hover) {
+  .space-meter:hover { color: var(--t1); }
+  .space-meter:hover .space-meter__fill { filter: brightness(1.22) saturate(1.1); }
+  .space-meter:hover .space-meter__bar { transform: scaleY(1.34); }
+  .space-meter:hover .ico { transform: scale(1.12); }
+}
+.space-meter:active { transform: scale(.97); }
+/* Its ring lies on the bar's island, inside its edge, so it takes the glass's ring colour. */
+.space-meter:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; border-radius: var(--r-pill); }
+.space-meter__skel { height: 6px; border-radius: var(--r-pill); background: var(--s3); }
+/* The room of the widest figure the meter shows, held before the figures come and whatever they
+   are, so nothing in the header moves when they do. */
+.space-meter__room { display: inline-block; font-variant-numeric: tabular-nums; }
+.space-meter__room::after { content: "0.00 GB available"; display: block; height: 0; visibility: hidden; }
+.wbar.is-snug .space-meter__room { text-align: center; }
+.space-meter__bar {
+  position: relative;
+  flex: none;
+  width: 52px;
+  height: 6px;
+  border-radius: var(--r-pill);
+  box-shadow: inset 0 0 0 1px var(--space-free-line);
+  overflow: hidden;
+  transition: transform var(--dur-open) var(--ease-spring);
+}
+/* Too small for a hatch: what is reclaimable is the lighter run between what stays and what is free. */
+.space-meter__held,
+.space-meter__fill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  transform-origin: 0 50%;
+  transition: transform var(--dur-draw) var(--ease-out), filter var(--dur) var(--ease-out);
+}
+.space-meter__held { background: color-mix(in srgb, var(--t1) 30%, transparent); transform: scaleX(var(--held, 0)); }
+.space-meter__fill { background: color-mix(in srgb, var(--t1) 82%, transparent); transform: scaleX(var(--used, 0)); }
+.space-meter .ico { font-size: 14px; transition: transform var(--dur-open) var(--ease-spring); }
+.space-meter--warn .space-meter__fill { background: var(--orange); }
+.space-meter--warn .space-meter__free { color: color-mix(in srgb, var(--orange) 65%, var(--t1)); }
+.space-meter--bad .space-meter__fill { background: var(--danger); }
+.space-meter--bad .space-meter__free { color: var(--danger-text); }
+.space-meter__blank { visibility: hidden; }
+.space-meter__off { position: absolute; inset: 0; display: flex; align-items: center; justify-content: flex-end; gap: inherit; padding: inherit; }
+.space-meter__say { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.space-meter--off > .space-meter__off { color: var(--t3); }
+@media (max-width: 699.98px) {
+  .space-meter { flex: 0 1 auto; min-width: 44px; padding: 0 8px; gap: 8px; }
+  .space-meter .space-meter__free { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .space-meter .ico { flex: none; }
+  .space-meter .space-meter__bar { flex-shrink: 99; width: 36px; min-width: 18px; } /* it gives way before the words */
+}
+/* Without room the little bar goes first, so "1.17 TB available" still reads whole; only with
+   less room again is it the bar alone. Never a figure cut short. */
+.wbar.is-snug .space-meter .space-meter__bar { display: none; }
+.wbar.is-tight .space-meter .space-meter__bar { display: block; }
+/* A phone has no more room for the figure's words beside the downloads and the profile button, so
+   its snug bar spends less on spacing and on the name; the figure itself keeps its size. */
+@media (max-width: 699.98px) {
+  .wbar.is-snug { gap: 4px; }
+  .wbar.is-snug .brand { font-size: 18px; padding-inline: 10px; }
+  .wbar.is-snug .nav-end { gap: 2px; }
+  .wbar.is-snug .space-meter { padding: 0 5px; margin-left: 0; }
+}
+/* A snug bar has room for the sign and the shorter words; a tight one for the sign alone. */
+.wbar.is-snug .space-meter__off { justify-content: center; }
+.wbar.is-snug .space-meter__say > .space-meter__word { display: none; }
+.wbar.is-tight .space-meter > .space-meter__free,
+.wbar.is-tight .space-meter__say { display: none; }
+.wbar.is-tight .space-meter { min-width: 44px; }
+
+/* The narrowest. */
+@media (max-width: 339.98px) {
+  .space-meter { gap: 6px; padding: 0 6px; }
+  .space-meter .space-meter__bar { width: 28px; }
+}
+
+/* ── Each kind's colour and texture ── */
+
+.space-c--movies { --c: var(--orange); }
+.space-c--tv { --c: var(--accent); }
+.space-c--anime { --c: var(--purple); }
+/* Darker than the Stays swatch, so the two never read as one, and no darker, so it holds 3:1 on the glass. */
+.space-c--other { --c: #86868c; }
+.space-c--free { --c: #48484d; }
+.space-count { font-variant-numeric: tabular-nums; }
+.space-hatch {
+  --hc: var(--c, color-mix(in srgb, var(--t1) 72%, transparent));
+  background-color: color-mix(in srgb, var(--hc) 20%, transparent);
+  background-image: repeating-linear-gradient(-45deg, var(--hc) 0, var(--hc) 1.3px, transparent 2.3px, transparent 5px, var(--hc) 6px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .space-meter__held, .space-meter__fill, .space-meter::after { transition: none; }
+}
+@media (hover: hover) and (prefers-reduced-motion: reduce) {
+  .space-meter:hover .space-meter__bar,
+  .space-meter:hover .ico { transform: none; }
+}
+
+/* Forced colours take the fills that carry the sizes; these keep theirs. */
+@media (forced-colors: active) {
+  .space-meter__bar, .space-meter__fill, .space-meter__held, .space-hatch { forced-color-adjust: none; }
+  .space-meter__bar { outline: 1px solid CanvasText; }
+  .space-meter__fill { background: Highlight; }
+  .space-meter--off > .space-meter__off { color: ButtonText; }
+}
