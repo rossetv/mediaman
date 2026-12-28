@@ -5,9 +5,14 @@
 
 {% block title %}Set up · mediaman{% endblock %}
 
-{# The parts' fields are Settings' own, which only app.css carries; watch.css has the posters. #}
+{# The parts' fields are Settings' own, so their sheets are linked here; watch.css has the posters. #}
 {% block head %}
 <link rel="stylesheet" href="/static/bundle/app.css?v={{ asset_v('bundle/app.css') }}">
+<link rel="stylesheet" href="/static/css/_settings.css?v={{ asset_v('css/_settings.css') }}">
+<link rel="stylesheet" href="/static/css/_settings_pg.css?v={{ asset_v('css/_settings_pg.css') }}">
+<link rel="stylesheet" href="/static/css/_settings_pg_panels.css?v={{ asset_v('css/_settings_pg_panels.css') }}">
+<link rel="stylesheet" href="/static/css/_settings_ai.css?v={{ asset_v('css/_settings_ai.css') }}">
+<link rel="stylesheet" href="/static/css/_setup_checklist.css?v={{ asset_v('css/_setup_checklist.css') }}">
 <link rel="stylesheet" href="/static/bundle/watch.css?v={{ asset_v('bundle/watch.css') }}">
 <link rel="stylesheet" href="/static/css/_error.css?v={{ asset_v('css/_error.css') }}">
 <link rel="stylesheet" href="/static/css/_password.css?v={{ asset_v('css/_password.css') }}">

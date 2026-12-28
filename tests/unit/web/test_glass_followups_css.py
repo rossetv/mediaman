@@ -96,6 +96,8 @@ OWN_RINGS = {
     ("_login.css", "var(--danger-text)"),
     ("_nav.css", "var(--t1)"),
     ("_profile_picture.css", "var(--t1)"),
+    # The chosen picture's white ring, kept word for word.
+    ("_panel_kept.css", "var(--t1)"),
     ("_play_on.css", "var(--accent)"),
     ("_setup_parts.css", "var(--danger-text)"),
 }
