@@ -136,6 +136,10 @@ def test_a_row_that_is_all_on_the_screen_offers_no_grid() -> None:
     }
 
 
+def test_new_in_the_library_offers_its_grid_for_the_titles_its_row_leaves_out() -> None:
+    assert _run("leftOut") == [["Row, see all 4", True], [None, False], [None, False]]
+
+
 def test_three_screens_of_one_row_bring_the_offer_and_another_row_takes_it_away() -> None:
     out = _run("offered")
     assert out["seen"] == [False, False, True]

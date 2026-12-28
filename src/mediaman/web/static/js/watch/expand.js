@@ -123,7 +123,8 @@
     cue.appendChild(words);
   }
 
-  /* See all is there only where something is off the screen. */
+  /* See all is there only where something is off the screen, or where New in the library's row
+     left titles out that its grid holds. */
   function fit(section) {
     var scroller = scrollerOf(section);
     var link = section.querySelector('.row-open');
@@ -132,6 +133,7 @@
     var id = link.getAttribute('data-row-open');
     var title = link.querySelector('[data-row-title]').textContent;
     var total = totalOf(section);
+    if (scroller && id === 'recent' && total > cardsIn(section).length) can = true;
     section.toggleAttribute('data-row-whole', !can);
     link.querySelector('.row-open__cue').hidden = !can;
     if (can) {

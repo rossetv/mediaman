@@ -506,6 +506,19 @@ const scenarios = {
     return { plain, prevented, at: p.at(), grid: p.grid() };
   },
 
+  // New in the library's row leaves titles out that its grid holds, so it offers it with nothing off the screen.
+  async leftOut() {
+    const p = await load();
+    return [['recent', 4], ['recent', 2], ['later', 4]].map(([id, total]) => {
+      const section = build(p.doc, serverRow(id, 'Row', [1, 2].map((n) => libraryCard(n)), total));
+      p.doc.querySelector('.watch-rows').appendChild(section);
+      p.ctx.MMWatch.expand.row(section);
+      const link = section.querySelector('.row-open');
+      section.remove();
+      return [link.getAttribute('aria-label'), !link.querySelector('.row-open__cue').hidden];
+    });
+  },
+
   // Three screens of one row bring the offer; another row's scroll takes it away and starts the count again.
   async offered() {
     const p = await load();
