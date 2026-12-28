@@ -580,7 +580,7 @@ html.has-sheet { overflow: hidden; }
   .results-top__title { font-size: calc(23rem / 17); }
   .results-top__facts { font-size: calc(13rem / 17); }
   .results-top__actions { gap: 8px; margin-top: 10px; }
-  .results-top__actions > .btn { padding-inline: 16px; font-size: calc(14rem / 17); }
+  .results-top__actions > .btn { padding-inline: 14px; font-size: calc(14rem / 17); }
   .results-people { padding: 4px; }
   .results-lead:not(.is-alone) .results-people__title { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .results-person { min-height: 56px; }

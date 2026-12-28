@@ -508,6 +508,28 @@ def test_the_best_match_opens_its_title_from_details_and_its_poster_and_plays_fr
     assert page.errors == []
 
 
+# The best match's first button made the Download a title not yet held has, and whether Details
+# stands beside it.
+_DOWNLOAD_BESIDE = """() => {
+  const box = document.querySelector('.results-top__actions');
+  const b = document.createElement('button');
+  b.className = 'btn btn--lg results-top__go watch-btn--play';
+  b.append(window.MM.dom.icon('i-download'), Object.assign(document.createElement('span'), { textContent: 'Download' }));
+  box.replaceChild(b, box.firstElementChild);
+  return box.firstElementChild.offsetTop === box.lastElementChild.offsetTop;
+}"""
+
+
+def test_on_a_phone_details_stands_beside_the_best_match_s_download(
+    browser: Any, watch_app: WatchApp
+) -> None:
+    page = _open(browser, watch_app, "390")
+    _search(page, "Salt and Ember", "Salt and Ember")
+    page.wait_for_selector(".results-top a.watch-btn--play")
+    assert page.evaluate(_DOWNLOAD_BESIDE)
+    assert page.errors == []
+
+
 # What the open box holds at rest: how far it scrolls, and what shows of it.
 _BOX = """() => {
   const s = document.querySelector('#watch-sheet');
