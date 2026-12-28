@@ -671,11 +671,14 @@ class TestNoTitleTwice:
         _library_film(conn, "900", "Admin only", 2000, library=9)
         _watching(conn, "900")
         _wished(conn, "Admin only", 2000)
+        # Neither in progress nor asked for, so only the library it is in keeps it out.
+        _library_film(conn, "901", "Admin only new", 2001, library=9)
 
         page, recent = _rows_of(home)
 
         assert page["page_data"]["up_next"] == [] and page["dock"] == []
-        assert "Admin only" not in recent + _later(home, home=1)
+        answered = recent + _later(home, home=1) + _later(home)
+        assert not {"Admin only", "Admin only new"} & set(answered)
         assert "Admin only" not in str(page)
 
 
