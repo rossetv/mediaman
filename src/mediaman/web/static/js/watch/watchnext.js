@@ -69,6 +69,7 @@
   var end = byId('watch-next-end');
   var said = byId('watch-next-said');
   var note = sec.querySelector('.wn__note');
+  var choices = sec.querySelector('.wn__filter');
   var topButton = byId('watch-next-top');
   var who = sec.getAttribute('data-wn-who') || '';
 
@@ -299,9 +300,15 @@
     });
   }
 
-  /* Nothing to give: under All the section goes, unless something stands over the titles. */
+  /* Nothing to give under All: the section goes, unless something stands over the titles.
+     Without TMDB only stored picks are given, so with none every choice is empty and none is
+     offered, while What you like stays in reach. */
+  function dry() { return filter === 'all' && state === 'done' && !items.length; }
+
   function bare() {
-    sec.toggleAttribute('hidden', filter === 'all' && state === 'done' && !items.length && watch.browse.quiet());
+    var none = dry() && !tmdb;
+    if (choices) choices.toggleAttribute('hidden', none);
+    sec.toggleAttribute('hidden', dry() && watch.browse.quiet() && !(none && sec.querySelector('[data-wn-taste]')));
   }
 
   function finish() {
@@ -477,7 +484,8 @@
 
   /* The person's picks are other ones than a moment ago. */
   function picksChanged() {
-    if (filter === 'ai' && started) restart();
+    // Under All with nothing, the new picks are its first titles.
+    if (started && (filter === 'ai' || dry())) restart();
   }
 
   /* The section's top, under the bar, when the person is further down, or *always*. */

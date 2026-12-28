@@ -216,6 +216,14 @@ def test_with_nothing_to_give_the_section_goes_unless_something_stands_over_the_
     assert _run("dry") == [True, False]
 
 
+def test_without_tmdb_or_picks_what_you_like_stays_and_the_empty_choices_go() -> None:
+    assert _run("dryWithoutTmdb") == {
+        "empty": {"gone": False, "choices": False, "cards": 0},
+        "picked": {"gone": False, "choices": True, "cards": 2},
+        "taste": True,
+    }
+
+
 def test_an_old_link_to_recommendations_opens_with_ai_picks_chosen() -> None:
     assert _run("landed") == {"url": "ai?cursor=", "pressed": "true", "chosen": ["ai"]}
 

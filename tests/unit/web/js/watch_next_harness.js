@@ -222,6 +222,20 @@ const scenarios = {
     return [await run(true), await run(false)];
   },
 
+  // Without TMDB and with no picks every choice is empty: What you like stays, the choices go, and
+  // picks made meanwhile bring them back.
+  async dryWithoutTmdb() {
+    const p = page({ quiet: true });
+    const taste = p.sec.appendChild(build(p.doc, ['button', { 'data-wn-taste': '' }, 'What you like']));
+    const choices = p.sec.querySelector('.wn__filter');
+    const look = () => ({ gone: p.sec.hasAttribute('hidden'), choices: !choices.hasAttribute('hidden'), cards: p.refs().length });
+    await p.answer({ items: [], cursor: 'c', personal: false, tmdb_configured: false });
+    const empty = look();
+    p.ctx.MMWatch.next.picksChanged();
+    await p.answer({ items: titles(0, 2), cursor: 'd', personal: true, tmdb_configured: false, end: true });
+    return { empty, picked: look(), taste: taste.parentNode === p.sec };
+  },
+
   // /recommended lands with AI picks chosen.
   async landed() {
     const p = page({ landing: true });
