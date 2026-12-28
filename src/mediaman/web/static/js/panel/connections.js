@@ -79,8 +79,8 @@
   function clock(iso) {
     var at = new Date(iso);
     var time = at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-    return at.toDateString() === new Date().toDateString() ? time
-      : at.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' }) + ' at ' + time;
+    return (at.toDateString() === new Date().toDateString() ? ''
+      : 'on ' + at.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' }) + ' ') + 'at ' + time;
   }
 
   function wrong() {
@@ -107,9 +107,9 @@
     $('cn-t').classList.toggle('gl-amber', !!first);
     var when = '';
     if (first === 'plex' && services.state('plex').tone === 'err') {
-      if (held.plex_reached_at) when = 'mediaman last reached it at ' + clock(held.plex_reached_at) + '.';
+      if (held.plex_reached_at) when = 'mediaman last reached it ' + clock(held.plex_reached_at) + '.';
     } else if (!first && held.checked_at && title !== 'Checking…') {
-      when = 'Last checked at ' + clock(held.checked_at) + '.';
+      when = 'Last checked ' + clock(held.checked_at) + '.';
     }
     MM.dom.setText($('cn-when'), when);
     $('cn-when').hidden = !when;

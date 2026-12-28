@@ -48,7 +48,7 @@ def test_the_page_says_that_everything_answers_and_when_it_was_asked(html) -> No
     out = _run("status", html, held={"checked_at": "2000-01-02T21:50:00+00:00"})
 
     assert out["title"] == "Everything answers"
-    assert out["when"].startswith("Last checked at ") and " January at " in out["when"]
+    assert out["when"].startswith("Last checked on ") and " January at " in out["when"]
     assert out["again"] is False
     assert out["leads"] == ["Email", "AI", "Downloads"]
     assert out["mail"] == "Mailgun"
@@ -68,7 +68,7 @@ def test_plex_not_answering_is_said_first_with_when_it_was_last_reached(html) ->
     )
 
     assert out["title"] == "Plex isn’t answering"
-    assert out["when"].startswith("mediaman last reached it at ")
+    assert out["when"].startswith("mediaman last reached it on ")
     assert out["again"] is True
     assert out["plex"] == "Isn’t answering"
     assert out["leads"][0] == "Key refused · Email"
