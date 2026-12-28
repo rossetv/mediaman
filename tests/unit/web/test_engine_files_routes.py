@@ -697,3 +697,21 @@ def test_only_an_admin_reads_a_title_s_quality(app_factory, viewer_client, conn,
 
     assert viewer.get(f"{URL}/titles/tmdb-movie-1").status_code == 403
     assert viewer.get(URL).status_code == 403
+
+
+def test_only_rules_made_for_titles_that_nothing_uses_can_be_deleted(api, conn):
+    default = _default(conn, "movie")
+    sent = [{"key": "new-1", "kind": "movie", "name": "Comet"}]
+    assert api.post(URL, json={"profiles": sent}).status_code == 200
+    made = next(i for i, p in _rules(conn).items() if p["name"] == "Comet")
+    other = _rules_named(conn, "Not a title's")
+
+    for kept in (default, other, 9999):
+        assert api.delete(f"{URL}/rules/{kept}").status_code == 409
+    cs.set_library_settings(conn, "1", kind="movie", profile_id=made, root_folder_id=None)
+    assert api.delete(f"{URL}/rules/{made}").status_code == 409
+    assert {default, other, made} <= set(_rules(conn))
+
+    cs.set_library_settings(conn, "1", kind="movie", profile_id=default, root_folder_id=None)
+    assert api.delete(f"{URL}/rules/{made}").status_code == 200
+    assert made not in _rules(conn) and default in _rules(conn)

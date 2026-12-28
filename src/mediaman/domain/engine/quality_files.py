@@ -424,6 +424,20 @@ def titles(
     return out if term is None else out[:20]
 
 
+def delete_title_rules(conn: sqlite3.Connection, profile_id: int) -> bool:
+    """Delete rules made for single titles that nothing uses; False where these are not such."""
+    with write_transaction(conn):
+        profile = config_store.get_profile(conn, profile_id)
+        if (
+            profile is None
+            or not profile["for_titles"]
+            or config_store.profile_used(conn, profile_id)
+        ):
+            return False
+        config_store.delete_profile(conn, profile_id)
+    return True
+
+
 # === The save ===
 
 

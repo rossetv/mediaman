@@ -1,5 +1,5 @@
-"""Admin JSON routes of the Libraries section: one read, one save, and one more try
-to write to a library folder.
+"""Admin JSON routes of the Libraries section: one read, one save, the delete of title rules
+nothing uses, and one more try to write to a library folder.
 
 Every route is absent (404) while the engine gate is off.
 """
@@ -184,6 +184,21 @@ def save_quality_files(
     again = [p for lib, p in chosen.items() if before.get(lib) == p]
     setup_import.mark_roots(conn, chosen.values(), again)
     return _page(request, setup_import.said_of_folders(conn, chosen.values()))
+
+
+@router.delete("/quality-files/rules/{profile_id}")
+def delete_title_rules(
+    profile_id: Annotated[int, Path(ge=1, le=10**12)], admin: str = Depends(get_current_admin)
+) -> JSONResponse:
+    """Take back rules made for a title whose change was discarded before it got them."""
+    from mediaman.domain.engine import quality_files
+
+    refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
+    if refused is not None:
+        return refused
+    if not quality_files.delete_title_rules(get_db(), profile_id):
+        return respond_err("in_use", status=409, message="These rules stay.")
+    return respond_ok()
 
 
 @router.post("/roots/{root_id}/connected")
