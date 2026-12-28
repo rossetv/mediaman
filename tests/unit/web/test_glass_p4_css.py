@@ -135,10 +135,13 @@ def test_the_hero_s_picture_and_its_shades_fade_out_at_its_foot_into_the_glass_b
     assert carried == 1
     # What is carried over the page's hero fades into the glass as the page's does, its tone over
     # the scrim rather than in its fade, and in the plate's tint, so never lighter than the plate.
-    tone = style(".cry-shade > b", DETAIL)["background"]
+    # In one piece it goes on, whole, as far past the foot as the picture may.
+    piece = style(".cry-shade > b::before", DETAIL)
+    assert piece["inset"] == "0 0 -100vh"
+    tone = piece["background"]
     assert re.fullmatch(
-        r"linear-gradient\(0deg, color-mix\(in srgb, var\(--g-opaque\) .*var\(--cry-at, 0\).*, #000\), "
-        r"transparent var\(--ttl-foot\)\)",
+        r"linear-gradient\(0deg, color-mix\(in srgb, var\(--g-opaque\) .*var\(--cry-at, 0\).*, #000\) 100vh, "
+        r"transparent calc\(100vh \+ var\(--ttl-foot\)\)\)",
         tone,
     ), tone
     # The carried scrim stays whole to the foot, as the page's does: the picture under it does not

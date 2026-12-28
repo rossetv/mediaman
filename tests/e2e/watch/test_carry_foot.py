@@ -117,14 +117,15 @@ def _carried_foot(
         context.close()
 
 
-@pytest.mark.parametrize("viewport", ["1280", "768"])
+# In a short window the picture goes on past the hero's foot on its way.
+@pytest.mark.parametrize("viewport", ["1280", "1280-short", "768"])
 def test_the_carried_hero_s_foot_shows_no_light_band(
     browser: Any, watch_state: WatchApp, viewport: str
 ) -> None:
     white = _picture((244, 244, 240))
-    # Its last 16 px and the row where it ends.
+    # Its last 16 px, the row where it ends and the one past it.
     _carried_foot(
-        browser, watch_state, viewport, lambda url: white, (0.8, 0.95), range(-16, 1), SLACK
+        browser, watch_state, viewport, lambda url: white, (0.8, 0.95), range(-16, 2), SLACK
     )
 
 
