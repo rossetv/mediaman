@@ -9,14 +9,15 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from datetime import datetime, timedelta
 
 import defusedxml.ElementTree as ET
 
 from mediaman.domain.setup.progress import PENDING, SOURCE_KEY
-from mediaman.platform.db import write_transaction
+from mediaman.platform.db import note_in_passing, write_transaction
 from mediaman.platform.http import SafeHTTPClient
 from mediaman.shared.settings_reader import get_setting, get_string_setting
-from mediaman.shared.time import now_iso
+from mediaman.shared.time import now_iso, now_utc, parse_iso_utc
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +29,10 @@ ADDRESS_KEY = "setup_plex_address"
 _TROUBLE_KEY = "setup_plex_other"
 #: The server the person was told is another, before a save forgets the old one's choices.
 _TOLD_KEY = "setup_plex_told"
+
+#: When Plex last answered, in ``engine_meta``; written no oftener than this.
+_ANSWERED_KEY = "plex_answered_at"
+_ANSWERED_EVERY = timedelta(minutes=1)
 
 #: What an admin is told while the server is not known.
 _TROUBLE = {
@@ -184,3 +189,17 @@ def tell_once(conn: sqlite3.Connection, server_id: str) -> bool:
     with write_transaction(conn):
         store_setting(conn, _TOLD_KEY, server_id)
     return True
+
+
+def last_answered(conn: sqlite3.Connection) -> datetime | None:
+    """When Plex last answered, or None where that was never kept."""
+    row = conn.execute("SELECT value FROM engine_meta WHERE key = ?", (_ANSWERED_KEY,)).fetchone()
+    return None if row is None else parse_iso_utc(str(row[0]))
+
+
+def note_answered(conn: sqlite3.Connection) -> None:
+    """Keep that Plex has just answered."""
+    now = now_utc()
+    before = last_answered(conn)
+    if before is None or not timedelta(0) <= now - before < _ANSWERED_EVERY:
+        note_in_passing(conn, _ANSWERED_KEY, now.isoformat())
