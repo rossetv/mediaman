@@ -12,6 +12,7 @@ const clone = (x) => JSON.parse(JSON.stringify(x));
 const TITLES = ['Monsoon Hotel', 'Neon Pastoral', 'Snowblind'];
 const ANSWERS = {
   two: { known: true, count: 2, bytes: 3 * 2 ** 30, titles: TITLES.slice(0, 2).map((title) => ({ title })), today: { count: 1 } },
+  estimate: { known: true, about: true, count: 13, bytes: 130 * 2 ** 30, titles: TITLES.map((title) => ({ title })), today: { count: 13 } },
   many: { known: true, count: 5, bytes: 61 * 2 ** 30, titles: TITLES.map((title) => ({ title })), today: { count: 3 } },
   none: { known: true, count: 0, bytes: 0, titles: [], today: { count: 0 } },
   unknown: { known: false, count: 0, bytes: 0, titles: [], today: { count: 0 } },
@@ -178,6 +179,14 @@ const KINDS = {
   'a folder changed': [{ disk_thresholds: { 1: { path: '/media/a' } } }, { disk_thresholds: { 1: { path: '/media/b' } } }],
 };
 
+/* Each change that asks for less and may still let a title go that stopped the line. */
+const LESS = {
+  'less to keep free': [{ keep_free_gb: 100 }, { keep_free_gb: 20 }],
+  'only what comes back': [{ evict_only_recoverable: false }, { evict_only_recoverable: 'true' }],
+  'a library unticked': [{ plex_libraries: ['1', '2'] }, { plex_libraries: ['1'] }],
+  'a folder cleared': [{ disk_thresholds: { 1: { path: '/media/a' } } }, { disk_thresholds: { 1: { path: '' } } }],
+};
+
 // The value that takes a change back again.
 function reverse(before, change) {
   const [key] = Object.keys(change);
@@ -188,7 +197,7 @@ function reverse(before, change) {
 const scenarios = {
   /* One change that evicts, by put, through or the Undo of either, with would-go answering *answer*. */
   async gate({ kind, way, answer, yes }) {
-    const [before, change] = KINDS[kind];
+    const [before, change] = KINDS[kind] || LESS[kind];
     const undo = way.startsWith('undo');
     const byThrough = way.endsWith('through');
     const w = world(undo ? { ...before, ...change } : before);
@@ -204,7 +213,7 @@ const scenarios = {
       w.answerYes = yes;
     };
     if (undo) {
-      // The change that lets less be evicted is saved without a question; its Undo evicts.
+      // The first change is saved without a question; its Undo is the one asked about.
       w.wouldGo = 'none';
       if (byThrough) through({ ...before, ...change }, reverse(before, change));
       else w.save.put(reverse(before, change), { control });
@@ -229,17 +238,18 @@ const scenarios = {
       posted: w.requests.filter((r) => r[0] === 'POST').map((r) => r[2].values),
       stored: w.server,
       shown: control.values[control.values.length - 1],
+      resting: control.resting,
       reverted: sent.includes('reverted'),
       body: w.asked[0] && w.asked[0].text,
     };
   },
 
-  /* A change that lets no more be evicted asks nothing of anybody. */
+  /* A change that can make nothing go asks nothing of anybody. */
   async lessNeverAsks() {
-    const w = world({ eviction_mode: 'on', keep_free_gb: 100, daily_limit_on: false, plex_libraries: ['1'], disk_thresholds: { 1: { path: '/media/a' } } });
-    await w.keys(['eviction_mode', 'keep_free_gb', 'daily_limit_on', 'plex_libraries', 'disk_thresholds']);
+    const w = world({ eviction_mode: 'on', daily_limit_gb: 500, daily_limit_on: false });
+    await w.keys(['eviction_mode', 'daily_limit_gb', 'daily_limit_on']);
     w.wouldGo = 'fail';
-    for (const change of [{ eviction_mode: 'off' }, { keep_free_gb: 20 }, { daily_limit_on: 'true' }, { plex_libraries: [] }, { disk_thresholds: { 1: { path: '' } } }]) {
+    for (const change of [{ eviction_mode: 'off' }, { daily_limit_gb: 100 }, { daily_limit_on: 'true' }]) {
       await w.run(change);
     }
     return { asked: w.asked.length, posts: w.requests.filter((r) => r[0] === 'POST').length, puts: w.puts().length };

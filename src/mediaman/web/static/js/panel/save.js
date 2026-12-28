@@ -19,8 +19,9 @@
  *
  * `mm:saved` on document, detail {keys}, says what was stored.
  *
- * Every save and every Undo passes the one gate here before a change that evicts: it sends nothing
- * without a yes unless the server says that nothing would go.
+ * Every save and every Undo passes the one gate here. A change that lets more be evicted is sent
+ * only with a yes, unless the server says that nothing would go. One that lets less go may still
+ * free a line that was blocked, so it needs a yes where the server names titles.
  *
  * Needs core/api.js, core/reauth.js and panel/parts.js.
  */
@@ -43,6 +44,8 @@
     'ai_history_titles', 'ai_answer_titles', 'ai_phrases'];
   var EVICTION = ['eviction_mode', 'keep_free_gb', 'daily_limit_gb', 'daily_limit_on',
     'evict_only_recoverable', 'plex_libraries', 'disk_thresholds'];
+  // Eviction switched off, or a lower limit, can make nothing go.
+  var LESS_IS_LESS = ['eviction_mode', 'daily_limit_gb', 'daily_limit_on'];
 
   // What the server goes by where a setting was never saved.
   var DEFAULTS = {
@@ -224,11 +227,12 @@
     if (answer.count > names.length) names.push((answer.count - names.length) + ' more');
     var last = names.pop();
     var today = answer.today.count;
-    var count = (answer.at_most ? 'up to ' : '') + answer.count + (answer.count === 1 ? ' title' : ' titles');
+    var about = answer.about ? 'about ' : '';
+    var count = about + answer.count + (answer.count === 1 ? ' title' : ' titles');
     return {
       title: verb + ' and evict ' + count + '?',
       text: (names.length ? names.join(', ') + ' and ' : '') + last +
-        (answer.at_most ? ' could go, up to ' : ' would go, ') + size(answer.bytes) + '. ' +
+        ' would go, ' + about + size(answer.bytes) + '. ' +
         (today === answer.count ? (today === 1 ? 'It goes' : 'All of them go') + ' today.'
           : (today ? today + ' of them ' + (today === 1 ? 'goes' : 'go') : 'None of them goes') + ' today.'),
       ok: verb + ' and evict',
@@ -236,19 +240,21 @@
   }
 
   /* Resolves true where the change may go: nothing more can be evicted by it, the page has said what
-     would, the server says nothing would, or the person says yes. */
-  function gate(to, from, undoing, seen) {
+     would, the server says nothing would, or the person says yes. A change that asks for less goes
+     without an answer too. *rest* shows that the server is being asked. */
+  function gate(to, from, undoing, seen, rest) {
     var keys = Object.keys(to || {}).filter(function (key) { return has(EVICTION, key); });
     // A change said to evict in terms nothing here reads is asked about.
     var unread = !keys.length;
-    if (!unread && !keys.some(function (key) { return evictsMore(key, to[key], (from || {})[key]); })) {
-      return Promise.resolve(true);
-    }
+    var more = unread || keys.some(function (key) { return evictsMore(key, to[key], (from || {})[key]); });
+    if (!more && keys.every(function (key) { return has(LESS_IS_LESS, key); })) return Promise.resolve(true);
     if (!unread && known(seen)) return Promise.resolve(true);
     var changes = {};
     keys.forEach(function (key) { changes[key] = to[key]; });
+    if (rest && !unread) rest(true);
     return (unread ? Promise.resolve(null) : wouldGo(changes)).then(function (answer) {
-      if (known(answer) && !answer.count) return true;
+      if (rest) rest(false);
+      if (known(answer) ? !answer.count : !more) return true;
       var words = question(known(answer) ? answer : null, undoing);
       words.danger = true;
       return MM.parts.confirm(words).then(function (yes) { return yes === true; });
@@ -394,7 +400,7 @@
       return (evicting ? read().then(function () { now = whole(saved); }) : Promise.resolve()).then(function () {
         to = Object.assign({}, payload);
         if (to.plex_libraries) to.plex_libraries = merged(now.plex_libraries, payload.plex_libraries, seenBy.plex_libraries);
-        return evicting ? gate(to, now, job.undoing, job.seen) : true;
+        return evicting ? gate(to, now, job.undoing, job.seen, function (on) { rest(job, on); }) : true;
       }).then(function (yes) {
         return yes ? deliver(job, payload, to, seenBy, now) : refused(job);
       });

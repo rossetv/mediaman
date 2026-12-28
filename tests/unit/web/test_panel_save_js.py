@@ -27,6 +27,7 @@ KINDS = [
     "a folder set",
     "a folder changed",
 ]
+LESS = ["less to keep free", "only what comes back", "a library unticked", "a folder cleared"]
 WAYS = ["put", "through", "undo put", "undo through"]
 
 
@@ -51,6 +52,25 @@ def test_nothing_that_evicts_is_sent_without_a_yes_unless_nothing_would_go(
         assert got["posted"], (answer, got)
     said_none = _gate(kind, way, "none", yes=False)
     assert said_none["asked"] == 0 and said_none["sent"] == 1, said_none
+
+
+@pytest.mark.parametrize("way", WAYS)
+@pytest.mark.parametrize("kind", LESS)
+def test_a_change_that_asks_for_less_is_asked_about_only_where_titles_would_go(
+    kind: str, way: str
+) -> None:
+    no, yes = (_gate(kind, way, "two", yes=answer) for answer in (False, True))
+    assert (no["asked"], no["sent"], yes["asked"], yes["sent"]) == (1, 0, 1, 1)
+    for answer in ("none", "fail", "late", "unknown", "malformed"):
+        got = _gate(kind, way, answer, yes=False)
+
+        assert got["posted"], (answer, got)
+        assert got["asked"] == 0 and got["sent"] == 1, (answer, got)
+
+
+@pytest.mark.parametrize("kind", ["less to keep free", "more to keep free"])
+def test_the_control_rests_while_what_would_go_is_worked_out(kind: str) -> None:
+    assert _gate(kind, "put", "late", yes=False)["resting"] == [True, False]
 
 
 @pytest.mark.parametrize("way", ["put", "undo put"])
@@ -105,8 +125,8 @@ def test_an_answer_not_yet_come_holds_the_question_and_the_save_back() -> None:
     assert "can’t tell" in got["body"]
 
 
-def test_a_change_that_lets_no_more_be_evicted_asks_nothing() -> None:
-    assert _run("lessNeverAsks") == {"asked": 0, "posts": 0, "puts": 5}
+def test_eviction_off_or_a_lower_limit_asks_nothing() -> None:
+    assert _run("lessNeverAsks") == {"asked": 0, "posts": 0, "puts": 3}
 
 
 def test_the_question_names_three_the_rest_the_size_and_how_many_go_today() -> None:
@@ -114,6 +134,12 @@ def test_the_question_names_three_the_rest_the_size_and_how_many_go_today() -> N
 
     for part in ("Monsoon Hotel", "Neon Pastoral", "Snowblind", "2 more", "61 GB", "3 of them"):
         assert part in body
+
+
+def test_an_estimate_is_told_as_one() -> None:
+    asked = _run("question", answer="estimate")
+
+    assert "about 13 titles" in asked["title"] and "about 130 GB" in asked["text"]
 
 
 def test_what_the_page_already_showed_is_not_asked_twice_but_an_unknown_one_is() -> None:

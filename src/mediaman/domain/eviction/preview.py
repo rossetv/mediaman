@@ -1,12 +1,13 @@
 """What would go were the eviction settings saved as proposed: a look that changes nothing.
 
-No pass is simulated. Each disk's line is walked, for the saved settings and for the proposed
-ones, until what the disk is short of is covered, and the answer is what goes under the proposed
-ones that would not under the saved ones, or not today.
+Each disk is reckoned day after day as the evictor's passes take it, with their own plan and
+limit, for the saved settings and for the proposed ones, until neither would take any more. The
+answer is what goes sooner under the proposed ones than it surely would have.
 
-Where it cannot be sure, it errs towards naming more. A title that may stay (no copy check,
-files that are not as recorded) covers nothing under the proposed settings and is never taken to
-go anyway, though under the saved ones its space counts, so what goes anyway is not overstated.
+A title counts for its size though it may turn out to stay, as when nobody has looked for
+another copy of it, so the answer may be an estimate. From the first such title on, nothing more
+is taken to go anyway under the saved settings; and where the estimate comes to nothing the
+answer is that it cannot be told.
 
 It reads through a connection that can only read, on which the proposed settings hide the saved
 ones, so that the code which reads a disk and its line answers for them unchanged.
@@ -23,25 +24,21 @@ import time
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
+from functools import cached_property
+from itertools import count
 from pathlib import Path
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import EngineError, QueueItem, QueueStatus
+from mediaman.domain.engine.api import Engine, EngineError, QueueItem, QueueStatus
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.eviction.config import (
     DAILY_LIMIT_GB_RANGE,
-    EvictionConfig,
     read_eviction_config,
 )
 from mediaman.domain.eviction.disks import LibraryDisk, frees_now, library_disks
-from mediaman.domain.eviction.incoming import (
-    Incoming,
-    IncomingReport,
-    Landing,
-    foresee_engine,
-)
+from mediaman.domain.eviction.incoming import Incoming, IncomingReport, foresee_engine
 from mediaman.domain.eviction.line import (
     ARRIVED_TODAY_FOR,
     GB,
@@ -53,7 +50,7 @@ from mediaman.domain.eviction.line import (
 )
 from mediaman.domain.eviction.playing import PlayingNow, playing_now, plex_sessions
 from mediaman.domain.eviction.removed import read_there
-from mediaman.domain.eviction.run import _Look, _named
+from mediaman.domain.eviction.run import _Look, _named, _Pass, _plan, _Room
 from mediaman.domain.library.activity.sources import PlexSession
 from mediaman.shared.time import now_utc
 
@@ -91,7 +88,7 @@ class Held:
 class Preview:
     """What goes to reach the proposed settings: ``count`` titles, ``today`` of them today.
 
-    ``at_most`` says that one of them may turn out to stay. With ``known`` False nothing else
+    ``about`` says that one of them may turn out to stay, and others go instead. With ``known`` False nothing else
     says anything, and ``reason`` says why.
     """
 
@@ -102,7 +99,7 @@ class Preview:
     count: int = 0
     bytes: int = 0
     today: Tally = Tally()
-    at_most: bool = False
+    about: bool = False
     held: tuple[Held, ...] = ()
 
 
@@ -146,241 +143,250 @@ def _reading(path: str, changes: Mapping[str, object]) -> Iterator[sqlite3.Conne
 
 
 @dataclass
+class _Course:
+    """What the evictor takes from a disk, day after day."""
+
+    #: Each title that goes, in order, with the day it does, today being 0.
+    days: dict[str, int] = field(default_factory=dict)
+    titles: dict[str, Candidate] = field(default_factory=dict)
+    #: Those that go whatever turns out.
+    sure: set[str] = field(default_factory=set)
+    #: Whether the disk was short of anything.
+    short: bool = False
+    #: Whether a title that may turn out to stay was counted on.
+    doubt: bool = False
+
+
+@dataclass
 class _Disk:
     """One disk as one set of settings has it."""
 
-    conn: sqlite3.Connection
+    run: _Pass
     disk: LibraryDisk
-    cfg: EvictionConfig
-    now: datetime
     look: _Look
-    #: The titles of its line that may be evicted, in order.
-    line: list[Candidate]
-    #: The same as it reads a day on, when what arrived today no longer waits.
-    later: Callable[[], list[Candidate]]
-    #: The files more than one title tracks, which going with one title frees nothing.
-    shared: frozenset[str]
+    playing: PlayingNow
+    queue: Sequence[QueueItem]
     clock: _Clock
-    _certain: dict[str, bool] = field(default_factory=dict)
 
-    @property
-    def keep_free(self) -> int:
-        return self.cfg.keep_free_gb * GB
+    @cached_property
+    def line(self) -> list[Candidate]:
+        run = self.run
+        return line_for(
+            run.conn, self.disk, playing=self.playing, queue=self.queue, cfg=run.cfg, now=run.now
+        )
+
+    def line_tomorrow(self) -> list[Candidate]:
+        """The line once what arrived today no longer waits, and what holds a title now is over."""
+        run = self.run
+        found = line_for(
+            run.conn,
+            self.disk,
+            playing=_NOTHING_PLAYS,
+            queue=(),
+            cfg=run.cfg,
+            now=run.now + ARRIVED_TODAY_FOR,
+        )
+        # A copy found by today still counts tomorrow.
+        today = {t.media_item_id: t for t in self.line if t.evictable}
+        return [today.get(t.media_item_id, t) for t in found if t.evictable]
+
+    @cached_property
+    def held_now(self) -> set[str]:
+        """The titles held by what may go on for longer than today."""
+        return {t.media_item_id for t in self.line if t.status in ("playing", "downloading")}
+
+    @cached_property
+    def shared(self) -> set[str]:
+        """The files more than one title tracks, which going with one title frees nothing."""
+        paths = Counter(p for t in self.line for p in set(map(os.path.normpath, t.paths)))
+        return {path for path, titles in paths.items() if titles > 1}
+
+    def as_recorded(self, title: Candidate) -> bool:
+        self.clock.check()
+        own = [p for p in title.paths if os.path.normpath(p) not in self.shared]
+        return frees_now(self.disk.disk_key, own) == title.size_bytes
 
     @property
     def left(self) -> int | None:
-        return left_today(self.conn, self.disk.disk_key, self.cfg, self.now)
+        return left_today(self.run.conn, self.disk.disk_key, self.run.cfg, self.run.now)
 
-    def short(self, landings: Sequence[Landing] = ()) -> int:
-        return self.look.short(self.keep_free, landings)
+    def with_room_given_up(self, look: _Look) -> _Look:
+        """The disk once the better copies nobody asked for are stopped that the evictor stops
+        before a title goes, chosen as it chooses them."""
 
-    def certain(self, title: Candidate) -> bool:
-        """Whether *title* frees what it is taken to, and will not be passed over for want of
-        a copy or for files that are not as recorded."""
-        found = self._certain.get(title.media_item_id)
-        if found is None:
-            self.clock.check()
-            own = [p for p in title.paths if os.path.normpath(p) not in self.shared]
-            found = title.status != "unchecked" and (
-                frees_now(self.disk.disk_key, own) == title.size_bytes
-            )
-            self._certain[title.media_item_id] = found
+        def short(one: _Look) -> int:
+            return one.short(self.run.keep_free, one.incoming.landings)
+
+        while need := short(look):
+            each = [
+                (one.written, look.without(one)) for one in look.incoming.landings if one.yields
+            ]
+            best = min(each, key=lambda one: (short(one[1]), one[0]), default=None)
+            if best is None or short(best[1]) >= need:
+                break
+            look = best[1]
+        return look
+
+    @cached_property
+    def course(self) -> _Course:
+        """What goes, pass after pass, until a whole day lets none go."""
+        found, line = _Course(), _Line(self)
+        look, left = self.look, self.left
+        for day in count():
+            if day == 1:
+                line.line = [t for t in self.line_tomorrow() if t.media_item_id not in found.days]
+            if day and self.run.cfg.daily_limit_on:
+                left = self.run.cfg.daily_limit_gb * GB
+            by_yesterday = len(found.days)
+            while True:
+                self.clock.check()
+                before = len(found.days)
+                look, left, waits = self._pass(line, look, left, day, found)
+                if not waits or len(found.days) == before:
+                    break
+            if not waits or (day and before == by_yesterday):
+                break
+        found.short, found.doubt = line.asked, line.doubt
         return found
 
-    def walk(
-        self,
-        titles: Sequence[Candidate],
-        need: int,
-        *,
-        all_count: bool,
-        left: int | None = None,
-    ) -> tuple[list[Candidate], int]:
-        """*titles* in order until *need* bytes are covered or *left*, today's limit, is
-        reached, with what they cover. Every title counts with *all_count*; else one that may
-        stay is taken but covers nothing."""
-        taken: list[Candidate] = []
-        covered = 0
-        for title in titles:
-            if covered >= need:
+    def _pass(
+        self, line: _Line, look: _Look, left: int | None, day: int, found: _Course
+    ) -> tuple[_Look, int | None, bool]:
+        """One pass of the evictor, noted in *found*: the disk and the limit after it, and
+        whether anything still waits for room."""
+        look = self.with_room_given_up(look)
+        plan, _ = _plan(self.run, self.disk, look, line, left)
+        while need := plan.short(look):
+            chosen = line.choose(need, whole=bool(plan.landings))
+            fits = chosen and (left is None or sum(map(line.size, chosen)) <= left)
+            if plan.landings and not fits:
+                plan.held.append(plan.landings.pop())
+                continue
+            if not fits:
                 break
-            counts = all_count or self.certain(title)
-            if left is not None and title.size_bytes > left - covered:
-                if counts:
-                    break
-                continue
-            taken.append(title)
-            if counts:
-                covered += title.size_bytes
-        return taken, covered
-
-    def planned(self, covers: Callable[[int, Landing], bool]) -> int:
-        """What the disk is short of with each download that *covers* says room is made for."""
-        landings: list[Landing] = []
-        for landing in self.look.incoming.landings:
-            need = self.short([*landings, landing])
-            if landing.passing and need == self.short(landings):
-                continue
-            if not need or covers(need, landing):
-                landings.append(landing)
-        return self.short(landings)
-
-    def goes(self, *, sure: bool) -> list[Candidate]:
-        """What goes in the end. *sure*: only what goes whatever turns out."""
-        titles = self.line
-        need = self.short(self.look.incoming.landings)
-        if self.walk(titles, need, all_count=False)[1] < need:
-            seen = _ids(titles)
-            titles = [*titles, *(t for t in self.later() if t.media_item_id not in seen)]
-
-        def covers(need: int, _: Landing) -> bool:
-            if self.walk(titles, need, all_count=not sure)[1] < need:
-                return False
-            if not sure or not self.cfg.daily_limit_on:
-                return True
-            # One no day's limit can hold never starts.
-            return self.walk(titles, need, all_count=True)[1] <= self.cfg.daily_limit_gb * GB
-
-        return self.walk(titles, self.planned(covers), all_count=sure)[0]
-
-    def goes_today(self, *, sure: bool) -> list[Candidate]:
-        """What goes before today's limit stops it."""
-        left = self.left
-
-        def covers(need: int, _: Landing) -> bool:
-            if self.walk(self.line, need, all_count=not sure)[1] < need:
-                return False
-            total = self.walk(self.line, need, all_count=sure)[1]
-            return left is None or max(total, need) <= left
-
-        return self.walk(self.line, self.planned(covers), all_count=sure, left=left)[0]
+            title = line.line.pop(0)
+            found.days[title.media_item_id] = day
+            found.titles[title.media_item_id] = title
+            if not line.doubt:
+                found.sure.add(title.media_item_id)
+            look = replace(look, free=look.free + line.size(title))
+            left = None if left is None else left - line.size(title)
+        return look, left, bool(need or plan.waiting or plan.held)
 
     def held(self) -> list[Held]:
         """The downloads today's limit holds."""
-        left = self.left
-        if left is None:
+        conn, left = self.run.conn, self.left
+        look = self.with_room_given_up(self.look)
+        if left is None or not look.incoming.landings:
             return []
-        row = self.conn.execute(
+        line = _Line(self)
+        plan, _ = _plan(self.run, self.disk, look, line, left)
+        if not plan.held:
+            return []
+        row = conn.execute(
             "SELECT evicted_bytes, allowed_bytes FROM eviction_days WHERE disk_key = ? AND day = ?",
-            (self.disk.disk_key, eviction_day(self.now, scan_zone(self.conn))),
+            (self.disk.disk_key, eviction_day(self.run.now, scan_zone(conn))),
         ).fetchone()
         gone = row[0] - row[1] if row else 0
-        found: list[Held] = []
-
-        def covers(need: int, landing: Landing) -> bool:
-            total = self.walk(self.line, need, all_count=True)[1]
-            if total < need:
-                return False
-            if total <= left:
-                return True
-            limit = math.ceil((gone + total) / GB)
-            most = DAILY_LIMIT_GB_RANGE[1]
-            found.append(Held(self.disk.disk_key, landing.title, limit if limit <= most else None))
-            return False
-
-        self.planned(covers)
+        found, before = [], []
+        for landing in look.incoming.landings:
+            if landing in plan.landings:
+                before.append(landing)
+            elif landing in plan.held:
+                need = look.short(self.run.keep_free, [*before, landing])
+                total = sum(map(line.size, line.choose(need, whole=True)))
+                limit = math.ceil((gone + total) / GB)
+                most = DAILY_LIMIT_GB_RANGE[1]
+                found.append(
+                    Held(self.disk.disk_key, landing.title, limit if limit <= most else None)
+                )
         return found
 
-
-def _side(
-    conn: sqlite3.Connection,
-    disks: Sequence[LibraryDisk],
-    free: Mapping[str, int],
-    foresee: Callable[[sqlite3.Connection, Sequence[LibraryDisk]], IncomingReport],
-    queue: Sequence[QueueItem],
-    playing: PlayingNow,
-    now: datetime,
-    clock: _Clock,
-) -> list[_Disk]:
-    """Each trusted disk of *disks* as the settings read on *conn* have it."""
-    cfg = read_eviction_config(conn)
-    report = foresee(conn, disks)
-    out = []
-    for disk in disks:
-        if not disk.trusted:
-            continue
-        clock.check()
-        line = line_for(conn, disk, playing=playing, queue=queue, cfg=cfg, now=now)
-
-        def later(disk: LibraryDisk = disk) -> list[Candidate]:
-            # What holds a title for now is left out of this look, as it lifts by itself.
-            found = line_for(
-                conn,
-                disk,
-                playing=_NOTHING_PLAYS,
-                queue=(),
-                cfg=cfg,
-                now=now + ARRIVED_TODAY_FOR,
-            )
-            return [t for t in found if t.evictable]
-
-        paths = Counter(path for t in line for path in set(map(os.path.normpath, t.paths)))
-        # A file a new copy replaces is not counted on to go.
-        incoming = report.by_disk.get(disk.disk_key, Incoming()).counting(lambda old: False)
-        out.append(
-            _Disk(
-                conn,
-                disk,
-                cfg,
-                now,
-                _Look(free[disk.disk_key], incoming),
-                [t for t in line if t.evictable],
-                later,
-                frozenset(path for path, titles in paths.items() if titles > 1),
-                clock,
-            )
+    def asks_no_more_than(self, old: _Disk) -> bool:
+        """Whether nothing can go sooner here than from *old*, the same disk as saved, whatever
+        turns out."""
+        mine, its = self.run.cfg, old.run.cfg
+        if (
+            self.disk.folders != old.disk.folders
+            or self.disk.library_ids != old.disk.library_ids
+            or mine.evict_only_recoverable != its.evict_only_recoverable
+            or self.look != old.look
+        ):
+            return False
+        limit, its_limit = (
+            cfg.daily_limit_gb if cfg.daily_limit_on else math.inf for cfg in (mine, its)
         )
-    return out
+        if (mine.keep_free_gb, limit) == (its.keep_free_gb, its_limit):
+            return True
+        # Beside a download, less to keep free may be what lets the limit hold its room.
+        return (
+            not self.look.incoming.landings
+            and mine.keep_free_gb <= its.keep_free_gb
+            and limit <= its_limit
+        )
 
 
-def _no_more(new: _Disk, old: _Disk) -> bool:
-    """Whether *new* asks no more of the same line than *old*, with no download to cover: what
-    it takes is then what *old* takes first, whatever turns out."""
-    return (
-        not new.look.incoming.landings
-        and not old.look.incoming.landings
-        and [(t.media_item_id, t.status, t.size_bytes) for t in new.line]
-        == [(t.media_item_id, t.status, t.size_bytes) for t in old.line]
-        and new.short() <= old.short()
-    )
+class _Line(_Room):
+    """The titles of a disk that may go, in order, the front one leaving first. Each is taken to
+    have a copy, and to free what is on record unless its files say otherwise."""
 
+    def __init__(self, on: _Disk) -> None:
+        super().__init__(on.run, on.disk, on.line)
+        self.on = on
+        self.asked = False
+        self.doubt = False
 
-def _ids(titles: Sequence[Candidate]) -> set[str]:
-    return {t.media_item_id for t in titles}
+    def choose(self, need: int, *, whole: bool) -> list[Candidate]:
+        self.asked = True
+        if whole and sum(title.size_bytes for title in self.line) < need:
+            return []
+        chosen: list[Candidate] = []
+        total = 0
+        for title in self.line:
+            chosen.append(title)
+            if not self.on.as_recorded(title):
+                self.sizes[title.media_item_id] = 0
+                self.doubt = True
+            elif title.status == "unchecked" or title.media_item_id in self.on.held_now:
+                self.doubt = True
+            total += self.size(title)
+            if total >= need or not whole:
+                return chosen
+        return []
 
 
 def _compare(new: Sequence[_Disk], old: Sequence[_Disk]) -> Preview:
     before = {d.disk.disk_key: d for d in old}
-    gone: set[str] = set()
-    gone_today: set[str] = set()
-    for was in old:
-        # Only a certain one: a title that may stay for want of a copy may go under the new
-        # settings all the same.
-        gone |= _ids([t for t in was.goes(sure=True) if was.certain(t)])
-        gone_today |= _ids([t for t in was.goes_today(sure=True) if was.certain(t)])
-    for disk in new:
-        same = before.get(disk.disk.disk_key)
-        if same is not None and _no_more(disk, same):
-            gone |= _ids(same.goes(sure=False))
-            if same.left is None or (disk.left is not None and disk.left <= same.left):
-                gone_today |= _ids(same.goes_today(sure=False))
-
-    answer: dict[str, tuple[Candidate, _Disk]] = {}
-    today: dict[str, Candidate] = {}
-    for disk in new:
-        now = [t for t in disk.goes_today(sure=False) if t.media_item_id not in gone_today]
-        today |= {t.media_item_id: t for t in now}
-        ever = [t for t in disk.goes(sure=False) if t.media_item_id not in gone]
-        for title in (*ever, *now):
-            answer.setdefault(title.media_item_id, (title, disk))
-
-    titles = [title for title, _ in answer.values()]
+    asks = [
+        disk
+        for disk in new
+        if (was := before.get(disk.disk.disk_key)) is None or not disk.asks_no_more_than(was)
+    ]
+    # The saved settings' disks are reckoned only where there is something to hold against them.
+    anyway = {
+        media_id: day
+        for disk in (old if any(d.course.days for d in asks) else ())
+        for media_id, day in disk.course.days.items()
+        if media_id in disk.course.sure
+    }
+    going = {
+        media_id: (disk.course.titles[media_id], day)
+        for disk in asks
+        for media_id, day in disk.course.days.items()
+        if day < anyway.get(media_id, math.inf)
+    }
+    doubt = any(disk.course.doubt for disk in asks)
+    if doubt and not going:
+        raise _CannotTell("mediaman has yet to check whether the next titles in line may go.")
+    titles = [title for title, _ in going.values()]
+    today = [title for title, day in going.values() if day == 0]
     return Preview(
         titles=tuple(Title(_named(t), t.size_bytes) for t in titles[:_NAMED]),
         more=max(len(titles) - _NAMED, 0),
         count=len(titles),
         bytes=sum(t.size_bytes for t in titles),
-        today=Tally(len(today), sum(t.size_bytes for t in today.values())),
-        at_most=not all(disk.certain(title) for title, disk in answer.values()),
+        today=Tally(len(today), sum(t.size_bytes for t in today)),
+        about=doubt,
         held=tuple(one for disk in new for one in disk.held()),
     )
 
@@ -390,14 +396,25 @@ def _unread_library(new: Sequence[_Disk], old: Sequence[LibraryDisk]) -> bool:
     has none of on record, so cannot name."""
     counted = {lib for disk in old for lib in disk.library_ids}
     return any(
-        disk.short(disk.look.incoming.landings)
-        and not disk.conn.execute(
+        not disk.run.conn.execute(
             "SELECT 1 FROM media_items WHERE CAST(plex_library_id AS TEXT) = ?", (lib,)
         ).fetchone()
+        and disk.course.short
         for disk in new
         for lib in disk.disk.library_ids
         if lib not in counted
     )
+
+
+def _look_at(
+    run: _Pass, disk: LibraryDisk, free: Mapping[str, int], report: IncomingReport
+) -> _Look:
+    """*disk* as the evictor finds it, but that nothing is noted of what the downloads have there."""
+    coming = run.coming(disk)
+    if coming is None:
+        raise _CannotTell(f"mediaman can’t read the disk of {disk.name}.")
+    incoming = report.by_disk.get(disk.disk_key, Incoming()).counting(run._goes)
+    return _Look(free[disk.disk_key], incoming, *coming)
 
 
 def _work_out(
@@ -421,7 +438,7 @@ def _work_out(
         if disk.trusted:
             free[disk.disk_key] = min(free.get(disk.disk_key, disk.free_bytes), disk.free_bytes)
     try:
-        engine = current.engine()
+        engine: Engine = current.engine()
         queue = [
             *engine.queue(),
             *(
@@ -437,11 +454,14 @@ def _work_out(
         raise _CannotTell("mediaman can’t ask Plex what is playing.")
     clock.check()
 
-    def foresee(conn: sqlite3.Connection, disks: Sequence[LibraryDisk]) -> IncomingReport:
-        return foresee_engine(by_root, disks, uses, wishes, read_there(conn))
-
     def side(conn: sqlite3.Connection, disks: Sequence[LibraryDisk]) -> list[_Disk]:
-        return _side(conn, disks, free, foresee, queue, playing, now, clock)
+        report = foresee_engine(by_root, disks, uses, wishes, read_there(conn))
+        run = _Pass(conn, engine, disks, read_eviction_config(conn), now, read_sessions, dict)
+        return [
+            _Disk(run, disk, _look_at(run, disk, free, report), playing, queue, clock)
+            for disk in disks
+            if disk.trusted
+        ]
 
     new_side = side(proposed, new)
     if _unread_library(new_side, old):

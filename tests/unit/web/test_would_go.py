@@ -84,6 +84,7 @@ def test_an_amount_typed_is_answered_with_what_would_go_and_nothing_is_saved(con
     )
     assert found["titles"] == [{"title": "films", "bytes": 10 * GB}]
     assert found["today"] == {"count": 1, "bytes": 10 * GB}
+    assert found["about"] is False
     assert _stored(conn) == before
 
 
@@ -129,9 +130,10 @@ def test_asking_uses_up_none_of_the_saves_allowance(folders, client):
     assert {r.status_code for r in replies} == {200}
 
 
-def test_only_an_admin_may_ask(app_factory, conn, folders):
+def test_only_an_admin_may_ask(app_factory, conn, folders, viewer_client):
     from fastapi.testclient import TestClient
 
-    client = TestClient(app_factory(dashboard_router, conn=conn))
+    app = app_factory(dashboard_router, conn=conn)
 
-    assert client.post(URL, json={"values": {}}).status_code == 401
+    assert TestClient(app).post(URL, json={"values": {}}).status_code == 401
+    assert viewer_client(app, conn).post(URL, json={"values": {}}).status_code == 403
