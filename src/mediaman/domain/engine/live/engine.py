@@ -865,7 +865,14 @@ class LiveEngine:
             job = jobs.get(g["tracking_id"])
             held = episodes[g["id"]]
             status = self._status(g, job)
-            step, step_percent = self._step(g, job, status)
+            # The client's queue is read every few seconds: a job done since then is still in it
+            # as unpacking while its import has begun or is next, and is not the client's to stop.
+            finishing = (
+                status is QueueStatus.IMPORTING
+                and g["state"] not in ("completed", "importing")
+                and bool(job and job.finishing)
+            )
+            step, step_percent = self._step(g, job if finishing else None, status)
             unit = (g["kind"], g["title_id"])
             away = disk_is_away(g["state"], g["last_error"])
             attention = ""
@@ -877,7 +884,7 @@ class LiveEngine:
                     key=key,
                     title=name,
                     status=status,
-                    finishing=status is QueueStatus.IMPORTING and bool(job and job.finishing),
+                    finishing=finishing,
                     waits=g["id"] in waits,
                     step=step,
                     step_percent=step_percent,
