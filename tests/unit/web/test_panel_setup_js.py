@@ -101,3 +101,12 @@ def test_the_tile_s_number_is_the_number_of_rows_still_to_do(conn, library) -> N
 
     state["library"] = {**state["library"], **library}
     assert len(steps_left(state)) == _rows(state)
+
+
+def test_every_control_of_this_page_s_own_rows_is_marked_as_one_that_changes() -> None:
+    """A new button or field fails this until it is named here."""
+    out = _run("controls")
+
+    assert out["email"] == {"changes": ["I don’t need this"], "leads": []}
+    assert out["address"] == {"changes": ["I don’t need this", "Save", "url"], "leads": []}
+    assert out["delete"]["changes"] == ["I don’t need this"]

@@ -57,12 +57,16 @@
                     <div class="setg-row-lbl">{{ {"plex": "Token", "tmdb": "Read token", "omdb": "API key"}[id] }}</div>
                     <div class="setg-row-sub" data-kept="{{ id }}"></div>
                   </div>
-                  <div><button type="button" class="gl-btn" data-newkey="{{ id }}" data-changes>Replace</button></div>
+                  <div class="cn-key">
+                    {# Plex's own links fill the line below on a phone. #}
+                    {% if id == "plex" %}<button type="button" class="gl-link" data-forget="{{ id }}" data-changes hidden>Remove</button>{% endif %}
+                    <button type="button" class="gl-btn" data-newkey="{{ id }}" data-changes>Replace</button>
+                  </div>
                 </div>
                 <div class="cn-acts">
                   <button type="button" class="gl-btn" data-test-service="{{ id }}">Test</button>
                   {% if id == "plex" %}<a class="gl-link" href="/?you=settings/setup/plex">Sign in or use another server</a>{% endif %}
-                  <button type="button" class="gl-link" data-forget="{{ id }}" data-changes hidden>Remove</button>
+                  {% if id != "plex" %}<button type="button" class="gl-link" data-forget="{{ id }}" data-changes hidden>Remove</button>{% endif %}
                 </div>
               </div></div>
             </div>

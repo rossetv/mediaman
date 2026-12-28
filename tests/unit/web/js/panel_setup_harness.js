@@ -68,7 +68,31 @@ async function open(over = {}, downloading = WELL, settings = {}) {
   };
 }
 
+// Every button and field under *root*, by name: those marked as changing something and the rest.
+function controls(root) {
+  const out = { changes: [], leads: [] };
+  ['button', 'input', 'select', 'textarea'].forEach((tag) => root.querySelectorAll(tag).forEach((n) => {
+    const data = ['data-newkey', 'data-forget', 'data-test-service'].filter((a) => n.getAttribute(a) !== null)[0];
+    const name = data ? data + '=' + n.getAttribute(data)
+      : n.getAttribute('name') || n.getAttribute('aria-label') || n.textContent;
+    out[n.getAttribute('data-changes') === null ? 'leads' : 'changes'].push(name);
+  }));
+  out.changes.sort();
+  out.leads.sort();
+  return out;
+}
+
 const scenarios = {
+  // With each of the rows that are this page's alone open in turn.
+  async controls() {
+    const t = await open({ delete: { state: 'some', line: 'MEDIAMAN_DELETE_ROOTS: /media/films' } });
+    const out = {};
+    for (const name of ['email', 'address', 'delete']) {
+      await t.press(t.row(name));
+      out[name] = controls(t.q('#fs-row-' + name));
+    }
+    return out;
+  },
   async groups() {
     const bare = await open({ plex: { state: 'none' }, tmdb: false, progress: { missing: ['indexer', 'client'] } }, { nzbget: null, indexers: [], problems: [] });
     const off = await open({ mode: 'off', email: 'mediaman@example.com', address: 'https://mediaman.example.com' }, null);

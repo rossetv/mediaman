@@ -61,7 +61,26 @@ const lead = (t) => ({
   again: !t.q('#cn-again').hidden,
 });
 
+// Every button and field under *root*, by name: those marked as changing something and the rest.
+function controls(root) {
+  const out = { changes: [], leads: [] };
+  ['button', 'input', 'select', 'textarea'].forEach((tag) => root.querySelectorAll(tag).forEach((n) => {
+    const data = ['data-newkey', 'data-forget', 'data-test-service'].filter((a) => n.getAttribute(a) !== null)[0];
+    const name = data ? data + '=' + n.getAttribute(data)
+      : n.getAttribute('id') || n.getAttribute('aria-controls') || n.getAttribute('aria-label') || n.getAttribute('name') || n.textContent;
+    out[n.getAttribute('data-changes') === null ? 'leads' : 'changes'].push(name);
+  }));
+  out.changes.sort();
+  out.leads.sort();
+  return out;
+}
+
 const scenarios = {
+  async controls() {
+    const t = await open();
+    await t.show('settings/connections');
+    return controls(t.q('#you'));
+  },
   async status() {
     const t = await open();
     await t.show('settings/connections');

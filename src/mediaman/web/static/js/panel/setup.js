@@ -169,9 +169,18 @@
       }
     }
 
-    /* What a part's buttons do, mediaman not answering puts out of use. */
+    var none = false; // no row is left
+
+    // Said alone: under it, the prompts would read as more to do.
+    function headline() {
+      if (!ctx.state) return;
+      if (ctx.lost) say('Couldn’t check just now.', true);
+      else say(none && extras.hidden ? 'Everything is set up' : '');
+    }
+
+    /* What a part's buttons and fields do, mediaman not answering puts out of use. */
     function mark() {
-      MM.dom.qa('.fs-body button:not([data-go]):not([data-copy]):not(.pwd-eye)', box).forEach(function (b) {
+      MM.dom.qa('.fs-body button:not([data-go]):not([data-copy]):not(.pwd-eye), .fs-body input', box).forEach(function (b) {
         b.setAttribute('data-changes', '');
       });
     }
@@ -268,7 +277,8 @@
         group.head.hidden = into.hidden = !lists[g[0]].length;
         any = any || !!lists[g[0]].length;
       });
-      say(lost ? 'Couldn’t check just now.' : any ? '' : 'Everything is set up', lost);
+      none = !any;
+      headline();
       /* A row that moved or went takes the keyboard along. */
       if (held) {
         var back = box.contains(at) ? at : MM.dom.q('button.fs-item__hd', box);
@@ -329,6 +339,7 @@
           extras.appendChild(link);
         });
         extras.hidden = !want.length;
+        headline();
       });
     }
 

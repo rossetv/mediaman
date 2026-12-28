@@ -13,6 +13,7 @@
 #you #cn .intg-chev { font-size: calc(12rem / 17); color: rgb(255 255 255 / .5); }
 #you #cn .intg-chev.is-gone { display: none; }
 #you #cn .cn-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 12px 0 6px; }
+#you #cn .cn-key { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 #you #cn .glyph { margin-right: 2px; }
 #you #cn .glyph .logo { width: 18px; height: 18px; color: #fff; }
 #you #cn .intg-why { margin: 0; padding: 6px 0 8px; font-size: calc(13rem / 17); line-height: 1.45; color: var(--amber-text); }
@@ -21,6 +22,8 @@
 #you #cn .st-refused { box-shadow: inset 0 0 0 2px var(--danger); }
 #you #cn-address .gl-typed > .inp, #you #cn-plex-url .gl-typed > .inp { width: 330px; max-width: 100%; }
 
+#you #su [data-extras] .yo-row__label { flex: 1; min-width: 0; }
+#you #su [data-extras] .yo-row__value { flex: none; max-width: none; overflow: visible; white-space: nowrap; }
 #you #su .su-rows { padding-block: 4px; }
 #you #su .su-rows .fs-item__hd { padding-inline: 0; }
 #you #su .su-rows .fs-body { padding: 2px 0 20px 48px; }

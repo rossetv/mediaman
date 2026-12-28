@@ -24,8 +24,15 @@ DOWN = {"error": "connection_refused", "message": "Couldn’t reach the service.
 
 
 @pytest.fixture
-def html(app_factory, authed_client, conn):
+def engine():
+    return "on"
+
+
+@pytest.fixture
+def html(app_factory, authed_client, conn, monkeypatch, engine):
     from mediaman.app import create_app
+
+    monkeypatch.setenv("MEDIAMAN_ENGINE", engine)
 
     templates = create_app().state.templates
     app = app_factory(router, conn=conn, state_extras={"templates": templates})
@@ -45,6 +52,11 @@ def test_the_page_says_that_everything_answers_and_when_it_was_asked(html) -> No
     assert out["again"] is False
     assert out["leads"] == ["Email", "AI", "Downloads"]
     assert out["mail"] == "Mailgun"
+
+
+@pytest.mark.parametrize("engine", ["off"])
+def test_with_downloads_switched_off_nothing_leads_to_them(html) -> None:
+    assert _run("status", html)["leads"] == ["Email", "AI"]
 
 
 def test_plex_not_answering_is_said_first_with_when_it_was_last_reached(html) -> None:
@@ -112,3 +124,30 @@ def test_the_endpoint_tells_what_the_settings_do_not_hold(
 
     assert datetime.fromisoformat(body["plex_reached_at"]) <= datetime.now(UTC)
     assert (body["checked_at"], body["trouble"], body["failing"]) == (None, None, {})
+
+
+def test_every_control_that_changes_something_is_marked_as_one(html) -> None:
+    """A new button or field fails this until it is named in one list or the other."""
+    out = _run("controls", html)
+
+    assert out["changes"] == sorted(
+        [
+            "Web address",
+            "Save Web address",
+            "Plex address",
+            "Save Plex address",
+            "cn-again",
+            "cn-set",
+            "data-newkey=plex",
+            "data-newkey=tmdb",
+            "data-newkey=omdb",
+            "data-test-service=plex",
+            "data-test-service=tmdb",
+            "data-test-service=omdb",
+            "data-forget=plex",
+            "data-forget=tmdb",
+            "data-forget=omdb",
+        ]
+    )
+    # The folds of the three cards only show and hide.
+    assert out["leads"] == ["cn-omdb-bd", "cn-plex-bd", "cn-tmdb-bd"]

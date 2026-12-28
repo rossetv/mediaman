@@ -126,7 +126,9 @@ def test_only_a_good_answer_of_plex_says_that_it_was_reached(conn, ok, reached):
     assert (plex_server.last_answered(conn) is not None) is reached
 
 
-def test_when_a_service_was_asked_is_told_only_of_the_settings_now_saved(client, conn, secret_key):
+def test_when_a_service_was_asked_is_told_only_of_the_settings_now_saved(
+    client, conn, secret_key, runs
+):
     assert testers.asked_at(conn, "omdb", secret_key) is None
     _press(client)
     assert testers.asked_at(conn, "omdb", secret_key) == "2026-01-01T12:00:00+00:00"
