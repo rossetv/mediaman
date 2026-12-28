@@ -118,14 +118,25 @@ def _carried_foot(
 
 
 # In a short window the picture goes on past the hero's foot on its way.
-@pytest.mark.parametrize("viewport", ["1280", "1280-short", "768"])
+@pytest.mark.parametrize(
+    ("viewport", "wide"),
+    [("1280", False), ("1280-short", False), ("1280-short", True), ("768", False)],
+)
 def test_the_carried_hero_s_foot_shows_no_light_band(
-    browser: Any, watch_state: WatchApp, viewport: str
+    browser: Any, watch_state: WatchApp, viewport: str, wide: bool
 ) -> None:
     white = _picture((244, 244, 240))
+    # Wide art narrower than 700 px is taken for a broken one and not shown.
+    art = _picture((244, 244, 240), (1280, 720)) if wide else white
     # Its last 16 px, the row where it ends and the one past it.
     _carried_foot(
-        browser, watch_state, viewport, lambda url: white, (0.8, 0.95), range(-16, 2), SLACK
+        browser,
+        watch_state,
+        viewport,
+        lambda url: art if "kind=art" in url else white,
+        (0.8, 0.95),
+        range(-16, 2),
+        SLACK,
     )
 
 
