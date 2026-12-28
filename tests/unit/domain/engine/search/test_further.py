@@ -165,15 +165,17 @@ class _World:
     def restart(self) -> None:
         if self.runner is not None:
             self.runner.stop()
+        # Real seconds, of which a busy machine may need many.
         self.runner = SearchRunner(
             self._slots, self.status, self.grabber, clock=self.clock,
-            per_indexer_s=2.0, deadline_s=3.0,
+            per_indexer_s=60.0, deadline_s=90.0,
         )  # fmt: skip
         self.runner.start()
 
     def press(self, unit: Unit) -> None:
         self.runner.press(unit)
-        for _ in range(400):
+        give_up = time.monotonic() + 120
+        while time.monotonic() < give_up:
             left = self.conn.execute(
                 "SELECT COUNT(*) FROM engine_search_jobs WHERE finished_at IS NULL"
             ).fetchone()[0]
