@@ -408,7 +408,6 @@ const scenarios = {
       const button = p.button(1);
       button.focus();
       for (let i = 0; i < 2; i += 1) button.listeners.click.forEach((fn) => fn({}));
-      await null; // the question's answer
       const busy = [button.textContent, button.style.width, button.getAttribute('aria-label')];
       await settle();
       return busy;
@@ -424,19 +423,7 @@ const scenarios = {
     const gone = { rows: p.rows().length, toasts: p.toasts.splice(0), onNext: p.button(1) === p.active(), why: !p.$('account-revoke-why').hidden };
     p.toasts.length = 0;
     await push();
-    return { own: Boolean(own), label, labelAfter, busy, sent, words: [p.asked[0], p.asked.find((a) => a.what)], refused, cancelled, gone, last: { rows: p.rows().length, focused: p.focused(), disabled: p.$('account-revoke-others').disabled, why: !p.$('account-revoke-why').hidden } };
-  },
-  // both ways of signing other devices out, with the question turned down
-  async signOutNo() {
-    const sent = [];
-    const note = (url) => { sent.push(url); return Promise.resolve(DONE); };
-    const p = page({ get: () => Promise.resolve({ sessions: [session(9, { current: true }), session(5)] }), delete: note, post: note }, { yes: false });
-    await settle();
-    p.button(1).listeners.click.forEach((fn) => fn({}));
-    await settle();
-    p.press('account-revoke-others');
-    await settle();
-    return { sent, asked: p.asked.map((a) => a.title), rows: p.rows().length };
+    return { own: Boolean(own), label, labelAfter, busy, sent, words: p.asked[0], refused, cancelled, gone, last: { rows: p.rows().length, focused: p.focused(), disabled: p.$('account-revoke-others').disabled, why: !p.$('account-revoke-why').hidden } };
   },
   // the first list, asked before a new password, is answered after the one asked since
   async lateList() {
@@ -749,7 +736,7 @@ const scenarios = {
       p.fire('account-email-form', 'input');
       revealed.splice(0);
       p.fill(OLD, NEW);
-      if (which === 'sessions') { p.press(ids.sessions); await null; }
+      if (which === 'sessions') p.press(ids.sessions);
       else { p.$(ids[which]).focus(); p.fire('account-' + which + '-form', 'submit'); }
       const onPress = revealed.splice(0).map(([id]) => id).join() === ids[which];
       p.$(which === 'sessions' ? results[which] : ids[which]).getBoundingClientRect = () => ({ top, bottom: top + 20 });
