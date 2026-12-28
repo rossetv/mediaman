@@ -565,15 +565,23 @@
     redraw();
   }
 
+  /* Where *node* is laid out: unlike its box on screen, not moved by what is still easing in. */
+  function laidAt(node) {
+    var y = 0;
+    // offsetTop counts from inside the parent's border, which the desktop sheet has.
+    for (; node; node = node.offsetParent) y += node.offsetTop + (node.offsetParent ? node.offsetParent.clientTop : 0);
+    return y;
+  }
+
   /* The page to where the bar just sticks; unless *always*, only back to there. Says whether it
      had to move. */
-  function toBar(always) {
+  function toBar(always, glide) {
     var scroller = host.closest('.ttl');
     var section = host.querySelector('.tl-seasons');
     if (!scroller || !section || !scroller.scrollTo) return;
-    var by = section.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    var by = laidAt(section) - laidAt(scroller) - scroller.scrollTop;
     if (by < 0 || (always && by > 0)) {
-      scroller.scrollTo({ top: scroller.scrollTop + by, behavior: window.MMWatch.core.reduceMotion() ? 'auto' : 'smooth' });
+      scroller.scrollTo({ top: scroller.scrollTop + by, behavior: glide && !window.MMWatch.core.reduceMotion() ? 'smooth' : 'auto' });
       return true;
     }
     return false;
@@ -581,8 +589,10 @@
 
   function show(n, always) {
     change(n);
+    var read = !!episodes().data(n);
     // What stands above may still move until the season is read: then it is brought there again.
-    due = toBar(always) && !episodes().data(n) ? n : null;
+    // No glide until then: WebKit drops one still under way when asked for another, and both are lost.
+    due = toBar(always, read) && !read ? n : null;
     focus(n);
   }
 

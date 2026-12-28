@@ -90,3 +90,45 @@ def test_a_season_not_yet_read_is_chosen_with_the_bar_left_at_the_top(
         assert page.evaluate(_AT_THE_BAR)
     finally:
         capture.close(page)
+
+
+# A glide the browser drops, as WebKit does one still under way when the season's answer redraws
+# the page and asks for it again.
+_NO_GLIDE = """(() => {
+  const to = Element.prototype.scrollTo;
+  Element.prototype.scrollTo = function (o) { if (o.behavior !== 'smooth') to.call(this, o); };
+})()"""
+
+
+@pytest.mark.parametrize("by", ["link", "next"])
+def test_a_season_read_during_a_glide_still_ends_at_its_bar(
+    browser: Any, watch_app: WatchApp, watch_state: WatchApp, by: str
+) -> None:
+    found = watch_app.get_json(f"/api/watch/search?q={quote('Harbour Watch')}", who="amy")
+    ref = next(i["ref"] for i in found["items"] if i["title"] == "Harbour Watch")
+    context = capture.new_context(
+        browser, watch_app.url, viewport="390", token=watch_app.token("amy"), clock=False
+    )
+    page = context.new_page()
+    held: list[Any] = []
+    try:
+        page.add_init_script(_NO_GLIDE)
+        if by == "link":
+            page.route("**/api/watch/title/show-*/season/12", held.append)
+            page.goto(f"{watch_app.url}/show/harbour-watch-{ref.split('-')[1]}/season-12")
+        else:
+            page.goto(f"{watch_app.url}/")
+            page.evaluate("ref => window.MMWatch.detail.open(ref)", ref)
+            page.wait_for_selector(".sl .watch-eprow")
+            capture.settle(page)
+            page.route("**/api/watch/title/show-*/season/*", held.append)
+            page.locator(".sl-step").evaluate("n => n.scrollIntoView({block: 'end'})")
+            page.locator(".sl-step__b--next").click()
+        page.wait_for_selector(".ttl-epskels")
+
+        held[0].continue_()
+        page.wait_for_selector(".sl .watch-eprow")
+        capture.settle(page)
+        assert page.evaluate(_AT_THE_BAR)
+    finally:
+        capture.close(page)
