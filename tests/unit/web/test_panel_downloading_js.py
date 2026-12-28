@@ -257,6 +257,13 @@ def test_an_accepted_key_takes_the_fix_away_and_empties_its_field() -> None:
 def test_a_key_saved_without_a_check_is_told_as_not_checked() -> None:
     out = _run("fixkey", how="limited")
     assert out["toasts"] == ["Saved, but not checked. Too many tests."]
+    assert out["said"] == ""
+
+
+def test_a_saved_key_whose_check_got_no_answer_is_not_called_refused() -> None:
+    out = _run("fixkey", how="silent")
+    assert out["toasts"] == ["Saved, but not checked. mediaman didn’t answer."]
+    assert out["said"] == "" and out["held"] == ""
 
 
 @pytest.mark.parametrize(
@@ -359,7 +366,23 @@ def test_a_test_refused_as_one_too_many_says_so_and_can_be_pressed_again() -> No
 
 
 def test_resume_asks_nzbget_to_go_on() -> None:
-    assert _run("resume") == [["POST", "/api/engine/downloading/resume", {}]]
+    out = _run("resume")
+    assert out["sent"] == [["POST", "/api/engine/downloading/resume", {}]]
+    assert out["errors"] == []
+
+
+def test_a_resume_that_leaves_nzbget_paused_says_so() -> None:
+    assert _run("resume", still=True)["errors"] == [
+        "NZBGet is still paused. Resume it there; its settings may hold an error."
+    ]
+
+
+@pytest.mark.parametrize(
+    ("place", "name"),
+    [("downloads/nzbget", "Show Password"), ("downloads/indexer-new", "Show API key")],
+)
+def test_a_new_key_can_be_shown_while_it_is_typed(place: str, name: str) -> None:
+    assert _run("eyes", place=place) == {"name": name, "input": "key", "type": "text"}
 
 
 def test_a_cleared_date_is_sent_as_cleared_and_a_half_typed_one_is_not_sent() -> None:

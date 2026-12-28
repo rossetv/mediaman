@@ -25,7 +25,7 @@ function page({ stored = STORED, how = {} } = {}) {
       if (url === '/api/settings' && method === 'GET') return how.unread ? ANSWERS.silent : null;
       return url.startsWith('/api/settings/test/') ? ANSWERS[how.now] : null;
     },
-    scripts: ['panel/save.js', 'panel/services.js'],
+    scripts: ['panel/controls.js', 'panel/save.js', 'panel/services.js'],
   });
   w.how = how;
   w.services = w.ctx.MM.panel.services;
@@ -176,6 +176,10 @@ const scenarios = {
     w.services.save('omdb', 'omdb_api_key', { title: 'New OMDb API key', text: 'Free, from omdbapi.com.' })
       .then((r) => { result = r; });
     const sheet = w.sheets[0];
+    const eye = sheet.el.querySelector('.pwd-eye');
+    w.click(eye);
+    const shown = [sheet.input.getAttribute('type'), eye.getAttribute('aria-label')];
+    w.click(eye);
     const steps = [];
     for (const how of answers) {
       w.how.now = how === 'empty' ? 'ok' : how;
@@ -187,7 +191,7 @@ const scenarios = {
     }
     if (sheet.open) sheet.close();
     await w.advance();
-    return { steps, result, options: { title: sheet.options.title, ok: sheet.options.ok }, type: sheet.input.getAttribute('type') };
+    return { steps, result, options: { title: sheet.options.title, ok: sheet.options.ok }, type: sheet.input.getAttribute('type'), shown };
   },
 
   // A key checked and saved by another route.
@@ -208,6 +212,31 @@ const scenarios = {
     sheet.submit();
     await w.advance();
     return { sent, open: sheet.open, said: sheet.el.querySelector('.st-said').textContent, result: result || null };
+  },
+
+  // A pass that leaves something unchecked says so beside the card's Test, until the next answer.
+  async note() {
+    let answer = { ok: true, message: 'Sending shows only when the first email goes out.' };
+    const w = world({
+      stored: STORED,
+      routes: (method, url) => (url.startsWith('/api/settings/test/') ? answer : null),
+      scripts: ['panel/save.js', 'panel/services.js'],
+    });
+    const root = w.build(['div', { class: 'intg-card' }, ['div', { class: 'intg-card-bd' }, ['div', { class: 'setg-fold-inner' },
+      ['div', { class: 'intg-acts' }, ['button', { 'data-test-service': '' }, 'Test']]]]]);
+    w.ctx.MM.services = w.ctx.MM.panel.services;
+    w.ctx.MM.services.card(root, { service: 'email' });
+    await w.advance();
+    const note = () => {
+      const line = root.querySelector('.intg-said');
+      const at = line && line.parentNode.children.indexOf(line);
+      return line && !line.hidden ? [line.textContent, line.parentNode.children[at - 1].getAttribute('class')] : null;
+    };
+    const checked = note();
+    answer = { fail: 200, error: 'auth_failed', message: 'The service rejected the credentials.' };
+    w.click(root.querySelector('[data-test-service]'));
+    await w.advance();
+    return { checked, refused: note() };
   },
 
   async card({ how }) {

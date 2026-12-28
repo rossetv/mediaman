@@ -301,7 +301,7 @@
 
   /* A line under *input* that says why what is in it was not taken. */
   function refuse(input, why) {
-    var at = input.closest('.gl-typed') || input;
+    var at = input.closest('.gl-typed, .pwd-box') || input;
     var line = input.dlSaid;
     if (!line) {
       line = input.dlSaid = MM.dom.el('div', 'st-said', null, { role: 'alert', id: 'dl-said-' + (++asked) + '-' + Date.now() });
@@ -443,7 +443,14 @@
       check(button, at[1] ? { what: at[0], id: Number(at[1]) } : { what: at[0] });
     } else if (verb === 'resume') {
       work(button, 'Resuming…', function () {
-        return MM.reauth.run(function () { return MM.api.post(API + '/resume', {}); }, { what: 'resume NZBGet' }).then(load);
+        return MM.reauth.run(function () { return MM.api.post(API + '/resume', {}); }, { what: 'resume NZBGet' })
+          .then(function (got) { return load().then(function () { return got; }); });
+      }).then(function (got) {
+        // NZBGet took the Resume and is paused all the same.
+        var paused = (got.problems || []).filter(function (p) {
+          return p.code === 'nzbget_paused' && p.what !== 'space' && p.what !== 'post';
+        })[0];
+        if (paused) MM.parts.say(MM.settings.downloadingWords.problem(paused, got, { again: true }).todo, { error: true });
       }).catch(function () {});
     } else if (verb === 'switch-nzb' || verb === 'switch-idx') {
       var row = verb === 'switch-idx' && (D.data.indexers || []).filter(function (i) { return i.id === Number(arg); })[0];

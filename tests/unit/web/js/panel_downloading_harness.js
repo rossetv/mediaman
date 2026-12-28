@@ -385,6 +385,7 @@ run({
           return { indexer: { id: 1 }, checked: how === 'ok' };
         }
         if (method === 'GET' && url === '/api/engine/downloading' && fixed) return body();
+        if (method === 'POST' && how === 'silent') return { silent: true };
         if (method === 'POST' && how === 'limited') return { fail: 429, error: 'rate_limited', message: 'Too many tests.' };
         return null;
       },
@@ -540,11 +541,22 @@ run({
     };
   },
 
-  async resume() {
+  async resume({ still }) {
     const data = body({ problems: [problem('nzbget_paused', 'nzbget', { at: 'get' })] });
-    const w = await page('downloads/nzbget', { data });
+    const w = await page('downloads/nzbget', {
+      data,
+      answer: (method, url) => (url.endsWith('/downloading/resume') && still ? clone(data) : null),
+    });
     await w.press(w.q('[data-act="resume"]'));
-    return posted(w);
+    return { sent: posted(w), errors: w.says.filter((s) => s.error).map((s) => s.text) };
+  },
+
+  async eyes({ place }) {
+    const w = await page(place, { data: body(place === 'downloads/nzbget' ? { nzbget: null } : {}) });
+    const eye = w.q('.pwd-eye');
+    const input = eye.parentNode.querySelector('input');
+    w.click(eye);
+    return { name: eye.getAttribute('aria-label'), input: input.getAttribute('data-f'), type: input.getAttribute('type') };
   },
 
   async date({ half }) {

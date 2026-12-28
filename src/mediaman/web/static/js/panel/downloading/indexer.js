@@ -63,10 +63,12 @@
         if (result.id === null) return result.text;
         if (!result.checked) MM.parts.say(result.text, { error: true });
         D.paint(result.data);
-        return '';
+        // Saved and never checked: what was found wrong before says nothing of the new value.
+        return result.checked ? '' : null;
       });
     }
     return sent.then(function (refused) {
+      if (refused === null) return '';
       if (refused) return refused;
       var still = problems().filter(function (q) {
         if (q.about !== p.about || q.id !== p.id || !asksFor(q, p.path)) return false;
@@ -395,7 +397,7 @@
     return '<form data-add novalidate><div class="gl-lead"><p>The address and key are on your account page at the indexer.</p></div>' +
       '<div class="gl-group"><div class="dl-fields">' +
       label('url', 'Address', 'type="text" inputmode="url" placeholder="https://indexer.example.com"') +
-      label('key', 'API key', 'type="password"') +
+      label('key', 'API key', 'type="password" aria-label="API key"') +
       label('name', 'Name, if you like', 'type="text" placeholder="Taken from the address"') +
       label('exp', 'Paid until, if you like', 'type="date" min="2000-01-01" max="9999-12-31"') +
       '</div></div><button type="button" class="gl-more" aria-expanded="false">More</button><div class="gl-fold" inert><div>' +
@@ -543,6 +545,7 @@
         v.root.innerHTML = addHtml();
         var form = v.root.querySelector('[data-add]');
         offerName(form);
+        MM.controls.eye(form.querySelector('[data-f="key"]'), 'API key');
         form.addEventListener('submit', function (e) {
           e.preventDefault();
           add(v, form);

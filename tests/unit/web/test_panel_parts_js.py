@@ -94,3 +94,11 @@ def test_show_and_hide_turn_a_secret_to_text_and_back_and_cancel_keeps_the_saved
     assert secret["cancelled"] == ["password", "Show", "Show Token"]
     assert secret["value"] == "" and secret["save"] is False
     assert secret["saved"] is True and secret["replacing"] is False
+
+
+def test_the_eye_shows_a_key_and_hides_it_again_and_closing_the_panel_does_too() -> None:
+    eye = _seen()["eye"]
+    assert eye["at"] == eye["hidden"] == eye["closed"] == ["password", "false", "Show API key"]
+    assert eye["shown"] == ["text", "true", "Show API key"]
+    # It only looks, and never sends the form it stands in.
+    assert eye["inPlace"] is True and eye["button"] == ["button", []]

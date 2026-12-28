@@ -156,6 +156,18 @@ def test_a_key_another_route_checks_keeps_its_dialog_when_refused(fail) -> None:
         assert out["result"] == {"saved": True}
 
 
+def test_the_key_typed_into_the_dialog_can_be_shown() -> None:
+    out = _run("dialog", answers=["ok"])
+    assert out["shown"] == ["text", "Show New OMDb API key"]
+    assert out["type"] == "password"
+
+
+def test_what_a_pass_leaves_unchecked_is_said_beside_the_test() -> None:
+    out = _run("note")
+    assert out["checked"] == ["Sending shows only when the first email goes out.", "intg-acts"]
+    assert out["refused"] is None
+
+
 def test_a_card_folds_shows_its_standing_and_tests_what_is_typed() -> None:
     out = _run("card", how="refused")
     assert out["open"] == [True, True, False]

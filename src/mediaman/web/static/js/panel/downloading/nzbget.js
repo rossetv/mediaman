@@ -277,7 +277,7 @@
       '<div class="gl-group"><div class="dl-fields">' +
       label('url', 'Address', 'type="text" inputmode="url" autocomplete="off" placeholder="http://nzbget.example.com:6789"') +
       label('user', 'User name', 'type="text" autocomplete="off" placeholder="nzbget"') +
-      label('key', 'Password', 'type="password" autocomplete="new-password"') +
+      label('key', 'Password', 'type="password" autocomplete="new-password" aria-label="Password"') +
       '</div></div><p class="dl-help">NZBGet’s main login. Its add-only one can’t do enough.</p>' +
       '<div class="dl-foot"><button type="submit" class="gl-btn gl-btn--main" data-changes>Connect and check</button></div></form>';
   }
@@ -323,6 +323,7 @@
     if (!client) {
       v.root.innerHTML = connectHtml();
       var form = v.root.querySelector('[data-connect]');
+      MM.controls.eye(form.querySelector('[data-f="key"]'), 'Password');
       form.addEventListener('submit', function (e) {
         e.preventDefault();
         connect(v, form);

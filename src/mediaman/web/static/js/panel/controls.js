@@ -7,7 +7,10 @@
    number({label, value, min, max, step, unit, stepper, onChange, onLeave})
    segments({label, value, options, onChange})
    field({label, value, type, placeholder, onSave})
-   secret({label, saved, placeholder, onSave, onRemove}); get() is what is typed, set(saved) */
+   secret({label, saved, placeholder, onSave, onRemove}); get() is what is typed, set(saved)
+
+   eye(input, what) puts the password page's eye at the end of *input*, a password field, and
+   gives the box that holds both; *what* is the password in its name. */
 (function () {
   'use strict';
 
@@ -279,5 +282,56 @@
     return control(box, function () { return input.value; }, set);
   }
 
-  MM.controls = { toggle: toggle, choice: choice, number: number, segments: segments, field: field, secret: secret };
+  var EYE = [
+    ['path', { 'class': 'lid', d: 'M2.800 12C5.100 7.900 8.300 5.800 12 5.800s6.900 2.100 9.200 6.200c-2.300 4.100-5.500 6.200-9.200 6.200S5.100 16.100 2.800 12Z' }],
+    ['circle', { 'class': 'ball', cx: '12', cy: '12', r: '2.800' }],
+    ['path', { 'class': 'cut', pathLength: '1', d: 'M5 5 19 19' }],
+    ['path', { 'class': 'slash', pathLength: '1', d: 'M5 5 19 19' }]
+  ];
+  var eyes = 0;
+
+  function drawn(tag, attrs, kids) {
+    var node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    Object.keys(attrs).forEach(function (name) { node.setAttribute(name, attrs[name]); });
+    (kids || []).forEach(function (kid) { node.appendChild(kid); });
+    return node;
+  }
+
+  function showEye(button, input, on) {
+    input.setAttribute('type', on ? 'text' : 'password');
+    button.setAttribute('aria-pressed', String(on));
+    button.title = on ? 'Hide' : 'Show';
+  }
+
+  function eye(input, what) {
+    if (!input.id) input.id = 'gl-eyed-' + (++eyes);
+    input.classList.add('pwd-inp');
+    var button = el('button', 'pwd-eye', drawn('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false' },
+      EYE.map(function (part) { return drawn(part[0], part[1]); })),
+      { type: 'button', 'aria-label': 'Show ' + what, 'aria-controls': input.id });
+    showEye(button, input, false);
+    // The cursor stays in the field while its eye is pressed, where it was.
+    button.addEventListener('mousedown', function (e) { e.preventDefault(); });
+    button.addEventListener('click', function () {
+      var from = input.selectionStart;
+      var to = input.selectionEnd;
+      showEye(button, input, button.getAttribute('aria-pressed') !== 'true');
+      if (document.activeElement !== input) return;
+      requestAnimationFrame(function () { input.setSelectionRange(from, to); });
+    });
+    var box = el('span', 'pwd-box');
+    if (input.parentNode) input.parentNode.insertBefore(box, input);
+    box.appendChild(input);
+    box.appendChild(button);
+    return box;
+  }
+
+  // A panel that is shut keeps no key on show.
+  document.addEventListener('mm:you-hidden', function () {
+    MM.dom.qa('.pwd-eye[aria-pressed="true"]').forEach(function (button) {
+      showEye(button, button.parentNode.querySelector('input'), false);
+    });
+  });
+
+  MM.controls = { toggle: toggle, choice: choice, number: number, segments: segments, field: field, secret: secret, eye: eye };
 })();

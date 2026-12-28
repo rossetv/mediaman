@@ -77,6 +77,27 @@ const scenarios = {
     };
   },
 
+  eye() {
+    const { doc, ctx, you } = page();
+    const form = you.appendChild(build(doc, ['form', {}, ['input', { type: 'password' }]]));
+    const input = form.querySelector('input');
+    const box = ctx.MM.controls.eye(input, 'API key');
+    const eye = box.querySelector('button');
+    const look = () => [input.getAttribute('type'), eye.getAttribute('aria-pressed'), eye.getAttribute('aria-label')];
+    const at = look();
+    press(doc, eye);
+    const shown = look();
+    press(doc, eye);
+    const hidden = look();
+    press(doc, eye);
+    // Closing the panel hides it again.
+    doc.listeners['mm:you-hidden'].forEach((fn) => fn({ type: 'mm:you-hidden', detail: {} }));
+    return {
+      at, shown, hidden, closed: look(), inPlace: box.parentNode === form && input.parentNode === box,
+      button: [eye.getAttribute('type'), marked(box)],
+    };
+  },
+
   rest() {
     const { doc, ctx, you } = page();
     const seen = [];

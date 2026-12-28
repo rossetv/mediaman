@@ -21,7 +21,8 @@
    `mm:service` on document, detail {service, state}, says that a standing has changed.
    The page names the settings it saves with MM.save.keys.
 
-   Needs core/api.js, core/dom.js, core/reauth.js, panel/save.js and panel/parts.js. */
+   Needs core/api.js, core/dom.js, core/reauth.js, panel/save.js, panel/parts.js and
+   panel/controls.js. */
 (function () {
   'use strict';
 
@@ -341,7 +342,7 @@
       MM.parts.sheet({
         title: o.title,
         text: o.text,
-        body: [input, input.mmSaid],
+        body: [MM.controls.eye(input, label), input.mmSaid],
         ok: 'Check and save',
         onClose: function () {
           closed = true;
@@ -442,6 +443,17 @@
         why.classList.toggle('is-warn', st.tone === 'warn');
         why.textContent = said;
         why.hidden = !said;
+      }
+      var note = MM.dom.q('.intg-said', root);
+      var left = st.tone === 'ok' ? st.message : '';
+      var acts = MM.dom.q('.intg-acts', root);
+      if (!note && left && acts) {
+        note = el('p', 'intg-said fld-sub', null, { role: 'status' });
+        acts.parentNode.insertBefore(note, acts.nextSibling);
+      }
+      if (note) {
+        note.textContent = left;
+        note.hidden = !left;
       }
       if (radios.length) paintProviders();
     }
