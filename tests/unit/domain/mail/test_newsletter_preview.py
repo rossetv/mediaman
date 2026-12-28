@@ -96,12 +96,15 @@ def test_its_pictures_are_this_site_s_and_its_links_lead_nowhere(conn):
 
 def test_an_account_with_no_email_has_one_too(conn):
     amy = _person(conn, "amy", email=False)
-    _arrived(conn, "Monsoon Hotel", datetime.now(UTC))
+    _person(conn, "bob", email=False)
+    _pick(conn, "amy", "Paper Lanterns", 11)
+    _pick(conn, "bob", "Salt Road", 12)
 
     with _nothing_may_happen(conn):
         letter = next_letter(conn, amy, _SECRET_KEY)
 
-    assert "Monsoon Hotel" in letter.html
+    assert "Paper Lanterns" in letter.html
+    assert "Salt Road" not in letter.html
 
 
 def test_with_nothing_new_for_them_there_is_none(conn):

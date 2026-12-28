@@ -148,9 +148,11 @@ def gather(
     since: datetime,
     base_url: str,
     mailed: Mapping[str, Collection[tuple[str, int]]],
+    username: str = "",
 ) -> Shared:
     """What the mails of *emails* are built from: what came after *since*, and each one's own
-    picks less those *mailed* to them. Only reads."""
+    picks less those *mailed* to them; *username* names the account of an empty address. Only
+    reads."""
     from mediaman.domain.ai.call import key_state
     from mediaman.domain.library.metadata.tmdb import TmdbClient
     from mediaman.shared.settings_reader import get_bool_setting
@@ -167,6 +169,7 @@ def gather(
                     base_url=base_url,
                     secret_key=secret_key,
                     mailed=mailed,
+                    username=username,
                 )
             # rationale: one person's picks must not cost the others their mail, nor them theirs
             except Exception:

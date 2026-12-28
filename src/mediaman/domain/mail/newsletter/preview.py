@@ -42,11 +42,12 @@ def next_letter(conn: sqlite3.Connection, person: Person, secret_key: str) -> Le
     shared = gather(
         conn,
         secret_key,
-        [person.email] if person.email else [],
+        [person.email],
         now=now,
         since=since,
         base_url=_SITE,
         mailed=read_mailed_picks(conn),
+        username="" if person.email else person.username,
     )
     mail = week_for(person.email, person, shared)
     if not worth_sending(mail, weekly=True):
