@@ -53,7 +53,7 @@ Add them in Settings → Users & Access. They choose their own password at first
 | Watch, search, ask for titles, download again | ✓ | ✓ |
 | Own history and picks | ✓ | ✓ |
 | Keep, delete, cancel downloads | | ✓ |
-| Settings, storage, everyone's history | | ✓ |
+| Settings and storage | | ✓ |
 
 Or from the command line:
 

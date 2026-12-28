@@ -22,7 +22,6 @@ Claude's menus move; [Anthropic's guide](https://support.claude.com/en/articles/
 | "Get the new Dune film." "How is it coming along?" | ✓ | ✓ |
 | "Play it on the living room TV." | ✓ | ✓ |
 | "What did I watch last week?" | ✓ | ✓ |
-| "What did everyone watch?" | | ✓ |
 | "What can I free up?" "Keep this one for good." "Delete that." | | ✓ |
 
 It cannot reach settings, users or library scans.
