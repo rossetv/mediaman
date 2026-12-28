@@ -1,0 +1,1 @@
+/* The frame of a panel page that has views of its own. */
