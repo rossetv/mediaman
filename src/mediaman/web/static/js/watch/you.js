@@ -22,6 +22,8 @@
  *   MM.you.frame(place, {title(path)})
  *                                gives the names of *place* and the places below it
  *   MM.you.insert(html)          puts a pane's fragment in and gives back its root
+ *   MM.you.reread()              mm:you-shown once more, with again in its detail, for the view on
+ *                                show to read anew
  *   mm:you-shown, mm:you-hidden  on document, with detail {group, view, path, back}: the pane's
  *                                name, the place twice, and whether it was reached by going back
  *   MMTaste.openCheckin({from})
@@ -558,8 +560,8 @@
     return node.checkVisibility ? node.checkVisibility({ visibilityProperty: true }) : window.getComputedStyle(node).visibility !== 'hidden';
   }
 
-  function tell(type, p, back) {
-    document.dispatchEvent(new CustomEvent(type, { detail: { group: paneOf(p), view: p, path: p, back: back } }));
+  function tell(type, p, back, again) {
+    document.dispatchEvent(new CustomEvent(type, { detail: { group: paneOf(p), view: p, path: p, back: back, again: !!again } }));
   }
 
   /* Where Back leads: the place this entry was stepped to from, else the one above. */
@@ -808,6 +810,14 @@
       root.hidden = true;
       Array.prototype.forEach.call(views.querySelectorAll('.you-view.is-on'), leave);
     }, calm.matches ? 0 : HIDE_MS);
+  }
+
+  /* The view on show is told of again, for what it holds to be read anew; one whose pane did not
+     come is asked for again. */
+  function reread() {
+    if (!openNow) return;
+    if (root.classList.contains('is-lost')) show(path, 'replace');
+    else if (ready[paneOf(path)]) tell('mm:you-shown', path, false, true);
   }
 
   /* ── Ways in and out ── */
@@ -1108,7 +1118,8 @@
     guard: function (name, def) { guards[name] = def; },
     remember: function (pane, def) { remembers[pane] = def; },
     frame: function (at, def) { frames[at] = def; },
-    insert: insert
+    insert: insert,
+    reread: reread
   };
   window.MM.history = window.MM.history || {};
   window.MM.history.address = {
