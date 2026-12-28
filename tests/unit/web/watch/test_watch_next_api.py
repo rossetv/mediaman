@@ -705,8 +705,11 @@ class TestFirstPage:
 
         body = viewer.get(NEXT).json()
 
-        assert body["personal"] is False
         assert "tmdb-movie-90001" in _ids(body)
+        # No line saying these are what is popular stands over their own picks, and the mix
+        # beside them is still a new person's.
+        assert body["personal"] is True
+        assert "popular" in _reasons(body)
 
 
 class TestLeftOut:

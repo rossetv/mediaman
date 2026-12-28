@@ -118,8 +118,8 @@ def api_watch_next(
     is not this server's, this person's or this *type*'s starts again from the head, and the
     answer says ``restarted``. Fewer than 24 come back only when the sources had no more to give
     this time; ``failed`` says TMDB failed or was asked too often for them, so that more may
-    come once asked again. ``personal`` is False for someone with no plays, ratings, marks or
-    searches."""
+    come once asked again. ``personal`` is False for someone with no plays, ratings, marks,
+    searches or stored AI picks."""
     if type not in _TYPES:
         return respond_err("invalid_request", status=400)
     if not _LIMITER.check(username):
@@ -151,7 +151,8 @@ def api_watch_next(
     asks = _Asks(username)
 
     # Picks from the check-in may be there before anything is played.
-    sources = [_ai_source(conn, username, marks, build, now.date())]
+    ai = _ai_source(conn, username, marks, build, now.date())
+    sources = [ai]
     if client is not None:
         if personal:
             sources += [
@@ -211,7 +212,8 @@ def api_watch_next(
             "cursor": generate_watch_next_cursor(
                 state=following, ttl_s=_CURSOR_TTL_S, secret_key=secret_key
             ),
-            "personal": personal,
+            # Picks stand on the page as theirs, though they alone do not change the mix.
+            "personal": personal or bool(ai.seeds),
             "tmdb_configured": client is not None,
             "restarted": restarted,
             "failed": len(items) < PAGE_SIZE and asks.failed,
