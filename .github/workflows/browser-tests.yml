@@ -60,8 +60,19 @@ jobs:
           MARKS: ${{ inputs.frames && 'e2e' || 'e2e and not frames' }}
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           TESTS: ${{ inputs.tests || 'tests/e2e' }}
+          E2E_TRACES_DIR: traces
         shell: bash
         run: |
           read -ra tests <<< "$TESTS"
           python3 -m pytest -m "$MARKS" -o faulthandler_timeout=300 "${tests[@]}" --shard "$SHARD" \
             -n "$AT_ONCE" --dist worksteal --durations=0
+
+      # Open one with `playwright show-trace`, or at trace.playwright.dev.
+      - name: Keep the recordings of the tests that failed
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ${{ inputs.frames && 'nightly' || 'browser' }}-traces-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: traces
+          if-no-files-found: ignore
+          retention-days: 14

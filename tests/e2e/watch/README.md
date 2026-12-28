@@ -122,5 +122,6 @@ def test_the_meter(browser, watch_state, frames):
 | `capture.step_frames` | Evenly spaced frames of an animation |
 | `capture.timed_frames` | Frames in real time, for motion driven by script |
 | `WATCH_FRAMES_DIR` | Where frames are saved, if not the test's own folder |
+| `E2E_TRACES_DIR` | Where each page a failed test had open leaves its recording, for `playwright show-trace`. CI keeps them with the run, under Artifacts |
 
 Two things are not real here: disk sizes come from the state, and a path is checked against `MEDIAMAN_DELETE_ROOTS` by name only. `tests/unit/domain/eviction` tests the real check. `server.py` explains every stand-in.
