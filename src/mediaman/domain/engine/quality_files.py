@@ -1,4 +1,4 @@
-"""What the Quality & Files settings page reads and saves: the quality rules, each library's
+"""What the Libraries section of Settings reads and saves: the quality rules, each library's
 rules and folder, the files they reach and the folders on disk.
 
 The read makes one bounded look at the disks, so a mount that hangs holds it two seconds at

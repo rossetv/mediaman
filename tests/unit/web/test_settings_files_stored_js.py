@@ -1,4 +1,4 @@
-"""What opening, leaving and saving on Quality & Files does to what is stored: the page's own
+"""What opening, leaving and saving on Libraries does to what is stored: the page's own
 scripts under node, over the real routes."""
 
 from __future__ import annotations

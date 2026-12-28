@@ -154,11 +154,16 @@ def test_the_mail_says_the_spend_the_cap_the_day_and_links_to_ai_settings(conn, 
     html = mailer.sent[0]["html"]
     assert "$170" in html and "$200" in html and "1 January" in html
     assert 'width="85%"' in html
-    assert (
-        'href="https://media.example.test/login?next=%2F%3Fyou%3Dsettings%2Fintegrations%2Fai"'
-        in html
-    )
+    assert 'href="https://media.example.test/login?next=%2F%3Fyou%3Dsettings%2Fai"' in html
     assert "sk-live" not in html and "secret" not in html
+
+
+def test_with_no_web_address_the_mail_says_where_the_limit_is_set(conn, mailer):
+    conn.execute("DELETE FROM settings WHERE key = 'base_url'")
+    conn.commit()
+    _spend(conn, 170)
+    _send(conn)
+    assert "To change the limit: Settings, AI." in mailer.sent[0]["html"]
 
 
 HOUR = timedelta(hours=1)

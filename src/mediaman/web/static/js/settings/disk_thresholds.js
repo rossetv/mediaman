@@ -13,14 +13,27 @@
  *     whether or not the library is selected
  *   - Work out which libraries' folders a save has to send
  *
+ * With the engine on there are no pills and no cards: each library's page holds a block of its
+ * own, with the same switch, field and warnings, and the disk the folder is on.
+ *
  * A library's entry is {path}: its folder.
  *
  * Cross-module dependencies:
  *   MM.api                    (core/api.js)
  *   MM.settings.rows.note, .bytes (settings/rows.js)
  *   MM.settings.savebar.markDirty
+ *   MM.settings.disks         (settings/disks.js)
+ *   MM.settings.files         (settings/files/*.js), only where a block is asked for
  *
  * Exposes:
+ *   MM.settings.diskThresholds.block(id)                — {el, sync()}: one library's switch and
+ *                                                         folder; the page puts more under its
+ *                                                         [data-slot]
+ *   MM.settings.diskThresholds.folderOf(id)             — its folder as saved or typed, or ''
+ *   MM.settings.diskThresholds.selected(id)             — whether it is looked after
+ *   MM.settings.diskThresholds.lookedAfter()            — the ids of those that are
+ *   MM.settings.diskThresholds.lib(id)                  — Plex's library, or null
+ *   MM.settings.diskThresholds.listedIds()              — the ids of all Plex lists, of any type
  *   MM.settings.diskThresholds.init({ selectedLibs, diskThresholds })
  *   MM.settings.diskThresholds.state() / restore(state) — for save and Discard
  *   MM.settings.diskThresholds.show(state)              — draws it round what is being typed
@@ -110,9 +123,13 @@
     el.textContent = on.length + ' of ' + pills.length + ' selected';
   }
 
+  // The blocks on library pages; one whose page is gone holds nothing any more.
+  var blocks = [];
+
   function cards() {
     var container = document.getElementById('disk-threshold-rows');
-    return container ? Array.prototype.slice.call(container.querySelectorAll('.dt-card')) : [];
+    var out = container ? Array.prototype.slice.call(container.querySelectorAll('.dt-card')) : [];
+    return out.concat(blocks.filter(function (b) { return b.isConnected; }));
   }
 
   function renderDiskRows() {
@@ -228,6 +245,20 @@
     body.appendChild(pathFld);
     card.appendChild(body);
 
+    wire(card, lib);
+    pathInput.addEventListener('input', function () {
+      warnDelete.setAttribute('role', 'status');
+      markDirty();
+      paintNote(card);
+    });
+    pathInput.addEventListener('blur', card.read);
+    card.read();
+
+    return card;
+  }
+
+  // What a folder field knows of its library, and how it asks about the disk behind what is typed.
+  function wire(card, lib) {
     // What the disk behind the folder last asked about says: undefined while it is read, null when it cannot be.
     card.asked = null;
     card.reading = undefined;
@@ -235,7 +266,7 @@
     card.lib = lib;
     card.folders = foldersOf(lib);
     card.placed = placedOf(lib);
-    function read() {
+    card.read = function () {
       var path = pathOf(card);
       var files = filesOf(card);
       var asked = path + '\n' + files.join('\n');
@@ -248,17 +279,109 @@
       usageOf(path, files)
         .then(function (data) { if (card.asked === asked) { card.reading = data; paintCards(); } },
           function (err) { if (card.asked === asked) { card.reading = null; card.problem = problemOf(err); paintCards(); } });
-    }
-    pathInput.addEventListener('input', function () {
-      warnDelete.setAttribute('role', 'status');
-      markDirty();
-      paintNote(card);
-    });
-    pathInput.addEventListener('blur', read);
-    card.read = read;
-    read();
+    };
+  }
 
-    return card;
+  /* ── The block on a library's page ── */
+
+  function nameOf(id) {
+    var F = MM.settings.files;
+    return F && F.libs ? F.libs.name(id) : titleOf(id);
+  }
+
+  function libOf(id) {
+    return PLEX_LIBRARIES.filter(function (l) { return String(l.id) === id; })[0] || null;
+  }
+
+  function block(libraryId) {
+    var id = String(libraryId);
+    var F = MM.settings.files;
+    var el = document.createElement('div');
+    el.className = 'stxf-own';
+    el.dataset.libId = id;
+    el.innerHTML = '<div class="setg-card" data-look><div class="setg-card-bd">' +
+      F.row('Look after this library', 'Off, mediaman leaves it alone and nothing in it is ever evicted.',
+        F.tog('look', selected(id), 'Look after this library')) + '</div></div>' +
+      '<h3 class="yo-group__head">Folder</h3><div class="setg-card"><div class="setg-card-bd">' +
+      F.row('Where its files are', 'As mediaman sees it; Plex may see it at another path.',
+        '<input class="inp inp--fluid inp--mono" type="text" data-field="path" id="dt-path-' + F.esc(id) +
+        '" aria-label="Where its files are" placeholder="Not set" autocapitalize="off" autocomplete="off" spellcheck="false"' +
+        ' aria-describedby="dt-path-help-' + F.esc(id) + ' dt-path-warn-' + F.esc(id) + ' dt-path-warn-delete-' + F.esc(id) + '">' +
+        '<p class="fld-sub" data-role="note" id="dt-path-help-' + F.esc(id) + '"></p>' +
+        '<p class="fld-sub is-warn" data-role="warn" id="dt-path-warn-' + F.esc(id) + '" hidden></p>' +
+        // Kept in the page while empty, to be heard once an edited folder is checked.
+        '<p class="fld-sub is-warn" data-role="warn-delete" id="dt-path-warn-delete-' + F.esc(id) + '"></p>') +
+      '<div class="dsk-in" data-role="disk" hidden></div><div data-slot></div></div></div>';
+    var input = el.querySelector('[data-field="path"]');
+    var toggle = el.querySelector('[data-tog="look"]');
+    wire(el, libOf(id) || { id: id, title: nameOf(id) });
+    el.isBlock = true;
+    input.value = shown(DISK_THRESHOLDS[id]).path;
+
+    el.sync = function () {
+      var lib = libOf(id) || { id: id, title: nameOf(id) };
+      el.lib = lib;
+      el.folders = foldersOf(lib);
+      el.placed = placedOf(lib);
+      var path = shown(DISK_THRESHOLDS[id]).path;
+      if (input.value.trim() !== path) input.value = path;
+      F.setTog(toggle, selected(id));
+      // Not while it is typed in: half a path is not asked about.
+      if (document.activeElement !== input) el.read();
+      paintNote(el);
+      paintDisk(el);
+    };
+    input.addEventListener('input', function () {
+      el.querySelector('[data-role="warn-delete"]').setAttribute('role', 'status');
+      keepTyped();
+      markDirty();
+      F.changed();
+      paintNote(el);
+      paintDisk(el);
+    });
+    input.addEventListener('blur', function () { el.read(); });
+    F.wireTog(toggle, function (on) {
+      var at = SELECTED_LIBS.indexOf(id);
+      if (on && at === -1) SELECTED_LIBS.push(id);
+      else if (!on && at !== -1) SELECTED_LIBS.splice(at, 1);
+      markDirty();
+      F.changed();
+      syncBlocks();
+    });
+    blocks = blocks.filter(function (b) { return b.isConnected; }).concat(el);
+    el.sync();
+    return { el: el, sync: el.sync };
+  }
+
+  function syncBlocks() {
+    blocks.forEach(function (b) { if (b.isConnected) b.sync(); });
+  }
+
+  // The disk the typed folder is on: its bar, its room and who shares it.
+  function paintDisk(card) {
+    var box = card.querySelector('[data-role="disk"]');
+    var disks = MM.settings.disks;
+    var path = pathOf(card);
+    var disk = path && disks ? disks.of(path) : null;
+    var line = '';
+    box.textContent = '';
+    if (disk && disk.readable !== false) {
+      box.appendChild(disks.bar(disk));
+      var mates = SELECTED_LIBS.filter(function (other) {
+        var folder = shown(DISK_THRESHOLDS[other]).path;
+        return other !== card.dataset.libId && folder && disks.of(folder) === disk;
+      }).map(nameOf);
+      line = disks.size(disk.free_bytes) + ' free of ' + disks.size(disk.total_bytes) +
+        (mates.length ? ', shared with ' + listed(mates) : '');
+    } else if (disks && card.reading && !card.problem && card.asked === path + '\n' + filesOf(card).join('\n')) {
+      line = disks.size(card.reading.free_bytes) + ' free of ' + disks.size(card.reading.total_bytes);
+    }
+    if (line) {
+      var p = document.createElement('p');
+      p.textContent = line;
+      box.appendChild(p);
+    }
+    box.hidden = !line;
   }
 
   // Libraries on one folder share one question while it is out.
@@ -319,7 +442,8 @@
     if (!pathOf(card)) return { text: 'Empty: nothing in this library is evicted.' };
     if (card.problem) return card.problem;
     if (card.reading === undefined) return { text: 'Checking…' };
-    if (card.reading === null) return { text: '' };
+    // A block says which libraries share the disk under its bar.
+    if (card.reading === null || card.isBlock) return { text: '' };
     var mates = cards().filter(function (other) {
       return other !== card && other.reading && sameDisk(card.reading, other.reading);
     }).map(function (other) { return titleOf(other.dataset.libId); });
@@ -385,7 +509,7 @@
     if (card.lib.lost || (isPlexs && !placed && card.problem && card.problem.unread)) {
       var enter = card.lib.found_in && norm(card.lib.found_in) !== norm(path) ? card.lib.found_in : '';
       return 'Delete and making room can’t work for this library: mediaman doesn’t find its files in ' + listed(folders) + ', where Plex keeps them. ' +
-        (enter ? 'Enter ' + enter + ' here: they are there.' : 'Enter their folder as mediaman sees it, here and in Quality & Files.');
+        (enter ? 'Enter ' + enter + ' here: they are there.' : 'Enter their folder as mediaman sees it.');
     }
     if (filesOf(card).length) {
       return placed && placed.unknown.length ? 'Plex also keeps this library in ' + listed(placed.unknown) +
@@ -436,6 +560,7 @@
   function paintCards() {
     cards().forEach(function (card) {
       var reading = card.reading;
+      if (card.isBlock) { paintNote(card); paintDisk(card); return; }
       card.querySelector('[data-role="pct"]').textContent = reading ? Math.round(reading.usage_pct) + '% used' : '—';
       card.querySelector('[data-role="bytes"]').textContent = reading
         ? MM.settings.rows.bytes(reading.used_bytes) + ' of ' + MM.settings.rows.bytes(reading.total_bytes)
@@ -468,6 +593,7 @@
         NO_LIBRARIES = { text: 'No libraries found. Check the Plex URL and token.', retry: true };
         renderLibraryPills();
         renderDiskRows();
+        listRead();
       })
       .catch(function (err) {
         if (ask !== asking) return;
@@ -484,7 +610,15 @@
             ? 'Paths are set here once Plex is.'
             : 'Couldn’t load the Plex libraries; paths are unchanged.'));
         }
+        listRead();
       });
+  }
+
+  // Names and Plex's folders for what is on the engine's pages.
+  function listRead() {
+    syncBlocks();
+    var F = MM.settings.files;
+    if (F && F.home) F.home.paint();
   }
 
   function init(opts) {
@@ -494,6 +628,7 @@
     });
     SELECTED_LIBS = stored.libs;
     DISK_THRESHOLDS = stored.disk;
+    document.addEventListener('mm:disks-read', syncBlocks);
     document.addEventListener('mm:you-shown', function (e) {
       if (WANTED || !/^settings\/libraries(\/|$)/.test(String((e.detail || {}).view))) return;
       WANTED = true;
@@ -512,6 +647,7 @@
   function restore(saved) {
     SELECTED_LIBS = copy(saved.libs);
     DISK_THRESHOLDS = copy(saved.disk);
+    syncBlocks();
     if (!LOADED) return;
     renderLibraryPills();
     var rows = document.getElementById('disk-threshold-rows');
@@ -555,15 +691,18 @@
   function show(state) {
     SELECTED_LIBS = copy(state.libs);
     DISK_THRESHOLDS = copy(state.disk);
+    syncBlocks();
     if (!LOADED) return;
     paintPills();
     renderDiskRows();
   }
 
   function titleOf(id) {
-    var lib = PLEX_LIBRARIES.filter(function (l) { return String(l.id) === id; })[0];
+    var lib = libOf(id);
     return lib ? lib.title : 'library ' + id;
   }
+
+  function selected(id) { return SELECTED_LIBS.indexOf(String(id)) !== -1; }
 
   MM.settings.diskThresholds = {
     init: init,
@@ -575,6 +714,12 @@
     rebase: rebase,
     fromServer: fromServer,
     titleOf: titleOf,
+    block: block,
+    folderOf: function (id) { return shown(DISK_THRESHOLDS[id]).path; },
+    selected: selected,
+    lookedAfter: function () { return SELECTED_LIBS.slice(); },
+    lib: function (id) { return libOf(String(id)); },
+    listedIds: function () { return PLEX_LIBRARIES.map(function (l) { return String(l.id); }); },
     loadLibraries: function () { if (WANTED) loadPlexLibraries(); },
   };
 })();

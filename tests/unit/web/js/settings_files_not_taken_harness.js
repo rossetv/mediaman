@@ -8,7 +8,7 @@ const vm = require('vm');
 const { Node, makeDocument, build, click, fire, settle } = require('./fake_dom.js');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
-const PATH = 'settings/files/not-taken';
+const PATH = 'settings/libraries/not-taken';
 
 /* The fake DOM builds no markup from text, and the view is drawn that way. */
 const VOID = new Set(['input', 'br', 'img']);
@@ -52,8 +52,8 @@ function titles(count) {
 async function open(items, answers) {
   const doc = makeDocument();
   doc.body.appendChild(build(doc, ['div', { class: 'setg-pg', 'data-stx': '' },
-    ['div', { class: 'stx__body' }, ['section', { class: 'stx-sec', 'data-sec': 'files' }, ['div', { 'data-files': '' }]]]]));
-  doc.body.appendChild(build(doc, ['div', { id: 'setg-files-bar' }]));
+    ['div', { class: 'stx__body' }, ['section', { class: 'stx-sec', 'data-sec': 'libraries' }, ['div', { 'data-files': '' }]]]]));
+  doc.body.appendChild(build(doc, ['div', { id: 'setg-libraries-bar' }]));
   const calls = [];
   const toasts = [];
   const errors = [];
@@ -88,7 +88,7 @@ async function open(items, answers) {
   const run = (file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx, { filename: file });
   run('core/dom.js');
   run('settings/views.js');
-  const frame = ctx.MM.settings.views({ base: 'settings/files', name: 'files', attr: 'data-files', ids: ['library', 'title'], load: () => {} });
+  const frame = ctx.MM.settings.views({ base: 'settings/libraries', name: 'libraries', attr: 'data-files', ids: ['library', 'title'], load: () => {} });
   const F = ctx.MM.settings.files = frame.page;
   Object.assign(F, {
     library: () => ({ profile_id: 1 }), profile: () => ({ min_quality: 'HDTV-720p', max_quality: 'Bluray-1080p' }),

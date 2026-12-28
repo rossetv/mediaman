@@ -104,7 +104,7 @@ def test_only_an_admin_is_told_that_recommendations_are_switched_off() -> None:
     out = _run("recsOff")
     told = "Recommendations are switched off. Turn them on in Settings"
     for name in ("admin", "adminNoTmdb"):
-        assert out[name] == {"said": told, "link": "/settings#setg-general", "tools": 0}
+        assert out[name] == {"said": told, "link": "/settings/ai", "tools": 0}
     for name in ("viewer", "viewerNoTmdb"):
         assert out[name] == {"said": "", "link": None, "tools": 0}
 

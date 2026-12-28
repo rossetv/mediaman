@@ -1,4 +1,4 @@
-"""What Quality & Files saves, keeps and sends late, run under node against a small fake DOM."""
+"""What Libraries saves, keeps and sends late, run under node against a small fake DOM."""
 
 from __future__ import annotations
 

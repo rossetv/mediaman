@@ -48,6 +48,9 @@ def test_another_mail_provider_is_tested_with_its_own_fields_and_says_why_it_fai
     assert body["smtp_password"] == ""
     assert not any(key.startswith("mailgun") for key in body)
     assert len(other["toasts"]) == 1 and "Can’t reach it." in other["toasts"][0]
+    # the card is still headed by the saved provider, which is not the one tested
+    said = [*other["asked"], other["announced"], *other["toasts"]]
+    assert not any("Mailgun" in words for words in said)
 
 
 @pytest.mark.parametrize("when", ["whileTyped", "whileSaved", "afterTyped"])

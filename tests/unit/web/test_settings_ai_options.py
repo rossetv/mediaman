@@ -1,4 +1,4 @@
-"""The numbers of the AI features card in Settings: what the server renders, and
+"""The numbers of AI in Settings: what the server renders, and
 settings/ai_options.js run over it under node."""
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ _ENV = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), auto
 
 
 def _section(settings: dict, picks_people: int = 2) -> str:
-    return _ENV.get_template("settings/_sec_general.html").render(
+    return _ENV.get_template("settings/_sec_ai.html").render(
         settings=settings, timezones=[], ai_people=2, ai_picks_people=picks_people
     )
 
@@ -53,6 +53,12 @@ def test_with_ai_recommendations_off_the_picks_are_served_shut_and_search_open()
     picks = _tag(_section({"suggestions_enabled": "false"}), "aio-picks")
     assert "is-shut" in picks and "inert" in picks
     assert "is-shut" not in _tag(_section({}), "aio-picks")
+
+
+def test_the_model_of_the_picks_stays_in_reach_with_ai_recommendations_off() -> None:
+    html = _section({"suggestions_enabled": "false"})
+    # Ahead of the fold, so not inside what is shut and inert.
+    assert html.index('data-job="picks"') < html.index('id="aio-picks"')
 
 
 def test_the_buttons_step_to_the_end_of_the_range_and_reset_brings_the_default_back() -> None:
@@ -105,14 +111,14 @@ def test_switching_ai_recommendations_off_shuts_the_picks_and_says_the_search_co
     out = _run("off")
     assert out["was"] == {
         "shut": False,
-        "cost": "With these settings, about $1.60 a month: $1.20 for picks and $0.40 for search."
+        "cost": "With these settings, about $1.60 a month$1.20 for picks and $0.40 for search."
         " At most $9.00 if everyone uses every daily question and refresh.",
     }
     assert out["off"] == {
         "shut": True,
         "inert": True,
         "searchShut": False,
-        "cost": "With these settings, about $0.40 a month for search."
+        "cost": "With these settings, about $0.40 a monthFor search."
         " At most $6.00 if everyone uses every daily question.",
     }
     assert out["on"] == {"shut": False, "inert": False}
@@ -126,18 +132,12 @@ def test_the_cost_says_whom_picks_are_priced_for_only_when_fewer_than_everyone()
     assert "No one gets picks yet" in _run("cost", picks_people=0)["cost"]
 
 
-def test_how_often_picks_are_made_is_chosen_and_the_line_says_what_happens() -> None:
+def test_how_often_picks_are_made_is_chosen_and_put_back() -> None:
     out = _run("every", {"ai_picks_every_days": 7})
     assert out["first"]["checked"] == ["Weekly"]
-    assert out["first"]["line"] == "New picks are made once a week for each person."
     assert out["clicked"]["value"] == "3" and out["clicked"]["checked"] == ["Every 3 days"]
-    assert out["clicked"]["line"] == (
-        "New picks are made every 3 days for anyone whose watching changed, and at least once a week."
-    )
     assert out["keyed"]["value"] == "7" and out["keyed"]["focused"] == "7"
-    assert out["back"]["checked"] == ["Daily"] and out["back"]["line"].startswith(
-        "New picks are made each day"
-    )
+    assert out["back"]["checked"] == ["Daily"]
     # The thumb slides under the one chosen, and each choice is an edit the save bar hears.
     assert [out[k]["thumb"] for k in ("clicked", "keyed", "back")] == [1, 2, 0]
     assert out["edits"] == ["ai_picks_every_days", "ai_picks_every_days"]
@@ -171,46 +171,48 @@ _NUMBERS = (
 )
 
 
-def _more(html: str) -> str:
-    start = html.index('<details class="fold-more aio-more" id="aio-more"')
+def _fold(html: str, fold: str) -> str:
+    start = html.index(f'<details class="fold-more aio-more" id="{fold}"')
     return html[start : html.index("</details>", start)]
 
 
-def test_every_number_is_in_more_settings_and_the_rest_stays_in_view() -> None:
+def test_each_number_waits_in_its_part_s_fold_and_the_rest_stays_in_view() -> None:
     html = _section({})
-    more = _more(html)
-    assert [key for key in _NUMBERS if f'id="{key}"' in more] == list(_NUMBERS)
+    picks, search = _fold(html, "aio-more"), _fold(html, "aio-more-search")
+    assert [key for key in _NUMBERS if f'id="{key}"' in picks] == list(_NUMBERS[:5])
+    in_search = ("ai_everyone_per_day", "ai_answer_titles", "ai_phrases")
+    assert all(f'id="{key}"' in search for key in in_search)
     for kept in (
         'data-target="suggestions_enabled"',
-        'id="aio-when"',
         "data-aio-every",
+        'id="ai_questions_per_day"',
+        'id="ai_monthly_budget"',
         'id="aio-cost"',
     ):
-        assert kept in html and kept not in more, kept
+        assert kept in html and kept not in picks + search, kept
 
 
-def test_more_settings_is_shut_while_every_number_is_its_default() -> None:
-    assert " open" not in _tag(_section({}), "aio-more")
-    # A default stored as text is still the default.
-    assert " open" not in _tag(_section({"ai_phrases": "6", "ai_picks_per_person": 14}), "aio-more")
+def test_the_two_limits_of_search_are_steppers_with_no_reset() -> None:
+    html = _section({"ai_questions_per_day": 7, "ai_everyone_per_day": 250})
+    for key, value, most in (("ai_questions_per_day", 7, 200), ("ai_everyone_per_day", 250, 500)):
+        tag = _tag(html, key)
+        assert 'class="aio-step-v"' in tag and f'value="{value}"' in tag and f'max="{most}"' in tag
+        assert f'data-aio-reset="{key}"' not in html
 
 
-def test_more_settings_is_served_shut_even_where_a_number_is_off_its_default() -> None:
-    for key in _NUMBERS:
-        settings = {key: 3 if key == "ai_refresh_every_days" else 30}
-        assert " open" not in _tag(_section(settings), "aio-more"), key
+def test_both_folds_are_served_shut_even_where_a_number_is_off_its_default() -> None:
+    html = _section(dict.fromkeys(_NUMBERS, 30))
+    for fold in ("aio-more", "aio-more-search"):
+        assert " open" not in _tag(html, fold), fold
 
 
-def test_more_settings_is_shut_on_load_even_if_it_was_open() -> None:
+def test_a_fold_is_shut_on_load_even_if_it_was_open() -> None:
     assert _run("shutOnLoad", {"ai_phrases": 3}) == {"open": False}
 
 
-def test_a_number_refused_by_a_save_opens_more_settings() -> None:
-    assert _run("refused") == {"before": False, "picks": False, "number": True}
-
-
-def test_more_settings_reads_more_settings_where_it_is_served() -> None:
-    html = _section({"ai_phrases": 3})
-    start = html.index('id="aio-more-toggle"')
-    words = re.sub(r"<[^>]+>", "", html[start : html.index("</summary>", start)])
-    assert words.split(">")[-1].strip() == "More settings"
+def test_a_number_refused_by_a_save_opens_the_fold_it_is_in() -> None:
+    assert _run("refused") == {
+        "outside": [False, False],
+        "search": [False, True],
+        "picks": [True, True],
+    }

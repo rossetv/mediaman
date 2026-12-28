@@ -15,7 +15,7 @@ Only with an API key, and only to the provider you choose. Your account's name i
 | **Use my history** is on (your Profile) | also your searches, ratings and requests, and how your plays went |
 | It makes the picks everyone sees | nothing about anyone |
 
-To hold it back: each person gets 20 questions a day, everyone together 100 calls, and a month stops at $200. Change these in the AI card in Settings; 0 questions turns asking off, and a budget of 0 takes the cap away. **AI recommendations**, under General & Schedule, turns picks off.
+To hold it back: each person gets 20 questions a day, everyone together 100 calls, and a month stops at $200. Change these in Settings → AI; 0 questions turns asking off, and a budget of 0 takes the cap away. **AI recommendations**, under Settings → AI, turns picks off.
 
 ## Chromecast
 

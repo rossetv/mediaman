@@ -1495,7 +1495,7 @@ def watch_shell(
                 "grid": {k: grid.get(k) for k in ("id", "total", "next", "counts", "fact", "empty")}
                 if grid
                 else None,
-                "settings_tmdb_href": "/settings#setg-integrations" if is_admin else None,
+                "settings_tmdb_href": "/settings/connections/tmdb" if is_admin else None,
                 "downloading": seeded,
                 "taste": _search_taste(conn, username, now),
                 "taste_invite": _taste_invite(conn, username, request.app.state.config.secret_key),
@@ -1525,31 +1525,33 @@ _PROFILE_SECTIONS = frozenset(
 _PROFILE_SUBS = frozenset(
     {("subtitles", "language"), ("security", "two-step"), ("security", "codes")}
 )
-# The panes of Settings, with the older addresses of sections that moved.
+# The panes of Settings, with the older addresses of sections that moved: the page is served and
+# its script steps on to where the section's settings are now.
 _SETTINGS_SECTIONS = frozenset(
-    {"overview", "general", "libraries", "cleanup", "integrations", "tvs", "users", "newsletter"}
+    {
+        "overview",
+        "libraries",
+        "cleanup",
+        "email",
+        "ai",
+        "tvs",
+        "users",
+        "connections",
+        "general",
+        "integrations",
+        "newsletter",
+    }
 )
-# The engine's panes of Settings, there only while the engine is awake. "profiles" and "media" are
-# the older addresses of "files", and "indexers", "clients" and "engine" of "downloading": the page
-# is served and its script steps on to the new one.
+# The engine's panes of Settings, there only while the engine is awake. "indexers", "clients" and
+# "engine" are older addresses of "downloading", "files", "profiles" and "media" of "libraries".
 _ENGINE_SETTINGS_SECTIONS = frozenset(
     {"downloading", "indexers", "clients", "engine", "files", "profiles", "media"}
 )
-# The views below those that have a path. One with a number in it stays a query. "doubts" and
-# "turned" are older addresses: the page is served and its script steps up to "files".
-_ENGINE_SETTINGS_SUBS = frozenset(
-    [("files", sub) for sub in ("new", "doubts", "turned", "choose", "paths", "not-taken")]
-    + [
-        ("downloading", sub)
-        for sub in (
-            "nzbget",
-            "order",
-            "indexer-new",
-            "library-movie",
-            "library-tv",
-            "library-anime",
-        )
-    ]
+# Quality & Files' views, below Libraries, that have a path. One with a number in it stays a
+# query. "new", "doubts" and "turned" are gone: the script steps up to Libraries.
+_LIBRARIES_SUBS = frozenset({"new", "doubts", "turned", "choose", "paths", "not-taken"})
+_DOWNLOADING_SUBS = frozenset(
+    {"nzbget", "order", "indexer-new", "library-movie", "library-tv", "library-anime"}
 )
 #: The rows of Overview that have an address of their own.
 _OVERVIEW_ROWS = frozenset(
@@ -1568,6 +1570,7 @@ _SETTINGS_CARDS = frozenset(
         "docker",
     }
 )
+_CONNECTIONS_CARDS = frozenset({"plex", "tmdb", "omdb"})
 _STORAGE_TABS = frozenset({"reclaimable", "evicted"})
 _STORAGE_TABS_MOVED = {
     "scheduled": "/storage/reclaimable",
@@ -1660,13 +1663,22 @@ def engine_settings_shown() -> bool:
 def settings_section_valid(section: str, sub: str | None = None) -> bool:
     """Whether /settings/<section>[/<sub>] is an address of Settings."""
     if section in _ENGINE_SETTINGS_SECTIONS:
-        if sub is not None and (section, sub) not in _ENGINE_SETTINGS_SUBS:
+        subs = {"downloading": _DOWNLOADING_SUBS, "files": _LIBRARIES_SUBS}
+        if sub is not None and sub not in subs.get(section, ()):
             return False
         return engine_settings_shown()
     if section not in _SETTINGS_SECTIONS:
         return False
-    views = {"integrations": _SETTINGS_CARDS, "overview": _OVERVIEW_ROWS}
-    return sub is None or sub in views.get(section, ())
+    if sub is None:
+        return True
+    if section == "libraries":
+        return sub in _LIBRARIES_SUBS and engine_settings_shown()
+    views = {
+        "integrations": _SETTINGS_CARDS,
+        "connections": _CONNECTIONS_CARDS,
+        "overview": _OVERVIEW_ROWS,
+    }
+    return sub in views.get(section, ())
 
 
 def _as_of(age_s: float) -> str:

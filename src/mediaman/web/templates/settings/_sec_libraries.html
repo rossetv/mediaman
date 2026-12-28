@@ -1,10 +1,10 @@
-{# Libraries & Paths — Plex library toggles + the folder each library lives in.
-   Pills and path cards are rendered client-side once /api/plex/libraries
-   and /api/settings/disk-usage return. #}
+{# Libraries — with the engine on, the list of libraries and each one's page (settings/files/*.js
+   draw that box and the views it opens, saved by their own bar) and then the library sync.
+   With it off, the Plex library toggles, the folder each library lives in and the sync; pills
+   and path cards are drawn once /api/plex/libraries and /api/settings/disk-usage return. #}
 {% import "_components.html" as c %}
 
-{% call c.setg_block("setg-libraries", "Libraries & Paths", "Which Plex libraries mediaman looks after, and where their files are") %}
-
+{% macro picking() -%}
   {% set lib_actions %}
     <span class="sub lib-pill-count" id="lib-pill-count">—</span>
   {% endset %}
@@ -23,5 +23,46 @@
       <div class="fld-sub">Loading…</div>
     </div>
   {% endcall %}
+{%- endmacro %}
 
+{% macro sync() -%}
+  {% set sync_actions %}
+    <button type="button" class="btn-test" id="btn-sync-library">Sync now</button>
+  {% endset %}
+  {% call c.setg_card(title="Library sync",
+                         sub="Keeps mediaman’s copy of your Plex library and of what was watched up to date. Never deletes anything.",
+                         header_actions=sync_actions) %}
+    {% call c.setg_row("Sync interval", "Syncs media items and watch history. Lower = more current, but more load on Plex.") %}
+      {% set intervals = {
+        '1': 'Every minute', '2': 'Every 2 minutes', '5': 'Every 5 minutes',
+        '10': 'Every 10 minutes', '15': 'Every 15 minutes',
+        '30': 'Every 30 minutes', '60': 'Every hour',
+        '120': 'Every 2 hours', '0': 'Disabled',
+      } %}
+      {% set interval = settings.get('library_sync_interval', '30')|string %}
+      <select class="inp inp--md" id="library_sync_interval" aria-label="Sync interval">
+        {% if interval not in intervals %}
+        <option value="{{ interval }}" selected>Every {{ interval }} minutes</option>
+        {% endif %}
+        {% for val, label in intervals.items() %}
+        <option value="{{ val }}"
+          {% if interval == val %}selected{% endif %}>
+          {{ label }}
+        </option>
+        {% endfor %}
+      </select>
+    {% endcall %}
+  {% endcall %}
+{%- endmacro %}
+
+{% if engine_settings %}
+<div data-files data-own-bar></div>
+<div class="setg-block" id="setg-libraries">
+  {{ sync() }}
+</div>
+{% else %}
+{% call c.setg_block("setg-libraries", "Libraries", "Which Plex libraries mediaman looks after, and where their files are") %}
+  {{ picking() }}
+  {{ sync() }}
 {% endcall %}
+{% endif %}

@@ -8,7 +8,7 @@
 |---|---|
 | Sign-in brings the sign-in page back | You are on plain http: set `MEDIAMAN_FORCE_SECURE_COOKIES: "false"`, or use [https](https.md) |
 | Every request is refused | Add the name you use to `MEDIAMAN_ALLOWED_HOSTS` |
-| Nothing downloads | Settings → Downloading says what is missing; each library must be set up in [Quality & Files](downloads.md#2-tell-mediaman) |
+| Nothing downloads | Settings → Downloading says what is missing; each library must be set up in [Libraries](downloads.md#2-tell-mediaman) |
 | Nothing is evicted | Check the three steps in [Storage](storage.md#turn-it-on); the log names a refused folder |
 | Video stalls behind a proxy | [The proxy buffers it](https.md#set-it-up) |
 | Someone is locked out | `docker compose exec mediaman mediaman-unlock-user <name>`. Five wrong passwords or codes lock a name for 15 minutes, ten for an hour, fifteen for a day. A passkey still signs them in |

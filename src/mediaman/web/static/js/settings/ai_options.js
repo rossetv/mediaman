@@ -1,21 +1,20 @@
 /**
- * settings/ai_options.js — the numbers of the AI features card in General.
+ * settings/ai_options.js — the numbers of the AI section of Settings.
  *
  * Responsibilities:
  *   - Each stepper (− value +): its buttons, its keys (arrows, Page Up / Down, Home / End), a typed
- *     number held to its min and max once it is left, its unit in words and its Reset to the default
+ *     number held to its min and max once it is left, its unit in words and, where it has one, its Reset
  *   - How often new picks are made: daily, every 3 days or weekly, a choice of three held in #ai_picks_every_days
- *   - More settings, the fold every number sits in: it opens and shuts smoothly, and a save refused
- *     for a number in it opens it
- *   - The picks shut while AI recommendations is off; search stays, as it works without them
- *   - The line of when new picks are made, from that choice
- *   - The line of what a month of these settings costs, from MM.settings.ai.estimate()
+ *   - More for picks and More for search: they open and shut smoothly, and a save refused for a number
+ *     in one opens it
+ *   - The picks' settings shut while AI recommendations is off; search stays, as it works without them
+ *   - What a month of these settings costs, from MM.settings.ai.estimate()
  *
  * Every change of a number is an `input` event, as typing is, so the save bar and the AI card hear it.
  *
  * Cross-module dependencies:
  *   MM.settings.ai.estimate() (settings/ai.js) — a month's cost of picks and of search
- *   MM.dom.fold (core/dom.js) — opens and shuts More settings
+ *   MM.dom.fold (core/dom.js) — opens and shuts the two folds
  *
  * Exposes:
  *   MM.settings.aiOptions.init()
@@ -30,8 +29,8 @@
 
   var PAGE = 5;
   var root = null;
-  var foldTimers = [];
-  var openMore = null;
+  var foldTimer = null;
+  var openers = {};
 
   function $(id) { return document.getElementById(id); }
   function reduced() { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; }
@@ -91,28 +90,27 @@
     if (e.key === 'Enter') settle(el);
   }
 
-  /* ── The picks, above More settings and in it, shut while AI recommendations is off ── */
+  /* ── The picks' settings, shut while AI recommendations is off ── */
   function drawPicks() {
     var input = $('suggestions_enabled');
     if (!input) return;
     var on = input.value !== 'false';
-    [$('aio-picks'), $('aio-picks-more')].forEach(function (group, i) {
-      if (!group || group.classList.contains('is-shut') !== on) return;
-      group.inert = !on;
-      clearTimeout(foldTimers[i]);
-      if (on) {
-        group.classList.remove('is-gone');
-        void group.offsetHeight;
-        group.classList.remove('is-shut');
-        return;
-      }
-      group.classList.add('is-shut');
-      if (reduced()) { group.classList.add('is-gone'); return; }
-      foldTimers[i] = setTimeout(function () { group.classList.add('is-gone'); }, 260);
-    });
+    var group = $('aio-picks');
+    if (!group || group.classList.contains('is-shut') !== on) return;
+    group.inert = !on;
+    clearTimeout(foldTimer);
+    if (on) {
+      group.classList.remove('is-gone');
+      void group.offsetHeight;
+      group.classList.remove('is-shut');
+      return;
+    }
+    group.classList.add('is-shut');
+    if (reduced()) { group.classList.add('is-gone'); return; }
+    foldTimer = setTimeout(function () { group.classList.add('is-gone'); }, 260);
   }
 
-  /* ── How often new picks are made: the choice and the line that says it ── */
+  /* ── How often new picks are made ── */
   function everyDays() {
     var n = parseInt(($('ai_picks_every_days') || {}).value, 10);
     return n === 3 || n === 7 ? n : 1;
@@ -155,16 +153,6 @@
     });
   }
 
-  function drawWhen() {
-    var line = $('aio-when');
-    var words = line && line.querySelector('span');
-    if (!words) return;
-    var every = everyDays();
-    words.textContent = every === 7 ? 'New picks are made once a week for each person.'
-      : 'New picks are made ' + (every === 1 ? 'each day' : 'every 3 days') +
-        ' for anyone whose watching changed, and at least once a week.';
-  }
-
   /* ── A month of these settings ── */
   function money(n) { return n < 0.005 ? 'under 1¢' : n < 10 ? '$' + n.toFixed(2) : '$' + Math.round(n); }
 
@@ -177,31 +165,34 @@
     if (!cost) return;
     var picks = ($('suggestions_enabled') || {}).value !== 'false';
     var search = cost.searchMost > 0;
-    function fig(n) { var b = document.createElement('b'); b.textContent = money(n); return b; }
-    if (!picks && !search) { line.append('With these settings, nothing: picks and the AI in search are off.'); return; }
-    if (picks && search) line.append('With these settings, about ', fig(cost.picks + cost.search), ' a month: ', money(cost.picks), ' for picks and ', money(cost.search), ' for search.');
-    else if (picks) line.append('With these settings, about ', fig(cost.picks), ' a month for picks. The AI in search is off.');
-    else line.append('With these settings, about ', fig(cost.search), ' a month for search.');
+    function put(cls, text) {
+      var el = document.createElement('div');
+      el.className = cls;
+      el.textContent = text;
+      line.append(el);
+      return el;
+    }
+    var total = (picks ? cost.picks : 0) + (search ? cost.search : 0);
+    put('setg-row-lbl', picks || search ? 'With these settings, about ' + money(total) + ' a month'
+      : 'With these settings, nothing');
+    if (!picks && !search) { put('setg-row-sub', 'Picks and the AI in search are off.'); return; }
+    var sub = put('setg-row-sub', picks && search ? money(cost.picks) + ' for picks and ' + money(cost.search) + ' for search.'
+      : picks ? 'For picks. The AI in search is off.' : 'For search.');
     var all = parseInt(root.getAttribute('data-people'), 10);
     var got = parseInt(root.getAttribute('data-picks-people'), 10);
     if (picks && got >= 0 && got < all) {
       var whom = 'who used mediaman in the last 14 days and have played at least 5 titles.';
-      line.append(got ? ' Picks are priced for ' + got + ' of the ' + all + ' people: those ' + whom
+      sub.append(got ? ' Picks are priced for ' + got + ' of the ' + all + ' people: those ' + whom
         : ' No one gets picks yet: they go to people ' + whom);
     }
     var most = (picks ? cost.picksMost : 0) + (search ? cost.searchMost : 0);
-    var more = document.createElement('span');
-    more.className = 'aio-cost-most';
-    var words = ' if everyone uses every daily question' + (picks ? ' and refresh' : '');
-    more.textContent = ' At most ' + money(most) + words + '.';
-    line.append(more);
+    sub.append(' At most ' + money(most) + ' if everyone uses every daily question' + (picks ? ' and refresh' : '') + '.');
   }
 
   function drawAll() {
     fields().forEach(draw);
     drawPicks();
     drawEvery();
-    drawWhen();
     drawCost();
   }
 
@@ -232,15 +223,18 @@
       });
     });
     bindEvery();
-    var more = $('aio-more');
-    // Served shut; shut again here, as a browser may bring back the state it was left in.
-    if (more) more.open = false;
-    if (more && MM.dom && MM.dom.fold) openMore = MM.dom.fold(more, $('aio-more-toggle'));
+    ['aio-more', 'aio-more-search'].forEach(function (id) {
+      var more = $(id);
+      if (!more) return;
+      // Served shut; shut again here, as a browser may bring back the state it was left in.
+      more.open = false;
+      if (MM.dom && MM.dom.fold) openers[id] = MM.dom.fold(more, more.querySelector('summary'));
+    });
     // On the document, so the switch has flipped and the AI card drawn its rows by the time these are drawn.
     ['input', 'change'].forEach(function (type) {
       document.addEventListener(type, function (e) {
         var id = e.target && e.target.id;
-        if (id === 'ai_picks_every_days') { drawEvery(); drawWhen(); }
+        if (id === 'ai_picks_every_days') drawEvery();
         drawCost();
       });
     });
@@ -257,9 +251,9 @@
     init: init,
     sync: function () { if (root) drawAll(); },
     showField: function (field) {
-      var more = field && field.closest && field.closest('#aio-more');
+      var more = field && field.closest && field.closest('.aio-more');
       if (!more) return;
-      if (openMore) openMore(); else more.open = true;
+      if (openers[more.id]) openers[more.id](); else more.open = true;
     },
   };
 })();

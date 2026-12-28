@@ -1444,6 +1444,23 @@ scenarios.wordsMove = async () => {
   };
 };
 
+// Opened by a button that names a disk, then by the meter.
+scenarios.pointed = async function () {
+  const p = await page();
+  const way = build(p.doc, ['button', { 'data-space-open': 'storage', 'data-space-disk': '/media/tv' }]);
+  p.doc.getElementById('main').appendChild(way);
+  const marked = () => p.all('.space-disk.stxf-flashed').map((li) => li.getAttribute('data-disk'));
+  await p.click(way);
+  const out = { opened: marked() };
+  await p.later(2000);
+  await p.refresh();
+  out.later = marked();
+  await p.click(p.one('.space__veil'));
+  await p.open();
+  out.meter = marked();
+  return out;
+};
+
 const name = process.argv[2];
 if (!scenarios[name]) { console.error('unknown scenario ' + name); process.exit(2); }
 scenarios[name]().then((out) => console.log(JSON.stringify(out)), (err) => { console.error(err.stack); process.exit(1); });

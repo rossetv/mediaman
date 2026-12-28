@@ -16,18 +16,20 @@ function run(settingsShown) {
   data.textContent = JSON.stringify({ line: 'Most of the budget is spent', level: 'near' });
   const toasts = [];
   const posts = [];
+  const went = [];
   const ctx = {
     document: doc, Promise, JSON,
     setTimeout: (fn) => fn(),
-    UIFeedback: { toast: (line, opts) => toasts.push({ line, action: opts.action && opts.action.label }) },
+    UIFeedback: { toast: (line, opts) => toasts.push({ line, action: opts.action && opts.action.label, click: opts.action && opts.action.onClick }) },
     MM: {
       api: { post: (u) => { posts.push(u); return Promise.resolve({}); } },
-      you: { go: () => {}, shown: (g) => settingsShown && g === 'settings' },
+      you: { go: (p) => went.push(p), shown: (g) => settingsShown && g === 'settings' },
     },
   };
   ctx.window = ctx;
   vm.runInNewContext(fs.readFileSync(SRC, 'utf8'), ctx);
-  return { toasts, posts };
+  toasts.forEach((t) => t.click());
+  return { toasts, posts, went };
 }
 
 const scenarios = {

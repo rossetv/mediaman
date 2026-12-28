@@ -737,7 +737,7 @@ def test_on_a_folder_that_keeps_everything_from_arriving_is_told_as_an_outage(
 def test_on_a_folder_that_takes_no_writing_is_named_apart_from_one_that_is_away(
     conn, fake, monkeypatch
 ):
-    page = "settings/files/library-7"
+    page = "settings/libraries/library-7"
     problem = Problem("library_away", "stop", "file", "folder", "Shut.", asks=Asks("films", page))
     monkeypatch.setattr(fake, "health", lambda: Health((problem.text,), (problem,)))
 

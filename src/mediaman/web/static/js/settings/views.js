@@ -4,11 +4,11 @@
  * parts the views are made of.
  *
  *   MM.settings.views({
- *     base: 'settings/files',   the address of the first view, registered as 'home'
- *     name: 'files',            the section's data-sec; its bar is #setg-<name>-bar
- *     attr: 'data-files',       marks what a view draws into
- *     ids: ['library'],         the views whose address ends in an id: …/library-<id>
- *     load: function () {}      reads: on coming to the section, and by Try again
+ *     base: 'settings/libraries',  the address of the first view, registered as 'home'
+ *     name: 'libraries',           the section's data-sec; its bar is #setg-<name>-bar
+ *     attr: 'data-files',          marks what a view draws into
+ *     ids: ['library'],            the views whose address ends in an id: …/library-<id>
+ *     load: function () {}         reads: on coming to the section, and by Try again
  *   })
  *
  * gives {page, bar, init(), renderAll(why, ids), top(), refused(at, message), lost}. `page` is what
@@ -385,14 +385,15 @@
         button(label || 'Try Again');
         tellPage();
       },
-      wire: function (save, discard) {
+      // *asks*, where given, says what Discard puts back when that is more than this section; or nothing.
+      wire: function (save, discard, asks) {
         part('[data-save]').addEventListener('click', function (e) { save(e.detail === 0); });
         part('[data-discard]').addEventListener('click', function () {
           // Safari gives a pressed button no focus, and the dialog hands the focus back to what had it.
           part('[data-discard]').focus({ preventScroll: true });
           window.UIFeedback.confirm({
             title: 'Discard unsaved changes?',
-            body: section().getAttribute('data-title') + ' goes back to how it was last saved.',
+            body: (asks && asks()) || section().getAttribute('data-title') + ' goes back to how it was last saved.',
             confirmLabel: 'Discard',
             confirmVariant: 'danger'
           }).then(function (yes) { if (yes) discard(); });

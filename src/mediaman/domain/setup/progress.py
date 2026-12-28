@@ -27,7 +27,7 @@ _LACKS: dict[Gap, tuple[str, str]] = {
     "indexer_off": ("no indexer is switched on", "Downloading"),
     "client": ("no download client is set up", "Downloading"),
     "client_off": ("the download client is switched off", "Downloading"),
-    "tmdb": ("no TMDB key is saved", "Integrations"),
+    "tmdb": ("no TMDB key is saved", "Connections"),
 }
 
 

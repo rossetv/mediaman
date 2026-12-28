@@ -63,13 +63,13 @@ def test_a_title_keeps_a_quality_of_its_own_until_it_gets_its_library_s_again(
     page = context.new_page()
     chosen = page.locator(f"{VIEW} [role='radio'][aria-checked='true']").first
     try:
-        page.goto(f"{watch_state.url}/?you=settings/files")
-        page.click("[data-you-go='settings/files/choose']")
+        page.goto(f"{watch_state.url}/?you=settings/libraries")
+        page.click("[data-you-go='settings/libraries/choose']")
         page.locator(f"{VIEW} .stxf-search").fill(name)
         _press(page, f"[data-found-at]:has-text('{name}')")
         expect(chosen).to_have_text("Full HD")
         _press(page, "[role='radio']:has-text('4K')")
-        page.click("#setg-files-bar .stx-save__go")
+        page.click("#setg-libraries-bar .stx-save__go")
         expect(page.locator(f"{VIEW} [data-same-as]")).to_be_visible()
 
         after = stored()
@@ -85,12 +85,12 @@ def test_a_title_keeps_a_quality_of_its_own_until_it_gets_its_library_s_again(
         expect(chosen).to_have_text("4K")
         expect(_title_page(page, watch_state, path)).to_have_text("4K, its own")
 
-        page.goto(f"{watch_state.url}/?you=settings/files/title-{own[0]['ref'][5:]}")
+        page.goto(f"{watch_state.url}/?you=settings/libraries/title-{own[0]['ref'][5:]}")
         _press(page, "[data-same-as]")
         page.wait_for_selector(".ui-toast.is-visible")
         assert stored()["own"] == before["own"]
-        page.goto(f"{watch_state.url}/?you=settings/files")
-        page.wait_for_selector("[data-you-go='settings/files/choose']")
+        page.goto(f"{watch_state.url}/?you=settings/libraries")
+        page.wait_for_selector("[data-you-go='settings/libraries/choose']")
         assert page.locator("[data-files] .stxf-title", has_text=name).count() == 0
         expect(_title_page(page, watch_state, path)).to_have_text("Full HD")
     finally:
@@ -165,8 +165,8 @@ def test_the_row_opens_the_title_in_settings_and_back_shows_what_it_gets_now(
     assert page.locator(".you__back-label").inner_text() == (name if wide else "Back")
     assert page.evaluate("() => !!document.activeElement.closest('#you')")
     page.locator(f"{VIEW} [data-seg='pick'] button:text-is('4K')").click()
-    page.locator("#setg-files-bar [data-save]").click()
-    page.wait_for_selector("#setg-files-bar.is-saved")
+    page.locator("#setg-libraries-bar [data-save]").click()
+    page.wait_for_selector("#setg-libraries-bar.is-saved")
 
     page.go_back()
     _back_on_the_page(page, "4K, its own")
@@ -220,8 +220,8 @@ def test_a_page_loaded_again_with_its_sheet_open_is_left_and_come_back_to_in_one
     _press_row(page)
     page.wait_for_selector(PICKED)
     page.locator(f"{VIEW} [data-seg='pick'] button:text-is('4K')").click()
-    page.locator("#setg-files-bar [data-save]").click()
-    page.wait_for_selector("#setg-files-bar.is-saved")
+    page.locator("#setg-libraries-bar [data-save]").click()
+    page.wait_for_selector("#setg-libraries-bar.is-saved")
     page.go_back()
     _back_on_the_page(page, "4K, its own")
     assert page.url == at
@@ -237,8 +237,8 @@ def test_a_library_with_no_rules_is_no_dead_end(page: Any, watch_state: WatchApp
     _press_row(page)
     page.wait_for_selector(f"{VIEW} :text('Not set yet, so nothing is downloaded')")
     page.locator(PICKED).click()
-    page.locator("#setg-files-bar [data-save]").click()
-    page.wait_for_selector("#setg-files-bar.is-saved")
+    page.locator("#setg-libraries-bar [data-save]").click()
+    page.wait_for_selector("#setg-libraries-bar.is-saved")
     page.go_back()
     _back_on_the_page(page, "Full HD, its own")
 

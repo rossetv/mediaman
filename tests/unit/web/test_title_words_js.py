@@ -812,7 +812,7 @@ def test_a_better_copy_nobody_waits_for_is_told_of_only_once_it_comes():
 
 
 def test_a_title_whose_disk_is_away_is_on_hold_and_not_without_a_copy() -> None:
-    asks = {"folder": "films", "page": "settings/files/library-7"}
+    asks = {"folder": "films", "page": "settings/libraries/library-7"}
     part = {"state": "given_up", "looking": False, "told": None, "asks": asks}
     _, now = _title("ttl_mixed")
     none, some = [

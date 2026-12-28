@@ -105,6 +105,6 @@ def test_without_a_web_address_the_row_starts_nothing_and_says_what_is_needed() 
     for row in (admin, viewer):
         assert (row["tag"], row["sent"], row["asked"], row["went"]) == ("DIV", [], [], [])
     assert "mediaman needs a web address first." in admin["line"]
-    assert admin["link"] == "/?you=settings/general"
+    assert admin["link"] == "/?you=settings/connections"
     assert "Ask an admin to give mediaman its web address." in viewer["line"]
     assert viewer["link"] is None

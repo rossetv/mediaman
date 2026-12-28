@@ -63,28 +63,6 @@ def test_the_libraries_say_to_set_up_plex_only_when_it_is_not_set_up() -> None:
     assert "paths are unchanged" in out["failed"][1]
 
 
-def test_the_overview_shows_the_saved_weekly_email_day_and_its_next_date() -> None:
-    out = _run("overview")
-    # the schedule the server has, not what the browser put back over it; several days name no date
-    assert out["loaded"]["scan"] == "Mon, Thu 09:00 Timezone: Asia/Kolkata"
-    assert out["saved"]["scan"] == "Tuesday 15\u00a0Dec, 10:00 Timezone: Europe/London"
-    # on Saturday 12 December at 10:00 the Saturday email at 10:00 is a week away, at 10:01 it is today
-    assert out["sameDay"]["scan"].startswith("Saturday 19\u00a0Dec, 10:00")
-    assert out["laterToday"]["scan"].startswith("Saturday 12\u00a0Dec, 10:01")
-    # what the save sent, not what was chosen since
-    assert out["during"]["scan"].startswith("Sunday 13\u00a0Dec, 10:00")
-    # a blank day is no schedule: no weekday, time or timezone
-    assert out["unscheduled"]["scan"].strip() == "Not scheduled"
-    # nor the line on how often it runs, until a day is set again
-    assert out["unscheduled"]["support"] is False
-    assert out["rescheduled"]["support"] is True
-    # without all that sending needs there is no next date, and nothing is promised
-    for missing, needed in (("noAddress", "Web address"), ("noKey", "Set up email")):
-        assert out[missing]["scan"].startswith("Not set up"), missing
-        assert needed in out[missing]["scan"] and "Dec" not in out[missing]["scan"], missing
-        assert out[missing]["support"] is False, missing
-
-
 def test_the_open_recipients_are_every_user_who_gets_it_ticked() -> None:
     out = _run("recipients")
     assert out["opened"] == [["p1@example.com", True], ["p2@example.com", True]]
@@ -102,10 +80,10 @@ def test_recipients_that_cannot_be_read_say_so_and_are_read_from_try_again() -> 
 def test_the_send_panel_asks_for_the_base_url_while_it_is_empty_and_escape_shuts_it() -> None:
     out = _run("panelWords")
     assert out["filled"] == ""
-    assert out["emptyOnOpen"] == "Set a Web address under General & Schedule first"
+    assert out["emptyOnOpen"] == "Set a Web address under Connections first"
     assert "is-err" in out["noteClass"].split()
     assert out["typed"] == ""
-    assert out["cleared"] == "Set a Web address under General & Schedule first"
+    assert out["cleared"] == "Set a Web address under Connections first"
     assert out["escape"] == {"open": False, "expanded": "false", "focused": True}
 
 
@@ -123,7 +101,7 @@ def test_escape_on_the_button_that_opened_the_send_panel_shuts_it() -> None:
 
 def test_the_send_panel_asks_for_what_the_chosen_mail_provider_needs() -> None:
     out = _run("providerNotes")
-    missing = "Set up Email under Integrations first"
+    missing = "Set up the mail service first"
     assert out["mailgun"] == ""
     assert out["sesEmpty"] == missing
     assert out["sesNoFrom"] == missing
@@ -145,10 +123,10 @@ def test_the_send_panel_waits_for_a_save_of_every_field_of_the_chosen_provider()
 
 def test_the_send_panel_names_what_is_missing_as_the_server_does() -> None:
     out = _run("setupNotes")
-    mail = "set up Email under Integrations"
-    base = "set a Web address under General & Schedule"
-    assert out["noMail"] == "Set up Email under Integrations first"
-    assert out["nothing"] == f"Set up Email under Integrations and {base} first"
+    mail = "set up the mail service"
+    base = "set a Web address under Connections"
+    assert out["noMail"] == "Set up the mail service first"
+    assert out["nothing"] == f"Set up the mail service and {base} first"
     assert (
         out["mailAndFtp"]
         == f"{mail[0].upper()}{mail[1:]} and make the Web address start with http:// or https:// first"
@@ -167,7 +145,7 @@ def test_the_note_is_read_again_after_a_save_and_when_focus_or_a_pointer_returns
 
 def test_a_refused_send_says_the_missing_setting_once_where_the_note_stood() -> None:
     out = _run("refusedOnce")
-    words = "Set a Web address under General & Schedule first"
+    words = "Set a Web address under Connections first"
     assert out["before"] == words
     assert out["note"] == words
     assert out["status"] == ""

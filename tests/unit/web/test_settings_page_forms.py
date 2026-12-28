@@ -115,13 +115,6 @@ def test_the_newsletter_message_is_announced(settings_html):
     assert tag and 'role="status"' in tag[0]
 
 
-def test_integrations_list_row_carries_no_fixed_count(settings_html):
-    rail = _parse(settings_html).rail
-
-    assert "integrations" in rail
-    assert [c for c in rail["integrations"] if "stx-badge" in c] == []
-
-
 def _models_shown(app_factory, authed_client, conn) -> dict[str, str]:
     """The model the AI card holds for each setting, as the page is served."""
     app = app_factory(settings_router, conn=conn, state_extras={"templates": _TEMPLATES})

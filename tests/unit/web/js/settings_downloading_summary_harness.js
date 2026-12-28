@@ -37,19 +37,16 @@ const VERDICTS = {
   all_off: read('stop', [dark], { indexers: [indexer(1, 'off', { enabled: false })] }),
 };
 
-function page(answer, answered) {
+// *about* is what the answer above downloading on Overview's card is about (setup/overview.js);
+// *disks* stands in for settings/disks.js.
+function page(answer, about, disks) {
   const doc = makeDocument();
   doc.body.appendChild(build(doc, ['div', {},
     ['a', { class: 'stx-link', 'data-sec': 'downloading' }, ['span', { class: 'stx-link__sub' }, 'Indexers and NZBGet'],
-      ['svg', { class: 'stx-link__chev' }]],
-    ['a', { 'data-ov-downloading': '', hidden: '' }, ['span', { class: 'ov-alert__i' }], ['span', { 'data-title': '' }],
-      ['span', { 'data-sub': '' }]],
-    ['div', { 'data-ov-setup': '' }, ['span', { class: 'conn-dot' }]]]));
+      ['svg', { class: 'stx-link__chev' }]]]));
   doc.dispatchEvent = (e) => (doc.listeners[e.type] || []).forEach((fn) => fn(e));
-  /* The answer over Overview's rows: its dot says whether something is already told there. */
-  if (answered !== undefined) doc.querySelector('.conn-dot').className = 'conn-dot ' + answered;
-  else doc.querySelector('[data-ov-setup]').remove();
   const gets = [];
+  let told = [], row = null, answered = about || {};
   const ctx = {
     document: doc, console, Promise, URL,
     CustomEvent: class { constructor(type) { this.type = type; } },
@@ -58,22 +55,20 @@ function page(answer, answered) {
     MM: {
       you: { shown: () => true },
       api: { get: (url) => { gets.push(url); const got = answer(); return got ? Promise.resolve(got) : Promise.reject({ status: 500 }); } },
-      settings: {},
+      settings: {
+        disks,
+        overview: { answered: () => answered, say: (source, items) => { told = items; }, running: (name, state) => { row = state; } },
+      },
     },
   };
   ctx.window = ctx;
   vm.createContext(ctx);
   ['core/dom.js', 'settings/views.js', 'settings/downloading/words.js', 'settings/downloading/core.js',
     'settings/downloading/summary.js'].forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));
-  const row = doc.querySelector('[data-ov-downloading]');
-  row.hidden = true;
   return {
     gets,
     ctx,
-    dot: (tone) => { doc.querySelector('.conn-dot').className = 'conn-dot ' + tone; },
-    reopen: () => row.removeAttribute('data-placed'),
-    // Whether the line still takes its room, and whether it is seen.
-    kept: () => [row.hidden, row.style.visibility || ''],
+    row: () => row,
     card: (p, data) => ctx.MM.settings.downloadingWords.problem(p, data).lead[0],
     open: async (view) => { doc.dispatchEvent({ type: 'mm:you-shown', detail: { group: 'settings', view } }); await settle(); },
     entry: () => {
@@ -81,9 +76,7 @@ function page(answer, answered) {
       const badge = doc.querySelector('.stx-badge');
       return [sub.textContent, sub.classList.contains('is-bad'), badge ? badge.textContent : null];
     },
-    line: () => (row.hidden ? null
-      : [row.querySelector('[data-title]').textContent, row.querySelector('[data-sub]').textContent,
-        row.querySelector('.ov-alert__i').className.split(' ').pop()]),
+    line: () => (told.length ? [told[0].title, told[0].text, told[0].tone, !!told[0].bad] : null),
   };
 }
 
@@ -99,7 +92,7 @@ const scenarios = {
   },
 
   // Where nothing can be downloaded, whatever the words: [the card's colour, whether the entry is
-  // drawn as stopped, the line's mark].
+  // drawn as stopped, whether Overview's item is].
   async nothingDownloads() {
     const dead = (code, level, kinds) => problem(code, level, 'folder', { at: 'file', kinds });
     const cases = {
@@ -111,7 +104,7 @@ const scenarios = {
     for (const [name, data] of Object.entries(cases)) {
       const p = page(() => data);
       await p.open('settings');
-      out[name] = [p.card(data.problems[0], data), p.entry()[1], p.line()[2]];
+      out[name] = [p.card(data.problems[0], data), p.entry()[1], p.line()[3]];
     }
     return out;
   },
@@ -122,20 +115,34 @@ const scenarios = {
     const flaky = problem('nzbget_renames', 'warn', 'nzbget');
     const out = {};
     for (const [name, problems] of [['alone', [may]], ['beside', [may, flaky]]]) {
-      const p = page(() => read('care', problems), 'ok');
+      const p = page(() => read('care', problems));
       await p.open('settings/overview');
       out[name] = p.line() && p.line()[1];
     }
     return out;
   },
 
-  // Overview's line under the answer over its rows.
+  // What the answer above already says is not said a second time.
   async besideTheAnswer() {
+    const cases = { same: [read('stop', [down]), { abouts: ['nzbget'] }], other: [VERDICTS.refused, { abouts: ['nzbget'] }],
+      missing: [VERDICTS.setting_up, { abouts: ['missing'] }], unfinished: [VERDICTS.setting_up, { unfinished: true }],
+      ready: [VERDICTS.stopped, {}] };
     const out = {};
-    for (const [name, answered] of [['saysAFault', 'off'], ['warns', 'warn'], ['ready', 'ok'], ['looking', '']]) {
-      const p = page(() => VERDICTS.stopped, answered);
+    for (const [name, [data, about]] of Object.entries(cases)) {
+      const p = page(() => data, about);
       await p.open('settings/overview');
       out[name] = !!p.line();
+    }
+    return out;
+  },
+
+  // The row of what runs.
+  async runs() {
+    const out = {};
+    for (const name of ['ready', 'stopped', 'setting_up']) {
+      const p = page(() => VERDICTS[name]);
+      await p.open('settings/overview');
+      out[name] = [p.row().sub, p.row().tone || null, !!p.row().setUp];
     }
     return out;
   },
@@ -153,25 +160,33 @@ const scenarios = {
     return out;
   },
 
+  // A full disk that mediaman can make room on by itself, and one it cannot.
+  async roomMade() {
+    const libraries = [{ kind: 'movie', folder: '/media/films', state: 'ok', full: true }];
+    const out = {};
+    for (const [name, trouble] of [['makesRoom', null], ['cannot', { title: 'The Films disk is full' }]]) {
+      const disks = { data: () => ({}), of: () => ({}), trouble: () => trouble };
+      const p = page(() => read('ready', [], { libraries }), {}, disks);
+      await p.open('settings');
+      out[name] = p.entry()[0];
+    }
+    return out;
+  },
+
+  // A full disk the disks card has no row for.
+  async unknownDisk() {
+    const libraries = [{ kind: 'movie', folder: '/media/films', state: 'ok', full: true }];
+    const p = page(() => read('ready', [], { libraries }), {}, { data: () => ({}), of: () => null, trouble: () => null });
+    await p.open('settings/overview');
+    return { entry: p.entry()[0], line: p.line() };
+  },
+
   // A library that is away may show the disk under its empty mount point as full.
   async awayOnAFullDisk() {
     const libraries = [{ kind: 'movie', folder: '/media/films', state: 'folder_missing', full: true }];
     const p = page(() => read('ready', [], { libraries }));
     await p.open('settings');
     return p.entry();
-  },
-
-  // Overview's line beside a full disk.
-  async fullDiskLine() {
-    const libraries = [{ kind: 'movie', folder: '/media/films', state: 'ok', full: true }];
-    const out = {};
-    for (const [name, data] of [['warned', read('care', [renames], { libraries })],
-      ['stopped', read('stop', [down], { libraries })]]) {
-      const p = page(() => data, 'ok');
-      await p.open('settings/overview');
-      out[name] = p.line()[1];
-    }
-    return out;
   },
 
   // When it reads: as the list or Overview is shown, once from another section, never for
@@ -188,64 +203,30 @@ const scenarios = {
 
   // What came with the page, before any read has answered.
   async sent() {
-    const p = page(() => null, 'ok');
+    const p = page(() => null);
     p.ctx.MM.settings.downloading.known = VERDICTS.stopped;
     p.ctx.MM.settings.downloadingSummary.paint();
     return { gets: p.gets, entry: p.entry(), line: p.line() };
   },
 
-  // The line as it is first decided, and as what is read afterwards changes it.
-  async decided() {
-    const p = page(() => null, 'checking');
-    const D = p.ctx.MM.settings.downloading;
-    const paint = () => p.ctx.MM.settings.downloadingSummary.paint();
-    D.known = { ...VERDICTS.running_out, checking: true };
-    paint();
-    const first = p.line();
-    p.dot('warn');
-    D.data = VERDICTS.stopped;
-    paint();
-    const faulted = p.line();
-    const q = page(() => null, 'checking');
-    const E = q.ctx.MM.settings.downloading;
-    E.known = { ...VERDICTS.ready, checking: true };
-    q.ctx.MM.settings.downloadingSummary.paint();
-    q.dot('ok');
-    E.data = VERDICTS.running_out;
-    q.ctx.MM.settings.downloadingSummary.paint();
-    const late = q.line();
-    q.reopen();
-    q.ctx.MM.settings.downloadingSummary.paint();
-    return { first, faulted, late, again: q.line() };
-  },
-
-  // A line on show while NZBGet is asked, once the answer over the rows says nothing could be read.
+  // While NZBGet is asked, and once the answer above says nothing could be read.
   async lost() {
-    const p = page(() => null, 'checking');
-    p.ctx.MM.settings.downloading.known = { ...VERDICTS.running_out, checking: true };
-    p.ctx.MM.settings.downloadingSummary.paint();
-    const asking = p.line();
-    p.dot('warn lost');
-    p.ctx.MM.settings.downloadingSummary.paint();
-    return { asking, lost: p.line() };
+    const said = [];
+    for (const about of [{}, { lost: true }]) {
+      const p = page(() => null, about);
+      p.ctx.MM.settings.downloading.known = { ...VERDICTS.running_out, checking: true };
+      p.ctx.MM.settings.downloadingSummary.paint();
+      said.push(p.line());
+    }
+    return { asking: said[0], lost: said[1] };
   },
 
-  // What NZBGet was last heard to fail at, and a warning of it that has passed since.
+  // What NZBGet was last heard to fail at is not said until it answers.
   async remembered() {
-    const p = page(() => null, 'checking');
-    const D = p.ctx.MM.settings.downloading;
-    D.known = read('stop', [down], { nzbget: client('nzbget_down'), checking: true });
+    const p = page(() => null);
+    p.ctx.MM.settings.downloading.known = read('stop', [down], { nzbget: client('nzbget_down'), checking: true });
     p.ctx.MM.settings.downloadingSummary.paint();
-    const stale = { entry: p.entry(), line: p.line() };
-    const q = page(() => null, 'checking');
-    const E = q.ctx.MM.settings.downloading;
-    E.known = read('care', [renames], { checking: true });
-    q.ctx.MM.settings.downloadingSummary.paint();
-    const warned = q.line();
-    q.dot('ok');
-    E.data = read('ready', []);
-    q.ctx.MM.settings.downloadingSummary.paint();
-    return { stale, warned, kept: q.kept() };
+    return { entry: p.entry(), line: p.line() };
   },
 
   // What is said where TMDB alone is missing, the same to a home that never asked for a title.
