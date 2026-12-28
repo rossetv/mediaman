@@ -19,7 +19,7 @@ def test_the_notification_settings_link_opens_its_own_view() -> None:
     out = _run("notificationsLink")
     assert (out["at"], out["title"], out["upHidden"]) == (
         "/profile/notifications",
-        "Notification settings",
+        "Your emails",
         False,
     )
 
@@ -190,8 +190,8 @@ def test_a_guard_is_told_where_the_step_it_asks_about_goes() -> None:
 
 def test_the_old_email_address_is_rewritten_to_notification_settings_in_place() -> None:
     assert _run("oldEmail") == {
-        "/profile/email": ["/profile/notifications", "Notification settings", 2],
-        "/?you=profile/email": ["/profile/notifications", "Notification settings", 2],
+        "/profile/email": ["/profile/notifications", "Your emails", 2],
+        "/?you=profile/email": ["/profile/notifications", "Your emails", 2],
     }
 
 
@@ -602,3 +602,9 @@ def test_an_open_menu_takes_escape_before_the_pane_goes_a_step() -> None:
     out = _run("escapeTaken")
     assert out["kept"] == ["/downloads", True]
     assert out["gone"] == ["/", False]
+
+
+def test_the_browser_s_back_after_a_filter_tells_activity_to_list_again() -> None:
+    out = _run("filterThenBack")
+
+    assert out == {"told": ["shown activity history"], "filter": "", "title": "Activity"}

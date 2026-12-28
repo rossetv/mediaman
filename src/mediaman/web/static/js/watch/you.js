@@ -73,6 +73,9 @@
     ['downloads/library-tv', 'TV', 'downloads'],
     ['downloads/library-anime', 'Anime', 'downloads'],
     ['settings/libraries', 'Libraries', 'libraries'],
+    ['settings/libraries/choose', 'Choose a title', 'libraries'],
+    ['settings/libraries/paths', 'Finished downloads', 'libraries'],
+    [/^settings\/libraries\/not-taken$/, 'Copies not taken', 'libraries'],
     [LIBRARIES_VIEW, 'Libraries', 'libraries'],
     ['settings/users', 'People', 'people'],
     [/^settings\/users\/\d{1,18}$/, 'People', 'people'],
@@ -91,7 +94,7 @@
     ['profile/password', 'Password', 'profile', true],
     ['profile/plex', 'Plex account', 'profile', true],
     ['profile/devices', 'Devices & TVs', 'profile', true],
-    ['profile/notifications', 'Notification settings', 'profile', true],
+    ['profile/notifications', 'Your emails', 'profile', true],
     ['profile/audio', 'Audio language', 'profile', true],
     ['profile/subtitles', 'Subtitles', 'profile', true],
     ['profile/subtitles/language', 'Subtitle language', 'profile', true],
@@ -879,17 +882,24 @@
     else if (path !== HOME) step(backTo());
   }
 
+  /* The layer's value is the place; Activity's has its filters too, or a step that changes only
+     those would tell no page. */
+  function placeIn(v) { return v.split('?')[0]; }
+
   address.layer({
     name: 'you',
     depth: 45,
     params: ['you', 'h'],
-    heading: function (p) { return titleOf(p); },
+    heading: function (v) { return titleOf(placeIn(v)); },
     under: true,
     read: function (here) {
       var p = here.params.get('you');
-      return p === null ? null : clean(p);
+      if (p === null) return null;
+      p = clean(p);
+      return p === 'history' ? p + '?' + (here.params.get('h') || '') : p;
     },
-    open: function (p, how) {
+    open: function (v, how) {
+      var p = placeIn(v);
       if (p === TASTE) {
         // An old link or a step back to it: the pane stays as it was, and the check-in opens.
         setTimeout(function () {
@@ -905,7 +915,7 @@
       show(p, how);
     },
     close: function () { hide(); },
-    leave: function (to) { return ask(to); }
+    leave: function (to) { return ask(to === null ? null : placeIn(to)); }
   });
 
   root.addEventListener('pointerdown', function (e) { pressedIn = panel.contains(e.target); });

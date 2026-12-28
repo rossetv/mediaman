@@ -38,7 +38,7 @@ const FRAGMENTS = {
       ['div', { id: 'inner', class: 'scroller' }, ['p', { id: 'deep' }]]]),
     view('profile/password', 'Password', [['input', { id: 'email' }], ['a', { id: 'out', href: '/help' }],
       ['form', { id: 'loose', method: 'post' }], ['form', { id: 'logout', method: 'post', action: '/api/auth/logout' }], ['div', { class: 'yo-foot' }]]),
-    view('profile/notifications', 'Notification settings', [['input', { id: 'weekly' }]]),
+    view('profile/notifications', 'Your emails', [['input', { id: 'weekly' }]]),
     view('profile/subtitles', 'Subtitles', [['button', { id: 'to-sublang', 'data-you-go': 'profile/subtitles/language' }]]),
     view('profile/subtitles/language', 'Subtitle language', [['button', { id: 'lang' }]])], PASSWORD_CSS),
   '/pane/activity': pane('activity', '/static/js/reauth.js?v=1 /static/js/history.js?v=1', [view('history', 'Activity', [])]),
@@ -250,6 +250,17 @@ async function dirtyEmail(opts) {
 }
 
 const scenarios = {
+  // A filter in Activity is an entry of its own: the browser's Back from it tells the page again.
+  async filterThenBack() {
+    const p = open('/?you=history');
+    await p.settle();
+    p.ctx.MM.history.address.write({ q: 'dune' }, 'push');
+    await p.settle();
+    const told = p.told.length;
+    await p.step(-1);
+    return { told: p.told.slice(told), filter: p.ctx.MM.history.address.read().toString(), title: p.title() };
+  },
+
   // A link to the pane's address, as a reload or a shared link: Back closes it and stays on Watch.
   async deepLinkBack() {
     const p = open('/?you=profile');
@@ -624,7 +635,7 @@ const scenarios = {
     return { at: p.at(), title: p.title(), upHidden: p.upHidden() };
   },
 
-  // The old Email address shows Notification settings, and the address says so.
+  // The old Email address shows Your emails, and the address says so.
   async oldEmail() {
     const out = {};
     for (const u of ['/profile/email', '/?you=profile/email']) {
