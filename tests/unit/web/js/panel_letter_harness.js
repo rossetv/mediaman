@@ -1,15 +1,15 @@
 // Runs panel/letter.js against a made-up document, style sheet and shadow root.
-// Usage: node panel_letter_harness.js draw <json: {viewport, room}>
+// Usage: node panel_letter_harness.js draw <json: {viewport, room, button}>
 'use strict';
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const { makeDocument, build } = require('./fake_dom.js');
 
-const { viewport, room } = JSON.parse(process.argv[3]);
+const { viewport, room, button } = JSON.parse(process.argv[3]);
 const doc = makeDocument();
 const mail = makeDocument();
-mail.body.appendChild(build(mail, ['table', {}, 'Monsoon Hotel']));
+mail.body.appendChild(build(mail, ['table', {}, ['a', { href: 'https://example.com/keep' }, 'Monsoon Hotel']]));
 mail.body.appendChild(build(mail, ['style', {}, 'b{}']));
 mail.body.setAttribute('class', 'pg');
 mail.body.setAttribute('style', 'margin:0');
@@ -28,7 +28,7 @@ const ctx = { window, document: doc, Array, Math, String };
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(path.resolve(__dirname, '../../../../src/mediaman/web/static/js/panel/letter.js'), 'utf8'), ctx);
 
-const box = doc.body.appendChild(build(doc, ['div', {}]));
+const box = doc.body.appendChild(build(doc, [button ? 'button' : 'div', {}]));
 box.clientWidth = room;
 const host = box.appendChild(build(doc, ['span', {}]));
 host.attachShadow = () => {
@@ -45,6 +45,7 @@ console.log(JSON.stringify({
   text: root.textContent,
   body: [drawn.className, drawn.getAttribute('style')],
   inert: host.inert,
+  links: drawn.querySelectorAll('a[href]').length,
   zoom: host.style.zoom,
   width: host.style.width,
 }));

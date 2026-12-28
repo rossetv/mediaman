@@ -2,7 +2,9 @@
    possible, so it goes in a shadow root, which keeps its rules to itself, with its <style> blocks
    adopted as a sheet, as the page's security header lets no <style> element in.
 
-   draw(host, html)   host: an element of the page; html: the mail document
+   draw(host, html)   host: an element of the page; html: the mail document. In a button the
+                      mail is a picture of itself, and inert; anywhere else it can be read, its
+                      links without an address so that a press goes nowhere.
    fit(host)          the mail's own width scaled down into the box that holds host */
 (function () {
   'use strict';
@@ -31,10 +33,14 @@
     });
     var sheet = new window.CSSStyleSheet();
     sheet.replaceSync(':host{all:initial;display:block}\n' + css);
+    var picture = !!host.closest('button');
+    if (!picture) {
+      Array.prototype.forEach.call(body.querySelectorAll('a[href]'), function (a) { a.removeAttribute('href'); });
+    }
     var root = host.shadowRoot || host.attachShadow({ mode: 'open' });
     root.adoptedStyleSheets = [sheet];
     root.replaceChildren(body);
-    host.inert = true;
+    host.inert = picture;
     fit(host);
     if (window.ResizeObserver && !host.mmWatched) {
       host.mmWatched = new window.ResizeObserver(function () { fit(host); });
