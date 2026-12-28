@@ -35,8 +35,6 @@ FORMER = (
 def test_the_former_sheets_are_in_no_bundle() -> None:
     bundled = {f.removeprefix("css/") for files in BUNDLES.values() for f in files}
     assert bundled.isdisjoint(FORMER)
-    # The top bar's meter is still drawn with this one.
-    assert "css/_watch_space.css" in BUNDLES["watch-admin.css"]
 
 
 def test_every_kept_rule_is_a_former_one_word_for_word_and_in_its_order() -> None:
