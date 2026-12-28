@@ -199,8 +199,8 @@ def _downloads(conn: sqlite3.Connection, world: World, *, held: bool) -> None:
             for_title=HELD,
             action="eviction_limit",
         )
-        with world.at(at):
-            run._count_evicted(conn, lib.MOVIES_DISK, lib.DAILY_LIMIT_GB * GB, world.now())
+        # Of the app's own today: 03:10 here may be the day before in its zone.
+        run._count_evicted(conn, lib.MOVIES_DISK, lib.DAILY_LIMIT_GB * GB, world.now())
     states._download(world.engine, RUNNING, 24, 0.46, INDEXERS[1])
     states._download(world.engine, QUEUED, 11, 0, INDEXERS[0])
     # A title that is here is told only of an ask made before it came.

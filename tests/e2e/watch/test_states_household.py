@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from tests.e2e.watch import library as lib
 from tests.e2e.watch import states_household
 from tests.e2e.watch.app import WatchApp
 
@@ -64,6 +65,17 @@ def test_household_has_the_whole_home(watch_app: WatchApp) -> None:
     events = _get(watch_app, "/api/history")["items"]
     assert {e["actor"] for e in events if e["action"] == "play"} == {"amy", "bob", "leo"}
     assert {"sec:passkey.added", "evicted", "snoozed"} <= {e["action"] for e in events}
+
+
+def test_household_says_which_limit_lets_the_held_download_start(watch_app: WatchApp) -> None:
+    watch_app.state("household")
+
+    status, body = watch_app.post("/api/dashboard/would-go", {"values": {}}, who="amy")
+
+    assert status == 200, body
+    [held] = json.loads(body)["held"]
+    assert held["title"] == states_household.HELD
+    assert held["limit_gb"] > lib.DAILY_LIMIT_GB
 
 
 def test_household_downloads_each_have_a_poster(watch_app: WatchApp) -> None:

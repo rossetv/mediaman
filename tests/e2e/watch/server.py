@@ -15,7 +15,8 @@ Seams, all in this process and none in the app:
   Plex, so Settings' check of it and its list of libraries stay on this machine.
 - disks: ``domain.eviction.disks._read`` answers each library folder's total and free bytes
   from the state, so /media/movies and /media/tv need not exist; and as nothing is ever
-  removed, a title's path is checked against the delete folders by name alone.
+  removed, a title's path is checked against the delete folders by name alone, and what would
+  go counts each title for its recorded size.
 - downloads: the app runs with the engine on. The real one is never started:
   ``tests.helpers.fake_engine.FakeEngine``, filled by the state, is published in its place.
 - setup: in the ``fresh`` states there is no account, and the setup code is fixed
@@ -316,7 +317,7 @@ def _install_key_checks() -> None:
 
 def _install_disks() -> None:
     from mediaman.domain.engine.library import presence
-    from mediaman.domain.eviction import disks, line
+    from mediaman.domain.eviction import disks, line, preview
 
     devices: dict[str, int] = {}
 
@@ -333,6 +334,7 @@ def _install_disks() -> None:
         return any(path.startswith(root.rstrip("/") + "/") for root in roots)
 
     disks._read = read
+    preview._Disk.as_recorded = lambda _disk, _title: True  # type: ignore[method-assign]
     states_admin.stand_in_folders(cast(states.World, _AdminView()))
     line.path_within_delete_roots = within  # type: ignore[attr-defined,assignment]
 
