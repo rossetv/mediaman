@@ -446,6 +446,18 @@
       { value: 'no', label: 'Remove', icon: 'i-trash', danger: true, changes: true },
     ], null, function (what) {
       if (what === 'new') return askKey(p, false);
+      removeKey(p);
+    });
+  }
+
+  function removeKey(p) {
+    MM.parts.confirm({
+      title: 'Remove the ' + NAMES[p] + ' API key?',
+      text: 'New AI picks and AI search stop for everybody until a key is saved again.',
+      ok: 'Remove',
+      danger: true,
+    }).then(function (yes) {
+      if (!yes) return;
       var changes = {};
       changes[p + '_api_key'] = '__CLEAR__';
       MM.save.put(changes, { said: 'Key removed', undo: false }).then(refresh);

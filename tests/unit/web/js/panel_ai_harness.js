@@ -134,10 +134,11 @@ const scenarios = {
     return costs(w);
   },
 
-  async key(a) {
+  async key({ yes = true, ...a }) {
     const w = await page(a);
+    w.answerYes = yes;
     await w.pick(w.$('pai-key'), 'no');
-    return { puts: w.puts(), said: w.said, keysay: text(w, 'pai-keysay'), note: note(w) };
+    return { asked: w.asked, puts: w.puts(), said: w.said, keysay: text(w, 'pai-keysay'), note: note(w) };
   },
 
   async typing(a) {

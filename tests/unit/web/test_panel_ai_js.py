@@ -177,10 +177,18 @@ def test_the_estimate_follows_the_settings_and_the_people() -> None:
 def test_removing_the_key_sends_the_clearing_mark_and_asks_for_a_new_one() -> None:
     out = _run("key", stored=KEYS)
 
+    [question] = out["asked"]
+    assert question["danger"] is True and "for everybody" in question["text"]
     assert out["puts"] == [{"openai_api_key": "__CLEAR__"}]
     assert out["said"] == ["Key removed"]
     assert out["keysay"] == "None"
     assert out["note"].startswith("AI is waiting for a key|Add an OpenAI key")
+
+
+def test_a_key_stays_where_the_question_about_removing_it_is_turned_down() -> None:
+    out = _run("key", stored=KEYS, yes=False)
+
+    assert (out["puts"], out["keysay"]) == ([], "Saved")
 
 
 @pytest.mark.parametrize(
