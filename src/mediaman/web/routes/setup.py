@@ -336,6 +336,4 @@ def setup_plex_page(request: Request) -> Response:
     if isinstance(resolved, RedirectResponse):
         return resolved
     finished = read_progress(conn)["finished"]
-    return RedirectResponse(
-        "/settings/setup/plex" if finished else "/setup#plex", status_code=302
-    )
+    return RedirectResponse("/settings/setup/plex" if finished else "/setup#plex", status_code=302)
