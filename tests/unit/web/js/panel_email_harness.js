@@ -93,6 +93,17 @@ const scenarios = {
     };
   },
 
+  // The first read of the settings fails, and the page is opened again.
+  async late(args) {
+    const how = { down: /api\/settings$/ };
+    const w = await page({ ...args, how, stored: { mailgun_api_key: null, mailgun_domain: null } });
+    const open = () => !w.$('intg-email').classList.contains('is-collapsed');
+    const before = open();
+    how.down = null;
+    await w.show();
+    return { before, after: open() };
+  },
+
   async people(args) {
     const how = { down: args.down ? /subscribers/ : null };
     const w = await page({ ...args, how });

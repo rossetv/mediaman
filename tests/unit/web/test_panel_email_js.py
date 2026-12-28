@@ -72,6 +72,12 @@ def test_the_head_says_when_the_next_one_goes_and_where_its_links_lead() -> None
     assert out["sub"].startswith("From mediaman@mg.example.com.")
 
 
+def test_the_sending_card_works_once_a_later_read_of_the_settings_succeeds() -> None:
+    out = _run("late")
+
+    assert (out["before"], out["after"]) == (False, True)
+
+
 def test_the_day_is_the_one_of_the_saved_timezone_and_several_days_are_named_short() -> None:
     # 10:00 UTC on Saturday is already Sunday 00:00 in Auckland
     out = _run(

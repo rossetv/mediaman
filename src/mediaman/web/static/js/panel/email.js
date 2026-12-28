@@ -540,7 +540,20 @@
       values = now;
       if (chosen === null) chosen = providerOf(values);
       fill();
+      if (!card) wireCard();
+    }, function () {
+      // The next time the page is shown reads again.
     });
+  }
+
+  function wireCard() {
+    card = MM.panel.services.card($('intg-email'), {
+      service: 'email',
+      typed: typed,
+      providers: { chosen: function () { return chosen; }, choose: choose },
+    });
+    // With no way to send yet, the card that sets one up starts open.
+    if (!isSet(providerOf(values), values)) card.open(true);
   }
 
   function build() {
@@ -556,15 +569,6 @@
       card.open(true);
       $('intg-email').scrollIntoView({ block: 'nearest' });
       MM.dom.q('.intg-fold', $('intg-email')).focus({ preventScroll: true });
-    });
-    read().then(function () {
-      card = MM.panel.services.card($('intg-email'), {
-        service: 'email',
-        typed: typed,
-        providers: { chosen: function () { return chosen; }, choose: choose },
-      });
-      // With no way to send yet, the card that sets one up starts open.
-      if (!isSet(providerOf(values), values)) card.open(true);
     });
   }
 
