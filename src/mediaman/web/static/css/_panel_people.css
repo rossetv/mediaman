@@ -1,0 +1,67 @@
+/* People: faces first, one calm row each; what can be changed for somebody is one step deeper. */
+
+/* The frame's body of a page is laid out for the old pages, which show it by a class of their own. */
+#you .you-view.setg-pg > .stx__body { opacity: 1; visibility: inherit; transform: none; transition: none; }
+
+#you .pp-top { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin: 6px 0 24px; }
+#you .pp-top .gl-btn { flex: none; }
+#you .setg-pg .pp-list { padding-block: 6px; }
+#you .setg-pg .pp-list .gl-row { min-height: 92px; gap: 20px; }
+#you .pp-list .gl-face { width: 64px; height: 64px; box-shadow: var(--shadow-card); }
+#you .setg-pg .pp-list .gl-row__t { font: 600 calc(18rem / 17)/1.3 var(--font-display); letter-spacing: -.012em; }
+#you .setg-pg .pp-list .gl-row__t small { font: 400 calc(14rem / 17)/1.4 var(--font-text); letter-spacing: 0; margin-top: 3px; }
+#you .pp-you { margin-left: 8px; font: 400 calc(14rem / 17)/1 var(--font-text); letter-spacing: 0; color: var(--soft); }
+#you .pp-new { animation: pp-in calc(var(--dur-slow) * 2) var(--ease-out); }
+@keyframes pp-in { from { opacity: 0; transform: translateY(8px); } }
+#you .stx__body[data-place^="people"] .gl-group > .setg-row:first-child { border-top: 0; }
+
+/* one person */
+#you .pp-head { display: flex; align-items: center; gap: 28px; margin: 6px 0 34px; }
+#you .pp-head > .gl-face { width: 124px; height: 124px; box-shadow: var(--shadow-card); }
+#you .pp-head .gl-lead { min-width: 0; }
+#you .pp-head .gl-lead h3 { font-size: calc(34rem / 17); }
+#you .pp-head .gl-lead p { overflow-wrap: anywhere; }
+#you .pp-head .gl-lead .pp-since { margin-top: 2px; }
+#you .pp-films { display: grid; grid-template-columns: repeat(5, 1fr); gap: 18px; margin: 0; padding: 0; list-style: none; }
+#you .pp-films li { min-width: 0; font-size: calc(14rem / 17); font-weight: 500; line-height: 1.35; }
+#you .pp-films .gl-poster { margin-bottom: 10px; }
+#you .pp-films b { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#you .pp-films small { display: block; font-size: calc(13rem / 17); font-weight: 400; color: var(--soft); }
+#you .pp-ask .gl-poster { width: 34px; border-radius: 6px; box-shadow: none; }
+#you .setg-pg .gl-title .gl-link { margin: -6px -8px; }
+#you .pp-out { display: flex; justify-content: center; margin-top: 34px; }
+
+/* adding one, and a password for now */
+html.has-you .gl-sheet .pp-who { display: flex; align-items: flex-end; gap: 18px; margin-top: 20px; }
+html.has-you .gl-sheet .pp-who .gl-face { width: 76px; height: 76px; }
+html.has-you .gl-sheet .pp-who label { flex: 1; }
+html.has-you .gl-sheet .pp-lbl { display: block; margin: 18px 0 8px; font-size: calc(13rem / 17); color: var(--soft); }
+html.has-you .gl-sheet .pp-who .pp-lbl { margin-top: 0; }
+html.has-you .gl-sheet .pp-lbl + .gl-field { margin-top: 0; }
+html.has-you .gl-sheet .pp-seg { position: relative; display: grid; grid-template-columns: 1fr 1fr; padding: 3px; border-radius: 13px; background: var(--fill); }
+html.has-you .gl-sheet .pp-seg label { position: relative; display: grid; place-items: center; height: 36px; border-radius: 10px; font-size: calc(15rem / 17); cursor: pointer; transition: background-color var(--dur) var(--ease-out); }
+html.has-you .gl-sheet .pp-seg input { position: absolute; opacity: 0; }
+html.has-you .gl-sheet .pp-seg label:has(:checked) { background: rgb(255 255 255 / .22); }
+html.has-you .gl-sheet .pp-seg label:has(:focus-visible) { outline: 2px solid var(--g-focus); }
+html.has-you .gl-sheet .pp-fine { margin-top: 10px; font-size: calc(13rem / 17); }
+html.has-you .gl-sheet .st-said { margin-top: 0; }
+html.has-you .gl-sheet .st-said:not(:empty) { margin-top: 10px; }
+html.has-you .gl-sheet .pp-code { display: flex; align-items: center; gap: 10px; margin-top: 18px; padding: 14px 16px; border-radius: 14px; background: var(--fill); }
+html.has-you .gl-sheet .pp-code code { flex: 1; font: 500 calc(17rem / 17)/1.3 ui-monospace, Menlo, monospace; letter-spacing: .01em; user-select: all; overflow-wrap: anywhere; }
+
+@media (max-width: 699.98px) {
+  #you .pp-top { flex-direction: column; align-items: stretch; gap: 16px; margin: 2px 0 18px; }
+  #you .setg-pg .pp-list .gl-row { min-height: 80px; gap: 14px; }
+  #you .pp-list .gl-face { width: 52px; height: 52px; }
+  #you .setg-pg .pp-list .gl-row__t { font-size: calc(17rem / 17); }
+  #you .pp-head { gap: 18px; margin: 4px 0 28px; }
+  #you .pp-head > .gl-face { width: 92px; height: 92px; }
+  #you .pp-head .gl-lead h3 { font-size: calc(30rem / 17); }
+  #you .pp-films { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 126px; gap: 12px; margin: 0 calc(0px - var(--side)); padding: 0 var(--side) 6px; overflow: auto hidden; scroll-snap-type: x proximity; scroll-padding: 0 var(--side); scrollbar-width: none; }
+  #you .pp-films > li { scroll-snap-align: start; }
+  #you .pp-films::-webkit-scrollbar { display: none; }
+  html.has-you .gl-sheet .pp-seg label { height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #you .pp-new { animation: none; }
+}
