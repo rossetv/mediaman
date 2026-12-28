@@ -328,14 +328,19 @@ _LARGE = "() => { document.documentElement.style.fontSize = '212.5%'; }"
 _WIDTHS = [390, 1280]
 _NAMES = ["Marrow Field", "Northern Bakery", "The Unposted", "Harrow Lane", "Low Tide", "Signal"]
 
-# The words of the titles' names that are split over lines, and the names cut short.
+# The words of the titles' names that are split over lines or cut short in their line, and the
+# names cut short.
 _SPLIT = """() => [...document.querySelectorAll('.fs-title .watch-card__title')].flatMap((name) => {
-  const text = name.firstChild, split = [];
-  for (const word of text.data.matchAll(/\\S+/g)) {
-    const range = document.createRange();
-    range.setStart(text, word.index);
-    range.setEnd(text, word.index + word[0].length);
-    if (range.getClientRects().length > 1) split.push(word[0]);
+  const split = [], texts = document.createTreeWalker(name, NodeFilter.SHOW_TEXT);
+  for (let text = texts.nextNode(); text; text = texts.nextNode()) {
+    for (const word of text.data.matchAll(/\\S+/g)) {
+      const range = document.createRange();
+      range.setStart(text, word.index);
+      range.setEnd(text, word.index + word[0].length);
+      const box = text.parentElement;
+      if (range.getClientRects().length > 1 || box.scrollWidth > box.clientWidth + 1 && box !== name)
+        split.push(word[0]);
+    }
   }
   return name.scrollHeight > name.clientHeight + 1 ? split.concat(name.textContent) : split;
 })"""
