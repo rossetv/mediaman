@@ -350,6 +350,7 @@ def test_a_title_shown_for_another_reason_says_it_under_its_own_label() -> None:
         "reason": "TrendingOne of the most watched titles on TMDB this week.",
         "ai": False,
         "icon": "#i-trend",
+        "given": "",
     }
 
 

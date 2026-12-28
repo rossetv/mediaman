@@ -1455,7 +1455,11 @@ const scenarios = {
     const h = load({ api: { 'tmdb-movie-11': { ...OUTSIDE, ref: 'tmdb-movie-11' } } });
     await h.rest('trending', 800);
     const box = h.pv().querySelector('.pv__reason');
-    return { reason: h.text('.pv__reason'), ai: !!box.querySelector('.ai-label'), icon: box.querySelector('.pv__label use').getAttribute('href') };
+    const said = { reason: h.text('.pv__reason'), ai: !!box.querySelector('.ai-label'), icon: box.querySelector('.pv__label use').getAttribute('href') };
+    h.pv().querySelector('[data-preview-more]').click();
+    h.doc.querySelector('.pv-menu [data-act="details"]').click();
+    // The title's page marks a reason it is given as the AI's.
+    return { ...said, given: h.origins[0].why };
   },
   /* A card the AI picked in a search: why, from the card, before the reply and after it, and on to its page. */
   async aiWhy() {
