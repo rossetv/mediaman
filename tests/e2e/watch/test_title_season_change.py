@@ -39,8 +39,12 @@ def test_a_link_to_a_season_lands_at_its_bar_unless_the_page_was_scrolled_meanwh
         page.wait_for_timeout(800)
         if scrolled:
             was = page.evaluate(_SCROLLED)
-            page.mouse.move(195, 500)
-            page.mouse.wheel(0, -300)
+            # Mobile WebKit takes no wheel; a key is as much the person's own scroll.
+            if browser.browser_type.name == "webkit":
+                page.keyboard.press("PageUp")
+            else:
+                page.mouse.move(195, 500)
+                page.mouse.wheel(0, -300)
             page.wait_for_function(f"was => ({_SCROLLED})() !== was", arg=was)
             page.wait_for_timeout(300)
         left = page.evaluate(_SCROLLED)
