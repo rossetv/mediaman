@@ -4946,6 +4946,38 @@ scenarios.onlyMatchComing = async () => {
   return { panel: panelOf(p).ref, saysNone: /No (title )?match/.test(p.results.textContent) };
 };
 
+// The best match is downloading, and the poll moves on while it is on screen.
+scenarios.bestMatchPercent = async () => {
+  const strip = (percent) => ({ items: [{ key: 'r::1', title: TM.title, kind: 'movie', state: 'downloading', percent, ref: TM.ref, href: '/#title=' + TM.ref, poster_url: '' }] });
+  let now = strip(42);
+  let hear = () => {};
+  const downloading = { last: () => now, subscribe(fn) { hear = fn; } };
+  const p = withAsking(await ready(VIEWER_WITH_TMDB, '', undefined, undefined, { downloading }));
+  const reads = [];
+  const asking = p.ctx.MMWatch.asking;
+  asking.dress = (b) => { b.appendChild(p.doc.createElement('span')).className = 'ttl-go__face'; };
+  asking.read = (d) => new Promise((resolve) => { reads.push((pct) => { d.stand = { mode: 'way', pct }; resolve(); }); });
+  await found(p, [], [TM]);
+  await p.answer('/api/watch/preview/tmdb-movie-9', { stand: { mode: 'way', pct: 42 }, now: { item: { state: 'downloading' } } });
+  const button = () => p.doc.querySelector('.results-top__actions').children[0];
+  const poll = async (percent) => { now = strip(percent); hear(); await settle(); };
+  button().focus();
+  await poll(42);
+  const out = { same: reads.length };
+  await poll(50);
+  await poll(60);
+  out.inFlight = reads.length;
+  reads[0](50);
+  await settle();
+  out.read = [button().textContent, p.doc.activeElement === button()];
+  await poll(60);
+  reads[1](60);
+  await settle();
+  await poll(60);
+  out.after = [reads.length, button().textContent, previewsOf(p).length];
+  return out;
+};
+
 const goes = (p) => panelOf(p).buttons[0][1];
 const playAt = (n) => ({ stand: { mode: 'play', text: 'Play', href: '/watch/play/' + n } });
 const previewCalls = (p) => p.calls.filter((c) => c.url.startsWith('/api/watch/preview/'));
