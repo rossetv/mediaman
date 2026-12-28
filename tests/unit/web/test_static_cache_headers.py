@@ -111,6 +111,8 @@ def get_page(conn, secret_key, authed_client):
         ("/?dl=1", True),
         ("/history?pane=1", True),
         ("/settings?pane=1", True),
+        ("/pane/disk", True),
+        ("/pane/downloads", True),
         ("/account?pane=1", True),
         ("/login", False),
         ("/keep/x", False),

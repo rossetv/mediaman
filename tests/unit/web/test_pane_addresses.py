@@ -407,8 +407,15 @@ def test_reading_any_pane_or_its_address_writes_nothing(admin, conn):
     assert _audit_rows(conn) == 0
 
 
-@pytest.mark.parametrize("path", ["/settings", "/settings?pane=1", "/settings?pane=1&x=1"])
-def test_a_viewer_asking_for_settings_is_still_sent_to_watch(viewer, path):
+def test_a_viewer_is_served_watch_at_the_settings_address(viewer):
+    resp = viewer.get("/settings")
+
+    assert resp.status_code == 200
+    assert _SHELL in resp.text
+
+
+@pytest.mark.parametrize("path", ["/settings?pane=1", "/settings?pane=1&x=1"])
+def test_a_viewer_asking_for_the_settings_fragment_is_sent_to_watch(viewer, path):
     resp = viewer.get(path)
 
     assert (resp.status_code, resp.headers["location"]) == (303, "/")

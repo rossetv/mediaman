@@ -151,7 +151,7 @@ _PATH_ORIGIN_RE = re.compile(
     r"(?P<path>/(?:show/(?:[a-z0-9-]{0,80}-)?(?:tmdb|rec|pick)?[0-9]{1,18}(?:/season-[0-9]{1,4})?"
     r"|movie/(?:[a-z0-9-]{0,80}-)?(?:tmdb|rec|pick)?[0-9]{1,18}"
     r"|all/[a-z_]{1,40}|genre/[a-z0-9-]{1,40}|person/[0-9]{1,18}(?:-[a-z0-9-]{0,80})?"
-    r"|search|downloads|storage(?:/(?:reclaimable|evicted|activity))?))"
+    r"|search|downloads|storage(?:/(?:reclaimable|evicted|films|tv|anime|other|activity))?))"
     r"(\?(?P<query>[^#]*))?"
 )
 _SEASON_RE = re.compile(r"(/season-|[?&]season=)[0-9]+$")
@@ -1537,6 +1537,7 @@ _SETTINGS_SECTIONS = frozenset(
         "tvs",
         "users",
         "connections",
+        "setup",
         "general",
         "integrations",
         "newsletter",
@@ -1547,12 +1548,19 @@ _SETTINGS_SECTIONS = frozenset(
 _ENGINE_SETTINGS_SECTIONS = frozenset(
     {"downloading", "indexers", "clients", "engine", "files", "profiles", "media"}
 )
-# The views below Libraries that have a path. One with a number in it stays a
-# query. "new", "doubts" and "turned" are gone: the script steps up to Libraries.
+# The views below Libraries that have a path and no number or name of their own.
+# "new", "doubts" and "turned" are gone: the script steps up to Libraries.
 _LIBRARIES_SUBS = frozenset({"new", "doubts", "turned", "choose", "paths", "not-taken"})
+# A library or a title among them, by its number or a draft's name, also below "not-taken".
+_LIBRARY_VIEW_RE = re.compile(
+    r"(not-taken/)?(library-[A-Za-z0-9_-]{1,64}|title-(movie|tv)-[0-9]{1,18})"
+)
 _DOWNLOADING_SUBS = frozenset(
     {"nzbget", "order", "indexer-new", "library-movie", "library-tv", "library-anime"}
 )
+_INDEXER_RE = re.compile(r"indexer-[0-9]{1,18}")
+# The other copies of a title, by the key its row in Downloads has.
+_COPIES_RE = re.compile(r"(movie|tv)-[1-9][0-9]{0,9}(:better)?")
 #: The rows of Overview that have an address of their own.
 _OVERVIEW_ROWS = frozenset(
     {"plex", "tmdb", "library", "nzbget", "indexer", "email", "address", "delete"}
@@ -1571,7 +1579,7 @@ _SETTINGS_CARDS = frozenset(
     }
 )
 _CONNECTIONS_CARDS = frozenset({"plex", "tmdb", "omdb"})
-_STORAGE_TABS = frozenset({"reclaimable", "evicted"})
+_STORAGE_TABS = frozenset({"reclaimable", "evicted", "films", "tv", "anime", "other"})
 _STORAGE_TABS_MOVED = {
     "scheduled": "/storage/reclaimable",
     "deleted": "/storage/evicted",
@@ -1607,6 +1615,8 @@ def season_at(request: Request, name: str, season: str) -> Response:
 
 @router.api_route("/profile", methods=["GET", "HEAD"], response_class=HTMLResponse)
 @router.api_route("/storage", methods=["GET", "HEAD"], response_class=HTMLResponse)
+@router.api_route("/tvs", methods=["GET", "HEAD"], response_class=HTMLResponse)
+@router.api_route("/tvs/pair", methods=["GET", "HEAD"], response_class=HTMLResponse)
 def pane_at(request: Request) -> Response:
     return _shell_at(request, True)
 
@@ -1660,11 +1670,29 @@ def engine_settings_shown() -> bool:
     return engine_mode() != "off"
 
 
+def _downloading_sub_valid(sub: str) -> bool:
+    return sub in _DOWNLOADING_SUBS or _INDEXER_RE.fullmatch(sub) is not None
+
+
+def _libraries_sub_valid(sub: str) -> bool:
+    return sub in _LIBRARIES_SUBS or _LIBRARY_VIEW_RE.fullmatch(sub) is not None
+
+
+def downloads_sub_valid(sub: str) -> bool:
+    """Whether /downloads/<sub> is a page of Downloads: there only while the engine is on."""
+    return engine_settings_shown() and _downloading_sub_valid(sub)
+
+
+def copies_key_valid(key: str) -> bool:
+    """Whether /downloads/copies/<key> is an address: there only while the engine is on."""
+    return engine_settings_shown() and _COPIES_RE.fullmatch(key) is not None
+
+
 def settings_section_valid(section: str, sub: str | None = None) -> bool:
-    """Whether /settings/<section>[/<sub>] is an address of Settings."""
+    """Whether /settings/<section>[/<sub>] is an address of Settings; *sub* may hold a slash."""
     if section in _ENGINE_SETTINGS_SECTIONS:
-        subs = {"downloading": _DOWNLOADING_SUBS, "files": _LIBRARIES_SUBS}
-        if sub is not None and sub not in subs.get(section, ()):
+        subs = {"downloading": _downloading_sub_valid, "files": _libraries_sub_valid}
+        if sub is not None and not (section in subs and subs[section](sub)):
             return False
         return engine_settings_shown()
     if section not in _SETTINGS_SECTIONS:
@@ -1672,11 +1700,15 @@ def settings_section_valid(section: str, sub: str | None = None) -> bool:
     if sub is None:
         return True
     if section == "libraries":
-        return sub in _LIBRARIES_SUBS and engine_settings_shown()
+        return _libraries_sub_valid(sub) and engine_settings_shown()
+    if section == "users":
+        return _KEY_RE.fullmatch(sub) is not None
     views = {
         "integrations": _SETTINGS_CARDS,
         "connections": _CONNECTIONS_CARDS,
         "overview": _OVERVIEW_ROWS,
+        "setup": _OVERVIEW_ROWS,
+        "email": {"letter"},
     }
     return sub in views.get(section, ())
 

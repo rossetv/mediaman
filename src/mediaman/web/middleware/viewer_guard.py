@@ -4,7 +4,7 @@ Every request with a valid session gets ``request.state.username`` and
 ``request.state.user_role`` here, read fresh from the database so a
 demotion applies on the very next request. A non-admin reaches only the
 routes on the viewer allowlist; any other page redirects to Watch
-and any other call answers 403 before the route runs.
+and any other call or pane answers 403 before the route runs.
 
 The allowlist is matched on HTTP method plus the matched route's path
 template, never on the raw path, so a lookalike such as ``/watchx`` or a
@@ -52,6 +52,8 @@ _VIEWER_ROUTES: frozenset[tuple[str, str]] = frozenset(
                 "/genre/{slug}",
                 "/person/{ref}",
                 "/all/{row}",
+                "/tvs",
+                "/tvs/pair",
             )
         ),
         ("GET", "/watch/show/{show_key}"),
@@ -164,6 +166,12 @@ _VIEWER_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/recommended/{recommendation_id}/download"),
         ("GET", "/api/poster/{rating_key}"),
         ("GET", "/api/img/tmdb/{size}/{name}"),
+        ("GET", "/settings"),
+        ("GET", "/pane/tiles"),
+        ("GET", "/pane/downloads"),
+        ("GET", "/pane/tvs"),
+        ("GET", "/pane/activity"),
+        ("GET", "/pane/profile"),
         ("GET", "/history"),
         ("GET", "/api/history"),
         ("GET", "/api/history/menu"),
@@ -337,6 +345,8 @@ class ViewerGuardMiddleware(AnswerFirstMiddleware):
         if role == "admin" or _viewer_may_reach(request.method, template):
             return None
 
-        if request.method in ("GET", "HEAD") and not (path == "/api" or path.startswith("/api/")):
+        # A pane and a call are answered as refused; only a page leads elsewhere.
+        fetched = path == "/api" or path.startswith(("/api/", "/pane/"))
+        if request.method in ("GET", "HEAD") and not fetched:
             return RedirectResponse(LANDING_PATH, status_code=303)
         return JSONResponse({"error": "forbidden"}, status_code=403)

@@ -29,7 +29,7 @@ from mediaman.domain.ai.options import OPTIONS as AI_OPTIONS
 from mediaman.domain.ai.options import option
 from mediaman.domain.ai.picks.personal import picks_people
 from mediaman.domain.ai.usage import month_usage
-from mediaman.domain.auth.middleware import resolve_admin_page_session
+from mediaman.domain.auth.middleware import resolve_admin_page_session, resolve_page_session
 from mediaman.domain.downloads import strip
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library.activity.last_active import active_people
@@ -112,12 +112,15 @@ def _timezones() -> list[str]:
 
 @router.get("/settings/{section}", response_class=HTMLResponse)
 @router.get("/settings/{section}/{sub}", response_class=HTMLResponse)
-def settings_section_page(request: Request, section: str, sub: str | None = None) -> Response:
+@router.get("/settings/{section}/{sub}/{rest}", response_class=HTMLResponse)
+def settings_section_page(
+    request: Request, section: str, sub: str | None = None, rest: str | None = None
+) -> Response:
     """The Watch page, open at a part of Settings."""
     resolved = resolve_admin_page_session(request)
     if isinstance(resolved, RedirectResponse):
         return resolved
-    if not settings_section_valid(section, sub):
+    if not settings_section_valid(section, sub if rest is None else f"{sub}/{rest}"):
         raise HTTPException(status_code=404)
     username, conn = resolved
     return watch_shell(request, username, conn)
@@ -125,7 +128,8 @@ def settings_section_page(request: Request, section: str, sub: str | None = None
 
 @router.get("/settings", response_class=HTMLResponse)
 def settings_page(request: Request) -> Response:
-    resolved = resolve_admin_page_session(request)
+    """The panel's first page for anybody signed in; with ``?pane=1``, an admin's Settings."""
+    resolved = resolve_page_session(request)
     if isinstance(resolved, RedirectResponse):
         return resolved
     username, conn = resolved
@@ -134,6 +138,9 @@ def settings_page(request: Request) -> Response:
         or request.headers.get("sec-fetch-mode") == "navigate"
     ):
         return watch_shell(request, username, conn)
+    refused = resolve_admin_page_session(request)
+    if isinstance(refused, RedirectResponse):
+        return refused
 
     # Skip every encrypted secret — the page only ever shows '****' for
     # them, so decrypting just to throw the plaintext away is wasted
