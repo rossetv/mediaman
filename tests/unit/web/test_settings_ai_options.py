@@ -78,6 +78,11 @@ def test_an_emptied_search_limit_goes_back_to_what_is_saved_a_zero_included() ->
     assert out == {"questions": "0", "everyone": "250"}
 
 
+def test_a_step_from_an_emptied_search_limit_counts_from_what_is_saved() -> None:
+    out = _run("emptiedStep", {"ai_questions_per_day": 0, "ai_everyone_per_day": 250})
+    assert out == {"questions": "1", "everyone": "249"}
+
+
 def test_the_buttons_step_to_the_end_of_the_range_and_reset_brings_the_default_back() -> None:
     out = _run("steps")
     assert out["first"] == {

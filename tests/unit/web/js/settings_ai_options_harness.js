@@ -95,6 +95,15 @@ const scenarios = {
     }
     return { questions: p.$('ai_questions_per_day').value, everyone: p.$('ai_everyone_per_day').value };
   },
+  // A step from an emptied search limit, by the button and by the key.
+  emptiedStep(spec) {
+    const p = load(spec);
+    p.type('ai_questions_per_day', '');
+    p.press('ai_questions_per_day', 1);
+    p.type('ai_everyone_per_day', '');
+    p.key('ai_everyone_per_day', 'ArrowDown');
+    return { questions: p.$('ai_questions_per_day').value, everyone: p.$('ai_everyone_per_day').value };
+  },
   keys(spec) {
     const p = load(spec);
     const out = {};

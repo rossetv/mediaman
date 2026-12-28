@@ -71,7 +71,7 @@
 
   function step(el, by) {
     var n = numberOf(el);
-    set(el, (n === null ? parseInt(el.getAttribute('data-default'), 10) : n) + by);
+    set(el, (n === null ? emptied(el) : n) + by);
   }
 
   /* The default a Reset offers; a number with no Reset goes back to what is saved. */
