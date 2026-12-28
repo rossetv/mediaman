@@ -19,6 +19,7 @@ import sys
 import threading
 import traceback
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -297,6 +298,8 @@ def _seed(data_dir: Path, secret_key: str) -> dict[str, str]:
             "INSERT INTO settings (key, value, encrypted, updated_at) VALUES (?, ?, 1, datetime('now'))",
             (key, encrypt_value(value, secret_key, conn=conn, aad=key.encode())),
         )
+    # Within the days that count as recently added, whatever day it is.
+    first_film = datetime.now(UTC) - timedelta(days=28)
     for i in range(MOVIES):
         conn.execute(
             "INSERT INTO media_items (id, title, media_type, plex_library_id, plex_rating_key,"
@@ -306,7 +309,7 @@ def _seed(data_dir: Path, secret_key: str) -> dict[str, str]:
                 _movie_key(i),
                 f"Film {i}",
                 _movie_key(i),
-                f"2026-11-{1 + i % 28:02d}T12:00:00+00:00",
+                (first_film + timedelta(days=i % 28)).isoformat(),
                 f"/media/films/Film {i}.mkv",
                 2000 + i % 25,
             ),
