@@ -375,6 +375,22 @@ const scenarios = {
     return { fits: await run('/media/newer'), nested: await run('/media/films/sub') };
   },
 
+  // A music library and one Plex no longer has, both with a path stored: what "Use …" sends.
+  async useWithStrays() {
+    const out = [];
+    for (const looked of [['1', '2', '3'], ['1', '2', '3', '6', '9']]) {
+      const p = await open('settings/libraries', { looked,
+        thresholds: { ...PATHS, 6: { path: '/media/music' }, 9: { path: '/media/gone' } } });
+      const button = p.top().querySelector('[data-accept]');
+      const label = button.textContent;
+      await p.press(button);
+      await settle();
+      const post = p.calls.filter((c) => c[0] === 'POST')[0];
+      out.push({ label, sent: post[2].libraries.map((l) => l.plex_library_id) });
+    }
+    return out;
+  },
+
   async full() {
     const read = async (more) => {
       const p = await open('settings/libraries', { full: true, ...more });

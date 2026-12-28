@@ -235,3 +235,10 @@ def test_a_discard_after_a_set_up_from_the_list_leaves_libraries_saving() -> Non
 
 def test_new_titles_go_to_the_stored_path_of_a_library_turned_on_where_they_can() -> None:
     assert _run("correctedThenTurnedOn") == {"fits": ["/media/newer"], "nested": ["/media/new"]}
+
+
+def test_only_a_library_plex_lists_is_set_up_from_its_stored_path() -> None:
+    # Library 4 is the only one not set up that Plex lists.
+    offered = {"label": "Use Library 4", "sent": ["4"]}
+
+    assert _run("useWithStrays") == [offered, offered]

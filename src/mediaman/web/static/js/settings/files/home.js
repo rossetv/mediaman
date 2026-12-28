@@ -47,7 +47,7 @@
     var plex = listed(id) || {};
     var kind = plex.guess_kind || plex.suggested_kind || 'tv';
     // The folder stored for its files counts before Plex's guess, where new titles can go there.
-    var own = looked().folderOf(id);
+    var own = listed(id) ? looked().folderOf(id) : '';
     var as = own ? F.folders.typed(own, rulesKind(kind)) : { error: true };
     if (as.error) return { kind: kind, path: plex.guess_path || null };
     var root = F.data.roots.filter(function (r) { return r.id === as.root; })[0];
