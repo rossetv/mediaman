@@ -1,7 +1,6 @@
 /* People: faces first, one calm row each; what can be changed for somebody is one step deeper. */
 
 /* The frame's body of a page is laid out for the old pages, which show it by a class of their own. */
-#you .you-view.setg-pg > .stx__body { opacity: 1; visibility: inherit; transform: none; transition: none; }
 
 #you .pp-top { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin: 6px 0 24px; }
 #you .pp-top .gl-btn { flex: none; }
@@ -44,7 +43,6 @@ html.has-you .gl-sheet .pp-seg input { position: absolute; opacity: 0; }
 html.has-you .gl-sheet .pp-seg label:has(:checked) { background: rgb(255 255 255 / .22); }
 html.has-you .gl-sheet .pp-seg label:has(:focus-visible) { outline: 2px solid var(--g-focus); }
 html.has-you .gl-sheet .pp-fine { margin-top: 10px; font-size: calc(13rem / 17); }
-html.has-you .gl-sheet .st-said { margin-top: 0; }
 html.has-you .gl-sheet .st-said:not(:empty) { margin-top: 10px; }
 html.has-you .gl-sheet .pp-code { display: flex; align-items: center; gap: 10px; margin-top: 18px; padding: 14px 16px; border-radius: 14px; background: var(--fill); }
 html.has-you .gl-sheet .pp-code code { flex: 1; font: 500 calc(17rem / 17)/1.3 ui-monospace, Menlo, monospace; letter-spacing: .01em; user-select: all; overflow-wrap: anywhere; }

@@ -1,7 +1,6 @@
 /* The panel's pages of indexers, their order, NZBGet and the folders, and their rows on Downloads. */
-/* The view scrolls in its own body, so it keeps no padding of its own. */
-#you [data-you-group="downloads"] .you-view:has([data-downloading]) { padding: 0; overflow: hidden; }
 #you .setg-pg [data-downloading] [hidden] { display: none !important; }
+#you .setg-pg [data-downloading] .yo-row__ico .logo { width: calc(18rem / 17); height: calc(18rem / 17); }
 #you .setg-pg [data-downloading] .yo-group > .setg-row:first-child { border-top: 0; }
 #you .setg-pg [data-downloading] .yo-group__head > .gl-link { margin: -6px -8px; }
 #you .setg-pg [data-downloading] .gl-fold > div > :is(.yo-group, .gl-group):first-child { margin-top: 12px; }
@@ -10,8 +9,6 @@
 #you .setg-pg [data-downloading] .yo-row__value { min-width: 0; max-width: 55%; text-align: right; overflow-wrap: anywhere; }
 #you .setg-pg [data-downloading] form > .gl-lead { margin-bottom: 20px; }
 #you .setg-pg [data-downloading] form > .gl-lead p { margin: 0; }
-#you .setg-pg [data-downloading] .gl-lead--act { display: flex; align-items: center; gap: 22px; margin-bottom: 28px; }
-#you .setg-pg [data-downloading] .gl-lead--act > :first-child { flex: 1; min-width: 0; }
 #you .setg-pg [data-downloading] .dl-acts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
 #you .setg-pg [data-downloading] .dl-acts a { text-decoration: none; }
 #you .setg-pg [data-downloading] .dl-fix { margin-top: 16px; }
@@ -44,8 +41,7 @@
   #you .setg-pg [data-downloading] #or .gl-row { cursor: pointer; }
   #you .setg-pg [data-downloading] .or-grip { width: 7px; height: 7px; margin: -4px 3px 0 0; border-width: 0 1.8px 1.8px 0; transform: rotate(45deg); }
   #you .setg-pg [data-downloading] .dl-fields { grid-template-columns: minmax(0, 1fr); }
-  #you .setg-pg [data-downloading] .gl-typed { justify-content: flex-start; width: 100%; }
-  #you .setg-pg [data-downloading] .gl-lead--act { flex-wrap: nowrap; gap: 14px; }
+  #you .setg-pg [data-downloading] .gl-typed { justify-content: flex-start; }
   #you .setg-pg [data-downloading] .setg-row .inp.dl-wide { width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) { #you .setg-pg [data-downloading] .or-place { transition: none; } }

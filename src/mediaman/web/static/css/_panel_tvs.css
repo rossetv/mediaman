@@ -1,6 +1,5 @@
 /* The panel's TVs page: the screens themselves, and the two steps of pairing one. */
 /* The kept sheet hides a body outside the old page's two panes. */
-#you .you-view.setg-pg > .stx__body { opacity: 1; visibility: inherit; transform: none; transition: none; }
 #you .tv-wall { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 26px 24px; margin: 8px 0 34px; }
 #you .tv-wall > :is(.gl-note, .st-note) { grid-column: 1 / -1; margin: 0; }
 #you .tv-one { display: flex; flex-direction: column; align-items: center; min-width: 0; text-align: center; }

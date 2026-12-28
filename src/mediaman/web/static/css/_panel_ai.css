@@ -1,6 +1,5 @@
 /* AI: this week's picks beside what they cost, then the settings; the rest behind More. */
 /* The old Settings page's rules hide a body until it slides in; this one is there with its view. */
-#you .setg-pg > .stx__body { opacity: 1; visibility: inherit; transform: none; transition: none; }
 #you .ai-now { display: grid; grid-template-columns: minmax(0, 1fr) 190px; gap: 44px; margin-bottom: 30px; }
 #you .ai-now p { margin: 0; color: var(--soft); font-size: calc(14rem / 17); line-height: 1.4; }
 #you .ai-now .ai-k { margin-bottom: 14px; font: 600 calc(17rem / 17)/1.3 var(--font-display); letter-spacing: -.01em; color: var(--t1); }
@@ -17,8 +16,6 @@
 #you .setg-pg .ai-reset { margin: -6px 0 -6px 6px; font-size: calc(13rem / 17); }
 #you .ai-model, #you .ai-key { display: flex; gap: 8px; }
 #you #pai-prov .ico, #you #pai-key .ico { font-size: calc(11rem / 17); opacity: .7; }
-#you .setg-pg .gl-unit { display: flex; align-items: center; gap: 10px; }
-#you .setg-pg .aio-unit { min-width: 52px; font-size: calc(14rem / 17); color: var(--soft); }
 #you .setg-pg .aio-row .aio-words { max-width: none; }
 #you .setg-pg #pai-wrong:not(:empty) + .ai-now { margin-top: 0; }
 

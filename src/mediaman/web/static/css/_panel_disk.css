@@ -3,7 +3,6 @@
 #you .space-c--tv { --c: var(--tv); }
 #you .space-c--anime { --c: var(--anime); }
 #you .space-c--other { --c: var(--other); }
-#you .you-view.setg-pg > .stx__body { opacity: 1; visibility: inherit; transform: none; transition: none; }
 
 /* ---- the figure and the bar ---- */
 #you .dk-fig { width: fit-content; max-width: 100%; margin: 0 0 20px; font-size: calc(18rem / 17); color: var(--t2); font-variant-numeric: tabular-nums; }

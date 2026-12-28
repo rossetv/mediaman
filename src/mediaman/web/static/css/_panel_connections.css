@@ -1,6 +1,5 @@
 /* Connections: the services that all of mediaman leans on. Finish setting up: the rows of what is
    left, each opening in place. */
-#you .you-view[data-view^="settings/connections"], #you .you-view[data-view^="settings/setup"] { padding: 0; overflow: hidden; }
 
 #you #cn .gl-lead { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 28px; }
 #you #cn .gl-lead > div { min-width: 0; }

@@ -1,7 +1,6 @@
 /* Email: the next letter, small, beside when and to whom it goes; the whole of it one page
    deeper; who gets it, and Send now's choice. */
 /* The frame's body of a page is laid out for the old pages, which show it by a class of their own. */
-#you .you-view.setg-pg > .stx__body { opacity: 1; visibility: inherit; transform: none; transition: none; }
 
 #you .em-now { display: grid; grid-template-columns: minmax(0, 1fr) 268px; gap: 36px; align-items: center; margin-bottom: 28px; }
 #you .em-now .em-now__k { margin: 0 0 6px; font-size: calc(14rem / 17); }

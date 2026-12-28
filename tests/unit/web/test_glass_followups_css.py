@@ -100,6 +100,8 @@ OWN_RINGS = {
     ("_panel_kept.css", "var(--t1)"),
     ("_play_on.css", "var(--accent)"),
     ("_setup_parts.css", "var(--danger-text)"),
+    # A refused field keeps its amber while it holds the focus.
+    ("_panel_parts.css", "var(--amber-text)"),
 }
 # How many visible rings each sheet draws in the glass's ring: one dropped to `none` is one lost.
 RINGS = {

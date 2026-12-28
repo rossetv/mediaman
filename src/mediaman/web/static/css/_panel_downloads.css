@@ -1,7 +1,6 @@
 /* The panel's Downloads page and a title's other copies: one row of posters with the opened title
    under it (downloads/list.js), and the copies in plain words (downloads/copies.js). */
 
-#you .you-view[data-view="downloads"], #you .you-view[data-view="downloads/copies/*"] { padding: 0; overflow: hidden; }
 /* A redraw holds the page still itself (list.js), so the browser must not as well. */
 #you .you-view[data-view="downloads"] .stx__body { overflow-anchor: none; }
 #you .dl-main { position: relative; display: flex; flex-direction: column; }
@@ -82,8 +81,6 @@
 
 /* ---- what stops it, what is folded, and nothing at all ---- */
 #you .dl-main .dl-stop { margin: 0 0 26px; padding: 14px 18px 14px 20px; }
-#you .dl-main .dl-stop h3 { margin: 0; font: 600 calc(17rem / 17)/1.3 var(--font-display); letter-spacing: -.01em; color: var(--t1); }
-#you .dl-main .dl-stop p { margin: 2px 0 0; font-size: calc(14rem / 17); line-height: 1.4; color: rgb(255 255 255 / .84); }
 #you .dl-main .dl-stop .gl-btn { flex: none; height: auto; text-decoration: none; }
 #you .dl-main .la-more { margin-bottom: 18px; }
 #you .dl-main .la-more__b { border: 0; border-radius: 22px; background: var(--glass); box-shadow: var(--lift); color: var(--soft); }
@@ -106,7 +103,6 @@
 #you .cp-lead > .gl-lead { flex: 1; min-width: 0; }
 #you .setg-pg .cp-title { margin: 0; font: 600 calc(30rem / 17)/1.15 var(--font-display); letter-spacing: -.025em; color: var(--t1); overflow-wrap: anywhere; }
 /* Given the keyboard by the script as the list opens: it is no control. */
-#you [data-dl-copies] .cp-title:focus-visible { outline: 0 !important; }
 #you .cp-lead p { margin: 8px 0 0; font-size: calc(15rem / 17); line-height: 1.45; color: var(--soft); }
 #you .cp-seasons .fpill { min-height: 36px; }
 #you .cp-top { align-items: center; margin-bottom: 4px; }

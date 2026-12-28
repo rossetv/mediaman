@@ -1,5 +1,4 @@
 /* Activity: days, faces, small marks; a title brings its poster. An event opens in place. */
-#you .setg-pg > .stx__body { opacity: 1; visibility: visible; transform: none; }
 
 /* ---- the search and the four filters ---- */
 #you .ac-tools { display: flex; align-items: center; gap: 8px; margin: 6px 0 26px; }
