@@ -148,8 +148,11 @@ def _ai(conn: sqlite3.Connection, secret_key: str, now: datetime) -> dict[str, A
             "bad": state != "no_key",
         }
     spent, cap = budget.spent(conn, now), budget.monthly_budget(conn)
+    at = budget.level(conn, now)
+    if at == "cap":
+        return {"line": f"${cap} limit reached", "bad": True}
     line = f"{_money(spent)} of ${cap}" if cap else f"{_money(spent)} this month"
-    return {"line": line, "bad": False}
+    return {"line": f"{line}, near limit" if at else line, "bad": at is not None}
 
 
 def _next_email(conn: sqlite3.Connection, now: datetime) -> str:

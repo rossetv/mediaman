@@ -13,6 +13,7 @@ from mediaman.domain.auth.password_hash import create_user
 from mediaman.domain.auth.session_store import create_session
 from mediaman.platform.db import set_connection
 from mediaman.shared.audit import security_event
+from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from tests.helpers.factories import insert_media_item, insert_settings
 
@@ -88,6 +89,26 @@ def test_what_is_not_set_up_is_said_in_the_tile_s_own_words(home) -> None:
     assert _line(html, "email") == "Not set up"
     assert _line(html, "connections") == "Plex isn’t set up"
     assert "Nothing in them yet" in html
+
+
+@pytest.mark.parametrize(
+    ("spent", "line", "bad"),
+    [
+        (1.5, "$1.50 of $200", False),
+        (170, "$170 of $200, near limit", True),
+        (230, "$200 limit reached", True),
+    ],
+)
+def test_the_ai_tile_says_when_the_month_s_money_runs_low(home, conn, spent, line, bad) -> None:
+    insert_settings(conn, openai_api_key="sk-test")
+    conn.execute(
+        "INSERT INTO ai_usage (month, provider, calls, cost_usd) VALUES (?, 'openai', 1, ?)",
+        (now_utc().strftime("%Y-%m"), spent),
+    )
+    conn.commit()
+    html = home("amy")
+    assert _line(html, "ai") == line
+    assert bool(re.search(r'class="bd-quiet st-bad"[^>]*data-tile="ai"', html)) is bad
 
 
 def test_email_says_when_the_next_one_goes_or_that_nobody_gets_it(home, conn) -> None:
