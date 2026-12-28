@@ -1,0 +1,35 @@
+/* Connections: the services that all of mediaman leans on. Finish setting up: the rows of what is
+   left, each opening in place. */
+#you .you-view[data-view^="settings/connections"], #you .you-view[data-view^="settings/setup"] { padding: 0; overflow: hidden; }
+
+#you #cn .gl-lead { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 28px; }
+#you #cn .gl-lead > div { min-width: 0; }
+#you #cn .gl-lead h3.gl-amber { color: var(--amber-text); }
+#you #cn .intg-card-hd { cursor: pointer; }
+#you #cn .hd-actions { gap: 14px; }
+#you #cn .sub.gl-amber { color: var(--amber-text); }
+#you #cn .setg-fold-inner { padding: 0 0 10px 52px !important; }
+#you #cn .setg-fold-inner .setg-row { min-height: 56px; border-top: 1px solid var(--line); }
+#you #cn .intg-chev { font-size: calc(12rem / 17); color: rgb(255 255 255 / .5); }
+#you #cn .intg-chev.is-gone { display: none; }
+#you #cn .cn-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 12px 0 6px; }
+#you #cn .glyph { margin-right: 2px; }
+#you #cn .glyph .logo { width: 18px; height: 18px; color: #fff; }
+#you #cn .intg-why { margin: 0; padding: 6px 0 8px; font-size: calc(13rem / 17); line-height: 1.45; color: var(--amber-text); }
+#you #cn .st-said { display: flex; align-items: flex-start; gap: 8px; margin: 6px 0; font-size: calc(13rem / 17); line-height: 1.45; color: var(--red-text); }
+#you #cn .st-said:empty { display: none; }
+#you #cn .st-refused { box-shadow: inset 0 0 0 2px var(--danger); }
+#you #cn-address .gl-typed > .inp, #you #cn-plex-url .gl-typed > .inp { width: 330px; max-width: 100%; }
+
+#you #su .su-rows { padding-block: 4px; }
+#you #su .su-rows .fs-item__hd { padding-inline: 0; }
+#you #su .su-rows .fs-body { padding: 2px 0 20px 48px; }
+#you #su .su-rows .fs-item + .fs-item::before { left: 48px; border-color: var(--line); }
+#you #su .su-rows .is-open .btn-test { visibility: hidden; }
+#you #su .su-rows [hidden] { display: none; }
+
+@media (max-width: 699.98px) {
+  #you #cn .setg-fold-inner { padding-left: 0 !important; }
+  #you #cn .gl-lead { flex-wrap: wrap; }
+  #you #su .su-rows .fs-body { padding-left: 0; }
+}

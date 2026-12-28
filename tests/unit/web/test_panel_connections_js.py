@@ -1,0 +1,114 @@
+"""The Connections page: what it says of the services, what it saves and what it leads to."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from mediaman.domain.setup import plex_server
+from mediaman.web.routes.panes import router
+from tests.helpers.node_batch import run_harness
+
+HARNESS = Path(__file__).parent / "js" / "panel_connections_harness.js"
+STORED = {
+    "plex_url": "http://plex:32400",
+    "plex_token": "made-up",
+    "tmdb_read_token": "made-up",
+    "omdb_api_key": "made-up",
+}
+DOWN = {"error": "connection_refused", "message": "Couldn’t reach the service.", "status": 200}
+
+
+@pytest.fixture
+def html(app_factory, authed_client, conn):
+    from mediaman.app import create_app
+
+    templates = create_app().state.templates
+    app = app_factory(router, conn=conn, state_extras={"templates": templates})
+    return authed_client(app, conn).get("/pane/connections").text
+
+
+def _run(scenario: str, html: str, **given: Any) -> Any:
+    given.setdefault("stored", STORED)
+    return run_harness(HARNESS, scenario, json.dumps({"html": html, **given}))
+
+
+def test_the_page_says_that_everything_answers_and_when_it_was_asked(html) -> None:
+    out = _run("status", html, held={"checked_at": "2000-01-02T21:50:00+00:00"})
+
+    assert out["title"] == "Everything answers"
+    assert out["when"].startswith("Last checked at ") and " January at " in out["when"]
+    assert out["again"] is False
+    assert out["leads"] == ["Email", "AI", "Downloads"]
+    assert out["mail"] == "Mailgun"
+
+
+def test_plex_not_answering_is_said_first_with_when_it_was_last_reached(html) -> None:
+    out = _run(
+        "status",
+        html,
+        tests={"plex": DOWN},
+        held={"plex_reached_at": "2000-01-02T21:40:00+00:00", "failing": {"email": "refused"}},
+    )
+
+    assert out["title"] == "Plex isn’t answering"
+    assert out["when"].startswith("mediaman last reached it at ")
+    assert out["again"] is True
+    assert out["plex"] == "Isn’t answering"
+    assert out["leads"][0] == "Key refused · Email"
+
+
+def test_with_no_time_kept_the_page_says_nothing_of_when_plex_was_reached(html) -> None:
+    out = _run("status", html, tests={"plex": DOWN})
+
+    assert out["when"] == ""
+
+
+def test_why_nothing_is_deleted_from_plex_is_said(html) -> None:
+    out = _run("status", html, held={"trouble": "Plex is another server."})
+
+    assert "Plex is another server." in out["trouble"]
+
+
+def test_an_address_waits_for_its_save(html) -> None:
+    out = _run("address", html)
+
+    assert out["unsaved"] == 0
+    assert out["puts"] == [{"base_url": "https://mediaman.example.com"}]
+    assert out["said"] == ["Web address saved"]
+
+
+def test_a_removed_omdb_key_is_asked_about_first_and_offers_no_undo(html) -> None:
+    out = _run("omdb", html)
+
+    assert out["confirms"] == ["Remove the OMDb key?"]
+    assert out["puts"] == [{"omdb_api_key": "__CLEAR__"}]
+    assert out["said"] == [{"text": "Removed the OMDb key", "undo": False}]
+    assert out["setUp"] is True
+
+
+def test_omdb_not_set_up_asks_for_its_key_from_the_whole_line(html) -> None:
+    out = _run("setUp", html, stored={**STORED, "omdb_api_key": ""})
+
+    assert out["sheets"] == ["Set up OMDb"]
+
+
+def test_the_address_of_a_service_opens_its_card(html) -> None:
+    assert _run("place", html)["open"] == ["cn-tmdb"]
+
+
+def test_the_endpoint_tells_what_the_settings_do_not_hold(
+    app_factory, authed_client, conn, templates_stub
+) -> None:
+    app = app_factory(router, conn=conn, state_extras={"templates": templates_stub})
+    client = authed_client(app, conn)
+    plex_server.note_answered(conn)
+
+    body = client.get("/api/panel/connections").json()
+
+    assert datetime.fromisoformat(body["plex_reached_at"]) <= datetime.now(UTC)
+    assert (body["checked_at"], body["trouble"], body["failing"]) == (None, None, {})

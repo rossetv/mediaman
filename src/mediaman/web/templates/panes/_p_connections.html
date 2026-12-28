@@ -1,5 +1,103 @@
-<div data-you-group="connections" data-styles="" data-scripts="">
-<div class="you-view" data-view="settings/connections" data-title="Connections"></div>
+{% import "_components.html" as c %}
+<div data-you-group="connections"
+     data-styles="/static/css/_panel_connections.css?v={{ asset_v('css/_panel_connections.css') }}"
+     data-scripts="/static/js/settings/rows.js?v={{ asset_v('js/settings/rows.js') }} /static/js/panel/services.js?v={{ asset_v('js/panel/services.js') }} /static/js/panel/connections.js?v={{ asset_v('js/panel/connections.js') }}">
+<div class="you-view" data-view="settings/connections" data-title="Connections">
+  {% include "settings/_logos.html" %}
+  <div class="setg-pg stx is-in" id="cn-page">
+    <div class="stx__body">
+      <section class="stx-sec is-on" aria-label="Connections">
+        <div class="setg-block dlg" id="cn">
+
+          <div id="cn-trouble"></div>
+          <div class="gl-lead gl-lead--act">
+            <div>
+              <h3 id="cn-t" role="status">Checking…</h3>
+              <p id="cn-when" hidden></p>
+            </div>
+            <button type="button" class="gl-btn gl-btn--main" id="cn-again" data-changes hidden>Try again</button>
+          </div>
+
+          <div class="yo-group">
+            <div class="setg-row">
+              <div>
+                <div class="setg-row-lbl">Web address</div>
+                <div class="setg-row-sub">The weekly email links to it. Changing it takes new passkeys and, for admins, a recovery code.</div>
+              </div>
+              <div id="cn-address"></div>
+            </div>
+          </div>
+
+          <h3 class="yo-group__head">Services</h3>
+          <div class="svc-one">
+            {% for id, name, says, logo in [
+                 ("plex", "Plex", "Plays and lists what you have", "plex"),
+                 ("tmdb", "TMDB", "Titles, posters and search", "tmdb"),
+                 ("omdb", "OMDb", "Rotten Tomatoes ratings", "omdb")] %}
+            <div class="intg-card is-collapsed" id="cn-{{ id }}">
+              <div class="intg-card-hd" data-intg-toggle>
+                <span class="glyph" aria-hidden="true"><svg class="logo" focusable="false"><use href="#logo-{{ logo }}"/></svg></span>
+                <div class="hd-main">
+                  <div class="h-info">
+                    <h3><button type="button" class="intg-fold" aria-expanded="false" aria-controls="cn-{{ id }}-bd">{{ name }}</button></h3>
+                    <div class="sub" data-says="{{ says }}">{{ says }}</div>
+                  </div>
+                  <div class="hd-actions">
+                    {% if id == "omdb" %}<button type="button" class="gl-btn" id="cn-set" data-changes hidden>Set up</button>{% endif %}
+                    {{ c.icon("i-chevron-down", "intg-chev") }}
+                  </div>
+                </div>
+              </div>
+              <div class="intg-card-bd setg-fold" id="cn-{{ id }}-bd" hidden><div class="setg-fold-inner">
+                {% if id == "plex" %}
+                <div class="setg-row"><div><div class="setg-row-lbl">Address</div></div><div id="cn-plex-url"></div></div>
+                {% endif %}
+                <div class="setg-row">
+                  <div>
+                    <div class="setg-row-lbl">{{ {"plex": "Token", "tmdb": "Read token", "omdb": "API key"}[id] }}</div>
+                    <div class="setg-row-sub" data-kept="{{ id }}"></div>
+                  </div>
+                  <div><button type="button" class="gl-btn" data-newkey="{{ id }}" data-changes>Replace</button></div>
+                </div>
+                <div class="cn-acts">
+                  <button type="button" class="gl-btn" data-test-service="{{ id }}">Test</button>
+                  {% if id == "plex" %}<a class="gl-link" href="/?you=settings/setup/plex">Sign in or use another server</a>{% endif %}
+                  <button type="button" class="gl-link" data-forget="{{ id }}" data-changes hidden>Remove</button>
+                </div>
+              </div></div>
+            </div>
+            {% endfor %}
+          </div>
+
+          <h3 class="yo-group__head">Set up where they are used</h3>
+          <div class="yo-group">
+            <a class="yo-row" href="/?you=settings/email">
+              <span class="yo-row__ico">{{ c.icon("i-envelope") }}</span>
+              <span class="yo-row__label" id="cn-mail">Mailgun</span>
+              <span class="yo-row__value" data-leads="email">Email</span>
+              {{ c.icon("i-chevron-right") }}
+            </a>
+            <a class="yo-row" href="/?you=settings/ai">
+              <span class="yo-row__ico">{{ c.icon("i-sparkles") }}</span>
+              <span class="yo-row__label" id="cn-ai">OpenAI</span>
+              <span class="yo-row__value" data-leads="ai">AI</span>
+              {{ c.icon("i-chevron-right") }}
+            </a>
+            {% if engine_settings %}
+            <a class="yo-row" href="/?you=downloads">
+              <span class="yo-row__ico">{{ c.icon("i-download") }}</span>
+              <span class="yo-row__label">NZBGet and indexers</span>
+              <span class="yo-row__value" data-leads="downloads">Downloads</span>
+              {{ c.icon("i-chevron-right") }}
+            </a>
+            {% endif %}
+          </div>
+
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
 <div class="you-view" data-view="settings/connections/plex" data-title="Plex"></div>
 <div class="you-view" data-view="settings/connections/tmdb" data-title="TMDB"></div>
 <div class="you-view" data-view="settings/connections/omdb" data-title="OMDb"></div>
