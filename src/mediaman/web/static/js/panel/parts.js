@@ -171,14 +171,17 @@
     var ok = o.ok === null ? null : el('button', 'gl-btn ' + (o.danger ? 'gl-btn--delete' : 'gl-btn--main'), o.ok || 'Save', {
       type: 'submit', 'data-changes': o.changes === false ? null : ''
     });
+    var heading = el('h2', null, o.title);
     var form = el('form', 'gl-sheet' + (o.wide ? ' gl-sheet--wide' : ''),
-      [el('h2', null, o.title), o.text && el('p', null, o.text)].concat(o.body || [], el('div', 'gl-acts', [no, ok])),
+      [heading, o.text && el('p', null, o.text)].concat(o.body || [], el('div', 'gl-acts', [no, ok])),
       { novalidate: '' });
     var veil = el('div', 'gl-veil', form, {
       id: id, role: o.danger ? 'alertdialog' : 'dialog', 'aria-modal': 'true', 'aria-label': o.title
     });
     D.body.appendChild(veil);
-    var first = MM.dom.q('[autofocus], input, select, textarea', form) || no;
+    // With nothing to fill in or say yes to, it opens at its top, not at Close below all it says.
+    var first = MM.dom.q('[autofocus], input, select, textarea', form) || (ok ? no : heading);
+    if (first === heading) heading.setAttribute('tabindex', '-1');
     first.setAttribute('data-modal-focus', '');
 
     var closed = false;
@@ -330,7 +333,7 @@
         });
       }
     }
-    var words = el('span', 'st-note__t', [el('b', null, o.title), o.text && el('small', null, o.text)]);
+    var words = el('span', 'st-note__t', [el('b', null, o.title), o.text && ' ', o.text && el('small', null, o.text)]);
     return el('div', 'st-note' + (o.tone === 'line' ? ' st-note--line' : ''),
       [el('span', 'st-note__ico', icon('i-triangle-exclamation')), words, press], { role: 'status' });
   }

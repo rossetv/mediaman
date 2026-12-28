@@ -465,9 +465,6 @@
       return out.concat(el('p', 'ai-gets-head', group[0]),
         el('ul', 'ai-gets', group[1].map(function (line) { return el('li', null, line); })));
     }, []);
-    // The dialog opens at its top: the focus goes to the first heading, not to Close below the list.
-    body[0].setAttribute('tabindex', '-1');
-    body[0].setAttribute('autofocus', '');
     MM.parts.sheet({ title: 'What ' + NAMES[chosen()] + ' gets', body: body, no: 'Close', ok: null });
   }
 
