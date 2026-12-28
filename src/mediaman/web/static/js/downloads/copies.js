@@ -30,7 +30,8 @@
   function reason(text) {
     return text.replace(/^it (is|contains|was) /, function (all, verb) { return verb === 'contains' ? 'contains ' : ''; });
   }
-  function picture(p) { return p === '2160p' ? '4K' : p; }
+  var PICTURES = { '2160p': '4K', '1080p': 'Full HD', '720p': 'HD', '576p': 'SD', '480p': 'Low SD' };
+  function picture(p) { return PICTURES[p] || p; }
   function plural(n, one, many) { return n === 1 ? one : n + ' ' + many; }
   function canChoose(c) { return c.can_choose; }
   function button(className, content, onClick, attrs) {
@@ -97,10 +98,10 @@
 
   function facts(c) {
     return [
-      inside(c),
-      c.dolby_vision && !has(c, 'dolby_vision') ? 'Dolby Vision' : '',
       c.languages.length ? c.languages.join(', ') : 'Language not named',
-      age(c.age_days),
+      c.source ? cap(c.source) : '',
+      c.dolby_vision && !has(c, 'dolby_vision') ? 'Dolby Vision' : '',
+      inside(c),
       c.indexer
     ].filter(Boolean).join(' · ');
   }
@@ -116,8 +117,7 @@
   function row(c, pane) {
     var open = pane.open === c.id;
     var id = 'cp-' + c.id;
-    var what = [c.picture ? el('b', '', picture(c.picture)) : '', c.picture ? ' ' : '',
-      c.source ? cap(c.source) : c.picture ? '' : 'Picture not named'];
+    var what = c.picture ? picture(c.picture) : 'Picture not named';
     var head = button('cp__row', [
       el('span', 'cp__what', what),
       el('span', 'cp__facts', facts(c)),
@@ -127,6 +127,7 @@
     function () { toggle(pane, c.id); }, { 'aria-expanded': String(open), 'aria-controls': id, 'data-f': c.id });
     var more = el('div', 'cp__more', [
       soft(c.release),
+      c.age_days == null ? null : el('p', 'cp__from', 'Posted ' + (age(c.age_days) === 'today' ? 'today.' : age(c.age_days).replace(' old', ' ago.'))),
       c.waits_for_room ? el('p', 'cp__from', 'It waits until there is room for it.') : null,
       !c.can_choose ? el('p', 'cp__from', 'It can’t be chosen.')
         : !c.fits && !c.ref ? el('p', 'cp__from', 'Once it is here, only a copy posted later can replace it by itself.') : null

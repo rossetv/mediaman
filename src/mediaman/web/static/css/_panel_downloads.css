@@ -123,7 +123,6 @@
 #you .cp.is-open { background: none; }
 #you .cp__row { display: flex; flex: 1 1 0; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; min-height: 62px; justify-content: center; padding: 10px 0; border: 0; border-radius: 12px; background: none; color: var(--t1); cursor: pointer; }
 #you .cp__row > .cp__what { font: 500 calc(15rem / 17)/1.35 var(--font-text); }
-#you .cp__what > b { font-weight: 600; }
 #you .cp__facts, #you .cp__why, #you .cp__now, #you .cp__does { font-size: calc(13rem / 17); line-height: 1.4; color: var(--soft); }
 #you .cp__why { color: var(--amber-text); }
 #you .cp.is-never .cp__what, #you .cp.is-never .cp__gb { color: var(--soft); }
@@ -173,6 +172,7 @@
   #you .dl-main .dl-eps { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
   #you .dl-main .dl-stop .gl-btn { width: 100%; }
   #you .dl-main .dl-stop { flex-wrap: wrap; }
+  #you .cp-pills { flex: 1 1 100%; }
   #you .cp-lead { gap: 16px; }
   #you .cp-lead > .cp-art { width: 72px; }
   #you .setg-pg .cp-title { font-size: calc(24rem / 17); }
