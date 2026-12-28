@@ -305,8 +305,10 @@ _ROOM = "() => document.querySelector('.rec-top-room').getBoundingClientRect().h
 
 @pytest.mark.parametrize("watch_state", ["picks"], indirect=True)
 @pytest.mark.parametrize("viewport", ["390", "768", "1280"])
+# None: the titles as they are, one line each.
+@pytest.mark.parametrize("title", [None, "The Lighthouse at the End of Winter"])
 def test_the_room_held_for_the_top_row_is_the_room_it_takes(
-    browser: Any, watch_state: WatchApp, viewport: str
+    browser: Any, watch_state: WatchApp, viewport: str, title: str | None
 ) -> None:
     context = capture.new_context(
         browser, watch_state.url, viewport=viewport, token=watch_state.token("amy")
@@ -315,9 +317,19 @@ def test_the_room_held_for_the_top_row_is_the_room_it_takes(
     waiting: list[Any] = []
     let_go: list[bool] = []
 
+    def answer(route: Any) -> None:
+        if title is None:
+            route.continue_()
+            return
+        response = route.fetch()
+        picks = response.json()
+        for item in picks["items"]:
+            item["title"] = title
+        route.fulfill(response=response, json=picks)
+
     def hold(route: Any) -> None:
         if let_go:
-            route.continue_()
+            answer(route)
         else:
             waiting.append(route)
 
@@ -331,12 +343,16 @@ def test_the_room_held_for_the_top_row_is_the_room_it_takes(
         held = page.evaluate(_ROOM)
         let_go.append(True)
         for route in waiting:
-            route.continue_()
+            answer(route)
         # The visit's answer asks for every pick, which now goes straight through.
         page.wait_for_selector(".rec-top .rec-top__card")
         capture.settle(page)
         came = page.evaluate(_ROOM)
+        lines = page.locator(".rec-top__card .watch-card__title").first.evaluate(
+            "(t) => Math.round(t.clientHeight / parseFloat(getComputedStyle(t).lineHeight))"
+        )
 
+        assert lines == (1 if title is None else 2)
         # The grid under it does not jump as it comes.
         assert abs(held - came) <= 4, (held, came)
     finally:

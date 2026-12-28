@@ -510,25 +510,19 @@
 
   var TOP_GAP = 16; // the top row's gap, as _watch_browse.css sets it
 
-  /* The waiting room held as tall as the row will be: its cards, as many as fit at --top-w, share
-     the width, so are taller than --top-w says. */
+  /* The room held as tall as the row will be, and the row after it: its cards, as many as fit at
+     --top-w, share the width, so are taller than --top-w says. */
   function hold(room) {
     if (!window.ResizeObserver) return;
     var probe = room.appendChild(el('div', 'rec-top-probe'));
     probe.setAttribute('aria-hidden', 'true');
-    var watching = new window.ResizeObserver(function () {
-      if (!room.classList.contains('is-waiting')) {
-        watching.disconnect();
-        probe.remove();
-        return;
-      }
+    new window.ResizeObserver(function () {
       var width = room.clientWidth;
       var base = probe.getBoundingClientRect().width;
       if (!(width > 0 && base > 0)) return;
       var fit = Math.max(1, Math.floor((width + TOP_GAP + 0.5) / (base + TOP_GAP)));
       room.style.setProperty('--top-card-w', Math.min((width + TOP_GAP) / fit - TOP_GAP, base * 1.5) + 'px');
-    });
-    watching.observe(room);
+    }).observe(room);
   }
 
   /* Over the top picks: that they are the person's alone, how many are new, and the way to What
@@ -562,7 +556,6 @@
 
   function fillLead(room, top, total, payload) {
     room.classList.remove('is-waiting');
-    room.style.removeProperty('--top-card-w');
     var held = room.querySelector('.rec-top-held');
     if (held) held.remove();
     var refs = [];
