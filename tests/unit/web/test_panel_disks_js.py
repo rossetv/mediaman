@@ -207,6 +207,35 @@ def test_only_a_disk_of_one_kind_takes_that_kind_s_colour() -> None:
     assert [bar["parts"][0][0] for bar in out["bars"]] == ["space-c--movies", "space-c--other"]
 
 
+def _held(**kinds: tuple[int, int]) -> dict[str, dict[str, int]]:
+    return {
+        kind: {"size_bytes": size * G, "reclaimable_bytes": reclaimable * G}
+        for kind, (size, reclaimable) in kinds.items()
+    }
+
+
+def test_a_disk_s_bar_draws_each_kind_on_it_what_stays_then_what_can_go() -> None:
+    kinds = _held(other=(50, 0), anime=(100, 100), movie=(300, 100), tv=(0, 0))
+    (bar,) = _look(_disk(kinds=kinds, total=1000, free=450))["bars"]
+    assert bar["parts"] == [
+        ["space-c--movies", 20],
+        ["space-c--movies space-hatch", 10],
+        ["space-c--anime space-hatch", 10],
+        ["space-c--other", 5],
+    ]
+    assert bar["label"] == "Films 300 GB, Anime 100 GB, Other 50 GB, 55% full"
+
+
+def test_a_disk_s_bar_never_adds_up_to_more_than_the_disk() -> None:
+    kinds = _held(movie=(700, 0), tv=(600, 200), other=(100, 0))
+    (bar,) = _look(_disk(kinds=kinds, total=1000, free=0))["bars"]
+    assert bar["parts"] == [
+        ["space-c--movies", 70],
+        ["space-c--tv", 10],
+        ["space-c--tv space-hatch", 20],
+    ]
+
+
 def test_a_folder_is_found_on_the_disk_that_holds_it() -> None:
     of = ["/media/films/", "/media/films/new", "/media/filmstock"]
     assert _look(_disk(), of=of)["of"] == ["films", "films", None]

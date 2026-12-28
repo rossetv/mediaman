@@ -209,6 +209,10 @@ def _disk_figures(d: DiskFigures, state: str) -> dict[str, Any]:
         "stays_bytes": d.stays_bytes,
         "other_bytes": d.other_bytes,
         "leaving_bytes": d.leaving_bytes,
+        "kinds": {
+            kind: {"size_bytes": k.size_bytes, "reclaimable_bytes": k.reclaimable_bytes}
+            for kind, k in d.by_kind.items()
+        },
     }
 
 

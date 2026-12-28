@@ -11,7 +11,7 @@
    near(disk), holding()          nearly full; eviction is on and held on every disk
    trouble(disk) -> null or {case, title, text, disk}; troubles() those of all, worst first
    fits(disk)  the sentence of how much more fits
-   bar(disk)   a .dk-bar of what stays and what is reclaimable
+   bar(disk)   a .dk-bar of each kind's stays and reclaimable, then Other
    size(bytes) "1.17 TB"
 
    `mm:disks-read` on document, detail {data, failed}, follows each answer and each failure;
@@ -33,7 +33,8 @@
   var READ_AT = 'mm-disks-read';
   var EVICTING = ['eviction_mode', 'keep_free_gb', 'daily_limit_gb', 'daily_limit_on',
     'evict_only_recoverable', 'plex_libraries', 'disk_thresholds'];
-  var COLOURS = { movie: 'space-c--movies', tv: 'space-c--tv', anime: 'space-c--anime' };
+  var NAMES = { movie: 'Films', tv: 'TV', anime: 'Anime', other: 'Other' };
+  var COLOURS = { movie: 'space-c--movies', tv: 'space-c--tv', anime: 'space-c--anime', other: 'space-c--other' };
   // What holds eviction where it is switched on and does not run.
   var HELD = {
     downloads_off: 'Downloads are off, so nothing is evicted.',
@@ -169,19 +170,46 @@
   function kinds(disk) {
     var by = (figures() && figures().kinds) || {};
     return Object.keys(COLOURS).filter(function (kind) {
+      if (kind === 'other') return false;
       return by[kind] && (by[kind].disks || []).indexOf(disk.key) !== -1;
     });
   }
 
+  // Each kind's stays and reclaimable bytes in the order drawn, Other last, cut off at the disk's size.
+  function byKind(disk, total) {
+    var left = total;
+    function take(bytes) {
+      var got = Math.min(Math.max(bytes || 0, 0), left);
+      left -= got;
+      return got;
+    }
+    return Object.keys(NAMES).map(function (kind) {
+      var k = disk.kinds[kind] || {};
+      var size = take(k.size_bytes);
+      var room = Math.min(k.reclaimable_bytes || 0, size);
+      return { kind: kind, size: size, parts: [[COLOURS[kind], size - room], [COLOURS[kind] + ' space-hatch', room]] };
+    }).filter(function (k) { return k.size; });
+  }
+
   function bar(disk) {
-    var node = el('span', 'dk-bar', null, { role: 'img', 'aria-label': full(disk) + '% full' });
     var total = disk.total_bytes || 1;
-    var held = kinds(disk);
-    // The disk's figures are not split by kind, so only a disk of one kind takes its colour.
-    var colour = (held.length === 1 && COLOURS[held[0]]) || 'space-c--other';
-    [[colour, disk.stays_bytes], [colour + ' space-hatch', disk.reclaimable_bytes]].forEach(function (part) {
+    var label = full(disk) + '% full';
+    var parts;
+    if (disk.kinds) {
+      var split = byKind(disk, total);
+      parts = [].concat.apply([], split.map(function (k) { return k.parts; }));
+      label = split.map(function (k) { return NAMES[k.kind] + ' ' + size(k.size); }).concat(label).join(', ');
+    } else {
+      // An answer not split by kind: only a disk of one kind takes its colour.
+      var held = kinds(disk);
+      var colour = (held.length === 1 && COLOURS[held[0]]) || COLOURS.other;
+      parts = [[colour, disk.stays_bytes], [colour + ' space-hatch', disk.reclaimable_bytes]];
+    }
+    var node = el('span', 'dk-bar', null, { role: 'img', 'aria-label': label });
+    parts.forEach(function (part) {
+      if (!part[1]) return;
       var seg = el('i', part[0]);
-      seg.style.width = ((part[1] || 0) / total * 100) + '%';
+      seg.style.width = (part[1] / total * 100) + '%';
       node.appendChild(seg);
     });
     return node;
