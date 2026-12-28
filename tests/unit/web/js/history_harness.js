@@ -48,7 +48,6 @@ function open(opts) {
   const own = [];
   const asked = [];
   const menus = [];
-  const sizes = [];
   const listeners = {};
   const win = {
     location: { href: 'http://mm.test/?you=history' },
@@ -60,8 +59,6 @@ function open(opts) {
     getComputedStyle: (n) => ({ visibility: n.matches('.hx-x') && !n.parentNode.matches('.has-q') ? 'hidden' : 'visible', animationDuration: '0.2s', animationTimingFunction: 'ease', top: '52px' }),
     addEventListener: (t, fn) => { (listeners[t] = listeners[t] || []).push(fn); },
     scrollTo() {}, AbortController,
-    ResizeObserver: class { constructor(fn) { sizes.push(fn); } observe(node) { this.node = node; } },
-    UIFeedback: { toast: (m) => toasts.push(m), error: (m) => toasts.push('error: ' + m) },
   };
   /* The pane's place in the address is the shell's: the page writes none of its own. */
   win.history = {
@@ -75,13 +72,12 @@ function open(opts) {
     navigator: { clipboard: { writeText: (t) => { copied.push(t); return Promise.resolve(); } } },
   };
   vm.createContext(ctx);
-  const group = doc.body.appendChild(build(doc, ['div', { 'data-you-group': 'history' }, ['div', { class: 'you-view', 'data-view': 'history', 'data-title': 'History' }]]));
+  const group = doc.body.appendChild(build(doc, ['div', { 'data-you-group': 'history' }, ['div', { class: 'you-view', 'data-view': 'history', 'data-title': 'Activity' }]]));
   const view = group.firstElementChild;
   const root = view.appendChild(build(doc, ['div', { 'data-hist': '' },
-    ['div', { class: 'hx-tools' }, ['form', { class: 'hx-line' },
-      ['div', { class: 'hx-search' }, ['input', {}], ['button', { class: 'hx-x' }]]],
-      ['div', { class: 'hx-filters' }, ['div', { class: 'hx-chips' }],
-        ['div', { class: 'hx-sum' }, ['span', {}], ['button', { 'data-hist-clear': '' }]]]],
+    ['div', { class: 'ac-tools hx-tools' }, ['form', { class: 'ac-search' }, ['input', { class: 'ac-find' }], ['button', { class: 'ac-x' }]],
+      ['div', { class: 'ac-chips hx-chips' }]],
+    ['span', { class: 'ac-sum' }, ['span', {}], ['button', { 'data-hist-clear': '' }]],
     ['div', { class: 'hx-list', tabindex: '-1' }], ['div', { class: 'hx-more' }], ['span', { 'data-hist-said': '' }]]));
   view.appendChild(build(doc, ['script', { id: 'history-data' }, JSON.stringify({
     admin: opts.admin, me: 'ana', people: opts.people || PEOPLE,
@@ -112,7 +108,19 @@ function open(opts) {
   win.MM.api = {
     get: (url, o) => new Promise((resolve, reject) => (url.startsWith('/api/history/menu') ? menus : asked).push({ url, resolve, reject, signal: o && o.signal })),
   };
-  win.MM.you = { shown: (g) => shown && g === 'history', scroller: (v) => (v === 'history' ? scroller : null) };
+  let closed = 0;
+  win.MM.you = {
+    shown: (g) => shown && g === 'activity', scroller: (v) => (v === 'history' ? scroller : null),
+    close: () => { closed += 1; return Promise.resolve(true); },
+  };
+  win.MM.parts = {
+    say: (m, o) => toasts.push(o && o.error ? 'error: ' + m : m),
+    note: (o) => {
+      const node = build(doc, ['div', { class: 'st-note' }, o.title, o.text, ['button', { 'data-hist-retry': '' }, o.action.label]]);
+      node.querySelector('button').addEventListener('click', () => o.action.onPress());
+      return node;
+    },
+  };
   win.MM.history = { address };
   const run = () => vm.runInContext(fs.readFileSync(path.join(JS, 'history.js'), 'utf8'), ctx);
   run();
@@ -120,15 +128,15 @@ function open(opts) {
   const input = root.querySelector('input');
   const fire = (el, type, e) => (el.listeners[type] || []).forEach((fn) => fn({ target: el, preventDefault() {}, ...e }));
   return {
-    doc, win, root, view, sizes, more, toasts, copied, steps, own, asked, menus, timers, q, input, fire, scroller, listeners, url, run,
-    show: (on) => { shown = on; fire(doc, on ? 'mm:you-shown' : 'mm:you-hidden', { detail: { group: 'history', view: 'history' } }); },
+    doc, win, root, view, closed: () => closed, more, toasts, copied, steps, own, asked, menus, timers, q, input, fire, scroller, listeners, url, run,
+    show: (on, again) => { shown = on; fire(doc, on ? 'mm:you-shown' : 'mm:you-hidden', { detail: { group: 'activity', view: 'history', again: !!again } }); },
     rows: () => root.querySelectorAll('.hist'),
     ids: () => root.querySelectorAll('.hist').map((r) => r.getAttribute('data-event')),
     tick: (max) => timers.splice(0).filter((t) => (t.ms <= (max || 1e9) ? (t.fn(), false) : true)).forEach((t) => timers.push(t)),
     type: (text) => { input.value = text; fire(input, 'input'); },
     resize: () => listeners.resize.forEach((fn) => fn()),
     scroll: () => { far = false; fire(scroller, 'scroll'); far = true; },
-    back: (search) => { h = search.split('#')[0].replace(/^\?/, ''); listeners.popstate.forEach((fn) => fn()); },
+    back: (search) => { h = search.split('#')[0].replace(/^\?/, ''); fire(doc, 'mm:you-shown', { detail: { group: 'activity', view: 'history', back: true } }); },
     pick: (k, v) => {
       click(doc, root.querySelector(`[data-menu="${k}"]`));
       click(doc, q('.hx-menu').querySelector(`[data-v="${v}"]`));
@@ -136,53 +144,6 @@ function open(opts) {
     line: (i) => root.querySelectorAll('.hx-l1')[i].textContent,
     press: (s) => click(doc, root.querySelector(s)),
   };
-}
-
-function watchMoves(h) {
-  const moves = [];
-  const watch = (name, el) => {
-    el.animate = (frames, o) => {
-      const prop = Object.keys(frames)[0];
-      const m = { name, prop, from: frames[prop][0], to: frames[prop][1], ms: o.duration, cancelled: false };
-      moves.push(m);
-      return { cancel: () => { m.cancelled = true; } };
-    };
-  };
-  const [a, b] = h.rows();
-  watch('second', b);
-  watch('more', h.more);
-  watch('said', h.more.nextElementSibling);
-  watch('card', a.parentNode);
-  h.rows().forEach((r) => {
-    const body = r.querySelector('.hist-body');
-    body.animate = () => {};
-    Object.defineProperty(body, 'offsetHeight', { get: () => 300 });
-  });
-  return moves;
-}
-
-const state = (r) => ({ open: r.open, closing: r.classList.contains('is-closing') });
-
-
-/* The tools as a phone draws them: 196px high, of which the filters under the search take 100. */
-function sized(h) {
-  const tools = h.q('.hx-tools');
-  const def = (node, props) => Object.entries(props).forEach(([k, v]) => Object.defineProperty(node, k, { get: () => v }));
-  def(tools, { offsetHeight: 196 });
-  def(h.q('.hx-line'), { offsetTop: 4, offsetHeight: 44 });
-  def(h.q('.hx-filters'), { offsetTop: 102, offsetHeight: 46 });
-  h.sizes.forEach((fn) => fn());
-}
-
-/* Whether the tools are tucked after each scroll, through a walk down, up a little, up more and back to the top. */
-function tucking(h) {
-  sized(h);
-  const tools = h.q('.hx-tools');
-  return [50, 150, 140, 100, 300, 40].map((top) => {
-    h.scroller.scrollTop = top;
-    h.scroll();
-    return tools.classList.contains('is-tucked');
-  }).concat(h.view.style['--hx-fold'] || null);
 }
 
 /* Events of the reader's 25 November, but where another day is named; the times are UTC. */
@@ -247,8 +208,7 @@ const told = (h) => h.root.querySelectorAll('.hx-card').flatMap((card) => card.c
   return {
     ids: inner.length ? inner.map((x) => x.getAttribute('data-event')) : [r.getAttribute('data-event')],
     line: r.querySelector('.hx-l1').textContent, sub: sub ? sub.textContent : '',
-    count: inner.length ? r.querySelector('.hx-n').textContent : '',
-    bad: !!sub && sub.classList.contains('is-bad'),
+    bad: !!r.querySelector('.ac-mark--warn'),
   };
 }));
 
@@ -342,14 +302,9 @@ const scenarios = {
     const again = (folded) => {
       const h = open({ items: [play(1, 'ana', '10:00'), play(2, 'bob', '09:50')] });
       const lot = h.root.querySelector('.hist--lot');
-      const inner = lot.querySelectorAll('.hist')[0];
-      lot.setAttribute('open', '');
-      inner.setAttribute('open', '');
-      h.fire(h.q('.hx-list'), 'toggle', { target: inner });
-      if (folded) {
-        click(h.doc, lot.querySelector('.hist-sum'));
-        h.tick();
-      }
+      click(h.doc, lot.querySelector('.hist-sum'));
+      click(h.doc, lot.querySelectorAll('.hist')[0].querySelector('.hist-sum'));
+      if (folded) click(h.doc, lot.querySelector('.hist-sum'));
       h.show(false);
       h.show(true);
       return { asks: h.asked.length, linked: h.url().includes('event=') };
@@ -358,38 +313,63 @@ const scenarios = {
   },
   // A person's picture in a row loads as it nears the screen, off the main thread.
   avatarPicture: () => {
-    const img = open().root.querySelector('.avatar img');
+    const img = open().root.querySelector('.gl-face img');
     return { src: img.getAttribute('src'), loading: img.getAttribute('loading'), decoding: img.getAttribute('decoding') };
   },
-  // Each picture is asked for at the size it is drawn at, three times over and rounded up: the row's, the chip's and the menu's.
+  // A row's picture is asked for at three times the size it is drawn at; the filters draw none.
   avatarSizes: () => {
     const mine = '/api/avatars/1?v=ab';
     const h = open({ search: '?user=ana', filters: { user: 'ana' }, items: [item(5, { avatar: mine })], people: [{ ...PEOPLE[0], avatar: mine }, ...PEOPLE.slice(1)] });
     h.press('[data-menu="user"]');
     const srcs = (where) => where.querySelectorAll('img').map((i) => i.getAttribute('src'));
-    return { row: srcs(h.root.querySelector('.hx-who')), chip: srcs(h.root.querySelector('[data-menu="user"]')), menu: srcs(h.q('.hx-menu')) };
+    return { row: srcs(h.root.querySelector('.ac-who')), chip: srcs(h.root.querySelector('[data-menu="user"]')), menu: srcs(h.q('.hx-menu')) };
   },
-  close: (h = open({ search: '?action=kept&event=5', filters: { action: 'kept' } })) => {
-    const moves = watchMoves(h);
-    const first = h.rows()[0];
-    click(h.doc, first.querySelector('.hist-sum'));
-    const out = { afterClick: state(first), url: h.url(), moving: moves.map((m) => ({ ...m })) };
-    h.tick();
-    return { ...out, moves, settled: state(first), urlAfter: h.url() };
-  },
-  reduced: () => scenarios.close(open({ search: '?event=5', reduced: true })),
-  open: () => {
+  toggle: () => {
     const h = open({});
-    const moves = watchMoves(h);
     const first = h.rows()[0];
-    let prevented = false;
     const sum = first.querySelector('.hist-sum');
-    const e = { target: sum, preventDefault() { prevented = true; } };
-    (h.root.listeners.click || []).forEach((fn) => fn(e));
-    first.setAttribute('open', '');
-    h.fire(h.q('.hx-list'), 'toggle', { target: first });
-    h.tick();
-    return { prevented, moves, steps: h.steps };
+    const fold = sum.nextElementSibling;
+    const state = () => ({ open: first.open, expanded: sum.getAttribute('aria-expanded'), inert: fold.inert, url: h.url() });
+    click(h.doc, sum);
+    const out = { opened: state() };
+    click(h.doc, sum);
+    return { ...out, folded: state(), steps: h.steps };
+  },
+  // Read again after mediaman had not answered: what was opened stays open and what is typed stays.
+  again: async () => {
+    const h = open({});
+    click(h.doc, h.rows()[0].querySelector('.hist-sum'));
+    h.input.value = 'half typed';
+    h.show(true, true);
+    h.asked[0].resolve(page([7, 5, 6]));
+    await settle();
+    return { ids: h.ids(), open: h.rows().filter((r) => r.open).map((r) => r.getAttribute('data-event')), typed: h.input.value };
+  },
+  // Each event leads to the page it is about, for a person who has that page.
+  pages: () => {
+    const rows = (admin) => {
+      const sec = (id, event, actor) => item(id, { action: 'sec:' + event, is_security: true, actor: actor || 'ana', avatar: '/a/1', summary: '', line_title: 'L' });
+      const dl = item(1, { action: 'downloaded' });
+      const gone = item(2, { action: 'evicted', actor: null, avatar: null });
+      const played = item(3, { action: 'play', episodes: [], media_type: 'movie', line_title: 'P' });
+      const items = [dl, gone, played, sec(4, 'tv.paired'), sec(5, 'passkey.added'), sec(6, 'passkey.added', 'bob'), sec(7, 'user.created'), sec(8, 'settings.write')];
+      return items.map((i) => {
+        const b = open({ admin, items: [i] }).root.querySelector('[data-you-go]');
+        return b && b.getAttribute('data-you-go');
+      });
+    };
+    return { admin: rows(true), viewer: rows(false) };
+  },
+  posters: () => {
+    const h = open({ items: [item(1, { action: 'play', episodes: [], media_type: 'movie', line_title: 'P', plex_rating_key: '7/8' }),
+      item(2, { action: 'deleted', plex_rating_key: null }), item(3, { action: 'sec:logout', is_security: true, plex_rating_key: '9' })] });
+    return h.root.querySelectorAll('.gl-poster img').map((i) => i.getAttribute('src'));
+  },
+  find: async () => {
+    const h = open({ items: [], total: 0 });
+    h.press('[data-hist-find]');
+    await settle();
+    return h.closed();
   },
   copy: async () => {
     const h = open({ search: '?event=5' });
@@ -400,7 +380,7 @@ const scenarios = {
   days: () => {
     const h = open({ items: [item(1, { fields: [at('2026-11-25T01:00:00Z')] }), item(2, { fields: [at('2026-11-24T20:15:03Z')] }),
       item(3, { fields: [at('2026-11-24T10:00:00Z')] }), item(4, { fields: [at('2025-01-02T10:00:00Z')] }), item(5, { created_at: 'soon', fields: [] })] });
-    return { days: h.root.querySelectorAll('.hx-day__h').map((d) => d.firstChild.textContent), sizes: h.root.querySelectorAll('.hx-day').map((d) => d.querySelectorAll('.hist').length) };
+    return { days: h.root.querySelectorAll('.hx-day').map((d) => d.getAttribute('data-day')), sizes: h.root.querySelectorAll('.hx-day').map((d) => d.querySelectorAll('.hist').length) };
   },
   endOfToday: () => {
     const h = open({ items: [item(1, { fields: [at('2026-11-25T01:00:00Z')] })], total: 1 });
@@ -527,7 +507,7 @@ const scenarios = {
     h.pick('user', 'bob');
     out.next = h.asked[h.asked.length - 1].url;
     out.url = h.url();
-    h.press('[data-clear="date"]');
+    h.pick('date', '');
     out.cleared = h.asked[h.asked.length - 1].url;
     const bad = open({ search: '?since=soon', filters: { since: 'soon' } });
     return { ...out, bad: bad.q('[data-menu="date"]').textContent };
@@ -538,7 +518,7 @@ const scenarios = {
     h.input.focus = (o) => { asked.push(o && o.preventScroll === true); };
     h.fire(h.doc, 'keydown', { key: '/', target: h.doc.body });
     h.input.value = 'x';
-    click(h.doc, h.q('.hx-search .hx-x'));
+    click(h.doc, h.q('.ac-x'));
     return { asked };
   },
   focus: async () => {
@@ -546,6 +526,7 @@ const scenarios = {
     const only = async (key, sel) => {
       const h = open({});
       const b = h.rows()[0].querySelector(sel);
+      click(h.doc, h.rows()[0].querySelector('.hist-sum'));
       b.focus();
       click(h.doc, b);
       h.asked[0].resolve(page([8], null));
@@ -582,16 +563,6 @@ const scenarios = {
     await settle();
     out.moreNone = at().closest('.hist') && at().closest('.hist').getAttribute('data-event');
     return out;
-  },
-  hash: () => {
-    const h = open({ cursor: 'c1', total: 40 });
-    h.back('#main-content');
-    const same = h.asked.length;
-    h.back('');
-    const back = h.asked.length;
-    h.pick('user', 'bob');
-    h.back('');
-    return { same, back, left: h.asked.length };
   },
   oddName: () => {
     const h = open({ search: '?user=constructor', filters: { user: 'constructor' }, items: [item(1, { action: 'sec:login.failed', is_security: true, actor: 'constructor', avatar: null })] });
@@ -696,15 +667,15 @@ const scenarios = {
     PEOPLE.push(p('a@x.org'), p('b@x.org'));
     const h = open({ items: [hidden(1, 'a@x.org')] });
     const line = h.line(0);
-    const acts = h.rows()[0].querySelectorAll('button').map((b) => b.textContent);
+    const acts = h.rows()[0].querySelectorAll('.ac-acts button').map((b) => b.textContent);
     h.press('[data-menu="user"]');
     h.menus[0].resolve({ options: [{ value: '~former:a@x.org', count: 3 }, { value: '~former:b@x.org', count: 8 }] });
     await settle();
     const rows = h.q('.hx-menu').querySelectorAll('.hx-opt').slice(-2).map((o) => o.querySelector('.n').textContent + ' ' + o.querySelector('small').textContent);
     click(h.doc, h.q('.hx-menu').querySelector('[data-v="~former:b@x.org"]'));
-    const chip = h.q('[data-menu="user"]').children[1].textContent;
+    const chip = h.q('[data-menu="user"]').textContent;
     h.back('?user=~former:gone@x.org');
-    return { line, acts, rows, chip, typed: h.q('[data-menu="user"]').children[1].textContent };
+    return { line, acts, rows, chip, typed: h.q('[data-menu="user"]').textContent };
   },
   outerSpace: () => {
     const h = open({});
@@ -751,8 +722,11 @@ const scenarios = {
     h.menus[0].resolve({ options: ['Aces', 'Low Tide'].map((t) => ({ value: t, label: t, count: 1 })), more: false });
     await settle();
     const menu = h.q('.hx-menu');
-    const at = () => h.doc.activeElement.getAttribute('data-v') || h.doc.activeElement.tagName + (h.doc.activeElement.getAttribute('aria-label') || '');
-    const walk = (shiftKey) => [1, 2, 3, 4].map(() => {
+    const at = () => {
+      const v = h.doc.activeElement.getAttribute('data-v');
+      return v === '' ? 'All titles' : v || h.doc.activeElement.tagName + (h.doc.activeElement.getAttribute('aria-label') || '');
+    };
+    const walk = (shiftKey) => [1, 2, 3, 4, 5].map(() => {
       let held = false;
       h.fire(menu, 'keydown', { key: 'Tab', shiftKey, preventDefault() { held = true; } });
       return held ? at() : 'left';
@@ -765,7 +739,7 @@ const scenarios = {
     const part = { finished: false, summary: 'stopped at 1 h of 2 h', progress: { fraction: 0.5 }, fields: [{ key: 'progress', label: 'Progress', value: '1 h of 2 h' }] };
     const h = open({ items: [{ ...film(part), id: 'w:1' }, { ...film({ finished: true, runtime_text: '2 h' }), id: 'w:2' }, { ...tv({ finished: true, runtime_text: '46 min' }), id: 'w:3' },
       { ...tv({ finished: true, runtime_text: '46 min', episodes: [{}, {}], summary: 'S1E2 to E3' }), id: 'w:4' }] });
-    return { subs: h.root.querySelectorAll('.hx-l2').map((l) => l.textContent), bars: h.root.querySelectorAll('.hx-bar i').map((b) => b.style.width) };
+    return { subs: h.root.querySelectorAll('.hx-l2').map((l) => l.textContent), bars: h.root.querySelectorAll('.gl-bar i').map((b) => b.style.width) };
   },
   // What each line of an eviction says, the mark on its picture and whether it can be narrowed to its title.
   evictionLines: () => {
@@ -791,7 +765,7 @@ const scenarios = {
     return h.root.querySelectorAll('.hist').map((r) => ({
       line: r.querySelector('.hx-l1').textContent,
       sub: (r.querySelector('.hx-l2') || { textContent: '' }).textContent,
-      mark: r.querySelector('.hx-act').className.replace('hx-act hx-act--', ''),
+      mark: /hx-act--(\w+)/.exec(r.querySelector('.hx-act').className)[1],
       narrow: !!r.querySelector('[data-title]'),
     }));
   },
@@ -832,18 +806,10 @@ const scenarios = {
     return { soon, later };
   },
   count: async () => {
-    const h = open({ search: '?action=kept', filters: { action: 'kept' }, total: 2 });
-    h.asked[0].resolve(page([1], null, 1340));
-    await settle();
-    return h.q('.hx-sum').firstChild.textContent;
+    const h = open({ search: '?action=kept', filters: { action: 'kept' }, total: 1340 });
+    return [h.q('.ac-sum').firstChild.textContent, h.q('[data-hist-clear]').hidden];
   },
-  countOne: async () => {
-    const h = open({ search: '?action=kept', filters: { action: 'kept' }, total: 1 });
-    h.asked[0].resolve(page([1], null, 265));
-    await settle();
-    return h.q('.hx-sum').firstChild.textContent;
-  },
-  countAll: async () => [1, 42].map((total) => open({ total }).q('.hx-sum').firstChild.textContent),
+  countAll: async () => [1, 42].map((total) => open({ total }).q('.ac-sum').firstChild.textContent),
   wrongDates: () => {
     const h = open({});
     h.press('[data-menu="date"]');
@@ -869,22 +835,22 @@ const scenarios = {
     const only = h.rows().map((r) => { const b = r.querySelector('[data-user]'); return b && b.getAttribute('data-user'); });
     h.press('[data-user]');
     const chip = h.q('[data-menu="user"]');
-    const out = { only, url: h.url(), chip: chip.children[1].textContent, gone: !!chip.querySelector('.is-gone') };
+    const out = { only, url: h.url(), chip: chip.textContent };
     h.pick('user', '~mediaman');
-    const m = h.q('[data-menu="user"]');
-    return { ...out, mediaman: m.children[1].textContent, gear: !!m.querySelector('.is-mm') };
+    return { ...out, mediaman: h.q('[data-menu="user"]').textContent };
   },
   counts: async () => {
     const h = open({ search: '?q=x&action=kept', filters: { q: 'x', action: 'kept' } });
     h.press('[data-menu="user"]');
     const opts = () => h.q('.hx-menu').querySelectorAll('.hx-opt');
     const before = opts();
+    const count = (o) => (o.querySelector('small') || { textContent: '' }).textContent;
     const names = before.map((o) => o.querySelector('.n').textContent);
     before[2].focus();
     h.menus[0].resolve({ options: PEOPLE.map((p, i) => ({ ...p, count: 1200 - i })) });
     await settle();
     const same = opts().every((o, i) => o === before[i]);
-    const out = { asked: h.menus[0].url, names, same, counts: opts().map((o) => o.querySelector('small').textContent), focus: h.doc.activeElement === before[2] };
+    const out = { asked: h.menus[0].url, names, same, counts: opts().map(count), focus: h.doc.activeElement === before[2] };
     h.press('[data-menu="user"]');
     h.press('[data-menu="user"]');
     h.press('[data-menu="user"]');
@@ -893,7 +859,7 @@ const scenarios = {
     await settle();
     h.menus[1].resolve({ options: [{ value: 'bob', count: 1 }] });
     await settle();
-    return { ...out, late: opts().map((o) => o.querySelector('small').textContent) };
+    return { ...out, late: opts().map(count) };
   },
   titles: async () => {
     const h = open({ search: '?user=bob', filters: { user: 'bob' } });
@@ -935,7 +901,7 @@ const scenarios = {
     const out = { steps: h.steps.slice(), pressed: pressed() };
     h.back('?title=Low+Tide&date=week');
     out.askedBack = h.asked[h.asked.length - 1].url.replace(/&since=.*/, '');
-    out.chips = h.root.querySelectorAll('.is-set').map((c) => c.querySelector('[data-menu]').getAttribute('data-menu'));
+    out.chips = h.root.querySelectorAll('.is-set').map((c) => c.getAttribute('data-menu'));
     out.pressedBack = pressed();
     out.own = h.own;
     return out;
@@ -961,12 +927,12 @@ const scenarios = {
     const windowScroll = (h.listeners.scroll || []).length;
     h.scroller.scrollTop = 120;
     h.scroll();
-    return { windowScroll, asked: h.asked.map((a) => a.url), stuck: h.q('.hx-tools').classList.contains('is-stuck') };
+    return { windowScroll, asked: h.asked.map((a) => a.url) };
   },
   slashShown: () => {
     const h = open({ shown: false });
     const focused = [];
-    h.input.focus = () => focused.push(h.win.MM.you.shown('history'));
+    h.input.focus = () => focused.push(h.win.MM.you.shown('activity'));
     h.fire(h.doc, 'keydown', { key: '/', target: h.doc.body });
     h.show(true);
     h.fire(h.doc, 'keydown', { key: '/', target: h.doc.body });
@@ -987,41 +953,16 @@ const scenarios = {
     h.asked[0].resolve(page([], null, 0));
     return settle().then(() => ({ ...out, filtered: h.q('.hx-tools').hidden }));
   },
-  tuck: () => tucking(open({ width: 402 })),
-  tuckWide: () => tucking(open({})),
-  tuckFocus: () => {
-    const h = open({ width: 402 });
-    sized(h);
-    const tools = h.q('.hx-tools');
-    [150, 300].forEach((top) => { h.scroller.scrollTop = top; h.scroll(); });
-    const before = tools.classList.contains('is-tucked');
-    h.fire(tools, 'focusin', { target: h.q('.hx-chip__open') });
-    return [before, tools.classList.contains('is-tucked')];
-  },
-  dayStuck: () => {
-    const h = open({ items: [item(1, { fields: [at('2026-11-25T01:00:00Z')] }), item(2, { fields: [at('2026-11-24T10:00:00Z')] }), item(3, { fields: [at('2026-11-20T10:00:00Z')] })] });
-    const heads = h.root.querySelectorAll('.hx-day__top');
-    const look = (tops) => {
-      heads.forEach((d, i) => { d.getBoundingClientRect = () => ({ top: tops[i], bottom: tops[i] + 30 }); });
-      h.scroller.scrollTop = 500;
-      h.scroll();
-      h.tick();
-      return { stuck: heads.map((d) => d.classList.contains('is-stuck')), pushed: heads.map((d) => d.classList.contains('is-pushed')), tools: h.q('.hx-tools').classList.contains('has-day') };
-    };
-    // The scroller's top is at 60 and the heads stick 52px below it; the last, the next day's head
-    // pushing the stuck one up.
-    return [look([-40, 112, 400]), look([200, 400, 800]), look([-40, 90, 130])];
-  },
   sumPlace: async () => {
     const h = open({});
-    const where = () => (h.q('.hx-sum').parentNode.matches('.hx-day__top') ? 'day' : h.q('.hx-sum').parentNode.className);
+    const where = () => (h.q('.ac-sum').parentNode.matches('.hx-day__top') ? 'day' : h.q('.ac-sum').hidden ? 'hidden' : 'shown');
     const out = [where()];
     h.back('?q=x');
     h.tick(600);
-    out.push(where(), h.q('.hx-sum').classList.contains('is-waiting'));
+    out.push(where());
     h.asked[0].resolve(page([8, 9], null, 2));
     await settle();
-    out.push(where(), h.q('.hx-day__top').querySelectorAll('.hx-sum').length);
+    out.push(where(), h.q('.hx-day__top').querySelectorAll('.ac-sum').length);
     h.back('?q=y');
     h.asked[h.asked.length - 1].resolve(page([], null, 0));
     await settle();
@@ -1047,13 +988,6 @@ const scenarios = {
     h.fire(a, 'input');
     out.push(!!go.disabled);
     return out;
-  },
-  toolsHeight: () => {
-    const h = open({});
-    const tools = h.q('.hx-tools');
-    Object.defineProperty(tools, 'offsetHeight', { get: () => 196 });
-    h.sizes.forEach((fn) => fn());
-    return h.view.style['--hx-tools'] || null;
   },
   lots: () => {
     const h = open({ items: MIXED, total: MIXED.length });
@@ -1093,15 +1027,14 @@ const scenarios = {
     const h = open({ items: [play(1, 'ana', '10:00'), play(2, 'bob', '09:50')], cursor: 'c1', total: 3 });
     const lot = h.root.querySelector('.hist--lot');
     const inner = lot.querySelectorAll('.hist')[0];
-    lot.setAttribute('open', '');
-    inner.setAttribute('open', '');
+    click(h.doc, lot.querySelector('.hist-sum'));
+    click(h.doc, inner.querySelector('.hist-sum'));
     h.press('[data-hist-more]');
     h.asked[0].resolve({ items: [play(3, 'cid', '09:40')], next_cursor: null });
     await settle();
     const now = h.root.querySelector('.hist--lot');
     return {
       same: now === lot, open: [now.open, inner.open], ids: now.querySelectorAll('.hist').map((r) => r.getAttribute('data-event')),
-      count: now.querySelector('.hx-n').textContent,
     };
   },
   // An address that names an event in a shared row opens the row, then the event.
@@ -1125,10 +1058,12 @@ const scenarios = {
   // Inside a shared row, an event's own buttons work as outside one.
   lotsButtons: async () => {
     const h = open({ items: [play(1, 'ana', '10:00'), play(2, 'bob', '09:50')] });
-    click(h.doc, h.root.querySelector('.hist--lot').querySelector('[data-hist-copy]'));
+    const lot = h.root.querySelector('.hist--lot');
+    const acts = lot.querySelectorAll('.ac-acts');
+    click(h.doc, acts[acts.length - 1].querySelector('[data-hist-copy]'));
     await settle();
-    click(h.doc, h.root.querySelector('.hist--lot').querySelector('[data-title]'));
-    return { copied: h.copied.length, url: h.url().split('/history')[1] };
+    click(h.doc, lot.querySelector('[data-title]'));
+    return { copied: h.copied.map((c) => c.split('\n\n').length), url: h.url().split('/history')[1] };
   },
   // A request of a removed person whose name was an address, which no line says.
   lotsGone: () => told(open({

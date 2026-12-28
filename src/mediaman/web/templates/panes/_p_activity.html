@@ -1,3 +1,31 @@
-<div data-you-group="activity" data-styles="" data-scripts="">
-<div class="you-view" data-view="history" data-title="Activity"></div>
+{# The panel's Activity. history.js runs it. #}
+{% import "_components.html" as c %}
+
+<div data-you-group="activity" data-styles="/static/css/_panel_activity.css?v={{ asset_v('css/_panel_activity.css') }}" data-scripts="/static/js/history.js?v={{ asset_v('js/history.js') }}">
+<div class="you-view setg-pg" data-view="history" data-title="Activity">
+  <div class="stx__body" data-place="activity">
+    <section class="stx-sec is-on" aria-label="Activity">
+      <div data-hist>
+        <div class="ac-tools hx-tools"{% if not total and not chosen %} hidden{% endif %}>
+          <form class="ac-search" role="search">
+            {{ c.icon("i-magnifying-glass") }}
+            <input type="text" class="ac-find" name="q" value="{{ filters.q }}" maxlength="200" placeholder="{% if is_admin %}Search people, titles and events{% else %}Search your activity{% endif %}" aria-label="Search activity" autocomplete="off" spellcheck="false" enterkeyhint="search">
+            <button type="button" class="ac-x" aria-label="Clear search" hidden>{{ c.icon("i-xmark") }}</button>
+          </form>
+          <div class="ac-chips hx-chips"></div>
+        </div>
+        <span class="ac-sum" hidden><span role="status"></span><button type="button" class="gl-link" data-hist-clear hidden>Clear</button></span>
+        <div class="hx-list" tabindex="-1"></div>
+        <div class="hx-more"></div>
+        <span class="sr-only" role="status" data-hist-said></span>
+      </div>
+    </section>
+  </div>
+  <script type="application/json" id="history-data">{{ {
+    "admin": is_admin, "me": username, "people": people, "actions": action_types, "filters": filters, "filterLabel": filter_label,
+    "items": items, "cursor": next_cursor, "total": total, "page": page,
+  } | tojson }}</script>
+</div>
+<div class="hx-veil"></div>
+<div class="hx-menu" role="dialog" aria-modal="true" tabindex="-1"></div>
 </div>

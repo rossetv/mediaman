@@ -219,7 +219,14 @@ def _security_summary(event: str, body: dict[str, object] | None, actor: str | N
         return str(name)
     if event == "plex.unlinked" and body.get("user") and body["user"] != actor:
         return str(body["user"])
-    if event in ("user.email_updated", "user.password_reset", "user.sign_in_reset") and name:
+    named = (
+        "user.email_updated",
+        "user.password_reset",
+        "user.sign_in_reset",
+        "user.signed_out",
+        "user.asking",
+    )
+    if event in named and name:
         return str(name)
     if event == "user.role_changed" and name:
         return f"{name} is now {body.get('role')}"

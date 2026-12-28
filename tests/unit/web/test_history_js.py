@@ -15,42 +15,49 @@ HARNESS = Path(__file__).parent / "js" / "history_harness.js"
 _run = partial(run_harness, HARNESS)
 
 
-def test_an_open_row_plays_its_exit_before_it_folds_and_drops_its_link() -> None:
-    out = _run("close")
-    assert out["afterClick"] == {"open": True, "closing": True}
-    assert "event=5" in out["url"]
-    assert out["settled"] == {"open": False, "closing": False}
-    assert out["urlAfter"] == "http://mm.test/history?action=kept"
+def test_a_row_opens_in_place_and_keeps_its_event_in_the_address_until_folded() -> None:
+    out = _run("toggle")
+    assert out["opened"] == {
+        "open": True,
+        "expanded": "true",
+        "inert": False,
+        "url": "http://mm.test/history?event=5",
+    }
+    assert out["folded"] == {
+        "open": False,
+        "expanded": "false",
+        "inert": True,
+        "url": "http://mm.test/history",
+    }
+    assert out["steps"] == ["replace /history?event=5", "replace /history"]
 
 
-def test_reduced_motion_folds_the_row_at_once_and_slides_nothing() -> None:
-    out = _run("reduced")
-    assert out["afterClick"] == {"open": False, "closing": False}
-    assert out["urlAfter"] == "http://mm.test/history"
-    assert out["moves"] == []
+def test_read_again_after_a_silence_keeps_what_is_open_and_what_was_typed() -> None:
+    assert _run("again") == {"ids": ["7", "5", "6"], "open": ["5"], "typed": "half typed"}
 
 
-def test_opening_a_row_is_left_to_the_browser_and_adds_no_step_to_go_back_over() -> None:
-    out = _run("open")
-    assert out["prevented"] is False
-    assert out["steps"] == ["replace /history?event=5"]
+def test_an_event_leads_to_its_page_only_for_somebody_who_has_that_page() -> None:
+    assert _run("pages") == {
+        "admin": [
+            "downloads",
+            "storage/evicted",
+            None,
+            "tvs",
+            "profile/security",
+            None,
+            "settings/users",
+            None,
+        ],
+        "viewer": ["downloads", None, None, "tvs", "profile/security", None, None, None],
+    }
 
 
-def test_what_is_below_slides_up_with_a_closing_row_and_is_let_go_once_it_has_folded() -> None:
-    out = _run("close")
-    assert [
-        (m["name"], m["prop"], m["to"], m["ms"]) for m in out["moving"] if m["name"] != "card"
-    ] == [(n, "transform", "translateY(-300px)", 200) for n in ("second", "more", "said")]
-    [card] = [m for m in out["moving"] if m["name"] == "card"]
-    assert "300px" in card["to"] and card["prop"] == "clipPath"
-    assert not any(m["cancelled"] for m in out["moving"])
-    assert all(m["cancelled"] for m in out["moves"])
+def test_only_an_event_of_a_title_the_library_holds_shows_its_poster() -> None:
+    assert _run("posters") == ["/api/poster/7%2F8?w=100"]
 
 
-def test_what_is_below_an_opening_row_slides_down_from_where_it_was() -> None:
-    moves = [m for m in _run("open")["moves"] if m["prop"] == "transform"]
-    assert {(m["from"], m["to"]) for m in moves} == {("translateY(-300px)", "none")}
-    assert "more" in {m["name"] for m in moves}
+def test_find_something_to_watch_closes_the_panel() -> None:
+    assert _run("find") == 1
 
 
 def test_copy_puts_the_labels_and_values_on_the_clipboard_and_keeps_the_row_open() -> None:
@@ -72,7 +79,12 @@ def test_the_arrow_and_edge_keys_let_a_long_menu_follow_the_focused_option() -> 
 
 def test_events_are_grouped_by_the_readers_own_days() -> None:
     out = _run("days")
-    assert out["days"] == ["Today", "Yesterday", "Thursday 2\u00a0January 2025", "Day not known"]
+    assert out["days"] == [
+        "Wednesday 25\u00a0November",
+        "Tuesday 24\u00a0November",
+        "Thursday 2\u00a0January 2025",
+        "Day not known",
+    ]
     assert out["sizes"] == [2, 1, 1, 1]
 
 
@@ -87,7 +99,7 @@ def test_the_next_page_is_asked_for_once_and_lists_no_event_twice() -> None:
 def test_a_list_whose_oldest_event_is_today_ends_without_naming_today() -> None:
     assert _run("endOfToday") == [
         "That is everything.",
-        "That is everything, back to 24\u00a0Nov.",
+        "That is everything, back to 24 November.",
     ]
 
 
@@ -247,13 +259,14 @@ def test_what_is_searched_for_is_marked_and_the_text_stays_text() -> None:
 
 def test_with_no_history_there_is_nothing_to_search() -> None:
     out = _run("empty")
-    assert "No activity yet" in out["text"]
+    assert "Nothing yet" in out["text"]
+    assert "Find something to watch" in out["text"]
     assert out["tools"] is True
 
 
-def test_no_match_says_what_was_asked_and_clears_it() -> None:
+def test_no_match_says_so_and_clears_it() -> None:
     out = _run("noMatch")
-    assert "“zan”, kept" in out["text"]
+    assert out["text"] == "Nothing matchesClear search and filters"
     assert out["tools"] is False
     assert out["url"] == "http://mm.test/history"
     assert out["asked"] == "/api/history"
@@ -270,16 +283,12 @@ def test_a_slow_answer_to_a_filter_keeps_the_list_a_moment_then_shows_rows_to_co
     assert _run("slow") == {"soon": 2, "later": 8}
 
 
-def test_the_count_of_a_filtered_list_says_of_how_many() -> None:
-    assert _run("count") == "2 of 1,340 events"
+def test_the_count_of_a_filtered_list_stands_with_a_way_to_clear_it() -> None:
+    assert _run("count") == ["1,340 events", False]
 
 
-def test_a_single_match_among_many_events_says_events() -> None:
-    assert _run("countOne") == "1 of 265 events"
-
-
-def test_the_count_of_the_whole_list_is_not_taken_for_the_first_day_s() -> None:
-    assert _run("countAll") == ["1 event in all", "42 events in all"]
+def test_the_count_is_of_the_events_listed_and_one_is_said_as_one() -> None:
+    assert _run("countAll") == ["1 event", "42 events"]
 
 
 def test_days_the_wrong_way_round_are_told_and_not_asked_for() -> None:
@@ -301,7 +310,7 @@ def test_the_newest_under_a_date_are_a_step_of_the_pane_that_keeps_the_date() ->
 
 def test_the_moments_an_address_names_stay_a_filter_until_cleared() -> None:
     assert _run("since") == {
-        "asked": ["/api/history?per_page=1"],
+        "asked": [],
         "ids": ["5", "6"],
         "chip": "1\u00a0Nov – 3\u00a0Nov",
         "next": "/api/history?q=x&user=bob&since=2026-11-01&until=2026-11-03",
@@ -324,10 +333,6 @@ def test_focus_stays_in_the_page_when_what_held_it_goes() -> None:
     }
 
 
-def test_a_change_of_the_addresss_hash_alone_leaves_the_list_as_it_is() -> None:
-    assert _run("hash") == {"same": 0, "back": 0, "left": 2}
-
-
 def test_a_name_every_object_has_is_no_account_and_has_no_picture() -> None:
     assert _run("oddName") == {"imgs": 0, "line": "Sign-in failed for an unknown name"}
 
@@ -347,25 +352,25 @@ def test_a_former_user_and_mediaman_are_filtered_by_as_themselves() -> None:
     out = _run("who")
     assert out["only"] == ["~former:bob", None]
     assert out["url"] == "http://mm.test/history?user=%7Eformer%3Abob"
-    assert (out["chip"], out["gone"]) == ("bob (former)", True)
-    assert (out["mediaman"], out["gear"]) == ("mediaman", True)
+    assert out["chip"] == "bob (former)"
+    assert out["mediaman"] == "mediaman"
 
 
 def test_counts_fill_the_menu_in_place_and_an_older_answer_is_dropped() -> None:
     assert _run("counts") == {
         "asked": "/api/history/menu?q=x&action=kept&menu=user",
-        "names": ["ana (you)", "bob", "bob (former)", "mediaman"],
+        "names": ["Everybody", "ana (you)", "bob", "bob (former)", "mediaman"],
         "same": True,
-        "counts": ["1,200", "1,199", "1,198", "1,197"],
+        "counts": ["", "1,200 events", "1,199 events", "1,198 events", "1,197 events"],
         "focus": True,
-        "late": ["", "7", "", ""],
+        "late": ["", "", "7 events", "", ""],
     }
 
 
 def test_titles_come_in_the_servers_order_and_are_found_by_what_is_typed() -> None:
     assert _run("titles") == {
         "waiting": 8,
-        "all": ["Low Tide", "Aces", "Tide Two"],
+        "all": ["", "Low Tide", "Aces", "Tide Two"],
         "narrowed": ["Low Tide", "Tide Two"],
         "early": True,
         "asked": [
@@ -385,19 +390,19 @@ def test_titles_that_do_not_load_say_so() -> None:
 def test_a_hand_typed_day_is_a_filter_only_where_the_page_shows_it() -> None:
     out = _run("handTyped")
     assert out[:5] == [["Day", ["/api/history"], ""]] * 5
-    assert out[5] == ["From 1\u00a0Nov", ["/api/history?per_page=1"], "?since=2026-11-01"]
+    assert out[5] == ["From 1\u00a0Nov", [], "?since=2026-11-01"]
 
 
 def test_typing_filters_every_title_seen_at_once_and_the_menu_is_used_by_keyboard() -> None:
     assert _run("titlesMore") == {
         "other": ["Low Tide", "Tide Two"],
-        "cleared": ["Low Tide", "Aces", "Tide Two"],
+        "cleared": ["", "Low Tide", "Aces", "Tide Two"],
         "again": ["Aces", "Two Aces"],
         "crossed": "",
         "kept": True,
         "inField": True,
         "end": "Tide Two",
-        "home": "Low Tide",
+        "home": "",
     }
 
 
@@ -406,7 +411,7 @@ def test_titles_that_did_not_load_can_be_tried_again_without_losing_the_focus() 
         "waiting": True,
         "again": True,
         "asked": 3,
-        "focus": "Aces",
+        "focus": "",
         "left": False,
     }
 
@@ -422,8 +427,8 @@ def test_tab_stays_in_a_title_menu_that_has_no_titles() -> None:
 def test_a_former_user_whose_name_is_hidden_is_said_to_be_one_and_told_apart_by_count() -> None:
     assert _run("hiddenName") == {
         "line": "A former user asked for Film 1",
-        "acts": ["Copy details", "Only this title"],
-        "rows": ["A former user 3", "A former user 8"],
+        "acts": ["Only Film 1", "Copy details", "Downloads"],
+        "rows": ["A former user3 events 3 events", "A former user8 events 8 events"],
         "chip": "A former user",
         "typed": "A former user",
     }
@@ -444,8 +449,8 @@ def test_a_title_typed_that_none_listed_holds_shows_a_row_to_come_until_the_answ
 def test_every_tab_in_a_menu_goes_to_its_next_stop_and_round() -> None:
     out = _run("tabEach")
     assert out["from"] == "INPUTFind a title"
-    assert out["on"] == ["Aces", "Low Tide", "BUTTONClose", "INPUTFind a title"]
-    assert out["back"] == ["BUTTONClose", "Low Tide", "Aces", "INPUTFind a title"]
+    assert out["on"] == ["All titles", "Aces", "Low Tide", "BUTTONClose", "INPUTFind a title"]
+    assert out["back"] == ["BUTTONClose", "Low Tide", "Aces", "All titles", "INPUTFind a title"]
 
 
 def test_filters_are_written_to_the_panes_address_and_read_back_from_it() -> None:
@@ -475,11 +480,7 @@ def test_a_page_past_the_end_leaves_the_address_naming_the_page_shown() -> None:
 
 
 def test_more_is_asked_for_as_the_panes_scroller_nears_the_end_and_not_the_window() -> None:
-    assert _run("scroller") == {
-        "windowScroll": 0,
-        "asked": ["/api/history?cursor=c1"],
-        "stuck": True,
-    }
+    assert _run("scroller") == {"windowScroll": 0, "asked": ["/api/history?cursor=c1"]}
 
 
 def test_the_slash_key_finds_the_search_only_while_history_is_shown() -> None:
@@ -494,41 +495,10 @@ def test_an_empty_history_hides_search_and_filters_until_a_filter_finds_nothing(
     assert _run("emptyTools") == {"tools": True, "filtered": False}
 
 
-def test_the_keyboard_clears_the_tools_by_their_own_height_as_it_changes() -> None:
-    assert _run("toolsHeight") == "196px"
-
-
-def test_on_a_phone_the_filters_tuck_away_going_down_and_come_back_going_up() -> None:
-    # 50: not yet past the filters; 150: down; 140: a jiggle up keeps them away; 100: up for real;
-    # 300: down again; 40: back near the top, where all the tools always show.
-    assert _run("tuck") == [False, True, True, False, True, False, "100px"]
-
-
-def test_in_the_wide_panel_the_tools_never_tuck() -> None:
-    assert _run("tuckWide")[:6] == [False] * 6
-
-
-def test_the_keyboard_reaching_a_tucked_filter_brings_the_tools_back() -> None:
-    assert _run("tuckFocus") == [True, False]
-
-
-def test_the_day_whose_head_is_stuck_under_the_tools_is_marked_and_takes_the_tools_hairline() -> (
-    None
-):
-    stuck, none, _ = _run("dayStuck")
-    assert stuck == {"stuck": [False, True, False], "pushed": [False] * 3, "tools": True}
-    assert none == {"stuck": [False, False, False], "pushed": [False] * 3, "tools": False}
-
-
-def test_a_stuck_head_pushed_up_by_the_next_day_s_is_marked_as_pushed() -> None:
-    pushed = _run("dayStuck")[2]
-    assert pushed == {"stuck": [False, True, False], "pushed": [False, True, False], "tools": True}
-
-
 def test_the_count_sits_on_the_first_days_line_and_survives_a_reload_of_the_list() -> None:
-    # Listed: on the first day's line. Loading: back among the filters, hidden there.
-    # Answered: on the new first day once. Nothing listed: among the filters.
-    assert _run("sumPlace") == ["day", "hx-filters", True, "day", 1, "hx-filters"]
+    # Listed: on the first day's line. Loading: hidden. Answered: on the new first day once.
+    # Nothing listed: hidden.
+    assert _run("sumPlace") == ["day", "hidden", "day", 1, "hidden"]
 
 
 def test_the_stored_record_is_set_as_code_and_the_other_details_as_text() -> None:
@@ -537,17 +507,12 @@ def test_the_stored_record_is_set_as_code_and_the_other_details_as_text() -> Non
 
 def test_the_date_menus_button_is_primary_and_waits_for_a_date_and_its_fields_are_fields() -> None:
     out = _run("dateButton")
-    assert "btn--primary" in out[0] and "inp" in out[1].split()
+    assert "gl-btn--main" in out[0] and "inp" in out[1].split()
     assert out[2:] == [True, False, True]
 
 
 def test_each_photo_is_asked_for_at_the_size_it_is_drawn_at_three_times_over() -> None:
-    mine = "/api/avatars/1?v=ab"
-    assert _run("avatarSizes") == {
-        "row": [mine + "&s=224"],
-        "chip": [mine + "&s=96"],
-        "menu": [mine + "&s=96", "/a/2"],
-    }
+    assert _run("avatarSizes") == {"row": ["/api/avatars/1?v=ab&s=224"], "chip": [], "menu": []}
 
 
 def test_a_deletions_size_never_wraps_between_number_and_unit() -> None:
@@ -662,7 +627,6 @@ def test_a_shared_row_says_who_did_what_and_counts_its_events() -> None:
     watched = rows[("1", "2")]
     assert watched["line"] == "ana and bob finished The Salt Road"
     assert watched["sub"] == "Movie\u00a0· 2023\u00a0· 1 h 52 min"
-    assert watched["count"] == "2 events"
     assert rows[("4", "5", "6", "7")]["line"] == "bob signed in twice"
     assert rows[("4", "5", "6", "7")]["sub"] == (
         "First at 16:00\u00a0· from 2 addresses\u00a0· signed out once"
@@ -687,7 +651,6 @@ def test_an_open_shared_row_stays_as_it_is_when_a_later_page_adds_to_it() -> Non
         "same": True,
         "open": [True, True],
         "ids": ["1", "2", "3"],
-        "count": "3 events",
     }
 
 
@@ -705,7 +668,7 @@ def test_filtered_to_one_person_what_they_shared_is_their_own_row() -> None:
 
 
 def test_an_event_inside_a_shared_row_copies_and_filters_as_outside_one() -> None:
-    assert _run("lotsButtons") == {"copied": 1, "url": "?title=The+Salt+Road"}
+    assert _run("lotsButtons") == {"copied": [2], "url": "?title=The+Salt+Road"}
 
 
 def test_a_viewers_own_failed_sign_ins_are_said_by_name() -> None:

@@ -572,3 +572,14 @@ class TestUnclosedBracket:
     def test_a_list_closed_on_a_later_line_is_hidden_whole(self):
         out = redact_text('tokens: [\n"abc",\n"def"\n] after')
         assert out == "tokens: [hidden] after"
+
+
+@pytest.mark.parametrize("event", ["user.signed_out", "user.asking"])
+def test_an_event_about_another_person_names_them(event):
+    view = _describe(
+        action=f"sec:{event}",
+        detail='actor=amy ip=192.0.2.1 {"target_username":"bob"}',
+        actor="amy",
+    )
+
+    assert view.summary == "bob"

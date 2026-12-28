@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -24,6 +25,7 @@ from mediaman.web.repository.history import (
 )
 from mediaman.web.routes._history_view import outcome_item
 from mediaman.web.routes.history import _build_item, router
+from mediaman.web.routes.panes.activity import router as activity_pane
 from tests.helpers.factories import insert_audit_log
 
 NOW = datetime(2026, 6, 20, 15, tzinfo=UTC)
@@ -489,6 +491,22 @@ def test_the_page_draws_outcomes_before_its_script_does(app_factory, authed_clie
     page = authed_client(app, conn).get("/history?pane=1").text
 
     assert "A new copy of <b>&lt;b&gt;Glass&lt;/b&gt; Harbour</b> replaced the old one" in page
+
+
+def _island(client, url):
+    html = client.get(url).text
+    return html, json.loads(re.search(r'id="history-data">(.*?)</script>', html, re.S)[1])
+
+
+def test_the_pane_comes_with_the_events_its_query_filters_by(app_factory, authed_client, conn):
+    _event(conn, "imported", "Glass Harbour")
+    app = app_factory(activity_pane, conn=conn, state_extras={"templates": _TEMPLATES})
+
+    html, data = _island(authed_client(app, conn), "/pane/activity?q=harbour")
+
+    assert 'data-view="history"' in html and 'value="harbour"' in html
+    assert [i["line_title"] for i in data["items"]] == ["Glass Harbour"]
+    assert data["filters"]["q"] == "harbour" and data["admin"] is True
 
 
 def test_a_film_and_a_show_of_one_name_that_came_in_one_day_are_told_apart() -> None:
