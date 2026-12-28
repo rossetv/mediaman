@@ -1,29 +1,41 @@
-/* Watch: the pane over Watch that holds Profile, Activity and Settings (templates/_you.html), on MM.you.
+/* Watch: the pane over Watch that holds settings, disk space, downloads, activity and profile
+ * (templates/_you.html), on MM.you. A *place* is a path such as storage/evicted; a *pane* is the
+ * fragment at /pane/<name> that draws it, one view for each of its places.
  *
- *   MM.you.shown(group)          whether the pane is open on that group: profile, history (Activity) or settings
+ *   MM.you.shown(name)           whether the pane is open on a place of that pane, or one whose
+ *                                path starts with *name*
  *   MM.you.scroller(view)        the element that scrolls that view, in place of the window
- *   MM.you.go(path, {replace, from})
- *                                opens the pane at a path, or steps to it, as one entry of the history;
- *                                *from* names the title whose page it leaves, which the pane's Back leads to
+ *   MM.you.go(path, {replace, from, opener})
+ *                                opens the pane at a place, or steps to it, as one entry of the
+ *                                history; the place on show is scrolled to its top. *from* names
+ *                                the title whose page it leaves, which the pane's Back leads to
  *   MM.you.close()               a Promise of whether the pane goes (false: kept for unsaved changes)
- *   MM.you.up(within)            one view back within a section that has views of its own; to the title
- *                                its view was opened from, unless *within*
- *   MM.you.retitle()             the bar again, once such a view knows its name
- *   MM.you.guard(group, {dirty(from, to), discard(to), title, body})
- *                                asked before every way out of a view of the group; *to* is the
+ *   MM.you.up(within)            Back; *within* goes to the place above, never back to a title
+ *   MM.you.retitle()             the bar again, once a view knows its name
+ *   MM.you.guard(name, {dirty(from, to), discard(to), title, body})
+ *                                asked before every way out of a view of the pane; *to* is the
  *                                path it goes to, null when the pane closes or the page is left.
  *                                *title* and *body* are words, or give them for *to*
- *   MM.you.insert(html)          puts a group's fragment in the pane and gives back its root
- *   mm:you-shown, mm:you-hidden  on document, with detail {group, view}, view being the path
+ *   MM.you.remember(pane, {read, put})
+ *                                read() is kept with the entry as its view is left, and put(value)
+ *                                is called after mm:you-shown when the person comes back
+ *   MM.you.frame(place, {title(path)})
+ *                                gives the names of *place* and the places below it
+ *   MM.you.insert(html)          puts a pane's fragment in and gives back its root
+ *   mm:you-shown, mm:you-hidden  on document, with detail {group, view, path, back}: the pane's
+ *                                name, the place twice, and whether it was reached by going back
  *   MMTaste.openCheckin({from})
  *                                opens What you like, the check-in over Watch, loading it first:
  *                                profile/taste, as a path, a link or a row of the pane, opens it too
  *   MM.history.address           {read(), write(params, 'push'|'replace')}: Activity's filters, in h
  *
  * The address is /?you=<path>[&h=<Activity's filters>]: the layer 'you' of watch/address.js. Each
- * group's fragment is fetched once per page life, then its styles, then its scripts in order.
+ * pane's fragment is fetched once per page life, then its styles, then its scripts in order.
  * Profile's is fetched ahead once the pointer nears the profile button, or it is pressed or focused,
- * and Activity's and Settings' once the hub is on show; only put in the pane when it is opened.
+ * and only put in the pane when it is opened.
+ *
+ * Each step inside the pane is one entry of the history, which holds the place it came from
+ * (mmWas), so that Back goes there, or else to the place above.
  *
  * The check-in opens by itself once, when Watch's page data says mediaman does not know the person
  * yet (taste_invite.auto_open), the page has settled and nothing else is open over it; a portrait a
@@ -38,28 +50,79 @@
   var address = window.MMWatch && window.MMWatch.address;
   if (!root || !address) return;
 
-  var PATHS = ['profile', 'profile/picture', 'profile/password', 'profile/plex', 'profile/devices',
-    'profile/notifications', 'profile/audio', 'profile/subtitles', 'profile/subtitles/language', 'profile/taste',
-    'profile/security', 'profile/security/two-step', 'profile/security/codes', 'profile/claude',
-    'history', 'settings', 'settings/overview', 'settings/libraries', 'settings/cleanup', 'settings/downloading',
-    'settings/email', 'settings/ai', 'settings/tvs', 'settings/users', 'settings/connections',
-    'settings/overview/plex', 'settings/overview/tmdb', 'settings/overview/library', 'settings/overview/nzbget',
-    'settings/overview/indexer', 'settings/overview/email', 'settings/overview/address', 'settings/overview/delete',
-    'settings/connections/plex', 'settings/connections/tmdb', 'settings/connections/omdb'];
-  // Quality & Files' views, below Libraries: the ids in them are the server's, or a draft's.
+  /* Every place: its path, its name, the pane that draws it and whether a viewer may open it. */
   var LIBRARIES_VIEW = /^settings\/libraries\/((not-taken\/)?(library-[\w-]{1,64}|title-(movie|tv)-\d{1,18})|choose|paths|not-taken)$/;
-  var DOWNLOADING_VIEW = /^settings\/downloading\/(indexer-(new|\d{1,18})|order|nzbget|library-(movie|tv|anime))$/;
+  var PLACES = [
+    ['settings', 'Settings', 'tiles', true],
+    ['storage', 'Disk space', 'disk'],
+    ['storage/reclaimable', 'Next to go', 'disk'],
+    ['storage/evicted', 'Evicted', 'disk'],
+    ['storage/films', 'Films', 'disk'],
+    ['storage/tv', 'TV', 'disk'],
+    ['storage/anime', 'Anime', 'disk'],
+    ['storage/other', 'Other', 'disk'],
+    ['downloads', 'Downloads', 'downloads', true],
+    [/^downloads\/copies\/(movie|tv)-[1-9]\d{0,9}(:better)?$/, 'Other copies', 'downloads'],
+    [/^downloads\/indexer-\d{1,18}$/, 'Indexer', 'downloads'],
+    ['downloads/indexer-new', 'Add an indexer', 'downloads'],
+    ['downloads/order', 'Who goes first', 'downloads'],
+    ['downloads/nzbget', 'NZBGet', 'downloads'],
+    ['downloads/library-movie', 'Films', 'downloads'],
+    ['downloads/library-tv', 'TV', 'downloads'],
+    ['downloads/library-anime', 'Anime', 'downloads'],
+    ['settings/libraries', 'Libraries', 'libraries'],
+    [LIBRARIES_VIEW, 'Libraries', 'libraries'],
+    ['settings/users', 'People', 'people'],
+    [/^settings\/users\/\d{1,18}$/, 'People', 'people'],
+    ['history', 'Activity', 'activity', true],
+    ['settings/ai', 'AI', 'ai'],
+    ['settings/email', 'Email', 'email'],
+    ['settings/email/letter', 'The next email', 'email'],
+    ['tvs', 'TVs', 'tvs', true],
+    ['tvs/pair', 'Pair a TV', 'tvs', true],
+    ['settings/connections', 'Connections', 'connections'],
+    ['settings/connections/plex', 'Plex', 'connections'],
+    ['settings/connections/tmdb', 'TMDB', 'connections'],
+    ['settings/connections/omdb', 'OMDb', 'connections'],
+    ['profile', 'Profile', 'profile', true],
+    ['profile/picture', 'Picture', 'profile', true],
+    ['profile/password', 'Password', 'profile', true],
+    ['profile/plex', 'Plex account', 'profile', true],
+    ['profile/devices', 'Devices & TVs', 'profile', true],
+    ['profile/notifications', 'Notification settings', 'profile', true],
+    ['profile/audio', 'Audio language', 'profile', true],
+    ['profile/subtitles', 'Subtitles', 'profile', true],
+    ['profile/subtitles/language', 'Subtitle language', 'profile', true],
+    ['profile/taste', 'What you like', 'profile', true],
+    ['profile/security', 'Security', 'profile', true],
+    ['profile/security/two-step', 'Authenticator app', 'profile', true],
+    ['profile/security/codes', 'Recovery codes', 'profile', true],
+    ['profile/claude', 'Connect Claude', 'profile', true],
+    ['settings/setup', 'Finish setting up', 'setup'],
+    [/^settings\/setup\/(plex|tmdb|library|nzbget|indexer|email|address|delete)$/, 'Finish setting up', 'setup']
+  ].map(function (p) { return { at: p[0], title: p[1], pane: p[2], viewer: !!p[3] }; });
+  // Old places, each to where its page is now, applied in order.
+  var MOVED = [
+    [/^settings\/(general|integrations(\/docker)?)$/, 'settings/connections'],
+    [/^settings\/integrations\/(plex|tmdb|omdb)$/, 'settings/connections/$1'],
+    [/^settings\/(integrations\/email|newsletter)$/, 'settings/email'],
+    [/^settings\/integrations\/(ai|openai|anthropic)$/, 'settings/ai'],
+    [/^profile\/email$/, 'profile/notifications'],
+    [/^settings\/(files|profiles|media)$/, 'settings/libraries'],
+    [/^settings\/files\//, 'settings/libraries/'],
+    [/^(settings\/libraries)\/(doubts|turned|new|rules-\d+)(\/.*)?$/, '$1'],
+    [/^settings\/(indexers|clients|engine|downloading)(?=\/|$)/, 'downloads'],
+    [/^settings\/cleanup$/, 'storage'],
+    [/^settings\/tvs$/, 'tvs'],
+    [/^settings\/overview\/(?=.)/, 'settings/setup/'],
+    [/^settings\/overview$/, 'settings']
+  ];
   var H_KEYS = ['q', 'user', 'action', 'title', 'since', 'until', 'date', 'page', 'event']; // Activity's own
-  var PAGES = { profile: '/account', history: '/history', settings: '/settings' };
-  var TITLES = { profile: 'Profile', history: 'Activity', settings: 'Settings' };
+  var HOME = 'settings'; // the tiles: the place with no Back
   var FAILED = 'That did not load. Try again.';
   var HIDE_MS = 260; // the panel's slide (--dur-slow) and a frame
-  var STEP_MS = 250; // a step between views (--dur-slow)
-  var FADE_MS = 150; // a view's fade over the wait for it (--dur-fast)
-  var WAIT_MS = 150; // a group not yet in that comes within this is stepped to as one that was
-  var GONE_MS = 90; // the title a step leaves is gone by then,
-  var LAG_MS = 60; // and the new one starts this much after it, so the two are never both legible
-  var NUDGE_PX = 12; // how far the bar's words move with a step
+  var FADE_MS = 150; // a view's fade over the wait for it, or into the one before (--dur-fast)
+  var WAIT_MS = 150; // a pane not yet in that comes within this is stepped to as one that was
   var IDLE_MS = 1500; // where the browser cannot say when it is idle
   var TASTE = 'profile/taste'; // What you like: the check-in, not a view of the pane
   var SETTLE_MS = 1800; // the page has drawn its rows before the check-in comes by itself
@@ -75,7 +138,6 @@
   var veil = root.querySelector('.you__veil');
   var profileBtn = document.querySelector('.profile-btn');
   var calm = window.matchMedia('(prefers-reduced-motion: reduce)');
-  var wideMq = window.matchMedia('(min-width: 1000px)');
   var phone = window.matchMedia('(max-width: 699.98px)');
 
   var openNow = false;
@@ -83,78 +145,61 @@
   var opener = null; // what had the focus before the pane opened
   var letPageGo = null;
   var hideTimer = null;
-  var loads = {}; // each group's fragment and assets, by group: a Promise of whether it is in
-  var ready = {}; // the groups that are in
-  var ahead = {}; // each group's fragment fetched ahead, by group: {h, got: Promise of its text}
+  var loads = {}; // each pane's fragment and assets, by pane: a Promise of whether it is in
+  var ready = {}; // the panes that are in
+  var ahead = {}; // each pane's fragment fetched ahead, by pane: {h, got: Promise of its text}
   var fetched = {}; // each style and script asked for, by its address
-  var inserted = {}; // each group's markup once in the page, ready or not
+  var inserted = {}; // each pane's markup once in the page, ready or not
   var guards = {};
-  var cameFrom = {}; // the path each entry the pane pushed was stepped to from, by the entry's id
+  var frames = {};
+  var remembers = {};
+  var kept = {}; // what a view wanted back, by the id of the entry it was left on
+  var shownId = null; // the entry the view on show belongs to
+  var shownAt = 0; // and how far along the history it stands
+  var moving = null; // the view transition under way
   var asking = null; // the question on show
-  var turn = 0; // counts each show, so a group that comes in is placed for the latest only
+  var turn = 0; // counts each show, so a pane that comes in is placed for the latest only
   var pressedIn = false; // the press that ends in a click began in the panel
-  var ghost = null; // drawn in the panel's place while it changes width
-  var sizing = []; // the animations of that change, under way
 
-  /* ── Paths and addresses ── */
+  /* ── Places and addresses ── */
 
-  function group(p) { return p.split('/')[0]; }
-  // Old addresses of what moved. Each names its final place, as this is applied once. Quality &
-  // Files' lists for a person to check and its named rules are gone, and so is the Docker card.
-  var MOVED = {
-    'settings/general': 'settings/connections',
-    'settings/integrations': 'settings/connections',
-    'settings/integrations/docker': 'settings/connections',
-    'settings/integrations/plex': 'settings/connections/plex',
-    'settings/integrations/tmdb': 'settings/connections/tmdb',
-    'settings/integrations/omdb': 'settings/connections/omdb',
-    'settings/integrations/email': 'settings/email',
-    'settings/integrations/ai': 'settings/ai',
-    'settings/integrations/openai': 'settings/ai',
-    'settings/integrations/anthropic': 'settings/ai',
-    'settings/newsletter': 'settings/email',
-    'profile/email': 'profile/notifications',
-    'settings/files': 'settings/libraries',
-    'settings/profiles': 'settings/libraries',
-    'settings/media': 'settings/libraries',
-    'settings/indexers': 'settings/downloading',
-    'settings/clients': 'settings/downloading',
-    'settings/engine': 'settings/downloading'
-  };
+  function rowOf(p) {
+    for (var i = 0; i < PLACES.length; i++) {
+      var at = PLACES[i].at;
+      if (typeof at === 'string' ? at === p : at.test(p)) return PLACES[i];
+    }
+    return null;
+  }
+
+  function paneOf(p) { return (rowOf(p) || {}).pane; }
+
+  /* Whether *p* is of *name*: its pane, or the first part of its path. */
+  function ofName(p, name) { return !!p && (paneOf(p) === name || p.split('/')[0] === name); }
+
+  function keyed(map, p) { return map[paneOf(p)] || map[p.split('/')[0]]; }
+
   function clean(p) {
-    p = String(p || '').replace(/^\/+|\/+$/g, '');
-    p = (MOVED[p] || p).replace(/^settings\/files\//, 'settings/libraries/')
-      .replace(/^settings\/libraries\/(doubts|turned|new|rules-\d+)(\/.*)?$/, 'settings/libraries');
-    return PATHS.indexOf(p) === -1 && !LIBRARIES_VIEW.test(p) && !DOWNLOADING_VIEW.test(p) ? 'profile' : p;
+    p = MOVED.reduce(function (to, m) { return to.replace(m[0], m[1]); }, String(p || '').replace(/^\/+|\/+$/g, ''));
+    return rowOf(p) ? p : 'profile';
   }
-  function allowed(p) { return admin || group(p) !== 'settings'; }
-  function wide() { return wideMq.matches; }
-  function section(p) { var x = p.split('/'); return x[0] === 'settings' && x[1] ? x[1] : null; }
-  /* The place above within a section that has views of its own, else null. */
-  function above(p) {
-    var x = p.split('/');
-    var own = section(p) === 'libraries' || section(p) === 'downloading';
-    return own && x.length > 2 ? x.slice(0, -1).join('/') : null;
-  }
-  function depth(p) {
-    if (group(p) === 'profile') return p.split('/').length - 1;
-    return (section(p) && !wide() ? 2 : 1) + (above(p) ? p.split('/').length - 2 : 0);
-  }
-  /* Beside the list, a section's views go back by their own button and the pane's Back still leaves. */
-  function parent(p) {
-    if (p === 'profile') return null;
-    // Devices & TVs is a row of Security too.
-    if (p === 'profile/devices' && cameFrom[entryId()] === 'profile/security') return 'profile/security';
-    if (group(p) === 'profile') return p.split('/').slice(0, -1).join('/');
-    return section(p) && !wide() ? above(p) || 'settings' : 'profile';
+
+  function allowed(p) { return admin || rowOf(p).viewer; }
+
+  /* The place above *p*; the tiles have none. */
+  function parentOf(p) {
+    if (p === HOME) return null;
+    var up = p.split('/').slice(0, -1).join('/');
+    if (up === 'downloads/copies') return 'downloads';
+    if (!up || up === 'settings/connections' || up === 'settings/setup') return HOME;
+    return up;
   }
 
   /* The place an old link's hash named. */
   function fromHash(p, hash) {
     var m;
-    if (group(p) === 'settings' && (m = /^setg-([a-z]+)$/.exec(hash))) return 'settings/' + m[1];
-    if (group(p) === 'settings' && (m = /^intg-([a-z]+)$/.exec(hash))) return 'settings/integrations/' + m[1];
-    if (group(p) === 'profile' && hash === 'plex') return 'profile/plex';
+    if (p.split('/')[0] === 'settings' && (m = /^setg-([a-z]+)$/.exec(hash))) return 'settings/' + m[1];
+    if (p.split('/')[0] === 'settings' && (m = /^intg-([a-z]+)$/.exec(hash))) return 'settings/integrations/' + m[1];
+    if (p.split('/')[0] === 'profile' && hash === 'plex') return 'profile/plex';
     return null;
   }
 
@@ -180,21 +225,14 @@
     try { to = new URL(href, window.location.href); } catch (e) { return null; }
     if (to.origin !== new URL(window.location.href).origin) return null;
     to = new URL(address.plain(to.pathname + to.search + to.hash), to.origin);
-    var hash = to.hash.replace(/^#/, '');
-    var p = { '/account': 'profile', '/history': 'history', '/settings': 'settings' }[to.pathname];
-    var h = '';
-    if (p === 'history') h = hOf(to.searchParams);
-    else if (!p && to.pathname === '/' && to.searchParams.has('you')) {
-      p = clean(to.searchParams.get('you'));
-      h = to.searchParams.get('h') || '';
-    }
-    if (!p) return null;
-    return { path: clean(fromHash(p, hash) || p), h: h };
+    if (to.pathname !== '/' || !to.searchParams.has('you')) return null;
+    var p = clean(to.searchParams.get('you'));
+    return { path: clean(fromHash(p, to.hash.replace(/^#/, '')) || p), h: to.searchParams.get('h') || '' };
   }
 
   /* The address the page was loaded at, put as the pane has it: an old hash becomes its place,
      an old page of the app (a bookmark, a reload) becomes the pane over Watch as a click on it
-     does, and a viewer sent to Settings is left on Watch. */
+     does, and a viewer sent to a place of an admin's is left on Watch. */
   (function settle() {
     var query = new URLSearchParams(window.location.search);
     var p, h, mapped, base = window.location.pathname;
@@ -221,25 +259,48 @@
     window.history.replaceState(window.history.state, '', to);
   })();
 
-  function entryId() {
-    var state = window.history.state;
-    return state && state.mm ? state.mm.id : null;
+  /* ── The entries ── */
+
+  function entry() { return window.history.state || {}; }
+  function entryId() { return entry().mm ? entry().mm.id : null; }
+  function entryAt() { return entry().mm ? entry().mm.at : 0; }
+
+  function note(extra) {
+    window.history.replaceState(Object.assign({}, window.history.state, extra), '', window.location.href);
   }
 
   /* The title whose page this entry was opened from, by name: kept with the entry, so a reload knows it. */
-  function overTitle() { return (window.history.state || {}).mmFrom || null; }
+  function overTitle() { return entry().mmFrom || null; }
 
   function pushTo(p, was, from, h) {
+    var before = entry();
     address.push('you', addressOf(p, h));
-    cameFrom[entryId()] = was;
-    if (from) window.history.replaceState(Object.assign({}, window.history.state, { mmFrom: from }), '', window.location.href);
+    // A step to the same place with other filters comes from where that one did, one entry further.
+    if (was === p) note({ mmWas: before.mmWas, mmName: before.mmName, mmSteps: (before.mmSteps || 1) + 1, mmFrom: before.mmFrom });
+    else note({ mmWas: was, mmName: was ? titleOf(was) : null, mmFrom: from || undefined });
+  }
+
+  /* The entry takes another place: what its view wanted back was the old one's. */
+  function replaceWith(p, h) {
+    delete kept[entryId()];
+    address.replace('you', addressOf(p, h));
+    note({ mmKept: undefined });
+  }
+
+  /* Keeps what the view on show wants back, with its entry while the page still stands there. */
+  function keep() {
+    var r = path && keyed(remembers, path);
+    if (!r || !shownId) return;
+    var value = r.read();
+    kept[shownId] = value;
+    if (entryId() === shownId) note({ mmKept: value });
   }
 
   /* ── The guard ── */
 
   /* True when nothing is lost; else a Promise of whether the person let it go. */
   function ask(to) {
-    var g = openNow && path ? guards[group(path)] : null;
+    var g = openNow && path ? keyed(guards, path) : null;
     if (!g || !g.dirty(path, to)) return true;
     if (asking) return asking;
     function words(said) { return typeof said === 'function' ? said(to) : said; }
@@ -346,9 +407,9 @@
   }
 
   function hNow(g) {
-    return g === 'history' ? hOf(new URLSearchParams(new URLSearchParams(address.location().search).get('h') || '')) : '';
+    return g === 'activity' ? hOf(new URLSearchParams(new URLSearchParams(address.location().search).get('h') || '')) : '';
   }
-  function request(g, h) { return window.fetch(PAGES[g] + '?pane=1' + (h ? '&' + h : ''), { credentials: 'same-origin' }); }
+  function request(g, h) { return window.fetch('/pane/' + g + (h ? '?' + h : ''), { credentials: 'same-origin' }); }
 
   /* The browser fetches a fragment's styles and scripts too, at its leisure, to have them at hand. */
   function warm(html) {
@@ -364,9 +425,9 @@
     });
   }
 
-  /* A group's fragment fetched before it is opened: what fails is let go quietly, to be asked for again. */
+  /* A pane's fragment fetched before it is opened: what fails is let go quietly, to be asked for again. */
   function prefetch(g) {
-    if (ready[g] || loads[g] || ahead[g] || !allowed(g)) return;
+    if (ready[g] || loads[g] || ahead[g]) return;
     var got = request(g, hNow(g)).then(function (res) {
       if (res.redirected || res.status !== 200) throw new Error(String(res.status));
       return res.text();
@@ -379,7 +440,7 @@
     ? function (fn) { window.requestIdleCallback(fn, { timeout: IDLE_MS * 2 }); }
     : function (fn) { setTimeout(fn, IDLE_MS); };
 
-  /* The group's markup is in the page: its styles, then its scripts in their order. */
+  /* The pane's markup is in the page: its styles, then its scripts in their order. */
   function run(g, node) {
     var scripts = words(node.getAttribute('data-scripts'));
     scripts.forEach(preload);
@@ -393,7 +454,7 @@
     });
   }
 
-  function fetchGroup(g) {
+  function fetchPane(g) {
     // Put in already, where one of its scripts did not come: those that did took hold of it.
     if (inserted[g]) return run(g, inserted[g]);
     var h = hNow(g);
@@ -416,18 +477,18 @@
       }
       if (res.redirected || res.status !== 200) {
         var err = new Error(String(res.status));
-        err.refused = res.redirected;
+        err.refused = res.redirected || res.status === 403;
         throw err;
       }
       return res.text();
     });
   }
 
-  /* Resolves true once the group is ready, false where there is nothing to show, and null where it
+  /* Resolves true once the pane is ready, false where there is nothing to show, and null where it
      did not come. */
   function load(g) {
     if (!loads[g]) {
-      loads[g] = fetchGroup(g).catch(function (err) {
+      loads[g] = fetchPane(g).catch(function (err) {
         delete loads[g];
         if (!err || !err.refused) return null;
         window.UIFeedback.error(FAILED);
@@ -438,12 +499,12 @@
     return loads[g];
   }
 
-  /* What the server refused is not left on show: Profile is, else nothing, as for Settings. */
+  /* What the server refused is not left on show: the tiles are, else nothing. */
   function refused(g) {
-    if (!openNow || group(path) !== g) return;
-    if (g !== 'profile' && g !== 'settings') {
-      address.replace('you', addressOf('profile'));
-      show('profile', 'replace');
+    if (!openNow || paneOf(path) !== g) return;
+    if (g !== 'tiles' && g !== 'profile') {
+      replaceWith(HOME);
+      show(HOME, 'replace');
     } else {
       address.close('you');
     }
@@ -463,21 +524,33 @@
 
   /* ── On show ── */
 
+  /* The view of exactly *p*: one that names it, else one whose * stands for its id. */
+  function viewFor(p) {
+    var exact = views.querySelector('.you-view[data-view="' + p + '"]');
+    if (exact) return exact;
+    return Array.prototype.find.call(views.querySelectorAll('.you-view'), function (v) {
+      var name = v.getAttribute('data-view');
+      return name.indexOf('*') !== -1 && new RegExp('^' + name.replace('*', '[^/]+') + '$').test(p);
+    }) || null;
+  }
+
+  /* The view that shows *p*: its own, else the nearest above it. */
   function viewOf(p) {
     for (var q = p; q; q = q.split('/').slice(0, -1).join('/')) {
-      var v = views.querySelector('.you-view[data-view="' + q + '"]');
+      var v = viewFor(q);
       if (v) return v;
     }
     return null;
   }
 
   function titleOf(p) {
-    var v = ready[group(p)] ? viewOf(p) : null;
-    var frame = above(p) && window.MM.settings && window.MM.settings[section(p)];
-    if (v && frame && !wide()) return frame.title(p);
-    // A section stands alone on a narrow pane, so it is named; beside the list, the pane is Settings.
-    var sec = v && section(p) && !wide() ? v.querySelector('.stx-sec[data-sec="' + section(p) + '"]') : null;
-    return (sec && sec.getAttribute('data-title')) || (v && v.getAttribute('data-title')) || TITLES[group(p)];
+    for (var q = p; q; q = q.split('/').slice(0, -1).join('/')) {
+      var said = frames[q] && frames[q].title(p);
+      if (said) return said;
+    }
+    if (p === HOME && !admin) return 'You';
+    var v = ready[paneOf(p)] ? viewFor(p) : null;
+    return (v && v.getAttribute('data-title')) || rowOf(p).title;
   }
 
   function seen(node) {
@@ -485,62 +558,38 @@
     return node.checkVisibility ? node.checkVisibility({ visibilityProperty: true }) : window.getComputedStyle(node).visibility !== 'hidden';
   }
 
-  function tell(type, g, view) {
-    document.dispatchEvent(new CustomEvent(type, { detail: { group: g, view: view } }));
+  function tell(type, p, back) {
+    document.dispatchEvent(new CustomEvent(type, { detail: { group: paneOf(p), view: p, path: p, back: back } }));
   }
 
-  function nudge(px) { return calm.matches || !px ? 'none' : 'translateX(' + px + 'px)'; }
+  /* Where Back leads: the place this entry was stepped to from, else the one above. */
+  function backTo() { return entry().mmWas || parentOf(path); }
 
-  /* A curve of _tokens.css, so what moves here moves on the curve the stylesheet moves the views on. */
-  function curve(name) {
-    return window.getComputedStyle(document.documentElement).getPropertyValue(name).trim() || 'ease-out';
-  }
-
-  /* New words for the bar: on a step they come from the side the view comes from, once the old,
-     leaving the other way, have all but gone. */
-  function say(el, text, dir, ghost) {
-    if (el.textContent === text) return;
-    var was = el.textContent;
-    el.textContent = text;
-    if (!dir || !el.animate || root.hidden || calm.matches) return;
-    var lag = ghost && was ? LAG_MS : 0;
-    el.animate([{ opacity: 0, transform: nudge(dir * NUDGE_PX) }, { opacity: 1, transform: nudge(0) }], {
-      duration: STEP_MS - lag,
-      delay: lag,
-      fill: 'backwards',
-      easing: curve('--ease-push')
-    });
-    if (!lag) return;
-    Array.prototype.forEach.call(el.parentNode.querySelectorAll('.is-old'), function (n) { n.remove(); });
-    var old = document.createElement('span');
-    old.className = el.className + ' is-old';
-    old.setAttribute('aria-hidden', 'true');
-    old.textContent = was;
-    el.after(old);
-    old.animate([{ opacity: 1, transform: nudge(0) }, { opacity: 0, transform: nudge(-dir * NUDGE_PX) }],
-      { duration: GONE_MS, easing: curve('--ease-out'), fill: 'forwards' }).onfinish = function () { old.remove(); };
-  }
-
-  function drawBar(p, dir) {
+  function drawBar() {
     var over = overTitle();
-    var up = over || parent(p);
+    var to = path === HOME ? null : backTo();
+    var up = over || to;
     // Faded by a class, as the page's [hidden] would cut it; its label stays while it fades.
     backBtn.classList.toggle('is-off', !up);
     backBtn.inert = !up;
-    // On a narrow pane the view beside it is called after the title already.
-    if (up) say(backLabel, over ? (wide() ? over : 'Back') : titleOf(up), dir, false);
-    say(title, titleOf(p), dir, true);
+    // On a phone the title's name is too long for the corner.
+    if (over) backLabel.textContent = phone.matches ? 'Back' : over;
+    else if (to) backLabel.textContent = (!ready[paneOf(to)] && to === entry().mmWas && entry().mmName) || titleOf(to);
+    title.textContent = titleOf(path);
   }
-  // Up and the title of a Settings section depend on the width.
-  if (wideMq.addEventListener) wideMq.addEventListener('change', function () { if (openNow && path) drawBar(path); });
   // Open on a phone, the pane is a sheet over the whole screen: the bar under it takes no blur (_nav.css).
   function navSheet() { document.documentElement.classList.toggle('has-nav-sheet', openNow && phone.matches); }
-  if (phone.addEventListener) phone.addEventListener('change', navSheet);
+  if (phone.addEventListener) {
+    phone.addEventListener('change', function () {
+      navSheet();
+      if (openNow && path) drawBar();
+    });
+  }
 
   /* Once the step has settled: the focus stays on what was pressed if it is still there; else, on
      the way back, it goes to what led to the view left; else to the title. Back and the title, left
      on by the step itself, are not what led anywhere. */
-  function keepFocus(prev, to, dir) {
+  function keepFocus(prev, to, back) {
     // Under reduced motion every element takes a hair-thin transition (_base.css), so what is in the
     // view coming takes its visibility a frame late; nothing moves when it takes it now. WebKit starts
     // a child's only once its parent's is done, so a level at a time, as deep as the view goes. A
@@ -554,93 +603,17 @@
       late.forEach(function (t) { t.finish(); });
     }
     var a = document.activeElement;
-    if (seen(a) && a !== panel && a !== backBtn && panel.contains(a) && (dir >= 0 || a !== title)) return;
-    var back = null;
-    for (var q = dir < 0 ? prev : null; q && !back; q = q.split('/').slice(0, -1).join('/')) {
-      back = Array.prototype.find.call(to.querySelectorAll('[data-you-go="' + q + '"], [data-you-from="' + q + '"], a[href="/?you=' + q + '"]'), seen) || null;
+    if (seen(a) && a !== panel && a !== backBtn && panel.contains(a) && (!back || a !== title)) return;
+    var led = null;
+    for (var q = back ? prev : null; q && !led; q = q.split('/').slice(0, -1).join('/')) {
+      led = Array.prototype.find.call(to.querySelectorAll('[data-you-go="' + q + '"], [data-you-from="' + q + '"], a[href="/?you=' + q + '"]'), seen) || null;
     }
-    (back || title).focus({ preventScroll: true });
+    (led || title).focus({ preventScroll: true });
   }
 
-  /* 1 when *p* is deeper than *was*, or as deep and come to by a step forward; -1 on the way back. */
-  function dirOf(was, p, how) {
-    if (!was) return 0;
-    if (how === 'pop' && depth(p) === depth(was)) return -1;
-    return depth(p) >= depth(was) ? 1 : -1;
-  }
-
-  function frame() {
-    if (!ghost) {
-      var f = document.createElement('div');
-      f.className = 'you__frame';
-      f.setAttribute('aria-hidden', 'true');
-      ['shade', 'glass', 'edge', 'end'].forEach(function (part) {
-        var piece = document.createElement('i');
-        piece.className = 'you__frame-' + part;
-        f.appendChild(piece);
-      });
-      var fill = document.createElement('i');
-      fill.className = 'you__frame-fill';
-      f.querySelector('.you__frame-glass').appendChild(fill);
-      root.insertBefore(f, panel);
-      ghost = f;
-    }
-    return ghost;
-  }
-
-  function endSizing() {
-    sizing.splice(0).forEach(function (a) { a.onfinish = null; a.cancel(); });
-    root.classList.remove('is-sizing');
-    if (ghost) ghost.classList.remove('is-on');
-  }
-
-  /* A step that changes the panel's width from *w0*. Its box is held at the widest width meanwhile and
-     a frame drawn in its place, whose left edge and fill move while its right side stays;
-     Back keeps to the edge, the title to the middle, and *under*, the view the step's other one
-     covers, travels with the edge, so no frame shows a view cut or the panel half empty. With reduced
-     motion the panel simply takes its new width. */
-  function resize(w0, under, dir) {
-    var w1 = panel.offsetWidth;
-    if (w0 === w1 || !dir || !panel.animate || root.hidden || calm.matches) return;
-    root.classList.add('is-sizing');
-    var W = panel.offsetWidth;
-    var e0 = W - w0; // how far right of the box's left the frame's left edge is: at first,
-    var e1 = W - w1; // and at the end
-    var how = { duration: STEP_MS, easing: curve('--ease-push'), fill: 'forwards' };
-    var box = panel.getBoundingClientRect();
-    function move(el, prop, from, to) {
-      if (el) sizing.push(el.animate([prop(from), prop(to)], how));
-    }
-    function x(px) { return { transform: 'translateX(' + px + 'px)' }; }
-    function by(px) { return { translate: px + 'px' }; }
-    function draw(f, e) {
-      f.classList.add('is-on');
-      f.style.top = box.top + 'px';
-      f.style.left = box.left + 'px';
-      f.style.width = box.width + 'px';
-      f.style.height = box.height + 'px';
-      move(f.querySelector('.you__frame-edge'), x, e, e1);
-      // The fill slides under the glass's rounded clip, so its corners keep their shape and it keeps
-      // to the edge on the compositor; the shadow, soft, can take a scale.
-      move(f.querySelector('.you__frame-fill'), x, e, e1);
-      move(f.querySelector('.you__frame-shade'), function (v) { return { transform: 'scaleX(' + (W - v) / W + ')' }; }, e, e1);
-    }
-    var old = root.querySelector('.you__title.is-old');
-    draw(frame(), e0);
-    move(backBtn, by, e0, e1);
-    move(title, by, e0 / 2, e1 / 2);
-    move(old, by, e0 / 2, e1 / 2);
-    if (under) {
-      var left = under.offsetLeft;
-      move(under, function (e) { return { transform: 'translateX(' + (e - left) + 'px)' }; }, e0, e1);
-    }
-    sizing[0].onfinish = endSizing;
-  }
-
-  /* The view on show goes, to the side a step of *dir* sends it. */
-  function leave(from, dir) {
+  /* The view on show goes. */
+  function leave(from) {
     if (!from) return;
-    from.style.setProperty('--dir', -(dir || 1));
     from.classList.remove('is-on');
     from.inert = true;
   }
@@ -658,7 +631,7 @@
       if (fade) fade.cancel();
     }
     if (over && over.animate && !calm.matches) {
-      var how = { duration: FADE_MS, easing: curve('--ease-out') };
+      var how = { duration: FADE_MS, easing: 'ease-out' };
       var skeleton = root.querySelector('.you__wait');
       // Held at nothing until the wait is taken down, or its last frame is drawn whole.
       if (skeleton) fade = skeleton.animate([{ opacity: 1 }, { opacity: 0 }], { duration: how.duration, easing: how.easing, fill: 'forwards' });
@@ -668,39 +641,91 @@
     }
   }
 
-  function place(was, p, how) {
+  /* ── Motion ── */
+
+  /* What is drawn in both places travels: a tile grows into its page, and what both mark with the
+     same data-v goes from the one to the other. One side of that move, by name. */
+  function scene(view, p, otherView, other) {
+    var set = {};
+    function twins(box) {
+      Array.prototype.forEach.call(box.querySelectorAll('[data-v]'), function (n) {
+        if (seen(n)) set[n.getAttribute('data-v')] = n;
+      });
+    }
+    function tileIn(box, of) { return box.querySelector('[data-tile="' + paneOf(of) + '"]'); }
+    if (p === HOME) {
+      var tile = tileIn(view, other);
+      if (tile) { twins(tile); set.page = tile; }
+      return set;
+    }
+    twins(view);
+    var there = other === HOME ? tileIn(otherView, p) : otherView;
+    Object.keys(set).forEach(function (k) {
+      if (!there || !there.querySelector('[data-v="' + k + '"]')) delete set[k];
+    });
+    set.page = views;
+    return set;
+  }
+
+  function name(set, on) {
+    Object.keys(set).forEach(function (k) { set[k].style.viewTransitionName = on ? k : ''; });
+  }
+
+  /* *swap*, the step from one view to another, as the browser's own transition between them. */
+  function transition(from, was, to, p, swap) {
+    var html = document.documentElement;
+    var a = scene(from, was, to, p);
+    var b = {};
+    name(a, true);
+    html.setAttribute('data-vt', was === HOME || p === HOME ? 'grow' : 'page');
+    var mine = moving = document.startViewTransition(function () {
+      name(a, false);
+      swap();
+      var next = scene(to, p, from, was);
+      Object.keys(next).forEach(function (k) { if (a[k] || k === 'page') b[k] = next[k]; });
+      name(b, true);
+    });
+    function done() {
+      name(b, false);
+      if (moving === mine) html.removeAttribute('data-vt');
+    }
+    // One cut short by the next step settles as refused.
+    if (mine.ready) mine.ready.catch(function () {});
+    mine.finished.then(done, done);
+  }
+
+  function place(was, p, how, back) {
     var to = viewOf(p);
     if (!to) return;
     var from = views.querySelector('.you-view.is-on');
-    var dir = dirOf(was, p, how);
-    endSizing();
-    var w0 = panel.offsetWidth;
-    if (from !== to) {
-      // It comes from its side, not from wherever it was last left.
-      to.style.transition = 'none';
-      to.style.setProperty('--dir', dir || 1);
-      void to.offsetWidth;
-      // Opening, it is in place already as the panel comes.
-      if (!dir) to.classList.add('is-on');
-      void to.offsetWidth;
-      to.style.transition = '';
-      leave(from, dir);
-      to.classList.add('is-on');
-      to.inert = false;
-      window.MM.dom.placed(to, 'mine');
+    var mine = turn;
+    function swap() {
+      if (mine !== turn) return;
+      if (from !== to) {
+        leave(from);
+        to.classList.add('is-on');
+        to.inert = false;
+        window.MM.dom.placed(to, 'mine');
+      }
+      // A view with a foot that saves: the toasts stand clear of it (_profile.css).
+      document.documentElement.classList.toggle('has-you-form', !!to.querySelector('.yo-foot'));
+      drawBar();
+      // On opening, the view fades in over the skeleton it replaces; else the wait is over.
+      endWait(!was && !from && root.classList.contains('is-loading') && !root.hidden ? to : null);
+      // After the view's own script has taken the step, as what it hides or makes inert then goes.
+      tell('mm:you-shown', p, back);
+      var r = keyed(remembers, p);
+      if (r && (how === 'pop' || how === 'start')) {
+        var value = kept[entryId()] !== undefined ? kept[entryId()] : entry().mmKept;
+        if (value !== undefined) r.put(value);
+      }
+      if (how !== 'start' && was) keepFocus(was, to, back);
+      if (p === 'profile') idle(function () { prefetch('activity'); prefetch('tiles'); });
     }
-    root.classList.toggle('is-wide', to.hasAttribute('data-wide'));
-    root.classList.toggle('is-wider', to.hasAttribute('data-wider'));
-    // A view with a foot that saves: the toasts stand clear of it (_profile.css).
-    document.documentElement.classList.toggle('has-you-form', !!to.querySelector('.yo-foot'));
-    drawBar(p, dir);
-    // On opening, the view fades in over the skeleton it replaces; else the wait is over.
-    endWait(!dir && !from && root.classList.contains('is-loading') && !root.hidden ? to : null);
-    if (from !== to) resize(w0, dir > 0 ? from : to, dir);
-    // After the view's own script has taken the step, as what it hides or makes inert then goes.
-    tell('mm:you-shown', group(p), p);
-    if (how !== 'start' && was) keepFocus(was, to, dir);
-    if (p === 'profile') idle(function () { prefetch('history'); prefetch('settings'); });
+    var step = was && from && from !== to && !root.hidden && !calm.matches;
+    if (step && document.startViewTransition) { transition(from, was, to, p, swap); return; }
+    swap();
+    if (step && to.animate) to.animate([{ opacity: 0 }, { opacity: 1 }], { duration: FADE_MS, easing: 'ease-out' });
   }
 
   function reveal() {
@@ -724,41 +749,45 @@
   function show(p, how) {
     if (!openNow) reveal();
     var was = path;
-    if (was && group(was) !== group(p)) tell('mm:you-hidden', group(was), was);
+    var at = entryAt();
+    var back = how === 'pop' && !!was && at <= shownAt;
+    if (was && paneOf(was) !== paneOf(p)) tell('mm:you-hidden', was, back);
     path = p;
+    shownId = entryId();
+    shownAt = at;
     var mine = ++turn;
+    var g = paneOf(p);
     root.classList.remove('is-lost');
-    if (ready[group(p)]) { place(was, p, how); return; }
-    var dir = dirOf(was, p, how);
+    if (ready[g]) { place(was, p, how, back); return; }
     var on = views.querySelector('.you-view.is-on');
     var settled = false;
     // What waits shows in the place of the view that goes, the focus on the title; at once when the
-    // pane opens, else only if the group has not come in a moment, so most steps are pushes.
+    // pane opens, else only if the pane has not come in a moment, so most steps move straight on.
     function wait() {
       if (settled || path !== p || mine !== turn) return;
       settled = true;
-      drawBar(p, dir);
+      drawBar();
       var focusIn = !!on && on.contains(document.activeElement);
-      leave(on, dir);
+      leave(on);
       if (focusIn) title.focus({ preventScroll: true });
-      root.setAttribute('data-wait', group(p));
+      root.setAttribute('data-wait', g);
       root.classList.add('is-loading');
       document.documentElement.classList.remove('has-you-form');
     }
     if (on) setTimeout(wait, WAIT_MS); else wait();
-    load(group(p)).then(function (ok) {
+    load(g).then(function (ok) {
       if (path !== p || mine !== turn) return;
       // The view that went is gone for good before it is said.
       if (ok === null) wait();
       settled = true;
-      if (ok === null) lost(); else if (ok) place(was, p, how); else endWait();
+      if (ok === null) lost(); else if (ok) place(was, p, how, back); else endWait();
     });
   }
 
   function hide() {
     if (!openNow) return;
+    keep();
     openNow = false;
-    endSizing();
     var was = path;
     path = null;
     root.classList.remove('is-open', 'is-loading', 'is-lost');
@@ -769,22 +798,24 @@
     letPageGo = null;
     var button = document.querySelector('.profile-btn');
     if (button) button.setAttribute('aria-expanded', 'false');
-    var back = seen(opener) ? opener : button;
+    var focus = seen(opener) ? opener : button;
     opener = null;
-    if (back) back.focus({ preventScroll: true });
-    if (was) tell('mm:you-hidden', group(was), was);
+    if (focus) focus.focus({ preventScroll: true });
+    if (was) tell('mm:you-hidden', was, false);
     clearTimeout(hideTimer);
     hideTimer = setTimeout(function () {
       if (openNow) return;
       root.hidden = true;
-      Array.prototype.forEach.call(views.querySelectorAll('.you-view.is-on'), function (v) {
-        v.classList.remove('is-on');
-        v.inert = true;
-      });
+      Array.prototype.forEach.call(views.querySelectorAll('.you-view.is-on'), leave);
     }, calm.matches ? 0 : HIDE_MS);
   }
 
   /* ── Ways in and out ── */
+
+  function scroller(p) {
+    var v = viewOf(p);
+    return v && (v.querySelector('.stx__body') || v);
+  }
 
   function go(p, opts) {
     opts = opts || {};
@@ -793,16 +824,23 @@
     if (!allowed(p)) return;
     var h = opts.h || '';
     if (!openNow) {
-      opener = document.activeElement;
+      opener = opts.opener || document.activeElement;
       pushTo(p, null, opts.from, h);
       show(p, 'push');
       return;
     }
-    if (p === path && !h) return;
+    if (p === path && !h) {
+      var top = scroller(p);
+      if (top && top.scrollTo) top.scrollTo({ top: 0, behavior: calm.matches ? 'auto' : 'smooth' });
+      return;
+    }
     then(ask(p), function () {
       var from = path;
-      if (opts.replace) address.replace('you', addressOf(p, h));
-      else pushTo(p, from, opts.from, h);
+      keep();
+      if (!opts.replace) pushTo(p, from, opts.from, h);
+      // Where the entry before is that place already, a second of it would make Back go nowhere.
+      else if (entry().mmWas === p && !h) { window.history.go(-(entry().mmSteps || 1)); return; }
+      else replaceWith(p, h);
       show(p, opts.replace ? 'replace' : 'push');
     });
   }
@@ -811,33 +849,31 @@
   function close() {
     if (!openNow) return Promise.resolve(false);
     var answer = ask(null);
-    then(answer, function () { address.close('you'); });
+    then(answer, function () { keep(); address.close('you'); });
     return Promise.resolve(answer);
   }
 
-  /* Up goes back, where the entry before is where it leads; else it takes this entry's place. */
-  function up(to) {
-    if (!to && overTitle()) {
-      then(ask(null), function () { window.history.back(); });
-      return;
-    }
-    to = to || (path && parent(path));
-    if (!to) return;
+  /* Back goes back, where the entry before is where it leads; else the place takes this entry. */
+  function step(to) {
     then(ask(to), function () {
-      if (cameFrom[entryId()] === to) {
-        window.history.back();
-        return;
-      }
-      address.replace('you', addressOf(to));
+      keep();
+      if (entry().mmWas === to) { window.history.go(-(entry().mmSteps || 1)); return; }
+      replaceWith(to);
       show(to, 'pop');
     });
+  }
+
+  function back() {
+    if (!path) return;
+    if (overTitle()) then(ask(null), function () { keep(); window.history.back(); });
+    else if (path !== HOME) step(backTo());
   }
 
   address.layer({
     name: 'you',
     depth: 45,
     params: ['you', 'h'],
-    heading: function (p) { return TITLES[group(p)]; },
+    heading: function (p) { return titleOf(p); },
     under: true,
     read: function (here) {
       var p = here.params.get('you');
@@ -855,6 +891,7 @@
       if (!allowed(p)) return;
       // An old or unknown place is shown as the one it lands on, in the bar too.
       if (new URLSearchParams(address.location().search).get('you') !== p) address.replace('you', addressOf(p));
+      if (openNow) keep();
       show(p, how);
     },
     close: function () { hide(); },
@@ -883,11 +920,11 @@
       show(path, 'replace');
       return;
     }
-    if (t.closest('[data-you-back]')) { up(); return; }
-    var step = t.closest('[data-you-go]');
-    if (step) {
+    if (t.closest('[data-you-back]')) { back(); return; }
+    var to = t.closest('[data-you-go]');
+    if (to) {
       e.preventDefault();
-      go(step.getAttribute('data-you-go'), { opener: step });
+      go(to.getAttribute('data-you-go'), { opener: to });
     }
   });
 
@@ -897,10 +934,11 @@
     var link = e.target.closest && e.target.closest('a[href]');
     if (!link || (link.getAttribute('target') || '_self') !== '_self' || link.hasAttribute('download')) return;
     var href = link.getAttribute('href');
-    var to = placeOf(href);
+    // A hash is a place on the page it is on, but for the disk's old one.
+    var to = href.charAt(0) === '#' && !/^#storage/.test(href) ? null : placeOf(href);
     if (to) {
       e.preventDefault();
-      if (allowed(to.path)) go(to.path, { h: to.h });
+      if (allowed(to.path)) go(to.path, { h: to.h, opener: link });
       return;
     }
     if (!openNow || !root.contains(link) || href.charAt(0) === '#') return;
@@ -910,14 +948,12 @@
     answer.then(function (yes) { if (yes) window.location.assign(href); });
   });
 
-  // After the modules' own: a menu, a fold or a rename takes its Escape first.
+  // After the modules' own: a menu, a fold, a dialog or a rename takes its Escape first.
   window.addEventListener('keydown', function (e) {
     if (e.key !== 'Escape' || !openNow || e.defaultPrevented) return;
     e.preventDefault();
-    if (overTitle()) up();
-    else if (above(path)) up(above(path));
-    else if (depth(path) === 2) up();
-    else close();
+    if (path === HOME && !overTitle()) close();
+    else back();
   });
 
   // A form whose script has not taken it would post to Watch.
@@ -927,14 +963,17 @@
   });
 
   window.addEventListener('beforeunload', function (e) {
-    var g = openNow && path ? guards[group(path)] : null;
+    var g = openNow && path ? keyed(guards, path) : null;
     if (!g || !g.dirty(path, null)) return;
     e.preventDefault();
     e.returnValue = '';
   });
 
-  /* Phones: the sheet is pulled down by its handle or its bar, or by its content scrolled to the top:
-     what scrolls inside the view, as Settings' list and section do, must be at its top too. */
+  // A reload leaves the view too.
+  window.addEventListener('pagehide', function () { if (openNow) keep(); });
+
+  /* Phones: the screen is pulled down by its bar, or by its content scrolled to the top: what
+     scrolls inside the view must be at its top too. */
   window.MMWatch.core.sheetPull({
     panel: panel,
     veil: veil,
@@ -1053,25 +1092,36 @@
 
   window.MM = window.MM || {};
   window.MM.you = {
-    shown: function (g) { return openNow && !!path && group(path) === g; },
-    scroller: function (view) { return viewOf(view || path || 'profile'); },
+    shown: function (name) { return openNow && ofName(path, name); },
+    scroller: function (view) { return scroller(view || path || 'profile'); },
     go: go,
     close: close,
     up: function (within) {
-      if (path && !within && overTitle()) up();
-      else if (path && above(path)) up(above(path));
+      if (!within) back();
+      else if (path && path !== HOME) step(parentOf(path));
     },
-    retitle: function () { if (openNow && path) drawBar(path); },
-    guard: function (g, def) { guards[g] = def; },
+    retitle: function () {
+      if (!openNow || !path) return;
+      drawBar();
+      address.retitle();
+    },
+    guard: function (name, def) { guards[name] = def; },
+    remember: function (pane, def) { remembers[pane] = def; },
+    frame: function (at, def) { frames[at] = def; },
     insert: insert
   };
   window.MM.history = window.MM.history || {};
   window.MM.history.address = {
     read: function () { return new URLSearchParams(new URLSearchParams(address.location().search).get('h') || ''); },
     write: function (params, how) {
-      var to = addressOf('history', hOf(params || {}));
-      if (how === 'push') address.push('you', to);
-      else address.replace('you', to);
+      var h = hOf(params || {});
+      // Each filtering is an entry of its own; Back from it is still where Activity came from.
+      if (how !== 'push') { address.replace('you', addressOf('history', h)); return; }
+      var before = entry();
+      address.push('you', addressOf('history', h));
+      if (before.mmWas) note({ mmWas: before.mmWas, mmName: before.mmName, mmSteps: (before.mmSteps || 1) + 1 });
+      shownId = entryId();
+      shownAt = entryAt();
     }
   };
 })();

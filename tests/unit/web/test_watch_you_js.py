@@ -1,8 +1,9 @@
-"""The pane over Watch that holds Profile, History and Settings (watch/you.js), run under node
+"""The pane over Watch that holds settings, disk space and the rest (watch/you.js), run under node
 with the real address.js, modal-a11y.js and ui-feedback.js against a fake history."""
 
 from __future__ import annotations
 
+import json
 from functools import partial
 from pathlib import Path
 
@@ -63,14 +64,14 @@ def test_every_way_out_of_a_dirty_view_asks_first_and_moves_nothing() -> None:
 def test_opening_focuses_the_panel_holds_the_page_and_tab_wraps_inside_it() -> None:
     out = _run("tabWraps")
     assert out["opened"] == "panel"
-    assert (out["after"], out["back"]) == ("x", "last")
+    assert (out["after"], out["back"]) == ("up", "last")
     assert out["page"] == [True, "true"]
 
 
-def test_an_old_settings_link_opens_its_section_and_closing_gives_the_focus_back() -> None:
+def test_an_old_settings_link_opens_its_page_and_closing_gives_the_focus_back() -> None:
     out = _run("focusReturns")
-    assert out["opened"] == ["/settings/connections", "Settings", ["/settings?pane=1"]]
-    # Escape on a section of a narrow pane goes back to the list first
+    assert out["opened"] == ["/settings/connections", "Connections", ["/pane/connections"]]
+    # Escape on a page behind the tiles goes to the tiles first
     assert out["list"] == ["/settings", "Settings"]
     assert out["fromLink"] == ["/", "open-settings"]
     # opened by its address, the pane gives the focus to the profile button
@@ -99,94 +100,84 @@ def test_an_old_page_loaded_directly_opens_the_pane_and_the_address_becomes_the_
     }
 
 
-def test_libraries_takes_the_old_pages_links_and_its_views_go_back_one_at_a_time() -> None:
-    out = _run("filesPlaces")
-
-    assert out["old"] == ["/settings/libraries"] * 9
-    assert out["kept"] == [
-        "/?you=settings%2Flibraries%2Flibrary-2",
-        "/settings/libraries/paths",
-        "/?you=settings%2Flibraries%2Fnot-taken%2Flibrary-2",
-    ]
-    assert out["unknown"] == "/profile"
-    # A narrow pane names the view on show, and each way back leads one view up.
-    assert [step[1:] for step in out["narrow"]] == [
-        ["Libraries", "Settings"],
-        ["View library-2", "Libraries"],
-        ["Libraries", "Settings"],
-    ]
-    # Beside the list the pane stays Settings, and the view still goes back up.
-    assert [step[1:] for step in out["wide"]] == [["Settings", "Profile"]] * 3
-    for width in ("narrow", "wide"):
-        assert out[width][2][0] == "/settings/libraries"
-
-
-_MOVED_TO = {
-    "general": "connections",
-    "integrations": "connections",
-    "integrations/docker": "connections",
-    "integrations/plex": "connections/plex",
-    "integrations/tmdb": "connections/tmdb",
-    "integrations/omdb": "connections/omdb",
-    "integrations/email": "email",
-    "newsletter": "email",
-    "integrations/ai": "ai",
-    "integrations/openai": "ai",
-    "integrations/anthropic": "ai",
-    "files": "libraries",
-    "profiles": "libraries",
-    "media": "libraries",
-    "files/paths": "libraries/paths",
-    "files/choose": "libraries/choose",
-    "files/not-taken": "libraries/not-taken",
-    "files/library-2": "libraries/library-2",
-    "files/doubts": "libraries",
-    "files/turned": "libraries",
-    "files/new": "libraries",
-    "files/rules-3": "libraries",
+_OLD_PLACES = {
+    "settings/general": "settings/connections",
+    "settings/integrations": "settings/connections",
+    "settings/integrations/docker": "settings/connections",
+    "settings/integrations/plex": "settings/connections/plex",
+    "settings/integrations/tmdb": "settings/connections/tmdb",
+    "settings/integrations/omdb": "settings/connections/omdb",
+    "settings/integrations/email": "settings/email",
+    "settings/newsletter": "settings/email",
+    "settings/integrations/ai": "settings/ai",
+    "settings/integrations/openai": "settings/ai",
+    "settings/integrations/anthropic": "settings/ai",
+    "settings/files": "settings/libraries",
+    "settings/profiles": "settings/libraries",
+    "settings/media": "settings/libraries",
+    "settings/files/paths": "settings/libraries/paths",
+    "settings/files/choose": "settings/libraries/choose",
+    "settings/files/not-taken": "settings/libraries/not-taken",
+    "settings/files/library-2": "settings/libraries/library-2",
+    "settings/files/not-taken/library-2": "settings/libraries/not-taken/library-2",
+    "settings/files/doubts": "settings/libraries",
+    "settings/files/turned": "settings/libraries",
+    "settings/files/turned/library-2": "settings/libraries",
+    "settings/files/new": "settings/libraries",
+    "settings/files/rules-3": "settings/libraries",
+    "settings/indexers": "downloads",
+    "settings/clients": "downloads",
+    "settings/engine": "downloads",
+    "settings/downloading": "downloads",
+    "settings/downloading/indexer-new": "downloads/indexer-new",
+    "settings/downloading/indexer-3": "downloads/indexer-3",
+    "settings/downloading/order": "downloads/order",
+    "settings/downloading/nzbget": "downloads/nzbget",
+    "settings/downloading/library-tv": "downloads/library-tv",
+    "settings/overview": "settings",
+    "settings/overview/plex": "settings/setup/plex",
+    "settings/overview/email": "settings/setup/email",
+    "settings/cleanup": "storage",
+    "settings/tvs": "tvs",
+    "settings/downloading/nothing": "profile",
 }
-_MOVED_HASHES = {
-    "setg-general": "connections",
-    "setg-integrations": "connections",
-    "setg-files": "libraries",
-    "setg-newsletter": "email",
-    "intg-plex": "connections/plex",
-    "intg-email": "email",
-    "intg-ai": "ai",
-    "intg-openai": "ai",
-    "intg-docker": "connections",
+_OLD_ADDRESSES = {
+    "/settings#setg-general": "settings/connections",
+    "/settings#setg-integrations": "settings/connections",
+    "/settings#setg-files": "settings/libraries",
+    "/settings#setg-newsletter": "settings/email",
+    "/settings#setg-clients": "downloads",
+    "/settings#setg-cleanup": "storage",
+    "/settings#intg-plex": "settings/connections/plex",
+    "/settings#intg-email": "settings/email",
+    "/settings#intg-ai": "settings/ai",
+    "/settings#intg-openai": "settings/ai",
+    "/settings#intg-docker": "settings/connections",
+    "/?dl=1": "downloads",
+    "/downloads": "downloads",
+    "/#storage": "storage",
+    "/#storage-reclaimable": "storage/reclaimable",
+    "/#storage-evicted": "storage/evicted",
+    "/storage/films": "storage/films",
+    "/account": "profile",
 }
 
 
-def test_every_old_address_of_settings_leads_to_where_its_settings_are_now() -> None:
-    out = _run("movedAddresses")
+def test_every_old_address_leads_to_where_its_page_is_now() -> None:
+    wanted = dict(_OLD_ADDRESSES)
+    for old, new in _OLD_PLACES.items():
+        wanted[f"/?you={old}"] = new
+        wanted[f"/{old}"] = new
 
-    wanted = {f"/settings#{old}": f"/settings/{new}" for old, new in _MOVED_HASHES.items()}
-    for old, new in _MOVED_TO.items():
-        wanted[f"/?you=settings/{old}"] = f"/settings/{new}"
-        if not any(c.isdigit() for c in old):
-            wanted[f"/settings/{old}"] = f"/settings/{new}"
-    assert out == wanted
+    out = _run("movedAddresses", json.dumps(list(wanted)))
+
+    assert out == {old: f"/{new}" for old, new in wanted.items()}
 
 
 def test_the_weekly_email_s_old_address_shows_email_in_the_bar_in_place_of_it() -> None:
     assert _run("oldWeekly") == {
         "/settings/newsletter": ["/settings/email", 2],
         "/?you=settings/newsletter": ["/settings/email", 2],
-    }
-
-
-def test_the_addresses_of_the_sections_downloading_replaced_lead_to_it_as_do_its_views() -> None:
-    assert _run("downloadingAddresses") == {
-        "/settings/indexers": "/settings/downloading",
-        "/settings/clients": "/settings/downloading",
-        "/?you=settings/engine": "/settings/downloading",
-        "/settings#setg-clients": "/settings/downloading",
-        "/settings/downloading/indexer-new": "/settings/downloading/indexer-new",
-        "/?you=settings/downloading/indexer-3": "/?you=settings/downloading/indexer-3",
-        "/?you=settings/downloading/nothing": "/profile",
-        "/settings/overview/plex": "/settings/overview/plex",
-        "/?you=settings/overview/email": "/settings/overview/email",
     }
 
 
@@ -231,13 +222,15 @@ def test_one_file_that_does_not_come_once_is_asked_for_again_and_nothing_is_said
         assert (got["shown"], got["lost"], got["toasts"]) == (True, None, []), case
 
 
-def test_a_viewer_at_settings_gets_no_pane_and_nothing_is_fetched() -> None:
-    assert _run("viewerSettings") == {"at": "/", "fetched": [], "shown": False, "entries": 1}
+def test_a_viewer_gets_their_tiles_and_no_admin_s_page_by_address_step_or_link() -> None:
+    out = _run("viewerPlaces")
+    assert out["own"] == ["You", "/settings"]
+    assert out["closed"] == {"at": "/", "fetched": [], "entries": 1}
 
 
 def test_each_group_and_each_asset_loads_once_styles_then_scripts_in_order() -> None:
     out = _run("assetsOnce")
-    assert out["fetched"] == ["/account?pane=1", "/history?pane=1&action=plays"]
+    assert out["fetched"] == ["/pane/profile", "/pane/activity?action=plays"]
     assert out["assets"] == [
         "/static/css/password.css?v=1",
         "/static/js/reauth.js?v=1",
@@ -290,13 +283,13 @@ def test_a_form_no_script_took_is_kept_from_posting_to_watch() -> None:
     assert _run("submits") == {"loose": True, "logout": False}
 
 
-def test_a_place_without_a_view_of_its_own_shows_the_nearest_and_says_where_it_is() -> None:
+def test_a_page_is_shown_by_its_pane_or_its_path_and_scrolls_in_its_own_body() -> None:
     out = _run("shownAndScroller")
-    assert out["shown"] == [True, False]
-    assert out["scroller"] == "settings"
-    assert out["told"] == ["shown settings settings/ai"]
-    assert out["wide"] is True
-    assert out["up"] == [False, "Settings"]
+    assert out["shown"] == [True, True, False]
+    assert out["scroller"] == "ai-body"
+    assert out["told"] == ["shown ai settings/ai"]
+    # Opened from no page of the pane, Back leads to the tiles.
+    assert out["back"] == [False, "Settings"]
 
 
 def test_the_pane_opened_over_a_title_closes_it() -> None:
@@ -305,8 +298,8 @@ def test_the_pane_opened_over_a_title_closes_it() -> None:
 
 def test_every_way_back_from_a_view_opened_from_a_title_leads_to_the_title() -> None:
     out = _run("fromATitle")
-    # Beside the list it is named after the title; a narrow pane is called that itself.
-    for width, name in (("", "Back"), (" wide", "Quarry")):
+    # Named after the title; a phone's corner only says Back.
+    for width, name in (("", "Quarry"), (" phone", "Back")):
         for way in ("up", "escape", "view", "x"):
             # There again, the pane shut, and no entry left behind to step through.
             assert out[way + width] == [name, True, False, 3], way + width
@@ -322,17 +315,6 @@ def test_a_view_opened_from_a_title_s_sheet_leaves_no_entry_of_the_sheet() -> No
     assert (out["entries"], out["back"], out["sheet"]) == (3, True, None)
     # One press leads to where the page stood before that sheet, however it is counted.
     assert out["reloaded"] == [True, 1]
-
-
-def test_a_narrow_pane_titles_an_open_settings_section_by_its_own_name_and_follows_the_width() -> (
-    None
-):
-    out = _run("sectionTitle")
-    assert out["narrow"] == ["AI", False, "Settings"]
-    # beside the list on a wide pane, the pane is Settings and Up goes to Profile
-    assert out["widened"] == ["Settings", False, "Profile"]
-    assert out["narrowed"] == ["AI", False, "Settings"]
-    assert out["missing"] == ["Settings", False, "Settings"]
 
 
 def test_a_drag_from_the_panel_that_ends_on_the_veil_keeps_the_pane_and_a_press_on_it_closes() -> (
@@ -354,15 +336,15 @@ def test_forward_to_a_group_still_loading_shows_it_once_when_it_comes() -> None:
     out = _run("forwardWhileLoading")
     assert out["waiting"] == ["/history", True, True]
     assert out["came"] == ["Activity", False]
-    assert out["told"] == ["hidden history history", "shown history history"]
-    assert out["fetched"] == ["/history?pane=1"]
+    assert out["told"] == ["hidden activity history", "shown activity history"]
+    assert out["fetched"] == ["/pane/activity"]
 
 
 def test_a_sheet_pulled_shut_while_its_group_loads_stays_shut_when_it_comes() -> None:
     out = _run("pullWhileLoading")
     assert out["pulled"] == ["/", False]
     assert out["after"] == ["/", False, True, False]
-    assert out["told"] == ["hidden history history"]
+    assert out["told"] == ["hidden activity history"]
 
 
 def test_a_fragment_s_styles_and_scripts_load_only_from_the_app_s_own_static_files() -> None:
@@ -373,35 +355,33 @@ def test_a_fragment_s_styles_and_scripts_load_only_from_the_app_s_own_static_fil
 
 
 def test_history_is_fetched_with_only_its_own_keys_from_the_address() -> None:
-    assert _run("historyKeys") == ["/history?pane=1&action=plays"]
+    assert _run("historyKeys") == ["/pane/activity?action=plays"]
 
 
-def test_profile_is_fetched_ahead_only_on_intent_and_history_and_settings_once_the_hub_shows() -> (
-    None
-):
+def test_profile_is_fetched_ahead_only_on_intent_and_what_its_tiles_open_once_it_shows() -> None:
     out = _run("prefetch")
-    admin, viewer = out["admin"], out["viewer"]
-    assert admin["before"] == []
-    # an idle page asks for nothing: only the pointer, a press or the focus on the button does
-    assert admin["idle"] == []
-    assert admin["opened"] == ["Profile", 1]
-    assert admin["hub"] == ["/account?pane=1", "/history?pane=1", "/settings?pane=1"]
-    # History asked for with other filters than it was fetched ahead with is fetched afresh
-    assert (admin["filtered"], admin["title"]) == (["/history?pane=1&action=plays"], "Activity")
-    assert viewer["hub"] == ["/account?pane=1", "/history?pane=1"]
-    assert admin["toasts"] == viewer["toasts"] == []
+    hub = ["/pane/profile", "/pane/activity", "/pane/tiles"]
+    for got in (out["admin"], out["viewer"]):
+        assert got["before"] == []
+        # an idle page asks for nothing: only the pointer, a press or the focus on the button does
+        assert got["idle"] == []
+        assert got["opened"] == ["Profile", 1]
+        assert got["hub"] == hub
+        # Activity asked for with other filters than it was fetched ahead with is fetched afresh
+        assert (got["filtered"], got["title"]) == (["/pane/activity?action=plays"], "Activity")
+        assert got["toasts"] == []
 
 
 def test_a_fetch_ahead_that_fails_says_nothing_and_is_asked_for_again_on_opening() -> None:
     out = _run("prefetchFails")
     assert out["quiet"] == [[], False, "/"]
-    assert out["opened"] == ["Profile", ["/account?pane=1", "/account?pane=1"], []]
+    assert out["opened"] == ["Profile", ["/pane/profile", "/pane/profile"], []]
 
 
 def test_the_pointer_on_the_profile_button_fetches_profile_ahead_once() -> None:
     out = _run("prefetchOnButton")
-    assert out["hovered"] == ["/account?pane=1"]
-    assert out["pressed"] == ["/account?pane=1"]
+    assert out["hovered"] == ["/pane/profile"]
+    assert out["pressed"] == ["/pane/profile"]
 
 
 def test_a_step_to_a_group_on_its_way_slides_the_old_view_out_and_puts_the_focus_on_the_title() -> (
@@ -412,7 +392,6 @@ def test_a_step_to_a_group_on_its_way_slides_the_old_view_out_and_puts_the_focus
         "on": [],
         "loading": True,
         "focus": "title",
-        "hubDir": -1,
         "hubInert": True,
     }
     assert (out["came"], out["title"]) == (["history"], "Activity")
@@ -420,7 +399,7 @@ def test_a_step_to_a_group_on_its_way_slides_the_old_view_out_and_puts_the_focus
 
 def test_stepping_back_to_a_view_that_is_in_ends_the_wait_for_the_group_left_behind() -> None:
     out = _run("steppedAway")
-    assert out["waiting"] == [True, "history"]
+    assert out["waiting"] == [True, "activity"]
     assert out["after"] == [False, None]
     assert out["on"] == ["profile"]
 
@@ -462,122 +441,12 @@ def test_a_sheet_pulled_up_gives_less_the_further_it_is_pulled_never_past_36px_a
     assert out["after"] == ["", "/profile"]
 
 
-def test_a_step_moves_the_old_title_out_and_the_new_in_and_with_reduced_motion_only_fades() -> None:
-    out = _run("titleMoves")
-    full = out["full"]["step"]
-    assert full["title"] == "Password"
-    assert full["ghost"] == ["Profile", "true"]
-    assert full["out"] == [[[1, "none"], [0, "translateX(-12px)"]]]
-    assert full["in"] == [[[0, "translateX(12px)"], [1, "none"]]]
-    assert full["label"] == [[[0, "translateX(12px)"], [1, "none"]]]
-    assert out["full"]["left"] == 0
-    # back up, both move the other way
-    title, gone, came = out["full"]["back"]
-    assert title == "Profile"
-    assert gone == [[[1, "none"], [0, "translateX(12px)"]]]
-    assert came == [[[0, "translateX(-12px)"], [1, "none"]]]
-    calm = out["calm"]["step"]
-    assert calm["title"] == "Password"
-    assert calm["out"] is None and calm["in"] == []
-
-
-def test_the_old_title_is_gone_before_the_new_one_is_legible_and_the_new_moves_with_the_view() -> (
-    None
-):
-    out = _run("titleMoves")
-    timing = out["full"]["step"]["timing"]
-    (gone_delay, gone_ms, _), (came_delay, came_ms, came_ease) = timing["out"][0], timing["in"][0]
-    assert gone_delay == 0 and gone_ms <= 100
-    # the new title starts once the old is mostly faded, and ends with the step
-    assert 50 <= came_delay <= gone_ms
-    assert came_delay + came_ms == 250
-    tokens = _run("widthSteps")["full"]["tokens"]
-    assert came_ease == tokens["--ease-push"]
-
-
-def test_stepping_between_a_narrow_and_a_wide_view_moves_the_panel_s_edge_and_never_its_width() -> (
-    None
-):
-    full = _run("widthSteps")["full"]
-    push = full["tokens"]["--ease-push"]
-    back, into = full["back"], full["into"]
-    # back to the narrow hub: the box is held at the widest width, 1100 px, while the frame's left
-    # edge moves 440 px to the right, from History's 880 px to the hub's 440
-    assert back["held"] and back["frames"] == 1
-    assert back["edge"] == [["translateX(220px)", "translateX(660px)"]]
-    # the fill slides with the edge by transform, on the compositor, never by its left or its scale;
-    # its shadow keeps to the same span
-    assert back["fill"] == [["translateX(220px)", "translateX(660px)"]]
-    assert back["shade"] == [["scaleX(0.8)", "scaleX(0.4)"]]
-    # the hub comes in with the edge, its own left on it from first frame to last; how strongly it
-    # shows is left to the stylesheet's fade, never held by the step
-    assert back["hub"] == [["translateX(-440px)", "translateX(0px)"]]
-    assert back["hubShown"] == []
-    assert back["ease"] == [push]
-    # Back and the title keep to the frame: Back on its edge, the title in its middle
-    assert back["up"] == [["220px", "660px"]]
-    assert back["title"] == [["110px", "330px"]] and back["old"] == [["110px", "330px"]]
-    # once the step ends, the panel is its own width again and nothing is held
-    assert back["after"] == [False, 0]
-    # into the wide view, the other way
-    assert into["edge"] == [["translateX(660px)", "translateX(220px)"]]
-    assert into["fill"] == [["translateX(660px)", "translateX(220px)"]]
-    assert into["hubShown"] == []
-    assert into["hub"] == [["translateX(0px)", "translateX(-440px)"]]
-    assert into["title"] == [["330px", "110px"]] and into["old"] == [["330px", "110px"]]
-    assert into["after"] == [False, 0]
-    assert full["at"] == "/history?action=plays"
-
-
-def test_settings_opens_wider_than_history_and_the_edge_moves_all_the_way_from_the_hub() -> None:
-    out = _run("settingsSteps")
-    into, back = out["full"]["into"], out["full"]["back"]
-    push = out["full"]["tokens"]["--ease-push"]
-    # 440 px to 1100 px: the frame's edge runs the whole 660 px between them, on the push curve
-    assert into["held"] and into["edge"] == [["translateX(660px)", "translateX(0px)"]]
-    assert into["fill"] == [["translateX(660px)", "translateX(0px)"]]
-    assert into["hub"] == [["translateX(0px)", "translateX(-660px)"]] and into["ease"] == [push]
-    assert into["up"] == [["660px", "0px"]] and into["title"] == [["330px", "0px"]]
-    assert back["edge"] == [["translateX(0px)", "translateX(660px)"]]
-    assert back["hub"] == [["translateX(-660px)", "translateX(0px)"]]
-    assert into["after"] == back["after"] == [False, 0]
-    # with reduced motion nothing moves or fades: no frame is drawn
-    calm = out["calm"]["into"]
-    assert not calm["held"] and calm["edge"] == [] and calm["hub"] == []
-
-
-def test_a_group_that_comes_in_a_moment_is_pushed_over_the_view_on_show_not_after_a_wait() -> None:
-    first = _run("widthSteps")["full"]["first"]
-    # History was not yet in: it came within the moment, so the hub stayed to travel with the edge
-    assert first["hub"] == [["translateX(0px)", "translateX(-440px)"]]
-    assert first["edge"] == [["translateX(660px)", "translateX(220px)"]]
-
-
-def test_with_reduced_motion_the_panel_takes_its_new_width_with_no_frame_and_no_fade() -> None:
-    calm = _run("widthSteps")["calm"]
-    for way in ("back", "into"):
-        step = calm[way]
-        assert (step["held"], step["frames"], step["fade"], step["edge"], step["hub"]) == (
-            False,
-            0,
-            [],
-            [],
-            [],
-        ), way
-
-
-def test_on_a_phone_the_sheet_keeps_its_width_and_no_frame_is_drawn() -> None:
-    phone = _run("widthSteps")["phone"]
-    for way in ("back", "into"):
-        assert (phone[way]["held"], phone[way]["frames"], phone[way]["hub"]) == (False, 0, []), way
-
-
 def test_a_profile_view_a_step_below_another_goes_back_to_that_one() -> None:
     out = _run("nestedProfile")
     assert out["deep"] == ["/profile/subtitles/language", "Subtitle language", False]
     assert out["escaped"] == ["/profile/subtitles", "Subtitles"]
     assert out["upped"] == ["/profile/subtitles", "Subtitles"]
-    assert out["hub"] == ["/profile", "Profile", True]
+    assert out["hub"] == ["/profile", "Profile", False]
 
 
 def test_security_and_claude_have_their_places_and_devices_goes_back_where_it_came_from() -> None:
@@ -646,6 +515,90 @@ def test_stepping_back_by_back_or_the_browser_puts_the_focus_on_the_row_that_led
     assert out["byBrowser"] == ["/profile", "to-email"]
 
 
-def test_a_section_that_covers_its_link_on_a_phone_takes_the_focus_to_the_title() -> None:
-    out = _run("sectionOnPhone")
-    assert out == {"at": "/settings/connections", "focus": "title"}
+def test_a_tile_hands_the_focus_to_the_title_and_back_gives_it_to_the_tile() -> None:
+    out = _run("fromATile")
+    assert out["there"] == ["/settings/connections", "title"]
+    assert out["back"] == ["/settings", "tile-connections"]
+
+
+def test_three_backs_from_a_list_opened_by_address_pass_its_page_the_tiles_and_home() -> None:
+    out = _run("backFromAnAddress")
+    assert out["steps"] == [
+        ["/storage/evicted", "Evicted", "Disk space"],
+        ["/storage", "Disk space", "Settings"],
+        ["/settings", "Settings", None],
+    ]
+    assert out["home"] == ["/", False]
+    # No entry was added on the way: the home under the pane, where it closes to, and the pane's own.
+    assert (out["entries"], out["index"]) == (["/", "/settings"], 0)
+
+
+def test_back_goes_to_the_page_come_from_and_says_so() -> None:
+    out = _run("backToWhereFrom")
+    for way in ("button", "escape", "browser"):
+        assert out[way] == ["Downloads", "/downloads", "Settings"], way
+
+
+def test_loaded_again_two_pages_deep_back_keeps_its_name_and_close_leaves_from_any_depth() -> None:
+    out = _run("reloadedDeep")
+    assert out["loaded"] == ["/storage/evicted", "Evicted", "Disk space"]
+    assert out["back"] == ["/storage", "Disk space", "Downloads"]
+    assert out["closed"] == ["/", 0, False]
+
+
+def test_a_view_is_found_by_its_name_or_its_pattern_and_titled_by_its_frame() -> None:
+    assert _run("framesAndViews") == [
+        ["settings/users", "People", "Settings"],
+        ["settings/users/*", "amy", "People"],
+        # A * may stand after part of a word, and a view of that exact place wins over it.
+        ["downloads/indexer-*", "Indexer", "amy"],
+        ["downloads/indexer-new", "Add an indexer", "Indexer"],
+        ["downloads/copies/*", "Other copies", "Add an indexer"],
+        ["settings/libraries/*", "One library", "Other copies"],
+    ]
+
+
+def test_going_to_the_page_one_is_on_scrolls_it_to_its_top_and_adds_no_entry() -> None:
+    assert _run("samePlace") == {"scrolled": [0], "entries": 2}
+
+
+def test_what_a_view_asked_to_keep_comes_back_with_back_and_after_a_reload() -> None:
+    out = _run("remembered")
+    assert out == {"byBack": ["archivist"], "afterReload": ["later"]}
+
+
+def test_each_event_names_the_pane_and_place_and_says_when_it_is_reached_by_going_back() -> None:
+    assert _run("backFlag") == [
+        ["shown", "downloads", "downloads", False],
+        ["hidden", "downloads", "downloads", False],
+        ["shown", "disk", "storage", False],
+        ["hidden", "disk", "storage", True],
+        ["shown", "downloads", "downloads", True],
+        ["hidden", "downloads", "downloads", False],
+        ["shown", "disk", "storage", False],
+    ]
+
+
+def test_back_after_a_filtering_of_activity_leads_to_where_activity_came_from() -> None:
+    assert _run("filtered") == {"said": "Downloads", "at": "/downloads"}
+
+
+def test_replacing_a_page_with_the_one_before_it_steps_back_to_it() -> None:
+    assert _run("replacedByThePageBefore") == {"at": "/downloads", "index": 1, "back": "Settings"}
+
+
+def test_a_tile_grows_into_its_page_and_nothing_moves_under_reduced_motion() -> None:
+    out = _run("transitions")
+    there, back = out["full"]
+    tile, page = "connections", "you__views"
+    assert there == {"kind": "grow", "before": [["page", tile]], "after": [["page", page]]}
+    assert back == {"kind": "grow", "before": [["page", page]], "after": [["page", tile]]}
+    assert out["calm"] == []
+    # A browser without view transitions fades the new view in.
+    assert out["fade"] == [150]
+
+
+def test_an_open_menu_takes_escape_before_the_pane_goes_a_step() -> None:
+    out = _run("escapeTaken")
+    assert out["kept"] == ["/downloads", True]
+    assert out["gone"] == ["/", False]

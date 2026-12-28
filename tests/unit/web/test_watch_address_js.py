@@ -372,7 +372,7 @@ def test_each_kind_of_path_opens_what_its_old_address_did_and_stays_as_typed() -
 
 def test_panes_and_pages_read_as_their_old_addresses_and_back_again() -> None:
     assert _run("paneAndPagePaths") == [
-        ["/downloads", "/?dl=1", "/downloads"],
+        ["/downloads", "/?you=downloads", "/downloads"],
         ["/library", "/?all=library", "/all/library"],
         ["/history?user=4&page=2", "/?you=history&h=user%3D4%26page%3D2", "/history?user=4&page=2"],
         [
@@ -383,6 +383,21 @@ def test_panes_and_pages_read_as_their_old_addresses_and_back_again() -> None:
         ["/account", "/?you=profile", "/profile"],
         ["/profile?h=x", "/?you=profile&h=x", "/profile"],
     ]
+
+
+def test_the_pane_s_places_are_paths_and_its_old_addresses_lead_to_them() -> None:
+    assert dict(_run("panePlaces")) == {
+        "/storage": "/storage",
+        "/storage/films": "/storage/films",
+        "/#storage": "/storage",
+        "/#storage-evicted": "/storage/evicted",
+        "/?dl=1": "/downloads",
+        "/tvs/pair": "/tvs/pair",
+        "/settings/users/3": "/settings/users/3",
+        "/downloads/copies/movie-12:better": "/downloads/copies/movie-12:better",
+        "/settings/libraries/not-taken/library-2": "/settings/libraries/not-taken/library-2",
+        "/storage/activity": "/history",
+    }
 
 
 def test_an_old_link_opens_as_before_and_the_bar_then_shows_its_path() -> None:

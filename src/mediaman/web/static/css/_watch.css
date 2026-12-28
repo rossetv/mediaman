@@ -735,6 +735,13 @@ html:is(.has-space, .has-ttl) .watch-keep-menu {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
+/* Over the pane, and solid there for the same reason. */
+html.has-you .watch-keep-menu {
+  z-index: calc(var(--z-modal) + 1);
+  background: var(--g-opaque);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
 .watch-keep-menu__item {
   flex: none;
   min-height: 44px;

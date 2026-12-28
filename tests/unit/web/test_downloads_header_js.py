@@ -31,6 +31,7 @@ def _word(short: str) -> str:
 def test_header_card_and_panel_say_the_same_word_of_the_same_title() -> None:
     moments = _run("moments")
     assert len(moments) == 32
+    assert moments["one member"]["went"] == ["downloads"]
     cards = heads = 0
     for name, seen in moments.items():
         states = {key: state for key, state, _ in seen["states"]}

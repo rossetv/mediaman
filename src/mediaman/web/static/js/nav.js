@@ -1,4 +1,5 @@
-/* Profile menu. On Watch the profile button opens the pane over it (watch/you.js) instead.
+/* Profile menu. On Watch the profile button opens the pane over it (watch/you.js) instead, and
+ * the storage meter opens Disk space there.
  * Elsewhere, a press on the profile button, or an arrow
  * key on it, opens the menu; arrows, Home and End move in it; Escape, Tab, a press
  * outside, focus moving away and the sheet's Close button close it. Below 700 px it
@@ -24,6 +25,16 @@
     target.focus({ preventScroll: true });
     target.scrollIntoView();
   });
+
+  // The storage meter opens Disk space in the pane, ahead of any other listener of its press.
+  // Without the pane, the press is left to them.
+  document.addEventListener('click', function (e) {
+    var meter = e.target && e.target.closest ? e.target.closest('.space-meter') : null;
+    if (!meter || !window.MM.you) return;
+    e.preventDefault();
+    e.stopPropagation();
+    window.MM.you.go('storage', { opener: meter });
+  }, true);
 
   // A shared page's pill swells round the pointer as the bar's islands do (core/swell.js).
   var sharePill = document.querySelector('.share-bar .btn');

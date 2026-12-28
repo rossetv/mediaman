@@ -1,21 +1,27 @@
-{# The pane over Watch that holds Profile, Activity and Settings: watch/you.js fills its views with
-   each group's fragment and runs it. A direct child of <body>, so the rest of the page can be inert under it. #}
+{# The pane over Watch that holds settings, disk space, downloads, activity and profile: watch/you.js
+   fills its views with each page's fragment and runs it. A direct child of <body>, so the rest of
+   the page can be inert under it. #}
 {% from "_components.html" import icon %}
-{# Loaded at a pane's address, it is as wide as the view it opens at from its first frame (data-wide, data-wider in the panes). #}
 {% set _at = request.url.path if request is defined and request.url is defined else '' %}
-{% set _view = ((request.query_params.get('you') or '') if _at == '/' else _at).strip('/') if request is defined else '' %}
-{% set _opens = _view.split('/')[0] %}
-{% set _width = ' is-wider' if _opens == 'settings' and is_admin else ' is-wide' if _opens == 'history' else '' %}
+{% set _view = ((request.query_params.get('you') or ('downloads' if request.query_params.get('dl') == '1' else '')) if _at == '/' else _at).strip('/') if request is defined else '' %}
+{% set _parts = _view.split('/') %}
+{% if _parts[0] == 'settings' %}
+  {% set _pane = {'': 'tiles', 'overview': 'tiles', 'setup': 'setup', 'cleanup': 'disk', 'downloading': 'downloads', 'tvs': 'tvs', 'libraries': 'libraries', 'files': 'libraries', 'users': 'people', 'ai': 'ai', 'email': 'email', 'connections': 'connections'}.get(_parts[1] if _parts|length > 1 else '', '') %}
+{% elif _parts[0] in ('profile', 'account') %}
+  {% set _pane = 'profile' if _parts|length == 1 else '' %}
+{% else %}
+  {% set _pane = {'storage': 'disk', 'downloads': 'downloads', 'history': 'activity', 'tvs': 'tvs'}.get(_parts[0], '') %}
+{% endif %}
 {# Where watch/you.js is sure to open the pane, its frame and the wait in it are drawn before any script has come. #}
-{% set _frame = ('settings' if _opens == 'settings' and is_admin else 'history' if _opens == 'history'
-                 else 'profile' if _view in ('profile', 'account') else '') %}
-<div class="you{{ _width }}{% if _frame %} is-open is-loading{% endif %}" id="you"{% if _frame %} data-wait="{{ _frame }}"{% else %} hidden{% endif %}{% if is_admin %} data-admin{% endif %} data-taste-style="/static/css/_taste_checkin.css?v={{ asset_v('css/_taste_checkin.css') }}" data-taste-script="/static/js/profile-taste-checkin.js?v={{ asset_v('js/profile-taste-checkin.js') }}">
+{% set _frame = _pane if is_admin or _pane in ('tiles', 'downloads', 'activity', 'tvs', 'profile') else '' %}
+{% set _titles = {'tiles': 'Settings' if is_admin else 'You', 'disk': 'Disk space', 'downloads': 'Downloads', 'activity': 'Activity', 'tvs': 'TVs', 'profile': 'Profile', 'libraries': 'Libraries', 'people': 'People', 'ai': 'AI', 'email': 'Email', 'connections': 'Connections', 'setup': 'Finish setting up'} %}
+<div class="you{% if _frame %} is-open is-loading{% endif %}" id="you"{% if _frame %} data-wait="{{ _frame }}"{% else %} hidden{% endif %}{% if is_admin %} data-admin{% endif %} data-taste-style="/static/css/_taste_checkin.css?v={{ asset_v('css/_taste_checkin.css') }}" data-taste-script="/static/js/profile-taste-checkin.js?v={{ asset_v('js/profile-taste-checkin.js') }}">
   <div class="you__veil" data-you-close></div>
   <section class="you__panel" role="dialog" aria-modal="true" aria-labelledby="you-title" tabindex="-1">
     <div class="you__grab" aria-hidden="true"></div>
     <header class="you__bar">
       <button type="button" class="you__back is-off" data-you-back inert>{{ icon("i-chevron-left") }}<span class="you__back-label"></span></button>
-      <h2 class="you__title" id="you-title" tabindex="-1">{{ 'Activity' if _frame == 'history' else _frame|capitalize }}</h2>
+      <h2 class="you__title" id="you-title" tabindex="-1">{{ _titles.get(_frame, '') }}</h2>
       <button type="button" class="you__close" data-you-close aria-label="Close">{{ icon("i-xmark") }}</button>
     </header>
     <div class="you__views">

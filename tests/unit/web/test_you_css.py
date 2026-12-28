@@ -6,7 +6,7 @@ import re
 
 from mediaman.web.bundles import BUNDLES
 from tests.helpers.assets import loaded_files
-from tests.unit.web._css import CSS_DIR, _top_level, px, rules, style, text, token
+from tests.unit.web._css import CSS_DIR, px, rules, style, text, token
 
 WEB = CSS_DIR.parents[1]
 WATCH = (WEB / "templates/watch.html").read_text()
@@ -78,19 +78,18 @@ def test_watch_loads_the_pane_s_script_before_the_one_that_starts_the_address() 
     assert '{% include "_you.html" %}' in WATCH.split("{% block overlays %}")[1]
 
 
-def test_settings_opens_wider_than_history_and_profile_keeps_the_narrow_panel() -> None:
-    sizes = ("--you-narrow", "--you-wide", "--you-wider")
-    at = {k: px(v) for k, v in style(".you", "_you.css").items() if k in sizes}
-    assert at["--you-narrow"] < at["--you-wide"] < at["--you-wider"] <= 1100
-    panes = WEB / "templates/panes"
-    widths = {}
-    for name in ("profile", "history", "settings"):
-        tag = re.search(
-            r'<div class="you-view" data-view="' + name + r'"[^>]*>',
-            (panes / f"_{name}.html").read_text(),
-        )
-        widths[name] = re.findall(r"\sdata-(wide|wider)\b", tag.group(0))  # type: ignore[union-attr]
-    assert widths == {"profile": [], "history": ["wide"], "settings": ["wider"]}
+def test_the_panel_is_one_size_and_a_view_fills_it() -> None:
+    assert px(style(".you__panel", "_you.css")["--you-w"]) == 808
+    view = style(".you-view", "_you.css")
+    assert (view["position"], view["inset"]) == ("absolute", "0")
+    # A page with a body of its own scrolls in it, not in the view around it.
+    assert style(".you-view:has(> .stx__body)", "_you.css")["overflow"] == "hidden"
+    assert style(".you .you-view .stx__body", "_you.css")["overflow-y"] == "auto"
+
+
+def test_on_a_phone_the_panel_is_the_whole_screen() -> None:
+    panel = style(".you__panel", "_you.css", PHONE)
+    assert (panel["inset"], panel["border-radius"]) == ("0", "0")
 
 
 def test_dragging_the_sheet_by_its_bar_or_handle_selects_no_text() -> None:
@@ -100,53 +99,24 @@ def test_dragging_the_sheet_by_its_bar_or_handle_selects_no_text() -> None:
         assert body["-webkit-user-select"] == "none", sel
 
 
-def _at(value: str, d: int) -> float:
-    """A calc() of --dir worked out for a view whose --dir is *d*, its units dropped."""
-    expr = re.sub(r"var\(--dir(?:, 1)?\)", str(d), value).replace("calc", "").replace("%", "")
-    assert re.fullmatch(r"[\d\s.+\-*/()]+", expr), value
-    return float(eval(expr))
-
-
-def test_a_step_pushes_the_new_view_over_the_old_which_slips_a_little_way_under_and_fades() -> None:
+def test_only_the_view_on_show_is_drawn() -> None:
+    # A view draws no fill: the glass is the panel's, so the one not on show is out of sight whole.
     view = style(".you-view", "_you.css")
-    shift = re.fullmatch(r"translateX\((.*)\)", view["transform"])[1]
-    # The deeper view, on the right (--dir 1), comes or goes the full width, on top.
-    assert _at(shift, 1) == 100
-    # The shallower, on the left (--dir -1), slips a short way under it.
-    assert -40 <= _at(shift, -1) <= -20
-    assert _at(view["z-index"], 1) > _at(view["z-index"], -1)
+    assert "background" not in view
+    assert (view["visibility"], view["opacity"]) == ("hidden", "0")
+    on = style(".you-view.is-on", "_you.css")
+    assert (on["visibility"], on["opacity"]) == ("visible", "1")
 
 
-def test_views_on_the_glass_never_show_their_words_through_each_other() -> None:
-    # A view draws no fill: the glass is the panel's, so no view covers the one under it.
-    assert "background" not in style(".you-view", "_you.css")
-    # Whichever way a step goes, the view it leaves fades out, the width step included (watch/you.js
-    # moves it then, and leaves its fade to this sheet).
-    assert style(".you-view", "_you.css")["opacity"] == "0"
-    assert style(".you-view.is-on", "_you.css")["opacity"] == "1"
-    gone = _opacity_timing(style(".you-view", "_you.css")["transition"])
-    come = _opacity_timing(style(".you-view.is-on", "_you.css")["transition"])
-    # The view a step leaves is gone before the one it brings starts to show,
-    assert gone[0] + gone[1] <= come[1]
-    # and the new one is in place by the end of the push.
-    assert come[0] + come[1] <= _seconds("var(--dur-slow)") + 1e-9
-
-
-def _seconds(value: str) -> float:
-    """A time of the sheet, its duration tokens put in, in seconds."""
-    expr = re.sub(r"var\((--[\w-]+)\)", lambda m: token(m[1]).removesuffix("s"), value)
-    expr = expr.replace("calc", "").removesuffix("s")
-    assert re.fullmatch(r"[\d\s.+\-*/()]+", expr), value
-    return float(eval(expr))
-
-
-def _opacity_timing(transition: str) -> tuple[float, float]:
-    """The duration and the delay of the opacity in *transition*."""
-    part = next(
-        p for p in _top_level(transition.replace("!important", ""), ",") if p.startswith("opacity")
-    )
-    times = [t for t in _top_level(part, " ")[1:] if re.match(r"(calc\(|var\(--dur|[\d.]+s$)", t)]
-    return _seconds(times[0]), _seconds(times[1]) if len(times) > 1 else 0.0
+def test_a_view_transition_of_another_part_of_the_app_takes_none_of_the_pane_s_motion() -> None:
+    moving = [
+        sel
+        for _, selectors, _ in rules("_you.css")
+        for sel in selectors
+        if "::view-transition" in sel or "view-transition-name" in sel
+    ]
+    assert moving
+    assert all(sel.startswith("html[data-vt") for sel in moving), moving
 
 
 def _press_after_hover(sheet: str) -> list[str]:

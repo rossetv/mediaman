@@ -36,6 +36,8 @@ _SIGNED_IN = {
     "js/downloading.js",
     "css/_dl_panel.css",
     "css/_dl_copies.css",
+    "css/_you.css",
+    "css/_panel_parts.css",
     "js/core/reauth.js",
     "js/downloads/say.js",
     "js/downloads/move.js",

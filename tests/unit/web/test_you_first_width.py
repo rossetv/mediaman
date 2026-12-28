@@ -1,5 +1,5 @@
-"""Watch, loaded at a pane's address, gives the pane the width of the view it opens at, so the
-pane is that wide from its first frame and does not grow once the view's fragment is in."""
+"""Watch, loaded at an address of the pane's, draws the pane's frame, its name and the wait in it
+before any script has come."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.app import _TEMPLATE_DIR
 from mediaman.web.routes.account import router as account_router
+from mediaman.web.routes.downloads import router as downloads_router
 from mediaman.web.routes.history import router as history_router
 from mediaman.web.routes.settings import router as settings_router
 from mediaman.web.routes.watch import pages as watch_pages
@@ -23,6 +24,7 @@ _TEMPLATES.env.globals["asset_v"] = lambda path: "v1"
 def app(app_factory, conn):
     return app_factory(
         account_router,
+        downloads_router,
         history_router,
         settings_router,
         watch_pages.router,
@@ -31,76 +33,58 @@ def app(app_factory, conn):
     )
 
 
-def _pane_classes(client: TestClient, path: str) -> set[str]:
+def _shell(client: TestClient, path: str) -> tuple[set[str], str, str]:
     page = client.get(path, headers={"sec-fetch-mode": "navigate"})
     assert page.status_code == 200, path
-    found = re.search(r'<div class="([^"]*)" id="you"', page.text)
+    found = re.search(r'<div class="([^"]*)" id="you"([^>]*)>', page.text)
     assert found, path
-    return set(found[1].split()) - {"is-open", "is-loading"}
+    title = re.search(r'id="you-title" tabindex="-1">([^<]*)</h2>', page.text)
+    assert title, path
+    return set(found[1].split()), found[2], title[1]
 
 
 @pytest.mark.parametrize(
-    ("path", "width"),
+    ("path", "pane", "title"),
     [
-        ("/settings", {"is-wider"}),
-        ("/settings/integrations/plex", {"is-wider"}),
-        ("/?you=settings/integrations/openai", {"is-wider"}),
-        ("/history", {"is-wide"}),
-        ("/?you=history&h=q%3Ddune", {"is-wide"}),
-        # What you like is the check-in over Watch, not a view of the pane.
-        ("/profile/taste", set()),
-        ("/?you=profile/taste", set()),
-        ("/profile/devices", set()),
-        ("/account", set()),
-        ("/", set()),
+        ("/settings", "tiles", "Settings"),
+        ("/settings/overview", "tiles", "Settings"),
+        ("/?you=settings/downloading", "downloads", "Downloads"),
+        ("/?you=settings/integrations/openai", None, ""),
+        ("/settings/users/3", "people", "People"),
+        ("/storage/evicted", "disk", "Disk space"),
+        ("/downloads", "downloads", "Downloads"),
+        ("/?dl=1", "downloads", "Downloads"),
+        ("/tvs/pair", "tvs", "TVs"),
+        ("/history", "activity", "Activity"),
+        ("/account", "profile", "Profile"),
+        # Nothing to draw before the scripts: Watch itself, a view deep in Profile, and the
+        # check-in over Watch.
+        ("/", None, ""),
+        ("/profile/devices", None, ""),
+        ("/profile/taste", None, ""),
+        ("/?you=profile/taste", None, ""),
     ],
 )
-def test_an_admin_s_pane_starts_as_wide_as_the_view_it_opens_at(
-    app, authed_client, conn, path, width
+def test_at_a_pane_s_address_its_frame_is_drawn_before_any_script_runs(
+    app, authed_client, conn, path, pane, title
 ):
-    client = authed_client(app, conn)
-    assert _pane_classes(client, path) - {"you"} == width
+    classes, rest, shown = _shell(authed_client(app, conn), path)
+    assert shown == title
+    if pane is None:
+        assert " hidden" in rest and "is-open" not in classes
+        return
+    assert " hidden" not in rest
+    assert {"is-open", "is-loading"} <= classes
+    assert f'data-wait="{pane}"' in rest
 
 
-def test_a_viewer_left_on_watch_at_a_settings_address_gets_no_wide_pane(app, viewer_client, conn):
+def test_a_viewer_gets_their_own_frames_and_none_of_an_admin_s(app, viewer_client, conn):
     @app.middleware("http")
     async def _as_viewer(request, call_next):
         request.state.user_role = "viewer"
         return await call_next(request)
 
     client = viewer_client(app, conn)
-    assert _pane_classes(client, "/?you=settings") == {"you"}
-    assert _pane_classes(client, "/history") == {"you", "is-wide"}
-    assert _pane_classes(client, "/profile/taste") == {"you"}
-
-
-def _shell(client: TestClient, path: str) -> tuple[set[str], str]:
-    page = client.get(path, headers={"sec-fetch-mode": "navigate"})
-    assert page.status_code == 200, path
-    found = re.search(r'<div class="([^"]*)" id="you"([^>]*)>', page.text)
-    assert found, path
-    return set(found[1].split()), found[2]
-
-
-@pytest.mark.parametrize(
-    ("path", "group"),
-    [
-        ("/settings/overview", "settings"),
-        ("/?you=settings/downloading", "settings"),
-        ("/history", "history"),
-        ("/account", "profile"),
-        # Nothing to draw before the scripts: Watch itself, and the check-in over it.
-        ("/", None),
-        ("/?you=profile/taste", None),
-    ],
-)
-def test_at_a_pane_s_address_its_frame_is_drawn_before_any_script_runs(
-    app, authed_client, conn, path, group
-):
-    classes, rest = _shell(authed_client(app, conn), path)
-    if group is None:
-        assert " hidden" in rest and "is-open" not in classes
-        return
-    assert " hidden" not in rest
-    assert {"is-open", "is-loading"} <= classes
-    assert f'data-wait="{group}"' in rest
+    assert _shell(client, "/settings")[2] == "You"
+    assert " hidden" in _shell(client, "/?you=settings/users")[1]
+    assert 'data-wait="activity"' in _shell(client, "/history")[1]

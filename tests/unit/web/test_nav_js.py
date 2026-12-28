@@ -259,42 +259,32 @@ def test_the_page_is_marked_while_the_focus_is_in_the_bar_and_only_then() -> Non
     assert _run("barFocus") == [True, True, False, False, False, True]
 
 
-def test_a_press_opens_the_panel_and_another_shuts_it() -> None:
+def test_the_chip_and_every_link_to_downloads_open_it_in_the_pane() -> None:
     assert _run("press") == {
-        "opened": [["chip", False, "chip"]],
-        "closed": [True],
-        "admin": [["chip", True, "chip"]],
+        "prevented": True,
+        "went": [["downloads", "dl-chip"], ["downloads", "dl-link"]],
+        # a link opened in a new tab is the browser's own
+        "newTab": 0,
     }
 
 
-def test_every_link_to_downloads_opens_the_panel_which_gives_the_link_its_focus_back() -> None:
-    out = _run("dlOpen")
-    assert out["prevented"] is True
-    assert out["opened"] == [["chip", False, "dl-link"]]
-    # a link opened in a new tab is the browser's own
-    assert out["newTab"] is False
+def test_without_the_pane_the_chip_is_a_link_to_downloads() -> None:
+    assert _run("chipLink") == {
+        "tag": "A",
+        "href": "/downloads",
+        "name": "Downloads",
+        "drawn": True,
+        "buttons": 1,
+    }
 
 
-def test_the_old_address_of_downloads_opens_the_panel_and_leaves_the_address_clean() -> None:
-    out = _run("dlAddress")
-    assert out["open"] is True
-    assert out["address"] == ["/?view=list"]
-    assert out["other"] is False
-
-
-def test_the_pane_s_downloads_row_shuts_the_pane_and_opens_the_panel_once_it_is_gone() -> None:
-    out = _run("dlFromPane")
-    assert out["closed"] == 1
-    assert out["openAtOnce"] is False
-    assert out["openAfter"] is True
-    assert out["panels"] == 1
-
-
-def test_the_address_downloads_opens_the_panel_and_leaves_the_address_as_the_page_s_own() -> None:
-    out = _run("dlPath")
-    assert out["open"] is True
-    assert out["address"] == ["/?view=list"]
-    assert out["other"] is False
+def test_the_storage_meter_opens_disk_space_ahead_of_the_press_s_other_listeners() -> None:
+    assert _run("meter") == {
+        "went": [["storage", "meter"]],
+        "stopped": True,
+        "prevented": True,
+        "alone": False,
+    }
 
 
 def test_one_of_theirs_that_becomes_ready_is_told_by_a_toast_offering_play() -> None:
@@ -308,10 +298,6 @@ def test_one_of_theirs_that_becomes_ready_is_told_by_a_toast_offering_play() -> 
 def test_a_ready_link_or_poster_with_control_characters_is_refused() -> None:
     # and with nothing it can play, the button does not say Play
     assert _run("unsafeReady") == {"poster": None, "label": "Open title", "went": ["/?dl=1"]}
-
-
-def test_the_old_address_over_a_sheet_opens_the_panel_once_the_sheet_is_up() -> None:
-    assert _run("dlOverSheet") == {"early": False, "open": True, "address": ["/history"]}
 
 
 def test_an_admin_is_told_only_of_their_own_that_are_ready() -> None:
@@ -520,8 +506,3 @@ def test_the_swell_rests_a_few_per_cent_past_its_height_at_any_frame_rate() -> N
         assert abs(out["rest"] - 30) < 0.1
         assert 30 < out["tallest"] < 30 + 22 * 0.1, ms
         assert out["frames"] * ms < 800, ms
-
-
-def test_a_downloads_row_whose_pane_was_kept_open_opens_no_panel_on_a_later_close() -> None:
-    assert _run("dlFromPaneAsked", kept=True)["open"] is False
-    assert _run("dlFromPaneAsked", kept=False)["open"] is True

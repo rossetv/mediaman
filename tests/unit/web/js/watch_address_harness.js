@@ -18,6 +18,7 @@ function makeTab(url) {
 function open(tab, opts = {}) {
   const doc = makeDocument();
   doc.title = 'Watch \u00B7 mediaman';
+  if (tab.paned) doc.body.appendChild(Object.assign(doc.createElement('div'), { id: 'you' }));
   const listeners = {};
   const timers = [];
   const log = [];
@@ -997,6 +998,14 @@ const scenarios = {
     const p = open(makeTab('/'));
     return ['/downloads', '/library', '/history?user=4&page=2', '/settings/integrations/plex', '/account', '/profile?h=x']
       .map((at) => [at, p.address.plain(at), p.address.path(p.address.plain(at))]);
+  },
+
+  // With the pane on the page, each of its places is a path, and the disk's old addresses are its own.
+  async panePlaces() {
+    const p = open(Object.assign(makeTab('/'), { paned: true }));
+    return ['/storage', '/storage/films', '/#storage', '/#storage-evicted', '/?dl=1', '/tvs/pair', '/settings/users/3',
+      '/downloads/copies/movie-12:better', '/settings/libraries/not-taken/library-2', '/storage/activity']
+      .map((at) => [at, p.address.path(p.address.plain(at))]);
   },
 
   // A malformed percent escape in a title's hash is not a title.
