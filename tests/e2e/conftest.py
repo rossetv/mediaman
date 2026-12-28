@@ -2,16 +2,20 @@
 
 Each test gets its own browser context and TV, paired anew; the server and the browsers are
 started once. Run with ``pytest -m e2e tests/e2e`` once ``playwright install chromium webkit`` has
-fetched the browsers.
+fetched the browsers. With ``$E2E_TRACES_DIR`` set, each page a failed test had open leaves a
+recording there, which ``playwright show-trace`` opens.
 """
 
 from __future__ import annotations
 
+import contextlib
 import functools
+import hashlib
 import importlib.util
 import json
 import math
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -127,6 +131,66 @@ def _at_a_persons_pace(press):
 
 
 _pressed: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(item, call):
+    report = yield
+    if report.failed:
+        item.stash[_FAILED] = True
+    return report
+
+
+_FAILED = pytest.StashKey[bool]()
+
+
+@pytest.fixture(autouse=True)
+def _recorded(request, monkeypatch):
+    """Keeps a recording of each page a failed test had open, where one is asked for. The tests
+    that judge motion frame by frame are left out: recording costs time, and so frames."""
+    where = os.environ.get("E2E_TRACES_DIR")
+    if not where or request.node.get_closest_marker("frames"):
+        yield
+        return
+    from playwright.sync_api import Browser, BrowserContext
+    from playwright.sync_api import Error as PlaywrightError
+
+    new_context, close = Browser.new_context, BrowserContext.close
+    nodeid = request.node.nodeid
+    # Cut short, two tests' names can be the same.
+    name = re.sub(r"[^\w.-]+", "-", nodeid.removeprefix("tests/e2e/"))[:150]
+    name += f"-{hashlib.sha256(nodeid.encode()).hexdigest()[:8]}"
+    still_open = []
+    kept = 0
+
+    def keep(context):
+        nonlocal kept
+        kept += 1
+        # What went wrong with the test must not be hidden by what does here.
+        with contextlib.suppress(PlaywrightError):
+            context.tracing.stop(path=Path(where, f"{name}-{kept}.zip"))
+
+    def recording(self, **options):
+        context = new_context(self, **options)
+        context.tracing.start(snapshots=True)
+        still_open.append(context)
+        return context
+
+    def closing(self, **options):
+        if self in still_open:
+            still_open.remove(self)
+            # A test closes its page as its failure passes by; a fixture, once that is reported.
+            if sys.exc_info()[0] or request.node.stash.get(_FAILED, False):
+                keep(self)
+        close(self, **options)
+
+    monkeypatch.setattr(Browser, "new_context", recording)
+    monkeypatch.setattr(BrowserContext, "close", closing)
+    yield
+    # One that failed before it came to where it closes its page.
+    if request.node.stash.get(_FAILED, False):
+        for context in still_open:
+            keep(context)
 
 
 @pytest.fixture(scope="session")
