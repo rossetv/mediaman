@@ -661,4 +661,29 @@ scenarios.served = async (read) => {
   return Object.fromEntries(ids.map((id) => [id, w.ctx.MM.panel.libraries.libs.trouble(id)]));
 };
 
+// A title whose read fails, then works on the second asking.
+scenarios.retried = async () => {
+  let asked = 0;
+  const title = { ref: 'tmdb-movie-9', kind: 'movie', name: 'Monsoon Hotel', year: 2019, library: '1', profile_id: null, overrides: null };
+  const w = page({ answers: (method, url) => {
+    if (url !== '/api/engine/quality-files/titles/tmdb-movie-9') return null;
+    return ++asked === 1 ? { fail: 500, error: 'x', message: 'x' } : { title };
+  } });
+  const box = await w.open('settings/libraries/title-movie-9', 'settings/libraries/*');
+  const failed = text(box);
+  await w.press(button(box, 'Try again'));
+  return { failed, asked, quality: !!w.labelled(box, 'Quality') };
+};
+
+// A better quality picked for a library with *free* bytes left on its disk.
+scenarios.roomFor = async ({ free }) => {
+  const w = page({ profiles: [rules(7, { min_quality: 'DVD', cutoff_quality: 'WEBDL-1080p', max_quality: 'Bluray-1080p',
+    upgrades_allowed: true, refused_terms: [], min_mb_per_min: null, max_mb_per_min: null })], roots: [root({ free_bytes: free })] });
+  w.server_files.stock = [{ library: '1', own: null, kind: 'movie', quality: 'WEBDL-1080p', wanted: 100, minutes: 12000, bytes: 0 }];
+  const box = await w.library('1');
+  await w.press(w.labelled(box, 'Quality').querySelectorAll('.aio-seg-b').find((b) => text(b) === '4K'));
+  const said = w.toasts.find((t) => t.undo);
+  return said.text;
+};
+
 run(scenarios);

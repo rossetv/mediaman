@@ -239,6 +239,14 @@
     if (result.newly) out.push('Up to ' + plural(result.newly, 'more file') + ' can be replaced by better copies.');
     else if (result.waiting) out.push(plural(result.waiting, 'file') + ' still waiting now follow this.');
     if (result.done) out.push(plural(result.done, 'file') + ' now count' + (result.done === 1 ? 's' : '') + ' as good enough.');
+    var short = F.effect.short(result, function (id) {
+      var library = libraryIn(sent.libraries, id);
+      return library && F.data.roots.filter(function (r) { return r.id === library.root_folder_id; })[0];
+    });
+    if (short && short.free !== null) {
+      out.push('That can take ' + F.effect.range(result.low, result.high) + ', and ' + libraryName(short.library) +
+        ' has ' + F.effect.size(short.free) + ' left.');
+    }
     return out.join(' ');
   }
 
@@ -528,7 +536,11 @@
     if (!root) return;
     F.engine = !!root.querySelector('[data-engine="on"]');
     root.addEventListener('click', function (e) {
-      if (e.target.closest('[data-retry]')) { lost = false; renderAll(); load(); }
+      if (!e.target.closest('[data-retry]')) return;
+      lost = false;
+      if (current) current.built = false;
+      renderAll();
+      load();
     });
     MM.you.frame(BASE, { title: title });
     document.addEventListener('mm:you-shown', shown);

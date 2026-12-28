@@ -4,6 +4,7 @@ and what it says a change of rules does."""
 from __future__ import annotations
 
 import json
+import re
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -549,3 +550,19 @@ def test_the_copies_not_taken_are_counted_again_each_time_the_libraries_are_come
 
 def test_with_no_libraries_the_way_to_connect_plex_is_offered() -> None:
     assert _page("noLibraries") == "settings/connections/plex"
+
+
+def test_try_again_reads_a_title_that_did_not_load() -> None:
+    got = _page("retried")
+
+    assert "didn’t load" in got["failed"]
+    assert got["asked"] == 2 and got["quality"] is True
+
+
+def test_a_better_quality_that_does_not_fit_says_how_much_is_left() -> None:
+    short = _page("roomFor", free=130 * 2**30)
+    fits = _page("roomFor", free=900 * 2**40)
+
+    assert "can be replaced" in fits and "can take" not in fits
+    assert short.startswith(fits)
+    assert re.fullmatch(r" That can take .+ more, and Films has 130 GB left\.", short[len(fits) :])
