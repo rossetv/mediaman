@@ -47,7 +47,7 @@
   .wn__tools { order: 2; gap: 6px; }
   .wn__taste { justify-content: center; width: 44px; height: 44px; padding: 0; border-radius: 50%; background: var(--rgba-overlay-sm); }
   .wn__taste::after { content: none; }
-  .wn__taste > .wn__taste-ico { display: inline-block; width: 15px; height: 15px; font-size: 15px; }
+  .wn__taste > .wn__taste-ico { display: inline-block; width: 15px; height: 15px; font-size: calc(15rem / 17); }
   .wn__taste > .wn__taste-chev { display: none; }
   .wn__taste-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   /* The choices slide from edge to edge. */

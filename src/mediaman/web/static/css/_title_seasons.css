@@ -154,7 +154,7 @@
   .sh .mk-season { justify-content: center; width: 44px; min-height: 44px; padding: 0; }
   .sh .mk-season__off, .sh .mk-season__on { display: none; }
   .sh .mk-season__ico { width: 22px; height: 22px; }
-  .sh .mk-season .mk-eye { font-size: 17px; }
+  .sh .mk-season .mk-eye { font-size: calc(17rem / 17); }
   .sl__in { padding-inline: 12px; }
   .ep-range { margin-inline: -12px; padding-inline: 12px; }
   .tl-get, .tl-rest { min-height: 36px; }
