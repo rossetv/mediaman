@@ -79,6 +79,8 @@
 
 #you .bd-faces { flex: 1; display: flex; align-items: flex-end; justify-content: space-between; gap: 0; }
 #you .bd-faces.is-alone { flex: none; justify-content: flex-start; margin: 12px 0; }
+/* Two or three stand together; spread out they look like strangers. */
+#you .bd-faces:not(:has(> :nth-child(4))) { justify-content: flex-start; gap: 18px; }
 #you .bd-face { display: grid; justify-items: center; gap: 8px; width: 54px; font-size: calc(13rem / 17); line-height: 1.3; color: var(--soft); }
 #you .bd-face > span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #you .bd-faces.is-alone .bd-face > span:last-child { display: none; }
