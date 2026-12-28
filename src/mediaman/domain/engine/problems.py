@@ -103,7 +103,7 @@ _GAP_TEXTS = {
     "indexers_off": "No indexer is switched on, so nothing can be found to download. Switch one"
     " on in Settings, Downloading.",
     "no_tmdb": "No TMDB key is saved, so no new film or show can be added. Save a TMDB API Read"
-    " Token in Settings, under Integrations.",
+    " Token in Settings, under Connections.",
 }
 #: The indexer troubles that stay until someone does something.
 _NEEDS_SOMEONE = frozenset(

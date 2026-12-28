@@ -21,7 +21,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from tests.e2e.watch import library as lib
-from tests.e2e.watch import states_setup, states_sign_in
+from tests.e2e.watch import states_admin, states_setup, states_sign_in
 from tests.e2e.watch.library import GB
 
 if TYPE_CHECKING:
@@ -68,6 +68,7 @@ STATES = (
     "files_titles",  # as files, with four of the library's titles in the engine's own tables too
     *states_setup.STATES,
     *states_sign_in.STATES,
+    *states_admin.STATES,
 )
 #: The states with amy's taste portrait.
 TASTE = ("taste", "taste_updating", "taste_held", "taste_moved", "taste_old")
@@ -2036,7 +2037,12 @@ _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
     "files_titles": _files_titles,
 }
 # Theirs take nothing from the world, and want the secret key: see apply.
-_ADDS.update({n: (lambda c, w: None) for n in (*states_setup.STATES, *states_sign_in.STATES)})
+_ADDS.update(
+    {
+        n: (lambda c, w: None)
+        for n in (*states_setup.STATES, *states_sign_in.STATES, *states_admin.STATES)
+    }
+)
 
 
 def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) -> None:
@@ -2083,6 +2089,7 @@ def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) ->
     if name in FRESH:
         conn.commit()
         return
+    states_admin.restore(conn)
     states_sign_in.restore(conn)
     _settings(conn, secret_key)
     _download_client(conn, secret_key, on=name != "setup_partial")
@@ -2093,6 +2100,8 @@ def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) ->
         states_setup.STATES[name](conn, secret_key)
     if name in states_sign_in.STATES:
         states_sign_in.STATES[name](conn, secret_key)
+    if name in states_admin.STATES:
+        states_admin.STATES[name](conn, world, secret_key)
     if name in ("ai_anthropic", *TASTE):
         _ai_anthropic(conn, secret_key)
     # What the evictor's pass keeps of the disks.

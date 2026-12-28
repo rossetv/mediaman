@@ -384,7 +384,7 @@ def _notice_dict(kind: str, **fields: Any) -> dict[str, Any]:
 
 
 def _waiting(held: str | None) -> list[str]:
-    """The titles of the downloads a stopped disk leaves waiting."""
+    """The titles of the downloads a disk leaves waiting or held, but the one its notice names."""
     try:
         return [str(h["title"]) for h in json.loads(held)] if held else []
     except (ValueError, TypeError, KeyError):
@@ -424,6 +424,7 @@ def _disk_notices(
                     "limit",
                     disk=key,
                     title=title,
+                    waiting=_waiting(n.held if n else None),
                     need_bytes=need,
                     next_bytes=n.next_bytes if n else None,
                     allow_gb=cfg.daily_limit_gb,
@@ -436,7 +437,11 @@ def _disk_notices(
                 )
             )
         elif state == "waiting" and n:
-            out.append(_notice_dict("waiting", disk=key, title=title, need_bytes=need))
+            out.append(
+                _notice_dict(
+                    "waiting", disk=key, title=title, need_bytes=need, waiting=_waiting(n.held)
+                )
+            )
         elif state == "making_room" and n and n.detail not in WAITS_FOR:
             count, freed = fetch_evicted_progress(conn, n.detail or "", n.updated_at or "")
             out.append(

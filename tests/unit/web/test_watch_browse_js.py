@@ -96,7 +96,7 @@ def test_recommendations_off_hide_the_row_from_viewers_and_point_admins_to_setti
     out = _run("recsOff")
     assert out["viewerRow"] is False
     assert out["viewerRows"] == ["trending"]
-    assert out["adminLink"] == "/settings#setg-general"
+    assert out["adminLink"] == "/settings/ai"
     assert out["adminTools"] == 0
 
 

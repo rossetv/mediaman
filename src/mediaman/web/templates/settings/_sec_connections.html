@@ -1,0 +1,64 @@
+{# Connections — mediaman's web address, the services all of it leans on, and a way to those set up
+   where they are used. `fields` of each card: _service_fields.html; see c.service_card. #}
+{% import "_components.html" as c %}
+{% import "_service_fields.html" as fields with context %}
+
+{% macro used(tone, icon, name, home, service) -%}
+<a class="yo-row" href="#setg-{{ home | lower }}">
+  <span class="yo-row__ico yo-ico--{{ tone }}">{{ c.icon(icon) }}</span>
+  <span class="yo-row__label"><span data-used-name="{{ service }}">{{ name }}</span><span class="yo-row__sub">In {{ home }}</span></span>
+  <span class="conn untested" data-{{ "used-dot" if service == "nzbget" else "conn" }}="{{ service }}"><span class="conn-dot"></span></span>
+  {{ c.icon("i-chevron-right", "yo-row__chev") }}
+</a>
+{%- endmacro %}
+
+{% call c.setg_block("setg-connections", "Connections", "Where mediaman is reached, and the services all of it leans on.") %}
+<div class="dlg">
+
+  {% call c.setg_card() %}
+    {% call c.setg_row("Web address", "Used to build the links back to mediaman in the weekly email. Must be reachable from outside your LAN. Passkeys belong to this address. If it changes, admins need a recovery code to get in, and a new passkey.") %}
+      <input class="inp inp--fluid" type="text" id="base_url" size="36" aria-label="Web address"
+             value="{{ settings.get('base_url', '') }}"
+             placeholder="https://mediaman.example.com">
+    {% endcall %}
+  {% endcall %}
+
+  <h3 class="yo-group__head">Services</h3>
+  <div class="svc-one">
+    {% set plex_again %}<p class="fld-sub"><a href="/?you=settings/overview/plex">Sign in with Plex or use another server</a></p>{% endset %}
+    {{ c.service_card("plex", "Plex",
+        "Media server connection for library scanning and watch history.",
+        fields=fields.plex, settings=settings, extra=plex_again) }}
+
+    {{ c.service_card("tmdb", "TMDB",
+        "Search, rows, title pages and collections on Watch.",
+        fields=[
+          [
+            {"kind": "secret", "id": "tmdb_read_token", "label": "API Read Token",
+             "sub": "Get it from <a href=\"https://www.themoviedb.org/settings/api\" target=\"_blank\" rel=\"noopener\">themoviedb.org/settings/api</a>.",
+             "placeholder": "eyJhbGci…"},
+          ],
+        ],
+        settings=settings) }}
+
+    {{ c.service_card("omdb", "OMDB",
+        "Rotten Tomatoes ratings for media recommendations.",
+        fields=[
+          [
+            {"kind": "secret", "id": "omdb_api_key", "label": "API key",
+             "sub": "Free key from <a href=\"https://www.omdbapi.com/apikey.aspx\" target=\"_blank\" rel=\"noopener\">omdbapi.com</a>.",
+             "placeholder": "OMDb API key"},
+          ],
+        ],
+        settings=settings) }}
+  </div>
+
+  <h3 class="yo-group__head">Set up where they are used</h3>
+  <div class="yo-group">
+    {{ used("orange", "i-envelope", {"ses": "Amazon SES", "smtp": "SMTP"}.get(fields.mail, "Mailgun"), "Email", "email") }}
+    {{ used("purple", "i-sparkles", ai_provider_name or "OpenAI", "AI", "ai") }}
+    {% if engine_settings %}{{ used("green", "i-download", "NZBGet and indexers", "Downloading", "nzbget") }}{% endif %}
+  </div>
+
+</div>
+{% endcall %}

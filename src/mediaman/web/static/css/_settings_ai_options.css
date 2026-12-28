@@ -1,18 +1,11 @@
-/* SETTINGS — THE AI FEATURES CARD'S NUMBERS (settings/_sec_general.html, settings/ai_options.js): picks and
-   search in two groups, each number a stepper − value + with its unit in words, a quiet way back to its
-   default, and a line of what a month of these settings costs. */
+/* SETTINGS — AI'S NUMBERS (settings/_sec_ai.html, settings/ai_options.js): each a stepper − value + with
+   its unit in words and, where it has one, a quiet way back to its default; how often new picks are
+   made; and what a month of these settings costs. */
 
 .setg-pg .aio { container-type: inline-size; }
-.setg-pg .aio-hd { padding: 18px 0 8px; border-top: 1px solid var(--hair); }
-.setg-pg .aio-lbl { font-size: calc(13rem / 17); font-weight: 600; letter-spacing: .01em; color: var(--t2); }
-.setg-pg .aio-when { position: relative; margin-top: 6px; padding-left: 20px; font-size: calc(12.5rem / 17); line-height: 1.45; color: var(--t3); max-width: 60ch; }
-.setg-pg .aio-when .ico { position: absolute; top: 2px; left: 0; width: 13px; height: 13px; color: var(--t3); }
-.setg-pg .aio-when b { font-weight: 500; color: var(--t2); }
-.setg-pg .aio-when a, .setg-pg .aio-cost a { color: var(--accent-text); white-space: nowrap; }
 
 /* A row: its words, and the stepper with its unit in one column down the card, so the numbers line up. */
 .setg-pg .setg-row.aio-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 24px; }
-.setg-pg .aio-hd + .setg-row.aio-row { border-top: 0; }
 .setg-pg .setg-row.aio-row > .setg-refused { grid-column: 1 / -1; }
 .setg-pg .aio-t { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
 .setg-pg .aio-reset {
@@ -21,9 +14,9 @@
   animation: fade-in var(--dur) var(--ease-out);
 }
 .setg-pg .aio-reset[hidden] { display: none; }
-/* Reset and Change keep their small look with a finger's 44px to land on. */
-.setg-pg .aio-reset, .setg-pg .aio-when a { position: relative; }
-.setg-pg .aio-reset::after, .setg-pg .aio-when a::after {
+/* Reset keeps its small look with a finger's 44px to land on. */
+.setg-pg .aio-reset { position: relative; }
+.setg-pg .aio-reset::after {
   content: ""; position: absolute; z-index: 1; left: -8px; right: -8px; top: 50%; height: 44px; transform: translateY(-50%);
 }
 @media (hover: hover) { .setg-pg .aio-reset:hover { text-decoration: underline; text-underline-offset: 2px; } }
@@ -74,20 +67,16 @@
 .setg-pg .aio-seg-b:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; }
 .setg-pg .aio-unit { min-width: 58px; font-size: calc(13rem / 17); color: var(--t3); white-space: nowrap; }
 
-/* More settings: every number, in a fold under the picks, shut until one is changed. */
-.setg-pg .aio-more { margin-top: 0; padding: 4px 0; border-top: 1px solid var(--hair); }
-/* A fold's ring clears the words it starts with, this one's and that of what the AI gets. */
+/* A fold's ring clears the words it starts with. */
 .setg-pg .fold-more > summary:focus-visible { outline-offset: 4px; }
 
-/* The picks shut while AI recommendations is off: the group's height goes, so the rows below slide up. */
+/* The picks' settings shut while AI recommendations is off: their height goes, so what is below slides up. */
 .setg-pg .aio-fold { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--dur-slow) var(--ease-out), opacity var(--dur) var(--ease-out); }
 .setg-pg .aio-fold.is-shut { grid-template-rows: 0fr; opacity: 0; }
 .setg-pg .aio-fold.is-gone { visibility: hidden; }
 .setg-pg .aio-fold > div { min-height: 0; overflow: hidden; }
 
-.setg-pg .aio-cost { padding: 14px 0 12px; border-top: 1px solid var(--hair); font-size: calc(12.5rem / 17); line-height: 1.45; color: var(--t2); font-variant-numeric: tabular-nums; }
-.setg-pg .aio-cost b { font-weight: 600; color: var(--t1); }
-.setg-pg .aio-cost-most { display: block; margin-top: 2px; font-size: calc(12rem / 17); color: var(--t3); }
+.setg-pg .aio-cost { font-variant-numeric: tabular-nums; }
 .setg-pg .aio-cost:has(#aio-cost:empty) { display: none; }
 
 /* Narrow, the stepper goes under its words. */

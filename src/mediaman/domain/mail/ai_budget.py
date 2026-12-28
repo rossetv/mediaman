@@ -30,7 +30,7 @@ from mediaman.shared.time import now_utc
 logger = logging.getLogger(__name__)
 
 #: Settings' AI card, through sign-in for an admin signed out.
-_AI_SETTINGS = "/login?next=" + quote("/?you=settings/integrations/ai", safe="")
+_AI_SETTINGS = "/login?next=" + quote("/?you=settings/ai", safe="")
 
 #: The months and levels whose unusable mail settings were already warned of, so a check every
 #: few minutes does not repeat it.

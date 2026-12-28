@@ -36,7 +36,7 @@ def test_a_saved_token_is_replaced_shown_and_cancelled_back_to_saved(
     errors: list[str] = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     try:
-        page.goto(f"{watch_state.url}/?you=settings/integrations/tmdb")
+        page.goto(f"{watch_state.url}/?you=settings/connections/tmdb")
         page.wait_for_selector(f"{CARD}:not(.is-collapsed)")
         capture.settle(page)
 
@@ -122,7 +122,7 @@ def test_a_removed_token_stands_as_removed_until_undone_or_saved(
     errors: list[str] = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     try:
-        page.goto(f"{watch_state.url}/?you=settings/integrations/tmdb")
+        page.goto(f"{watch_state.url}/?you=settings/connections/tmdb")
         page.wait_for_selector(f"{CARD}:not(.is-collapsed)")
         capture.settle(page)
 
@@ -186,8 +186,8 @@ def test_a_removed_ai_key_reads_remove_key_and_says_it_goes_on_save(
     page.on("pageerror", lambda e: errors.append(str(e)))
     box = "[data-key-of=anthropic]"
     try:
-        page.goto(f"{watch_state.url}/?you=settings/integrations/ai")
-        page.wait_for_selector("#intg-ai:not(.is-collapsed)")
+        page.goto(f"{watch_state.url}/?you=settings/ai")
+        page.wait_for_selector("#intg-ai")
         capture.settle(page)
 
         page.click(f"{box} .inp-remove")
@@ -210,7 +210,7 @@ def test_a_saved_claude_key_is_checked_on_opening_without_leaving_the_machine(
     page = context.new_page()
     try:
         with page.expect_response("**/api/settings/test/anthropic*") as checked:
-            page.goto(f"{watch_state.url}/?you=settings/integrations/ai")
+            page.goto(f"{watch_state.url}/?you=settings/ai")
         assert checked.value.json() == {"ok": True}
         assert watch_state.escaped() == []
     finally:

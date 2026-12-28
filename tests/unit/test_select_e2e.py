@@ -30,6 +30,7 @@ SETTINGS = [
     f"{E2E}watch/test_downloading_views.py",
     f"{E2E}watch/test_downloading_ways.py",
     f"{E2E}watch/test_settings_ai.py",
+    f"{E2E}watch/test_settings_homes.py",
     f"{E2E}watch/test_settings_secrets.py",
     f"{E2E}watch/test_settings_users.py",
     f"{E2E}watch/test_storage_panel.py",

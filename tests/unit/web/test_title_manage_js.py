@@ -335,7 +335,7 @@ def test_undo_of_a_keep_taken_away_never_keeps_it_for_less_long() -> None:
 
 def test_the_quality_row_says_what_the_title_gets_and_leads_to_its_own_place_in_settings() -> None:
     out = _run("quality")
-    led = [["settings/files/title-tv-1234", "Harbour Lights"]]
+    led = [["settings/libraries/title-tv-1234", "Harbour Lights"]]
     assert out["set"] == ["QualityFull HD", "BUTTON", led, False]
     assert out["own"][0] == "Quality4K, its own"
     assert out["odd"][0] == "QualitySD to 1080p"

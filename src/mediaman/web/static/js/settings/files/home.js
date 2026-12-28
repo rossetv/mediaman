@@ -1,5 +1,5 @@
 /**
- * settings/files/home.js — the first view of Quality & Files: a card for each library and what
+ * settings/files/home.js — the first view of Libraries: a card for each library and what
  * it takes, what needs a person's hand, and the titles with their own quality.
  *
  *   F.libs        the libraries Plex lists and the ones set up, and setting one up
@@ -24,12 +24,23 @@
     return F.saved.libraries.filter(function (l) { return String(l.plex_library_id) === String(id); })[0] || null;
   }
 
+  // Which libraries mediaman looks after, and their folders, are the settings save bar's.
+  function looked() { return window.MM.settings.diskThresholds; }
+
   function ids() {
     var out = F.plex.libraries.map(function (l) { return String(l.plex_library_id); });
-    F.draft.libraries.forEach(function (l) {
-      if (out.indexOf(String(l.plex_library_id)) === -1) out.push(String(l.plex_library_id));
+    // Of any type, so each can be looked after; and one that is, listed or not, can be turned off.
+    F.draft.libraries.map(function (l) { return String(l.plex_library_id); })
+      .concat(looked().listedIds(), looked().lookedAfter()).forEach(function (id) {
+      if (out.indexOf(id) === -1) out.push(id);
     });
     return out;
+  }
+
+  function name(id) {
+    if (listed(id) || F.library(id)) return F.libraryName(id);
+    var lib = looked().lib(id);
+    return lib ? lib.title : F.plex && F.plex.plex_available ? 'No longer in Plex' : 'Library';
   }
 
   function guess(id) {
@@ -77,7 +88,9 @@
   function trouble(id) {
     var entry = F.library(id);
     var plex = listed(id);
-    if (!entry) return plex && plex.guess_path ? null : { warn: 'Not set up, so nothing is downloaded' };
+    // One of a type mediaman fetches nothing for has no rules or folder of its own to fault.
+    if (!entry && !plex) return F.plex.plex_available && !looked().lib(id) ? { warn: 'Plex no longer has this library' } : null;
+    if (!entry) return plex.guess_path ? null : { warn: 'Not set up, so nothing is downloaded' };
     if (F.plex.plex_available && plex && plex.title === null) return { warn: 'Plex no longer has this library' };
     var at = folder(entry);
     if (!at) return { warn: 'No folder, so nothing can be added' };
@@ -88,7 +101,7 @@
       return { warn: 'mediaman can’t write to the ' + ({ movie: 'films', anime: 'anime' }[entry.kind] || 'TV') + ' folder. Check its permissions.' };
     }
     if (root.away) return { bad: root.path + ' isn’t connected' };
-    if (root.free_bytes !== null && root.free_bytes < FULL) return { bad: 'The disk is full' };
+    if (root.free_bytes !== null && root.free_bytes < FULL) return { bad: 'The disk is full', full: true };
     return root.deletable && root.deletable !== 'yes' ? { warn: 'Old copies can’t be deleted' } : null;
   }
 
@@ -100,7 +113,8 @@
 
   F.libs = {
     besides: besides,
-    has: function (id) { return !!(listed(id) || F.library(id)); },
+    has: function (id) { return !!(listed(id) || F.library(id) || looked().lib(id)) || looked().selected(id); },
+    name: name,
     listed: listed,
     ids: ids,
     setUp: setUp,
@@ -124,7 +138,7 @@
       (sub ? '<span class="yo-row__sub' + (one ? ' yo-row__sub--one' : '') + '">' + sub + '</span>' : '') + '</span>' + end + '</button>';
   }
 
-  function to(path) { return 'data-you-go="settings/files/' + path + '"'; }
+  function to(path) { return 'data-you-go="settings/libraries/' + path + '"'; }
 
   function libraryRow(id) {
     var entry = F.library(id);
@@ -132,31 +146,40 @@
     var kind = rulesKind(as.kind);
     var rules = (entry && F.profile(entry.profile_id)) || Object.assign(F.rules.starting(kind), { kind: kind });
     var at = entry ? folder(entry) : as.path && { path: as.path, root: null };
-    var wrong = trouble(id);
-    var sub = wrong ? '<span class="' + (wrong.bad ? 'stxf-bad' : 'stxf-warn') + '">' + F.esc(wrong.bad || wrong.warn) + '</span>'
-      : F.esc(F.bars.word(rules) + ' · ' + (at ? at.path : ''));
+    var on = looked().selected(id);
+    var gone = !entry && !listed(id);
+    // Of one left alone only a fault of its folder is told.
+    var wrong = on || entry ? trouble(id) : null;
     var root = at && at.root;
-    var free = !wrong && root && root.free_bytes !== null ? '<span class="stxf-free">' + F.effect.size(root.free_bytes) + ' free</span>' : '';
-    var look = TILES[as.kind] || TILES.tv;
-    return row('id="stxf-lib-' + F.esc(id) + '" ' + to('library-' + F.esc(id)), tile(look[0], look[1]),
-      '<span class="stxf-name">' + F.esc(F.libraryName(id)) + '</span>', sub,
-      free + (entry || as.path ? F.bars.mini(rules, F.data.qualities[kind]) : '') + chev(), !wrong);
-  }
-
-  function group(title, body, first) {
-    return '<h3 class="yo-group__head' + (first ? ' stxf-h1' : '') + '">' + title + '</h3><div class="yo-group">' + body + '</div>';
+    var disks = window.MM.settings.disks;
+    // Coloured only where mediaman cannot make room on the disk by itself.
+    var disk = root && disks ? disks.of(root.path) : null;
+    var low = !!(disk && disks.trouble(disk));
+    // A disk the figures leave out has no looked-after library to evict from: full is full.
+    var stuck = low || !!(root && !disk && disks && disks.data && disks.data());
+    var tone = !wrong ? '' : wrong.full ? (stuck ? 'stxf-warn' : '') : wrong.bad ? 'stxf-bad' : 'stxf-warn';
+    var sub = wrong ? '<span class="' + tone + '">' + F.esc(wrong.bad || wrong.warn) + '</span>'
+      : !on ? 'Left alone'
+      : F.esc(gone ? looked().folderOf(id) || 'No folder' : [at && at.path, F.bars.word(rules)].filter(Boolean).join(' · '));
+    var free = on && !wrong && root && root.free_bytes !== null
+      ? '<span class="stxf-free' + (low ? ' stxf-warn' : '') + '">' + F.effect.size(root.free_bytes) + ' free</span>' : '';
+    var look = gone ? ['blue', 'i-folder-tree'] : TILES[as.kind] || TILES.tv;
+    var html = row('id="stxf-lib-' + F.esc(id) + '" ' + to('library-' + F.esc(id)), tile(on ? look[0] : 'grey', look[1]),
+      '<span class="stxf-name">' + F.esc(name(id)) + '</span>', sub,
+      free + (on && (entry || as.path) ? F.bars.mini(rules, F.data.qualities[kind]) : '') + chev(), !wrong);
+    return on ? html : html.replace('stxf-row"', 'stxf-row is-alone"');
   }
 
   function libraries() {
     var all = ids();
     var rows = all.length ? all.map(libraryRow).join('')
       : '<div class="tv-empty"><b>No libraries yet</b>Connect Plex, and its film and TV libraries show up here.' +
-        '<div class="stxf-empty-act"><button type="button" class="btn btn--secondary btn--sm" data-you-go="settings/integrations/plex">Connect Plex</button></div></div>';
+        '<div class="stxf-empty-act"><button type="button" class="btn btn--secondary btn--sm" data-you-go="settings/connections/plex">Connect Plex</button></div></div>';
     var guesses = all.filter(function (id) { return !saved(id) && guess(id).path; });
     var accept = '';
     if (guesses.length) {
       var what = guesses.length === 1 ? F.esc(F.libraryName(guesses[0]))
-        : (guesses.length === all.length ? 'all ' : 'these ') + (COUNTS[guesses.length] || guesses.length);
+        : (guesses.length === all.filter(function (id) { return listed(id) || F.library(id); }).length ? 'all ' : 'these ') + (COUNTS[guesses.length] || guesses.length);
       var also = besides(guesses);
       accept = '<div class="stxf-accept"><p>Worked out from Plex. Open one to change it.' +
         (also.length ? ' This also saves your unsaved changes to ' + F.esc(F.join(also)) + '.' : '') + '</p>' +
@@ -164,7 +187,8 @@
     }
     var away = !F.plex.plex_available && all.length
       ? '<p class="stxf-foot">Plex can’t be reached, so the names are missing. <button type="button" class="setg-retry" data-plex>Try again</button></p>' : '';
-    return group('Libraries', rows, true) + accept + away;
+    var foot = all.length ? '<p class="stxf-foot">Turn a library off to leave it alone: nothing in it is ever evicted.</p>' : '';
+    return '<div class="yo-group">' + rows + '</div>' + foot + accept + away;
   }
 
   /* While mediaman cannot find where NZBGet puts finished downloads. */
@@ -189,7 +213,7 @@
 
   function paint() {
     if (!view || !view.body.isConnected) return;
-    var out = F.head(view, 'How good a copy must be, and where it goes.') +
+    var out = F.head(view, 'What mediaman looks after, where the files are, and how good a copy must be.') +
       libraries() + finished() + (ids().length ? F.titles.group(view.all) : '') +
       // Last, as it arrives after the rest: nothing moves when it does.
       '<div data-not-taken="' + turns + '"></div>';
@@ -229,13 +253,13 @@
     } else if (button.hasAttribute('data-all')) {
       view.all = true;
       paint();
-      var rows = view.body.querySelectorAll('[data-you-go^="settings/files/title-"]');
+      var rows = view.body.querySelectorAll('[data-you-go^="settings/libraries/title-"]');
       if (rows[LISTED]) rows[LISTED].focus({ preventScroll: true });
     }
   }
 
   F.register('home', {
-    title: function () { return 'Quality & Files'; },
+    title: function () { return 'Libraries'; },
     draw: function (v) {
       view = v;
       v.all = false;
@@ -251,6 +275,9 @@
       paint();
     }
   });
+
+  // The colour of a library's room goes by the disks, which may be read after the list.
+  document.addEventListener('mm:disks-read', paint);
 
   F.home = { paint: paint };
 })();

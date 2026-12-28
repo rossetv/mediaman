@@ -125,6 +125,11 @@ def test_each_trouble_is_told_under_its_code_and_level(facts, code, level, what)
     assert problem.text
 
 
+def test_a_missing_tmdb_key_is_sent_to_connections():
+    [problem] = judge(replace(FINE, gaps=("tmdb",)))
+    assert "Settings, under Connections." in problem.text
+
+
 def test_there_is_a_case_for_every_code():
     assert {case[1] for case in CASES} == set(CODES)
 

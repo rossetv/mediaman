@@ -9,7 +9,7 @@ const { makeDocument, build, click, settle } = require('./fake_dom');
 const FILE = path.resolve(__dirname, '../../../../src/mediaman/web/static/js/settings/integrations.js');
 
 const NEEDS = ['p', {}, 'Needs an ', ['a', { href: '#intg-ai' }, 'OpenAI key'], '.'];
-const REFUSED = ['p', {}, 'OpenAI refused the key. Check it in the ', ['a', { href: '#intg-ai' }, 'AI card'], '.'];
+const REFUSED = ['p', {}, 'OpenAI refused the key. Check it under ', ['a', { href: '#intg-ai' }, 'Provider'], '.'];
 
 // The page as served: *need* is what the server found the switch lacks ('', 'key' or 'refused').
 async function load({ key = '', on = true, need = 'key', budget = '' } = {}) {
@@ -28,6 +28,11 @@ async function load({ key = '', on = true, need = 'key', budget = '' } = {}) {
   });
   add(['div', { id: 'setg-ai-need', class: 'setg-row-sub ai-need' + (need ? ' is-open' : ''), 'data-need': need, 'data-budget': budget, 'data-resumes': '1 January' },
     ['div', {}, need === 'refused' ? REFUSED : need === 'budget' ? ['p', {}, 'This month’s AI spending is near its limit.'] : NEEDS]]);
+  add(['input', { id: 'ai_monthly_budget' }]).value = '100';
+  // AI's line in the section list, as served.
+  const listed = add(['a', { class: 'stx-link', 'data-sec': 'ai' }, ['span', {
+    class: 'stx-link__sub' + (budget ? ' is-warn' : ''), 'data-idle': 'Picks, search, spending',
+  }, budget ? 'Monthly limit reached' : 'Picks, search, spending']]).querySelector('.stx-link__sub');
   const card = add(['div', { id: 'intg-ai', class: 'intg-card is-collapsed' },
     ['div', { class: 'intg-card-hd', 'data-intg-toggle': '' }, ['h3', {}, ['button', { id: 'ai-fold', class: 'intg-fold' }, 'AI']]]]);
   const p = { doc, sw, input, card };
@@ -54,6 +59,7 @@ async function load({ key = '', on = true, need = 'key', budget = '' } = {}) {
     const line = doc.getElementById('setg-ai-need');
     return { open: line.classList.contains('is-open'), text: line.textContent.trim() };
   };
+  p.listed = () => [listed.textContent, listed.classList.contains('is-warn')];
   return p;
 }
 
@@ -68,6 +74,15 @@ const scenarios = {
       out[budget + 'Saved'] = p.look();
     }
     return out;
+  },
+  // The limit the page was drawn against raised and saved, then put back and saved.
+  async raised() {
+    const p = await load({ key: '****', need: 'budget', budget: 'over' });
+    const save = (limit) => {
+      p.recheck(['ai_monthly_budget'], { openai_api_key: '****', ai_monthly_budget: limit });
+      return Object.assign(p.look(), { budget: p.doc.getElementById('setg-ai-need').getAttribute('data-budget'), listed: p.listed() });
+    };
+    return { raised: save('200'), back: save('100') };
   },
   async flip() {
     const p = await load();
@@ -103,7 +118,10 @@ const scenarios = {
       p.answered(tone, label);
       return p.look();
     };
-    return { passed: await at('ok', 'Connected'), failed: await at('refused', 'Key refused') };
+    // The same refusal found on a page served with nothing wrong.
+    const found = await load({ key: '****', need: '' });
+    found.answered('refused', 'Key refused');
+    return { passed: await at('ok', 'Connected'), failed: await at('refused', 'Key refused'), found: found.look() };
   },
 };
 

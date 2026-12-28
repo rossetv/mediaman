@@ -534,7 +534,7 @@ def test_the_card_says_the_quality_a_title_gets_and_where_it_is_set(admin, libra
         {"min_quality": "HDTV-720p", "cutoff_quality": "WEBDL-1080p",
          "max_quality": "Bluray-1080p", "upgrades_allowed": True}
     ]  # fmt: skip
-    assert told["engine"]["quality_page"] == "settings/files/title-tv-601"
+    assert told["engine"]["quality_page"] == "settings/libraries/title-tv-601"
     assert told["engine"]["own_quality"] is False
 
     engine.set_overrides(TitleKey("tv", 601), Overrides(quality_profile_id=42))
@@ -545,7 +545,10 @@ def test_the_card_says_the_quality_a_title_gets_and_where_it_is_set(admin, libra
     library.execute("UPDATE engine_library_settings SET profile_id = NULL")
     library.commit()
     told = _facts(admin, "show-500")
-    assert (_highest(told), told["engine"]["quality_page"]) == ([], "settings/files/title-tv-601")
+    assert (_highest(told), told["engine"]["quality_page"]) == (
+        [],
+        "settings/libraries/title-tv-601",
+    )
 
 
 @pytest.mark.parametrize(

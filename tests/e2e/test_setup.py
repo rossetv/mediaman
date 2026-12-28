@@ -239,25 +239,29 @@ def test_the_overview_opens_the_row_its_address_names(browser, tmp_path) -> None
         page.goto(f"{app.url}/settings/overview/email")
 
         page.wait_for_selector('[aria-controls="fs-row-email"][aria-expanded="true"]')
-        assert page.locator("[data-ov-setup] [data-answer]").inner_text() != ""
         _press(page, '#fs-row-email a[href="#intg-email"]')
-        page.wait_for_url(f"{app.url}/settings/integrations/email")
+        page.wait_for_url(f"{app.url}/settings/email")
 
 
 def test_an_indexer_added_on_the_overview_is_told_as_working(browser, tmp_path) -> None:
     for app, page, _ in _overview(browser, tmp_path):
+        # Overview has a row for an indexer only while none is connected.
+        with contextlib.closing(sqlite3.connect(app.data / "mediaman.db")) as db, db:
+            db.execute("DELETE FROM engine_indexers")
         page.goto(f"{app.url}/settings/overview/indexer")
-        _press(page, '#fs-row-indexer [data-go="ask"]')
         page.fill('#fs-row-indexer [name="address"]', "http://indexer.test/second")
         page.fill('#fs-row-indexer [name="key"]', "k")
 
         _press(page, "#fs-row-indexer button[type=submit]")
 
         page.wait_for_selector(".ui-toast:has-text('works')", timeout=20000)
-        page.wait_for_selector('[aria-controls="fs-row-indexer"][aria-expanded="false"]:focus')
+        expect(page.locator("#fs-row-indexer")).to_have_count(0)
+        expect(
+            page.locator("[data-ov-setup] [data-card] .fs-item__hd:visible").first
+        ).to_be_focused()
 
 
-def test_a_row_mended_on_the_overview_moves_down_and_keeps_the_keyboard(browser, tmp_path) -> None:
+def test_a_row_mended_on_the_overview_goes_and_keeps_the_keyboard(browser, tmp_path) -> None:
     down = {"code": "nzbget_down", "level": "stop", "about": "nzbget", "text": "Away."}
     for app, page, _ in _overview(browser, tmp_path):
         mended: list[bool] = []
@@ -281,9 +285,10 @@ def test_a_row_mended_on_the_overview_moves_down_and_keeps_the_keyboard(browser,
 
         _press(page, '[data-card="left"] #fs-row-nzbget [data-go="checking"]')
 
-        page.wait_for_selector(
-            '[data-card="on"] [aria-controls="fs-row-nzbget"]:focus', timeout=20000
-        )
+        expect(page.locator("#fs-row-nzbget")).to_have_count(0, timeout=20000)
+        expect(
+            page.locator("[data-ov-setup] [data-card] .fs-item__hd:visible").first
+        ).to_be_focused()
         page.unroute_all(behavior="ignoreErrors")
 
 
@@ -316,9 +321,7 @@ def test_before_setup_is_finished_the_overview_says_one_thing(browser, tmp_path)
         page.goto(f"{app.url}/settings/overview")
 
         page.wait_for_selector('[data-ov-setup] [aria-controls="fs-row-plex"]')
-        assert page.locator("#waiting-card-title").is_visible()
-        assert page.locator("[data-ov-setup] [data-answer]").is_hidden()
-        assert page.locator("[data-ov-downloading]").is_hidden()
+        expect(page.locator("#ov-now .dlg-now__t")).to_have_text("Nothing is searched for yet")
 
 
 # --- read with large text -----------------------------------------------------------------------

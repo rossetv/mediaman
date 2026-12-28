@@ -64,7 +64,7 @@ def test_titles_kept_out_by_their_own_quality_are_counted_apart_from_the_library
 
     assert got["one"] == [
         "Film 10’s own quality · Only in Dolby Vision",
-        "settings/files/not-taken/title-movie-10",
+        "settings/libraries/not-taken/title-movie-10",
     ]
     assert got["several"] == ["Titles with their own quality · Only in Dolby Vision", None]
 
@@ -97,7 +97,7 @@ def test_a_refused_press_says_why_and_reads_the_list_again() -> None:
 
 
 def test_a_setting_s_ladder_opens_below_the_list_so_back_returns_to_it() -> None:
-    assert _run("ladder") == {"to": "settings/files/not-taken/library-1", "views": 3}
+    assert _run("ladder") == {"to": "settings/libraries/not-taken/library-1", "views": 3}
 
 
 def test_undo_takes_its_message_away_and_allowing_again_shows_one() -> None:

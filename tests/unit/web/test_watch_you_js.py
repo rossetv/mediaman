@@ -69,7 +69,7 @@ def test_opening_focuses_the_panel_holds_the_page_and_tab_wraps_inside_it() -> N
 
 def test_an_old_settings_link_opens_its_section_and_closing_gives_the_focus_back() -> None:
     out = _run("focusReturns")
-    assert out["opened"] == ["/settings/general", "Settings", ["/settings?pane=1"]]
+    assert out["opened"] == ["/settings/connections", "Settings", ["/settings?pane=1"]]
     # Escape on a section of a narrow pane goes back to the list first
     assert out["list"] == ["/settings", "Settings"]
     assert out["fromLink"] == ["/", "open-settings"]
@@ -80,7 +80,7 @@ def test_an_old_settings_link_opens_its_section_and_closing_gives_the_focus_back
 def test_old_hashes_become_the_panes_places_and_unknown_places_are_profile() -> None:
     assert _run("oldHashes") == {
         "section": "/settings/libraries",
-        "card": "/settings/integrations/ai",
+        "card": "/settings/ai",
         "plex": "/profile/plex",
         "unknown": "/profile",
         "history": "/history?action=plays",
@@ -91,40 +91,88 @@ def test_old_hashes_become_the_panes_places_and_unknown_places_are_profile() -> 
 def test_an_old_page_loaded_directly_opens_the_pane_and_the_address_becomes_the_pane_s() -> None:
     out = _run("oldPagesLoadedDirectly")
     assert out == {
-        "card": ["/settings/integrations/ai", "/settings/integrations/ai"],
-        "docker": ["/settings/integrations", "/settings/integrations"],
+        "card": ["/settings/ai", "/settings/ai"],
+        "docker": ["/settings/connections", "/settings/connections"],
         "account": ["/profile", "/profile"],
         "history": ["/history?action=plays", "/history?action=plays"],
         "viewer": ["/", "/"],
     }
 
 
-def test_quality_and_files_takes_the_old_pages_links_and_its_views_go_back_one_at_a_time() -> None:
+def test_libraries_takes_the_old_pages_links_and_its_views_go_back_one_at_a_time() -> None:
     out = _run("filesPlaces")
 
-    assert out["old"] == ["/settings/files"] * 9
+    assert out["old"] == ["/settings/libraries"] * 9
     assert out["kept"] == [
-        "/?you=settings%2Ffiles%2Flibrary-2",
-        "/settings/files/paths",
-        "/?you=settings%2Ffiles%2Fnot-taken%2Flibrary-2",
+        "/?you=settings%2Flibraries%2Flibrary-2",
+        "/settings/libraries/paths",
+        "/?you=settings%2Flibraries%2Fnot-taken%2Flibrary-2",
     ]
     assert out["unknown"] == "/profile"
     # A narrow pane names the view on show, and each way back leads one view up.
     assert [step[1:] for step in out["narrow"]] == [
-        ["Quality & Files", "Settings"],
-        ["View library-2", "Quality & Files"],
-        ["Quality & Files", "Settings"],
+        ["Libraries", "Settings"],
+        ["View library-2", "Libraries"],
+        ["Libraries", "Settings"],
     ]
     # Beside the list the pane stays Settings, and the view still goes back up.
     assert [step[1:] for step in out["wide"]] == [["Settings", "Profile"]] * 3
     for width in ("narrow", "wide"):
-        assert out[width][2][0] == "/settings/files"
+        assert out[width][2][0] == "/settings/libraries"
 
 
-def test_the_weekly_email_s_old_address_shows_users_in_the_bar_in_place_of_it() -> None:
+_MOVED_TO = {
+    "general": "connections",
+    "integrations": "connections",
+    "integrations/docker": "connections",
+    "integrations/plex": "connections/plex",
+    "integrations/tmdb": "connections/tmdb",
+    "integrations/omdb": "connections/omdb",
+    "integrations/email": "email",
+    "newsletter": "email",
+    "integrations/ai": "ai",
+    "integrations/openai": "ai",
+    "integrations/anthropic": "ai",
+    "files": "libraries",
+    "profiles": "libraries",
+    "media": "libraries",
+    "files/paths": "libraries/paths",
+    "files/choose": "libraries/choose",
+    "files/not-taken": "libraries/not-taken",
+    "files/library-2": "libraries/library-2",
+    "files/doubts": "libraries",
+    "files/turned": "libraries",
+    "files/new": "libraries",
+    "files/rules-3": "libraries",
+}
+_MOVED_HASHES = {
+    "setg-general": "connections",
+    "setg-integrations": "connections",
+    "setg-files": "libraries",
+    "setg-newsletter": "email",
+    "intg-plex": "connections/plex",
+    "intg-email": "email",
+    "intg-ai": "ai",
+    "intg-openai": "ai",
+    "intg-docker": "connections",
+}
+
+
+def test_every_old_address_of_settings_leads_to_where_its_settings_are_now() -> None:
+    out = _run("movedAddresses")
+
+    wanted = {f"/settings#{old}": f"/settings/{new}" for old, new in _MOVED_HASHES.items()}
+    for old, new in _MOVED_TO.items():
+        wanted[f"/?you=settings/{old}"] = f"/settings/{new}"
+        if not any(c.isdigit() for c in old):
+            wanted[f"/settings/{old}"] = f"/settings/{new}"
+    assert out == wanted
+
+
+def test_the_weekly_email_s_old_address_shows_email_in_the_bar_in_place_of_it() -> None:
     assert _run("oldWeekly") == {
-        "/settings/newsletter": ["/settings/users", 2],
-        "/?you=settings/newsletter": ["/settings/users", 2],
+        "/settings/newsletter": ["/settings/email", 2],
+        "/?you=settings/newsletter": ["/settings/email", 2],
     }
 
 
@@ -179,7 +227,7 @@ def test_one_file_that_does_not_come_once_is_asked_for_again_and_nothing_is_said
 
     for case in ("script", "fragment"):
         got = out[case]
-        assert got["at"] == "/settings/integrations", case
+        assert got["at"] == "/settings/connections", case
         assert (got["shown"], got["lost"], got["toasts"]) == (True, None, []), case
 
 
@@ -219,13 +267,13 @@ def test_a_script_that_does_not_come_keeps_the_address_and_try_again_runs_the_re
     out = _run("neverCameUntilTriedAgain")
 
     assert out["failed"] == {
-        "at": "/settings/integrations",
+        "at": "/settings/connections",
         "lost": "That did not load.Try again",
         "loaded": ["/static/js/a.js"],
         "shown": True,
         "toasts": [],
     }
-    assert out["at"] == "/settings/integrations"
+    assert out["at"] == "/settings/connections"
     assert out["loaded"] == ["/static/js/a.js", "/static/js/b.js", "/static/js/c.js"]
     # The markup the first script took hold of is the one shown.
     assert (out["shown"], out["lost"], out["copies"]) == (True, None, 1)
@@ -246,7 +294,7 @@ def test_a_place_without_a_view_of_its_own_shows_the_nearest_and_says_where_it_i
     out = _run("shownAndScroller")
     assert out["shown"] == [True, False]
     assert out["scroller"] == "settings"
-    assert out["told"] == ["shown settings settings/integrations/ai"]
+    assert out["told"] == ["shown settings settings/ai"]
     assert out["wide"] is True
     assert out["up"] == [False, "Settings"]
 
@@ -262,7 +310,7 @@ def test_every_way_back_from_a_view_opened_from_a_title_leads_to_the_title() -> 
         for way in ("up", "escape", "view", "x"):
             # There again, the pane shut, and no entry left behind to step through.
             assert out[way + width] == [name, True, False, 3], way + width
-        assert out["within" + width] == ["/settings/files", name, True]
+        assert out["within" + width] == ["/settings/libraries", name, True]
 
 
 def test_unsaved_changes_are_asked_about_on_the_way_back_to_a_title() -> None:
@@ -280,10 +328,10 @@ def test_a_narrow_pane_titles_an_open_settings_section_by_its_own_name_and_follo
     None
 ):
     out = _run("sectionTitle")
-    assert out["narrow"] == ["Integrations", False, "Settings"]
+    assert out["narrow"] == ["AI", False, "Settings"]
     # beside the list on a wide pane, the pane is Settings and Up goes to Profile
     assert out["widened"] == ["Settings", False, "Profile"]
-    assert out["narrowed"] == ["Integrations", False, "Settings"]
+    assert out["narrowed"] == ["AI", False, "Settings"]
     assert out["missing"] == ["Settings", False, "Settings"]
 
 
@@ -600,4 +648,4 @@ def test_stepping_back_by_back_or_the_browser_puts_the_focus_on_the_row_that_led
 
 def test_a_section_that_covers_its_link_on_a_phone_takes_the_focus_to_the_title() -> None:
     out = _run("sectionOnPhone")
-    assert out == {"at": "/settings/integrations", "focus": "title"}
+    assert out == {"at": "/settings/connections", "focus": "title"}

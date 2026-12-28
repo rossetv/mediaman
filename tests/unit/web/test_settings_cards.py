@@ -43,7 +43,11 @@ def _integrations() -> str:
     env = with_app_globals(
         jinja2.Environment(loader=jinja2.FileSystemLoader(WEB / "templates"), autoescape=True)
     )
-    return env.get_template("settings/_sec_integrations.html").render(settings={})
+    given = {"settings": {}, "timezones": []}
+    return "".join(
+        env.get_template(f"settings/{name}.html").render(**given)
+        for name in ("_sec_connections", "_sec_email", "_ai_card")
+    )
 
 
 class _Tree(HTMLParser):
@@ -116,7 +120,7 @@ def test_sync_now_with_nothing_synced_says_so_and_where_to_choose_libraries() ->
     assert out["shown"] == "0 synced"
     (kind, words), *_ = out["said"]
     assert kind != "success"
-    assert "Nothing synced" in words and "Libraries & Paths" in words
+    assert "Nothing synced" in words and "under Libraries, then save" in words
 
 
 @pytest.mark.parametrize(("synced", "start"), [(10, "Synced 10 items"), (0, "Nothing synced")])
@@ -143,7 +147,7 @@ def test_no_card_header_is_a_button_holding_another_button() -> None:
 def test_each_cards_title_is_the_button_that_folds_it() -> None:
     tree = _tree()
     folds = tree.find(lambda el: _has_class(el, "intg-fold"))
-    assert len(folds) == 5
+    assert len(folds) == 4
     for fold, around in folds:
         assert fold["tag"] == "button" and fold.get("aria-expanded") == "false"
         assert fold["aria-controls"].startswith("intg-body-")
@@ -157,8 +161,8 @@ def test_each_test_button_is_named_for_its_service() -> None:
         for el, _ in _tree().find(lambda el: "data-test-service" in el)
     }
     assert names["plex"] == "Test Plex"
-    assert names["email"] == "Test Email"
-    # The AI card tests the key it shows, beside that key.
+    assert names["email"] == "Test Mailgun"
+    # AI tests the key it shows, beside that key.
     assert len(names) == 4
 
 
@@ -173,6 +177,8 @@ def test_the_server_has_no_card_since_its_size_comes_from_docker() -> None:
 SERVICES = ["plex", "email", "ai", "tmdb", "omdb"]
 # Email wears its provider's mark: Mailgun's, while no other provider has been chosen.
 MARKS = {"email": "mailgun"}
+# What each line of the section list says while nothing is wrong, as the harness serves it.
+IDLE = {"email": "Weekly email", "ai": "Picks", "connections": "Web address"}
 
 
 def _logos() -> set[str]:
@@ -182,7 +188,8 @@ def _logos() -> set[str]:
 
 def test_each_card_shows_its_service_s_logo_not_a_letter() -> None:
     tree = _tree()
-    for service in SERVICES:
+    # AI is no card with a tile of its own: its providers are drawn on their choice.
+    for service in (s for s in SERVICES if s != "ai"):
         card = next(el for el, _ in tree.find(lambda el, s=service: el.get("id") == f"intg-{s}"))
         uses = [
             el["href"]
@@ -192,7 +199,7 @@ def test_each_card_shows_its_service_s_logo_not_a_letter() -> None:
         assert uses == [f"#logo-{MARKS.get(service, service)}"], service
     # A tile holds its mark and no letters.
     assert not re.search(r'class="glyph[^"]*"[^>]*>\s*\w', _integrations())
-    # The AI and Email cards draw each provider's glyph on its choice.
+    # AI and Email draw each provider's glyph on its choice.
     assert {f"logo-{s}" for s in SERVICES} | {
         "logo-mailgun",
         "logo-openai",
@@ -204,21 +211,22 @@ def test_each_card_shows_its_service_s_logo_not_a_letter() -> None:
     } == _logos()
 
 
-def test_the_overview_shows_each_extra_service_s_logo_and_links_to_its_row() -> None:
-    # Plex, TMDB and email are rows of their own, drawn by the page.
-    extras = ("omdb", "ai")
+def test_each_row_of_what_runs_shows_its_logo_and_leads_to_its_section() -> None:
     env = with_app_globals(
         jinja2.Environment(loader=jinja2.FileSystemLoader(WEB / "templates"), autoescape=True)
     )
-    html = env.get_template("settings/_sec_overview.html").render(settings={})
-    assert sorted(re.findall(r'data-ov-service="(\w+)"', html)) == sorted(extras)
-    for service in extras:
-        tile = html[html.index(f'data-ov-service="{service}"') :]
-        tile = tile[: tile.index("</li>")]
-        assert f'href="#intg-{service}"' in tile, service
-        assert f'href="#logo-{MARKS.get(service, service)}"' in tile, service
-        # Each is listed once.
-        assert html.count(f'href="#intg-{service}"') == 1, service
+    html = env.get_template("settings/_sec_overview.html").render(settings={}, engine_settings=True)
+    rows = dict(re.findall(r'<a class="yo-row" href="([^"]+)" data-run="(\w+)"', html))
+    assert rows == {
+        "#setg-email": "email",
+        "#setg-downloading": "downloading",
+        "#intg-plex": "plex",
+        "#setg-ai": "ai",
+        "#intg-tmdb": "tmdb",
+        "#intg-omdb": "omdb",
+    }
+    for logo in ("email", "nzbget", "plex", "ai", "tmdb", "omdb"):
+        assert f'href="#logo-{logo}"' in html, logo
     assert "OMDB" not in html
 
 
@@ -256,7 +264,7 @@ def test_the_email_card_shows_the_fields_and_mark_of_its_provider(saved, shown, 
     env = with_app_globals(
         jinja2.Environment(loader=jinja2.FileSystemLoader(WEB / "templates"), autoescape=True)
     )
-    html = env.get_template("settings/_sec_integrations.html").render(settings=saved)
+    html = env.get_template("settings/_sec_email.html").render(settings=saved, timezones=[])
     rows = re.findall(
         r'<div class="fld-row[^"]*"\s+data-shown-by="mail_provider"\s+data-shown-for="(\w+)"( hidden)?',
         html,
@@ -265,8 +273,7 @@ def test_the_email_card_shows_the_fields_and_mark_of_its_provider(saved, shown, 
     assert {p for p, _ in rows} == {"mailgun", "ses", "smtp"}
     assert re.search(rf'<input type="hidden" id="mail_provider" value="{shown}"', html)
     card = html[html.index('id="intg-email"') :]
-    cards = card[: card.index('id="intg-ai"')]
-    assert re.findall(r'data-prov="(\w+)"[^>]*\s+aria-checked="true"', cards) == [shown]
+    assert re.findall(r'data-prov="(\w+)"[^>]*\s+aria-checked="true"', card) == [shown]
     assert card.index(f'href="#logo-{mark}"') < card.index("intg-card-bd")
 
 
@@ -310,7 +317,7 @@ def _plain(out: dict) -> dict:
     return {
         **out,
         "summary": out["summary"].replace("\u00a0", " "),
-        "list": out["list"].replace("\u00a0", " "),
+        "list": {sec: line.replace("\u00a0", " ") for sec, line in out["list"].items()},
     }
 
 
@@ -323,7 +330,7 @@ def _overview_saved(settings: dict[str, str]):
     return _plain(_cards("overview", json.dumps({"settings": settings})))
 
 
-def test_every_tile_says_how_its_service_stands() -> None:
+def test_overview_is_told_how_every_service_stands() -> None:
     out = _overview({**dict.fromkeys(SERVICES, "ok"), "plex": "untested"})
     words = {service: t["word"] for service, t in out["tiles"].items()}
     assert words.pop("plex") == "Something went wrong"
@@ -332,22 +339,12 @@ def test_every_tile_says_how_its_service_stands() -> None:
 
 def test_an_unset_optional_service_is_shown_as_not_set_up_and_not_as_a_problem() -> None:
     out = _overview({**dict.fromkeys(SERVICES, "ok"), "ai": "off"})
-    assert out["tiles"]["ai"] == {
-        "href": "#intg-ai",
-        "word": "Not set up",
-        "tone": "off",
-        "dot": "off",
-    }
+    assert out["tiles"]["ai"] == {"word": "Not set up", "tone": "off"}
 
 
-def test_one_service_down_is_named_in_the_line_above_the_tiles() -> None:
+def test_one_service_down_is_named_in_the_summary() -> None:
     out = _overview({**dict.fromkeys(SERVICES, "ok"), "tmdb": "err"})
-    assert out["tiles"]["tmdb"] == {
-        "href": "#intg-tmdb",
-        "word": "Not answering",
-        "tone": "err",
-        "dot": "err",
-    }
+    assert out["tiles"]["tmdb"] == {"word": "Not answering", "tone": "err"}
     assert out["summary"] == "TMDB not answering · 4 of 5 connected"
 
 
@@ -373,15 +370,15 @@ def test_several_problems_are_counted_apart_from_what_is_not_set_up() -> None:
     # A narrow line breaks between its parts and never inside one.
     tones = {**dict.fromkeys(SERVICES, "ok"), "plex": "err", "tmdb": "off"}
     raw = _cards("overview", json.dumps({"tones": tones}))
-    assert raw["list"] == (
-        "Plex\u00a0not\u00a0answering ·\u00a03\u00a0connected ·\u00a01\u00a0not\u00a0set\u00a0up"
+    assert raw["list"]["connections"] == (
+        "Plex\u00a0not\u00a0answering ·\u00a01\u00a0connected ·\u00a01\u00a0not\u00a0set\u00a0up"
     )
 
 
 def test_the_list_keeps_its_words_when_nothing_is_set_up_at_all() -> None:
     out = _overview(dict.fromkeys(SERVICES, "off"))
     assert len(out["tiles"]) == 5
-    assert out["list"] == "Plex, email, AI"
+    assert out["list"] == IDLE
 
 
 def test_ai_is_set_up_only_once_the_chosen_provider_has_a_key() -> None:
@@ -392,16 +389,20 @@ def test_ai_is_set_up_only_once_the_chosen_provider_has_a_key() -> None:
 
 
 @pytest.mark.parametrize(
-    "tones",
+    ("tones", "said"),
     [
-        {**dict.fromkeys(SERVICES, "ok"), "email": "off", "tmdb": "off"},
-        {**dict.fromkeys(SERVICES, "ok"), "tmdb": "err"},
-        {**dict.fromkeys(SERVICES, "ok"), "plex": "err", "tmdb": "warn", "email": "off"},
+        ({"email": "off", "tmdb": "off"}, {"email": "Not set up"}),
+        ({"tmdb": "err"}, {"connections": "TMDB not answering · 2 of 3 connected"}),
+        ({"ai": "refused"}, {"ai": "Key refused"}),
+        (
+            {"plex": "err", "tmdb": "warn", "email": "off"},
+            {"connections": "2 services need attention · 1 of 3 connected", "email": "Not set up"},
+        ),
     ],
 )
-def test_the_section_list_tells_a_problem_in_the_overview_s_words(tones) -> None:
-    out = _overview(tones)
-    assert out["list"] == out["summary"]
+def test_each_line_of_the_section_list_tells_only_its_own_services_problems(tones, said) -> None:
+    out = _overview({**dict.fromkeys(SERVICES, "ok"), **tones})
+    assert out["list"] == {**IDLE, **said}
 
 
 def test_a_test_buttons_name_follows_its_words() -> None:
@@ -538,34 +539,22 @@ def test_every_service_tile_is_tinted_in_its_own_colour() -> None:
         assert tint == f"var(--brand-{service}-bg)", service
 
 
-def test_a_service_tile_on_the_overview_lifts_under_the_pointer_but_not_with_reduced_motion() -> (
-    None
-):
-    lift = style(".setg-pg .ov-svc:hover", PANELS, "(hover: hover)")["transform"]
-    assert lift.startswith("translateY(-")
-    assert "transform" in style(".setg-pg .ov-svc", PANELS)["transition"]
-    still = style(
-        ".setg-pg .ov-svc:hover", PANELS, "(hover: hover) and (prefers-reduced-motion: reduce)"
-    )
-    assert still["transform"] == "none"
-
-
 def test_the_list_s_row_changes_once_when_every_service_has_answered() -> None:
     seen = _cards("oneChange")
     lines = [line for line, _ in seen]
-    said = "2 services need attention · 3 of 5 connected"
+    said = "2 services need attention · 1 of 3 connected"
 
-    assert lines == ["Plex, email, AI"] * 4 + [said, said]
+    assert lines == [IDLE["connections"]] * 4 + [said, said]
     # Its spoken name counts the failures meanwhile.
-    assert seen[0][1] == "Integrations, 1 service is not answering"
-    assert seen[4][1] == f"Integrations, {said}"
+    assert seen[0][1] == "Connections, 1 service is not answering"
+    assert seen[4][1] == f"Connections, {said}"
 
 
-def test_the_list_counts_only_the_services_the_integrations_page_lists() -> None:
+def test_the_list_counts_only_the_services_of_its_own_section() -> None:
     tones = {**dict.fromkeys(SERVICES, "ok"), "tmdb": "err"}
     line = _cards("besideDownloading", json.dumps(tones)).replace("\u00a0", " ")
 
-    assert line == "TMDB not answering · 4 of 5 connected"
+    assert line == "TMDB not answering · 2 of 3 connected"
 
 
 @pytest.mark.parametrize(
@@ -577,4 +566,4 @@ def test_the_list_counts_only_the_services_the_integrations_page_lists() -> None
     ],
 )
 def test_the_list_keeps_its_own_words_while_nothing_is_wrong(tones) -> None:
-    assert _overview(tones)["list"] == "Plex, email, AI"
+    assert _overview(tones)["list"] == IDLE

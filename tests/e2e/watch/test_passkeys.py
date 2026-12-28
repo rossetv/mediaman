@@ -275,8 +275,10 @@ def _delete_bob(page: Any, app: WatchApp) -> None:
     page.get_by_role("button", name="Delete user", exact=True).click()
 
 
-def _change_a_setting(page: Any, value: str) -> None:
-    page.locator("#keep_signed_in").select_option(value)
+def _change_a_setting(page: Any) -> None:
+    # Both browsers share one app, and picking the value already saved leaves nothing to save.
+    box = page.locator("#keep_signed_in")
+    box.select_option("anywhere" if box.input_value() == "same_network" else "same_network")
     with page.expect_response(
         lambda r: r.request.method == "PUT" and r.url.endswith("/api/settings") and r.ok
     ):
@@ -295,12 +297,12 @@ def test_an_admin_touches_once_to_delete_a_person_and_is_not_asked_again_that_da
     page.get_by_text("Deleted bob").wait_for()
     assert len(touches) == 1
 
-    _change_a_setting(page, "same_network")
+    _change_a_setting(page)
     assert len(touches) == 1
 
     app.later(25 * 60)
     with page.expect_response(lambda r: r.url.endswith("/api/auth/touch") and r.ok):
-        _change_a_setting(page, "anywhere")
+        _change_a_setting(page)
     assert len(touches) == 2
 
 
@@ -333,7 +335,7 @@ def test_minutes_after_a_touch_an_account_or_the_web_address_asks_again_and_goes
     touches = _touches(page)
 
     page.goto(f"{app.site}/?you=settings/users")
-    _change_a_setting(page, "same_network")
+    _change_a_setting(page)
     assert touches == []
 
     _delete_bob(page, app)

@@ -182,7 +182,7 @@ def test_with_no_tmdb_key_a_viewer_is_not_told_downloads_are_unavailable(
     assert "an admin has to finish setting up" in result.message
     assert result.extra["setup"] == result.message
     admin = _add(conn, limited=False)
-    assert "no TMDB key is saved (Settings > Integrations)" in admin.message
+    assert "no TMDB key is saved (Settings > Connections)" in admin.message
 
 
 def _arrive(fake, key: TitleKey, *episodes: EpisodeRef) -> None:

@@ -21,7 +21,11 @@ def _integrations() -> str:
     env = with_app_globals(
         jinja2.Environment(loader=jinja2.FileSystemLoader(WEB / "templates"), autoescape=True)
     )
-    return env.get_template("settings/_sec_integrations.html").render(settings={})
+    given = {"settings": {}, "timezones": []}
+    return "".join(
+        env.get_template(f"settings/{name}.html").render(**given)
+        for name in ("_sec_connections", "_sec_email", "_ai_card")
+    )
 
 
 class _Elements(HTMLParser):
@@ -113,7 +117,7 @@ def _sync_toasts(reply: dict | str, *how: str) -> list[dict]:
 
 def test_the_toast_that_asks_for_libraries_stays_long_enough_to_act_on() -> None:
     (toast,) = _sync_toasts({"ok": True, "synced": 0, "errors": 0, "removed": 0})
-    assert "Libraries & Paths" in toast["message"]
+    assert "under Libraries, then save" in toast["message"]
     assert toast["duration"] >= 8000
 
 
@@ -155,7 +159,7 @@ def test_a_sync_that_failed_while_profile_was_open_stays_once_back_in_settings()
         (
             {"errors": 1, "gone": 1},
             "Plex no longer lists 1 of the libraries you ticked. If you made it again in Plex, "
-            "tick the new one under Libraries & Paths.",
+            "tick the new one under Libraries.",
         ),
         (
             {"errors": 1, "unread": ["Films"]},
@@ -166,7 +170,7 @@ def test_a_sync_that_failed_while_profile_was_open_stays_once_back_in_settings()
             "Couldn’t sync Films and Shows, so they stay as they were. "
             "1 item failed and stays as it was. Press Sync now again. "
             "Plex no longer lists 1 of the libraries you ticked. If you made it again in Plex, "
-            "tick the new one under Libraries & Paths.",
+            "tick the new one under Libraries.",
         ),
     ],
 )

@@ -16,8 +16,9 @@ _run = partial(run_harness, HARNESS, timeout=60)
 def test_the_pop_up_leads_to_settings_from_anywhere_else() -> None:
     out = _run("elsewhere")
     assert [t["action"] for t in out["toasts"]] == ["View in Settings"]
+    assert out["went"] == ["settings/ai"]
 
 
 def test_no_pop_up_covers_settings_with_a_way_to_settings() -> None:
     out = _run("inSettings")
-    assert out == {"toasts": [], "posts": []}
+    assert out == {"toasts": [], "posts": [], "went": []}

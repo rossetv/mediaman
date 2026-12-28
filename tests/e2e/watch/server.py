@@ -76,7 +76,7 @@ import requests
 from tests.e2e import fake_transcode
 from tests.e2e import server as base
 from tests.e2e.watch import library as lib
-from tests.e2e.watch import states, states_setup, states_sign_in, tmdb
+from tests.e2e.watch import states, states_admin, states_setup, states_sign_in, tmdb
 from tests.e2e.watch.states_sign_in import PASSWORDS, ROLES
 
 if TYPE_CHECKING:
@@ -306,13 +306,15 @@ def _install_disks() -> None:
         if isinstance(found, str):
             return found
         # A device each, so stand-in disks that read alike stay apart.
-        device = devices.setdefault(folder, len(devices) + 1)
+        shared = states_admin.SHARED if world.state in states_admin.STATES else {}
+        device = devices.setdefault(shared.get(folder, folder), len(devices) + 1)
         return disks._Reading(*found, device, folder, presence.Look(folder, True, False))
 
     def within(path: str, roots: list[str]) -> bool:
         return any(path.startswith(root.rstrip("/") + "/") for root in roots)
 
     disks._read = read
+    states_admin.stand_in_folders(world)
     line.path_within_delete_roots = within  # type: ignore[attr-defined,assignment]
 
 
@@ -620,6 +622,7 @@ def _plex(path: str, query: dict[str, list[str]]) -> requests.Response:
 def _nzbget(method: object) -> requests.Response:
     """NZBGet set up as the engine needs it, with nothing queued."""
     config = {"KeepHistory": "30", "Category1.Name": "movies", "Category2.Name": "tv"}
+    config |= states_admin.nzbget_config(world.state)
     results: dict[object, object] = {
         "version": "24.5",
         "config": [{"Name": name, "Value": value} for name, value in config.items()],
@@ -1081,7 +1084,7 @@ def main() -> None:
             "MEDIAMAN_ENGINE": "on",
             "MEDIAMAN_ALLOWED_HOSTS": "127.0.0.1,localhost",
             "MEDIAMAN_TRUSTED_PROXIES": base.TRUSTED_PEER,
-            "MEDIAMAN_DELETE_ROOTS": f"{lib.MOVIES_DISK}:{lib.TV_DISK}",
+            "MEDIAMAN_DELETE_ROOTS": f"{lib.MOVIES_DISK}:{lib.TV_DISK}:{states_admin.ANIME_DISK}",
             # Plain http: WebKit keeps no Secure cookie from it.
             "MEDIAMAN_FORCE_SECURE_COOKIES": "false",
         }

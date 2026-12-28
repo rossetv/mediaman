@@ -128,9 +128,9 @@ FLOORS = {
     (".ttl .watch-ep__state", "_watch_detail.css"): ["watch-ep__state--active"],
     (".hx-day__top.is-stuck", "_history.css"): ["is-pushed"],
     (
-        '.hx-tools.is-stuck :is(.hx-search input, .hx-group:not([aria-pressed="true"]), .hx-chip)',
+        ".hx-tools.is-stuck :is(.hx-search input, .hx-chip)",
         "_history.css",
-    ): ["hx-group", "hx-chip", "is-set"],
+    ): ["hx-chip", "is-set"],
     (".setg-pg .glyph", "_settings_pg_panels.css"): [
         f"gy-{brand}"
         for brand in (

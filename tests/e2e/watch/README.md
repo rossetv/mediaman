@@ -55,12 +55,19 @@ It is always Saturday 12 December 2026.
 | **Mail** | |
 | `mail` | Mail set up; what is sent goes to `mail.jsonl` |
 | `no_mail` | The same, but bob has no address and is asked for one |
-| **Settings, Quality & Files** | |
+| **Settings, Libraries** | |
 | `files` | Three libraries set up, with rules and a download folder |
 | `files_first` | Nothing set up yet |
 | `files_wrong` | Folders full, missing or not allowed |
 | `files_many`, `files_long` | Very many rules; very long names |
 | `files_titles` | As `files`, with titles that can be given a quality of their own |
+| **Settings and Activity** | Films alone on a 4 TB disk; TV and Anime on one of 12 TB |
+| `settings_well` | All well: 1.1 TB free for films, $3.10 of $10 spent on AI |
+| `settings_near` | Films nearly full but room can be made; AI near its limit |
+| `settings_full` | Films nearly full with nothing to evict; AI near its limit |
+| `settings_off` | Eviction off, and films nearly out of room |
+| `settings_unread` | The films disk cannot be read |
+| `activity` | Three days of events of four made-up people, of every kind of row |
 | **Signing in** | |
 | `sign_in_first` | amy has no passkey yet |
 | `sign_in_passkeys` | amy has three passkeys, eight recovery codes and one Claude; bob has none |

@@ -1,13 +1,15 @@
 /**
- * setup/overview.js — Settings' Overview: what is left to connect, what is connected and what can
- * wait, each a row that opens in place. The parts are the setup page's own; email, the web address
+ * setup/overview.js — Settings' Overview: what is left to connect and what can wait, each a row
+ * that opens in place. The parts are the setup page's own; email, the web address
  * and the permission to delete are Overview's alone.
  *
- *   MM.setup.overview.answer(parts, state) → [tone, words]: the line over the rows ('ok', 'warn',
+ *   MM.setup.overview.answer(parts, state) → [tone, words]: how setup stands ('ok', 'warn',
  *     'off', or 'checking' while Plex, TMDB or NZBGet is asked)
  *   MM.setup.overview.mount(box)   draws into *box*; done at load for [data-ov-setup]
  *
- * The address settings/overview/<row> opens that row.
+ * It tells Overview's card (settings/overview.js) that answer, and its rows of Plex and TMDB.
+ * The address settings/overview/<row> opens that row, or leads to its home once it has none;
+ * Plex's always has one, the way to sign in again or use another server.
  *
  * Requires: settings/integrations.js, setup/state.js, setup/ui.js, the parts, core/reauth.js, ui-feedback.js.
  */
@@ -16,29 +18,57 @@
 
   var MM = window.MM, setup = MM.setup, ui = setup.ui, esc = ui.esc, el = MM.dom.el;
   var ORDER = ['plex', 'tmdb', 'library', 'nzbget', 'indexer', 'email', 'address', 'delete'];
-  var CARDS = [['left', 'Before you can download'], ['on', 'Connected'], ['more', 'When you like']];
+  var CARDS = [['left', 'Before you can download'], ['more', 'When you like']];
+  /* Where the settings of a row no longer shown are. */
+  var HOMES = { tmdb: 'connections/tmdb', library: 'libraries', nzbget: 'downloading', indexer: 'downloading', email: 'email', address: 'connections', delete: 'cleanup' };
+  var SECTIONS = { '#intg-plex': 'Connections', '#intg-tmdb': 'Connections', '#setg-connections': 'Connections', '#setg-downloading': 'Downloading', '#setg-libraries': 'Libraries' };
   var ACT = { plex: 'Connect', tmdb: 'Connect', library: 'Open', nzbget: 'Connect', indexer: 'Add', email: 'Set up', address: 'Set up', delete: 'Show how' };
   var NO_ANSWER = 'mediaman didn’t answer. Try again.';
   var MINUTE_MS = 60000;
   var UNCHECKED = 'Couldn’t check just now.';
 
-  function answer(parts, s) {
+  /* All that is wrong or still asked, worst first, each as [tone, words, what it is about]. */
+  function findings(parts, s) {
     function bad(name) { return parts[name] && parts[name].state === 'bad'; }
     function asked(name) { return parts[name] && parts[name].state === 'now'; }
-    if (bad('plex')) return ['warn', parts.plex.refused ? 'Plex refused the token, so nothing plays' : 'Plex isn’t answering, so nothing plays'];
-    if (bad('nzbget')) return ['warn', 'Downloads wait: ' + parts.nzbget.line];
-    if (bad('indexer')) return ['warn', 'Nothing can be found: ' + parts.indexer.line];
+    var out = [];
+    function say(tone, words, about) { out.push([tone, words, about]); }
+    if (bad('plex')) say('warn', parts.plex.refused ? 'Plex refused the token, so nothing plays' : 'Plex isn’t answering, so nothing plays', 'plex');
+    if (bad('nzbget')) say('warn', 'Downloads wait: ' + parts.nzbget.line, 'nzbget');
+    if (bad('indexer')) say('warn', 'Nothing can be found: ' + parts.indexer.line, 'indexer');
     if (s.mode === 'off' || parts.missing.length) {
-      return ['off', parts.missing.indexOf('plex') > -1 ? 'Not ready yet' : 'You can watch what you have, but not download yet'];
+      say('off', parts.missing.indexOf('plex') > -1 ? 'Not ready yet' : 'You can watch what you have, but not download yet', 'missing');
     }
-    if (bad('tmdb')) return ['warn', parts.tmdb.line];
-    var unheard = [parts.plex, parts.tmdb].filter(function (p) { return p.unchecked; })[0];
-    if (unheard) return ['warn', unheard.line];
-    if (asked('plex')) return ['checking', 'Checking Plex…'];
-    if (asked('tmdb')) return ['checking', 'Checking TMDB…'];
-    if (parts.library.fix) return ['warn', parts.library.fix];
-    if (asked('nzbget')) return ['checking', 'Checking NZBGet…'];
-    return ['ok', 'Ready. Ask for anything.'];
+    if (bad('tmdb')) say('warn', parts.tmdb.line, 'tmdb');
+    ['plex', 'tmdb'].forEach(function (name) { if (parts[name].unchecked) say('warn', parts[name].line, name); });
+    if (asked('plex')) say('checking', 'Checking Plex…', 'plex');
+    if (asked('tmdb')) say('checking', 'Checking TMDB…', 'tmdb');
+    if (parts.library.fix) say('warn', parts.library.fix, 'library');
+    if (asked('nzbget')) say('checking', 'Checking NZBGet…', 'nzbget');
+    return out;
+  }
+
+  function answer(parts, s) {
+    var first = findings(parts, s)[0];
+    return first ? [first[0], first[1]] : ['ok', 'Ready. Ask for anything.'];
+  }
+
+  /* The findings as Overview's card takes them. */
+  function itemsOf(found, parts, s) {
+    /* What is missing goes unsaid where each missing part already says what is wrong with it. */
+    var told = found.filter(function (f) { return f[0] === 'warn'; }).map(function (f) { return f[2]; });
+    var covered = s.mode !== 'off' && parts.missing.every(function (n) { return told.indexOf(n) > -1; });
+    return found.filter(function (f) { return !(covered && f[2] === 'missing'); }).map(function (f) {
+      var tone = f[0], about = f[2];
+      if (tone === 'checking') return { tone: tone, title: f[1] };
+      var at = about === 'missing' ? parts.missing[0] : about;
+      var to = !at ? '#setg-connections' : at === 'plex' || at === 'tmdb' ? '#intg-' + at
+        : at === 'library' ? '#setg-libraries' : '#setg-downloading';
+      var item = { tone: tone, title: f[1], to: to, bad: ['plex', 'nzbget', 'indexer'].indexOf(about) > -1 };
+      /* What is still to be connected has its row under the card. */
+      if (tone !== 'off') item.acts = [{ label: 'Open ' + SECTIONS[to], href: to, primary: true }];
+      return item;
+    });
   }
 
   /* What Overview alone has a row for: [title, line, the card or null]. */
@@ -61,7 +91,9 @@
       if (lib.state === 'ask' && !lib.open) return null;
       /* Brought in and nothing left to do with it: no row only says so. */
       if (parts.library.quiet) return null;
-      return lib.state === 'reading' || lib.state === 'ask' || lib.unread ? 'more' : 'on';
+      /* The server still allows a reading where the last left files out or brought nothing in. */
+      var again = lib.unfound || (lib.state === 'plex' && lib.held === false);
+      return lib.state === 'reading' || lib.state === 'ask' || lib.unread || again ? 'more' : 'on';
     }
     if (!parts[name]) return null;
     return parts.missing.indexOf(name) > -1 ? 'left' : 'on';
@@ -157,10 +189,13 @@
     /* Where each row has stood since the section was come to, and whether it has been left since. */
     var stood = {}, gone = false;
 
-    box.innerHTML = '<p class="ov-answer" role="status"><span class="conn-dot"></span><span data-answer>Looking…</span>' +
-      '<button type="button" data-retry hidden>Try again</button></p>';
-    var retry = box.querySelector('[data-retry]');
-    retry.addEventListener('click', function () { read(); });
+    var overview = function () { return (MM.settings && MM.settings.overview) || null; };
+    function cardSays(items, about) { if (overview()) overview().say('answer', items, about); }
+    function sayLost() {
+      cardSays([{ tone: 'warn', title: UNCHECKED, acts: [{ label: 'Try again', press: function () { read(); }, primary: true }] }], { lost: true });
+      if (ctx.state || !overview()) return;
+      ['plex', 'tmdb'].forEach(function (name) { overview().running(name, { sub: 'Couldn’t check just now', tone: 'off' }); });
+    }
     CARDS.forEach(function (c) {
       var card = el('section', 'setg-card ov-rows', null, { 'data-card': c[0] });
       card.innerHTML = '<h3 class="ov-rows__t">' + c[1] + '</h3><div data-rows></div>';
@@ -225,22 +260,38 @@
       }
       var parts = setup.partsOf(s, downloading, ctx.job,
         { libraries: ctx.libraries || (lost ? {} : null), tmdb: ctx.tmdb || (lost ? {} : null), busy: ctx.busy });
-      var said = lost ? ['warn lost', UNCHECKED] : answer(parts, s);
-      /* Until setup is finished the card above says what waits for it, and nothing here says
-         more. */
+      /* Until setup is finished the card says what waits for it, and nothing of the rest. */
       var unfinished = !s.finished;
-      box.querySelector('.ov-answer').hidden = unfinished && !lost;
-      box.querySelector('.conn-dot').className = 'conn-dot ' + (unfinished && !lost ? 'off' : said[0]);
-      ui.text(box.querySelector('[data-answer]'), said[1]);
-      retry.hidden = !lost;
+      if (overview()) {
+        overview().say('setup', unfinished ? [overview().setupItem()] : []);
+        ['plex', 'tmdb'].forEach(function (name) {
+          var p = parts[name], none = p.state === '' && !p.ok;
+          overview().running(name, {
+            sub: !none ? p.line : name === 'tmdb' ? 'TMDB is not set up' : s.plex.state === 'none' ? 'Plex is not set up' : p.line,
+            setUp: none,
+            tone: p.state === 'ok' && !lost ? 'ok' : p.state === 'bad' ? 'warn' : 'off',
+          });
+        });
+      }
+      if (lost) sayLost();
+      else {
+        var found = findings(parts, s);
+        cardSays(unfinished ? [] : itemsOf(found, parts, s), { abouts: found.map(function (f) { return f[2]; }), unfinished: unfinished });
+      }
       var at = document.activeElement, held = box.contains(at);
       readAgain(lost || ORDER.some(function (name) { return parts[name] && (parts[name].state === 'bad' || parts[name].mark === 'bad' || parts[name].unchecked); }));
-      var lists = { left: s.mode === 'off' ? [off] : [], on: [], more: [] };
+      var lists = { left: s.mode === 'off' ? [off] : [], more: [] };
       ORDER.forEach(function (name) {
         var where = place(name, parts, s);
         /* A fault learned or passed now is said where the row stands: a card coming in above, or
            going, would move what is being read. */
         if (where && stood[name] && name !== open && (where === 'left' || stood[name] === 'left')) where = stood[name];
+        /* What is connected has no row, but for Plex asked for by address, the library being read,
+           or one open while it was connected. */
+        if (where === 'on') {
+          if ((name === 'plex' && wanted === name) || (name === 'library' && parts.library.state === 'now')) where = 'more';
+          else where = name === open ? stood[name] : null;
+        }
         if (where) stood[name] = where;
         if (!where) {
           if (rows[name]) {
@@ -258,11 +309,11 @@
           },
         });
         var own = OWN[name] && OWN[name](s);
-        var p = own ? { title: own[0], line: own[1], state: where === 'on' ? 'ok' : '' } : parts[name];
+        var p = own ? { title: own[0], line: own[1], state: '' } : parts[name];
         if (p.mark) p = Object.assign({}, p, { state: p.mark, line: p.warns || p.line });
         /* With nothing checked, nothing is ticked. */
         row.set({ title: p.title, line: p.line, state: lost && p.state === 'ok' ? 'wait' : p.state, bad: p.state === 'bad',
-          act: where === 'on' || p.state ? null : ACT[name] });
+          act: p.state ? null : ACT[name] });
         lists[where].push(row.el);
       });
       CARDS.forEach(function (c) {
@@ -274,14 +325,30 @@
         card.hidden = !lists[c[0]].length;
       });
       /* A row moved to another card lets go of the keyboard, and one that went takes it along. */
-      if (held) (box.contains(at) ? at : box.querySelector('[data-card]:not([hidden]) button.fs-item__hd')).focus({ preventScroll: true });
-      /* The line on downloading leaves out what a row left to connect now says. */
+      if (held) {
+        var back = box.contains(at) ? at : box.querySelector('[data-card]:not([hidden]) button.fs-item__hd');
+        /* With no row left, the card over the list: it stays while what it holds is drawn anew. */
+        if (!back && (back = document.getElementById('ov-now'))) back.setAttribute('tabindex', '-1');
+        if (back) back.focus({ preventScroll: true });
+      }
+      /* What downloading says leaves out what the answer says. */
       if (MM.settings && MM.settings.downloadingSummary) MM.settings.downloadingSummary.paint();
-      if (wanted && rows[wanted] && rows[wanted].el.parentNode && !(wanted === 'nzbget' && unanswered())) {
-        var name = wanted;
+      arrive(parts);
+    }
+
+    /* The row the address names: opened while it is shown, else stepped on to where its settings are. */
+    function arrive(parts) {
+      if (!wanted || ORDER.indexOf(wanted) < 0 || (wanted === 'nzbget' && unanswered())) return;
+      var name = wanted;
+      if (rows[name] && rows[name].el.parentNode) {
         wanted = null;
         show(name);
         rows[name].hd.focus({ preventScroll: true });
+      } else if (!(parts[name] && parts[name].state === 'now')) {
+        wanted = null;
+        if (!MM.you || !MM.you.shown('settings')) return;
+        var home = HOMES[name] === 'downloading' && !document.querySelector('.stx-link[data-sec="downloading"]') ? 'overview' : HOMES[name];
+        setTimeout(function () { MM.you.go('settings/' + home, { replace: true }); }, 0);
       }
     }
 
@@ -310,8 +377,7 @@
       if (away) Object.keys(stood).forEach(function (name) { if (stood[name] === 'left') delete stood[name]; });
       (away ? ctx.back() : ctx.reload()).catch(function () {
         if (ctx.state) return;
-        ui.text(box.querySelector('[data-answer]'), UNCHECKED);
-        retry.hidden = false;
+        sayLost();
       });
     }
 
@@ -380,7 +446,7 @@
       } else if (service === 'plex' && !answer.ok) {
         ctx.libraries = told.plex = plexRead(answer);
         draw();
-      } else if (service === 'plex' && ctx.libraries && (ctx.libraries.error || ctx.libraries.unchecked)) read();
+      } else if (service === 'plex' && (!ctx.libraries || ctx.libraries.error || ctx.libraries.unchecked)) read();
     });
     document.addEventListener('mm:you-shown', function (e) {
       var d = e.detail || {};
@@ -388,6 +454,7 @@
       var at = String(d.view).split('/');
       if (at[1] && at[1] !== 'overview') {
         gone = true;
+        wanted = null;
         return;
       }
       wanted = at[2] || null;
@@ -395,17 +462,24 @@
       if (gone && ctx.state) {
         gone = false;
         stood = {};
-        var alert = document.querySelector('[data-ov-downloading]');
-        if (alert) alert.removeAttribute('data-placed');
         draw();
       }
       /* What was connected in another section shows on coming back. */
       read();
     });
     document.addEventListener('mm:you-hidden', function (e) {
-      if (e.detail && e.detail.group === 'settings') gone = true;
+      if (!e.detail || e.detail.group !== 'settings') return;
+      gone = true;
+      wanted = null;
     });
     document.addEventListener('visibilitychange', function () { if (!document.hidden) read(true); });
+    /* Left, Overview still says in the list how things stand, by what is read elsewhere. */
+    document.addEventListener('mm:downloading-read', function () {
+      var downloading = MM.settings && MM.settings.downloading;
+      if (!gone || !ctx.state || !downloading || !downloading.data) return;
+      ctx.downloading = downloading.data;
+      draw();
+    });
   }
 
   setup.overview = { answer: answer, mount: mount };

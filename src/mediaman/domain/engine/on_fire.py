@@ -45,7 +45,7 @@ _FOLDER = {
 }
 #: Where a folder is not there, which a disk that wakes or is put back mends by itself.
 _FOLDER_AWAY = frozenset({"folder_unseen", "folder_missing"})
-_PLEX_AT = "/settings/integrations/plex"
+_PLEX_AT = "/settings/connections/plex"
 _NZBGET_AT = "/settings/downloading/nzbget"
 _DOWNLOADING_AT = "/settings/downloading"
 

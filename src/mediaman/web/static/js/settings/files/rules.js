@@ -129,8 +129,8 @@
   }
 
   /* What Save must not send. */
-  F.checks.push(function () {
-    var bad = F.draft.profiles.filter(function (p) {
+  F.checks.push(function (draft) {
+    var bad = draft.profiles.filter(function (p) {
       return p.min_mb_per_min !== null && p.max_mb_per_min !== null && p.min_mb_per_min > p.max_mb_per_min;
     })[0];
     return bad ? { message: 'The smallest file is bigger than the largest.', at: { profile: String(bad.id) } } : null;
@@ -495,12 +495,60 @@
 
   function saved(id) { return savedIn(F.saved.libraries, 'plex_library_id', id); }
 
+  function looked() { return window.MM.settings.diskThresholds; }
+
+  function bare(path) { return String(path || '').replace(/(.)\/+$/, '$1'); }
+
+  /* Whether new titles go where the library's files are. */
+  function matches(id) {
+    var at = F.libs.folder(F.library(id));
+    var path = looked().folderOf(id);
+    return !!(path && at) && bare(at.path) === bare(path);
+  }
+
+  function showSame(v) {
+    F.setTog(v.tog, v.same);
+    var why = v.body.querySelector('[data-same-why]');
+    why.textContent = v.why;
+    why.hidden = !v.why;
+    v.folder.picker(!v.same);
+  }
+
+  /* Puts the folder for new titles where the files are. Where that is refused, or the path is
+     emptied, it is again as it was saved; a refused switch leaves it as the draft had it. */
+  function follow(v, pressed) {
+    var id = v.arg;
+    var entry = F.library(id);
+    var had = { root_folder_id: entry.root_folder_id, new_folder: entry.new_folder };
+    var was = saved(id) || v.base;
+    // Followed by itself, a set-up nobody touched stays one.
+    var untouched = !pressed && !!v.mark && JSON.stringify([entry, F.profile(entry.profile_id)]) === v.mark;
+    var path = looked().folderOf(id);
+    // As saved first, so that the folder it follows now is not in the way of the next.
+    entry.root_folder_id = was.root_folder_id || null;
+    entry.new_folder = was.new_folder || null;
+    var got = path ? F.folders.typed(path, F.libs.rulesKind(entry.kind))
+      : { error: pressed ? 'Fill in where its files are first.' : '' };
+    v.same = got.error === undefined;
+    v.why = got.error || '';
+    v.edited = false;
+    if (v.same) {
+      entry.root_folder_id = got.root === undefined ? null : got.root;
+      entry.new_folder = got.root === undefined ? got.path : null;
+    } else if (pressed) Object.assign(entry, had);
+    if (untouched) v.mark = JSON.stringify([entry, F.profile(entry.profile_id)]);
+    F.changed();
+    v.folder.sync();
+    showSame(v);
+  }
+
   function drawWhere(v) {
     var id = v.arg;
     var entry = F.library(id);
     var shows = entry.kind !== 'movie';
-    var box = v.body.querySelector('[data-where]');
-    var rest = box.querySelector('[data-rest]');
+    var rest = v.body.querySelector('[data-rest]');
+    v.body.querySelector('[data-same-lbl]').textContent = 'Put new ' + (shows ? 'ones' : 'films') + ' there too';
+    v.tog.setAttribute('aria-label', 'Put new ' + (shows ? 'ones' : 'films') + ' there too');
     var was = saved(id);
     var out = '';
     var twins = F.draft.libraries.filter(function (l) { return l.kind === entry.kind; }).length > 1;
@@ -553,51 +601,146 @@
       : shows ? 'Shows you already have stay where they are, and keep how they count.' : 'Films you already have stay where they are.';
   }
 
+  /* The library pages on show, and those left that wait to be set up, by their id. */
+  var open = {};
+  // Each one's switch and folder as saved.
+  var stood = {};
+
+  function switched(id) { return { on: looked().selected(id), path: looked().folderOf(id) }; }
+
+  // Whether the switch and the folders are all as saved.
+  function asSaved() {
+    var sb = window.MM.settings.savebar;
+    return !(sb && sb.names && sb.names().indexOf('Libraries') !== -1);
+  }
+
+  /* Whether it was turned on, or its path changed while on: that asks for its set-up. */
+  function asks(id) {
+    var is = switched(id);
+    if (is.on) return !stood[id].on || stood[id].path !== is.path;
+    if (asSaved()) stood[id] = is;
+    return false;
+  }
+
+  // A library set up by opening its page, nothing on it changed since and no set-up asked for.
+  F.offered = function () {
+    return Object.keys(open).filter(function (id) {
+      var entry = F.library(id);
+      return !!(open[id].mark && entry) && !asks(id) && JSON.stringify([entry, F.profile(entry.profile_id)]) === open[id].mark;
+    });
+  };
+
+  // Save may be pressed while a path is still being typed, before it was followed.
+  F.before.push(function () {
+    Object.keys(open).forEach(function (id) {
+      var v = open[id];
+      if (v.same && v.edited && F.library(id)) follow(v);
+    });
+  });
+
   F.register('library', {
-    title: function (v) { return F.libraryName(v.arg); },
+    title: function (v) { return F.libs.name(v.arg); },
     exists: function (v) { return F.libs.has(v.arg); },
     draw: function (v) {
       var id = v.arg;
+      // One Plex does not list and that is not set up has no quality and nowhere for new titles.
+      v.extra = !F.libs.listed(id) && !F.library(id);
+      v.body.innerHTML = F.head(v) + '<div data-block></div>' +
+        (v.extra ? '' : '<h3 class="yo-group__head">Quality</h3><div data-rules></div>');
+      v.block = looked().block(id);
+      v.body.querySelector('[data-block]').replaceWith(v.block.el);
+      if (v.extra) return;
       // Set up only while this page is on show, unless something on it is changed.
       var made = F.libs.setUp(id);
       var entry = F.library(id);
-      v.mark = made ? JSON.stringify([entry, F.profile(entry.profile_id)]) : null;
-      var bare = !entry.root_folder_id && !entry.new_folder;
-      // What needs mending comes first, so that its note is seen without scrolling.
+      // One left waiting to be set up is still nobody's change once turned off again.
+      v.mark = made ? JSON.stringify([entry, F.profile(entry.profile_id)]) : open[id] ? open[id].mark : null;
+      if (made && (!stood[id] || asSaved())) stood[id] = switched(id);
+      open[id] = v;
+      delete F.passed[id];
+      var none = !entry.root_folder_id && !entry.new_folder;
       var at = F.libs.folder(entry);
-      var mend = bare || !!(at && F.folders.wrong(at.root));
-      var shows = entry.kind !== 'movie';
-      var where = '<h3 class="yo-group__head' + (mend ? ' stxf-h1' : '') + '">' + (shows ? 'New shows' : 'New films') + '</h3>' +
-        '<div class="setg-card"><div class="setg-card-bd" data-where><div data-folder></div><div data-rest></div></div></div>' +
-        '<p class="stxf-foot" data-stay></p>';
-      v.body.innerHTML = F.head(v) + (mend ? where + '<h3 class="yo-group__head">Quality</h3><div data-rules></div>'
-        : '<div data-rules></div>' + where);
+      v.base = { root_folder_id: entry.root_folder_id, new_folder: entry.new_folder };
+      v.off = false;
+      v.edited = false;
+      v.why = '';
+      v.same = matches(id);
+
+      var slot = v.block.el.querySelector('[data-slot]');
+      slot.innerHTML = F.row('<span data-same-lbl></span>', 'Off, choose another folder for new ones. What you have stays where it is.',
+        F.tog('same', v.same, 'Put new films there too')) +
+        '<p class="stxf-err" data-same-why role="alert" hidden></p><div data-folder></div><div data-rest></div>';
+      var stay = document.createElement('p');
+      stay.className = 'stxf-foot';
+      stay.setAttribute('data-stay', '');
+      v.block.el.appendChild(stay);
+      // What needs mending comes first, so that its note is seen without scrolling.
+      if (none || !!(at && F.folders.wrong(at.root))) v.block.el.appendChild(v.block.el.querySelector('[data-look]'));
+
       v.card = rulesCard({ pid: function () { var e = F.library(id); return e && e.profile_id; }, library: id });
       v.body.querySelector('[data-rules]').replaceWith(v.card.el);
-      v.folder = F.folderBlock(id, bare);
-      v.body.querySelector('[data-folder]').replaceWith(v.folder.el);
+      v.folder = F.folderBlock(id, none);
+      slot.querySelector('[data-folder]').replaceWith(v.folder.el);
+      v.tog = slot.querySelector('[data-tog="same"]');
+      F.wireTog(v.tog, function (on) {
+        v.off = !on;
+        if (on) { follow(v, true); return; }
+        v.same = false;
+        v.why = '';
+        showSame(v);
+      });
+      // Followed once the path is typed, not at each letter of it.
+      v.input = v.block.el.querySelector('[data-field="path"]');
+      v.input.addEventListener('input', function () { v.edited = true; });
+      v.input.addEventListener('change', function () { if (v.same) follow(v); });
+      showSame(v);
       v.where = null;
       drawWhere(v);
       if (made) F.changed();
     },
     redraw: function (v, why) {
+      if (v.extra) {
+        if (!F.libs.has(v.arg)) setTimeout(F.up, 0);
+        else v.block.sync();
+        return;
+      }
       // Discarded, or gone at a read: a library that was never saved has nothing to show.
       var entry = F.library(v.arg);
       if (!entry || !F.profile(entry.profile_id) || (why === 'discard' && !saved(v.arg))) {
         setTimeout(F.up, 0);
         return;
       }
-      if (why === 'saved') v.mark = null;
+      // Not where that save left it out.
+      if (why === 'saved' && saved(v.arg)) v.mark = null;
+      if (why === 'saved' || why === 'discard') {
+        v.off = false;
+        v.edited = false;
+        v.why = '';
+      }
+      v.block.sync();
+      // Not while a path is typed: the switch would go off before it could follow.
+      if (document.activeElement !== v.input) {
+        v.same = !v.off && matches(v.arg);
+        if (v.same) v.why = '';
+      }
       v.card.sync();
       v.folder.sync(why);
+      showSame(v);
       drawWhere(v);
     },
-    shown: flash,
+    shown: function (v) { if (!v.extra) flash(v); },
     refused: function (v, at, message) {
-      if (at.library !== undefined && String(at.library) === v.arg) v.folder.refused(message);
+      if (v.extra || at.library === undefined || String(at.library) !== v.arg) return;
+      if (!v.same) { v.folder.refused(message); return; }
+      v.why = message;
+      showSame(v);
     },
     gone: function (v) {
-      var entry = F.draft && F.library(v.arg);
+      // Left before the path typed was followed.
+      if (!v.extra && v.same && v.edited && F.draft && F.library(v.arg)) follow(v);
+      var entry = !v.extra && F.draft && F.library(v.arg);
+      if (v.mark && entry && asks(v.arg)) return;
+      if (open[v.arg] === v) delete open[v.arg];
       if (!v.mark || !entry || JSON.stringify([entry, F.profile(entry.profile_id)]) !== v.mark) return;
       F.libs.drop(v.arg);
       F.changed();

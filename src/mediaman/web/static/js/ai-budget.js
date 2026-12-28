@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var AT = 'settings/integrations/ai';
+  var AT = 'settings/ai';
 
   function start() {
     var data = document.getElementById('ai-budget-notice');

@@ -39,7 +39,7 @@ Keep `access_log off` for `/api/cast/` in any proxy: those addresses play withou
 
 ## Passkeys
 
-Set **Web address** under Settings → General & Schedule to your https name, such as `https://mediaman.example.com`. Admins then sign in with a passkey, and anyone can add one in Profile → Security. A passkey belongs to that name, so open mediaman by it.
+Set **Web address** under Settings → Connections to your https name, such as `https://mediaman.example.com`. Admins then sign in with a passkey, and anyone can add one in Profile → Security. A passkey belongs to that name, so open mediaman by it.
 
 **Changing the address?** Have your recovery codes at hand: an admin needs one to get in, then makes a new passkey. Saved a wrong one? Put it right in the browser that saved it within 5 minutes of using your passkey, or from the server:
 

@@ -58,17 +58,11 @@ def test_in_the_history_pane_the_keyboard_lands_clear_of_the_tools_but_their_own
     phone = re.fullmatch(
         clear, style(HISTORY, "_history.css", "(max-width: 699.98px)")["scroll-padding-top"]
     )
-    # One line of pills under the search is 153px tall, and 178px on a phone, where the count wraps.
-    assert wide and int(wide[1]) >= 153
-    assert phone and int(phone[1]) >= 178
+    # The search and filters take one line, 61px tall, and two on a phone, 115px.
+    assert wide and int(wide[1]) >= 61
+    assert phone and int(phone[1]) >= 115
     held = style(HISTORY + ":has(.hx-tools:focus-within)", "_history.css")
     assert held["scroll-padding-top"] == "0"
-
-
-def test_historys_kinds_keep_one_line_that_scrolls_sideways_at_every_pane_height() -> None:
-    assert style(".hx-groups", "_history.css")["overflow-x"] == "auto"
-    for media in (None, "(min-width: 700px)", "(max-height: 500px) and (min-width: 700px)"):
-        assert style(".hx-groups", "_history.css", media).get("flex-wrap") != "wrap", media
 
 
 def test_under_a_short_window_history_panes_tools_and_all_titles_head_go_with_the_list() -> None:
