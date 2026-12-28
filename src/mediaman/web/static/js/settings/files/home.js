@@ -161,8 +161,10 @@
     var sub = wrong ? '<span class="' + tone + '">' + F.esc(wrong.bad || wrong.warn) + '</span>'
       : !on ? 'Left alone'
       : F.esc(gone ? looked().folderOf(id) || 'No folder' : [at && at.path, F.bars.word(rules)].filter(Boolean).join(' · '));
-    var free = on && !wrong && root && root.free_bytes !== null
-      ? '<span class="stxf-free' + (low ? ' stxf-warn' : '') + '">' + F.effect.size(root.free_bytes) + ' free</span>' : '';
+    var room = on && !wrong && root && root.free_bytes !== null ? F.effect.size(root.free_bytes) + ' free' : '';
+    var free = room ? '<span class="stxf-free' + (low ? ' stxf-warn' : '') + '">' + room + '</span>' : '';
+    // On a phone it is told under the name instead.
+    if (room) sub += '<span class="stxf-under' + (low ? ' stxf-warn' : '') + '"> · ' + room + '</span>';
     var look = gone ? ['blue', 'i-folder-tree'] : TILES[as.kind] || TILES.tv;
     var html = row('id="stxf-lib-' + F.esc(id) + '" ' + to('library-' + F.esc(id)), tile(on ? look[0] : 'grey', look[1]),
       '<span class="stxf-name">' + F.esc(name(id)) + '</span>', sub,
