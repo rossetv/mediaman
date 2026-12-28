@@ -13,7 +13,7 @@ const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 const plain = (node) => (node ? node.textContent.replace(/\u00a0/g, ' ') : '');
 
 /* *given*: the pane's markup, the place, and what the server answers: stats, line, evicted,
-   heavy (by url part), question, seasons, routes by 'METHOD url' (an array is answered in turn). */
+   heavy (by url part), question, routes by 'METHOD url' (an array is answered in turn). */
 async function page(given) {
   const turns = {};
   const w = world({
@@ -33,7 +33,6 @@ async function page(given) {
         return (given.heavy || {})[part ? part[1] : 'all'];
       }
       if (url.indexOf('/api/dashboard/delete-question') === 0) return given.question;
-      if (url.indexOf('/api/show/') === 0 && url.endsWith('/seasons')) return given.seasons;
       if (url === '/api/downloads') return { items: given.downloads || [] };
       return null;
     },

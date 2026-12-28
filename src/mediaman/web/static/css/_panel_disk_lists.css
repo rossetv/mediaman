@@ -2,10 +2,12 @@
 #you [data-dkl] .gl-lead h3 .space-dot { display: inline-block; width: 12px; height: 12px; margin: 0 12px 4px 0; border-radius: 50%; background: var(--c); }
 #you [data-dkl] .gl-lead p:empty { display: none; }
 #you [data-dkl] .gl-lead .dk-in { margin: 0; font-size: inherit; }
+#you [data-dkl] .gl-lead p > .dk-in:first-child { margin-left: -8px; }
 #you [data-dkl] > .gl-lead + div { margin-top: 20px; }
 #you [data-dkl] > .gl-lead + div > :first-child { margin-top: 0; }
 #you .dk-kbar { height: 10px; margin-top: 18px; background: oklch(from var(--c) calc(l * .82) calc(c * 1.15) h / .42); }
 #you .dk-kbar i { background: var(--c); border-radius: 0; }
+#you .dk-kbar[hidden] { display: none; }
 #you .dk-bar2 { display: flex; align-items: center; justify-content: space-between; margin: 24px 0 14px; }
 #you .dk-bar2 .aio-seg { width: 320px; }
 #you .dk-bar2 .gl-link { margin-right: -8px; }
@@ -45,7 +47,7 @@
   #you .dk-what { gap: 12px; }
   #you .dk-list em { display: block; margin: 1px 0 0; font-size: calc(13rem / 17); }
   #you .dk-list .gl-row__v, #you .dk-keep-gap { display: none; }
-  #you .dk-psize { display: inline; }
+  #you .dk-psize { display: block; }
   #you .setg-pg .dk-list .dk-keep, #you .setg-pg .dk-list .dk-go { min-height: 44px; padding: 0 14px; }
   #you .setg-pg .dk-list .dk-go { min-width: 0; max-width: 132px; }
   #you .dk-del { width: 44px; height: 44px; margin: 0 -14px 0 -10px; }

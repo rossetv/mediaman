@@ -100,6 +100,7 @@
   function whyWords(code) { return WHY[code] || 'Can’t be downloaded again'; }
   function watched(iso) { return iso ? 'Watched ' + ago(iso) : 'Never watched'; }
   function seasonWord(n) { return n ? 'Season ' + n : 'Specials'; }
+  function joined(title) { return String(title).replace(/ · Season (\d+)/g, '\u00a0·\u00a0Season\u00a0$1'); }
 
   /* ── The disks' figures ── */
 
@@ -131,7 +132,7 @@
 
   /* A row: the poster and words, which lead to the title where it has a page, then the rest. */
   function row(key, item, name, part, line, after) {
-    var words = el('span', 'gl-row__t', [name, part && el('em', null, part), el('small', null, line)]);
+    var words = el('span', 'gl-row__t', [joined(name), part && el('em', null, part), el('small', null, line)]);
     var what = item.ref ? titleLink(el('a', 'dk-what'), item.ref, item.show_title || name)
       : el('span', 'dk-what');
     if (item.ref) what.setAttribute('data-f', 'title:' + key);
@@ -142,7 +143,7 @@
   function sizeCell(bytes) { return el('span', 'gl-row__v', size(bytes)); }
 
   // The size stands by the words as well, for a screen too narrow for its own column.
-  function sized(line, bytes) { return [line, el('span', 'dk-psize', ' · ' + size(bytes))]; }
+  function sized(line, bytes) { return [line, el('span', 'dk-psize', size(bytes))]; }
 
   function press(cls, label, key, fn, attrs) {
     var b = el('button', cls, label, Object.assign({ type: 'button', 'data-changes': '', 'data-f': key }, attrs));
@@ -312,6 +313,7 @@
     var count = plural(kind.titles || 0, KINDS[k].unit) + (kind.kept ? ', ' + kind.kept + ' kept' : '') + '. ';
     say(f.lead.p, unread ? 'Nothing on it is evicted until it answers.'
       : kind.titles ? count + roomWords(kind) : 'No ' + KINDS[k].unit + 's in the library yet.');
+    f.bar.hidden = unread; // a share of what can't be read says nothing
     f.bar.firstChild.style.width = kind.size_bytes ? 100 - 100 * room / kind.size_bytes + '%' : '0';
     var key = heavyKey(k);
     var data = got[key];
@@ -352,7 +354,7 @@
   function lineWhen(it) {
     if (it.after_season !== null && it.after_season !== undefined) return 'Goes after season ' + it.after_season;
     if (it.last_watched_at) return 'Watched ' + ago(it.last_watched_at);
-    return 'Never watched' + (it.added_at ? ' · added ' + ago(it.added_at) : '');
+    return 'Never watched' + (it.added_at ? '\u00a0·\u00a0added ' + ago(it.added_at) : '');
   }
 
   function making(key) {
@@ -403,7 +405,7 @@
   function neverRow(it) {
     var line = it.status === 'unchecked' ? WHY.unchecked : whyWords(it.reason);
     if (it.copy_found_at || it.reason === 'none_found') {
-      line += ' · checked ' + ago(it.copy_found_at || it.untouched_at || it.added_at);
+      line += '\u00a0·\u00a0checked ' + ago(it.copy_found_at || it.untouched_at || it.added_at);
     }
     var part = it.season_number === null || it.season_number === undefined ? '' : seasonWord(it.season_number);
     return row(String(it.media_item_id), it, it.show_title || it.title, part, sized(line, it.size_bytes),
@@ -437,7 +439,7 @@
   function groupKey(g) { return g.day + '|' + (g.for_title || '') + '|' + (g.keep_free_disk || ''); }
 
   function groupWords(g) {
-    if (g.for_title) return 'for ' + g.for_title;
+    if (g.for_title) return 'for ' + joined(g.for_title);
     if (!g.keep_free_disk) return '';
     return 'to keep ' + (g.keep_free_bytes ? size(g.keep_free_bytes) + ' free' : 'space free') + ' on ' + g.keep_free_disk;
   }
@@ -526,8 +528,9 @@
     var words = rows.length ? plural(rows.length, 'title') + ' evicted, ' + size(bytes)
       : off ? 'Nothing has been evicted' : 'Nothing in the last ' + data.days + ' days';
     headline(f, words);
-    var note = !rows.length && off ? 'Automatic eviction is off, so nothing is evicted to make room. '
-      : 'In the last ' + data.days + ' days. Your place in each is kept. ';
+    // With nothing listed, the headline has said how far back that is.
+    var note = rows.length ? 'In the last ' + data.days + ' days. Your place in each is kept. '
+      : off ? 'Automatic eviction is off, so nothing is evicted to make room. ' : '';
     if (f.lead.p.__note !== note) {
       f.lead.p.__note = note;
       f.lead.p.replaceChildren(D.createTextNode(note), link);
@@ -603,31 +606,44 @@
       null, then);
   }
 
-  /* A show listed as one is kept whole: the seasons that have a keep of their own keep it. */
-  function keepWhole(item, duration) {
-    var rk = encodeURIComponent(item.show_rating_key);
-    return MM.api.get('/api/show/' + rk + '/seasons').then(function (data) {
-      var ids = data.seasons.filter(function (s) { return !s.keep; }).map(function (s) { return s.id; });
-      return MM.reauth.run(function () {
-        return MM.api.post('/api/show/' + rk + '/keep', { duration: duration, season_ids: ids });
-      }, { what: 'shorten this keep' }).then(function () {
-        return function () { return unkeepWhole(rk, ids); };
-      });
-    });
-  }
-
   function readOf(keep) {
-    return keep && { action: keep.action, execute_at: keep.execute_at, kept_at: keep.kept_at };
+    return keep ? { action: keep.action, execute_at: keep.execute_at, kept_at: keep.kept_at } : null;
   }
 
-  function unkeepWhole(rk, ids) {
+  function seasonsRead(rk) {
     return MM.api.get('/api/show/' + rk + '/seasons').then(function (data) {
       var seasons = {};
-      data.seasons.forEach(function (s) { seasons[s.id] = readOf(s.keep) || null; });
-      var body = { read: { show: readOf(data.show_kept) || null, seasons: seasons }, drops: ids };
-      return MM.reauth.run(function () { return MM.api.post('/api/show/' + rk + '/remove', body); },
-        { what: 'stop keeping this' });
+      data.seasons.forEach(function (s) { seasons[s.id] = readOf(s.keep); });
+      return { show: readOf(data.show_kept), seasons: seasons };
     });
+  }
+
+  function confirmed(url, body, what) {
+    return MM.reauth.run(function () { return MM.api.post(url, body); }, { what: what });
+  }
+
+  /* A show listed as one is kept whole: the seasons that have a keep of their own keep it. Resolves
+     with what takes the keep off again, or nothing where what it wrote can't be read. */
+  function keepWhole(item, duration) {
+    var rk = encodeURIComponent(item.show_rating_key);
+    return seasonsRead(rk).then(function (was) {
+      var ids = Object.keys(was.seasons).filter(function (id) { return !was.seasons[id]; });
+      return confirmed('/api/show/' + rk + '/keep', { duration: duration, season_ids: ids }, 'shorten this keep')
+        .then(function () { return seasonsRead(rk); })
+        .then(function (made) { return function () { return unkeepWhole(rk, ids, made); }; }, function (err) {
+          if (err && err.error === 'reauth_cancelled') throw err;
+        });
+    });
+  }
+
+  /* The show's keep goes, and then each keep this one gave a season: the others stay as they were. */
+  function unkeepWhole(rk, ids, made) {
+    var what = 'stop keeping this';
+    return ids.reduce(function (chain, id) {
+      return chain.then(function () {
+        return confirmed('/api/media/' + encodeURIComponent(id) + '/unprotect', { read: made.seasons[id] }, what);
+      });
+    }, confirmed('/api/show/' + rk + '/remove', { read: made }, what));
   }
 
   /* Keeps *item* and resolves with what takes the keep off again, or nothing where that is not known. */
@@ -680,6 +696,7 @@
       MM.parts.say('Keep undone for ' + name + '.');
       reload();
     }, function (err) {
+      reload();
       if (err && err.error === 'reauth_cancelled') return;
       MM.parts.say(MM.api.messageOf(err, 'Couldn’t undo for ' + name + '. It stays kept.'), { error: true });
     });

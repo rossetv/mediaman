@@ -317,17 +317,17 @@ def test_keep_offers_the_four_spans_and_undo_takes_off_only_that_keep():
 def test_keeping_a_show_keeps_the_seasons_with_no_keep_of_their_own():
     show = _title("s1", "Fable Street", seasons=2, show_rating_key="rk", media_ids=["s1", "s2"])
     own = {"action": "protected_forever", "execute_at": None, "kept_at": "k"}
-    seasons = {
-        "seasons": [{"id": "s1", "keep": None}, {"id": "s2", "keep": own}],
-        "show_kept": None,
-    }
+    made = {"action": "snoozed", "execute_at": "x", "kept_at": "y"}
+    was = {"seasons": [{"id": "s1", "keep": None}, {"id": "s2", "keep": own}], "show_kept": None}
+    now = {"seasons": [{"id": "s1", "keep": made}, {"id": "s2", "keep": own}], "show_kept": made}
 
-    out = _run("keep", heavy={"all": _heavy(show)}, seasons=seasons)
+    out = _run("keep", heavy={"all": _heavy(show)}, routes={"GET /api/show/rk/seasons": [was, now]})
 
     assert out["posts"][0] == ["/api/show/rk/keep", {"duration": "30 days", "season_ids": ["s1"]}]
-    assert out["posts"][1] == [
-        "/api/show/rk/remove",
-        {"read": {"show": None, "seasons": {"s1": None, "s2": own}}, "drops": ["s1"]},
+    # the show's keep alone, then the one season this keep gave one: s2 is never touched
+    assert out["posts"][1:] == [
+        ["/api/show/rk/remove", {"read": {"show": made, "seasons": {"s1": made, "s2": own}}}],
+        ["/api/media/s1/unprotect", {"read": made}],
     ]
 
 
