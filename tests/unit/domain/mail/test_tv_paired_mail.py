@@ -68,14 +68,23 @@ def pauses(monkeypatch) -> list[float]:
 
 
 def _mail(username="bob", name="Lounge", came_from=FROM) -> threading.Thread:
-    before = set(threading.enumerate())
-    tv_paired.mail_tv_paired(
-        username,
-        name=name if callable(name) else lambda: name,
-        came_from=came_from,
-        secret_key="secret",
-    )
-    (thread,) = set(threading.enumerate()) - before
+    # Noted as it starts: it may be over by the time the call returns.
+    started: list[threading.Thread] = []
+    start = threading.Thread.start
+
+    def noted(thread: threading.Thread) -> None:
+        started.append(thread)
+        start(thread)
+
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(threading.Thread, "start", noted)
+        tv_paired.mail_tv_paired(
+            username,
+            name=name if callable(name) else lambda: name,
+            came_from=came_from,
+            secret_key="secret",
+        )
+    (thread,) = started
     return thread
 
 
