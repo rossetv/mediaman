@@ -1,0 +1,61 @@
+/* Email: the next letter, small, beside when and to whom it goes; the whole of it one page
+   deeper; who gets it, and Send now's choice. */
+/* The frame's body of a page is laid out for the old pages, which show it by a class of their own. */
+#you .you-view.setg-pg > .stx__body { opacity: 1; visibility: inherit; transform: none; transition: none; }
+
+#you .em-now { display: grid; grid-template-columns: minmax(0, 1fr) 268px; gap: 36px; align-items: center; margin-bottom: 28px; }
+#you .em-now .em-now__k { margin: 0 0 6px; font-size: calc(14rem / 17); }
+#you .em-now .em-last { margin-top: 2px; font-size: calc(14rem / 17); }
+#you .em-now .gl-btn { margin-top: 20px; }
+#you .em-side { min-width: 0; }
+#you .em-letter { display: block; width: 100%; height: 276px; overflow: hidden; margin: 0; padding: 0; border: 0; border-radius: 16px 16px 0 0; background: none; text-align: left; cursor: pointer; -webkit-mask: linear-gradient(#000 74%, transparent); mask: linear-gradient(#000 74%, transparent); }
+#you .em-letter[hidden], #you .em-full[hidden] { display: none; }
+#you .em-letter:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; -webkit-mask: none; mask: none; }
+#you .em-letter__in { display: block; }
+#you .em-in { margin: -6px 0 -6px -4px; font-size: calc(13rem / 17); }
+#you #em-lacks .em-in { margin: -6px -6px -6px -8px; font-size: inherit; }
+
+#you .em-full { max-width: 544px; margin: 14px auto 0; overflow: hidden; border-radius: 20px; }
+#you .em-subject { max-width: 544px; margin: 0 auto; }
+
+#you .em-ppl { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px 0; margin: 0; padding: 14px 0 12px; list-style: none; }
+#you .em-ppl:empty { display: none; }
+#you .em-ppl li { display: grid; justify-items: center; align-content: start; overflow-wrap: anywhere; font-size: calc(15rem / 17); font-weight: 500; text-align: center; }
+#you .em-ppl .gl-face { width: 52px; height: 52px; margin-bottom: 8px; }
+#you .em-ppl small { margin-top: 1px; font-size: calc(13rem / 17); font-weight: 400; color: var(--soft); }
+#you .em-ppl .is-off .gl-face { opacity: .45; }
+#you #em-ppl-said .st-note { margin: 10px 0; }
+
+html.has-you .em-quick { display: flex; gap: 6px; margin: 10px -8px 0; }
+html.has-you .em-pick { display: grid; margin: 6px -10px 0; }
+html.has-you .em-pick label { display: flex; align-items: center; gap: 14px; padding: 8px 10px; border-radius: 14px; font-size: calc(15rem / 17); cursor: pointer; }
+html.has-you .em-pick label.is-off { cursor: default; }
+html.has-you .em-pick label.is-off .gl-face { opacity: .45; }
+html.has-you .em-pick span:nth-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+html.has-you .em-pick small { display: block; font-size: calc(13rem / 17); color: var(--soft); }
+html.has-you .em-pick input { flex: none; appearance: none; width: 24px; height: 24px; margin: 0; border-radius: 50%; box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / .45); display: grid; place-items: center; cursor: pointer; }
+html.has-you .em-pick input:checked { background: var(--accent); box-shadow: none; }
+html.has-you .em-pick input:checked::after { content: ""; width: 9px; height: 5px; margin-top: -3px; border: solid var(--t1); border-width: 0 0 2px 2px; transform: rotate(-45deg); }
+html.has-you .em-pick input:disabled { opacity: .42; cursor: default; }
+html.has-you .em-pick input:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
+@media (hover: hover) {
+  html.has-you .em-pick label:not(.is-off):hover { background: rgb(255 255 255 / .08); }
+}
+
+#you .intg-why { margin: 0 0 12px; font-size: calc(13rem / 17); color: var(--red-text); }
+#you .intg-why.is-warn { color: var(--amber-text); }
+#you .setg-pg .ai2-prov-st.is-err { color: var(--red-text); }
+#you .setg-pg .ai2-prov-st.is-off { color: var(--soft); }
+#you .setg-pg .em-set[hidden] { display: none; }
+#you .setg-pg .em-set { margin-top: 14px; }
+#you .setg-pg .em-set > .fld-row + .fld-row { margin-top: 14px; }
+
+@media (max-width: 699.98px) {
+  #you .em-now { grid-template-columns: minmax(0, 1fr); gap: 24px; margin-bottom: 24px; }
+  #you .em-now h3 { font-size: calc(28rem / 17); }
+  #you .em-now .gl-btn { margin-top: 16px; }
+  #you .em-letter { height: 330px; }
+  #you .em-ppl .gl-face { width: 46px; height: 46px; }
+  #you .em-ppl { margin-inline: -8px; }
+  #you .em-ppl small { padding: 0 3px; line-height: 1.3; }
+}
