@@ -447,7 +447,9 @@ def test_what_is_left_to_set_up_stands_above_the_disks_only_until_setup_is_finis
     waiting: bool, ahead: bool
 ) -> None:
     env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
-    html = env.get_template("settings/_sec_overview.html").render(settings={}, setup_waiting=waiting)
+    html = env.get_template("settings/_sec_overview.html").render(
+        settings={}, setup_waiting=waiting
+    )
 
     for part in ("data-ov-setup", 'class="ov-extras"'):
         assert html.count(part) == 1

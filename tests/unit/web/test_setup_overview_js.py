@@ -263,7 +263,12 @@ def test_cleanups_permission_card_follows_the_state_and_stays_open() -> None:
     seen = _out()["permission"]
     line = "ROOTS: /media/films"
 
-    assert seen["first"] == ["mediaman may not delete in your libraries’ folders yet.", True, line, True]
+    assert seen["first"] == [
+        "mediaman may not delete in your libraries’ folders yet.",
+        True,
+        line,
+        True,
+    ]
     assert seen["kept"] == [
         "mediaman may not delete in every library’s folder yet.",
         True,
