@@ -783,7 +783,7 @@
     how.hidden = true;
     var copy = el('button', 'gl-link', 'Copy', { type: 'button', 'aria-label': 'Copy the line' });
     copy.addEventListener('click', function () {
-      MM.dom.copy(permission.line).then(function () { copy.textContent = 'Copied'; }, function () { copy.textContent = 'Couldn’t copy'; });
+      MM.dom.copyText(permission.line).then(function () { copy.textContent = 'Copied'; }, function () { copy.textContent = 'Couldn’t copy'; });
     });
     how.appendChild(copy);
     var show = el('button', 'gl-btn', 'Show how', { type: 'button', 'aria-expanded': 'false', 'aria-controls': 'dk-how' });
