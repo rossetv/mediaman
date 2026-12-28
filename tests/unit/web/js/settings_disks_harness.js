@@ -30,7 +30,7 @@ function page(spec) {
         get: (url, opts) => {
           asked.push(opts && opts.recent ? 'recent' : 'new');
           const a = answers.shift();
-          return a && !a.fail ? Promise.resolve(a) : Promise.reject({ status: a ? a.fail : 503 });
+          return a && !a.fail ? Promise.resolve(a) : Promise.reject({ status: a ? a.fail : 503, data: a && a.data });
         },
       },
     },
@@ -154,6 +154,18 @@ const scenarios = {
     click(p.doc, p.boxes[1].querySelector('.dsk-again'));
     await settle();
     return { kept, came: look(p.boxes[1]) };
+  },
+
+  // A first reading still being taken, then the figures.
+  async stillReading(spec) {
+    const p = page(spec);
+    p.disks.init();
+    await settle();
+    const waiting = { text: p.boxes[0].textContent, events: p.events.slice(), waits: p.timers.map((t) => t.ms) };
+    p.timers.splice(0).forEach((t) => t.fn());
+    p.see();
+    await settle();
+    return { waiting, came: look(p.boxes[0]) };
   },
 
   async triedAgain(spec) {

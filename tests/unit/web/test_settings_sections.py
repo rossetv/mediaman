@@ -442,6 +442,22 @@ def _extras(**context: object) -> str:
     )
 
 
+@pytest.mark.parametrize(("waiting", "ahead"), [(True, True), (False, False)])
+def test_what_is_left_to_set_up_stands_above_the_disks_only_until_setup_is_finished(
+    waiting: bool, ahead: bool
+) -> None:
+    env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
+    html = env.get_template("settings/_sec_overview.html").render(
+        settings={}, setup_waiting=waiting
+    )
+
+    for part in ("data-ov-setup", 'class="ov-extras"'):
+        assert html.count(part) == 1
+        assert (html.index(part) < html.index('id="ov-disks"')) is ahead
+        assert (html.index(part) < html.index('id="ov-status"')) is ahead
+    assert 'role="group" aria-label="Status"' in html
+
+
 def test_the_overview_offers_cleanup_only_while_eviction_is_off() -> None:
     assert 'href="#setg-cleanup"' not in _extras(settings={"eviction_mode": "on"})
     assert 'href="#setg-cleanup"' in _extras(settings={"eviction_mode": "off"})

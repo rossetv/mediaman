@@ -300,7 +300,7 @@ class SavedCategories(Mapping[str, str]):
 
 def media_roots(conn: sqlite3.Connection) -> list[str]:
     """The folders that hold the owner's media: the engine's root folders, the folders scheduled
-    deletion may delete from, and the folder of each library under Libraries & Paths."""
+    deletion may delete from, and the folder of each library under Libraries."""
     roots: list[Any] = [r["path"] for r in list_root_folders(conn)]
     roots += configured_delete_roots()
     thresholds = get_setting(conn, "disk_thresholds", default={})

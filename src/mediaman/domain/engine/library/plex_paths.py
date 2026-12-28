@@ -199,7 +199,7 @@ def library_folders(conn: sqlite3.Connection) -> dict[str, set[str]]:
 
 
 def _typed_folders(conn: sqlite3.Connection) -> dict[str, str]:
-    """The folder each library has under Libraries & Paths."""
+    """The folder each library has under Libraries."""
     thresholds = get_setting(conn, "disk_thresholds", default={})
     return {
         str(lib): os.path.normpath(path.strip())

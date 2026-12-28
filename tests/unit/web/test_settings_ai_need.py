@@ -144,6 +144,14 @@ def test_the_section_list_s_ai_line_follows_the_saved_monthly_limit() -> None:
     assert out["back"]["listed"] == ["Monthly limit reached", True]
 
 
+def test_a_saved_limit_is_weighed_against_what_is_spent() -> None:
+    out = _run("lowered")
+    assert out["50"] == ["over", "Monthly limit reached"]
+    assert out["100"] == ["over", "Monthly limit reached"]
+    assert out["120"] == ["near", "Near its monthly limit"]
+    assert out["126"] == ["", "Picks, search, spending"]
+
+
 def test_the_first_cards_own_words_are_hidden_while_the_line_is_open() -> None:
     rule = style(".setg-pg .ai-now .ai-need.is-open + .ai-say", "_settings_ai.css")
     assert rule["display"] == "none"

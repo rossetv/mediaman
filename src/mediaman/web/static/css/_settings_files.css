@@ -1,4 +1,4 @@
-/* Quality & Files: the home view, a library's page and the titles with their own quality. */
+/* Libraries: the home view, a library's page and the titles with their own quality. */
 
 .setg-pg [data-files] .yo-group__head { line-height: 1.3; }
 .stxf-foot { margin: 8px 4px 0; font-size: calc(13rem / 17); line-height: 1.45; color: var(--t3); }
@@ -18,7 +18,8 @@
 .stxf-link:not(.stxf-link--ico) { padding-left: 56px; }
 .stxf-plus { flex: none; display: grid; place-items: center; width: 30px; height: 30px; font-size: calc(15rem / 17); }
 .stxf-empty-act { margin-top: 14px; }
-@media (min-width: 700px) { .stxf-free { display: block; } }
+.stxf-under { white-space: nowrap; }
+@media (min-width: 700px) { .stxf-free { display: block; } .stxf-under { display: none; } }
 
 /* first use */
 .stxf-accept { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; margin: 12px 4px 0; }
@@ -184,7 +185,7 @@
 /* a library left alone, and one whose disk mediaman cannot make room on */
 .stxf-row.is-alone .yo-row__ico { background: var(--s4); }
 .stxf-row.is-alone .stxf-name { color: var(--t2); }
-.stxf-free.stxf-warn { color: var(--g-warning-text); }
+.stxf-free.stxf-warn, .stxf-under.stxf-warn { color: var(--g-warning-text); }
 
 /* a library's page: its switch and folder */
 .setg-pg [data-files] + .setg-block { margin-top: 24px; }

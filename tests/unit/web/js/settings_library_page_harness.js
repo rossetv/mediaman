@@ -59,14 +59,21 @@ async function open(view, more = {}) {
   setup.savebar.names = () => (edits.told ? ['Libraries'] : bar);
   setup.savebar.save = () => { sent.push(setup.libs()); edits.told = 0;
     if (more.refused) return Promise.resolve({ ok: false, message: 'That folder is refused.' });
+    stored = p.MM.settings.diskThresholds.state();
     return Promise.resolve({ ok: true, message: '', sent: ['plex_libraries'], sections: ['Libraries'] }); };
   // What Discard puts back.
   let stored = null;
   setup.savebar.discardNow = () => { p.libs.restore(stored); edits.told = 0; return Promise.resolve({ ok: true }); };
   let refusals = more.viewsRefused ? 1 : 0;
   const p = await page('settings/libraries', data, {
-    'POST /api/engine/quality-files': (body) => refusals-- > 0 ? Object.assign(new Error('refused'), { status: 400, data: {} }) : Object.assign(JSON.parse(JSON.stringify(data)), {
-      libraries: data.libraries.concat(body.libraries.filter((l) => !data.libraries.some((d) => d.plex_library_id === l.plex_library_id))) }),
+    // What is saved is read back.
+    'GET /api/engine/quality-files': () => JSON.parse(JSON.stringify(data)),
+    'POST /api/engine/quality-files': (body) => {
+      if (refusals-- > 0) return Object.assign(new Error('refused'), { status: 400, data: {} });
+      data.libraries = data.libraries.concat(body.libraries.filter((l) => !data.libraries.some((d) => d.plex_library_id === l.plex_library_id))
+        .map((l) => ({ profile_id: 7, ...l })));
+      return JSON.parse(JSON.stringify(data));
+    },
     'GET /api/engine/libraries': { libraries: plex, plex_available: true },
     // Plex also has a music library, which the engine does not list.
     'GET /api/plex/libraries': { libraries: PLEX.map((l) => ({ id: l.plex_library_id, title: l.title, folders: [] }))
@@ -298,6 +305,92 @@ const scenarios = {
     return p.save();
   },
 
+  // A path typed inside another folder, saved along with something of the views.
+  async refusedPathSaved() {
+    const p = await open('settings/libraries/library-1');
+    await p.press(p.top().querySelector('[data-tog="get"]'));
+    await p.type('/media/kids/sub');
+    await p.save();
+    return { on: p.on(), why: p.why() };
+  },
+
+  async untidyPath() {
+    const p = await open('settings/libraries/library-1', { thresholds: { 1: { path: '/media//./films' } } });
+    return p.on();
+  },
+
+  // A library neither set up nor looked after, the path of its files corrected.
+  async correctedLeftAlone() {
+    const p = await open('settings/libraries/library-4', { looked: ['1', '2', '3'] });
+    await p.type('/media/newer');
+    const got = await p.save();
+    return { views: got.views, on: p.on(), titles: p.titles('4'),
+      bar: p.doc.getElementById('setg-libraries-bar').querySelector('.sb-msg').textContent, dirty: p.F.isDirty() };
+  },
+
+  // The switch is stored, the set-up refused and then discarded; other settings of Libraries stay unsaved.
+  async refusedThenDiscarded() {
+    const p = await open('settings/libraries/library-4', { looked: ['1', '2', '3'], viewsRefused: true, sections: ['Libraries'] });
+    await p.press(p.top().querySelector('[data-tog="look"]'));
+    await p.go('settings/libraries');
+    await p.save();
+    await p.press(p.doc.getElementById('setg-libraries-bar').querySelector('[data-discard]'));
+    await p.go('settings/libraries/library-4');
+    await p.go('settings/libraries');
+    await p.go('settings/libraries/library-1');
+    await p.press(p.top().querySelector('[data-tog="get"]'));
+    return (await p.save()).views;
+  },
+
+  // Set up from the list after its page was left, then a later change discarded.
+  async discardedAfterSetUp() {
+    const p = await open('settings/libraries/library-4', { looked: ['1', '2', '3'] });
+    await p.press(p.top().querySelector('[data-tog="look"]'));
+    await p.go('settings/libraries');
+    await p.save();
+    const change = async () => {
+      await p.go('settings/libraries/library-1');
+      await p.press(p.top().querySelector('[data-tog="get"]'));
+      await p.go('settings/libraries');
+    };
+    await change();
+    await p.press(p.doc.getElementById('setg-libraries-bar').querySelector('[data-discard]'));
+    await change();
+    const got = await p.save();
+    // Its own page again, and its path corrected: that goes with the next save.
+    await p.go('settings/libraries/library-4');
+    await p.type('/media/newer');
+    return { views: got.views, errors: got.errors, corrected: (await p.save()).views };
+  },
+
+  // The path of a library left alone is corrected and saved, then it is turned on.
+  async correctedThenTurnedOn() {
+    const run = async (path) => {
+      const p = await open('settings/libraries/library-4', { looked: ['1', '2', '3'] });
+      await p.type(path);
+      await p.save();
+      await p.press(p.top().querySelector('[data-tog="look"]'));
+      return (await p.save()).views.map((e) => e.new_folder);
+    };
+    return { fits: await run('/media/newer'), nested: await run('/media/films/sub') };
+  },
+
+  // A music library and one Plex no longer has, both with a path stored: what "Use …" sends.
+  async useWithStrays() {
+    const out = [];
+    for (const looked of [['1', '2', '3'], ['1', '2', '3', '6', '9']]) {
+      const p = await open('settings/libraries', { looked,
+        thresholds: { ...PATHS, 6: { path: '/media/music' }, 9: { path: '/media/gone' } } });
+      const button = p.top().querySelector('[data-accept]');
+      const label = button.textContent;
+      await p.press(button);
+      await settle();
+      const post = p.calls.filter((c) => c[0] === 'POST')[0];
+      out.push({ label, sent: post[2].libraries.map((l) => l.plex_library_id) });
+    }
+    return out;
+  },
+
   async full() {
     const read = async (more) => {
       const p = await open('settings/libraries', { full: true, ...more });
@@ -310,7 +403,8 @@ const scenarios = {
     const read = async (more) => {
       const p = await open('settings/libraries', more);
       const rows = p.top().querySelectorAll('[data-you-go]').filter((row) => row.id.indexOf('stxf-lib-') === 0);
-      return { warned: p.count('.stxf-free.stxf-warn'), rows: rows.map((row) => row.textContent) };
+      return { warned: p.count('.stxf-free.stxf-warn'), rows: rows.map((row) => row.textContent),
+        second: rows.map((row) => { const sub = row.querySelector('.yo-row__sub'); return sub ? sub.textContent : ''; }) };
     };
     return { roomy: await read({}), stuck: await read({ trouble: ['/media/films'] }), unread: await read({ unread: true }) };
   },

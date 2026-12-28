@@ -476,11 +476,8 @@
   /* ── What AI lacks, in its first card ── */
   var aiRefused = false;
   var ai = { hasKey: false, provider: 'openai' };
-  /* How full the month's AI budget is: 'near', 'over' or ''. The page was drawn against one limit, so
-     with another one saved it cannot say. */
+  /* How full the month's AI budget is: 'near', 'over' or ''. */
   var aiBudget = '';
-  var aiBudgetDrawn = '';
-  var aiLimitDrawn = '';
   var aiResumes = '';
 
   /* The provider in use and whether its key is stored, as the settings are stored. */
@@ -523,8 +520,7 @@
     var line = aiLine();
     if (!line) return;
     aiRefused = line.getAttribute('data-need') === 'refused';
-    aiBudget = aiBudgetDrawn = line.getAttribute('data-budget') || '';
-    aiLimitDrawn = fieldValue('ai_monthly_budget');
+    aiBudget = line.getAttribute('data-budget') || '';
     aiResumes = line.getAttribute('data-resumes') || 'next month';
     readAiSettings(fieldValue);
     // On the document, so the switch has flipped by the time the line is drawn.
@@ -602,7 +598,10 @@
   function readAiBudget(values) {
     var line = aiLine();
     if (!line || values.ai_monthly_budget === undefined) return;
-    aiBudget = Number(values.ai_monthly_budget) === Number(aiLimitDrawn) ? aiBudgetDrawn : '';
+    var cap = Number(values.ai_monthly_budget) || 0;
+    var spent = Number(line.getAttribute('data-spent')) || 0;
+    // The server's thresholds: it warns from 80% of the limit.
+    aiBudget = !cap || spent / cap < 0.8 ? '' : spent >= cap ? 'over' : 'near';
     line.setAttribute('data-budget', aiBudget);
     var listed = document.querySelector('.stx-link[data-sec="ai"] .stx-link__sub');
     if (listed) paintBudgetLine(listed);
@@ -737,7 +736,11 @@
       function valueOf(id) { return values[id]; }
       if (keys.indexOf('mail_provider') !== -1 || keys.indexOf('ai_provider') !== -1) nameUsed(valueOf);
       autoTest(AUTO_CHECKS.filter(function (c) {
-        return needs(c, valueOf).concat(c.also || []).some(function (key) { return keys.indexOf(key) !== -1; });
+        var reads = needs(c, valueOf).concat(c.also || []);
+        // An answer of typed values that were put back speaks of nothing the card now holds.
+        var putBack = (standing[c.service] || {}).typed &&
+          reads.every(function (id) { return fieldValue(id) === savedField(id); });
+        return putBack || reads.some(function (key) { return keys.indexOf(key) !== -1; });
       }), valueOf);
     },
 
@@ -877,7 +880,7 @@
         var typed = !!btn && self.hasEdits(btn);
         if (service === 'email') mailTested = shownMail;
         var card = btn && btn.closest('.intg-card');
-        self.setConnStatus(service, 'untested', 'Testing…');
+        self.setConnStatus(service, 'untested', 'Testing…', typed);
         if (btn) self.announce(service, '');
         if (btn) {
           // While it works the button is named by what it shows; the result is read out by the card.

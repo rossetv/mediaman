@@ -45,7 +45,13 @@
 
   function guess(id) {
     var plex = listed(id) || {};
-    return { kind: plex.guess_kind || plex.suggested_kind || 'tv', path: plex.guess_path || null };
+    var kind = plex.guess_kind || plex.suggested_kind || 'tv';
+    // The folder stored for its files counts before Plex's guess, where new titles can go there.
+    var own = listed(id) ? looked().folderOf(id) : '';
+    var as = own ? F.folders.typed(own, rulesKind(kind)) : { error: true };
+    if (as.error) return { kind: kind, path: plex.guess_path || null };
+    var root = F.data.roots.filter(function (r) { return r.id === as.root; })[0];
+    return { kind: kind, path: root ? root.path : as.path };
   }
 
   function rulesKind(kind) { return kind === 'movie' ? 'movie' : 'tv'; }
@@ -90,7 +96,7 @@
     var plex = listed(id);
     // One of a type mediaman fetches nothing for has no rules or folder of its own to fault.
     if (!entry && !plex) return F.plex.plex_available && !looked().lib(id) ? { warn: 'Plex no longer has this library' } : null;
-    if (!entry) return plex.guess_path ? null : { warn: 'Not set up, so nothing is downloaded' };
+    if (!entry) return guess(id).path ? null : { warn: 'Not set up, so nothing is downloaded' };
     if (F.plex.plex_available && plex && plex.title === null) return { warn: 'Plex no longer has this library' };
     var at = folder(entry);
     if (!at) return { warn: 'No folder, so nothing can be added' };
@@ -161,8 +167,10 @@
     var sub = wrong ? '<span class="' + tone + '">' + F.esc(wrong.bad || wrong.warn) + '</span>'
       : !on ? 'Left alone'
       : F.esc(gone ? looked().folderOf(id) || 'No folder' : [at && at.path, F.bars.word(rules)].filter(Boolean).join(' · '));
-    var free = on && !wrong && root && root.free_bytes !== null
-      ? '<span class="stxf-free' + (low ? ' stxf-warn' : '') + '">' + F.effect.size(root.free_bytes) + ' free</span>' : '';
+    var room = on && !wrong && root && root.free_bytes !== null ? F.effect.size(root.free_bytes) + ' free' : '';
+    var free = room ? '<span class="stxf-free' + (low ? ' stxf-warn' : '') + '">' + room + '</span>' : '';
+    // On a phone it is told under the name instead.
+    if (room) sub += '<span class="stxf-under' + (low ? ' stxf-warn' : '') + '"> · ' + room + '</span>';
     var look = gone ? ['blue', 'i-folder-tree'] : TILES[as.kind] || TILES.tv;
     var html = row('id="stxf-lib-' + F.esc(id) + '" ' + to('library-' + F.esc(id)), tile(on ? look[0] : 'grey', look[1]),
       '<span class="stxf-name">' + F.esc(name(id)) + '</span>', sub,

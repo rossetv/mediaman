@@ -497,13 +497,11 @@
 
   function looked() { return window.MM.settings.diskThresholds; }
 
-  function bare(path) { return String(path || '').replace(/(.)\/+$/, '$1'); }
-
   /* Whether new titles go where the library's files are. */
   function matches(id) {
     var at = F.libs.folder(F.library(id));
     var path = looked().folderOf(id);
-    return !!(path && at) && bare(at.path) === bare(path);
+    return !!(path && at) && looked().norm(at.path) === looked().norm(path);
   }
 
   function showSame(v) {
@@ -608,6 +606,8 @@
 
   function switched(id) { return { on: looked().selected(id), path: looked().folderOf(id) }; }
 
+  F.discarding.push(function () { stood = {}; });
+
   // Whether the switch and the folders are all as saved.
   function asSaved() {
     var sb = window.MM.settings.savebar;
@@ -616,6 +616,8 @@
 
   /* Whether it was turned on, or its path changed while on: that asks for its set-up. */
   function asks(id) {
+    // Forgotten on a Discard, which left nothing of a set-up to ask for.
+    if (!stood[id]) return false;
     var is = switched(id);
     if (is.on) return !stood[id].on || stood[id].path !== is.path;
     if (asSaved()) stood[id] = is;
@@ -629,6 +631,18 @@
       return !!(open[id].mark && entry) && !asks(id) && JSON.stringify([entry, F.profile(entry.profile_id)]) === open[id].mark;
     });
   };
+
+  /* A set-up a save left out, made anew, so that the page shows what that save stored. */
+  function renew(v) {
+    var entry = F.library(v.arg);
+    if (!v.mark || !F.passed[v.arg] || saved(v.arg) || !entry ||
+      JSON.stringify([entry, F.profile(entry.profile_id)]) !== v.mark) return;
+    F.libs.drop(v.arg);
+    F.libs.setUp(v.arg);
+    entry = F.library(v.arg);
+    v.mark = JSON.stringify([entry, F.profile(entry.profile_id)]);
+    v.base = { root_folder_id: entry.root_folder_id, new_folder: entry.new_folder };
+  }
 
   // Save may be pressed while a path is still being typed, before it was followed.
   F.before.push(function () {
@@ -704,6 +718,7 @@
         else v.block.sync();
         return;
       }
+      renew(v);
       // Discarded, or gone at a read: a library that was never saved has nothing to show.
       var entry = F.library(v.arg);
       if (!entry || !F.profile(entry.profile_id) || (why === 'discard' && !saved(v.arg))) {
@@ -715,7 +730,8 @@
       if (why === 'saved' || why === 'discard') {
         v.off = false;
         v.edited = false;
-        v.why = '';
+        // Why the path could not be followed still holds once the rest is saved.
+        if (why === 'discard' || v.same) v.why = '';
       }
       v.block.sync();
       // Not while a path is typed: the switch would go off before it could follow.
