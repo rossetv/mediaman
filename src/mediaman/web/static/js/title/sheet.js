@@ -34,6 +34,7 @@
   var el = MM.dom.el;
   var ID = 'title-sheet';
   var TURN_MS = 260;
+  var LEAVE_MS = 400;  // the most a sheet takes to go, should its animation never say it ended
   var DRAG_AWAY = 90;  // px down that let go of the sheet
 
   var root = null;     // while open: the layer over the page, {box, head, views, pane} on it
@@ -270,6 +271,7 @@
   function close(now) {
     if (!root) return;
     var gone = root;
+    var box = parts.box;
     var views = stack;
     root = parts = opener = null;
     stack = [];
@@ -280,7 +282,9 @@
     gone.classList.add('is-leaving');
     views.forEach(left);
     deep(0);
-    setTimeout(function () { gone.remove(); }, now === true || calm() ? 0 : phone() ? 200 : 150);
+    // Its animation starts a frame or more after this: a timer of the same length would cut its end off.
+    box.addEventListener('animationend', function (e) { if (e.target === box) gone.remove(); });
+    setTimeout(function () { gone.remove(); }, now === true || calm() ? 0 : LEAVE_MS);
   }
 
   /* On a phone its head is a handle: pulled down far or fast enough, it lets go. */

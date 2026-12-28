@@ -341,6 +341,26 @@ def test_closing_from_a_deeper_view_takes_back_every_entry(
     page.wait_for_url(f"{watch_app.url}/")
 
 
+def test_the_menu_is_off_a_phones_screen_before_it_is_taken_away(page: Any) -> None:
+    _sized(page, 390, 844)
+    _menu(page)
+    page.wait_for_timeout(500)
+    page.evaluate(
+        """() => {
+          const remove = Element.prototype.remove;
+          Element.prototype.remove = function () {
+            if (this.matches('.tl-over')) window.leftAt = this.firstChild.getBoundingClientRect().top;
+            remove.call(this);
+          };
+        }"""
+    )
+
+    page.locator('#title-sheet [aria-label="Close"]').click()
+
+    page.wait_for_function("() => window.leftAt !== undefined")
+    assert page.evaluate("() => innerHeight - window.leftAt") < 2
+
+
 @pytest.mark.parametrize("width", [360, 390])
 def test_the_trailer_button_holds_its_words(page: Any, width: int) -> None:
     page.set_viewport_size({"width": width, "height": 800})
