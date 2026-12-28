@@ -14,7 +14,10 @@ const realDownloading = (() => {
   return c.window.MM.downloading;
 })();
 const { importing, label, left } = realDownloading;
-const { Node, makeDocument, build, click, fire, settle } = require('./fake_dom');
+const { Node, makeDocument, build, click: fireClick, fire, settle } = require('./fake_dom');
+
+let pressed = null; // the element clicked last
+const click = (doc, target) => { pressed = target; fireClick(doc, target); };
 
 const HOUR = 3600 * 1000;
 
@@ -187,7 +190,7 @@ function load(opts = {}) {
   ctx.performance = ctx.performance || performance;
   ctx.MM.downloading = { importing, label, left };
   const checkins = [];
-  if (opts.checkin) ctx.MMTaste = { openCheckin: (o) => checkins.push({ from: o.from }) };
+  if (opts.checkin) ctx.MMTaste = { openCheckin: (o) => checkins.push({ from: o.from, opener: !!o.opener && o.opener === pressed }) };
   // The sign-in address as the real api.js builds it from the page's place.
   const pageApi = { location: ctx.location, URL, addEventListener() {} };
   pageApi.window = pageApi;
@@ -1595,7 +1598,7 @@ const scenarios = {
       const go = build(p.doc, ['div', { class: 'grid-empty' }, ['button', { 'data-taste-checkin': '' }, made.empty.checkin || '']]);
       p.doc.body.appendChild(go);
       if (made.empty.checkin) click(p.doc, go.querySelector('button'));
-      return [made.empty.title, made.empty.text, made.empty.checkin || null, p.checkins.map((o) => o.from)];
+      return [made.empty.title, made.empty.text, made.empty.checkin || null, p.checkins];
     };
     return {
       noTaste: await at({ mine: MINE.noKey }),

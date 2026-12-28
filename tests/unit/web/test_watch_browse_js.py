@@ -145,7 +145,7 @@ def test_no_picks_is_said_once_and_points_to_the_check_in_that_makes_them() -> N
     assert out["viewer"] == [plays, "", None, []]
     assert out["admin"] == [plays, "", None, []]
     told = "No picks yet. Tell mediaman what you like, and your own start here."
-    assert out["checkin"] == [told, "", "Get to know you", [{"from": "invite"}]]
+    assert out["checkin"] == [told, "", "Get to know you", [{"from": "invite", "opener": True}]]
     # Where picks cannot be made, no check-in is offered for them; an admin's line says why.
     nokey = "No picks yet. Play a few titles, or tell mediaman what you like."
     assert out["noKey"][0] == nokey
@@ -159,9 +159,24 @@ def test_recommended_opened_with_no_picks_says_what_the_home_row_says() -> None:
     told = "Tell mediaman what you like, and your own start here."
     # Where no check-in is offered, What you like is, as beside the home row's words.
     assert out["noTaste"] == ["No picks yet", played, None, []]
-    assert out["noKey"] == ["No picks yet", played, "What you like", ["link"]]
-    assert out["few"] == ["No picks yet", told, "Get to know you", ["invite"]]
-    assert out["invited"] == ["No picks yet", played, "Get to know you", ["invite"]]
+    assert out["noKey"] == [
+        "No picks yet",
+        played,
+        "What you like",
+        [{"from": "link", "opener": True}],
+    ]
+    assert out["few"] == [
+        "No picks yet",
+        told,
+        "Get to know you",
+        [{"from": "invite", "opener": True}],
+    ]
+    assert out["invited"] == [
+        "No picks yet",
+        played,
+        "Get to know you",
+        [{"from": "invite", "opener": True}],
+    ]
 
 
 def test_someone_not_known_yet_is_invited_to_check_in_and_the_strip_goes_once_seen() -> None:
@@ -173,7 +188,7 @@ def test_someone_not_known_yet_is_invited_to_check_in_and_the_strip_goes_once_se
         "Get started",
         "Not now",
     ]
-    assert out["opened"] == [{"from": "invite"}]
+    assert out["opened"] == [{"from": "invite", "opener": True}]
     # With picks of their own already, a strip over the titles, not a card among them.
     assert (out["card"], out["strip"], out["stripAfterSeen"]) == (0, 1, 0)
     assert out["learningSays"] == [
@@ -205,7 +220,7 @@ def test_the_strip_says_what_moved_and_its_x_puts_it_aside_on_the_server() -> No
         " Broad silly comedy is new.",
         "Check in",
     ]
-    assert moved["opened"] == [{"from": "invite"}]
+    assert moved["opened"] == [{"from": "invite", "opener": True}]
     # Put aside: the portrait as it is now is seen, so neither the strip nor the dot comes back.
     assert (moved["put"], moved["bodies"]) == (
         ["PUT /api/account/taste/seen"],
@@ -355,7 +370,9 @@ def test_the_way_to_what_you_like_promises_own_picks_only_where_they_can_be_made
         "off": "What you like",
         "paused": "What you like",
     }
-    assert {tuple(c["from"] for c in v["checkins"]) for v in out.values()} == {("link",)}
+    assert {tuple((c["from"], c["opener"]) for c in v["checkins"]) for v in out.values()} == {
+        (("link", True),)
+    }
     # Not the thumb a card is liked with: this tunes the picks, it likes none of them.
     assert {v["icon"] for v in out.values()} == {"#i-sliders"}
 
@@ -786,7 +803,7 @@ def test_the_top_picks_go_by_fit_alone_so_a_visit_never_reorders_them() -> None:
         "2 new since your last visit",
         "What you like",
     ]
-    assert out["introOpens"] == [{"from": "link"}]
+    assert out["introOpens"] == [{"from": "link", "opener": True}]
 
 
 def test_a_pick_made_since_the_last_visit_says_new_on_its_poster() -> None:
