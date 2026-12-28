@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.password_hash import set_user_email, verify_password
-from mediaman.domain.auth.reauth import has_recent_reauth
+from mediaman.domain.auth.reauth import grant_recent_reauth, has_recent_reauth
 from mediaman.domain.auth.session_store import create_session, list_sessions_for, validate_session
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import TitleKey
@@ -161,6 +161,7 @@ def test_the_weekly_switch_is_the_persons_own_setting(amy, conn):
 )
 def test_a_viewer_is_refused(amy, conn, method, path, body):
     token = create_session(conn, "bob")
+    grant_recent_reauth(conn, token, "bob")  # so that only the role refuses them
     viewer = TestClient(amy.app, cookies={HOST_SESSION_COOKIE: token})
 
     answer = viewer.request(method, f"/api/users/{_id(conn, 'amy')}/{path}", json=body)
