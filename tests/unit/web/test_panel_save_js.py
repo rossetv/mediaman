@@ -315,6 +315,16 @@ def test_the_settings_are_read_again_once_the_panel_has_closed() -> None:
     assert _run("reread") == {"stepped": "mon", "reopened": "fri"}
 
 
+def test_the_settings_are_read_anew_once_mediaman_answers_again_and_no_change_is_lost() -> None:
+    assert _run("answersAgain") == {
+        "stepped": "mon",
+        "day": "fri",
+        "libraries": ["1", "9", "2"],
+        "stored": ["1", "9", "2"],
+        "puts": 1,
+    }
+
+
 def test_a_setting_never_saved_reads_as_what_the_server_goes_by() -> None:
     got = _run("defaults")
 

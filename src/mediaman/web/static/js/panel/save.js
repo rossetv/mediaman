@@ -70,6 +70,7 @@
   var saved = null; // the settings as the server last told them
   var stale = false; // the panel has closed, or something else was saved, since they were read
   var reading = null;
+  var renewing = null; // the changes under way are let finish before the settings are read anew
   var writes = 0; // a read begun before a save is of the values before it
   var batch = null; // changes not sent yet
   var chain = Promise.resolve(); // saves go one after another
@@ -582,12 +583,24 @@
   });
   window.addEventListener('pagehide', flush);
 
+  // mediaman answers again: the settings are read anew, after the changes already made, whose lists
+  // came of the settings as they were. Before the pages hear of it, as they read at once.
+  document.addEventListener('mm:you-shown', function (e) {
+    if (!e.detail || !e.detail.again) return;
+    flush();
+    var mine = renewing = enqueue(function () {
+      writes += 1;
+      stale = true;
+      if (renewing === mine) renewing = null;
+    });
+  }, true);
+
   MM.save = {
     keys: function (page, names, defaults) {
       names.forEach(function (key) { named[key] = page; });
       Object.assign(DEFAULTS, defaults);
     },
-    values: values,
+    values: function () { return renewing ? renewing.then(values) : values(); },
     put: put,
     through: through,
   };

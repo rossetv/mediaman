@@ -481,6 +481,26 @@ const scenarios = {
     return { stepped, reopened: (await w.save.values()).scan_day };
   },
 
+  /* mediaman answers again while a change of the libraries is not sent yet, then is out. */
+  async answersAgain() {
+    const w = world({ scan_day: 'mon', plex_libraries: ['1'] });
+    await w.keys(['scan_day', 'plex_libraries']);
+    w.server.scan_day = 'fri';
+    w.server.plex_libraries = ['1', '9'];
+    const shown = (again) => w.doc.dispatchEvent({ type: 'mm:you-shown', detail: { again } });
+    shown(false);
+    const stepped = (await w.save.values()).scan_day;
+    w.put = ['hold'];
+    w.save.put({ plex_libraries: ['1', '2'] });
+    shown(true);
+    let read = null;
+    w.save.values().then((v) => { read = v; });
+    await w.advance(1000);
+    w.release();
+    await w.advance(1000);
+    return { stepped, day: read && read.scan_day, libraries: read && read.plex_libraries, stored: w.server.plex_libraries, puts: w.puts().length };
+  },
+
   async defaults() {
     const w = world();
     return w.save.values();
