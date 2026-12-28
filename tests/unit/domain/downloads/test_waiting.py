@@ -380,6 +380,22 @@ def test_a_viewer_is_told_a_title_they_asked_for_as_it_stands_and_nobody_s_name(
     assert page["state"] == row["state"]
 
 
+def test_a_title_told_alone_has_an_admins_facts_as_the_list_does_and_a_viewer_none(
+    conn, people, fake
+):
+    _two_ask_a_season_each(conn, fake)
+    found = titles.built(conn, KEY)
+    facts = ("indexer", "askers", "failure", "held")
+
+    (row,) = titles.items(conn, found, "alex", admin=True)
+    page = titles.one(conn, found, "tv-701", "alex", admin=True)
+    viewers = titles.one(conn, found, "tv-701", "mia", admin=False)
+
+    assert {k: page.get(k, "not told") for k in facts} == {k: row[k] for k in facts}
+    assert page["askers"]
+    assert not set(facts) & set(viewers)
+
+
 def test_an_open_panel_gets_the_numbers_of_a_season_that_has_landed(conn, people, fake):
     for ref in _two_ask_a_season_each(conn, fake):
         fake.finish(ref)

@@ -1968,7 +1968,11 @@ def one(
     if username and username not in names:
         names = _asked_by_mail(row, names, username, list_keys(conn, username, {key}))
     watched = _watched(conn, username, [k for _, k in row.plays])[1] if username else set()
-    return _tell(row, names, username, watched, admin=admin)
+    told = _tell(row, names, username, watched, admin=admin)
+    if not admin:
+        return told
+    ids = dict(conn.execute("SELECT username, id FROM admin_users"))
+    return cast(Item, {**told, **_admin_facts(found, row, names, ids)})
 
 
 def _of_season(row: Row, season: int) -> list[Part]:
