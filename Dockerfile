@@ -1,7 +1,7 @@
 # Stage 1: Builder — installs runtime dependencies only; no test tooling.
 # Digest pinned to python:3.12.16-slim. Refresh on dependency-bump rotations:
 #   docker pull python:3.12.16-slim && docker inspect --format='{{index .RepoDigests 0}}' python:3.12.16-slim
-FROM python:3.12.16-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS builder
+FROM python:3.12.16-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
@@ -40,7 +40,7 @@ RUN pip install --no-cache-dir --require-hashes -r requirements.lock \
 # tracks). A distro ffmpeg pulls in
 # hundreds of MB of codec libraries; this binary is a few MB. Source is the
 # official release tarball, pinned by SHA256 (the build fails on a mismatch).
-FROM python:3.12.16-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS ffmpeg
+FROM python:3.12.16-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS ffmpeg
 
 ARG FFMPEG_VERSION=7.1.6
 ARG FFMPEG_SHA256=d1406dea139dba8b99409d78222272fe25fe30cc5dad7e11c70874f45e4ed17f
@@ -69,7 +69,7 @@ RUN curl -fsSL --retry 3 -o ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-${
 
 # Stage 2: Production — lean image; no build tools, no test deps.
 # Same digest as the builder stage — both must match for reproducible builds.
-FROM python:3.12.16-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM python:3.12.16-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 
 # PYTHONDONTWRITEBYTECODE is deliberately NOT set in the runtime stage (only in
 # the builder). The venv copied from the builder already ships pre-compiled
