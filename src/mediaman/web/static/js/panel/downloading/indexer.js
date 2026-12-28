@@ -302,9 +302,6 @@
           if (err && err.error === 'not_working' && err.data.field === 'key' && /refuses your key/.test(err.data.message)) {
             throw new MM.api.APIError('auth_failed', err.data.message, err.status, null, err.data);
           }
-          if (err && err.data && err.data.message) {
-            err.data.message = err.data.message.replace(/, so nothing was (saved|changed)\.$/, '.');
-          }
           if (!err || !err.status || err.status >= 500) {
             lost = true;
             MM.parts.say('mediaman didn’t answer, so it may have the new key. Test it to be sure.', { error: true });

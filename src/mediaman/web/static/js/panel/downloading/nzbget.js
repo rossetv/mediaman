@@ -97,9 +97,6 @@
       name: 'NZBGet',
       send: function (value) {
         return MM.api.put(CLIENTS + '/' + client.id, { password: value }).then(D.reload, function (err) {
-          if (err && err.data && err.data.message) {
-            err.data.message = err.data.message.replace(/, so nothing was (saved|changed)\.$/, '.');
-          }
           if (!err || !err.status || err.status >= 500) {
             lost = true;
             MM.parts.say('mediaman didn’t answer, so it may have the new password. Test it to be sure.', { error: true });

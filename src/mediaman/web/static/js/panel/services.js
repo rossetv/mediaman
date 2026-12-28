@@ -288,7 +288,10 @@
       ? name + ' refused this ' + (named ? noun(target, values) : 'key') + '.' : answer.message;
     input.classList.add('st-refused');
     input.setAttribute('aria-invalid', 'true');
-    var line = el('span', null, [el('b', null, what), ' Nothing is saved.']);
+    // Said once: what the server says may end by saying it itself.
+    what = what.replace(/, so nothing was (saved|changed)\.$/, '.');
+    var tail = /nothing (is|was) (saved|changed)\.$/i.test(what) ? '' : ' Nothing is saved.';
+    var line = el('span', null, [el('b', null, what), tail]);
     under(input).replaceChildren(MM.dom.icon('i-triangle-exclamation'), line);
     input.focus();
   }
@@ -371,6 +374,10 @@
   }
 
   /* ── The card ── */
+
+  var painters = []; // what draws each card again
+
+  D.addEventListener('mm:service', function () { painters.forEach(function (paint) { paint(); }); });
 
   var STEP = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 };
 
@@ -481,7 +488,7 @@
         choose(radios[(i + step + radios.length) % radios.length], true);
       });
     });
-    D.addEventListener('mm:service', paint);
+    painters.push(paint);
     check(service()).then(paint);
     paint();
     return { el: root, paint: paint, open: open };
