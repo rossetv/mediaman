@@ -6,7 +6,7 @@
 /* From under the sheet's own top padding, which sticky counts from. */
 .sa-bar { position: sticky; top: -40px; z-index: 4; margin: 0 -32px; padding: 8px 32px; background: var(--g-opaque); border-bottom: 1px solid transparent; }
 .sa-bar.is-stuck { border-bottom-color: var(--hair); }
-.sh { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px 12px; min-height: 44px; }
+.sa-bar .sh { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px 12px; min-height: 44px; }
 .sa-pick { display: inline-flex; flex: none; align-items: center; gap: 10px; min-height: 44px; padding: 0 16px 0 18px; border-radius: var(--r-pill); background: var(--s4); color: var(--t1); font-size: 1rem; font-weight: 600; letter-spacing: -.01em; white-space: nowrap; }
 .sa-pick i { font-style: normal; font-weight: 400; color: var(--t2); }
 .sa-pick > .ico { font-size: 11px; color: var(--t2); transition: transform var(--dur-slow) var(--ease-push); }
@@ -186,7 +186,7 @@
 @media (max-height: 500px) { .sa-bar { top: 0; } }
 /* The season's button and two presses fit beside Close. */
 @media (max-width: 359.98px) {
-  .sh { column-gap: 4px; }
+  .sa-bar .sh { column-gap: 4px; }
   .sa-pick { gap: 5px; padding: 0 8px 0 10px; font-size: calc(15rem / 17); }
 }
 /* Stuck, it takes the empty band beside Close, which is left to take its own presses. */
