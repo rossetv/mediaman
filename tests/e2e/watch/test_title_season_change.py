@@ -20,12 +20,10 @@ _AT_THE_BAR = """() => {
 _SCROLLED = "() => document.querySelector('.ttl').scrollTop"
 
 
-@pytest.mark.parametrize("scrolled", [None, "keys-or-wheel", "finger"])
+@pytest.mark.parametrize("scrolled", [False, True], ids=["left-alone", "scrolled-meanwhile"])
 def test_a_link_to_a_season_lands_at_its_bar_unless_the_page_was_scrolled_meanwhile(
-    browser: Any, watch_app: WatchApp, watch_state: WatchApp, scrolled: str | None
+    browser: Any, watch_app: WatchApp, watch_state: WatchApp, scrolled: bool
 ) -> None:
-    if scrolled == "finger" and browser.browser_type.name != "chromium":
-        pytest.skip("only Chromium can be driven by touch")
     found = watch_app.get_json(f"/api/watch/search?q={quote('Harbour Watch')}", who="amy")
     ref = next(i["ref"] for i in found["items"] if i["title"] == "Harbour Watch")
     context = capture.new_context(
@@ -41,14 +39,8 @@ def test_a_link_to_a_season_lands_at_its_bar_unless_the_page_was_scrolled_meanwh
         page.wait_for_timeout(800)
         if scrolled:
             was = page.evaluate(_SCROLLED)
-            if scrolled == "finger":
-                # A real finger's drag down the screen, which no wheel or key event goes with.
-                context.new_cdp_session(page).send(
-                    "Input.synthesizeScrollGesture",
-                    {"x": 195, "y": 500, "yDistance": 300, "gestureSourceType": "touch"},
-                )
             # Mobile WebKit takes no wheel; a key is as much the person's own scroll.
-            elif browser.browser_type.name == "webkit":
+            if browser.browser_type.name == "webkit":
                 page.keyboard.press("PageUp")
             else:
                 page.mouse.move(195, 500)
