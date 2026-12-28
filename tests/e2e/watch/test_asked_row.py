@@ -15,6 +15,22 @@ from tests.e2e.watch.app import WatchApp
 pytestmark = pytest.mark.e2e
 
 
+def _asked(page: Any, note: str | None = None) -> None:
+    """What was asked for stands in its row: the newest of it otherwise heads the page, and no
+    title stands twice. With *note*, each title there says it of what is ready of it."""
+
+    def read(route: Any) -> None:
+        answer = route.fetch()
+        said = answer.json()
+        for item in said["items"]:
+            item["held_ref"] = None
+            if note and item["state"] == "ready":
+                item["ready_note"] = note
+        route.fulfill(response=answer, json=said)
+
+    page.route("**/api/watch/asked", read)
+
+
 @pytest.mark.parametrize(
     ("width", "touch"),
     [(360, True), (390, True), (599, False), (600, True), (820, False), (1440, False)],
@@ -31,6 +47,7 @@ def test_arrived_13_days_ago_shows_whole(
     )
     try:
         page = context.new_page()
+        _asked(page)
         page.goto(f"{watch_state.url}/")
         capture.settle(page)
         line = page.locator(".asked-state__text", has_text="Arrived 13 days ago").first
@@ -42,21 +59,13 @@ def test_arrived_13_days_ago_shows_whole(
 def test_what_is_there_of_a_show_shows_whole_on_the_narrowest_card(
     browser: Any, watch_state: WatchApp
 ) -> None:
-    def partly_there(route: Any) -> None:
-        answer = route.fetch()
-        said = answer.json()
-        for item in said["items"]:
-            if item["state"] == "ready":
-                item["ready_note"] = "10 of 12 episodes are ready"
-        route.fulfill(response=answer, json=said)
-
     context = browser.new_context(viewport={"width": 390, "height": 900})
     context.add_cookies(
         [{"name": "session_token", "value": watch_state.token("amy"), "url": watch_state.url}]
     )
     try:
         page = context.new_page()
-        page.route("**/api/watch/asked", partly_there)
+        _asked(page, "10 of 12 episodes are ready")
         page.goto(f"{watch_state.url}/")
         capture.settle(page)
         line = page.locator(".asked-state__text", has_text="10 of 12 ready").first
