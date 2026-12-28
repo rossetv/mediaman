@@ -18,7 +18,7 @@ from mediaman.domain.media_actions import deletion as delete_route
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.history_text import event_title
 from mediaman.web.repository.delete_intents import reconcile_pending_delete_intents
-from mediaman.web.repository.kept import KeptRead, fetch_keep, fetch_show_kept_status
+from mediaman.web.repository.kept import KeepsAsRead, fetch_keep, fetch_show_kept_status
 from mediaman.web.routes.library_api.delete import _DELETE_LIMITER
 from tests.helpers.factories import insert_kept_show, insert_scheduled_action
 from tests.unit.web.test_library_mutations import (
@@ -472,7 +472,7 @@ class TestKeptDeletedByAnAdmin:
                 reauthed=True,
                 even_if_playing=False,
                 secret_key="x",
-                even_if_kept={"s1": KeptRead(fetch_keep(conn, "s1"), None)},
+                even_if_kept={"s1": KeepsAsRead(fetch_keep(conn, "s1"), None)},
             )
         reconcile_pending_delete_intents(conn, secret_key="x")
 

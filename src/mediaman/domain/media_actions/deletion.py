@@ -103,7 +103,7 @@ from mediaman.web.repository.delete_intents import (
     intent_files,
     open_intent_files,
 )
-from mediaman.web.repository.kept import KeptRead, fetch_keep, fetch_show_kept_status
+from mediaman.web.repository.kept import KeepsAsRead, fetch_keep, fetch_show_kept_status
 from mediaman.web.repository.library_api import (
     DeletionRunning,
     Kept,
@@ -185,7 +185,9 @@ def _not_there(conn: sqlite3.Connection, media_id: str) -> DeleteRefused:
     )
 
 
-def _recheck(conn: sqlite3.Connection, media_id: str, even_if_kept: Mapping[str, KeptRead]) -> None:
+def _recheck(
+    conn: sqlite3.Connection, media_id: str, even_if_kept: Mapping[str, KeepsAsRead]
+) -> None:
     try:
         recheck_deletable(conn, media_id, read=even_if_kept.get(media_id))
     except Kept as exc:
@@ -308,7 +310,7 @@ def _begin(
     media_id: str,
     snapshot: MediaDeleteSnapshot,
     whole_show: bool,
-    even_if_kept: Mapping[str, KeptRead],
+    even_if_kept: Mapping[str, KeepsAsRead],
 ) -> tuple[int, dict[str, IntentFile]]:
     """Record the files that are to go, unless something now forbids the delete; the intent's id
     and those files, with what an earlier try that was cut short removed."""
@@ -894,7 +896,7 @@ def _ids(item_refs: list[str], seasons: list[str]) -> list[str]:
 
 
 def _snapshots(
-    conn: sqlite3.Connection, ids: list[str], batch: bool, even_if_kept: Mapping[str, KeptRead]
+    conn: sqlite3.Connection, ids: list[str], batch: bool, even_if_kept: Mapping[str, KeepsAsRead]
 ) -> list[tuple[str, MediaDeleteSnapshot]]:
     """The rows to delete by id, first id first.
 
@@ -1166,7 +1168,7 @@ def delete_confirm(
     session_key: str | None = None,
     batch: bool = False,
     before: Callable[[], None] | None = None,
-    even_if_kept: Mapping[str, KeptRead] | None = None,
+    even_if_kept: Mapping[str, KeepsAsRead] | None = None,
 ) -> DeleteResult:
     """Delete the items of *plan*, the first with the seasons of its show named after it.
 
@@ -1484,7 +1486,7 @@ def _delete_all(
     username: str,
     via: str,
     even_if_playing: bool,
-    even_if_kept: Mapping[str, KeptRead],
+    even_if_kept: Mapping[str, KeepsAsRead],
     secret_key: str,
     batch: bool,
     sent: list[str],

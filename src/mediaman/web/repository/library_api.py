@@ -34,7 +34,7 @@ from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_utc
 from mediaman.web.repository.kept import (
     KeepRow,
-    KeptRead,
+    KeepsAsRead,
     delete_kept_show,
     fetch_keep,
     fetch_show_keep_row,
@@ -210,7 +210,7 @@ def _parse_tracked_files(raw: str | None) -> list[dict[str, object]] | None:
 
 
 def _still_as_read(
-    conn: sqlite3.Connection, media_id: str, show_rating_key: str | None, read: KeptRead | None
+    conn: sqlite3.Connection, media_id: str, show_rating_key: str | None, read: KeepsAsRead | None
 ) -> bool:
     """True when the item's keep and its show's are both still what the person read."""
     if read is None:
@@ -220,7 +220,7 @@ def _still_as_read(
 
 
 def _refuse_if_not_deletable(
-    conn: sqlite3.Connection, media_id: str, show_rating_key: str | None, read: KeptRead | None
+    conn: sqlite3.Connection, media_id: str, show_rating_key: str | None, read: KeepsAsRead | None
 ) -> None:
     """Raise when the item is kept, unless by the keeps a person *read*, or the deletion pass is
     removing it now.
@@ -242,7 +242,7 @@ def _refuse_if_not_deletable(
 
 
 def snapshot_media_for_delete(
-    conn: sqlite3.Connection, media_id: str, *, read: KeptRead | None = None
+    conn: sqlite3.Connection, media_id: str, *, read: KeepsAsRead | None = None
 ) -> MediaDeleteSnapshot:
     """Read the media row needed for a delete and release the write-lock.
 
@@ -290,7 +290,7 @@ def snapshot_media_for_delete(
 
 
 def recheck_deletable(
-    conn: sqlite3.Connection, media_id: str, *, read: KeptRead | None = None
+    conn: sqlite3.Connection, media_id: str, *, read: KeepsAsRead | None = None
 ) -> None:
     """Check again, just before the delete, that nothing now forbids it.
 

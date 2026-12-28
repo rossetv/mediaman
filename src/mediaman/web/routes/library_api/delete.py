@@ -28,7 +28,7 @@ from mediaman.domain.media_actions.deletion import (
 )
 from mediaman.platform.db import get_db
 from mediaman.web.cookies import read_session_token
-from mediaman.web.repository.kept import KeptRead
+from mediaman.web.repository.kept import KeepsAsRead
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes.kept_show import KeepRead
 
@@ -51,8 +51,8 @@ class _KeptAsRead(BaseModel):
     own: KeepRead | None = None
     show: KeepRead | None = None
 
-    def read(self) -> KeptRead:
-        return KeptRead(
+    def read(self) -> KeepsAsRead:
+        return KeepsAsRead(
             self.own.row() if self.own else None, self.show.row() if self.show else None
         )
 

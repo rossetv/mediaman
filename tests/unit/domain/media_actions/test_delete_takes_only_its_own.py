@@ -53,7 +53,7 @@ from mediaman.web.repository.delete_intents import (
     build_verify_gone,
     reconcile_pending_delete_intents,
 )
-from mediaman.web.repository.kept import KeptRead, fetch_keep, fetch_show_kept_status
+from mediaman.web.repository.kept import KeepsAsRead, fetch_keep, fetch_show_kept_status
 from mediaman.web.routes import library_api
 from mediaman.web.routes.watch import title_admin
 from tests.helpers.factories import (
@@ -1016,10 +1016,10 @@ def test_a_season_is_deleted_only_as_it_was_shown_and_asked_for_again_its_new_fi
     assert os.path.getsize(path) == 300 and world.held() == [path]
 
 
-def _keep_show(world) -> dict[str, KeptRead]:
+def _keep_show(world) -> dict[str, KeepsAsRead]:
     insert_kept_show(world.conn, show_rating_key="show", action="protected_forever")
     world.conn.commit()
-    return {"s1": KeptRead(show=fetch_show_kept_status(world.conn, "show"))}
+    return {"s1": KeepsAsRead(show=fetch_show_kept_status(world.conn, "show"))}
 
 
 def _show_kept(world) -> bool:
@@ -1085,7 +1085,7 @@ def test_a_kept_title_booked_later_leaves_history_its_removed_keep(world):
         world.conn, media_item_id="Heat", action="protected_forever", token="kept-heat"
     )
     world.conn.commit()
-    read = {"Heat": KeptRead(fetch_keep(world.conn, "Heat"), None)}
+    read = {"Heat": KeepsAsRead(fetch_keep(world.conn, "Heat"), None)}
     with (
         patch.object(deletion, "_finalise_delete", side_effect=KeyboardInterrupt),
         pytest.raises(KeyboardInterrupt),
@@ -1732,7 +1732,7 @@ def test_a_film_kept_only_through_the_one_beside_it_stays_kept_when_that_one_goe
         world.conn, media_item_id="Dusk", action="protected_forever", token="kept-dusk"
     )
     world.conn.commit()
-    read = {"Dusk": KeptRead(fetch_keep(world.conn, "Dusk"), None)}
+    read = {"Dusk": KeepsAsRead(fetch_keep(world.conn, "Dusk"), None)}
 
     press(world.conn, "Dusk", even_if_kept=read)
 

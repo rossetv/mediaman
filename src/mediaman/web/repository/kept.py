@@ -47,7 +47,7 @@ class KeepRow:
 
 
 @dataclass(frozen=True)
-class KeptRead:
+class KeepsAsRead:
     """The keeps of one item and of its show as a person who means to delete it read them."""
 
     own: KeepRow | None = None
