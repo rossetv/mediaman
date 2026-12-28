@@ -20,7 +20,6 @@ from tests.unit.web._css import (
     rgb,
     rules,
     style,
-    text,
     token,
 )
 
@@ -705,12 +704,6 @@ def test_the_space_list_fades_into_its_foot_where_scroll_timelines_run_and_where
     assert px(still["padding-bottom"]) >= fade >= 32
 
 
-def _keyframes(sheet: str, name: str) -> str:
-    found = re.search(rf"@keyframes {name}\s*\{{(.*?)\}}\s*\}}", text(sheet), flags=re.S)
-    assert found, name
-    return found[1]
-
-
 def test_a_space_row_that_goes_closes_in_flow_clipped_to_its_own_box() -> None:
     # The rows below draw no fill, so a leaving row must never lie under their words: it closes by
     # height inside its own clipped box (watch/space.js collapse) and is not lifted out of the flow.
@@ -719,19 +712,6 @@ def test_a_space_row_that_goes_closes_in_flow_clipped_to_its_own_box() -> None:
     body = re.search(r"function collapse\(.*?\n  \}\n", js, re.S)[0]
     assert "node.style.overflow = 'hidden'" in body
     assert re.search(r"height: '0px'.*paddingTop: '0px'", body, re.S)
-
-
-def test_an_opening_row_s_details_are_uncovered_level_with_the_rows_that_slide_down() -> None:
-    # history.js slides the rows below by the details' height on the details' own animation: the
-    # details show from their top down as the rows go, and a shift would move their foot off them.
-    js = (CSS_DIR.parent / "js" / "history.js").read_text(encoding="utf-8")
-    assert "style.animationDuration" in js and "style.animationTimingFunction" in js
-    shut, whole = "clip-path: inset(0 0 100% 0)", "clip-path: inset(0)"
-    for name, first, last in (("hist-open", shut, whole), ("hist-close", whole, shut)):
-        frames = _keyframes(HISTORY, name)
-        assert re.search(r"from \{[^}]*" + re.escape(first), frames), name
-        assert re.search(r"to \{[^}]*" + re.escape(last), frames), name
-        assert "transform" not in frames, name
 
 
 @pytest.mark.parametrize("head", [".hx-tools", ".hx-day__top"])

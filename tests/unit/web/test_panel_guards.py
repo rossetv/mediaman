@@ -131,7 +131,7 @@ SAVED_BY = {
 NOT_IN_THE_PANEL: dict[str, str] = {}
 
 #: Scripts that still move through the history themselves.
-OWN_HISTORY = {"downloads/panel.js", "downloads/chip.js", "history.js"}
+OWN_HISTORY = {"downloads/panel.js", "downloads/chip.js"}
 
 HISTORY = re.compile(
     r"(?:(?<![\w.])|window\.)history\s*\.\s*(?:pushState|replaceState|back|go)\b|popstate"
