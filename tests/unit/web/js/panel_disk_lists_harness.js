@@ -117,12 +117,22 @@ const scenarios = {
     const said = w.said.slice();
     if (w.undo) w.undo();
     await w.advance();
-    return { items: items.map((i) => [i.value, !!i.changes]), said, posts: w.posts(), after: w.said.slice() };
+    return { items: items.map((i) => [i.value, !!i.changes]), said, posts: w.posts(), after: w.said.slice(), errors: w.errors };
   },
 
-  async remove({ answers, ...given }) {
+  // *identity*: how "Confirm it's you" ends where the server asks for it: 'yes', 'no', or 'refused' itself.
+  async remove({ answers, identity, ...given }) {
     const w = await page(given);
     w.answers = answers || [];
+    const { APIError } = w.ctx.MM.api;
+    if (identity) {
+      w.ctx.MM.reauth.run = (fn) => fn().catch((err) => {
+        if (!err.data.reauth_required) throw err;
+        if (identity === 'yes') return fn();
+        throw identity === 'no' ? new APIError('reauth_cancelled', 'Cancelled', 0)
+          : new APIError('too_many_requests', 'Too many tries.', 429);
+      });
+    }
     await w.press(w.q('.dk-del'));
     await w.advance(1000);
     return {

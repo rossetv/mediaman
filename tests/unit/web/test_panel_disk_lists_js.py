@@ -257,6 +257,30 @@ def test_a_title_that_is_playing_is_deleted_only_after_a_second_yes(yes):
     assert out["toasts"] == (["Deleted Monsoon Hotel"] if yes else [])
 
 
+@pytest.mark.parametrize(
+    ("identity", "toasts"),
+    [
+        ("yes", ["Deleted Monsoon Hotel"]),
+        ("no", []),
+        ("refused", ["Not deleted Monsoon Hotel: Too many tries."]),
+    ],
+)
+def test_a_delete_that_asks_who_you_are_goes_only_once_that_is_answered(identity, toasts):
+    first = {"fail": 403, "error": "reauth_required", "reauth_required": True}
+    yes = identity == "yes"
+
+    out = _run(
+        "remove",
+        question=_question(),
+        identity=identity,
+        routes={"POST /api/media/7/delete": [first, {"ok": True}], **(_THEN_GONE if yes else {})},
+    )
+
+    assert len(out["posts"]) == (2 if yes else 1)  # the one refused, and the one after the yes
+    assert len(out["rows"]) == (0 if yes else 1)
+    assert out["toasts"] == toasts and out["busy"] == 0
+
+
 def test_a_title_marked_keep_since_it_was_asked_about_is_asked_about_again():
     kept = {"fail": 409, "error": "kept", "message": "Kept."}
 
@@ -329,6 +353,51 @@ def test_keeping_a_show_keeps_the_seasons_with_no_keep_of_their_own():
         ["/api/show/rk/remove", {"read": {"show": made, "seasons": {"s1": made, "s2": own}}}],
         ["/api/media/s1/unprotect", {"read": made}],
     ]
+
+
+def _keep_show(**routes: Any) -> Any:
+    show = _title("s1", "Fable Street", seasons=2, show_rating_key="rk", media_ids=["s1", "s2"])
+    seasons = {"seasons": [{"id": "s1", "keep": None}], "show_kept": None}
+    routes = {"GET /api/show/rk/seasons": seasons, **routes}
+    return _run("keep", heavy={"all": _heavy(show)}, routes=routes)
+
+
+@pytest.mark.parametrize(
+    "no", [{"fail": 500}, {"fail": 429, "message": "Too many."}, {"silent": True}]
+)
+def test_a_keep_of_a_show_that_did_not_happen_is_not_told_as_kept(no):
+    out = _keep_show(**{"POST /api/show/rk/keep": no})
+
+    assert out["said"] == [] and len(out["errors"]) == 1
+
+
+def test_a_kept_show_whose_seasons_cannot_be_read_again_is_kept_without_an_undo():
+    was = {"seasons": [{"id": "s1", "keep": None}], "show_kept": None}
+
+    out = _keep_show(**{"GET /api/show/rk/seasons": [was, {"fail": 500}]})
+
+    assert out["said"] == out["after"] == ["Fable Street stays for 30 days"]
+    assert out["errors"] == [] and len(out["posts"]) == 1
+
+
+def test_an_undo_that_stops_half_way_is_not_told_as_done():
+    out = _keep_show(**{"POST /api/media/s1/unprotect": {"fail": 429, "message": "Too many."}})
+
+    assert out["after"] == ["Fable Street stays for 30 days"]
+    assert out["errors"] == ["Too many."]
+
+
+@pytest.mark.parametrize("whole", [False, True])
+def test_a_keep_of_what_is_already_being_deleted_says_that_it_may_be_gone(whole):
+    late = {"keep": {"action": "snoozed"}, "deletion_running": True, "message": "Too late."}
+
+    out = (
+        _keep_show(**{"POST /api/show/rk/keep": late})
+        if whole
+        else _run("keep", routes={"POST /api/media/7/keep": late})
+    )
+
+    assert out["said"] == ["Too late."] and len(out["posts"]) == 1
 
 
 # ── Every title that can go ──

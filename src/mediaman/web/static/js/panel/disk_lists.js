@@ -622,17 +622,23 @@
     return MM.reauth.run(function () { return MM.api.post(url, body); }, { what: what });
   }
 
+  // Kept too late: its files may be gone already, and the server says so.
+  function tooLate(data) { return data && data.deletion_running && data.message; }
+
   /* A show listed as one is kept whole: the seasons that have a keep of their own keep it. Resolves
-     with what takes the keep off again, or nothing where what it wrote can't be read. */
+     as sendKeep does, with no undo where what it wrote can't be read. */
   function keepWhole(item, duration) {
     var rk = encodeURIComponent(item.show_rating_key);
+    var ids;
     return seasonsRead(rk).then(function (was) {
-      var ids = Object.keys(was.seasons).filter(function (id) { return !was.seasons[id]; });
-      return confirmed('/api/show/' + rk + '/keep', { duration: duration, season_ids: ids }, 'shorten this keep')
-        .then(function () { return seasonsRead(rk); })
-        .then(function (made) { return function () { return unkeepWhole(rk, ids, made); }; }, function (err) {
-          if (err && err.error === 'reauth_cancelled') throw err;
-        });
+      ids = Object.keys(was.seasons).filter(function (id) { return !was.seasons[id]; });
+      return confirmed('/api/show/' + rk + '/keep', { duration: duration, season_ids: ids }, 'shorten this keep');
+    }).then(function (data) {
+      if (tooLate(data)) return { late: data.message };
+      // The show is kept by now: only the reading for its Undo may fail unsaid.
+      return seasonsRead(rk).then(function (made) {
+        return { undo: function () { return unkeepWhole(rk, ids, made); } };
+      }, function () { return {}; });
     });
   }
 
@@ -646,16 +652,15 @@
     }, confirmed('/api/show/' + rk + '/remove', { read: made }, what));
   }
 
-  /* Keeps *item* and resolves with what takes the keep off again, or nothing where that is not known. */
+  /* Keeps *item* and resolves {undo, late}: what takes the keep off again, where that is known, and
+     what to say where it may have come too late. */
   function sendKeep(item, duration) {
     if (item.seasons) return keepWhole(item, duration);
     var id = encodeURIComponent(item.media_item_id);
     return MM.api.postForm('/api/media/' + id + '/keep', { duration: duration, read_action: 'none' }).then(function (data) {
+      if (tooLate(data)) return { late: data.message };
       var made = data && data.keep;
-      return made && function () {
-        return MM.reauth.run(function () { return MM.api.post('/api/media/' + id + '/unprotect', { read: made }); },
-          { what: 'stop keeping this' });
-      };
+      return { undo: made && function () { return confirmed('/api/media/' + id + '/unprotect', { read: made }, 'stop keeping this'); } };
     });
   }
 
@@ -666,14 +671,15 @@
     draw();
     var name = item.title;
     var span = duration === 'forever' ? 'for good' : 'for ' + duration;
-    sendKeep(item, duration).then(function (undo) {
-      MM.parts.say(name + ' stays ' + span, undo ? { undo: function () { unkeep(name, undo); } } : {});
+    sendKeep(item, duration).then(function (kept) {
+      if (kept.late) MM.parts.say(kept.late);
+      else MM.parts.say(name + ' stays ' + span, kept.undo ? { undo: function () { unkeep(name, kept.undo); } } : {});
       // A kept title leaves what can go, and stays in its kind's list, marked kept.
       var li = at === 'reclaimable' && sectionOf(at).querySelector('li[data-id="' + id + '"]');
-      if (!li) return kept();
+      if (!li) return leave();
       li.classList.add('is-going');
-      setTimeout(kept, FADE_MS);
-      function kept() {
+      setTimeout(leave, FADE_MS);
+      function leave() {
         delete keeping[id];
         if (got.reclaimable) {
           got.reclaimable.disks.forEach(function (d) {
