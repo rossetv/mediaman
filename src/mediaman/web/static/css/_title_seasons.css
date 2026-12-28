@@ -184,6 +184,11 @@
   .sa-foot { padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px)); }
 }
 @media (max-height: 500px) { .sa-bar { top: 0; } }
+/* The season's button and two presses fit beside Close. */
+@media (max-width: 359.98px) {
+  .sh { column-gap: 4px; }
+  .sa-pick { gap: 5px; padding: 0 8px 0 10px; font-size: calc(15rem / 17); }
+}
 /* Stuck, it takes the empty band beside Close, which is left to take its own presses. */
 @media (max-width: 699.98px), (max-height: 500px) {
   .sa-bar.is-stuck { padding-top: calc(4px + env(safe-area-inset-top, 0px)); padding-right: 68px; }
