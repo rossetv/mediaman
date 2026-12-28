@@ -56,6 +56,8 @@ def test_ai_picks_go_on_into_older_batches_each_title_once(
         browser, watch_state.url, viewport="1280", token=watch_state.token("amy"), reduced=True
     )
     page = context.new_page()
+    asked: list[str] = []
+    page.on("request", lambda request: asked.append(request.url))
     try:
         page.goto(f"{watch_state.url}{_PICKS}")
         page.wait_for_selector("#watch-next-grid .watch-card")
@@ -67,7 +69,8 @@ def test_ai_picks_go_on_into_older_batches_each_title_once(
             # Times out if no more ever come.
             page.wait_for_function(_COUNT, arg=len(titles))
             titles = page.evaluate(_TITLES)
-        assert len(titles) > len(first)
+        # An older batch was asked for by itself: the newest alone holds none of these.
+        assert any("/api/watch/recommended?batch=" in url for url in asked)
         assert titles[: len(first)] == first
         assert len(titles) == len(set(titles))
     finally:
