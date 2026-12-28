@@ -376,7 +376,11 @@ def api_set_user_asking(
                     event="user.asking",
                     actor=admin,
                     ip=get_client_ip(request),
-                    detail={"target_id": user_id, "allowed": body.allowed},
+                    detail={
+                        "target_id": user_id,
+                        "target_username": find_username_by_user_id(conn, user_id),
+                        "allowed": body.allowed,
+                    },
                 )
     except sqlite3.Error:
         logger.exception(
