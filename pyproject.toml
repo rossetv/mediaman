@@ -54,7 +54,7 @@ dependencies = [
     # A floor, not a pin: zone rules change every year.
     "tzdata>=2026.6",
     # The Claude (MCP) connection.
-    "mcp~=2.4.0",
+    "mcp~=2.4.1",
     # Passkeys (WebAuthn).
     "webauthn~=3.1",
 ]
