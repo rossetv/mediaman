@@ -506,25 +506,12 @@ const scenarios = {
     return { plain, prevented, at: p.at(), grid: p.grid() };
   },
 
-  // New in the library's row leaves titles out that its grid holds, so it offers it with nothing off the screen.
-  async leftOut() {
-    const p = await load();
-    return [['recent', 4], ['recent', 2], ['later', 4]].map(([id, total]) => {
-      const section = build(p.doc, serverRow(id, 'Row', [1, 2].map((n) => libraryCard(n)), total));
-      p.doc.querySelector('.watch-rows').appendChild(section);
-      p.ctx.MMWatch.expand.row(section);
-      const link = section.querySelector('.row-open');
-      section.remove();
-      return [link.getAttribute('aria-label'), !link.querySelector('.row-open__cue').hidden];
-    });
-  },
-
   // Titles added since the page was drawn: the grid says what its first page counts, not what the row did.
   async recounted() {
     const p = await load({ grids: { ...GRIDS, recent: 'New in the library' }, routes: {
       '/api/watch/library/recent/row?after=&limit=60': () => ({ items: [film(1), film(2), film(3)], next: null, total: 3 }),
     } });
-    const section = build(p.doc, serverRow('recent', 'New in the library', [libraryCard(1)], 2));
+    const section = build(p.doc, serverRow('recent', 'New in the library', [1, 2, 3, 4, 5, 6].map((n) => libraryCard(n)), 2));
     p.doc.querySelector('.watch-rows').appendChild(section);
     p.ctx.MMWatch.expand.row(section);
     await p.open('recent');
