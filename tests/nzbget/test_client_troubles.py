@@ -14,16 +14,15 @@ from tests.nzbget.usenet import Post, larger, nzb, packed, video, with_repair_fi
 pytestmark = pytest.mark.nzbget
 
 
-def _under_way(
-    rig: Rig, tmdb_id: int, title: str, *, slow: float = 1.0, copies: int = 1
-) -> tuple[list[str], bytes]:
-    """A film whose first copy is downloading; the names of its copies, and the film."""
+def _under_way(rig: Rig, tmdb_id: int, title: str, *, copies: int = 1) -> tuple[list[str], bytes]:
+    """A film whose first copy is downloading, slowly enough to be seen at it until _hurry; the
+    names of its copies, and the film."""
     ids = rig.usenet.film(tmdb_id, title, 2010, 90)
     film = larger(video(90, "salmon"), 1_000_000)
     names = []
     for tag in ("1080p.BluRay", "720p.WEB-DL")[:copies]:
         name = f"{title.replace(' ', '.')}.2010.{tag}.x264-MADEUP"
-        rig.usenet.post(Post(name, ids, {f"{name}.7z": packed({f"{name}.mkv": film})}, slow=slow))
+        rig.usenet.post(Post(name, ids, {f"{name}.7z": packed({f"{name}.mkv": film})}, slow=1.0))
         names.append(name)
     rig.get_film(tmdb_id, title)
     rig.shows(title, "downloading")
@@ -151,8 +150,9 @@ def _low_disk_lines(rig: Rig) -> int:
 
 def test_a_release_nzbget_has_had_before_downloads_all_the_same(rig: Rig):
     assert "yes" in [o["Value"] for o in rig.nzbget.call("config") if o["Name"] == "DupeCheck"]
-    [name], film = _under_way(rig, 145, "Tin Orchid", slow=0.2)
+    [name], film = _under_way(rig, 145, "Tin Orchid")
     rig.ok(rig.press("Tin Orchid", "stop"))
+    _hurry(rig)
     rig.nothing_left(name)
     rig.nzbget.call(
         "append", f"{name}.nzb", _nzb_of(rig, name), "", 0, False, False, "", 0, "SCORE", []
@@ -208,7 +208,8 @@ def test_good_files_are_imported_though_a_script_of_nzbgets_failed(rig: Rig):
     (script / "main.sh").chmod(0o755)
     rig.nzbget.configure(ScriptDir="/config/scripts", Extensions="Broken")
     try:
-        [name], film = _under_way(rig, 148, "Birch Trumpet", slow=0.2)
+        [name], film = _under_way(rig, 148, "Birch Trumpet")
+        _hurry(rig)
         wait_until("NZBGet to be done", lambda: rig.nzbget.history(name))
         print("script:", (rig.nzbget.history(name) or {}).get("Status"))
         _arrives(rig, "Birch Trumpet", name, film)

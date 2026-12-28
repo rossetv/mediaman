@@ -585,7 +585,7 @@ def test_a_viewer_leaving_with_a_style_changed_has_their_own_portrait_rewritten(
     try:
         page.goto(f"{watch_state.url}/profile/taste")
         dialog = page.locator(_DIALOG)
-        dialog.get_by_role("button", name="Refresh taste").click(timeout=8000)
+        dialog.get_by_role("button", name="Refresh taste").click()
         dialog.get_by_role("radio", name="More").click()
         expect(dialog.locator("#ck-title")).to_have_text("Gentle period comedy", timeout=3000)
         page.keyboard.press("Escape")
@@ -614,7 +614,7 @@ def test_with_ai_off_leaving_with_a_style_changed_promises_and_asks_no_rewrite(
     try:
         page.goto(f"{watch_state.url}/profile/taste")
         dialog = page.locator(_DIALOG)
-        dialog.get_by_role("button", name="Refresh taste").click(timeout=8000)
+        dialog.get_by_role("button", name="Refresh taste").click()
         dialog.get_by_role("radio", name="More").click()
         expect(dialog.locator("#ck-title")).to_have_text("Gentle period comedy", timeout=3000)
         _to(page, "That’s you, for now.")
@@ -1177,7 +1177,7 @@ def test_answers_that_make_no_picks_now_say_so_and_until_when(
     try:
         page.goto(f"{watch_state.url}/profile/taste")
         dialog = page.locator(_DIALOG)
-        dialog.get_by_role("button", name="Start").click(timeout=8000)
+        dialog.get_by_role("button", name="Start").click()
         dialog.get_by_role("group", name="What you put on").get_by_role(
             "button", name="Comedy"
         ).click()
@@ -1363,9 +1363,9 @@ def test_answered_from_the_invitation_the_focus_goes_to_watch_next(
     page.route("**/api/account/taste/answers", lambda route: route.fulfill(json=answered))
     try:
         _watch(page, watch_state)
-        page.locator(".rec-ci [data-taste-checkin]").click(timeout=8000)
+        page.locator(".rec-ci [data-taste-checkin]").click()
         dialog = page.locator(_DIALOG)
-        dialog.get_by_role("button", name="Start").click(timeout=8000)
+        dialog.get_by_role("button", name="Start").click()
         dialog.get_by_role("group", name="What you put on").get_by_role(
             "button", name="Comedy"
         ).click()
@@ -1432,7 +1432,7 @@ def test_closed_from_the_moved_strip_the_focus_goes_to_watch_next_s_what_you_lik
     page = context(browser, watch_state, "1440").new_page()
     try:
         _watch(page, watch_state)
-        page.locator("#watch-next [data-taste-checkin]").click(timeout=8000)
+        page.locator("#watch-next [data-taste-checkin]").click()
         expect(page.locator(_DIALOG)).to_have_attribute("open", "", timeout=8000)
         page.keyboard.press("Escape")
         expect(page.locator(_DIALOG)).to_have_count(0)

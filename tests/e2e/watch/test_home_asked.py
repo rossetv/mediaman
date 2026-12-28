@@ -68,7 +68,7 @@ def test_a_press_on_a_card_opens_its_title(
         assert box
         poster.click(position={"x": box["width"] - 24, "y": box["height"] - 24})
 
-        page.locator(".ttl", has_text=title).wait_for(timeout=8000)
+        page.locator(".ttl", has_text=title).wait_for()
         assert "/watch/play/" not in page.url
         assert not page.locator(".dlp.is-open").count()
     finally:
