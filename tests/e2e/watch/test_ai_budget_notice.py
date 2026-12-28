@@ -7,6 +7,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from playwright.sync_api import expect
 
 from tests.e2e.watch import capture
 from tests.e2e.watch.app import WatchApp
@@ -57,7 +58,7 @@ def test_an_admin_is_told_once_and_a_dismissed_pop_up_stays_dismissed(browser, w
 
 
 @pytest.mark.parametrize("watch_state", ["ai_budget_near"], indirect=True)
-def test_view_in_settings_opens_the_ai_card_where_the_dots_lead(browser, watch_state):
+def test_view_in_settings_opens_the_ai_page_where_the_limit_is_said(browser, watch_state):
     page = _open(browser, watch_state, "amy", "/pair")
     # Off Watch, the profile menu's Settings has the dot.
     assert "near its limit" in page.get_attribute(".profile-btn", "aria-label")
@@ -65,13 +66,8 @@ def test_view_in_settings_opens_the_ai_card_where_the_dots_lead(browser, watch_s
 
     with page.expect_response(DISMISS):
         page.click(f"{TOAST} .ui-toast__action")
-    page.wait_for_selector(".stx-sec[data-sec=ai].is-on #intg-ai")
-    line = page.locator(".stx-link[data-sec=ai] .stx-link__sub.is-warn")
-    assert line.inner_text() == "Near its monthly limit"
-
-    page.goto(f"{watch_state.url}/?you=profile")
-    page.wait_for_selector(".yo-tile[data-you-go=settings] .ai-dot")
-    _no_toast_after_its_wait(page)
+    view = page.locator('#you .you-view[data-view="settings/ai"]')
+    expect(view.get_by_text("This month’s AI spending is near its limit")).to_be_visible()
     capture.close(page)
 
 

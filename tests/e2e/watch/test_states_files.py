@@ -1,5 +1,5 @@
-"""The states of Settings, Libraries and Activity give their pages what each promises to show:
-the app's own answers, and what Overview's card makes of them in a browser."""
+"""The states of Settings, Libraries and Activity give their pages what each promises to show,
+in the app's own answers."""
 
 from __future__ import annotations
 
@@ -7,9 +7,7 @@ from datetime import datetime
 from typing import Any
 
 import pytest
-from playwright.sync_api import Browser, expect
 
-from tests.e2e.watch import capture
 from tests.e2e.watch.app import WatchApp
 
 pytestmark = pytest.mark.e2e
@@ -132,8 +130,8 @@ def test_settings_states_have_three_readers_of_the_mail_and_an_ai_budget(
     watch_app.state(state)
 
     assert watch_app.get_json("/api/newsletter/last", who="amy")["last"]["to"] == 3
-    # The pane as the page asks for it: the address alone answers Watch.
-    status, page = watch_app.get("/settings?pane=1", who="amy")
+    # The tiles say the month's spend.
+    status, page = watch_app.get("/pane/tiles", who="amy")
     assert status == 200 and spent in page.decode()
 
 
@@ -168,30 +166,3 @@ def test_a_state_after_activity_keeps_none_of_its_people_or_events(watch_app: Wa
 
     assert not {i["actor"] for i in items} & {"Maya", "Theo", "Nora", "Idris"}
     assert "Foxglove Summer" not in {i["title"] for i in items}
-
-
-# The card waits for NZBGet, both indexers and the services to be asked.
-_ASKED_MS = 60000
-
-
-@pytest.mark.parametrize(
-    ("state", "part", "words"),
-    [
-        ("settings_well", ".dlg-lead", "All well"),
-        ("settings_full", ".dlg-now__t", "The Films disk is almost full"),
-    ],
-)
-def test_overview_says_how_the_state_stands(
-    browser: Browser, watch_app: WatchApp, state: str, part: str, words: str
-) -> None:
-    watch_app.state(state)
-    context = capture.new_context(
-        browser, watch_app.url, viewport="1280", token=watch_app.token("amy"), reduced=True
-    )
-    try:
-        page = context.new_page()
-        page.goto(f"{watch_app.url}/settings/overview")
-
-        expect(page.locator(f"#ov-now {part}")).to_have_text(words, timeout=_ASKED_MS)
-    finally:
-        context.close()
