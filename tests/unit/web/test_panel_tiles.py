@@ -1,0 +1,156 @@
+"""The tiles pane: what each role's tiles hold, all of it from what mediaman already has."""
+
+from __future__ import annotations
+
+import re
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+from mediaman.app import create_app
+from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.auth.session_store import create_session
+from mediaman.platform.db import set_connection
+from mediaman.shared.audit import security_event
+from mediaman.web.cookies import HOST_SESSION_COOKIE
+from tests.helpers.factories import insert_media_item, insert_settings
+
+
+@pytest.fixture
+def home(conn, monkeypatch, secret_key):
+    """amy, an admin, and bob, a viewer, each with a TV and one thing done."""
+    monkeypatch.setenv("MEDIAMAN_FINGERPRINT_MODE", "off")
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    set_connection(conn)
+    app = create_app()
+    app.state.config = SimpleNamespace(secret_key=secret_key)
+    for name, role in (("amy", "admin"), ("bob", "viewer")):
+        create_user(conn, name, "Correct-Horse-9-battery", enforce_policy=False, role=role)
+        (user_id,) = conn.execute(
+            "SELECT id FROM admin_users WHERE username = ?", (name,)
+        ).fetchone()
+        conn.execute(
+            "INSERT INTO tvs (owner_id, kind, name, token_hash, created_at, last_seen_at)"
+            " VALUES (?, 'page', ?, ?, '2026-12-01T12:00:00+00:00', '2026-12-01T12:00:00+00:00')",
+            (user_id, f"{name}'s TV", f"tv-{name}"),
+        )
+        security_event(conn, event="passkey.added", actor=name, ip="192.0.2.1")
+    conn.commit()
+
+    def pane(who: str) -> str:
+        client = TestClient(app)
+        client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, who))
+        got = client.get("/pane/tiles")
+        assert got.status_code == 200
+        return got.text
+
+    return pane
+
+
+def _tiles(html: str) -> list[str]:
+    return re.findall(r'data-tile="(\w+)"', html)
+
+
+def _line(html: str, tile: str) -> str:
+    found = re.search(rf'data-tile="{tile}".*?<span class="bd-line">(.*?)</span>', html, re.S)
+    assert found
+    return found[1]
+
+
+def test_an_admin_has_ten_tiles_and_a_viewer_four_of_their_own(home) -> None:
+    admin, viewer = home("amy"), home("bob")
+    assert _tiles(admin) == [
+        "disk",
+        "downloads",
+        "libraries",
+        "people",
+        "activity",
+        "ai",
+        "email",
+        "tvs",
+        "connections",
+        "profile",
+    ]
+    assert _tiles(viewer) == ["downloads", "activity", "tvs", "profile"]
+    assert 'data-title="Settings"' in admin and 'data-title="You"' in viewer
+    # What a viewer is sent says nothing of anybody else.
+    assert "amy" not in viewer
+    assert "amy" in admin and "bob" in admin
+    assert _line(viewer, "tvs") == "1 paired" and _line(admin, "tvs") == "2 paired"
+    assert "data-setup" not in viewer
+    assert "amy, admin" in admin and "bob, viewer" in viewer
+
+
+def test_what_is_not_set_up_is_said_in_the_tile_s_own_words(home) -> None:
+    html = home("amy")
+    assert _line(html, "ai") == "No key yet"
+    assert _line(html, "email") == "Not set up"
+    assert _line(html, "connections") == "Plex isn’t set up"
+    assert "Nothing in them yet" in html
+
+
+def test_email_says_when_the_next_one_goes_or_that_nobody_gets_it(home, conn) -> None:
+    insert_settings(
+        conn,
+        mail_provider="smtp",
+        smtp_host="mail.example.com",
+        smtp_from_address="mediaman@example.com",
+        base_url="http://mediaman.example.com",
+        scan_day="mon",
+        scan_time="09:00",
+    )
+    assert _line(home("amy"), "email") == "Turned off for everyone"
+    conn.execute("UPDATE admin_users SET email = 'amy@example.com' WHERE username = 'amy'")
+    conn.commit()
+    assert re.fullmatch(r"Mon \d{1,2}\xa0\w{3}, 09:00", _line(home("amy"), "email"))
+
+
+def test_plex_that_has_been_silent_is_said_without_being_asked(home, conn) -> None:
+    insert_settings(conn, plex_url="http://plex.example.com:32400")
+    assert _line(home("amy"), "connections") == "Everything answers"
+    conn.execute(
+        "INSERT INTO engine_meta (key, value) VALUES ('silent_since',"
+        ' \'{"plex": "2026-12-01T12:00:00+00:00"}\')'
+    )
+    conn.commit()
+    html = home("amy")
+    assert _line(html, "connections") == "Plex isn’t answering"
+    assert "data-plex-silent" in html
+
+
+def test_activity_names_who_did_what_and_puts_those_who_did_one_thing_together(home) -> None:
+    html = home("amy")
+    assert re.search(r"<b>amy and bob</b><small>Passkey added</small>", html)
+    assert re.search(r"<b>bob</b><small>Passkey added</small>", home("bob"))
+
+
+def test_the_setup_count_drops_as_steps_are_turned_away(home, conn) -> None:
+    def left() -> int:
+        return int(re.search(r'data-setup="(\d+)"', home("amy"))[1])
+
+    before = left()
+    insert_settings(conn, overview_hidden='["email", "address", "delete"]')
+    assert before - left() == 3
+
+
+def test_the_posters_are_of_the_latest_titles_one_to_a_show(home, conn) -> None:
+    for n, show in enumerate(
+        ("Copper Moon", "Copper Moon", "Paper Harbour", "Winter Atlas", "Old")
+    ):
+        insert_media_item(
+            conn,
+            id=f"m{n}",
+            title=f"{show} {n}",
+            show_title=show,
+            show_rating_key=f"show-{show[:3]}",
+            plex_rating_key=f"k{n}",
+            added_at=f"2026-12-{20 - n:02d}T00:00:00+00:00",
+        )
+    conn.commit()
+    html = home("amy")
+    assert re.findall(r'data-v="poster-([\w-]+)"', html) == [
+        "copper-moon",
+        "paper-harbour",
+        "winter-atlas",
+    ]
