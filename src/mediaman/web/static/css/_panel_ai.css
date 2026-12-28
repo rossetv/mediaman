@@ -1,0 +1,36 @@
+/* AI: this week's picks beside what they cost, then the settings; the rest behind More. */
+/* The old Settings page's rules hide a body until it slides in; this one is there with its view. */
+#you .setg-pg > .stx__body { opacity: 1; visibility: inherit; transform: none; transition: none; }
+#you .ai-now { display: grid; grid-template-columns: minmax(0, 1fr) 190px; gap: 44px; margin-bottom: 30px; }
+#you .ai-now p { margin: 0; color: var(--soft); font-size: calc(14rem / 17); line-height: 1.4; }
+#you .ai-now .ai-k { margin-bottom: 14px; font: 600 calc(17rem / 17)/1.3 var(--font-display); letter-spacing: -.01em; color: var(--t1); }
+#you .ai-three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; transition: opacity var(--dur) var(--ease-out); }
+#you .ai-three.is-off { opacity: .35; }
+#you .ai-three b { display: block; margin-top: 12px; font-size: calc(14rem / 17); font-weight: 600; line-height: 1.3; }
+#you .ai-three small { display: block; margin-top: 3px; font-size: calc(13rem / 17); line-height: 1.35; color: var(--soft); text-wrap: pretty; }
+#you .ai-three .ai-none { grid-column: 1 / -1; }
+#you .ai-spend b { display: block; font: 600 calc(46rem / 17)/1.05 var(--font-display); letter-spacing: -.035em; font-variant-numeric: tabular-nums; }
+#you .ai-spend p { font-size: calc(15rem / 17); }
+#you .ai-spend .gl-bar { height: 8px; margin: 18px 0 12px; }
+#you .ai-spend .ai-calls { font-size: calc(13rem / 17); }
+
+#you .setg-pg .ai-reset { margin: -6px 0 -6px 6px; font-size: calc(13rem / 17); }
+#you .ai-model, #you .ai-key { display: flex; gap: 8px; }
+#you #pai-prov .ico, #you #pai-key .ico { font-size: calc(11rem / 17); opacity: .7; }
+#you .setg-pg .gl-unit { display: flex; align-items: center; gap: 10px; }
+#you .setg-pg .aio-unit { min-width: 52px; font-size: calc(14rem / 17); color: var(--soft); }
+#you .setg-pg .aio-row .aio-words { max-width: none; }
+#you .setg-pg #pai-wrong:not(:empty) + .ai-now { margin-top: 0; }
+
+html.has-you .ai-gets { margin: 6px 0 0; padding: 0; list-style: none; font-size: calc(15rem / 17); line-height: 1.4; }
+html.has-you .ai-gets li { padding: 10px 0; border-top: 1px solid var(--line); }
+html.has-you .ai-gets li:first-child { border: 0; }
+html.has-you .gl-sheet .ai-gets-head { margin-top: 16px; color: var(--t1); font-weight: 600; }
+
+@media (max-width: 699.98px) {
+  #you .ai-now { grid-template-columns: minmax(0, 1fr); gap: 26px; }
+  #you .ai-three { gap: 12px; }
+  #you .setg-pg .setg-row.ai-model-row { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 10px; padding: 14px 0 16px; }
+  #you .setg-pg .setg-row.ai-model-row > * { flex: none; width: 100%; max-width: none; }
+  #you .setg-pg .ai-model > select.inp { flex: 0 1 auto; min-width: 0; }
+}
