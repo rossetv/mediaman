@@ -7,7 +7,9 @@
 {% set mail_name = {"ses": "Amazon SES", "smtp": "SMTP"}.get(settings.get("mail_provider"), "Mailgun") %}
 {# Read as Cleanup's own switch reads it. #}
 {% set evicting = (settings.get("eviction_mode") or "")|string|trim|trim('"')|lower == "on" %}
-{% set cleanup_line = "Keeps " ~ settings.get("keep_free_gb", 20) ~ " GB free on each disk" if evicting else "Automatic eviction is off" %}
+{# Nothing is kept free before setup is finished, or with no library in a folder. #}
+{% set keeping = not setup_waiting and storage_shape == "libraries" %}
+{% set cleanup_line = "Automatic eviction is off" if not evicting else "Keeps " ~ settings.get("keep_free_gb", 20) ~ " GB free on each disk" if keeping else "Evict only when a disk needs room" %}
 {% set yours = [
   ("libraries", "Libraries", "Folders, quality, sync", "i-folder-tree", "blue"),
   ("cleanup", "Cleanup", cleanup_line, "i-trash-can", "red"),

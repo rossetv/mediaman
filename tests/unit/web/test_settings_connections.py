@@ -195,11 +195,21 @@ def test_email_is_named_after_the_service_in_use(pane, conn, provider, name) -> 
     assert f'<span data-used-name="email">{name}</span>' in html
 
 
+_FINISHED = {"setup_finished": "true"}
+_IN_A_FOLDER = {"plex_libraries": '["1"]', "disk_thresholds": '{"1": {"path": "/media/films"}}'}
+_PLAIN = "Evict only when a disk needs room"
+
+
 @pytest.mark.parametrize(
     ("stored", "line"),
     [
-        ({"eviction_mode": "on", "keep_free_gb": "100"}, "Keeps 100 GB free on each disk"),
-        ({"eviction_mode": "on"}, "Keeps 20 GB free on each disk"),
+        (
+            {"eviction_mode": "on", "keep_free_gb": "100", **_FINISHED, **_IN_A_FOLDER},
+            "Keeps 100 GB free on each disk",
+        ),
+        ({"eviction_mode": "on", **_FINISHED, **_IN_A_FOLDER}, "Keeps 20 GB free on each disk"),
+        ({"eviction_mode": "on", **_IN_A_FOLDER}, _PLAIN),
+        ({"eviction_mode": "on", **_FINISHED}, _PLAIN),
         ({"eviction_mode": "off", "keep_free_gb": "100"}, "Automatic eviction is off"),
     ],
 )
