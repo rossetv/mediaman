@@ -38,6 +38,7 @@
   var ticks = {}; // by id: {on}, of a change not answered yet
   var paths = {}; // by id: {path}, likewise
   var blocks = [];
+  var chain = Promise.resolve(); // the changes go one after another
 
   MM.save.keys('places', ['plex_libraries', 'disk_thresholds']);
 
@@ -52,15 +53,24 @@
 
   function folderOf(id) { return paths[id] ? paths[id].path : savedPath(id); }
 
-  function lookedAfter() {
+  // The saved libraries with *changes*, as ticks, made.
+  function libraryIds(changes) {
     var ids = (saved.plex_libraries || []).map(String);
-    Object.keys(ticks).forEach(function (id) {
+    Object.keys(changes).forEach(function (id) {
       var at = ids.indexOf(id);
-      if (ticks[id].on && at === -1) ids.push(id);
-      else if (!ticks[id].on && at !== -1) ids.splice(at, 1);
+      if (changes[id].on && at === -1) ids.push(id);
+      else if (!changes[id].on && at !== -1) ids.splice(at, 1);
     });
     return ids;
   }
+
+  function only(id, entry) {
+    var out = {};
+    out[id] = entry;
+    return out;
+  }
+
+  function lookedAfter() { return libraryIds(ticks); }
 
   function selected(id) { return lookedAfter().indexOf(String(id)) !== -1; }
 
@@ -107,34 +117,38 @@
     });
   }
 
-  // A change stays on show until it is answered, and until then goes with the next one.
+  // A change stays on show until it is answered. The next one waits for that and is worked out
+  // from the settings as they then are, so that each question names all that its save changes.
   function send(map, id, entry, values, o) {
     map[id] = entry;
+    function put() { return MM.save.put(values(), { control: o.control, said: o.said }); }
     function done(result) {
-      return read().then(function () {
+      function settled() {
         if (map[id] === entry) delete map[id];
         sync();
         return result;
-      });
+      }
+      return read().then(settled, settled);
     }
-    return MM.save.put(values(), { control: o.control, said: o.said }).then(done);
+    // Where the settings cannot be read, put() says so.
+    var sent = chain.then(read).then(put, put).then(done);
+    chain = sent;
+    return sent;
   }
 
   function look(id, on, o) {
     id = String(id);
     o = Object.assign({ said: title(id) + (on ? ' is looked after' : ' is left alone') }, o);
-    return send(ticks, id, { on: on }, function () { return { plex_libraries: lookedAfter() }; }, o);
+    var tick = { on: on };
+    return send(ticks, id, tick, function () { return { plex_libraries: libraryIds(only(id, tick)) }; }, o);
   }
 
   // A cleared folder is sent blank, not left out: the server keeps the entry of a library not sent.
   function setFolder(id, path, o) {
     id = String(id);
     o = Object.assign({ said: 'Folder saved' }, o);
-    return send(paths, id, { path: path.trim() }, function () {
-      var out = {};
-      Object.keys(paths).forEach(function (key) { out[key] = { path: paths[key].path }; });
-      return { disk_thresholds: out };
-    }, o);
+    var entry = { path: path.trim() };
+    return send(paths, id, entry, function () { return { disk_thresholds: only(id, entry) }; }, o);
   }
 
   /* ── What a folder is ── */
@@ -385,7 +399,8 @@
   D.addEventListener('mm:saved', function (e) {
     var keys = e.detail.keys;
     if (listed && (keys.indexOf('plex_url') !== -1 || keys.indexOf('plex_token') !== -1)) load({ fresh: true });
-    else if (keys.indexOf('plex_libraries') !== -1 || keys.indexOf('disk_thresholds') !== -1) read().then(sync);
+    // Any save may have read what another admin changed.
+    else read().then(sync, sync);
   });
 
   MM.panel = MM.panel || {};

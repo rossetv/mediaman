@@ -17,7 +17,7 @@ function page({ stored, plex, usage = USAGE, wouldGo = NOTHING, disks = [DISK] }
     routes: (method, url) => {
       if (url === '/api/plex/libraries') return plex || { libraries: clone(PLEX) };
       if (url.startsWith('/api/settings/disk-usage')) return usage;
-      if (url === '/api/dashboard/would-go') return wouldGo;
+      if (url === '/api/dashboard/would-go') return typeof wouldGo === 'function' ? wouldGo() : wouldGo;
       if (url === '/api/dashboard/stats') return { mode: 'on', storage: { disks, kinds: {} }, notices: [] };
       return null;
     },
@@ -99,6 +99,36 @@ const scenarios = {
     const before = [w.places.lookedAfter(), w.places.folderOf('2')];
     await w.advance(2000);
     return { before, puts: w.puts(), after: w.places.lookedAfter(), server: w.server };
+  },
+
+  // A second change made while what would go for the first is worked out; the first gets a No.
+  async noToTheFirst({ one, folders }) {
+    const answers = [{ hang: true, then: one }, NOTHING];
+    const w = page({ stored: { plex_libraries: [], disk_thresholds: {} }, wouldGo: () => answers.shift() });
+    await w.load();
+    const change = (id) => (folders ? w.places.setFolder(id, '/media/' + id) : w.places.look(id, true));
+    w.answerYes = false;
+    change('1');
+    await w.advance(1000);
+    change('2');
+    await w.advance(1000);
+    w.release();
+    await w.advance(2000);
+    return { asked: w.asked.length, puts: w.puts(), first: folders ? w.places.folderOf('1') : w.places.selected('1') };
+  },
+
+  // Another admin leaves library 3 alone; this one saves something else, then ticks library 2.
+  async anothers() {
+    const w = page({ stored: { plex_libraries: ['3'], disk_thresholds: {}, scan_day: 'mon', keep_free_gb: 20 } });
+    w.ctx.MM.save.keys('test', ['keep_free_gb']);
+    await w.load();
+    w.server.plex_libraries = [];
+    w.ctx.MM.save.put({ keep_free_gb: 30 });
+    await w.advance(1000);
+    const seen = w.places.selected('3');
+    w.places.look('2', true);
+    await w.advance(1000);
+    return { seen, stored: w.server.plex_libraries };
   },
 
   // Typed and not saved, while the block is drawn again.

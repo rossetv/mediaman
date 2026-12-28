@@ -174,5 +174,19 @@ def test_changes_made_close_together_lose_none() -> None:
     }
 
 
+def test_a_no_to_one_change_keeps_it_out_of_the_next() -> None:
+    ticks = _run("noToTheFirst", one=ONE)
+    assert ticks["asked"] == 1 and ticks["first"] is False
+    assert [put["plex_libraries"] for put in ticks["puts"]] == [["2"]]
+
+    folders = _run("noToTheFirst", one=ONE, folders=True)
+    assert folders["asked"] == 1 and folders["first"] == ""
+    assert folders["puts"] == [{"disk_thresholds": {"2": {"path": "/media/2"}}}]
+
+
+def test_a_library_another_admin_left_alone_is_not_switched_on_again() -> None:
+    assert _run("anothers") == {"seen": False, "stored": ["2"]}
+
+
 def test_what_is_typed_and_not_saved_outlives_a_redraw() -> None:
     assert _run("typing")["path"] == "/media/elsewhere"
