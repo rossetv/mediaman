@@ -21,7 +21,7 @@ To hold it back: each person gets 20 questions a day, everyone together 100 call
 
 Off until an admin turns it on. Then:
 
-- Google's Cast script runs inside mediaman with the signed-in person's powers. It loads only on Watch and Downloads, once someone opens Play on, never in Settings or at sign-in.
+- Google's Cast script runs inside mediaman with the signed-in person's powers. It loads only on the home page and a title's page, once someone opens Play on, never at sign-in.
 - Google sees that person's internet address and mediaman's.
 - The TV gets the film's title and a ticket for that one film, never a sign-in.
 

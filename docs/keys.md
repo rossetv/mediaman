@@ -15,7 +15,7 @@ echo "MEDIAMAN_SECRET_KEY=$(openssl rand -hex 32)" > .env
 
 Do this before the first start. Later, [change the key](#change-the-key) instead, or mediaman cannot read its own settings.
 
-If the log warns that `/data/secret.key` differs, and Settings shows your services, copy the key in use over it:
+If the log warns that `/data/secret.key` differs, and Settings → Connections shows your services, copy the key in use over it:
 
 ```bash
 docker compose exec -T mediaman sh -c '[ -n "$MEDIAMAN_SECRET_KEY" ] && echo "$MEDIAMAN_SECRET_KEY" > /data/secret.key && echo ok'
