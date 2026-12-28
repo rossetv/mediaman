@@ -131,11 +131,14 @@
       control.set(v);
     }
     who.page[key] = value;
-    drawn = ''; // what is drawn is no longer what was last read
+    drawn = 'changed'; // no longer what was last read, so the next read draws again
     MM.save.through({
       send: function () { return send(value); },
       back: function () { return send(!value); },
-      revert: function () { set(!value); },
+      revert: function () {
+        set(!value);
+        load(who.id); // the page may have been drawn again since, with other switches
+      },
       said: said,
       ask: function () { return stored().then(function (v) { return v === value; }); },
     });

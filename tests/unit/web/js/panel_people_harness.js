@@ -38,6 +38,7 @@ function page({ users = USERS, person = {}, answers = {}, stored = { keep_signed
     },
   });
   const ctx = w.ctx;
+  w.shown = shown;
   ctx.MM.api.patch = (url, body) => ctx.MM.api.post('PATCH ' + url, body);
   ctx.MM.api.delete = (url) => ctx.MM.api.post('DELETE ' + url, {});
   ctx.MM.dom.copyText = (text) => { w.copied = text; return Promise.resolve(); };
@@ -150,9 +151,15 @@ const scenarios = {
     };
   },
 
-  async toggle({ key, undo = false, answer }) {
+  async toggle({ key, undo = false, away = false, answer }) {
     const answers = answer ? { [answer.at]: answer.said } : {};
-    const w = page({ answers });
+    const users = clone(USERS);
+    const person = {};
+    const w = page({ answers, users, person });
+    // the server keeps what it is sent, as the next read of the person says
+    const [patch, send] = [w.ctx.MM.api.patch, w.ctx.MM.api.put];
+    w.ctx.MM.api.patch = (url, body) => patch(url, body).then((said) => { if (url.endsWith('/asking')) users[1].may_ask = body.allowed; return said; });
+    w.ctx.MM.api.put = (url, body) => send(url, body).then((said) => { if (url.endsWith('/weekly')) w.shown.weekly = body.on; return said; });
     await w.open('settings/users/2');
     let back = null;
     w.ctx.MM.parts.say = (text, o) => {
@@ -161,6 +168,10 @@ const scenarios = {
     };
     await w.press(w.button(key));
     const after = w.button(key).getAttribute('aria-checked');
+    if (away) {
+      await w.open('settings/users');
+      await w.open('settings/users/2');
+    }
     if (undo && back) { back(); await w.advance(1000); }
     return { writes: w.writes(), after, end: w.button(key).getAttribute('aria-checked'), said: w.said, errors: w.errors, asked: w.asked.length, reauths: w.reauths };
   },

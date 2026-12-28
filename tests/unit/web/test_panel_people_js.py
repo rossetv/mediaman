@@ -142,6 +142,12 @@ def test_a_switch_is_saved_at_once_and_undo_puts_it_back(key, verb, url, body) -
     assert (out["after"], out["end"], out["asked"]) == ("false", "true", 0)
 
 
+@pytest.mark.parametrize("key", ["asks", "weekly"])
+def test_undo_shows_on_a_page_drawn_again_since_the_switch(key) -> None:
+    out = _run("toggle", key=key, undo=True, away=True)
+    assert (out["after"], out["end"]) == ("false", "true")
+
+
 def test_a_refused_switch_goes_back_and_says_why() -> None:
     out = _run(
         "toggle",
