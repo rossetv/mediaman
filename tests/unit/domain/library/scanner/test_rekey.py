@@ -3297,16 +3297,20 @@ class TestWholeShowKeep:
 
         assert _scheduled(show_conn) == set()
 
-    def test_a_keep_that_ended_with_the_new_key_does_not_come_back_from_the_old_one(
-        self, show_conn, freezer
+    @pytest.mark.parametrize("ids", [{}, {"tvdb_id": 7}], ids=["no ids", "ids"])
+    @pytest.mark.parametrize("deleted", [True, False])
+    def test_a_keep_ended_on_the_new_key_stands_on_the_old_one_only_for_a_season_not_deleted(
+        self, show_conn, freezer, ids, deleted
     ):
-        ids = {"tvdb_id": 7}
         first, second = ({**_show_season("show", n), **ids} for n in (1, 2))
         others = [_show_season("other", n) for n in range(1, 6)]
         _sync(show_conn, seasons=[first, second, *others])
         _show_keep(show_conn, "show")
+        if deleted:
+            with show_conn:
+                log_audit(show_conn, first["plex_rating_key"], "deleted", "deleted", actor="admin")
         moved = {**_show_season("show", 2, prefix="new-"), **ids}
-        # The first season is deleted, the second comes back under a new key, and goes too.
+        # The first season goes, the second comes back under a new key, and goes too.
         for seasons in ([second], [second], [moved], [moved], [], []):
             freezer.tick(60)
             _sync(show_conn, seasons=[*seasons, *others])
@@ -3314,27 +3318,12 @@ class TestWholeShowKeep:
 
         with show_conn:
             end_show_keep(show_conn, "new-show", "admin")
-        assert _kept(show_conn) == {}
+        assert set(_kept(show_conn)) == (set() if deleted else {"show"})
 
         freezer.tick(60)
         again = {**_show_season("show", 1, prefix="newer-"), **ids}
         _sync(show_conn, seasons=[again, *others])
-        assert _kept(show_conn) == {}
-
-    def test_a_keep_on_an_old_key_still_waited_for_outlives_the_new_one(self, show_conn, freezer):
-        _sync(show_conn, seasons=_SHOW)
-        _show_keep(show_conn, "show")
-        for seasons in ([], []):
-            freezer.tick(60)
-            _sync(show_conn, seasons=seasons)
-        with show_conn:
-            show_conn.execute("UPDATE pruned_show_seasons SET tvdb_id = 7")
-        _show_keep(show_conn, "new-show")
-
-        with show_conn:
-            end_show_keep(show_conn, "new-show", "admin")
-
-        assert set(_kept(show_conn)) == {"show"}
+        assert ("newer-show" in _kept(show_conn)) is not deleted
 
     def test_a_keep_removed_from_the_new_key_does_not_return_to_it(self, show_conn, freezer):
         others = [_show_season("other", n) for n in range(1, 6)]

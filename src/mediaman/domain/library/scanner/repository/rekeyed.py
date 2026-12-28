@@ -1368,9 +1368,8 @@ def save_pruned_show_seasons(conn: sqlite3.Connection, media_ids: Collection[str
 def end_handed_on_show_keeps(conn: sqlite3.Connection, show_key: str) -> None:
     """End the keep of *show_key* on the old keys it came from, as it ends for good.
 
-    Only where a new key took it over for good, so that nothing of the old one is
-    waited for: no season is left of it, and the ids of those it had are used up.
-    One in another library, which may come back, has its keep still.
+    Only where no season is left of the old one and mediaman deleted each that was
+    set aside. One that is merely gone from Plex may come back, and has its keep still.
     """
     conn.execute(
         "DELETE FROM kept_shows WHERE show_rating_key != ? "
@@ -1382,7 +1381,8 @@ def end_handed_on_show_keeps(conn: sqlite3.Connection, show_key: str) -> None:
         "  WHERE ps.show_rating_key = kept_shows.show_rating_key) "
         "AND NOT EXISTS (SELECT 1 FROM pruned_show_seasons ps "
         "  WHERE ps.show_rating_key = kept_shows.show_rating_key "
-        "  AND (ps.tvdb_id IS NOT NULL OR ps.tmdb_id IS NOT NULL))",
+        "  AND NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.media_item_id = ps.media_item_id "
+        "    AND a.action IN ('deleted', 'evicted')))",
         (show_key, show_key),
     )
 
