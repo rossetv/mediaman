@@ -919,6 +919,9 @@
       if (dropped) {
         saving = false;
         reenable(hadFocus);
+        // Nothing may be left to put back, so the bar is settled here.
+        clearSaveError();
+        markDirty();
         return answer(false);
       }
       var cleared = clearedSecrets(sent);

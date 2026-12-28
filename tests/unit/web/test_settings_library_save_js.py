@@ -216,3 +216,7 @@ def test_a_partly_refused_save_names_a_folder_it_did_not_send() -> None:
     assert _run("partlyRefusedWithFolder").endswith(
         " Quality rules, title choices and folders for new titles were not sent."
     )
+
+
+def test_a_discard_while_the_server_is_asked_what_it_holds_takes_the_bar_away() -> None:
+    assert _run("leftWhileAsking") == {"button": "Save Settings", "up": False, "writes": 1}

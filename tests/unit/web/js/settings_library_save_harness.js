@@ -368,6 +368,21 @@ const scenarios = {
     return out;
   },
 
+  // The save nobody answered was stored; Save again, then leave while the server is still asked.
+  async leftWhileAsking() {
+    const read = held();
+    const p = await page({ [PUT]: () => Promise.reject(new TypeError('offline')), 'GET /api/settings': read.answer });
+    await p.type(p.interval, '60');
+    await p.press();
+    await p.press();
+    await p.leave();
+    read.release({ library_sync_interval: '60' });
+    await settle();
+    await p.tick();
+    return { button: p.doc.getElementById('btn-save').textContent,
+      up: p.doc.getElementById('setg-savebar').classList.contains('on'), writes: p.writes().length };
+  },
+
   async discardNotAnswered() {
     const p = await page({ [PUT]: () => Promise.reject(new TypeError('offline')),
       'GET /api/settings': () => Promise.reject(new TypeError('offline')) });
