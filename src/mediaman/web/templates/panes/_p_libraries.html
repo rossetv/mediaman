@@ -1,10 +1,25 @@
-<div data-you-group="libraries" data-styles="" data-scripts="">
-<div class="you-view" data-view="settings/libraries" data-title="Libraries"></div>
+{# Libraries: which libraries are looked after, their folders and quality, the titles with a
+   quality of their own and the sync with Plex. With downloads switched off on the server the
+   quality, its rules, titles, folders of new ones and copies not taken are left out. #}
+{% set names = ['js/panel/disks.js', 'js/panel/places.js', 'js/panel/libraries/core.js'] %}
 {% if engine_settings %}
-<div class="you-view" data-view="settings/libraries/*" data-title="Libraries"></div>
-<div class="you-view" data-view="settings/libraries/choose" data-title="Libraries"></div>
-<div class="you-view" data-view="settings/libraries/paths" data-title="Libraries"></div>
-<div class="you-view" data-view="settings/libraries/not-taken" data-title="Copies not taken"></div>
-<div class="you-view" data-view="settings/libraries/not-taken/*" data-title="Copies not taken"></div>
+{% set names = names + ['js/panel/libraries/effect.js', 'js/panel/libraries/meter.js', 'js/panel/libraries/rules.js',
+  'js/panel/libraries/folders.js', 'js/panel/libraries/titles.js', 'js/panel/libraries/not_taken.js', 'js/panel/libraries/paths.js'] %}
+{% endif %}
+{% set names = names + ['js/panel/libraries/home.js'] %}
+<div data-you-group="libraries" data-styles="/static/css/_panel_libraries.css?v={{ asset_v('css/_panel_libraries.css') }}" data-scripts="{% for n in names %}/static/{{ n }}?v={{ asset_v(n) }} {% endfor %}">
+{% set engine = 'on' if engine_settings else 'off' %}
+{% macro view(place, title) %}
+<div class="you-view" data-view="{{ place }}" data-title="{{ title }}" data-engine="{{ engine }}">
+  <div class="setg-pg stx is-in"><div class="stx__body"><section class="stx-sec is-on" aria-label="{{ title }}"><div data-files></div></section></div></div>
+</div>
+{% endmacro %}
+{{ view('settings/libraries', 'Libraries') }}
+{% if engine_settings %}
+{{ view('settings/libraries/*', 'Libraries') }}
+{{ view('settings/libraries/choose', 'Libraries') }}
+{{ view('settings/libraries/paths', 'Libraries') }}
+{{ view('settings/libraries/not-taken', 'Copies not taken') }}
+{{ view('settings/libraries/not-taken/*', 'Copies not taken') }}
 {% endif %}
 </div>

@@ -1,0 +1,237 @@
+"""The Libraries page of the panel: what it sends when something is changed, what it leaves alone,
+and what it says a change of rules does."""
+
+from __future__ import annotations
+
+import json
+from functools import partial
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.helpers.node_batch import run_harness
+
+PAGE = Path(__file__).parent / "js" / "panel_libraries_page_harness.js"
+PURE = Path(__file__).parent / "js" / "panel_libraries_effect_harness.js"
+
+_pure = partial(run_harness, PURE)
+
+
+def _page(scenario: str, **args: Any) -> Any:
+    return run_harness(PAGE, scenario, json.dumps(args))
+
+
+def test_a_change_of_language_sends_the_language_alone_and_undo_puts_it_back() -> None:
+    got = _page("language")
+
+    assert got["sent"] == [
+        {"profiles": [{"key": "7", "preferred_language": "fr"}], "libraries": []}
+    ]
+    assert got["after"] == [
+        {"profiles": [{"key": "7", "preferred_language": "de"}], "libraries": []}
+    ]
+    rules = got["rules"]
+    assert (rules["refused_terms"], rules["max_mb_per_min"], rules["min_quality"]) == (
+        ["hardsub", "cam"],
+        90,
+        "DVD",
+    )
+
+
+def test_opening_pages_and_leaving_them_stores_nothing_and_no_set_up_travels_along() -> None:
+    got = _page("opening")
+
+    assert got["sent"] == [
+        {"profiles": [{"key": "7", "preferred_language": "fr"}], "libraries": []}
+    ]
+    assert got["puts"] == 0
+
+
+def test_rules_that_match_no_step_are_your_own_until_one_is_picked() -> None:
+    got = _page("step", pick="4K")
+
+    assert got["on"] == []
+    assert got["sub"].startswith("Your own. 4K untouched at most")
+    assert got["sent"] == [
+        {
+            "profiles": [
+                {
+                    "key": "7",
+                    "min_quality": "WEBDL-1080p",
+                    "cutoff_quality": "Bluray-2160p",
+                    "max_quality": "Bluray-2160p",
+                }
+            ],
+            "libraries": [],
+        }
+    ]
+
+
+def test_a_refused_change_goes_back_to_what_is_saved_and_says_why() -> None:
+    got = _page("refused")
+
+    assert got["shown"] == "de"
+    assert got["toasts"] == [["That rule is not possible.", True]]
+
+
+def test_a_size_that_cannot_be_stored_does_not_hold_up_what_is_changed_later() -> None:
+    got = _page("left")
+
+    assert got["refused"] == 0
+    assert got["sent"] == [
+        {"profiles": [{"key": "7", "preferred_language": "fr"}], "libraries": []}
+    ]
+
+
+def test_a_library_not_set_up_is_set_up_only_on_asking_and_has_no_undo() -> None:
+    got = _page("setUp")
+
+    assert got["before"] == 0 and got["undo"] is False
+    (sent,) = got["sent"]
+    assert sent["libraries"] == [
+        {
+            "plex_library_id": "2",
+            "kind": "tv",
+            "profile": "new-1",
+            "root_folder_id": None,
+            "new_folder": "/media/tv",
+        }
+    ]
+    assert sent["profiles"][0]["for_library"] == "2"
+
+
+def test_a_folder_waits_for_its_save_and_takes_a_whole_path_only() -> None:
+    saved = _page("folder", value="/media/other")
+    refused = _page("folder", value="films")
+
+    assert saved["unsent"] == 0
+    assert saved["puts"] == [{"disk_thresholds": {"1": {"path": "/media/other"}}}]
+    assert refused["puts"] == [] and refused["open"] is True
+
+
+def test_everything_that_changes_something_on_a_library_s_page_is_marked() -> None:
+    assert _page("offline") == []
+
+
+def test_a_title_s_quality_is_picked_from_its_menu_and_looking_at_its_rules_stores_nothing() -> (
+    None
+):
+    got = _page("title")
+
+    assert got["unasked"] == 0
+    assert got["items"] == ["Small", "Full HD", "4K", "Best", "Use the library’s", "Finer rules"]
+    assert [p["key"] for p in got["sent"][0]["profiles"]] == ["8"]
+    assert got["row"].endswith("4K")
+
+
+def test_with_downloads_off_only_the_libraries_their_folders_and_the_sync_are_there() -> None:
+    got = _page("off")
+
+    assert got["asked"] == 0
+    assert got["titles"] == ["Films", "Folder", "TV", "Folder", "Library sync"]
+    assert got["switches"] == 2
+
+
+def test_the_sync_interval_is_saved_when_it_is_chosen() -> None:
+    assert _page("interval") == [{"library_sync_interval": "60"}]
+
+
+def test_a_sync_that_could_not_read_a_library_names_it() -> None:
+    got = _page("syncNow", sync={"synced": 2, "errors": 2, "unread": ["Films"], "gone": 1})
+
+    (message,) = got["toasts"]
+    assert message.startswith("Synced 2 items. Couldn’t sync Films, so it stays as it was.")
+    assert "Plex no longer lists 1 of the libraries you ticked." in message
+
+
+def test_a_raised_goal_is_said_as_a_range_from_the_smallest_to_the_largest_copy() -> None:
+    got = _pure("raisedGoal")
+
+    assert got["fullHd"]["newly"] == 2600
+    assert "between 2 TB less and 3 TB more" in got["fullHd"]["words"]
+    assert "5.8 to 16 TB more" in got["uhd"]["words"]
+
+
+def test_shared_rules_count_every_library_and_no_title_with_rules_of_its_own() -> None:
+    got = _pure("sharedRules")
+
+    assert got["newly"] == 15
+    assert sorted(got["libraries"]) == ["1", "2"]
+
+
+def test_files_already_waiting_for_better_copies_count_when_the_goal_moves_further() -> None:
+    got = _pure("stillWaiting")
+
+    assert got["newly"] == 0 and got["waiting"] == 100
+    assert got["low"] > 0
+    assert "Nothing you have is deleted" not in got["words"]
+
+
+def test_with_upgrades_off_only_what_is_below_the_lowest_is_replaced() -> None:
+    got = _pure("upgradesOff")
+
+    assert got["off"]["newly"] == 10
+    assert got["goodEnough"]["done"] == 10
+    assert "Nothing you have is deleted" in got["goodEnough"]["words"]
+
+
+def test_a_refused_untouched_copy_is_neither_counted_nor_sized() -> None:
+    got = _pure("refusedUntouched")
+
+    assert got["refused"]["newly"] == 0 and got["refused"]["high"] == 0
+    assert got["allowed"]["newly"] == 10 and got["allowed"]["low"] > 0
+
+
+def test_a_size_limit_bounds_what_a_better_copy_can_take() -> None:
+    got = _pure("sizeLimit")
+
+    # 100 episodes of 45 minutes at no more than 40 MB a minute, less the 100 GiB they take now.
+    assert got["high"] == 100 * 45 * 40 * 1024**2 - 100 * 1024**3
+
+
+def test_copies_in_another_language_that_may_now_be_replaced_are_never_said_to_stay() -> None:
+    for got in _pure("languageSwap").values():
+        assert got["language"] is True
+        assert "another language" in got["words"]
+        assert "Nothing you have is deleted" not in got["words"]
+
+
+def test_a_change_that_cannot_be_worked_out_never_reads_as_harmless() -> None:
+    words = _pure("unknownBound")["words"]
+
+    assert "can’t work out" in words
+    assert "Nothing you have is deleted" not in words
+
+
+def test_a_disk_runs_short_when_folders_on_it_need_more_together_or_cannot_be_read() -> None:
+    got = _pure("disks")
+
+    assert got["apart"] is None and got["nothingMore"] is None
+    assert got["oneDisk"] == {"library": "2", "free": 8 * 1024**3}
+    assert got["unread"] == {"library": "1", "free": None}
+
+
+def test_a_step_moves_the_range_and_leaves_refused_words_and_exact_qualities() -> None:
+    got = _pure("quickChoice")
+
+    assert got["hd"] == {"min_quality": "HDTV-720p"}
+    assert got["lowered"] == {"cutoff_quality": "DVDSCR"}
+    assert got["untouchedEnds"] == {}
+    assert got["raised"] == {"cutoff_quality": "Bluray-1080p", "max_quality": "Bluray-1080p"}
+
+
+def test_an_imported_size_is_not_rounded_until_another_is_typed() -> None:
+    got = _pure("sizes")
+
+    assert got["retyped"] == 341.33333
+    assert got["typed"] == pytest.approx(349.8667)
+    assert got["cleared"] is None
+
+
+def test_a_typed_folder_may_not_nest_in_another_or_hold_both_films_and_shows() -> None:
+    got = _pure("typedFolder")
+
+    assert got["chosen"] == {"root": 3} and got["fresh"] == {"path": "/media/kids"}
+    assert "error" in got["relative"] and "error" in got["inside"]
+    assert "error" in got["around"] and "error" in got["films"]
