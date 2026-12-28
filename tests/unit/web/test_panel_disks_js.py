@@ -1,0 +1,256 @@
+"""What the panel says of each disk: when it warns, how much fits, and its bar."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.helpers.node_batch import run_harness
+
+HARNESS = Path(__file__).parent / "js" / "panel_disks_harness.js"
+G = 1 << 30
+
+
+def _run(scenario: str, **args: Any) -> Any:
+    return run_harness(HARNESS, scenario, json.dumps(args))
+
+
+def _disk(key: str = "films", **over: Any) -> dict[str, Any]:
+    """A disk of 1000 GB that keeps 100 GB free, so under 20 GB above that is nearly full."""
+    gb = {
+        "total": over.pop("total", 1000),
+        "free": over.pop("free", 500),
+        "keep_free": over.pop("keep", 100),
+        "reclaimable": over.pop("reclaimable", 200),
+        "stays": over.pop("stays", 300),
+    }
+    evictable = over.pop("evictable", gb["reclaimable"])
+    disk = {
+        "key": key,
+        "path": key.title(),
+        "folders": [f"/media/{key}"],
+        "readable": True,
+        "state": "ok",
+        "held_by": None,
+        **{f"{name}_bytes": value * G for name, value in gb.items()},
+        "evictable_bytes": evictable * G,
+    }
+    return {**disk, **over}
+
+
+def _stats(
+    *disks: dict[str, Any], mode: str = "on", notices: Any = (), **more: Any
+) -> dict[str, Any]:
+    storage = {"configured": True, "disks": list(disks), "kinds": more.pop("kinds", {})}
+    return {"mode": mode, "storage": storage, "notices": list(notices), **more}
+
+
+def _look(*disks: dict[str, Any], of: list[str] | None = None, **stats: Any) -> dict:
+    return _run("look", answer=_stats(*disks, **stats), of=of or [])
+
+
+def _case(*disks: dict[str, Any], **stats: Any) -> list[str]:
+    return [t["case"] for t in _look(*disks, **stats)["troubles"]]
+
+
+def _plain(text: str) -> str:
+    return text.replace("\u00a0", " ")
+
+
+def test_a_disk_that_cannot_be_read_is_a_trouble_before_anything_else() -> None:
+    disk = _disk(readable=False, state="waiting", free=0, total=0)
+    (trouble,) = _look(disk)["troubles"]
+    assert (trouble["case"], trouble["disk"]) == ("unread", "films")
+    assert trouble["title"] == "The Films disk can’t be read"
+
+
+@pytest.mark.parametrize(
+    ("state", "notice", "case"),
+    [
+        ("stopped", {"kind": "stopped", "waiting": []}, "stopped"),
+        ("waiting", {"kind": "waiting", "title": "Paper Lanterns"}, "waiting"),
+        ("limit", {"kind": "limit", "need_bytes": G, "title": "Paper Lanterns"}, "limit"),
+        # today's limit is used up, and no download needs more than is left of it
+        ("limit", {"kind": "limit", "need_bytes": None}, None),
+        # the disk is only short of what it keeps free: no download waits
+        ("waiting", {"kind": "waiting", "title": None, "need_bytes": G, "waiting": []}, None),
+        ("limit", {"kind": "limit", "title": None, "need_bytes": G, "waiting": []}, None),
+        ("making_room", {"kind": "making_room"}, None),
+    ],
+)
+def test_eviction_that_is_held_up_is_a_trouble(state, notice, case) -> None:
+    found = _case(_disk(state=state), notices=[{**notice, "disk": "films"}])
+    assert found == ([case] if case else [])
+
+
+@pytest.mark.parametrize(
+    ("state", "text"),
+    [
+        ("waiting", "Paper Lanterns is waiting."),
+        ("limit", "Paper Lanterns is waiting. Today’s limit is reached."),
+    ],
+)
+def test_a_download_held_beside_the_keep_free_amount_is_named(state, text) -> None:
+    notice = {"kind": state, "disk": "films", "title": None, "waiting": ["Paper Lanterns"]}
+    (trouble,) = _look(_disk(state=state, free=50), notices=[notice])["troubles"]
+    assert (trouble["case"], trouble["text"]) == (state, text)
+
+
+@pytest.mark.parametrize("state", ["waiting", "limit"])
+def test_a_disk_under_what_it_keeps_free_with_nothing_to_evict_is_full_not_waiting(state) -> None:
+    notice = {"kind": state, "disk": "films", "title": None, "need_bytes": G, "waiting": []}
+    disk = _disk(state=state, free=50, evictable=0, reclaimable=0)
+    assert _case(disk, notices=[notice]) == ["full"]
+
+
+def test_with_eviction_off_a_leftover_notice_with_no_download_says_no_download_waits() -> None:
+    notice = {"kind": "waiting", "disk": "films", "title": None, "waiting": []}
+    assert _case(_disk(state="waiting", free=10), mode="off", notices=[notice]) == ["off"]
+
+
+@pytest.mark.parametrize(
+    ("free", "evictable", "cases"),
+    [
+        (90, 29, ["full"]),
+        (90, 30, []),  # evicting everything leaves exactly the share that is enough
+        (119, 0, ["full"]),
+        (120, 0, []),  # not nearly full, so what can be evicted is not asked
+    ],
+)
+def test_a_disk_is_full_only_while_evicting_everything_would_not_make_room(
+    free, evictable, cases
+) -> None:
+    assert _case(_disk(free=free, evictable=evictable)) == cases
+
+
+def test_a_held_disk_is_judged_by_what_would_go_not_by_what_is_reclaimable_now() -> None:
+    disk = _disk(state="limit", held_by="limit", free=90, reclaimable=0, evictable=500)
+    assert _case(disk, notices=[{"kind": "limit", "disk": "films", "need_bytes": None}]) == []
+
+
+@pytest.mark.parametrize(
+    ("free", "title", "tail"),
+    [
+        (90, "The Films disk is full", "too little can be evicted to make up the rest."),
+        (100, "The Films disk is full", "too little can be evicted to make up the rest."),
+        (
+            110,
+            "The Films disk is almost full",
+            "too little is left to evict. After 10 GB more, downloads for it wait.",
+        ),
+    ],
+)
+def test_a_full_disk_says_whether_it_is_under_what_is_kept_free(free, title, tail) -> None:
+    (trouble,) = _look(_disk(free=free, evictable=0))["troubles"]
+    assert trouble["title"] == title
+    assert trouble["text"] == f"{free} GB is free, mediaman keeps 100 GB, and {tail}"
+
+
+@pytest.mark.parametrize(
+    ("over", "mode", "cases"),
+    [
+        ({"free": 19}, "off", ["off"]),
+        ({"free": 20}, "off", []),
+        ({"free": 19, "held_by": "downloads_off"}, "on", ["off"]),
+        ({"free": 19, "held_by": "not_moved_in"}, "on", ["off"]),
+        ({"free": 110, "evictable": 0}, "off", []),
+    ],
+)
+def test_where_eviction_does_not_run_only_the_free_share_counts(over, mode, cases) -> None:
+    assert _case(_disk(**over), mode=mode) == cases
+
+
+def test_eviction_held_on_every_disk_is_said() -> None:
+    held = _disk(held_by="downloads_off")
+    assert _look(held)["holding"] is True
+    assert _look(held, _disk("tv"))["holding"] is False
+
+
+def test_each_disk_says_how_much_more_fits() -> None:
+    out = _look(
+        _disk(free=110, reclaimable=600),
+        _disk("tv", free=900),
+        _disk("x", free=90, reclaimable=600),
+    )
+    assert out["near"] == [True, False, True]
+    assert [_plain(line) for line in out["fits"]] == [
+        "89% full. Room for 10 GB more before titles are evicted; up to 600 GB is reclaimable.",
+        "Room for 800 GB more before anything is evicted.",
+        "91% full. Titles are evicted as room is needed; up to 600 GB is reclaimable.",
+    ]
+    assert _plain(_look(_disk(), mode="off")["fits"][0]) == "Room for 500 GB more."
+
+
+def test_the_disk_with_trouble_comes_first_and_then_the_one_with_least_room() -> None:
+    out = _look(_disk("a", free=900), _disk("b", free=300), _disk("tv", free=110, evictable=0))
+    assert out["order"] == ["tv", "b", "a"]
+
+
+def test_a_disk_s_bar_shows_what_stays_and_what_is_reclaimable() -> None:
+    out = _look(_disk(total=1000, stays=300, reclaimable=200, free=500))
+    (bar,) = out["bars"]
+    assert bar["label"] == "50% full"
+    assert bar["parts"] == [["space-c--other", 30], ["space-c--other space-hatch", 20]]
+
+
+def test_only_a_disk_of_one_kind_takes_that_kind_s_colour() -> None:
+    kinds = {
+        "movie": {"disks": ["films"]},
+        "tv": {"disks": ["tv"]},
+        "anime": {"disks": ["tv"]},
+    }
+    out = _look(_disk(), _disk("tv"), kinds=kinds)
+    assert out["kinds"] == [["movie"], ["tv", "anime"]]
+    assert [bar["parts"][0][0] for bar in out["bars"]] == ["space-c--movies", "space-c--other"]
+
+
+def test_a_folder_is_found_on_the_disk_that_holds_it() -> None:
+    of = ["/media/films/", "/media/films/new", "/media/filmstock"]
+    assert _look(_disk(), of=of)["of"] == ["films", "films", None]
+
+
+def test_a_reading_that_fails_is_told_and_one_still_being_taken_is_waited_for() -> None:
+    failed = _run("follow", answers=[{"fail": 500}], waits=[60000])
+    assert failed["events"] == [True] and failed["asks"] == [1, 1]
+    reading = {"fail": 503, "data": {"detail": {"reading": True}}}
+    waited = _run("follow", answers=[reading, _stats(_disk())], waits=[2000, 60000])
+    assert waited["asks"] == [1, 2, 2] and waited["events"] == [False]
+
+
+def test_newer_figures_are_asked_for_less_and_less_often_until_they_have_come() -> None:
+    newer = {**_stats(_disk()), "reading": True}
+    out = _run(
+        "follow",
+        answers=[newer, newer, newer, _stats(_disk())],
+        waits=[2000, 4999, 1, 15000, 60000],
+    )
+    assert out["asks"] == [1, 2, 2, 3, 4, 4]
+
+
+def test_nothing_is_asked_again_while_the_panel_is_shut() -> None:
+    newer = {**_stats(_disk()), "outdated": True}
+    out = _run("follow", answers=[newer, _stats(_disk())], waits=[2000, 60000], shut=True)
+    assert out["asks"] == [1, 1, 1] and out["shown"] == 2
+
+
+@pytest.mark.parametrize(("keys", "asks"), [(["keep_free_gb"], 2), (["plex_url"], 1)])
+def test_a_save_that_moves_the_figures_reads_them_again_once_they_have_been_read(
+    keys, asks
+) -> None:
+    assert _run("saved", answer=_stats(_disk()), keys=keys) == {"unread": 0, "asks": asks}
+
+
+def test_a_disk_that_stops_answering_keeps_when_it_was_last_read() -> None:
+    read = _disk(available_bytes=700 * G)
+    gone = _disk(readable=False, total=0, free=0, available_bytes=0)
+    out = _run("lost", answers=[_stats(read), _stats(gone)])
+    assert out["readable"] is False and out["never"] is None
+    assert out["last"] == {"at": 5000, "available_bytes": 700 * G, "total_bytes": 1000 * G}
+
+
+def test_a_size_reads_as_the_server_says_it() -> None:
+    sizes = _run("sizes", bytes=[5 * G, int(99.96 * G), 150 * G, 1198 * G, 1024 * 1024 * G])
+    assert sizes == ["5 GB", "100 GB", "150 GB", "1.17 TB", "1 PB"]

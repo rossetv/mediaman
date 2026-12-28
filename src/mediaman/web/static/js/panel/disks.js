@@ -1,1 +1,281 @@
-/* What each disk holds. */
+/* MM.panel.disks: what each disk holds, what is wrong with it and its bar.
+
+   read() -> Promise<data|null>   asks /api/dashboard/stats; while newer figures are on their way,
+                                  or none came, it goes on asking while the panel is looked at
+   again() -> Promise<data|null>  Look again and Try again
+   data()      the last answer of the stats, or null
+   list()      the disks, those in trouble first and then the one with the least room
+   of(path)    the disk whose folders hold *path*, or null
+   last(disk)  {at, available_bytes, total_bytes} of the last time its folder was read here
+   kinds(disk) which of 'movie', 'tv', 'anime' have titles on it
+   near(disk), holding()          nearly full; eviction is on and held on every disk
+   trouble(disk) -> null or {case, title, text, disk}; troubles() those of all, worst first
+   fits(disk)  the sentence of how much more fits
+   bar(disk)   a .dk-bar of what stays and what is reclaimable
+   size(bytes) "1.17 TB"
+
+   `mm:disks-read` on document, detail {data, failed}, follows each answer and each failure;
+   data.outdated says that the figures lack what was done last.
+
+   Needs core/api.js and core/dom.js. */
+(function () {
+  'use strict';
+
+  var MM = window.MM;
+  var D = document;
+  var el = MM.dom.el;
+
+  /* A disk is nearly full when less than this share of it is left above what is kept free. */
+  var NEARLY = 0.02;
+  // What downloads always leave free on a disk, whatever eviction is set to.
+  var LEAST_FREE = 100 * (1 << 20);
+  var AGAIN_MS = [2000, 5000, 15000, 60000]; // from one ask to the next while newer figures are read
+  var READ_AT = 'mm-disks-read';
+  var EVICTING = ['eviction_mode', 'keep_free_gb', 'daily_limit_gb', 'daily_limit_on',
+    'evict_only_recoverable', 'plex_libraries', 'disk_thresholds'];
+  var COLOURS = { movie: 'space-c--movies', tv: 'space-c--tv', anime: 'space-c--anime' };
+  // What holds eviction where it is switched on and does not run.
+  var HELD = {
+    downloads_off: 'Downloads are off, so nothing is evicted.',
+    not_moved_in: 'A library is being brought in, so nothing is evicted.',
+  };
+
+  var shown = null;
+  var asked = 0;
+  var timer = null;
+  var waiting = 0; // the ask that came due while nobody was looking
+
+  function size(n) {
+    var gb = (n || 0) / (1 << 30);
+    if (gb >= 1024 * 1000) return (gb / 1024 / 1024).toFixed(2).replace(/\.?0+$/, '') + ' PB';
+    if (gb >= 1000) return (gb / 1024).toFixed(2).replace(/\.?0+$/, '') + ' TB';
+    if (gb >= 100) return Math.round(gb) + ' GB';
+    return (Math.round(gb * 10) / 10) + ' GB';
+  }
+
+  // A figure keeps its unit with it when the line wraps.
+  function nb(n) { return size(n).replace(/ /g, '\u00a0'); }
+
+  function figures() { return (shown && shown.storage) || null; }
+
+  function all() { return (figures() && figures().disks) || []; }
+
+  function wanted() { return !!shown && shown.mode === 'on'; }
+
+  function held(disk) { return (wanted() && HELD[disk.held_by]) || ''; }
+
+  function evicts(disk) { return wanted() && !HELD[disk.held_by]; }
+
+  function notice(disk, kind) {
+    return ((shown && shown.notices) || []).filter(function (n) { return n.kind === kind && n.disk === disk.key; })[0];
+  }
+
+  // The first download the disk's notice tells of, or '': short of what it keeps free is not a wait.
+  function queued(disk) {
+    var n = notice(disk, disk.state);
+    return (n && (n.title || (n.waiting || [])[0])) || '';
+  }
+
+  // With eviction off nothing is kept free, so only a download that waits, or that last room, tells.
+  function isShort(disk, on) {
+    if (disk.state === 'waiting' && queued(disk)) return true;
+    if (!on) {
+      var stopped = disk.state === 'stopped' && notice(disk, 'stopped');
+      return disk.free_bytes < LEAST_FREE || !!(stopped && (stopped.waiting || []).length);
+    }
+    return disk.state === 'stopped' || (disk.state === 'limit' && !!queued(disk));
+  }
+
+  function holding() { return all().length > 0 && all().every(held); }
+
+  function near(disk) {
+    return !!disk && disk.readable !== false && evicts(disk) &&
+      disk.free_bytes - disk.keep_free_bytes < NEARLY * disk.total_bytes;
+  }
+
+  function trouble(disk) {
+    if (!disk) return null;
+    var on = evicts(disk);
+    var who = 'the ' + disk.path + ' disk';
+    var Who = 'The ' + disk.path + ' disk';
+    function say(name, title, text) { return { case: name, title: title, text: text, disk: disk.key }; }
+
+    if (disk.readable === false) {
+      return say('unread', Who + ' can’t be read', 'Nothing is evicted or filed there until it answers.');
+    }
+    if (isShort(disk, on)) {
+      if (disk.state === 'stopped') {
+        return say('stopped', 'Eviction has stopped on ' + who, 'Evicting gave no space back. Check the disk again under Disk space.');
+      }
+      var one = (disk.state === 'waiting' || disk.state === 'limit') && queued(disk);
+      if (one) {
+        var waits = one + ' is waiting.';
+        var text = disk.state === 'limit' ? waits + ' Today’s limit is reached.' : waits;
+        return say(disk.state === 'limit' ? 'limit' : 'waiting', 'A download waits for room on ' + who, text);
+      }
+    }
+    var keep = disk.keep_free_bytes;
+    if (near(disk) && disk.free_bytes + disk.evictable_bytes - keep < NEARLY * disk.total_bytes) {
+      var free = size(disk.free_bytes) + ' is free, mediaman keeps ' + size(keep);
+      if (disk.free_bytes <= keep) {
+        return say('full', Who + ' is full', free + ', and too little can be evicted to make up the rest.');
+      }
+      return say('full', Who + ' is almost full', free + ', and too little is left to evict. After ' +
+        size(disk.free_bytes - keep) + ' more, downloads for it wait.');
+    }
+    if (!on && disk.free_bytes < NEARLY * disk.total_bytes) {
+      return say('off', Who + ' is almost full',
+        size(disk.free_bytes) + ' is free. ' +
+          (held(disk) || 'Eviction is off, so downloads for it wait once it is full.'));
+    }
+    return null;
+  }
+
+  // The room above what is kept free, as a share of the disk.
+  function room(disk) {
+    if (disk.readable === false) return -Infinity;
+    return (disk.free_bytes - (evicts(disk) ? disk.keep_free_bytes : 0)) / (disk.total_bytes || 1);
+  }
+
+  function list() {
+    return all().slice().sort(function (a, b) {
+      return (trouble(b) ? 1 : 0) - (trouble(a) ? 1 : 0) || room(a) - room(b);
+    });
+  }
+
+  function troubles() { return list().map(trouble).filter(Boolean); }
+
+  function of(path) {
+    var at = String(path || '').replace(/\/+$/, '');
+    return all().filter(function (d) {
+      return (d.folders || []).some(function (folder) {
+        var root = folder.replace(/\/+$/, '');
+        return at === root || at.indexOf(root + '/') === 0;
+      });
+    })[0] || null;
+  }
+
+  function full(disk) { return Math.round((1 - disk.free_bytes / (disk.total_bytes || 1)) * 100); }
+
+  function fits(disk) {
+    if (!evicts(disk)) return 'Room for ' + nb(disk.free_bytes) + ' more.';
+    var spare = disk.free_bytes - disk.keep_free_bytes;
+    if (!near(disk) && spare > 0) return 'Room for ' + nb(spare) + ' more before anything is evicted.';
+    var line = full(disk) + '% full. ' +
+      (spare > 0 ? 'Room for ' + nb(spare) + ' more before titles are evicted' : 'Titles are evicted as room is needed');
+    return line + (disk.reclaimable_bytes ? '; up to ' + nb(disk.reclaimable_bytes) + ' is reclaimable.' : '.');
+  }
+
+  function kinds(disk) {
+    var by = (figures() && figures().kinds) || {};
+    return Object.keys(COLOURS).filter(function (kind) {
+      return by[kind] && (by[kind].disks || []).indexOf(disk.key) !== -1;
+    });
+  }
+
+  function bar(disk) {
+    var node = el('span', 'dk-bar', null, { role: 'img', 'aria-label': full(disk) + '% full' });
+    var total = disk.total_bytes || 1;
+    var held = kinds(disk);
+    // The disk's figures are not split by kind, so only a disk of one kind takes its colour.
+    var colour = (held.length === 1 && COLOURS[held[0]]) || 'space-c--other';
+    [[colour, disk.stays_bytes], [colour + ' space-hatch', disk.reclaimable_bytes]].forEach(function (part) {
+      var seg = el('i', part[0]);
+      seg.style.width = ((part[1] || 0) / total * 100) + '%';
+      node.appendChild(seg);
+    });
+    return node;
+  }
+
+  /* ── The last reading of each folder, for a disk that can't be read ── */
+
+  function kept() {
+    try { return JSON.parse(window.localStorage.getItem(READ_AT)) || {}; } catch (e) { return {}; }
+  }
+
+  function keep(disks) {
+    var out = kept();
+    disks.forEach(function (disk) {
+      if (disk.readable === false) return;
+      (disk.folders || []).forEach(function (folder) {
+        out[folder] = { at: Date.now(), available_bytes: disk.available_bytes, total_bytes: disk.total_bytes };
+      });
+    });
+    try { window.localStorage.setItem(READ_AT, JSON.stringify(out)); } catch (e) { /* only the time is lost */ }
+  }
+
+  function last(disk) {
+    var read = kept();
+    var folder = (disk.folders || []).filter(function (f) { return read[f]; })[0];
+    return folder ? read[folder] : null;
+  }
+
+  /* ── Reading ── */
+
+  function looking() { return !D.hidden && D.documentElement.classList.contains('has-you'); }
+
+  function told(failed) {
+    D.dispatchEvent(new CustomEvent('mm:disks-read', { detail: { data: shown, failed: failed } }));
+  }
+
+  /* *count* counts the asks since the first, while newer figures are on their way or none came. */
+  function ask(count) {
+    var mine = ++asked;
+    clearTimeout(timer);
+    waiting = 0;
+
+    function later() {
+      timer = setTimeout(MM.api.poll(function () {
+        if (mine !== asked) return;
+        if (looking()) ask(count + 1);
+        else waiting = count + 1;
+      }), AGAIN_MS[Math.min(count, AGAIN_MS.length - 1)]);
+    }
+
+    return MM.api.get('/api/dashboard/stats', count ? undefined : { recent: true }).then(function (data) {
+      if (mine !== asked) return shown;
+      shown = data;
+      keep(all());
+      if (data.reading || data.outdated) later();
+      told(false);
+      return shown;
+    }, function (err) {
+      if (mine !== asked) return shown;
+      var silent = err.status === 503;
+      // A first reading still being taken has not failed.
+      if (silent && err.data && err.data.detail && err.data.detail.reading) {
+        later();
+        return shown;
+      }
+      if (silent || count) later();
+      told(true);
+      return shown;
+    });
+  }
+
+  function look() { if (waiting && looking()) ask(waiting); }
+
+  D.addEventListener('mm:you-shown', look);
+  D.addEventListener('visibilitychange', look);
+  D.addEventListener('mm:saved', function (e) {
+    if (asked && e.detail.keys.some(function (key) { return EVICTING.indexOf(key) !== -1; })) ask(1);
+  });
+
+  MM.panel = MM.panel || {};
+  MM.panel.disks = {
+    read: function () { return ask(0); },
+    again: function () { return ask(1); },
+    data: function () { return shown; },
+    list: list,
+    of: of,
+    last: last,
+    kinds: kinds,
+    near: near,
+    holding: holding,
+    trouble: trouble,
+    troubles: troubles,
+    fits: fits,
+    bar: bar,
+    size: size,
+  };
+})();
