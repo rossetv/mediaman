@@ -21,7 +21,10 @@ function page({ stored = STORED, how = {} } = {}) {
   how.now = how.now || 'ok';
   const w = world({
     stored,
-    routes: (method, url) => (url.startsWith('/api/settings/test/') ? ANSWERS[how.now] : null),
+    routes: (method, url) => {
+      if (url === '/api/settings' && method === 'GET') return how.unread ? ANSWERS.silent : null;
+      return url.startsWith('/api/settings/test/') ? ANSWERS[how.now] : null;
+    },
     scripts: ['panel/save.js', 'panel/services.js'],
   });
   w.how = how;
@@ -54,6 +57,29 @@ const scenarios = {
     const w = page({ how: { now: how } });
     const answer = await w.ask('plex');
     return { answer, state: w.services.state('plex'), tests: w.tests(), events: w.events };
+  },
+
+  // The settings themselves cannot be read, and later can.
+  async unread() {
+    const w = page({ how: { unread: true } });
+    const out = {
+      pressed: await w.ask('plex', { button: {} }),
+      typed: await w.ask('plex', { button: {}, typed: { plex_url: 'http://10.0.0.9:32400' } }),
+    };
+    out.waiting = w.waited.filter((word) => !('said' in word)).length;
+    out.state = w.services.state('plex');
+    w.services.save('omdb', 'omdb_api_key', { title: 'New OMDb API key' });
+    const sheet = w.sheets[0];
+    sheet.input.value = 'new-key';
+    sheet.submit();
+    await w.advance();
+    out.dialog = { open: sheet.open, readOnly: !!sheet.input.readOnly, said: sheet.el.querySelector('.st-said').textContent };
+    out.own = await w.ask('plex', { auto: true });
+    out.tests = w.tests().length;
+    w.how.unread = false;
+    await w.advance(60000);
+    out.later = { state: w.services.state('plex').tone, tests: w.tests() };
+    return out;
   },
 
   async unset() {

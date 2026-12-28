@@ -164,6 +164,13 @@
       .then(function (res) { return done(res); }, function (err) { return done(null, err); });
   }
 
+  // The settings could not be read, so nothing was asked of the service.
+  function unread(service, err) {
+    var answer = failed(service, err);
+    settle(service, answer, err);
+    return answer;
+  }
+
   function check(service) {
     return read().then(function (values) {
       if (!isSet(service, values)) {
@@ -178,6 +185,9 @@
       var done = chain.then(function () { return ask(service, true); });
       chain = done;
       return done;
+    }, function (err) {
+      watched[service] = watched[service] || { failures: 0 };
+      return unread(service, err);
     });
   }
 
@@ -222,6 +232,8 @@
           }
           return failed(service, err, held);
         });
+    }, function (err) {
+      return failed(service, err, Object.assign({}, saved, typed));
     });
   }
 
@@ -230,7 +242,8 @@
     if (o.auto) return check(service);
     var done = o.button && MM.parts.wait(o.button, 'Testing…');
     var typed = o.typed && Object.keys(o.typed).length ? o.typed : null;
-    var asked = typed ? testTyped(service, typed) : read().then(function () { return ask(service); });
+    var asked = typed ? testTyped(service, typed) : read().then(function () { return ask(service); },
+      function (err) { return unread(service, err); });
     return asked.then(function (answer) {
       if (done) done(answer.ok ? 'Connected' : undefined);
       return answer;

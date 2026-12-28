@@ -52,6 +52,16 @@ def test_a_pressed_test_says_how_the_service_answered(how, tone, word, standing)
     assert out["events"][-1][1]["state"]["tone"] == standing
 
 
+def test_settings_that_cannot_be_read_fail_the_test_and_say_why() -> None:
+    out = _run("unread")
+    for answer in (out["pressed"], out["typed"], out["own"], out["state"]):
+        assert answer["tone"] == "err" and "didn’t answer" in answer["message"]
+    assert out["waiting"] == 0 and out["tests"] == 0
+    assert out["dialog"]["open"] is True and out["dialog"]["readOnly"] is False
+    assert "didn’t answer" in out["dialog"]["said"]
+    assert out["later"] == {"state": "ok", "tests": [["/api/settings/test/plex?auto=1"]]}
+
+
 def test_a_service_not_set_up_is_not_asked() -> None:
     out = _run("unset")
     assert out["state"]["word"] == "Not set up" and out["tests"] == []
