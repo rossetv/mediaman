@@ -1039,6 +1039,9 @@ def test_a_download_being_checked_and_unpacked_shows_as_importing(conn, finishin
     ("grab_state", "finishing", "copied", "told"),
     [
         ("downloading", True, None, ("unpacking", 40)),
+        # The queue was read just before the client was done with it.
+        ("completed", True, None, ("adding", None)),
+        ("importing", True, (1_000, 4_000), ("adding", 25)),
         ("completed", False, None, ("adding", None)),
         ("importing", False, (1_000, 4_000), ("adding", 25)),
         ("downloading", False, (1_000, 4_000), ("", None)),
@@ -1068,6 +1071,7 @@ def test_an_import_says_which_step_it_is_at(conn, grab_state, finishing, copied,
     (item,) = LiveEngine(parts, clock=lambda: NOW).queue()
 
     assert (item.step, item.step_percent) == told
+    assert item.stoppable is (grab_state == "downloading")
 
 
 @pytest.mark.parametrize("step", ["planned", "transferring"])
