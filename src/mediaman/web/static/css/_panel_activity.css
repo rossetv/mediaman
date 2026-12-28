@@ -125,7 +125,7 @@
 /* The list of titles comes late and shrinks as it is searched: its menu keeps one height, and a
    quick answer shows no placeholder at all. */
 #you .hx-menu--titles { height: min(440px, calc(100dvh - 90px)); }
-#you .hx-opt-skel.is-late { animation: fade-in var(--dur) var(--ease-out) .35s backwards; }
+#you .hx-opt-skel.is-late { animation: fade-in var(--dur) var(--ease-out) backwards; animation-delay: .35s; }
 #you .hx-opt-skel .skel { width: 55%; height: 12px; border-radius: var(--r-pill); }
 #you .hx-opt-skel:nth-child(even) .skel { width: 40%; }
 #you .hx-dates { margin-top: 4px; border-top: 1px solid var(--line); }
