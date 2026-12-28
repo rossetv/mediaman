@@ -23,6 +23,7 @@ Seams, all in this process and none in the app:
   NZBGet at nzbget.test:6789 and an SMTP server at smtp.test are fakes too.
   ``/_watch/plex_tv?mode=no_server`` makes plex.tv's account own no server, and
   ``two_servers`` gives it a second one that does not answer.
+- TVs: a state's answering TVs are heard from every two seconds (``_hear_tvs``).
 - mail: Mailgun answers every send, and each mail sent is written to ``mail.jsonl`` in the
   data dir (to, subject, html), so a test can open the link it holds.
 - AI: a taste portrait asked of the model is answered, after a second and a half, with
@@ -79,6 +80,7 @@ from tests.e2e.watch import library as lib
 from tests.e2e.watch import (
     states,
     states_admin,
+    states_household,
     states_setup,
     states_sign_in,
     states_viewer_screens,
@@ -90,6 +92,16 @@ if TYPE_CHECKING:
     from fastapi import FastAPI
 
 world = states.World()
+
+
+class _AdminView:
+    """The world as ``states_admin`` reads it: the household states are on its disks."""
+
+    @property
+    def state(self) -> str:
+        return states_household.as_admin(world.state)
+
+
 _control = threading.Lock()
 # The film is as long as the longest title, so that a stream can start wherever one was left.
 _SEGMENTS = 2000
@@ -313,7 +325,7 @@ def _install_disks() -> None:
         if isinstance(found, str):
             return found
         # A device each, so stand-in disks that read alike stay apart.
-        shared = states_admin.SHARED if world.state in states_admin.STATES else {}
+        shared = states_admin.SHARED if _AdminView().state in states_admin.STATES else {}
         device = devices.setdefault(shared.get(folder, folder), len(devices) + 1)
         return disks._Reading(*found, device, folder, presence.Look(folder, True, False))
 
@@ -321,7 +333,7 @@ def _install_disks() -> None:
         return any(path.startswith(root.rstrip("/") + "/") for root in roots)
 
     disks._read = read
-    states_admin.stand_in_folders(world)
+    states_admin.stand_in_folders(cast(states.World, _AdminView()))
     line.path_within_delete_roots = within  # type: ignore[attr-defined,assignment]
 
 
@@ -555,6 +567,8 @@ def _movie_listing() -> str:
 
 def _plex(path: str, query: dict[str, list[str]]) -> requests.Response:
     xml = "application/xml"
+    if world.bare and path.startswith("/library/sections/"):
+        return base._answer(200, '<MediaContainer size="0" totalSize="0"/>', xml)
     if path == "/identity":
         return base._answer(200, '<MediaContainer machineIdentifier="e2e"/>', xml)
     if path == "/":
@@ -640,7 +654,7 @@ def _plex(path: str, query: dict[str, list[str]]) -> requests.Response:
 def _nzbget(method: object) -> requests.Response:
     """NZBGet set up as the engine needs it, with nothing queued."""
     config = {"KeepHistory": "30", "Category1.Name": "movies", "Category2.Name": "tv"}
-    config |= states_admin.nzbget_config(world.state)
+    config |= states_admin.nzbget_config(_AdminView().state)
     results: dict[object, object] = {
         "version": "24.5",
         "config": [{"Name": name, "Value": value} for name, value in config.items()],
@@ -724,6 +738,10 @@ def _install_fakes(log: Path) -> None:
         query = parse_qs(parts.query)
         for key, value in (params or {}).items():
             query[key] = [str(value)]
+        if (parts.netloc == "plex.test:32400" and "plex" in world.down) or (
+            parts.netloc == "nzbget.test:6789" and "nzbget" in world.down
+        ):
+            raise requests.ConnectionError(f"e2e: {parts.netloc} does not answer")
         if parts.netloc == "plex.test:32400" and method == "GET":
             if parts.path == "/transcode/sessions":
                 body = '{"MediaContainer": {"size": 0}}'
@@ -1012,6 +1030,7 @@ def _finish_portraits() -> None:
 def _forget(app: FastAPI) -> None:
     """Drop what the app holds of the state before, so the next page reads it as it now is."""
     from mediaman.domain.downloads import coming_up, strip, titles
+    from mediaman.domain.engine import read_cache
     from mediaman.domain.media_actions.requests import _reset_download_dedup_for_tests
     from mediaman.platform.rate_limit import reset_all_limiters
     from mediaman.web.routes.dashboard import _data as dashboard_data
@@ -1024,6 +1043,8 @@ def _forget(app: FastAPI) -> None:
     strip.shared.clear()
     titles.forget_built()
     coming_up.forget()
+    # What NZBGet said of itself in the state before.
+    read_cache.forget_all()
     # Its last reading of Plex's sessions is kept for a while; the state's is read afresh.
     dashboard_data._sessions_read = None
     app.state.downloads_built = None
@@ -1048,6 +1069,16 @@ def _play(app: FastAPI, db_path: str) -> None:
             finally:
                 conn.close()
             _forget(app)
+
+
+def _hear_tvs() -> None:
+    """Stand in for the TVs a state has answering: one not heard from for seconds is off."""
+    from mediaman.domain.tv.players import get_players
+
+    while True:
+        for token in world.tvs_on:
+            get_players().heard(token)
+        time.sleep(2)
 
 
 def _start_engine(app: FastAPI, _config: object) -> Callable[[], None]:
@@ -1149,6 +1180,7 @@ def main() -> None:
     app = mediaman_app.create_app()
     app.add_middleware(base.ServingMarker)
     _routes(app, db_path, secret_key)
+    threading.Thread(target=_hear_tvs, daemon=True).start()
     uvicorn.run(
         behind_proxies(app, base.TRUSTED_PEER),
         host="127.0.0.1",
