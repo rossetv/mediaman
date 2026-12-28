@@ -13,7 +13,6 @@ from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.auth.oauth import store as oauth_store
 from mediaman.domain.auth.password_hash import list_users
-from mediaman.domain.auth.reauth import revoke_all_reauth_for
 from mediaman.domain.auth.session_store import destroy_all_sessions_for, list_sessions_for
 from mediaman.domain.auth.user_crud import find_username_by_user_id
 from mediaman.domain.downloads import titles
@@ -150,7 +149,6 @@ def api_sign_person_out(
             status=400,
             message="Sign your own devices out on your Profile",
         )
-    revoke_all_reauth_for(conn, username)
     ended = len(list_sessions_for(conn, username))
     destroy_all_sessions_for(conn, username)
     # Recorded before the TVs, so that a failure there does not leave the sign-out untold.
@@ -162,7 +160,7 @@ def api_sign_person_out(
         detail={"target_username": username, "revoked": ended},
     )
     end_plays_of(username, by=admin)
-    leave_every_tv(request, username)
+    leave_every_tv(request, username, by=admin)
     logger.info(
         "user.signed_out actor=%s target=%s revoked=%d",
         _sanitise_log_field(admin),

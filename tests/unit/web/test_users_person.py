@@ -70,11 +70,11 @@ def _played(conn, user: str, key: str, title: str, days_ago: int, *, show: str =
     conn.commit()
 
 
-def _pair(conn, user: str, name: str) -> None:
+def _pair(conn, user: str, name: str, token_hash: str = _KEY) -> None:
     conn.execute(
         "INSERT INTO tvs (owner_id, kind, name, token_hash, created_at)"
         " VALUES (?, 'page', ?, ?, '2026')",
-        (_id(conn, user), name, _KEY),
+        (_id(conn, user), name, token_hash),
     )
     conn.commit()
 
@@ -206,6 +206,24 @@ def test_signing_out_stops_their_film_in_the_admins_name(amy, board, conn):
 
     assert board.view(_KEY)["play"] is None
     assert board.view(_KEY)["last"]["stopped_by"] == "amy"
+
+
+def test_the_tvs_they_leave_are_recorded_as_removed_by_the_admin(amy, conn):
+    _pair(conn, "bob", "Den")
+    _pair(conn, "amy", "Kitchen", "hash-of-another-tv")
+    conn.execute(
+        "INSERT INTO tv_people (tv_id, user_id, paired_at)"
+        " SELECT id, ?, '2027' FROM tvs WHERE name = 'Kitchen'",
+        (_id(conn, "bob"),),
+    )
+    conn.commit()
+
+    assert amy.post(f"/api/users/{_id(conn, 'bob')}/sign-out").status_code == 200
+
+    events = conn.execute(
+        "SELECT action, actor FROM audit_log WHERE action IN ('sec:tv.left', 'sec:tv.unpaired')"
+    ).fetchall()
+    assert sorted(map(tuple, events)) == [("sec:tv.left", "amy"), ("sec:tv.unpaired", "amy")]
 
 
 def test_signing_out_asks_to_confirm_its_you(amy, conn):
