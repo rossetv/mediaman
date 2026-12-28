@@ -551,7 +551,11 @@
       /* A row says when its events were, so one with no readable time stands alone. */
       if (!momentOf(item)) return '';
       if (a === 'play') {
-        var parts = (item.episodes || []).map(function (e) { return [e.season, e.episode, e.title].join(':'); });
+        var parts = (item.episodes || []).map(function (e) {
+          /* Only one record of an episode may carry its name, so the numbers tell it where they are known. */
+          var numbered = e.season != null && e.episode != null;
+          return [e.season, e.episode, numbered ? '' : e.title].join(':');
+        });
         return item.plex_rating_key ? ['play', item.media_type, item.plex_rating_key, parts.join()].join('|') : '';
       }
       if (SIGNING.test(a)) return 'sign|' + item.who.value;

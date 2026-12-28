@@ -1059,6 +1059,17 @@ const scenarios = {
     const h = open({ items: MIXED, total: MIXED.length });
     return told(h);
   },
+  // One episode finished by two people, one record with its name; then pairs apart by their season,
+  // their episode, their show, or a name where no number is known.
+  episodeNames: () => {
+    const part = (season, episode, title) => ({ label: title || 'Episode', season, episode, title, finished: true });
+    const pair = (n, a, b, key) => [[n, 'ana', a, 'k' + n], [n + 1, 'bob', b, key || 'k' + n]].map(([id, who, e, k]) =>
+      play(id, who, '10:00', { media_type: 'tv', plex_rating_key: k, episodes: [e] }));
+    const items = [].concat(pair(1, part(1, 3, null), part(1, 3, 'The Crossing')), pair(3, part(1, 3, null), part(2, 3, null)),
+      pair(5, part(1, 3, null), part(1, 4, null)), pair(7, part(1, 3, null), part(1, 3, null), 'other'),
+      pair(9, part(1, null, 'One'), part(1, null, 'Two')), pair(11, part(null, 3, 'One'), part(null, 3, 'Two')));
+    return told(open({ items, total: items.length }));
+  },
   // The same events a page of three at a time, the newest first.
   lotsPaged: async () => {
     const pages = [];

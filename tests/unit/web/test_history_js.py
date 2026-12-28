@@ -647,6 +647,11 @@ def test_pages_of_three_tell_the_same_rows_as_one_page() -> None:
     assert _run("lotsPaged") == _run("lots")
 
 
+def test_an_episode_s_name_keeps_plays_apart_only_where_its_number_is_not_known() -> None:
+    ids = [tuple(row["ids"]) for row in _run("episodeNames")]
+    assert ids == [("1", "2"), *((str(n),) for n in range(3, 13))]
+
+
 def test_a_shared_row_says_who_did_what_and_counts_its_events() -> None:
     rows = _rows("lots")
     watched = rows[("1", "2")]
