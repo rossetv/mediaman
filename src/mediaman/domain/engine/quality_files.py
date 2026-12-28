@@ -724,7 +724,7 @@ def save(
         if not here:
             raise Refused(
                 "not_a_folder",
-                "mediaman can’t find that folder.",
+                f"mediaman can’t find the folder {path}.",
                 library=entry["plex_library_id"],
             )
     added = []

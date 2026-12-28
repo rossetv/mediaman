@@ -134,6 +134,7 @@ def test_a_save_refused_at_its_second_change_stores_nothing(api, conn, tmp_path)
 
     assert resp.status_code == 400
     assert resp.json()["error"] == "not_a_folder"
+    assert str(tmp_path / "missing") in resp.json()["message"]
     assert resp.json()["at"] == {"library": "2"}
     assert _stored(conn) == before
 
