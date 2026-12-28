@@ -19,7 +19,7 @@ from mediaman.domain.media_actions import jobs
 from mediaman.domain.media_actions import requests as media_requests
 from mediaman.shared.time import now_utc
 from mediaman.web.mcp import confirm, registry
-from mediaman.web.mcp.tools import _shared, downloads
+from mediaman.web.mcp.tools import _shared, downloads, library
 from mediaman.web.routes.downloads_act import _ITEM_ACTION_LIMITER
 from tests.helpers.fake_engine import FakeEngine
 from tests.unit.web.mcp.conftest import BASE, connect
@@ -129,6 +129,27 @@ def test_a_request_is_recorded_under_the_user_as_done_through_claude(conn, clien
     row = conn.execute("SELECT detail, actor FROM audit_log WHERE action='downloaded'").fetchone()
     assert row["actor"] == "bob"
     assert f"via Claude ({CLIENT})" in row["detail"]
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "args"),
+    [
+        ("request", {"kind": "movie", "tmdb_id": INCEPTION.tmdb_id, "title": "Inception"}),
+        ("fresh_copy", {"tmdb_id": INCEPTION.tmdb_id, "title": "Inception"}),
+    ],
+)
+def test_switched_off_claude_cannot_ask(conn, client, engine, tool_name, args):
+    importlib.reload(library)
+    token = connect(conn, "alice")
+    conn.execute("UPDATE admin_users SET may_ask = 0")
+    conn.commit()
+
+    result = call(client, token, tool_name, **args)
+
+    assert result["isError"] is True
+    assert result["content"][0]["text"] == "Asking for titles is switched off for you."
+    assert INCEPTION not in engine.states([INCEPTION])
+    assert conn.execute("SELECT COUNT(*) FROM download_notifications").fetchone()[0] == 0
 
 
 def test_a_request_for_a_title_already_held_says_so(conn, client):

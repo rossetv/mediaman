@@ -69,6 +69,45 @@ def _clear_rate_limiter():
         lim.reset()
 
 
+class TestMayAsk:
+    def test_an_admin_switches_asking_off_and_on_without_confirming_it_is_them(
+        self, app_factory, authed_client, conn
+    ):
+        client = _client(app_factory, authed_client, conn, with_reauth=False)
+        other = _make_second_user(conn)
+
+        def rows() -> dict[str, bool]:
+            return {u["username"]: u["may_ask"] for u in client.get("/api/users").json()["users"]}
+
+        assert set(rows().values()) == {True}
+        for allowed in (False, True):
+            answer = client.patch(f"/api/users/{other}/asking", json={"allowed": allowed})
+            assert (answer.status_code, answer.json()["may_ask"]) == (200, allowed)
+            assert rows()["other"] is allowed
+
+        noted = conn.execute(
+            "SELECT actor FROM audit_log WHERE action = 'sec:user.asking'"
+        ).fetchall()
+        assert [r[0] for r in noted] == ["admin", "admin"]
+
+    def test_a_viewer_may_not_switch_it(self, app_factory, conn):
+        other = _make_second_user(conn)
+        conn.execute("UPDATE admin_users SET role = 'viewer' WHERE id = ?", (other,))
+        conn.commit()
+        client = TestClient(_app(app_factory, conn))
+        client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "other"))
+
+        answer = client.patch(f"/api/users/{other}/asking", json={"allowed": False})
+
+        assert answer.status_code == 403
+        assert conn.execute("SELECT MIN(may_ask) FROM admin_users").fetchone()[0] == 1
+
+    def test_a_person_who_is_not_there_is_not_found(self, app_factory, authed_client, conn):
+        client = _client(app_factory, authed_client, conn)
+
+        assert client.patch("/api/users/999/asking", json={"allowed": False}).status_code == 404
+
+
 class TestListUsers:
     def test_list_requires_auth(self, app_factory, conn):
         app = _app(app_factory, conn)

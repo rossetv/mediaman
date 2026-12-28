@@ -36,10 +36,12 @@ from mediaman.domain.engine.api import (
 from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.mail.choices import goes_to
 from mediaman.domain.media_actions.requests import (
+    ASKING_OFF,
     being_read,
     engine_refusal,
     keep_if_read_fails,
     leaving_film_refusal,
+    may_ask,
     noted_while_read,
     on_its_way,
     refusal_setup,
@@ -622,15 +624,18 @@ def download_submit(request: Request, token: str) -> JSONResponse:
         return respond_failure("This title can’t be fetched from this link any more", status=410)
     # Before the claim: a failed read must not leave the link used.
     actor = get_optional_user_from_token(read_session_token(request), request=request)
+    dl_payload, media_type, is_redownload = _build_dl_payload(
+        conn, token, payload, config.secret_key, actor
+    )
+    asker = _asker(conn, actor, dl_payload)
+    if asker and may_ask(conn, asker) is None:
+        return respond_failure(ASKING_OFF, status=403, why=ASKING_OFF, reason="asking_off")
     # Phase 1 of the 2-phase reservation: claim the token in the DB
     # *before* asking the engine for anything.
     claim_err = _claim_token(token, exp_value)
     if claim_err is not None:
         return claim_err
 
-    dl_payload, media_type, is_redownload = _build_dl_payload(
-        conn, token, payload, config.secret_key, actor
-    )
     title = dl_payload["title"]
     kind: Literal["movie", "tv"] = "movie" if media_type == "movie" else "tv"
     tmdb_id = dl_payload["tmdb_id"] or 0

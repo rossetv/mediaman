@@ -39,7 +39,7 @@ from mediaman.domain.library.plex_link import repository as plex_links
 from mediaman.domain.mail.sending import MailSender
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
-from mediaman.shared.audit import security_event
+from mediaman.shared.audit import security_event, security_event_or_raise
 from mediaman.web.cookies import read_session_token
 from mediaman.web.models.users import CreateUserBody, UpdateEmailBody
 from mediaman.web.repository.avatars import avatar_urls
@@ -97,6 +97,11 @@ class _UpdateRoleBody(BaseModel):
     role: Literal["admin", "viewer"]
 
 
+class _AskingBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    allowed: bool
+
+
 def _reserve(
     request: Request,
     limiter: RateLimiter,
@@ -150,11 +155,13 @@ def api_list_users(admin: str = Depends(get_current_admin)) -> dict[str, object]
     linked = {link["username"]: link["linked_at"] for link in plex_links.linked_users(conn)}
     people = list_users(conn)
     pictures = avatar_urls(conn, [user["id"] for user in people])
+    asking = dict(conn.execute("SELECT id, may_ask FROM admin_users").fetchall())
     users = [
         {
             **user,
             "plex_linked_at": linked.get(user["username"]),
             "avatar_url": pictures[user["id"]],
+            "may_ask": bool(asking[user["id"]]),
         }
         for user in people
     ]
@@ -347,6 +354,38 @@ def api_set_user_role(
         body.role,
     )
     return respond_ok({"role": body.role})
+
+
+@router.patch("/api/users/{user_id}/asking")
+def api_set_user_asking(
+    user_id: RowId,
+    body: _AskingBody,
+    request: Request,
+    admin: str = Depends(get_current_admin),
+) -> Response:
+    """Say whether a user may ask for titles. What they asked for before stays."""
+    conn = get_db()
+    try:
+        with conn:
+            changed = conn.execute(
+                "UPDATE admin_users SET may_ask = ? WHERE id = ?", (body.allowed, user_id)
+            ).rowcount
+            if changed:
+                security_event_or_raise(
+                    conn,
+                    event="user.asking",
+                    actor=admin,
+                    ip=get_client_ip(request),
+                    detail={"target_id": user_id, "allowed": body.allowed},
+                )
+    except sqlite3.Error:
+        logger.exception(
+            "user.asking failed actor=%s target_id=%d", _sanitise_log_field(admin), user_id
+        )
+        return respond_err("internal_error", status=500, message="Couldn’t change that. Try again.")
+    if not changed:
+        return respond_err("not_found", status=404, message="User not found")
+    return respond_ok({"may_ask": body.allowed})
 
 
 @router.patch("/api/users/me/email")
