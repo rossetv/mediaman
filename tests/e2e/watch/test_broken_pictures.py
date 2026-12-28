@@ -160,3 +160,18 @@ def test_a_copy_on_its_way_shows_no_picture_that_did_not_load(
             expect(picture).to_be_hidden()
     finally:
         capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["home"], indirect=True)
+def test_a_download_row_with_no_poster_to_load_shows_none(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _page(browser, watch_state, "amy", "1280")
+    try:
+        _no_pictures(page)
+        page.goto(f"{watch_state.url}/?q=ow")
+        picture = page.locator(".results-downloads .results-dl .watch-mini img").first
+        expect(picture).to_have_attribute("data-broken", "")
+        expect(picture).to_be_hidden()
+    finally:
+        capture.close(page)
