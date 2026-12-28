@@ -7,7 +7,7 @@ const { Node } = require('./fake_dom');
 const DISK = { key: 'films', path: 'Films', readable: true };
 const trouble = { title: 'The Films disk is full', text: 'Too little can be evicted.', act: 'storage', disk: 'films' };
 
-function open({ attrs = {}, troubles = [], near = false, disksRead = true, failed = false, configured = true, email, limit } = {}) {
+function open({ attrs = {}, troubles = [], near = false, disksRead = true, failed = false, configured = true, email, limit, spent } = {}) {
   let led;
   const disks = {
     init() {}, refresh() {}, repaint() {}, retry() {},
@@ -26,6 +26,7 @@ function open({ attrs = {}, troubles = [], near = false, disksRead = true, faile
         ['a', { class: 'stx-link', 'data-sec': 'overview' }, ['span', { class: 'stx-link__sub' }]],
         ['div', { id: 'ov-now', ...attrs }, ['p', { role: 'status' }], ['div', { 'data-ov-card': '' }]],
         run('email'), run('ai'), run('omdb'),
+        ['div', { id: 'setg-ai-need', 'data-spent': String(spent || 0) }],
         ['a', { class: 'stx-link', 'data-sec': 'cleanup' }, ['span', { class: 'stx-link__sub' }]],
         ['span', { 'data-toggle': '', 'data-target': 'eviction_mode', 'aria-checked': 'true' }]]));
       win.MM.settings = { disks, newsletter: email && { standing: () => email },
@@ -107,6 +108,18 @@ const scenarios = {
     return [open({ attrs, limit: '10' }), open({ attrs, limit: '20' })].map((t) => {
       t.overview.say('answer', [], {});
       return t.card().title;
+    });
+  },
+  // Served with a limit of $10 and $8 of it spent, then another limit saved.
+  limitSaved() {
+    const attrs = { 'data-limit': '10', 'data-budget': 'near', 'data-ai-short': '$8.00 of $10',
+      'data-ai-spent': '$8.00 of $10 this month', 'data-ai-name': 'Claude', 'data-resumes': '1 May' };
+    return ['8', '20'].map((limit) => {
+      const t = open({ attrs, limit, spent: 8 });
+      t.overview.say('answer', [], {});
+      t.overview.paintService('ai', 'ok', 'Connected');
+      const dot = t.doc.querySelector('[data-run="ai"] .conn-dot');
+      return [t.card().title, t.run('ai')[0], dot.classList.contains('warn')];
     });
   },
   nearlyFull() {

@@ -141,3 +141,14 @@ def test_the_list_claims_no_room_kept_free_while_nothing_can_be_evicted() -> Non
     plain = "Evict only when a disk needs room"
 
     assert _out()["cleanupLine"] == [plain, "Keeps 20 GB free on each disk", plain]
+
+
+def test_the_ai_row_and_its_warning_follow_the_monthly_limit_saved() -> None:
+    at_the_spend, above = _out()["limitSaved"]
+
+    assert at_the_spend == [
+        "AI has reached its monthly limit",
+        "Claude · $8.00 of $8.00 this month",
+        True,
+    ]
+    assert above == ["Ready. Ask for anything.", "Claude · $8.00 of $20 this month", False]

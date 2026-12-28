@@ -60,10 +60,24 @@
 
   function open(words, href, primary) { return { label: words, href: href, primary: primary !== false }; }
 
-  // The page says where the month stands against the limit it came with, and no other.
-  function limitChanged() {
-    var limit = saved('ai_monthly_budget');
-    return limit !== undefined && Number(limit) !== Number(data('limit'));
+  function money(n) { return n < 0.005 ? 'under 1¢' : n < 10 ? '$' + n.toFixed(2) : '$' + Math.round(n); }
+
+  // The month against the limit saved, which may not be the one the page was served with.
+  function month() {
+    var cap = saved('ai_monthly_budget');
+    if (cap === undefined || Number(cap) === Number(data('limit'))) {
+      return { budget: data('budget'), short: data('ai-short'), words: data('ai-spent') };
+    }
+    cap = Number(cap) || 0;
+    var need = document.getElementById('setg-ai-need');
+    var spent = Number(need && need.getAttribute('data-spent')) || 0;
+    var short = cap ? money(spent) + ' of ' + money(cap) : '';
+    return {
+      // The server's thresholds: it warns from 80% of the limit.
+      budget: !cap || spent / cap < 0.8 ? '' : spent >= cap ? 'over' : 'near',
+      short: short,
+      words: cap ? short + ' this month' : data('ai-spent') && (spent < 0.005 ? '' : 'about ') + money(spent) + ' this month',
+    };
   }
 
   /* ── What each source says ── */
@@ -99,11 +113,11 @@
       out.push({ tone: 'warn', bad: true, title: name + ' isn’t answering', text: 'Nothing is picked or answered until it does.',
         to: '#intg-ai', acts: [open('Open AI', '#intg-ai')] });
     }
-    var budget = limitChanged() ? '' : data('budget');
-    if (budget) {
-      var over = budget === 'over';
+    var now = month();
+    if (now.budget) {
+      var over = now.budget === 'over';
       out.push({ tone: 'warn', title: over ? 'AI has reached its monthly limit' : 'AI is near its monthly limit',
-        text: data('ai-short') + (over ? '. New AI work is paused until ' + data('resumes') + '.' : '. New AI work pauses when it is reached.'),
+        text: now.short + (over ? '. New AI work is paused until ' + data('resumes') + '.' : '. New AI work pauses when it is reached.'),
         to: '#setg-ai', acts: [open('Open AI', '#setg-ai')] });
     }
     return out;
@@ -327,9 +341,8 @@
       running('ai', { sub: 'AI is not set up', setUp: true });
       return;
     }
-    var changed = limitChanged();
-    var spent = changed ? data('ai-spent').replace(/ of \$[\d.]+/, '') : data('ai-spent');
-    running('ai', { sub: aiName() + (spent ? ' · ' + spent : ''), tone: !changed && data('budget') ? 'warn' : answerTone(tone) });
+    var now = month();
+    running('ai', { sub: aiName() + (now.words ? ' · ' + now.words : ''), tone: now.budget ? 'warn' : answerTone(tone) });
   }
 
   function runOmdb() {
