@@ -80,7 +80,8 @@
     if (!client) return addRow('downloads/nzbget', 'Connect NZBGet');
     var line = W.nzbgetLine(data);
     var trouble = line[0] === 'bad' || line[0] === 'care';
-    return row('downloads/nzbget', tileOf(ico('i-download')), 'NZBGet', trouble ? line[1] : line[0] === 'off' ? 'Switched off' : '', trouble);
+    var mark = '<svg class="logo" aria-hidden="true" focusable="false"><use href="#logo-nzbget"/></svg>';
+    return row('downloads/nzbget', tileOf(mark), 'NZBGet', trouble ? line[1] : line[0] === 'off' ? 'Switched off' : '', trouble);
   }
 
   function libraryRows(data) {
