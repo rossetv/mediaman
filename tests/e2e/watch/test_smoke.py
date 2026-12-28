@@ -50,6 +50,21 @@ def test_smoke_usual_state_is_the_made_up_library(watch_app: WatchApp) -> None:
     assert stats["last_evicted"]["title"] == "Windward"
 
 
+def test_smoke_a_film_left_playing_can_go_in_the_next_state(watch_app: WatchApp) -> None:
+    def films() -> int:
+        kinds = _api(watch_app, "/api/dashboard/stats")["storage"]["kinds"]
+        return int(kinds["movie"]["reclaimable_titles"])
+
+    watch_app.state("usual")
+    before = films()
+    status, body = watch_app.post(
+        "/api/watch/stream", {"rating_key": "1003", "quality": "original"}, who="amy"
+    )
+    assert status == 200, body
+    watch_app.state("usual")
+    assert films() == before
+
+
 @pytest.mark.parametrize(
     ("state", "mode", "available_gb", "held"),
     [

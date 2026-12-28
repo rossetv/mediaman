@@ -841,12 +841,15 @@ def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
 
     def state(name: str, play: bool = False) -> Response:
         from mediaman.domain.library.catalog import clear_library_index
+        from mediaman.domain.library.metadata.plex_stream import get_stream_manager
 
         def go(conn: sqlite3.Connection) -> dict[str, Any]:
             if name in states.FRESH:
                 raise ValueError(f"{name} is set only at start")
             _finish_requests()
             _finish_portraits()
+            # A film a page was closed on counts as playing for minutes, so it could not be evicted.
+            get_stream_manager().stop_all()
             states.apply(conn, world, name, secret_key)
             _hovers.clear()
             _streams_refused.clear()
