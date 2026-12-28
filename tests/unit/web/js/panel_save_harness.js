@@ -247,6 +247,49 @@ const scenarios = {
     };
   },
 
+  /* The real core/api.js and core/reauth.js over a server that refuses the first *refusals* saves for
+     want of a password; it is given *proofs* times, and then "Confirm it's you" is cancelled. */
+  async realReauth({ answers, refusals, proofs, yes }) {
+    const w = world({ keep_free_gb: 100 });
+    const { ctx, doc } = w;
+    const out = { asked: [], puts: 0, dialogs: 0, errors: w.errors };
+    ctx.fetch = (url, opts) => {
+      let status = 200;
+      let body = { ok: true };
+      if (url === '/api/auth/touch/options') body = { method: 'password' };
+      else if (url === '/api/dashboard/would-go') body = ANSWERS[answers.shift()];
+      else if (url === '/api/settings' && opts.method === 'GET') body = w.server;
+      else if (url === '/api/settings') {
+        out.puts += 1;
+        if (out.puts > refusals) Object.assign(w.server, JSON.parse(opts.body));
+        else {
+          status = 403;
+          body = { error: 'reauth_required', reauth_required: true };
+        }
+      }
+      return Promise.resolve({ status, ok: status < 400, url, redirected: false, statusText: '', json: () => Promise.resolve(clone(body)) });
+    };
+    ctx.removeEventListener = () => {};
+    require('./fake_reach')(ctx);
+    ['core/api.js', 'core/dom.js', 'core/reauth.js', 'panel/save.js'].forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));
+    ctx.MM.modal = { setupDetail: (_el, o) => ({ open() {}, close() { o.onClose(); } }) };
+    ctx.MM.parts.confirm = (words) => { out.asked.push(words.title); return Promise.resolve(!!yes.shift()); };
+    w.save = ctx.MM.save;
+    await w.keys(['keep_free_gb']);
+    let result = null;
+    w.save.put({ keep_free_gb: 400 }).then((r) => { result = r; });
+    for (let i = 0; i < 10 && !result; i++) {
+      await w.advance(1000);
+      const sheet = doc.querySelector('.reauth-sheet');
+      if (!sheet) continue;
+      out.dialogs += 1;
+      sheet.querySelector('.inp').value = 'pw';
+      const press = sheet.querySelector(out.dialogs > proofs ? '.btn--ghost' : '.btn--primary');
+      fire(doc, press, 'click');
+    }
+    return { ...out, result, stored: w.server.keep_free_gb };
+  },
+
   /* A change that can make nothing go asks nothing of anybody. */
   async lessNeverAsks() {
     const w = world({ eviction_mode: 'on', daily_limit_gb: 500, daily_limit_on: false });

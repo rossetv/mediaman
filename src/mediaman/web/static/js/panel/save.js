@@ -268,7 +268,8 @@
   }
 
   /* Makes *request* once *pass* has let it. "Confirm it's you" may stand open a while too, so what is
-     sent again after it passes again. */
+     sent again after it passes again, each time: refused outside a run() of its own, MM.api would
+     send it again by itself. */
   function sendPassed(request, pass, what) {
     var again = false;
     return MM.reauth.run(function () {
@@ -278,7 +279,7 @@
       }
       return pass().then(function (yes) {
         if (!yes) throw TURNED_DOWN;
-        return request();
+        return sendPassed(request, pass, what);
       });
     }, { what: what });
   }

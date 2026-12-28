@@ -171,6 +171,24 @@ def test_a_yes_still_true_is_asked_for_once_and_the_control_is_busy_at_each_chec
     assert got["busy"] == [True] * (3 if reauth else 2) and got["resting"] is False
 
 
+def test_a_save_refused_again_after_a_password_is_checked_again_before_it_is_sent() -> None:
+    # More would go only by the time of the second password.
+    answers = ["two", "two", "two", "many"]
+
+    got = _run("realReauth", answers=answers, refusals=2, proofs=2, yes=[True, False])
+
+    assert got["asked"] == ["Save and evict 2 titles?", "Save and evict 5 titles?"]
+    assert got["dialogs"] == 2 and got["puts"] == 2
+    assert got["stored"] == 100 and got["result"] == {"saved": False}
+
+
+def test_a_save_that_is_always_refused_ends_as_the_password_is_not_given() -> None:
+    got = _run("realReauth", answers=["none"] * 9, refusals=99, proofs=2, yes=[])
+
+    assert got["dialogs"] == got["puts"] == 3  # each save after the first follows a password
+    assert got["result"] == {"saved": False} and got["errors"] == []
+
+
 def test_a_yes_to_not_knowing_is_asked_for_once() -> None:
     got = _run("lateYes", answers=["fail", "many"], reauth=True)
 
