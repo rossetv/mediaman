@@ -245,7 +245,8 @@ def prepare(world: World, name: str) -> None:
     data = Path(os.environ["MEDIAMAN_DATA_DIR"])
     for folder in ("watch_cache/meta", "watch_cache/img", "poster_cache"):
         for entry in (data / folder).glob("*"):
-            entry.unlink() if entry.is_file() else shutil.rmtree(entry)
+            # The app renames its half-written files into place as this clears: gone is cleared.
+            shutil.rmtree(entry) if entry.is_dir() else entry.unlink(missing_ok=True)
 
 
 def _poster_styles() -> dict[str, str]:
