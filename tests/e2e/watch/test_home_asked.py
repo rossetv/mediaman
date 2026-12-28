@@ -70,6 +70,6 @@ def test_a_press_on_a_card_opens_its_title(
 
         page.locator(".ttl", has_text=title).wait_for()
         assert "/watch/play/" not in page.url
-        assert not page.locator(".dlp.is-open").count()
+        assert not page.locator("#you.is-open").count()
     finally:
         capture.close(page)
