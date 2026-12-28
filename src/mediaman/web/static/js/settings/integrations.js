@@ -3,15 +3,17 @@
  *
  * Responsibilities:
  *   - Each service's answer: its row's dot (and the overview's tile), and why a check failed
- *   - The section list's Integrations line, which keeps its own words until something is wrong,
- *     and changes them once every check has answered
+ *   - The section list's Email, AI and Connections lines, each telling of its own services: it
+ *     keeps its own words until something is wrong, and changes them once every check has answered
+ *   - The names and the NZBGet dot of Connections' links to the services set up elsewhere
  *   - A Save beside the Test of an open card that holds edits
  *   - Manual test buttons (<button data-test-service="…">), which test what their card holds
  *   - How each service last answered, sent with the page (#ov-status), and a test, one after
  *     another, of those whose answer is old, failed, or of settings a save has changed
  *   - Plex library sync button (#btn-sync-library), with the server's reason on failure
- *   - The line by the AI switch (#setg-ai-need): a key to save, or the one the provider in use refused
- *   - The section list's badge counting the services whose check failed
+ *   - The line in AI's first card (#setg-ai-need): a key to save, the one the provider in use refused,
+ *     or the monthly limit
+ *   - The badge on each of those lines, counting its services whose check failed
  *   - The Email card's provider cards, and its fields and mark for the provider chosen in them
  *
  * Cross-module dependencies:
@@ -199,14 +201,20 @@
   /* How each service last answered, by service: its tone, its word, and whether that is of typed values. */
   var standing = {};
 
-  /* What the section list says of services with a problem, once every check has answered: the
+  /* The sections of the list that speak of services, each of its own. */
+  var LINES = { email: ['email'], ai: ['ai'], connections: ['plex', 'tmdb', 'omdb'] };
+  var NAMES = { email: 'Email', ai: 'AI', connections: 'Connections' };
+
+  /* What the section list says of services with a problem, once every check has answered (of the
+     services *among*, or of all): the
      problem first, by name when it is the only one ("TMDB not answering · 5 of 6 connected"), and
      '' with none, or with nothing set up at all. A needed service left unset is a problem; an
      optional one is only not set up. */
-  function summary() {
-    var total = AUTO_CHECKS.length;
+  function summary(among) {
+    var checks = among ? AUTO_CHECKS.filter(function (c) { return among.indexOf(c.service) !== -1; }) : AUTO_CHECKS;
+    var total = checks.length;
     var ok = 0, spare = 0, unset = 0, problems = [];
-    var checking = AUTO_CHECKS.some(function (c) {
+    var checking = checks.some(function (c) {
       var s = standing[c.service];
       if (!s || s.tone === 'untested') return true;
       if (s.tone === 'ok') ok += 1;
@@ -216,7 +224,11 @@
       return false;
     });
     if (checking) return { text: '', checking: true, problems: 0 };
-    if (!problems.length || unset === total) return { text: '', problems: 0 };
+    // With nothing at all set up, nothing is a problem yet.
+    var none = AUTO_CHECKS.every(function (c) { return (standing[c.service] || {}).tone === 'off'; });
+    if (!problems.length || none) return { text: '', problems: 0 };
+    // The one service of its section is already named by it.
+    if (total === 1) return { text: problems[0].word, problems: 1 };
     var counts = spare ? ok + ' connected · ' + spare + ' not set up' : ok + ' of ' + total + ' connected';
     var problem = problems.length === 1 ? problems[0].name + ' ' + problems[0].word.toLowerCase()
       : problems.length + ' services need attention';
@@ -234,12 +246,13 @@
 
   function isProblem(tone) { return tone === 'err' || tone === 'refused' || tone === 'warn' || tone === 'off'; }
 
-  /* The failures of the pills in the page: those not answering and those that refused the key. */
-  function failures() {
+  /* The failures of the services *among*: those not answering and those that refused the key. */
+  function failures(among) {
     var out = { down: 0, refused: 0 };
-    document.querySelectorAll('[data-conn]').forEach(function (pill) {
-      if (!pill.classList.contains('err')) return;
-      if (pill.classList.contains('is-refused')) out.refused += 1; else out.down += 1;
+    among.forEach(function (service) {
+      var tone = (standing[service] || {}).tone;
+      if (tone === 'err') out.down += 1;
+      else if (tone === 'refused') out.refused += 1;
     });
     return out;
   }
@@ -256,7 +269,7 @@
   function drawWhy(service, tone, label, short) {
     var card = document.getElementById('intg-' + service);
     var body = card && card.querySelector('.intg-card-bd');
-    // The AI card says why under the key it is about.
+    // AI says why under the key it is about.
     if (!body || service === 'ai') return;
     var why = body.querySelector('.intg-why');
     var say = (tone === 'err' || tone === 'refused' || tone === 'warn') && label !== short;
@@ -300,6 +313,8 @@
   var pressed = {};
 
   function serviceName(btn) {
+    // The Email card is headed by the saved provider, which may not be the one tested.
+    if (btn.getAttribute('data-test-service') === 'email') return 'Email';
     var h = btn.closest('.intg-card') && btn.closest('.intg-card').querySelector('h3');
     return h ? h.textContent.trim() : btn.getAttribute('data-test-service');
   }
@@ -458,11 +473,14 @@
     document.addEventListener('visibilitychange', look);
   }
 
-  /* ── The line by the AI switch ── */
+  /* ── What AI lacks, in its first card ── */
   var aiRefused = false;
   var ai = { hasKey: false, provider: 'openai' };
-  /* How full the month's AI budget is as the page was drawn: 'near', 'over' or '' (it cannot change under the page). */
+  /* How full the month's AI budget is: 'near', 'over' or ''. The page was drawn against one limit, so
+     with another one saved it cannot say. */
   var aiBudget = '';
+  var aiBudgetDrawn = '';
+  var aiLimitDrawn = '';
   var aiResumes = '';
 
   /* The provider in use and whether its key is stored, as the settings are stored. */
@@ -489,23 +507,24 @@
     if (!need) return; // The words stay while the line shuts.
     var text = line.querySelector('p');
     var link = document.createElement('a');
-    link.href = '#intg-ai';
-    link.textContent = need === 'key' ? name + ' key' : 'AI card';
+    link.href = need === 'budget' ? '#ai-spending' : '#intg-ai';
+    link.textContent = need === 'key' ? name + ' key' : need === 'budget' ? 'Spending' : 'Provider';
     text.textContent = '';
     if (need === 'budget') {
       text.append(aiBudget === 'over'
-        ? 'This month’s AI spending has reached its limit; new AI work is paused until ' + aiResumes + '. See the '
-        : 'This month’s AI spending is near its limit. See the ', link, '.');
+        ? 'This month’s AI spending has reached its limit; new AI work is paused until ' + aiResumes + '. See '
+        : 'This month’s AI spending is near its limit. See ', link, '.');
       return;
     }
-    text.append(need === 'refused' ? name + ' refused the key. Check it in the ' : 'Needs ' + (ai.provider === 'openai' ? 'an ' : 'a '), link, '.');
+    text.append(need === 'refused' ? name + ' refused the key. Check it under ' : 'Needs ' + (ai.provider === 'openai' ? 'an ' : 'a '), link, '.');
   }
 
   function startAiNeed() {
     var line = aiLine();
     if (!line) return;
     aiRefused = line.getAttribute('data-need') === 'refused';
-    aiBudget = line.getAttribute('data-budget') || '';
+    aiBudget = aiBudgetDrawn = line.getAttribute('data-budget') || '';
+    aiLimitDrawn = fieldValue('ai_monthly_budget');
     aiResumes = line.getAttribute('data-resumes') || 'next month';
     readAiSettings(fieldValue);
     // On the document, so the switch has flipped by the time the line is drawn.
@@ -517,8 +536,58 @@
     });
   }
 
-  /* The list's Integrations line speaks up only for a problem, and only once every check has
-     answered, so that its words do not change under the reader, or change once. */
+  /* The names of the mail service and the AI provider in use, where the list and Connections say
+     them, as the settings are stored. */
+  function nameUsed(valueOf) {
+    var mail = { ses: 'Amazon SES', smtp: 'SMTP' }[mailProvider(valueOf)] || 'Mailgun';
+    var line = document.querySelector('.stx-link[data-sec="email"] .stx-link__sub');
+    if (line) {
+      var idle = 'Weekly email, ' + mail;
+      // Over a problem's words the new name waits for the problem to pass.
+      var at = line.getAttribute('data-idle');
+      if (at === null || line.textContent === at) line.textContent = idle;
+      line.setAttribute('data-idle', idle);
+    }
+    var names = { email: mail, ai: aiName(aiProvider(valueOf)) };
+    Object.keys(names).forEach(function (service) {
+      var el = document.querySelector('[data-used-name="' + service + '"]');
+      if (el) el.textContent = names[service];
+    });
+  }
+
+  /* NZBGet and the indexers are set up and checked in Downloading: their dot says what it read. */
+  function paintGrabber() {
+    var row = document.querySelector('[data-used-dot="nzbget"]');
+    var D = MM.settings.downloading;
+    var data = D && (D.data || D.known);
+    if (!row || !data) return;
+    var levels = (data.problems || []).filter(function (p) {
+      return p.about === 'nzbget' || p.about === 'indexer';
+    }).map(function (p) { return p.level; });
+    var tone = levels.indexOf('setup') !== -1 ? ['off', 'Not set up']
+      : levels.indexOf('stop') !== -1 ? ['err', 'Not answering']
+      : levels.indexOf('warn') !== -1 ? ['warn', 'Needs a look']
+      : data.checking ? ['untested', 'Testing…'] : ['ok', 'Connected'];
+    row.classList.remove('ok', 'warn', 'err', 'off', 'untested');
+    row.classList.add(tone[0]);
+    row.setAttribute('title', tone[1]);
+    var dot = row.querySelector('.conn-dot');
+    dot.setAttribute('role', 'img');
+    dot.setAttribute('aria-label', tone[1]);
+  }
+
+  /* AI's list line says how full the month's budget is, unless a problem of its provider stands there. */
+  function paintBudgetLine(line) {
+    var card = aiLine();
+    var words = { near: 'Near its monthly limit', over: 'Monthly limit reached' }[card && card.getAttribute('data-budget')];
+    var idle = line.getAttribute('data-idle');
+    var bad = line.classList.contains('is-bad');
+    if (!bad && idle !== null) line.textContent = words || idle;
+    line.classList.toggle('is-warn', !!words && !bad);
+  }
+
+  /* A list line speaks up only for a problem, and only once every check of its
+     own has answered, so that its words do not change under the reader, or change once. */
   function paintListLine(item, said) {
     var line = item.querySelector('.stx-link__sub');
     if (!line) return;
@@ -526,6 +595,17 @@
     if (said.checking) return;
     line.textContent = said.problems ? said.text : line.getAttribute('data-idle');
     line.classList.toggle('is-bad', said.problems > 0);
+    if (item.getAttribute('data-sec') === 'ai') paintBudgetLine(line);
+  }
+
+  // Before the AI card redraws, which reads it from the line.
+  function readAiBudget(values) {
+    var line = aiLine();
+    if (!line || values.ai_monthly_budget === undefined) return;
+    aiBudget = Number(values.ai_monthly_budget) === Number(aiLimitDrawn) ? aiBudgetDrawn : '';
+    line.setAttribute('data-budget', aiBudget);
+    var listed = document.querySelector('.stx-link[data-sec="ai"] .stx-link__sub');
+    if (listed) paintBudgetLine(listed);
   }
 
   MM.settings.integrations = {
@@ -570,6 +650,11 @@
       MM.settings.integrations.paintListCount();
       if (service === 'ai' && MM.settings.ai) MM.settings.ai.conn(tone, label);
       if (mailOf && shownMail !== null) drawMailCards(shownMail, savedMail(mailProvider(fieldValue)));
+      // Found refused while the page is open: told as the served page tells it.
+      if (service === 'ai' && tone === 'refused' && !typed) {
+        aiRefused = true;
+        drawAiNeed();
+      }
       // The provider took the saved key, which the server has forgotten refusing.
       if (service === 'ai' && tone === 'ok' && aiRefused && !typed) {
         aiRefused = false;
@@ -590,30 +675,29 @@
     },
 
     paintListCount: function () {
-      var item = document.querySelector('.stx-link[data-sec="integrations"]');
-      if (!item) return;
-      var f = failures();
-      var failed = f.down + f.refused;
-      var said = summary();
-      paintListLine(item, said);
-      var badge = item.querySelector('.stx-badge');
-      if (!failed) {
-        if (badge) badge.remove();
-        item.removeAttribute('aria-label');
-        return;
-      }
-      if (!badge) {
-        badge = document.createElement('span');
-        badge.className = 'stx-badge';
-        item.insertBefore(badge, item.querySelector('.stx-link__chev'));
-      }
-      badge.textContent = String(failed);
-      // A label of its own hides the AI budget dot's words in the link: they are said in it too.
-      var dot = item.querySelector('[data-ai-dot]');
-      var sub = item.querySelector('.stx-link__sub');
-      // Until every check has answered the line says nothing of them, so the count of failures does.
-      item.setAttribute('aria-label', 'Integrations, ' + (sub && !said.checking ? sub.textContent : failureWords(f)) +
-        (dot ? dot.textContent : ''));
+      Object.keys(LINES).forEach(function (sec) {
+        var item = document.querySelector('.stx-link[data-sec="' + sec + '"]');
+        if (!item) return;
+        var f = failures(LINES[sec]);
+        var failed = f.down + f.refused;
+        var said = summary(LINES[sec]);
+        paintListLine(item, said);
+        var badge = item.querySelector('.stx-badge');
+        if (!failed) {
+          if (badge) badge.remove();
+          item.removeAttribute('aria-label');
+          return;
+        }
+        if (!badge) {
+          badge = document.createElement('span');
+          badge.className = 'stx-badge';
+          item.insertBefore(badge, item.querySelector('.stx-link__chev'));
+        }
+        badge.textContent = String(failed);
+        var sub = item.querySelector('.stx-link__sub');
+        // Until every check has answered the line says nothing of them, so the count of failures does.
+        item.setAttribute('aria-label', NAMES[sec] + ', ' + (sub && !said.checking ? sub.textContent : failureWords(f)));
+      });
     },
 
     /* Whether the card of a Test holds values not saved: its test sends them, and a Save stands beside it. */
@@ -645,11 +729,13 @@
     /* Checks each service that reads one of `keys`. `values` are the settings as now stored:
        a field may hold a newer edit. */
     recheck: function (keys, values) {
+      readAiBudget(values);
       if (MM.settings.ai) MM.settings.ai.saved(keys);
       readAiSettings(function (id) { return values[id]; });
       if (keys.indexOf(ai.provider + '_api_key') !== -1 || keys.indexOf('ai_provider') !== -1) aiRefused = false;
       drawAiNeed();
       function valueOf(id) { return values[id]; }
+      if (keys.indexOf('mail_provider') !== -1 || keys.indexOf('ai_provider') !== -1) nameUsed(valueOf);
       autoTest(AUTO_CHECKS.filter(function (c) {
         return needs(c, valueOf).concat(c.also || []).some(function (key) { return keys.indexOf(key) !== -1; });
       }), valueOf);
@@ -858,6 +944,8 @@
       if (MM.settings.ai) MM.settings.ai.init();
       start();
       startAiNeed();
+      document.addEventListener('mm:downloading-read', paintGrabber);
+      paintGrabber();
 
       // The errors are libraries left out, by name or gone from Plex, and single items.
       function whatFailed(res) {
@@ -875,7 +963,7 @@
         if (gone) {
           said.push('Plex no longer lists ' + gone + ' of the libraries you ticked. If you made ' +
             (gone === 1 ? 'it again in Plex, tick the new one' : 'them again in Plex, tick the new ones') +
-            ' under Libraries & Paths.');
+            ' under Libraries.');
         }
         return said.join(' ');
       }
@@ -928,7 +1016,7 @@
             } else if (!synced) {
               syncBtn.textContent = '0 synced';
               // A person has to act on this, so it stays longer than a passing note.
-              window.UIFeedback.toast('Nothing synced. Choose libraries to scan under Libraries & Paths, then save.',
+              window.UIFeedback.toast('Nothing synced. Choose libraries to scan under Libraries, then save.',
                 { duration: 8000 });
             } else {
               syncBtn.textContent = 'Synced ✓';

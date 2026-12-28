@@ -13,7 +13,7 @@
 {%- if full %}{{ m.h1("AI is paused until " ~ until) }}{{ m.line("New picks and answers in search are off until then. Raise the limit and they come back now.","t2",12) }}
 {%- else %}{{ m.h1("AI is close to its limit") }}{{ m.line("At " ~ cap ~ ", new picks and answers in search pause until " ~ until ~ ".","t2",12) }}{% endif %}
 {%- if url %}{{ m.go(url,"Raise the limit" if full else "Change the limit") }}
-{%- else %}{{ m.line("To change the limit: Settings, Integrations, AI.","t2",12) }}{% endif %}
+{%- else %}{{ m.line("To change the limit: Settings, AI.","t2",12) }}{% endif %}
 {%- endcall -%}
 {%- endcall -%}
 {{ m.foot("You get this because you’re an admin of this mediaman.") }}

@@ -1,4 +1,4 @@
-// Runs Quality & Files' core (its draft and save bar) with the real fetch wrapper
+// Runs Libraries' core (its draft and save bar) with the real fetch wrapper
 // against the small fake DOM and prints one scenario's outcome as JSON.
 // Usage: node settings_files_core_harness.js <scenario>
 'use strict';
@@ -24,8 +24,8 @@ async function page(answers = {}) {
   const doc = makeDocument();
   doc.body.appendChild(build(doc, ['div', {},
     ['div', { class: 'setg-pg', 'data-stx': '' }, ['div', { class: 'stx__body' },
-      ['section', { class: 'stx-sec', 'data-sec': 'files' }, ['div', { 'data-files': '' }]]]],
-    ['div', { id: 'setg-files-bar', class: 'stx-save' }, ['b', { class: 'sb-msg' }], ['span', { class: 'stx-save__note' }],
+      ['section', { class: 'stx-sec', 'data-sec': 'libraries' }, ['div', { 'data-files': '' }]]]],
+    ['div', { id: 'setg-libraries-bar', class: 'stx-save' }, ['b', { class: 'sb-msg' }], ['span', { class: 'stx-save__note' }],
       ['button', { 'data-discard': '' }], ['button', { 'data-save': '' }]]]));
   const sent = [];
   const timers = [];
@@ -76,9 +76,9 @@ async function page(answers = {}) {
   F.init();
   fire(doc, doc.body, 'mm:you-shown', {});
   // The pane's own event, with where it is.
-  doc.listeners['mm:you-shown'].forEach((fn) => fn({ detail: { group: 'settings', view: 'settings/files' } }));
+  doc.listeners['mm:you-shown'].forEach((fn) => fn({ detail: { group: 'settings', view: 'settings/libraries' } }));
   await settle();
-  const bar = doc.getElementById('setg-files-bar');
+  const bar = doc.getElementById('setg-libraries-bar');
   return {
     F, sent, toasts, doc, ctx,
     saves: () => sent.filter((c) => c.method === 'POST').map((c) => c.body),

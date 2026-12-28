@@ -79,7 +79,7 @@
       S.card('Order in NZBGet', 'When several downloads wait there.',
         S.row('What someone asked for', '', pick('first', 'What someone asked for', client.priority_user)) +
         S.row('Everything else', 'Upgrades, and what mediaman picks up by itself.', pick('rest', 'Everything else', client.priority_auto))) +
-      '<div class="yo-group dlgf-folders"><button type="button" class="yo-row" data-you-go="settings/files/paths">' +
+      '<div class="yo-group dlgf-folders"><button type="button" class="yo-row" data-you-go="settings/libraries/paths">' +
       '<span class="yo-row__label">Folders with two names<span class="yo-row__sub">Only when NZBGet and mediaman see the same folder under different paths.</span></span>' +
       '<span class="dlgf-count" data-count></span>' + D.ico('i-chevron-right', 'yo-row__chev') + '</button></div>' +
       '<button type="button" class="btn yo-wide-btn dlgf-remove" data-act="remove">Remove NZBGet</button>';

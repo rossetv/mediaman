@@ -971,8 +971,8 @@ def test_on_a_phone_the_tucked_tools_move_by_transform_and_the_days_heads_stick_
     assert style(".hx-day__top", _HISTORY)["position"] == "sticky"
 
 
-@pytest.mark.parametrize("selector", [".hx-groups", ".hx-filters"])
-def test_with_reduced_motion_the_tucking_pills_and_chips_still_fade_over_the_short_duration(
+@pytest.mark.parametrize("selector", [".hx-filters"])
+def test_with_reduced_motion_the_tucking_filters_still_fade_over_the_short_duration(
     selector,
 ) -> None:
     # The global reduced-motion rule cuts every transition to nothing with !important, so the
@@ -984,10 +984,37 @@ def test_with_reduced_motion_the_tucking_pills_and_chips_still_fade_over_the_sho
     assert (duration, important) == (tucking["transition-duration"], "!important")
 
 
-def test_the_kinds_row_leaves_room_above_and_below_for_a_pill_s_keyboard_ring() -> None:
-    # The row scrolls sideways, which clips it above and below too: the 2 px ring, 2 px out, needs 4 px.
-    groups = style(".hx-groups", _HISTORY)
-    assert groups["overflow-x"] == "auto"
-    top = px(groups["padding"].split()[0])
-    margin_top = px(groups["margin"].split()[0])
-    assert top >= 4 and margin_top == -top
+def test_a_page_holds_enough_events_to_tell_a_days_rows_whole() -> None:
+    assert _PER_PAGE_DEFAULT == _PER_PAGE_MAX
+
+
+@pytest.mark.parametrize(
+    ("media_item_id", "action", "detail", "named"),
+    [
+        ("Dune", "downloaded", "Added film 'Dune' by ana [tmdb:7]", ("movie", 7, None)),
+        ("Dune", "downloaded", "Added show 'Dune' by ana", ("tv", None, None)),
+        ("tvdb:8", "downloaded", "Asked for season 2 of 'Dune' by ana", ("tv", None, 8)),
+        ("tmdb:9", "re_downloaded", "Re-downloaded 'Dune' by ana", ("movie", 9, None)),
+        ("tmdb:9:s2", "copy_chosen", "Chose a copy of 'Dune': x. [ref:a]", ("tv", 9, None)),
+        ("tmdb:9", "download_cancelled", "Cancelled 'Dune' by ana via web", ("", 9, None)),
+        ("500", "deleted", "Deleted 'Dune'", ("tv", None, None)),
+        ("900", "downloaded", "Asked for a copy of 'Dune' with French audio", ("tv", None, None)),
+        ("Dune", "scanned", "", ("", None, None)),
+    ],
+)
+def test_each_event_says_which_kind_of_title_it_is_of_where_the_records_know(
+    app_factory, authed_client, conn, media_item_id, action, detail, named
+) -> None:
+    insert_media_item(conn, id="500", media_type="tv_season", show_rating_key="900")
+    insert_audit_log(conn, media_item_id=media_item_id, action=action, detail=detail)
+    client = authed_client(app_factory(history_router, conn=conn), conn)
+    (item,) = client.get("/api/history").json()["items"]
+    assert (item["media_type"], item["tmdb_id"], item["tvdb_id"]) == named
+
+
+def test_a_deletion_says_the_exact_bytes_it_freed(app_factory, authed_client, conn) -> None:
+    insert_audit_log(conn, media_item_id="m1", action="deleted", space_reclaimed_bytes=1234567)
+    insert_audit_log(conn, media_item_id="m2", action="kept")
+    client = authed_client(app_factory(history_router, conn=conn), conn)
+    items = client.get("/api/history").json()["items"]
+    assert [i["space_bytes"] for i in items] == [None, 1234567]

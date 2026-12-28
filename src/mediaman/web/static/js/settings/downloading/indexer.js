@@ -489,7 +489,7 @@
 
   function reminder(row) {
     if (!D.data.email) {
-      return 'Reminders need email. <button type="button" class="dlgf-lk" data-you-go="settings/integrations">Set it up</button>';
+      return 'Reminders need email. <button type="button" class="dlgf-lk" data-you-go="settings/email">Set it up</button>';
     }
     if (!row.enabled) return 'No reminder comes while it is switched off.';
     if (row.expires_in !== null && row.expires_in < 0) return 'No more mail comes after the date.';

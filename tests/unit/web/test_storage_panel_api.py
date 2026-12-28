@@ -429,6 +429,18 @@ class TestNotices:
             38 * GB,
         )
 
+    @pytest.mark.parametrize("kind", ["waiting", "limit"])
+    def test_a_notice_lists_the_downloads_held_on_its_disk_or_none(self, get, conn, world, kind):
+        _notice(conn, world.tv, kind, f"keep_free:{world.tv}", GB)
+        (short,) = get("/api/dashboard/stats")["notices"]
+        held = json.dumps([{"title": "Brightwater · Season 2", "kind": kind, "need": GB}])
+        conn.execute("UPDATE eviction_notices SET held = ?", (held,))
+        conn.commit()
+        (waits,) = get("/api/dashboard/stats")["notices"]
+
+        assert (short["title"], short["waiting"]) == (None, [])
+        assert waits["waiting"] == ["Brightwater · Season 2"]
+
     def test_a_disk_held_by_the_daily_limit_offers_to_allow_that_much_more(self, get, conn, world):
         _notice(conn, world.tv, "limit", "for:The Hollow Archive", 262 * GB, "The Hollow Archive")
         _film(conn, world, "old", 10)

@@ -1179,7 +1179,7 @@ def test_a_title_of_an_empty_library_waiting_for_a_yes_is_told_as_that_and_not_a
     presence.choose(conn, lambda _: False, [str(folder)])
     engine = _on(conn, _Client())
     words = "mediaman can’t write to the films folder. Check its permissions."
-    page = "settings/files/library-7"
+    page = "settings/libraries/library-7"
     asks = Asks("films", page)
 
     by_tmdb = {item.key.tmdb_id: item for item in engine.queue()}

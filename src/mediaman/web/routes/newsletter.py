@@ -133,9 +133,9 @@ def _setup_fault(conn: sqlite3.Connection, secret_key: str) -> tuple[str, str] |
     needs = []
     mail_missing = load_mailer(conn, secret_key) is None
     if mail_missing:
-        needs.append("set up Email under Integrations")
+        needs.append("set up the mail service")
     if not base_url:
-        needs.append("set a Web address under General & Schedule")
+        needs.append("set a Web address under Connections")
     elif not base_url.lower().startswith(("http://", "https://")):
         needs.append("make the Web address start with http:// or https://")
     if not needs:
@@ -196,7 +196,7 @@ def _send_outcome(
         _NEWSLETTER_LIMITER.release(admin, reserved)
         code, message = _setup_fault(conn, secret_key) or (
             "mail_not_configured",
-            "Set up Email first",
+            "Set up the mail service first",
         )
         return {"ok": False, "error": code, "message": message}
     if result.attempted == 0:

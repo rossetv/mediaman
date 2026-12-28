@@ -390,7 +390,7 @@ def test_with_every_library_stuck_for_one_reason_or_another_the_card_says_needs_
 
 
 @pytest.mark.parametrize(
-    ("plex", "place"), [(False, "settings/integrations/plex"), (True, "settings/files")]
+    ("plex", "place"), [(False, "settings/connections/plex"), (True, "settings/libraries")]
 )
 def test_with_no_folder_chosen_the_button_leads_to_the_step_that_is_next(plex, place):
     libraries = (LibraryFacts("movie", None), LibraryFacts("tv", None))
@@ -421,5 +421,5 @@ def test_a_folder_that_takes_no_writing_leads_to_its_library_and_is_not_called_a
     shut = seen["shutFolder"]
     assert "can’t write to the films folder. Check its permissions." in shut["card"]
     assert "can’t reach" not in shut["card"]
-    assert shut["to"] == ["settings/files/library-1"]
+    assert shut["to"] == ["settings/libraries/library-1"]
     assert shut["file"] == ["Can’t write to it. Check its permissions."]

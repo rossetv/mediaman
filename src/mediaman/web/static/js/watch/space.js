@@ -69,6 +69,7 @@
   var isOpen = false;
   var tab = 'storage';
   var opener = null;
+  var wanted = null; // the disk whose way here was pressed, until its row is drawn
   var drill = null; // the kind the Storage tab has open, if any
   var pinned = ''; // the part a tap lit: stays or free; in a kind, the part its titles are cut to
   var told = {}; // notices of the panel's own, by key: an answer to a press, or the end of making room
@@ -659,6 +660,7 @@
 
   function openPanel(name, from, byKey) {
     opener = from;
+    wanted = from && from.getAttribute('data-space-disk');
     show(name, true, byKey);
     watch.address.push('storage', watch.address.url({}, hashOf(name)));
   }
@@ -804,6 +806,7 @@
   function hide(under, from) {
     if (!isOpen) return;
     isOpen = false;
+    wanted = null;
     schedule();
     stay();
     var active = from || document.activeElement;
@@ -1711,6 +1714,20 @@
       syncNotices(Z.notes, 'storage');
     }
     figures();
+    if (wanted) pointOut();
+  }
+
+  /* Bring the wanted disk's row into view and mark it for a moment, once. */
+  function pointOut() {
+    var z = Z.disk && Z.disk[wanted];
+    if (!z || !z.li.isConnected) return;
+    wanted = null;
+    var pane = panes.storage;
+    var row = z.li.getBoundingClientRect();
+    var view = pane.getBoundingClientRect();
+    pane.scrollTop += row.top - view.top - (view.height - row.height) / 2;
+    z.li.classList.add('stxf-flashed');
+    setTimeout(function () { z.li.classList.remove('stxf-flashed'); }, 1900);
   }
 
   function drawStorage() {

@@ -19,7 +19,6 @@
           <button type="button" class="hx-x" aria-label="Clear search">{{ c.icon("i-xmark") }}</button>
         </div>
       </form>
-      <div class="hx-groups" role="group" aria-label="Show"></div>
       <div class="hx-filters">
         <div class="hx-chips"></div>
         <div class="hx-sum"><span role="status">{% if total %}{{ "{:,}".format(total) }} event{{ "s" if total != 1 }}{% endif %}</span><button type="button" data-hist-clear hidden>Clear all</button>{% if page > 1 %}<a class="hx-newest" href="{{ page_href(1) }}">Show the newest</a>{% endif %}</div>

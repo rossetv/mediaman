@@ -41,15 +41,13 @@
   var PATHS = ['profile', 'profile/picture', 'profile/password', 'profile/plex', 'profile/devices',
     'profile/notifications', 'profile/audio', 'profile/subtitles', 'profile/subtitles/language', 'profile/taste',
     'profile/security', 'profile/security/two-step', 'profile/security/codes', 'profile/claude',
-    'history', 'settings', 'settings/overview', 'settings/general', 'settings/libraries', 'settings/cleanup',
-    'settings/integrations', 'settings/tvs', 'settings/users',
-    'settings/downloading', 'settings/files',
+    'history', 'settings', 'settings/overview', 'settings/libraries', 'settings/cleanup', 'settings/downloading',
+    'settings/email', 'settings/ai', 'settings/tvs', 'settings/users', 'settings/connections',
     'settings/overview/plex', 'settings/overview/tmdb', 'settings/overview/library', 'settings/overview/nzbget',
     'settings/overview/indexer', 'settings/overview/email', 'settings/overview/address', 'settings/overview/delete',
-    'settings/integrations/plex', 'settings/integrations/email', 'settings/integrations/ai',
-    'settings/integrations/tmdb', 'settings/integrations/omdb'];
-  // Quality & Files' views below its own: the ids in them are the server's, or a draft's.
-  var FILES_VIEW = /^settings\/files\/((not-taken\/)?(library-[\w-]{1,64}|title-(movie|tv)-\d{1,18})|choose|paths|not-taken)$/;
+    'settings/connections/plex', 'settings/connections/tmdb', 'settings/connections/omdb'];
+  // Quality & Files' views, below Libraries: the ids in them are the server's, or a draft's.
+  var LIBRARIES_VIEW = /^settings\/libraries\/((not-taken\/)?(library-[\w-]{1,64}|title-(movie|tv)-\d{1,18})|choose|paths|not-taken)$/;
   var DOWNLOADING_VIEW = /^settings\/downloading\/(indexer-(new|\d{1,18})|order|nzbget|library-(movie|tv|anime))$/;
   var H_KEYS = ['q', 'user', 'action', 'title', 'since', 'until', 'date', 'page', 'event']; // Activity's own
   var PAGES = { profile: '/account', history: '/history', settings: '/settings' };
@@ -101,27 +99,33 @@
   /* ── Paths and addresses ── */
 
   function group(p) { return p.split('/')[0]; }
-  // Old addresses of sections that moved: each AI provider had a card of its own and both are
-  // the AI card now; the weekly email's section is a card in Users; Email lives with the Notification
-  // settings; quality profiles and media management are one section, and indexers, download
-  // clients and the engine's checks another. Quality & Files' lists for a person to check and its named rules are gone,
-  // and so is the Docker card.
+  // Old addresses of what moved. Each names its final place, as this is applied once. Quality &
+  // Files' lists for a person to check and its named rules are gone, and so is the Docker card.
   var MOVED = {
-    'settings/integrations/openai': 'settings/integrations/ai',
-    'settings/integrations/anthropic': 'settings/integrations/ai',
-    'settings/integrations/docker': 'settings/integrations',
-    'settings/newsletter': 'settings/users',
+    'settings/general': 'settings/connections',
+    'settings/integrations': 'settings/connections',
+    'settings/integrations/docker': 'settings/connections',
+    'settings/integrations/plex': 'settings/connections/plex',
+    'settings/integrations/tmdb': 'settings/connections/tmdb',
+    'settings/integrations/omdb': 'settings/connections/omdb',
+    'settings/integrations/email': 'settings/email',
+    'settings/integrations/ai': 'settings/ai',
+    'settings/integrations/openai': 'settings/ai',
+    'settings/integrations/anthropic': 'settings/ai',
+    'settings/newsletter': 'settings/email',
     'profile/email': 'profile/notifications',
-    'settings/profiles': 'settings/files',
-    'settings/media': 'settings/files',
+    'settings/files': 'settings/libraries',
+    'settings/profiles': 'settings/libraries',
+    'settings/media': 'settings/libraries',
     'settings/indexers': 'settings/downloading',
     'settings/clients': 'settings/downloading',
     'settings/engine': 'settings/downloading'
   };
   function clean(p) {
     p = String(p || '').replace(/^\/+|\/+$/g, '');
-    p = (MOVED[p] || p).replace(/^settings\/files\/(doubts|turned|new|rules-\d+)(\/.*)?$/, 'settings/files');
-    return PATHS.indexOf(p) === -1 && !FILES_VIEW.test(p) && !DOWNLOADING_VIEW.test(p) ? 'profile' : p;
+    p = (MOVED[p] || p).replace(/^settings\/files\//, 'settings/libraries/')
+      .replace(/^settings\/libraries\/(doubts|turned|new|rules-\d+)(\/.*)?$/, 'settings/libraries');
+    return PATHS.indexOf(p) === -1 && !LIBRARIES_VIEW.test(p) && !DOWNLOADING_VIEW.test(p) ? 'profile' : p;
   }
   function allowed(p) { return admin || group(p) !== 'settings'; }
   function wide() { return wideMq.matches; }
@@ -129,7 +133,7 @@
   /* The place above within a section that has views of its own, else null. */
   function above(p) {
     var x = p.split('/');
-    var own = section(p) === 'files' || section(p) === 'downloading';
+    var own = section(p) === 'libraries' || section(p) === 'downloading';
     return own && x.length > 2 ? x.slice(0, -1).join('/') : null;
   }
   function depth(p) {

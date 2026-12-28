@@ -403,7 +403,7 @@ def _engine_block(
         "quality": _rules_of(conn, ref, title, settings),
         "own_quality": _own_quality(conn, title, settings),
         # The place of Settings where its quality is set: only a title the engine tracks has one.
-        "quality_page": f"settings/files/title-{kind}-{title.key.tmdb_id}" if title else None,
+        "quality_page": f"settings/libraries/title-{kind}-{title.key.tmdb_id}" if title else None,
         "files": len(engine.files_of(title.key)) if title else 0,
         "seasons": sorted(seasons, key=lambda s: s["number"]),
     }

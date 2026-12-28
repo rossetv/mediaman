@@ -87,7 +87,7 @@
     var list = F.data.qualities[t.kind];
     var theirs = library && F.profile(library.profile_id);
     var sub = [F.bars.word(rules)].concat(theirs ? beyond(rules, theirs) : []).join(', ');
-    return titleRow(t, 'data-you-go="settings/files/title-' + F.esc(arg(t)) + '"', F.esc(sub), F.bars.mini(rules, list));
+    return titleRow(t, 'data-you-go="settings/libraries/title-' + F.esc(arg(t)) + '"', F.esc(sub), F.bars.mini(rules, list));
   }
 
   function group(all) {
@@ -95,7 +95,7 @@
     var show = all || own.length <= LISTED ? own : own.slice(0, LISTED);
     return '<h3 class="yo-group__head">Titles with their own quality</h3><div class="yo-group">' + show.map(ownRow).join('') +
       (show.length < own.length ? '<button type="button" class="yo-row stxf-link" data-all><span class="yo-row__label">Show all ' + own.length + '</span></button>' : '') +
-      '<button type="button" class="yo-row stxf-link stxf-link--ico" data-you-go="settings/files/choose"><span class="stxf-plus">' + F.ico('i-plus') +
+      '<button type="button" class="yo-row stxf-link stxf-link--ico" data-you-go="settings/libraries/choose"><span class="stxf-plus">' + F.ico('i-plus') +
       '</span><span class="yo-row__label">Choose a title</span></button></div>';
   }
 
@@ -145,7 +145,7 @@
         if (!row) return;
         var t = found[Number(row.getAttribute('data-found-at'))];
         chosen[arg(t)] = t;
-        F.open('settings/files/title-' + arg(t), { chosen: true });
+        F.open('settings/libraries/title-' + arg(t), { chosen: true });
       });
     },
     redraw: function () {},
@@ -293,7 +293,7 @@
   }
 
   F.register('title', {
-    title: function (v) { var t = F.data && info(v.arg); return t ? t.name : F.title('settings/files'); },
+    title: function (v) { var t = F.data && info(v.arg); return t ? t.name : F.title('settings/libraries'); },
     draw: function (v) {
       v.card = null;
       if (!info(v.arg)) { seek(v); return; }

@@ -17,16 +17,16 @@ You need NZBGet, a Newznab indexer and a free TMDB token. There are no torrents.
 
 On NZBGet 25.4 or newer, mediaman sets the last three itself.
 
-NZBGet sees another path? Once connected, Settings → Quality & Files asks where mediaman finds it.
+NZBGet sees another path? Once connected, Settings → Libraries asks where mediaman finds it.
 
 ## 2. Tell mediaman
 
 1. **Settings → Downloading**: connect NZBGet and add each indexer by URL and API key. With an expiry date, admins get an email 30, 14 and 7 days before.
-2. **Settings → Quality & Files**: for each library, choose the folder for new titles, the lowest and highest quality, and where upgrades stop. Nothing downloads for a library until you do.
+2. **Settings → Libraries**: for each library, choose the folder for new titles, the lowest and highest quality, and where upgrades stop. Nothing downloads for a library until you do.
 
 ![The Downloads panel. On the way: Marrow in 12 minutes, Kestrel Row almost ready, Tallow Hill in 35 minutes, Windward waiting. None fits your rules: Salt Orchard, opened with See the copies, Look now, Open the film and Stop looking, and The Glass Ferry.](images/downloads.webp)
 
-"Isn’t connected" means a library folder is empty or gone where it held titles before. Its disk is taken to be away: nothing downloads there, nothing counts as deleted, and it goes on by itself once the disk is back. If you emptied it yourself, choose the folder again in Settings, Quality & Files.
+"Isn’t connected" means a library folder is empty or gone where it held titles before. Its disk is taken to be away: nothing downloads there, nothing counts as deleted, and it goes on by itself once the disk is back. If you emptied it yourself, choose the folder again in Settings, Libraries.
 
 A download that says it waits for space goes on by itself once there is room. [Storage](storage.md) says when titles are evicted to make it.
 

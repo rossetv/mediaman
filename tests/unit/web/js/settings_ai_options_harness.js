@@ -1,4 +1,4 @@
-// Runs settings/ai_options.js over the General section as the server renders it (given on stdin as
+// Runs settings/ai_options.js over the AI section as the server renders it (given on stdin as
 // [tag, attrs, ...children] arrays) against the fake DOM, and prints one scenario's outcome as JSON.
 // Usage: node settings_ai_options_harness.js <scenario> < section.json
 'use strict';
@@ -119,7 +119,7 @@ const scenarios = {
     click(p.doc, sw);
     return { was, off, on: { shut: picks.classList.contains('is-shut'), inert: picks.inert } };
   },
-  // How often new picks are made: a click or an arrow key chooses, the line says it, and Discard is drawn.
+  // How often new picks are made: a click or an arrow key chooses, and Discard is drawn.
   every(spec) {
     const p = load(spec);
     const seg = p.doc.querySelector('.aio-seg');
@@ -127,7 +127,6 @@ const scenarios = {
       value: p.$('ai_picks_every_days').value,
       checked: seg.querySelectorAll('[aria-checked="true"]').map((b) => b.textContent),
       thumb: seg.style['--i'],
-      line: p.words('aio-when'),
     });
     const first = state();
     click(p.doc, seg.querySelector('[data-aio-every="3"]'));
@@ -138,15 +137,13 @@ const scenarios = {
     p.ctx.MM.settings.aiOptions.sync();
     return { first, clicked, keyed, back: state(), edits: p.edits };
   },
-  // A save refused for a number in More settings opens it; one refused for a field outside it does not.
+  // A save refused for a number in a fold opens that one; one refused outside them opens neither.
   refused(spec) {
     const p = load(spec);
-    const more = p.$('aio-more');
-    const before = !!more.open;
-    p.ctx.MM.settings.aiOptions.showField(p.$('ai_picks_every_days'));
-    const picks = !!more.open;
-    p.ctx.MM.settings.aiOptions.showField(p.$('ai_phrases'));
-    return { before, picks, number: !!more.open };
+    const open = () => [!!p.$('aio-more').open, !!p.$('aio-more-search').open];
+    const show = (id) => { p.ctx.MM.settings.aiOptions.showField(p.$(id)); return open(); };
+    const outside = show('ai_picks_every_days');
+    return { outside, search: show('ai_phrases'), picks: show('ai_picks_per_person') };
   },
   // A browser that brings back the fold as it was left, or a page served with it open: init shuts it.
   shutOnLoad(spec) {

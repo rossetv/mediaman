@@ -79,7 +79,7 @@
     function makeOffRow() {
       var admin = row.hasAttribute('data-admin');
       var words = admin
-        ? ['mediaman needs a web address first. ', MM.dom.el('a', 'yo-link', 'Set it in Settings, under General & Schedule.', { href: '/?you=settings/general' })]
+        ? ['mediaman needs a web address first. ', MM.dom.el('a', 'yo-link', 'Set it in Settings, under Connections.', { href: '/?you=settings/connections' })]
         : ['Ask an admin to give mediaman its web address.'];
       return MM.dom.el('div', 'yo-row', [
         row.querySelector('.yo-row__ico').cloneNode(true),

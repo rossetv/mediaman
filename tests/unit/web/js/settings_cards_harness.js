@@ -77,6 +77,12 @@ function card(doc, parent, service, title) {
       ['button', { class: 'inp-reveal', 'data-reveal-target': service + '_api_key', 'aria-label': 'Show ' + title + ' API Key' }, 'Show']]]));
 }
 
+/* The section list's lines that speak of services, each with words of its own to keep. */
+const LINES = { email: 'Weekly email', ai: 'Picks', connections: 'Web address' };
+const lines = () => Object.keys(LINES).map((sec) => ['a', { class: 'stx-link', 'data-sec': sec },
+  ['span', { class: 'stx-link__sub' }, LINES[sec]]]);
+const sub = (page, sec) => page.querySelector('.stx-link[data-sec="' + sec + '"]').querySelector('.stx-link__sub').textContent;
+
 const scenarios = {
   // What Sync now says for the reply the server gives.
   async sync(reply) {
@@ -169,18 +175,19 @@ const scenarios = {
     return out;
   },
 
-  // The overview's services, what the list would say of them, and its Integrations line, after each service has
+  // The overview's services, what the list would say of them, and its lines, after each service has
   // answered as `arg.tones` says, or as the page's own checks answer for the saved `arg.settings`.
   async overview(arg) {
-    const p = load(['overview.js', 'integrations.js']);
+    const p = load(['disks.js', 'overview.js', 'integrations.js']);
     const services = ['plex', 'email', 'ai', 'tmdb', 'omdb'];
     const grid = p.doc.body.appendChild(build(p.doc, ['div', { class: 'setg-pg' },
-      ['a', { class: 'stx-link', 'data-sec': 'integrations' }, ['span', { class: 'stx-link__sub' }, 'Plex, email, AI']],
-      ['ul', {}, ...services.map((s) => ['li', { 'data-ov-service': s },
-        ['a', { class: 'ov-svc', href: '#intg-' + s },
-          ['span', { class: 'glyph' }], ['span', { class: 'nm' }, s],
-          ['span', { 'data-ov-word': '' }], ['span', { class: 'conn-dot' }]]])],
+      ...lines(),
       ...services.map((s) => ['span', { class: 'conn untested', 'data-conn': s }])]));
+    // What Overview is told of each service.
+    const tiles = {};
+    const overview = p.ctx.MM.settings.overview;
+    const paint = overview.paintService;
+    overview.paintService = (service, tone, word) => { tiles[service] = { word, tone }; paint(service, tone, word); };
     if (arg.settings) {
       Object.keys(arg.settings).forEach((id) => { p.doc.body.appendChild(build(p.doc, ['input', { id }])).value = arg.settings[id]; });
       p.ctx.MM.settings.integrations.init();
@@ -190,50 +197,40 @@ const scenarios = {
       const set = p.ctx.MM.settings.integrations.setConnStatus;
       Object.keys(arg.tones).forEach((s) => set(s, arg.tones[s], arg.tones[s] === 'ok' ? 'Connected' : 'Something went wrong'));
     }
-    const tiles = {};
-    grid.querySelectorAll('[data-ov-service]').forEach((li) => {
-      const a = li.querySelector('a');
-      const word = li.querySelector('[data-ov-word]');
-      const dot = li.querySelector('.conn-dot');
-      tiles[li.getAttribute('data-ov-service')] = li.hidden ? null : {
-        href: a.getAttribute('href'), word: word.textContent, tone: li.getAttribute('data-tone'),
-        dot: ['ok', 'warn', 'err', 'off'].filter((c) => dot.classList.contains(c)).join(' '),
-      };
-    });
     return {
       summary: p.ctx.MM.settings.integrations.summary().text,
-      list: grid.querySelector('.stx-link__sub').textContent,
+      list: Object.fromEntries(Object.keys(LINES).map((sec) => [sec, sub(grid, sec)])),
       tiles,
     };
   },
 
-  // The list's Integrations line with Downloading's read in as well, and every card of the page
+  // The list's Connections line with Downloading's read in as well, and every card of the page
   // answered as `arg.tones` says.
   async besideDownloading(arg) {
     const p = load(['integrations.js']);
     const page = p.doc.body.appendChild(build(p.doc, ['div', { class: 'setg-pg' },
-      ['a', { class: 'stx-link', 'data-sec': 'integrations' }, ['span', { class: 'stx-link__sub' }, 'Plex, email, AI']]]));
+      ...lines()]));
     p.ctx.MM.settings.downloading = { data: { state: 'ready', problems: [], indexers: [], nzbget: null }, reload() {} };
     p.ctx.MM.settings.downloadingWords = { nzbgetLine: () => ['off', 'Off'], indexerLine: () => ['ok', 'Working'] };
     vm.runInContext(fs.readFileSync(path.join(JS, 'downloading/summary.js'), 'utf8'), p.ctx);
     (p.doc.listeners['mm:downloading-read'] || []).forEach((fn) => fn({}));
     const set = p.ctx.MM.settings.integrations.setConnStatus;
     Object.keys(arg).forEach((s) => set(s, arg[s], arg[s] === 'ok' ? 'Connected' : 'Something went wrong'));
-    return page.querySelector('.stx-link__sub').textContent;
+    return sub(page, 'connections');
   },
 
-  // The list's Integrations line and its spoken name as each service answers in turn, then as
+  // The list's Connections line and its spoken name as each service answers in turn, then as
   // one is asked again.
   async oneChange() {
     const p = load(['integrations.js']);
     const page = p.doc.body.appendChild(build(p.doc, ['div', { class: 'setg-pg' },
-      ['a', { class: 'stx-link', 'data-sec': 'integrations' }, ['span', { class: 'stx-link__sub' }, 'Plex, email, AI']],
+      ...lines(),
       ...['plex', 'email', 'ai', 'tmdb', 'omdb'].map((s) => ['span', { class: 'conn untested', 'data-conn': s }])]));
-    const link = page.querySelector('.stx-link');
+    const link = page.querySelector('.stx-link[data-sec="connections"]');
     const seen = [];
     const set = (s, tone) => {
       p.ctx.MM.settings.integrations.setConnStatus(s, tone, tone === 'ok' ? 'Connected' : 'Something went wrong');
-      seen.push([page.querySelector('.stx-link__sub').textContent.replace(/\u00a0/g, ' '), (link.getAttribute('aria-label') || '').replace(/\u00a0/g, ' ')]);
+      seen.push([sub(page, 'connections').replace(/\u00a0/g, ' '), (link.getAttribute('aria-label') || '').replace(/\u00a0/g, ' ')]);
     };
     set('plex', 'err'); set('email', 'ok'); set('ai', 'ok'); set('tmdb', 'err'); set('omdb', 'ok');
     set('plex', 'untested');

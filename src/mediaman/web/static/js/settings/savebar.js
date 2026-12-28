@@ -28,11 +28,21 @@
  *   MM.settings.savebar.markDirty()
  *   MM.settings.savebar.isEdited(el)   — el differs, or may differ, from what was last saved
  *   MM.settings.savebar.isDirty()      — the bar is up: Settings holds edits not saved
- *   MM.settings.savebar.discardNow()   — puts back what was last saved, without asking
- *   MM.settings.savebar.save(fromKeyboard) — the bar's Save, for a button elsewhere that saves the same edits
+ *   MM.settings.savebar.discardNow()   — puts back what was last saved, without asking; a Promise of
+ *                                        {ok, message}, ok false where it could not
+ *   MM.settings.savebar.save(fromKeyboard) — the bar's Save, for a button elsewhere that saves the same
+ *                                        edits; a Promise of {ok, message, partly}: ok once all it sent
+ *                                        is stored (or there was nothing to send), else the words the bar
+ *                                        says ('' where the person cancelled), partly where some of it was,
+ *                                        unsure where it may have been with no answer; once stored, `sent`
+ *                                        holds the keys sent and `sections` theirs, and `nothing` says
+ *                                        that what was typed was put back rather than sent
+ *   MM.settings.savebar.names()        — the sections with unsaved changes
  *   MM.settings.savebar.tellPage()     — a section with a bar of its own (settings/views.js) calls it
  *                                        when that bar changes: this one hides, its edits kept, while
  *                                        another is shown, and the page is told which is up
+ *
+ * `mm:settings-edited` on document says this bar has come up, changed or gone.
  *
  * `getPayload` is the function general.js exposes as collectSettings();
  * keeping the contract narrow lets the file render unit-friendly without
@@ -49,6 +59,7 @@
   var onEdit = function () {};
   var discardNow = function () {};
   var saveNow = function () {};
+  var unsavedNames = function () { return []; };
 
   // Settings stays in the page once the pane has loaded it; its listeners on the document
   // answer only while it is on show.
@@ -79,6 +90,9 @@
       leaveTimer = setTimeout(endLeaving, 400);
     }
     tellPage();
+    if (typeof CustomEvent === 'function' && document.dispatchEvent) {
+      document.dispatchEvent(new CustomEvent('mm:settings-edited', {}));
+    }
   }
 
   // The page is told while a bar is on show, with its height, so the toasts stand clear of it. An
@@ -623,13 +637,15 @@
     // The row holds the reason too, which sits under the field.
     var row = field.closest('.setg-row') || field.closest('.fld-row') || field;
     var scroller = row.closest('.stx__body') || window;
-    if (!savebar || !window.ResizeObserver) { row.scrollIntoView({ block: 'nearest' }); return true; }
+    // A section's own bar stands in this one's place, which then has no top to keep clear of.
+    var over = document.querySelector('.stx-save--own:not([hidden])') || savebar;
+    if (!over || !window.ResizeObserver) { row.scrollIntoView({ block: 'nearest' }); return true; }
     // The bar takes a frame or more to settle around the error, and the page's room for it lags behind,
     // so the row follows the bar's real top until the person moves on their own.
     var shown = false;
     var observer = new ResizeObserver(function () {
       if (!shown) { row.scrollIntoView({ block: 'nearest' }); shown = true; }
-      var under = row.getBoundingClientRect().bottom - savebar.getBoundingClientRect().top + 11;
+      var under = row.getBoundingClientRect().bottom - over.getBoundingClientRect().top + 11;
       if (under > 0) scroller.scrollBy(0, under);
     });
     function stop() {
@@ -639,7 +655,7 @@
     }
     PERSON_MOVES.forEach(function (t) { document.addEventListener(t, stop, true); });
     stopKeepingClear = stop;
-    observer.observe(savebar, { box: 'border-box' });
+    observer.observe(over, { box: 'border-box' });
     return true;
   }
 
@@ -681,9 +697,10 @@
     var SAVE_LABEL = 'Save Settings';
     var UNSAVED_TEXT = 'Unsaved changes';
     var STANDING_TEXT = 'Edits apply to every section at once.';
-    // The sections holding what is not saved, as "In General & Schedule, Integrations".
-    function standing() {
-      var keys = changedKeys(saved, snapshot()).concat(Object.keys(unsure));
+    function unsavedKeys() {
+      return saved ? changedKeys(saved, snapshot()).concat(Object.keys(unsure)) : [];
+    }
+    function sectionsOf(keys) {
       var names = [];
       keys.forEach(function (key) {
         var el = /^(plex_libraries|disk_thresholds|lib:|path:)/.test(key)
@@ -693,8 +710,19 @@
         var name = sec && sec.getAttribute('data-title');
         if (name && names.indexOf(name) === -1) names.push(name);
       });
+      return names;
+    }
+    // The sections holding what is not saved, as "In General & Schedule, Integrations".
+    function standing() {
+      var names = sectionsOf(unsavedKeys());
       return names.length ? 'In ' + names.join(', ') : STANDING_TEXT;
     }
+    // Never empty while anything is unsaved: another section's Save goes by it.
+    unsavedNames = function () {
+      var keys = unsavedKeys();
+      var names = sectionsOf(keys);
+      return keys.length && !names.length ? ['Settings'] : names;
+    };
     var UNSURE_TEXT = 'The last save may have been stored. Save again to be sure.';
 
     function edited(e) {
@@ -759,6 +787,10 @@
     }
     // The bar shows while anything differs from what was saved. A save under way keeps it and its words.
     var saving = false;
+    var underWay = null; // the save or discard the server is being asked about, as a Promise
+
+    function answer(ok, message) { return { ok: ok, message: message || '' }; }
+    function answered(ok, message) { return Promise.resolve(answer(ok, message)); }
     onEdit = function () {
       if (!savebar || saving) return;
       if (savebar.classList.contains('is-error')) clearSaveError();
@@ -804,10 +836,12 @@
 
     // What a save with no answer stored is known only to the server.
     function askStored(hadFocus, not, then) {
-      MM.api.get('/api/settings').then(then, function () {
+      return MM.api.get('/api/settings').then(then, function () {
+        var words = 'Couldn’t check what the last save stored, so nothing was ' + not + '.';
         saving = false;
-        setSaveError('Couldn’t check what the last save stored, so nothing was ' + not + '.');
+        setSaveError(words);
         reenable(hadFocus);
+        return answer(false, words);
       });
     }
 
@@ -820,48 +854,54 @@
     }
 
     function runSave(fromKeyboard) {
-      if (!saveBtn) return;
+      underWay = startSave(fromKeyboard);
+      return underWay;
+    }
+
+    function startSave(fromKeyboard) {
+      if (!saveBtn) return answered(false);
       var emptied = emptiedRequired();
       if (emptied.length) {
-        refuse(inWords(emptied.map(function (el) { return fieldLabel(el.id); })) + ' can’t be left empty.', {
+        var needed = inWords(emptied.map(function (el) { return fieldLabel(el.id); })) + ' can’t be left empty.';
+        refuse(needed, {
           detail: emptied.map(function (el) {
             return { loc: ['body', el.id], text: fieldLabel(el.id) + ' can’t be left empty.' };
           }),
         });
-        return;
+        return answered(false, needed);
       }
       var outside = outOfRange();
       if (outside.length) {
-        refuse(summariseSaveError({ detail: outside }, 422), { detail: outside });
-        return;
+        var range = summariseSaveError({ detail: outside }, 422);
+        refuse(range, { detail: outside });
+        return answered(false, range);
       }
       if (putBackMasks()) {
         markDirty();
-        if (!savebar.classList.contains('on')) { settleAfterHide(fromKeyboard); return; }
+        if (!savebar.classList.contains('on')) { settleAfterHide(fromKeyboard); return Promise.resolve({ ok: true, message: '', nothing: true }); }
       }
       var hadFocus = startAsking();
       saveBtn.textContent = 'Saving…';
       emptyBlankSecrets();
       var now = snapshot();
-      if (!isUnsure()) { send(now, fromKeyboard, hadFocus, false, []); return; }
-      askStored(hadFocus, 'saved', function (data) {
+      if (!isUnsure()) return send(now, fromKeyboard, hadFocus, false, []);
+      return askStored(hadFocus, 'saved', function (data) {
         var settled = settle(now, data);
-        send(settled.sent, fromKeyboard, hadFocus, !changedKeys(saved, settled.sent).length, settled.kept);
+        return send(settled.sent, fromKeyboard, hadFocus, !changedKeys(saved, settled.sent).length, settled.kept);
       });
     }
 
     function send(sent, fromKeyboard, hadFocus, done, kept) {
       var cleared = clearedSecrets(sent);
-      if (!cleared.length) { deliver(sent, fromKeyboard, hadFocus, done, kept); return; }
+      if (!cleared.length) return deliver(sent, fromKeyboard, hadFocus, done, kept);
       saveBtn.textContent = SAVE_LABEL;
       // The dialog gives the focus back to what has it now.
       reenable(hadFocus);
-      confirmClear(cleared).then(function (ok) {
+      return confirmClear(cleared).then(function (ok) {
         if (ok) {
           startAsking();
           saveBtn.textContent = 'Saving…';
-          deliver(sent, fromKeyboard, hadFocus, done, kept);
-          return;
+          return deliver(sent, fromKeyboard, hadFocus, done, kept);
         }
         saving = false;
         var back = {};
@@ -874,6 +914,7 @@
         askToCheck(kept);
         markDirty();
         if (!savebar.classList.contains('on')) settleAfterHide(fromKeyboard);
+        return answer(false);
       });
     }
 
@@ -909,7 +950,7 @@
         refusedKeys.forEach(function (key) { values[key] = saved.values[key]; });
         return { values: values, disk: sent.disk };
       }
-      (done ? Promise.resolve({ status: 'saved' }) : MM.reauth.run(function () {
+      return (done ? Promise.resolve({ status: 'saved' }) : MM.reauth.run(function () {
         return putSettings(payload).catch(function (err) {
           var keys = refusedAddresses(err, payload);
           if (!keys.length) throw err;
@@ -944,14 +985,22 @@
           if (refusal) showHidden(refusal.detail);
           saveBtn.textContent = partial ? SAVE_LABEL : 'Saved ✓';
           savebar.classList.add(partial ? 'is-partial' : 'is-saved');
-          if (statusEl) {
-            statusEl.textContent = partial
-              ? (except.length ? 'Saved, except ' + inWords(except) + '.' : 'Saved.') + (kept.length ? ' ' + leftAsStored(kept) : '')
-              : ignored.length ? 'Saved · ignored unknown: ' + ignored.join(', ') : 'Settings saved';
-          }
+          var words = partial
+            ? (except.length ? 'Saved, except ' + inWords(except) + '.' : 'Saved.') + (kept.length ? ' ' + leftAsStored(kept) : '')
+            : ignored.length ? 'Saved · ignored unknown: ' + ignored.join(', ') : 'Settings saved';
+          if (statusEl) statusEl.textContent = words;
+          var result = refusedKeys.length
+            ? { ok: false, message: words, partly: true }
+            : answer(true, kept.length ? leftAsStored(kept) : '');
+          result.sent = Object.keys(payload).filter(function (key) { return key !== 'plex_libraries_base'; });
+          result.sections = sectionsOf(result.sent);
           leftOut = kept;
           if (refusal) showRefused(refusal);
-          if (edited || refusedKeys.length) { reenable(hadFocus); return; }
+          if (edited || refusedKeys.length) {
+            showBar(true);
+            reenable(hadFocus);
+            return result;
+          }
           if (msgEl) msgEl.textContent = 'No unsaved changes';
           giveFocusBack(fromKeyboard);
           // What was left out takes as long to read as a toast that names it.
@@ -963,6 +1012,7 @@
               if (statusEl && !ignored.length) statusEl.textContent = standing();
             }, hideAfter + 1600),
           ];
+          return result;
         })
         .catch(function (err) {
           saving = false;
@@ -973,23 +1023,29 @@
           if (err && err.error === 'reauth_cancelled') {
             setSaveError('Not saved. Confirm it’s you to save.');
             reenable(hadFocus);
-            return;
+            return answer(false);
           }
           // With no answer, or the server's own failure, the settings may be stored all the same.
           if (!err || !err.status || err.status >= 500) {
             unchecked = unchecked.concat(Object.keys(payload));
             rememberUnsure(storable());
           }
+          var why;
           if (err && err.status) {
             // Reconstruct a minimal data envelope so summariseSaveError can
             // read detail / error fields that MM.api.APIError already parsed.
-            refuse(summariseSaveError(err.data || {}, err.status), err.data);
+            why = summariseSaveError(err.data || {}, err.status);
+            refuse(why, err.data);
           } else {
             // Status 0 is a request with no answer; its message is the
             // shared network wording.
-            setSaveError(MM.api.messageOf(err, 'Save failed — try again.'));
+            why = MM.api.messageOf(err, 'Save failed — try again.');
+            setSaveError(why);
           }
           reenable(hadFocus);
+          var result = answer(false, why);
+          result.unsure = !err || !err.status || err.status >= 500;
+          return result;
         });
     }
 
@@ -1014,7 +1070,7 @@
 
     function discardUnsure(fromKeyboard) {
       var hadFocus = startAsking();
-      askStored(hadFocus, 'discarded', function (data) {
+      underWay = askStored(hadFocus, 'discarded', function (data) {
         saving = false;
         saveBtn.disabled = false;
         discardBtn.disabled = false;
@@ -1022,15 +1078,22 @@
         askToCheck(unexpected(saved, Object.keys(unsure)));
         unsure = {};
         putBackSaved(fromKeyboard);
+        return answer(true);
       });
+      return underWay;
     }
 
-    saveNow = function (fromKeyboard) { if (saveBtn && !saveBtn.disabled) runSave(fromKeyboard); };
+    saveNow = function (fromKeyboard) {
+      if (saving) return underWay;
+      return unsavedKeys().length ? runSave(fromKeyboard) : answered(true);
+    };
 
-    // The pane's own question has been asked before this is called.
+    // The pane's own question has been asked before this is called. What is being sent can't be put back.
     discardNow = function () {
-      if (saving) return;
-      if (isUnsure()) discardUnsure(false); else putBackSaved(false);
+      if (saving) return answered(false);
+      if (isUnsure()) return discardUnsure(false);
+      putBackSaved(false);
+      return answered(true);
     };
 
     if (discardBtn) discardBtn.addEventListener('click', function (e) {
@@ -1056,7 +1119,8 @@
     isDirty: isDirty,
     tellPage: tellPage,
     savedValue: function (key) { return saved ? saved.values[key] : undefined; },
-    discardNow: function () { discardNow(); },
-    save: function (fromKeyboard) { saveNow(fromKeyboard); },
+    discardNow: function () { return discardNow(); },
+    save: function (fromKeyboard) { return saveNow(fromKeyboard); },
+    names: function () { return unsavedNames(); },
   };
 })();

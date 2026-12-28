@@ -44,7 +44,7 @@ from mediaman.web.history_text import (
 )
 from mediaman.web.models import ACTION_SCHEDULED_DELETION, ACTION_SNOOZED
 from mediaman.web.repository import history as repo
-from mediaman.web.repository.activity import Outcome
+from mediaman.web.repository.activity import Outcome, identities
 from mediaman.web.repository.avatars import avatar_url
 from mediaman.web.responses import respond_err
 from mediaman.web.routes._history_view import (
@@ -65,7 +65,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-_PER_PAGE_DEFAULT = 25
+_PER_PAGE_DEFAULT = 100
 _PER_PAGE_MAX = 100
 # Its offset fits what SQLite can hold.
 _PAGE_MAX = 10**9
@@ -309,6 +309,11 @@ def _build_item(
         if is_security
         else redact_text(scrub_control(shown_detail(action, r.detail))),
         "space_impact": space_impact,
+        "space_bytes": r.space_reclaimed_bytes if space_impact else None,
+        # Filled from the records around the event, where they know the title.
+        "media_type": "",
+        "tmdb_id": None,
+        "tvdb_id": None,
         "created_at": r.created_at,
         "title": title,
         "line_title": line_title,
@@ -426,6 +431,7 @@ def _items(
     facts = _eviction_facts(conn, entries, viewer.username, disks, zone)
     playing = own_plays() if any(isinstance(e, repo.Play) for e in entries) else set()
     now = now_utc()
+    of_title = identities(conn, [e for e in entries if isinstance(e, AuditRow)])
     items = []
     for entry in entries:
         if isinstance(entry, repo.Play):
@@ -436,6 +442,7 @@ def _items(
             fact = facts.get(entry.id)
             kept = fact.keep_free_gb if fact and fact.keep_free_gb is not None else keep_free_gb
             item = _build_item(_in_disk_names(entry, disks), kept, fact, zone)
+            item |= of_title[entry.id]._asdict()
             who = whose[entry.id]
             if not viewer.is_admin:
                 item = own_item(item, viewer.username)

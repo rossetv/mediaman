@@ -489,3 +489,10 @@ def test_the_page_draws_outcomes_before_its_script_does(app_factory, authed_clie
     page = authed_client(app, conn).get("/history?pane=1").text
 
     assert "A new copy of <b>&lt;b&gt;Glass&lt;/b&gt; Harbour</b> replaced the old one" in page
+
+
+def test_a_film_and_a_show_of_one_name_that_came_in_one_day_are_told_apart() -> None:
+    at = datetime(2026, 1, 2, 12, tzinfo=UTC)
+    film = activity.Outcome("e:1", at, "came_in", "Dune", kind="movie", tmdb_id=1)
+    show = activity.Outcome("e:2", at, "came_in", "Dune", kind="tv", tmdb_id=2)
+    assert len(activity._joined([film, show], UTC)) == 2

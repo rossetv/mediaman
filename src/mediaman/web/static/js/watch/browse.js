@@ -28,7 +28,7 @@
   var SEEN_URL = '/api/account/taste/seen';
   var PORTRAIT_URL = '/api/account/taste/portrait';
   var OWED_URL = '/api/account/taste/picks';
-  var SETTINGS_HREF = '/settings#setg-general';
+  var SETTINGS_HREF = '/settings/ai';
   var NO_KEY = 'New ones need an OpenAI key, set in Settings.';
   var NO_CLAUDE_KEY = 'New ones need a Claude key, set in Settings.';
   var NO_TMDB = 'Connect TMDB in Settings to get picks.';

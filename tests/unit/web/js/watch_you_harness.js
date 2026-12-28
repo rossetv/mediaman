@@ -63,8 +63,8 @@ const FRAGMENTS = {
     view('profile/subtitles/language', 'Subtitle language', [['button', { id: 'lang' }]])],
   '/history': ['div', { 'data-you-group': 'history', 'data-styles': '', 'data-scripts': '/static/js/reauth.js?v=1 /static/js/history.js?v=1' }, view('history', 'Activity', [], 'wide')],
   '/settings': ['div', { 'data-you-group': 'settings', 'data-styles': '/static/css/password.css?v=1', 'data-scripts': '/static/js/settings.js?v=1' }, view('settings', 'Settings', [['button', { id: 'field' }],
-    ['section', { class: 'stx-sec', 'data-sec': 'integrations', 'data-title': 'Integrations' }],
-    ['section', { class: 'stx-sec', 'data-sec': 'files', 'data-title': 'Quality & Files' }]], 'wider')],
+    ['section', { class: 'stx-sec', 'data-sec': 'ai', 'data-title': 'AI' }],
+    ['section', { class: 'stx-sec', 'data-sec': 'libraries', 'data-title': 'Libraries' }]], 'wider')],
 };
 
 function open(url, opts = {}) {
@@ -366,7 +366,7 @@ const scenarios = {
     };
   },
 
-  // Quality & Files: the two pages it replaced, and the views below it.
+  // Libraries: the pages it replaced, and the views below it.
   async filesPlaces() {
     const at = (u) => open(u).at();
     const out = {
@@ -381,10 +381,10 @@ const scenarios = {
       const p = open('/?you=settings', { wide });
       await p.settle();
       // The views name themselves (settings/views.js).
-      p.ctx.MM.settings = { files: { title: (path) => 'View ' + path.split('/').pop() } };
+      p.ctx.MM.settings = { libraries: { title: (path) => 'View ' + path.split('/').pop() } };
       const bar = () => [p.at(), p.title(), p.$('up-label').textContent];
       const steps = [];
-      for (const to of ['settings/files', 'settings/files/library-2']) {
+      for (const to of ['settings/libraries', 'settings/libraries/library-2']) {
         p.you.go(to);
         await p.settle();
         steps.push(bar());
@@ -396,7 +396,27 @@ const scenarios = {
     return out;
   },
 
-  // The weekly email's old address lands on Users, and the bar says so.
+  // Where each old address of Settings leads: as a page, as the pane's own address and as a hash.
+  async movedAddresses() {
+    const paths = ['general', 'integrations', 'integrations/docker', 'integrations/plex', 'integrations/tmdb',
+      'integrations/omdb', 'integrations/email', 'newsletter', 'integrations/ai', 'integrations/openai',
+      'integrations/anthropic', 'files', 'profiles', 'media', 'files/paths', 'files/choose', 'files/not-taken',
+      'files/library-2', 'files/doubts', 'files/turned', 'files/new', 'files/rules-3'];
+    const hashes = ['setg-general', 'setg-integrations', 'setg-files', 'setg-newsletter', 'intg-plex',
+      'intg-email', 'intg-ai', 'intg-openai', 'intg-docker'];
+    // A path with a number in it has no address of its own, only the query.
+    const urls = [].concat(...paths.map((x) => (/[0-9]/.test(x) ? [] : ['/settings/' + x]).concat('/?you=settings/' + x)),
+      hashes.map((h) => '/settings#' + h));
+    const out = {};
+    for (const u of urls) {
+      const p = open(u);
+      await p.settle();
+      out[u] = decodeURIComponent(p.at()).replace('/?you=', '/');
+    }
+    return out;
+  },
+
+  // The weekly email's old address lands on Email, and the bar says so.
   async oldWeekly() {
     const out = {};
     for (const u of ['/settings/newsletter', '/?you=settings/newsletter']) {
@@ -495,11 +515,11 @@ const scenarios = {
 
   async shownAndScroller() {
     const p = open('/');
-    p.you.go('settings/integrations/ai');
+    p.you.go('settings/ai');
     await p.settle();
     return {
       shown: [p.you.shown('settings'), p.you.shown('profile')],
-      scroller: p.you.scroller('settings/integrations/ai').getAttribute('data-view'),
+      scroller: p.you.scroller('settings/ai').getAttribute('data-view'),
       told: p.told,
       wide: p.$('you').classList.contains('is-wider'),
       up: [p.upHidden(), p.$('up-label').textContent],
@@ -510,14 +530,14 @@ const scenarios = {
   async sectionTitle() {
     const bar = (p) => [p.title(), p.upHidden(), p.$('up-label').textContent];
     const p = open('/');
-    p.you.go('settings/integrations/ai');
+    p.you.go('settings/ai');
     await p.settle();
     const narrow = bar(p);
     p.resize(true);
     const widened = bar(p);
     p.resize(false);
     const narrowed = bar(p);
-    p.you.go('settings/general');
+    p.you.go('settings/tvs');
     await p.settle();
     return { narrow, widened, narrowed, missing: bar(p) };
   },
@@ -531,11 +551,11 @@ const scenarios = {
   },
   // A view opened from a title's page: the bar names the title, and each way back leads to it.
   async fromATitle() {
-    const view = 'settings/files/title-movie-1';
+    const view = 'settings/libraries/title-movie-1';
     const out = {};
     for (const wide of [false, true]) {
       const p = open('/', { wide });
-      p.ctx.MM.settings = { files: { title: (path) => 'View ' + path.split('/').pop() } };
+      p.ctx.MM.settings = { libraries: { title: (path) => 'View ' + path.split('/').pop() } };
       p.ctx.MMWatch.address.push(null, '/#title=movie-1');
       const at = p.at();
       const ways = { up: () => p.click('up'), escape: () => p.key('Escape'), view: () => p.you.up(), x: () => p.click('x') };
@@ -565,7 +585,7 @@ const scenarios = {
     const at = p.at();
     let dirty = true;
     p.you.guard('settings', { dirty: () => dirty, discard: () => { dirty = false; } });
-    p.you.go('settings/files/title-movie-1', { from: 'Quarry' });
+    p.you.go('settings/libraries/title-movie-1', { from: 'Quarry' });
     await p.settle();
     await p.click('up');
     const asked = [!!p.asked(), p.at() === at];
@@ -578,7 +598,7 @@ const scenarios = {
     p.ctx.MMWatch.address.push(null, '/#title=movie-1');
     const at = p.at();
     p.ctx.history.pushState({ ...p.ctx.history.state, mmSheet: 1 }, '', at);
-    p.you.go('settings/files/title-movie-1', { from: 'Quarry' });
+    p.you.go('settings/libraries/title-movie-1', { from: 'Quarry' });
     await p.settle();
     const entries = p.tab.entries.length;
     await p.click('up');
@@ -586,7 +606,7 @@ const scenarios = {
     const q = open('/');
     q.ctx.MMWatch.address.push(null, '/#title=movie-1');
     for (const n of [1, 2]) q.ctx.history.pushState({ ...q.ctx.history.state, mmSheet: n }, '', at);
-    q.you.go('settings/files/title-movie-1', { from: 'Quarry' });
+    q.you.go('settings/libraries/title-movie-1', { from: 'Quarry' });
     await q.settle();
     await q.click('up');
     return { entries, back: p.at() === at, sheet: p.ctx.history.state.mmSheet || null, reloaded: [q.at() === at, q.ctx.history.state.mmSheet] };
@@ -738,7 +758,7 @@ const scenarios = {
 
   // A file of Settings, or its fragment, that does not come once, opened by its address.
   async comesAtTheSecondAsking() {
-    const at = '/?you=settings/integrations';
+    const at = '/?you=settings/connections';
     const run = async (opts) => {
       const p = open(at, { wide: true, ...opts });
       await p.settle();
@@ -754,7 +774,7 @@ const scenarios = {
   // One that does not come twice: the pane stays where it was opened, and Try again brings it.
   async neverCameUntilTriedAgain() {
     const scripts = ['/static/js/a.js', '/static/js/b.js', '/static/js/c.js'];
-    const p = open('/?you=settings/integrations', { wide: true, fails: { [scripts[1]]: 2 },
+    const p = open('/?you=settings/connections', { wide: true, fails: { [scripts[1]]: 2 },
       fragments: { '/settings': ['div', { 'data-you-group': 'settings', 'data-styles': '', 'data-scripts': scripts.join(' ') }, view('settings', 'Settings', [], 'wider')] } });
     await p.settle();
     const failed = { at: p.at(), lost: p.lost(), loaded: p.loaded.slice(), shown: p.you.shown('settings'), toasts: p.toasts.slice() };
@@ -1096,7 +1116,7 @@ scenarios.sectionOnPhone = async () => {
   p.you.go('settings');
   await p.settle();
   const settings = p.doc.querySelector('.you-view[data-view="settings"]');
-  settings.appendChild(build(p.doc, ['div', { id: 'stx-nav' }, ['a', { id: 'to-sec', href: '/?you=settings/integrations' }]]));
+  settings.appendChild(build(p.doc, ['div', { id: 'stx-nav' }, ['a', { id: 'to-sec', href: '/?you=settings/connections' }]]));
   p.$('to-sec').focus();
   await p.click('to-sec');
   return { at: p.at(), focus: p.focused() };

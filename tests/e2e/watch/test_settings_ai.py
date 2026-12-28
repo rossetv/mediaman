@@ -1,7 +1,7 @@
-"""The AI card in Settings in a real browser, Chromium and WebKit: choosing the provider, which
-needs a key, each job's model and thinking effort, a key saved, tested and refused, the month's
-figures, no motion under reduced motion, and a phone's width. The provider's own check of a key
-is answered in the browser, so nothing leaves the machine."""
+"""Settings, AI in a real browser, Chromium and WebKit: choosing the provider, which needs a key,
+each job's model and thinking effort, a key saved, tested and refused, the month's figures, no
+motion under reduced motion, and a phone's width. The provider's own check of a key is answered in
+the browser, so nothing leaves the machine."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ REFUSED = {"ok": False, "error": "auth_failed", "message": "The service rejected
 
 
 def _open(browser: Any, app: WatchApp, viewport: str = "1280", reduced: bool = False) -> Any:
-    """Settings open at the AI card, signed in as amy. A key's check is answered with
+    """Settings open at AI, signed in as amy. A key's check is answered with
     ``page.answer``, WORKS until a test changes it."""
     context = capture.new_context(
         browser, app.url, viewport=viewport, token=app.token("amy"), reduced=reduced
@@ -38,8 +38,8 @@ def _open(browser: Any, app: WatchApp, viewport: str = "1280", reduced: bool = F
     errors: list[str] = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.errors = errors  # type: ignore[attr-defined]
-    page.goto(f"{app.url}/?you=settings/integrations/ai")
-    page.wait_for_selector(f"{CARD}:not(.is-collapsed)")
+    page.goto(f"{app.url}/?you=settings/ai")
+    page.wait_for_selector(CARD)
     capture.settle(page)
     return page
 
@@ -64,6 +64,16 @@ def _gets_picks(app: WatchApp) -> None:
 
 def _text(page: Any, selector: str) -> str:
     return " ".join(page.inner_text(selector).replace(" ", " ").split())
+
+
+def _title(page: Any) -> str:
+    """What the first card says of the AI."""
+    return _text(page, "#ai-now [data-now=title]")
+
+
+_OPENAI_ANSWERS = (
+    "() => document.querySelector('#ai-now [data-now=title]').textContent.startsWith('OpenAI ')"
+)
 
 
 def _note(page: Any, provider: str) -> str:
@@ -110,7 +120,7 @@ def test_a_provider_with_a_key_answers_once_the_switch_is_saved(
 ) -> None:
     page = _open(browser, watch_state)
     try:
-        assert _text(page, "#ai-using") == "Claude"
+        assert _title(page).startswith("Claude makes")
         assert _status(page, "anthropic") == "Connected · in use"
         page.click(".ai2-prov[data-prov=openai]")
         page.wait_for_selector(".ai2-prov[data-prov=openai][aria-checked=true]")
@@ -120,7 +130,7 @@ def test_a_provider_with_a_key_answers_once_the_switch_is_saved(
         assert watch_state.get_json("/api/settings", who="amy")["ai_provider"] == "anthropic"
         _save(page, watch_state)
         assert watch_state.get_json("/api/settings", who="amy")["ai_provider"] == "openai"
-        page.wait_for_function("() => document.getElementById('ai-using').textContent === 'OpenAI'")
+        page.wait_for_function(_OPENAI_ANSWERS)
         assert _status(page, "openai") == "Connected · in use"
         assert _status(page, "anthropic") == "Connected"
         assert page.errors == []
@@ -133,12 +143,12 @@ def test_a_key_saved_turns_the_ai_on_and_a_provider_without_one_is_not_switched_
 ) -> None:
     page = _open(browser, watch_state)
     try:
-        assert page.is_hidden("#ai-using")
+        assert _title(page) == "AI is waiting for a key"
         assert "Paste a key to turn the AI on" in _note(page, "openai")
         page.fill("#openai_api_key", "sk-e2e-typed")
         _save(page, watch_state, "[data-key-of=openai] [data-ai-key-btn]")
         assert watch_state.get_json("/api/settings", who="amy")["openai_api_key"] == "****"
-        page.wait_for_function("() => document.getElementById('ai-using').textContent === 'OpenAI'")
+        page.wait_for_function(_OPENAI_ANSWERS)
         assert page.is_visible("[data-key-of=openai] .inp-saved")
         assert _note(page, "openai").startswith("Saved. Replace it with a new key")
 
@@ -150,7 +160,7 @@ def test_a_key_saved_turns_the_ai_on_and_a_provider_without_one_is_not_switched_
         # The choice is not one a save could send: the provider stays OpenAI, nothing to save.
         assert page.input_value("#ai_provider") == "openai"
         assert page.evaluate(_EDITED) == []
-        assert _text(page, "#ai-using") == "OpenAI"
+        assert _title(page).startswith("OpenAI makes")
         assert page.errors == []
     finally:
         page.context.close()
@@ -225,8 +235,8 @@ def test_the_month_s_calls_and_each_job_s_estimate_are_shown_and_follow_the_effo
     _gets_picks(watch_state)
     page = _open(browser, watch_state)
     try:
-        assert _text(page, "#ai2-usage") == ("This month · 14 calls (Claude $0.96, OpenAI $0.12)")
-        assert _text(page, "#ai2-budget p") == "$1.08 of $200 this month"
+        assert _text(page, "#ai2-usage") == "· 14 calls (Claude $0.96, OpenAI $0.12)"
+        assert _text(page, "#ai2-budget p:not(#ai2-usage)") == "$1.08 of $200 this month"
         # Opus writes more for its picks than the others, as measured: a run each day for the one
         # person they are made for, and those they ask for. Search as people usually use it, and at
         # its daily limits.
@@ -265,7 +275,7 @@ def test_switching_choosing_and_folding_move_only_without_reduced_motion(
     steps = {
         "provider": lambda: press(".ai2-prov[data-prov=openai]"),
         "chooser": lambda: press(".ai2-row[data-job=picks]"),
-        "fold": lambda: press("#ai2-more-btn"),
+        "fold": lambda: press("#aio-more-toggle"),
     }
     try:
         for name, action in steps.items():
@@ -288,25 +298,7 @@ def test_switching_choosing_and_folding_move_only_without_reduced_motion(
                 page.keyboard.press("Escape")
                 page.wait_for_selector(DIALOG, state="detached")
                 capture.settle(page)
-        assert page.get_attribute("#ai2-more-btn", "aria-expanded") == "true"
-        # More settings, in the AI features card, opens as the folds here do.
-        page.goto(f"{watch_state.url}/?you=settings/general")
-        page.wait_for_selector("#aio-cost:not(:empty)")
-        capture.settle(page)
-        taken = capture.step_frames(
-            page,
-            lambda: press("#aio-more-toggle"),
-            frames,
-            name="ai-options-more",
-            state="ai_anthropic",
-            viewport="1280",
-            reduced=reduced,
-            frames=2,
-        )
-        capture.settle(page)
-        assert bool(taken.properties & moving) is not reduced, taken.properties
         assert page.eval_on_selector("#aio-more", "d => d.open")
-        assert page.inner_text("#aio-more-toggle").strip() == "Fewer settings"
         assert page.errors == []
     finally:
         page.context.close()
@@ -336,12 +328,12 @@ _FLAWS = """sel => {
 
 
 @pytest.mark.parametrize("watch_state", ["ai_anthropic"], indirect=True)
-def test_on_a_phone_the_card_fits_and_the_chooser_is_a_sheet_at_the_foot_of_the_screen(
+def test_on_a_phone_the_section_fits_and_the_chooser_is_a_sheet_at_the_foot_of_the_screen(
     browser: Any, watch_state: WatchApp
 ) -> None:
     page = _open(browser, watch_state, viewport="390")
     try:
-        assert page.evaluate(_FLAWS, CARD) == []
+        assert page.evaluate(_FLAWS, "#setg-ai") == []
         # Each job reads down, label, model, estimate, in the width of the screen.
         k, v, m = (
             page.locator(f".ai2-row[data-job=picks] {s}").bounding_box()
@@ -369,7 +361,7 @@ def test_on_a_phone_the_card_fits_and_the_chooser_is_a_sheet_at_the_foot_of_the_
 
 
 @pytest.mark.parametrize("watch_state", ["ai_anthropic"], indirect=True)
-def test_the_ai_options_step_save_and_move_the_estimate_on_both_cards(
+def test_the_ai_options_step_save_and_move_the_estimate(
     browser: Any, watch_state: WatchApp
 ) -> None:
     _gets_picks(watch_state)
@@ -377,9 +369,8 @@ def test_the_ai_options_step_save_and_move_the_estimate_on_both_cards(
     try:
         picks_row = ".ai2-row[data-job=picks] [data-m]"
         assert page.text_content(picks_row) == "about $21 a month"
-        page.goto(f"{watch_state.url}/?you=settings/general")
-        page.wait_for_selector("#aio-cost:not(:empty)")
-        # Every number waits in More settings, shut while each is its default; the keys open it.
+        search_more = "#aio-more-search summary"
+        # The numbers of each job wait in its More, shut while each is its default; the keys open it.
         assert not page.eval_on_selector("#aio-more", "d => d.open")
         assert not page.is_visible("#ai_picks_per_person")
         page.focus("#aio-more-toggle")
@@ -392,32 +383,34 @@ def test_the_ai_options_step_save_and_move_the_estimate_on_both_cards(
         assert page.input_value("#ai_picks_per_person") == "40"
         assert page.is_disabled(more)
         assert _text(page, "[data-aio-reset=ai_picks_per_person]") == "Reset to 14"
-        # Forty kept of sixty asked: the picks cost more, on this card and on the AI card.
+        # Forty kept of sixty asked: the picks cost more, on their row and under Spending.
         assert page.text_content(picks_row) == "about $33 a month"
         assert "$33 for picks" in _text(page, "#aio-cost")
+        page.click(search_more)
+        capture.settle(page)
         page.fill("#ai_phrases", "0")
         page.press("#ai_phrases", "Tab")
         assert _text(page, "#ai_phrases-unit") == "Off"
         # New picks every 3 days rather than each day: fewer made, so they cost less.
         page.click("[data-aio-every='3']")
         assert page.get_attribute("[data-aio-every='3']", "aria-checked") == "true"
-        assert _text(page, "#aio-when").startswith("New picks are made every 3 days")
         assert page.text_content(picks_row) == "about $13 a month"
         _save(page, watch_state)
         saved = watch_state.get_json("/api/settings", who="amy")
         assert (saved["ai_picks_per_person"], saved["ai_phrases"]) == (40, 0)
         assert saved["ai_picks_every_days"] == 3
-        # Served again with numbers off their defaults, More settings is still shut.
+        # Served again with numbers off their defaults, each More is still shut.
         page.reload()
         page.wait_for_selector("#aio-cost:not(:empty)")
         assert not page.eval_on_selector("#aio-more", "d => d.open")
-        page.click("#aio-more-toggle")
+        assert not page.eval_on_selector("#aio-more-search", "d => d.open")
+        page.click(search_more)
         capture.settle(page)
         # Shut again, a save refused for a number in it opens it and puts the focus there.
         page.fill("#ai_answer_titles", "40")
-        page.click("#aio-more-toggle")
+        page.click(search_more)
         capture.settle(page)
-        assert not page.eval_on_selector("#aio-more", "d => d.open")
+        assert not page.eval_on_selector("#aio-more-search", "d => d.open")
         refusal = {"detail": [{"loc": ["body", "ai_answer_titles"], "msg": "too many"}]}
         page.route(
             "**/api/settings",
@@ -429,7 +422,7 @@ def test_the_ai_options_step_save_and_move_the_estimate_on_both_cards(
         )
         page.click("#btn-save")
         page.wait_for_selector("#ai_answer_titles[aria-invalid=true]")
-        assert page.eval_on_selector("#aio-more", "d => d.open")
+        assert page.eval_on_selector("#aio-more-search", "d => d.open")
         assert page.evaluate("document.activeElement.id") == "ai_answer_titles"
         assert page.errors == []
     finally:

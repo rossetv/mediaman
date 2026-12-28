@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, tzinfo
 from typing import TYPE_CHECKING, NamedTuple
@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, NamedTuple
 from mediaman.domain.downloads import cancelled
 from mediaman.domain.downloads.requested import TO_COME
 from mediaman.domain.engine.api import CHOICE_TAG, EventKind
+from mediaman.domain.library.scanner.repository.audit import AuditRow
 from mediaman.shared.time import parse_iso_utc
 from mediaman.web.history_text import event_title, hide_emails, redact_text, scrub_control
 
@@ -60,6 +61,9 @@ class Outcome:
     #: The releases that came in and their qualities, the newest first.
     releases: tuple[str, ...] = ()
     qualities: tuple[str, ...] = ()
+    #: The title's "movie" or "tv" and its TMDB id, where the records know them.
+    kind: str = ""
+    tmdb_id: int | None = None
 
     @property
     def created_at(self) -> str:
@@ -104,7 +108,9 @@ def _chosen(conn: sqlite3.Connection) -> Iterator[Outcome]:
         title = event_title("copy_chosen", row["media_item_id"], detail)
         if title and (tag := CHOICE_TAG.search(detail)):
             release = detail[: tag.start()].partition("': ")[2].removesuffix(".")
-            yield from _no_good(conn, tag["ref"], _clean(title), _clean(release))
+            named = identity_of_id(row["media_item_id"])
+            for told in _no_good(conn, tag["ref"], _clean(title), _clean(release)):
+                yield replace(told, kind=named.media_type, tmdb_id=named.tmdb_id)
 
 
 def _cancelled_of(conn: sqlite3.Connection, viewer: Viewer) -> Iterator[Outcome]:
@@ -131,6 +137,7 @@ def _cancelled_of(conn: sqlite3.Connection, viewer: Viewer) -> Iterator[Outcome]
         if at is None or not title or back:
             continue
         seasons = {int(season): frozenset[int]()} if season else {}
+        kind, _, number = of.partition(":")
         yield Outcome(
             f"c:{row['id']}",
             at,
@@ -138,6 +145,8 @@ def _cancelled_of(conn: sqlite3.Connection, viewer: Viewer) -> Iterator[Outcome]
             _clean(title),
             _clean(row["actor"] or ""),
             seasons,
+            kind=kind,
+            tmdb_id=int(number) if number.isdigit() else None,
         )
 
 
@@ -216,6 +225,8 @@ def _ended(conn: sqlite3.Connection, viewer: Viewer) -> Iterator[Outcome]:
             _clean(event.title),
             seasons=seasons,
             why=_clean(event.reason) if event.kind is EventKind.GAVE_UP and asks is None else "",
+            kind=event.key.kind,
+            tmdb_id=event.key.tmdb_id,
             releases=_said(event.release_name),
             qualities=_said(event.quality),
         )
@@ -269,7 +280,8 @@ def _joined(facts: Iterable[Outcome], zone: tzinfo) -> list[Outcome]:
     for fact in sorted(facts, key=lambda f: (f.created_at, f.ref), reverse=True):
         # Each chosen copy has a line of its own.
         copy = fact.why if fact.what.startswith("chosen") else ""
-        key = (fact.at.astimezone(zone).date(), fact.what, fact.title, fact.who, copy)
+        day = fact.at.astimezone(zone).date()
+        key = (day, fact.what, fact.title, fact.kind, fact.tmdb_id, fact.who, copy)
         newest = out.get(key)
         if newest is None:
             out[key] = fact
@@ -315,3 +327,90 @@ def _numbers(numbers: Iterable[int]) -> str:
         for part in ([f"{run[0]} to {run[-1]}"] if len(run) > 2 else map(str, run))
     ]
     return " and ".join(p for p in (", ".join(said[:-1]), said[-1]) if p)
+
+
+class Identity(NamedTuple):
+    """Which title an event is of, as far as the records say: two of one name are two titles."""
+
+    #: "movie" or "tv"; empty where nothing says.
+    media_type: str = ""
+    tmdb_id: int | None = None
+    tvdb_id: int | None = None
+
+
+_NAMED_ID = re.compile(r"(tmdb|tvdb):(\d+)(:s\d+)?")
+_ASKED_FOR_SHOW = re.compile(
+    r"(Added show '|(Added|Asked for) season \d+ of '|Re-downloaded season \d+ of ')"
+)
+_ASKED_TMDB = re.compile(r"\[tmdb:(\d+)\]$")
+_SHOW_KEEPS = ("kept_show", "removed_show_keep")
+
+
+def identity_of_id(media_item_id: str, action: str = "") -> Identity:
+    """What an event's own id says: a re-download, a chosen copy or a cancel names its title so."""
+    found = _NAMED_ID.fullmatch(media_item_id)
+    if not found:
+        return Identity()
+    source, number, season = found[1], int(found[2]), found[3]
+    if source == "tvdb":
+        return Identity("tv", tvdb_id=number)
+    # A TMDB number with no season is a film's, but for a cancel, which is either's.
+    kind = "tv" if season else "" if action == cancelled.CANCELLED else "movie"
+    return Identity(kind, tmdb_id=number)
+
+
+def _asked_identity(action: str, detail: str) -> Identity:
+    if action not in ("downloaded", "re_downloaded"):
+        return Identity()
+    if _ASKED_FOR_SHOW.match(detail):
+        return Identity("tv")
+    if detail.startswith("Added film '"):
+        number = _ASKED_TMDB.search(detail)
+        return Identity("movie", tmdb_id=int(number[1]) if number else None)
+    return Identity()
+
+
+def _held(media_type: str, tmdb_id: int | None, tvdb_id: int | None) -> Identity:
+    return Identity("movie" if media_type == "movie" else "tv", tmdb_id, tvdb_id)
+
+
+def identities(conn: sqlite3.Connection, rows: Sequence[AuditRow]) -> dict[int, Identity]:
+    """The title of each of these events, by the event's number."""
+    names = json.dumps(sorted({r.media_item_id for r in rows}))
+    library = {
+        r[0]: _held(*r[1:])
+        for r in conn.execute(
+            "SELECT id, media_type, tmdb_id, tvdb_id FROM media_items"
+            " WHERE id IN (SELECT value FROM json_each(?))",
+            (names,),
+        )
+    }
+    shows = {
+        r[0]: Identity("tv", r[1], r[2])
+        for r in conn.execute(
+            "SELECT show_rating_key, MAX(tmdb_id), MAX(tvdb_id) FROM media_items"
+            " WHERE show_rating_key IN (SELECT value FROM json_each(?))"
+            " GROUP BY show_rating_key",
+            (names,),
+        )
+    }
+    removed = {
+        r[0]: _held(*r[1:])
+        for r in conn.execute(
+            "SELECT audit_id, media_type, tmdb_id, tvdb_id FROM deleted_media"
+            " WHERE audit_id IN (SELECT value FROM json_each(?))",
+            (json.dumps([r.id for r in rows]),),
+        )
+    }
+    out: dict[int, Identity] = {}
+    for row in rows:
+        name = row.media_item_id
+        found = (
+            identity_of_id(name, row.action),
+            _asked_identity(row.action, row.detail or ""),
+            removed.get(row.id, Identity()),
+            library.get(name, Identity()) if row.action not in _SHOW_KEEPS else Identity(),
+            shows.get(name, Identity("tv") if row.action in _SHOW_KEEPS else Identity()),
+        )
+        out[row.id] = next((f for f in found if f != Identity()), Identity())
+    return out

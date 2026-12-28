@@ -77,7 +77,7 @@
     var folder = lib.folder ? '<span class="dlgf-any">' + esc(lib.folder) + (lib.more ? ' and ' + lib.more + ' more' : '') + '</span>'
       : 'Not chosen yet.';
     var html = S.card('', '', S.row('Library folder', folder,
-      '<button type="button" class="btn-test" data-you-go="settings/files">' + (lib.folder ? 'Change' : 'Choose') + '</button>'));
+      '<button type="button" class="btn-test" data-you-go="settings/libraries">' + (lib.folder ? 'Change' : 'Choose') + '</button>'));
     if (!lib.folder) return html;
     html += S.card('In NZBGet', lib.state === 'category_missing'
       ? 'Under Settings, Categories, add one with this name and DestDir. Then save there, and reload NZBGet.'

@@ -31,7 +31,7 @@ def test_the_entry_in_the_list_says_the_verdict_and_counts_what_needs_someone() 
     }
 
 
-def test_overview_has_a_line_for_the_first_thing_that_needs_someone_and_how_bad_it_is() -> None:
+def test_overview_is_told_the_first_thing_that_needs_someone_and_how_bad_it_is() -> None:
     lines = {name: said["line"] for name, said in _run("verdicts").items()}
 
     assert lines == {
@@ -39,22 +39,32 @@ def test_overview_has_a_line_for_the_first_thing_that_needs_someone_and_how_bad_
         "stopped": [
             "NZBGet isn’t answering",
             "Nothing can download · 1 more to look at",
-            "is-stop",
+            "warn",
+            True,
         ],
-        "running_out": ["Indexer 1 runs out in 12 days", "Downloading works", "is-warn"],
-        "refused": ["Indexer 1 refuses your key", "Nothing new can be found", "is-stop"],
-        "used_up": ["Indexer 1 is used up for today", "Nothing new for now", "is-stop"],
-        "setting_up": ["Start with NZBGet", "Downloading isn’t ready yet", "is-setup"],
-        "all_off": ["No indexer is switched on", "Nothing new can be found", "is-stop"],
+        "running_out": ["Indexer 1 runs out in 12 days", "Downloading works", "warn", False],
+        "refused": ["Indexer 1 refuses your key", "Nothing new can be found", "warn", True],
+        "used_up": ["Indexer 1 is used up for today", "Nothing new for now", "warn", True],
+        "setting_up": ["Start with NZBGet", "Downloading isn’t ready yet", "off", False],
+        "all_off": ["No indexer is switched on", "Nothing new can be found", "warn", True],
     }
 
 
-def test_the_line_is_left_out_where_overview_already_says_what_is_wrong() -> None:
+def test_nothing_is_said_a_second_time_under_the_answer_that_says_it() -> None:
     assert _run("besideTheAnswer") == {
-        "saysAFault": False,
-        "warns": False,
+        "same": False,
+        "other": True,
+        "missing": False,
+        "unfinished": False,
         "ready": True,
-        "looking": False,
+    }
+
+
+def test_the_row_of_what_runs_says_what_downloading_is_made_of_and_how_it_stands() -> None:
+    assert _run("runs") == {
+        "ready": ["NZBGet and 2 indexers", "ok", False],
+        "stopped": ["NZBGet and 1 indexer", "warn", False],
+        "setting_up": ["Not set up", None, True],
     }
 
 
@@ -68,35 +78,21 @@ def test_what_came_with_the_page_is_said_before_any_read_answers() -> None:
 
     assert got["gets"] == []
     assert got["entry"][1:] == [True, "2 to look at"]
-    assert got["line"] is not None and got["line"][2] == "is-stop"
+    assert got["line"] is not None and got["line"][3] is True
 
 
-def test_the_line_is_there_from_the_first_or_not_until_the_next_opening() -> None:
-    got = _run("decided")
-
-    assert got["first"][1:] == ["Still checking NZBGet", "is-warn"]
-    # It stays, telling the fault learned since, so that nothing under it moves.
-    assert got["faulted"][0] == "NZBGet isn’t answering"
-    assert got["late"] is None
-    assert got["again"] is not None
-
-
-def test_the_line_says_it_could_not_check_where_downloading_cannot_be_read() -> None:
+def test_overview_says_it_could_not_check_where_downloading_cannot_be_read() -> None:
     got = _run("lost")
 
     assert got["asking"][1] == "Still checking NZBGet"
     assert got["lost"][1] == "Couldn’t check NZBGet"
 
 
-def test_an_old_failure_of_nzbget_is_not_said_and_a_warning_that_passed_keeps_its_room() -> None:
-    got = _run("remembered")
-
-    assert got["stale"] == {"entry": ["Indexers and NZBGet", False, None], "line": None}
-    assert got["warned"] is not None
-    assert got["kept"] == [False, "hidden"]
+def test_an_old_failure_of_nzbget_is_not_said_until_it_answers() -> None:
+    assert _run("remembered") == {"entry": ["Indexers and NZBGet", False, None], "line": None}
 
 
-def test_with_no_answer_the_entry_stays_as_it_was_and_overview_has_no_line() -> None:
+def test_with_no_answer_the_entry_stays_as_it_was_and_overview_is_told_nothing() -> None:
     got = _run("unread")
 
     assert (got["entry"], got["line"]) == (["Indexers and NZBGet", False, None], None)
@@ -105,13 +101,13 @@ def test_with_no_answer_the_entry_stays_as_it_was_and_overview_has_no_line() -> 
 def test_where_nothing_can_be_downloaded_every_place_is_red() -> None:
     said = _run("nothingDownloads")
 
-    # [card, entry drawn as stopped, Overview's line]
-    assert said["mixed"] == ["bad", True, "is-stop"]
-    assert said["slow"] == ["bad", True, "is-stop"]
-    assert said["used_up"] == ["bad", True, "is-stop"]
+    # [card, entry drawn as stopped, Overview's item drawn as stopped]
+    assert said["mixed"] == ["bad", True, True]
+    assert said["slow"] == ["bad", True, True]
+    assert said["used_up"] == ["bad", True, True]
 
 
-def test_the_permission_to_delete_is_not_said_again_on_overview_s_line() -> None:
+def test_the_permission_to_delete_is_not_said_again_on_overview_s_card() -> None:
     seen = _run("permission")
     assert seen["alone"] is None
     assert seen["beside"] is not None and "more" not in seen["beside"]
@@ -132,11 +128,16 @@ def test_a_full_disk_is_called_full_in_the_list() -> None:
     }
 
 
+def test_a_disk_mediaman_can_make_room_on_is_not_called_full() -> None:
+    assert _run("roomMade") == {"makesRoom": "Indexers and NZBGet", "cannot": "The disk is full"}
+
+
 def test_the_list_does_not_call_the_disk_of_a_library_that_is_away_full() -> None:
     assert _run("awayOnAFullDisk")[0] != "The disk is full"
 
 
-def test_overviews_line_says_of_a_full_disk_what_the_list_says() -> None:
-    got = _run("fullDiskLine")
-    assert got["warned"] == "The disk is full"
-    assert "The disk is full" not in got["stopped"]
+def test_a_full_disk_the_disks_card_has_no_row_for_is_still_said() -> None:
+    got = _run("unknownDisk")
+
+    assert got["entry"] == "The disk is full"
+    assert got["line"] is not None and got["line"][0] == "The disk is full"

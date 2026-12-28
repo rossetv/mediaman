@@ -56,11 +56,12 @@ class _Selects(HTMLParser):
 
 
 def _general(client) -> dict[str, list[tuple[str, str, bool]]]:
-    """The choices of the general section, drawn from what the page is given."""
+    """The choices of the sections a setting each is in, drawn from what the page is given."""
     context = client.get("/settings?pane=1").json()
     env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
     parser = _Selects()
-    parser.feed(env.get_template("settings/_sec_general.html").render(**context))
+    for name in ("email", "libraries", "connections"):
+        parser.feed(env.get_template(f"settings/_sec_{name}.html").render(**context))
     return parser.selects
 
 
@@ -71,7 +72,7 @@ def _chosen(options: list[tuple[str, str, bool]]) -> list[tuple[str, str]]:
 def test_the_web_address_says_that_passkeys_belong_to_it(client) -> None:
     context = client.get("/settings?pane=1").json()
     env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
-    page = env.get_template("settings/_sec_general.html").render(**context)
+    page = env.get_template("settings/_sec_connections.html").render(**context)
     assert (
         "Passkeys belong to this address. If it changes, admins need a recovery code to get in,"
         " and a new passkey."
@@ -267,10 +268,13 @@ def test_an_address_with_a_password_in_it_is_refused_for_that(client) -> None:
     assert "password" in message and "secret" not in message
 
 
-def test_integrations_has_no_card_for_an_app_mediaman_does_not_use_nor_for_nzbget(client) -> None:
+def test_there_is_no_card_for_an_app_mediaman_does_not_use_nor_for_nzbget(client) -> None:
     context = client.get("/settings?pane=1").json()
     env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
-    html = env.get_template("settings/_sec_integrations.html").render(**context)
+    html = "".join(
+        env.get_template(f"settings/_sec_{name}.html").render(**context)
+        for name in ("connections", "email", "ai")
+    )
     for gone in ("intg-sonarr", "intg-radarr", "intg-nzbget", "plex_public_url"):
         assert f'id="{gone}"' not in html
     assert 'id="intg-plex"' in html
@@ -292,15 +296,15 @@ def test_what_the_page_no_longer_shows_is_neither_answered_nor_lost(client, conn
 
 def test_the_newsletter_send_panel_offers_cancel_before_send() -> None:
     env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
-    html = env.get_template("settings/_sec_newsletter.html").render()
+    html = env.get_template("settings/_sec_email.html").render(settings={}, timezones=[])
     assert html.index('id="btn-cancel-newsletter"') < html.index('id="btn-confirm-newsletter"')
 
 
-def test_the_weekly_email_is_a_card_of_users_and_has_no_section_of_its_own() -> None:
+def test_the_weekly_email_has_left_users_for_email() -> None:
     env = Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True)
     users = env.get_template("settings/_sec_users.html").render(settings={})
-    assert "Send now" in users and "Guest subscribers" not in users
-    assert users.index('id="user-list"') < users.index('id="setg-newsletter"')
+    assert "Send now" not in users and "Guest subscribers" not in users
+    assert "setg-newsletter" not in users
     pane = (Path(_TEMPLATE_DIR) / "panes" / "_settings.html").read_text()
     assert '("newsletter"' not in pane
 
@@ -382,23 +386,34 @@ def test_cleanups_rows_say_the_decided_words() -> None:
     assert 'data-say-range="Enter 10 to 10,000 GB."' in _tag(html, "input", id="daily_limit_gb")
 
 
-@pytest.mark.parametrize("engine_on", [True, False])
-def test_cleanup_tells_its_strip_only_while_downloads_are_switched_off(
-    engine_on: bool,
-) -> None:
+def _permission(state: str, line: str | None) -> str:
     env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
-    html = env.get_template("settings/_sec_cleanup.html").render(settings={}, engine_on=engine_on)
+    html = env.get_template("settings/_sec_cleanup.html").render(
+        settings={"disk_thresholds": {"1": {"path": "/media/films"}, "2": {"path": "/media/tv"}}},
+        plex_libraries_selected=["1", "2"],
+        setup_state={"delete": {"state": state, "line": line}},
+    )
+    return html[html.index("Permission to delete") :]
 
-    assert ('data-downloads="off"' in html) is not engine_on
-    # The saved choices stay as they are, to apply once downloads are on.
-    switch = _tag(html, "span", **{"data-target": "evict_only_recoverable"})
-    assert "tog on" in switch and "aria-disabled" not in switch
+
+def test_cleanup_says_what_may_be_deleted_in_and_offers_no_line_where_none_is_needed() -> None:
+    card = _permission("ok", None)
+    assert "mediaman may delete in /media/films and /media/tv." in card
+    assert "Show how" not in card and "data-copy" not in card
+
+
+def test_cleanup_offers_the_line_to_add_folded_away_with_copy() -> None:
+    line = "MEDIAMAN_DELETE_ROOTS: /media/films:/media/tv"
+    card = _permission("none", line)
+    assert "Show how" in card
+    assert f'data-copy="{line}"' in card
+    assert 'id="perm-how" hidden' in card
 
 
 @pytest.mark.parametrize(
     ("given", "says"),
     [
-        ({"setup_waiting": True}, "Nothing is searched for yet"),
+        ({"setup_waiting": True}, 'data-waiting="yes"'),
         ({"plex_trouble": "Plex is another server."}, "Plex is another server."),
     ],
 )
@@ -420,7 +435,11 @@ def test_the_page_is_told_that_searching_waits_for_setup(client, templates_stub)
 def _extras(**context: object) -> str:
     env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
     html = env.get_template("settings/_sec_overview.html").render(**context)
-    return html[html.index('id="ov-extras-h"') :] if 'id="ov-extras-h"' in html else ""
+    return (
+        html[html.index('class="ov-extras"') :].split("</section>")[0]
+        if 'class="ov-extras"' in html
+        else ""
+    )
 
 
 def test_the_overview_offers_cleanup_only_while_eviction_is_off() -> None:
@@ -434,7 +453,7 @@ def test_the_page_is_given_whether_the_engine_is_on(client, monkeypatch) -> None
     assert client.get("/settings?pane=1").json()["engine_on"] is True
 
 
-@pytest.mark.parametrize("section", ["_sec_integrations.html", "_sec_overview.html"])
+@pytest.mark.parametrize("section", ["_sec_connections.html", "_sec_overview.html"])
 def test_settings_offers_no_docker_connection(section) -> None:
     env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
     html = env.get_template(f"settings/{section}").render(settings={})

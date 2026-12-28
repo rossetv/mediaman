@@ -1,4 +1,4 @@
-"""What Quality & Files says a change of rules does, and what its rules pages put in the draft."""
+"""What Libraries says a change of rules does, and what its rules pages put in the draft."""
 
 from __future__ import annotations
 

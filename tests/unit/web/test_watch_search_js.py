@@ -136,13 +136,13 @@ def test_without_tmdb_the_hint_links_for_admins_and_never_says_tmdb_to_viewers()
     out = _run("notConfigured")
     # The one other question is the best match's preview.
     assert out["admin"]["calls"] == 2
-    assert out["admin"]["href"] == "/settings#setg-integrations"
+    assert out["admin"]["href"] == "/settings/connections/tmdb"
     assert "Connect TMDB" in out["admin"]["text"]
     assert out["viewer"]["calls"] == 2
     assert out["viewer"]["href"] is None
     assert "tmdb" not in out["viewer"]["text"].lower()
     assert out["empty"]["admin"]["line"] == "No matches for “zzqx”"
-    assert out["empty"]["admin"]["href"] == "/settings#setg-integrations"
+    assert out["empty"]["admin"]["href"] == "/settings/connections/tmdb"
     assert "Connect TMDB" in out["empty"]["admin"]["text"]
     assert out["empty"]["viewer"]["href"] is None
     assert "tmdb" not in out["empty"]["viewer"]["text"].lower()

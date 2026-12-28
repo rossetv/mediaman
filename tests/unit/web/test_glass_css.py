@@ -918,21 +918,17 @@ def test_the_bar_s_free_part_keeps_a_width_that_reads_as_a_part_not_a_letter() -
     assert float(style(".space-seg--free", SPACE)["min-width"].removesuffix("px")) >= 44
 
 
-def test_stuck_tools_hold_their_field_s_and_pills_words_over_the_cards_passing_under() -> None:
-    # The band only blurs: what lies under the field and the pills is a card, lighter than the glass.
+def test_stuck_tools_hold_their_field_s_words_over_the_cards_passing_under() -> None:
+    # The band only blurs: what lies under the field and the filters is a card, lighter than the glass.
     floored = style(
-        '.hx-tools.is-stuck :is(.hx-search input, .hx-group:not([aria-pressed="true"]), .hx-chip)',
+        ".hx-tools.is-stuck :is(.hx-search input, .hx-chip)",
         HISTORY,
     )
     assert floored["background-image"] == "var(--g-chip-floor)"
     card = _on(token("--g-s2"), _side_glass())
     floor = _on(re.search(r"rgb\([^)]*\)", token("--g-chip-floor"))[0], card)
-    for control, sheet, words in (
-        (".hx-search input", "_search_field.css", "--g-t3"),
-        (".hx-group", HISTORY, "--g-t2"),
-    ):
-        veil = _on(_fill(style(control, sheet)["background"]), floor)
-        assert contrast(_on(token(words), veil), veil) >= 4.5, control
+    veil = _on(_fill(style(".hx-search input", "_search_field.css")["background"]), floor)
+    assert contrast(_on(token("--g-t3"), veil), veil) >= 4.5
 
 
 def test_the_bar_island_s_controls_draw_their_ring_on_its_glass_in_the_glass_s_ring_colour() -> (
@@ -990,14 +986,6 @@ def test_a_phone_never_stacks_a_third_blur_in_history() -> None:
     pushed = style(".hx-day__top.is-pushed", HISTORY, PHONE)
     assert _colour(pushed["background-color"], {})[3] == 1
     assert "background-color" not in pushed["transition-property"]
-    # The kinds' arrows sit on the stuck tools: solid, never a blur of their own.
-    for where, selectors, decls in rules(HISTORY):
-        if any(".hx-kinds-arrow" in s for s in selectors):
-            assert decls.get("backdrop-filter", "none") == "none", (where, selectors)
-            assert decls.get("-webkit-backdrop-filter", "none") == "none", (where, selectors)
-    for arrow in (".hx-kinds-arrow", ".hx-kinds-arrow:hover"):
-        drawn = style(arrow, HISTORY, "(hover: hover) and (pointer: fine)")
-        assert _colour(drawn["background"], {})[3] == 1, arrow
 
 
 def _matches(condition: str, w: int, h: int) -> bool:
