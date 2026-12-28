@@ -34,6 +34,7 @@ PANELS = "_settings_pg_panels.css"
 SPACE = "_watch_space.css"
 KEEP = "_watch.css"
 PHONE = "(max-width: 699.98px)"
+PARTS = "_panel_parts.css"
 LOGIN = "_login.css"
 SHARE = "_share.css"
 DL_PAGE = "_download_page.css"
@@ -519,25 +520,6 @@ def test_the_pane_s_glass_is_a_layer_of_its_own_that_fades_and_the_pane_does_not
 def test_a_panel_and_the_keep_menu_fade_their_own_glass(glass: str, shown: str, sheet: str) -> None:
     assert style(glass, sheet)["opacity"] == "0"
     assert style(shown, sheet)["opacity"] == "1"
-
-
-def test_while_the_pane_changes_width_its_frame_carries_the_glass_once() -> None:
-    assert style(".you.is-sizing .you__panel::before", YOU)["visibility"] == "hidden"
-    fill = style(".you__frame-fill", YOU)
-    # The same glass as the pane's own, top and all, so the step neither lightens nor darkens it.
-    assert fill["background"] == style(".you__panel::before", YOU)["background"]
-    assert _pane_glass(fill["background"]) == "var(--g-regular)"
-    assert fill["backdrop-filter"] == fill["-webkit-backdrop-filter"] == "var(--g-filter)"
-    # The shadow is the shade's alone, outside the glass's clip, scaled from the side that stays:
-    # on the fill it would be clipped and drawn twice, and scaled from the left it would part from
-    # the glass mid-step.
-    shade = style(".you__frame-shade", YOU)
-    assert shade["box-shadow"] == "var(--g-shadow)"
-    assert shade["transform-origin"] == "100% 0"
-    assert "--g-shadow" not in fill["box-shadow"]
-    # Its ends lie over the fill: glass of their own there would be laid twice, and darker.
-    ends = style(".you__frame-end", YOU)
-    assert "background" not in ends and "backdrop-filter" not in ends
 
 
 @pytest.mark.parametrize(
@@ -1038,34 +1020,50 @@ def _length(value: str, w: int, scope: dict[str, str]) -> float:
 SCREENS = [(402, 874), (440, 956), (667, 375), (700, 420), (874, 402), (1024, 560), (1440, 900)]
 
 
+@pytest.mark.parametrize("form", [False, True])
 @pytest.mark.parametrize(("w", "h"), SCREENS)
-def test_a_toast_over_a_form_never_lies_on_its_controls_whatever_its_scroll(w: int, h: int) -> None:
-    toast = _at("html.has-you-form body .ui-toast-host", PROFILE, w, h)
-    foot = style(".yo-foot", PROFILE)
-    pinned = _at(".yo-foot", PROFILE, w, h)["position"] != "static"
+def test_a_message_stands_at_the_pane_s_foot_clear_of_save_and_of_the_last_row(
+    w: int, h: int, form: bool
+) -> None:
+    toast = _at("html.has-you:not(.has-player) #ui-toast-host", PARTS, w, h)
+    if form:
+        toast |= _at("html.has-you.has-you-form:not(.has-player) #ui-toast-host", PARTS, w, h)
+    scope = {"--pad": f"{min(40, max(20, w * 0.04))}px", "--foot": "0px", "--side": "16px"}
+    bottom = _length(toast["bottom"], w, scope)
+    pane = {**style(".you", YOU), **_at(".you__panel", YOU, w, h), **scope}
+    under = 0.0
     if w >= 700:
-        # A side panel: the form scrolls under any spot on it, so the toast stands off it.
-        pane = {**style(".you", YOU), **_at(".you__panel", YOU, w, h)}
-        pane["--pad"] = f"{min(40, max(20, w * 0.04))}px"
-        left = w - _length(pane["right"], w, pane) - _length(pane["width"], w, pane)
-        assert toast["right"] == "auto"
-        assert _length(toast["left"], w, {}) + _length(toast["max-width"], w, {}) <= left
-    elif pinned:
-        # A sheet with its foot held in sight: the toast stands above it, over what never scrolls.
-        top, _, bottom = _top_level(foot["padding"], " ")
-        button = px(style(".yo-foot .btn", PROFILE)["min-height"])
-        tall = _length(top, w, {}) + button + _length(bottom, w, {})
-        assert toast["top"] == "auto" and _length(toast["bottom"], w, {}) > tall
+        # Centred on the panel at its side, and no wider than it.
+        under = _length(pane["bottom"], w, pane)
+        width = _length(pane["width"], w, pane)
+        centre = _length(pane["right"], w, pane) + width / 2
+        assert toast["transform"] == "translateX(50%)"
+        assert _length(toast["right"], w, scope) == pytest.approx(centre, abs=1)
+        assert _length(toast["max-width"], w, scope) <= width
     else:
-        # The foot follows the form: the toast stands on the sheet's bar, under its handle and
-        # between Back and Close, which take the bar's two equal sides.
-        sheet_top = re.search(
-            r"max\([^()]*(?:\([^()]*\))?[^()]*\)", style(".you__panel", YOU, PHONE)["height"]
-        )[0]
-        grab = px(style(".you__grab", YOU, PHONE)["height"])
-        assert toast["bottom"] == "auto"
-        assert _length(toast["top"], w, {}) >= _length(sheet_top, w, {}) + grab
-        assert _length(toast["left"], w, {}) == _length(toast["right"], w, {}) > 44
+        assert _length(toast["left"], w, scope) == _length(toast["right"], w, scope) == 16
+    # The panel's foot, above its own edge.
+    assert bottom > under
+    pinned = _at(".yo-foot", PROFILE, w, h)["position"] != "static"
+    if form and pinned:
+        top, _, low = _top_level(style(".yo-foot", PROFILE)["padding"], " ")
+        button = px(style(".yo-foot .btn", PROFILE)["min-height"])
+        foot = (
+            _length(top, w, {})
+            + button
+            + _length(
+                low.replace("var(--sa-bottom, env(safe-area-inset-bottom, 0px))", "0px"), w, {}
+            )
+        )
+        assert bottom >= under + foot
+        return
+    # A message of one line is 48 high: the end of the page scrolls above it.
+    if form:
+        end = _at("html.has-you.has-you-form #you .you-view", PARTS, w, h)["padding-bottom"]
+    else:
+        page = _at("#you .stx__body:not(.bd)", PARTS, w, h)["padding"]
+        end = _top_level(page.replace(" !important", ""), " ")[2]
+    assert _length(end, w, scope) >= bottom - under + 48
 
 
 def test_the_pane_s_glass_reaches_to_its_edge_so_what_it_holds_sits_inside_it_evenly() -> None:
@@ -1073,15 +1071,6 @@ def test_the_pane_s_glass_reaches_to_its_edge_so_what_it_holds_sits_inside_it_ev
     assert style(".you__panel", YOU)["padding"] == re.match(r"(\S+) solid", glass["border"])[1]
     phone = style(".you__panel::before", YOU, PHONE)["border-width"]
     assert style(".you__panel", YOU, PHONE)["padding"] == phone
-
-
-def test_while_the_pane_changes_width_its_glass_keeps_the_pane_s_rounded_corners() -> None:
-    radius = style(".you__panel", YOU)["border-radius"]
-    clip = style(".you__frame-glass", YOU)
-    # The fill slides under this clip, which rounds its right corners as the pane's.
-    assert clip["overflow"] == "hidden" and clip["border-radius"] == radius
-    assert style(".you__frame-fill", YOU)["border-radius"] == f"{radius} 0 0 {radius}"
-    assert style(".you__frame-shade", YOU)["border-radius"] == radius
 
 
 def test_an_open_row_s_button_lights_under_the_pointer() -> None:

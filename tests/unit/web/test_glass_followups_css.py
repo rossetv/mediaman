@@ -169,7 +169,9 @@ def test_every_keyboard_ring_in_the_app_is_the_glass_s_ring() -> None:
             if (path.name, colour) in OWN_RINGS:
                 continue
             assert colour == "var(--g-focus)", (path.name, sels)
-            counted[path.name] = counted.get(path.name, 0) + 1
+            # The panel's sheets are one per page and grow with each: held to the colour, not counted.
+            if not path.name.startswith("_panel_"):
+                counted[path.name] = counted.get(path.name, 0) + 1
     assert counted == RINGS
 
 
