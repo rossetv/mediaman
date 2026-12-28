@@ -27,9 +27,9 @@ const root = (more) => ({ id: 1, kind: 'movie', path: '/media/films', exists: tr
   total_bytes: 8 * 2 ** 40, free_bytes: 2 ** 40, deletable: 'yes', libraries: ['1'], titles: 4, ...more });
 
 function page({ engine = 'on', profiles = [rules(7)], libraries = [entry('1', 7)], own = [], roots = [root()], stored, fail,
-  sync, plexAway = false } = {}) {
+  sync, plexAway = false, mappings = [], nzbget = null, unseen = [], missing = [] } = {}) {
   const server = { said: [], own: clone(own), follow_new: false, qualities: { movie: LADDER, tv: LADDER },
-    profiles: clone(profiles), libraries: clone(libraries), roots: clone(roots), found: [], stock: [], mappings: [], client: null };
+    profiles: clone(profiles), libraries: clone(libraries), roots: clone(roots), found: [], stock: [], mappings: clone(mappings), client: null };
   let made = 100;
   function save(body) {
     const ids = {};
@@ -61,8 +61,18 @@ function page({ engine = 'on', profiles = [rules(7)], libraries = [entry('1', 7)
           { plex_library_id: '2', title: 'TV', suggested_kind: 'tv', guess_kind: 'tv', guess_path: '/media/tv' }] };
       }
       if (url.startsWith('/api/engine/quality-files/titles')) return { titles: server.own };
-      if (url === '/api/engine/turned-down') return { items: [] };
-      if (url === '/api/engine/downloading') return { nzbget: null, problems: [] };
+      if (url === '/api/engine/turned-down') return { items: missing };
+      if (url === '/api/engine/turned-down/allow') return { undo: { ref: body.ref }, looking: true };
+      if (url === '/api/engine/turned-down/undo') return { coming: false };
+      if (url === '/api/engine/downloading') {
+        return { nzbget, problems: unseen.map((p) => ({ code: 'folder_unseen', path: p })) };
+      }
+      if (url === '/api/engine/path-mappings') {
+        if (method === 'GET') return { mappings: server.mappings };
+        server.mappings = server.mappings.filter((m) => m.remote_prefix !== body.remote_prefix)
+          .concat({ id: ++made, exists: true, ...body });
+        return { mapping: {} };
+      }
       if (url === '/api/plex/libraries') return { libraries: clone(PLEX) };
       if (url.startsWith('/api/settings/disk-usage')) return { total_bytes: 8 * 2 ** 40, free_bytes: 2 ** 40, deletable: {} };
       if (url.startsWith('/api/dashboard/heaviest')) return { items: [] };
@@ -75,7 +85,14 @@ function page({ engine = 'on', profiles = [rules(7)], libraries = [entry('1', 7)
   });
 
   const doc = w.doc;
-  const views = ['settings/libraries', 'settings/libraries/*', 'settings/libraries/choose'];
+  w.ctx.MM.api['delete'] = (url) => {
+    w.requests.push(['DELETE', url]);
+    server.mappings = server.mappings.filter((m) => !url.endsWith('path-mappings/' + m.id));
+    server.roots = server.roots.filter((r) => !url.endsWith('roots/' + r.id));
+    return Promise.resolve({ ok: true });
+  };
+  const views = ['settings/libraries', 'settings/libraries/*', 'settings/libraries/choose', 'settings/libraries/paths',
+    'settings/libraries/not-taken'];
   const group = w.build(['div', { 'data-you-group': 'libraries' }, ...(engine === 'on' ? views : views.slice(0, 1)).map((place) =>
     ['div', { class: 'you-view', 'data-view': place, 'data-engine': engine }, ['div', { class: 'stx__body' }, ['div', { 'data-files': '' }]]])]);
 
@@ -122,6 +139,11 @@ function page({ engine = 'on', profiles = [rules(7)], libraries = [entry('1', 7)
 }
 
 const text = (node) => node.textContent;
+const button = (box, words) => box.querySelectorAll('button').find((b) => text(b) === words);
+const posts = (w, url) => w.requests.filter((r) => r[0] === 'POST' && r[1] === url).map((r) => r[2]);
+const PAIRS = [{ id: 1, client_id: 1, remote_prefix: '/dl/films', local_prefix: '/data/films', exists: true },
+  { id: 2, client_id: 1, remote_prefix: '/dl/tv', local_prefix: '/data/tv', exists: true }];
+const NZBGET = { id: 1, name: 'NZBGet' };
 
 const scenarios = {
   async language(args) {
@@ -169,6 +191,95 @@ const scenarios = {
     box = await w.library('1');
     await w.choose(w.labelled(box, 'Language'), 'fr');
     return { refused, sent: w.saved() };
+  },
+
+  // A folder nothing uses is forgotten, then added back.
+  async forget() {
+    const w = page({ roots: [root(), root({ id: 2, path: '/media/old', libraries: [], titles: 0 })] });
+    const box = await w.library('1');
+    await w.press(w.labelled(box, 'Put new ones in the same folder'));
+    await w.press(w.labelled(box, 'Forget /media/old'));
+    const deleted = w.requests.filter((r) => r[0] === 'DELETE').map((r) => r[1]);
+    w.toasts.find((t) => t.undo).undo();
+    await w.advance(1000);
+    return { deleted, added: posts(w, '/api/engine/roots') };
+  },
+
+  async folderAgain({ more, press }) {
+    const w = page({ roots: [root(more)] });
+    const box = await w.library('1');
+    await w.press(button(box, press));
+    return { connected: posts(w, '/api/engine/roots/1/connected').length, saved: w.saved() };
+  },
+
+  async pairs() {
+    const w = page({ mappings: PAIRS, nzbget: NZBGET });
+    const box = await w.open('settings/libraries/paths');
+    const field = (label) => w.labelled(box, label);
+    const shown = box.querySelectorAll('input').map((i) => i.value);
+    field('In mediaman, for /dl/films').value = '/data/movies';
+    w.fire(field('In mediaman, for /dl/films'), 'input');
+    await w.press(w.labelled(box, 'Save the folders, for /dl/films'));
+    await w.press(w.labelled(box, 'Remove the folders, for /dl/tv'));
+    const removed = w.requests.filter((r) => r[0] === 'DELETE').map((r) => r[1]);
+    w.toasts.find((t) => t.undo).undo();
+    await w.advance(1000);
+    await w.press(button(box, 'Add a pair'));
+    const focus = w.doc.activeElement.getAttribute('aria-label');
+    const from = field('In NZBGet, for the new pair');
+    const to = field('In mediaman, for the new pair');
+    from.value = '/dl/anime';
+    to.value = '/data/anime';
+    w.fire(to, 'input');
+    await w.press(w.labelled(box, 'Save the folders, for the new pair'));
+    return { shown, removed, focus, sent: posts(w, '/api/engine/path-mappings') };
+  },
+
+  async unfound() {
+    const w = page({ nzbget: NZBGET, unseen: ['/dl/complete'] });
+    const home = await w.open('settings/libraries');
+    const row = !!home.querySelector('[data-you-go="settings/libraries/paths"]');
+    const box = await w.open('settings/libraries/paths');
+    const to = w.labelled(box, 'In mediaman, for /dl/complete');
+    to.value = '/data/complete';
+    w.fire(to, 'input');
+    await w.press(w.labelled(box, 'Save the folders, for /dl/complete'));
+    return { row, sent: posts(w, '/api/engine/path-mappings') };
+  },
+
+  async notTaken() {
+    const item = { ref: 'tmdb-movie-9', title: 'Monsoon Hotel', kind: 'movie', rule: 'hi', quality: 'Bluray-2160p',
+      words: [], library: '1', next: 4 };
+    const w = page({ missing: [item] });
+    const home = await w.open('settings/libraries');
+    const row = text(home.querySelector('[data-you-go="settings/libraries/not-taken"]'));
+    const box = await w.open('settings/libraries/not-taken');
+    await w.press(button(box, 'Allow 4K'));
+    w.toasts.find((t) => t.undo).undo();
+    await w.advance(1000);
+    return { row, allowed: posts(w, '/api/engine/turned-down/allow'), undone: posts(w, '/api/engine/turned-down/undo') };
+  },
+
+  // Ten titles, and where the keyboard is after showing them all, after a read and in the search.
+  async titles() {
+    const own = Array.from({ length: 10 }, (_, i) => ({ ref: 'tmdb-movie-' + (i + 1), kind: 'movie', name: 'Film ' + (i + 1),
+      year: 2000, library: '1', profile_id: 8, overrides: null }));
+    const w = page({ own, profiles: [rules(7), rules(8)] });
+    const box = await w.open('settings/libraries');
+    const rows = () => box.querySelectorAll('[data-ref]');
+    const first = rows().length;
+    await w.press(button(box, 'Show all 10'));
+    const all = rows().length;
+    const after = w.doc.activeElement.getAttribute('data-ref');
+    const ways = [rows()[0].getAttribute('data-you-from'), box.querySelector('.lb-libs .gl-row').getAttribute('data-you-go')];
+    rows()[0].focus();
+    w.server_files.own[0].name = 'Film renamed';
+    await w.open('settings/libraries');
+    const kept = w.doc.activeElement.getAttribute('data-ref');
+    await w.leave();
+    const search = await w.open('settings/libraries/choose');
+    await w.advance(500);
+    return { first, all, after, ways, kept, typing: w.doc.activeElement === search.querySelector('input') };
   },
 
   async refused() {

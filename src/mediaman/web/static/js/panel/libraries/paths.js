@@ -1,17 +1,19 @@
 /**
- * panel/libraries/paths.js — Finished downloads: asked about only while mediaman cannot find the
- * folder NZBGet finishes them in. The view is the one field that says where that folder is, with
- * what was saved before to be read.
+ * panel/libraries/paths.js — Finished downloads: the folders NZBGet and mediaman know under two
+ * names, each pair changed or removed where it stands, and one more added. A folder NZBGet
+ * finishes downloads in that mediaman cannot find is asked for as a pair of its own.
  *
  *   F.finished.read()     asks what Downloading asks; resolves once it has, well or not
  *   F.finished.wrong()    whether there is a folder mediaman cannot find
  *
- * Saving asks who you are. What a new entry takes the place of is removed once it is in.
+ * A pair waits for its Save. Saving and removing ask who you are; removing offers Undo.
  */
 (function () {
   'use strict';
 
+  var MM = window.MM;
   var F = MM.panel.libraries;
+  var el = MM.dom.el;
   var API = '/api/engine/path-mappings';
   var NO_ANSWER = 'mediaman didn’t answer. Nothing was changed.';
   var NO_FOLDER = 'mediaman can’t find that folder. Check the path, and that mediaman can open it.';
@@ -20,6 +22,7 @@
   var view = null;
   var client = null; // NZBGet, as Downloading's read names it
   var unseen = []; // the folders, by NZBGet's name for them, that it says mediaman cannot find
+  var drawn = {}; // by pair: {signature, node, typed()}
 
   function read() {
     return MM.api.get('/api/engine/downloading').then(function (got) {
@@ -34,130 +37,187 @@
     }, function () { /* what was known stays */ });
   }
 
-  /* What is to be mended: {client_id, remote, local}; a saved entry whose folder is gone too. */
-  function broken() {
-    var out = [];
-    function add(clientId, remote, local) {
-      if (out.every(function (o) { return o.remote !== remote; })) out.push({ client_id: clientId, remote: remote, local: local });
-    }
-    var mappings = F.data ? F.data.mappings : [];
+  /* The saved pairs, then the folders that need one. */
+  function pairs() {
+    var out = (F.data ? F.data.mappings : []).map(function (m) {
+      return {
+        key: 'm' + m.id, id: m.id, client: m.client_id, remote: m.remote_prefix, local: m.local_prefix,
+        gone: m.exists === false, silent: m.exists === null,
+        unseen: !!client && m.client_id === client.id && unseen.indexOf(m.remote_prefix) !== -1
+      };
+    });
     if (client) {
       unseen.forEach(function (remote) {
-        var had = mappings.filter(function (m) { return m.client_id === client.id && m.remote_prefix === remote; })[0];
-        add(client.id, remote, had ? had.local_prefix : '');
+        if (out.some(function (p) { return p.client === client.id && p.remote === remote; })) return;
+        out.push({ key: 'u' + remote, id: null, client: client.id, remote: remote, local: '', unseen: true });
       });
     }
-    mappings.forEach(function (m) { if (m.exists === false) add(m.client_id, m.remote_prefix, m.local_prefix); });
     return out;
   }
 
-  function savedHtml(m) {
-    var theirs = '<b>' + F.esc(m.remote_prefix) + '</b>';
-    var ours = '<b>' + F.esc(m.local_prefix) + '</b>';
-    if (m.exists === false) {
-      return '<p class="gl-note gl-amber">mediaman can’t find ' + ours + ', saved for NZBGet’s ' + theirs + '.</p>';
-    }
-    return '<p class="gl-note">NZBGet’s ' + theirs + ' is ' + ours + ' here.' +
-      (m.exists === null ? ' Its disk didn’t answer. <button type="button" class="gl-link" data-again>Check again</button>' : '') + '</p>';
+  function redraw() {
+    return Promise.all([F.load(), read()]).then(paint);
   }
 
-  function formHtml(o, i) {
-    return '<form class="gl-group" data-mend="' + i + '" novalidate><div class="setg-row"><div><div class="setg-row-lbl">What mediaman calls ' +
-      F.esc(o.remote) + '</div></div><div class="gl-typed"><input class="inp lb-words" type="text" aria-label="What mediaman calls ' + F.esc(o.remote) + '"' +
-      ' value="' + F.esc(o.local) + '" placeholder="/data/downloads/done" autocapitalize="off" autocomplete="off" spellcheck="false" data-changes>' +
-      '<button type="submit" class="gl-btn gl-btn--main" data-changes>Save</button></div></div><p class="gl-note gl-amber" role="alert" hidden></p></form>';
+  function asked(request) { return MM.reauth.run(request, WORDS); }
+
+  function why(err) { return err.status && err.status < 500 ? MM.api.messageOf(err, NO_ANSWER) : NO_ANSWER; }
+
+  function add(pair) {
+    return MM.api.post(API, { client_id: pair.client, remote_prefix: pair.remote, local_prefix: pair.local });
+  }
+
+  function remove(pair) {
+    asked(function () { return MM.api['delete'](API + '/' + pair.id); }).then(function () {
+      MM.parts.say('Folders removed', {
+        undo: function () {
+          asked(function () { return add(pair); }).then(redraw, function (err) {
+            if (err.error !== 'reauth_cancelled') MM.parts.say(why(err), { error: true });
+          });
+        }
+      });
+      return redraw();
+    }, function (err) {
+      if (err.error !== 'reauth_cancelled') MM.parts.say(why(err), { error: true });
+    });
+  }
+
+  /* One pair; *pair* with no id is not saved yet. */
+  function block(pair) {
+    var about = pair.remote || 'the new pair';
+    function input(label, value) {
+      var node = el('input', 'inp lb-words', null, {
+        type: 'text', placeholder: 'None', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false',
+        'aria-label': label + ', for ' + about, 'data-changes': ''
+      });
+      node.value = value;
+      return node;
+    }
+    function row(label, control) {
+      return el('div', 'setg-row', [el('div', null, el('div', 'setg-row-lbl', label)), el('div', null, control)]);
+    }
+    var from = input('In NZBGet', pair.remote);
+    var to = input('In mediaman', pair.local);
+    var save = el('button', 'gl-btn gl-btn--main', 'Save', { type: 'button', 'aria-label': 'Save the folders, for ' + about, 'data-changes': '' });
+    var error = el('p', 'gl-note gl-amber', null, { role: 'alert' });
+    var saving = false;
+    error.hidden = true;
+
+    function typed() { return from.value !== pair.remote || to.value !== pair.local; }
+    function draw() { save.hidden = !typed(); }
+
+    function refuse(field, message) {
+      error.textContent = message;
+      error.hidden = false;
+      field.setAttribute('aria-invalid', 'true');
+      field.focus();
+    }
+
+    function send() {
+      if (saving || !typed() || save.getAttribute('aria-disabled') === 'true') return;
+      var next = { client: pair.client, remote: from.value.trim(), local: to.value.trim() };
+      if (!next.remote) return refuse(from, 'Give the folder’s path in NZBGet.');
+      if (next.local.charAt(0) !== '/') return refuse(to, 'Type the whole path, starting with a slash.');
+      saving = true;
+      var done = MM.parts.wait(save, 'Saving…');
+      // The server puts it in the place of an earlier pair for the same name; another name is another pair.
+      var moved = pair.id && next.remote.replace(/\/+$/, '') !== pair.remote.replace(/\/+$/, '');
+      var note = null;
+      asked(function () { return add(next); }).then(function (got) {
+        note = got.note;
+        return moved ? asked(function () { return MM.api['delete'](API + '/' + pair.id); }) : null;
+      }).then(function () {
+        saving = false;
+        done();
+        // Stored: the next drawing takes it from what was read.
+        delete drawn[pair.key];
+        if (view && pair.key === 'new') view.adding = false;
+        // A note says what is still wrong: it is never good news.
+        MM.parts.say(note || 'Saved', { error: !!note });
+        return redraw();
+      }, function (err) {
+        saving = false;
+        done();
+        if (err.error === 'reauth_cancelled') return;
+        refuse(to, err.error === 'not_a_folder' ? NO_FOLDER : why(err));
+      });
+    }
+
+    [from, to].forEach(function (node) {
+      node.addEventListener('input', function () {
+        node.removeAttribute('aria-invalid');
+        error.hidden = true;
+        draw();
+      });
+      node.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); send(); } });
+    });
+    save.addEventListener('click', send);
+    draw();
+
+    var rows = [row('In NZBGet', from), row('In mediaman', el('span', 'gl-typed', [to, save]))];
+    var said = pair.gone ? 'mediaman can’t find ' + pair.local + '.'
+      : pair.unseen ? 'mediaman can’t find NZBGet’s finished folder.'
+      : pair.silent ? 'Its disk didn’t answer.' : '';
+    var parts = [el('div', 'gl-group', rows), said ? el('p', 'gl-note gl-amber', said) : null, error];
+    if (pair.silent) {
+      var again = el('button', 'gl-link', 'Check again', { type: 'button' });
+      again.addEventListener('click', function () { redraw(); });
+      parts.push(again);
+    }
+    if (pair.id) {
+      var bin = el('button', 'gl-link', 'Remove', { type: 'button', 'aria-label': 'Remove the folders, for ' + about, 'data-changes': '' });
+      bin.addEventListener('click', function () { remove(pair); });
+      parts.push(bin);
+    }
+    return { node: el('div', 'lb-pair', parts), typed: typed, first: from.value ? to : from };
   }
 
   function paint() {
     if (!view || !view.body.isConnected) return;
-    var mend = broken();
-    var out = (mend.length ? mend.map(formHtml).join('') : '<p class="gl-note">mediaman can find finished downloads.</p>') +
-      F.data.mappings.map(savedHtml).join('');
-    // Drawn again only when it says something else, so that what is being typed stays.
-    if (out === view.html) return;
-    view.html = out;
-    view.mend = mend;
-    view.body.innerHTML = out;
-    Array.prototype.forEach.call(view.body.querySelectorAll('form'), wireForm);
-  }
-
-  function wireForm(form) {
-    var o = view.mend[Number(form.getAttribute('data-mend'))];
-    var input = form.querySelector('input');
-    var err = form.querySelector('[role="alert"]');
-    var button = form.querySelector('.gl-btn');
-    var saving = false;
-
-    function refuse(message) {
-      err.textContent = message;
-      err.hidden = false;
-      input.setAttribute('aria-invalid', 'true');
-      input.focus();
-    }
-
-    var done = null;
-    function busy(on) {
-      saving = on;
-      if (on) done = MM.parts.wait(button, 'Saving…');
-      else done();
-    }
-
-    form.addEventListener('input', function () {
-      input.removeAttribute('aria-invalid');
-      err.hidden = true;
+    var all = pairs();
+    if (view.adding && client) all.push({ key: 'new', id: null, client: client.id, remote: '', local: '' });
+    var next = {};
+    var nodes = all.map(function (pair) {
+      var signature = JSON.stringify(pair);
+      var had = drawn[pair.key];
+      // Drawn again only when it says something else, and never over what is being typed.
+      next[pair.key] = had && (had.signature === signature || had.typed()) ? had : Object.assign(block(pair), { signature: signature });
+      return next[pair.key].node;
     });
-    form.addEventListener('submit', function (e) {
-      e.preventDefault();
-      if (saving) return;
-      var here = input.value.trim();
-      if (here.charAt(0) !== '/') { refuse('Type the whole path, starting with a slash.'); return; }
-      err.hidden = true;
-      busy(true);
-      // The older of two entries for one folder is the one used, so it has to go.
-      var old = F.data.mappings.filter(function (m) { return m.client_id === o.client_id && m.remote_prefix === o.remote; });
-      var note = null;
-      var body = { client_id: o.client_id, remote_prefix: o.remote, local_prefix: here };
-      MM.reauth.run(function () { return MM.api.post(API, body); }, WORDS).then(function (got) {
-        note = got.note;
-        return old.reduce(function (before, m) {
-          return before.then(function () {
-            return MM.reauth.run(function () { return MM.api['delete'](API + '/' + m.id); }, WORDS);
-          });
-        }, Promise.resolve());
-      }).then(function () {
-        return Promise.all([F.load(), read()]);
-      }).then(function () {
-        busy(false);
-        paint();
-        // A note says what is still wrong: it is never good news.
-        MM.parts.say(note || 'Saved', { error: !!note });
-      }, function (failure) {
-        busy(false);
-        if (failure.error === 'reauth_cancelled') return;
-        if (failure.error === 'not_a_folder') refuse(NO_FOLDER);
-        else refuse(failure.status && failure.status < 500 ? MM.api.messageOf(failure, NO_ANSWER) : NO_ANSWER);
-      });
-    });
+    drawn = next;
+    var found = all.every(function (p) { return !p.gone && !p.unseen && !p.silent; });
+    view.lead.textContent = (found ? 'mediaman can find finished downloads. ' : '') +
+      'A pair is needed only where NZBGet and mediaman see one folder under different paths.';
+    view.add.hidden = !client || view.adding;
+    var same = view.list.children.length === nodes.length && nodes.every(function (n, i) { return view.list.children[i] === n; });
+    if (!same) view.list.replaceChildren.apply(view.list, nodes);
   }
 
   F.register('paths', {
     title: function () { return 'Finished downloads'; },
     build: function (v) {
       view = v;
-      v.html = null;
+      drawn = {};
+      v.adding = false;
+      v.lead = el('p', 'gl-note');
+      v.list = el('div', 'lb-pairs');
+      v.add = el('button', 'gl-btn', 'Add a pair', { type: 'button' });
+      v.add.addEventListener('click', function () {
+        v.adding = true;
+        paint();
+        drawn['new'].first.focus({ preventScroll: true });
+      });
       v.body.textContent = '';
-      v.body.onclick = function (e) {
-        var again = e.target.closest('[data-again]');
-        if (!again || again.getAttribute('aria-disabled') === 'true') return;
-        again.setAttribute('aria-disabled', 'true');
-        again.textContent = 'Checking…';
-        F.load().then(function () { v.html = null; paint(); });
-      };
+      v.body.append(v.lead, v.list, v.add);
+      v.add.hidden = true;
       read().then(paint);
     },
     sync: paint,
     leave: function (v) { view = null; v.built = false; }
   });
 
-  F.finished = { read: read, wrong: function () { return broken().length > 0; } };
+  F.finished = {
+    read: read,
+    wrong: function () { return pairs().some(function (p) { return p.gone || p.unseen; }); }
+  };
 })();

@@ -147,7 +147,8 @@
       el('span', 'gl-row__t', [t.name, el('small', null, sub)]),
       el('span', 'gl-row__v', value),
       MM.dom.icon(icon)
-    ], { type: 'button', 'data-ref': t.ref });
+    // Back from its finer rules, the keyboard comes to this row again.
+    ], { type: 'button', 'data-ref': t.ref, 'data-you-from': F.BASE + '/title-' + arg(t) });
     button.addEventListener('click', function () { menu(button, info(arg(t)) || t, then); });
     return button;
   }

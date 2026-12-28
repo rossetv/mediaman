@@ -145,6 +145,67 @@ def test_a_sync_that_could_not_read_a_library_names_it() -> None:
     assert "Plex no longer lists 1 of the libraries you ticked." in message
 
 
+def test_a_folder_nothing_uses_can_be_forgotten_and_undo_adds_it_back() -> None:
+    got = _page("forget")
+
+    assert got["deleted"] == ["/api/engine/roots/2"]
+    assert got["added"] == [{"kind": "movie", "path": "/media/old"}]
+
+
+def test_a_folder_that_takes_no_writing_can_be_tried_again() -> None:
+    got = _page("folderAgain", more={"unmarked": True}, press="Try again")
+
+    assert got["connected"] == 1 and got["saved"] == []
+
+
+def test_a_folder_that_is_away_can_be_chosen_again_and_nothing_else_is_sent() -> None:
+    got = _page("folderAgain", more={"away": True}, press="Choose it again")
+
+    assert got["saved"] == [
+        {"profiles": [], "libraries": [{"plex_library_id": "1", "root_folder_id": 1}]}
+    ]
+
+
+def test_every_pair_of_folder_names_can_be_changed_removed_and_one_added() -> None:
+    got = _page("pairs")
+
+    assert got["shown"] == ["/dl/films", "/data/films", "/dl/tv", "/data/tv"]
+    assert got["removed"] == ["/api/engine/path-mappings/2"]
+    assert got["focus"] == "In NZBGet, for the new pair"
+    assert [(p["remote_prefix"], p["local_prefix"]) for p in got["sent"]] == [
+        ("/dl/films", "/data/movies"),
+        ("/dl/tv", "/data/tv"),
+        ("/dl/anime", "/data/anime"),
+    ]
+
+
+def test_a_finished_folder_that_cannot_be_found_is_asked_for() -> None:
+    got = _page("unfound")
+
+    assert got["row"] is True
+    assert got["sent"] == [
+        {"client_id": 1, "remote_prefix": "/dl/complete", "local_prefix": "/data/complete"}
+    ]
+
+
+def test_a_copy_not_taken_can_be_allowed_and_taken_back() -> None:
+    got = _page("notTaken")
+
+    assert "1 title is missing" in got["row"]
+    assert [p["ref"] for p in got["allowed"]] == ["tmdb-movie-9"]
+    assert got["undone"] == [{"ref": "tmdb-movie-9"}]
+
+
+def test_eight_titles_show_until_all_are_asked_for_and_the_keyboard_keeps_its_place() -> None:
+    got = _page("titles")
+
+    assert (got["first"], got["all"], got["after"]) == (8, 10, "tmdb-movie-9")
+    # What leads to a page says so, for the way back to it.
+    assert got["ways"] == ["settings/libraries/title-movie-1", "settings/libraries/library-1"]
+    assert got["kept"] == "tmdb-movie-1"
+    assert got["typing"] is True
+
+
 def test_a_raised_goal_is_said_as_a_range_from_the_smallest_to_the_largest_copy() -> None:
     got = _pure("raisedGoal")
 

@@ -494,18 +494,26 @@
 
   var checks = {}; // by library and path: what mediaman says of the folder
 
+  /* Whether the note on top already says this folder is away or gone. */
+  function told(id, path) {
+    var entry = F.engine && F.library(id);
+    var at = entry && F.libs.folder(entry);
+    return !!(at && at.root && at.path === path && (at.root.away || at.root.exists !== true));
+  }
+
   function paintWarnings(v) {
     var places = MM.panel.places;
     var path = places.folderOf(v.arg);
     var key = v.arg + '\n' + path;
     if (!checks[key]) {
       checks[key] = places.check(v.arg, path).then(function (got) {
-        return [got.note.text, got.warning, got.deletes].filter(Boolean);
+        return { note: got.note.text, rest: [got.warning, got.deletes].filter(Boolean) };
       });
       // Told again when the page is come to anew, as a disk may be back.
       checks[key].then(function () { setTimeout(function () { delete checks[key]; }, 30000); });
     }
-    checks[key].then(function (texts) {
+    checks[key].then(function (got) {
+      var texts = (told(v.arg, path) ? [] : [got.note]).concat(got.rest).filter(Boolean);
       v.warnings.replaceChildren.apply(v.warnings, texts.map(function (t) { return el('p', 'gl-note gl-amber', t); }));
     });
   }

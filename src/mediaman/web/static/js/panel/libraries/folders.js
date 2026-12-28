@@ -385,11 +385,14 @@
     var drawnList = null;
     function paintList() {
       var found = choices(id, rulesKind(F.library(id).kind));
-      var signature = JSON.stringify(found);
+      var at = folder(F.library(id));
+      var chosen = at && at.path;
+      var signature = JSON.stringify([found, chosen]);
       if (signature === drawnList) return;
       drawnList = signature;
       list.replaceChildren.apply(list, found.map(function (c) {
-        var use = el('button', 'gl-row', el('span', 'gl-row__t', [c.path, c.sub ? el('small', null, c.sub) : null]), { type: 'button', 'data-path': c.path });
+        var use = el('button', 'gl-row', el('span', 'gl-row__t', [c.path, c.sub ? el('small', null, c.sub) : null]), { type: 'button', 'data-path': c.path, 'aria-current': c.path === chosen ? 'true' : null });
+        if (c.path === chosen) use.appendChild(MM.dom.icon('i-check'));
         use.addEventListener('click', function () {
           input.value = c.path;
           input.dispatchEvent(new Event('input', { bubbles: true }));

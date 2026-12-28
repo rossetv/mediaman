@@ -38,6 +38,11 @@
 #you .setg-pg .lb-choices { display: block; }
 #you .setg-pg .lb-choice { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--line); }
 #you .setg-pg .lb-choice > .gl-row { flex: 1; min-width: 0; }
+#you .setg-pg .lb-choice > .gl-row > .gl-row__t { flex: 1; min-width: 0; }
+#you .setg-pg .lb-choice > .gl-row > .ico:last-child { transform: none; }
+#you .setg-pg .lb-pair + .lb-pair { margin-top: 24px; }
+#you .setg-pg .lb-pairs:not(:empty) { margin: 14px 0; }
+#you .setg-pg .lb-pair > .gl-link { margin: 6px 0 0 14px; }
 #you .setg-pg .gl-row small { display: block; overflow-wrap: anywhere; }
 #you .setg-pg .gl-row__v { margin-left: auto; min-width: 0; overflow-wrap: anywhere; }
 #you .lb-find { position: relative; display: block; margin-bottom: 14px; }
