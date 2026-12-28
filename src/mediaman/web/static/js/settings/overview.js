@@ -94,6 +94,7 @@
         to: '#intg-ai', acts: [open('Open AI', '#intg-ai')] }];
     }
     var out = [];
+    if (tones.ai === 'untested') out.push({ tone: 'checking', title: 'Checking ' + name + '…' });
     if (tones.ai === 'err') {
       out.push({ tone: 'warn', bad: true, title: name + ' isn’t answering', text: 'Nothing is picked or answered until it does.',
         to: '#intg-ai', acts: [open('Open AI', '#intg-ai')] });
@@ -148,7 +149,7 @@
       return { tone: 'ok', title: 'Ready. Ask for anything.', icon: 'i-hard-drive',
         text: 'The ' + nearly.path + ' disk is almost full. mediaman makes room on it by evicting the ' +
           (nearly.path === 'Films' ? 'films' : 'titles') + ' left untouched longest.',
-        acts: [{ label: 'See what goes next', storage: true }] };
+        acts: [{ label: 'See what goes next', storage: nearly.key }] };
     }
     return { tone: 'ok', title: 'Ready. Ask for anything.', icon: 'i-hard-drive',
       text: read ? 'Every disk has room, and everything you connected answers.' : 'Everything you connected answers.' };
@@ -275,6 +276,7 @@
   function say(source, list, what) {
     told[source] = list;
     if (what !== undefined) about[source] = what;
+    if (source === 'setup') paintCleanupLine();
     render();
   }
 
@@ -395,7 +397,10 @@
     var disks = MM.settings.disks;
     var keep = saved('keep_free_gb');
     var held = !!(disks && disks.holding && disks.holding());
-    line.textContent = !on ? SIDE_LINES.off : keep && !held ? 'Keeps ' + keep + ' GB free on each disk' : SIDE_LINES.on;
+    var figures = disks && disks.data && disks.data();
+    // Nothing is kept free before setup is finished, or with no library in a folder.
+    var idle = (told.setup && told.setup.length > 0) || !!(figures && !figures.storage.configured);
+    line.textContent = !on ? SIDE_LINES.off : keep && !held && !idle ? 'Keeps ' + keep + ' GB free on each disk' : SIDE_LINES.on;
   }
 
   // The side list and the rows say what the switches are set to, as they are turned.

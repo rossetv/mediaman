@@ -441,6 +441,11 @@
         told();
       }, function (err) {
         if (mine !== asked) return;
+        // A first reading still being taken has not failed: what is on show stays.
+        if (err.status === 503 && err.data && err.data.detail && err.data.detail.reading) {
+          askAgain();
+          return;
+        }
         var silent = err.status === 503;
         var kept = !silent && drawn !== '' && drawn !== 'none';
         if (!kept) take(null);
@@ -470,10 +475,13 @@
   }
 
   function wirePermission() {
-    var press = document.querySelector('[data-perm-how]');
-    var how = document.getElementById('perm-how');
-    if (!press || !how) return;
-    press.addEventListener('click', function () {
+    var card = document.querySelector('.perm-row');
+    if (!card) return;
+    // The button comes and goes with the line to add.
+    card.addEventListener('click', function (e) {
+      var press = e.target.closest('[data-perm-how]');
+      var how = document.getElementById('perm-how');
+      if (!press || !how) return;
       how.hidden = !how.hidden;
       press.setAttribute('aria-expanded', how.hidden ? 'false' : 'true');
     });

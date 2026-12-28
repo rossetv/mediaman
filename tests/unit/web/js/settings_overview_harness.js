@@ -4,15 +4,15 @@
 const { load } = require('./setup_dom');
 const { Node } = require('./fake_dom');
 
-const DISK = { path: 'Films', readable: true };
+const DISK = { key: 'films', path: 'Films', readable: true };
 const trouble = { title: 'The Films disk is full', text: 'Too little can be evicted.', act: 'storage', disk: 'films' };
 
-function open({ attrs = {}, troubles = [], near = false, disksRead = true, failed = false, email, limit } = {}) {
+function open({ attrs = {}, troubles = [], near = false, disksRead = true, failed = false, configured = true, email, limit } = {}) {
   let led;
   const disks = {
     init() {}, refresh() {}, repaint() {}, retry() {},
     lead: (key) => { led = key; },
-    data: () => (failed ? null : { storage: { configured: true, disks: [DISK] } }),
+    data: () => (failed ? null : { storage: { configured, disks: [DISK] } }),
     near: () => near,
     troubles: () => troubles,
   };
@@ -25,9 +25,11 @@ function open({ attrs = {}, troubles = [], near = false, disksRead = true, faile
       doc.body.appendChild(build(doc, ['div', {},
         ['a', { class: 'stx-link', 'data-sec': 'overview' }, ['span', { class: 'stx-link__sub' }]],
         ['div', { id: 'ov-now', ...attrs }, ['p', { role: 'status' }], ['div', { 'data-ov-card': '' }]],
-        run('email'), run('ai'), run('omdb')]));
+        run('email'), run('ai'), run('omdb'),
+        ['a', { class: 'stx-link', 'data-sec': 'cleanup' }, ['span', { class: 'stx-link__sub' }]],
+        ['span', { 'data-toggle': '', 'data-target': 'eviction_mode', 'aria-checked': 'true' }]]));
       win.MM.settings = { disks, newsletter: email && { standing: () => email },
-        savebar: { savedValue: (id) => (id === 'ai_monthly_budget' ? limit : undefined) } };
+        savebar: { savedValue: (id) => (id === 'ai_monthly_budget' ? limit : id === 'keep_free_gb' ? '20' : undefined) } };
     },
     'settings/overview.js',
   ]);
@@ -40,6 +42,7 @@ function open({ attrs = {}, troubles = [], near = false, disksRead = true, faile
     ...page,
     overview: MM.settings.overview,
     led: () => led || null,
+    cleanup: () => text('.stx-link[data-sec="cleanup"] .stx-link__sub'),
     card: () => ({
       lead: text('.dlg-lead'),
       title: text('.dlg-now__t'),
@@ -115,6 +118,18 @@ const scenarios = {
     const t = open({ troubles: [trouble] });
     t.overview.say('answer', [], {});
     return t.card();
+  },
+  aiAsked() {
+    const t = open();
+    t.overview.say('answer', [], {});
+    t.overview.paintService('ai', 'untested', 'Testing…');
+    return t.card();
+  },
+  cleanupLine() {
+    const waiting = open({ attrs: { 'data-waiting': 'yes' } });
+    const first = waiting.cleanup();
+    waiting.overview.say('setup', []);
+    return [first, waiting.cleanup(), open({ configured: false }).cleanup()];
   },
   // The disk whose button the card has, with the disk first and with setup ahead of it.
   leading() {

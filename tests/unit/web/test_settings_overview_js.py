@@ -63,6 +63,7 @@ def test_a_nearly_full_disk_that_can_be_made_room_on_is_said_plainly() -> None:
     assert card["lead"] == "All well"
     assert card["text"].startswith("The Films disk is almost full.")
     assert card["acts"] == [["See what goes next", "storage"]]
+    assert card["at"] == ["films"]
     assert card["line"] == ["All well", "stx-link__sub"]
 
 
@@ -128,3 +129,15 @@ def test_a_reached_limit_is_not_claimed_once_the_limit_is_changed() -> None:
 
 def test_the_disks_are_told_which_disk_the_card_itself_opens_storage_for() -> None:
     assert _out()["leading"] == ["films", None]
+
+
+def test_an_ai_key_still_being_tested_is_said_to_be_checked() -> None:
+    card = _out()["aiAsked"]
+
+    assert (card["title"], card["tick"]) == ("Checking AI…", False)
+
+
+def test_the_list_claims_no_room_kept_free_while_nothing_can_be_evicted() -> None:
+    plain = "Evict only when a disk needs room"
+
+    assert _out()["cleanupLine"] == [plain, "Keeps 20 GB free on each disk", plain]
