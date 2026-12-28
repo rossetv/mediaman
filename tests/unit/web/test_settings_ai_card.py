@@ -261,6 +261,24 @@ def test_no_budget_shows_no_bar() -> None:
     assert _budget(_card({"ai_monthly_budget": 0}, ai_spent=900)) == ""
 
 
+def test_a_saved_monthly_limit_redraws_the_month_s_spend_its_bar_and_the_lead() -> None:
+    parser = _Spec()
+    parser.feed(_card({**OPENAI_IN_USE, "ai_monthly_budget": 100}, ai_spent=12.3))
+    out = run_harness(HARNESS, "limit", input=json.dumps(parser.root))
+    assert out["under"] == {
+        "line": "$12 of $10 this month",
+        "hidden": False,
+        "classes": "ai-spent ai2-budget is-over",
+        "bar": ["100", "100%"],
+        "lead": "Monthly limit reached",
+    }
+    assert out["above"]["line"] == "$12 of $200 this month"
+    assert (out["above"]["classes"], out["above"]["lead"]) == ("ai-spent ai2-budget", "Working")
+    assert out["above"]["bar"][0] == "6"
+    # No limit and no calls listed: nothing to say.
+    assert out["none"]["hidden"] is True and out["none"]["bar"] is None
+
+
 def _now(html: str) -> tuple[str, str]:
     """The first card's lead words and title."""
     lead = re.search(r'data-now="lead">(.*?)</span>', html).group(1)

@@ -78,3 +78,11 @@ def test_the_page_s_own_test_that_is_rate_limited_keeps_what_is_shown(out) -> No
 
 def test_a_pressed_test_that_is_rate_limited_says_so(out) -> None:
     assert "warn" in out["limitedPress"].split()
+
+
+@pytest.mark.parametrize("when", ["discarded", "discardedHeld"])
+def test_an_answer_of_typed_values_that_were_discarded_gives_way_to_the_saved_ones(
+    out, when
+) -> None:
+    assert out[when]["posts"] == [["/api/settings/test/omdb?auto=1"]]
+    assert "ok" in out[when]["pill"].split()

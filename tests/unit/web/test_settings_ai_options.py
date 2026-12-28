@@ -55,10 +55,27 @@ def test_with_ai_recommendations_off_the_picks_are_served_shut_and_search_open()
     assert "is-shut" not in _tag(_section({}), "aio-picks")
 
 
-def test_the_model_of_the_picks_stays_in_reach_with_ai_recommendations_off() -> None:
+def test_the_model_of_the_picks_stands_between_what_shuts_with_ai_recommendations_off() -> None:
     html = _section({"suggestions_enabled": "false"})
-    # Ahead of the fold, so not inside what is shut and inert.
-    assert html.index('data-job="picks"') < html.index('id="aio-picks"')
+    order = ['id="aio-picks"', 'data-aio-every="1"', 'data-job="picks"', 'id="aio-picks-more"']
+    places = [html.index(part) for part in [*order, 'id="aio-more"']]
+    assert places == sorted(places)
+    parser = _Spec()
+    parser.feed(html)
+
+    def in_a_fold(node: list, inside: bool = False) -> list[bool]:
+        inside = inside or "aio-fold" in node[1].get("class", "")
+        own = [inside] if node[1].get("data-job") == "picks" else []
+        return own + [f for c in node[2:] if isinstance(c, list) for f in in_a_fold(c, inside)]
+
+    assert in_a_fold(parser.root) == [False]
+    more = _tag(html, "aio-picks-more")
+    assert "is-shut" in more and "inert" in more
+
+
+def test_an_emptied_search_limit_goes_back_to_what_is_saved_a_zero_included() -> None:
+    out = _run("emptied", {"ai_questions_per_day": 5, "ai_everyone_per_day": 250})
+    assert out == {"questions": "0", "everyone": "250"}
 
 
 def test_the_buttons_step_to_the_end_of_the_range_and_reset_brings_the_default_back() -> None:
@@ -117,6 +134,7 @@ def test_switching_ai_recommendations_off_shuts_the_picks_and_says_the_search_co
     assert out["off"] == {
         "shut": True,
         "inert": True,
+        "more": True,
         "searchShut": False,
         "cost": "With these settings, about $0.40 a monthFor search."
         " At most $6.00 if everyone uses every daily question.",

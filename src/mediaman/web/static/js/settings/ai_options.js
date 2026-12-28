@@ -74,10 +74,18 @@
     set(el, (n === null ? parseInt(el.getAttribute('data-default'), 10) : n) + by);
   }
 
-  /* A number typed outside its range, or none, becomes the nearest it may be once it is left. */
+  /* The default a Reset offers; a number with no Reset goes back to what is saved. */
+  function emptied(el) {
+    var sb = MM.settings.savebar;
+    var saved = document.querySelector('[data-aio-reset="' + el.id + '"]') ? NaN
+      : parseInt(sb && sb.savedValue ? sb.savedValue(el.id) : el.defaultValue, 10);
+    return isNaN(saved) ? parseInt(el.getAttribute('data-default'), 10) : saved;
+  }
+
+  /* A number typed outside its range becomes the nearest it may be once it is left. */
   function settle(el) {
     var n = numberOf(el);
-    if (n === null) set(el, parseInt(el.getAttribute('data-default'), 10));
+    if (n === null) set(el, emptied(el));
     else if (n !== clamp(el, n) || String(n) !== el.value) set(el, n);
   }
 
@@ -95,19 +103,21 @@
     var input = $('suggestions_enabled');
     if (!input) return;
     var on = input.value !== 'false';
-    var group = $('aio-picks');
-    if (!group || group.classList.contains('is-shut') !== on) return;
-    group.inert = !on;
+    var groups = Array.prototype.slice.call(root.querySelectorAll('.aio-fold'));
+    if (!groups.length || groups[0].classList.contains('is-shut') !== on) return;
+    function each(fn) { groups.forEach(fn); }
+    each(function (g) { g.inert = !on; });
     clearTimeout(foldTimer);
     if (on) {
-      group.classList.remove('is-gone');
-      void group.offsetHeight;
-      group.classList.remove('is-shut');
+      each(function (g) { g.classList.remove('is-gone'); });
+      void groups[0].offsetHeight;
+      each(function (g) { g.classList.remove('is-shut'); });
       return;
     }
-    group.classList.add('is-shut');
-    if (reduced()) { group.classList.add('is-gone'); return; }
-    foldTimer = setTimeout(function () { group.classList.add('is-gone'); }, 260);
+    each(function (g) { g.classList.add('is-shut'); });
+    function gone() { each(function (g) { g.classList.add('is-gone'); }); }
+    if (reduced()) { gone(); return; }
+    foldTimer = setTimeout(gone, 260);
   }
 
   /* ── How often new picks are made ── */

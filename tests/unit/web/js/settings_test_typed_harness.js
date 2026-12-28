@@ -24,6 +24,7 @@ async function load({ saved, shown, answer = 'ok', auto = () => 'ok' }) {
       ['div', { class: 'intg-card-bd' }, ...ids.map(field)],
       ['div', { class: 'intg-acts' }, ['button', { class: 'btn-test', 'data-test-service': service }, 'Test']]]));
   card('plex', 'Plex', ['plex_url', 'plex_token']);
+  card('omdb', 'OMDb', ['omdb_api_key']);
   card('email', 'Mailgun', ['mailgun_domain', 'mailgun_api_key', 'mailgun_from_address', 'smtp_host', 'smtp_port', 'smtp_from_address', 'smtp_password']);
   const select = doc.body.querySelector('#intg-email .intg-card-bd').appendChild(build(doc, ['input', { id: 'mail_provider', type: 'hidden' }]));
   doc.querySelectorAll('input, select').forEach((el) => { el.value = ''; });
@@ -115,7 +116,14 @@ async function load({ saved, shown, answer = 'ok', auto = () => 'ok' }) {
       await settle();
     }
   };
-  return { press, posts, toasts, asked, pill, passed, announced, autos, pass, fail: async () => { fail(); await settle(); } };
+  // As Discard does: the fields go back to what is saved, and the script is told what is stored.
+  const discard = async () => {
+    doc.querySelectorAll('input').forEach((el) => { if (el.id) el.value = saved[el.id] === undefined ? '' : saved[el.id]; });
+    posts.length = 0;
+    ctx.MM.settings.integrations.recheck([], saved);
+    await settle();
+  };
+  return { press, posts, toasts, asked, pill, passed, announced, autos, pass, discard, fail: async () => { fail(); await settle(); } };
 }
 
 const PLEX = { plex_url: 'http://10.0.0.5:32400', plex_token: '****' };
@@ -176,6 +184,15 @@ async function main() {
   p = await load({ saved: PLEX, shown: {}, auto: (minute) => (minute ? '429' : 'ok') });
   await p.pass(60);
   out.limitedHealthy = { autos: p.autos, pill: p.pill('plex') };
+
+  // A refused typed key, discarded after its answer and while the answer is awaited.
+  for (const [name, answer] of [['discarded', 'fail'], ['discardedHeld', 'held']]) {
+    p = await load({ saved: { omdb_api_key: '****' }, shown: { omdb_api_key: 'typed' }, answer });
+    await p.press('omdb');
+    await p.discard();
+    if (answer === 'held') await p.fail();
+    out[name] = { posts: p.posts, pill: p.pill('omdb') };
+  }
 
   p = await load({ saved: PLEX, shown: {}, answer: '429' });
   await p.press('plex');
