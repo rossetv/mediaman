@@ -252,9 +252,8 @@ def test_a_viewer_made_an_admin_while_signed_in_signs_in_again_and_makes_a_passk
 
     amy = opened("iPhone")
     _by_passkey(amy, app)
-    amy.goto(f"{app.site}/?you=settings/users")
-    amy.get_by_role("button", name="Viewer: role of bob").click()
-    amy.get_by_role("menuitemradio", name="Admin").click()
+    _bobs_page(amy, app)
+    amy.get_by_label("Role of bob").select_option("admin")
     with amy.expect_response(lambda r: r.url.endswith("/role")) as changed:
         amy.get_by_role("button", name="Make admin").click()
     assert changed.value.status == 200
@@ -268,21 +267,27 @@ def test_a_viewer_made_an_admin_while_signed_in_signs_in_again_and_makes_a_passk
 # --- confirm it's you ------------------------------------------------------------------------
 
 
-def _delete_bob(page: Any, app: WatchApp) -> None:
+def _bobs_page(page: Any, app: WatchApp) -> None:
     page.goto(f"{app.site}/?you=settings/users")
-    page.get_by_role("button", name="Actions for bob").click()
-    page.get_by_role("menuitem", name="Delete user").click()
-    page.get_by_role("button", name="Delete user", exact=True).click()
+    page.locator("#you .you-view.is-on a", has_text="bob").click()
 
 
-def _change_a_setting(page: Any) -> None:
-    # Both browsers share one app, and picking the value already saved leaves nothing to save.
-    box = page.locator("#keep_signed_in")
-    box.select_option("anywhere" if box.input_value() == "same_network" else "same_network")
+def _ask_to_delete_bob(page: Any, app: WatchApp) -> None:
+    _bobs_page(page, app)
+    page.get_by_role("button", name="Remove bob").click()
+    page.get_by_role("button", name="Remove", exact=True).click()
+
+
+def _change_a_setting(page: Any, app: WatchApp) -> None:
+    page.goto(f"{app.site}/?you=settings/users")
+    box = page.get_by_label("Keep me signed in")
+    # Drawn before the saved value has come. Both browsers share one app, and picking the value
+    # already saved leaves nothing to save.
+    page.wait_for_load_state("networkidle")
     with page.expect_response(
         lambda r: r.request.method == "PUT" and r.url.endswith("/api/settings") and r.ok
     ):
-        page.get_by_role("button", name="Save Settings").click()
+        box.select_option("anywhere" if box.input_value() == "same_network" else "same_network")
 
 
 def test_an_admin_touches_once_to_delete_a_person_and_is_not_asked_again_that_day(
@@ -293,16 +298,16 @@ def test_an_admin_touches_once_to_delete_a_person_and_is_not_asked_again_that_da
     app.later(25 * 60)
     touches = _touches(page)
 
-    _delete_bob(page, app)
-    page.get_by_text("Deleted bob").wait_for()
+    _ask_to_delete_bob(page, app)
+    page.get_by_text("bob is removed").wait_for()
     assert len(touches) == 1
 
-    _change_a_setting(page)
+    _change_a_setting(page, app)
     assert len(touches) == 1
 
     app.later(25 * 60)
     with page.expect_response(lambda r: r.url.endswith("/api/auth/touch") and r.ok):
-        _change_a_setting(page)
+        _change_a_setting(page, app)
     assert len(touches) == 2
 
 
@@ -312,18 +317,16 @@ def test_a_touch_the_browser_wants_a_press_for_leaves_the_question_up_for_one(
     page = opened("iPhone", state="sign_in_passkeys")
     _by_passkey(page, app)
     app.later(25 * 60)
-    page.goto(f"{app.site}/?you=settings/users")
+    _bobs_page(page, app)
+    page.get_by_role("button", name="Remove bob").click()
     page.evaluate(_REFUSE_ONCE)
-
-    page.get_by_role("button", name="Actions for bob").click()
-    page.get_by_role("menuitem", name="Delete user").click()
-    page.get_by_role("button", name="Delete user", exact=True).click()
+    page.get_by_role("button", name="Remove", exact=True).click()
 
     dialog = page.get_by_role("dialog", name="Confirm it’s you")
     dialog.wait_for()
     assert "Not confirmed" not in dialog.inner_text()
     dialog.get_by_role("button", name="Use passkey").click()
-    page.get_by_text("Deleted bob").wait_for()
+    page.get_by_text("bob is removed").wait_for()
 
 
 def test_minutes_after_a_touch_an_account_or_the_web_address_asks_again_and_goes_on(
@@ -334,22 +337,23 @@ def test_minutes_after_a_touch_an_account_or_the_web_address_asks_again_and_goes
     app.later(6)
     touches = _touches(page)
 
-    page.goto(f"{app.site}/?you=settings/users")
-    _change_a_setting(page)
+    _change_a_setting(page, app)
     assert touches == []
 
-    _delete_bob(page, app)
-    page.get_by_text("Deleted bob").wait_for()
+    _ask_to_delete_bob(page, app)
+    page.get_by_text("bob is removed").wait_for()
     assert len(touches) == 1
 
     app.later(6)
-    page.goto(f"{app.site}/?you=settings/general")
-    address = page.locator("#base_url")
+    page.goto(f"{app.site}/?you=settings/connections")
+    address = page.get_by_label("Web address", exact=True)
+    # What is typed before the saved address has come would be written over by it.
+    page.wait_for_load_state("networkidle")
     address.fill(f"{app.site}/")
     with page.expect_response(
         lambda r: r.request.method == "PUT" and r.url.endswith("/api/settings") and r.ok
     ):
-        page.get_by_role("button", name="Save Settings").click()
+        address.press("Enter")
     assert len(touches) == 2
 
     app.later(6)

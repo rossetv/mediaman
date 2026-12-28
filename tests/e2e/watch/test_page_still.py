@@ -16,12 +16,11 @@ from tests.e2e.watch.app import WatchApp
 
 pytestmark = pytest.mark.e2e
 
-# How each is opened, and what shows that it is: one that holds the page with the shared code, and
-# the two that had their own way.
+# How each is opened, and what shows that it is: a question, a title's page and the panel.
 _OPENS = {
     "confirm": ("() => { UIFeedback.confirm({ title: 'Sure?' }); }", ".ui-confirm-card"),
     "title": ("() => document.querySelector('a.watch-card__link').click()", ".ttl"),
-    "storage": ("() => document.querySelector('.space-meter').click()", "#space .space__panel"),
+    "panel": ("() => document.querySelector('.space-meter').click()", "#you .you__panel"),
 }
 
 # Cards sized by the window's width, the bar's button, and the closed account menu, which is fixed

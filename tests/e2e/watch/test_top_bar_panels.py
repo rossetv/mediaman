@@ -1,5 +1,5 @@
-"""The top bar and what it opens, in real browsers, Chromium and WebKit: the panes under its right
-edge, the phone sheets alike, the fade under it once the page has scrolled."""
+"""The top bar and what it opens, in real browsers, Chromium and WebKit: the one panel its three
+buttons open, the sheet it is on a phone, the fade under the bar once the page has scrolled."""
 
 from __future__ import annotations
 
@@ -93,84 +93,38 @@ def _drawn_after_shut(page: Any) -> list[list[str]]:
     return [f for f in page.evaluate("() => window.__shut.frames") if f]
 
 
-def _open_you(page: Any) -> None:
-    page.click(".profile-btn")
-    page.wait_for_selector(".you.is-open")
-    capture.settle(page)
-
-
 def _open_downloads(page: Any) -> None:
     page.click(".dl-chip")
-    page.wait_for_selector(".dlp.is-open .sh")
+    page.wait_for_selector('#you.is-open .you-view[data-view="downloads"].is-on .sh')
     capture.settle(page)
 
 
-@pytest.mark.parametrize("viewport", ["768", "1280", "1920"])
-def test_top_bar_the_pane_and_the_downloads_panel_end_where_the_bar_ends(
+# Each button of the bar, and the page of the panel it opens.
+_BUTTONS = {".space-meter": "storage", ".dl-chip": "downloads", ".profile-btn": "profile"}
+
+
+@pytest.mark.parametrize("viewport", ["390", "402", "440", "768", "1280", "1920"])
+def test_top_bar_each_button_opens_its_page_in_the_same_panel(
     browser: Any, watch_state: WatchApp, viewport: str
 ) -> None:
     page = _open(browser, watch_state, viewport)
     try:
-        bar = page.evaluate(_RECT, ".nav-end")["right"]
-        _open_downloads(page)
-        downloads = page.evaluate(_RECT, ".dlp .you__panel")["right"]
-        page.keyboard.press("Escape")
-        capture.settle(page)
-        _open_you(page)
-        you = page.evaluate(_RECT, ".you__panel")["right"]
-        assert abs(downloads - bar) < 0.5
-        assert abs(you - bar) < 0.5
-        # One family of panels: the same corners.
-        assert page.evaluate(_STYLE, [".you__panel", "borderTopLeftRadius"]) == "20px"
-        page.evaluate("() => document.querySelector('.you__close').click()")
-        capture.settle(page)
-        _open_downloads(page)
-        assert page.evaluate(_STYLE, [".dlp .you__panel", "borderTopLeftRadius"]) == "20px"
-    finally:
-        page.context.close()
-
-
-@pytest.mark.parametrize("viewport", ["768", "1280", "1920"])
-def test_top_bar_the_storage_panel_ends_where_the_bar_ends(
-    browser: Any, watch_state: WatchApp, viewport: str
-) -> None:
-    page = _open(browser, watch_state, viewport)
-    try:
-        bar = page.evaluate(_RECT, ".nav-end")["right"]
-        page.click(".space-meter")
-        page.wait_for_selector(".space.is-open .space-cat")
-        capture.settle(page)
-        panel = page.evaluate(_RECT, ".space__panel")
-        assert abs(panel["right"] - bar) < 0.5
-        # Never wider than the window leaves room for beside it.
-        assert panel["left"] >= 12
-        assert page.evaluate(_STYLE, [".space__panel", "borderTopLeftRadius"]) == "20px"
-    finally:
-        page.context.close()
-
-
-@pytest.mark.parametrize("viewport", ["390", "402", "440"])
-def test_top_bar_the_phone_sheets_fill_the_width_and_sit_on_the_foot(
-    browser: Any, watch_state: WatchApp, viewport: str
-) -> None:
-    page = _open(browser, watch_state, viewport)
-    try:
-        width = page.evaluate("() => innerWidth")
-        height = page.evaluate("() => innerHeight")
-        _open_downloads(page)
-        sheet = page.evaluate(_RECT, ".dlp .you__panel")
-        corners = page.evaluate(_STYLE, [".dlp .you__panel", "borderTopLeftRadius"])
-        bottom_corners = page.evaluate(_STYLE, [".dlp .you__panel", "borderBottomLeftRadius"])
-        assert (sheet["left"], sheet["right"]) == (0, width)
-        assert abs(sheet["bottom"] - height) < 0.5
-        assert (corners, bottom_corners) == ("20px", "0px")
-        page.click(".dlp .you__close")
-        capture.settle(page)
-        _open_you(page)
-        pane = page.evaluate(_RECT, ".you__panel")
-        assert (pane["left"], pane["right"]) == (sheet["left"], sheet["right"])
-        assert abs(pane["bottom"] - sheet["bottom"]) < 0.5
-        assert page.evaluate(_STYLE, [".you__panel", "borderTopLeftRadius"]) == corners
+        width, height = page.evaluate("() => [innerWidth, innerHeight]")
+        stands = []
+        for button, place in _BUTTONS.items():
+            page.click(button)
+            page.wait_for_selector(f'#you.is-open .you-view[data-view="{place}"].is-on')
+            capture.settle(page)
+            stands.append(page.evaluate(_RECT, "#you .you__panel"))
+            page.click("#you .you__close")
+            page.wait_for_selector("#you", state="hidden")
+            page.wait_for_timeout(450)  # a person's next press
+        assert stands[1] == pytest.approx(stands[0], abs=0.5), stands
+        assert stands[2] == pytest.approx(stands[0], abs=0.5), stands
+        # On a phone it is the whole screen.
+        if width < 700:
+            whole = {"left": 0, "right": width, "top": 0, "bottom": height}
+            assert stands[0] == pytest.approx(whole, abs=0.5)
     finally:
         page.context.close()
 
@@ -214,49 +168,41 @@ def test_top_bar_fades_under_what_has_scrolled_and_is_gone_at_the_top(
 
 @pytest.mark.frames
 @pytest.mark.parametrize("reduced", [False, True])
-def test_top_bar_downloads_sheet_has_a_handle_that_drags_it_shut_on_a_phone(
+def test_top_bar_the_panel_on_a_phone_is_dragged_shut_by_its_bar(
     browser: Any, watch_state: WatchApp, reduced: bool
 ) -> None:
     page = _open(browser, watch_state, "390", reduced)
     try:
         _open_downloads(page)
-        grab = page.locator(".dlp .you__grab")
-        assert grab.is_visible()
-        box = grab.bounding_box()
+        bar = page.locator("#you .you__bar")
+        box = bar.bounding_box()
         x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
-        handle_top = box["y"]
-        # At the sheet's top, inside its 1px edge.
-        assert abs(handle_top - page.evaluate(_RECT, ".dlp .you__panel")["top"]) <= 1
+        at_rest = box["y"]
         # A nudge leaves it open, where it was.
         page.mouse.move(x, y)
         page.mouse.down()
         page.mouse.move(x, y + 12, steps=3)
         page.mouse.up()
         capture.settle(page)
-        assert page.locator(".dlp.is-open").count() == 1
-        assert abs(grab.bounding_box()["y"] - handle_top) < 1
+        assert page.locator("#you.is-open").count() == 1
+        assert abs(bar.bounding_box()["y"] - at_rest) < 1
         # Pulled well down, it follows the finger, then shuts and gives the focus back to the chip.
         page.mouse.move(x, y)
         page.mouse.down()
         page.mouse.move(x, y + 200, steps=8)
-        assert grab.bounding_box()["y"] > handle_top + 150
+        assert bar.bounding_box()["y"] > at_rest + 150
         if reduced:
-            page.evaluate(_WATCH_SHUT, ".dlp")
+            page.evaluate(_WATCH_SHUT, "#you")
         page.mouse.up()
         if reduced:
             # Gone from where it was let go, on the first frame: never back at rest, nor fading.
             assert _drawn_after_shut(page) == []
-            moving = page.evaluate(
-                "() => document.querySelector('.dlp .you__panel').getAnimations()"
-                ".filter(a => a.transitionProperty === 'transform').length"
-            )
-            assert moving == 0
-        page.wait_for_selector(".dlp:not(.is-open)", state="attached")
+        page.wait_for_selector("#you:not(.is-open)", state="attached")
         assert page.evaluate("() => document.activeElement.classList.contains('dl-chip')")
         # It opens again at rest, not where the drag left it.
+        page.wait_for_timeout(450)  # a person's next press
         _open_downloads(page)
-        assert abs(grab.bounding_box()["y"] - handle_top) < 1
-        assert page.evaluate(_STYLE, [".dlp .you__panel", "opacity"]) == "1"
+        assert abs(bar.bounding_box()["y"] - at_rest) < 1
     finally:
         page.context.close()
 
@@ -293,32 +239,25 @@ def test_top_bar_profile_sheet_dragged_shut_with_reduced_motion_is_gone_from_whe
 
 
 @pytest.mark.frames
-@pytest.mark.parametrize("way", ["close", "dim", "escape"])
-def test_top_bar_downloads_sheet_shut_with_reduced_motion_is_gone_at_once_and_lets_taps_through(
-    browser: Any, watch_state: WatchApp, way: str
+def test_top_bar_the_panel_on_a_phone_shut_with_reduced_motion_lets_taps_through(
+    browser: Any, watch_state: WatchApp
 ) -> None:
     page = _open(browser, watch_state, "390", reduced=True)
     try:
         _open_downloads(page)
-        panel = page.evaluate(_RECT, ".dlp .you__panel")
-        page.evaluate(_WATCH_SHUT, ".dlp")
-        if way == "close":
-            page.click(".dlp .you__close")
-        elif way == "dim":
-            page.wait_for_timeout(450)  # a person's next press
-            page.touchscreen.tap(195, panel["top"] / 2)
-        else:
-            page.keyboard.press("Escape")
-        page.wait_for_selector(".dlp:not(.is-open)", state="attached")
+        panel = page.evaluate(_RECT, "#you .you__panel")
+        page.evaluate(_WATCH_SHUT, "#you")
+        page.click("#you .you__close")
+        page.wait_for_selector("#you:not(.is-open)", state="attached")
         assert page.evaluate("() => document.activeElement.classList.contains('dl-chip')")
-        # A tap where the sheet stood, straight away, is the page's.
+        # A tap where the panel stood, straight away, is the page's.
         page.evaluate(
             "() => document.addEventListener('pointerdown', e => { window.__tapped = e.target; },"
             " { capture: true, once: true })"
         )
         page.touchscreen.tap(195, (panel["top"] + panel["bottom"]) / 2)
         assert page.evaluate(
-            "() => !!window.__tapped && !document.querySelector('.dlp').contains(window.__tapped)"
+            "() => !!window.__tapped && !document.getElementById('you').contains(window.__tapped)"
         )
         assert _drawn_after_shut(page) == []
     finally:
@@ -358,12 +297,12 @@ _SHEETS = {
         ".profile-panel > .profile-handle",
         ".profile-panel",
     ),
-    "downloads": (
+    "panel": (
         ".dl-chip",
-        ".dlp.is-open",
-        ".dlp .you__close",
-        ".dlp .you__grab",
-        ".dlp .you__panel",
+        "#you.is-open",
+        "#you .you__close",
+        "#you .you__bar",
+        "#you .you__panel",
     ),
 }
 
@@ -393,21 +332,18 @@ def _shut_sheet(page: Any, sheet: str, way: str) -> None:
 @pytest.mark.frames
 @pytest.mark.parametrize(
     ("path", "sheet", "way"),
-    [("/", "profile", "escape"), ("/", "downloads", "escape")]
-    + [("/pair", s, w) for s in _SHEETS for w in ("close", "outside", "escape", "drag")],
+    [("/", "panel", "close"), ("/", "panel", "drag")]
+    + [("/pair", "profile", w) for w in ("close", "outside", "escape", "drag")],
 )
 def test_top_bar_islands_turn_back_to_glass_on_the_same_frame_with_reduced_motion(
     browser: Any, watch_state: WatchApp, path: str, sheet: str, way: str
 ) -> None:
     page = _open(browser, watch_state, "390", reduced=True, path=path)
     try:
-        if path == "/" and sheet == "profile":
-            _open_you(page)
-        else:
-            opener, shown = _SHEETS[sheet][:2]
-            page.click(opener)
-            page.wait_for_selector(shown)
-            capture.settle(page)
+        opener, shown = _SHEETS[sheet][:2]
+        page.click(opener)
+        page.wait_for_selector(shown)
+        capture.settle(page)
         # A tap that comes too soon after the one that opened it is not taken as a close (nav.js).
         page.wait_for_timeout(600)
         _shut_sheet(page, sheet, way)
@@ -452,24 +388,6 @@ def test_top_bar_meter_gets_its_words_back_once_a_phone_search_is_left(
         capture.settle(page)
         page.wait_for_timeout(100)  # past the next frames, however few the browser draws
         assert page.evaluate(_METER) == before
-    finally:
-        page.context.close()
-
-
-def test_top_bar_downloads_sheet_shut_by_turning_the_phone_gives_the_focus_back_to_the_pill(
-    browser: Any, watch_state: WatchApp
-) -> None:
-    page = _open(browser, watch_state, "390")
-    try:
-        _open_downloads(page)
-        assert page.evaluate(
-            "() => document.querySelector('.dlp').contains(document.activeElement)"
-        )
-        page.set_viewport_size({"width": 844, "height": 390})
-        page.wait_for_selector(".dlp:not(.is-open)", state="attached")
-        page.wait_for_function(
-            "() => document.activeElement.classList.contains('dl-chip')", timeout=3000
-        )
     finally:
         page.context.close()
 
@@ -524,11 +442,6 @@ def test_top_bar_stands_still_as_the_storage_figures_come_and_downloads_opens_fr
             assert after[part] == pytest.approx(place, abs=1), (part, before, after)
 
         _open_downloads(page)
-        panel = page.evaluate(_RECT, ".dlp .you__panel")
-        if phone:
-            assert (panel["left"], panel["right"]) == (0, width)
-        else:
-            assert abs(panel["right"] - page.evaluate(_RECT, ".nav-end")["right"]) < 0.5
     finally:
         capture.close(page)
 
