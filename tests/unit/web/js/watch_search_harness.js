@@ -5018,6 +5018,30 @@ scenarios.previewAfterMark = async () => {
   return out;
 };
 
+// An admin's change on a card while the best match stands, then one after which it is not to be had.
+scenarios.previewAfterAdmin = async () => {
+  const p = withAsking(await ready(ADMIN));
+  const admin = async (phase) => {
+    p.doc.dispatchEvent(new p.ctx.CustomEvent('mm:watch-admin', { detail: { id: '900', showRk: '', phase, action: 'keep' } }));
+    await settle();
+  };
+  const buttons = () => panelOf(p).buttons.map((b) => b[2]);
+  await found(p, [libFilm(1)], []);
+  await p.answer('/api/watch/preview/movie-1', playAt(1));
+  await admin('busy');
+  const out = { busy: previewCalls(p).length };
+  await admin('done');
+  out.meanwhile = [previewCalls(p).length, buttons(), goes(p)];
+  previewCalls(p)[1].resolve(playAt(2));
+  await settle();
+  out.after = goes(p);
+  await admin('done');
+  previewCalls(p)[2].reject({ status: 404 });
+  await settle();
+  out.lost = buttons();
+  return out;
+};
+
 // The offer to ask the AI, from before an answer to after it.
 scenarios.askAfterResults = async () => {
   const p = await asking();

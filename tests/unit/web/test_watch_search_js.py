@@ -2380,6 +2380,15 @@ def test_marking_the_best_match_watched_asks_again_what_play_starts() -> None:
     assert _run("previewAfterMark") == {"late": "/watch/play/2", "again": "/watch/play/3"}
 
 
+def test_an_admin_s_change_asks_how_the_best_match_stands_with_its_button_left_drawn() -> None:
+    assert _run("previewAfterAdmin") == {
+        "busy": 1,
+        "meanwhile": [2, ["Play", "Details"], "/watch/play/1"],
+        "after": "/watch/play/2",
+        "lost": ["Details"],
+    }
+
+
 def test_the_offer_to_ask_the_ai_waits_for_the_results_it_follows() -> None:
     assert _run("askAfterResults") == {
         "none": False,

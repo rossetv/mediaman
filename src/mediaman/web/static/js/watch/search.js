@@ -2123,6 +2123,8 @@
       }, function () {
         if (questions.get(ref) !== question) return;
         question.waiting = false;
+        // Drawn from before an admin's change, it is not to be trusted without a newer one.
+        if ((previews.get(ref) || {}).old) previews.delete(ref);
         c.noPreview.add(ref);
         repaintPanel(ref);
       });
@@ -2247,9 +2249,16 @@
     });
 
     document.addEventListener('mm:watch-marked', function (e) { forgetPreviews(e.detail.refs); });
-    // An admin's change names no ref: what the panel shows is asked about again.
+    // An admin's change names no ref: what the panel shows stays drawn and is asked about again.
     document.addEventListener('mm:watch-admin', function (e) {
-      if (e.detail.phase === 'done') forgetPreviews(Array.from(questions.keys()));
+      if (e.detail.phase !== 'done') return;
+      var shown = live && live.kind === 'results' && live.panel ? live.panel.lead.item.ref : null;
+      forgetPreviews(Array.from(questions.keys()).filter(function (ref) { return ref !== shown; }));
+      if (!shown) return;
+      if (previews.has(shown)) previews.get(shown).old = true;
+      questions.delete(shown);
+      if (current) current.noPreview.delete(shown);
+      askPreview();
     });
 
     /* ── The people ── */
