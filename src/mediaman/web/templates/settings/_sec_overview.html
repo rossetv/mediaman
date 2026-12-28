@@ -13,7 +13,7 @@
   {% set ai_spent_words = ai_short ~ " this month" if cap else ("about " ~ money(cost) ~ " this month" if used else "") %}
   {% set budget = "" if not ai_budget_warns else ("over" if cap and (ai_spent or 0) >= cap else "near") %}
 
-  <div class="dlg ov-now" id="ov-now"
+  <div class="dlg ov-now" id="ov-now" role="group" aria-label="Status"
        {%- if setup_waiting %} data-waiting="yes"{% endif %}
        {%- if plex_trouble %} data-trouble="{{ plex_trouble }}"{% endif %}
        data-limit="{{ cap }}" data-ai-name="{{ ai_provider_name or '' }}" data-ai-short="{{ ai_short }}" data-ai-spent="{{ ai_spent_words }}"
@@ -28,6 +28,9 @@
     </div>
   </div>
 
+  {# Ahead of the disks while setup is unfinished, under what runs once it is finished
+     (js/setup/overview.js moves it if setup finishes meanwhile). #}
+  {% set todo %}
   {# What is left to connect and what can wait (js/setup/overview.js). #}
   <div class="ov-setup" data-ov-setup{% if setup_state %} data-state='{{ setup_state|tojson }}'{% endif %}{% if downloads_well %} data-downloads-well{% endif %}></div>
 
@@ -52,6 +55,8 @@
     </ul>
   </section>
   {% endif %}
+  {% endset %}
+  {% if setup_waiting %}{{ todo }}{% endif %}
 
   {# The disks (settings/disks.js draws them); what is served holds their room. #}
   <h3 class="yo-group__head">Disks</h3>
@@ -87,5 +92,7 @@
     {% endif %}
     {% endfor %}
   </div>
+
+  {% if not setup_waiting %}{{ todo }}{% endif %}
 
 {% endcall %}

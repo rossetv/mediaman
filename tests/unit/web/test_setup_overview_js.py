@@ -34,6 +34,7 @@ def test_the_line_over_overview_says_the_first_thing_that_is_wrong_or_that_all_i
     assert said["nzbgetOff"] == ["warn", "Downloads wait: NZBGet is switched off here"]
     assert said["nzbgetPaused"] == ["warn", "Downloads wait: NZBGet is paused"]
     assert said["lost"][0] == "warn" and "2 files" in said["lost"][1]
+    assert said["untaken"] == ["warn", "None of your library could be taken in"]
 
 
 def test_the_rows_that_came_with_the_page_are_drawn_before_any_read_answers():
@@ -248,3 +249,30 @@ def test_a_row_asked_for_is_forgotten_once_overview_is_left() -> None:
 
 def test_the_rows_of_what_runs_say_so_when_the_first_read_fails() -> None:
     assert _out()["firstReadFails"] == [["Couldn’t check just now", "off"]] * 2
+
+
+def test_what_is_left_to_do_goes_under_what_runs_once_setup_finishes_on_an_open_page() -> None:
+    assert _out()["finishes"] == {
+        "before": ["setup", "ov-extras", "ov-disks", "ov-status"],
+        "after": ["ov-disks", "ov-status", "setup", "ov-extras"],
+        "held": True,
+    }
+
+
+def test_cleanups_permission_card_follows_the_state_and_stays_open() -> None:
+    seen = _out()["permission"]
+    line = "ROOTS: /media/films"
+
+    assert seen["first"] == ["mediaman may not delete in your libraries’ folders yet.", True, line, True]
+    assert seen["kept"] == [
+        "mediaman may not delete in every library’s folder yet.",
+        True,
+        line,
+        False,
+    ]
+    assert seen["allowed"] == [
+        "mediaman may delete in /media/films and /media/tv.",
+        False,
+        None,
+        None,
+    ]
