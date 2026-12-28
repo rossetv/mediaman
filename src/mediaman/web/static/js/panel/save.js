@@ -19,9 +19,9 @@
  *
  * `mm:saved` on document, detail {keys}, says what was stored.
  *
- * Every save and every Undo passes the one gate here. A change that lets more be evicted is sent
- * only with a yes, unless the server says that nothing would go. One that lets less go may still
- * free a line that was blocked, so it needs a yes where the server names titles.
+ * Every save and every Undo passes the one gate here. A change that can make a title go is sent only
+ * with a yes, unless the server says that nothing would go. One that asks for less can too, where
+ * it frees a line that was blocked.
  *
  * Needs core/api.js, core/reauth.js and panel/parts.js.
  */
@@ -44,8 +44,6 @@
     'ai_history_titles', 'ai_answer_titles', 'ai_phrases'];
   var EVICTION = ['eviction_mode', 'keep_free_gb', 'daily_limit_gb', 'daily_limit_on',
     'evict_only_recoverable', 'plex_libraries', 'disk_thresholds'];
-  // Eviction switched off, or a lower limit, can make nothing go.
-  var LESS_IS_LESS = ['eviction_mode', 'daily_limit_gb', 'daily_limit_on'];
 
   // What the server goes by where a setting was never saved.
   var DEFAULTS = {
@@ -167,18 +165,12 @@
 
   function isOff(value) { return has(['false', '0', 'off', 'no'], String(value).toLowerCase()); }
 
-  // Whether more may be evicted with *to* than with *from*; where *from* is not known, it may.
-  function evictsMore(key, to, from) {
-    if (key === 'eviction_mode') return to === 'on' && from !== 'on';
-    if (key === 'keep_free_gb' || key === 'daily_limit_gb') return !(Number(to) <= Number(from));
-    if (key === 'daily_limit_on' || key === 'evict_only_recoverable') return !isOn(to) && !isOff(from);
-    if (key === 'plex_libraries') {
-      return list(to).some(function (id) { return !has(list(from), id); });
-    }
-    return Object.keys(to || {}).some(function (library) {
-      var path = folder(to[library]);
-      return !!path && path !== folder((from || {})[library]);
-    });
+  // Whether the change can make nothing go: eviction switched off, or a limit that lets less go a day.
+  // Any other may, one that asks for less too.
+  function letsNoneGo(key, to, from) {
+    if (key === 'eviction_mode') return to !== 'on' || from === 'on';
+    if (key === 'daily_limit_gb') return Number(to) <= Number(from);
+    return key === 'daily_limit_on' && (isOn(to) || isOff(from));
   }
 
   function counted(n) { return typeof n === 'number' && n >= 0 && n % 1 === 0; }
@@ -241,21 +233,22 @@
   }
 
   /* Resolves true where the change may go: nothing more can be evicted by it, the page has said what
-     would, the server says nothing would, or the person says yes. A change that asks for less goes
-     without an answer too. *rest* shows that the server is being asked. */
+     would, the server says nothing would, or the person says yes. *rest* shows that the server is
+     being asked. */
   function gate(to, from, undoing, seen, rest) {
     var keys = Object.keys(to || {}).filter(function (key) { return has(EVICTION, key); });
     // A change said to evict in terms nothing here reads is asked about.
     var unread = !keys.length;
-    var more = unread || keys.some(function (key) { return evictsMore(key, to[key], (from || {})[key]); });
-    if (!more && keys.every(function (key) { return has(LESS_IS_LESS, key); })) return Promise.resolve(true);
+    if (!unread && keys.every(function (key) { return letsNoneGo(key, to[key], (from || {})[key]); })) {
+      return Promise.resolve(true);
+    }
     if (!unread && known(seen)) return Promise.resolve(true);
     var changes = {};
     keys.forEach(function (key) { changes[key] = to[key]; });
     if (rest && !unread) rest(true);
     return (unread ? Promise.resolve(null) : wouldGo(changes)).then(function (answer) {
       if (rest) rest(false);
-      if (known(answer) ? !answer.count : !more) return true;
+      if (known(answer) && !answer.count) return true;
       var words = question(known(answer) ? answer : null, undoing);
       words.danger = true;
       return MM.parts.confirm(words).then(function (yes) { return yes === true; });

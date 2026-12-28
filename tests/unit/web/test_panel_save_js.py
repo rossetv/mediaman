@@ -17,6 +17,7 @@ from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "panel_save_harness.js"
 
+#: Each change that may let a title go, those that ask for less too: one may have stopped the line.
 KINDS = [
     "eviction on",
     "more to keep free",
@@ -26,8 +27,11 @@ KINDS = [
     "a library ticked",
     "a folder set",
     "a folder changed",
+    "less to keep free",
+    "only what comes back",
+    "a library unticked",
+    "a folder cleared",
 ]
-LESS = ["less to keep free", "only what comes back", "a library unticked", "a folder cleared"]
 WAYS = ["put", "through", "undo put", "undo through"]
 
 
@@ -52,20 +56,6 @@ def test_nothing_that_evicts_is_sent_without_a_yes_unless_nothing_would_go(
         assert got["posted"], (answer, got)
     said_none = _gate(kind, way, "none", yes=False)
     assert said_none["asked"] == 0 and said_none["sent"] == 1, said_none
-
-
-@pytest.mark.parametrize("way", WAYS)
-@pytest.mark.parametrize("kind", LESS)
-def test_a_change_that_asks_for_less_is_asked_about_only_where_titles_would_go(
-    kind: str, way: str
-) -> None:
-    no, yes = (_gate(kind, way, "two", yes=answer) for answer in (False, True))
-    assert (no["asked"], no["sent"], yes["asked"], yes["sent"]) == (1, 0, 1, 1)
-    for answer in ("none", "fail", "late", "unknown", "malformed"):
-        got = _gate(kind, way, answer, yes=False)
-
-        assert got["posted"], (answer, got)
-        assert got["asked"] == 0 and got["sent"] == 1, (answer, got)
 
 
 @pytest.mark.parametrize("kind", ["less to keep free", "more to keep free"])

@@ -135,10 +135,15 @@ def test_a_no_to_looking_after_a_library_leaves_it_alone() -> None:
     assert out["selected"] is False and out["after"]["on"] is False
 
 
-def test_leaving_a_library_alone_asks_nothing() -> None:
-    out = _run("change", id="1", wouldGo=ONE)
-    assert out["would"] == [] and out["asked"] == []
+def test_leaving_a_library_alone_is_asked_about_only_where_titles_would_go() -> None:
+    out = _run("change", id="1")
+    assert out["would"] == [{"plex_libraries": []}] and out["asked"] == []
     assert out["puts"][0]["plex_libraries"] == []
+    assert out["selected"] is False
+
+    out = _run("change", id="1", wouldGo=ONE, yes=False)
+    assert out["asked"] == ["Save and evict 1 title?"] and out["puts"] == []
+    assert out["selected"] is True
 
 
 def test_a_folder_waits_for_save_and_passes_the_gate() -> None:
