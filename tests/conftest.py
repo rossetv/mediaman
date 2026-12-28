@@ -9,6 +9,7 @@ import socket
 import sys
 import threading
 from collections import Counter
+from concurrent.futures import Future, wait
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -850,14 +851,29 @@ def _reset_disk_cache(monkeypatch):
 
     ``create_app`` points the cache at the test's data dir and a failed fetch
     is remembered for a backoff; both are process-wide, so without this an
-    earlier test on the same worker decides what a later one reads.
+    earlier test on the same worker decides what a later one reads. What a test has fetched in
+    the background ends with it, for the same reason: a subtitle still being read, by then with
+    the machine's own ffmpeg, takes the place of one the next test reads.
     """
     from mediaman.platform.storage import disk_cache
 
+    begun: list[Future] = []
+    executor = disk_cache._executor
+
+    class Noted:
+        def __init__(self, store):
+            self.pool = executor(store)
+
+        def submit(self, run):
+            begun.append(self.pool.submit(run))
+
+    monkeypatch.setattr(disk_cache, "_executor", Noted)
     monkeypatch.setattr(disk_cache, "_root", None)
     monkeypatch.setattr(disk_cache, "_failed", {})
     monkeypatch.setattr(disk_cache, "_inflight", {})
     monkeypatch.setattr(disk_cache, "_queued", set())
+    yield
+    wait(begun, timeout=10)
 
 
 @pytest.fixture(autouse=True)
