@@ -31,7 +31,8 @@
  * {ref, name} are given to that title once stored, and are not sent while they are as they were
  * added. `ids` in redraw('saved') maps the ids of new rules to those the server gave them.
  * F.checks takes functions that, given the draft a save would send, return {message, at} to
- * stop it. F.before takes functions run before a save is built. F.offered(), where set, names
+ * stop it. F.before takes functions run before a save is built, F.discarding those run when the
+ * draft is put back. F.offered(), where set, names
  * the libraries whose set-up only opening their page has made. F.passed marks those a save has
  * left out.
  *
@@ -56,7 +57,7 @@
   var frame = MM.settings.views({ base: 'settings/libraries', name: 'libraries', attr: 'data-files', ids: ['library', 'title'], load: load });
   var F = MM.settings.files = frame.page;
   MM.settings.libraries = F; // a section's frame is looked up by the section's id
-  Object.assign(F, { plex: null, saved: null, draft: null, checks: [], before: [], passed: {} });
+  Object.assign(F, { plex: null, saved: null, draft: null, checks: [], before: [], discarding: [], passed: {} });
   var bar = frame.bar;
   var plural = F.plural;
 
@@ -283,6 +284,10 @@
     return without(only.filter(function (id) { return F.passed[id]; }));
   }
 
+  function saveLabel(diff) {
+    return !!diff.libraries.length && isSetup(diff) ? 'Set Up' : 'Save Settings';
+  }
+
   /* The bar as the draft and the general bar have it now. */
   function changed() {
     if (!ready || saving) return;
@@ -291,10 +296,9 @@
     seen = also.length > 0;
     if (!diff.profiles.length && !diff.libraries.length && !also.length) { bar.clear(); return; }
     var names = allNames(diff, also);
-    var setup = !!diff.libraries.length && isSetup(diff);
-    bar.unsaved(setup ? 'Ready to set up' : 'Unsaved changes',
-      names.length > 2 ? names[0] + ' and ' + (names.length - 1) + ' more' : F.join(names),
-      setup ? 'Set Up' : 'Save Settings');
+    var label = saveLabel(diff);
+    bar.unsaved(label === 'Set Up' ? 'Ready to set up' : 'Unsaved changes',
+      names.length > 2 ? names[0] + ' and ' + (names.length - 1) + ' more' : F.join(names), label);
   }
 
   /* *partly* where some of what was to be saved is stored. */
@@ -388,6 +392,16 @@
     }, { what: 'save these settings' }).then(function () { return MM.api.get(API); });
   }
 
+  /* Deletes the rules made for titles by a save that was discarded, and resolves to the ids gone.
+     The server keeps those that are in use. */
+  function unmake() {
+    var made = Object.keys(kept).map(function (key) { return kept[key]; });
+    kept = {};
+    return Promise.all(made.map(function (id) {
+      return MM.api.delete(API + '/rules/' + id).then(function () { return id; }, function () { return null; });
+    }));
+  }
+
   /* Sends the general bar's changes, then, once they are stored, the views'. *before* says what an
      earlier try of this save has stored. */
   function send(fromKeyboard, before) {
@@ -450,8 +464,11 @@
         return false;
       }
       // Read again first, as a read takes the words off the bar.
+      var folders = body.libraries.some(function (l) { return l.new_folder || l.root_folder_id; });
+      var rest = folders ? ' Quality rules, title choices and folders for new titles were not sent.'
+        : ' Quality rules and title choices were not sent.';
       return again().then(function () {
-        fail(got.message + (holds ? ' Quality rules and title choices were not sent.' : ''), null, null, true);
+        fail(got.message + (holds ? rest : ''), null, null, true);
         return false;
       });
     }
@@ -475,7 +492,7 @@
       saving = false;
       changed();
       if (before) window.UIFeedback.toast(before);
-      return again().then(function () { return false; });
+      return unmake().then(again).then(function () { return false; });
     }
 
     function ofViews() {
@@ -484,9 +501,15 @@
       return MM.reauth.run(post, { what: 'save these settings' }).then(function (answer) {
         var ids = Object.assign(idsOf(sent, answer), kept);
         var made = sent.profiles.filter(function (p) { return p._title && ids[p.id] !== undefined; });
-        if (!made.length || dropped()) return stored(answer, ids);
-        half = true;
+        if (!made.length) return stored(answer, ids);
         made.forEach(function (p) { kept[p.id] = ids[p.id]; });
+        if (dropped()) {
+          return unmake().then(function (gone) {
+            answer.profiles = answer.profiles.filter(function (p) { return gone.indexOf(p.id) === -1; });
+            return stored(answer, ids);
+          });
+        }
+        half = true;
         return assign(made, ids, dropped).then(function (now) {
           now.said = answer.said;
           return stored(now, ids);
@@ -539,6 +562,7 @@
       F.data = answer;
       F.saved = picked(answer);
       saving = false;
+      kept = {};
       passBy();
       bar.stored();
       frame.renderAll('saved', ids);
@@ -583,6 +607,7 @@
   }
 
   function putBack() {
+    F.discarding.forEach(function (forget) { forget(); });
     if (F.saved) {
       F.draft = clone(F.saved);
       frame.renderAll('discard');
@@ -599,11 +624,17 @@
       if (general().length) MM.settings.savebar.discardNow();
       return;
     }
-    if (!general().length) { putBack(); return; }
+    // No save is out, so what an earlier one made for a title and could not give it goes too.
+    function all() {
+      putBack();
+      if (Object.keys(kept).length) unmake().then(load);
+    }
+    if (!general().length) { all(); return; }
     MM.settings.savebar.discardNow().then(function (got) {
       // Where the server couldn't be asked what it holds, everything stays.
-      if (!got.ok && got.message) fail(got.message);
-      else putBack();
+      if (!got.ok && got.message) {
+        fail(got.message, saveLabel(F.saved ? changes(F.saved, toSave()) : { libraries: [] }));
+      } else all();
     });
   }
 

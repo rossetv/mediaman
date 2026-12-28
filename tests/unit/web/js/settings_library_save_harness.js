@@ -337,6 +337,61 @@ const scenarios = {
     return { interval, writes: p.writes().map((w) => w[0]), up: p.up() };
   },
 
+  async leftWhileFirstPasswordAsked() {
+    const password = held();
+    const p = await saving({ [PUT]: needsPassword }, password.answer);
+    await p.leave();
+    password.release(true);
+    await settle();
+    await p.tick();
+    return { ...left(p), interval: p.interval.value };
+  },
+
+  // The first save is refused after the Discard: for its address alone, or altogether.
+  async leftWhileFirstRefused() {
+    const out = {};
+    const refusals = { address: { status: 400, error: 'invalid_url', detail: [{ loc: ['body', 'base_url'], msg: 'invalid URL' }] },
+      whole: { status: 422, detail: [{ loc: ['body', 'library_sync_interval'], msg: 'x' }] } };
+    for (const [name, refusal] of Object.entries(refusals)) {
+      const put = held();
+      const p = await page({ [PUT]: put.answer });
+      await p.type(p.address, 'nowhere');
+      await p.type(p.interval, '60');
+      p.clear();
+      await p.press();
+      await p.leave();
+      put.release(refusal);
+      await settle();
+      await p.tick();
+      out[name] = { writes: p.writes().map((w) => w[0]), values: [p.address.value, p.interval.value], up: p.up() };
+    }
+    return out;
+  },
+
+  async discardNotAnswered() {
+    const p = await page({ [PUT]: () => Promise.reject(new TypeError('offline')),
+      'GET /api/settings': () => Promise.reject(new TypeError('offline')) });
+    await p.type(p.interval, '60');
+    await p.press();
+    await p.press('[data-discard]');
+    await p.tick();
+    return { button: p.doc.getElementById('setg-libraries-bar').querySelector('[data-save]').textContent };
+  },
+
+  // A folder for new titles waits with the rules while the first save is partly refused.
+  async partlyRefusedWithFolder() {
+    let n = 0;
+    const p = await page({ [PUT]: () => (n++ ? { status: 200 } : { status: 400, error: 'invalid_url',
+      detail: [{ loc: ['body', 'base_url'], msg: 'invalid URL' }] }) });
+    await p.type(p.address, 'nowhere');
+    await p.type(p.interval, '60');
+    p.F.draft.libraries.push({ plex_library_id: '2', kind: 'tv', profile_id: 7, new_folder: '/media/tv' });
+    p.F.changed();
+    await p.press();
+    await p.tick();
+    return p.said()[1];
+  },
+
   async partlyRefused() {
     let n = 0;
     const p = await page({ [PUT]: () => (n++ ? { status: 200 } : { status: 400, error: 'invalid_url',

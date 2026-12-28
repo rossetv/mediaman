@@ -193,3 +193,26 @@ def test_a_password_question_shut_at_the_second_save_says_the_first_was_stored()
 
 def test_leaving_settings_asks_for_a_change_on_either_side() -> None:
     assert _run("leaving") == {"clean": False, "general": True, "views": True}
+
+
+def test_a_discard_while_the_password_is_asked_for_sends_no_setting() -> None:
+    got = _run("leftWhileFirstPasswordAsked")
+
+    assert got["writes"] == ["PUT"] and got["interval"] == "30"
+    assert got["dirty"] is False and got["up"] is False and got["toasts"] == []
+
+
+def test_a_first_save_refused_after_a_discard_sends_no_more_and_puts_the_values_back() -> None:
+    put_back = {"writes": ["PUT"], "values": ["", "30"], "up": False}
+
+    assert _run("leftWhileFirstRefused") == {"address": put_back, "whole": put_back}
+
+
+def test_a_discard_that_cannot_ask_the_server_leaves_the_button_saying_save() -> None:
+    assert _run("discardNotAnswered") == {"button": "Save Settings"}
+
+
+def test_a_partly_refused_save_names_a_folder_it_did_not_send() -> None:
+    assert _run("partlyRefusedWithFolder").endswith(
+        " Quality rules, title choices and folders for new titles were not sent."
+    )

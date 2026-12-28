@@ -145,3 +145,20 @@ def test_new_rules_a_title_did_not_get_are_said_and_the_next_try_gives_it_those(
 def test_the_titles_given_new_rules_are_confirmed_all_at_once() -> None:
     # One send for the rules, then one with both titles in it.
     assert _run("givenTogether") == [1, 2]
+
+
+def test_rules_made_for_a_title_by_a_save_that_was_discarded_are_deleted() -> None:
+    got = _run("discardedWhileStoring")
+
+    assert got["sent"] == [
+        "POST /api/engine/quality-files",
+        "DELETE /api/engine/quality-files/rules/20",
+    ]
+    assert got["rules"] == [7] and got["dirty"] is False
+
+
+def test_a_discard_deletes_the_rules_a_title_did_not_get_and_none_it_did() -> None:
+    assert _run("discardedAfterTitleNotGiven") == {
+        "discarded": ["/api/engine/quality-files/rules/20"],
+        "retried": [],
+    }
