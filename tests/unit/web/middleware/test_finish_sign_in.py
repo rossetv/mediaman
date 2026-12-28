@@ -96,6 +96,6 @@ def test_one_made_a_viewer_since_goes_on_as_a_viewer_and_no_further(guarded_app,
     conn.commit()
 
     client.get("/history")
-    client.get("/settings")
+    client.get("/settings/users")
 
     assert [(method, path) for method, path, _ in reached] == [("GET", "/history")]
