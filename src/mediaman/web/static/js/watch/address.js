@@ -168,9 +168,10 @@
     } else if (!paned() && (m = /^\/storage(?:\/(reclaimable|evicted))?$/.exec(path))) {
       hash = '#storage' + (m[1] ? '-' + m[1] : '');
     } else if ((m = PANE_PATH.exec(path))) {
-      var pane = m[1] === 'account' ? 'profile' : m[1];
-      own.push(['you', pane + m[2]]);
-      if (pane === 'history') {
+      // A ?you= of its own says the place better than the path, as in an email's link.
+      var place = query.get('you') || (m[1] === 'account' ? 'profile' : m[1]) + m[2];
+      own.push(['you', place]);
+      if (place.split('/')[0] === 'history') {
         var h = new URLSearchParams();
         if (query.has('h')) h = new URLSearchParams(query.get('h'));
         else H_KEYS.forEach(function (k) { query.getAll(k).forEach(function (v) { h.append(k, v); }); query.delete(k); });
