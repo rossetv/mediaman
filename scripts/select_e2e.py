@@ -31,13 +31,8 @@ AUTH = "src/mediaman/domain/auth/"
 E2E = "tests/e2e/"
 TV_TESTS = (f"{E2E}test_tv*.py",)
 SETUP_TESTS = (f"{E2E}test_setup.py",)
-SETTINGS_TESTS = (
-    f"{E2E}watch/test_settings*.py",
-    f"{E2E}watch/test_downloading_*.py",
-    f"{E2E}watch/test_storage_panel.py",
-    f"{E2E}watch/test_title_quality.py",
-    *SETUP_TESTS,
-)
+PANEL_TESTS = (f"{E2E}watch/test_panel_*.py",)
+SETTINGS_TESTS = (*PANEL_TESTS, f"{E2E}watch/test_title_quality.py", *SETUP_TESTS)
 SIGN_IN_TESTS = (f"{E2E}watch/test_sign_in.py", f"{E2E}watch/test_smoke.py", *SETUP_TESTS)
 TITLE_TESTS = (f"{E2E}watch/test_title_*.py",)
 PICTURE_TESTS = f"{E2E}watch/test_broken_pictures.py"
@@ -61,7 +56,6 @@ AREAS: tuple[tuple[tuple[str, ...], str | tuple[str, ...]], ...] = (
     (
         (
             f"{W}templates/base.html",
-            f"{W}static/js/settings/savebar.js",
             f"{W}middleware/*",
             f"{E2E}watch/conftest.py",
             f"{E2E}conftest.py",
@@ -107,9 +101,11 @@ AREAS: tuple[tuple[tuple[str, ...], str | tuple[str, ...]], ...] = (
     (
         (
             f"{W}templates/settings/*",
-            f"{W}templates/panes/_settings.html",
+            f"{W}templates/panes/_p_*",
+            f"{W}routes/panes/*",
+            f"{W}static/js/panel/*",
+            f"{W}static/css/_panel_*.css",
             f"{W}templates/_service_fields.html",
-            f"{W}static/js/settings.js",
             f"{W}static/js/settings/*",
             f"{W}routes/settings/*",
             # Saving the settings checks them with these.
@@ -179,14 +175,10 @@ AREAS: tuple[tuple[tuple[str, ...], str | tuple[str, ...]], ...] = (
         ),
         (*TITLE_TESTS, PICTURE_TESTS),
     ),
+    # The figures of Disk space and of the top bar's meter.
     (
-        (
-            f"{W}templates/_watch_space.html",
-            f"{W}static/js/watch/space.js",
-            f"{W}static/css/_watch_space.css",
-            f"{W}routes/dashboard/*",
-        ),
-        (f"{E2E}watch/test_storage_*.py", f"{E2E}watch/test_smoke.py"),
+        (f"{W}routes/dashboard/*",),
+        (f"{E2E}watch/test_panel_disk.py", f"{E2E}watch/test_smoke.py"),
     ),
     (
         (
@@ -199,8 +191,7 @@ AREAS: tuple[tuple[tuple[str, ...], str | tuple[str, ...]], ...] = (
     (
         (
             f"{W}templates/_you.html",
-            f"{W}templates/panes/_profile.html",
-            f"{W}templates/panes/_history.html",
+            f"{W}templates/_profile_*.html",
             f"{W}static/js/watch/you.js",
             f"{W}static/js/profile-*.js",
             f"{W}static/js/account.js",
@@ -208,6 +199,7 @@ AREAS: tuple[tuple[tuple[str, ...], str | tuple[str, ...]], ...] = (
             f"{W}static/css/_you.css",
         ),
         (
+            *PANEL_TESTS,
             f"{E2E}watch/test_you_*.py",
             f"{E2E}watch/test_top_bar_panels.py",
             f"{E2E}watch/test_title_quality.py",
@@ -224,7 +216,6 @@ AREAS: tuple[tuple[tuple[str, ...], str | tuple[str, ...]], ...] = (
         (
             f"{W}templates/watch*.html",
             f"{W}templates/_watch_*.html",
-            f"{W}templates/panes/*",
             f"{W}static/js/watch.js",
             f"{W}static/js/watch-rows.js",
             f"{W}static/js/watch/*",

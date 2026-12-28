@@ -98,7 +98,6 @@
      The number at the end of a title's path decides; its name is only for people. */
 
   var H_KEYS = ['q', 'user', 'action', 'title', 'since', 'until', 'date', 'page', 'event']; // Activity's own
-  var STORAGE = /^#storage(?:-(reclaimable|evicted))?$/;
   var TITLE = /^#title=([^&]+)(?:&season=([0-9]{1,4}))?$/;
   // The places of the pane over Watch (watch/you.js), as the start of a path and what follows it.
   var PANE_PATH = /^\/(account|profile|settings|history|storage|downloads|tvs)((?:\/[A-Za-z0-9_:-]+){0,3})$/;
@@ -149,10 +148,6 @@
     return ref;
   }
 
-  /* Whether the page has the pane, which then takes the disk's old hash; without it, watch/space.js
-     reads that itself. */
-  function paned() { return !!(document.getElementById && document.getElementById('you')); }
-
   /* The address a path stands for: "/" with the query and hash the layers read. */
   function plain(pathname, search, hash) {
     var query = new URLSearchParams(search);
@@ -165,8 +160,6 @@
       hash = '#title=' + ref + (m[3] && m[1] === 'show' && /^show-/.test(ref) ? '&season=' + Number(m[3]) : '');
     } else if (path === '/storage/activity') {
       own.push(['you', 'history']);
-    } else if (!paned() && (m = /^\/storage(?:\/(reclaimable|evicted))?$/.exec(path))) {
-      hash = '#storage' + (m[1] ? '-' + m[1] : '');
     } else if ((m = PANE_PATH.exec(path))) {
       // A ?you= of its own says the place better than the path, as in an email's link.
       var place = query.get('you') || (m[1] === 'account' ? 'profile' : m[1]) + m[2];
@@ -195,7 +188,7 @@
       query.delete('dl');
       if (!query.has('you')) own.push(['you', 'downloads']);
     }
-    if (paned() && (m = /^#storage(?:-([a-z]+))?$/.exec(hash)) && !query.has('you')) {
+    if ((m = /^#storage(?:-([a-z]+))?$/.exec(hash)) && !query.has('you')) {
       own.push(['you', 'storage' + (m[1] ? '/' + m[1] : '')]);
       hash = '';
     }
@@ -255,9 +248,6 @@
         if (clash) q = new URLSearchParams('h=' + encodeURIComponent(h || '') + (q.toString() ? '&' + q : ''));
         else if (h) q = new URLSearchParams(h + (q.toString() ? '&' + q : ''));
       }
-    } else if ((m = STORAGE.exec(hash))) {
-      path = '/storage' + (m[1] ? '/' + m[1] : '');
-      hash = '';
     } else if ((q.get('q') || '').trim()) {
       path = '/search';
     } else if (/^[a-z0-9-]{1,40}$/.test(q.get('genre') || '')) {

@@ -3448,7 +3448,7 @@
       if (tabbed) openSheet(true);
     });
     // A menu opened from a preview over the sheet takes the focus: the sheet stays under it.
-    function overSheet() { return [document.querySelector('.pv-layer'), byId('watch-keep-menu')]; }
+    function overSheet() { return [document.querySelector('.pv-layer')]; }
     function inOver(n) { return !!n && overSheet().some(function (o) { return !!o && o.contains(n); }); }
     function holdsSheet(n) { return !!n && (n === input || sheet.contains(n) || inOver(n)); }
     // A finger's press outside the sheet and what stands over it drops the focus too, and that one closes it.

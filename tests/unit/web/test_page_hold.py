@@ -56,9 +56,9 @@ def test_one_rule_holds_the_page_for_every_dialog_and_leaves_a_held_html_alone()
     rules = [rule for rule in _rules("page-held") if "overflow: hidden" in rule[1]]
     assert len(rules) == 1
     head, _ = rules[0]
-    # a title's page, the storage panel and the TV remote hold the html: a held body there
+    # a title's page and the TV remote hold the html: a held body there
     # takes the nav bar away
-    assert head == "html.page-held:not(.has-space, .has-ttl, .has-tv-remote) body"
+    assert head == "html.page-held:not(.has-ttl, .has-tv-remote) body"
 
 
 def test_the_page_is_marked_held_from_the_first_dialog_to_the_last() -> None:

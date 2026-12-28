@@ -417,22 +417,6 @@
 .setg-pg #newsletter-base-note > .fld-sub { margin-top: 8px; }
 .setg-pg .inline-form-actions .nl-last { margin: 0; }
 .setg-pg .nl-last:empty { display: none; }
-/* Try again, after a list or the libraries could not load: a word in the note's line. */
-.setg-pg .setg-retry {
-  position: relative; padding: 0; margin-left: 2px;
-  font: inherit; font-weight: 600; color: var(--accent-text);
-  background: none; border-radius: var(--r-xxs);
-}
-@media (hover: hover) {
-  .setg-pg .setg-retry:hover { text-decoration: underline; }
-}
-.setg-pg .setg-retry[aria-disabled="true"] { color: var(--t3); cursor: progress; text-decoration: none; }
-.setg-pg .setg-retry::after { content: ""; position: absolute; inset: -6px -8px; }
-@media (max-width: 699.98px), (pointer: coarse) {
-  .setg-pg .setg-retry::after { inset: -14px -8px; }
-}
-/* Where the focus goes once a Try again has filled its list; the list, not a control, so no ring. */
-.setg-pg :is(#user-list, #newsletter-recipient-list, #plex-library-pills):focus { outline: none; }
 @media (forced-colors: active) {
   .setg-pg .fld-sub.is-err,
   .setg-pg .dt-body .fld-sub.is-warn { border-inline-start: 3px solid CanvasText; padding-inline-start: 8px; }

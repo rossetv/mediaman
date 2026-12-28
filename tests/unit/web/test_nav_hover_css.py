@@ -48,7 +48,7 @@ def _rules(name: str) -> list[tuple[str, list[str], dict[str, str]]]:
 
 
 def _all() -> list[tuple[str, list[str], dict[str, str]]]:
-    return _rules("_nav.css") + _rules("_watch_space.css")
+    return _rules("_nav.css") + _rules("_watch_meter.css")
 
 
 def _decls(selector: str, media: str = "", sheet: str = "") -> dict[str, str]:

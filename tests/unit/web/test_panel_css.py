@@ -48,3 +48,16 @@ def test_no_panel_sheet_sets_a_width_wider_than_a_phone_for_every_screen() -> No
         and float(found[1]) > PHONE
     ]
     assert wide == []
+
+
+def test_setup_links_the_sheets_it_draws_with_before_the_sheets_that_follow_them() -> None:
+    page = (CSS_DIR.parents[1] / "templates" / "setup_list.html").read_text(encoding="utf-8")
+    linked = re.findall(r'<link rel="stylesheet" href="/static/(?:css|bundle)/([\w.]+)', page)
+    start, end = linked.index("app.css"), linked.index("watch.css")
+    assert linked[start + 1 : end] == [
+        "_settings.css",
+        "_settings_pg.css",
+        "_settings_pg_panels.css",
+        "_settings_ai.css",
+        "_setup_checklist.css",
+    ]

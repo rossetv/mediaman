@@ -1,5 +1,5 @@
 """Glass: one material named once in the tokens, drawn by the top bar's islands, the profile menu,
-toasts, the side panels (the pane over Watch, Space and the keep menu), the sign-in card and the pages that
+toasts, the pane over Watch and the keep menu, the sign-in card and the pages that
 stand in it, and a download page's bar and episodes, legible over a white page, and solid wherever glass
 cannot or should not be drawn."""
 
@@ -26,11 +26,14 @@ from tests.unit.web._css import (
 NAV = "_nav.css"
 TOASTS = "_ui_feedback.css"
 YOU = "_you.css"
-PROFILE = "_profile.css"
-HISTORY = "_history.css"
+KEPT = "_panel_kept.css"
+ACTIVITY = "_panel_activity.css"
+PROFILE = "_panel_profile.css"
+TILES = "_panel_tiles.css"
+DISK = "_panel_disk.css"
+METER = "_watch_meter.css"
 SETTINGS = "_settings_pg.css"
 PANELS = "_settings_pg_panels.css"
-SPACE = "_watch_space.css"
 KEEP = "_watch.css"
 PHONE = "(max-width: 699.98px)"
 PARTS = "_panel_parts.css"
@@ -39,6 +42,7 @@ SHARE = "_share.css"
 DL_PAGE = "_download_page.css"
 GRID = "_watch_grid.css"
 NO_BLUR = "@supports not"
+PANEL_SHEETS = sorted(p.name for p in CSS_DIR.glob("_panel_*.css"))
 WHITE = (255.0, 255.0, 255.0)
 BLACK = (0.0, 0.0, 0.0)
 
@@ -47,9 +51,7 @@ SURFACES = [
     (".profile-panel", NAV, "background"),
     (".ui-toast", TOASTS, "background-color"),
     (".you__panel::before", YOU, "background"),
-    (".space__panel", SPACE, "background"),
     (".watch-keep-menu", KEEP, "background"),
-    (".hx-menu", HISTORY, "background"),
     (".login-card", LOGIN, "background"),
     (".share-bar .btn", SHARE, "background"),
 ]
@@ -61,7 +63,6 @@ ON_GLASS = [
     (".profile-panel", NAV),
     (".ui-toast", TOASTS),
     (".you__panel", YOU),
-    (".space__panel", SPACE),
     (".watch-keep-menu", KEEP),
     (".login-card", LOGIN),
 ]
@@ -488,11 +489,10 @@ def _fill(value: str) -> str:
     return token(f"--g-{found[1]}")
 
 
-@pytest.mark.parametrize(("veil", "sheet"), [(".you__veil", YOU), (".space__veil", SPACE)])
-def test_a_side_panel_dims_the_page_with_a_plain_veil(veil: str, sheet: str) -> None:
-    drawn = style(veil, sheet)
+def test_the_pane_dims_the_page_with_a_plain_veil() -> None:
+    drawn = style(".you__veil", YOU)
     assert drawn["background"] == "var(--g-veil)"
-    # Blurred, it would be one more layer of glass under the panel's.
+    # Blurred, it would be one more layer of glass under the pane's.
     assert "backdrop-filter" not in drawn and "-webkit-backdrop-filter" not in drawn
 
 
@@ -509,70 +509,59 @@ def test_the_pane_s_glass_is_a_layer_of_its_own_that_fades_and_the_pane_does_not
     assert style(".you__panel::before", YOU, PHONE)["opacity"] == "1"
 
 
-@pytest.mark.parametrize(
-    ("glass", "shown", "sheet"),
-    [
-        (".space__panel", ".space.is-open .space__panel", SPACE),
-        (".watch-keep-menu", ".watch-keep-menu.is-open", KEEP),
-    ],
-)
-def test_a_panel_and_the_keep_menu_fade_their_own_glass(glass: str, shown: str, sheet: str) -> None:
-    assert style(glass, sheet)["opacity"] == "0"
-    assert style(shown, sheet)["opacity"] == "1"
+def test_the_keep_menu_fades_its_own_glass() -> None:
+    assert style(".watch-keep-menu", KEEP)["opacity"] == "0"
+    assert style(".watch-keep-menu.is-open", KEEP)["opacity"] == "1"
 
 
-@pytest.mark.parametrize(
-    ("menu", "sheet", "media"),
-    [
-        # As a sheet it covers History's stuck tools, which blur too.
-        (".hx-menu", HISTORY, PHONE),
-        ("html:is(.has-space, .has-ttl) .watch-keep-menu", KEEP, None),
-    ],
-)
-def test_a_menu_that_opens_on_a_panel_s_glass_is_solid(menu: str, sheet: str, media: str) -> None:
-    drawn = style(menu, sheet, media)
+def test_the_keep_menu_over_a_title_s_glass_is_solid() -> None:
+    drawn = style("html.has-ttl .watch-keep-menu", KEEP)
     assert drawn["background"] in ("var(--g-solid)", "var(--g-opaque)")
     assert drawn.get("backdrop-filter", "none") == "none"
 
 
-# A row lit on a card of the side panels, and what is laid open under one: the card's veil and the
-# row's, one over the other; or a tile, whose fill is its own card, lit on the glass alone.
+# What lights on a card of the pane's pages, and the words that lie on it then.
 LIT = [
-    (".hist[open] > .hist-sum", HISTORY, None, True),
-    (".hist-sum:active", HISTORY, None, True),
-    (".hist-body", HISTORY, None, True),
-    (".stx-link:hover", SETTINGS, "(hover: hover)", True),
-    (".stx-link[aria-current]", SETTINGS, "(min-width: 1000px)", True),
-    (":is(a, button).yo-row:hover", PROFILE, "(hover: hover)", True),
-    (":is(a, button).yo-row:active", PROFILE, None, True),
-    (".yo-pick-row:active", PROFILE, None, True),
-    (".setg-pg .intg-card-hd:hover", PANELS, "(hover: hover)", True),
-    (".dev .btn--danger", PROFILE, None, True),
-    (".yo-tile:hover", PROFILE, "(hover: hover)", False),
-    (".yo-tile:active", PROFILE, None, False),
-    (".yo-wide-btn:not([disabled]):hover", PROFILE, "(hover: hover)", False),
+    ("#you .setg-pg :is(.yo-row, .gl-row):is(a, button)::before", PARTS, None),
+    ("#you .setg-pg .intg-card-hd:hover", PARTS, "(hover: hover)"),
+    ("#you .setg-pg .yo-pick-row:hover", PROFILE, "(hover: hover)"),
 ]
 
 
-@pytest.mark.parametrize(("selector", "sheet", "media", "on_card"), LIT)
+def _pane() -> tuple[float, ...]:
+    """The pane's glass over a white page under its veil, with the near-solid coat the pane lays
+    over it."""
+    coat = "color-mix(in srgb, var(--g-opaque) 96%, transparent)"
+    assert coat in style(".you", YOU)["--you-glass"]
+    return _over(_colour(coat, {}), _side_glass())
+
+
+def _of_panel(name: str) -> str:
+    """A custom property the panel's pages set for themselves."""
+    return style("html.has-you", PARTS)[name]
+
+
+def _card() -> tuple[float, ...]:
+    """A card of a panel's page at its lightest, the hardest ground for light words."""
+    stops = re.findall(r"rgb\([^)]*\)", _of_panel("--glass"))
+    return _over(max((_colour(s, {}) for s in stops), key=lambda c: c[3]), _pane())
+
+
+@pytest.mark.parametrize(("selector", "sheet", "media"), LIT)
 def test_a_row_lit_on_a_card_keeps_its_quiet_blue_and_red_words_over_a_white_page(
-    selector: str, sheet: str, media: str | None, on_card: bool
+    selector: str, sheet: str, media: str | None
 ) -> None:
-    card = _on(token("--g-s2"), _side_glass()) if on_card else _side_glass()
-    lit = _on(_fill(style(selector, sheet, media)["background"]), card)
-    for words in ("--g-t3", "--g-accent-text", "--g-danger-text"):
-        assert contrast(_on(token(words), lit), lit) >= 4.5, words
+    lit = _over(_colour(style(selector, sheet, media)["background"], {}), _card())
+    for words in ("--soft", "--blue-text", "--red-text"):
+        assert contrast(_over(_colour(_of_panel(words), {}), lit), lit) >= 4.5, words
 
 
 # A chip tinted with a see-through colour, on a panel's glass.
 FLOORED = [
-    (".yo-role__pill", PROFILE),
-    (".dev-here", PROFILE),
     (".setg-pg .glyph", PANELS),
     (".setg-pg .intg-card-hd .conn", PANELS),
     (".setg-pg .dt-head .dt-glyph", PANELS),
     (".setg-pg .usr-row .you-pill", PANELS),
-    (".space-item .watch-keep::before", SPACE),
 ]
 
 
@@ -600,7 +589,7 @@ def test_a_service_s_letters_hold_on_the_lit_head_of_its_open_card(brand: str) -
     assert contrast(colour, chip) >= 4.5
 
 
-@pytest.mark.parametrize("sheet", [YOU, PROFILE, HISTORY, SETTINGS, PANELS, SPACE])
+@pytest.mark.parametrize("sheet", [YOU, SETTINGS, PANELS, METER, *PANEL_SHEETS])
 def test_no_word_or_tick_in_the_side_panels_is_in_the_blue_kept_for_fills_and_rings(
     sheet: str,
 ) -> None:
@@ -668,95 +657,25 @@ def test_on_a_phone_what_is_below_the_sheet_is_drawn_as_the_sheet_is() -> None:
     assert "backdrop-filter" not in below
 
 
-@pytest.mark.parametrize(
-    ("sheet", "selector"), [(YOU, ".you__panel::before"), (SPACE, ".space__panel")]
-)
-def test_on_a_phone_a_sheet_over_the_page_is_solid_so_nothing_reads_through_it(
-    sheet: str, selector: str
-) -> None:
-    drawn = style(selector, sheet, PHONE)
+def test_on_a_phone_a_sheet_over_the_page_is_solid_so_nothing_reads_through_it() -> None:
+    drawn = style(".you__panel::before", YOU, PHONE)
     assert drawn["background"] == "var(--g-opaque)"
     assert drawn["backdrop-filter"] == drawn["-webkit-backdrop-filter"] == "none"
 
 
-def test_nothing_round_the_space_panel_fades_or_it_would_have_nothing_to_blur() -> None:
-    checked = 0
-    for where, selectors, decls in rules(SPACE):
-        for sel in selectors:
-            if re.fullmatch(r"(?:html\S*\s+)?\.space(?:\.[\w-]+|\[[^\]]*\])*", sel):
-                checked += 1
-                assert "opacity" not in decls and "filter" not in decls, (where, sel)
-    assert checked
-
-
-def test_the_space_list_fades_into_its_foot_where_scroll_timelines_run_and_where_they_do_not() -> (
-    None
-):
-    live = style(".space-pane", SPACE, "@supports (animation-timeline: scroll())")
-    assert "var(--space-fade)" in live["mask-image"]
-    assert live["animation-timeline"] == "scroll(self)"
-    still = style(".space-pane", SPACE, "@supports not (animation-timeline: scroll())")
-    assert still["-webkit-mask-image"] == still["mask-image"]
-    fade = px(
-        re.fullmatch(r"linear-gradient\(to top, transparent, #000 (\S+)\)", still["mask-image"])[1]
-    )
-    # The list's end is clear of the fade, so its last words are never faded out.
-    assert px(still["padding-bottom"]) >= fade >= 32
-
-
-def test_a_space_row_that_goes_closes_in_flow_clipped_to_its_own_box() -> None:
-    # The rows below draw no fill, so a leaving row must never lie under their words: it closes by
-    # height inside its own clipped box (watch/space.js collapse) and is not lifted out of the flow.
-    assert not any(".space-item.is-gone" in sels for _, sels, _ in rules(SPACE))
-    js = (CSS_DIR.parent / "js" / "watch" / "space.js").read_text(encoding="utf-8")
-    body = re.search(r"function collapse\(.*?\n  \}\n", js, re.S)[0]
-    assert "node.style.overflow = 'hidden'" in body
-    assert re.search(r"height: '0px'.*paddingTop: '0px'", body, re.S)
-
-
-@pytest.mark.parametrize("head", [".hx-tools", ".hx-day__top"])
-def test_a_stuck_history_head_only_blurs_the_pane_s_glass_and_eases_in(head: str) -> None:
-    stuck = style(head + ".is-stuck", HISTORY)
-    # The pane's glass is already darkened once: a tint or the glass's filter again is a dark band.
-    assert re.fullmatch(r"blur\(var\(--g-blur\)\)", stuck["backdrop-filter"])
-    assert _colour(stuck["background-color"], {})[3] == 0
-    # Where glass is not drawn, nothing blurs: the glass's own fill covers what passes under.
-    for where in (NO_BLUR, "(prefers-reduced-transparency: reduce)", "(prefers-contrast: more)"):
-        assert _root(where)["--g-stuck"] == "var(--g-regular)", where
-    assert _root("(forced-colors: active)")["--g-stuck"] == "Canvas"
-    for media in (None, PHONE):
-        try:
-            rest = style(head, HISTORY, media)
-        except AssertionError:
-            continue
-        if "transition" in rest:
-            for prop in ("backdrop-filter", "-webkit-backdrop-filter"):
-                assert re.search(rf"(?<![\w-]){prop} var\(--dur", rest["transition"]), (media, prop)
-
-
-def test_a_form_s_foot_blurs_what_scrolls_under_it_and_fades_in_before_its_button() -> None:
-    foot = style(".yo-foot", PROFILE)
-    assert foot["backdrop-filter"] == foot["-webkit-backdrop-filter"] == "blur(var(--g-blur))"
-    assert foot["background"] == "var(--g-stuck)"
-    assert foot["-webkit-mask-image"] == foot["mask-image"]
-    fade = re.fullmatch(r"linear-gradient\(transparent, #000 (\S+)\)", foot["mask-image"])
-    assert fade and px(fade[1]) <= px(foot["padding"].split()[0])
-    # A phone on its side: the foot follows the form, so it neither blurs nor fades what it covers.
-    flat = style(".yo-foot", PROFILE, "(max-height: 500px)")
-    for prop in ("backdrop-filter", "-webkit-backdrop-filter", "mask-image", "-webkit-mask-image"):
-        assert flat[prop] == "none", prop
-
-
-@pytest.mark.parametrize(("badge", "sheet"), [(".yo-pic__badge", PROFILE), (".hx-act", HISTORY)])
-def test_a_badge_on_a_picture_is_solid_and_edged_with_a_hairline(badge: str, sheet: str) -> None:
+@pytest.mark.parametrize(
+    ("badge", "sheet"),
+    [("#you .setg-pg .pf-head .yo-pic__badge", PROFILE), ("#you .ac-mark", ACTIVITY)],
+)
+def test_a_badge_on_a_picture_is_solid_and_lifted_by_the_cards_shadow(
+    badge: str, sheet: str
+) -> None:
     drawn = style(badge, sheet)
-    # Read as the pane's glass reads it, where the fills are veils.
-    assert _colour(drawn["background"], style(".you__panel", YOU))[3] == 1
-    # Its edge is the glass's own hairline, never a ring in the tint, which reads black there.
-    assert drawn["box-shadow"] == "0 0 0 1px var(--g-edge)"
+    assert _colour(drawn["background"], {})[3] == 1
+    assert drawn["box-shadow"] == "var(--shadow-card)"
 
 
-@pytest.mark.parametrize("sheet", [YOU, PROFILE, HISTORY, SETTINGS, PANELS, SPACE, KEEP])
+@pytest.mark.parametrize("sheet", [YOU, SETTINGS, PANELS, METER, KEEP, *PANEL_SHEETS])
 def test_the_glass_s_tint_is_never_drawn_whole_as_a_ring(sheet: str) -> None:
     # Alone it is far darker than the glass it tints: a black ring there.
     for where, selectors, decls in rules(sheet):
@@ -776,32 +695,25 @@ def test_the_way_back_s_blue_word_keeps_4_5_to_1_at_rest_under_the_pointer_and_p
         assert contrast(_on(token("--g-accent-text"), under), under) >= 4.5, state
 
 
-def _open_body() -> tuple[float, ...]:
-    card = _on(token("--g-s2"), _side_glass())
-    return _on(_fill(style(".hist-body", HISTORY)["background"]), card)
+BUTTON = "#you .setg-pg :is(.btn, .btn-test, .yo-mini, .yo-wide-btn)"
 
 
-def test_an_open_row_s_buttons_keep_their_words_over_a_white_page_under_the_pointer() -> None:
-    for state, media in ((".hx-acts .btn", None), (".hx-acts .btn:hover", "(hover: hover)")):
-        lit = _on(_fill(style(state, HISTORY, media)["background"]), _open_body())
-        assert contrast(_on(token("--t1"), lit), lit) >= 4.5, state
-
-
-@pytest.mark.parametrize(
-    ("mark", "media", "lit"),
-    [
-        (".hx mark", None, False),
-        (".hist[open] mark", None, True),
-        (".hist-sum:active mark", None, True),
-        (".hist-sum:hover mark", "(hover: hover)", True),
-    ],
-)
-def test_a_found_word_keeps_4_5_to_1_on_its_mark_over_a_white_page(
-    mark: str, media: str | None, lit: bool
+@pytest.mark.parametrize(("state", "media"), [("", None), (":hover", "(hover: hover)")])
+def test_a_button_on_a_card_keeps_its_words_over_a_white_page_under_the_pointer(
+    state: str, media: str | None
 ) -> None:
-    # A lit row and an open row's details lie one veil over the card: the mark there is fainter.
-    under = _open_body() if lit else _on(token("--g-s2"), _side_glass())
-    marked = _over(_colour(style(mark, HISTORY, media)["background"], {}), under)
+    fill = re.fullmatch(r"var\((--[\w-]+)\)", style(BUTTON + state, PARTS, media)["background"])
+    lit = _over(_colour(_of_panel(fill[1]), {}), _card())
+    assert contrast(_on(token("--t1"), lit), lit) >= 4.5
+
+
+@pytest.mark.parametrize("lit", [False, True])
+def test_a_found_word_keeps_4_5_to_1_on_its_mark_over_a_white_page(lit: bool) -> None:
+    under = _card()
+    if lit:
+        row = "#you .setg-pg :is(.yo-row, .gl-row):is(a, button)::before"
+        under = _over(_colour(style(row, PARTS)["background"], {}), under)
+    marked = _over(_colour(style("#you .ac-e mark", ACTIVITY)["background"], {}), under)
     assert contrast(_on(token("--t1"), marked), marked) >= 4.5
 
 
@@ -815,7 +727,6 @@ def test_a_pressed_keep_menu_item_keeps_its_red_word_over_a_white_page() -> None
     ("scope", "sheet"),
     [
         (".you__panel :focus-visible", YOU),
-        (".space__panel :focus-visible", SPACE),
         (".profile-panel :focus-visible", NAV),
         (".nav-end :focus-visible", NAV),
         (".nav-glass .brand:focus-visible", NAV),
@@ -841,7 +752,7 @@ def test_the_glass_s_ring_colour_stands_3_to_1_off_glass_over_a_white_and_a_blac
             assert contrast(ring[:3], glass) >= 3, page
 
 
-@pytest.mark.parametrize("sheet", [YOU, PROFILE, HISTORY, SETTINGS, PANELS, SPACE])
+@pytest.mark.parametrize("sheet", [YOU, SETTINGS, PANELS, METER, *PANEL_SHEETS])
 def test_every_ring_the_side_panels_draw_stands_3_to_1_off_their_glass_over_a_white_page(
     sheet: str,
 ) -> None:
@@ -852,51 +763,53 @@ def test_every_ring_the_side_panels_draw_stands_3_to_1_off_their_glass_over_a_wh
         for prop in ("outline", "outline-color"):
             colour = re.search(r"var\(--[\w-]+\)", decls.get(prop, ""))
             if colour:
-                ring = _colour(colour[0], {})
+                ring = _colour(colour[0], style("html.has-you", PARTS))
                 assert contrast(_over(ring, glass), glass) >= 3, (where, selectors, prop)
 
 
-@pytest.mark.parametrize("kind", ["movies", "tv", "anime", "other", "free"])
-def test_each_kind_s_mark_in_the_space_key_stands_3_to_1_off_the_panel_s_glass(kind: str) -> None:
-    # The panel inherits what the sheet sets on :root.
-    scope = {**style(":root", SPACE), **style(".space__panel", SPACE)}
-    glass = _side_glass()
-    fill = _over(_colour(style(f".space-c--{kind}", SPACE)["--c"], scope), glass)
-    mark = fill
-    for where, selectors, decls in rules(SPACE):
-        if f".space-c--{kind} .space-dot" in selectors and not where:
-            edge = re.fullmatch(r"inset 0 0 0 [\d.]+px (.+)", decls["box-shadow"])
-            mark = _over(_colour(edge[1], scope), fill)
-    assert contrast(mark, glass) >= 3
-
-
-def test_the_bar_s_free_part_has_the_same_edge_as_its_key() -> None:
-    edge = style(".space-seg--free::before", SPACE)["box-shadow"]
-    assert edge == style(".space-c--free .space-dot", SPACE)["box-shadow"]
-    assert float(re.search(r"([\d.]+)px", edge)[1]) >= 1.5
-
-
-def test_the_bar_s_free_part_keeps_a_width_that_reads_as_a_part_not_a_letter() -> None:
-    assert float(style(".space-seg--free", SPACE)["min-width"].removesuffix("px")) >= 44
-
-
-def test_stuck_tools_hold_their_field_s_words_over_the_cards_passing_under() -> None:
-    # The band only blurs: what lies under the field and the filters is a card, lighter than the glass.
-    floored = style(
-        ".hx-tools.is-stuck :is(.hx-search input, .hx-chip)",
-        HISTORY,
+def _oklch(value: str) -> tuple[float, float, float]:
+    """The sRGB channels of an oklch(L C H) colour."""
+    light, chroma, hue = (float(n) for n in re.fullmatch(r"oklch\((.+)\)", value)[1].split())
+    a, b = chroma * math.cos(math.radians(hue)), chroma * math.sin(math.radians(hue))
+    lc = (light + 0.3963377774 * a + 0.2158037573 * b) ** 3
+    mc = (light - 0.1055613458 * a - 0.0638541728 * b) ** 3
+    sc = (light - 0.0894841775 * a - 1.2914855480 * b) ** 3
+    linear = (
+        4.0767416621 * lc - 3.3077115913 * mc + 0.2309699292 * sc,
+        -1.2684380046 * lc + 2.6097574011 * mc - 0.3413193965 * sc,
+        -0.0041960863 * lc - 0.7034186147 * mc + 1.7076147010 * sc,
     )
-    assert floored["background-image"] == "var(--g-chip-floor)"
-    card = _on(token("--g-s2"), _side_glass())
-    floor = _on(re.search(r"rgb\([^)]*\)", token("--g-chip-floor"))[0], card)
-    veil = _on(_fill(style(".hx-search input", "_search_field.css")["background"]), floor)
-    assert contrast(_on(token("--g-t3"), veil), veil) >= 4.5
+    return tuple(
+        255 * (12.92 * c if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055)
+        for c in (min(1.0, max(0.0, c)) for c in linear)
+    )
+
+
+@pytest.mark.parametrize("sheet", [TILES, DISK])
+@pytest.mark.parametrize("kind", ["movies", "tv", "anime", "other"])
+def test_each_kind_s_mark_in_the_space_key_stands_3_to_1_off_the_panel_s_glass(
+    kind: str, sheet: str
+) -> None:
+    scope = "#you .bd" if sheet == TILES else "#you"
+    given = style(f"{scope} .space-c--{kind}", sheet)["--c"]
+    colour = _of_panel(re.fullmatch(r"var\((--[\w-]+)\)", given)[1])
+    assert contrast(_oklch(colour), _card()) >= 3
+
+
+@pytest.mark.parametrize(
+    ("free", "sheet"),
+    [("#you .bd .space-seg--free", TILES), ("#you .dk-page .space-seg--free", DISK)],
+)
+def test_the_bar_s_free_part_keeps_a_width_that_reads_as_a_part_not_a_letter(
+    free: str, sheet: str
+) -> None:
+    assert px(style(free, sheet)["min-width"]) >= 44
 
 
 def test_the_bar_island_s_controls_draw_their_ring_on_its_glass_in_the_glass_s_ring_colour() -> (
     None
 ):
-    meter = style(".space-meter:focus-visible", SPACE)
+    meter = style(".space-meter:focus-visible", METER)
     width, _, colour = meter["outline"].split()
     assert colour == "var(--g-focus)"
     # The island ends at the controls' edges: a ring outside them would lie on the page.
@@ -911,43 +824,10 @@ def test_below_900px_the_profile_button_s_ring_stays_inside_its_edge() -> None:
     narrow = "(max-width: 899.98px)"
     # Below 900px the button is a disc round the picture, its ring inside its edge.
     edge = px(style(".profile-btn", NAV)["min-width"]) / 2
-    width = px(style(".space-meter:focus-visible", SPACE)["outline"].split()[0])
+    width = px(style(".space-meter:focus-visible", METER)["outline"].split()[0])
     ring_in = edge + px(style(".profile-btn:focus-visible", NAV)["outline-offset"])
     assert ring_in + width <= edge
     assert style(".profile-btn:focus-visible .profile-ava", NAV, narrow)["transform"] == "none"
-
-
-def test_a_stuck_day_head_holds_its_words_over_a_white_picture_blurred_under_it() -> None:
-    # The worst a row can pass under the head: a white picture filling an avatar's disc, as much of
-    # it as the head's blur gathers at the disc's middle, which is most where the blur is least.
-    radius = px(style(".hx-who .avatar", HISTORY)["width"]) / 2
-    sigma = min(px(_root()["--g-blur"]), px(_root(PHONE)["--g-blur"]))
-    share = 1 - math.exp(-(radius**2) / (2 * sigma**2))
-    card = _on(token("--g-s2"), _side_glass())
-    bright = tuple(share * w + (1 - share) * c for w, c in zip(WHITE, card, strict=True))
-    floor = re.fullmatch(
-        r"var\((--[\w-]+)\)", style(".hx-day__top.is-stuck", HISTORY)["background-image"]
-    )
-    under = _on(re.search(r"rgb\([^)]*\)", token(floor[1]))[0], bright)
-    for words in ("--t1", "--g-t3"):
-        assert contrast(_on(token(words), under), under) >= 4.5, words
-
-
-def test_a_phone_never_stacks_a_third_blur_in_history() -> None:
-    # Unfolded, the tools lie over a stuck day head: one of the two blurs, the other is under it.
-    # Pushed up by the next day's head, the stuck one slides under the tucked tools: the same.
-    for head in (
-        ".hx-tools.has-day:not(.is-tucked) ~ .hx-list .hx-day__top.is-stuck",
-        ".hx-day__top.is-pushed",
-    ):
-        covered = style(head, HISTORY, PHONE)
-        assert covered["backdrop-filter"] == covered["-webkit-backdrop-filter"] == "none", head
-        # At once: a blur easing out would be a third layer while it lasts.
-        assert "backdrop-filter" not in covered["transition-property"], head
-    # What shows of a pushed head is opaque, at once: the rows under it would show through it.
-    pushed = style(".hx-day__top.is-pushed", HISTORY, PHONE)
-    assert _colour(pushed["background-color"], {})[3] == 1
-    assert "background-color" not in pushed["transition-property"]
 
 
 def _matches(condition: str, w: int, h: int) -> bool:
@@ -1000,14 +880,9 @@ def _length(value: str, w: int, scope: dict[str, str]) -> float:
 SCREENS = [(402, 874), (440, 956), (667, 375), (700, 420), (874, 402), (1024, 560), (1440, 900)]
 
 
-@pytest.mark.parametrize("form", [False, True])
 @pytest.mark.parametrize(("w", "h"), SCREENS)
-def test_a_message_stands_at_the_pane_s_foot_clear_of_save_and_of_the_last_row(
-    w: int, h: int, form: bool
-) -> None:
+def test_a_message_stands_at_the_pane_s_foot_clear_of_the_last_row(w: int, h: int) -> None:
     toast = _at("html.has-you:not(.has-player) #ui-toast-host", PARTS, w, h)
-    if form:
-        toast |= _at("html.has-you.has-you-form:not(.has-player) #ui-toast-host", PARTS, w, h)
     scope = {"--pad": f"{min(40, max(20, w * 0.04))}px", "--foot": "0px", "--side": "16px"}
     bottom = _length(toast["bottom"], w, scope)
     pane = {**style(".you", YOU), **_at(".you__panel", YOU, w, h), **scope}
@@ -1024,25 +899,9 @@ def test_a_message_stands_at_the_pane_s_foot_clear_of_save_and_of_the_last_row(
         assert _length(toast["left"], w, scope) == _length(toast["right"], w, scope) == 16
     # The panel's foot, above its own edge.
     assert bottom > under
-    pinned = _at(".yo-foot", PROFILE, w, h)["position"] != "static"
-    if form and pinned:
-        top, _, low = _top_level(style(".yo-foot", PROFILE)["padding"], " ")
-        button = px(style(".yo-foot .btn", PROFILE)["min-height"])
-        foot = (
-            _length(top, w, {})
-            + button
-            + _length(
-                low.replace("var(--sa-bottom, env(safe-area-inset-bottom, 0px))", "0px"), w, {}
-            )
-        )
-        assert bottom >= under + foot
-        return
     # A message of one line is 48 high: the end of the page scrolls above it.
-    if form:
-        end = _at("html.has-you.has-you-form #you .you-view", PARTS, w, h)["padding-bottom"]
-    else:
-        page = _at("#you .stx__body:not(.bd)", PARTS, w, h)["padding"]
-        end = _top_level(page.replace(" !important", ""), " ")[2]
+    page = _at("#you .stx__body:not(.bd)", PARTS, w, h)["padding"]
+    end = _top_level(page.replace(" !important", ""), " ")[2]
     assert _length(end, w, scope) >= bottom - under + 48
 
 
@@ -1053,17 +912,24 @@ def test_the_pane_s_glass_reaches_to_its_edge_so_what_it_holds_sits_inside_it_ev
     assert style(".you__panel", YOU, PHONE)["padding"] == phone
 
 
-def test_an_open_row_s_button_lights_under_the_pointer() -> None:
-    rest = _colour(_fill(style(".hx-acts .btn", HISTORY)["background"]), {})
-    lit = _colour(_fill(style(".hx-acts .btn:hover", HISTORY, "(hover: hover)")["background"]), {})
+def test_a_button_on_a_card_lights_under_the_pointer() -> None:
+    rest, lit = (
+        _colour(_of_panel(re.fullmatch(r"var\((--[\w-]+)\)", drawn["background"])[1]), {})
+        for drawn in (style(BUTTON, PARTS), style(BUTTON + ":hover", PARTS, "(hover: hover)"))
+    )
     assert lit[3] > rest[3]
 
 
 def test_a_filter_menu_option_under_the_pointer_keeps_its_quiet_count_over_a_white_page() -> None:
-    assert style(".hx-menu", HISTORY)["backdrop-filter"] == "var(--g-filter)"
-    glass = _glass_over(WHITE, float(token("--g-a")), filtered=True)
-    lit = _on(_fill(style(".hx-opt:hover", HISTORY, "(hover: hover)")["background"]), glass)
-    assert contrast(_on(token("--g-t3"), lit), lit) >= 4.5
+    menu = "html.has-you :is(.gl-menu, .watch-keep-menu, .usr-menu, .hx-menu, .gl-sheet, .reauth-sheet, .ui-confirm-card, .ui-toast)"
+    glass = _over(
+        _colour(style(menu, PARTS)["background"].removesuffix(" !important"), {}), _pane()
+    )
+    option = style("#you .hx-opt:hover", ACTIVITY, "(hover: hover)")["background"]
+    lit = _over(_colour(option, {}), glass)
+    count = style("#you .hx-opt small", ACTIVITY)["color"]
+    assert count == "var(--soft)"
+    assert contrast(_over(_colour(_of_panel("--soft"), {}), lit), lit) >= 4.5
 
 
 def test_no_view_s_fade_is_forced_over_the_step_s_own() -> None:

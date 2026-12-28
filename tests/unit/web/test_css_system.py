@@ -151,20 +151,6 @@ def test_the_way_back_to_watch_reaches_44px_at_every_width() -> None:
     assert not any(".nav-back" in heads and "height:" in body for heads, body in phone)
 
 
-def _sticky_tops(name: str, part: str) -> list[str]:
-    return [
-        top
-        for block in re.findall(re.escape(part) + r" \{([^}]*)\}", _text(CSS_DIR / name))
-        for top in re.findall(r"(?<![\w-])top: ([^;]+);", block)
-    ]
-
-
-def test_history_panes_tools_stick_at_the_top_of_its_scroller_or_go_with_the_list() -> None:
-    tops = _sticky_tops("_history.css", ".hx-tools")
-    assert tops
-    assert all(top in ("0", "auto") for top in tops), tops
-
-
 def test_nothing_in_the_bar_holds_what_is_fixed_at_the_foot_of_a_phone() -> None:
     nav, search = _text(CSS_DIR / "_nav.css"), _text(CSS_DIR / "_watch_search.css")
     own = [body for heads, body in _rules(nav) if ".nav-glass" in heads]

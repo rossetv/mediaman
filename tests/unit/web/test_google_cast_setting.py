@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from mediaman.app import _TEMPLATE_DIR
 from mediaman.platform.db import set_connection
 from mediaman.web.middleware.security_headers import SecurityHeadersMiddleware
+from mediaman.web.routes.panes.tvs import router as tvs_pane
 from mediaman.web.routes.settings import router
 from tests.helpers.assets import loaded_files
 from tests.helpers.factories import insert_settings
@@ -24,7 +25,7 @@ SCRIPT = "js/watch/cast-sender.js"
 @pytest.fixture
 def app(app_factory, conn):
     templates = with_app_globals(Jinja2Templates(directory=str(_TEMPLATE_DIR)))
-    return app_factory(router, conn=conn, state_extras={"templates": templates})
+    return app_factory(router, tvs_pane, conn=conn, state_extras={"templates": templates})
 
 
 def _csp() -> str:
@@ -44,63 +45,35 @@ def test_what_the_page_saves_opens_the_policy_and_off_closes_it(
     app, authed_client, conn, sent
 ) -> None:
     client = authed_client(app, conn, with_reauth=True)
-    off = client.get("/settings?pane=1").text
+    off = client.get("/api/settings").json().get("google_cast_enabled")
     assert client.put("/api/settings", json={"google_cast_enabled": sent}).json()["ignored"] == []
-    on = client.get("/settings?pane=1").text
-    assert 'id="google_cast_enabled" value="false"' in off
-    assert 'id="google_cast_enabled" value="true"' in on
+    on = client.get("/api/settings").json()["google_cast_enabled"]
+    assert str(off).lower() in ("none", "false")
+    assert str(on).lower() == "true"
     assert "https://www.gstatic.com/cv/js/sender/v1/cast_sender.js" in _csp()
     client.put("/api/settings", json={"google_cast_enabled": False})
     assert "gstatic" not in _csp()
 
 
-def _tvs_section(html: str) -> str:
-    return html.split('id="setg-tvs"', 1)[1].split('class="setg-block"', 1)[0]
+def test_an_admin_is_told_what_the_switch_loads(app, authed_client, conn) -> None:
+    html = authed_client(app, conn).get("/pane/tvs").text
 
-
-def test_an_admin_is_told_what_the_switch_loads_and_no_card_lists_what_each_way_needs(
-    app, authed_client, conn
-) -> None:
-    html = authed_client(app, conn).get("/settings?pane=1").text
-    assert "What each needs" not in html
-    assert 'id="tv-needs"' not in html
-    switch = html.split('aria-label="Allow Chromecast"', 1)[1].split(">", 1)[0]
-    note = switch.split('aria-describedby="', 1)[1].split('"', 1)[0]
-    assert "Loads Google’s cast scripts." in html.split(f'id="{note}"', 1)[1].split("</", 1)[0]
-
-
-def test_the_section_holds_no_older_tv_control_or_words(app, authed_client, conn) -> None:
-    section = _tvs_section(authed_client(app, conn).get("/settings?pane=1").text)
-    for gone in (
-        "older",
-        "tv-needs",
-        "btn-add-tv",
-        'id="tv-add"',
-        "tv_address",
-        "tv-address-hint",
-        "MEDIAMAN_ALLOWED_HOSTS",
-    ):
-        assert gone.lower() not in section.lower()
+    assert "data-tv-cast" in html
+    assert 'id="tv-cast-says">Loads Google’s cast scripts.<' in html
 
 
 def _pair_at(html: str) -> str:
-    return html.split('class="tv-pair-at">', 1)[1].split("<", 1)[0]
-
-
-def test_the_way_to_pair_comes_before_the_tvs(app, authed_client, conn) -> None:
-    section = _tvs_section(authed_client(app, conn).get("/settings?pane=1").text)
-    assert section.index("To pair a TV") < section.index('id="tv-list-wrap"')
-    assert "then pair from Play on" in section
+    return re.search(r"Open (\S+) in its browser\.", html).group(1)
 
 
 def test_with_no_base_url_the_tvs_go_to_where_mediaman_was_opened(app, authed_client, conn) -> None:
-    html = authed_client(app, conn).get("/settings?pane=1").text
+    html = authed_client(app, conn).get("/pane/tvs").text
     assert _pair_at(html) == "testserver/tv"
 
 
 def test_the_tvs_go_to_the_base_url_without_its_name_and_password(app, authed_client, conn) -> None:
     insert_settings(conn, base_url="https://me:secret@watch.example.org/mm/")
-    html = authed_client(app, conn).get("/settings?pane=1").text
+    html = authed_client(app, conn).get("/pane/tvs").text
     assert _pair_at(html) == "watch.example.org/mm/tv"
 
 
@@ -179,20 +152,3 @@ def test_the_page_says_whose_it_is_without_saying_who(conn) -> None:
 )
 def test_no_page_without_a_cast_or_a_person_is_marked(conn, path, stored, username, mark) -> None:
     assert _mark(_page(conn, path, stored, username)) == mark
-
-
-def test_the_chromecast_switch_is_its_words_alone_with_nothing_folded_under_it(
-    app, authed_client, conn
-) -> None:
-    section = _tvs_section(authed_client(app, conn).get("/settings?pane=1").text)
-    assert "<details" not in section
-    assert "lets in" not in section
-
-
-def test_the_pair_rows_tile_is_a_plain_tile_and_not_a_button_to_add(
-    app, authed_client, conn
-) -> None:
-    section = _tvs_section(authed_client(app, conn).get("/settings?pane=1").text)
-    tile = section.split('class="setg-row tv-pair"', 1)[1].split('class="tv-txt"', 1)[0]
-    assert 'class="tv-ico"' in tile
-    assert "i-plus" not in tile

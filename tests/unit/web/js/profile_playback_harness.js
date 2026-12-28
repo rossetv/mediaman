@@ -43,6 +43,8 @@ function page(held, { put = null, fails = false, more = {}, hold = false } = {})
         pick('off', 'Off')],
       ['div', { class: 'yo-fold-in', 'data-sub-fold': '' }, row('account-row-sublang', 'profile/subtitles/language')]],
     ['div', { class: 'you-view', 'data-view': 'profile/subtitles/language' }, ...languages()]]]));
+  // A search field starts empty, as a browser's does.
+  doc.querySelectorAll('[data-lang-q]').forEach((input) => { input.value = ''; });
   const puts = [];
   const replies = [];
   const toasts = [];

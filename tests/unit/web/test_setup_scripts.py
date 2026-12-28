@@ -13,7 +13,7 @@ from mediaman.web.bundles import BUNDLES
 _WEB = Path(mediaman.web.__file__).parent
 _SETUP_PAGE = list(BUNDLES["setup.js"])
 _PANE = re.findall(
-    r"/static/(js/[\w./-]+\.js)", (_WEB / "templates/panes/_settings.html").read_text()
+    r"/static/(js/[\w./-]+\.js)", (_WEB / "templates/panes/_p_setup.html").read_text()
 )
 #: What a part calls of its own and Downloading's, and where each is given.
 _CALLS = (
@@ -27,7 +27,7 @@ def _code(name: str) -> str:
     return re.sub(r"/\*.*?\*/|(?<![:'\"])//[^\n]*", "", text, flags=re.DOTALL)
 
 
-@pytest.mark.parametrize("scripts", [_SETUP_PAGE, _PANE], ids=["setup page", "settings pane"])
+@pytest.mark.parametrize("scripts", [_SETUP_PAGE, _PANE], ids=["setup page", "setup pane"])
 def test_every_part_a_page_loads_finds_what_it_calls(scripts):
     loaded = {name: _code(name) for name in scripts}
     everything = "\n".join(loaded.values())

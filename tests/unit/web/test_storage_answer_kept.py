@@ -15,6 +15,7 @@ import pytest
 
 import mediaman
 from mediaman.web.routes import dashboard
+from mediaman.web.routes.dashboard import _data as dashboard_data
 from mediaman.web.routes.dashboard import _one_read
 from mediaman.web.routes.dashboard._data import Reading
 from tests.helpers.factories import insert_audit_log, insert_media_item, insert_settings
@@ -266,3 +267,17 @@ def test_nothing_but_what_is_shown_can_reach_the_kept_reading():
         "web/routes/dashboard/__init__.py",
         "web/routes/dashboard/_one_read.py",
     }
+
+
+def test_the_storage_figures_are_answered_where_the_note_of_them_cannot_be_written(
+    monkeypatch, conn, secret_key
+):
+    disk = {"total_bytes": 100, "used_bytes": 40, "free_bytes": 60}
+    monkeypatch.setattr(dashboard_data, "get_aggregate_disk_usage", lambda _path: disk)
+    conn.execute("PRAGMA query_only = ON")
+    try:
+        stats = dashboard_data.space_reading(conn, secret_key).stats
+    finally:
+        conn.execute("PRAGMA query_only = OFF")
+
+    assert stats["storage"]["readable"] is True

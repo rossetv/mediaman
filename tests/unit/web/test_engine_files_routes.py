@@ -591,7 +591,7 @@ def test_a_library_that_takes_no_writing_is_told_as_that_by_the_page_and_a_press
     assert api.post(f"/api/engine/roots/{root['id']}/connected").status_code == 200
 
 
-def test_the_page_draws_each_folders_note_from_what_the_server_sends(
+def test_the_page_says_what_each_folder_lacks_from_what_the_server_sends(
     api, conn, tmp_path, monkeypatch
 ):
     monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
@@ -610,14 +610,14 @@ def test_the_page_draws_each_folders_note_from_what_the_server_sends(
     finally:
         shut.chmod(0o755)
 
-    harness = Path(__file__).parent / "js" / "settings_files_lists_harness.js"
+    harness = Path(__file__).parent / "js" / "panel_libraries_page_harness.js"
     drawn = subprocess.run(
         ["node", str(harness), "served", sent], capture_output=True, text=True, timeout=30
     )
 
     assert drawn.returncode == 0, drawn.stderr
     notes = json.loads(drawn.stdout)
-    assert "can’t write to this folder" in notes["1"]
+    assert "can’t write to" in notes["1"]
     assert "isn’t connected" in notes["2"]
     assert notes["3"] == "", json.loads(sent)["roots"]
 

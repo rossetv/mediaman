@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 _WEB = Path(__file__).resolve().parents[3] / "src/mediaman/web"
@@ -18,22 +17,7 @@ def test_the_scripts_of_all_titles_never_reload():
 _CSS = _WEB / "static/css"
 
 
-def _blocks(name: str, selector: str) -> list[str]:
-    """Every declaration block whose selector list contains `selector`."""
-    css = re.sub(r"/\*.*?\*/", "", (_CSS / name).read_text(encoding="utf-8"), flags=re.S)
-    return [
-        m.group(2)
-        for m in re.finditer(r"([^{}]+)\{([^{}]*)\}", css)
-        if selector in [part.strip() for part in m.group(1).split(",")]
-    ]
-
-
-class TestRuleLineAndToastPlacement:
-    def test_the_rule_line_takes_the_room_that_is_left_so_it_cannot_move_the_settings_button(self):
-        rule = " ".join(_blocks("_watch_space.css", ".space__rule"))
-        assert "flex: 1" in rule and "min-width: 0" in rule
-        assert "flex: none" in " ".join(_blocks("_watch_space.css", ".space__settings"))
-
+class TestToastPlacement:
     def test_desktop_toasts_sit_at_the_bottom_clear_of_page_header_controls(self):
         css = (_CSS / "_ui_feedback.css").read_text(encoding="utf-8")
         desktop = css[css.index("@media (min-width: 700px)") :]

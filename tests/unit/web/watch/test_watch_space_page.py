@@ -17,8 +17,8 @@ from mediaman.platform.db import set_connection
 from tests.helpers.assets import loaded_files
 from tests.helpers.factories import insert_media_item, insert_scheduled_action, insert_settings
 
-_CSS = Path(__file__).resolve().parents[4] / "src/mediaman/web/static/css/_watch_space.css"
-_METER = _CSS.with_name("_watch_meter.css")
+_STATIC = Path(__file__).resolve().parents[4] / "src/mediaman/web/static"
+_METER = _STATIC / "css/_watch_meter.css"
 _OF_IT = ("space-meter", "data-space-open")
 _ITS_FILES = {"js/watch/meter.js", "css/_watch_meter.css"}
 
@@ -55,7 +55,6 @@ def test_an_admin_s_page_has_the_one_meter_and_no_panel_of_its_own(app, authed_c
 
     assert all(part in html for part in _OF_IT)
     assert set(loaded_files(html)) >= _ITS_FILES
-    assert {"js/watch/space.js", "css/_watch_space.css"}.isdisjoint(loaded_files(html))
     assert len(re.findall(r'<button[^>]*class="space-meter[^"]*"', html)) == 1
     assert 'id="space"' not in html
 
@@ -106,7 +105,7 @@ def test_a_viewer_s_re_download_of_what_was_not_evicted_is_refused_in_words(
     assert "admin" in resp.json()["message"]
 
 
-def _rules(selector: str, sheet: Path = _CSS) -> str:
+def _rules(selector: str, sheet: Path) -> str:
     css = re.sub(r"/\*.*?\*/", "", sheet.read_text(encoding="utf-8"), flags=re.S)
     return " ".join(re.findall(rf"(?:^|[}}{{])\s*{re.escape(selector)} \{{([^}}]*)\}}", css))
 
@@ -138,15 +137,6 @@ def test_the_meter_gives_up_its_bar_before_its_figure_and_never_the_word_beside_
     }
 
 
-def test_a_figure_too_long_for_a_phone_wraps():
-    assert "flex-wrap: wrap" in _rules(".space-fig__n")
-
-
-def test_a_listed_title_s_tap_area_is_its_whole_text_on_a_phone():
-    assert "inset: -6px 0" in _rules("a.space-item__title::after")
-    assert "position: relative" in _rules(".space-item__text:has(> a)")
-
-
 def test_on_the_narrowest_phone_the_bar_narrows_before_the_words_do_and_never_to_nothing():
     (rest,) = re.findall(
         r"@media \(max-width: 339\.98px\) \{((?:[^{}]*\{[^{}]*\})*)\s*\}",
@@ -164,13 +154,13 @@ def test_on_the_narrowest_phone_the_bar_narrows_before_the_words_do_and_never_to
 
 
 def test_every_reason_the_server_gives_for_not_reclaimable_has_words_in_the_panel():
-    js = (_CSS.parents[1] / "js/watch/space.js").read_text(encoding="utf-8")
+    js = (_STATIC / "js/panel/disk_lists.js").read_text(encoding="utf-8")
     words = re.search(r"var WHY = \{(.*?)\};", js, flags=re.S).group(1)
 
     assert "hardlinked: 'Hardlinked: removing it frees no space'" in words
     # What a line says of a title: its status, and the reason where it has one.
     given = re.findall(r'(?:return|state, reason =) "(\w+)", (?:"(\w+)"|None)', getsource(line))
     codes = {reason or status for status, reason in given} | set(get_args(copies.Reason))
-    # The row's tag says these; "playing" has its words beside the table.
-    codes -= {"kept", "reclaimable", "arrived_today", "playing"}
+    # A line says these in words of its own, not as a reason something cannot go.
+    codes -= {"kept", "reclaimable", "arrived_today"}
     assert codes - set(re.findall(r"(\w+): '", words)) == set()

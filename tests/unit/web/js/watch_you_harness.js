@@ -43,7 +43,7 @@ const FRAGMENTS = {
     view('profile/subtitles/language', 'Subtitle language', [['button', { id: 'lang' }]])], PASSWORD_CSS),
   '/pane/activity': pane('activity', '/static/js/reauth.js?v=1 /static/js/history.js?v=1', [view('history', 'Activity', [])]),
   '/pane/tiles': pane('tiles', '', [view('settings', 'Settings', [['a', { id: 'tile-connections', 'data-tile': 'connections', href: '/?you=settings/connections' }]])]),
-  '/pane/connections': pane('connections', '/static/js/settings.js?v=1', [view('settings/connections', 'Connections', [['button', { id: 'field' }]])], PASSWORD_CSS),
+  '/pane/connections': pane('connections', '/static/js/panel/connections.js?v=1', [view('settings/connections', 'Connections', [['button', { id: 'field' }]])], PASSWORD_CSS),
   '/pane/ai': pane('ai', '', [view('settings/ai', 'AI', [['div', { class: 'stx__body', id: 'ai-body' }]])]),
   '/pane/libraries': pane('libraries', '', [view('settings/libraries', 'Libraries', []), view('settings/libraries/*', 'One library', [])]),
   '/pane/disk': pane('disk', '', ['storage', 'storage/reclaimable', 'storage/evicted'].map((n) => view(n, { storage: 'Disk space', 'storage/reclaimable': 'Next to go', 'storage/evicted': 'Evicted' }[n], []))),
@@ -726,7 +726,7 @@ const scenarios = {
     };
     let asked = 0;
     return {
-      script: await run({ fails: { '/static/js/settings.js?v=1': 1 } }),
+      script: await run({ fails: { '/static/js/panel/connections.js?v=1': 1 } }),
       fragment: await run({ server: (page) => (page === '/pane/connections' && !asked++ ? { status: 500 } : null) }),
     };
   },

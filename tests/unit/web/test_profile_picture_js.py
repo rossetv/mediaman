@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from functools import partial
 from pathlib import Path
 
@@ -209,13 +208,6 @@ def test_a_reason_comes_and_goes_by_the_height_and_is_brought_into_view() -> Non
         "runs": [["417px", "491px"], ["491px", "417px"]],
         "shown": [["pic-err", "nearest"]],
     }
-
-
-def test_what_is_brought_into_view_stops_above_the_foot_that_stays() -> None:
-    css = (HARNESS.parents[4] / "src/mediaman/web/static/css/_profile_picture.css").read_text()
-    room = re.search(r"#pic-dialog \{[^}]*scroll-padding-bottom: (\d+)px", css)
-    # the foot: a button of 48px and its padding of 14px above and below
-    assert room and int(room[1]) >= 48 + 28
 
 
 def test_the_height_goes_to_where_a_wrapped_remove_button_takes_it() -> None:

@@ -135,7 +135,7 @@ def _press_after_hover(sheet: str) -> list[str]:
 def test_a_press_lights_on_a_desktop_too_as_it_comes_after_the_hover_rule() -> None:
     for sheet, pressed in (
         ("_you.css", (".you__back", ".you__close")),
-        ("_profile.css", (".yo-row", ".yo-tile")),
+        ("_panel_kept.css", (".yo-row", ".yo-mini")),
     ):
         lit = [
             s
@@ -146,7 +146,7 @@ def test_a_press_lights_on_a_desktop_too_as_it_comes_after_the_hover_rule() -> N
         ]
         for name in pressed:
             assert any(s.endswith(name + ":active") for s in lit), name
-    assert _press_after_hover("_profile.css") == []
+    assert [s for s in _press_after_hover("_panel_kept.css") if ".yo-" in s] == []
     assert _press_after_hover("_you.css") == []
 
 

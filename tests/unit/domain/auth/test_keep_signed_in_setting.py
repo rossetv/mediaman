@@ -7,7 +7,6 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-import jinja2
 import pytest
 from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
@@ -25,6 +24,7 @@ from mediaman.domain.auth.session_store._writes import _cleanup_expired_with_com
 from mediaman.platform.db import init_db
 from mediaman.web.routes.auth import _limiter
 from mediaman.web.routes.auth import router as auth_router
+from tests.helpers.factories import insert_settings
 from tests.helpers.opened_dbs import close_opened_dbs  # noqa: F401
 
 _SAFARI = (
@@ -250,9 +250,10 @@ def test_changing_the_setting_asks_for_the_password_again(app_factory, authed_cl
 
 
 @pytest.mark.parametrize("keep", ["anywhere", "same_network", "off"])
-def test_the_settings_page_shows_the_choice_stored(keep):
-    env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(_TEMPLATES)))
-    html = env.get_template("settings/_sec_users.html").render(settings={"keep_signed_in": keep})
-    picked = html.split('id="keep_signed_in"')[1].split("</select>")[0]
-    assert f'value="{keep}" selected' in picked
-    assert picked.count("selected") == 1
+def test_the_panel_is_told_the_choice_stored(app_factory, authed_client, conn, keep):
+    from mediaman.web.routes.settings import router
+
+    insert_settings(conn, keep_signed_in=keep)
+    client = authed_client(app_factory(router, conn=conn), conn)
+
+    assert client.get("/api/settings").json()["keep_signed_in"] == keep

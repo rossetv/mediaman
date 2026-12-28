@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from tests.unit.web._css import contrast, rgb, rules, style, token
+from tests.unit.web._css import contrast, px, rgb, rules, style, token
 
 WHITE = (255.0, 255.0, 255.0)
 
@@ -51,9 +51,19 @@ def test_each_pane_view_ends_with_room_under_its_last_card_and_the_home_indicato
     padding = style(".you-view", "_you.css")["padding"]
     room = re.search(r"calc\((\d+)px \+ env\(safe-area-inset-bottom, 0px\)\)$", padding)
     assert room and int(room[1]) >= 24, padding
-    # The hub keeps it: Profile takes none of it back.
-    views = [
-        d for _, sels, d in rules("_profile.css") if any(s.startswith(".you-view") for s in sels)
+    # A page with a body of its own scrolls in it: the room is at that body's end.
+    body = "#you .stx__body:not(.bd)"
+    wide = style(body, "_panel_parts.css")["padding"].removesuffix(" !important")
+    assert px(wide.split()[-1]) >= 24, wide
+    phone = "(max-width: 699.98px)"
+    narrow = style(body, "_panel_parts.css", phone)["padding"]
+    assert re.search(r"calc\((?:[3-9]\d|\d{3})px \+ var\(--foot\)\)", narrow), narrow
+    foot = style("html.has-you", "_panel_parts.css", phone)["--foot"]
+    assert foot == "env(safe-area-inset-bottom, 0px)"
+    # Profile takes none of it back.
+    assert not [
+        sels
+        for _, sels, decls in rules("_panel_profile.css")
+        if any(s.endswith((".you-view", ".stx__body")) for s in sels)
+        and any(k.startswith("padding") for k in decls)
     ]
-    assert views
-    assert not [d for d in views if any(k.startswith("padding") for k in d)]

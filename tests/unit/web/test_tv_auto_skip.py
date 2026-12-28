@@ -12,7 +12,7 @@ from mediaman.app import _TEMPLATE_DIR
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.repository import track_choices
 from mediaman.web.repository.track_choices import Defaults, set_skips_on_tv
-from mediaman.web.routes.account import router as account_router
+from mediaman.web.routes.panes.profile import router as profile_pane
 from mediaman.web.routes.watch import tracks_api
 from tests.unit.web.test_tv import (  # noqa: F401 - the fixtures of a TV against a fake Plex
     _play,
@@ -66,11 +66,11 @@ def test_profile_shows_the_switch_as_set_to_admins_and_viewers(
     app_factory, authed_client, viewer_client, conn, role
 ):
     templates = Jinja2Templates(directory=str(_TEMPLATE_DIR))
-    pane = app_factory(account_router, conn=conn, state_extras={"templates": templates})
+    pane = app_factory(profile_pane, conn=conn, state_extras={"templates": templates})
     client = (authed_client if role == "admin" else viewer_client)(pane, conn, username="rosa")
 
     def switch() -> str:
-        html = client.get("/account?pane=1").text
+        html = client.get("/pane/profile").text
         found = re.search(r'<button[^>]*id="account-skip"[^>]*>', html)
         assert found, "no switch"
         return found.group(0)

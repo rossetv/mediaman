@@ -78,7 +78,7 @@ function open(tab, opts = {}) {
   ['core/dom.js', 'watch/core.js', 'watch/address.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
   const address = ctx.MMWatch.address;
   const keep = (keys) => (h) => { const q = keys.map((k) => h.params.get(k)).filter(Boolean).join(' '); return q || null; };
-  const names = { title: () => 'Heat', storage: (v) => (v === 'reclaimable' ? 'Reclaimable' : 'Storage'), grid: () => null };
+  const names = { title: () => 'Heat', shelf: (v) => (v === 'reclaimable' ? 'Reclaimable' : 'Shelf'), grid: () => null };
   const add = (name, depth, params, hash, read) => address.layer({ name, depth, params, hash, read, heading: names[name],
     open: (v, how) => { log.push('open ' + name + ' ' + v + ' ' + how); if (opts.fails === name) throw new Error('bad'); if (opts.onOpen) opts.onOpen(name, v, api); return opts.placed === name ? (scroll(opts.placeAt || 0), true) : undefined; },
     close: (how) => { log.push('close ' + name + ' ' + how); if (opts.fails === name) throw new Error('bad'); return opts.placed === name ? (scroll(opts.placeAt || 0), true) : undefined; } });
@@ -86,7 +86,7 @@ function open(tab, opts = {}) {
   // Declared out of order on purpose: the depth decides.
   add('trailer', 60, [], false, (h) => (h.entry === 'trailer' && title(h) ? 'on' : null));
   add('title', 50, [], true, title);
-  add('storage', 40, [], true, (h) => { const m = /^storage(?:-(reclaimable|evicted))?$/.exec(h.hash); return m ? m[1] || 'storage' : null; });
+  add('shelf', 40, [], true, (h) => { const m = /^shelf(?:-(reclaimable|evicted))?$/.exec(h.hash); return m ? m[1] || 'shelf' : null; });
   add('search', 30, ['q'], false, (h) => (h.params.get('view') === 'list' ? null : h.params.get('q') || null));
   add('explore', 20, ['genre', 'person', 'type', 'decade'], false, keep(['genre', 'person', 'type', 'decade']));
   add('grid', 10, ['all', 'sort'], false, (h) => (['movies', 'tv'].includes(h.params.get('all')) ? keep(['all', 'sort'])(h) : null));
@@ -171,7 +171,7 @@ const scenarios = {
     title(p, 'movie-1'); seen.push(p.doc.title);
     await p.step(-1); seen.push(p.doc.title);
     await p.step(-1); seen.push(p.doc.title);
-    p.address.push('storage', p.address.url({}, 'storage-reclaimable')); seen.push(p.doc.title);
+    p.address.push('shelf', p.address.url({}, 'shelf-reclaimable')); seen.push(p.doc.title);
     await p.step(-1); seen.push(p.doc.title);
     return { seen };
   },
@@ -509,7 +509,7 @@ const scenarios = {
     return [
       follow('/watch?genre=action&decade=1990s#title=movie-7', old, 'click'),
       follow('/watch?q=a%26b', old, 'auxclick'),
-      follow('/watch?all=movies#storage', '/watch/play/7', 'contextmenu'),
+      follow('/watch?all=movies#shelf', '/watch/play/7', 'contextmenu'),
       follow('/watch?all=movies', '/watch/movie/7', 'click'),
     ];
   },
@@ -775,11 +775,11 @@ const scenarios = {
     const p = open(makeTab('/watch'));
     grid(p, 'movies');
     // The browser's own entry for a link in the page, with no state.
-    p.tab.entries = p.tab.entries.slice(0, p.tab.index + 1).concat({ url: '/watch?all=movies#storage-evicted', state: null });
+    p.tab.entries = p.tab.entries.slice(0, p.tab.index + 1).concat({ url: '/watch?all=movies#shelf-evicted', state: null });
     p.took();
     await p.step(1);
     const opened = p.took();
-    p.address.close('storage');
+    p.address.close('shelf');
     const closed = [p.at(), ...p.took()];
     return { opened, closed };
   },
@@ -813,8 +813,8 @@ const scenarios = {
     const start = (url) => { const p = open(makeTab(url)); return [p.at(), ...p.took()]; };
     const p = open(makeTab('/watch?row=recommended&q=a b#title=movie-1'));
     return {
-      links: ['/watch', '/watch?q=amber', '/watch?view=list&sort=size_desc&q=amber', '/watch#title=movie-1', '/watch?all=nothing', '/watch#storage-reclaimable'].map(start),
-      url: [p.address.url({ row: null }), p.address.url({ q: null }, ''), p.address.url({}, 'storage')],
+      links: ['/watch', '/watch?q=amber', '/watch?view=list&sort=size_desc&q=amber', '/watch#title=movie-1', '/watch?all=nothing', '/watch#shelf-reclaimable'].map(start),
+      url: [p.address.url({ row: null }), p.address.url({ q: null }, ''), p.address.url({}, 'shelf')],
     };
   },
 
@@ -959,7 +959,7 @@ const scenarios = {
     grid(p, 'movies');
     card.focus();
     title(p, 'movie-1');
-    p.tab.entries = p.tab.entries.slice(0, p.tab.index + 1).concat({ url: '/watch?all=movies#storage-evicted', state: null });
+    p.tab.entries = p.tab.entries.slice(0, p.tab.index + 1).concat({ url: '/watch?all=movies#shelf-evicted', state: null });
     await p.step(1);
     p.address.push('explore', '/watch?genre=action');
     p.doc.activeElement = p.doc.body;
@@ -1054,10 +1054,10 @@ const scenarios = {
   },
 
   async playFromPath() {
-    const p = open(makeTab('/show/severance-9#storage'));
+    const p = open(makeTab('/show/severance-9#shelf'));
     const a = p.doc.body.appendChild(build(p.doc, ['a', { href: '/watch/play/7' }]));
     p.doc.listeners.click.forEach((fn) => fn({ target: a }));
-    const grid = open(makeTab('/all/movies#storage-evicted'));
+    const grid = open(makeTab('/all/movies#shelf-evicted'));
     const b = grid.doc.body.appendChild(build(grid.doc, ['a', { href: '/watch/play/7' }]));
     grid.doc.listeners.click.forEach((fn) => fn({ target: b }));
     return [a.getAttribute('href'), b.getAttribute('href')];

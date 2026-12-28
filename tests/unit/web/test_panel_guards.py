@@ -1,9 +1,5 @@
 """What holds for the scripts of the panel as a whole: nothing waits for a save bar, every setting
-has a page that saves it, and only the shell moves through the browser's history.
-
-A case marked as expected to fail belongs to a page that is not there yet; run it for real with
-``--runxfail -k <file>``.
-"""
+has a page that saves it, and only the shell moves through the browser's history."""
 
 from __future__ import annotations
 
@@ -15,48 +11,6 @@ import pytest
 from mediaman.web.routes.settings.secrets import ALL_KEYS
 
 JS = Path(__file__).resolve().parents[3] / "src/mediaman/web/static/js"
-
-#: The old Settings page, which keeps its save bar until it goes.
-FROZEN = {
-    "settings.js",
-    "settings/ai.js",
-    "settings/ai_options.js",
-    "settings/disk_thresholds.js",
-    "settings/disks.js",
-    "settings/downloading/connect.js",
-    "settings/downloading/core.js",
-    "settings/downloading/fix.js",
-    "settings/downloading/home.js",
-    "settings/downloading/indexer.js",
-    "settings/downloading/library.js",
-    "settings/downloading/nzbget.js",
-    "settings/downloading/order.js",
-    "settings/downloading/summary.js",
-    "settings/downloading/words.js",
-    "settings/files/core.js",
-    "settings/files/effect.js",
-    "settings/files/folders.js",
-    "settings/files/home.js",
-    "settings/files/meter.js",
-    "settings/files/not_taken.js",
-    "settings/files/paths.js",
-    "settings/files/rules.js",
-    "settings/files/titles.js",
-    "settings/general.js",
-    "settings/integrations.js",
-    "settings/newsletter.js",
-    "settings/overview.js",
-    "settings/providers.js",
-    "settings/rows.js",
-    "settings/savebar.js",
-    "settings/sections.js",
-    "settings/toggles.js",
-    "settings/tvs.js",
-    "settings/users.js",
-    "settings/views.js",
-    "setup/overview.js",
-    "watch/space.js",
-}
 
 #: The script expected to name each setting it saves.
 SAVED_BY = {
@@ -130,9 +84,6 @@ SAVED_BY = {
 #: Settings no page of the panel saves, each with why.
 NOT_IN_THE_PANEL: dict[str, str] = {}
 
-#: Scripts that still move through the history themselves.
-OWN_HISTORY = {"downloads/panel.js", "downloads/chip.js"}
-
 HISTORY = re.compile(
     r"(?:(?<![\w.])|window\.)history\s*\.\s*(?:pushState|replaceState|back|go)\b|popstate"
 )
@@ -143,13 +94,12 @@ def _code(path: Path) -> str:
     return re.sub(r"/\*.*?\*/|(?<![:'\"\\])//[^\n]*", "", path.read_text("utf-8"), flags=re.S)
 
 
-SCRIPTS = sorted(
-    name for p in JS.rglob("*.js") if (name := p.relative_to(JS).as_posix()) not in FROZEN
-)
+SCRIPTS = sorted(p.relative_to(JS).as_posix() for p in JS.rglob("*.js"))
 MOVES_BY_THE_SHELL = [
     name
     for name in SCRIPTS
-    if name.startswith(("panel/", "downloads/", "profile-")) or name in ("history.js", "account.js")
+    if name.startswith(("panel/", "settings/", "downloads/", "profile-"))
+    or name in ("history.js", "account.js")
 ]
 
 
@@ -179,24 +129,12 @@ def test_every_setting_is_given_to_a_page_or_left_out_for_a_reason() -> None:
 
 @pytest.mark.parametrize(
     "key",
-    [
-        pytest.param(key, id=f"{script}-{key}", marks=pytest.mark.xfail(reason="no page yet"))
-        for script, keys in SAVED_BY.items()
-        for key in keys
-    ],
+    [pytest.param(key, id=f"{script}-{key}") for script, keys in SAVED_BY.items() for key in keys],
 )
 def test_a_setting_is_named_by_the_page_that_saves_it(key: str) -> None:
     assert key in _named()
 
 
-@pytest.mark.parametrize(
-    "script",
-    [
-        pytest.param(name, marks=pytest.mark.xfail(reason="moves by itself still"))
-        if name in OWN_HISTORY
-        else name
-        for name in MOVES_BY_THE_SHELL
-    ],
-)
+@pytest.mark.parametrize("script", MOVES_BY_THE_SHELL)
 def test_only_the_shell_moves_through_the_history(script: str) -> None:
     assert HISTORY.findall(_code(JS / script)) == []

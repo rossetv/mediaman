@@ -84,7 +84,7 @@ def test_always_folds_out_its_language_in_the_one_heard_and_off_folds_it_away() 
 def test_the_watching_group_sits_between_connected_and_ai_for_every_role() -> None:
     env = jinja2.Environment(loader=jinja2.FileSystemLoader(WEB / "templates"), autoescape=True)
     for role in ("admin", "viewer"):
-        html = env.get_template("panes/_profile.html").render(
+        html = env.get_template("panes/_p_profile.html").render(
             role=role,
             username="amy",
             email=None,

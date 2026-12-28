@@ -24,18 +24,14 @@ TV = [
     f"{E2E}test_tv_pointer.py",
 ]
 SETUP = f"{E2E}test_setup.py"
-SETTINGS = [
-    SETUP,
-    f"{E2E}watch/test_downloading_order.py",
-    f"{E2E}watch/test_downloading_views.py",
-    f"{E2E}watch/test_downloading_ways.py",
-    f"{E2E}watch/test_settings_ai.py",
-    f"{E2E}watch/test_settings_homes.py",
-    f"{E2E}watch/test_settings_secrets.py",
-    f"{E2E}watch/test_settings_users.py",
-    f"{E2E}watch/test_storage_panel.py",
-    f"{E2E}watch/test_title_quality.py",
+PANEL = [
+    f"{E2E}watch/test_panel_disk.py",
+    f"{E2E}watch/test_panel_everywhere.py",
+    f"{E2E}watch/test_panel_moves.py",
+    f"{E2E}watch/test_panel_people.py",
+    f"{E2E}watch/test_panel_settings.py",
 ]
+SETTINGS = [SETUP, *PANEL, f"{E2E}watch/test_title_quality.py"]
 SIGN_IN = [SETUP, f"{E2E}watch/test_sign_in.py", f"{E2E}watch/test_smoke.py"]
 
 
@@ -81,8 +77,8 @@ def test_two_areas_run_both_and_nothing_else():
         (f"{W}static/js/watch/search.js", [f"{E2E}watch/test_broken_pictures.py", f"{E2E}watch/test_search.py"]),
         (f"{W}routes/search/detail.py", [f"{E2E}watch/test_broken_pictures.py", f"{E2E}watch/test_search.py"]),
         (f"{W}static/css/_watch_asked.css", [f"{E2E}watch/test_asked_cards.py", f"{E2E}watch/test_asked_row.py"]),
-        (f"{W}static/js/watch/you.js", [f"{E2E}watch/test_broken_pictures.py", f"{E2E}watch/test_title_quality.py", f"{E2E}watch/test_top_bar_panels.py", f"{E2E}watch/test_you_email.py", f"{E2E}watch/test_you_focus.py", f"{E2E}watch/test_you_open.py"]),
-        (f"{W}static/js/account.js", [f"{E2E}watch/test_broken_pictures.py", f"{E2E}watch/test_title_quality.py", f"{E2E}watch/test_top_bar_panels.py", f"{E2E}watch/test_you_email.py", f"{E2E}watch/test_you_focus.py", f"{E2E}watch/test_you_open.py"]),
+        (f"{W}static/js/watch/you.js", [f"{E2E}watch/test_broken_pictures.py", *PANEL, f"{E2E}watch/test_title_quality.py", f"{E2E}watch/test_top_bar_panels.py", f"{E2E}watch/test_you_email.py", f"{E2E}watch/test_you_focus.py", f"{E2E}watch/test_you_open.py"]),
+        (f"{W}static/js/account.js", [f"{E2E}watch/test_broken_pictures.py", *PANEL, f"{E2E}watch/test_title_quality.py", f"{E2E}watch/test_top_bar_panels.py", f"{E2E}watch/test_you_email.py", f"{E2E}watch/test_you_focus.py", f"{E2E}watch/test_you_open.py"]),
         (f"{W}static/js/watch/detail.js", [f"{E2E}watch/test_broken_pictures.py", f"{E2E}watch/test_title_close_focus.py", f"{E2E}watch/test_title_deep_link.py", f"{E2E}watch/test_title_downloads_link.py", f"{E2E}watch/test_title_episode_rows.py", f"{E2E}watch/test_title_facts_room.py", f"{E2E}watch/test_title_presses.py", f"{E2E}watch/test_title_quality.py", f"{E2E}watch/test_title_season_bar_narrow.py", f"{E2E}watch/test_title_season_change.py"]),
     ],
 )  # fmt: skip
@@ -134,8 +130,10 @@ def test_a_file_watch_features_share_runs_every_watch_test():
     [
         (f"{AUTH}tv_viewer.py", sorted([*TV, *SIGN_IN])),
         (f"{W}models/settings.py", SETTINGS),
-        (f"{W}static/js/settings/downloading/nzbget.js", SETTINGS),
-        (f"{W}templates/settings/_sec_downloading.html", SETTINGS),
+        (f"{W}static/js/panel/downloading/nzbget.js", SETTINGS),
+        (f"{W}templates/panes/_p_downloads.html", SETTINGS),
+        (f"{W}templates/settings/_logos.html", SETTINGS),
+        (f"{W}routes/panes/disk.py", SETTINGS),
         (f"{W}routes/settings/engine_downloading.py", SETTINGS),
         ("src/mediaman/domain/tv/codes.py", TV),
         ("src/mediaman/domain/setup/code.py", [SETUP]),
@@ -161,7 +159,6 @@ def test_a_tv_cast_change_runs_no_browser_test(changed):
     [
         f"{W}templates/base.html",
         f"{W}static/css/_tokens.css",
-        f"{W}static/js/settings/savebar.js",
         f"{AUTH}middleware.py",
         f"{AUTH}reauth.py",
         f"{AUTH}cli.py",
@@ -262,3 +259,8 @@ def test_the_output_says_none_and_all():
     assert select_e2e.outputs([f"{W}templates/base.html"]) == (
         f"tests=all\nshards={list(range(1, 21))}\n"
     )
+
+
+def test_no_row_names_browser_tests_that_are_not_there():
+    named = {test for _, tests in select_e2e.AREAS if tests != select_e2e.ALL for test in tests}
+    assert [test for test in sorted(named) if not list(select_e2e.ROOT.glob(test))] == []

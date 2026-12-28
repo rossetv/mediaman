@@ -4,12 +4,10 @@ from __future__ import annotations
 
 from html.parser import HTMLParser
 
-import pytest
 from fastapi.templating import Jinja2Templates
 
 from mediaman.app import _TEMPLATE_DIR
-from mediaman.web.routes.account import router as account_router
-from mediaman.web.routes.settings import router as settings_router
+from mediaman.web.routes.panes.profile import router as profile_pane
 from tests.helpers.templates import with_app_globals
 
 
@@ -36,22 +34,15 @@ class _Form(HTMLParser):
             self._in = False
 
 
-@pytest.mark.parametrize(
-    ("router", "path", "form", "fields"),
-    [
-        (account_router, "/account?pane=1", "account-password-form", 2),
-        (settings_router, "/settings?pane=1", "add-user-form", 2),
-    ],
-)
 def test_each_field_that_can_be_refused_has_the_place_its_reason_is_said_in(
-    app_factory, authed_client, conn, router, path, form, fields
+    app_factory, authed_client, conn
 ):
     templates = with_app_globals(Jinja2Templates(directory=str(_TEMPLATE_DIR)))
-    app = app_factory(router, conn=conn, state_extras={"templates": templates})
-    found = _Form(form)
-    found.feed(authed_client(app, conn).get(path).text)
+    app = app_factory(profile_pane, conn=conn, state_extras={"templates": templates})
+    found = _Form("account-password-form")
+    found.feed(authed_client(app, conn).get("/pane/profile").text)
 
-    assert len(found.fields) == fields
+    assert len(found.fields) == 2
     for field, described_by in found.fields.items():
         assert f"{field}-why" in described_by.split()
         assert f"{field}-why" in found.statuses

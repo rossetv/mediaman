@@ -36,7 +36,7 @@
 #you .dk-list .dk-skel--line { flex: 1; max-width: 220px; height: 12px; }
 
 @media (hover: hover) {
-  #you .dk-del:hover { background: rgb(255 69 58 / .22); color: var(--red-text); }
+  #you .dk-del:hover { background: var(--rgba-danger-bg-hover); color: var(--red-text); }
   #you .dk-what[href]:hover .gl-row__t { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgb(255 255 255 / .35); }
 }
 

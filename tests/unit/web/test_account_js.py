@@ -146,7 +146,7 @@ def test_the_form_says_how_many_devices_and_tvs_a_new_password_signs_out() -> No
 
 
 def test_the_words_that_stay_are_apart_from_what_fades_beside_them() -> None:
-    css = (WEB / "static" / "css" / "_profile.css").read_text()
+    css = (WEB / "static" / "css" / "_panel_kept.css").read_text()
     assert "#account-password-sub.is-new > span:not(.is-fresh) { animation: fade-in" in css
     assert "#account-password-sub.is-new {" not in css
     for out in _run("passwordDone"):
@@ -312,22 +312,16 @@ def test_each_new_word_on_a_new_password_is_brought_into_view_by_the_shortest_wa
 
 
 def test_a_status_brought_into_view_brings_the_button_beside_it() -> None:
-    css = (HARNESS.parents[4] / "src/mediaman/web/static/css/_profile.css").read_text()
+    css = (HARNESS.parents[4] / "src/mediaman/web/static/css/_panel_kept.css").read_text()
     margin = re.search(r"\.me-msg \{[^}]*scroll-margin-bottom: (\d+)px", css)
     # a 44px button centred on one 18px line reaches 13px below it
     assert margin and int(margin.group(1)) >= 13
 
 
 def test_an_empty_status_takes_no_room_and_can_still_be_announced() -> None:
-    css = (HARNESS.parents[4] / "src/mediaman/web/static/css/_profile.css").read_text()
+    css = (HARNESS.parents[4] / "src/mediaman/web/static/css/_panel_kept.css").read_text()
     assert re.search(r"\.me-msg:empty \{ position: absolute; \}", css)
     assert not re.search(r"\.me-msg:empty[^}]*(display|visibility)", css)
-
-
-def test_the_foot_of_a_view_stays_at_the_bottom_over_what_scrolls() -> None:
-    css = (HARNESS.parents[4] / "src/mediaman/web/static/css/_profile.css").read_text()
-    rule = re.search(r"\.yo-foot \{([^}]*)\}", css)
-    assert rule and "position: sticky" in rule[1] and "bottom:" in rule[1]
 
 
 def test_a_late_answer_is_brought_into_view_only_for_a_reader_still_at_its_status() -> None:
@@ -556,15 +550,6 @@ def test_a_persons_tvs_are_listed_as_text_and_with_none_there_is_no_section() ->
     assert "Last seen 15\u00a0May. " in long_ago[1] or "Last seen 16\u00a0May. " in long_ago[1]
 
 
-def test_an_admin_sees_the_tvs_of_others_and_unpairs_one_only_after_a_yes() -> None:
-    out = _run("tvsOfAll")
-    # not their own again
-    assert len(out["rows"]) == 1
-    assert "Theirs" in out["rows"][0] and "Paired by bob 12\u00a0Mar." in out["rows"][0]
-    assert out["asked"][0]["title"] == "Unpair Theirs?"
-    assert out["left"] == 1
-
-
 def test_a_tv_is_renamed_in_its_row_and_a_failure_keeps_what_was_typed() -> None:
     out = _run("tvRename")
     assert out["drawn"][1:] == ["Cancel", "Save"]
@@ -651,51 +636,6 @@ def test_no_save_or_refusal_in_the_pane_scrolls_the_window() -> None:
     assert out["revealed"] > 0
 
 
-def test_the_settings_tile_says_how_settings_last_found_the_services_set_up() -> None:
-    out = _run("tiles")
-    # a rate-limited check is neither working nor down
-    assert out["down"]["settings"] == ["2 services are not answering", True]
-    # a service shown twice is counted once
-    assert out["oneDown"]["settings"] == ["1 service is not answering", True]
-    assert out["fine"]["settings"] == ["Everything is connected", False]
-    assert out["none"]["settings"] == ["No services are set up yet", False]
-    assert out["own"][0]["settings"] is None
-
-
-def test_the_settings_tile_counts_a_refused_key_apart_from_a_service_not_answering() -> None:
-    out = _run("tiles")
-    text, bad = out["refused"]["settings"]
-    assert bad is True
-    assert "1 not answering" in text
-    assert "2 keys refused" in text
-    text, bad = out["oneRefused"]["settings"]
-    assert bad is True
-    assert "not answering" not in text
-    assert "refused" in text
-
-
-def test_the_settings_tile_never_says_all_is_connected_while_setup_lacks_something() -> None:
-    text, _bad = _run("tiles")["lacking"]["settings"]
-    assert "Everything" not in text
-
-
-def test_a_service_not_known_to_answer_never_reads_as_everything_connected() -> None:
-    out = _run("tiles")
-    neutral = ["Libraries and more", False]
-    # Settings never opened, a check rate limited, a check still on its way
-    assert out["play"][0]["settings"] == neutral
-    assert out["limited"]["settings"] == neutral
-    assert out["testing"]["settings"] == neutral
-
-
-def test_opening_the_hub_checks_no_service_and_asks_setup_again_each_time() -> None:
-    out = _run("tiles")
-    for case in ("play", "down", "fine", "none", "own"):
-        asked = (out[case][0] if case in ("play", "own") else out[case])["asked"]
-        assert not [u for u in asked if u.startswith("/api/settings")], (case, asked)
-    assert out["play"][0]["again"] is True
-
-
 def test_save_waits_for_the_rules_and_a_press_before_says_what_is_missing() -> None:
     out = _run("passwordHold")
     assert out["empty"] is True
@@ -725,7 +665,6 @@ def test_connected_apps_are_listed_and_revoked_one_by_one_down_to_the_connect_ro
     out = _run("connections")
     first, second, connect = out["first"]
     assert connect == "Connect another Claude"
-    assert out["noted"] is True
     assert (
         first.startswith("Claude on iPhone")
         and "Connected 12\u00a0May" in first
@@ -737,7 +676,6 @@ def test_connected_apps_are_listed_and_revoked_one_by_one_down_to_the_connect_ro
     assert out["refused"]["rows"] == 3 and out["refused"]["toasts"][0].startswith("error:")
     assert out["one"]["rows"] == 2 and out["one"]["toasts"] == ["Disconnected Claude on iPhone."]
     assert out["last"] == ["Connect Claude"]
-    assert out["notedLast"] is False
     assert out["words"] == {"what": "disconnect Claude on iPhone"}
     assert out["question"] == "Revoke Claude on iPhone?"
 
@@ -750,7 +688,3 @@ def test_mediaman_answering_again_reads_the_lists_and_leaves_typing_alone() -> N
     out = _run("answeredAgain")
     assert set(out["urls"]) >= {"/api/users/sessions", "/api/tvs", "/api/account/connections"}
     assert out["focused"] == "account-open-password"
-
-
-def test_the_settings_tile_still_says_a_service_is_down_when_setup_cannot_be_read() -> None:
-    assert _run("tiles")["stateDown"]["settings"] == ["1 service is not answering", True]
