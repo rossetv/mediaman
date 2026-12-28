@@ -68,6 +68,16 @@ def test_opening_focuses_the_panel_holds_the_page_and_tab_wraps_inside_it() -> N
     assert out["page"] == [True, "true"]
 
 
+def test_only_the_button_that_opened_the_pane_says_it_is_open() -> None:
+    out = _run("whoSaysOpen")
+    # [the profile button, the downloads button]
+    assert out == {
+        "profile": [["true", "false"], ["false", "false"]],
+        "downloads": [["false", "true"], ["false", "false"]],
+        "disk": [["false", "false"], ["false", "false"]],
+    }
+
+
 def test_an_old_settings_link_opens_its_page_and_closing_gives_the_focus_back() -> None:
     out = _run("focusReturns")
     assert out["opened"] == ["/settings/connections", "Connections", ["/pane/connections"]]

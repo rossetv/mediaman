@@ -209,7 +209,7 @@
   function queuedAgainOpts(mail) {
     var opts = { variant: 'success' };
     if (mail === 'none' || mail === 'off') {
-      opts.action = { label: 'Notification settings', onClick: function () { window.location.href = SETTINGS_URL; } };
+      opts.action = { label: 'Your emails', onClick: function () { window.location.href = SETTINGS_URL; } };
     }
     return opts;
   }

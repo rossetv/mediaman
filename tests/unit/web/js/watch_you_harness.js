@@ -37,7 +37,7 @@ const FRAGMENTS = {
     view('profile', 'Profile', [['button', { id: 'to-email', 'data-you-go': 'profile/password' }], ['a', { id: 'to-history', href: '/history?action=plays&bogus=1' }], ['button', { id: 'last' }],
       ['div', { id: 'inner', class: 'scroller' }, ['p', { id: 'deep' }]]]),
     view('profile/password', 'Password', [['input', { id: 'email' }], ['a', { id: 'out', href: '/help' }],
-      ['form', { id: 'loose', method: 'post' }], ['form', { id: 'logout', method: 'post', action: '/api/auth/logout' }], ['div', { class: 'yo-foot' }]]),
+      ['form', { id: 'loose', method: 'post' }], ['form', { id: 'logout', method: 'post', action: '/api/auth/logout' }], ['div', { class: 'pf-foot' }]]),
     view('profile/notifications', 'Your emails', [['input', { id: 'weekly' }]]),
     view('profile/subtitles', 'Subtitles', [['button', { id: 'to-sublang', 'data-you-go': 'profile/subtitles/language' }]]),
     view('profile/subtitles/language', 'Subtitle language', [['button', { id: 'lang' }]])], PASSWORD_CSS),
@@ -250,6 +250,26 @@ async function dirtyEmail(opts) {
 }
 
 const scenarios = {
+  // Opened by the profile button (which Safari does not focus), the downloads button and the disk
+  // meter: what each of the two buttons says while the pane is open, and once it is shut.
+  async whoSaysOpen() {
+    const p = open('/');
+    const nav = p.doc.querySelector('#nav');
+    nav.appendChild(build(p.doc, ['button', { class: 'dl-chip', id: 'chip', 'aria-expanded': 'false' }]));
+    nav.appendChild(build(p.doc, ['button', { class: 'space-meter', id: 'meter' }]));
+    const said = () => ['btn', 'chip'].map((id) => p.$(id).getAttribute('aria-expanded'));
+    const out = {};
+    for (const [place, opener] of [['profile'], ['downloads', 'chip'], ['disk', 'meter']]) {
+      p.you.go(place === 'disk' ? 'storage' : place, opener ? { opener: p.$(opener) } : {});
+      await p.settle();
+      const open = said();
+      p.you.close();
+      await p.settle();
+      out[place] = [open, said()];
+    }
+    return out;
+  },
+
   // A filter in Activity is an entry of its own: the browser's Back from it tells the page again.
   async filterThenBack() {
     const p = open('/?you=history');

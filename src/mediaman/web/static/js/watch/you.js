@@ -712,8 +712,8 @@
         to.inert = false;
         window.MM.dom.placed(to, 'mine');
       }
-      // A view with a foot that saves: the toasts stand clear of it (_profile.css).
-      document.documentElement.classList.toggle('has-you-form', !!to.querySelector('.yo-foot'));
+      // A view with a foot that saves: the toasts stand clear of it.
+      document.documentElement.classList.toggle('has-you-form', !!to.querySelector('.pf-foot'));
       drawBar();
       // On opening, the view fades in over the skeleton it replaces; else the wait is over.
       endWait(!was && !from && root.classList.contains('is-loading') && !root.hidden ? to : null);
@@ -733,7 +733,7 @@
     if (step && to.animate) to.animate([{ opacity: 0 }, { opacity: 1 }], { duration: FADE_MS, easing: 'ease-out' });
   }
 
-  function reveal() {
+  function reveal(p) {
     openNow = true;
     clearTimeout(hideTimer);
     root.hidden = false;
@@ -746,13 +746,16 @@
     window.MM.inertPage.hold(root, function () {
       return ['watch-browse', 'watch-results', 'watch-all'].map(function (id) { return document.getElementById(id); }).filter(Boolean);
     });
-    var button = document.querySelector('.profile-btn');
-    if (button) button.setAttribute('aria-expanded', 'true');
+    // Only what opened it says so. Safari focuses no button that is clicked, so a Profile opened
+    // by nothing else is the profile button's.
+    var by = (opener && opener.closest && opener.closest('.profile-btn, .dl-chip')) ||
+      (p === 'profile' && document.querySelector('.profile-btn'));
+    if (by) by.setAttribute('aria-expanded', 'true');
     panel.focus({ preventScroll: true });
   }
 
   function show(p, how) {
-    if (!openNow) reveal();
+    if (!openNow) reveal(p);
     var was = path;
     var at = entryAt();
     var back = how === 'pop' && !!was && at <= shownAt;
@@ -802,7 +805,9 @@
     if (letPageGo) letPageGo();
     letPageGo = null;
     var button = document.querySelector('.profile-btn');
-    if (button) button.setAttribute('aria-expanded', 'false');
+    Array.prototype.forEach.call(document.querySelectorAll('.profile-btn, .dl-chip'), function (b) {
+      b.setAttribute('aria-expanded', 'false');
+    });
     var focus = seen(opener) ? opener : button;
     opener = null;
     if (focus) focus.focus({ preventScroll: true });
