@@ -9,7 +9,8 @@
  *     name: 'libraries',           the data-sec of the section the first view is in
  *     attr: 'data-files',          marks what a view draws into
  *     ids: ['library'],            the views whose place ends in an id: …/library-<id>
- *     load: function () {}         reads: on coming to the page, and by Try again
+ *     load: function () {}         reads: on coming to the page, when it is told of again, and by
+ *                                  Try again
  *   })
  *
  * gives {page, init(), renderAll(why, ids), top(), refused(at, message), lost}. `page` is what the
@@ -156,6 +157,7 @@
     var states = {}; // what open() handed to a view not yet drawn, by its path
     var root = spec.root;
     var showing = false;
+    var reading = null; // the read under way
     var page = { data: null };
     var frame = { page: page, lost: false };
 
@@ -312,6 +314,15 @@
 
     /* ── The pane ── */
 
+    /* One asked for while another is under way starts after it, so the later one has the last word. */
+    function read() {
+      var next = reading ? reading.then(spec.load, spec.load) : spec.load();
+      reading = next;
+      if (!next) return;
+      function done() { if (reading === next) reading = null; }
+      next.then(done, done);
+    }
+
     function onShown(e) {
       var d = e.detail || {};
       if (d.group !== spec.group) return;
@@ -322,7 +333,7 @@
         var chain = chainOf(d.path);
         if (chain) sync(chain, was);
         else setTimeout(function () { MM.you.go(BASE, { replace: true }); }, 0);
-        if (!was) spec.load();
+        if (!was || d.again) read();
       } else if (stack.length > 1) {
         sync([stack[0]], false);
       }

@@ -47,6 +47,18 @@ def test_the_panel_is_given_each_views_title() -> None:
     assert _run("titles") == ["Libraries", "library 2", "turned"]
 
 
+def test_told_of_the_view_again_it_reads_anew_and_keeps_what_is_open_scrolled_and_typed() -> None:
+    got = _run("readAgain")
+
+    assert got["plain"] == 0
+    assert got["again"] == ["redraw home data", "redraw library data"]
+    assert got["kept"] == [True, "typed", 40, 2]
+
+
+def test_a_read_asked_for_while_one_is_under_way_lands_after_it() -> None:
+    assert _run("readsOvertaken") == [1, 2]
+
+
 def test_a_read_that_failed_says_so_and_try_again_reads_and_draws() -> None:
     got = _run("failsThenReads")
 

@@ -45,6 +45,13 @@ def test_a_control_at_rest_for_another_reason_stays_so_and_a_finished_wait_does_
     assert out == {"resting": ["true", "true"], "after": ["true", None]}
 
 
+def test_a_rest_asked_for_or_given_up_meanwhile_holds_once_mediaman_answers() -> None:
+    out = _run("restAskedForDuringIt")
+    assert out["during"] == ["true", "true", True]
+    assert out["after"] == {"taken": ["true", "true", True], "freed": [None, None, False]}
+    assert out["later"] == [None, None, False]
+
+
 def test_the_line_stands_over_the_page_with_the_time_of_what_is_shown_until_an_answer() -> None:
     out = _run("theLine")
     assert out["early"] is False

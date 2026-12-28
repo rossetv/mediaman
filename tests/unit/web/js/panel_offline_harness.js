@@ -52,7 +52,7 @@ function page() {
   vm.createContext(ctx);
   ['core/dom.js', 'core/modal.js', 'modal-a11y.js', 'ui-feedback.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
   require('./fake_reach')(ctx, () => server, true);
-  ['panel/parts.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
+  ['panel/parts.js', 'panel/controls.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
   ctx.MM.you = { reread: () => { reread += 1; } };
   vm.runInContext(fs.readFileSync(path.join(JS, 'panel/offline.js'), 'utf8'), ctx);
   const you = doc.body.appendChild(build(doc, ['div', { id: 'you' },
@@ -157,6 +157,32 @@ const scenarios = {
     const resting = off();
     await p.back();
     return { resting, after: off() };
+  },
+
+  async restAskedForDuringIt() {
+    const p = page();
+    const { ctx, views } = p;
+    const field = (label) => {
+      const made = ctx.MM.controls.field({ label, value: 'x' });
+      views.appendChild(made.el);
+      return made;
+    };
+    const taken = field('Taken');
+    const freed = field('Freed');
+    freed.rest(true);
+    const state = (c) => {
+      const [input, save] = c.el.children;
+      return [input.getAttribute('aria-disabled'), save.getAttribute('aria-disabled'), input.readOnly];
+    };
+    p.lose();
+    taken.rest(true);
+    freed.rest(false);
+    p.tick();
+    const during = state(freed);
+    await p.back();
+    const after = { taken: state(taken), freed: state(freed) };
+    taken.rest(false);
+    return { during, after, later: state(taken) };
   },
 
   async theLine() {

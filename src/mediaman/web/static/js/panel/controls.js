@@ -22,10 +22,13 @@
     return node.hasAttribute('data-changes') ? [node] : MM.dom.qa('[data-changes]', node);
   }
 
-  // What it marked itself is all it takes back, so a rest set by another stays.
+  // What it marked itself is all it takes back, so a rest set by another stays. What
+  // panel/offline.js put to rest is taken over, so that it stays so when mediaman answers.
   function resting(node, on) {
     parts(node).forEach(function (p) {
-      if (on && !off(p)) {
+      if (on && (!off(p) || p.hasAttribute('data-offline'))) {
+        p.removeAttribute('data-offline');
+        p.removeAttribute('data-offline-typing');
         p.setAttribute('aria-disabled', 'true');
         p.setAttribute('data-rest', '');
         if (p.tagName === 'INPUT') p.readOnly = true;

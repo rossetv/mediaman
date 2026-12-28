@@ -34,7 +34,7 @@ Object.defineProperty(Node.prototype, 'innerHTML', { set(html) { this.textConten
 
 const BASE = 'settings/libraries';
 
-async function page({ reads = [true] } = {}) {
+async function page({ reads = [true], read } = {}) {
   const doc = makeDocument();
   const root = doc.body.appendChild(build(doc, ['div', { 'data-you-group': 'libraries' },
     ['div', { class: 'stx__body' },
@@ -65,10 +65,11 @@ async function page({ reads = [true] } = {}) {
   const frame = ctx.MM.panel.views({
     group: 'libraries', base: BASE, root, name: 'libraries', attr: 'data-files', ids: ['library', 'title'],
     load: () => {
+      if (read) return read(++n);
       const ok = reads[Math.min(n++, reads.length - 1)];
       frame.lost = !ok;
       F.data = ok ? {} : null;
-      frame.renderAll();
+      frame.renderAll('data');
       return Promise.resolve();
     },
   });
@@ -93,6 +94,7 @@ async function page({ reads = [true] } = {}) {
     })),
     hidden: () => tell('mm:you-hidden', { group: 'libraries' }),
     shown: (at, group = 'libraries') => tell('mm:you-shown', { group, view: at, path: at }),
+    again: (at) => tell('mm:you-shown', { group: 'libraries', view: at, path: at, again: true }),
   };
 }
 
@@ -135,6 +137,40 @@ const scenarios = {
     const p = await page();
     await p.shown(BASE);
     return [BASE, BASE + '/library-2', BASE + '/turned'].map((at) => p.titles[BASE](at));
+  },
+
+  async readAgain() {
+    const p = await page();
+    await p.shown(BASE);
+    await p.shown(BASE + '/library-2');
+    const top = p.root.querySelectorAll('.stx__body')[1];
+    const field = top.querySelector('.field');
+    field.value = 'typed';
+    top.scrollTop = 40;
+    const before = p.drawn.length;
+    await p.shown(BASE + '/library-2');
+    const plain = p.drawn.length - before;
+    await p.again(BASE + '/library-2');
+    return {
+      plain,
+      again: p.drawn.slice(before),
+      kept: [top.querySelector('.field') === field, field.value, top.scrollTop, p.panels().length],
+    };
+  },
+
+  async readsOvertaken() {
+    // The first read answers after the second was asked for.
+    const answers = [];
+    const landed = [];
+    const p = await page({ read: (n) => new Promise((r) => answers.push(() => { landed.push(n); r(); })) });
+    await p.shown(BASE);
+    await p.again(BASE);
+    // Whatever was asked for answers newest first.
+    for (let i = 0; i < 4 && answers.length; i++) {
+      answers.pop()();
+      await settle();
+    }
+    return landed;
   },
 
   async failsThenReads() {
