@@ -1431,7 +1431,7 @@ def _limited(conn: sqlite3.Connection, engine: Engine, rows: Sequence[Row]) -> f
     found = set()
     for row in rows:
         short = any(p.state == "waiting_for_space" or p.stuck == "room" for p in row.parts)
-        if short and (notice := space._notice_for(row.media)) and notice.kind == "limit":
+        if short and space.limit_holds(row.media):
             found.add(row.item["key"])
     return frozenset(found)
 

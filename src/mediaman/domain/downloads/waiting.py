@@ -16,7 +16,7 @@ from typing import Literal, NotRequired, TypedDict, get_args
 
 from mediaman.domain.downloads import titles
 from mediaman.domain.downloads.space import is_making
-from mediaman.domain.downloads.titles import Built, Item, Part, Row
+from mediaman.domain.downloads.titles import Asker, Built, Held, Indexer, Item, Part, Row
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     NO_ROOM_CAME,
@@ -124,6 +124,11 @@ class WaitRow(TypedDict):
     failed: NotRequired[bool]
     held_by: NotRequired[Literal["disk", "folder"]]
     asks: NotRequired[dict[str, str]]
+    #: An admin's, always there on theirs: as on an `Item` of the list.
+    indexer: NotRequired[Indexer | None]
+    askers: NotRequired[list[Asker]]
+    failure: NotRequired[str]
+    held: NotRequired[Held | None]
     #: Only while the panel is open.
     eps: NotRequired[list[WaitEpisode]]
     #: "" where it is too late to stop it.
