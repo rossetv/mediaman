@@ -519,6 +519,20 @@ const scenarios = {
     });
   },
 
+  // Titles added since the page was drawn: the grid says what its first page counts, not what the row did.
+  async recounted() {
+    const p = await load({ grids: { ...GRIDS, recent: 'New in the library' }, routes: {
+      '/api/watch/library/recent/row?after=&limit=60': () => ({ items: [film(1), film(2), film(3)], next: null, total: 3 }),
+    } });
+    const section = build(p.doc, serverRow('recent', 'New in the library', [libraryCard(1)], 2));
+    p.doc.querySelector('.watch-rows').appendChild(section);
+    p.ctx.MMWatch.expand.row(section);
+    await p.open('recent');
+    await settle();
+    const open = p.grid();
+    return { count: open.count, n: open.things.length };
+  },
+
   // Three screens of one row bring the offer; another row's scroll takes it away and starts the count again.
   async offered() {
     const p = await load();

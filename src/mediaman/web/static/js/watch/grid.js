@@ -831,6 +831,14 @@
     });
   }
 
+  /* The open grid *id* holds *total* titles, as a read of it found. */
+  function recount(id, total) {
+    if (!now || now.opts.id !== id) return;
+    now.opts.total = total;
+    now.list.setTotal(total);
+    setTotal(total);
+  }
+
   /* Take *card* out of the open grid, as out of its row (watch/keep.js). Null: it is not in
      there. *control*: the button that was pressed, as the other cards have it. */
   function take(card, control) {
@@ -1519,6 +1527,7 @@
     take: take,
     bring: bring,
     setBar: setBar,
+    recount: recount,
     rest: function () { settle(); },
     shows: function (id) { return now && now.opts.id === id && !(move && move.to === 'rows') ? { sort: now.value, filter: now.filter } : null; },
     isOpen: function () { return !!now && !(move && move.to === 'rows'); },

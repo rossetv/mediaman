@@ -243,7 +243,16 @@
 
   /* A library row's grid: newest first, from its own first page, as the row leaves some out. */
   function libraryGrid(at) {
-    function pages(sort) { return libraryPages(at.id, '&limit=' + GRID_PAGE + (sort === 'added' ? '' : '&sort=' + sort)); }
+    function pages(sort) {
+      var read = libraryPages(at.id, '&limit=' + GRID_PAGE + (sort === 'added' ? '' : '&sort=' + sort));
+      return function (after) {
+        return read(after).then(function (page) {
+          // Titles may have come since the row, whose number the grid opened with, was counted.
+          if (!after) page.placed = function () { watch.grid.recount(at.id, page.total); };
+          return page;
+        });
+      };
+    }
     var made = {
       fetchPage: pages(at.sort),
       total: at.drawn ? at.drawn.total : at.row ? Number(at.row.getAttribute('data-row-total')) : 0,

@@ -140,6 +140,10 @@ def test_new_in_the_library_offers_its_grid_for_the_titles_its_row_leaves_out() 
     assert _run("leftOut") == [["Row, see all 4", True], [None, False], [None, False]]
 
 
+def test_new_in_the_library_s_grid_counts_the_titles_its_first_page_found() -> None:
+    assert _run("recounted") == {"count": "3 titles", "n": 3}
+
+
 def test_three_screens_of_one_row_bring_the_offer_and_another_row_takes_it_away() -> None:
     out = _run("offered")
     assert out["seen"] == [False, False, True]
