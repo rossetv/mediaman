@@ -170,7 +170,6 @@ def test_the_downloads_pane_of_an_admin_names_every_file_in_the_order_they_load(
         "js/settings/rows.js",
         "js/settings/downloading/words.js",
         "js/settings/downloading/connect.js",
-        "js/panel/views.js",
         "js/panel/services.js",
         "js/panel/disks.js",
         *(f"js/panel/downloading/{name}.js" for name in downloading),
