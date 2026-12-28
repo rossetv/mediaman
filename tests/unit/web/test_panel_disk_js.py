@@ -8,6 +8,8 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "panel_disk_harness.js"
@@ -171,6 +173,32 @@ def test_save_after_the_answer_goes_without_a_second_question() -> None:
     assert got["said"] == ["Keeps 40 GB free on each disk"]
 
 
+@pytest.mark.parametrize("way", ["switch", "library", "back"])
+def test_the_button_says_what_would_go_anew_once_the_answer_may_be_old(way: str) -> None:
+    got = _run("old", way=way, would={"any": _would(3)}, then=_would(40, titles=_would()["titles"]))
+
+    assert got["first"] == "Save and evict 3"
+    assert got["between"] == ["Save", ""]
+    assert got["label"] == "Save and evict 40"
+    assert got["asked"] == [] and got["saved"]
+
+
+def test_save_asks_where_more_would_go_than_the_button_says() -> None:
+    more = _would(40, titles=_would()["titles"])
+
+    got = _run("old", way="meanwhile", would={"any": _would(3)}, then=more)
+
+    assert got["label"] == "Save and evict 3"
+    assert got["asked"] == ["Save and evict 40 titles?"] and not got["saved"]
+
+
+@pytest.mark.parametrize("then", [{"silent": True}, {"fail": 500}, {"known": False}])
+def test_save_asks_where_the_server_does_not_say_what_would_go(then: dict[str, Any]) -> None:
+    got = _run("old", way="meanwhile", would={"any": _would(3)}, then=then)
+
+    assert got["asked"] == ["Save without knowing what would go?"] and not got["saved"]
+
+
 def test_save_pressed_before_the_answer_is_asked_and_turned_down_sends_nothing() -> None:
     got = _run("save", answered=False)
 
@@ -282,6 +310,21 @@ def test_keep_offers_each_length_and_undo_takes_off_that_keep_alone() -> None:
         ["/api/media/7/keep", {"duration": "30 days", "read_action": "none"}],
         ["/api/media/7/unprotect", {"read": {"action": "protected"}}],
     ]
+
+
+def test_a_keep_of_a_title_already_being_deleted_says_that_it_may_be_gone() -> None:
+    late = {"keep": {"action": "protected"}, "deletion_running": True, "message": "Too late."}
+
+    got = _run("keep", routes={"POST /api/media/7/keep": late})
+
+    assert got["said"] == ["Too late."]
+    assert len(got["posts"]) == 1  # no Undo
+
+
+def test_a_refused_keep_is_not_told_as_kept() -> None:
+    got = _run("keep", routes={"POST /api/media/7/keep": {"fail": 500}})
+
+    assert got["said"] == [] and len(got["errors"]) == 1
 
 
 def test_everything_that_changes_something_rests_while_mediaman_is_not_answering() -> None:

@@ -137,6 +137,46 @@ def test_what_the_page_already_showed_is_not_asked_twice_but_an_unknown_one_is()
     assert _run("seen", answer="unknown")["asked"] == 1
 
 
+@pytest.mark.parametrize("now", ["many", "fail", "unknown"])
+def test_what_the_page_showed_is_no_yes_to_more_or_to_not_knowing(now: str) -> None:
+    assert _run("seen", answer="two", now=now) == {"asked": 1, "stored": 100}
+
+
+def test_what_the_page_showed_is_a_yes_to_fewer() -> None:
+    fewer = {"count": 1, "titles": [{"title": "Snowblind"}], "today": {"count": 1}}
+
+    assert _run("seen", answer="two", over=fewer) == {"asked": 0, "stored": 400}
+
+
+@pytest.mark.parametrize("reauth", [False, True])
+def test_a_yes_is_asked_for_again_where_more_would_go_by_the_time_it_is_sent(reauth: bool) -> None:
+    # With "Confirm it's you" the first yes still holds as the save is first sent.
+    answers = ["two", "two", "many"] if reauth else ["two", "many"]
+
+    no = _run("lateYes", answers=answers, reauth=reauth)
+    yes = _run("lateYes", answers=answers, reauth=reauth, yes=[True, True])
+
+    assert no["asked"] == ["Save and evict 2 titles?", "Save and evict 5 titles?"]
+    assert no["stored"] == no["shown"] == 100 and no["errors"] == []
+    assert yes["asked"] == no["asked"] and yes["stored"] == 400
+
+
+@pytest.mark.parametrize("reauth", [False, True])
+def test_a_yes_still_true_is_asked_for_once_and_the_control_is_busy_at_each_check(
+    reauth: bool,
+) -> None:
+    got = _run("lateYes", answers=["many", "two"], reauth=reauth)
+
+    assert got["asked"] == ["Save and evict 5 titles?"] and got["stored"] == 400
+    assert got["busy"] == [True] * (3 if reauth else 2) and got["resting"] is False
+
+
+def test_a_yes_to_not_knowing_is_asked_for_once() -> None:
+    got = _run("lateYes", answers=["fail", "many"], reauth=True)
+
+    assert len(got["asked"]) == 1 and got["stored"] == 400
+
+
 def test_a_nothing_the_page_already_showed_is_asked_again() -> None:
     assert _run("seen", answer="none", now="two")["asked"] == 1
     assert _run("seen", answer="none", now="none") == {"asked": 0, "stored": 400}

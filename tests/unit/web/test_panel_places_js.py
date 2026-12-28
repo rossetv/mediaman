@@ -148,7 +148,8 @@ def test_leaving_a_library_alone_is_asked_about_only_where_titles_would_go() -> 
 
 def test_a_folder_waits_for_save_and_passes_the_gate() -> None:
     out = _run("change", id="1", path="/media/tv", wouldGo=ONE)
-    assert out["would"] == [{"disk_thresholds": {"1": {"path": "/media/tv"}}}]
+    # asked again once the person has said yes
+    assert out["would"] == [{"disk_thresholds": {"1": {"path": "/media/tv"}}}] * 2
     assert out["asked"] == ["Save and evict 1 title?"]
     assert out["puts"] == [{"disk_thresholds": {"1": {"path": "/media/tv"}}}]
     assert out["folder"] == out["after"]["path"] == "/media/tv"

@@ -109,7 +109,10 @@ function world(stored = {}) {
     w.requests.push(['POST', url, clone(body)]);
     if (w.wouldGo === 'fail') return Promise.reject(refusal(500));
     if (w.wouldGo === 'late') return new Promise(() => {});
-    return Promise.resolve(clone(ANSWERS[w.wouldGo]));
+    // A list is used up one at a time, and its last stands.
+    const answer = !Array.isArray(w.wouldGo) ? w.wouldGo : w.wouldGo.length > 1 ? w.wouldGo.shift() : w.wouldGo[0];
+    if (answer === 'fail') return Promise.reject(refusal(500));
+    return Promise.resolve(clone(typeof answer === 'string' ? ANSWERS[answer] : answer));
   };
   ctx.MM.reauth = {
     run: (fn) => fn().catch((err) => {
@@ -263,14 +266,29 @@ const scenarios = {
     return w.asked[0];
   },
 
-  /* The page has shown what would go: asked again where it named no title. */
-  async seen({ answer, now = 'two' }) {
+  /* The page has shown *answer*, and the server says *now* as Save is pressed, *over* it where that is given. */
+  async seen({ answer, now = 'two', over }) {
     const w = world({ keep_free_gb: 100 });
     await w.keys(['keep_free_gb']);
-    w.wouldGo = now;
-    const seen = { none: ANSWERS.none, two: { known: true, count: 2, bytes: 1, titles: [{ title: 'Monsoon Hotel' }, { title: 'Snowblind' }], today: { count: 2 } }, unknown: { known: false } }[answer];
-    await w.run({ keep_free_gb: 400 }, { seen }, 0);
+    w.wouldGo = over ? { ...ANSWERS[now], ...over } : now;
+    w.answerYes = false;
+    await w.run({ keep_free_gb: 400 }, { seen: ANSWERS[answer] }, 0);
     return { asked: w.asked.length, stored: w.server.keep_free_gb };
+  },
+
+  /* A yes given late: the question, or "Confirm it's you", stood open while more came to go. */
+  async lateYes({ answers, reauth, yes = [true] }) {
+    const w = world({ keep_free_gb: 100 });
+    await w.keys(['keep_free_gb']);
+    w.wouldGo = answers;
+    if (reauth) w.put = ['reauth'];
+    w.ctx.MM.parts.confirm = (words) => { w.asked.push(words.title); return Promise.resolve(!!yes.shift()); };
+    const control = w.control();
+    const busy = [];
+    const { post } = w.ctx.MM.api;
+    w.ctx.MM.api.post = (...args) => { busy.push(control.resting[control.resting.length - 1]); return post(...args); };
+    await w.run({ keep_free_gb: 400 }, { control });
+    return { asked: w.asked, stored: w.server.keep_free_gb, shown: control.values.pop(), errors: w.errors, busy, resting: control.resting.pop() };
   },
 
   /* Another tab saved since the page read: what evicts is judged by what the server holds now. */

@@ -103,6 +103,35 @@ const scenarios = {
     return { asked: w.asked, puts: w.puts(), said: w.said, field: String(w.q('field').value) };
   },
 
+  /* The answer for the number typed grows old in one *way*, more goes by *then*, and Save is pressed. */
+  async old({ way, then, ...given }) {
+    const w = await page(given);
+    await w.type(40);
+    const first = w.shown().save;
+    given.would.any = then;
+    if (way === 'switch') {
+      await w.press(w.doc.querySelectorAll('button.tog').find((b) => b.getAttribute('aria-label') === 'Only evict what can be downloaded again'));
+      await w.advance(300);
+    } else if (way === 'library') {
+      w.ctx.MM.save.keys('test', ['plex_libraries']);
+      w.ctx.MM.save.put({ plex_libraries: ['1'] });
+      await w.advance(300);
+    } else if (way === 'back') {
+      w.emit('mm:you-hidden', { group: 'disk' });
+      await w.advance(60000);
+      w.emit('mm:you-shown', { group: 'disk', path: 'storage' });
+      await w.advance();
+    }
+    const between = w.shown();
+    await w.advance(400);
+    const label = w.shown().save;
+    w.asked.length = 0;
+    w.answerYes = false;
+    await w.submit();
+    return { first, between: [between.save, between.would], label, asked: w.asked.map((a) => a.title),
+      saved: w.puts().some((p) => 'keep_free_gb' in p) };
+  },
+
   async switch_on({ yes, ...given }) {
     const w = await page(given);
     w.answerYes = yes;
@@ -135,9 +164,9 @@ const scenarios = {
     then(items[1].value);
     await w.advance();
     const said = w.said.slice();
-    w.undo();
+    if (w.undo) w.undo();
     await w.advance();
-    return { items: items.map((i) => [i.value, !!i.changes]), said,
+    return { items: items.map((i) => [i.value, !!i.changes]), said, errors: w.errors,
       posts: w.requests.filter((r) => r[0] === 'POST').map((r) => [r[1], r[2]]) };
   },
 

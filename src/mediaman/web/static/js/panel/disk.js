@@ -278,7 +278,9 @@
       var li = view.row.querySelector('li[data-id="' + id + '"]');
       if (li) li.classList.add('is-going');
       var made = data && data.keep;
-      MM.parts.say(t.title + ' stays ' + span, made ? { undo: function () { unkeep(t, made); } } : {});
+      // Kept too late: its files may be gone already.
+      if (data && data.deletion_running && data.message) MM.parts.say(data.message);
+      else MM.parts.say(t.title + ' stays ' + span, made ? { undo: function () { unkeep(t, made); } } : {});
       again();
     }, function (err) {
       delete keeping[id];
@@ -660,6 +662,7 @@
   }
 
   function drawWould() {
+    if (saving.keep_free_gb) return;
     var v = wanted();
     var changed = v !== null && values && v !== Number(values.keep_free_gb);
     view.save.hidden = !changed;
@@ -689,6 +692,18 @@
     }, ASK_MS);
   }
 
+  // What would go hangs on every other setting and on the day, so the answer is asked for anew once
+  // one is saved or the page is shown again.
+  function askAnew() {
+    answer = null;
+    ask();
+    return MM.save.values().then(function (now) {
+      values = now;
+      paint();
+      ask();
+    }, function () {});
+  }
+
   view.field.addEventListener('input', ask);
   view.field.addEventListener('keydown', function (e) {
     if (e.key !== 'Escape' || !typed()) return;
@@ -710,14 +725,16 @@
     var done = MM.parts.wait(view.save, 'Saving…');
     clearTimeout(askTimer);
     asked += 1;
+    saving.keep_free_gb = true;
     MM.save.put({ keep_free_gb: v }, { seen: seen, control: ctl, said: 'Keeps ' + v + ' GB free on each disk' }).then(function (result) {
       done();
       view.save.textContent = label;
+      delete saving.keep_free_gb;
       return MM.save.values().then(function (now) {
         values = now;
         answer = null;
         if (result.saved) view.field.value = now.keep_free_gb;
-        drawWould();
+        ask();
         paint();
       });
     });
@@ -836,11 +853,7 @@
   }
 
   function shown() {
-    MM.save.values().then(function (now) {
-      values = now;
-      paint();
-      if (stats) draw();
-    }, function () {});
+    askAnew().then(function () { if (stats) draw(); });
     MM.panel.disks.read();
     loadPermission();
     schedule();
@@ -861,11 +874,5 @@
     clearTimeout(pollTimer);
     lookedAt = null;
   });
-  D.addEventListener('mm:saved', function (e) {
-    MM.save.values().then(function (now) {
-      values = now;
-      paint();
-    }, function () {});
-    if (e.detail.keys.indexOf('keep_free_gb') !== -1) answer = null;
-  });
+  D.addEventListener('mm:saved', askAnew);
 })();

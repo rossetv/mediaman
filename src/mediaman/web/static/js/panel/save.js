@@ -9,7 +9,7 @@
  *       Sends what differs from the saved values and resolves {saved}. *control* is {set(value)},
  *       with el and rest(on) where it has them, and is left showing the saved value: the one value
  *       of a call with one key, else an object of them. *seen* is the would-go answer the page
- *       already shows for exactly these values. Where a secret's save got no answer and the server
+ *       already shows for exactly these values: a yes to that and no more. Where a secret's save got no answer and the server
  *       cannot tell whether it has the new one, {maybe: true} says to offer Test.
  *   MM.save.through({send, back, revert, said, evicts, ask})
  *       The same for a save by another route. send() and back() make the request and its Undo,
@@ -21,7 +21,8 @@
  *
  * Every save and every Undo passes the one gate here. A change that can make a title go is sent only
  * with a yes, unless the server says that nothing would go. One that asks for less can too, where
- * it frees a line that was blocked.
+ * it frees a line that was blocked. A yes is to what the person was shown: the server is asked anew
+ * as the change is sent, and where more would go by then, so is the person.
  *
  * Needs core/api.js, core/reauth.js and panel/parts.js.
  */
@@ -63,6 +64,7 @@
 
   var BUSY = 'mediaman takes no more changes for a moment. Try again in a minute.';
   var NOT_SAVED = 'That wasn’t saved. Try again.';
+  var TURNED_DOWN = { error: 'reauth_cancelled' }; // as MM.reauth.run says it
 
   var named = {};
   var saved = null; // the settings as the server last told them
@@ -232,28 +234,53 @@
     };
   }
 
-  /* Resolves true where the change may go: nothing more can be evicted by it, the page has named what
-     would, the server says nothing would, or the person says yes. *rest* shows that the server is
-     being asked. */
-  function gate(to, from, undoing, seen, rest) {
+  // Whether what would go now is nothing, or no more titles than *shown*, which the person has seen.
+  function covers(shown, now) { return !now.count || (known(shown) && now.count <= shown.count); }
+
+  /* Resolves true where the change may go: nothing more can be evicted by it, or the server, asked
+     now, says that nothing would go or no more than the person has said yes to. *yes* holds that,
+     from one passing to the next: {shown} the answer they saw, {any} once they went on without one.
+     The question may stand open a while, so after a yes the change passes again, by *pass*.
+     *answered* hears that the server is waited for no more. */
+  function gate(to, from, undoing, yes, pass, answered) {
     var keys = Object.keys(to || {}).filter(function (key) { return has(EVICTION, key); });
     // A change said to evict in terms nothing here reads is asked about.
     var unread = !keys.length;
     if (!unread && keys.every(function (key) { return letsNoneGo(key, to[key], (from || {})[key]); })) {
       return Promise.resolve(true);
     }
-    // What was nothing may have become something since, as when eviction was switched on.
-    if (!unread && known(seen) && seen.count > 0) return Promise.resolve(true);
+    if (yes.any) return Promise.resolve(true);
     var changes = {};
     keys.forEach(function (key) { changes[key] = to[key]; });
-    if (rest && !unread) rest(true);
     return (unread ? Promise.resolve(null) : wouldGo(changes)).then(function (answer) {
-      if (rest) rest(false);
-      if (known(answer) && !answer.count) return true;
-      var words = question(known(answer) ? answer : null, undoing);
+      if (answered) answered();
+      var told = known(answer) ? answer : null;
+      if (told && covers(yes.shown, told)) return true;
+      var words = question(told, undoing);
       words.danger = true;
-      return MM.parts.confirm(words).then(function (yes) { return yes === true; });
+      return MM.parts.confirm(words).then(function (said) {
+        if (said !== true) return false;
+        if (told) yes.shown = told;
+        else yes.any = true;
+        return pass();
+      });
     });
+  }
+
+  /* Makes *request* once *pass* has let it. "Confirm it's you" may stand open a while too, so what is
+     sent again after it passes again. */
+  function sendPassed(request, pass, what) {
+    var again = false;
+    return MM.reauth.run(function () {
+      if (!again) {
+        again = true;
+        return request();
+      }
+      return pass().then(function (yes) {
+        if (!yes) throw TURNED_DOWN;
+        return request();
+      });
+    }, { what: what });
   }
 
   /* ── Messages ── */
@@ -383,6 +410,33 @@
     var now;
     var payload;
     var to; // as they would be saved
+    var yes = { shown: job.seen };
+    var evicting;
+    function pass() {
+      if (!evicting) {
+        to = payload;
+        return Promise.resolve(true);
+      }
+      var waiting = true;
+      var answered = function () {
+        if (waiting) rest(job, false);
+        waiting = false;
+      };
+      rest(job, true);
+      // Another tab may have saved since: what evicts is judged against what the server holds now.
+      return read().then(function () {
+        now = whole(saved);
+        to = Object.assign({}, payload);
+        if (to.plex_libraries) to.plex_libraries = merged(now.plex_libraries, payload.plex_libraries, seenBy.plex_libraries);
+        return gate(to, now, job.undoing, yes, pass, answered);
+      }).then(function (may) {
+        answered();
+        return may;
+      }, function (err) {
+        answered();
+        throw err;
+      });
+    }
     return values().then(function (cached) {
       seenBy = now = cached;
       payload = differing(job.wanted, cached);
@@ -390,59 +444,52 @@
         show(job);
         return { saved: true };
       }
-      var evicting = Object.keys(payload).some(function (key) { return has(EVICTION, key); });
-      // Another tab may have saved since: what evicts is judged against what the server holds now.
-      return (evicting ? read().then(function () { now = whole(saved); }) : Promise.resolve()).then(function () {
-        to = Object.assign({}, payload);
-        if (to.plex_libraries) to.plex_libraries = merged(now.plex_libraries, payload.plex_libraries, seenBy.plex_libraries);
-        return evicting ? gate(to, now, job.undoing, job.seen, function (on) { rest(job, on); }) : true;
-      }).then(function (yes) {
-        return yes ? deliver(job, payload, to, seenBy, now) : refused(job);
+      evicting = Object.keys(payload).some(function (key) { return has(EVICTION, key); });
+      return pass().then(function (may) {
+        return may ? deliver() : refused(job);
       });
     }).catch(function (err) {
       return refused(job, why(err));
     });
-  }
 
-  function deliver(job, payload, to, seenBy, now) {
-    var body = Object.assign({}, payload);
-    if (body.plex_libraries) body.plex_libraries_base = list(seenBy.plex_libraries);
-    return MM.reauth.run(function () {
-      return MM.api.put('/api/settings', body);
-    }, { what: 'save these settings' }).then(function (data) {
-      writes += 1;
-      Object.keys(payload).forEach(function (key) {
-        if (has(SECRETS, key)) {
-          if (payload[key] === CLEAR) delete saved[key];
-          else saved[key] = MASK;
-        } else saved[key] = key in data ? data[key] : payload[key];
+    function deliver() {
+      var body = Object.assign({}, payload);
+      if (body.plex_libraries) body.plex_libraries_base = list(seenBy.plex_libraries);
+      return sendPassed(function () { return MM.api.put('/api/settings', body); }, pass, 'save these settings').then(function (data) {
+        writes += 1;
+        Object.keys(payload).forEach(function (key) {
+          if (has(SECRETS, key)) {
+            if (payload[key] === CLEAR) delete saved[key];
+            else saved[key] = MASK;
+          } else saved[key] = key in data ? data[key] : payload[key];
+        });
+        return stored(job, to, now);
+      }, function (err) {
+        if (cancelled(err)) return refused(job);
+        if (!lost(err)) return refused(job, why(err));
+        // It may be stored: the control rests until the server says what it holds.
+        writes += 1;
+        stale = true;
+        rest(job, true);
+        return untilTold(function () { return read({ hold: true }); }).then(function () {
+          rest(job, false);
+          var is = whole(saved);
+          var took = Object.keys(to).map(function (key) { return holds(key, to[key], now, is); });
+          if (took.every(function (t) { return t === true; })) return stored(job, to, now);
+          if (took.indexOf(false) === -1) {
+            tell(Object.keys(to));
+            show(job);
+            fail('mediaman may have the new key. Test it to be sure.');
+            return { saved: false, maybe: true };
+          }
+          return refused(job, 'That wasn’t saved: mediaman didn’t answer. It is as it was.');
+        }, function (refusal) {
+          // It cannot be asked, so the control goes on resting rather than show a guess.
+          fail(why(refusal));
+          return { saved: false, unsure: true };
+        });
       });
-      return stored(job, to, now);
-    }, function (err) {
-      if (cancelled(err)) return refused(job);
-      if (!lost(err)) return refused(job, why(err));
-      // It may be stored: the control rests until the server says what it holds.
-      writes += 1;
-      stale = true;
-      rest(job, true);
-      return untilTold(function () { return read({ hold: true }); }).then(function () {
-        rest(job, false);
-        var is = whole(saved);
-        var took = Object.keys(to).map(function (key) { return holds(key, to[key], now, is); });
-        if (took.every(function (t) { return t === true; })) return stored(job, to, now);
-        if (took.indexOf(false) === -1) {
-          tell(Object.keys(to));
-          show(job);
-          fail('mediaman may have the new key. Test it to be sure.');
-          return { saved: false, maybe: true };
-        }
-        return refused(job, 'That wasn’t saved: mediaman didn’t answer. It is as it was.');
-      }, function (refusal) {
-        // It cannot be asked, so the control goes on resting rather than show a guess.
-        fail(why(refusal));
-        return { saved: false, unsure: true };
-      });
-    });
+    }
   }
 
   function flush() {
@@ -529,11 +576,14 @@
       return { saved: true, data: data };
     }
     var evicts = how.evicts;
-    var gated = !evicts ? Promise.resolve(true)
-      : gate(undoing ? evicts.from : evicts.to, undoing ? evicts.to : evicts.from, undoing);
-    return gated.then(function (yes) {
-      if (!yes) return no();
-      return MM.reauth.run(undoing ? how.back : how.send, { what: 'save this' }).then(done, function (err) {
+    var yes = {};
+    function pass() {
+      return !evicts ? Promise.resolve(true)
+        : gate(undoing ? evicts.from : evicts.to, undoing ? evicts.to : evicts.from, undoing, yes, pass);
+    }
+    return pass().then(function (may) {
+      if (!may) return no();
+      return sendPassed(undoing ? how.back : how.send, pass, 'save this').then(done, function (err) {
         if (cancelled(err)) return no();
         if (!lost(err)) return no(why(err));
         writes += 1;
