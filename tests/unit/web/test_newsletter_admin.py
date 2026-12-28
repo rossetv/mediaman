@@ -795,3 +795,38 @@ class TestLastSent:
         for client in (TestClient(app), viewer_client(app, app.state.db)):
             resp = client.get("/api/newsletter/last", follow_redirects=False)
             assert resp.status_code in (302, 303, 401, 403)
+
+
+class TestNextNewsletter:
+    def test_it_is_the_asking_admin_s_own_with_no_email_address_needed(self, authed_client, app):
+        conn = app.state.db
+        _add_user(conn, "amy", "amy@example.com")
+        insert_media_item(
+            conn,
+            id="mi1",
+            title="Monsoon Hotel",
+            plex_rating_key="rk1",
+            added_at=now_utc().isoformat(),
+        )
+
+        letter = authed_client.get("/api/newsletter/next").json()["letter"]
+
+        assert "Monsoon Hotel" in letter["subject"] + letter["html"]
+
+    def test_it_is_null_with_nothing_new(self, authed_client, app):
+        conn = app.state.db
+        conn.execute(
+            "INSERT INTO played_titles (username, media_type, title, played_at)"
+            " VALUES ('testadmin', 'movie', 'Earlier', '2026-01-01T00:00:00+00:00')"
+        )
+        conn.commit()
+
+        assert authed_client.get("/api/newsletter/next").json() == {"letter": None}
+
+    def test_a_viewer_is_refused(self, app):
+        conn = app.state.db
+        create_user(conn, "bob", "testpass123", enforce_policy=False, role="viewer")
+        client = TestClient(app)
+        client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "bob"))
+
+        assert client.get("/api/newsletter/next").status_code == 403

@@ -1,5 +1,6 @@
-"""The newsletter: who gets it and Send now for the Settings page (admin only), and the page
-that stops it, or the mails about what a person asked for, opened from the mail itself.
+"""The newsletter: who gets it, what it would say and Send now for the Settings page (admin
+only), and the page that stops it, or the mails about what a person asked for, opened from the
+mail itself.
 """
 
 from __future__ import annotations
@@ -28,6 +29,8 @@ from mediaman.domain.mail.choices import (
     weekly_recipients,
 )
 from mediaman.domain.mail.newsletter import NewsletterConfigError
+from mediaman.domain.mail.newsletter.personal import Person
+from mediaman.domain.mail.newsletter.preview import next_letter
 from mediaman.domain.mail.newsletter.sent import read_last
 from mediaman.domain.mail.provider import load_mailer
 from mediaman.platform.crypto import (
@@ -121,6 +124,17 @@ def api_last_newsletter(admin: str = Depends(get_current_admin)) -> JSONResponse
     """When the weekly email last went out and to how many, by hand or planned."""
     last = read_last(get_db())
     return JSONResponse({"last": last and {"at": last[0].isoformat(), "to": last[1]}})
+
+
+@router.get("/api/newsletter/next")
+def api_next_newsletter(request: Request, admin: str = Depends(get_current_admin)) -> JSONResponse:
+    """The next weekly email as the admin asking would get it now; null when there is nothing
+    new for them. It takes no name, so it can be nobody else's."""
+    conn = get_db()
+    row = conn.execute("SELECT id, email FROM admin_users WHERE username = ?", (admin,)).fetchone()
+    person = Person(row["id"], admin, row["email"] or "")
+    letter = next_letter(conn, person, request.app.state.config.secret_key)
+    return JSONResponse({"letter": letter and {"subject": letter.subject, "html": letter.html}})
 
 
 def _setup_fault(conn: sqlite3.Connection, secret_key: str) -> tuple[str, str] | None:
