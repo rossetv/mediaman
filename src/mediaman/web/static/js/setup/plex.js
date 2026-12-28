@@ -342,7 +342,7 @@
 
   function libs(body, d) {
     if (d.kept) return saved(body, d);
-    var other = button('Use another server', 'ghost', ' data-go="ask" data-dir="-1"');
+    var other = button('Sign in again or use another server', 'ghost', ' data-go="ask" data-dir="-1"');
     var again = button('Look again', 'primary', ' data-go="libs"');
     if (!d.got && !d.err) {
       return {
