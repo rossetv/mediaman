@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from typing import NamedTuple
 
@@ -41,6 +42,20 @@ class _Title(NamedTuple):
     key: str = ""
     #: The poster a record holds, at mediaman's own address; "" without one.
     poster: str = ""
+
+
+class _Index:
+    """Titles by their number and by their name, so that no event reads them all."""
+
+    def __init__(self, titles: Iterable[_Title]) -> None:
+        self.numbered: defaultdict[tuple[str, str, int], list[_Title]] = defaultdict(list)
+        self.named: defaultdict[str, list[_Title]] = defaultdict(list)
+        for title in titles:
+            self.named[title.title].append(title)
+            if title.tmdb_id:
+                self.numbered["tmdb", title.kind, title.tmdb_id].append(title)
+            if title.tvdb_id and title.kind == "tv":
+                self.numbered["tvdb", "tv", title.tvdb_id].append(title)
 
 
 def add_posters(conn: sqlite3.Connection, items: Sequence[dict[str, object]]) -> None:
@@ -102,7 +117,7 @@ def _kind(media_type: object) -> str:
     return "movie" if media_type == "movie" else "tv"
 
 
-def _library(conn: sqlite3.Connection) -> tuple[set[str], list[_Title]]:
+def _library(conn: sqlite3.Connection) -> tuple[set[str], _Index]:
     """The rating keys a poster is served for in the scanned libraries, and their titles."""
     rows = conn.execute(
         "SELECT id, plex_rating_key, show_rating_key, media_type, tmdb_id, tvdb_id,"
@@ -121,10 +136,10 @@ def _library(conn: sqlite3.Connection) -> tuple[set[str], list[_Title]]:
             titles.append(
                 _Title(kind, row["tmdb_id"], row["tvdb_id"], row["title"].casefold(), key)
             )
-    return keys, titles
+    return keys, _Index(titles)
 
 
-def _records(conn: sqlite3.Connection) -> list[_Title]:
+def _records(conn: sqlite3.Connection) -> _Index:
     """What the records of wishes, downloads, picks and deletions know of titles, those with a
     poster first."""
     rows = conn.execute(
@@ -145,25 +160,24 @@ def _records(conn: sqlite3.Connection) -> list[_Title]:
         )
         for row in rows
     ]
-    return sorted(found, key=lambda title: not title.poster)
+    return _Index(sorted(found, key=lambda title: not title.poster))
 
 
-def _matching(titles: Iterable[_Title], event: _Event) -> list[_Title]:
-    """Those of *titles* that are *event*'s: by its number, else by its exact title where one
+def _matching(index: _Index, event: _Event) -> list[_Title]:
+    """Those of the titles that are *event*'s: by its number, else by its exact title where one
     title alone has it."""
-    kind = [t for t in titles if not event.kind or t.kind == event.kind]
     if event.tmdb_id and event.kind:
-        found = [t for t in kind if t.tmdb_id == event.tmdb_id]
+        found = index.numbered.get(("tmdb", event.kind, event.tmdb_id))
         if found:
             return found
-    if event.tvdb_id:
-        found = [t for t in kind if t.kind == "tv" and t.tvdb_id == event.tvdb_id]
+    if event.tvdb_id and event.kind != "movie":
+        found = index.numbered.get(("tvdb", "tv", event.tvdb_id))
         if found:
             return found
     named = [
         t
-        for t in kind
-        if t.title == event.title
+        for t in index.named.get(event.title, ())
+        if (not event.kind or t.kind == event.kind)
         and not (event.tmdb_id and t.tmdb_id and t.tmdb_id != event.tmdb_id)
         and not (event.tvdb_id and t.tvdb_id and t.tvdb_id != event.tvdb_id)
     ]
@@ -171,12 +185,12 @@ def _matching(titles: Iterable[_Title], event: _Event) -> list[_Title]:
     return named if one else []
 
 
-def _library_key(library: list[_Title], event: _Event) -> str:
+def _library_key(library: _Index, event: _Event) -> str:
     found = _matching(library, event)
     return found[0].key if found else ""
 
 
-def _told_poster(records: list[_Title], event: _Event, told: dict[tuple[str, int], str]) -> str:
+def _told_poster(records: _Index, event: _Event, told: dict[tuple[str, int], str]) -> str:
     """The poster TMDB told of the event's title before, else one a record holds."""
     found = _matching(records, event)
     numbers = [(event.kind, event.tmdb_id)] if event.kind and event.tmdb_id else []

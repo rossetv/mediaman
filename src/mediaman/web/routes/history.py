@@ -433,7 +433,6 @@ def _items(
                 item = own_item(item, viewer.username)
         avatar = avatars.get(who.name) if who.kind == "account" else None
         items.append({**with_who(item, who), "avatar": avatar})
-    add_posters(conn, items)
     return items
 
 
@@ -486,9 +485,11 @@ def api_history(
             "total_pages": pages(listing.total, per_page),
             "open_id": listing.open_id,
         }
+    items = _items(conn, viewer, entries)
+    add_posters(conn, items)
     return JSONResponse(
         {
-            "items": _items(conn, viewer, entries),
+            "items": items,
             "per_page": per_page,
             "next_cursor": next_cursor,
             **place,

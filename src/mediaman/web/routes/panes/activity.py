@@ -13,6 +13,7 @@ from mediaman.domain.auth.middleware import resolve_page_session
 from mediaman.domain.library.personal import history
 from mediaman.domain.library.plex_link import sync
 from mediaman.web.repository import history as repo
+from mediaman.web.routes._history_posters import add_posters
 from mediaman.web.routes.history import (
     _FILTER_NAMES,
     _GROUP_LABELS,
@@ -57,6 +58,8 @@ def activity_pane(request: Request) -> Response:
     avatars = _avatars(conn, viewer)
     action = filters.action
     chosen = any(params.get(k) for k in (*_FILTER_NAMES, "date"))
+    items = _items(conn, viewer, listing.entries)
+    add_posters(conn, items)
     templates = cast(Jinja2Templates, request.app.state.templates)
     response = templates.TemplateResponse(
         request,
@@ -64,7 +67,7 @@ def activity_pane(request: Request) -> Response:
         {
             "username": username,
             "is_admin": viewer.is_admin,
-            "items": _items(conn, viewer, listing.entries),
+            "items": items,
             "people": [_person(who, avatars) for who in repo.people(conn, viewer)],
             "action_types": [
                 (name, label)

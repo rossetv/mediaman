@@ -194,3 +194,13 @@ def test_the_posters_are_of_the_latest_titles_one_to_a_show(home, conn) -> None:
         "paper-harbour",
         "winter-atlas",
     ]
+
+
+def test_the_activity_tile_looks_up_no_posters(home, conn, monkeypatch) -> None:
+    def looked(_conn):
+        raise AssertionError("posters were looked up")
+
+    monkeypatch.setattr("mediaman.web.routes._history_posters._library", looked)
+    log_audit(conn, "7", "kept", "Kept 'Monsoon Hotel'", actor="amy")
+    conn.commit()
+    assert "Monsoon Hotel" in home("amy")

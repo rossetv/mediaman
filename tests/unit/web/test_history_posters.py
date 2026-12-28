@@ -7,6 +7,7 @@ import pytest
 from mediaman.domain.library import catalog
 from mediaman.web.routes._history_posters import add_posters
 from mediaman.web.routes.history import router
+from mediaman.web.routes.panes.activity import router as pane_router
 from tests.helpers.factories import (
     insert_audit_log,
     insert_media_item,
@@ -126,5 +127,16 @@ def test_the_history_answer_carries_each_events_poster(db, app_factory, authed_c
     client = authed_client(app_factory(router, conn=db), db)
 
     (item,) = client.get("/api/history?action=kept").json()["items"]
+
+    assert item["poster"] == "/api/poster/10?w=100"
+
+
+def test_the_activity_pane_s_first_page_carries_them_too(
+    db, app_factory, authed_client, templates_stub
+) -> None:
+    insert_audit_log(db, media_item_id="10", action="kept", detail="Kept 'Monsoon Hotel'")
+    app = app_factory(pane_router, conn=db, state_extras={"templates": templates_stub})
+
+    (item,) = authed_client(app, db).get("/pane/activity").json()["items"]
 
     assert item["poster"] == "/api/poster/10?w=100"
