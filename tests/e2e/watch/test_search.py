@@ -508,6 +508,34 @@ def test_the_best_match_opens_its_title_from_details_and_its_poster_and_plays_fr
     assert page.errors == []
 
 
+# The best match's first button as Download, then dressed as each way a title can stand in its
+# place, and for each whether Details stands beside it and whether any of the two is cut off.
+_STANDING = """said => said.map(text => {
+  const box = document.querySelector('.results-top__actions');
+  const b = document.createElement('button');
+  if (text === 'Download') {
+    b.className = 'btn btn--lg results-top__go watch-btn--play';
+    b.append(window.MM.dom.icon('i-download'), Object.assign(document.createElement('span'), { textContent: text }));
+  } else window.MMWatch.asking.dress(b, 'btn--lg results-top__go', { mode: 'stuck', icon: 'i-clock' }, text);
+  box.replaceChild(b, box.firstElementChild);
+  const [first, details] = box.children;
+  const whole = n => n.scrollWidth <= n.clientWidth
+    && n.getBoundingClientRect().right <= n.closest('.results-top').getBoundingClientRect().right;
+  return [text, first.offsetTop === details.offsetTop, whole(first) && whole(details)];
+})"""
+
+
+def test_on_a_phone_details_stands_beside_how_the_best_match_stands(
+    browser: Any, watch_app: WatchApp
+) -> None:
+    page = _open(browser, watch_app, "390")
+    _search(page, "Salt and Ember", "Salt and Ember")
+    page.wait_for_selector(".results-top a.watch-btn--play")
+    said = ["Download", "Still looking", "Waiting its turn", "Waiting for space", "Needs attention"]
+    assert page.evaluate(_STANDING, said) == [[text, True, True] for text in said]
+    assert page.errors == []
+
+
 # What the open box holds at rest: how far it scrolls, and what shows of it.
 _BOX = """() => {
   const s = document.querySelector('#watch-sheet');
