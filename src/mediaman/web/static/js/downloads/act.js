@@ -5,8 +5,9 @@
  *   MM.downloads.stop(row, host)        *row* as GET /api/downloads/strip has it in `rows`
  *   MM.downloads.stopCopy(one)          one of its `quiet`: the copy alone ends
  *   MM.downloads.look(row, host, stops) looks for it now; *stops* as the last answer had them
+ *   MM.downloads.another(row, host)     drops the copy that stopped and takes another
  *
- * *host* is the panel: {failed(key, why, title), finished(row), busy(key, on), looked(key),
+ * *host* is the page: {failed(key, why, title), finished(row), busy(key, on), looked(key),
  * returned(key), refocus()}.
  * Needs core/api.js, downloading.js, say.js and ui-feedback.js. It is told to the page as
  * mediaman:poll:now, for all that shows the title to read again.
@@ -23,6 +24,14 @@
     document.dispatchEvent(new CustomEvent('mediaman:poll:now', { detail: { by: 'panel' } }));
   }
 
+  /* A message about a press, said from inside the panel so that Ctrl+Z reaches its Undo; the Undo
+     changes something, so it rests while mediaman does not answer. */
+  function toast(words, action) {
+    var node = window.UIFeedback.toast(words, { action: action, dialog: document.querySelector('#you .you__panel') || undefined });
+    var undo = action && node && node.querySelector('.ui-toast__action');
+    if (undo) undo.setAttribute('data-changes', '');
+  }
+
   function address(row, press) { return '/api/downloads/' + encodeURIComponent(row.key) + '/' + press; }
 
   /* Asks for each of *bodies* on *url*, one after another. */
@@ -31,7 +40,7 @@
       return before.then(function () { return window.MM.api.post(url, body); });
     }, Promise.resolve()).then(function () {
       host.returned(row.key);
-      window.UIFeedback.toast((row.state === 'looking' || row.state === 'later' ? 'Looking for ' : 'Getting ') + row.title + ' again');
+      toast((row.state === 'looking' || row.state === 'later' ? 'Looking for ' : 'Getting ') + row.title + ' again');
     }, function (err) {
       window.UIFeedback.error(row.title + ': ' + window.MM.api.messageOf(err, 'Couldn’t ask for it again.'));
     }).then(function () {
@@ -89,7 +98,7 @@
         return;
       }
       var undo = undoOf(row, answer, host);
-      window.UIFeedback.toast(said(row, answer), undo ? { action: { label: 'Undo', onClick: undo } } : {});
+      toast(said(row, answer), undo ? { label: 'Undo', onClick: undo } : undefined);
     });
   };
 
@@ -101,14 +110,23 @@
     // It stands at the panel's foot, with no tray to say a failure in.
     var foot = { failed: function (key, why) { window.UIFeedback.error(one.title + ': ' + why); } };
     send(one, 'quiet:' + one.key, address(one, 'stop'), body, foot, function () {
-      window.UIFeedback.toast('Stopped. The one you have stays.');
+      toast('Stopped. The one you have stays.');
+    });
+  };
+
+  D.another = function (row, host) {
+    window.MM.api.post(address(row, 'another'), {}).then(function () {
+      toast('Takes another copy of ' + row.title + '.');
+      changed();
+    }, function (err) {
+      host.failed(row.key, window.MM.api.messageOf(err, FAILED), row.title);
     });
   };
 
   D.look = function (row, host, stops) {
     // No search would be made: that is said, and none is claimed.
     if (D.usedUp(stops)) {
-      window.UIFeedback.toast(D.usedUp(stops) + '. It goes on by itself.');
+      toast(D.usedUp(stops) + '. It goes on by itself.');
       return;
     }
     host.busy(row.key, true);
@@ -117,7 +135,7 @@
       // The title says itself that it is looked for; no search made, it is done with at once.
       if (spent) {
         host.busy(row.key, false);
-        window.UIFeedback.toast(spent + '. It goes on by itself.');
+        toast(spent + '. It goes on by itself.');
       } else host.looked(row.key);
       changed();
     }, function (err) {

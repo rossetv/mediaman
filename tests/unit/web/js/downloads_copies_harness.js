@@ -88,7 +88,7 @@ const scenarios = {
     await p.open();
     const ids = () => p.all('.cp').map((li) => li.getAttribute('data-id'));
     const out = { sum: p.words('.cp-sum'), notes: p.words('.cp-note'), pills: p.words('.fpill'), all: ids(),
-      full: p.words('.cp__full')[2], elements: p.all('img').length, tail: p.words('.cp__name')[0],
+      full: p.words('.cp__full')[2], elements: p.all('img').length,
       onWay: { get: !!p.all('.cp')[1].querySelector('.cp__get'), words: p.all('.cp')[1].querySelector('.cp__now').textContent } };
     await p.press(p.byWords('.fpill', 'Wrong language'));
     out.filtered = ids();
@@ -231,7 +231,7 @@ const scenarios = {
       const p = page();
       p.server.get = () => found([copy(1, over)], answer);
       await p.open(row);
-      return p.words('.cp__from').filter((words) => /^It (also )?(replaces|brings)/.test(words));
+      return p.words('.cp__does').filter((words) => /^It (also )?(replaces|brings)/.test(words));
     };
     const show = (takes, replaces, over) => say({ key: 'tv-9', kind: 'show', title: 'Small Hours', season: 1, seasons: [1], copies: true, eps },
       { kind: 'show', season: 1 }, { pack: true, takes: of(takes), replaces: of(replaces), ...over });

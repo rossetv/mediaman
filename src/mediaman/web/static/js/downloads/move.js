@@ -107,7 +107,7 @@
   function news(a, b) {
     var node = b.node;
     if (a.state !== b.state) {
-      Array.prototype.forEach.call(node.querySelectorAll('.sh__word, .sh__mark, .sh__step'), function (part) {
+      Array.prototype.forEach.call(node.querySelectorAll('.sh__word, .sh__badge, .sh__step'), function (part) {
         animate(part, [{ opacity: 0 }, { opacity: 1 }], 250, OUT);
       });
     }

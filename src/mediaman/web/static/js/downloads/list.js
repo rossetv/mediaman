@@ -1,18 +1,18 @@
-/* What the Downloads panel holds: a poster for each title that is waited for, those on their way
- * first, then those not found yet by why, then those not out; under the line of the open one a
- * tray with what is said of it and its buttons; and at the foot what mediaman fetches by itself.
- * Every button says what it does in data-act, for panel.js to hear, and stands in a node whose
- * data-row is its title. A panel that is drawn again keeps its posters, its scroll and the
- * keyboard: only what changed is written over.
+/* What the Downloads page shows of what is waited for: one row of posters, the titles on their way
+ * first, then those not found yet, then those not out; under the line of the open one a tray with
+ * what is said of it and its buttons; and under all of it what mediaman fetches by itself. On a
+ * phone the row scrolls sideways and the tray stands under it. Every button says what it does in
+ * data-act, for panel.js to hear, and stands in a node whose data-row is its title. A page that is
+ * drawn again keeps its posters, its scroll and the keyboard: only what changed is written over.
  *
  *   MM.downloads.draw(box, view, quiet)
  *
- * *view*: {come, look, quiet, admin, over, notes, speed, signedOut, loading, open, all, quietOpen,
- * busy, errors, copies, season}: the rows of GET /api/downloads/strip in the order to show them, one that
- * finished under the panel's eyes with state "ready"; *open* is the key of the open title; *busy*,
- * *errors* and *season* (the season shown, filled in here where none is chosen) are by key. *quiet*
- * draws with no motion. A row may say which step it is at, and an episode what brings it; without
- * them less is said.
+ * *view*: {rows, quiet, admin, over, notes, speed, signedOut, loading, open, all, quietOpen, busy,
+ * errors, copies, season, room}: the rows of GET /api/downloads/strip in the order to show them, one
+ * that finished under the person's eyes with state "ready"; *open* is the key of the open title;
+ * *busy*, *errors* and *season* (the season shown, filled in here where none is chosen) are by key;
+ * *room* gives what stands with a title waiting for room. *quiet* draws with no motion. A row may
+ * say which step it is at, and an episode what brings it; without them less is said.
  *
  *   MM.downloads.poster(title, 'show' | 'film', url, className) is a title's small picture, or its tint.
  *
@@ -26,13 +26,12 @@
   var el = window.MM.dom.el;
   var icon = window.MM.dom.icon;
 
+  var ACROSS = 6;
   // Above this many waiting their turn, they fold into one row.
   var FOLD_OVER = 5;
   var COUNTS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
   var SLIDE_MS = 250;
   var SVG_NS = 'http://www.w3.org/2000/svg';
-  // What stands still, or is only looked for, wears a mark on its poster.
-  var MARKS = { finding: 'i-magnifying-glass', waiting: 'i-clock-regular', getting: 'i-rotate-right', room: 'i-hard-drive', hold: 'i-pause' };
 
   /* Only an address of this site is linked to. */
   function local(href) {
@@ -139,6 +138,11 @@
     return out;
   }
 
+  /* A copy that failed and stopped there: only an admin is told, and may try another. */
+  function failed(row, view) {
+    return view.admin && !!row.failure && row.state === 'getting' && !D.stopped(row, view.over);
+  }
+
   /* ── The actions of a title, the one most wanted first and stopping last ── */
 
   function presses(row, says, view) {
@@ -147,20 +151,22 @@
     var play = says.done && playable(row);
     if (play) out.push({ act: 'open', key: 'play', words: 'Play', icon: 'i-play', href: play.href, main: 'play' });
     var copies = view.admin && view.copies && row.copies && !says.done && row.state !== 'later'
-      ? { act: 'copies', words: look ? 'See the copies' : 'Other copies', icon: 'i-list' } : null;
-    var now = view.admin && look && (row.look || lookingNow(row, view)) ? { act: 'look', words: 'Look now', icon: 'i-magnifying-glass', busy: lookingNow(row, view) } : null;
-    var main = null;
-    if (look && !says.done) {
-      if (row.none === 'rules' || row.hand_broken || row.hand_unfetched) main = copies;
-      else if (row.none === 'nothing') main = now;
-    }
+      ? { act: 'copies', words: 'Other copies', icon: 'i-list', go: 'downloads/copies/' + row.key } : null;
+    var now = view.admin && look && (row.look || lookingNow(row, view))
+      ? { act: 'look', words: 'Look now', icon: 'i-magnifying-glass', busy: lookingNow(row, view), changes: true } : null;
+    var another = failed(row, view) ? { act: 'another', words: 'Try another copy', icon: 'i-rotate-right', changes: true } : null;
+    var main = another;
+    if (!main && look && !says.done) main = row.none === 'rules' || row.hand_broken || row.hand_unfetched ? copies : now;
     if (main) {
       main.main = 'do';
       out.push(main);
     }
     [copies, now].forEach(function (p) { if (p && p !== main) out.push(p); });
     if (local(row.href)) out.push({ act: 'open', key: 'title', words: row.kind === 'show' ? 'Open the show' : 'Open the film', icon: row.kind === 'show' ? 'i-tv' : 'i-film', href: row.href });
-    if (row.press && !says.done) out.push({ act: 'stop', words: row.press === 'forget' ? 'Take back' : look ? 'Stop looking' : 'Stop', icon: 'i-xmark', stop: true });
+    if (row.press && !says.done) {
+      var stop = row.press === 'forget' ? 'Take back' : row.state === 'later' ? 'Stop waiting' : look ? 'Stop looking' : 'Stop';
+      out.push({ act: 'stop', words: stop, icon: 'i-xmark', stop: true, changes: true });
+    }
     return out;
   }
 
@@ -169,6 +175,8 @@
     var content = [mark, el('span', '', p.busy ? 'Looking…' : p.words)];
     var cls = 'tr__act' + (p.main ? ' is-' + p.main : '') + (p.stop ? ' is-stop' : '');
     var attrs = { 'data-act': p.act, 'data-key': p.key || p.act };
+    if (p.go) attrs['data-you-go'] = p.go;
+    if (p.changes) attrs['data-changes'] = '';
     if (p.href) return el('a', cls, content, Object.assign(attrs, { href: p.href }));
     if (p.busy) attrs['aria-disabled'] = 'true';
     return button(cls, content, attrs);
@@ -182,7 +190,8 @@
       var day = /(\d+\s\w+(?:\s\d{4})?)$/.exec(row.comes || '');
       return day ? day[1] : '';
     }
-    return D.when((view.over && view.over.quota) || row.next_look).replace(/^(at|on) /, '').replace(/^tomorrow.*/, 'Tomorrow');
+    var when = D.when((view.over && view.over.quota) || row.next_look).replace(/^tomorrow.*/, 'tomorrow');
+    return when.charAt(0).toUpperCase() + when.slice(1);
   }
 
   function artOf(row) {
@@ -197,31 +206,32 @@
     var now = lookingNow(row, view);
     var stopped = D.stopped(row, view.over);
     var step = D.step(row, view.over);
-    var mark = stopped ? MARKS.hold : now ? MARKS.finding : row.found ? MARKS.waiting : MARKS[row.state];
+    var broke = failed(row, view);
     var when = look ? short(row, view) : '';
     // A poster has no room for "Waiting its turn".
-    var word = now ? 'Looking…' : look ? when || (row.state === 'later' ? 'Not out yet' : 'Still looking') : row.state === 'waiting' ? says.short : says.big;
+    var word = broke ? 'Didn’t download' : now ? 'Looking…' : look ? when || (row.state === 'later' ? 'Not out yet' : 'Still looking')
+      : row.state === 'waiting' ? says.short : says.big;
     var said = [word];
     if (row.state === 'later' && when) said = [el('span', '', word, { 'aria-hidden': 'true' }), el('span', 'sr-only', row.comes)];
-    else if (look && when && !now) said = [el('span', 'sr-only', 'Looks again '), word];
-    else if (says.time) said = [el('span', '', word, { 'aria-hidden': 'true' }), el('span', 'sr-only', ', ready in ' + says.said)];
+    else if (look && when && !now) said = [el('span', 'sr-only', 'Looks again: '), word];
+    else if (says.time && !broke) said = [el('span', '', word, { 'aria-hidden': 'true' }), el('span', 'sr-only', ', ready in ' + says.said)];
     var ready = D.ready(row).replace(' ready', '');
     if (ready) said.push(el('small', '', [ready, el('span', 'sr-only', ' ready')]));
-    var care = row.hand_broken && view.admin && !now;
     var pic = [
       artOf(row),
-      mark ? el('span', 'sh__mark' + (now || (row.state === 'finding' && !row.found && !stopped) ? ' is-live' : ''), icon(mark), { 'aria-hidden': 'true', 'data-key': 'mark' }) : null,
+      broke ? el('span', 'sh__badge', icon('i-triangle-exclamation'), { 'aria-hidden': 'true', 'data-key': 'badge' }) : null,
       step ? el('span', 'sh__step', step, { 'data-key': 'step' }) : null,
-      bar(row, says)
+      broke ? null : bar(row, says)
     ];
+    var state = broke ? 'failed' : stopped ? 'held' : now ? 'now' : row.state + (row.step || '');
     return el('li', 'sh' + (open ? ' is-open' : ''), [
       button('sh__b', [
         el('span', 'sh__pic', pic.filter(Boolean)),
         el('span', 'sh__title', [row.title, row.year ? el('span', 'sr-only', ', ' + row.year) : null]),
-        el('span', 'sh__word' + (says.done ? ' is-ready' : says.time ? ' is-time' : '') + (care ? ' is-care' : ''), said)
+        el('span', 'sh__word' + (says.done ? ' is-ready' : says.time ? ' is-time' : '') + (broke ? ' is-care' : ''), said)
       ], { 'data-act': 'row', 'data-key': 'row', 'aria-expanded': String(open), 'aria-controls': open ? 'dl-t-' + row.key : null, title: row.title }),
       play ? el('a', 'sh__play', icon('i-play'), { href: play.href, 'data-act': 'open', 'data-key': 'pic-play', 'aria-label': play.label }) : null
-    ].filter(Boolean), { 'data-key': row.key, 'data-row': row.key, 'data-state': stopped ? 'held' : now ? 'now' : row.state + (row.step || '') });
+    ].filter(Boolean), { 'data-key': row.key, 'data-row': row.key, 'data-state': state });
   }
 
   /* A ring that fills with *percent*, or turns where nobody knows it: by attributes of the drawing,
@@ -266,37 +276,104 @@
     }), { 'data-key': 'now' });
   }
 
-  function tray(row, view, column) {
-    var says = D.tell(row, view.over);
-    var sub = row.kind === 'show' ? [D.part(row), D.ready(row)] : [];
-    if (row.state === 'later') sub.push(row.comes);
-    sub = sub.filter(Boolean).join(' · ');
-    var now = lookingNow(row, view);
+  function go(place, words) {
+    return el('a', '', words, { href: '/?you=' + place, 'data-you-go': place });
+  }
+
+  /* "You and bob asked for it.", with the way to People; a viewer is told no names. */
+  function askedBy(row, view) {
+    var list = view.admin ? row.askers || [] : [];
+    if (!list.length) return [];
+    var own = row.mine ? list.length - 1 : list.length;
+    var names = (row.who || []).slice(0, own);
+    var all = (row.mine ? ['You'] : []).concat(names);
+    if (!all.length) return [];
+    var out = [];
+    all.forEach(function (name, i) {
+      if (i) out.push(i === all.length - 1 ? ' and ' : ', ');
+      out.push(name === 'You' && row.mine && !i ? name : go('settings/users', name));
+    });
+    return out.concat(' asked for it.');
+  }
+
+  function sayLine(row, view, now) {
     var say = D.saying(row, view.over, view.admin, now);
+    if (D.stopped(row, view.over) && view.admin && row.held === 'nzbget') say = 'Goes on by itself when NZBGet answers.';
     // The poster says only "Tomorrow": the hour is still to say, unless the episodes' words say it
     // or the last look is told in its place.
     var again = D.when((view.over && view.over.quota) || row.next_look);
     if (row.state === 'looking' && !now && !row.last_look && /^tomorrow/.test(again) && !(row.eps || []).length) say += ' Looks again ' + again + '.';
-    var meta = D.meta(row, view.over, view.admin);
+    var bits = [];
+    if (failed(row, view)) bits.push(el('span', 'tr__care', row.failure, { 'data-key': 'care' }));
+    else if (say) bits.push(say);
+    if (view.admin && row.failure && !failed(row, view) && row.state === 'looking' && !now) {
+      bits.push(' ', el('span', 'tr__care', row.failure, { 'data-key': 'care' }));
+    }
+    var asked = askedBy(row, view);
+    if (asked.length) {
+      if (bits.length) bits.push(' ');
+      bits = bits.concat(asked);
+    }
+    return bits.length ? el('p', 'tr__say', bits, { 'data-key': 'say' }) : null;
+  }
+
+  function metaLine(row, view) {
+    // Who asked stands in the line above.
+    var meta = D.meta(view.admin && (row.askers || []).length ? Object.assign({}, row, { who: [] }) : row, view.over, view.admin);
+    var from = view.admin && row.indexer && !looked(row) && row.state !== 'ready' ? row.indexer : null;
+    if (!meta && !from) return null;
+    var bits = meta ? [meta] : [];
+    if (from) bits.push((meta ? ' · ' : '') + 'From ', go('downloads/indexer-' + from.id, from.name));
+    return note(bits, { 'data-key': 'meta' });
+  }
+
+  /* A copy mediaman fetches by itself, with the title it is of where that one is open. */
+  function quietOf(view, row) {
+    return view.quiet.filter(function (one) { return one.key.replace(/(:better)?:copy$/, '') === row.key.replace(/:better$/, ''); });
+  }
+
+  function quietRow(view, one, named) {
+    var part = one.parts[0];
+    var which = !part ? (named ? one.title + '. ' : '')
+      : (named ? one.title + ', ' : '') + (part.season ? 'Season ' + part.season : 'Specials') + ', episode ' +
+        D.numbers(one.parts.map(function (p) { return p.n; })) + (one.parts.length === 1 && part.name ? ', ' + part.name : '') + '. ';
+    var says = D.tell({ state: 'downloading', percent: one.percent, left: one.left }, view.over);
+    var words = one.step === 'watched' ? 'It’s here. It takes the old one’s place once nobody is watching.'
+      : (says.time ? 'Done in ' + says.said + '. ' : '') + 'The one you have plays until then.';
+    return el('div', 'dl-quiet__row', [
+      el('p', '', which + words),
+      button('gl-btn yo-mini', 'Stop', { 'data-act': 'quietstop', 'data-title-key': one.key, 'data-changes': '', 'aria-label': 'Stop the better file for ' + one.title })
+    ], { 'data-key': 'q' + one.key });
+  }
+
+  function tray(row, view, column) {
+    var says = D.tell(row, view.over);
+    var part = row.kind === 'show' ? D.part(row) : '';
+    var sub = [row.kind === 'show' ? D.ready(row) : '', row.state === 'later' ? row.comes : ''].filter(Boolean).join(' · ');
+    var now = lookingNow(row, view);
     var error = view.errors[row.key];
+    var room = view.admin && row.state === 'room' && !D.stopped(row, view.over) && view.room ? view.room(row) : null;
+    if (room) room.setAttribute('data-key', 'room');
     var out = [
       el('i', 'tr__tip', null, { 'aria-hidden': 'true', 'data-col': String(column), 'data-key': 'tip' }),
-      el('h4', 'tr__title', row.title, { 'data-key': 'name' }),
+      el('h4', 'tr__title', [row.title, part ? el('span', '', part) : null], { 'data-key': 'name' }),
       sub ? el('p', 'dl-note tr__sub', sub, { 'data-key': 'sub' }) : null,
-      say ? el('p', 'tr__say', say, { 'data-key': 'say' }) : null,
+      sayLine(row, view, now),
       steps(row, view)
     ].concat(ofShow(row, view), [
       agenda(row, view),
-      meta ? note(meta, { 'data-key': 'meta' }) : null,
+      metaLine(row, view),
+      room,
       error ? el('p', 'dl-error tr__error', [icon('i-circle-exclamation'), el('span', '', error)], { role: 'alert', 'data-key': 'error' }) : null,
       el('div', 'tr__acts', presses(row, says, view).map(pressNode), { 'data-key': 'acts' })
-    ]);
+    ], quietOf(view, row).map(function (one) { return quietRow(view, one, false); }));
     return el('li', 'tr', out.filter(Boolean), { 'data-key': 'tray-' + row.key, 'data-row': row.key, id: 'dl-t-' + row.key });
   }
 
-  /* ── The parts of the panel ── */
+  /* ── The parts of the page ── */
 
-  function across() { return window.matchMedia('(max-width: 699.98px)').matches ? 3 : 4; }
+  // On a phone the row is one line that scrolls sideways.
+  function across() { return window.matchMedia('(max-width: 699.98px)').matches ? Infinity : ACROSS; }
 
   function moreRow(waiting) {
     return el('li', 'la-more', button('la-more__b', [
@@ -307,7 +384,7 @@
   }
 
   /* The opened title's tray stands under the line of posters it is in. */
-  function grid(rows, view, more, key) {
+  function grid(rows, view, more) {
     var n = across(), out = [], due = null;
     rows.forEach(function (row, i) {
       out.push(tile(row, view));
@@ -318,52 +395,30 @@
       }
     });
     if (more) out.push(more);
-    return el('ul', 'sh-grid', out, { 'data-key': key });
+    return el('ul', 'sh-grid', out, { 'data-key': 'come' });
   }
 
-  /* The heading a title not found yet stands under: why, where this person is told. */
-  function reason(row, view) {
-    if (view.admin && row.hand_broken) return 'Your copy was broken';
-    if (view.admin && row.hand_unfetched) return 'Your copy couldn’t be fetched';
-    if (view.admin && row.none === 'rules') return 'None fits your rules';
-    if (view.admin && row.none === 'nothing') return 'Nobody offers it yet';
-    return 'Not found yet';
-  }
-
-  function lists(view) {
-    var out = [];
-    var group = function (words, right, key, rows, more) {
-      if (!rows.length && !more) return;
-      out.push(el('h3', 'yo-group__head dl-head', [el('span', '', words), right ? el('small', '', right) : null].filter(Boolean), { 'data-key': 'h-' + key }),
-        grid(rows, view, more, key));
-    };
-    var waiting = view.all ? [] : view.come.filter(function (row) { return row.state === 'waiting'; });
+  function row(view) {
+    var rank = function (one) { return one.state === 'later' ? 2 : one.state === 'looking' ? 1 : 0; };
+    var rows = view.rows.slice().sort(function (a, b) { return rank(a) - rank(b); });
+    var waiting = view.all ? [] : rows.filter(function (one) { return one.state === 'waiting'; });
     var folded = waiting.length > FOLD_OVER;
-    if (folded) waiting = waiting.filter(function (row) { return row.key !== view.open; });
-    var come = view.come.filter(function (row) { return !folded || waiting.indexOf(row) < 0; });
-    group('On the way', view.speed, 'come', come, folded ? moreRow(waiting) : null);
-    var reasons = [], by = {};
-    view.look.filter(function (row) { return row.state !== 'later'; }).forEach(function (row) {
-      var words = reason(row, view);
-      if (!by[words]) reasons.push(words), by[words] = [];
-      by[words].push(row);
-    });
-    reasons.forEach(function (words) {
-      var timed = by[words].some(function (row) { return short(row, view); });
-      group(words, timed ? 'Looks again' : '', 'look ' + words, by[words]);
-    });
-    group('Not out yet', '', 'later', view.look.filter(function (row) { return row.state === 'later'; }));
-    return out;
+    if (folded) waiting = waiting.filter(function (one) { return one.key !== view.open; });
+    var shown = rows.filter(function (one) { return !folded || waiting.indexOf(one) < 0; });
+    return [
+      el('h3', 'yo-group__head dl-head', [el('span', '', 'On the way'), view.speed ? el('small', '', view.speed) : null], { 'data-key': 'h-come' }),
+      grid(shown, view, folded ? moreRow(waiting) : null)
+    ];
   }
 
   function noteOver(one, i) {
     var acts = [];
-    if (one.retry) acts.push(button('btn btn--sm btn--secondary', 'Try again', { 'data-act': 'reach' }));
-    if (one.space) acts.push(button('btn btn--sm btn--secondary', 'Open Storage', { 'data-act': 'space', 'data-space-open': '' }));
-    if (one.link) acts.push(el('a', 'btn btn--sm btn--secondary', one.link.text, { href: one.link.href, 'data-act': 'open' }));
-    return el('section', 'dl-stop', [
-      el('span', 'dl-stop__ico', icon(one.icon || 'i-triangle-exclamation')),
-      el('div', 'dl-stop__text', [el('h3', '', one.title), one.line ? el('p', '', one.line) : null])
+    if (one.retry) acts.push(button('gl-btn', 'Try again', { 'data-act': 'reach' }));
+    if (one.go) acts.push(el('a', 'gl-btn', one.go.text, { href: '/?you=' + one.go.place, 'data-you-go': one.go.place }));
+    else if (one.link) acts.push(el('a', 'gl-btn', one.link.text, { href: one.link.href, 'data-act': 'open' }));
+    return el('section', 'st-note dl-stop', [
+      el('span', 'st-note__ico', icon(one.icon || 'i-triangle-exclamation')),
+      el('div', 'st-note__t', [el('h3', '', one.title), one.line ? el('p', '', one.line) : null])
     ].concat(acts), { 'data-key': 'note' + i, role: 'status' });
   }
 
@@ -371,33 +426,26 @@
     if (view.signedOut) {
       return el('div', 'dl-none', [
         el('h3', '', 'You’re signed out'), el('p', '', 'Sign in to see what is coming.'),
-        el('a', 'btn btn--primary', 'Sign in', { href: '/login', 'data-act': 'open' })
+        el('a', 'gl-btn gl-btn--main', 'Sign in', { href: '/login', 'data-act': 'open' })
       ], { 'data-key': 'none' });
     }
     return el('div', 'dl-none', [
-      el('h3', '', 'Nothing to wait for'), el('p', '', 'What you ask for shows up here until you can watch it.'),
-      button('btn btn--secondary', [icon('i-magnifying-glass'), 'Find something'], { 'data-act': 'search' })
+      el('h3', '', 'Nothing to wait for'), el('p', '', 'What you ask for shows here until it is ready.'),
+      button('gl-btn gl-btn--main', 'Find something', { 'data-act': 'search' })
     ], { 'data-key': 'none' });
   }
 
   function upkeep(view) {
-    var list = view.quiet;
+    var open = view.rows.filter(function (one) { return one.key === view.open; })[0];
+    var here = open ? quietOf(view, open) : [];
+    var list = view.quiet.filter(function (one) { return here.indexOf(one) < 0; });
+    if (!list.length) return null;
     var head = list.length === 1 ? 'A better file for ' + list[0].title + (list[0].step === 'watched' ? ' is here and waits' : ' is coming by itself')
       : (COUNTS[list.length] || list.length) + ' better files are coming by themselves';
     return el('section', 'dl-quiet', [
       button('dl-quiet__head', [el('span', '', head), icon('i-chevron-down')], { 'data-act': 'quiet', 'data-key': 'quiethead', 'aria-expanded': String(view.quietOpen) }),
       el('div', 'dl-fold' + (view.quietOpen ? ' is-open' : ''), el('div', 'dl-fold__in', list.map(function (one) {
-        var part = one.parts[0];
-        var which = !part ? (list.length > 1 ? one.title + '. ' : '')
-          : (list.length > 1 ? one.title + ', ' : '') + (part.season ? 'Season ' + part.season : 'Specials') + ', episode ' +
-            D.numbers(one.parts.map(function (p) { return p.n; })) + (one.parts.length === 1 && part.name ? ', ' + part.name : '') + '. ';
-        var says = D.tell({ state: 'downloading', percent: one.percent, left: one.left }, view.over);
-        var words = one.step === 'watched' ? 'It’s here. It takes the old one’s place once nobody is watching.'
-          : (says.time ? 'Done in ' + says.said + '. ' : '') + 'The one you have plays until then.';
-        return el('div', 'dl-quiet__row', [
-          el('p', '', which + words),
-          button('yo-mini', 'Stop', { 'data-act': 'quietstop', 'data-title-key': one.key, 'aria-label': 'Stop the better file for ' + one.title })
-        ], { 'data-key': 'q' + one.key });
+        return quietRow(view, one, list.length > 1);
       })), { 'data-key': 'quietfold' })
     ], { 'data-key': 'quiet' });
   }
@@ -410,13 +458,13 @@
       ];
     }
     var out = view.notes.map(noteOver);
-    var any = view.come.length || view.look.length;
-    if (any) out = out.concat(lists(view));
+    if (view.rows.length) out = out.concat(row(view));
     // Under a note that something is out, an invitation to find something would jar.
-    else if (view.signedOut || !out.length) out.push(emptyOf(view));
-    if (view.admin && view.quiet.length) out.push(upkeep(view));
+    else if (view.signedOut || (!out.length && !view.off)) out.push(emptyOf(view));
+    var quiet = view.admin ? upkeep(view) : null;
+    if (quiet) out.push(quiet);
     // With nothing on the way there is no heading for it to stand on.
-    if (view.speed && !view.come.length) out.push(el('p', 'dl-speed', view.speed, { 'data-key': 'speed' }));
+    if (view.speed && !view.rows.length) out.push(el('p', 'dl-speed', view.speed, { 'data-key': 'speed' }));
     return out;
   }
 
@@ -431,7 +479,8 @@
      away, *open* is the key of the open title. */
   function write(from, to, how) {
     to.getAttributeNames().forEach(function (name) {
-      if (from.getAttribute(name) !== to.getAttribute(name)) from.setAttribute(name, to.getAttribute(name));
+      if (name === 'style') from.style.cssText = to.style.cssText;
+      else if (from.getAttribute(name) !== to.getAttribute(name)) from.setAttribute(name, to.getAttribute(name));
     });
     from.getAttributeNames().forEach(function (name) {
       if (!to.hasAttribute(name) && !KEPT[name]) from.removeAttribute(name);
@@ -528,9 +577,9 @@
      nearest the middle first, the open title's poster and tray counting as one. That title is
      *mine*, the one being looked at, while more than half of it is in sight, or fills more than
      half of a view it is taller than. */
-  function inSight(box) {
-    if (!box.scrollTop) return [];
-    var view = box.getBoundingClientRect();
+  function inSight(box, scroller) {
+    if (!scroller.scrollTop) return [];
+    var view = scroller.getBoundingClientRect();
     var middle = (view.top + view.bottom) / 2;
     var tray = all(box, '.tr')[0];
     return all(box, '.sh').map(function (n) {
@@ -546,7 +595,7 @@
 
   /* The title being looked at is followed to another group; else what is held is the first that
      has kept its own. */
-  function stay(box, seen) {
+  function stay(box, scroller, seen) {
     var moved = function (n) {
       var now = titleOf(box, n.key);
       return !!now && now.parentNode.getAttribute('data-key') !== n.group;
@@ -555,26 +604,26 @@
       seen.filter(function (n) { return titleOf(box, n.key) && !moved(n); })[0];
     if (!held) return;
     var by = titleOf(box, held.key).getBoundingClientRect().top - held.y;
-    if (by) box.scrollTop += by;
+    if (by) scroller.scrollTop += by;
   }
 
   /* Brings an opened tray into sight, as far as that is needed, its poster staying in it. */
-  function show(box, tray, motion) {
+  function show(box, scroller, tray, motion) {
     var tile = tray.isConnected && titleOf(box, tray.getAttribute('data-row'));
-    if (!tile || !box.scrollBy) return;
-    var view = box.getBoundingClientRect(), under = tray.getBoundingClientRect(), pic = tile.getBoundingClientRect();
+    if (!tile || !scroller.scrollBy) return;
+    var view = scroller.getBoundingClientRect(), under = tray.getBoundingClientRect(), pic = tile.getBoundingClientRect();
     var top = view.top + 8;
     var by = under.bottom - (view.bottom - 12);
     if (by > 0) by = Math.min(by, Math.max(0, pic.bottom - top - 80));
     else by = Math.min(0, pic.top - top);
-    if (by) box.scrollBy({ top: by, behavior: motion ? 'smooth' : 'auto' });
+    if (by) scroller.scrollBy({ top: by, behavior: motion ? 'smooth' : 'auto' });
   }
 
-  function openUp(box, tray, motion) {
-    if (!motion || !tray.animate) { show(box, tray, motion); return; }
+  function openUp(box, scroller, tray, motion) {
+    if (!motion || !tray.animate) { show(box, scroller, tray, motion); return; }
     slide(tray, SHUT, sized(tray), 'none').onfinish = function () {
       tray._sliding = null;
-      show(box, tray, motion);
+      show(box, scroller, tray, motion);
     };
   }
 
@@ -611,6 +660,7 @@
 
   function draw(box, view, quiet) {
     var motion = !quiet && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var scroller = (box.closest && box.closest('.stx__body')) || box;
     var to = el('div', '', nodesOf(view));
     var was = trayOf(box), is = trayOf(to);
     // Another poster of the same line: the tray stays, and what it holds changes.
@@ -621,7 +671,7 @@
     var next = titles(to);
     // The next title's button comes to where the one of a title that goes stood.
     var left = !quiet && titles(box).some(function (key) { return next.indexOf(key) < 0; });
-    var still = left ? window.MM.dom.moving(undefined, box) : null;
+    var still = left ? window.MM.dom.moving(undefined, scroller) : null;
     var active = document.activeElement;
     var had = active && box.contains(active);
     var at = null;
@@ -629,7 +679,7 @@
       var owner = active.closest('[data-row]');
       at = { row: owner && owner.getAttribute('data-row'), key: active.getAttribute('data-key'), tray: !!active.closest('.tr') };
     }
-    var seen = !quiet && !opened ? inSight(box) : [];
+    var seen = !quiet && !opened ? inSight(box, scroller) : [];
     // A panel still loading has nothing to move from.
     var before = motion && box.firstChild && !box.querySelector('.dl-skel') ? D.moves.take(box) : null;
     var changed = !!before && shape(box) !== shape(to);
@@ -639,8 +689,8 @@
     if (changed) settle(box);
     children(box, to, { motion: motion, fold: motion && !changed, open: is && is.row });
     // What moves.run brings in does not fade in by itself as well.
-    if (places) all(box, '.sh, .dl-head, .sh__mark, .sh__step, .sh__play').forEach(function (n) { n.removeAttribute('data-in'); });
-    stay(box, seen);
+    if (places) all(box, '.sh, .dl-head, .sh__badge, .sh__step, .sh__play').forEach(function (n) { n.removeAttribute('data-in'); });
+    stay(box, scroller, seen);
     if (had) {
       var held = box.contains(active) && !gone(active, box) ? active : again(box, at);
       // A node that was moved has dropped the keyboard.
@@ -650,8 +700,8 @@
       var tray = all(box, '.tr')[0];
       // Its buttons may come under a finger: the second tap of a double tap is not theirs.
       window.MM.dom.placed(tray, 'mine');
-      if (changed || (was && was.line === is.line)) show(box, tray, motion);
-      else openUp(box, tray, motion);
+      if (changed || (was && was.line === is.line)) show(box, scroller, tray, motion);
+      else openUp(box, scroller, tray, motion);
     }
     // Last: all that is read above is read where it will rest.
     if (before) D.moves.run(box, before, places);

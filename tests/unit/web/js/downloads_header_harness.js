@@ -105,7 +105,12 @@ function load(who, items) {
       await settle();
     },
     // The press, and Downloads as it then stands, drawn by the same list.
-    async open() { click(doc, chip); window.MM.downloads.panel.open(chip, who === 'admin'); await settle(); },
+    async open() {
+      click(doc, chip);
+      const box = doc.body.appendChild(doc.createElement('div'));
+      window.MM.downloads.panel.show(box, { admin: who === 'admin' });
+      await settle();
+    },
     went,
     header: () => ({
       mode: ['on', 'ready', 'stopped', 'off'].filter((m) => chip.classList.contains('is-' + m)).join(' '),
@@ -124,7 +129,7 @@ function load(who, items) {
         const when = li.querySelector('.sh__word');
         const seen = when.querySelector('[aria-hidden]');
         const said = when.childNodes.filter((n) => n.tagName !== 'SMALL').map(text).join('');
-        return [li.getAttribute('data-row'), seen ? text(seen) : said.replace('Looks again ', '')];
+        return [li.getAttribute('data-row'), seen ? text(seen) : said.replace('Looks again: ', '')];
       }));
     },
   };
