@@ -28,7 +28,9 @@ _FOCUS = """() => {
 
 
 @pytest.mark.parametrize("viewport", ["390", "768", "1280"])
-@pytest.mark.parametrize("href", ["/show/little-hours-3015", "/movie/the-blue-hour-2019-1008"])
+@pytest.mark.parametrize(
+    "href", ["/show/salt-marsh-detectives-3005", "/movie/the-blue-hour-2019-1008"]
+)
 def test_closing_a_title_opened_from_its_address_leaves_the_focus_on_the_screen(
     browser: Any, watch_app: WatchApp, viewport: str, href: str
 ) -> None:
@@ -47,6 +49,8 @@ def test_closing_a_title_opened_from_its_address_leaves_the_focus_on_the_screen(
             "() => !document.getElementById('ttl').hidden"
             " && document.activeElement === document.getElementById('ttl-title')"
         )
+        # The home's grid arrives by itself: without the card there is nothing to stray to.
+        page.wait_for_selector(f'a[data-title-ref][href="{href}"]', state="attached")
         page.keyboard.press("Escape")
         page.wait_for_function("() => document.getElementById('ttl').hidden")
 
