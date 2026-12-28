@@ -913,6 +913,8 @@ def test_it_opens_by_itself_once_for_someone_mediaman_does_not_know_and_never_ag
 ) -> None:
     taste_data.forget(watch_state, "amy")
     page = context(browser, watch_state, "1440").new_page()
+    # Short enough that What you like, under the rows' head, is off the screen.
+    page.set_viewport_size({"width": 1280, "height": 620})
     _knowing(page)
     try:
         _watch(page, watch_state)
@@ -924,6 +926,9 @@ def test_it_opens_by_itself_once_for_someone_mediaman_does_not_know_and_never_ag
         page.keyboard.press("Escape")
         expect(page.locator(_DIALOG)).to_have_count(0)
         expect(page.locator(".ui-toast")).to_contain_text("It won’t open by itself again.")
+        # Never a button off the screen: the profile button, which is always on it.
+        expect(page.locator(".profile-btn")).to_be_focused()
+        assert not _on_screen(page, "#watch-next .wn__taste")
 
         _watch(page, watch_state)
         page.wait_for_timeout(500)
