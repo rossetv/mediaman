@@ -25,7 +25,7 @@ from mediaman.platform.db import init_db, open_thread_connection
 from mediaman.platform.storage import disk_reads
 from mediaman.shared.audit import log_audit
 from mediaman.web.repository.kept import upsert_kept_show
-from mediaman.web.repository.library_api import apply_keep_in_tx
+from mediaman.web.repository.library_api import apply_keep_in_tx, end_show_keep
 from mediaman.web.repository.watch_progress import save_progress
 from mediaman.web.routes import kept as kept_routes
 from tests.helpers.factories import insert_kept_show, insert_media_item, insert_scheduled_action
@@ -3296,6 +3296,34 @@ class TestWholeShowKeep:
         _scan(show_conn, seasons=[*_SHOW, *_REKEYED])
 
         assert _scheduled(show_conn) == set()
+
+    @pytest.mark.parametrize("ids", [{}, {"tvdb_id": 7}], ids=["no ids", "ids"])
+    @pytest.mark.parametrize("deleted", [True, False])
+    def test_a_keep_ended_on_the_new_key_stands_on_the_old_one_only_for_a_season_not_deleted(
+        self, show_conn, freezer, ids, deleted
+    ):
+        first, second = ({**_show_season("show", n), **ids} for n in (1, 2))
+        others = [_show_season("other", n) for n in range(1, 6)]
+        _sync(show_conn, seasons=[first, second, *others])
+        _show_keep(show_conn, "show")
+        if deleted:
+            with show_conn:
+                log_audit(show_conn, first["plex_rating_key"], "deleted", "deleted", actor="admin")
+        moved = {**_show_season("show", 2, prefix="new-"), **ids}
+        # The first season goes, the second comes back under a new key, and goes too.
+        for seasons in ([second], [second], [moved], [moved], [], []):
+            freezer.tick(60)
+            _sync(show_conn, seasons=[*seasons, *others])
+        assert set(_kept(show_conn)) == {"show", "new-show"}
+
+        with show_conn:
+            end_show_keep(show_conn, "new-show", "admin")
+        assert set(_kept(show_conn)) == (set() if deleted else {"show"})
+
+        freezer.tick(60)
+        again = {**_show_season("show", 1, prefix="newer-"), **ids}
+        _sync(show_conn, seasons=[again, *others])
+        assert ("newer-show" in _kept(show_conn)) is not deleted
 
     def test_a_keep_removed_from_the_new_key_does_not_return_to_it(self, show_conn, freezer):
         others = [_show_season("other", n) for n in range(1, 6)]

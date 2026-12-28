@@ -1336,6 +1336,7 @@
       if (view !== 'browse') return;
       if (browse.hidden && moves(browse)) browse.classList.add('is-off');
       browse.hidden = false;
+      core.wholeRows(browse);
       void browse.offsetWidth;
       browse.classList.remove('is-off');
     }

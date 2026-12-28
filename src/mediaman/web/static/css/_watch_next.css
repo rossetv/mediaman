@@ -105,6 +105,7 @@
 
 /* Far off: no picture and no layout work; the box keeps the height of a card. */
 .wn .watch-grid .watch-card[data-far] { content-visibility: auto; contain-intrinsic-height: auto var(--wn-h, 350px); }
+.is-whole .wn .watch-grid .watch-card[data-far] { content-visibility: visible; }
 
 /* Arriving: a short rise and fade, a step later for each column and row. */
 .wn .watch-card.is-pending { opacity: 0; }

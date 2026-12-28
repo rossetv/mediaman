@@ -32,6 +32,7 @@
   var KEY = 'mm:watch:places';
   var KEPT = 50; // entries whose scroll outlives the page
   var LATE_MS = 1000; // a step through the history this late is not coming
+  var LATER_MS = 3000; // and one given up on can still come for this long
   var GROW_MS = 3000; // how long a page, or a row, may go without growing on its way back to its scroll
   var ROWS_KEY = 'mm:watch:rows';
   var TITLES_KEY = 'mm:watch:titles';
@@ -49,6 +50,7 @@
   var values = {}; // what each open layer is open at, by name
   var started = false;
   var leaving = null; // the step asked of the browser and not yet made: { close, timer, then, land, done }
+  var late = null; // the step given up on, should the browser make it after all: { by, id, until }
   var undoing = false; // a step through the history being taken back while a layer is asked
   var letThrough = false; // the next step through the history was let go by its layer
   var places = {}; // each entry's scroll, by id
@@ -429,6 +431,7 @@
       if (!leaving) return;
       var asked = leaving;
       leaving = null;
+      late = { by: by, id: (mark() || {}).id, until: Date.now() + LATER_MS };
       if (close) shut(close);
       if (asked.done) asked.done();
       // What waited on the step is dropped with it.
@@ -507,6 +510,14 @@
     if (asked) clearTimeout(asked.timer);
     var by = !asked && !letThrough && mark() && current && ats[current] !== undefined ? mark().at - ats[current] : 0;
     letThrough = false;
+    // The step given up on, made late: what has been opened since stays.
+    var missed = late;
+    late = null;
+    if (missed && by === missed.by && current !== missed.id && Date.now() < missed.until) {
+      undoing = true;
+      window.history.go(-by);
+      return;
+    }
     var holding = by ? holder() : null;
     if (holding) {
       undoing = true;

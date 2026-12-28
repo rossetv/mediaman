@@ -326,6 +326,16 @@
     return area;
   }
 
+  /* The rows, shown again, have the heights they had: hidden, the cards of Watch next that are far
+     off forget theirs, and an estimate in their place would put the page back somewhere else.
+     Drawn whole for two frames, they know them again. */
+  function wholeRows(browse) {
+    browse.classList.add('is-whole');
+    requestAnimationFrame(function () {
+      requestAnimationFrame(function () { browse.classList.remove('is-whole'); });
+    });
+  }
+
   /* A card far out of sight hides its buttons, which then take no focus: one about to be given it
      is drawn, and watch/card-tools.js hides it again once the focus has left. */
   function drawTools(node) {
@@ -959,6 +969,7 @@
     fadeIn: fadeIn,
     cardExit: cardExit,
     clearArea: clearArea,
+    wholeRows: wholeRows,
     focusSoftly: focusSoftly,
     drawTools: drawTools,
     spareFocus: spareFocus,

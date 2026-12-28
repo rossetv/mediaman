@@ -1365,6 +1365,28 @@ def save_pruned_show_seasons(conn: sqlite3.Connection, media_ids: Collection[str
             )
 
 
+def end_handed_on_show_keeps(conn: sqlite3.Connection, show_key: str) -> None:
+    """End the keep of *show_key* on the old keys it came from, as it ends for good.
+
+    Only where no season is left of the old one and mediaman deleted each that was
+    set aside. One that is merely gone from Plex may come back, and has its keep still.
+    """
+    conn.execute(
+        "DELETE FROM kept_shows WHERE show_rating_key != ? "
+        "AND (created_at, show_title) IN "
+        "  (SELECT created_at, show_title FROM kept_shows WHERE show_rating_key = ?) "
+        "AND NOT EXISTS (SELECT 1 FROM media_items mi "
+        "  WHERE mi.show_rating_key = kept_shows.show_rating_key) "
+        "AND EXISTS (SELECT 1 FROM pruned_show_seasons ps "
+        "  WHERE ps.show_rating_key = kept_shows.show_rating_key) "
+        "AND NOT EXISTS (SELECT 1 FROM pruned_show_seasons ps "
+        "  WHERE ps.show_rating_key = kept_shows.show_rating_key "
+        "  AND NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.media_item_id = ps.media_item_id "
+        "    AND a.action IN ('deleted', 'evicted')))",
+        (show_key, show_key),
+    )
+
+
 def forget_pruned_show_season(
     conn: sqlite3.Connection, media_id: str, file_path: str, season_number: object
 ) -> None:

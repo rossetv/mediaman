@@ -27,7 +27,10 @@ from mediaman.domain.library.scanner.repository import (
     is_protected,
     is_show_kept_pure,
 )
-from mediaman.domain.library.scanner.repository.rekeyed import hand_keeps_to_copies
+from mediaman.domain.library.scanner.repository.rekeyed import (
+    end_handed_on_show_keeps,
+    hand_keeps_to_copies,
+)
 from mediaman.platform.db import write_transaction
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
@@ -358,6 +361,7 @@ def end_show_keep(conn: sqlite3.Connection, show_rating_key: str | None, actor: 
     if keep is None:
         return
     kept_id, show_title = keep
+    end_handed_on_show_keeps(conn, show_rating_key)
     delete_kept_show(conn, kept_id)
     log_audit(
         conn,

@@ -969,11 +969,25 @@
 
   function savePlace() {
     var active = document.activeElement;
+    var clear = core.clearArea().top;
+    var card = toArray(browse.querySelectorAll('.watch-card')).filter(function (c) {
+      var r = c.getBoundingClientRect();
+      return r.height > 0 && r.top >= clear && r.top < window.innerHeight;
+    })[0];
     place = {
       y: window.scrollY,
+      card: card ? { node: card, top: card.getBoundingClientRect().top } : null,
       lefts: scrollers().map(function (s) { return { node: s, left: s.scrollLeft }; }),
       focus: active && browse.contains(active) ? active : null
     };
+  }
+
+  /* Where the page stands with the rows as they were, laid out in the flow: by the first card that
+     was on the screen, as what is above it may have been only an estimate of its height. */
+  function placeY() {
+    var card = place.card && browse.contains(place.card.node) ? place.card : null;
+    var r = card && card.node.getBoundingClientRect();
+    return r && r.height ? Math.max(0, window.scrollY + r.top - card.top) : place.y;
   }
 
   /* The entry Back or Forward leads to, when where it was scrolled is known. */
@@ -1410,7 +1424,7 @@
       if (move.to === 'rows') return;
       move.gridY = window.scrollY;
       restoreLefts();
-      swapLayers('rows', function () { return place.y; });
+      swapLayers('rows', placeY);
       play('rows');
       focusRows(now.opts, null);
       return;
@@ -1421,11 +1435,12 @@
     var key = held ? keyOf(held) : null;
     var y = window.scrollY;
     browse.hidden = false;
+    core.wholeRows(browse);
     if ((how && how.instant) || core.reduceMotion() || !dom.all.animate) {
       dom.all.hidden = true;
       if (!place) place = placeFromLink(opts);
       restoreLefts();
-      scrollPage(place.y);
+      scrollPage(placeY());
       empty();
       focusRows(opts, key);
       return;
@@ -1435,7 +1450,7 @@
     restoreLefts();
     pin(browse, 0);
     scrollPage(y);
-    swapLayers('rows', function () { return place.y; });
+    swapLayers('rows', placeY);
     move = { to: 'rows', gridY: y, tracks: null, token: null };
     move.tracks = measure(opts);
     play('rows');

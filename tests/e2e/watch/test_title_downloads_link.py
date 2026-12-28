@@ -164,3 +164,51 @@ def test_a_step_back_the_browser_never_makes_still_opens_downloads_once_the_card
         assert page.evaluate("() => !!document.activeElement.closest('.dlp')")
     finally:
         context.close()
+
+
+def test_a_step_back_that_comes_after_it_was_given_up_leaves_the_title_opened_since(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    context = capture.new_context(
+        browser, watch_state.url, viewport="1280", token=watch_state.token("amy"), reduced=False
+    )
+    try:
+        page = context.new_page()
+        page.goto(f"{watch_state.url}/")
+        capture.settle(page)
+        cards = page.locator("#watch-browse a[data-title-ref]:visible")
+        first = cards.first.get_attribute("data-title-ref")
+        cards.first.click()
+        page.wait_for_selector("#ttl:not([hidden])")
+        capture.settle(page)
+        # The step is given up after a second; the browser makes it once the next title is open.
+        page.evaluate(
+            """() => {
+              const go = history.go.bind(history);
+              history.go = by => { history.go = go; window.lateStep = () => go(by); };
+            }"""
+        )
+        page.keyboard.press("Escape")
+        page.wait_for_function("() => document.getElementById('ttl').hidden", timeout=5000)
+        page.evaluate(
+            """ref => [...document.querySelectorAll('#watch-browse a[data-title-ref]')]
+              .find(n => n.getClientRects().length && n.dataset.titleRef !== ref).click()""",
+            first,
+        )
+        page.wait_for_function("() => !document.getElementById('ttl').hidden")
+        capture.settle(page)
+        at = page.evaluate("location.pathname")
+        page.evaluate("""() => {
+          window.steps = 0;
+          addEventListener('popstate', () => window.steps++);
+          window.lateStep();
+        }""")
+        page.wait_for_function("() => window.steps === 2")
+        capture.settle(page)
+        assert page.evaluate("location.pathname") == at
+        assert not page.evaluate("document.getElementById('ttl').hidden")
+
+        page.go_back()
+        page.wait_for_function("() => document.getElementById('ttl').hidden")
+    finally:
+        context.close()
