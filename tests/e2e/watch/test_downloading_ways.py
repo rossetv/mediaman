@@ -106,7 +106,8 @@ def test_a_session_that_ended_leads_to_sign_in_and_back(browser, own_app: WatchA
         # Heard as it is asked for: the page takes "out" off its address once it is there.
         with page.expect_request("**/login?out=expired**"):
             page.click(f'{VIEW} [data-own] [data-act="check:nzbget"]')
-        page.wait_for_url("**/login?**")
+        # Not the address: another read refused meanwhile leads there too, and cuts the first short.
+        page.wait_for_selector(".login-page--signin #password")
         _sign_in(page, own_app)
         page.wait_for_url(lambda url: urlsplit(url).path != "/login")
         _shown(page, view)

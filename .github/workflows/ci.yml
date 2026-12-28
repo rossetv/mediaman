@@ -37,9 +37,6 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7]
-    env:
-      # What "Install ffmpeg" fetches, and so part of the key its cache is kept under.
-      FFMPEG_PACKAGES: ffmpeg
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -58,59 +55,14 @@ jobs:
           pip install --require-hashes -r requirements.lock
           pip install -e ".[dev]"
 
-      - name: Runner image
-        id: image
-        run: echo "version=${ImageOS}-${ImageVersion}" >> "$GITHUB_OUTPUT"
-
-      # The packages are kept per runner image: an Ubuntu mirror that crawls has held a slice up
-      # for over ten minutes, and a third-party source the image lists has failed apt-get update.
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        id: ffmpeg-debs
-        with:
-          path: ~/ffmpeg-debs
-          key: ffmpeg-debs-${{ runner.os }}-${{ runner.arch }}-${{ steps.image.outputs.version }}-${{ env.FFMPEG_PACKAGES }}
-
       - name: Install ffmpeg
         # The real-ffmpeg test for "Reduce loud sounds" skips without it. It needs
         # a full ffmpeg to make sample segments; the image's minimal build can't.
-        # Room for every bounded attempt below; a hang anywhere else ends here too.
+        # Room for every bounded attempt inside; a hang anywhere else ends here too.
         timeout-minutes: 16
-        env:
-          CACHED: ${{ steps.ffmpeg-debs.outputs.cache-hit }}
-        run: |
-          if [ "$CACHED" != true ]; then
-            # ffmpeg comes from Ubuntu's archive alone.
-            sudo rm -f /etc/apt/sources.list.d/microsoft*
-            # The runner's first mirror crawls at times: what it has not sent in a few minutes
-            # comes from Ubuntu's own archive, keeping what had come. The archive gets as long; the
-            # step fails, saying so, if it stalls too.
-            to_archive() { echo "http://archive.ubuntu.com/ubuntu/" | sudo tee /etc/apt/apt-mirrors.txt; }
-            stalled() { echo "::error::$1 stalled or failed on the runner's mirror and on Ubuntu's archive"; exit 1; }
-            if ! sudo timeout 180 apt-get update; then
-              to_archive
-              sudo timeout 180 apt-get update || stalled "apt-get update"
-            fi
-            mkdir -p ~/ffmpeg-debs/partial
-            read -ra packages <<< "$FFMPEG_PACKAGES"
-            download=(apt-get install -y --no-install-recommends --download-only
-              -o "Dir::Cache::archives=$HOME/ffmpeg-debs" "${packages[@]}")
-            if ! sudo timeout 240 "${download[@]}"; then
-              to_archive
-              sudo timeout 240 "${download[@]}" || stalled "the ffmpeg download"
-            fi
-            sudo rm -rf ~/ffmpeg-debs/partial ~/ffmpeg-debs/lock
-          fi
-          # With no sources apt can only use these files: a package the mirror also lists at the
-          # same version is otherwise fetched from it again, however long that takes.
-          sudo apt-get install -y --no-install-recommends \
-            -o Dir::Etc::sourcelist=/dev/null -o Dir::Etc::sourceparts=- ~/ffmpeg-debs/*.deb
-
-      # Kept at once, so that a slice whose tests fail still spares the next run the download.
-      - if: steps.ffmpeg-debs.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        uses: ./.github/actions/install-packages
         with:
-          path: ~/ffmpeg-debs
-          key: ${{ steps.ffmpeg-debs.outputs.cache-primary-key }}
+          packages: ffmpeg
 
       - name: Confirm node is available
         # test_static_js_syntax.py shells out to `node --check` for every
@@ -247,7 +199,8 @@ jobs:
     # The app beside a real NZBGet in a container, with made-up videos on a news server of the
     # tests' own: every other test has a stand-in for NZBGet, whose answers are always good.
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Room for the slowest install, which is bounded below, and then the tests.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -267,9 +220,12 @@ jobs:
         run: |
           pip install --require-hashes -r requirements.lock
           pip install -e ".[dev]"
-          sudo rm -f /etc/apt/sources.list.d/microsoft*
-          sudo timeout 180 apt-get update
-          sudo timeout 240 apt-get install -y --no-install-recommends ffmpeg p7zip-full par2 strace
+
+      - name: Install the tests' tools
+        timeout-minutes: 16
+        uses: ./.github/actions/install-packages
+        with:
+          packages: p7zip-full par2 strace ffmpeg
 
       - name: Run tests
         # Nightly runs the rest: what NZBGet does of itself.
