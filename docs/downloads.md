@@ -24,7 +24,7 @@ NZBGet sees another path? Once connected, give the folder both names on NZBGet's
 1. **Settings → Downloads**: connect NZBGet and add each indexer by address and API key. With a **Paid until** date, admins get an email 30, 14 and 7 days before.
 2. **Settings → Libraries**: for each library, choose the folder for new titles and the quality. Its lowest, highest and where upgrades stop are under **More**. Nothing downloads for a library until you set it up.
 
-![Downloads. On the way: Marrow in 12 minutes, Kestrel Row almost ready, Tallow Hill in 35 minutes, Windward waiting. None fits your rules: Salt Orchard, opened with Other copies, Look now, Open the film and Stop looking, and The Glass Ferry.](images/downloads.webp)
+![Downloads. On the way: The Hollow Archive in 12 minutes, Paper Lanterns waiting for space, The Tin Lighthouse waiting, Northern Reach still looking. Paper Lanterns is opened: 8 GB more is needed, with Make room in Disk space, Other copies, Open the film and Stop. Under it, Found on lists the indexers.](images/downloads.webp)
 
 "Isn’t connected" means a library folder is empty or gone where it held titles before. Its disk is taken to be away: nothing downloads there, nothing counts as deleted, and it goes on by itself once the disk is back. If you emptied it yourself, choose the folder again in Settings → Libraries.
 

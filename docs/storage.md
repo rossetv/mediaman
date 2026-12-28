@@ -25,7 +25,7 @@ Nothing is deleted on a calendar. Titles go only when a download needs the room.
 
 The last two defaults are under **More**. Type a new amount to keep free and mediaman shows which titles would go, before you press **Save**. Any other change that would evict titles names them and asks first.
 
-![Disk space: the room available, what each kind of title takes, and the titles next to go.](images/storage.webp)
+![Disk space: the room available, what each kind of title takes, the titles next to go, each with Keep, and the room on each disk.](images/storage.webp)
 
 Disk space also opens from the meter at the top of the home page.
 
