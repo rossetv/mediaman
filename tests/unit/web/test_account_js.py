@@ -456,6 +456,12 @@ def test_changing_an_email_leaves_the_notification_switches_as_they_were() -> No
     assert (switches, row, toasts) == (["true"] * 3, "All on", ["Email saved."])
 
 
+def test_the_email_and_the_one_waiting_are_read_again_and_what_is_typed_stays() -> None:
+    out = _run("emailAgain")
+    assert out["untouched"] == ["new@example.com", True, "next@example.com", "new@example.com"]
+    assert out["typed"] == ["half@example", True, "next@example.com", "new@example.com"]
+
+
 def test_a_web_address_saved_since_lifts_the_note_that_there_was_none() -> None:
     out = _run("webAddressSaved")
     assert out["before"][0].startswith("No email can be saved")

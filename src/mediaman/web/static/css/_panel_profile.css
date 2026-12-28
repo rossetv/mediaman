@@ -32,6 +32,10 @@
 #you .setg-pg :is(.me-sub, .plex-link-fine) { font-size: calc(13rem / 17); color: var(--soft); }
 #you .setg-pg .dev-foot { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
 #you .setg-pg .dev-foot .yo-wide-btn { width: auto; align-self: center; }
+#you .setg-pg .dev-foot .me-msg { text-align: center; }
+#you .setg-pg .dev-acts { display: flex; flex: none; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+#you .setg-pg .dev-edit { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+#you .setg-pg .dev-edit .inp { flex: 1 1 200px; min-width: 0; }
 #you .setg-pg :is(.yo-row__ico, .dev-ico) .ico:has([href="#i-laptop"]) { font-size: calc(20rem / 17); }
 
 /* Choosing a language and the subtitles. */
@@ -43,7 +47,7 @@
 
 /* The picture. */
 #you .setg-pg .yo-pick__now > .avatar { width: 124px; height: 124px; }
-#you .setg-pg .yo-pick__grid { width: 520px; max-width: 100%; margin-inline: auto; gap: 18px; }
+#you .setg-pg .yo-pick__grid { width: 100%; max-width: 520px; margin-inline: auto; gap: 18px; }
 #you .setg-pg .yo-pick__grid legend { width: 100%; font: 600 calc(17rem / 17)/1.3 var(--font-display); color: var(--t1); text-align: center; }
 
 /* A form's button follows the form. */
@@ -81,6 +85,8 @@
   #you .setg-pg .pf-head { gap: 18px; }
   #you .setg-pg .pf-head .yo-pic > .avatar { width: 96px; height: 96px; }
   #you .setg-pg .pf-head .gl-lead h3 { font-size: calc(28rem / 17); }
-  #you .setg-pg .yo-pick__grid { width: 100%; min-width: 0; gap: 14px; }
-  #you .setg-pg .yo-pick__grid .yo-face { width: auto; }
+  #you .setg-pg .yo-pick__grid { gap: 14px; }
+  #you .setg-pg .dev-edit .inp { flex-basis: 100%; }
+  #you .setg-pg .dev-edit .btn { flex: 1; }
+  #you .setg-pg .dev--tv .dev-acts { width: 100%; padding-left: 52px; }
 }

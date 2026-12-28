@@ -325,7 +325,7 @@
     var input = document.getElementById('account-email');
     var submit = document.getElementById('account-submit-email');
     var result = document.getElementById('account-email-result');
-    if (!form || !input || !submit || !result) return { changed: function () { return false; }, undo: function () {} };
+    if (!form || !input || !submit || !result) return { changed: function () { return false; }, undo: function () {}, reread: function () {} };
     var head = document.getElementById('account-head-email');
     var saved = input.defaultValue;
     var wait = document.getElementById('account-email-pending');
@@ -468,10 +468,30 @@
       });
     });
 
+    // The address and the one waiting for its link as they stand now; what is typed stays.
+    function reread() {
+      window.fetch('/pane/profile', { credentials: 'same-origin' }).then(function (res) {
+        return res.ok && !res.redirected ? res.text() : '';
+      }).then(function (html) {
+        if (!html || isBusy(submit) || (resend && cancel && waitBusy())) return;
+        var now = new DOMParser().parseFromString(html, 'text/html');
+        var field = now.getElementById('account-email');
+        var pending = now.getElementById('account-email-pending');
+        if (!field || !pending) return;
+        var typed = changed();
+        saved = field.getAttribute('value') || '';
+        if (!typed) input.value = saved;
+        waiting(pending.hidden ? '' : now.getElementById('account-email-pending-to').textContent);
+        follow();
+        shown(saved);
+      }).catch(function () { /* Stays as it is. */ });
+    }
+
     // A reload may keep what was typed.
     follow();
     return {
       changed: changed,
+      reread: reread,
       undo: function () {
         if (isBusy(submit)) return;
         input.value = saved;
@@ -1200,6 +1220,7 @@
         sessions.load();
         tvs.load();
         notify.reread();
+        email.reread();
         ai();
         return;
       }

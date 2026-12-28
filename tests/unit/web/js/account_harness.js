@@ -111,7 +111,7 @@ function page(api, { ai = false, yes = true, tvs = '', changed = '', tiles = '',
   const told = [];
   const session = { 'mm.watch.ask': 'a question', other: 'x' };
   doc.dispatchEvent = (e) => { told.push(e.type); };
-  const ctx = vm.createContext({ document: doc, MM, UIFeedback, setTimeout, clearTimeout() {}, TextEncoder, window: page.window = { MM, performance, innerWidth: 390, resized: [], scrolled: [], scrollTo() { this.scrolled.push('scrollTo'); }, scrollBy() { this.scrolled.push('scrollBy'); }, scroll() { this.scrolled.push('scroll'); }, get scrollY() { this.scrolled.push('scrollY'); return 0; }, addEventListener(type, fn) { if (type === 'resize') this.resized.push(fn); }, matchMedia: () => ({ matches: true }), sessionStorage: { removeItem: (k) => { delete session[k]; } } }, Date: FixedDate, Event, getComputedStyle });
+  const ctx = vm.createContext({ document: doc, MM, UIFeedback, setTimeout, clearTimeout() {}, TextEncoder, window: page.window = { MM, performance, fetch: () => Promise.resolve({ ok: false }), innerWidth: 390, resized: [], scrolled: [], scrollTo() { this.scrolled.push('scrollTo'); }, scrollBy() { this.scrolled.push('scrollBy'); }, scroll() { this.scrolled.push('scroll'); }, get scrollY() { this.scrolled.push('scrollY'); return 0; }, addEventListener(type, fn) { if (type === 'resize') this.resized.push(fn); }, matchMedia: () => ({ matches: true }), sessionStorage: { removeItem: (k) => { delete session[k]; } } }, Date: FixedDate, Event, getComputedStyle });
   const run = (f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx);
   page.ctx = ctx;
   ['core/dom.js', 'settings/rows.js', ...scripts, 'account.js'].forEach(run);
@@ -328,6 +328,29 @@ const scenarios = {
     p.shown('profile/password', true);
     await settle();
     return { urls, focused: p.focused() };
+  },
+  // Mediaman answering again brings the address and the one waiting up to date, not what is typed.
+  async emailAgain() {
+    const look = async (typed) => {
+      const p = page({ get: () => Promise.resolve({ sessions: [], connections: [] }) });
+      page.ctx.DOMParser = class {
+        parseFromString() {
+          const doc = makeDocument();
+          doc.body.append(
+            build(doc, ['input', { id: 'account-email', value: 'new@example.com' }]),
+            build(doc, ['div', { id: 'account-email-pending' }, ['b', { id: 'account-email-pending-to' }, 'next@example.com']]));
+          return doc;
+        }
+      };
+      page.window.fetch = () => Promise.resolve({ ok: true, redirected: false, text: () => Promise.resolve('<div></div>') });
+      await settle();
+      p.shown('profile/notifications');
+      if (typed) p.$('account-email').value = typed;
+      p.shown('profile/notifications', true);
+      await settle();
+      return [p.$('account-email').value, !p.$('account-email-pending').hidden, p.$('account-email-pending-to').textContent, p.$('account-head-email').textContent];
+    };
+    return { untouched: await look(''), typed: await look('half@example') };
   },
   // The sign-ins and the TVs are read again each time the Devices view is shown.
   async devicesShown() {
