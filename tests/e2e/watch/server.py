@@ -758,6 +758,10 @@ def _install_fakes(log: Path) -> None:
             return base._answer(200, body, "application/xml")
         if parts.netloc in imports and method == "GET":
             return _import_arr(imports[parts.netloc], parts.path, query)
+        if parts.hostname == "image.tmdb.org" and world.state in states_household.STATES:
+            # Drawn as the library's posters are, not the noise of the other states.
+            name = parts.path.rsplit("/", 1)[1]
+            return base._answer(200, _picture(f"/{name}", 342, 513), "image/jpeg")
         if parts.hostname == "image.tmdb.org":
             return base._answer(200, base._jpeg(342, 513), "image/jpeg")
         if parts.hostname == "api.themoviedb.org":

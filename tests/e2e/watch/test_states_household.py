@@ -66,6 +66,17 @@ def test_household_has_the_whole_home(watch_app: WatchApp) -> None:
     assert {"sec:passkey.added", "evicted", "snoozed"} <= {e["action"] for e in events}
 
 
+def test_household_downloads_each_have_a_poster(watch_app: WatchApp) -> None:
+    # A state that looks for the same films, and is told TMDB has none of them.
+    watch_app.state("searching")
+    _get(watch_app, "/api/downloads")
+    watch_app.state("household")
+
+    for item in _get(watch_app, "/api/downloads")["items"]:
+        assert item["poster_url"], item["title"]
+        assert watch_app.get(item["poster_url"], who="amy")[0] == 200, item["title"]
+
+
 def test_household_nzbget_holds_downloads_until_it_answers(watch_app: WatchApp) -> None:
     watch_app.state("household_nzbget")
 

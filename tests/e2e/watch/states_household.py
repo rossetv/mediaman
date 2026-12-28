@@ -44,6 +44,8 @@ EVICTED = lib.EVICTIONS[0]
 _FILMS_FREE, _FILMS_SHORT = 130, 60
 _SPENT = 3.10
 _UNREAD = "the folder cannot be read"
+# The titles these states have told the fake TMDB of.
+_known: list[tuple[str, int]] = []
 
 
 def as_admin(state: str) -> str:
@@ -55,7 +57,11 @@ def restore(conn: sqlite3.Connection, world: World) -> None:
     """Take out what these states add that the next one would keep, and put back bob."""
     from mediaman.domain.engine.on_fire import SILENT_KEY
     from mediaman.domain.tv.players import get_players
+    from tests.e2e.watch import tmdb
 
+    for title in _known:
+        tmdb._titles().pop(title, None)
+    _known.clear()
     playing, world.tvs_on = world.tvs_on, set()
     for token in playing:
         get_players().forget(token, "unpaired")
@@ -144,6 +150,30 @@ def _day(conn: sqlite3.Connection, world: World) -> None:
         states.title_ids(READY)[0] or 0,
         READY,
     )
+
+
+def _posters(conn: sqlite3.Connection, secret_key: str) -> None:
+    """Have the fake TMDB know each title on its way, so that it has a poster."""
+    from mediaman.domain.library import catalog
+    from mediaman.domain.library.metadata.tmdb import TmdbClient
+    from tests.e2e.watch import states, tmdb
+
+    wanted = [
+        (states._engine_key(title)[0], title.partition(" · ")[0])
+        for title in (RUNNING, HELD, QUEUED)
+    ]
+    client = TmdbClient.from_db(conn, secret_key)
+    assert client is not None
+    for kind, tmdb_id, name in (
+        *((key.kind, key.tmdb_id, name) for key, name in wanted),
+        ("movie", states.SEARCHED[1], states.SEARCHED[0]),
+        *(("movie", tmdb_id, name) for name, tmdb_id, _ in states.CALENDAR),
+    ):
+        seasons = (1,) if kind == "tv" else None
+        tmdb._titles()[kind, tmdb_id] = tmdb._Title(tmdb_id, name, 2026, seasons)
+        _known.append((kind, tmdb_id))
+        # Anew: another state may have been told there is no such title.
+        catalog.details(client, kind, tmdb_id, anew=True)
 
 
 def _downloads(conn: sqlite3.Connection, world: World, *, held: bool) -> None:
@@ -270,6 +300,9 @@ def _lived_in(
     )
     _keep(conn, {"plex": False}, world.now())
     states._picks(conn, world)
+    # The invitation to get to know them would open over every page.
+    conn.execute("UPDATE admin_users SET taste_invite_seen_at = ?", (world.now().isoformat(),))
+    _posters(conn, secret_key)
     _day(conn, world)
     _downloads(conn, world, held=eviction == "on")
     _tvs(conn, world)
