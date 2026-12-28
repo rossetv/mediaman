@@ -1,4 +1,15 @@
-<div data-you-group="setup" data-styles="" data-scripts="">
-<div class="you-view" data-view="settings/setup" data-title="Finish setting up"></div>
+<div data-you-group="setup"
+     data-styles="/static/css/_setup_parts.css?v={{ asset_v('css/_setup_parts.css') }} /static/css/_panel_connections.css?v={{ asset_v('css/_panel_connections.css') }}"
+     data-scripts="/static/js/settings/downloading/words.js?v={{ asset_v('js/settings/downloading/words.js') }} /static/js/settings/downloading/connect.js?v={{ asset_v('js/settings/downloading/connect.js') }} /static/js/setup/state.js?v={{ asset_v('js/setup/state.js') }} /static/js/setup/ui.js?v={{ asset_v('js/setup/ui.js') }} /static/js/setup/plex.js?v={{ asset_v('js/setup/plex.js') }} /static/js/setup/tmdb.js?v={{ asset_v('js/setup/tmdb.js') }} /static/js/setup/library.js?v={{ asset_v('js/setup/library.js') }} /static/js/setup/nzbget.js?v={{ asset_v('js/setup/nzbget.js') }} /static/js/setup/indexer.js?v={{ asset_v('js/setup/indexer.js') }} /static/js/panel/setup.js?v={{ asset_v('js/panel/setup.js') }}">
+<div class="you-view" data-view="settings/setup" data-title="Finish setting up">
+  {% include "settings/_logos.html" %}
+  <div class="setg-pg stx is-in" id="su-page">
+    <div class="stx__body">
+      <section class="stx-sec is-on" aria-label="Finish setting up">
+        <div class="setg-block dlg" id="su"></div>
+      </section>
+    </div>
+  </div>
+</div>
 <div class="you-view" data-view="settings/setup/*" data-title="Finish setting up"></div>
 </div>

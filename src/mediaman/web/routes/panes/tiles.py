@@ -41,6 +41,7 @@ from mediaman.web.repository import tv as tv_repo
 from mediaman.web.repository.avatars import avatar_urls
 from mediaman.web.routes.downloads_strip import sized_poster
 from mediaman.web.routes.history import _items
+from mediaman.web.routes.panes.setup import steps_left
 from mediaman.web.routes.settings.api import service_answers
 from mediaman.web.routes.watch.pages import engine_settings_shown
 
@@ -199,26 +200,6 @@ def _connections(conn: sqlite3.Connection, secret_key: str) -> dict[str, Any]:
     return {"line": "Everything answers", "bad": False, "plex_silent": silent}
 
 
-def _setup_left(conn: sqlite3.Connection, username: str) -> int:
-    """The steps of setup neither done nor turned away."""
-    state = read_state(conn, username, get_string_setting(conn, SOURCE_KEY) or None)
-    library, hidden = state["library"], state["hidden"]
-    steps = [
-        state["plex"]["state"] != "ok",
-        not state["tmdb"],
-        library["state"] == "reading" or (library["state"] == "ask" and library["open"]),
-    ]
-    if engine_settings_shown():
-        gaps = state["progress"]["missing"]
-        steps += [any(g.startswith(part) for g in gaps) for part in ("client", "indexer")]
-    steps += [
-        not state["email"] and "email" not in hidden,
-        not state["address"] and "address" not in hidden,
-        state["delete"]["state"] != "ok" and "delete" not in hidden,
-    ]
-    return sum(steps)
-
-
 def summary(
     conn: sqlite3.Connection, secret_key: str, username: str, *, admin: bool
 ) -> dict[str, Any]:
@@ -248,7 +229,9 @@ def summary(
             "ai": _ai(conn, secret_key, now),
             "email": _email(conn, secret_key, now),
             "connections": _connections(conn, secret_key),
-            "setup_left": _setup_left(conn, username),
+            "setup_left": len(
+                steps_left(read_state(conn, username, get_string_setting(conn, SOURCE_KEY) or None))
+            ),
         }
     return told
 
