@@ -18,7 +18,6 @@
 #you #cn .intg-why { margin: 0; padding: 6px 0 8px; font-size: calc(13rem / 17); line-height: 1.45; color: var(--amber-text); }
 #you #cn .st-said { display: flex; align-items: flex-start; gap: 8px; margin: 6px 0; font-size: calc(13rem / 17); line-height: 1.45; color: var(--red-text); }
 #you #cn .st-said:empty { display: none; }
-#you #cn .st-refused { box-shadow: inset 0 0 0 2px var(--danger); }
 #you #cn-address .gl-typed > .inp, #you #cn-plex-url .gl-typed > .inp { width: 330px; max-width: 100%; }
 @media (max-width: 699.98px) {
   #you #cn-address { margin-top: 10px; }

@@ -76,6 +76,10 @@ html.has-you .gl-typed > .inp { flex: 1; min-width: 0; }
 #you .setg-pg .aio-unit { min-width: 52px; font-size: calc(14rem / 17); color: var(--soft); }
 /* a key typed over is saved by the same Save */
 #you .setg-pg .inp-secret .gl-btn { margin-top: 10px; }
+/* Show and Cancel stand in the field, not in the box that also holds Save */
+#you .setg-pg .inp-secret > .inp-secret-acts { top: 21px; }
+#you .setg-pg .inp-secret > .inp { padding-right: 70px; }
+#you .setg-pg .inp-secret.is-replacing > .inp { padding-right: 132px; }
 
 /* ---- buttons: quiet, main, delete; .is-busy waits, .is-done answers ---- */
 #you .setg-pg :is(.btn, .btn-test, .yo-mini, .yo-wide-btn), html.has-you .gl-btn { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 38px; padding: 0 18px; border: 0; border-radius: var(--r-pill); background: var(--fill); --g-inset: inset 0 1px 0 rgb(255 255 255 / .12); box-shadow: var(--g-inset); font: 600 calc(14rem / 17)/1.2 var(--font-text); letter-spacing: -.005em; color: var(--t1); white-space: nowrap; cursor: pointer; transition: background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
@@ -165,7 +169,7 @@ html.has-you .gl-acts { display: flex; justify-content: flex-end; gap: 10px; mar
 html.has-you .gl-field.is-wrong { box-shadow: inset 0 0 0 2px #ff6961; animation: gl-no calc(var(--dur) * 1.5) var(--ease-out); }
 @keyframes gl-no { 25% { transform: translateX(-5px); } 75% { transform: translateX(5px); } }
 /* a key that was refused */
-html.has-you .gl-field.st-refused { box-shadow: inset 0 0 0 2px var(--amber-text) !important; }
+html.has-you .gl-field.st-refused, #you .inp.st-refused { box-shadow: inset 0 0 0 2px var(--amber-text) !important; }
 html.has-you .st-said { display: flex; align-items: flex-start; gap: 9px; font-size: calc(14rem / 17); line-height: 1.4; color: var(--amber-text); }
 html.has-you .st-said:not(:empty) { margin-top: 12px; }
 html.has-you .gl-sheet .st-said:empty { margin-top: 0; }
@@ -273,7 +277,7 @@ html.has-you #ui-toast-host .ui-toast__action { flex: none; min-height: 32px; ma
 #you :focus-visible, html.has-you :is(.gl-menu, .gl-sheet, .ui-toast, .ui-confirm-card, .hx-menu, .watch-keep-menu) :focus-visible { outline: 2px solid var(--g-focus) !important; outline-offset: 2px !important; box-shadow: none; }
 #you .setg-pg .inp:focus-visible, html.has-you .gl-field:focus-visible { outline-offset: -1px !important; box-shadow: 0 0 0 transparent !important; }
 /* a refused field keeps its amber while it holds the focus */
-#you .gl-field.st-refused:focus-visible, html.has-you .gl-field.st-refused:focus-visible { outline-color: var(--amber-text) !important; }
+#you :is(.gl-field, .inp).st-refused:focus-visible, html.has-you .gl-field.st-refused:focus-visible { outline-color: var(--amber-text) !important; }
 html.has-you .gl-menu__item:focus-visible, html.has-you .gl-menu__find input:focus-visible, #you .aio-step-v:focus-visible { outline: 0 !important; }
 html.has-you .gl-menu__find:focus-within { box-shadow: inset 0 0 0 2px var(--g-focus); }
 #you .setg-pg :is(.yo-row, .gl-row):is(a, button):focus-visible { outline: 0 !important; }
@@ -313,6 +317,7 @@ html.has-you .gl-menu__find:focus-within { box-shadow: inset 0 0 0 2px var(--g-f
 
   /* ---- every press is 44 high, without looking heavier ---- */
   #you .setg-pg :is(.btn, .btn-test, .yo-mini, .yo-wide-btn, .inp, select.inp, .gl-field, .aio-step-v, .gl-more), html.has-you .gl-btn, html.has-you .gl-field { min-height: 44px; }
+  #you .setg-pg .inp-secret > .inp-secret-acts { top: 22px; }
   #you :is(.gl-link, .gl-note a, .yo-note a, .dl-note a, .tr__say a, .dk-wait a, .intg-fold), html.has-you .gl-sheet .gl-link { position: relative; }
   #you :is(.gl-link, .gl-note a, .yo-note a, .dl-note a, .tr__say a, .dk-wait a)::after, html.has-you .gl-sheet .gl-link::after { content: ""; position: absolute; left: -6px; right: -6px; top: 50%; height: 44px; margin-top: -22px; }
   #you .setg-pg .intg-fold { position: static; }
