@@ -108,6 +108,7 @@ def _would(count: int = 4, **over: Any) -> dict[str, Any]:
             :count
         ],
         "held": [],
+        "stopped": [],
     }
     return {**answer, **over}
 
@@ -156,6 +157,17 @@ def test_where_the_amount_makes_nothing_go_they_would_still_go_and_save_evicts_n
 
     assert got["would"] == "Monsoon Hotel, Neon Pastoral and 2 more would still go, 96 GB."
     assert got["save"] == "Save"
+
+
+def test_a_disk_eviction_has_stopped_on_is_said_and_nothing_is_said_to_go_today() -> None:
+    answer = _would(today={"count": 1, "bytes": G}, stopped=["Films"])
+
+    got = _run("typing", would={"any": answer})
+
+    assert got["would"] == (
+        "Eviction has stopped on the Films disk. "
+        "Monsoon Hotel, Neon Pastoral and 2 more would go, 96 GB."
+    )
 
 
 def test_save_that_said_it_evicts_nothing_asks_once_something_would_go_for_it() -> None:

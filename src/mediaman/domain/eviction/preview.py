@@ -52,7 +52,7 @@ from mediaman.domain.eviction.line import (
 )
 from mediaman.domain.eviction.playing import PlayingNow, playing_now, plex_sessions
 from mediaman.domain.eviction.removed import read_there
-from mediaman.domain.eviction.run import _Look, _named, _Pass, _plan, _Room
+from mediaman.domain.eviction.run import _Look, _named, _notice, _Pass, _plan, _Room
 from mediaman.domain.library.activity.sources import PlexSession
 from mediaman.domain.library.scanner.repository._protection import (
     fetch_kept_show_keys,
@@ -102,7 +102,8 @@ class Preview:
     says anything, and ``reason`` says why.
 
     ``sooner`` tells which of ``ids`` go because of what is proposed: all of them, unless every
-    title was asked for, where these are named first.
+    title was asked for, where these are named first. ``stopped`` names the disks of some of
+    ``ids`` that eviction has stopped on: nothing goes from those until they are checked again.
     """
 
     known: bool = True
@@ -116,6 +117,7 @@ class Preview:
     today: Tally = Tally()
     about: bool = False
     held: tuple[Held, ...] = ()
+    stopped: tuple[str, ...] = ()
 
 
 class _CannotTell(Exception):
@@ -222,6 +224,12 @@ class _Disk:
         self.clock.check()
         own = [p for p in title.paths if os.path.normpath(p) not in self.shared]
         return frees_now(self.disk.disk_key, own) == title.size_bytes
+
+    @property
+    def stopped(self) -> bool:
+        """Whether eviction has stopped on the disk, as the evictor noted."""
+        notice = _notice(self.run.conn, self.disk.disk_key)
+        return notice is not None and notice[0] == "stopped"
 
     @property
     def left(self) -> int | None:
@@ -428,6 +436,11 @@ def _compare(
         today=Tally(len(today), sum(t.size_bytes for t in today)),
         about=doubt,
         held=tuple(one for disk in new for one in disk.held()),
+        stopped=tuple(
+            disk.disk.name
+            for disk in asks
+            if disk.stopped and disk.course.days.keys() & going.keys()
+        ),
     )
 
 

@@ -231,12 +231,16 @@
     var today = answer.today.count;
     var about = answer.about ? 'about ' : '';
     var count = about + answer.count + (answer.count === 1 ? ' title' : ' titles');
+    var stopped = answer.stopped || [];
+    // Nothing goes today from a disk eviction has stopped on.
+    var when = stopped.length
+      ? 'Eviction has stopped on the ' + stopped.join(' and ') + (stopped.length > 1 ? ' disks.' : ' disk.')
+      : (today === answer.count ? (today === 1 ? 'It goes' : 'All of them go')
+        : today ? today + ' of them ' + (today === 1 ? 'goes' : 'go') : 'None of them goes') + ' today.';
     return {
       title: verb + ' and evict ' + count + '?',
       text: (names.length ? names.join(', ') + ' and ' : '') + last +
-        ' would go, ' + about + size(answer.bytes) + '. ' +
-        (today === answer.count ? (today === 1 ? 'It goes' : 'All of them go') + ' today.'
-          : (today ? today + ' of them ' + (today === 1 ? 'goes' : 'go') : 'None of them goes') + ' today.'),
+        ' would go, ' + about + size(answer.bytes) + '. ' + when,
       ok: verb + ' and evict',
     };
   }

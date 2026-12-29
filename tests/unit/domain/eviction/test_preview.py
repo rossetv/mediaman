@@ -686,6 +686,19 @@ def test_asked_for_every_title_less_to_keep_free_names_what_still_has_to_go(make
     assert (titles(found), found.sooner) == (["a", "b"], ())
 
 
+@pytest.mark.parametrize("every", [False, True])
+def test_a_disk_eviction_has_stopped_on_is_named_and_a_save_is_still_asked_about(make_home, every):
+    home = make_home(plain)
+    save(home, {"daily_limit_gb": 20})
+    assert ask(home, {"keep_free_gb": 45}, every=every).stopped == ()
+    run._set_notice(home.conn, home.folder("films"), "stopped", "no_rise")
+
+    found = ask(home, {"keep_free_gb": 45}, every=every)
+
+    assert found.stopped == (home.folder("films"),)
+    assert {"c", "d"} <= set(found.ids) and found.sooner == ("c", "d")
+
+
 @pytest.mark.parametrize(("build", "change"), CHANGES)
 def test_asked_for_every_title_the_preview_leaves_out_none_that_goes(
     make_home, monkeypatch, build, change
