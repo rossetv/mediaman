@@ -56,6 +56,8 @@ jobs:
         # where the tests that sample frames run, which miss them on a busy machine. A test that
         # stands still for five minutes is ended with its worker: it fails by its name, with where
         # each of its threads stood, and the rest run on in a new worker.
+        # In the frames run, which has one process, the whole slice ends there, and only the thread
+        # dump says where.
         env:
           AT_ONCE: ${{ inputs.frames && '0' || '2' }}
           MARKS: ${{ inputs.frames && 'e2e' || 'e2e and not frames' }}
