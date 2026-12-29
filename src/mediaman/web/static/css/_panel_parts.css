@@ -44,6 +44,7 @@ html.has-you .gl-row__t small, #you .setg-pg .yo-row__label :is(small, .yo-row__
 html.has-you .gl-row__v, #you .setg-pg .yo-row__value { flex: none; font-size: calc(14rem / 17); color: var(--soft); font-variant-numeric: tabular-nums; }
 #you .setg-pg .gl-row { border: 0; font: inherit; cursor: pointer; }
 #you .setg-pg .setg-row + .gl-row { border-top: 1px solid var(--line); }
+#you .setg-pg :is(.gl-group, .yo-group) > .setg-row:first-child, #you .setg-pg .gl-group > .dk-if:first-child > .setg-row:first-child { border-top: 0; }
 
 /* ---- round icons, white on glass; all is well says nothing ---- */
 #you .setg-pg :is(.yo-row__ico, .glyph, .dlg-mk, .stx-link__ico, .tv-ico, .dev-ico, .gl-ico) { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: rgb(255 255 255 / .12) !important; --g-inset: inset 0 1px 0 rgb(255 255 255 / .16); box-shadow: var(--g-inset); color: var(--t1); }

@@ -1,7 +1,6 @@
 /* The panel's pages of indexers, their order, NZBGet and the folders, and their rows on Downloads. */
 #you .setg-pg [data-downloading] [hidden] { display: none !important; }
 #you .setg-pg [data-downloading] .yo-row__ico .logo { width: calc(18rem / 17); height: calc(18rem / 17); }
-#you .setg-pg [data-downloading] .yo-group > .setg-row:first-child { border-top: 0; }
 #you .setg-pg [data-downloading] .yo-group__head > .gl-link { margin: -6px -8px; }
 #you .setg-pg [data-downloading] .gl-fold > div > :is(.yo-group, .gl-group):first-child { margin-top: 12px; }
 #you .setg-pg [data-downloading] .dl-letter { font: 600 calc(16rem / 17) var(--font-display); line-height: calc(38rem / 17); }

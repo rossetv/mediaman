@@ -71,7 +71,6 @@
 #you [data-dk="keep"] { margin: 0; }
 #you [data-dk="would"]:empty, #you [data-dk="enough"]:empty { display: none; }
 #you .setg-pg .gl-group > .dk-if > .setg-row, #you .setg-pg .gl-group > .dk-if > .dk-if > .setg-row, #you .setg-pg .gl-group > .dk-if + .dk-permission { border-top: 1px solid var(--line); }
-#you .setg-pg .gl-fold .gl-group > .dk-if:first-child > .setg-row:first-child { border-top: 0; }
 #you .setg-pg .gl-fold .gl-group > .dk-if[hidden] + .dk-permission { border-top: 0; }
 #you .setg-pg .dk-permission .gl-row { border: 0; }
 #you .dk-how { padding: 0 0 12px; font-size: calc(13rem / 17); line-height: 1.45; color: var(--soft); }

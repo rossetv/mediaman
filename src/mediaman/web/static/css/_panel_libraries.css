@@ -1,5 +1,4 @@
 /* Libraries: each row carries a few of its posters, and a library's page its own strip. */
-#you .setg-pg [data-files] .gl-group > .setg-row:first-child { border-top: 0; }
 #you .setg-pg .lb-libs { padding-block: 0; }
 #you .setg-pg .lb-libs .gl-row { gap: 18px; min-height: 134px; padding: 18px 0; }
 #you .setg-pg .lb-libs .gl-row:first-child::before { border-radius: 22px 22px 14px 14px; }
