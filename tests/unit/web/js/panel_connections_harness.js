@@ -110,7 +110,7 @@ const scenarios = {
       ...lead(t),
       amber: t.q('#cn-t').classList.contains('gl-amber'),
       open: t.q('#cn-open').hidden ? '' : [t.text('#cn-open'), t.q('#cn-open').getAttribute('href')],
-      rows: t.doc.body.querySelectorAll('[data-leads]').filter((n) => n.classList.contains('gl-amber')).map((n) => n.textContent),
+      rows: t.doc.body.querySelectorAll('[data-leads] .gl-amber').map((n) => n.textContent),
     });
     const before = read();
     t.downloads('client');

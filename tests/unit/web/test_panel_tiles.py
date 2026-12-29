@@ -163,8 +163,8 @@ def test_a_mail_service_or_ai_that_fails_is_said_on_its_tile_and_on_connections(
         keep_answer(conn, service, {"ok": False, "error": error}, mark=mark)
     conn.commit()
     html = home("amy")
-    assert _line(html, "email") == "Mailgun refused the key"
-    assert _line(html, "ai") == "OpenAI isn’t answering"
+    assert _line(html, "email") == "Key refused"
+    assert _line(html, "ai") == "Isn’t answering"
     assert _line(html, "connections") == "Mailgun refused the key"
 
 

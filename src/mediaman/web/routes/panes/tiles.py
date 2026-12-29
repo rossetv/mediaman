@@ -279,6 +279,13 @@ def _trouble(answer: dict[str, Any] | None, name: str, noun: str = "key") -> str
     return f"{name} isn’t answering"
 
 
+def _short(words: str) -> str:
+    """*words* of ``_trouble`` without the name, to fit a small tile."""
+    if " refused the " in words:
+        return f"{words.rsplit(' ', 1)[1].capitalize()} refused"
+    return "Isn’t answering"
+
+
 def _set_up_elsewhere(conn: sqlite3.Connection, secret_key: str) -> dict[str, tuple[str, str]]:
     """The mail service and the AI in use that are set up: each with its name and what it
     signs in with."""
@@ -302,8 +309,7 @@ def _ai(conn: sqlite3.Connection, secret_key: str, now: datetime) -> dict[str, A
     provider = get_provider(conn)
     answer = service_answers(conn, secret_key).get(provider)
     if words := _trouble(answer, _AI_NAMES[provider]):
-        refused = words.endswith("refused the key")
-        return {"line": "Key refused" if refused else words, "bad": True}
+        return {"line": _short(words), "bad": True}
     spent, cap = budget.spent(conn, now), budget.monthly_budget(conn)
     at = budget.level(conn, now)
     if at == "cap":
@@ -336,7 +342,7 @@ def _email(conn: sqlite3.Connection, secret_key: str, now: datetime) -> dict[str
     noun = "login" if provider == "smtp" else "key"
     answer = service_answers(conn, secret_key).get("email")
     if words := _trouble(answer, _MAIL_NAMES[provider], noun):
-        return {"line": words, "bad": True}
+        return {"line": _short(words), "bad": True}
     if not get_string_setting(conn, "base_url"):
         return {"line": "Needs a web address", "bad": False}
     if not weekly_recipients(conn):

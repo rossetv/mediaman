@@ -205,8 +205,12 @@
     MM.dom.qa('[data-leads]', root).forEach(function (value) {
       var at = value.getAttribute('data-leads');
       var how = down[at];
-      MM.dom.setText(value, (how ? (how === 'refused' ? 'Key refused · ' : 'Isn’t answering · ') : '') + names[at]);
-      value.classList.toggle('gl-amber', !!how);
+      var words = (how ? (how === 'refused' ? 'Key refused · ' : 'Isn’t answering · ') : '') + names[at];
+      var amber = MM.dom.q('.gl-amber', value);
+      // In a span of its own, as the row's own colour wins over one set on the value.
+      if (how && !amber) value.replaceChildren(amber = MM.dom.el('span', 'gl-amber'));
+      else if (!how && amber) value.replaceChildren();
+      MM.dom.setText(how ? amber : value, words);
     });
   }
 
