@@ -29,8 +29,6 @@ from mediaman.domain.ai import budget
 from mediaman.domain.ai.call import get_provider, key_state
 from mediaman.domain.auth.middleware import get_current_admin, resolve_page_session
 from mediaman.domain.auth.password_hash import get_user_role
-from mediaman.domain.engine.health_check import kept_json
-from mediaman.domain.engine.on_fire import SILENT_KEY
 from mediaman.domain.library.personal import HistoryScope, history
 from mediaman.domain.library.scanner.repository.audit import AuditRow
 from mediaman.domain.mail.choices import weekly_recipients
@@ -374,6 +372,10 @@ def _connections(conn: sqlite3.Connection, secret_key: str) -> dict[str, Any]:
     """Whether everything answered when it was last asked."""
     if not get_string_setting(conn, "plex_url"):
         return {"line": "Plex isn’t set up", "bad": False, "plex_silent": False}
+    # Imported here, so that starting the app loads no engine code.
+    from mediaman.domain.engine.health_check import kept_json
+    from mediaman.domain.engine.on_fire import SILENT_KEY
+
     silent = "plex" in kept_json(conn, SILENT_KEY)
     answers = service_answers(conn, secret_key)
     here = {key: (name, "key") for key, name in _SERVICES}
