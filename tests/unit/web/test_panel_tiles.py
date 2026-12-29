@@ -15,6 +15,8 @@ from mediaman.platform.db import set_connection
 from mediaman.shared.audit import log_audit, security_event
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
+from mediaman.web.routes.panes.tiles import _due
+from mediaman.web.routes.settings.testers import keep_answer, settings_mark
 from tests.helpers.factories import insert_media_item, insert_settings
 
 
@@ -138,6 +140,38 @@ def test_plex_that_has_been_silent_is_said_without_being_asked(home, conn) -> No
     html = home("amy")
     assert _line(html, "connections") == "Plex isn’t answering"
     assert "data-plex-silent" in html
+
+
+def test_a_mail_service_or_ai_that_fails_is_said_on_its_tile_and_on_connections(
+    home, conn, secret_key
+) -> None:
+    insert_settings(
+        conn,
+        plex_url="http://plex.example.com:32400",
+        mail_provider="mailgun",
+        mailgun_domain="example.com",
+        mailgun_api_key="key-test",
+        mailgun_from_address="mediaman@example.com",
+        openai_api_key="sk-test",
+        base_url="http://mediaman.example.com",
+    )
+    for service, error in (("email", "auth_failed"), ("openai", "timeout")):
+        mark = settings_mark(conn, service, secret_key)
+        keep_answer(conn, service, {"ok": False, "error": error}, mark=mark)
+    conn.commit()
+    html = home("amy")
+    assert _line(html, "email") == "Mailgun refused the key"
+    assert _line(html, "ai") == "OpenAI isn’t answering"
+    assert _line(html, "connections") == "Mailgun refused the key"
+
+
+def test_what_is_due_for_a_check_is_what_is_set_up_and_not_asked_lately(
+    conn, secret_key, monkeypatch
+) -> None:
+    insert_settings(conn, tmdb_read_token="t", omdb_api_key="k", openai_api_key="sk-test")
+    assert _due(conn, secret_key) == ["tmdb", "omdb", "openai"]
+    keep_answer(conn, "tmdb", {"ok": True}, mark=settings_mark(conn, "tmdb", secret_key))
+    assert _due(conn, secret_key) == ["omdb", "openai"]
 
 
 def test_activity_names_who_did_what_and_puts_those_who_did_one_thing_together(home) -> None:

@@ -137,14 +137,17 @@
 
   function words(row, over, lead) {
     var says = MM.downloads.tell(row, over);
+    // As the Downloads page holds it: an admin's row whose copy failed, unless all is stopped.
+    var failed = admin && !!row.failure && row.state === 'getting' && !MM.downloads.stopped(row, over);
     var held = says.big === 'On hold';
     var percent = Math.round(row.percent);
     if (lead) {
+      if (failed) return 'Didn’t download';
       if (held) return percent > 0 ? 'On hold at ' + percent + '%' : 'On hold';
       return says.time ? says.big + ' left' : says.big;
     }
     var part = MM.downloads.part(row);
-    var word = held ? 'On hold' : says.time ? says.short : says.big;
+    var word = failed ? 'Didn’t download' : held ? 'On hold' : says.time ? says.short : says.big;
     return part ? part + ', ' + word.charAt(0).toLowerCase() + word.slice(1) : word;
   }
 
@@ -159,7 +162,7 @@
     var bar = node.querySelector('.gl-bar');
     if (!bar) return;
     var says = MM.downloads.tell(row, over);
-    bar.hidden = !says.bar;
+    bar.hidden = !says.bar || (admin && !!row.failure && row.state === 'getting');
     bar.classList.toggle('is-still', !!says.still);
     bar.firstChild.style.width = Math.max(0, Math.min(100, row.percent || 0)) + '%';
   }
@@ -295,6 +298,23 @@
     }).catch(function () { /* what is on show stands, and offline.js says so */ });
   }
 
+  var checking = false;
+
+  /* The services not asked lately are tested behind what is on show, one after another. The server
+     answers a test that is not due again from what it kept. */
+  function check() {
+    if (!admin || checking) return;
+    checking = true;
+    var done = function () { checking = false; };
+    MM.api.get('/api/panel/tiles/due').then(function (data) {
+      return ((data && data.due) || []).reduce(function (before, service) {
+        return before.then(function () {
+          return MM.api.post('/api/settings/test/' + service + '?auto=1').then(reread, reread);
+        });
+      }, Promise.resolve());
+    }).then(done, done);
+  }
+
   function look() {
     if (admin) MM.panel.disks.read().then(drawDisks);
     drawDownloads(MM.downloading.last());
@@ -305,6 +325,7 @@
     if (e.detail.group !== 'tiles') return;
     reread();
     look();
+    check();
   });
   D.addEventListener('mm:disks-read', function (e) { drawDisks(e.detail.data); });
   MM.reach.watch(function () { connections(MM.downloading.last()); });

@@ -41,7 +41,17 @@ def test_nzbget_not_answering_is_said_on_downloads_and_on_connections() -> None:
 
 def test_a_download_that_failed_marks_the_tile_and_connections_recovers() -> None:
     failed = _seen()["downloads"]["failed"]
-    assert failed == {"mark": "One didn’t download", "line": "Everything answers"}
+    assert failed["mark"] == "One didn’t download" and failed["line"] == "Everything answers"
+    assert (
+        failed["words"] == "The Weather HouseDidn’t downloadThornfield RowSeason 2, didn’t download"
+    )
+
+
+def test_shown_twice_at_once_what_is_due_is_tested_once_each() -> None:
+    assert _seen()["checks"]["posted"] == [
+        "/api/settings/test/plex?auto=1",
+        "/api/settings/test/email?auto=1",
+    ]
 
 
 def test_the_setup_line_says_what_is_left_and_goes_once_nothing_is() -> None:

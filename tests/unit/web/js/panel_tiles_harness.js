@@ -65,7 +65,12 @@ function page(opts) {
   vm.createContext(ctx);
   const load = (file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx, { filename: file });
   load('core/dom.js');
-  MM.api = { get: () => Promise.resolve(world.stats), poll: (fn) => fn };
+  world.posted = [];
+  MM.api = {
+    get: (url) => Promise.resolve(url === '/api/panel/tiles/due' ? { due: opts.due || [] } : world.stats),
+    post: (url) => { world.posted.push(url); return Promise.resolve({ ok: true }); },
+    poll: (fn) => fn,
+  };
   MM.reach = { lost: () => world.lost, watch: (fn) => world.watchers.push(fn) };
   MM.parts = {
     note: (o) => build(doc, ['div', { class: 'st-note', 'data-go': o.action.href }, o.title]),
@@ -114,6 +119,8 @@ async function downloads() {
   const stopped = { words: p.rows().textContent, mark: p.mark('downloads'), line: p.line('connections'), bad: p.tile('connections').classList.contains('st-bad') };
   p.said([Object.assign({}, film, { failure: 'The copy was incomplete.' })]);
   const failed = { mark: p.mark('downloads'), line: p.line('connections') };
+  p.said([Object.assign({}, film, { state: 'getting', failure: 'The copy was incomplete.' }), Object.assign({}, show, { state: 'getting', failure: 'No.' })]);
+  failed.words = p.rows().textContent;
   return { unread, empty, running, width, kept, moved, stopped, failed };
 }
 
@@ -140,6 +147,16 @@ async function reread() {
   p.shown();
   await settle();
   return { email: p.line('email'), same: p.tile('email') === email, libraries: p.mark('libraries'), other: p.world.fetched.length };
+}
+
+async function checks() {
+  const p = page({ due: ['plex', 'email'] });
+  p.shown();
+  p.shown();
+  await settle();
+  await settle();
+  await settle();
+  return { posted: p.world.posted };
 }
 
 async function offline() {
@@ -202,6 +219,7 @@ async function noDisks() {
     downloads: await downloads(),
     setup: await setupLine(),
     reread: await reread(),
+    checks: await checks(),
     offline: await offline(),
     disks: await disks(),
   };
