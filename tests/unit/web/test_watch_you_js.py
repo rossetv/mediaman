@@ -608,6 +608,14 @@ def test_a_tile_grows_into_its_page_and_nothing_moves_under_reduced_motion() -> 
     assert out["fade"] == [150]
 
 
+def test_a_page_seen_for_the_first_time_is_pictured_once_it_has_drawn_or_in_time() -> None:
+    out = _run("firstDrawing")
+    assert not out["drawn"]["early"] and not out["late"]["early"]
+    assert sorted(out["drawn"]["pictured"]) == ["disk-fig", "page"]
+    # one that has not drawn is pictured all the same, so a press never hangs on the server
+    assert "page" in out["late"]["pictured"]
+
+
 def test_an_open_menu_takes_escape_before_the_pane_goes_a_step() -> None:
     out = _run("escapeTaken")
     assert out["kept"] == ["/downloads", True]

@@ -155,8 +155,8 @@ function open(url, opts = {}) {
     doc.startViewTransition = (update) => {
       const move = { kind: doc.documentElement.getAttribute('data-vt'), before: named() };
       moves.push(move);
-      update();
-      move.after = named();
+      const drawn = update();
+      if (drawn) drawn.then(() => { move.after = named(); }); else move.after = named();
       return { ready: Promise.resolve(), finished: Promise.resolve() };
     };
   }
@@ -1059,6 +1059,28 @@ const scenarios = {
     await without.click('tile-connections');
     const fade = without.animations.filter((a) => a.el.getAttribute('data-view') === 'settings/connections').map((a) => a.opts.duration);
     return { full: await run({}), calm: await run({ calm: true }), fade };
+  },
+
+  // A page opened for the first time is pictured once it has drawn what travels to it, or in time.
+  async firstDrawing() {
+    const run = async (draws) => {
+      const fragments = {
+        '/pane/tiles': pane('tiles', '', [view('settings', 'Settings', [['a', { id: 'tile-disk', 'data-tile': 'disk', href: '/?you=storage' }, ['div', { id: 'from', 'data-v': 'disk-fig' }, '1 TB']]])]),
+        '/pane/disk': pane('disk', '', [view('storage', 'Disk space', [['div', { id: 'to', 'data-v': 'disk-fig' }]])]),
+      };
+      const p = open('/', { transitions: true, fragments });
+      p.you.go('settings');
+      await p.settle();
+      p.$('from').getClientRects = () => [1];
+      await p.click('tile-disk');
+      const early = !!p.moves[0].after;
+      const fig = p.$('to');
+      fig.getClientRects = () => [1];
+      if (draws) fig.textContent = '1 TB'; else p.clock.now += 1000;
+      await p.settle();
+      return { early, pictured: (p.moves[0].after || []).map((named) => named[0]) };
+    };
+    return { drawn: await run(true), late: await run(false) };
   },
 
   // An open menu takes Escape first.

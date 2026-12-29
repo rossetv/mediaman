@@ -128,6 +128,7 @@
   var HIDE_MS = 260; // the panel's slide (--dur-slow) and a frame
   var FADE_MS = 150; // a view's fade over the wait for it, or into the one before (--dur-fast)
   var WAIT_MS = 150; // a pane not yet in that comes within this is stepped to as one that was
+  var DRAW_MS = 300;
   var IDLE_MS = 1500; // where the browser cannot say when it is idle
   var TASTE = 'profile/taste'; // What you like: the check-in, not a view of the pane
   var SETTLE_MS = 1800; // the page has drawn its rows before the check-in comes by itself
@@ -676,8 +677,30 @@
     Object.keys(set).forEach(function (k) { set[k].style.viewTransitionName = on ? k : ''; });
   }
 
-  /* *swap*, the step from one view to another, as the browser's own transition between them. */
-  function transition(from, was, to, p, swap) {
+  /* A page draws itself from what it asks the server for, after it is put on show. */
+  function isDrawn(view, keys) {
+    return keys.every(function (k) {
+      var n = view.querySelector('[data-v="' + k + '"]');
+      var track = n && n.querySelector('.space-bar__track');
+      return k === 'page' || !!(n && n.firstChild && !(track && !track.firstChild));
+    });
+  }
+
+  /* Resolves once *view* has drawn what travels to it, and no later than DRAW_MS: a press never
+     waits on the server longer than that. */
+  function whenDrawn(view, keys) {
+    var until = Date.now() + DRAW_MS;
+    return new Promise(function (resolve) {
+      (function look() {
+        if (isDrawn(view, keys) || Date.now() >= until) resolve();
+        else setTimeout(look, 16);
+      })();
+    });
+  }
+
+  /* *swap*, the step from one view to another, as the browser's own transition between them. A page
+     seen for the *first* time is given a moment to draw before it is pictured. */
+  function transition(from, was, to, p, swap, first) {
     var html = document.documentElement;
     var a = scene(from, was, to, p);
     var b = {};
@@ -686,9 +709,14 @@
     var mine = moving = document.startViewTransition(function () {
       name(a, false);
       swap();
-      var next = scene(to, p, from, was);
-      Object.keys(next).forEach(function (k) { if (a[k] || k === 'page') b[k] = next[k]; });
-      name(b, true);
+      function picture() {
+        var next = scene(to, p, from, was);
+        Object.keys(next).forEach(function (k) { if (a[k] || k === 'page') b[k] = next[k]; });
+        name(b, true);
+      }
+      // Only from the tiles: between two pages, what travels was found on both already.
+      if (!first || was !== HOME || isDrawn(to, Object.keys(a))) { picture(); return undefined; }
+      return whenDrawn(to, Object.keys(a)).then(picture);
     });
     function done() {
       name(b, false);
@@ -704,6 +732,8 @@
     if (!to) return;
     var from = views.querySelector('.you-view.is-on');
     var mine = turn;
+    var first = !to.mmSeen;
+    to.mmSeen = true;
     function swap() {
       if (mine !== turn) return;
       if (from !== to) {
@@ -726,9 +756,11 @@
       }
       if (how !== 'start' && was) keepFocus(was, to, back);
       if (p === 'profile') idle(function () { prefetch('activity'); prefetch('tiles'); });
+      // The pages whose figures and faces travel from their tiles, one after the other.
+      if (p === HOME && admin) idle(function () { prefetch('disk'); idle(function () { prefetch('people'); }); });
     }
     var step = was && from && from !== to && !root.hidden && !calm.matches;
-    if (step && document.startViewTransition) { transition(from, was, to, p, swap); return; }
+    if (step && document.startViewTransition) { transition(from, was, to, p, swap, first); return; }
     swap();
     if (step && to.animate) to.animate([{ opacity: 0 }, { opacity: 1 }], { duration: FADE_MS, easing: 'ease-out' });
   }
