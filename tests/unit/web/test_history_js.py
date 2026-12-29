@@ -47,8 +47,9 @@ def test_an_event_leads_to_its_page_only_for_somebody_who_has_that_page() -> Non
             None,
             "settings/users",
             None,
+            "settings/users/3",
         ],
-        "viewer": ["downloads", None, None, "tvs", "profile/security", None, None, None],
+        "viewer": ["downloads", None, None, "tvs", "profile/security", None, None, None, None],
     }
 
 

@@ -356,7 +356,8 @@ const scenarios = {
       const dl = item(1, { action: 'downloaded' });
       const gone = item(2, { action: 'evicted', actor: null, avatar: null });
       const played = item(3, { action: 'play', episodes: [], media_type: 'movie', line_title: 'P' });
-      const items = [dl, gone, played, sec(4, 'tv.paired'), sec(5, 'passkey.added'), sec(6, 'passkey.added', 'bob'), sec(7, 'user.created'), sec(8, 'settings.write')];
+      const items = [dl, gone, played, sec(4, 'tv.paired'), sec(5, 'passkey.added'), sec(6, 'passkey.added', 'bob'), sec(7, 'user.created'), sec(8, 'settings.write'),
+        { ...sec(9, 'user.asking'), person: 3 }];
       return items.map((i) => {
         const b = open({ admin, items: [i] }).root.querySelector('[data-you-go]');
         return b && b.getAttribute('data-you-go');

@@ -6,7 +6,7 @@ import sqlite3
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, tzinfo
-from typing import Literal
+from typing import Literal, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -16,6 +16,7 @@ from mediaman.domain.auth.middleware import (
     get_current_user,
     resolve_page_session,
 )
+from mediaman.domain.auth.password_hash import list_users
 from mediaman.domain.downloads import cancelled
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.disks import LibraryDisk, disk_name, disk_of_path, library_disks
@@ -339,6 +340,27 @@ def _person(who: repo.Who, avatars: dict[str, str | None]) -> dict[str, object]:
     }
 
 
+def _person_ids(
+    conn: sqlite3.Connection, viewer: repo.Viewer, entries: Sequence[repo.Entry]
+) -> dict[str, int]:
+    """The number of each user by name, for an admin whose *entries* hold an event about one:
+    its row leads to that person's page."""
+    about = any(isinstance(e, AuditRow) and e.action.startswith("sec:user.") for e in entries)
+    if not (about and viewer.is_admin):
+        return {}
+    return {user["username"]: user["id"] for user in list_users(conn)}
+
+
+def _person_of(item: dict[str, object], people: dict[str, int]) -> int | None:
+    """Whom the event of *item* is about; None for a user deleted since, whose name may be
+    another's by now."""
+    if item["action"] == "sec:user.deleted":
+        return None
+    fields = cast("list[dict[str, str]]", item["fields"])
+    named = (f["value"] for f in fields if f["label"] in ("User", "New user"))
+    return people.get(next(named, ""))
+
+
 def _keep_free_gb(conn: sqlite3.Connection, entries: Sequence[repo.Entry]) -> int | None:
     """The room mediaman keeps free on a disk now, for a line of *entries* that says what it was
     kept for and was written before the room kept then was recorded with it."""
@@ -404,6 +426,7 @@ def _items(
     conn: sqlite3.Connection, viewer: repo.Viewer, entries: Sequence[repo.Entry]
 ) -> list[dict[str, object]]:
     avatars = _avatars(conn, viewer)
+    people = _person_ids(conn, viewer, entries)
     whose = repo.whose(conn, entries)
     keep_free_gb = _keep_free_gb(conn, entries)
     named = EVICTED_ACTIONS + EVICTION_DISK_ACTIONS
@@ -428,6 +451,8 @@ def _items(
             kept = fact.keep_free_gb if fact and fact.keep_free_gb is not None else keep_free_gb
             item = _build_item(_in_disk_names(entry, disks), kept, fact, zone)
             item |= of_title[entry.id]._asdict()
+            if people:
+                item["person"] = _person_of(item, people)
             who = whose[entry.id]
             if not viewer.is_admin:
                 item = own_item(item, viewer.username)
