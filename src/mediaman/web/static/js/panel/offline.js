@@ -2,9 +2,10 @@
  * panel/offline.js — while mediaman is not answering, nothing can be changed. A line at the top of
  * the panel says so, with the time of what is shown and a way to ask again, and everything with
  * `data-changes`, wherever it stands and whenever it is drawn, is out of use: still reached with
- * Tab, but its click, Enter, Space, change and submit go no further, and a choice, number or time
- * changed all the same shows what it showed before. Once mediaman answers, the
- * page on show is read again and all of it goes. A control that was at rest already stays so.
+ * Tab, but its click, Enter, Space, change and submit go no further, and a choice, number (a
+ * `.dl-num` limit too) or time changed all the same shows what it showed before. Once mediaman
+ * answers, the page on show is read again and all of it goes. A control that was at rest already
+ * stays so.
  *
  * Needs core/reach.js, core/dom.js, panel/parts.js and watch/you.js.
  */
@@ -51,7 +52,7 @@
   }
 
   // What saves as it is changed, so what it shows must be what is saved. Words typed are left.
-  var AT_ONCE = 'select, input[type="number"], input[type="time"], input[type="date"]';
+  var AT_ONCE = 'select, input[type="number"], input[type="time"], input[type="date"], input.dl-num';
   var shown = new WeakMap(); // each one's value before the change now made
 
   function keep(node) { if (node.matches && node.matches(AT_ONCE)) shown.set(node, node.value); }
@@ -71,7 +72,11 @@
         if (changing(e.submitter) || changing(form) || form.querySelector('[type="submit"][data-changes]')) stop(e);
       } else if (changing(e.target)) {
         stop(e);
-        if (type === 'change' && shown.has(e.target)) e.target.value = shown.get(e.target);
+        if (type === 'change' && shown.has(e.target)) {
+          e.target.value = shown.get(e.target);
+          // Nothing typed is left, so the page may draw it anew.
+          e.target.removeAttribute('data-typed');
+        }
       }
     }, true);
   });

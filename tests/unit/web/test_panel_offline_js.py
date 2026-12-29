@@ -38,6 +38,12 @@ def test_enter_space_change_and_submit_go_no_further_but_tab_and_escape_do() -> 
     assert not any(out["after"].values())
 
 
+def test_a_number_changed_as_mediaman_went_silent_shows_what_is_saved_and_words_are_kept() -> None:
+    out = _run("changedAsItWentSilent")
+    # "typed" would keep the page from drawing the field anew.
+    assert out == {"shows": {"number": "500", "limit": "500", "words": "77"}, "typed": False}
+
+
 def test_a_control_at_rest_for_another_reason_stays_so_and_a_finished_wait_does_not_wake_one() -> (
     None
 ):
