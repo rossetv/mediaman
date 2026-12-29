@@ -3,7 +3,8 @@
  * is on a page only where an admin allows Google's; Google's own is asked for once the page is idle,
  * so that the TVs are known by the time somebody opens Play on, or while a title plays on a TV.
  * It is not asked for while the panel over Watch (watch/you.js), where passwords and keys are typed,
- * is open, or may still open as the page loads: what waits for it goes on once the panel is shut.
+ * is open, or may still open as the page loads, nor while "Confirm it’s you" (core/reauth.js) asks for
+ * a password: what waits for it goes on once they are shut.
  *
  *   MM.castSender.now()        what plays where no player of this page follows it, or null
  *   MM.castSender.over()       how the last such play went by itself, or null
@@ -21,7 +22,7 @@
  * stored here: a page that comes later reads it from the TV. What is stored is bound to the account
  * that is signed in, and is not there for another.
  *
- * Requires: core/api.js. Uses: watch/play-on.js, where the page has it.
+ * Requires: core/api.js. Uses: watch/play-on.js and core/reauth.js, where the page has them.
  */
 (function (global) {
   'use strict';
@@ -137,8 +138,10 @@
   var heard = null;
 
   function addTag() {
-    /* The panel shuts without emptying its fields, and the script reads the page. */
-    Array.prototype.forEach.call(document.querySelectorAll('#you input, #you textarea'), function (field) {
+    /* The panel and its sheets, which stand on the body, shut without emptying their fields, and the
+       script reads the page. */
+    var typed = document.querySelectorAll('#you input, #you textarea, .gl-veil input, .gl-veil textarea');
+    Array.prototype.forEach.call(typed, function (field) {
       if (field.type !== 'checkbox' && field.type !== 'radio') field.value = '';
     });
     tag = document.createElement('script');
@@ -205,8 +208,16 @@
   var panel = document.getElementById('you');
   var ran = false; // the page's scripts have all run, so the panel is open if the address said so
   var held = [];
+  var soon = null;
 
-  function barred() { return !!panel && (!ran || !panel.hidden); }
+  function barred() {
+    if (MM.reauth && MM.reauth.asking()) {
+      // The dialog says nothing as it shuts, so it is looked for again.
+      if (!soon) soon = setTimeout(function () { soon = null; free(); }, TICK_MS);
+      return true;
+    }
+    return !!panel && (!ran || !panel.hidden);
+  }
 
   function free() {
     if (barred()) return;

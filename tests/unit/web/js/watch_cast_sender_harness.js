@@ -94,7 +94,9 @@ class Emitter {
 // One page of the browser, with the script on it.
 async function open(world, { player = false, playOn = true, sdk = 'good', chrome = true, secure = true, devices = true, joins = true, account = 'aa11',
   // The panel over Watch: on the page or not, opened as the page's scripts run, and those not yet all run.
-  panel = false, opens = false, running = false } = {}) {
+  panel = false, opens = false, running = false,
+  // Whether "Confirm it's you" stands, or is on its way (core/reauth.js).
+  asking = false } = {}) {
   const { clock, tv, storage } = world;
   const mine = new Set();
   const own = (n) => { mine.add(n); return n; };
@@ -200,10 +202,11 @@ async function open(world, { player = false, playOn = true, sdk = 'good', chrome
     watching.forEach((fn) => fn([{ attributeName: 'hidden' }]));
     await settle();
   };
-  // What the shut panel's fields still hold.
+  // What the fields of the shut panel, of its sheets (`in`, on the body) and of the page still hold.
   page.fields = [];
+  page.asking = asking;
   const doc = {
-    querySelectorAll: (sel) => (sel === '#you input, #you textarea' ? page.fields : []),
+    querySelectorAll: (sel) => page.fields.filter((f) => sel.split(', ').some((s) => s.startsWith((f.in || '#you') + ' '))),
     body: { getAttribute: (n) => (n === 'data-cast-account' ? account : null) },
     hidden: false,
     getElementById: (id) => (id === 'player' && player ? {} : id === 'you' && panel ? you : null),
@@ -245,6 +248,7 @@ async function open(world, { player = false, playOn = true, sdk = 'good', chrome
     } } },
   };
   if (chrome) ctx.chrome = {};
+  ctx.MM.reauth = { asking: () => page.asking };
   if (playOn) ctx.MM.playOn = { register: (way) => page.registered.push(way), changed: () => { page.changes += 1; } };
   ctx.MutationObserver = class { constructor(fn) { this.fn = fn; } observe(node) { if (node === you) watching.push(this.fn); } };
   ctx.window = ctx;
@@ -2343,8 +2347,9 @@ scenarios.panelLooks = async () => {
 // The panel is shut with a password, a key shown as text, a code and a note left in it.
 scenarios.panelFields = async () => {
   const page = await open(world(), { panel: true });
-  page.fields = [['password', 'hunter2 hunter2'], ['text', 'abc123'], ['text', '123456'], ['textarea', 'a key'], ['checkbox', 'on'], ['radio', 'viewer']]
-    .map(([type, value]) => ({ type, value }));
+  page.fields = [['password', 'hunter2 hunter2'], ['text', 'abc123'], ['text', '123456'], ['textarea', 'a key'], ['checkbox', 'on'], ['radio', 'viewer'],
+    ['password', 'a sheet key', '.gl-veil'], ['search', 'dune', '.watch-search']]
+    .map(([type, value, where]) => ({ type, value, in: where }));
   const shut = page.fields.map((f) => f.value);
   page.way.look();
   await settle();
@@ -2360,6 +2365,23 @@ scenarios.added = async () => {
     page.way.look();
     await settle();
     out[sdk] = [before, page.sender.touched(), page.way.available()];
+  }
+  return out;
+};
+
+// A password is asked for: left standing by the panel that is shut, or on a page with none.
+scenarios.passwordAsked = async () => {
+  const out = {};
+  for (const [name, panel] of [['panelLeft', true], ['noPanel', false]]) {
+    const w = await leftPlaying();
+    const page = await open(w, { panel, opens: panel, asking: true });
+    if (panel) await page.panel(false);
+    page.listeners.visibilitychange();
+    await w.clock.advance(30000);
+    const stands = page.scripts.length;
+    page.asking = false;
+    await w.clock.advance(2000);
+    out[name] = { stands, gone: page.scripts.length, followed: followed(page) };
   }
   return out;
 };

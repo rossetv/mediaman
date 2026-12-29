@@ -1347,9 +1347,11 @@ def test_play_on_that_looks_while_the_panel_is_open_looks_once_it_shuts_and_has_
 
 def test_nothing_typed_in_the_panel_is_left_in_the_page_as_google_s_script_is_added() -> None:
     out = _run("panelFields")
-    assert out["shut"] == ["hunter2 hunter2", "abc123", "123456", "a key", "on", "viewer"]
-    # A tick's or a choice's value is which one it is, not something typed.
-    assert out["held"] == ["", "", "", "", "on", "viewer"]
+    typed = ["hunter2 hunter2", "abc123", "123456", "a key", "on", "viewer"]
+    assert out["shut"] == [*typed, "a sheet key", "dune"]
+    # A tick's or a choice's value is which one it is, not something typed; the search box is not
+    # the panel's.
+    assert out["held"] == ["", "", "", "", "on", "viewer", "", "dune"]
 
 
 def test_a_page_says_google_s_script_has_been_on_it_whether_or_not_it_came() -> None:
@@ -1359,3 +1361,8 @@ def test_a_page_says_google_s_script_has_been_on_it_whether_or_not_it_came() -> 
         "blocked": [False, True, False],
         "refuses": [False, True, False],
     }
+
+
+@pytest.mark.parametrize("where", ["panelLeft", "noPanel"])
+def test_google_s_script_waits_while_a_password_is_asked_for(where: str) -> None:
+    assert _run("passwordAsked")[where] == {"stands": 0, "gone": 1, "followed": True}
