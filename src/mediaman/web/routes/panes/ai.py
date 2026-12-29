@@ -9,10 +9,11 @@ from starlette.responses import Response
 from mediaman.domain.ai import claude
 from mediaman.domain.ai import client as openai_client
 from mediaman.domain.ai.budget import WARN_AT, next_month, spent, until_text
-from mediaman.domain.ai.picks.personal import active_people, picks_people
+from mediaman.domain.ai.picks.personal import picks_people
 from mediaman.domain.ai.picks.user_picks import PICKS_LAST, pool_picks
 from mediaman.domain.ai.usage import month_usage
 from mediaman.domain.auth.middleware import get_current_admin
+from mediaman.domain.library.activity.last_active import active_people
 from mediaman.domain.library.catalog import tmdb_image_url
 from mediaman.platform.db import get_db
 from mediaman.shared.settings_reader import ConfigDecryptError
