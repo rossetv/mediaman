@@ -23,6 +23,7 @@ from mediaman.domain.engine.api import (
     TitleKey,
 )
 from mediaman.domain.engine.problems import Problem
+from mediaman.shared.format import whole_minutes
 from tests.unit.domain.downloads.test_titles import (
     AIRED,
     FILM,
@@ -30,6 +31,7 @@ from tests.unit.domain.downloads.test_titles import (
     NOW,
     SHOW,
     _ask,
+    _download,
     _gathered,
     _queued,
     _release,
@@ -95,6 +97,36 @@ def _waited(
     found = titles.Built({}, tuple(_gathered(*queued, **more)))
     told = titles.items(conn, found, user, admin=admin)
     return waiting.waiting(conn, found, told, user, admin=admin, panel=True)
+
+
+@pytest.mark.parametrize(("remaining", "minutes"), [(7200, 12), (7201, 13), (7199, 12)])
+def test_a_download_has_the_same_minutes_left_wherever_it_is_shown(
+    conn, people, fake, remaining, minutes
+):
+    fake.progress(_download(fake, size=9000), remaining, bytes_per_second=10)
+    _ask(conn, "alex", FILM)
+
+    answer = _answer(conn)
+
+    (poster,), (tile,) = answer["rows"], answer["own"]
+    opened = titles.answer(conn, KEY, "alex", admin=True)["items"][0]
+    said = (whole_minutes(poster["left"]), tile["minutes"], opened["minutes"])
+    assert said == (minutes, minutes, minutes)
+
+
+@pytest.mark.parametrize(("remaining", "minutes"), [(3600, 12), (3601, 13)])
+def test_a_show_of_two_downloads_has_the_same_minutes_left_wherever_it_is_shown(
+    conn, people, remaining, minutes
+):
+    parts = [
+        _queued("downloading", 1, n, size_bytes=9000, remaining_bytes=left, bytes_per_second=5)
+        for n, left in ((1, 3600), (2, remaining))
+    ]
+
+    (row,) = _waited(conn, *parts).rows
+    (opened,) = _gathered(*parts)
+
+    assert (whole_minutes(row["left"]), opened.item["left"]) == (minutes, minutes)
 
 
 def test_a_viewers_answer_holds_nothing_of_others_or_of_what_is_an_admins_alone(conn, people, fake):

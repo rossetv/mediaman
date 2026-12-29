@@ -48,7 +48,7 @@ from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.setup.progress import setup_note
-from mediaman.shared.format import whole_minutes
+from mediaman.shared.format import seconds_to_fetch, whole_minutes
 from mediaman.shared.time import now_utc, parse_iso_utc
 from mediaman.shared.title_path import title_path
 from mediaman.shared.title_states import most_telling
@@ -734,11 +734,8 @@ def _tell_all(
     timed = not unfound and all(
         p.state in ("downloading", "queued", "almost_ready") for p in downloads
     )
-    item["left"] = (
-        whole_minutes(sum(max(q.remaining_bytes, 0) for q in going) // speed)
-        if timed and speed > 0 and not outage
-        else None
-    )
+    seconds = seconds_to_fetch(sum(max(q.remaining_bytes, 0) for q in going), speed)
+    item["left"] = whole_minutes(seconds) if timed and seconds is not None and not outage else None
 
 
 def _row(

@@ -44,6 +44,13 @@ def mask_addresses(text: str) -> str:
     return _ADDRESS_RE.sub(lambda m: mask_email(re.sub("%40", "@", m.group(), flags=re.I)), text)
 
 
+def seconds_to_fetch(remaining_bytes: int, bytes_per_second: int) -> int | None:
+    """The seconds until *remaining_bytes* are here, rounded up; None where nothing moves."""
+    if bytes_per_second <= 0:
+        return None
+    return -(-max(remaining_bytes, 0) // bytes_per_second)
+
+
 def whole_minutes(seconds: int) -> int:
     """*seconds* left as minutes, rounded up as a countdown of them reads; 0 under a minute."""
     return 0 if seconds < 60 else -(-seconds // 60)

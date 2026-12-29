@@ -26,6 +26,7 @@ from mediaman.domain.engine.api import (
     EpisodeRef,
     QueueStatus,
 )
+from mediaman.shared.format import seconds_to_fetch
 from mediaman.shared.time import now_utc
 from mediaman.shared.title_states import most_telling
 
@@ -263,7 +264,7 @@ def _left(parts: Sequence[Part], outage: str) -> int | None:
     going = [p.download for p in parts if p.download and _state(p, outage) in _MOVES]
     speed = sum(q.bytes_per_second for q in going)
     left = sum(max(q.remaining_bytes, 0) for q in going)
-    return left // speed if speed > 0 else None
+    return seconds_to_fetch(left, speed)
 
 
 def _episodes(
