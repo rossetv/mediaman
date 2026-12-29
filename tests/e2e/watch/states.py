@@ -2165,6 +2165,9 @@ def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) ->
         states_household.STATES[name](conn, world, secret_key)
     if name in ("ai_anthropic", "search_many", *TASTE):
         _ai_anthropic(conn, secret_key)
+    if name == "ai_budget_near":
+        # What has been spent was spent with a key.
+        _set_secret(conn, "openai_api_key", "sk-e2e-openai", secret_key)
     if name == "search_many":
         states_viewer_screens.read_titles(conn, secret_key)
     # What the evictor's pass keeps of the disks.
