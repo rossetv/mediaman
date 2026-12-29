@@ -2,6 +2,9 @@
  * keeps a title's place and goes on with it while the TV plays and no player follows it. The script
  * is on a page only where an admin allows Google's; Google's own is asked for once the page is idle,
  * so that the TVs are known by the time somebody opens Play on, or while a title plays on a TV.
+ * It is not asked for while the panel over Watch (watch/you.js), where passwords and keys are typed,
+ * is open, or may still open as the page loads, nor while "Confirm it’s you" (core/reauth.js) asks for
+ * a password: what waits for it goes on once they are shut.
  *
  *   MM.castSender.now()        what plays where no player of this page follows it, or null
  *   MM.castSender.over()       how the last such play went by itself, or null
@@ -12,13 +15,14 @@
  *   MM.castSender.cancel()     the next episode does not begin by itself
  *   MM.castSender.stop()       a promise of {position_s, saved}
  *   MM.castSender.holds(key)   whether this browser plays the title on a TV
+ *   MM.castSender.touched()    whether Google's script has been added to this page, come or not
  *
  * The TV gets the address of one stream, with a ticket in it, and no session; the ticket reads the
  * stream's text subtitles too, given to the TV as tracks it shows or hides as it plays. That address is never
  * stored here: a page that comes later reads it from the TV. What is stored is bound to the account
  * that is signed in, and is not there for another.
  *
- * Requires: core/api.js. Uses: watch/play-on.js, where the page has it.
+ * Requires: core/api.js. Uses: watch/play-on.js and core/reauth.js, where the page has them.
  */
 (function (global) {
   'use strict';
@@ -99,6 +103,7 @@
 
   var supported = !!(global.isSecureContext && global.chrome && global.navigator.presentation);
   var tag = null;
+  var added = false; // a script that ran stays in the page, whatever becomes of its tag
   var loading = null;
   var failed = false;
   var context = null; // once the script is there
@@ -108,6 +113,7 @@
   function loadSdk() {
     if (context) return Promise.resolve();
     if (loading) return loading;
+    if (barred()) return new Promise(function (resolve) { held.push(resolve); }).then(loadSdk);
     var mine = loading = new Promise(function (resolve, reject) {
       if (!supported) { reject(refusal('failed', NO_SCRIPT)); return; }
       var timer = setTimeout(function () { over(false); }, SDK_WAIT_MS);
@@ -132,10 +138,17 @@
   var heard = null;
 
   function addTag() {
+    /* The panel and its sheets, which stand on the body, shut without emptying their fields, and the
+       script reads the page. */
+    var typed = document.querySelectorAll('#you input, #you textarea, .gl-veil input, .gl-veil textarea');
+    Array.prototype.forEach.call(typed, function (field) {
+      if (field.type !== 'checkbox' && field.type !== 'radio') field.value = '';
+    });
     tag = document.createElement('script');
     tag.src = SDK;
     tag.referrerPolicy = 'no-referrer';
     tag.onerror = function () { arrived(false); };
+    added = true;
     document.head.appendChild(tag);
   }
 
@@ -188,6 +201,33 @@
   function changed(over) {
     if (playOn) playOn.changed();
     tell(over && over.reason ? over : null);
+  }
+
+  /* ---- the panel over Watch ----------------------------------------------- */
+
+  var panel = document.getElementById('you');
+  var ran = false; // the page's scripts have all run, so the panel is open if the address said so
+  var held = [];
+  var soon = null;
+
+  function barred() {
+    if (MM.reauth && MM.reauth.asking()) {
+      // The dialog says nothing as it shuts, so it is looked for again.
+      if (!soon) soon = setTimeout(function () { soon = null; free(); }, TICK_MS);
+      return true;
+    }
+    return !!panel && (!ran || !panel.hidden);
+  }
+
+  function free() {
+    if (barred()) return;
+    held.splice(0).forEach(function (go) { go(); });
+    keepHere();
+  }
+
+  if (panel) {
+    document.addEventListener('DOMContentLoaded', function () { ran = true; free(); });
+    new global.MutationObserver(free).observe(panel, { attributeFilter: ['hidden'] });
   }
 
   /* ---- what plays, for the pages that come later -------------------------- */
@@ -1456,7 +1496,8 @@
 
   /* `told`: there is a sign of the TV, or a press. */
   function keepHere(told) {
-    var rec = keeps && !current && readRecord();
+    // What is stored is read once the panel no longer holds Google's script back, not before.
+    var rec = !barred() && keeps && !current && readRecord();
     if (rec && (told || !(rec.misses >= MISSES))) rejoin(false).catch(function () { /* It is looked for again later. */ });
   }
 
@@ -1760,6 +1801,7 @@
       var rec = readRecord();
       return !!rec && livesElsewhere(rec) && String(rec.key) === String(key);
     },
+    touched: function () { return added; },
   };
 
   keepHere();

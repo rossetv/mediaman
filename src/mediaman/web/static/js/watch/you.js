@@ -31,8 +31,11 @@
  *                                profile/taste, as a path, a link or a row of the pane, opens it too
  *   MM.history.address           {read(), write(params, 'push'|'replace')}: Activity's filters, in h
  *
- * The address is /?you=<path>[&h=<Activity's filters>]: the layer 'you' of watch/address.js. Each
- * pane's fragment is fetched once per page life, then its styles, then its scripts in order.
+ * The address is /?you=<path>[&h=<Activity's filters>]: the layer 'you' of watch/address.js. Where
+ * Google's Cast script has been on the page (watch/cast-sender.js), the pane does not open on it:
+ * the page is loaded again at the pane's address.
+ *
+ * Each pane's fragment is fetched once per page life, then its styles, then its scripts in order.
  * Profile's is fetched ahead once the pointer nears the profile button, or it is pressed or focused,
  * and only put in the pane when it is opened.
  *
@@ -43,7 +46,8 @@
  * yet (taste_invite.auto_open), the page has settled and nothing else is open over it; a portrait a
  * scan rewrote since they last looked puts a dot on the profile button until they do.
  *
- * Needs watch/core.js, watch/address.js, modal-a11y.js, core/dom.js and ui-feedback.js.
+ * Needs watch/core.js, watch/address.js, modal-a11y.js, core/dom.js and ui-feedback.js. Uses:
+ * watch/cast-sender.js, where the page has it.
  */
 (function () {
   'use strict';
@@ -786,7 +790,20 @@
     panel.focus({ preventScroll: true });
   }
 
+  /* Passwords and keys are typed in the pane, so it is not opened where Google's script may run: the
+     page is loaded again on the entry it has, which keeps where Back leads. It is loaded at "/?you=",
+     as the server lets the script on that and not on the path the bar shows, and it is wanted once
+     the pane is shut. In a timeout, as the step that led here is still writing the address. */
+  function loadAnew() {
+    setTimeout(function () {
+      var at = address.location();
+      window.history.replaceState(window.history.state, '', at.pathname + at.search + at.hash);
+      window.location.reload();
+    }, 0);
+  }
+
   function show(p, how) {
+    if (!openNow && window.MM.castSender && window.MM.castSender.touched()) { loadAnew(); return; }
     if (!openNow) reveal(p);
     var was = path;
     var at = entryAt();

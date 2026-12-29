@@ -17,6 +17,10 @@
  *       resolve with that. A cancel rejects with an APIError whose .error is
  *       'reauth_cancelled', to tell "backed out" from "request failed".
  *
+ *   MM.reauth.asking()
+ *       Whether a proof is being asked for: from the refusal until the dialog shuts, its field
+ *       then empty.
+ *
  *   MM.reauth.confirm()
  *       The dialog as a promise, shared by all who ask while it is open (core/api.js, for a
  *       write no run() wraps).
@@ -373,6 +377,7 @@
     openModal: openModal,
     run: run,
     confirm: confirm,
+    asking: function () { return closeOpen !== null; },
     running: function () { return running > 0; },
     refused: refused,
   };

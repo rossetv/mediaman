@@ -16,8 +16,8 @@ from tests.e2e.watch.app import WatchApp
 
 pytestmark = pytest.mark.e2e
 
-# The panel open on a place: its address, its name, what Back says (null where there is none) and
-# the view drawn.
+# The panel open on a place and slid all the way in, as its buttons move from under a press until
+# then: its address, its name, what Back says (null where there is none) and the view drawn.
 _ON = """([path, title, back, view]) => {
   const you = document.getElementById('you');
   if (!you) return false; // between two documents
@@ -27,14 +27,16 @@ _ON = """([path, title, back, view]) => {
     document.documentElement.classList.contains('has-you') &&
     you.querySelector('.you__title').textContent === title &&
     (button.classList.contains('is-off') ? null : button.textContent.trim()) === back &&
-    !!shown && shown.getAttribute('data-view') === view;
+    !!shown && shown.getAttribute('data-view') === view &&
+    !you.querySelector('.you__panel').getAnimations().length;
 }"""
 # What the page shows instead, for a failure to say.
 _STANDS = """() => {
   const you = document.getElementById('you');
   return you && [location.pathname, you.className, you.querySelector('.you__title').textContent,
     you.querySelector('.you__back').textContent.trim(), you.querySelector('.you__back').className,
-    (you.querySelector('.you-view.is-on') || you).getAttribute('data-view')];
+    (you.querySelector('.you-view.is-on') || you).getAttribute('data-view'),
+    you.querySelector('.you__panel').getAnimations().length];
 }"""
 _SHUT = """(path) => location.pathname === path && !!document.getElementById('you')?.hidden &&
   !document.documentElement.classList.contains('has-you')"""
