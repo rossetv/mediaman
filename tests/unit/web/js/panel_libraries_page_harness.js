@@ -250,6 +250,21 @@ const scenarios = {
     return { shown, removed, focus, sent: posts(w, '/api/engine/path-mappings') };
   },
 
+  // A pair removed, and its name given another folder, as from another device, before the Undo.
+  async removedPair() {
+    const w = page({ mappings: PAIRS, nzbget: NZBGET });
+    const box = await w.open('settings/libraries/paths');
+    await w.press(w.labelled(box, 'Remove the folders, for /dl/tv'));
+    w.server_files.mappings.push({ id: 9, client_id: NZBGET.id, remote_prefix: '/dl/tv/', local_prefix: '/data/shows', exists: true });
+    w.toasts.find((t) => t.undo).undo();
+    await w.advance(1000);
+    return {
+      sent: posts(w, '/api/engine/path-mappings'),
+      said: w.toasts[w.toasts.length - 1].text,
+      shown: box.querySelectorAll('input').map((i) => i.value),
+    };
+  },
+
   async unfound() {
     const w = page({ nzbget: NZBGET, unseen: ['/dl/complete'] });
     const home = await w.open('settings/libraries');

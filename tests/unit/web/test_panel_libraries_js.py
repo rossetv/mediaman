@@ -216,6 +216,14 @@ def test_every_pair_of_folder_names_can_be_changed_removed_and_one_added() -> No
     ]
 
 
+def test_the_undo_of_a_removed_pair_leaves_a_later_one_for_that_folder() -> None:
+    got = _page("removedPair")
+
+    assert got["sent"] == []
+    assert got["said"] == "Nothing to undo: it has been changed since."
+    assert "/data/shows" in got["shown"]
+
+
 def test_a_finished_folder_that_cannot_be_found_is_asked_for() -> None:
     got = _page("unfound")
 
