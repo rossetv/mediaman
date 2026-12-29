@@ -292,6 +292,24 @@ run({
     return { name: field(w, 'name').value, writes: w.writes(), said: saidAt(w), gone: w.gone, says: w.says.map((s) => s.text) };
   },
 
+  // A switch, or a list, changed twice before the first change is answered, and the last one undone.
+  async twice({ of }) {
+    const w = await page(of === 'list' ? 'downloads/nzbget' : 'downloads/indexer-1');
+    const node = w.q(of === 'list' ? 'select' : '[data-f="enabled"]');
+    const change = (value) => {
+      if (of !== 'list') return w.click(node);
+      node.value = value;
+      w.fire(node, 'change');
+    };
+    change('100');
+    change('-100');
+    await w.advance();
+    const sent = w.writes().length;
+    w.says[w.says.length - 1].undo();
+    await w.advance();
+    return w.writes().slice(sent).map((r) => r[2]);
+  },
+
   async order({ how, refuse }) {
     const w = await page('downloads/order', {
       answer: (method) => (method === 'PUT' && refuse ? { fail: 409, error: 'stale', message: 'The indexers have changed.' } : null),
