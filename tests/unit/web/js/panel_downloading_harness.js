@@ -310,6 +310,21 @@ run({
     return w.writes().slice(sent).map((r) => r[2]);
   },
 
+  async olderOrder() {
+    const w = await page('downloads/order');
+    const goesFirst = async (id) => {
+      await w.press(w.q('[data-id="' + id + '"]'));
+      w.menus[w.menus.length - 1].then('first');
+      await w.advance();
+      return w.says[w.says.length - 1];
+    };
+    const older = await goesFirst(2);
+    await goesFirst(1);
+    older.undo();
+    await w.advance();
+    return { writes: w.writes().length, said: w.says[w.says.length - 1].text };
+  },
+
   async order({ how, refuse }) {
     const w = await page('downloads/order', {
       answer: (method) => (method === 'PUT' && refuse ? { fail: 409, error: 'stale', message: 'The indexers have changed.' } : null),

@@ -188,6 +188,12 @@ def test_a_row_of_the_order_offers_the_moves_and_saves_with_undo() -> None:
     assert out["undone"] == [["PUT", "/api/engine/indexers/order", {"levels": [[1, 2]]}]]
 
 
+def test_an_older_undo_leaves_a_later_order_alone() -> None:
+    out = _run("olderOrder")
+    assert out["writes"] == 2
+    assert "changed since" in out["said"]
+
+
 def test_a_refused_order_is_put_back() -> None:
     out = _run("order", how="first", refuse=True)
     assert out["titles"] == ["All take turns"]

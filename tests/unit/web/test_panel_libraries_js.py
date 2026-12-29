@@ -69,6 +69,13 @@ def test_a_change_of_language_sends_the_language_alone_and_undo_puts_it_back() -
     )
 
 
+def test_an_older_undo_leaves_a_later_change_alone() -> None:
+    got = _page("olderUndo")
+
+    assert len(got["sent"]) == 2
+    assert "changed since" in got["said"]
+
+
 def test_opening_pages_and_leaving_them_stores_nothing_and_no_set_up_travels_along() -> None:
     got = _page("opening")
 
