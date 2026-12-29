@@ -33,6 +33,18 @@ def test_each_library_shows_its_own_titles_though_two_hold_films() -> None:
     assert got["heading"] == "1 film"
 
 
+def test_the_titles_to_choose_from_are_listed_before_anything_is_typed() -> None:
+    got = _page("choose")
+
+    assert got["first"] == ["tmdb-movie-1", "tmdb-movie-2"]
+    assert got["then"] == ["tmdb-movie-1", "tmdb-movie-2", "tmdb-movie-3"]
+    assert got["left"] is False
+    assert got["asked"] == [
+        "/api/engine/quality-files/titles?q=&offset=0",
+        "/api/engine/quality-files/titles?q=&offset=2",
+    ]
+
+
 def test_a_change_of_language_sends_the_language_alone_and_undo_puts_it_back() -> None:
     got = _page("language")
 

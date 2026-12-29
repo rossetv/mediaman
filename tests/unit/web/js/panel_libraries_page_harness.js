@@ -701,4 +701,20 @@ scenarios.twoFilms = async () => {
   return { rows, heading: text(box.querySelector('h3')), strip: srcs(box) };
 };
 
+// Choosing a title before anything is typed, a page at a time.
+scenarios.choose = async () => {
+  const film = (id, name) => ({ ref: 'tmdb-movie-' + id, kind: 'movie', name, year: 2020, library: '1', poster: '', profile_id: null, overrides: null });
+  const w = page({ answers: (method, url) => {
+    if (!url.startsWith('/api/engine/quality-files/titles?')) return null;
+    return url.endsWith('offset=0') ? { titles: [film(1, 'Amber'), film(2, 'Basalt')], more: true }
+      : { titles: [film(3, 'Cobalt')], more: false };
+  } });
+  const box = await w.open('settings/libraries/choose');
+  const names = () => box.querySelectorAll('[data-ref]').map((n) => n.getAttribute('data-ref'));
+  const first = names();
+  await w.press(button(box, 'Show more'));
+  return { first, then: names(), left: !!button(box, 'Show more'),
+    asked: w.requests.filter((r) => r[1].startsWith('/api/engine/quality-files/titles?')).map((r) => r[1]) };
+};
+
 run(scenarios);

@@ -684,11 +684,25 @@ def test_a_search_finds_any_tracked_title_and_says_which_has_its_own_rules(api, 
         ("tmdb-tv-2", small),
         ("tmdb-movie-1", None),
     ]
-    assert api.get(f"{URL}/titles", params={"q": ""}).status_code == 422
     # Its address alone finds it too, with rules of its own or without.
     for title in found:
         assert api.get(f"{URL}/titles/{title['ref']}").json()["title"] == title
     assert api.get(f"{URL}/titles/tmdb-movie-3").status_code == 404
+
+
+def test_an_empty_search_lists_every_title_by_name_a_page_at_a_time(api, conn):
+    for tmdb_id in range(1, 23):
+        store.add_movie(conn, tmdb_id=tmdb_id, title=f"Film {tmdb_id:02d}", now=NOW)
+
+    first = api.get(f"{URL}/titles").json()
+    rest = api.get(f"{URL}/titles", params={"offset": 20}).json()
+
+    assert (len(first["titles"]), first["titles"][0]["name"], first["more"]) == (
+        20,
+        "Film 01",
+        True,
+    )
+    assert ([t["name"] for t in rest["titles"]], rest["more"]) == (["Film 21", "Film 22"], False)
 
 
 def test_only_an_admin_reads_a_title_s_quality(app_factory, viewer_client, conn, monkeypatch):

@@ -189,6 +189,7 @@
     title: function () { return 'Choose a title'; },
     build: function (v) {
       var found = [];
+      var more = false;
       var asked = 0;
       var timer = null;
       var input = el('input', 'gl-field', null, {
@@ -205,32 +206,72 @@
         none.hidden = !words;
       }
 
+      /* The titles with no quality of their own. Drawn anew only where they changed, so the
+         keyboard keeps its row. */
       function show() {
         var hit = found.filter(function (t) {
           var own = info(arg(t));
           return !own || !(own.profile_id || own.overrides);
         });
-        out.replaceChildren.apply(out, hit.map(function (t) {
+        var signature = JSON.stringify([more, hit.map(function (t) { return [t.ref, named(gets(t)), F.libraryName(t.library)]; })]);
+        out.hidden = !hit.length && !more;
+        if (out.getAttribute('data-shown') === signature) return;
+        out.setAttribute('data-shown', signature);
+        var rows = hit.map(function (t) {
           return row(t, named(gets(t)), 'i-plus', function () {
             input.value = '';
-            found = [];
-            show();
+            ask();
             MM.you.up();
           });
-        }));
-        out.hidden = !hit.length;
+        });
+        if (more) {
+          var next = el('button', 'gl-row', el('span', 'gl-row__t', 'Show more'), { type: 'button' });
+          next.addEventListener('click', function () { further(next); });
+          rows.push(next);
+        }
+        out.replaceChildren.apply(out, rows);
+      }
+
+      function read(offset) {
+        return MM.api.get('/api/engine/quality-files/titles?q=' + encodeURIComponent((input.value || '').trim()) + '&offset=' + offset);
+      }
+
+      function keep(titles) {
+        titles.forEach(function (t) { chosen[arg(t)] = t; });
+      }
+
+      function further(button) {
+        var turn = ++asked;
+        var from = out.querySelectorAll('[data-ref]').length;
+        var done = MM.parts.wait(button, 'Loading…');
+        read(found.length).then(function (got) {
+          if (turn !== asked) return;
+          done();
+          keep(got.titles);
+          found = found.concat(got.titles);
+          more = !!got.more;
+          show();
+          say('');
+          var first = out.querySelectorAll('[data-ref]')[from];
+          if (first) first.focus({ preventScroll: true });
+        }, function () {
+          if (turn !== asked) return;
+          done();
+          say(NO_ANSWER);
+        });
       }
 
       function ask() {
-        var term = input.value.trim();
+        var term = (input.value || '').trim();
         var turn = ++asked;
-        if (!term) { found = []; show(); say(''); return; }
-        MM.api.get('/api/engine/quality-files/titles?q=' + encodeURIComponent(term)).then(function (got) {
+        if (!found.length) say('Loading');
+        read(0).then(function (got) {
           if (turn !== asked) return; // typed on since
           found = got.titles;
-          found.forEach(function (t) { chosen[arg(t)] = t; });
+          more = !!got.more;
+          keep(found);
           show();
-          say(found.length ? '' : 'No title of yours is called that.');
+          say(found.length ? '' : term ? 'No title of yours is called that.' : 'No titles to choose from yet.');
         }, function () {
           if (turn === asked) say(NO_ANSWER);
         });
@@ -240,11 +281,14 @@
         clearTimeout(timer);
         timer = setTimeout(ask, TYPED_MS);
       });
+      v.show = show;
       v.focus = function () {
         if (!window.matchMedia('(pointer: coarse)').matches) input.focus({ preventScroll: true });
       };
       setTimeout(v.focus, 300);
-    }
+      ask();
+    },
+    sync: function (v) { v.show(); }
   });
 
   /* ── A title's finer rules ── */
