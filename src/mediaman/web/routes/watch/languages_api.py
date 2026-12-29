@@ -55,7 +55,7 @@ from mediaman.domain.tv.cast.tracks import LANGUAGES, NATIVE_NAMES, Track, track
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.shared.audit import log_audit
-from mediaman.shared.format import clamp_progress, whole_minutes
+from mediaman.shared.format import clamp_progress
 from mediaman.shared.time import now_utc
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository import language_copies, track_choices
@@ -319,11 +319,7 @@ def _engine_reader(
             if any(q.status is QueueStatus.IMPORTING for q in entries):
                 return "importing", _engine_progress(entries), None
             left = [q.seconds_left for q in entries if q.seconds_left]
-            return (
-                "downloading",
-                _engine_progress(entries),
-                whole_minutes(max(left)) if left else None,
-            )
+            return "downloading", _engine_progress(entries), round(max(left) / 60) if left else None
         asked = _asked_at(copy)
         if asked is None:
             return None

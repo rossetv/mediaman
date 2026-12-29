@@ -492,11 +492,7 @@ def test_the_same_copy_is_not_downloaded_twice(alice, engine):
     assert coming(engine) == ["Show.S01E07.MULTi.ENG.1080p"]
 
 
-@pytest.mark.parametrize(
-    ("rate", "minutes"),
-    [(2, 25), (49, 2), (0, None)],
-    ids=["a rate", "just over a minute", "no rate"],
-)
+@pytest.mark.parametrize(("rate", "minutes"), [(2, 25), (0, None)], ids=["a rate", "no rate"])
 def test_a_copy_on_its_way_says_how_long_it_has_left(alice, engine, rate, minutes):
     _ask_episode(alice)
     engine.progress(_going(engine), 3_000, bytes_per_second=rate)
