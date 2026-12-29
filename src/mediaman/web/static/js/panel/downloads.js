@@ -38,7 +38,7 @@
     if (disk && disk.readable !== false) {
       inside.push(el('span', 'dl-disk__line', [
         el('b', '', disks.kinds(disk).map(function (one) { return NAMES[one]; }).join(' and ')),
-        el('span', '', disks.size(disk.free_bytes) + ' free')
+        el('span', '', disks.size(disk.available_bytes) + ' available of ' + disks.size(disk.total_bytes))
       ]), disks.bar(disk));
     }
     return el('a', 'dl-disk', inside.concat(words), { href: '/?you=storage', 'data-you-go': 'storage' });
