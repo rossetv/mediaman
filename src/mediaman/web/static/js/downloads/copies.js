@@ -330,7 +330,7 @@
     }
     var words = summary(copies);
     // Unless none fits, which the sum says, or a copy is already on its way.
-    pane.best.hidden = !copies.some(function (c) { return c.fits; }) || !!(answer.coming || []).length;
+    pane.best.hidden = !copies.some(function (c) { return c.fits; });
     pane.results = el('div', 'cp-results');
     pane.body.appendChild(el('div', 'cp-top', [
       el('p', 'cp-sum', words),
