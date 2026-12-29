@@ -679,7 +679,8 @@
     drawWould();
     if (v === null || !values || v === Number(values.keep_free_gb) || (!anew && answer && answer.v === v)) return;
     askTimer = setTimeout(function () {
-      MM.api.post('/api/dashboard/would-go', { values: { keep_free_gb: v } }, { ask: false }).then(function (a) {
+      // All that has to go for it; the save itself asks only about what goes sooner.
+      MM.api.post('/api/dashboard/would-go', { values: { keep_free_gb: v }, every: true }, { ask: false }).then(function (a) {
         // An answer for an older number says nothing of the one now typed.
         if (mine !== asked || wanted() !== v) return;
         answer = { v: v, a: a };

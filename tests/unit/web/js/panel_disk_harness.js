@@ -84,7 +84,7 @@ const scenarios = {
     await w.type(40, 399);
     const early = w.sent('POST', 'would-go').length;
     await w.advance(1);
-    return { early, asks: w.sent('POST', 'would-go').map((r) => r[2].values), ...w.shown() };
+    return { early, asks: w.sent('POST', 'would-go').map((r) => r[2]), ...w.shown() };
   },
 
   async over(given) {

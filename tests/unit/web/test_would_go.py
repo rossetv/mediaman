@@ -89,6 +89,15 @@ def test_an_amount_typed_is_answered_with_what_would_go_and_nothing_is_saved(con
     assert _stored(conn) == before
 
 
+def test_asked_for_every_title_what_would_go_anyway_is_told_too(conn, folders, client):
+    conn.execute("UPDATE settings SET value = '10' WHERE key = 'keep_free_gb'")
+    conn.commit()
+    values = {"keep_free_gb": 8}
+
+    assert client.post(URL, json={"values": values}).json()["count"] == 0
+    assert client.post(URL, json={"values": values, "every": True}).json()["count"] == 1
+
+
 def test_libraries_and_folders_are_merged_with_what_is_stored_as_a_save_merges_them(
     conn, folders, client
 ):

@@ -2,7 +2,9 @@
 
 Each disk is reckoned day after day as the evictor's passes take it, with their own plan and
 limit, for the saved settings and for the proposed ones, until neither would take any more. The
-answer is what goes sooner under the proposed ones than it surely would have.
+answer is what goes sooner under the proposed ones than it surely would have, which is what a save
+is asked about. Asked for every title, it is all that goes under the proposed ones, which is what
+is told as an amount is typed.
 
 A title counts for its size though it may turn out to stay, as when nobody has looked for
 another copy of it, so the answer may be an estimate. From the first such title on, nothing more
@@ -450,6 +452,7 @@ def _work_out(
     now: datetime,
     read_sessions: Callable[[], Sequence[PlexSession]],
     clock: _Clock,
+    every: bool,
 ) -> Preview:
     # Imported where used: with downloads off the app loads no engine code as it starts.
     from mediaman.domain.engine.library import plex_paths
@@ -493,7 +496,9 @@ def _work_out(
     new_side = side(proposed, new)
     if _unread_library(new_side, old):
         raise _CannotTell("mediaman has not read a library’s titles yet.")
-    old_side = side(saved, old) if read_eviction_config(saved).mode == "on" else []
+    # With nothing held against it, everything the proposed settings take is told.
+    against = not every and read_eviction_config(saved).mode == "on"
+    old_side = side(saved, old) if against else []
     found = _compare(new_side, old_side)
     clock.check()
     return found
@@ -506,9 +511,12 @@ def would_go(
     secret_key: str,
     now: datetime | None = None,
     read_sessions: Callable[[], Sequence[PlexSession]] | None = None,
+    every: bool = False,
 ) -> Preview:
     """What would be evicted were the settings saved with *changes*, each value as a save
-    stores it. *conn* only tells which database to read; nothing is written to it."""
+    stores it: what goes sooner for them, or with *every* all that has to go for them, what
+    would go without them too. *conn* only tells which database to read; nothing is written
+    to it."""
     clock = _Clock()
     path = conn.execute("PRAGMA database_list").fetchone()[2]
     try:
@@ -516,7 +524,7 @@ def would_go(
             if read_eviction_config(proposed).mode == "off" or engine_mode() != "on":
                 return Preview()
             read = read_sessions or (lambda: plex_sessions(saved, secret_key))
-            return _work_out(saved, proposed, now or now_utc(), read, clock)
+            return _work_out(saved, proposed, now or now_utc(), read, clock, every)
     except _CannotTell as exc:
         return Preview(known=False, reason=str(exc))
     except Exception:  # rationale: whatever fails, the answer is "cannot tell", never "nothing"

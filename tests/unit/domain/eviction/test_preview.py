@@ -664,6 +664,42 @@ def test_a_raised_amount_names_what_goes_and_how_much_of_it_today(make_home):
     assert (found.today.count, found.about) == (0, False)
 
 
+def test_asked_for_every_title_one_that_goes_anyway_is_named_too(make_home):
+    home = make_home(plain)
+    save(home, {"daily_limit_gb": 20})
+
+    found = ask(home, {"keep_free_gb": 45}, every=True)
+
+    assert titles(found) == ["a", "b", "c", "d"]
+    assert (found.count, found.bytes) == (4, 40 * GB)
+    assert found.today == preview.Tally(2, 20 * GB)
+
+
+def test_asked_for_every_title_less_to_keep_free_names_what_still_has_to_go(make_home):
+    home = make_home(plain)
+    save(home, {"keep_free_gb": 45})
+
+    assert titles(ask(home, {"keep_free_gb": 20})) == []
+    assert titles(ask(home, {"keep_free_gb": 20}, every=True)) == ["a", "b"]
+
+
+@pytest.mark.parametrize(("build", "change"), CHANGES)
+def test_asked_for_every_title_the_preview_leaves_out_none_that_goes(
+    make_home, monkeypatch, build, change
+):
+    home = make_home(build)
+    changes = change(home)
+    found = ask(home, changes, every=True)
+    assert found.known, found.reason
+    # A yes to these covers what the same change is asked about before it is saved.
+    assert set(ask(home, changes).ids) <= set(found.ids)
+    save(home, changes)
+    took = passes(home, monkeypatch)
+
+    # Which titles is an estimate where nobody has looked for a copy of some.
+    assert found.count if home.unchecked else took.keys() == set(found.ids)
+
+
 def test_more_than_three_titles_are_counted_and_the_first_three_named(make_home, monkeypatch):
     monkeypatch.setattr(preview, "_NAMED", 3)
     home = make_home(plain)

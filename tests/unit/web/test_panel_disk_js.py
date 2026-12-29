@@ -144,7 +144,8 @@ def test_typing_asks_once_after_a_pause_and_says_which_titles_would_go() -> None
     got = _run("typing")
 
     assert got["early"] == 0
-    assert got["asks"] == [{"keep_free_gb": 40}]
+    # All that has to go for the number typed, not only what goes sooner for it.
+    assert got["asks"] == [{"values": {"keep_free_gb": 40}, "every": True}]
     assert got["would"] == "Monsoon Hotel, Neon Pastoral and 2 more would go, 96 GB."
     assert got["save"] == "Save and evict 4"
 
