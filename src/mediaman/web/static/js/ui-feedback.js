@@ -353,7 +353,8 @@
     if (!close) restarts.set(node, function (ms) { if (ms) duration = ms; run(duration); });
     var rested = false;
     function expire() {
-      if (held) return;
+      // One taken away keeps its data-offline for good, so it must not wait on it.
+      if (held || node.classList.contains('is-leaving')) return;
       // An action out of use while mediaman is away (panel/offline.js) waits for it, then has its
       // full time again.
       if (action && btn.hasAttribute('data-offline')) {

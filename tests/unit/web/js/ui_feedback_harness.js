@@ -163,8 +163,8 @@ const held = () => ({
 });
 
 /* An Undo marked out of use while mediaman is away: whether the message is still there as each of
-   its times runs out, and how long each is. */
-function away() {
+   its times runs out, and how long each is. With *dismissed*, it is taken away meanwhile. */
+function away(dismissed) {
   const doc = makeDocument();
   const timers = [];
   const ctx = {
@@ -184,6 +184,7 @@ function away() {
   };
   button.setAttribute('data-offline', '');
   timeUp();
+  if (dismissed) ctx.UIFeedback.dismiss(toast);
   timeUp();
   button.removeAttribute('data-offline');
   timeUp();
@@ -720,5 +721,5 @@ function sheetUnderToast() {
   return { byBack, byButton: { at } };
 }
 
-const scenarios = { sheetUnderToast, read, numbered, countdown, same, sameAgain, sameThrice, slides, slidesReduced, pushedOut, leavingStill, leavingStillReduced: () => leavingStill({ reduced: true }), waits, heldTimers, away, confirmFullscreen, leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, kept, back, focusBack, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
+const scenarios = { sheetUnderToast, read, numbered, countdown, same, sameAgain, sameThrice, slides, slidesReduced, pushedOut, leavingStill, leavingStillReduced: () => leavingStill({ reduced: true }), waits, heldTimers, away, awayDismissed: () => away(true), confirmFullscreen, leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, kept, back, focusBack, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
 Promise.resolve(scenarios[process.argv[2]]()).then((out) => console.log(JSON.stringify(out)));

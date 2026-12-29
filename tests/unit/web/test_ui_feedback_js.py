@@ -135,6 +135,10 @@ def test_an_undo_out_of_use_while_mediaman_is_away_stays_and_has_its_full_time_o
     }
 
 
+def test_a_message_taken_away_while_mediaman_is_away_waits_no_more() -> None:
+    assert _run("awayDismissed")["waits"] == [8000, 2000]
+
+
 def test_a_toast_that_stays_is_never_dropped_to_make_room_for_newer_ones() -> None:
     assert _run("kept") == {
         "phone": ["Stays", "c"],
