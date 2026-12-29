@@ -1275,7 +1275,7 @@ class TestReadyMailFollowsTheUser:
 
         html = tick().send.call_args.kwargs["html"]
 
-        assert "Notification settings" not in html
+        assert "Your emails" not in html
 
 
 class TestAnAddresslessRequest:

@@ -343,7 +343,7 @@ def test_the_ready_mail_s_text_reads_in_order_and_names_what_each_link_does() ->
         f"Play Paper Lanterns ({SITE}/play/paper)",
         "A lamp maker’s daughter sets out to light the valley.",
         "You get this because you asked for it.",
-        f"Notification settings ({SITE}/settings)",
+        f"Your emails ({SITE}/settings)",
         f"Stop these mails ({SITE}/stop)",
     ]
 
@@ -557,7 +557,7 @@ def test_a_quiet_week_names_the_one_other_new_title_under_its_cover() -> None:
 def test_an_address_that_is_no_account_s_gets_no_settings_and_no_stop_link() -> None:
     said = _weekly(settings_url="", stop_url="")
 
-    assert "Notification settings" not in said and "Stop the weekly mail" not in said
+    assert "Your emails" not in said and "Stop the weekly mail" not in said
     assert 'href=""' not in said
 
 

@@ -121,5 +121,5 @@
 {%- endmacro -%}
 {%- macro and_more(n) -%}{% if n %}{{ line("and " ~ n ~ " more","t3",16) }}{% endif %}{%- endmacro -%}
 {%- macro request_foot(count,settings_url,stop_url) -%}
-{{ foot("You get this because you asked for " ~ ("it." if count == 1 else "them."),((settings_url,"Notification settings"),(stop_url,"Stop these mails"))) }}
+{{ foot("You get this because you asked for " ~ ("it." if count == 1 else "them."),((settings_url,"Your emails"),(stop_url,"Stop these mails"))) }}
 {%- endmacro -%}
