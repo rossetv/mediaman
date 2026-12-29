@@ -6,7 +6,8 @@
 #you .ai-three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; transition: opacity var(--dur) var(--ease-out); }
 #you .ai-three.is-off { opacity: .35; }
 #you .ai-three b { display: block; margin-top: 12px; font-size: calc(14rem / 17); font-weight: 600; line-height: 1.3; }
-#you .ai-three small { display: block; margin-top: 3px; font-size: calc(13rem / 17); line-height: 1.35; color: var(--soft); text-wrap: pretty; }
+#you .ai-three small { margin-top: 3px; font-size: calc(13rem / 17); line-height: 1.35; color: var(--soft); text-wrap: pretty; }
+#you .ai-three small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 #you .ai-three .ai-none { grid-column: 1 / -1; }
 #you .ai-spend b { display: block; font: 600 calc(46rem / 17)/1.05 var(--font-display); letter-spacing: -.035em; font-variant-numeric: tabular-nums; }
 #you .ai-spend p { font-size: calc(15rem / 17); }

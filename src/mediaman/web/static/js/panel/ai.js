@@ -283,7 +283,7 @@
     three.textContent = '';
     data.picks.forEach(function (pick) {
       var poster = el('span', 'gl-poster', pick.poster ? el('img', null, null, { src: pick.poster, alt: '' }) : null);
-      three.appendChild(el('div', null, [poster, el('b', null, pick.title), pick.reason && el('small', null, pick.reason)]));
+      three.appendChild(el('div', null, [poster, el('b', null, pick.title), pick.reason && el('small', null, pick.reason, { title: pick.reason })]));
     });
     if (data.you && !data.picks.length) {
       three.appendChild(el('p', 'ai-none', 'No picks yet. They are made from what you watch.'));
