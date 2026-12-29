@@ -350,6 +350,28 @@ const scenarios = {
     return { asked: w.asked.length, stored: w.server.keep_free_gb };
   },
 
+  /* Another device saved since the save that offers Undo. */
+  async undoAfterAnother() {
+    const w = world({ scan_day: 'mon' });
+    await w.keys(['scan_day']);
+    const control = w.control();
+    await w.run({ scan_day: 'tue' }, { control });
+    w.server.scan_day = 'fri';
+    await w.undo();
+    return { stored: w.server.scan_day, shown: control.values[control.values.length - 1], puts: w.puts().length, last: w.said[w.said.length - 1].text };
+  },
+
+  /* Two messages' Undos pressed one upon the other. */
+  async quickUndos() {
+    const w = world({ scan_day: 'mon', scan_time: '09:00' });
+    await w.keys(['scan_day', 'scan_time']);
+    await w.run({ scan_day: 'tue' });
+    await w.run({ scan_time: '10:00' });
+    w.said.slice().forEach((s) => s.undo());
+    await w.advance(2000);
+    return { stored: w.server, errors: w.errors };
+  },
+
   async unreadTerms() {
     const w = world();
     await w.keys([]);

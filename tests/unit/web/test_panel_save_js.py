@@ -344,6 +344,20 @@ def test_undo_puts_back_the_value_before_the_last_change_and_only_that() -> None
     assert got["without"] is False
 
 
+def test_an_undo_leaves_what_another_device_has_saved_since() -> None:
+    got = _run("undoAfterAnother")
+
+    assert got["stored"] == "fri" and got["shown"] == "fri"
+    assert got["puts"] == 1
+    assert got["last"] == "Nothing to undo: it has been changed since."
+
+
+def test_undos_pressed_one_upon_another_each_put_their_own_back() -> None:
+    got = _run("quickUndos")
+
+    assert got == {"stored": {"scan_day": "mon", "scan_time": "09:00"}, "errors": []}
+
+
 @pytest.mark.parametrize(
     "put", [{"status": 422, "data": {}}, {"status": 429, "data": {}}, "reauth", "lostNot"]
 )

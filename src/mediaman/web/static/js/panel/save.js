@@ -379,6 +379,8 @@
       var ticket = claim(job.shows.reduce(function (all, s) { return all.concat(s.keys); }, keys));
       var shows = job.shows.map(function (s) { return { control: s.control, keys: s.keys, ticket: ticket }; });
       return enqueue(function () {
+        // Another device may have saved since: what is put back is held against the server's own.
+        stale = true;
         return values().then(function (now) {
           var wanted = {};
           keys.forEach(function (key) {
