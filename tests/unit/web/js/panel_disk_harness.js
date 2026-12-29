@@ -87,6 +87,12 @@ const scenarios = {
     return { early, asks: w.sent('POST', 'would-go').map((r) => r[2].values), ...w.shown() };
   },
 
+  async over(given) {
+    const w = await page(given);
+    await w.type(5000);
+    return w.shown();
+  },
+
   // The answer for the first number comes after that for the second.
   async stale(given) {
     const w = await page({ ...given, slow: 30 });

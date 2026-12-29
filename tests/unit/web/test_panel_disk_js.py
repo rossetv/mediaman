@@ -163,6 +163,13 @@ def test_an_answer_that_is_not_sure_says_it_cannot_tell_and_promises_no_number()
     assert got["save"] == "Save"
 
 
+@pytest.mark.parametrize("saved", [20, 1000])
+def test_an_amount_over_the_most_that_is_kept_free_is_said_to_be_so(saved: int) -> None:
+    got = _run("over", values={"keep_free_gb": saved})
+
+    assert got["would"].startswith("1000 GB is the most")
+
+
 def test_an_answer_for_an_older_number_is_dropped() -> None:
     got = _run("stale", would={"30": _would(1), "40": _would(0), "any": _would()})
 

@@ -663,7 +663,9 @@
     var a = answer && answer.v === v ? answer.a : null;
     view.save.textContent = a && a.known === true && a.count
       ? 'Save and evict ' + (a.about ? 'about ' : '') + a.count : 'Save';
-    set(view.would, changed && answer && answer.v === v ? wouldWords(answer.a) : '');
+    var words = changed && answer && answer.v === v ? wouldWords(answer.a) : '';
+    if (Number(view.field.value) > 1000) words = ('1000 GB is the most it keeps free. ' + words).trim();
+    set(view.would, words);
   }
 
   // *anew* asks again for the number already answered, whose answer stands until the new one comes.
