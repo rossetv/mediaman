@@ -501,7 +501,10 @@
         return row.hand ? 'Getting the copy you chose.' : 'Looking for a copy now. Most are found within a few minutes.';
       case 'waiting': return 'A copy is found. It downloads when its turn comes.' + part;
       case 'getting': return 'It stopped for a moment. mediaman gets it going again by itself.' + part;
-      case 'room': return row.making ? 'Older titles are being cleared to make room for it.' : NO_ROOM;
+      case 'room':
+        if (row.making) return 'Older titles are being cleared to make room for it.';
+        // Only an admin is told what holds it.
+        return row.held === 'limit' ? 'There’s no room for it, and today’s limit on evicting is reached.' : NO_ROOM;
       case 'hold':
         if (!admin) return 'An admin has to look at the library first. This then goes on by itself.';
         if (row.asks) return waitsFor(row);

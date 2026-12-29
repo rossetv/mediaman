@@ -568,6 +568,11 @@ def test_from_ten_hours_on_the_time_is_read_out_as_it_is_shown() -> None:
     assert (told["big"], told["said"]) == ("10 h", "10 hours")
 
 
+def test_a_title_the_day_s_limit_holds_names_the_limit() -> None:
+    (said,) = _calls(["saying", _row("room", held="limit"), _MOVING, True, False])
+    assert "limit" in said
+
+
 def test_each_state_is_one_sentence_and_a_viewer_is_told_no_reason() -> None:
     folder = {"folder": "films", "page": "/settings"}
     rows = [
