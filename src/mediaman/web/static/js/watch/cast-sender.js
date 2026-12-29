@@ -2,6 +2,8 @@
  * keeps a title's place and goes on with it while the TV plays and no player follows it. The script
  * is on a page only where an admin allows Google's; Google's own is asked for once the page is idle,
  * so that the TVs are known by the time somebody opens Play on, or while a title plays on a TV.
+ * It is not asked for while the panel over Watch (watch/you.js), where passwords and keys are typed,
+ * is open, or may still open as the page loads: what waits for it goes on once the panel is shut.
  *
  *   MM.castSender.now()        what plays where no player of this page follows it, or null
  *   MM.castSender.over()       how the last such play went by itself, or null
@@ -108,6 +110,7 @@
   function loadSdk() {
     if (context) return Promise.resolve();
     if (loading) return loading;
+    if (barred()) return new Promise(function (resolve) { held.push(resolve); }).then(loadSdk);
     var mine = loading = new Promise(function (resolve, reject) {
       if (!supported) { reject(refusal('failed', NO_SCRIPT)); return; }
       var timer = setTimeout(function () { over(false); }, SDK_WAIT_MS);
@@ -188,6 +191,25 @@
   function changed(over) {
     if (playOn) playOn.changed();
     tell(over && over.reason ? over : null);
+  }
+
+  /* ---- the panel over Watch ----------------------------------------------- */
+
+  var panel = document.getElementById('you');
+  var ran = false; // the page's scripts have all run, so the panel is open if the address said so
+  var held = [];
+
+  function barred() { return !!panel && (!ran || !panel.hidden); }
+
+  function free() {
+    if (barred()) return;
+    held.splice(0).forEach(function (go) { go(); });
+    keepHere();
+  }
+
+  if (panel) {
+    document.addEventListener('DOMContentLoaded', function () { ran = true; free(); });
+    new global.MutationObserver(free).observe(panel, { attributeFilter: ['hidden'] });
   }
 
   /* ---- what plays, for the pages that come later -------------------------- */
@@ -1456,7 +1478,8 @@
 
   /* `told`: there is a sign of the TV, or a press. */
   function keepHere(told) {
-    var rec = keeps && !current && readRecord();
+    // What is stored is read once the panel no longer holds Google's script back, not before.
+    var rec = !barred() && keeps && !current && readRecord();
     if (rec && (told || !(rec.misses >= MISSES))) rejoin(false).catch(function () { /* It is looked for again later. */ });
   }
 

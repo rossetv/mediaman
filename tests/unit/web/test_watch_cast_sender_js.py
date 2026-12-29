@@ -1322,3 +1322,20 @@ def test_a_tv_that_lists_no_track_of_the_group_has_the_subtitle_drawn_into_the_p
     assert [url.rsplit("/", 1)[1] for url, _ in on["loads"]] == ["master.m3u8", "index.m3u8"]
     assert on["stopped"] == ["st2"]
     assert (on["shown"], on["state"]) == ("35", "playing")
+
+
+def test_google_s_script_waits_while_the_panel_is_open_and_the_tv_is_taken_up_once_it_shuts() -> None:
+    out = _run("panelLoaded")
+    assert out["early"] == 0
+    assert out["open"] == {"scripts": 0, "followed": False, "record": True}
+    assert out["shut"] == {"scripts": [SDK], "followed": True}
+
+
+def test_google_s_script_waits_until_the_page_has_said_whether_the_panel_opens() -> None:
+    assert _run("panelNotYet") == {"before": 0, "after": 1, "followed": True}
+
+
+def test_play_on_that_looks_while_the_panel_is_open_looks_once_it_shuts_and_has_not_failed() -> None:
+    out = _run("panelLooks")
+    assert out["open"] == {"scripts": 0, "trouble": None}
+    assert out["shut"] == {"scripts": [SDK], "there": True}
