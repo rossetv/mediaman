@@ -60,7 +60,7 @@
   #you .setg-pg .lb-libs .gl-row::before { inset: 0 -18px; }
   #you .setg-pg .lb-libs .gl-row > .ico:last-child { order: 1; }
   #you .lb-few { order: 2; flex: 1 1 100%; gap: 8px; }
-  #you .lb-few .gl-poster { flex: 1 1 0; width: auto; min-width: 0; }
+  #you .lb-few .gl-poster { flex: 0 1 calc((100% - 32px) / 5); width: auto; min-width: 0; }
   #you .lb-strip { grid-template-columns: repeat(3, 1fr); gap: 10px; }
   #you .lb-strip .gl-poster:nth-child(n + 4) { display: none; }
   #you .setg-pg .lb-seg { width: 100%; }
