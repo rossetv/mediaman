@@ -80,7 +80,8 @@ _CAST_SCRIPTS = (
 GOOGLE_CAST_SETTING = "google_cast_enabled"
 
 # The pages a Cast can be started from or goes on beside. The home page's panel, where passwords
-# and keys are typed, is the same document.
+# and keys are typed, is the same document: the page keeps the script and the panel apart
+# (watch/you.js, watch/cast-sender.js), not this policy.
 _CAST_PAGES = frozenset({"/", "/downloads"})
 
 
