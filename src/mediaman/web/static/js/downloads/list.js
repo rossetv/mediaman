@@ -194,8 +194,14 @@
     return when.charAt(0).toUpperCase() + when.slice(1);
   }
 
+  /* A name both the tile and this page give a poster, so that it travels from one to the other. */
+  function slug(text) { return String(text).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''); }
+
   function artOf(row) {
-    return poster(row.title, row.kind, row.poster_url, 'sh__art');
+    var art = poster(row.title, row.kind, row.poster_url, 'sh__art');
+    // Without a picture there is nothing to travel, and the move would wait for one.
+    if (local(row.poster_url)) art.setAttribute('data-v', 'poster-' + slug(row.title));
+    return art;
   }
 
   function tile(row, view) {
@@ -398,9 +404,14 @@
     return el('ul', 'sh-grid', out, { 'data-key': 'come' });
   }
 
+  /* The order they stand in: one that failed first, those still looked for and not out last. */
+  function sorted(rows, view) {
+    var rank = function (one) { return failed(one, view) ? -1 : one.state === 'later' ? 2 : one.state === 'looking' ? 1 : 0; };
+    return rows.slice().sort(function (a, b) { return rank(a) - rank(b); });
+  }
+
   function row(view) {
-    var rank = function (one) { return one.state === 'later' ? 2 : one.state === 'looking' ? 1 : 0; };
-    var rows = view.rows.slice().sort(function (a, b) { return rank(a) - rank(b); });
+    var rows = sorted(view.rows, view);
     var waiting = view.all ? [] : rows.filter(function (one) { return one.state === 'waiting'; });
     var folded = waiting.length > FOLD_OVER;
     if (folded) waiting = waiting.filter(function (one) { return one.key !== view.open; });
@@ -712,4 +723,5 @@
 
   D.draw = draw;
   D.poster = poster;
+  D.sorted = sorted;
 })();

@@ -3,10 +3,11 @@
  * While it is on show the order of its titles stays, and one that finishes says Ready until the
  * panel is closed. On MM.downloads.panel:
  *
- *   show(box, opts)   draws into *box* from now on. opts: {admin, copies, off, room(row), drawn()}:
+ *   show(box, opts)   draws into *box* from now on. opts: {admin, copies, off, room(row), drawn(), title}:
  *                     *off* where the pane says itself that downloads are switched off,
  *                     *copies* where other copies can be asked for, *room* gives what stands
- *                     with a title waiting for room, *drawn* is told after each drawing
+ *                     with a title waiting for room, *drawn* is told after each drawing, *title* is
+ *                     the key an address names, to stand open
  *   hide(closed)      it is no longer on show; *closed*, the next show starts afresh
  *   isOpen()
  *   keep(), put(v)    the open title and what is unfolded, for coming back
@@ -154,8 +155,8 @@
     if (setup && !notes.length && rows.some(looked)) notes = [{ title: 'Not looking yet', line: setup }];
     var quiet = opts.admin && !signedOut ? (state && state.quiet) || [] : [];
     var moving = quiet.length || rows.some(function (row) { return row.state === 'downloading'; });
-    // The only one is open from the start, and stays so as more come.
-    if (openKey === null && rows.length === 1) openKey = rows[0].key;
+    // The first is open from the start, and stays so as more come; closed, it stays closed.
+    if (openKey === null && rows.length) openKey = D.sorted(rows, { admin: opts.admin, over: over })[0].key;
     return {
       rows: rows,
       quiet: quiet,
@@ -224,7 +225,8 @@
   function search() {
     var go = function () {
       var input = document.querySelector('.watch-search__input');
-      if (input) input.focus();
+      // The pane, once gone, still moves the keyboard: the field takes it after that.
+      if (input) window.setTimeout(function () { input.focus(); }, 300);
       else window.location.assign('/');
     };
     if (window.MM.you) window.MM.you.close().then(function (closed) { if (closed) go(); });
@@ -277,6 +279,7 @@
 
   function show(into, options) {
     opts = options || {};
+    if (opts.title) openKey = opts.title;
     if (into !== box) {
       box = into;
       box.addEventListener('click', onClick);

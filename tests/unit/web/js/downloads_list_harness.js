@@ -103,7 +103,7 @@ function page({ name = 'one', who = 'admin', phone = false, more = {}, copies = 
   const box = doc.body.appendChild(doc.createElement('div'));
   box.className = 'dl-main';
   const panel = {
-    open: () => win.MM.downloads.panel.show(box, { admin: who === 'admin', copies, room }),
+    open: (title) => win.MM.downloads.panel.show(box, { admin: who === 'admin', copies, room, title }),
     close: () => win.MM.downloads.panel.hide(true),
     leave: () => win.MM.downloads.panel.hide(false),
   };
@@ -114,7 +114,7 @@ function page({ name = 'one', who = 'admin', phone = false, more = {}, copies = 
   const live = (s) => doc.body.querySelectorAll(s).filter((n) => !n._gone);
   const of = (s, key) => live(s).find((n) => n.getAttribute('data-row') === key);
   const p = {
-    doc, server, sent, q, lose, panel, list: win.MM.downloads.panel,
+    doc, win, server, sent, q, lose, panel, list: win.MM.downloads.panel,
     async advance(ms) {
       const until = clock + ms;
       for (;;) {
@@ -218,7 +218,7 @@ const scenarios = {
     await p.advance(60000);
     out.shut = p.sent.got.slice(-1)[0];
     const many = await page({ name: 'mixed' }).open();
-    out.closed = many.openRows();
+    out.arrived = many.openRows();
     await many.act('movie-101', 'row');
     await many.act('tv-201', 'row');
     out.one = many.openRows();
@@ -338,7 +338,6 @@ const scenarios = {
     const [rows] = process.argv.slice(3).map((a) => JSON.parse(a));
     const p = await page({ more: { rows } }).open();
     const [first, second] = rows.map((r) => r.key);
-    await p.act(first, 'row');
     const drawn = (key) => [...p.tray(key).querySelectorAll('progress'), ...p.tray(key).querySelectorAll('.tr-ring__fill')];
     const before = drawn(first);
     await p.act(second, 'row');
@@ -370,7 +369,7 @@ const scenarios = {
 
   async look() {
     const p = await page({ name: 'looking' }).open();
-    await p.act('movie-102', 'row');
+    if (!p.tray('movie-102')) await p.act('movie-102', 'row');
     let answer;
     p.server.post = () => new Promise((resolve) => { answer = resolve; });
     await p.act('movie-102', 'look');
@@ -383,7 +382,7 @@ const scenarios = {
     await p.advance(30000);
     out.after = [button().textContent, p.sent.toasts, p.sent.posted.length];
     const spent = await page({ name: 'quota' }).open();
-    await spent.act('movie-102', 'row');
+    if (!spent.tray('movie-102')) await spent.act('movie-102', 'row');
     await spent.act('movie-102', 'look');
     out.spent = [spent.sent.toasts, spent.sent.posted.length];
     return out;
@@ -402,6 +401,42 @@ const scenarios = {
   },
 
   // What was opened and unfolded is there again for who comes back, and gone once the panel is shut.
+  // Which title stands opened on arriving, once closed, and by its address.
+  async arrive() {
+    const rows = JSON.parse(process.argv[3]);
+    const more = { rows, quiet: [] };
+    const p = await page({ more }).open();
+    const out = { first: p.openRows(), order: p.keys(), art: p.tile(rows[0].key).querySelectorAll('[data-v]').map((n) => n.getAttribute('data-v')) };
+    await p.act(out.first[0], 'row');
+    await p.advance(60000);
+    p.panel.leave();
+    await p.open();
+    out.closed = p.openRows();
+    p.panel.close();
+    await p.open();
+    out.afresh = p.openRows();
+    const named = page({ more });
+    await named.advance(0);
+    named.panel.open(rows[1].key);
+    await named.advance(0);
+    out.named = named.openRows();
+    out.none = (await page({ more: { rows: [], quiet: [] } }).open()).openRows();
+    return out;
+  },
+
+  // Find something of an empty page: the pane closes, moves the keyboard, and only then is the
+  // search field to take it.
+  async find() {
+    const p = await page({ more: { rows: [], quiet: [] } }).open();
+    const field = p.doc.body.appendChild(p.doc.createElement('input'));
+    field.className = 'watch-search__input';
+    p.win.MM.you = { close: () => Promise.resolve(true) };
+    await p.press(p.q('.dl-none [data-act="search"]'));
+    p.doc.activeElement = p.doc.body; // the pane, gone, puts the keyboard elsewhere
+    await p.advance(1000);
+    return p.doc.activeElement === field;
+  },
+
   async kept_open() {
     const p = await page({ name: 'three' }).open();
     const [, second] = p.keys();
@@ -422,6 +457,8 @@ const scenarios = {
   async tray() {
     const [rows, phone] = process.argv.slice(3).map((a) => JSON.parse(a));
     const p = await page({ more: { rows }, phone }).open();
+    // The first stands open on arriving.
+    await p.act('movie-1', 'row');
     const out = { closed: p.trays(), orders: [] };
     const node = () => p.q('.tr');
     for (const key of ['movie-1', 'movie-2', 'movie-7', 'movie-8']) {
@@ -488,6 +525,8 @@ const scenarios = {
     box.getBoundingClientRect = () => tops.view;
     Node.prototype.getBoundingClientRect = function () { return this.classList.contains('tr') ? tops.tray : tops.tile; };
     const press = async (key, next) => { Object.assign(tops, next); await p.act(key, 'row'); await p.advance(1000); };
+    await p.act('movie-1', 'row'); // open on arriving: shut it first
+    by.length = 0;
     await press('movie-1', {});
     // Too tall for the view: no further than keeps the poster in it.
     await press('movie-5', { tray: { top: 500, bottom: 1400 } });

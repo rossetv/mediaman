@@ -47,7 +47,7 @@
   function options() {
     var copies = !!copiesBox;
     var off = !!root.querySelector('.dl-off');
-    return { admin: admin, copies: copies, off: off, room: admin ? room : null, drawn: openCopies };
+    return { admin: admin, copies: copies, off: off, room: admin ? room : null, drawn: openCopies, title: wanted };
   }
 
   function shut() {

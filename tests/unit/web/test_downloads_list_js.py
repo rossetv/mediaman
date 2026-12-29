@@ -79,12 +79,36 @@ def test_a_copy_chosen_by_hand_is_named_so_and_one_never_fetched_is_not_called_b
     assert not any("broken" in words for words in lost)
 
 
+def test_on_arriving_one_title_is_open_a_failed_one_first_until_it_is_closed() -> None:
+    rows = [
+        _row("movie-1", "looking", title="Larkfield"),
+        _row("movie-2", "downloading", title="The Salt Road", poster_url="/api/poster/2"),
+        _row("movie-3", "getting", title="Comet", failure="bad", poster_url="/api/poster/3"),
+    ]
+    seen = _given("arrive", rows)
+
+    assert seen["order"] == ["movie-3", "movie-2", "movie-1"]
+    assert seen["first"] == seen["afresh"] == ["movie-3"]
+    assert seen["closed"] == seen["none"] == []
+    assert seen["named"] == ["movie-2"]
+
+
+def test_a_title_s_poster_is_marked_to_travel_from_its_tile() -> None:
+    rows = [_row("movie-1", title="The Salt Road", poster_url="/api/poster/1"), _row("movie-2")]
+
+    assert _given("arrive", rows)["art"] == ["poster-the-salt-road"]
+
+
+def test_find_something_ends_in_the_search_field() -> None:
+    assert _run("find") is True
+
+
 def test_a_poster_opens_its_tray_one_at_a_time_and_shows_the_season_s_numbers() -> None:
     seen = _run("inside")
     assert seen["tiles"] == ["there plays"] * 3 + ["arriving"] * 6
     assert seen["notes"] == ["All ready around 18:50 · 1 of 13 GB · Mia asked"]
     assert seen["poster"] == "Play episode 1, Northern Desk"
-    assert (seen["closed"], seen["one"], seen["none"]) == ([], ["tv-201"], [])
+    assert (seen["arrived"], seen["one"], seen["none"]) == (["movie-101"], ["tv-201"], [])
     # The episodes are asked for only while the panel is open.
     assert seen["asked"] == "/api/downloads/strip?panel=1"
     assert seen["shut"] == "/api/downloads/strip"
@@ -234,7 +258,7 @@ def test_unreached_keeps_the_rows_signed_out_drops_them_and_the_first_moment_wai
 
 def test_what_was_opened_comes_back_with_the_person_and_is_gone_once_the_panel_shuts() -> None:
     seen = _run("kept_open")
-    assert seen["afresh"] == []
+    assert seen["afresh"] == ["movie-107"] != seen["put"]
     assert seen["put"] == seen["left"] != []
 
 
