@@ -30,8 +30,7 @@
  *   MM.modal        (core/modal.js — Escape, backdrop click and the fade out)
  *   MM.passkey      (core/passkey.js)
  *
- * Load after core/api.js, before any consumer (settings/savebar.js,
- * settings/users.js).
+ * Load after core/api.js, before any script that asks for a proof.
  */
 (function () {
   'use strict';
@@ -132,7 +131,7 @@
 
     var field = make('label', 'reauth-field');
     field.appendChild(make('span', 'reauth-field-lbl', 'Your password'));
-    var input = make('input', 'inp');
+    var input = make('input', 'inp gl-field');
     input.type = 'password';
     input.autocomplete = 'current-password';
     field.appendChild(input);
@@ -143,11 +142,11 @@
     var msg = make('span', 'reauth-msg');
     msg.setAttribute('aria-live', 'polite');
     actions.appendChild(msg);
-    var cancelBtn = button('btn btn--ghost btn--sm', shut ? 'Close' : 'Cancel');
+    var cancelBtn = button('btn btn--ghost btn--sm gl-btn', shut ? 'Close' : 'Cancel');
     actions.appendChild(cancelBtn);
     var confirmBtn = null;
     if (!shut) {
-      confirmBtn = button('btn btn--primary btn--sm',
+      confirmBtn = button('btn btn--primary btn--sm gl-btn gl-btn--main',
         method === 'password' ? 'Confirm' : method === 'make' ? 'Sign in again' : 'Use passkey');
       actions.appendChild(confirmBtn);
     }

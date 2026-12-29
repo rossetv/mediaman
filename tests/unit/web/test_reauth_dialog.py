@@ -238,9 +238,9 @@ def test_the_dialog_stands_over_the_pane_over_watch_and_a_title_s_page() -> None
 
     rules = _z_of(picks_the_backdrop)
     top = max(spec for spec, _, media in rules if media is None)
-    # one rule wins outright at every width, whatever order the sheets load in, and it is
-    # over the pane; a narrower or wider screen's rule as strong may not bring it under
-    assert len([1 for spec, _, media in rules if spec == top and media is None]) == 1
+    # the strongest rules say one height, whatever order the sheets load in, and it is over
+    # the pane; a narrower or wider screen's rule as strong may not bring it under
+    assert len({z for spec, z, media in rules if spec == top and media is None}) == 1
     assert {(media, z) for spec, z, media in rules if spec >= top and z <= pane} == set()
 
 

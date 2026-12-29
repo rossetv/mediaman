@@ -183,6 +183,32 @@ html.has-you .ui-confirm-overlay.ui-confirm-overlay .ui-confirm-actions .btn { m
 html.has-you .ui-confirm-overlay.ui-confirm-overlay .ui-confirm-actions .btn.btn--danger { background: color-mix(in srgb, var(--danger) 22%, transparent); color: #ffb3ad; }
 html.has-you .ui-confirm-overlay.ui-confirm-overlay .ui-confirm-actions .btn.btn--accent-soft { background: #0a78e3; }
 
+/* "Confirm it's you" asked from the panel, drawn as a dialog of it. */
+html.has-you .modal-backdrop.reauth-backdrop { padding: 20px 0 20px max(20px, calc(100vw - 2 * (var(--pad) + 404px))); background: rgb(0 0 0 / .4); }
+html.has-you .modal-sheet.reauth-sheet { max-width: 380px; box-sizing: border-box; padding: 26px; border-radius: 26px; }
+html.has-you .reauth-sheet .reauth-desc { margin: 8px 0 0; font-size: calc(15rem / 17); line-height: 1.45; letter-spacing: normal; color: var(--soft); }
+html.has-you .reauth-sheet .reauth-field { margin-top: 18px; }
+html.has-you .reauth-sheet .reauth-field-lbl { font-size: calc(13rem / 17); color: var(--soft); }
+html.has-you .reauth-sheet .reauth-actions { gap: 10px; margin-top: 24px; }
+html.has-you .reauth-sheet .reauth-msg { font-size: calc(13rem / 17); }
+html.has-you .reauth-sheet .reauth-actions .btn { font-size: calc(14rem / 17); }
+html.has-you .reauth-sheet .pk-other { margin: 4px 0 0; }
+@media (max-width: 699.98px) {
+  html.has-you .modal-backdrop.reauth-backdrop { align-items: flex-end !important; padding: 0; }
+  html.has-you .modal-sheet.reauth-sheet { max-width: none; max-height: calc(100dvh - 48px); overflow-y: auto; padding: 26px 20px calc(20px + var(--foot)); border-radius: 28px 28px 0 0; background: rgb(38 42 52 / .94) !important; }
+  html.has-you .reauth-sheet .reauth-field .inp { min-height: 50px; font-size: max(16px, calc(16rem / 17)); }
+  html.has-you .reauth-sheet .reauth-actions { flex-flow: row wrap; }
+  html.has-you .reauth-sheet .reauth-actions .btn { flex: 1; width: auto; min-height: 50px; font-size: calc(16rem / 17); }
+  html.has-you .reauth-sheet .reauth-msg { flex: 1 0 100%; }
+  html.has-you .modal-backdrop.reauth-backdrop > .modal-sheet { animation: reauth-up var(--dur-slow) var(--ease-push); }
+  html.has-you .modal-backdrop.reauth-backdrop.is-closing > .modal-sheet { animation: reauth-down var(--dur-fast) var(--ease-out) forwards; }
+}
+@keyframes reauth-up { from { transform: translateY(100%); } }
+@keyframes reauth-down { to { transform: translateY(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  html.has-you .modal-backdrop.reauth-backdrop > .modal-sheet, html.has-you .modal-backdrop.reauth-backdrop.is-closing > .modal-sheet { animation: none; }
+}
+
 /* The product's own message, said in one spot under the panel. */
 /* At the panel's own foot and centred on it, however wide the panel is; not over a film. */
 html.has-you:not(.has-player) #ui-toast-host { top: auto; bottom: 34px; left: auto; right: calc(var(--pad) + min(calc(404rem / 17), (100vw - var(--pad) - 12px) / 2)); transform: translateX(50%); width: max-content; max-width: min(620px, calc(100vw - var(--pad) - 44px)); align-items: center; justify-content: flex-end; max-height: calc(100dvh - 130px); }
