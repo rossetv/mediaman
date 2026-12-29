@@ -200,13 +200,17 @@ async function open(world, { player = false, playOn = true, sdk = 'good', chrome
     watching.forEach((fn) => fn([{ attributeName: 'hidden' }]));
     await settle();
   };
+  // What the shut panel's fields still hold.
+  page.fields = [];
   const doc = {
+    querySelectorAll: (sel) => (sel === '#you input, #you textarea' ? page.fields : []),
     body: { getAttribute: (n) => (n === 'data-cast-account' ? account : null) },
     hidden: false,
     getElementById: (id) => (id === 'player' && player ? {} : id === 'you' && panel ? you : null),
     createElement: () => ({ remove() { this.removed = true; } }),
     head: { appendChild: (s) => {
       page.scripts.push(s.src);
+      page.held = page.fields.map((f) => f.value);
       page.policies.push(s.referrerPolicy);
       page.nodes.push(s);
       if (page.sdk === 'good') Promise.resolve().then(arrive);
@@ -2334,6 +2338,17 @@ scenarios.panelLooks = async () => {
   const open_ = { scripts: page.scripts.length, trouble: page.way.trouble() };
   await page.panel(false);
   return { open: open_, shut: { scripts: page.scripts, there: page.way.available() } };
+};
+
+// The panel is shut with a password, a key shown as text, a code and a note left in it.
+scenarios.panelFields = async () => {
+  const page = await open(world(), { panel: true });
+  page.fields = [['password', 'hunter2 hunter2'], ['text', 'abc123'], ['text', '123456'], ['textarea', 'a key'], ['checkbox', 'on'], ['radio', 'viewer']]
+    .map(([type, value]) => ({ type, value }));
+  const shut = page.fields.map((f) => f.value);
+  page.way.look();
+  await settle();
+  return { shut, held: page.held };
 };
 
 scenarios[process.argv[2]]().then((out) => process.stdout.write(JSON.stringify(out)), (err) => { console.error(err); process.exit(1); });

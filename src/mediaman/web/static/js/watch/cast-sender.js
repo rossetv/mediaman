@@ -135,6 +135,10 @@
   var heard = null;
 
   function addTag() {
+    /* The panel shuts without emptying its fields, and the script reads the page. */
+    Array.prototype.forEach.call(document.querySelectorAll('#you input, #you textarea'), function (field) {
+      if (field.type !== 'checkbox' && field.type !== 'radio') field.value = '';
+    });
     tag = document.createElement('script');
     tag.src = SDK;
     tag.referrerPolicy = 'no-referrer';
