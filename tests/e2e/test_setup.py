@@ -277,7 +277,7 @@ def test_a_row_mended_on_the_checklist_goes_and_keeps_the_keyboard(browser, tmp_
         page.route("**/api/engine/downloading/check", check)
         page.goto(f"{app.url}/settings/setup/nzbget")
 
-        _press(page, '[data-card="left"] #fs-row-nzbget [data-go="checking"]')
+        _press(page, '[data-card="mend"] #fs-row-nzbget [data-go="checking"]')
 
         expect(page.locator("#fs-row-nzbget")).to_have_count(0, timeout=20000)
         expect(page.locator("#su [data-card] .fs-item__hd:visible").first).to_be_focused()

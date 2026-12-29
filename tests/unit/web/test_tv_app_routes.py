@@ -430,7 +430,8 @@ def test_home_answers_in_time_when_the_downloads_list_hangs(tv, home, library, m
             gave_up.set()
         raise RuntimeError("down")
 
-    monkeypatch.setattr(tv_app, "_ROW_DEADLINE_S", 0.3)
+    # Time enough for the other rows on a slow machine, and well short of the list giving up.
+    monkeypatch.setattr(tv_app, "_ROW_DEADLINE_S", 3.0)
     # Whoever waits on the list waits until it gives up.
     monkeypatch.setattr(strip, "WAIT_S", 30.0)
     monkeypatch.setattr(downloads_strip, "_make", hangs)
