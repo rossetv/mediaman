@@ -263,10 +263,28 @@ def test_opened_from_a_title_s_page_every_way_back_leads_to_the_title(
         back_on_the_title()
 
 
+# The page's reads of the API not yet answered and taken.
+_COUNT_READS = """(() => {
+  const real = window.fetch;
+  window.reading = 0;
+  window.fetch = (...args) => {
+    if (!String(args[0]).startsWith('/api/')) return real(...args); // a pane says nothing of it
+    window.reading += 1;
+    const over = () => { window.reading -= 1; };
+    return real(...args).then((answer) => {
+      const json = answer.json.bind(answer);
+      answer.json = () => json().finally(over);
+      return answer;
+    }, (error) => { over(); throw error; });
+  };
+})()"""
+
+
 def test_while_mediaman_does_not_answer_nothing_in_the_page_changes_anything(
     browser: Any, watch_state: WatchApp
 ) -> None:
     with _page(browser, watch_state) as page:
+        page.add_init_script(_COUNT_READS)
         _home(page, watch_state)
         _go(page, "storage")
         _on(page, "storage", "Disk space", "Settings")
@@ -286,6 +304,8 @@ def test_while_mediaman_does_not_answer_nothing_in_the_page_changes_anything(
           document.addEventListener('mm:you-shown', (e) => { if (e.detail.again) sent.push('read again'); });
         }""")
 
+        # An answer on its way would say mediaman is there, however late it came.
+        page.wait_for_function("() => window.reading === 0")
         page.context.set_offline(True)
         page.evaluate("() => MM.reach.failed()")
         page.clock.run_for(4000)
