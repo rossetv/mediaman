@@ -63,7 +63,7 @@
 #you .setg-pg .pf-foot--mid { justify-content: center; padding-top: 18px; }
 #you .setg-pg .pf-foot--two { align-self: stretch; }
 #you .setg-pg .pf-foot--two > .btn { flex: 1; }
-#you .setg-pg :is(.pwd-stage, #sec-two-form, #sec-new-codes) .pf-foot > .btn { width: 100%; min-height: 48px; font-size: calc(16rem / 17); }
+#you .setg-pg :is(#sec-two-form, #sec-new-codes) .pf-foot > .btn { width: 100%; min-height: 48px; font-size: calc(16rem / 17); }
 #you .setg-pg .pf-foot > .btn:is(:disabled, [aria-disabled="true"]) { background: var(--fill); color: rgb(255 255 255 / .55); opacity: 1; cursor: default; }
 #you .setg-pg .fl-prof .pwd-rules { padding: 0 4px; background: none; border: 0; box-shadow: none; }
 
