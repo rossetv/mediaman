@@ -101,6 +101,7 @@ def _would(count: int = 4, **over: Any) -> dict[str, Any]:
         "about": False,
         "count": count,
         "ids": [str(i) for i in range(count)],
+        "sooner": [str(i) for i in range(count)],
         "bytes": 96 * G,
         "today": {"count": count, "bytes": 96 * G},
         "titles": [{"title": t, "bytes": G} for t in ("Monsoon Hotel", "Neon Pastoral", "Opal")][
@@ -148,6 +149,20 @@ def test_typing_asks_once_after_a_pause_and_says_which_titles_would_go() -> None
     assert got["asks"] == [{"values": {"keep_free_gb": 40}, "every": True}]
     assert got["would"] == "Monsoon Hotel, Neon Pastoral and 2 more would go, 96 GB."
     assert got["save"] == "Save and evict 4"
+
+
+def test_where_the_amount_makes_nothing_go_they_would_still_go_and_save_evicts_none() -> None:
+    got = _run("typing", would={"any": _would(sooner=[])})
+
+    assert got["would"] == "Monsoon Hotel, Neon Pastoral and 2 more would still go, 96 GB."
+    assert got["save"] == "Save"
+
+
+def test_save_that_said_it_evicts_nothing_asks_once_something_would_go_for_it() -> None:
+    got = _run("old", way="meanwhile", would={"any": _would(3, sooner=[])}, then=_would(3))
+
+    assert got["label"] == "Save"
+    assert got["asked"] == ["Save and evict 3 titles?"] and not got["saved"]
 
 
 def test_an_answer_spread_over_days_says_how_many_go_today() -> None:

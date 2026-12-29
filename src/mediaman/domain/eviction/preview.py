@@ -100,12 +100,16 @@ class Preview:
 
     ``about`` says that one of them may turn out to stay, and others go instead. With ``known`` False nothing else
     says anything, and ``reason`` says why.
+
+    ``sooner`` tells which of ``ids`` go because of what is proposed: all of them, unless every
+    title was asked for, where these are named first.
     """
 
     known: bool = True
     reason: str | None = None
     titles: tuple[Title, ...] = ()
     ids: tuple[str, ...] = ()
+    sooner: tuple[str, ...] = ()
     more: int = 0
     count: int = 0
     bytes: int = 0
@@ -381,7 +385,11 @@ class _Line(_Room):
         return []
 
 
-def _compare(new: Sequence[_Disk], old: Sequence[_Disk]) -> Preview:
+def _compare(
+    new: Sequence[_Disk], old: Sequence[_Disk], sooner: Sequence[str] | None = None
+) -> Preview:
+    """What goes from the disks of *new* sooner than from those of *old*. With *sooner*, those
+    are named first and told as the ones that go sooner; every title goes so where *old* is empty."""
     before = {d.disk.disk_key: d for d in old}
     asks = [
         disk
@@ -406,11 +414,14 @@ def _compare(new: Sequence[_Disk], old: Sequence[_Disk]) -> Preview:
         raise _CannotTell("mediaman has yet to check whether the next titles in line may go.")
     if not going and any(disk.may_yet_go() for disk in asks):
         raise _CannotTell("A disk stays short of space, and titles held now may go later.")
-    titles = [title for title, _ in going.values()]
+    first = going if sooner is None else set(sooner)
+    ids = sorted(going, key=lambda media_id: media_id not in first)
+    titles = [going[media_id][0] for media_id in ids]
     today = [title for title, day in going.values() if day == 0]
     return Preview(
         titles=tuple(Title(_named(t), t.size_bytes) for t in titles[:_NAMED]),
-        ids=tuple(going),
+        ids=tuple(ids),
+        sooner=tuple(media_id for media_id in ids if media_id in first),
         more=max(len(titles) - _NAMED, 0),
         count=len(titles),
         bytes=sum(t.size_bytes for t in titles),
@@ -496,10 +507,11 @@ def _work_out(
     new_side = side(proposed, new)
     if _unread_library(new_side, old):
         raise _CannotTell("mediaman has not read a library’s titles yet.")
-    # With nothing held against it, everything the proposed settings take is told.
-    against = not every and read_eviction_config(saved).mode == "on"
-    old_side = side(saved, old) if against else []
+    old_side = side(saved, old) if read_eviction_config(saved).mode == "on" else []
     found = _compare(new_side, old_side)
+    if every:
+        # With nothing held against it, everything the proposed settings take is told.
+        found = _compare(new_side, [], found.ids)
     clock.check()
     return found
 

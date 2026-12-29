@@ -670,7 +670,9 @@ def test_asked_for_every_title_one_that_goes_anyway_is_named_too(make_home):
 
     found = ask(home, {"keep_free_gb": 45}, every=True)
 
-    assert titles(found) == ["a", "b", "c", "d"]
+    # Those that go because of the amount are named first.
+    assert titles(found) == ["c", "d", "a", "b"]
+    assert found.sooner == ("c", "d")
     assert (found.count, found.bytes) == (4, 40 * GB)
     assert found.today == preview.Tally(2, 20 * GB)
 
@@ -680,7 +682,8 @@ def test_asked_for_every_title_less_to_keep_free_names_what_still_has_to_go(make
     save(home, {"keep_free_gb": 45})
 
     assert titles(ask(home, {"keep_free_gb": 20})) == []
-    assert titles(ask(home, {"keep_free_gb": 20}, every=True)) == ["a", "b"]
+    found = ask(home, {"keep_free_gb": 20}, every=True)
+    assert (titles(found), found.sooner) == (["a", "b"], ())
 
 
 @pytest.mark.parametrize(("build", "change"), CHANGES)
@@ -691,8 +694,8 @@ def test_asked_for_every_title_the_preview_leaves_out_none_that_goes(
     changes = change(home)
     found = ask(home, changes, every=True)
     assert found.known, found.reason
-    # A yes to these covers what the same change is asked about before it is saved.
-    assert set(ask(home, changes).ids) <= set(found.ids)
+    # What it says goes because of the change is what a save of it is asked about.
+    assert set(found.sooner) == set(ask(home, changes).ids) <= set(found.ids)
     save(home, changes)
     took = passes(home, monkeypatch)
 
