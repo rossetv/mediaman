@@ -68,12 +68,8 @@ def add_posters(conn: sqlite3.Connection, items: Sequence[dict[str, object]]) ->
     if not wanted:
         return
     keys, library = _library(conn)
-    gone = _deleted_keys(conn, [event.key for _item, event in wanted if event.key])
     left = []
     for item, event in wanted:
-        if event.key in gone and _could_be_a_namesake(event):
-            item["poster"] = _own_poster(event.key)
-            continue
         key = event.key if event.key in keys else _library_key(library, event)
         if key:
             item["poster"] = _own_poster(key)
@@ -82,6 +78,7 @@ def add_posters(conn: sqlite3.Connection, items: Sequence[dict[str, object]]) ->
     if not left:
         return
     records = _records(conn, [event for _item, event in left])
+    gone = _deleted_keys(conn, [event.key for _item, event in left if event.key])
     told: dict[tuple[str, int], str] = {}
     for item, event in left:
         poster = _told_poster(records, event, told)
@@ -90,12 +87,6 @@ def add_posters(conn: sqlite3.Connection, items: Sequence[dict[str, object]]) ->
         elif event.key in gone:
             # The copy of Plex's poster kept from when the title was here, where one was.
             item["poster"] = _own_poster(event.key)
-
-
-def _could_be_a_namesake(event: _Event) -> bool:
-    """Whether only its name says which film *event* is of, which a remake has too. A season's
-    name is its show's, which may well be held still."""
-    return event.kind != "tv" and not event.tmdb_id and not event.tvdb_id
 
 
 def _own_poster(key: str) -> str:
