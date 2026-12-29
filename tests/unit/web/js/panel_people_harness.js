@@ -17,7 +17,7 @@ const USERS = [
 const PAGE = {
   id: 2, username: 'bob', avatar_url: '/api/avatars/2?v=abc', role: 'viewer', email: 'bob@example.com', created_at: '2026-03-02T10:00:00+00:00',
   watched: [{ title: 'Monsoon Hotel', poster_url: null, at: '2026-03-05T10:00:00+00:00' }],
-  asked: [{ title: 'Night Ferry', kind: 'movie', state: 'ready', poster_url: '', mine: true }],
+  asked: [{ title: 'Night Ferry', kind: 'movie', state: 'ready', poster_url: '', mine: true, href: '/title/night-ferry' }],
   weekly: true, devices: 2, tvs: ['Living room'], claudes: 1,
 };
 
@@ -220,7 +220,7 @@ const scenarios = {
       await w.open('settings/users/2');
     }
     if (undo && back) { back(); await w.advance(1000); }
-    return { writes: w.writes(), after, end: w.button(key).getAttribute('aria-checked'), said: w.said, errors: w.errors, asked: w.asked.length, reauths: w.reauths };
+    return { words: w.one().textContent, writes: w.writes(), after, end: w.button(key).getAttribute('aria-checked'), said: w.said, errors: w.errors, asked: w.asked.length, reauths: w.reauths };
   },
 
   async act({ key, yes = true, person, answers, role }) {

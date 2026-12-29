@@ -84,7 +84,8 @@
       el('span', 'gl-row__t', [item.title, season && el('small', null, season)]),
       el('span', 'gl-row__v', when),
       icon('i-chevron-right'),
-    ], { href: '/?you=downloads' });
+    // Ready, it has left Downloads.
+    ], { href: (item.state === 'ready' && item.href) || '/?you=downloads' });
   }
 
   function asked(page) {
@@ -94,7 +95,10 @@
 
   /* ---- what they can do ---- */
 
-  function roleWords(role) { return role === 'admin' ? 'Looks after mediaman with you' : 'Watches, and asks for titles'; }
+  function roleWords(page) {
+    if (page.role === 'admin') return 'Looks after mediaman with you';
+    return page.may_ask ? 'Watches, and asks for titles' : 'Watches';
+  }
 
   function changeRole(who, control, role) {
     var name = who.page.username;
@@ -125,12 +129,14 @@
   }
 
   // A switch saved at once, with Undo. *stored* says, after a lost answer, what the server holds.
-  function saveSwitch(who, control, value, key, send, stored, said) {
+  function saveSwitch(who, control, value, key, send, stored, said, changed) {
     function set(v) {
       who.page[key] = v;
       control.set(v);
+      if (changed) changed();
     }
     who.page[key] = value;
+    if (changed) changed();
     drawn = 'changed'; // no longer what was last read, so the next read draws again
     MM.save.through({
       send: function () { return send(value); },
@@ -144,7 +150,7 @@
     });
   }
 
-  function askSwitch(who) {
+  function askSwitch(who, changed) {
     var name = who.page.username;
     var control = MM.controls.toggle({
       label: 'Ask for titles',
@@ -157,7 +163,7 @@
               return (data.users.filter(function (u) { return u.id === who.id; })[0] || {}).may_ask;
             });
           },
-          name + (value ? ' can ask for titles' : ' can’t ask for titles'));
+          name + (value ? ' can ask for titles' : ' can’t ask for titles'), changed);
       },
     });
     control.el.setAttribute('data-pp', 'asks');
@@ -185,7 +191,8 @@
 
   function can(who) {
     var name = who.page.username;
-    var sub = el('div', 'setg-row-sub', roleWords(who.page.role));
+    var sub = el('div', 'setg-row-sub', roleWords(who.page));
+    function retell() { MM.dom.setText(sub, roleWords(who.page)); }
     var control = MM.controls.choice({
       label: 'Role of ' + name,
       value: who.page.role,
@@ -197,7 +204,7 @@
     role.firstChild.appendChild(sub);
     return [
       title('What ' + name + ' can do'),
-      el('div', 'gl-group', [role, row('Ask for titles', '', askSwitch(who)), weeklyRow(who)]),
+      el('div', 'gl-group', [role, row('Ask for titles', '', askSwitch(who, retell)), weeklyRow(who)]),
     ];
   }
 

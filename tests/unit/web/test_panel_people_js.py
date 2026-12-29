@@ -104,7 +104,7 @@ def test_a_person_s_page_names_what_they_did_and_leads_to_it() -> None:
     assert "Here since March" in out["words"]
     assert "Monsoon Hotel" in out["words"] and "Night Ferry" in out["words"]
     assert "On 3 devices" in out["words"]
-    assert out["links"] == ["/?you=history&h=user%3Dbob", "/?you=downloads"]
+    assert out["links"] == ["/?you=history&h=user%3Dbob", "/title/night-ferry"]
     assert out["images"] == ["/api/avatars/2?v=abc&s=400"]
     assert out["marked"] == []
 
@@ -252,3 +252,9 @@ def test_a_leaving_row_goes_when_its_height_has_closed_or_after_a_while() -> Non
     assert out["faded"] == [True, 0]
     assert out["closed"] == [False, 1, "cy"]
     assert out["silent"] == [False, "amy"]
+
+
+def test_the_role_row_stops_saying_they_ask_once_asking_is_switched_off() -> None:
+    off = _run("toggle", key="asks")["words"]
+    assert "Watches" in off and "asks for titles" not in off
+    assert "asks for titles" in _run("toggle", key="asks", undo=True)["words"]
