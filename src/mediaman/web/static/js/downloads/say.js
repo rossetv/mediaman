@@ -371,6 +371,7 @@
     var m = Math.ceil(s / 60);
     var count = function (n, unit) { return n + ' ' + unit + (n === 1 ? '' : 's'); };
     if (m < 60) return count(m, 'minute');
+    if (m >= 600) return count(Math.round(m / 60), 'hour');
     return count(Math.floor(m / 60), 'hour') + (m % 60 ? ' ' + count(m % 60, 'minute') : '');
   }
 
