@@ -1350,3 +1350,12 @@ def test_nothing_typed_in_the_panel_is_left_in_the_page_as_google_s_script_is_ad
     assert out["shut"] == ["hunter2 hunter2", "abc123", "123456", "a key", "on", "viewer"]
     # A tick's or a choice's value is which one it is, not something typed.
     assert out["held"] == ["", "", "", "", "on", "viewer"]
+
+
+def test_a_page_says_google_s_script_has_been_on_it_whether_or_not_it_came() -> None:
+    # [before it is asked for, after, whether it works]
+    assert _run("added") == {
+        "good": [False, True, True],
+        "blocked": [False, True, False],
+        "refuses": [False, True, False],
+    }

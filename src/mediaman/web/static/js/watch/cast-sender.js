@@ -14,6 +14,7 @@
  *   MM.castSender.cancel()     the next episode does not begin by itself
  *   MM.castSender.stop()       a promise of {position_s, saved}
  *   MM.castSender.holds(key)   whether this browser plays the title on a TV
+ *   MM.castSender.touched()    whether Google's script has been added to this page, come or not
  *
  * The TV gets the address of one stream, with a ticket in it, and no session; the ticket reads the
  * stream's text subtitles too, given to the TV as tracks it shows or hides as it plays. That address is never
@@ -101,6 +102,7 @@
 
   var supported = !!(global.isSecureContext && global.chrome && global.navigator.presentation);
   var tag = null;
+  var added = false; // a script that ran stays in the page, whatever becomes of its tag
   var loading = null;
   var failed = false;
   var context = null; // once the script is there
@@ -143,6 +145,7 @@
     tag.src = SDK;
     tag.referrerPolicy = 'no-referrer';
     tag.onerror = function () { arrived(false); };
+    added = true;
     document.head.appendChild(tag);
   }
 
@@ -1787,6 +1790,7 @@
       var rec = readRecord();
       return !!rec && livesElsewhere(rec) && String(rec.key) === String(key);
     },
+    touched: function () { return added; },
   };
 
   keepHere();

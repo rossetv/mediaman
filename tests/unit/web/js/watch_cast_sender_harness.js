@@ -2351,4 +2351,17 @@ scenarios.panelFields = async () => {
   return { shut, held: page.held };
 };
 
+// Whether the page says Google's script has been on it: before it is asked for, and after it comes or not.
+scenarios.added = async () => {
+  const out = {};
+  for (const sdk of ['good', 'blocked', 'refuses']) {
+    const page = await open(world(), { panel: true, sdk });
+    const before = page.sender.touched();
+    page.way.look();
+    await settle();
+    out[sdk] = [before, page.sender.touched(), page.way.available()];
+  }
+  return out;
+};
+
 scenarios[process.argv[2]]().then((out) => process.stdout.write(JSON.stringify(out)), (err) => { console.error(err); process.exit(1); });

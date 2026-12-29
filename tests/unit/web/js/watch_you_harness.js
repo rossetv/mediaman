@@ -67,6 +67,7 @@ function open(url, opts = {}) {
   const toasts = [];
   const told = [];
   const assigned = [];
+  const reloads = []; // the address the page was at each time it asked to be loaded again
   const here = () => new URL(tab.entries[tab.index].url, 'http://mm');
 
   doc.body.appendChild(build(doc, ['header', { class: 'nav-glass', id: 'nav' }, ['button', { class: 'profile-btn', id: 'btn', 'aria-expanded': 'false' }]]));
@@ -144,6 +145,7 @@ function open(url, opts = {}) {
       get hash() { return here().hash; },
       get href() { return here().href; },
       assign: (u) => assigned.push(u),
+      reload: () => reloads.push(tab.entries[tab.index].url),
     },
   };
   ctx.window = ctx;
@@ -179,6 +181,8 @@ function open(url, opts = {}) {
   ['core/api.js', 'core/dom.js', 'modal-a11y.js', 'ui-feedback.js', 'watch/core.js', 'watch/address.js', 'watch/you.js']
     .forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
   ctx.UIFeedback.error = (m) => toasts.push(m);
+  // Where Chromecast is on: whether Google's script has been added to this page.
+  if (opts.cast) ctx.MM.castSender = { touched: () => opts.cast.touched };
   ctx.MM.you.insert = (html) => {
     const node = build(doc, JSON.parse(html));
     node.querySelectorAll('.you-view').forEach((v) => { v.inert = true; });
@@ -196,7 +200,7 @@ function open(url, opts = {}) {
   };
   const late = () => { for (let n = 0; n < 5; n++) timers.filter((t) => t.on).forEach((t) => { t.on = false; t.fn(); }); };
   const api = {
-    doc, tab, $, ctx, fetched, assets, loaded, preloads, toasts, told, assigned, timers, clock, winListeners, toPhone, release, animations, moves,
+    doc, tab, $, ctx, fetched, assets, loaded, preloads, toasts, told, assigned, reloads, timers, clock, winListeners, toPhone, release, animations, moves,
     label: () => $('up-label').textContent,
     idle: async () => { idles.splice(0).forEach((fn) => fn({ didTimeout: false, timeRemaining: () => 50 })); await api.settle(); },
     you: ctx.MM.you,
@@ -1205,6 +1209,65 @@ scenarios.fromATile = async () => {
   const there = [p.at(), p.focused()];
   await p.click('up');
   return { there, back: [p.at(), p.focused()] };
+};
+
+/* What a page shows of the pane: where the tab is, what was asked for, whether it is open. */
+const seenAs = (p) => ({ at: p.at(), entries: p.tab.entries.length, open: p.$('you').classList.contains('is-open'), fetched: p.fetched.slice(), reloads: p.reloads.slice() });
+/* The page loaded again, as a reload does: the same history, everything else new. */
+async function again(p) {
+  const q = open('/', { tab: p.tab, cast: { touched: false } });
+  await q.settle();
+  return q;
+}
+
+// The pane opened on a page Google's script has been on: by a press and by a link with filters.
+scenarios.castPress = async () => {
+  const out = {};
+  for (const [way, run] of [['press', (p) => p.you.go('profile')], ['link', (p) => p.event('click', build(p.doc, ['a', { href: '/history?action=plays' }]), {})]]) {
+    const p = open('/', { cast: { touched: true } });
+    run(p);
+    await p.settle();
+    const left = seenAs(p);
+    const q = await again(p);
+    const there = Object.assign(seenAs(q), { title: q.title() });
+    await q.step(-1);
+    out[way] = { left, there, back: seenAs(q) };
+  }
+  return out;
+};
+
+// Opened from a title's page: its name and the way back to it.
+scenarios.castFromATitle = async () => {
+  const p = open('/#title=movie-1', { cast: { touched: true } });
+  p.you.go('profile', { from: 'Quarry' });
+  await p.settle();
+  const q = await again(p);
+  const label = q.label();
+  await q.click('up');
+  return { label, at: q.at(), open: q.$('you').classList.contains('is-open') };
+};
+
+// Forward onto the pane's entry, the script added since the pane was shut.
+scenarios.castForward = async () => {
+  const cast = { touched: false };
+  const p = open('/', { cast });
+  p.you.go('profile');
+  await p.settle();
+  await p.step(-1);
+  cast.touched = true;
+  p.fetched.splice(0);
+  await p.step(1);
+  const left = seenAs(p);
+  const q = await again(p);
+  return { left, there: seenAs(q) };
+};
+
+// Chromecast on, the script not on the page yet.
+scenarios.castNotAdded = async () => {
+  const p = open('/', { cast: { touched: false } });
+  p.you.go('profile');
+  await p.settle();
+  return seenAs(p);
 };
 
 const name = process.argv[2];
