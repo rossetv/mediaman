@@ -1242,6 +1242,9 @@
 .pwd-eye .cut { stroke: var(--s2); stroke-width: 5; stroke-linecap: butt; }
 .pwd-box > .inp:focus ~ .pwd-eye .cut { stroke: var(--s3); }
 .pwd-eye .cut, .pwd-eye .slash { stroke-dasharray: 1 1.2; stroke-dashoffset: 0; transition: stroke-dashoffset var(--dur-slow) var(--ease-out), opacity 0s var(--ease-out); }
+.pwd-eye[aria-pressed="true"] { color: var(--t1); }
+.pwd-eye[aria-pressed="true"] .cut, .pwd-eye[aria-pressed="true"] .slash { stroke-dashoffset: 1.05; opacity: 0; transition: stroke-dashoffset var(--dur-slow) var(--ease-out), opacity 0s var(--ease-out) var(--dur-slow); }
+.pwd-eye[aria-pressed="true"] .ball { transform: none; }
 .pwd-why, .pwd-rule-t, .pwd-aside { display: grid; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
 .pwd-why::before, .pwd-rule-t[data-room]::before, .pwd-aside::before { content: attr(data-room); visibility: hidden; }
 .pwd-why > *, .pwd-why::before, .pwd-rule-t > *, .pwd-rule-t::before, .pwd-aside > *, .pwd-aside::before { grid-area: 1 / 1; min-width: 0; }
