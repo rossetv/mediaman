@@ -260,8 +260,20 @@
     toast.insertBefore(MM.dom.icon('i-check'), toast.firstChild);
   }
 
+  function mine(list) {
+    return list.filter(function (t) { return t.people.indexOf(me) !== -1; });
+  }
+
   function pair() {
-    MM.panel.pair.open({ address: root.getAttribute('data-address'), paired: paired });
+    // A TV of mine that the list did not have as the dialog opened is the one just paired.
+    var had = tvs && mine(tvs).map(function (t) { return t.id; });
+    function find() {
+      if (!had) return Promise.resolve(null);
+      return fetch().then(function (got) {
+        return mine(got).filter(function (t) { return had.indexOf(t.id) === -1; })[0];
+      });
+    }
+    MM.panel.pair.open({ address: root.getAttribute('data-address'), paired: paired, find: find });
   }
 
   pairing.addEventListener('click', function () {

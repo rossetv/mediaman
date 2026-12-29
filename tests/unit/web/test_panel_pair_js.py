@@ -79,6 +79,19 @@ def test_closed_half_way_the_pairing_is_stopped(when: str) -> None:
     assert out == {"open": False, "stopped": [[STOP, {"code": "123456"}]]}
 
 
+@pytest.mark.parametrize(
+    ("there", "expected"),
+    [
+        (True, {"open": False, "toasts": ["The TV is pairedName it"], "boxes": 0}),
+        (False, {"open": True, "toasts": [], "boxes": 6}),
+    ],
+)
+def test_with_the_last_answer_lost_the_list_of_tvs_says_whether_it_paired(
+    there: bool, expected: dict[str, Any]
+) -> None:
+    assert _run("lost", there=there) == expected
+
+
 def test_closed_before_the_tv_was_asked_there_is_nothing_to_stop() -> None:
     assert _run("closed", when="before") == {"open": False, "stopped": []}
 

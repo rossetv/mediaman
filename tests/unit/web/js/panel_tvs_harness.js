@@ -332,6 +332,22 @@ const scenarios = {
       stopped: w.sent('POST').filter((r) => r[0] === '/api/tvs/pair/stop').length,
     };
   },
+  async lost({ there }) {
+    const w = await page({
+      routes: (m, url, body, self) => {
+        if (url === '/api/tvs/pair/open') return { match_needed: true, expires_in_s: 200 };
+        if (url !== '/api/tvs/pair') return null;
+        if (there) self.server.tvs.push({ ...BEDROOM, id: 9, name: 'TV' });
+        return fail(0, 'network_error');
+      },
+    });
+    await w.press(w.all('[data-tv-pair]')[0]);
+    await w.type('123456');
+    await w.submit();
+    await w.type('42');
+    await w.submit();
+    return { open: !!w.sheet(), toasts: w.toasts(), boxes: w.sheet() ? w.sheet().querySelectorAll('.tv-code input').length : 0 };
+  },
   async closed({ when }) {
     let answer;
     const hang = new Promise((resolve) => { answer = resolve; });
