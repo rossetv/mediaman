@@ -304,6 +304,21 @@ def library_shows(conn: sqlite3.Connection, libraries: list[str]) -> list[Librar
     return _shows(conn, libraries)
 
 
+def library_holdings(conn: sqlite3.Connection) -> dict[str, list[tuple[str, int]]]:
+    """By library id, the rating key and bytes of each title in it, a show with all its
+    seasons, the largest first."""
+    found: dict[str, list[tuple[str, int]]] = {}
+    # rationale: NOT_EVICTED is a fixed fragment
+    for row in conn.execute(  # nosec B608
+        "SELECT CAST(plex_library_id AS TEXT) AS library,"
+        " COALESCE(show_rating_key, plex_rating_key) AS title_key, SUM(file_size_bytes) AS size"
+        f" FROM media_items WHERE unlisted = 0 AND {NOT_EVICTED}"
+        " GROUP BY library, title_key ORDER BY size DESC, title_key"
+    ):
+        found.setdefault(row["library"], []).append((row["title_key"], row["size"]))
+    return found
+
+
 def _plain(text: str) -> str:
     plain = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
     return plain.casefold().strip()

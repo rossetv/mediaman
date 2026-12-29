@@ -686,4 +686,19 @@ scenarios.roomFor = async ({ free }) => {
   return said.text;
 };
 
+// Two libraries of one kind, each with titles of its own.
+scenarios.twoFilms = async () => {
+  const lib = (id, title, titles, keys) => ({ plex_library_id: id, title, suggested_kind: 'movie', titles,
+    size_bytes: titles * 2 ** 30, posters: keys.map((k) => '/api/poster/' + k + '?w=300') });
+  const w = page({ answers: (method, url) => (url === '/api/engine/libraries'
+    ? { plex_available: true, libraries: [lib('1', 'Films', 26, ['11', '12']), lib('4', 'Documentaries', 1, ['41'])] }
+    : url === '/api/plex/libraries' ? { libraries: [{ id: '1', title: 'Films', folders: [] }, { id: '4', title: 'Documentaries', folders: [] }] }
+      : null), stored: { plex_libraries: ['1', '4'], disk_thresholds: {} } });
+  const home = await w.open('settings/libraries');
+  const srcs = (box) => box.querySelectorAll('img').map((i) => i.getAttribute('src'));
+  const rows = home.querySelectorAll('[data-you-go^="settings/libraries/library-"]').map((b) => [text(b), srcs(b)]);
+  const box = await w.library('4');
+  return { rows, heading: text(box.querySelector('h3')), strip: srcs(box) };
+};
+
 run(scenarios);

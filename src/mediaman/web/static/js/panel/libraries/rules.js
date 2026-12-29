@@ -426,22 +426,23 @@
 
   /* ── A library's page ── */
 
-  var posters = {}; // by kind: the titles that take most room, asked for once
+  /* What the server holds of one library: its titles, their bytes and the posters of the largest. */
+  function held(id) { return F.libs.listed(id) || {}; }
 
-  function paintStrip(strip, kind, most) {
-    if (!posters[kind]) {
-      posters[kind] = MM.api.get('/api/dashboard/heaviest?kind=' + kind + '&limit=6').then(function (got) {
-        return (got.items || []).map(function (i) { return i.poster_url; }).filter(Boolean);
-      }, function () {
-        delete posters[kind];
-        return [];
-      });
-    }
-    posters[kind].then(function (urls) {
-      strip.replaceChildren.apply(strip, urls.slice(0, most || 6).map(function (url) {
-        return el('span', 'gl-poster', el('img', null, null, { src: url.replace('w=100', 'w=300'), alt: '', loading: 'lazy', 'data-broken-on-error': '' }));
-      }));
-    });
+  /* "26 films"; nothing of a library left alone of which nothing is held. */
+  function counted(id, kind) {
+    var n = held(id).titles;
+    if (n === undefined || (!n && !MM.panel.places.selected(id))) return '';
+    return F.plural(n, kind === 'movie' ? 'film' : 'show');
+  }
+
+  function paintStrip(strip, id, most) {
+    var urls = (held(id).posters || []).slice(0, most || 6);
+    if (strip.getAttribute('data-shown') === urls.join()) return;
+    strip.setAttribute('data-shown', urls.join());
+    strip.replaceChildren.apply(strip, urls.map(function (url) {
+      return el('span', 'gl-poster', el('img', null, null, { src: url, alt: '', loading: 'lazy', 'data-broken-on-error': '' }));
+    }));
   }
 
   function more(content) {
@@ -520,20 +521,18 @@
 
   function lead(v) {
     var disks = MM.panel.disks;
-    var data = disks.data();
     var kind = kindOf(v);
-    var figures = data && data.storage && data.storage.kinds && data.storage.kinds[kind];
+    var bytes = held(v.arg).size_bytes;
     var head = v.lead.querySelector('h3');
     var line = v.lead.querySelector('p');
-    var noun = kind === 'movie' ? 'film' : 'show';
-    head.textContent = figures && figures.titles !== undefined ? F.plural(figures.titles, noun) : F.libraryName(v.arg);
+    head.textContent = counted(v.arg, kind) || F.libraryName(v.arg);
     var disk = MM.panel.places.folderOf(v.arg) ? disks.of(MM.panel.places.folderOf(v.arg)) : null;
     var text = '';
-    if (disk && figures) {
+    if (disk && bytes !== undefined) {
       var mates = MM.panel.places.lookedAfter().filter(function (id) {
         return id !== v.arg && MM.panel.places.folderOf(id) && disks.of(MM.panel.places.folderOf(id)) === disk;
       }).map(F.libraryName);
-      text = disks.size(figures.size_bytes) + ' on a ' + disks.size(disk.total_bytes) + ' disk' +
+      text = disks.size(bytes) + ' on a ' + disks.size(disk.total_bytes) + ' disk' +
         (mates.length ? ', shared with ' + F.join(mates) : '') + '. ';
     }
     line.textContent = text;
@@ -542,6 +541,7 @@
   }
 
   F.paintStrip = paintStrip;
+  F.counted = counted;
 
   F.register('library', {
     title: function (v) { return F.data ? F.libraryName(v.arg) : 'Libraries'; },
@@ -579,7 +579,7 @@
       v.body.textContent = '';
       parts.forEach(function (p) { v.body.appendChild(p); });
       v.toldSetup = null;
-      paintStrip(v.strip, kindOf(v));
+      paintStrip(v.strip, v.arg);
     },
     sync: function (v) {
       var id = v.arg;

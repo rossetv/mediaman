@@ -108,12 +108,6 @@
 
   /* ── The libraries ── */
 
-  function counted(kind) {
-    var data = MM.panel.disks.data();
-    var figures = data && data.storage && data.storage.kinds && data.storage.kinds[kind];
-    return figures && figures.titles !== undefined ? F.plural(figures.titles, kind === 'movie' ? 'film' : 'show') : '';
-  }
-
   function libraryRow(id) {
     var entry = F.library(id);
     var as = entry ? { kind: entry.kind } : F.libs.guess(id);
@@ -126,14 +120,14 @@
     var word = wrong || (!on ? 'Left alone' : rules ? (F.bars.pickOf(rules) ? F.bars.word(rules) : 'Your own') : '');
     var name = el('span', 'gl-row__t space-c--' + (TINT[as.kind] || 'tv'), [
       el('b', null, [el('i'), F.libraryName(id)]),
-      el('small', null, counted(as.kind)),
+      el('small', null, F.counted(id, as.kind)),
       el('small', wrong ? 'gl-amber' : null, word)
     ]);
     var few = el('span', 'lb-few', null, { 'aria-hidden': 'true' });
     var button = el('button', 'gl-row' + (on ? '' : ' is-off'), [name, few, MM.dom.icon('i-chevron-right')], {
       type: 'button', 'data-you-go': F.BASE + '/library-' + id
     });
-    if (entry || listed) F.paintStrip(few, as.kind, 5);
+    if (entry || listed) F.paintStrip(few, id, 5);
     return button;
   }
 
@@ -142,7 +136,8 @@
     var signature = JSON.stringify([all, all.map(function (id) {
       var entry = F.library(id);
       return [F.libraryName(id), entry && [entry.kind, F.profile(entry.profile_id)], places().selected(id),
-        F.libs.trouble(id), counted(entry ? entry.kind : F.libs.guess(id).kind)];
+        F.libs.trouble(id), F.counted(id, entry ? entry.kind : F.libs.guess(id).kind),
+        (F.libs.listed(id) || {}).posters];
     })]);
     if (signature === v.libsSignature) return;
     v.libsSignature = signature;

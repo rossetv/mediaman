@@ -23,6 +23,16 @@ def _page(scenario: str, **args: Any) -> Any:
     return run_harness(PAGE, scenario, json.dumps(args))
 
 
+def test_each_library_shows_its_own_titles_though_two_hold_films() -> None:
+    got = _page("twoFilms")
+
+    (films, film_posters), (documentaries, documentary_posters) = got["rows"]
+    assert "26 films" in films and "1 film" in documentaries and "26" not in documentaries
+    assert film_posters == ["/api/poster/11?w=300", "/api/poster/12?w=300"]
+    assert documentary_posters == got["strip"] == ["/api/poster/41?w=300"]
+    assert got["heading"] == "1 film"
+
+
 def test_a_change_of_language_sends_the_language_alone_and_undo_puts_it_back() -> None:
     got = _page("language")
 
