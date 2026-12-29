@@ -252,6 +252,8 @@ def test_every_place_fits_a_phone_and_draws_no_style_its_policy_refuses(
                     found.append("the dialog")
                 page.keyboard.press("Escape")
                 dialog.wait_for(state="detached")
+                # The dialog's own entry of the history goes with it, a moment later.
+                page.wait_for_function("() => !(history.state && history.state.mmBack)")
             if found:
                 wrong[place] = found[:8]
             if place in _BY_ID and (linked := page.evaluate(_LINKED, _BY_ID[place])):
