@@ -6,6 +6,7 @@
  *   none(status, data)  whether an answer of *status*, whose JSON is *data* or null, is a proxy's
  *   gap()            whether the last thing heard was silence: nothing is said of it yet
  *   began()          when the latest silence began, by Date.now()
+ *   heard()          when mediaman last answered, the page itself counted as an answer
  *   lost()           whether the silence has gone on long enough to be said
  *   words(asOf)      what is said then: {title, line}; *asOf*: when what is shown was read, if it was
  *   when(fn, hold, now)  fn(true) once mediaman answers, or fn(false) once it is lost; with *hold*
@@ -37,6 +38,7 @@
   var gap = false;
   var since = 0;
   var last = 0;
+  var heard = Date.now();
   var fails = 0;
   var given = false; // up: nobody waits on but who holds
   var said = false;
@@ -83,6 +85,7 @@
   }
 
   function answered() {
+    heard = Date.now();
     if (!gap) return;
     gap = given = false;
     clearTimeout(timer);
@@ -225,6 +228,7 @@
     none: none,
     gap: function () { return gap; },
     began: function () { return since; },
+    heard: function () { return heard; },
     lost: function () { return said; },
     words: words,
     when: when,

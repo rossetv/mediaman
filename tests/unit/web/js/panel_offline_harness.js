@@ -206,6 +206,16 @@ const scenarios = {
     return { during, after, later: state(taken) };
   },
 
+  // The last answer comes an hour into a visit, and the page then reads nothing for three.
+  async leftForHours() {
+    const p = page();
+    p.clock.now += 3600000;
+    p.ctx.MM.reach.answered();
+    p.clock.now += 3 * 3600000;
+    p.lose();
+    return p.line().querySelector('small').textContent;
+  },
+
   async theLine() {
     const p = page();
     const { ctx } = p;

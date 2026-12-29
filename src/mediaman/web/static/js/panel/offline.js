@@ -108,7 +108,7 @@
     line = MM.parts.note({
       tone: 'line',
       title: title,
-      text: 'Everything here is as it was at ' + clock(MM.reach.began()) + '.',
+      text: 'Everything here is as it was at ' + clock(MM.reach.heard()) + '.',
       action: { label: 'Try again', onPress: ask }
     });
     views.parentNode.insertBefore(line, views);
