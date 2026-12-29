@@ -1,4 +1,5 @@
-/* Finish setting up: what is left to connect and what can wait, each a row that opens in place.
+/* Finish setting up: what is left to connect, what is connected and fails and what can wait, each a
+   row that opens in place.
    The parts are the first-visit page's own; email, the web address and the permission to delete
    are this page's alone. settings/setup/<row> opens that row, or leads to where its settings are
    once it has none; Plex's always has one, the way to sign in again or use another server.
@@ -16,7 +17,8 @@
   var el = MM.dom.el;
 
   var ORDER = ['plex', 'tmdb', 'library', 'nzbget', 'indexer', 'email', 'address', 'delete'];
-  var GROUPS = [['left', 'Before you can download'], ['more', 'When you like']];
+  var GROUPS = [['left', 'Before you can download'], ['mend', 'Needs attention'], ['more', 'When you like']];
+  function faulted(group) { return group === 'left' || group === 'mend'; }
   /* Where the settings of a row no longer shown are. */
   var HOMES = {
     tmdb: 'settings/connections/tmdb', library: 'settings/libraries', nzbget: 'downloads/nzbget',
@@ -53,7 +55,16 @@
       return lib.state === 'reading' || lib.state === 'ask' || lib.unread || again ? 'more' : 'on';
     }
     if (!parts[name]) return null;
-    return parts.missing.indexOf(name) > -1 ? 'left' : 'on';
+    if (parts.missing.indexOf(name) < 0) return 'on';
+    return parts[name].state === 'bad' && saved(name, s) ? 'mend' : 'left';
+  }
+
+  /* One that is saved and fails is no step left to set up: the number on Settings' front counts
+     what is saved (panes/setup.py), and asks no service. Plex saved whole is never missing. */
+  function saved(name, s) {
+    if (name === 'tmdb') return s.tmdb;
+    var gap = { nzbget: 'client', indexer: 'indexer' }[name];
+    return !!gap && !s.progress.missing.some(function (g) { return g.indexOf(gap) === 0; });
   }
 
   function button(words, look, attr) {
@@ -230,13 +241,13 @@
         { libraries: ctx.libraries || (lost ? {} : null), tmdb: ctx.tmdb || (lost ? {} : null), busy: ctx.busy });
       setupNote(s);
       readAgain(lost || ORDER.some(function (name) { return parts[name] && (parts[name].state === 'bad' || parts[name].mark === 'bad' || parts[name].unchecked); }));
-      var lists = { left: s.mode === 'off' ? [off] : [], more: [] };
+      var lists = { left: s.mode === 'off' ? [off] : [], mend: [], more: [] };
       var held = box.contains(D.activeElement), at = D.activeElement;
       ORDER.forEach(function (name) {
         var where = place(name, parts, s);
         /* A fault learned or passed now is said where the row stands: a group coming in above, or
            going, would move what is being read. */
-        if (where && stood[name] && name !== open && (where === 'left' || stood[name] === 'left')) where = stood[name];
+        if (where && stood[name] && name !== open && (faulted(where) || faulted(stood[name]))) where = stood[name];
         /* What is connected has no row, but for Plex asked for by address, the library being read,
            or one open while it was connected. */
         if (where === 'on') {
@@ -346,7 +357,7 @@
     /* *away*: the person has been somewhere else, as in NZBGet's own settings. */
     function read(away) {
       /* Back from mending it elsewhere: a row may leave the things left to do. */
-      if (away) Object.keys(stood).forEach(function (name) { if (stood[name] === 'left') delete stood[name]; });
+      if (away) Object.keys(stood).forEach(function (name) { if (faulted(stood[name])) delete stood[name]; });
       paintExtras();
       (away ? ctx.back() : ctx.reload()).catch(function () {
         if (!ctx.state) say('Couldn’t check just now.', true);

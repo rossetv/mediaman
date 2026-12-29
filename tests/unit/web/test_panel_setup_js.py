@@ -103,6 +103,15 @@ def test_the_tile_s_number_is_the_number_of_rows_still_to_do(conn, library) -> N
     assert len(steps_left(state)) == _rows(state)
 
 
+def test_a_saved_service_that_fails_is_listed_apart_from_what_is_left_to_set_up() -> None:
+    """The number on Settings' front is made of what is saved, and asks no service."""
+    out = _run("failing")
+
+    assert out["mend"] == ["tmdb", "nzbget", "indexer"]
+    assert out["left"] == []
+    assert len(steps_left(out["state"])) == len(out["left"]) + len(out["more"])
+
+
 def test_every_control_of_this_page_s_own_rows_is_marked_as_one_that_changes() -> None:
     """A new button or field fails this until it is named here."""
     out = _run("controls")
@@ -118,7 +127,7 @@ UNSURE = ["Couldn’t check just now.", "Try again"]
 def test_a_fault_goes_by_itself_while_the_page_stays_open_and_nothing_is_read_unseen() -> None:
     out = _run("stayedOpen")
 
-    assert out["bad"] == {"left": ["nzbget"], "said": True, "armed": 1}
+    assert out["bad"] == {"mend": ["nzbget"], "said": True, "armed": 1}
     assert out["unseen"] == 0
     assert (out["more"], out["then"]) == (1, False)
     # With all well there is nothing to read again for.
