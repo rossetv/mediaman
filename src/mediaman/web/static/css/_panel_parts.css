@@ -98,6 +98,7 @@ html.has-you .gl-face { flex: none; display: block; width: 42px; height: 42px; b
 html.has-you .gl-face img { display: block; width: 100%; height: 100%; }
 html.has-you .gl-poster, html.has-you .gl-still { position: relative; display: block; flex: none; overflow: hidden; border-radius: 12px; background: rgb(255 255 255 / .08); box-shadow: var(--shadow-card); }
 html.has-you .gl-poster { aspect-ratio: 2 / 3; }
+html.has-you .gl-poster[data-tint][data-noart] { background: var(--glyph) 50% 50% / 62% auto no-repeat, linear-gradient(165deg, color-mix(in srgb, var(--tint) 45%, var(--s3)), color-mix(in srgb, var(--tint) 14%, var(--s1)) 75%); }
 html.has-you .gl-still { aspect-ratio: 16 / 9; }
 html.has-you .gl-poster img, html.has-you .gl-still img { display: block; width: 100%; height: 100%; object-fit: cover; }
 html.has-you .gl-poster::after, html.has-you .gl-still::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .1); }
@@ -195,7 +196,7 @@ html.has-you .reauth-sheet .reauth-actions .btn { font-size: calc(14rem / 17); }
 html.has-you .reauth-sheet .pk-other { margin: 4px 0 0; }
 @media (max-width: 699.98px) {
   html.has-you .modal-backdrop.reauth-backdrop { align-items: flex-end !important; padding: 0; }
-  html.has-you .modal-sheet.reauth-sheet { max-width: none; max-height: calc(100dvh - 48px); overflow-y: auto; padding: 26px 20px calc(20px + var(--foot)); border-radius: 28px 28px 0 0; background: rgb(38 42 52 / .94) !important; }
+  html.has-you .modal-sheet.reauth-sheet { max-width: none; max-height: calc(100dvh - 48px); overflow-y: auto; padding: 26px 20px calc(20px + var(--foot)); border-radius: 28px 28px 0 0; background: rgb(38 42 52) !important; }
   html.has-you .reauth-sheet .reauth-field .inp { min-height: 50px; font-size: max(16px, calc(16rem / 17)); }
   html.has-you .reauth-sheet .reauth-actions { flex-flow: row wrap; }
   html.has-you .reauth-sheet .reauth-actions .btn { flex: 1; width: auto; min-height: 50px; font-size: calc(16rem / 17); }
@@ -326,7 +327,7 @@ html.has-you .gl-menu__find:focus-within { box-shadow: inset 0 0 0 2px var(--g-f
   html.has-you .gl-menu__find { height: 46px; border-radius: 16px; }
   html.has-you .gl-menu__find input { font-size: max(16px, calc(16rem / 17)); min-height: 44px; }
   html.has-you .gl-veil, html.has-you .ui-confirm-overlay.ui-confirm-overlay { place-items: end stretch; align-items: flex-end; padding: 0; }
-  html.has-you .gl-sheet, html.has-you .gl-sheet--wide, html.has-you .ui-confirm-overlay.ui-confirm-overlay .ui-confirm-card { width: 100%; max-width: none; max-height: calc(100dvh - 48px); padding: 26px 20px calc(20px + var(--foot)); border-radius: 28px 28px 0 0; background: rgb(38 42 52 / .94) !important; }
+  html.has-you .gl-sheet, html.has-you .gl-sheet--wide, html.has-you .ui-confirm-overlay.ui-confirm-overlay .ui-confirm-card { width: 100%; max-width: none; max-height: calc(100dvh - 48px); padding: 26px 20px calc(20px + var(--foot)); border-radius: 28px 28px 0 0; background: rgb(38 42 52) !important; }
   html.has-you .gl-sheet, html.has-you .gl-sheet--wide { transform: translateY(100%); }
   html.has-you .is-on > .gl-sheet { transform: none; }
   html.has-you .ui-confirm-overlay.ui-confirm-overlay:not(.is-visible) .ui-confirm-card { opacity: 1; transform: translateY(100%); }
