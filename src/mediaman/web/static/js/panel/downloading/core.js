@@ -9,8 +9,9 @@
  * .you-view of its place, `downloads/<name>[-<arg>]`. A view draws into v.root from D.data (the
  * body of GET /api/engine/downloading). redraw keeps what somebody has typed (D.typed(v.root)).
  *
- *   D.save({send, back, said, control, was, now, ask, still})  one change, through MM.save.through;
- *       *still* has an Undo send only while ask() finds the value saved
+ *   D.save({send, back, said, control, was, read, ask, still})  one change, through MM.save.through;
+ *       read(data) is the value held, which back(held) puts back, and *still* has an Undo send
+ *       only while ask() finds the value saved
  *   D.work(button, words, request)         a press that changes something, its button waiting
  *   D.lead(v, answer)                      what leads a view: title, words, fix, buttons
  *
@@ -242,6 +243,8 @@
   /* send and back each make a request; the page is read again after it, and ask(data) says after a
      lost answer whether the new value is stored. *was* is what the control showed before. */
   function save(how) {
+    // Read as this one goes: a change made before it may not have been taken.
+    var held = how.was;
     function then(request) {
       return function () { return request().then(function (got) { return load().then(function () { return got; }); }); };
     }
@@ -252,12 +255,16 @@
       });
     };
     return MM.save.through({
-      send: then(how.send),
-      back: how.back && then(how.back),
+      send: then(function () {
+        var now = how.read && how.read(D.data);
+        if (now !== undefined) held = now;
+        return how.send();
+      }),
+      back: how.back && then(function () { return how.back(held); }),
       said: how.said,
       undo: how.undo,
       revert: function () {
-        if (how.control) how.control.set(how.was);
+        if (how.control) how.control.set(held);
         if (how.revert) how.revert();
         render();
       },
@@ -386,7 +393,8 @@
       return function () { return MM.api.put(url, body); };
     }
     return save({
-      send: put(value), back: put(was), control: control, was: was, said: said, still: true,
+      send: put(value), back: function (held) { return put(held)(); },
+      control: control, was: was, read: read, said: said, still: true,
       ask: read && function (data) { return JSON.stringify(read(data)) === JSON.stringify(value); }
     });
   }
