@@ -697,6 +697,19 @@ def test_a_disk_eviction_has_stopped_on_is_named_and_a_save_is_still_asked_about
 
     assert found.stopped == (home.folder("films"),)
     assert {"c", "d"} <= set(found.ids) and found.sooner == ("c", "d")
+    assert found.today == preview.Tally()
+
+
+def test_beside_a_disk_eviction_has_stopped_on_another_still_has_titles_going_today(make_home):
+    home = make_home(two_disks)
+    run._set_notice(home.conn, home.folder("more"), "stopped", "no_rise")
+
+    found = ask(home, {"plex_libraries": ["1", "2"], "keep_free_gb": 30}, every=True)
+
+    assert found.stopped == (home.folder("more"),)
+    # a and b go from the disk that works, 15 GB free; x, y and z wait on the other.
+    assert sorted(found.ids) == ["a", "b", "x", "y", "z"]
+    assert found.today == preview.Tally(2, 20 * GB)
 
 
 @pytest.mark.parametrize(("build", "change"), CHANGES)

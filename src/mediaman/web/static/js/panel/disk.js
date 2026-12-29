@@ -658,8 +658,7 @@
     var stopped = a.stopped.length ? 'Eviction has stopped on the ' + joined(a.stopped) + (a.stopped.length > 1 ? ' disks. ' : ' disk. ') : '';
     var words = stopped + joined(names) + (evicts(a) ? ' would go, ' : ' would still go, ') + (a.about ? 'about ' : '') + size(a.bytes) + '.';
     var today = a.today.count;
-    // Nothing goes today from a disk it has stopped on.
-    if (stopped || today === a.count) return words;
+    if (today === a.count) return words;
     return words + (today ? ' ' + today + ' of them today.' : ' None of them today.');
   }
 

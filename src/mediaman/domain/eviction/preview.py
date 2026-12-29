@@ -103,7 +103,8 @@ class Preview:
 
     ``sooner`` tells which of ``ids`` go because of what is proposed: all of them, unless every
     title was asked for, where these are named first. ``stopped`` names the disks of some of
-    ``ids`` that eviction has stopped on: nothing goes from those until they are checked again.
+    ``ids`` that eviction has stopped on: nothing goes from those until they are checked again,
+    so none of theirs is counted in ``today``.
     """
 
     known: bool = True
@@ -425,7 +426,9 @@ def _compare(
     first = going if sooner is None else set(sooner)
     ids = sorted(going, key=lambda media_id: media_id not in first)
     titles = [going[media_id][0] for media_id in ids]
-    today = [title for title, day in going.values() if day == 0]
+    stopped = [disk for disk in asks if disk.stopped and disk.course.days.keys() & going.keys()]
+    waiting = {media_id for disk in stopped for media_id in disk.course.days}
+    today = [title for key, (title, day) in going.items() if day == 0 and key not in waiting]
     return Preview(
         titles=tuple(Title(_named(t), t.size_bytes) for t in titles[:_NAMED]),
         ids=tuple(ids),
@@ -436,11 +439,7 @@ def _compare(
         today=Tally(len(today), sum(t.size_bytes for t in today)),
         about=doubt,
         held=tuple(one for disk in new for one in disk.held()),
-        stopped=tuple(
-            disk.disk.name
-            for disk in asks
-            if disk.stopped and disk.course.days.keys() & going.keys()
-        ),
+        stopped=tuple(disk.disk.name for disk in stopped),
     )
 
 

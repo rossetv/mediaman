@@ -127,20 +127,23 @@ def test_the_question_names_three_the_rest_the_size_and_how_many_go_today() -> N
         assert part in body
 
 
-def test_the_question_says_eviction_has_stopped_rather_than_what_goes_today() -> None:
+def test_the_question_says_on_which_disks_eviction_has_stopped() -> None:
     answer = {
         "known": True,
         "count": 1,
         "ids": ["1"],
         "bytes": 3 * 2**30,
         "titles": [{"title": "Snowblind"}],
-        "today": {"count": 1},
+        "today": {"count": 0},
         "stopped": ["Films", "TV"],
     }
 
     body = _run("question", answer=answer)["text"]
 
-    assert body == "Snowblind would go, 3 GB. Eviction has stopped on the Films and TV disks."
+    assert body == (
+        "Snowblind would go, 3 GB. Eviction has stopped on the Films and TV disks."
+        " None of them goes today."
+    )
 
 
 def test_an_estimate_is_told_as_one() -> None:

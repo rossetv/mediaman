@@ -159,14 +159,14 @@ def test_where_the_amount_makes_nothing_go_they_would_still_go_and_save_evicts_n
     assert got["save"] == "Save"
 
 
-def test_a_disk_eviction_has_stopped_on_is_said_and_nothing_is_said_to_go_today() -> None:
+def test_a_disk_eviction_has_stopped_on_is_said_beside_what_goes_today() -> None:
     answer = _would(today={"count": 1, "bytes": G}, stopped=["Films"])
 
     got = _run("typing", would={"any": answer})
 
     assert got["would"] == (
         "Eviction has stopped on the Films disk. "
-        "Monsoon Hotel, Neon Pastoral and 2 more would go, 96 GB."
+        "Monsoon Hotel, Neon Pastoral and 2 more would go, 96 GB. 1 of them today."
     )
 
 
