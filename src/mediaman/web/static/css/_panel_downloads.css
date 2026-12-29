@@ -19,7 +19,7 @@
 #you .dl-main .sh__art > img { transition: filter var(--dur-slow) var(--ease-out); }
 #you .dl-main .sh:is([data-state="room"], [data-state="waiting"], [data-state="looking"], [data-state="later"], [data-state="held"]) .sh__art > img { filter: brightness(.72) saturate(.75); }
 #you .dl-main .sh[data-state="failed"] .sh__art > img { filter: brightness(.6) saturate(.7); }
-#you .dl-main .sh__pic .dl-bar { right: 9px; bottom: 9px; left: 9px; box-shadow: 0 0 0 1px rgb(0 0 0 / .3); }
+#you .dl-main .sh__pic .dl-bar { bottom: 9px; left: 9px; width: calc(100% - 18px); box-shadow: 0 0 0 1px rgb(0 0 0 / .3); }
 #you .dl-main .dl-bar { height: 4px; border: 0; border-radius: 9px; overflow: hidden; -webkit-appearance: none; appearance: none; background: rgb(0 0 0 / .55); }
 #you .dl-main .dl-bar::-webkit-progress-bar { background: transparent; }
 #you .dl-main .dl-bar::-webkit-progress-value { background: var(--t1); border-radius: 9px; transition: width var(--dur-slow) var(--ease-out); }
@@ -61,7 +61,7 @@
 #you .dl-main .dl-ep.is-waiting { background: rgb(255 255 255 / .08); color: var(--soft); }
 #you .dl-main .dl-ep.is-arriving { background: rgb(255 255 255 / .2); color: var(--t1); }
 #you .dl-main .dl-ep.is-missing { color: var(--soft); }
-#you .dl-main .dl-ep .dl-ep__bar { position: absolute; left: 10px; right: 10px; bottom: 8px; height: 3px; }
+#you .dl-main .dl-ep .dl-ep__bar { position: absolute; left: 10px; bottom: 8px; width: calc(100% - 20px); height: 3px; }
 #you .dl-main .dl-seasons .fpill > small { color: var(--soft); }
 #you .dl-main .dl-seasons .fpill.on > small { color: rgb(0 0 0 / .62); }
 #you .dl-main .dl-disk { display: block; color: var(--t1); text-decoration: none; }

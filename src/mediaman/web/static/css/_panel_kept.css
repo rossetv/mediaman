@@ -1018,7 +1018,7 @@
 .dl-ep.is-there:active { transform: scale(.95); }
 .dl-ep.is-waiting { background: var(--s3); color: var(--t3); }
 .dl-ep.is-arriving { overflow: hidden; color: var(--t1); background: color-mix(in srgb, var(--accent) 24%, transparent); }
-.dl-ep__bar { position: absolute; right: 6px; bottom: 5px; left: 6px; width: auto; height: 3px; background: color-mix(in srgb, var(--scrim) 45%, transparent); }
+.dl-ep__bar { position: absolute; bottom: 5px; left: 6px; width: calc(100% - 12px); height: 3px; background: color-mix(in srgb, var(--scrim) 45%, transparent); }
 .dl-ep.is-missing { border: 1px dashed var(--hair-hover); }
 @media (hover: hover) {
   .dl-ep.is-there:hover { background: color-mix(in srgb, var(--t1) 85%, transparent); color: #000; }
@@ -1035,7 +1035,7 @@
 .sh__art { position: absolute; inset: 0; }
 .sh__art > img { width: 100%; height: 100%; object-fit: cover; }
 .sh__art > img[data-broken] { opacity: 0; }
-.sh__pic .dl-bar { position: absolute; right: 7px; bottom: 7px; left: 7px; z-index: 1; width: auto; height: 4px; box-shadow: 0 0 0 1px rgb(0 0 0 / .35); background: rgb(0 0 0 / .6); }
+.sh__pic .dl-bar { position: absolute; bottom: 7px; left: 7px; z-index: 1; width: calc(100% - 14px); height: 4px; box-shadow: 0 0 0 1px rgb(0 0 0 / .35); background: rgb(0 0 0 / .6); }
 .sh__pic:has(.dl-bar)::after { content: ""; position: absolute; inset: 60% 0 0; background: linear-gradient(transparent, rgb(0 0 0 / .6)); }
 .sh__title { display: block; margin-top: 7px; font-size: calc(12rem / 17); line-height: 1.3; color: var(--t2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sh__word { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 6px; margin-top: 1px; font-size: calc(13rem / 17); font-weight: 600; line-height: 1.3; color: var(--t1); font-variant-numeric: tabular-nums; }
