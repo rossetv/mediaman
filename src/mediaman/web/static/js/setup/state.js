@@ -1,6 +1,6 @@
 /**
  * setup/state.js — how far each part of setup is, from what the server says. No page and no
- * request, so the setup page and the Settings Overview both ask it.
+ * request, so the setup page and Finish setting up both ask it.
  *
  *   MM.setup.partsOf(state, downloading, job, more)
  *     → {plex, tmdb, library, nzbget, indexer: {title, line, state, ok}, missing: [name]}
@@ -137,7 +137,7 @@
     }
     if (lib.state === 'empty') return part('Your library', 'Nothing brought in', 'ok', true);
     var p = part('Your library', 'In mediaman', 'ok', true);
-    /* With nothing left to do about it, Overview gives it no row. */
+    /* With nothing left to do about it, Finish setting up gives it no row. */
     p.quiet = !(j && j.kind === 'arr') && !lib.unfound;
     return p;
   }
@@ -149,8 +149,9 @@
     });
   }
 
-  /* A part that is connected. What Downloading warns of it takes its tick on Overview, where `mark` is
-     then 'bad' with `warns`, its name; or 'wait' where it passes by itself, as the line says. */
+  /* A part that is connected. What Downloads warns of it takes its tick on Finish setting up, where
+     `mark` is then 'bad' with `warns`, its name; or 'wait' where it passes by itself, as the line
+     says. */
   function connected(title, line, downloading, about, waits) {
     var p = part(title, line, 'ok', true);
     var warned = problems(downloading, about, ['warn']).filter(function (x) {

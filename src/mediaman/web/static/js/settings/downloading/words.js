@@ -1,5 +1,5 @@
 /**
- * settings/downloading/words.js — what the Downloading page says for each code the server
+ * settings/downloading/words.js — what the Downloads page says for each code the server
  * gives: a problem's, a row's state. Text only, no page and no request,
  * so another page can load it alone. A code it does not know shows the server's own words.
  *

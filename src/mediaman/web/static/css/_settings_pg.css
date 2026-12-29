@@ -9,7 +9,7 @@
 .setg-pg { color-scheme: dark; }
 
 /* The pane: the section list, and the section on show. On a narrow screen the section slides in
-   over the list; from 1000px the list stays beside it (sections.js reads the same width). */
+   over the list; from 1000px the list stays beside it. */
 .you-view[data-view="settings"] { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
 .setg-pg.stx { position: relative; flex: 1; min-height: 0; }
 .stx__nav, .stx__body {
@@ -104,7 +104,7 @@
   .stx-sec.is-arriving { animation: none; }
 }
 
-/* A section with views of its own (settings/views.js): each comes in over the one that opened it, as the
+/* A section with views of its own: each comes in over the one that opened it, as the
    section does over the list, and goes back the same way. After the rules above, to win over them. */
 .stx > .stx__body.is-under, .stx > .stx__body.is-ahead {
   opacity: 0; visibility: hidden; transform: translateX(-36px);

@@ -173,7 +173,7 @@ def _save(
         restarts = nzbget_right.setting() and not moved
         until = time.monotonic() + (_RESTART_S if restarts else 0)
         while True:
-            # The check of the Downloading page, with its time limit.
+            # The check of the Downloads page, with its time limit.
             got = _ask_all(row, lambda: [], [])[0]
             answer = "silent" if got is None else got.answer
             if answer != "silent" or time.monotonic() >= until:

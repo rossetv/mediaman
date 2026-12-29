@@ -1,4 +1,4 @@
-"""The admin's actions in the storage panel: allow more to be evicted today, have a disk
+"""The admin's actions in Disk space: allow more to be evicted today, have a disk
 eviction stopped on checked again."""
 
 from __future__ import annotations

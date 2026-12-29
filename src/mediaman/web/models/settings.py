@@ -199,7 +199,7 @@ class SettingsUpdate(BaseModel):
     # Where Keep me signed in works: any network, the same network only, or not offered.
     keep_signed_in: Literal["anywhere", "same_network", "off"] | None = None
 
-    # What of Overview's "When you like" the admin said they do not need.
+    # What of Finish setting up's "When you like" the admin said they do not need.
     overview_hidden: Annotated[
         list[Literal["email", "address", "delete"]] | None, Field(max_length=3)
     ] = None

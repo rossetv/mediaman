@@ -99,7 +99,7 @@ def mail_expiring_indexers(
     """One mail to every admin with an address for the indexers that have reached a mark not yet
     mailed to them; returns how many the provider took. Marks passed while nothing ran are one
     mail. The next check tries again for an admin whose mail was not taken."""
-    # With downloads off there is no Downloading page to act on.
+    # With downloads off there is no Downloads page to act on.
     if engine_mode() == "off":
         return 0
     from mediaman.domain.engine.config_store import EXPIRY_MARKS

@@ -362,7 +362,7 @@ def _run_startup_reconciliation(app: FastAPI) -> None:
         # Here, not in a thread: it is done before the engine first decides what to look for.
         setup_import.look_again_if_no_import_can_follow(app.state.db)
         setup_import.read_at_start(app)
-    # rationale: startup must not fail for it; the Overview still offers the reading.
+    # rationale: startup must not fail for it; Finish setting up still offers the reading.
     except Exception:
         logger.exception("the owed reading of Plex did not start")
 

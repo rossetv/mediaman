@@ -406,7 +406,7 @@ def _run_arr(job: _Job, app: FastAPI, ip: str) -> None:
         _end(job)
     try:
         read_if_owed(app, job.username, ip)
-    except Exception:  # rationale: the Overview still offers the reading.
+    except Exception:  # rationale: Finish setting up still offers the reading.
         logger.exception("the owed reading of Plex did not start")
 
 
@@ -696,7 +696,7 @@ def _read_while_owed(app: FastAPI, waits: tuple[float, ...]) -> None:
             failed = job.state == "failed" and job.error != _CANCELLED
             if not (failed or _left_late(job)):
                 return
-    # rationale: nothing waits on this thread; the Overview still offers the reading.
+    # rationale: nothing waits on this thread; Finish setting up still offers the reading.
     except Exception:
         logger.exception("the owed reading of Plex did not start")
 

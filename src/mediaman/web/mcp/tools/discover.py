@@ -275,7 +275,7 @@ def _via(entry: AuditRow) -> dict[str, object]:
 
 
 def _event_words(entry: AuditRow, seasons: dict[int, int | None]) -> dict[str, object]:
-    """What an event says, as the History page says it: in words, naming its title."""
+    """What an event says, as the Activity page says it: in words, naming its title."""
     action = entry.action
     if action == "sec:mcp.play":
         return {"what": "played on a TV", **_tv_play(entry)}

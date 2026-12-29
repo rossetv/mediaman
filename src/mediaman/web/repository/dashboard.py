@@ -1,4 +1,4 @@
-"""Repository functions for the storage panel's reads.
+"""Repository functions for the Disk space page's reads.
 
 Provides the SQL surface for the dashboard routes: what eviction has done and what it says now
 (``audit_log``, ``deleted_media``, ``eviction_notices``, ``eviction_meta``), and the facts of the

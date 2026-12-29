@@ -169,7 +169,7 @@
 .ui-confirm-overlay.is-visible::before { opacity: 1; }
 
 /* The page does not scroll behind an open dialog (confirm, password, keep and season,
-   abandon, picture: MM.dom.holdPage marks the page). A title's page, the storage panel
+   abandon, picture: MM.dom.holdPage marks the page). A title's page
    and the TV remote hold the html already. */
 html.page-held:not(.has-ttl, .has-tv-remote) body {
   overflow: hidden;
@@ -262,8 +262,7 @@ html.page-bar { scrollbar-gutter: stable; }
 }
 
 /* Desktop: the stack sits bottom-right, where it never covers a page header's
-   controls (Clear schedule, Scan). The newest toast is the lowest. Settings' save bar, at the foot of
-   its pane while edits wait, lifts it clear. */
+   controls (Clear schedule, Scan). The newest toast is the lowest. */
 @media (min-width: 700px) {
   .ui-toast-host {
     --toast-bottom: 20px;

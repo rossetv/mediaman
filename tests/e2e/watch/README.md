@@ -56,7 +56,7 @@ It is always Saturday 12 December 2026.
 | `setup_libraries` | Plex connected, no library chosen |
 | `setup_tmdb` | Libraries chosen, no TMDB |
 | `setup_library` | Asks about Sonarr and Radarr |
-| `setup_partial` | Setup left half done, so Overview lists what is missing |
+| `setup_partial` | Setup left half done, so Settings lists what is missing |
 | **Mail** | |
 | `mail` | Mail set up; what is sent goes to `mail.jsonl` |
 | `no_mail` | The same, but bob has no address and is asked for one |

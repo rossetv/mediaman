@@ -1561,7 +1561,7 @@ _DOWNLOADING_SUBS = frozenset(
 _INDEXER_RE = re.compile(r"indexer-[0-9]{1,18}")
 # The other copies of a title, by the key its row in Downloads has.
 _COPIES_RE = re.compile(r"(movie|tv)-[1-9][0-9]{0,9}(:better)?")
-#: The rows of Overview that have an address of their own.
+#: The rows of Finish setting up that have an address of their own.
 _OVERVIEW_ROWS = frozenset(
     {"plex", "tmdb", "library", "nzbget", "indexer", "email", "address", "delete"}
 )

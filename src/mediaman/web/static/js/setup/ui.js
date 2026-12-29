@@ -1,6 +1,6 @@
 /**
  * setup/ui.js — what a part of setup is made of, the row it opens in, and what the parts know.
- * /setup and the Settings Overview draw the same parts, each in its own file beside this one.
+ * /setup and Finish setting up draw the same parts, each in its own file beside this one.
  *
  *   MM.setup.part(name, {start(ctx) → stage, stages: {stage: function (body, data) → view}})
  *     name: 'plex', 'tmdb', 'library', 'nzbget', 'indexer' or 'title'.

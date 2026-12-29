@@ -538,7 +538,7 @@ def _last_evicted(conn: sqlite3.Connection, disks: Sequence[LibraryDisk]) -> dic
 class Reading(NamedTuple):
     """What one reading of the disks has to show."""
 
-    #: What the storage panel and the meter that opens it show.
+    #: What Disk space and the meter that opens it show.
     stats: dict[str, object]
     #: The disks' figures and lines, without the titles' files; None once let go.
     lines: Storage | None
@@ -567,7 +567,7 @@ def _lines_mark(st: Storage) -> int:
 
 
 def space_reading(conn: sqlite3.Connection, secret_key: str) -> Reading:
-    """The disks read now, for what the storage panel and its meter show."""
+    """The disks read now, for what Disk space and its meter show."""
     # Before the notices and the disks: more allowed meanwhile must not pass for seen.
     limits = limit_states(conn)
     cfg = read_eviction_config(conn)

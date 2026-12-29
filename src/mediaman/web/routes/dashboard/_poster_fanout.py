@@ -25,7 +25,7 @@ _POSTER_FANOUT_WORKERS = 4
 
 
 # A title's poster, as TMDB last answered, by title: found or not. A deleted title's poster does not
-# change, so the Storage page asks TMDB once and not on every open. A failed look-up is not kept.
+# change, so Disk space asks TMDB once and not on every open. A failed look-up is not kept.
 _POSTER_CACHE_SECONDS = 6 * 3600.0
 _POSTER_CACHE_MAX = 500
 _poster_cache: dict[str, tuple[float, str]] = {}
