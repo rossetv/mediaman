@@ -87,33 +87,79 @@
     return SERVICES.filter(function (s) { return bad(services.state(s).tone); })[0];
   }
 
-  function headline() {
-    var first = wrong();
-    if (first) {
-      var tone = services.state(first).tone;
-      return NAMES[first] + (tone === 'refused' ? ' refused the ' + NOUNS[first]
-        : tone === 'warn' ? ' is limiting requests' : ' isn’t answering');
+  function outage() {
+    var last = MM.downloading && MM.downloading.last();
+    return !!(last && last.chip && last.chip.outage === 'client');
+  }
+
+  function aiInUse() { return values.ai_provider === 'anthropic' ? 'anthropic' : 'openai'; }
+
+  // What is wrong, the services set up here before those set up elsewhere.
+  function fault() {
+    var own = wrong();
+    if (own) {
+      var tone = services.state(own).tone;
+      return {
+        service: own,
+        title: NAMES[own] + (tone === 'refused' ? ' refused the ' + NOUNS[own]
+          : tone === 'warn' ? ' is limiting requests' : ' isn’t answering'),
+      };
     }
+    if (outage()) {
+      return { title: 'NZBGet isn’t answering', open: 'Open NZBGet', to: 'downloads/nzbget' };
+    }
+    var failing = held.failing || {};
+    if (failing.email) {
+      var mail = MAIL[values.mail_provider] || 'Mailgun';
+      var noun = values.mail_provider === 'smtp' ? 'login' : 'key';
+      return {
+        title: mail + (failing.email === 'refused' ? ' refused the ' + noun : ' isn’t answering'),
+        open: 'Open Email', to: 'settings/email',
+      };
+    }
+    var ai = aiInUse();
+    if (failing[ai]) {
+      return {
+        title: (ai === 'anthropic' ? 'Claude' : 'OpenAI')
+          + (failing[ai] === 'refused' ? ' refused the key' : ' isn’t answering'),
+        open: 'Open AI', to: 'settings/ai',
+      };
+    }
+    return null;
+  }
+
+  function headline() {
+    var found = fault();
+    if (found) return found.title;
     var unset = ['plex', 'tmdb'].filter(function (s) { return services.state(s).tone === 'off'; })[0];
     if (unset) return NAMES[unset] + ' isn’t set up';
     var waiting = SERVICES.some(function (s) { return services.state(s).tone === 'untested'; });
     return waiting ? 'Checking…' : 'Everything answers';
   }
 
+  var open = MM.dom.el('a', 'gl-btn gl-btn--main', null, { id: 'cn-open', hidden: '' });
+  $('cn-again').parentNode.appendChild(open);
+
   function paintLead() {
     var title = headline();
     MM.dom.setText($('cn-t'), title);
-    var first = wrong();
-    $('cn-t').classList.toggle('gl-amber', !!first);
+    var found = fault();
+    var first = found && found.service;
+    $('cn-t').classList.toggle('gl-amber', !!found);
     var when = '';
     if (first === 'plex' && services.state('plex').tone === 'err') {
       if (held.plex_reached_at) when = 'mediaman last reached it ' + clock(held.plex_reached_at) + '.';
-    } else if (!first && held.checked_at && title !== 'Checking…') {
+    } else if (!found && held.checked_at && title !== 'Checking…') {
       when = 'Last checked ' + clock(held.checked_at) + '.';
     }
     MM.dom.setText($('cn-when'), when);
     $('cn-when').hidden = !when;
     $('cn-again').hidden = !first;
+    open.hidden = !(found && found.to);
+    if (found && found.to) {
+      open.setAttribute('href', '/?you=' + found.to);
+      MM.dom.setText(open, found.open);
+    }
   }
 
   function subOf(service) {
@@ -150,11 +196,10 @@
     MM.dom.setText($('cn-mail'), MAIL[values.mail_provider] || 'Mailgun');
     MM.dom.setText($('cn-ai'), values.ai_provider === 'anthropic' ? 'Claude' : 'OpenAI');
     var failing = held.failing || {};
-    var last = MM.downloading && MM.downloading.last();
     var down = {
       email: failing.email,
-      ai: failing[values.ai_provider === 'anthropic' ? 'anthropic' : 'openai'],
-      downloads: last && last.chip && last.chip.outage === 'client' ? 'down' : '',
+      ai: failing[aiInUse()],
+      downloads: outage() ? 'down' : '',
     };
     var names = { email: 'Email', ai: 'AI', downloads: 'Downloads' };
     MM.dom.qa('[data-leads]', root).forEach(function (value) {
@@ -275,6 +320,12 @@
   }
 
   D.addEventListener('mm:you-shown', arrive);
+  if (MM.downloading) {
+    MM.downloading.subscribe(function () {
+      paintLead();
+      paintLeads();
+    });
+  }
   D.addEventListener('mm:service', function (e) {
     paint();
     if (e.detail.state.tone !== 'untested') readHeld();

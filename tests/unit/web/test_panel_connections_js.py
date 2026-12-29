@@ -80,6 +80,33 @@ def test_with_no_time_kept_the_page_says_nothing_of_when_plex_was_reached(html) 
     assert out["when"] == ""
 
 
+def test_nzbget_stopping_is_named_at_the_top_with_the_way_to_it(html) -> None:
+    out = _run("elsewhere", html)
+
+    assert out["before"]["title"] == "Everything answers"
+    assert out["down"]["title"] == "NZBGet isn’t answering"
+    assert out["down"]["amber"] is True and out["down"]["again"] is False
+    assert out["down"]["open"] == ["Open NZBGet", "/?you=downloads/nzbget"]
+    assert out["down"]["rows"] == ["Isn’t answering · Downloads"]
+    assert out["back"] == out["before"]
+
+
+@pytest.mark.parametrize(
+    ("failing", "title", "go"),
+    [
+        ({"email": "refused"}, "Mailgun refused the key", "/?you=settings/email"),
+        ({"openai": "down"}, "OpenAI isn’t answering", "/?you=settings/ai"),
+    ],
+)
+def test_a_service_set_up_elsewhere_that_fails_is_named_at_the_top(
+    html, failing, title, go
+) -> None:
+    out = _run("elsewhere", html, held={"failing": failing})
+
+    assert out["before"]["title"] == title
+    assert out["before"]["open"][1] == go
+
+
 def test_why_nothing_is_deleted_from_plex_is_said(html) -> None:
     out = _run("status", html, held={"trouble": "Plex is another server."})
 

@@ -11,6 +11,7 @@ const MASKED = ['plex_token', 'tmdb_read_token', 'omdb_api_key'];
 async function open() {
   const server = { ...given.stored };
   const toasts = [], confirms = [], sheets = [];
+  const feed = { state: null, subscribers: [] };
   const answers = {
     'GET /api/settings': () => Object.fromEntries(Object.entries(server).map(([k, v]) => [k, MASKED.includes(k) && v ? '****' : v])),
     'PUT /api/settings': (body) => { Object.assign(server, body); if (server.omdb_api_key === '__CLEAR__') server.omdb_api_key = ''; return { ok: true }; },
@@ -28,6 +29,10 @@ async function open() {
       win.CustomEvent = class { constructor(type, init) { this.type = type; this.detail = init.detail; } };
       win.document.dispatchEvent = (e) => (win.document.listeners[e.type] || []).slice().forEach((fn) => fn(e));
       win.document.documentElement.classList.add('has-you');
+      win.MM.downloading = {
+        subscribe: (fn) => feed.subscribers.push(fn),
+        last: () => feed.state,
+      };
       const you = win.document.createElement('div');
       you.setAttribute('id', 'you');
       you.innerHTML = given.html;
@@ -50,6 +55,10 @@ async function open() {
   };
   return {
     ...page, server, toasts, confirms, sheets, q, show,
+    downloads: (outage) => {
+      feed.state = { chip: outage ? { outage } : null };
+      feed.subscribers.forEach((fn) => fn(feed.state));
+    },
     text: (s) => q(s).textContent,
     press: async (node) => { click(doc, node); for (let i = 0; i < 5; i++) await settle(); },
     puts: () => page.calls.filter((c) => c[0] === 'PUT').map((c) => c[2]),
@@ -93,6 +102,21 @@ const scenarios = {
       mail: t.text('#cn-mail'),
       leads: t.doc.body.querySelectorAll('[data-leads]').map((n) => n.textContent),
     };
+  },
+  async elsewhere() {
+    const t = await open();
+    await t.show('settings/connections');
+    const read = () => ({
+      ...lead(t),
+      amber: t.q('#cn-t').classList.contains('gl-amber'),
+      open: t.q('#cn-open').hidden ? '' : [t.text('#cn-open'), t.q('#cn-open').getAttribute('href')],
+      rows: t.doc.body.querySelectorAll('[data-leads]').filter((n) => n.classList.contains('gl-amber')).map((n) => n.textContent),
+    });
+    const before = read();
+    t.downloads('client');
+    const down = read();
+    t.downloads('');
+    return { before, down, back: read() };
   },
   async address() {
     const t = await open();
