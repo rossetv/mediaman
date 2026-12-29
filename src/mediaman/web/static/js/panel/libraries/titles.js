@@ -43,7 +43,7 @@
   function poster(t) {
     var box = el('span', 'gl-poster', t.poster ? el('img', null, null, { src: t.poster, alt: '', loading: 'lazy', 'data-broken-on-error': '' }) : null,
       { 'aria-hidden': 'true' });
-    var core = MM.watch && MM.watch.core;
+    var core = window.MMWatch && window.MMWatch.core;
     if (core && core.standIn) core.standIn(box, { title: t.name, ref: t.ref }, t.poster ? 'art' : '');
     return box;
   }

@@ -367,7 +367,7 @@
     function caption(profile) {
       var cost = F.effect.copySize(profile, list, MINUTES[kind]);
       var out = F.qualityName(profile.max_quality) + ' at most' +
-        (cost ? ', ' + cost.replace(/^About /, '') + ' a ' + unit : ', and nothing in this range can be taken');
+        (cost ? ', ' + cost.replace(/^About /, '') + (kind === 'movie' ? ' a ' : ' an ') + unit : ', and nothing in this range can be taken');
       return F.bars.pickOf(profile) ? out : 'Your own. ' + out;
     }
 

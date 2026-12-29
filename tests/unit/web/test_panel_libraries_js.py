@@ -39,10 +39,17 @@ def test_the_titles_to_choose_from_are_listed_before_anything_is_typed() -> None
     assert got["first"] == ["tmdb-movie-1", "tmdb-movie-2"]
     assert got["then"] == ["tmdb-movie-1", "tmdb-movie-2", "tmdb-movie-3"]
     assert got["left"] is False
+    assert got["stood"] == ["Amber", "Basalt"]
     assert got["asked"] == [
         "/api/engine/quality-files/titles?q=&offset=0",
         "/api/engine/quality-files/titles?q=&offset=2",
     ]
+
+
+def test_the_size_of_a_copy_is_said_an_episode() -> None:
+    got = _page("episodeSize")
+
+    assert " an episode" in got and " a episode" not in got
 
 
 def test_a_change_of_language_sends_the_language_alone_and_undo_puts_it_back() -> None:

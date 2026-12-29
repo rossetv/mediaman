@@ -709,12 +709,19 @@ scenarios.choose = async () => {
     return url.endsWith('offset=0') ? { titles: [film(1, 'Amber'), film(2, 'Basalt')], more: true }
       : { titles: [film(3, 'Cobalt')], more: false };
   } });
+  w.ctx.MMWatch = { core: { standIn: (art, item) => art.setAttribute('data-stands-for', item.title) } };
   const box = await w.open('settings/libraries/choose');
+  const stood = box.querySelectorAll('[data-stands-for]').map((n) => n.getAttribute('data-stands-for'));
   const names = () => box.querySelectorAll('[data-ref]').map((n) => n.getAttribute('data-ref'));
   const first = names();
   await w.press(button(box, 'Show more'));
-  return { first, then: names(), left: !!button(box, 'Show more'),
+  return { stood, first, then: names(), left: !!button(box, 'Show more'),
     asked: w.requests.filter((r) => r[1].startsWith('/api/engine/quality-files/titles?')).map((r) => r[1]) };
+};
+
+scenarios.episodeSize = async () => {
+  const w = page({ profiles: [rules(7, { kind: 'tv' })], libraries: [entry('2', 7, { kind: 'tv' })], stored: { plex_libraries: ['2'] } });
+  return text(await w.library('2'));
 };
 
 run(scenarios);
