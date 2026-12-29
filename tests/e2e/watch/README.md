@@ -56,7 +56,7 @@ It is always Saturday 12 December 2026.
 | `setup_libraries` | Plex connected, no library chosen |
 | `setup_tmdb` | Libraries chosen, no TMDB |
 | `setup_library` | Asks about Sonarr and Radarr |
-| `setup_partial` | Setup left half done, so Overview lists what is missing |
+| `setup_partial` | Setup left half done, so Settings lists what is missing |
 | **Mail** | |
 | `mail` | Mail set up; what is sent goes to `mail.jsonl` |
 | `no_mail` | The same, but bob has no address and is asked for one |
@@ -73,6 +73,14 @@ It is always Saturday 12 December 2026.
 | `settings_off` | Eviction off, and films nearly out of room |
 | `settings_unread` | The films disk cannot be read |
 | `activity` | Three days of events of four made-up people, of every kind of row |
+| **A household** | 21:52, five people, two disks, three TVs, two indexers. bob is the one who asks |
+| `household` | Films held by the day's limit; downloads running, queued, waiting for room, looked for and ready; a TV playing |
+| `household_nzbget` | NZBGet does not answer, until `/_watch/step` |
+| `household_disk` | The films disk cannot be read since 21:38, until `/_watch/step` |
+| `household_plex` | Plex does not answer, until `/_watch/step` |
+| `household_failed` | What came of The Tin Lighthouse cannot be added |
+| `household_near` | Films short of room with eviction off, so switching it on would evict |
+| `household_new` | Set up today: amy alone, and nothing in it |
 | **Signing in** | |
 | `sign_in_first` | amy has no passkey yet |
 | `sign_in_passkeys` | amy has three passkeys, eight recovery codes and one Claude; bob has none |

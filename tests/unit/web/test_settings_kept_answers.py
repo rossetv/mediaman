@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.responses import JSONResponse
 
+from mediaman.domain.setup import plex_server
 from mediaman.platform.rate_limit.instances import SETTINGS_TEST_LIMITER, SETTINGS_WRITE_LIMITER
 from mediaman.web.routes.settings import router, testers
 from mediaman.web.routes.settings.api import service_answers
@@ -116,3 +117,21 @@ def test_what_is_written_holds_no_key_nor_a_hash_of_the_stored_settings(client, 
     for text in (KEY, stored[1], json.dumps([list(stored)])):
         assert text not in written
         assert hashlib.sha256(text.encode()).hexdigest() not in written
+
+
+@pytest.mark.parametrize(("ok", "reached"), [(True, True), (False, False)])
+def test_only_a_good_answer_of_plex_says_that_it_was_reached(conn, ok, reached):
+    testers.keep_answer(conn, "plex", {"ok": ok}, mark="m")
+
+    assert (plex_server.last_answered(conn) is not None) is reached
+
+
+def test_when_a_service_was_asked_is_told_only_of_the_settings_now_saved(
+    client, conn, secret_key, runs
+):
+    assert testers.asked_at(conn, "omdb", secret_key) is None
+    _press(client)
+    assert testers.asked_at(conn, "omdb", secret_key) == "2026-01-01T12:00:00+00:00"
+
+    client.put("/api/settings", json={"omdb_api_key": "another-made-up-key"})
+    assert testers.asked_at(conn, "omdb", secret_key) is None

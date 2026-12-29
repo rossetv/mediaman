@@ -37,6 +37,7 @@ from mediaman.domain.engine.api import (
     UnknownTitle,
 )
 from mediaman.domain.library import catalog as watch_catalog
+from mediaman.domain.media_actions import taken_back
 from mediaman.domain.media_actions.seasons import (
     SeasonAnswer,
     SeasonPicks,
@@ -82,6 +83,8 @@ _download_dedup: dict[tuple[str, int, str, str], float] = {}
 _download_dedup_lock = threading.Lock()
 
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+ASKING_OFF = "Asking for titles is switched off for you."
 
 Outcome = Literal["added", "already_there", "already_requested", "refused"]
 
@@ -142,6 +145,31 @@ def _added(title: str) -> AddResult:
 
 def _no(outcome: Outcome, reason: str, message: str, status: int, **extra: object) -> AddResult:
     return AddResult(outcome, message, status=status, reason=reason, extra=extra)
+
+
+def may_ask(
+    conn: sqlite3.Connection,
+    user: str,
+    kind: str = "",
+    tmdb_id: int = 0,
+    parts: taken_back.Parts | None = None,
+) -> taken_back.Claim | None:
+    """Whether *user* may make this ask: the one rule of every way of asking, read at each.
+    None when asking is switched off for them, unless *parts* of the title are what they stopped
+    of late: the claim is then theirs to give back should the ask fail."""
+    row = conn.execute("SELECT may_ask FROM admin_users WHERE username = ?", (user,)).fetchone()
+    if row is None or row[0]:
+        return taken_back.Claim()
+    claim = None if parts is None else taken_back.claim(user, kind, tmdb_id, parts)
+    if claim is None:
+        logger.info("asking.refused user=%s", _sanitise_log_field(user))
+    return claim
+
+
+def asking_off() -> AddResult:
+    """The answer to an ask the rule refuses. Trying again would not change it."""
+    extra = {"reason": "asking_off", "retry": False, "unchanged": True}
+    return AddResult("refused", ASKING_OFF, status=403, reason="asking_off", extra=extra)
 
 
 def sanitise_title(title: str | None) -> str:
@@ -878,18 +906,60 @@ def add_title(
     for a title the service already held. With *ask_held* a title the service already holds
     is noted as the asker's too; a caller that answers it differently passes False.
     """
+    view = tvdb_id = None
     if kind == "tv":
         # Before anything is noted: the engine's mails and lists go by its own id.
         view = watch_catalog.download_view()
         tvdb_id = _library_tvdb_id(conn, tmdb_id)
         tmdb_id = engine_show_id(view, tmdb_id, tvdb_id) or tmdb_id
+    picks = seasons or SeasonPicks()
+    numbers = _asked_seasons(kind, picks)
+    parts: taken_back.Parts = taken_back.WHOLE if numbers is None else dict.fromkeys(numbers)
+    claim = may_ask(conn, user, kind, tmdb_id, parts)
+    if claim is None:
+        return asking_off()
+
+    def ask() -> AddResult:
         # A missed read may hide the series held, and the add would make a second copy.
         if tvdb_id and isinstance(view, watch_catalog.EngineView) and not view.answers_for("tv"):
             role = get_user_role(conn, user) or "viewer"
             return _engine_unavailable(
                 conn, role, EngineUnavailable("Downloads aren’t answering right now.")
             )
-    picks = seasons or SeasonPicks()
+        return _add_title(
+            conn,
+            kind=kind,
+            tmdb_id=tmdb_id,
+            picks=picks,
+            user=user,
+            via=via,
+            title=title,
+            secret_key=secret_key,
+            client_ip=client_ip,
+            limited=limited,
+            mark=mark,
+            ask_held=ask_held,
+        )
+
+    return claim.settle(ask, lambda result: result.ok)
+
+
+def _add_title(
+    conn: sqlite3.Connection,
+    *,
+    kind: Literal["movie", "tv"],
+    tmdb_id: int,
+    picks: SeasonPicks,
+    user: str,
+    via: str,
+    title: str,
+    secret_key: str,
+    client_ip: str | None,
+    limited: bool,
+    mark: Callable[[], None] | None,
+    ask_held: bool,
+) -> AddResult:
+    """add_title, once the ask is allowed."""
     token = _seasons_dedup_token(picks.monitored_seasons, picks.search_seasons)
     if limited:
         if (over := check_limits(user, client_ip)) is not None:
@@ -1172,6 +1242,8 @@ def redownload(
     """Bring back a movie (*item_ref* with a TMDB id) or a season of a show (a TVDB id and a
     season number) for *user*. An admin brings back anything deleted; anyone else, only a film
     evicted for room."""
+    if may_ask(conn, user) is None:
+        return Result(False, ASKING_OFF, 403, "asking_off")
     if not REDOWNLOAD_LIMITER.check(user):
         logger.warning("media.redownload_throttled user=%s", _sanitise_log_field(user))
         text = refusal(REDOWNLOAD_LIMITER, user)

@@ -21,7 +21,6 @@ from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
 from mediaman.domain.eviction.disks import (
     LibraryDisk,
     disk_name,
-    has_library_folders,
     libraries_without_folder,
 )
 from mediaman.domain.eviction.line import (
@@ -39,7 +38,6 @@ from mediaman.domain.library.activity.sources import PlexSession
 from mediaman.domain.library.metadata.plex_watch import PlexError, PlexNotConfigured
 from mediaman.domain.media_actions.swap import held_apart
 from mediaman.domain.setup import plex_server
-from mediaman.platform.db import note_in_passing
 from mediaman.platform.storage import get_aggregate_disk_usage
 from mediaman.platform.storage.disk_reads import media_root_reads
 from mediaman.shared.format import format_bytes
@@ -209,6 +207,10 @@ def _disk_figures(d: DiskFigures, state: str) -> dict[str, Any]:
         "stays_bytes": d.stays_bytes,
         "other_bytes": d.other_bytes,
         "leaving_bytes": d.leaving_bytes,
+        "kinds": {
+            kind: {"size_bytes": k.size_bytes, "reclaimable_bytes": k.reclaimable_bytes}
+            for kind, k in d.by_kind.items()
+        },
     }
 
 
@@ -279,31 +281,6 @@ def _media_root_usage(base_path: str) -> dict[str, int]:
     return usage
 
 
-#: The media folder whose figures were last read, so that a restart does not forget there are any.
-_MEDIA_READ = "media_root_read"
-
-
-def _keep_media_read(conn: sqlite3.Connection, path: str) -> None:
-    """Note that the media folder *path* was read, or, with "" that it could not be."""
-    if path != _media_read(conn):
-        note_in_passing(conn, _MEDIA_READ, path)
-
-
-def _media_read(conn: sqlite3.Connection) -> str:
-    row = conn.execute("SELECT value FROM engine_meta WHERE key = ?", (_MEDIA_READ,)).fetchone()
-    return "" if row is None else str(row[0])
-
-
-def storage_shape(conn: sqlite3.Connection) -> str:
-    """Which drawing ``space_reading`` will come to, as far as can be told with no disk waited for:
-    of the ``libraries``' folders, of the ``whole`` media folder, once that has been read, or
-    ``bare``, with nothing to draw.
-    """
-    if has_library_folders(conn):
-        return "libraries"
-    return "whole" if _media_read(conn) == _get_media_path() else "bare"
-
-
 def _media_root_figures(conn: sqlite3.Connection) -> dict[str, Any]:
     """The figures of the whole media folder, for a setup with no folder set per library.
 
@@ -316,7 +293,6 @@ def _media_root_figures(conn: sqlite3.Connection) -> dict[str, Any]:
     except (OSError, KeyError):
         total = used = free = 0
         readable = False
-    _keep_media_read(conn, _get_media_path() if readable else "")
     sizes = fetch_media_type_sizes(conn)
     held = {
         "movie": sizes.get("movie", 0),
@@ -562,7 +538,7 @@ def _last_evicted(conn: sqlite3.Connection, disks: Sequence[LibraryDisk]) -> dic
 class Reading(NamedTuple):
     """What one reading of the disks has to show."""
 
-    #: What the storage panel and the meter that opens it show.
+    #: What Disk space and the meter that opens it show.
     stats: dict[str, object]
     #: The disks' figures and lines, without the titles' files; None once let go.
     lines: Storage | None
@@ -591,7 +567,7 @@ def _lines_mark(st: Storage) -> int:
 
 
 def space_reading(conn: sqlite3.Connection, secret_key: str) -> Reading:
-    """The disks read now, for what the storage panel and its meter show."""
+    """The disks read now, for what Disk space and its meter show."""
     # Before the notices and the disks: more allowed meanwhile must not pass for seen.
     limits = limit_states(conn)
     cfg = read_eviction_config(conn)

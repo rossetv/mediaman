@@ -11,7 +11,7 @@ All deletion-time concerns live here:
 * Allowlist enforcement via platform.storage.configured_delete_roots.
 * The two-phase delete loop, which holds no SQLite write lock while the disk is read.
 * The record of which delete roots or folders the last pass found
-  missing or empty, for the storage panel.
+  missing or empty, for Disk space.
 
 Imports repository; MUST NOT import fetch or
 engine (see engine.py header).
@@ -885,7 +885,7 @@ class DeletionExecutor:
         1. Recover stuck rows.
         2. Load allowlist (fail closed if unset), then for each row
            mark 'deleting', delete its tracked files, commit the audit.
-        3. Record which roots or folders held rows back, for the storage panel.
+        3. Record which roots or folders held rows back, for Disk space.
         4. Clean up expired snoozes.
 
         Raises ``DiskHangs`` when the disk stops answering while files go: their rows stay

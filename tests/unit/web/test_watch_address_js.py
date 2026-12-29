@@ -120,8 +120,8 @@ def test_a_second_close_during_the_first_is_made_after_it() -> None:
 
 def test_a_link_followed_in_the_page_opens_its_layer_and_closes_alone() -> None:
     out = _run("aFollowedLink")
-    assert out["opened"] == ["open storage evicted pop"]
-    assert out["closed"] == ["/watch?all=movies", "close storage replace"]
+    assert out["opened"] == ["open shelf evicted pop"]
+    assert out["closed"] == ["/watch?all=movies", "close shelf replace"]
 
 
 def test_one_layer_that_fails_does_not_keep_the_others_from_the_address() -> None:
@@ -151,12 +151,12 @@ def test_addresses_that_work_today_are_read_and_kept_as_they_are() -> None:
         ],
         ["/watch#title=movie-1", "open title movie-1 start"],
         ["/watch?all=nothing"],
-        ["/watch#storage-reclaimable", "open storage reclaimable start"],
+        ["/watch#shelf-reclaimable", "open shelf reclaimable start"],
     ]
     assert out["url"] == [
         "/watch?q=a+b#title=movie-1",
         "/watch?row=recommended",
-        "/watch?row=recommended&q=a+b#storage",
+        "/watch?row=recommended&q=a+b#shelf",
     ]
 
 
@@ -347,7 +347,6 @@ def test_each_kind_of_path_opens_what_its_old_address_did_and_stays_as_typed() -
         "#title=movie-1",
     )
     assert by_path["/show/x-1/season-2"][2] == "#title=show-1&season=2"
-    assert by_path["/storage/evicted"][0] == ["open storage evicted start"]
     assert by_path["/search?q=heat"][0] == ["open search heat start"]
     assert by_path["/genre/action?type=movie"][0] == ["open explore action movie start"]
     assert by_path["/person/12-jane-doe"] == (
@@ -372,7 +371,7 @@ def test_each_kind_of_path_opens_what_its_old_address_did_and_stays_as_typed() -
 
 def test_panes_and_pages_read_as_their_old_addresses_and_back_again() -> None:
     assert _run("paneAndPagePaths") == [
-        ["/downloads", "/?dl=1", "/downloads"],
+        ["/downloads", "/?you=downloads", "/downloads"],
         ["/library", "/?all=library", "/all/library"],
         ["/history?user=4&page=2", "/?you=history&h=user%3D4%26page%3D2", "/history?user=4&page=2"],
         [
@@ -385,10 +384,25 @@ def test_panes_and_pages_read_as_their_old_addresses_and_back_again() -> None:
     ]
 
 
+def test_the_pane_s_places_are_paths_and_its_old_addresses_lead_to_them() -> None:
+    assert dict(_run("panePlaces")) == {
+        "/storage": "/storage",
+        "/storage/films": "/storage/films",
+        "/#storage": "/storage",
+        "/#storage-evicted": "/storage/evicted",
+        "/?dl=1": "/downloads",
+        "/tvs/pair": "/tvs/pair",
+        "/settings/users/3": "/settings/users/3",
+        "/downloads/copies/movie-12:better": "/downloads/copies/movie-12:better",
+        "/settings/libraries/not-taken/library-2": "/settings/libraries/not-taken/library-2",
+        "/storage/activity": "/history",
+    }
+
+
 def test_an_old_link_opens_as_before_and_the_bar_then_shows_its_path() -> None:
     assert _run("oldLinks") == [
         [["open grid movies start", "open title movie-1 start"], "/movie/1?all=movies", 1],
-        [["open storage reclaimable start"], "/storage/reclaimable", 1],
+        [["open pane storage/reclaimable start"], "/storage/reclaimable", 2],
         [["open search heat start"], "/search?q=heat", 1],
         [["open explore action movie start"], "/genre/action?type=movie", 1],
         # a pane gets the page under it, as a deep link to it always did

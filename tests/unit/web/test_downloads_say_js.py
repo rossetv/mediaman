@@ -272,7 +272,7 @@ def test_an_outage_is_named_and_offers_try_again_only_where_that_can_help() -> N
     }
     assert made["outage"]["unreached"]["line"] == "As it was 2 min ago."
     assert "news server" in made["outage"]["news_server"]["line"]
-    assert made["outage"]["paused"]["link"]["href"] == "/settings#setg-downloading"
+    assert made["outage"]["paused"]["link"]["href"] == "/?you=downloads"
     assert made["viewerOutage"]["retry"] is False
     assert made["viewerOutage"]["link"] is None
 
@@ -364,7 +364,7 @@ def test_each_thing_that_stops_all_downloading_has_its_note_naming_the_cause() -
     assert "login" in causes["nzbget_login"] and "address" in causes["nzbget_address"]
     assert "switched off" in causes["nzbget_off"] and "connected" in causes["no_nzbget"]
     assert all(
-        line and note[2] == "/settings#setg-downloading"
+        line and note[2] == "/?you=downloads"
         for line, note in zip(causes.values(), notes["causes"].values(), strict=True)
     )
     assert len(set(causes.values())) == len(causes)
@@ -549,6 +549,18 @@ def _row(state: str, **more: object) -> dict:
         "kind": "film", "state": state, "percent": 0, "left": None, "size": None, "who": [],
         "mine": True, "press": "stop", "why": "", "none": "", "since": None, **more,
     }  # fmt: skip
+
+
+def test_the_list_and_the_waits_give_a_long_download_the_same_minutes() -> None:
+    films = [
+        [
+            ["say", {"kind": "film", "state": "downloading", "minutes": m, "can": []}],
+            ["tell", _row("downloading", left=m * 60)],
+        ]
+        for m in (83, 605)
+    ]
+    said = _calls(*[call for film in films for call in film])
+    assert [s.get("when", s.get("big")) for s in said] == ["1 h 23 min", "1 h 23", "10 h", "10 h"]
 
 
 def test_each_state_is_one_sentence_and_a_viewer_is_told_no_reason() -> None:

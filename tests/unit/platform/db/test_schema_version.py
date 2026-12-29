@@ -65,7 +65,7 @@ def test_an_empty_file_bootstraps(db_path):
 
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"admin_users", "settings", "media_items"} <= tables
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 40
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 41
 
 
 def test_a_first_start_cut_short_after_the_tables_opens_at_the_next(db_path, monkeypatch):
@@ -210,7 +210,8 @@ def _v39_database(db_path) -> None:
         "DROP TRIGGER sign_in_steps_end_with_password;"
         + "".join(f"DROP TABLE {table};" for table in _PAST_39)
         + _V39_SIGN_IN_TABLES
-        + "PRAGMA user_version = 39;"
+        + "ALTER TABLE admin_users DROP COLUMN may_ask;"
+        "PRAGMA user_version = 39;"
         "INSERT INTO admin_users (id, username, password_hash, created_at)"
         " VALUES (1, 'amy', 'x', '2026-01-01');"
         "INSERT INTO tvs (id, owner_id, kind, name, token_hash, created_at)"
@@ -246,9 +247,10 @@ def test_the_upgrade_ends_browser_sign_ins_and_leaves_tvs_and_claude(db_path):
 
     conn = connection.init_db(str(db_path))
 
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 40
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 41
     assert _counts(conn, _ENDED) == [0, 0]
     assert _counts(conn, _KEPT) == [1, 1, 1, 1, 1]
+    assert [r[0] for r in conn.execute("SELECT may_ask FROM admin_users")] == [1]
 
 
 def test_a_later_start_ends_no_sign_in(db_path):
@@ -292,9 +294,52 @@ def test_the_step_changes_nothing_on_a_database_another_start_has_stepped(db_pat
     _sign_in_as_an_older_image_does(conn, "since")
 
     connection._step_to_40(conn)
+    connection._step_to_41(conn)
 
     assert _counts(conn, ("admin_sessions",)) == [1]
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 40
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 41
+
+
+def _v40_database(db_path) -> None:
+    """A version 40 database with a browser signed in and a confirm-it's-you ticket."""
+    conn = connection.init_db(str(db_path))
+    conn.executescript(
+        "ALTER TABLE admin_users DROP COLUMN may_ask;"
+        "PRAGMA user_version = 40;"
+        "INSERT INTO admin_users (id, username, password_hash, created_at)"
+        " VALUES (1, 'amy', 'x', '2026-01-01');"
+        "INSERT INTO admin_sessions (token, token_hash, username, created_at, expires_at, stage)"
+        " VALUES ('s', 's', 'amy', '2026-01-01', '2099-01-01', 'full');"
+        "INSERT INTO reauth_tickets (session_token_hash, username, granted_at, expires_at)"
+        " VALUES ('s', 'amy', '2026-01-01', '2099-01-01');"
+    )
+    conn.close()
+
+
+def test_a_version_40_database_keeps_every_sign_in_and_everyone_may_ask(db_path):
+    _v40_database(db_path)
+    connection.check_schema_version(str(db_path))
+
+    conn = connection.init_db(str(db_path))
+
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 41
+    assert _counts(conn, _ENDED) == [1, 1]
+    assert [r[0] for r in conn.execute("SELECT may_ask FROM admin_users")] == [1]
+
+
+def test_the_stepped_database_still_takes_what_the_image_before_writes(db_path):
+    _v40_database(db_path)
+    connection.init_db(str(db_path)).close()
+
+    # That image opens any version from 39 up, and names no column for who may ask.
+    conn = sqlite3.connect(db_path)
+    assert conn.execute("PRAGMA user_version").fetchone()[0] >= 39
+    conn.execute(
+        "INSERT INTO admin_users (username, password_hash, created_at, role)"
+        " VALUES ('bob', 'x', '2026-01-01', 'viewer')"
+    )
+    assert conn.execute("SELECT may_ask FROM admin_users WHERE username = 'bob'").fetchone()[0] == 1
+    conn.close()
 
 
 def test_a_step_waiting_for_a_code_ends_with_a_new_password(db_path):

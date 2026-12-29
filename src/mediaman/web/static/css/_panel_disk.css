@@ -1,0 +1,110 @@
+/* The panel's Disk space page: the bar, then what goes next, then each disk, then how. */
+#you .space-c--movies { --c: var(--films); }
+#you .space-c--tv { --c: var(--tv); }
+#you .space-c--anime { --c: var(--anime); }
+#you .space-c--other { --c: var(--other); }
+
+/* ---- the figure and the bar ---- */
+#you .dk-fig { width: fit-content; max-width: 100%; margin: 0 0 20px; font-size: calc(18rem / 17); color: var(--t2); font-variant-numeric: tabular-nums; }
+#you .dk-fig b { white-space: nowrap; margin-right: 8px; font: 600 calc(64rem / 17)/1.1 var(--font-display); letter-spacing: -.035em; color: var(--t1); }
+#you .dk-page .space-bar { position: relative; display: flex; align-items: center; height: 22px; }
+#you .dk-page .space-bar__track { flex: 1; min-width: 0; display: flex; gap: 4px; height: 22px; border-radius: 11px; }
+#you .dk-page .space-seg { position: relative; display: block; flex: var(--v) 1 0; min-width: 12px; height: 100%; border-radius: 5px; box-shadow: 0 5px 24px -3px color-mix(in oklab, var(--c) 42%, transparent); transition: flex-grow var(--dur-draw) var(--ease-out); }
+#you .dk-page .space-seg--first { border-radius: 11px 5px 5px 11px; }
+#you .dk-page .space-seg--last { border-radius: 5px 11px 11px 5px; }
+#you .dk-page .space-seg::before { content: ""; position: absolute; inset: 0; right: calc(var(--part, 0) * 100%); border-radius: inherit; background: linear-gradient(color-mix(in oklab, var(--c) 86%, #fff), var(--c)); transition: right var(--dur-draw) var(--ease-out), filter var(--dur-fast) var(--ease-out); }
+#you .dk-page .space-seg:not([data-k="other"], [data-k="free"])::before { border-start-end-radius: 0; border-end-end-radius: 0; }
+#you .dk-page .space-seg > .space-seg__room { position: absolute; top: 0; bottom: 0; right: 0; width: calc(var(--part, 0) * 100%); border-radius: inherit; border-start-start-radius: 0; border-end-start-radius: 0; pointer-events: none; transition: width var(--dur-draw) var(--ease-out); }
+#you .dk-page .space-hatch { background: oklch(from var(--c) calc(l * .82) calc(c * 1.15) h / .42); }
+#you .dk-page .space-c--movies .space-hatch, #you .dk-page .space-c--movies.space-hatch { background: oklch(.7 .16 47 / .46); }
+#you .dk-page a.space-seg:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
+#you .dk-page .space-seg--other { box-shadow: none; }
+#you .dk-page .space-seg--free { min-width: 44px; box-shadow: none; }
+#you .dk-page .space-seg--free::before { background: rgb(255 255 255 / .09); box-shadow: inset 0 1px 3px rgb(0 0 0 / .25); }
+#you .dk-page .space-seg.is-lost, #you .dk-page .dk-bar.is-lost { background: repeating-linear-gradient(115deg, rgb(255 255 255 / .16) 0 2px, rgb(255 255 255 / .04) 2px 8px); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .16); }
+#you .dk-page .space-seg.is-lost::before { display: none; }
+
+#you .dk-key { display: flex; margin: 14px -8px 0; gap: 14px; }
+#you .dk-key__i { position: relative; display: block; padding: 6px 12px 6px 23px; border-radius: 10px; text-align: left; text-decoration: none; font-size: calc(14rem / 17); line-height: 1.35; color: var(--t1); transition: background-color var(--dur-fast) var(--ease-out); }
+#you .dk-key__i .space-dot { position: absolute; left: 8px; top: 12px; width: 8px; height: 8px; border-radius: 50%; background: var(--c); box-shadow: 0 0 10px color-mix(in oklab, var(--c) 60%, transparent); }
+#you .dk-key__i.is-lost .space-dot { background: none; box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / .6); }
+#you .dk-key__i small { display: block; font-size: calc(13rem / 17); color: var(--t2); font-variant-numeric: tabular-nums; }
+#you .dk-key__i:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; }
+#you .dk-say { margin: 10px 0 0; font-size: calc(14rem / 17); line-height: 1.45; color: var(--t2); }
+
+/* ---- what goes next ---- */
+#you .dk-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 18px; margin: 0; padding: 0; list-style: none; }
+#you .dk-row li { display: flex; flex-direction: column; min-width: 0; transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
+#you .dk-row li.is-going { opacity: 0; transform: scale(.97); }
+#you .dk-row .gl-poster { display: block; width: 100%; }
+#you .dk-row b { display: block; margin-top: 10px; font-size: calc(15rem / 17); font-weight: 600; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#you .dk-row small { display: block; margin: 2px 0 10px; font-size: calc(13rem / 17); line-height: 1.45; font-variant-numeric: tabular-nums; color: var(--soft); }
+#you .setg-pg .dk-row .dk-keep { width: 100%; margin-top: auto; }
+#you .gl-title .dk-all { margin: -6px -8px; font-family: var(--font-text); letter-spacing: 0; }
+#you .dk-last { margin: 14px 0 0; }
+#you .dk-in { margin: 0 -8px; font-size: calc(13rem / 17); }
+#you .dk-last .dk-in { color: var(--soft); }
+
+/* ---- each disk ---- */
+#you .dk-disks { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 0 0 14px; align-items: start; }
+#you .dk-disk { position: relative; min-width: 0; padding: 18px 22px 20px; border-radius: 22px; background: var(--glass); box-shadow: var(--lift); }
+#you .dk-disk::after { content: ""; position: absolute; inset: 0; padding: 1px; border-radius: inherit; background: linear-gradient(170deg, var(--lit), var(--rim) 38%, var(--rim) 72%, rgb(255 255 255 / .15)); -webkit-mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); pointer-events: none; }
+#you .dk-disk__l { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; font-size: calc(15rem / 17); }
+#you .dk-disk__l b { font-weight: 600; }
+#you .dk-av { font-size: calc(14rem / 17); color: var(--t2); font-variant-numeric: tabular-nums; }
+#you .dk-disk.is-lost .dk-av, #you .dk-disk.is-lost .dk-was { color: var(--amber-text); }
+#you .dk-page .dk-bar { display: flex; height: 10px; margin-top: 12px; border-radius: 6px; overflow: hidden; background: rgb(255 255 255 / .09); }
+#you .dk-page .dk-bar > i:not(.space-hatch) { background: var(--c); }
+#you .dk-was { margin: 12px 0 0; font-size: calc(13rem / 17); line-height: 1.4; color: var(--soft); }
+
+/* ---- what is wrong, only when it is ---- */
+#you .dk-lines { margin: 0 0 14px; }
+#you .dk-wait { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0; padding: 4px 22px; font-size: calc(14rem / 17); line-height: 1.45; }
+#you .dk-wait.is-quiet { color: var(--soft); }
+#you .dk-wait > span { min-width: 0; overflow-wrap: anywhere; }
+#you .dk-wait .dk-in { margin: 0; font-size: calc(14rem / 17); }
+#you .dk-wait .dk-title { color: inherit; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgb(255 255 255 / .35); border-radius: 4px; }
+
+/* ---- the settings ---- */
+#you .dk-num { display: flex; align-items: center; gap: 14px; }
+#you .dk-num .gl-btn[hidden] { display: none; }
+#you [data-dk="keep"] { margin: 0; }
+#you [data-dk="would"]:empty, #you [data-dk="enough"]:empty { display: none; }
+#you .setg-pg .gl-group > .dk-if > .setg-row, #you .setg-pg .gl-group > .dk-if > .dk-if > .setg-row, #you .setg-pg .gl-group > .dk-if + .dk-permission { border-top: 1px solid var(--line); }
+#you .setg-pg .gl-fold .gl-group > .dk-if[hidden] + .dk-permission { border-top: 0; }
+#you .setg-pg .dk-permission .gl-row { border: 0; }
+#you .dk-how { padding: 0 0 12px; font-size: calc(13rem / 17); line-height: 1.45; color: var(--soft); }
+#you .dk-how[hidden] { display: none; }
+#you .dk-how p { margin: 0 0 8px; }
+#you .dk-how code { display: block; margin-bottom: 4px; padding: 10px 12px; border-radius: 10px; background: rgb(0 0 0 / .25); color: var(--t1); overflow-wrap: anywhere; user-select: all; }
+
+@media (hover: hover) {
+  #you .dk-key__i:hover { background: rgb(255 255 255 / .09); }
+  #you .dk-page a.space-seg:hover::before { filter: brightness(1.15); }
+  #you .dk-last .dk-in:hover { color: var(--t1); }
+}
+
+@media (max-width: 699.98px) {
+  #you .dk-fig { margin-bottom: 16px; font-size: calc(16rem / 17); }
+  #you .dk-fig b { margin-right: 5px; font-size: calc(56rem / 17); }
+  #you .dk-page a.space-seg::after { content: ""; position: absolute; inset: -11px 0; }
+  #you .dk-key { justify-content: space-between; gap: 0; margin: 12px -8px 0; }
+  #you .dk-key__i { padding-right: 8px; min-height: 44px; }
+  #you .dk-row { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 126px; gap: 12px; margin: 0 calc(0px - var(--side)); padding: 0 var(--side) 6px; overflow: auto hidden; scroll-snap-type: x proximity; scroll-padding: 0 var(--side); scrollbar-width: none; }
+  #you .dk-row > li { scroll-snap-align: start; }
+  #you .dk-row::-webkit-scrollbar { display: none; }
+  #you .dk-disks { grid-template-columns: minmax(0, 1fr); gap: 12px; padding-bottom: 12px; }
+  #you .dk-disk { padding: 16px 18px 18px; }
+  #you .dk-wait { padding: 4px 18px; }
+  #you .dk-last .dk-in { min-height: 44px; display: inline-flex; align-items: center; }
+}
+@media (max-width: 374.98px) {
+  #you .dk-fig b { font-size: calc(50rem / 17); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #you .dk-row li, #you .dk-page .space-seg, #you .dk-page .space-seg::before, #you .dk-page .space-seg__room { transition: none; }
+}
+@media (forced-colors: active) {
+  #you .dk-page .space-seg::before, #you .dk-page :is(.space-hatch, .space-dot, .dk-bar > i) { forced-color-adjust: none; }
+  #you .dk-page :is(.space-bar__track, .dk-bar) { outline: 1px solid CanvasText; }
+}

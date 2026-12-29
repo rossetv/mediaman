@@ -114,9 +114,9 @@ _ENROL_SECONDS = 3600
 
 # Audit-log usernames are stored verbatim in the ``actor`` column for
 # operator-friendly grep, but the ``detail`` blob is rendered into the
-# history page UI.  Cap attacker-controlled usernames in the audit detail
+# Activity page.  Cap attacker-controlled usernames in the audit detail
 # at this many chars to bound the log-row size and prevent a megabyte-
-# username from polluting the history page.
+# username from polluting the Activity page.
 _AUDIT_USERNAME_LIMIT = _MAX_USERNAME_LEN
 
 #: Why the history says a sign-in failed: the password was read and was wrong, or the name's

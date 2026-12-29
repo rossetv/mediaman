@@ -219,7 +219,14 @@ def _security_summary(event: str, body: dict[str, object] | None, actor: str | N
         return str(name)
     if event == "plex.unlinked" and body.get("user") and body["user"] != actor:
         return str(body["user"])
-    if event in ("user.email_updated", "user.password_reset", "user.sign_in_reset") and name:
+    named = (
+        "user.email_updated",
+        "user.password_reset",
+        "user.sign_in_reset",
+        "user.signed_out",
+        "user.asking",
+    )
+    if event in named and name:
         return str(name)
     if event == "user.role_changed" and name:
         return f"{name} is now {body.get('role')}"
@@ -712,6 +719,8 @@ _OWN_KEYS = (
     "created_at",
     "is_security",
 )
+# Their words name what was played or asked for, which the person picked themselves.
+_OWN_TITLED = ("sec:tv.app.play", "sec:tv.app.request", "sec:mcp.play")
 
 
 def own_item(item: dict[str, object], username: str) -> dict[str, object]:
@@ -726,7 +735,9 @@ def own_item(item: dict[str, object], username: str) -> dict[str, object]:
     for field in stored:
         if field["key"] == "title":
             fields.append(_field("title", "Title", str(title) if title != "Unknown" else ""))
-        elif field["key"] in _OWN_FIELDS:
+        elif field["key"] in _OWN_FIELDS or (
+            item["action"] in _OWN_TITLED and (field["key"], field["label"]) == ("detail", "Title")
+        ):
             fields.append(field)
     security = bool(item["is_security"])
     return {k: item[k] for k in _OWN_KEYS} | {

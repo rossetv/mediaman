@@ -178,6 +178,11 @@ class Space:
         found = [n for n in self._notices if n.key and n.key == ours]
         return min(found, key=self._coming, default=None)
 
+    def limit_holds(self, key: TitleKey) -> bool:
+        """Whether a disk's daily eviction limit holds back the room the title *key* waits for."""
+        notice = self._notice_for(key)
+        return notice is not None and notice.kind == "limit"
+
     def may_remove(self, key: TitleKey) -> bool:
         """Whether older titles may be removed to make room for a copy of the title *key*."""
         disk = self._disk_of(key)

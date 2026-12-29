@@ -116,8 +116,8 @@ def test_the_way_to_plex_leads_to_its_row_in_setup_then_in_settings(app, conn):
         )
 
     assert _to(before) == (302, "/setup#plex")
-    assert _to(admin.get("/setup/plex")) == (302, "/settings/overview/plex")
-    assert settings_section_valid("overview", "plex")
+    assert _to(admin.get("/setup/plex")) == (302, "/settings/setup/plex")
+    assert settings_section_valid("setup", "plex")
     assert _to(admin.get("/setup")) == (302, "/")
 
 

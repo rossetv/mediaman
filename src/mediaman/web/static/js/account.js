@@ -196,7 +196,7 @@
     var saved = document.getElementById('account-notify-saved');
     var sub = document.getElementById('account-email-sub');
     var input = document.getElementById('account-email');
-    if (!group || !why || !saved || !input) return { addressChanged: function () {}, shownAgain: function () {} };
+    if (!group || !why || !saved || !input) return { addressChanged: function () {}, shownAgain: function () {}, reread: function () {} };
     var switches = [].slice.call(group.querySelectorAll('[data-notify]'));
     var hasEmail = Boolean(input.defaultValue);
     var timer = 0;
@@ -218,6 +218,12 @@
       group.classList.toggle('is-off', !hasEmail);
       why.textContent = hasEmail ? 'Each one saves as you switch it.' :
         why.hasAttribute('data-no-address') ? 'These go to your email.' : 'Add an email to get these.';
+      // An admin is told where the day of the weekly email is set instead.
+      if (hasEmail && why.hasAttribute('data-admin')) {
+        why.textContent = 'When the weekly email goes out is set in ';
+        why.appendChild(el('a', 'yo-link', 'Email', { href: '/?you=settings/email' }));
+        why.appendChild(document.createTextNode('.'));
+      }
       if (sub && sub.hasAttribute('data-live')) {
         sub.textContent = hasEmail ? 'Where your emails go.' : 'Add the address you want these sent to.';
       }
@@ -276,12 +282,18 @@
       });
     });
 
+    function reread() {
+      var mine = ++asked;
+      MM.api.get(NOTIFY_URL).then(function (data) { answer(mine, data); }, function () { /* The switches stay. */ });
+    }
+
     return {
+      reread: reread,
       // The address was saved: the switches come on for a person who had none, with what the server holds.
       // A web address saved in Settings since lifts what this pane says of there being none.
       shownAgain: function () {
         if (!sub || !why.hasAttribute('data-no-address')) return;
-        window.fetch('/account?pane=1', { credentials: 'same-origin' }).then(function (res) {
+        window.fetch('/pane/profile', { credentials: 'same-origin' }).then(function (res) {
           return res.ok && !res.redirected ? res.text() : '';
         }).then(function (html) {
           var now = new DOMParser().parseFromString(html, 'text/html');
@@ -313,7 +325,7 @@
     var input = document.getElementById('account-email');
     var submit = document.getElementById('account-submit-email');
     var result = document.getElementById('account-email-result');
-    if (!form || !input || !submit || !result) return { changed: function () { return false; }, undo: function () {} };
+    if (!form || !input || !submit || !result) return { changed: function () { return false; }, undo: function () {}, reread: function () {} };
     var head = document.getElementById('account-head-email');
     var saved = input.defaultValue;
     var wait = document.getElementById('account-email-pending');
@@ -456,10 +468,30 @@
       });
     });
 
+    // The address and the one waiting for its link as they stand now; what is typed stays.
+    function reread() {
+      window.fetch('/pane/profile', { credentials: 'same-origin' }).then(function (res) {
+        return res.ok && !res.redirected ? res.text() : '';
+      }).then(function (html) {
+        if (!html || isBusy(submit) || (resend && cancel && waitBusy())) return;
+        var now = new DOMParser().parseFromString(html, 'text/html');
+        var field = now.getElementById('account-email');
+        var pending = now.getElementById('account-email-pending');
+        if (!field || !pending) return;
+        var typed = changed();
+        saved = field.getAttribute('value') || '';
+        if (!typed) input.value = saved;
+        waiting(pending.hidden ? '' : now.getElementById('account-email-pending-to').textContent);
+        follow();
+        shown(saved);
+      }).catch(function () { /* Stays as it is. */ });
+    }
+
     // A reload may keep what was typed.
     follow();
     return {
       changed: changed,
+      reread: reread,
       undo: function () {
         if (isBusy(submit)) return;
         input.value = saved;
@@ -500,19 +532,19 @@
 
     function connectRow() { return list.querySelector('[data-claude-row]'); }
 
-    // What the Connect row and the note say depends on whether anything is connected.
+    // What the Connect row says depends on whether anything is connected.
     function count() {
       var some = !!list.querySelector('.yo-apps__row');
       var name = list.querySelector('[data-claude-name]');
       if (name) name.textContent = some ? 'Connect another Claude' : 'Connect Claude';
-      var why = section.querySelector('.yo-apps__note');
-      if (why) why.hidden = !some;
     }
 
     function fill(c) {
       var row = el('div', 'yo-row yo-apps__row');
+      row.appendChild(el('span', 'yo-row__ico', MM.dom.icon('i-globe')));
       row.appendChild(el('span', 'yo-row__label', [c.display_name, el('span', 'yo-row__sub', note(c))]));
-      var button = el('button', 'btn btn--sm btn--danger', 'Revoke');
+      var button = el('button', 'btn btn--ghost btn--sm', 'Revoke');
+      button.setAttribute('data-changes', '');
       button.type = 'button';
       button.setAttribute('aria-label', 'Revoke: ' + c.display_name);
       button.addEventListener('click', function () { revoke(c, row, button); });
@@ -522,6 +554,15 @@
 
     function revoke(c, row, button) {
       if (isBusy(button)) return;
+      UIFeedback.confirm({
+        title: 'Revoke ' + c.display_name + '?',
+        body: 'It is cut off at once. To get it back, connect it again.',
+        confirmLabel: 'Revoke',
+        confirmVariant: 'danger',
+      }).then(function (yes) { if (yes && !isBusy(button)) cutOff(c, row, button); });
+    }
+
+    function cutOff(c, row, button) {
       setBusy(button, 'Revoking…', true);
       confirmed('disconnect ' + c.display_name, function () {
         return MM.api.delete('/api/account/connections/' + encodeURIComponent(c.public_id));
@@ -579,6 +620,16 @@
 
     function nameOf(s) { return s.device_label || 'Signed in ' + MM.dom.dayTime(s.created_at); }
 
+    function usedOn(iso) {
+      var at = new Date(iso);
+      var now = new Date(Date.now());
+      if (at.toDateString() === now.toDateString()) return 'today';
+      var parts = { day: 'numeric', month: 'long' };
+      if (at.getFullYear() !== now.getFullYear()) parts.year = 'numeric';
+      // The day and month stay on one line.
+      return at.toLocaleDateString('en-GB', parts).replace(' ', '\u00a0');
+    }
+
     function fill(row, s) {
       row.className = s.current ? 'dev here' : 'dev';
       row.textContent = '';
@@ -586,28 +637,18 @@
       icon.appendChild(MM.dom.icon(deviceIcon(s.device_label || '')));
       row.appendChild(icon);
       var text = el('div', 'me-txt');
-      var name = el('div', 'me-lbl', nameOf(s));
-      if (s.current) {
-        name.appendChild(document.createTextNode(' '));
-        name.appendChild(el('span', 'dev-here', 'This device'));
-      }
-      text.appendChild(name);
-      // A line of its own, so it sits the same in every row, however long the name.
-      if (s.remembered) text.appendChild(el('div', 'dev-tags')).appendChild(el('span', 'dev-here dev-kept', 'Kept signed in'));
-      var dates = el('div', 'me-sub');
-      // One line each, so every row stacks them, with a Sign out button beside it or none.
-      function date(words, iso) {
-        var line = dates.appendChild(el('div', '', words + ' '));
-        line.appendChild(el('span', 'dev-date', MM.dom.dayTime(iso)));
-      }
-      date('Last active', s.last_used_at || s.created_at);
-      if (s.device_label) date('Signed in', s.created_at);
-      text.appendChild(dates);
+      text.appendChild(el('div', 'me-lbl', nameOf(s)));
+      text.appendChild(el('div', 'me-sub', s.current ? 'This device' : 'Used ' + usedOn(s.last_used_at || s.created_at)));
       row.appendChild(text);
+      var since = [];
+      if (s.device_label) since.push('Signed in ' + MM.dom.dayTime(s.created_at) + '.');
+      if (s.remembered) since.push('Kept signed in.');
+      row.title = since.join(' ');
       if (s.current || !s.public_id) return;
       var button = el('button', 'btn btn--ghost btn--sm', 'Sign out');
       button.type = 'button';
       button.setAttribute('aria-label', 'Sign out: ' + nameOf(s));
+      button.setAttribute('data-changes', '');
       button.addEventListener('click', function () { signOut(s, row, button); });
       row.appendChild(button);
     }
@@ -732,7 +773,6 @@
      there are (null where they did not load). */
   function initTvs(told) {
     var mine = document.getElementById('account-tvs');
-    var others = document.getElementById('account-tvs-all');
     if (!mine) return { load: function () {}, count: function () { return null; } };
     var known = false;
     var asked = 0;
@@ -749,22 +789,21 @@
 
     // One's own TV that others are paired with too goes on for them: one only leaves it.
     function leaves(tv) {
-      return !(others && others.contains(tv.row)) && othersOn(tv).length > 0;
+      return othersOn(tv).length > 0;
     }
 
     function stateOf(tv) {
       var seen = tv.on ? 'On now' : tv.last_seen_at ? 'Last seen ' + MM.dom.lately(tv.last_seen_at) : 'Not seen yet';
-      var theirs = others && others.contains(tv.row);
       var withThem = othersOn(tv);
-      if (theirs && withThem.length) return seen + '. Paired with ' + namesOf(withThem) + '.';
       if (withThem.length) return seen + '. Shared with ' + namesOf(withThem) + '.';
-      return seen + '. Paired' + (theirs ? ' by ' + tv.owner : '') + ' ' + MM.dom.day(tv.paired_at) + '.';
+      return seen + '. Paired ' + MM.dom.day(tv.paired_at) + '.';
     }
 
     function action(words, kind, tv, run) {
       var button = el('button', 'btn btn--' + kind + ' btn--sm', words);
       button.type = 'button';
       button.setAttribute('aria-label', words + ': ' + tv.name);
+      button.setAttribute('data-changes', '');
       button.addEventListener('click', function () { if (!isBusy(button)) run(button); });
       return button;
     }
@@ -782,7 +821,7 @@
       var acts = el('div', 'dev-acts');
       var rename = action('Rename', 'ghost', tv, function () { edit(tv); });
       acts.appendChild(rename);
-      acts.appendChild(action(leaves(tv) ? 'Leave' : 'Unpair', 'danger', tv, function (button) { unpair(tv, button); }));
+      acts.appendChild(action(leaves(tv) ? 'Leave' : 'Unpair', 'ghost', tv, function (button) { unpair(tv, button); }));
       row.appendChild(acts);
       return rename;
     }
@@ -799,6 +838,7 @@
       input.autocomplete = 'off';
       var save = el('button', 'btn btn--primary btn--sm', 'Save');
       save.type = 'submit';
+      save.setAttribute('data-changes', '');
       var cancel = el('button', 'btn btn--ghost btn--sm', 'Cancel');
       cancel.type = 'button';
       [input, cancel, save].forEach(function (node) { form.appendChild(node); });
@@ -845,28 +885,21 @@
       gone[tv.id] = true;
       if (!tv.row.parentNode) return;
       var list = tv.row.parentNode;
-      var section = list === mine.querySelector('.dev-list') ? mine : others;
       tv.row.inert = true;
       MM.settings.rows.leave(tv.row, {
         focusSelector: '.btn', fallback: list,
         done: function () {
           told();
           if (list.children.length) return;
-          var held = MM.dom.focusStillIn(section);
-          section.hidden = true;
+          var held = MM.dom.focusStillIn(mine);
+          mine.hidden = true;
           if (held) document.getElementById('account-sessions').focus({ preventScroll: true });
         },
       });
     }
 
     function unpair(tv, button) {
-      var theirs = others && others.contains(tv.row);
-      var sure = UIFeedback.confirm(theirs ? {
-        title: 'Unpair ' + tv.name + '?',
-        body: (othersOn(tv).length ? namesOf(othersOn(tv)) : tv.owner) + ' won’t be able to play on it until it is paired again.',
-        confirmLabel: 'Unpair',
-        confirmVariant: 'danger',
-      } : leaves(tv) ? {
+      var sure = UIFeedback.confirm(leaves(tv) ? {
         title: 'Leave ' + tv.name + '?',
         body: namesOf(othersOn(tv)) + ' can still play on it. To use it again, pair it with a new code.',
         confirmLabel: 'Leave',
@@ -902,8 +935,8 @@
       });
     }
 
-    function draw(section, tvs) {
-      var list = section.querySelector('.dev-list');
+    function draw(tvs) {
+      var list = mine.querySelector('.dev-list');
       // A name being typed, or a press on its way, is left alone.
       if (list.querySelector('form') || list.querySelector('[aria-disabled="true"]')) return;
       var held = document.activeElement && list.contains(document.activeElement);
@@ -912,18 +945,15 @@
         tv.row = list.appendChild(el('li', 'dev dev--tv'));
         fill(tv);
       });
-      section.hidden = !tvs.length;
+      mine.hidden = !tvs.length;
       if (held) (tvs.length ? list : document.getElementById('account-sessions')).focus({ preventScroll: true });
     }
 
-    function ask(coming, section, take) {
+    function ask(coming) {
       var turn = asked;
-      return coming.then(function (data) {
+      coming.then(function (data) {
         if (turn !== asked) return;
-        draw(section, data.tvs.filter(function (tv) {
-          return !gone[tv.id] && (!take || take(tv));
-        }));
-        if (section !== mine) return;
+        draw(data.tvs.filter(function (tv) { return !gone[tv.id]; }));
         known = true;
         told();
       }, function () { /* A list that was not shown stays so. */ });
@@ -932,8 +962,7 @@
     // *first*: as the page loads, when the TV bar has just asked for the person's own.
     function load(first) {
       asked += 1;
-      ask((first && MM.tvRemote && MM.tvRemote.listed()) || MM.api.get('/api/tvs'), mine);
-      if (others) ask(MM.api.get('/api/tvs/all'), others, function (tv) { return tv.kind === 'page' && tv.owner && (tv.people || [tv.owner]).indexOf(me) < 0; });
+      ask((first && MM.tvRemote && MM.tvRemote.listed()) || MM.api.get('/api/tvs'));
     }
 
     var me = mine.getAttribute('data-me');
@@ -948,7 +977,7 @@
     var section = document.getElementById('account-ai');
     var toggle = document.getElementById('account-history');
     var clear = document.getElementById('account-clear-searches');
-    if (!section || !toggle || !clear) return;
+    if (!section || !toggle || !clear) return function () {};
     var more = document.getElementById('account-history-more');
     if (more) MM.dom.fold(more, document.getElementById('account-history-more-toggle'));
     var HISTORY = '/api/search/assist/history';
@@ -974,11 +1003,14 @@
       done(on ? 'The AI uses your history.' : 'The AI no longer uses your history.');
     }
 
-    MM.api.get(HISTORY).then(function (data) {
-      take(Boolean(data.enabled));
-      if (tonight) drawTonight(data.tonight !== false);
-      section.hidden = !data.available;
-    }, function () { /* Stays hidden. */ });
+    function read() {
+      MM.api.get(HISTORY).then(function (data) {
+        if (!isBusy(toggle)) take(Boolean(data.enabled));
+        if (tonight && !isBusy(tonight)) drawTonight(data.tonight !== false);
+        section.hidden = !data.available;
+      }, function () { /* Stays as it is. */ });
+    }
+    read();
 
     toggle.addEventListener('click', function () {
       if (isBusy(toggle)) return;
@@ -1058,6 +1090,7 @@
         }).then(function () { setBusy(clear, ''); });
       });
     });
+    return read;
   }
 
   // How many sign-ins and TVs there are, on the hub's row of them.
@@ -1084,55 +1117,6 @@
     });
   }
 
-  /* The hub's tile of Settings, an admin's: how the services stood when Settings last checked them. The
-     hub never checks a service itself: the checks share one rate limit with Settings.
-     It is said again as the hub shows; the newest answer wins. */
-
-  function initTiles() {
-    var settings = document.getElementById('account-tile-settings');
-    if (!settings) return function () {};
-    var neutral = settings.textContent;
-    var asked = 0;
-
-    // From the pills Settings' own checks left in the page. A check refused for the rate limit, or not yet
-    // answered, says nothing either way; with any such, or Settings not yet loaded, the tile keeps its line.
-    // Nor is all connected while *missing*, what setup says downloading lacks, holds anything.
-    function saySettings(missing) {
-      var tones = {};
-      Array.prototype.forEach.call(document.querySelectorAll('[data-conn]'), function (pill) {
-        var tone = ['ok', 'err', 'off'].filter(function (t) { return pill.classList.contains(t); })[0] || 'unknown';
-        // A service that answered and turned the key away is not one that does not answer.
-        if (tone === 'err' && pill.classList.contains('is-refused')) tone = 'refused';
-        tones[pill.getAttribute('data-conn')] = tone;
-      });
-      var known = Object.keys(tones).map(function (k) { return tones[k]; });
-      var down = known.filter(function (t) { return t === 'err'; }).length;
-      var refused = known.filter(function (t) { return t === 'refused'; }).length;
-      var bad = down + refused;
-      var keys = refused + (refused === 1 ? ' key refused' : ' keys refused');
-      var text = down && refused ? down + ' not answering, ' + keys
-        : refused ? keys
-        : down ? (down === 1 ? '1 service is not answering' : down + ' services are not answering')
-        : !known.length || known.indexOf('unknown') !== -1 ? neutral
-        : known.indexOf('ok') === -1 ? 'No services are set up yet'
-        : !missing ? neutral
-        : missing.length ? 'Downloads aren’t set up yet'
-        : 'Everything is connected';
-      settings.textContent = text;
-      settings.classList.toggle('is-bad', !!bad);
-    }
-
-    return function () {
-      var me = ++asked;
-      MM.api.get('/api/setup/state').then(function (state) {
-        if (me === asked) saySettings((state.progress && state.progress.missing) || []);
-      }, function () {
-        // Setup unknown: a service that fails is still said, and nothing is said to be connected.
-        if (me === asked) saySettings(null);
-      });
-    };
-  }
-
   function start() {
     var root = document.querySelector('[data-you-group="profile"]');
     if (!root || !MM.dom.mount(root, 'account')) return;
@@ -1154,8 +1138,7 @@
     });
     var notify = initNotify(document.getElementById('account-row-email'));
     var email = initEmail(notify);
-    var tiles = initTiles();
-    initAi();
+    var ai = initAi();
     initLogout();
 
     // The first view shown comes with the lists just read above.
@@ -1164,9 +1147,18 @@
       if (!e.detail || e.detail.group !== 'profile') return;
       var justRead = fresh;
       fresh = false;
+      // Mediaman answers again: what was read is read anew, and what is typed stays.
+      if (e.detail.again) {
+        apps.load();
+        sessions.load();
+        tvs.load();
+        notify.reread();
+        email.reread();
+        ai();
+        return;
+      }
       if (!justRead) notify.shownAgain();
       if (e.detail.view === 'profile') {
-        tiles();
         if (!justRead) apps.load();
       } else if (e.detail.view === 'profile/password') password.opened();
       else if (e.detail.view === 'profile/devices' && !justRead) {

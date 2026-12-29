@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from tests.unit.web._css import rules
 
-SHEET = "_dl_panel.css"
+SHEET = "_panel_downloads.css"
 
 
 def _dropped(selectors: list[str]) -> bool:

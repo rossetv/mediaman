@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from functools import partial
 from time import monotonic
+from unittest.mock import MagicMock, patch
 
 import anthropic
 import httpx2
@@ -12,12 +13,15 @@ import pytest
 
 from mediaman.app import create_app
 from mediaman.domain.ai import claude
+from mediaman.domain.ai import client as openai_client
 from mediaman.domain.ai.models import ANTHROPIC, OPENAI
 from mediaman.domain.ai.usage import Usage, log_usage
 from mediaman.platform.db import set_connection
 from mediaman.platform.rate_limit.instances import SETTINGS_TEST_LIMITER, SETTINGS_WRITE_LIMITER
+from mediaman.web.routes.panes.ai import router as ai_pane
 from mediaman.web.routes.settings import router, testers
 from tests.helpers.factories import insert_settings
+from tests.unit.web.test_panel_ai_js import _run as _run_ai_page
 
 KEY = "sk-ant-fake-key-1234"
 
@@ -31,7 +35,7 @@ def _clean(monkeypatch):
 
 @pytest.fixture
 def client(app_factory, authed_client, conn, templates_stub):
-    app = app_factory(router, conn=conn, state_extras={"templates": templates_stub})
+    app = app_factory(router, ai_pane, conn=conn, state_extras={"templates": templates_stub})
     return authed_client(app, conn, with_reauth=True)
 
 
@@ -173,27 +177,25 @@ def test_a_refused_anthropic_key_is_not_hidden_by_a_pass_kept_from_before(
     assert anthropic_answers[1] == ["/v1/models"]
 
 
-def test_the_settings_page_is_given_each_providers_refusal_the_choice_and_this_months_use(
-    client, conn, monkeypatch
-):
+def test_the_ai_page_is_given_each_providers_refusal_and_this_months_use(client, conn, monkeypatch):
     insert_settings(conn, ai_provider="anthropic", anthropic_api_key=KEY)
     monkeypatch.setattr(claude, "_refused_key", claude._digest(KEY))
     monkeypatch.setattr(claude, "_refused_at", monotonic())
     log_usage("picks", "anthropic", "claude-opus-5-5", 1.0, Usage(input=1_000_000), conn)
 
-    page = client.get("/settings?pane=1").json()
-    assert page["settings"]["ai_provider"] == "anthropic"
-    assert page["ai_key_refused"] == {"openai": False, "anthropic": True}
-    assert page["ai_key_state"] == "refused"
-    assert page["ai_provider_name"] == "Claude"
-    assert page["ai_usage"]["anthropic"]["calls"] == 1
-    assert page["ai_usage"]["anthropic"]["cost_usd"] == pytest.approx(4.0)
+    assert client.get("/api/settings").json()["ai_provider"] == "anthropic"
+    page = client.get("/api/panel/ai").json()
+    assert page["refused"] == {"openai": False, "anthropic": True}
+    assert page["usage"]["anthropic"]["calls"] == 1
+    assert page["usage"]["anthropic"]["cost_usd"] == pytest.approx(4.0)
     # The admin signed in, so is active, but has played nothing: picks are made for no one yet.
-    assert (page["ai_people"], page["ai_active_people"], page["ai_picks_people"]) == (1, 1, 0)
+    assert (page["people"], page["active_people"], page["picks_people"]) == (1, 1, 0)
 
 
-def test_with_nothing_chosen_the_settings_page_says_openai(client):
-    assert client.get("/settings?pane=1").json()["settings"]["ai_provider"] == "openai"
+def test_with_nothing_chosen_the_ai_page_says_openai():
+    out = _run_ai_page("drawn", stored={"openai_api_key": "x"})
+
+    assert out["prov"] == "OpenAI"
 
 
 def test_every_template_can_list_the_models_of_each_provider(conn):
@@ -209,3 +211,27 @@ def test_every_template_can_list_the_models_of_each_provider(conn):
         "claude-sonnet-5-5",
         str(len(ANTHROPIC)),
     ]
+
+
+def test_a_passing_openai_test_forgets_the_refusal_of_that_key(client, conn, monkeypatch) -> None:
+    insert_settings(conn, openai_api_key="sk-validkey1234")
+    monkeypatch.setattr(openai_client, "_refused_key", openai_client._digest("sk-validkey1234"))
+    monkeypatch.setattr(openai_client, "_refused_at", monotonic())
+    answer = MagicMock(status_code=200, headers={}, _content=b"{}", _content_consumed=True)
+    with patch("mediaman.platform.http.client._core._dispatch", return_value=answer):
+        assert client.post("/api/settings/test/openai").json()["ok"] is True
+    assert openai_client.key_refused(conn) is False
+
+
+def test_a_refused_openai_key_is_not_hidden_by_a_pass_kept_from_before(
+    client, conn, monkeypatch
+) -> None:
+    insert_settings(conn, openai_api_key="sk-validkey1234")
+    answer = MagicMock(status_code=200, headers={}, _content=b"{}", _content_consumed=True)
+    with patch("mediaman.platform.http.client._core._dispatch", return_value=answer):
+        assert client.post("/api/settings/test/openai").json()["ok"] is True
+    monkeypatch.setattr(openai_client, "_refused_key", openai_client._digest("sk-validkey1234"))
+    monkeypatch.setattr(openai_client, "_refused_at", monotonic())
+    with patch("mediaman.platform.http.client._core._dispatch", return_value=answer) as sent:
+        assert client.post("/api/settings/test/openai?auto=1").json()["ok"] is True
+    assert sent.call_count == 1

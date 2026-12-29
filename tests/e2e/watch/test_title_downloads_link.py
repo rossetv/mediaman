@@ -12,6 +12,8 @@ from tests.e2e.watch.app import WatchApp
 
 pytestmark = pytest.mark.e2e
 
+_DOWNLOADS = "#you.is-open .you-view.is-on[data-view='downloads']"
+
 
 def _open_windward(page: Any) -> None:
     """Press Windward's card, far down the home grid, as a person reaches it: scrolled until the
@@ -50,28 +52,30 @@ def test_following_a_downloading_title_to_downloads_shuts_the_card_and_leaves_th
         capture.settle(page)
         _open_windward(page)
         page.click("#ttl [data-dl-open]")
-        page.wait_for_selector(".dlp.is-open")
+        page.wait_for_selector(_DOWNLOADS)
         page.wait_for_function("() => document.getElementById('ttl').hidden")
         capture.settle(page)
 
         seen = page.evaluate(
             """() => {
-              const panel = document.querySelector('.dlp .you__panel');
+              const panel = document.querySelector('#you .you__panel');
               const r = panel.getBoundingClientRect();
               const hit = document.elementFromPoint(r.left + r.width / 2, r.top + 40);
               return { front: !!hit && panel.contains(hit),
-                focus: !!document.activeElement.closest('.dlp'),
-                url: location.search + location.hash, scroll: document.body.style.overflow };
+                focus: !!document.activeElement.closest('#you'),
+                url: location.search + location.hash };
             }"""
         )
         assert seen["front"], seen
         assert seen["focus"], seen
         assert "title" not in seen["url"], seen
-        assert seen["scroll"] != "hidden" or viewport == "390", seen
 
+        # Up to the tiles, then out; the page behind scrolls again.
         page.keyboard.press("Escape")
-        page.wait_for_function("() => !document.querySelector('.dlp.is-open')")
-        assert page.evaluate("() => getComputedStyle(document.body).overflow") != "hidden"
+        page.wait_for_selector("#you .you-view.is-on[data-view='settings']")
+        page.keyboard.press("Escape")
+        page.wait_for_function("() => !document.querySelector('#you.is-open')")
+        assert page.evaluate("() => !document.documentElement.classList.contains('page-held')")
         assert page.evaluate("() => document.getElementById('ttl').hidden")
     finally:
         context.close()
@@ -106,12 +110,12 @@ def test_opening_another_title_while_the_card_shuts_does_not_open_downloads_behi
         page.wait_for_timeout(1200)
         capture.settle(page)
         assert not page.evaluate("() => document.getElementById('ttl').hidden")
-        assert not page.evaluate("() => !!document.querySelector('.dlp.is-open')")
+        assert not page.evaluate("() => !!document.querySelector('#you.is-open')")
 
         page.keyboard.press("Escape")
         page.wait_for_function("() => document.getElementById('ttl').hidden")
         page.wait_for_timeout(600)
-        assert not page.evaluate("() => !!document.querySelector('.dlp.is-open')")
+        assert not page.evaluate("() => !!document.querySelector('#you.is-open')")
     finally:
         context.close()
 
@@ -138,8 +142,8 @@ def test_a_slow_step_back_through_the_history_still_opens_downloads_once_the_car
         )
         page.click("#ttl [data-dl-open]")
         page.wait_for_function("() => document.getElementById('ttl').hidden")
-        page.wait_for_selector(".dlp.is-open")
-        assert page.evaluate("() => !!document.activeElement.closest('.dlp')")
+        page.wait_for_selector(_DOWNLOADS)
+        assert page.evaluate("() => !!document.activeElement.closest('#you')")
     finally:
         context.close()
 
@@ -160,8 +164,8 @@ def test_a_step_back_the_browser_never_makes_still_opens_downloads_once_the_card
         page.evaluate("() => { history.go = () => {}; }")
         page.click("#ttl [data-dl-open]")
         page.wait_for_function("() => document.getElementById('ttl').hidden", timeout=5000)
-        page.wait_for_selector(".dlp.is-open")
-        assert page.evaluate("() => !!document.activeElement.closest('.dlp')")
+        page.wait_for_selector(_DOWNLOADS)
+        assert page.evaluate("() => !!document.activeElement.closest('#you')")
     finally:
         context.close()
 

@@ -34,7 +34,7 @@ from mediaman.domain.engine.api import (
     TitleStatus,
 )
 from mediaman.domain.library.catalog import whole_status
-from mediaman.shared.format import format_bytes
+from mediaman.shared.format import format_bytes, whole_minutes
 
 #: What every id of a card the engine gives begins with.
 ID_PREFIX = "engine:"
@@ -111,7 +111,7 @@ def _download_card(q: QueueItem) -> DownloadItem:
             for e, title in zip(q.episodes, titles, strict=False)
         ]
     seconds = q.seconds_left
-    minutes = None if seconds is None else seconds // 60
+    minutes = None if seconds is None else whole_minutes(seconds)
     item = build_item(
         dl_id=ID_PREFIX + q.ref,
         title=q.title,

@@ -11,6 +11,7 @@ import requests
 from plexapi.exceptions import Unauthorized
 
 from mediaman.domain.library.scanner import runner
+from mediaman.domain.setup import plex_server
 from mediaman.platform.db import init_db
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.http.url_safety import SSRFRefused
@@ -332,3 +333,21 @@ def test_a_scan_goes_by_the_folders_plex_keeps_its_libraries_in_now(conn):
         runner.run_library_sync(conn, "k" * 64)
 
     assert seen == [{"1": ["/new/films"], "2": ["/data/tv"]}] * 2
+
+
+@pytest.mark.parametrize(("left", "noted"), [({}, True), ({"1": "why"}, False)])
+def test_a_sync_notes_that_plex_answered_only_once_it_read_a_library(conn, left, noted):
+    _seed_plex_settings(conn, ["1"])
+    engine = _make_engine_mock()
+    engine.left_out = left
+    engine.sync_library.return_value = {"synced": 0, "errors": 0, "removed": 0}
+    plex = _make_plex_mock([{"id": "1", "type": "movie", "title": "Films"}])
+    with (
+        patch("mediaman.domain.library.metadata.plex.PlexClient", return_value=plex),
+        patch("mediaman.domain.library.scanner.engine.ScanEngine", return_value=engine),
+        patch.object(runner, "_not_the_known_server", return_value=None),
+        patch("mediaman.domain.downloads.notifications.check_download_notifications"),
+    ):
+        runner.run_library_sync(conn, "k" * 64)
+
+    assert (plex_server.last_answered(conn) is not None) is noted

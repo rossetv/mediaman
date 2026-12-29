@@ -1,0 +1,62 @@
+{# The panel's first page. Disk and downloads are drawn by panel/tiles.js from the top bar's feeds;
+   each data-part is drawn anew from a fresh answer when the tiles are shown again. #}
+{% import "_components.html" as c %}
+{% macro top(title) %}<span class="bd-tile__top"><b>{{ title }}</b><span class="st-mark" data-mark hidden></span>{{ c.icon("i-chevron-right") }}</span>{% endmacro %}
+{% macro first(title, words) %}<span class="st-first"><b>{{ title }}</b><small>{{ words }}</small></span>{% endmacro %}
+{% macro quiet(pane, place, title, icon, line, bad=false) %}
+<a class="bd-quiet{% if bad %} st-bad{% endif %}" href="/?you={{ place }}" data-tile="{{ pane }}" data-part="{{ pane }}"><span class="bd-ico">{{ c.icon(icon) }}</span><b>{{ title }}</b><span class="bd-line">{{ line }}</span></a>
+{% endmacro %}
+<div data-you-group="tiles" data-styles="/static/css/_panel_tiles.css?v={{ asset_v('css/_panel_tiles.css') }}"
+     data-scripts="{% if is_admin %}/static/js/panel/disks.js?v={{ asset_v('js/panel/disks.js') }} {% endif %}/static/js/panel/tiles.js?v={{ asset_v('js/panel/tiles.js') }}">
+<div class="you-view" data-view="settings" data-title="{{ 'Settings' if is_admin else 'You' }}">
+<div class="stx__body bd{% if not is_admin %} bd--viewer{% endif %}" data-engine="{{ 'on' if s.engine else 'off' }}"{% if is_admin %} data-setup="{{ s.setup_left }}"{% endif %}>
+<section class="stx-sec is-on" aria-label="{{ 'Settings' if is_admin else 'You' }}">
+  <nav class="bd__main" aria-label="Main settings">
+    {% if is_admin %}
+    <a class="bd-tile bd-tile--lead" href="/?you=storage" data-tile="disk">{{ top("Disk space") }}
+      <span class="bd-fig" data-v="disk-fig"></span>
+      <span class="bd-thing"><span data-v="disk-bar"></span><span class="dk-key" data-v="disk-key"></span></span>
+    </a>
+    {% endif %}
+    <a class="bd-tile" href="/?you=downloads" data-tile="downloads">{{ top("Downloads") }}
+      <span class="bd-rows">{% if not s.engine %}<span class="bd-line bd-none">{{ "Downloads are switched off on this server." if is_admin else "Downloads aren’t available right now." }}</span>{% endif %}</span>
+    </a>
+    {% if is_admin %}
+    <a class="bd-tile" href="/?you=settings/libraries" data-tile="libraries">{{ top("Libraries") }}
+      <span class="bd-part" data-part="libraries">
+        {% if s.posters %}
+        <span class="bd-posters">{% for p in s.posters %}<span class="gl-poster" data-v="poster-{{ p.slug }}"><img alt="" src="{{ p.url }}" data-broken-on-error></span>{% endfor %}</span>
+        {% else %}{{ first("Nothing in them yet", "What is in your libraries shows here") }}{% endif %}
+      </span>
+    </a>
+    <a class="bd-tile" href="/?you=settings/users" data-tile="people">{{ top("People") }}
+      <span class="bd-part" data-part="people">
+        {% set alone = s.people|length == 1 %}
+        <span class="bd-faces{% if alone %} is-alone{% endif %}">{% for p in s.people %}<span class="bd-face"><span class="gl-face" data-v="face-{{ p.id }}"><img alt="" src="{{ p.avatar }}"></span><span>{{ p.name }}</span></span>{% endfor %}</span>
+        {% if alone %}{{ first("Just you so far", "Add the people you live with") }}{% endif %}
+      </span>
+    </a>
+    {% endif %}
+    <a class="bd-tile" href="/?you=history" data-tile="activity">{{ top("Activity") }}
+      <span class="bd-part" data-part="activity">
+        {% if s.events %}
+        <span class="bd-rows">{% for e in s.events %}<span class="bd-row"><span class="bd-who{% if e.faces|length > 1 %} bd-who--two{% endif %}">{% for face in e.faces %}<span class="gl-face">{% if face %}<img alt="" src="{{ face }}">{% endif %}</span>{% endfor %}</span><span class="bd-row__t"><b>{{ e.who }}</b><small>{{ e.line }}</small></span></span>{% endfor %}</span>
+        {% else %}{{ first("Nothing yet", "What is watched and asked for shows here" if is_admin else "What you watch and ask for shows here") }}{% endif %}
+      </span>
+    </a>
+  </nav>
+  <nav class="bd__less" aria-label="More settings">
+    {% if is_admin %}
+    {{ quiet("ai", "settings/ai", "AI", "i-sparkles", s.ai.line, s.ai.bad) }}
+    {{ quiet("email", "settings/email", "Email", "i-envelope", s.email.line, s.email.bad) }}
+    {% endif %}
+    {{ quiet("tvs", "tvs", "TVs", "i-tv", s.tvs) }}
+    {% if is_admin %}
+    <a class="bd-quiet{% if s.connections.bad %} st-bad{% endif %}" href="/?you=settings/connections" data-tile="connections" data-part="connections"{% if s.connections.plex_silent %} data-plex-silent{% endif %}><span class="bd-ico">{{ c.icon("i-plug") }}</span><b>Connections</b><span class="bd-line">{{ s.connections.line }}</span></a>
+    {% endif %}
+    <a class="bd-quiet" href="/?you=profile" data-tile="profile" data-part="profile"><span class="bd-ico bd-ico--me">{% if s.profile.avatar %}<img alt="" src="{{ s.profile.avatar }}" data-v="me">{% endif %}</span><b>Profile</b><span class="bd-line">{{ s.profile.name }}, {{ s.profile.role }}</span></a>
+  </nav>
+</section>
+</div>
+</div>
+</div>

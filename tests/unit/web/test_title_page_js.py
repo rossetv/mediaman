@@ -97,7 +97,7 @@ def test_a_viewer_joins_what_somebody_else_asked_for_and_is_then_told_of_the_mai
     assert out["says"].startswith("It was asked for already.")
     assert out["sent"] == 1
     assert "You’ll get an email" in out["then"] and "Couldn’t" not in out["then"]
-    assert out["after"] == "/?dl=1"
+    assert out["after"] == "/?you=downloads"
 
 
 def test_an_admin_has_the_card_of_a_film_as_soon_as_it_is_asked_for() -> None:

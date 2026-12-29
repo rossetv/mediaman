@@ -1,0 +1,14 @@
+<div data-you-group="people" data-styles="/static/css/_panel_people.css?v={{ asset_v('css/_panel_people.css') }}" data-scripts="/static/js/panel/people.js?v={{ asset_v('js/panel/people.js') }} /static/js/panel/person.js?v={{ asset_v('js/panel/person.js') }}">
+<div class="you-view setg-pg" data-view="settings/users" data-title="People">
+<div class="stx__body" data-place="people"><section class="stx-sec is-on" aria-label="People">
+<div class="pp-top"><div class="gl-lead"><h3 data-pp-list="count"></h3><p>Admins look after mediaman. Viewers watch and ask for titles.</p></div><button type="button" class="gl-btn gl-btn--main" data-pp-add data-changes><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>Add a person</button></div>
+<div data-pp-list="failed"></div>
+<div class="gl-group pp-list" data-pp-list="list"></div>
+<h3 class="gl-title">Sign-in</h3>
+<div class="gl-group"><div class="setg-row"><div><div class="setg-row-lbl">Keep me signed in</div><div class="setg-row-sub" data-pp-list="keep-sub"></div></div><div><select class="inp" aria-label="Keep me signed in" data-pp-list="keep" data-changes><option value="anywhere">Any network</option><option value="same_network">Same network only</option><option value="off">Off</option></select></div></div></div>
+</section></div>
+</div>
+<div class="you-view setg-pg" data-view="settings/users/*" data-title="People">
+<div class="stx__body" data-place="people/person"><section class="stx-sec is-on" aria-label="Person"><div data-pp-one></div></section></div>
+</div>
+</div>

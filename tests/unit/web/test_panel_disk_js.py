@@ -1,0 +1,618 @@
+"""The panel's Disk space page: what typing shows, what a switch asks, and what stands where a disk
+needs the person."""
+
+from __future__ import annotations
+
+import json
+from html.parser import HTMLParser
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.helpers.node_batch import run_harness
+
+HARNESS = Path(__file__).parent / "js" / "panel_disk_harness.js"
+TEMPLATE = (Path(__file__).parents[3] / "src/mediaman/web/templates/panes/_p_disk.html").read_text(
+    encoding="utf-8"
+)
+G = 1 << 30
+_VOID = {"input", "br", "img"}
+
+
+class _Specs(HTMLParser):
+    """The pane's markup as the ``[tag, attrs, *children]`` lists the fake page is built from."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.root: list[Any] = []
+        self.stack = [self.root]
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        node: list[Any] = [tag, {k: v or "" for k, v in attrs}]
+        self.stack[-1].append(node)
+        if tag not in _VOID:
+            self.stack.append(node)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag not in _VOID:
+            self.stack.pop()
+
+
+def _markup() -> list[Any]:
+    specs = _Specs()
+    specs.feed("".join(line.strip() for line in TEMPLATE.splitlines()))
+    return specs.root
+
+
+def _disk(key: str, **over: Any) -> dict[str, Any]:
+    disk = {
+        "key": key,
+        "path": key.title(),
+        "folders": [f"/media/{key}"],
+        "readable": True,
+        "state": "ok",
+        "held_by": None,
+        "total_bytes": 4000 * G,
+        "free_bytes": 500 * G,
+        "keep_free_bytes": 100 * G,
+        "reclaimable_bytes": 1000 * G,
+        "evictable_bytes": 1000 * G,
+        "available_bytes": 1400 * G,
+        "stays_bytes": 2500 * G,
+        "kinds": {"movie": {"size_bytes": 3000 * G, "reclaimable_bytes": 1000 * G}},
+    }
+    return {**disk, **over}
+
+
+def _stats(*disks: dict[str, Any], notices: Any = (), **more: Any) -> dict[str, Any]:
+    disks = disks or (_disk("films"),)
+    readable = [d for d in disks if d["readable"]]
+    storage = {
+        "configured": True,
+        "readable": True,
+        "would_be": False,
+        "disks": list(disks),
+        "kinds": {
+            "movie": {
+                "size_bytes": 3000 * G,
+                "reclaimable_bytes": 1000 * G,
+                "titles": 9,
+                "disks": ["films"],
+            },
+        },
+        **{
+            f"{name}_bytes": sum(d[f"{name}_bytes"] for d in readable)
+            for name in ("total", "free", "available", "reclaimable")
+        },
+    }
+    return {
+        "mode": "on",
+        "storage": storage,
+        "notices": list(notices),
+        "last_evicted": None,
+        **more,
+    }
+
+
+def _would(count: int = 4, **over: Any) -> dict[str, Any]:
+    answer = {
+        "known": True,
+        "about": False,
+        "count": count,
+        "ids": [str(i) for i in range(count)],
+        "bytes": 96 * G,
+        "today": {"count": count, "bytes": 96 * G},
+        "titles": [{"title": t, "bytes": G} for t in ("Monsoon Hotel", "Neon Pastoral", "Opal")][
+            :count
+        ],
+        "held": [],
+    }
+    return {**answer, **over}
+
+
+def _title(name: str = "Monsoon Hotel") -> dict[str, Any]:
+    return {
+        "media_item_id": "7",
+        "title": name,
+        "show_title": None,
+        "season_number": None,
+        "kind": "movie",
+        "size_bytes": 38 * G,
+        "poster_url": "",
+        "last_watched_at": None,
+        "untouched_at": "2024-01-01T00:00:00+00:00",
+    }
+
+
+def _run(scenario: str, **given: Any) -> Any:
+    values = {"eviction_mode": "on", "keep_free_gb": 20, **given.pop("values", {})}
+    base: dict[str, Any] = {
+        "markup": _markup(),
+        "stored": values,
+        "stats": [_stats()],
+        "would": {"any": _would()},
+        "line": {
+            "disks": [{"key": "films", "titles": 9, "items": [_title()]}],
+            "summary": {"titles": 9},
+        },
+    }
+    return run_harness(HARNESS, scenario, json.dumps({**base, **given}))
+
+
+def test_typing_asks_once_after_a_pause_and_says_which_titles_would_go() -> None:
+    got = _run("typing")
+
+    assert got["early"] == 0
+    assert got["asks"] == [{"keep_free_gb": 40}]
+    assert got["would"] == "Monsoon Hotel, Neon Pastoral and 2 more would go, 96 GB."
+    assert got["save"] == "Save and evict 4"
+
+
+def test_an_answer_spread_over_days_says_how_many_go_today() -> None:
+    got = _run("typing", would={"any": _would(today={"count": 1, "bytes": G}, about=True)})
+
+    assert got["would"].endswith("about 96 GB. 1 of them today.")
+    assert got["save"] == "Save and evict about 4"
+
+
+def test_an_answer_that_is_not_sure_says_it_cannot_tell_and_promises_no_number() -> None:
+    got = _run("typing", would={"any": {"known": False, "reason": "A disk can’t be read."}})
+
+    assert got["would"] == "mediaman can’t tell what would go. A disk can’t be read."
+    assert got["save"] == "Save"
+
+
+def test_an_answer_for_an_older_number_is_dropped() -> None:
+    got = _run("stale", would={"30": _would(1), "40": _would(0), "any": _would()})
+
+    assert got["would"] == "Nothing would go."
+
+
+def test_save_after_the_answer_goes_without_a_second_question() -> None:
+    got = _run("save", answered=True)
+
+    assert got["asked"] == []
+    assert got["puts"] == [{"keep_free_gb": 40}]
+    assert got["said"] == ["Keeps 40 GB free on each disk"]
+
+
+@pytest.mark.parametrize("way", ["switch", "library", "answers again", "keep", "undo", "allow"])
+def test_the_button_says_what_would_go_anew_once_the_answer_may_be_old(way: str) -> None:
+    got = _run(
+        "old",
+        way=way,
+        would={"any": _would(3)},
+        then=_would(40, titles=_would()["titles"]),
+        stats=[_stats(notices=[_limit()])],
+        routes={"POST /api/media/7/keep": {"ok": True, "keep": {"action": "protected"}}},
+    )
+
+    assert got["first"] == "Save and evict 3"
+    assert got["between"] == ["Save", ""]
+    assert got["label"] == "Save and evict 40"
+    assert got["asked"] == [] and got["saved"]
+
+
+def test_the_button_says_what_would_go_anew_once_the_disks_read_otherwise() -> None:
+    # As when a title was kept or deleted from a list, or by somebody else.
+    got = _run(
+        "old",
+        way="read",
+        would={"any": _would(3)},
+        then=_would(2),
+        stats=[_stats(), _stats(lines=2)],
+    )
+
+    assert got["first"] == "Save and evict 3" and got["label"] == "Save and evict 2"
+
+
+def test_an_amount_left_without_save_is_gone_when_the_page_is_opened_again() -> None:
+    got = _run("left")
+
+    assert (got["field"], got["save"], got["would"], got["puts"]) == ("20", None, "", [])
+
+
+def test_save_asks_where_more_would_go_than_the_button_says() -> None:
+    more = _would(40, titles=_would()["titles"])
+
+    got = _run("old", way="meanwhile", would={"any": _would(3)}, then=more)
+
+    assert got["label"] == "Save and evict 3"
+    assert got["asked"] == ["Save and evict 40 titles?"] and not got["saved"]
+
+
+@pytest.mark.parametrize("then", [{"silent": True}, {"fail": 500}, {"known": False}])
+def test_save_asks_where_the_server_does_not_say_what_would_go(then: dict[str, Any]) -> None:
+    got = _run("old", way="meanwhile", would={"any": _would(3)}, then=then)
+
+    assert got["asked"] == ["Save without knowing what would go?"] and not got["saved"]
+
+
+def test_save_pressed_before_the_answer_is_asked_and_turned_down_sends_nothing() -> None:
+    got = _run("save", answered=False)
+
+    assert len(got["asked"]) == 1
+    assert got["puts"] == []
+    assert got["field"] == "20"
+
+
+def test_switching_eviction_on_asks_first_and_a_no_leaves_it_off() -> None:
+    got = _run("switch_on", yes=False, values={"eviction_mode": "off"})
+
+    assert got == {"asked": 1, "puts": [], "on": "false", "keepRow": True}
+
+
+def test_switching_eviction_on_saves_only_that_setting_once_said_yes() -> None:
+    got = _run("switch_on", yes=True, values={"eviction_mode": "off"})
+
+    assert got["puts"] == [{"eviction_mode": "on"}]
+    assert got["keepRow"] is False
+
+
+def _lost() -> dict[str, Any]:
+    return _stats(_disk("films", readable=False, total_bytes=0, available_bytes=0), _disk("tv"))
+
+
+def test_a_disk_that_cannot_be_read_is_read_again_well() -> None:
+    got = _run("look_again", stats=[_lost(), _stats()])
+
+    assert "The Films disk can’t be read" in got["before"]["note"]
+    assert "Films" in got["before"]["disks"]
+    assert got["after"]["note"] == ""
+
+
+def test_a_disk_that_cannot_be_read_and_is_looked_at_in_vain_says_so() -> None:
+    got = _run("look_again", stats=[_lost()])
+
+    assert "Still can’t be read. Looked at " in got["after"]["note"]
+    assert got["waited"] == 1
+
+
+def test_the_figures_count_the_disks_that_can_be_read() -> None:
+    got = _run("drawn", stats=[_lost()])
+
+    assert got["fig"] == "1.37 TB available of 3.91 TB on Tv"
+    assert "Can’t be read" in got["key"]
+
+
+def _limit(**over: Any) -> dict[str, Any]:
+    notice = {
+        "kind": "limit",
+        "disk": "films",
+        "name": "Films",
+        "title": "Paper Lanterns",
+        "need_bytes": 8 * G,
+        "next_bytes": None,
+        "allow_gb": 250,
+        "goes_on": True,
+        "seen": {"day": "2026-12-12", "allowed_bytes": 0, "allow_gb": 250},
+    }
+    return {**notice, **over}
+
+
+def test_a_download_held_by_the_limit_says_which_limit_would_start_it_and_allows_more() -> None:
+    held = {"any": _would(held=[{"disk": "films", "title": "Paper Lanterns", "limit_gb": 260}])}
+
+    got = _run(
+        "act", stats=[_stats(notices=[_limit()])], would=held, press="Allow 250 GB more today"
+    )
+
+    assert got["before"]["lines"].startswith(
+        "Paper Lanterns waits: the Films disk has evicted its 250 GB for today. "
+        "260 GB a day would let it start."
+    )
+    assert [
+        "POST",
+        "/api/eviction/allow",
+        {"disk_key": "films", "seen": _limit()["seen"]},
+    ] in got["posts"]
+
+
+def test_a_stopped_disk_is_checked_again_from_its_line() -> None:
+    stopped = {"kind": "stopped", "disk": "films", "name": "Films", "title": None, "reason": None}
+
+    got = _run("act", stats=[_stats(notices=[stopped])], press="Check the disk again")
+
+    assert ["POST", "/api/eviction/check-again", {"disk_key": "films"}] in got["posts"]
+
+
+def test_with_nothing_wrong_there_is_no_line_and_nothing_to_allow() -> None:
+    got = _run("act")
+
+    assert got["before"]["lines"] == ""
+    assert got["posts"] == []
+
+
+def test_keep_offers_each_length_and_undo_takes_off_that_keep_alone() -> None:
+    routes = {"POST /api/media/7/keep": {"ok": True, "keep": {"action": "protected"}}}
+
+    got = _run("keep", routes=routes)
+
+    assert got["items"] == [
+        ["7 days", True],
+        ["30 days", True],
+        ["90 days", True],
+        ["forever", True],
+    ]
+    assert got["said"] == ["Monsoon Hotel stays for 30 days"]
+    assert got["posts"] == [
+        ["/api/media/7/keep", {"duration": "30 days", "read_action": "none"}],
+        ["/api/media/7/unprotect", {"read": {"action": "protected"}}],
+    ]
+
+
+def test_a_keep_of_a_title_already_being_deleted_says_that_it_may_be_gone() -> None:
+    late = {"keep": {"action": "protected"}, "deletion_running": True, "message": "Too late."}
+
+    got = _run("keep", routes={"POST /api/media/7/keep": late})
+
+    assert got["said"] == ["Too late."]
+    assert len(got["posts"]) == 1  # no Undo
+
+
+def test_a_refused_keep_is_not_told_as_kept() -> None:
+    got = _run("keep", routes={"POST /api/media/7/keep": {"fail": 500}})
+
+    assert got["said"] == [] and len(got["errors"]) == 1
+
+
+def test_everything_that_changes_something_rests_while_mediaman_is_not_answering() -> None:
+    got = _run("changes", stats=[_stats(notices=[_limit()])])
+
+    assert {
+        "Keep free on each disk, in GB",
+        "Save and evict 4",
+        "Keep Monsoon Hotel",
+        "Allow 250 GB more today",
+        "Automatic eviction",
+        "Only evict what can be downloaded again",
+        "Limit evictions per day",
+        "Most per disk each day, in GB",
+    } <= set(got)
+
+
+def test_the_page_says_what_goes_next_what_went_and_where_it_may_delete() -> None:
+    got = _run(
+        "drawn",
+        values={"plex_libraries": ["1"], "disk_thresholds": {"1": {"path": "/media/films"}}},
+        permission={"state": "ok", "line": None},
+        stats=[
+            _stats(
+                last_evicted={
+                    "title": "Windward",
+                    "at": "2020-01-02T10:00:00+00:00",
+                    "for_title": None,
+                    "keep_free_disk": "Films",
+                    "keep_free_bytes": 100 * G,
+                }
+            )
+        ],
+    )
+
+    assert "Monsoon HotelFilm, 38 GBNever watched" in got["next"]
+    assert got["all"] == "All 9 titles"
+    assert got["last"].endswith("Windward, to keep 100 GB free on Films")
+    assert "In /media/films" in got["perm"]
+
+
+def test_the_way_to_the_list_counts_what_the_list_says_can_go_and_no_held_title() -> None:
+    held = _disk("films", held_by="limit")
+    line = {"disks": [{"key": "films", "titles": 9, "items": [_title()]}]}
+
+    some = _run("drawn", stats=[_stats(held)], line={**line, "summary": {"titles": 4}})
+    none = _run("drawn", stats=[_stats(held)], line={**line, "summary": {"titles": 0}})
+
+    assert some["all"] == "All 4 titles"
+    assert none["all"] == "See all"
+
+
+def test_a_disk_that_cannot_be_read_keeps_what_was_available_when_it_was_last_read() -> None:
+    last = {"at": 0, "available_bytes": 1024 * G, "total_bytes": 4096 * G}
+
+    got = _run("drawn", stats=[_lost()], kept={"mm-disks-read": json.dumps({"/media/films": last})})
+
+    assert "Last read " in got["disks"]
+    assert "1 TB was available of 4 TB" in got["disks"]
+
+
+# -- What is wrong --
+
+
+@pytest.mark.parametrize(
+    ("stats", "title", "label", "place"),
+    [
+        pytest.param({"fail": 500}, "Couldn’t load storage", "Try again", None, id="failed"),
+        pytest.param({"configured": True}, "Can’t read the disks", "Look again", None, id="unread"),
+        pytest.param(
+            {"configured": False, "show_storage": True},
+            "No library paths are set",
+            "Open Libraries",
+            "settings/libraries",
+            id="no-folders",
+        ),
+        pytest.param(
+            {"configured": False},
+            "Connect Plex",
+            "Open Connections",
+            "settings/connections",
+            id="no-plex",
+        ),
+    ],
+)
+def test_with_no_figures_the_page_says_why_and_offers_the_way_on(
+    stats, title, label, place
+) -> None:
+    if "configured" in stats:
+        empty = _stats(show_storage=stats.get("show_storage", False))
+        empty["storage"].update(configured=stats["configured"], disks=[], total_bytes=0)
+        stats = empty
+
+    got = _run("wrong", stats=[stats], press=label)
+
+    assert title in got["note"] and label in got["note"]
+    assert got["went"] == ([place] if place else [])
+    assert got["again"] == (0 if place else 1)
+
+
+def test_downloads_switched_off_on_the_server_is_why_nothing_is_evicted() -> None:
+    got = _run("drawn", stats=[_stats(notices=[{"kind": "downloads_off"}])])
+
+    assert got["say"] == "Downloads are switched off on this server, so nothing is evicted."
+
+
+def test_a_disk_held_while_a_library_is_brought_in_says_so() -> None:
+    got = _run("drawn", stats=[_stats(_disk("films", held_by="not_moved_in"))])
+
+    assert got["lines"] == (
+        "A library is being brought in, so nothing is evicted on the Films disk."
+    )
+
+
+@pytest.mark.parametrize(
+    ("notice", "words", "links"),
+    [
+        (
+            {"kind": "no_folder", "libraries": ["1", "2"]},
+            "2 libraries have no folder set, so nothing in them is evicted.",
+            [["Libraries", "/?you=settings/libraries"]],
+        ),
+        (
+            {"kind": "plex_server", "reason": "Plex is another server."},
+            "mediaman is deleting nothing. Plex is another server.",
+            [["Connections", "/?you=settings/connections"]],
+        ),
+        (
+            {"kind": "stopped", "disk": "films", "name": "Films", "waiting": ["Opal", "Windward"]},
+            "Eviction has stopped on the Films disk",
+            [],
+        ),
+    ],
+)
+def test_each_thing_wrong_has_its_line_and_the_way_to_put_it_right(notice, words, links) -> None:
+    got = _run("wrong", stats=[_stats(notices=[notice])])
+
+    (line,) = got["lines"]
+    assert words in line and got["links"] == links
+    if notice["kind"] == "stopped":
+        assert "Opal and Windward are waiting." in line
+
+
+@pytest.mark.parametrize(
+    ("over", "words"),
+    [
+        ({"title": None}, "The Films disk has evicted its 250 GB for today. It goes on by itself"),
+        (
+            {"goes_on": False, "need_bytes": 300 * G},
+            "Paper Lanterns waits: it needs 300 GB on the Films disk, more than the 250 GB a day.",
+        ),
+        (
+            {"title": None, "goes_on": False, "next_bytes": 260 * G},
+            "The next title to go on the Films disk is 260 GB, more than the 250 GB a day.",
+        ),
+    ],
+)
+def test_a_limit_hold_says_whether_it_goes_on_by_itself_or_what_is_too_big(over, words) -> None:
+    got = _run("act", stats=[_stats(notices=[_limit(**over)])], would={"any": {"known": False}})
+
+    assert got["before"]["lines"].startswith(words)
+    assert ("by itself" in got["before"]["lines"]) is (over == {"title": None})
+
+
+_STOPPED = {"kind": "stopped", "disk": "films", "name": "Films", "title": None, "reason": None}
+_ALLOW = ("Allow 250 GB more today", "POST /api/eviction/allow", _limit())
+_CHECK = ("Check the disk again", "POST /api/eviction/check-again", _STOPPED)
+
+
+@pytest.mark.parametrize(
+    ("act", "answer", "said", "errors"),
+    [
+        (_ALLOW, {"allowed_gb": 250}, ["Allowed 250 GB more today on Films."], []),
+        (_ALLOW, {"fail": 409}, ["The daily limit is off, so nothing needs allowing."], []),
+        (
+            _ALLOW,
+            {"fail": 409, "error": "limit_changed", "message": "Nothing was allowed."},
+            [],
+            ["Nothing was allowed."],
+        ),
+        (_CHECK, {"ok": True}, ["Films is fine again."], []),
+        (_CHECK, {"fail": 409}, ["Films is not stopped any more."], []),
+    ],
+)
+def test_allowing_more_and_checking_a_disk_say_what_came_of_it(act, answer, said, errors) -> None:
+    press, url, notice = act
+
+    got = _run("act", stats=[_stats(notices=[notice])], routes={url: answer}, press=press)
+
+    assert [words.replace("\u00a0", " ") for words in got["said"]] == said
+    assert got["errors"] == errors
+
+
+@pytest.mark.parametrize("act", [_ALLOW, _CHECK])
+def test_a_password_turned_down_sends_nothing_and_says_nothing(act) -> None:
+    press, _url, notice = act
+
+    got = _run("act", stats=[_stats(notices=[notice])], press=press, confirms=False)
+
+    assert [p[1] for p in got["posts"] if "/eviction/" in p[1]] == []
+    assert got["said"] == got["errors"] == []
+
+
+def test_an_undo_of_a_keep_given_up_leaves_the_title_kept_and_says_nothing() -> None:
+    routes = {"POST /api/media/7/keep": {"ok": True, "keep": {"action": "protected"}}}
+
+    got = _run("keep", routes=routes, confirms=False)
+
+    assert got["after"] == ["Monsoon Hotel stays for 30 days"] and got["errors"] == []
+    assert [url for url, _ in got["posts"]] == ["/api/media/7/keep"]
+
+
+def test_room_being_made_is_told_with_its_progress_and_read_every_two_seconds() -> None:
+    making = {
+        "kind": "making_room",
+        "disk": "films",
+        "name": "Films",
+        "title": "Paper Lanterns",
+        "evicted": 2,
+        "freed_bytes": 20 * G,
+        "need_bytes": 10 * G,
+    }
+    stats = [_stats(notices=[making])]
+
+    assert _run("drawn", stats=stats)["lines"] == (
+        "Making room for Paper Lanterns: 2 titles evicted, 20 GB freed, 10 GB still short."
+    )
+    assert _run("poll", stats=stats) == [1, 1, 1]
+    assert _run("poll") != [1, 1, 1]
+
+
+# -- The settings --
+
+
+@pytest.mark.parametrize(
+    ("values", "evict", "hidden"),
+    [
+        ({"eviction_mode": "trial"}, "false", ["keep-row", "only-on", "limit-row"]),
+        ({"daily_limit_on": False}, "true", ["limit-row"]),
+        ({"daily_limit_on": True}, "true", []),
+    ],
+)
+def test_only_the_rows_the_switches_call_for_are_shown(values, evict, hidden) -> None:
+    got = _run("switches", values=values)
+
+    assert got == {"evict": evict, "hidden": hidden}
+
+
+_ROOTS = "MEDIAMAN_DELETE_ROOTS: /media/films"
+
+
+def test_the_line_to_add_for_permission_is_folded_away_behind_show_how() -> None:
+    got = _run("permit", permission={"state": "none", "line": _ROOTS})
+
+    assert got == {"folded": True, "open": True, "line": _ROOTS, "copied": []}
+
+
+def test_copy_puts_the_permission_line_on_the_clipboard() -> None:
+    got = _run("permit", permission={"state": "none", "line": _ROOTS}, copy=True)
+
+    assert got["copied"] == [_ROOTS]

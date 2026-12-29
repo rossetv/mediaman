@@ -18,9 +18,12 @@ from mediaman.domain.engine.api import (
     Asks,
     EpisodeRef,
     EpisodeState,
+    Health,
     QueueItem,
     TitleKey,
 )
+from mediaman.domain.engine.problems import Problem
+from mediaman.shared.format import whole_minutes
 from tests.unit.domain.downloads.test_titles import (
     AIRED,
     FILM,
@@ -28,6 +31,7 @@ from tests.unit.domain.downloads.test_titles import (
     NOW,
     SHOW,
     _ask,
+    _download,
     _gathered,
     _queued,
     _release,
@@ -93,6 +97,36 @@ def _waited(
     found = titles.Built({}, tuple(_gathered(*queued, **more)))
     told = titles.items(conn, found, user, admin=admin)
     return waiting.waiting(conn, found, told, user, admin=admin, panel=True)
+
+
+@pytest.mark.parametrize(("remaining", "minutes"), [(7200, 12), (7201, 13), (7199, 12)])
+def test_a_download_has_the_same_minutes_left_wherever_it_is_shown(
+    conn, people, fake, remaining, minutes
+):
+    fake.progress(_download(fake, size=9000), remaining, bytes_per_second=10)
+    _ask(conn, "alex", FILM)
+
+    answer = _answer(conn)
+
+    (poster,), (tile,) = answer["rows"], answer["own"]
+    opened = titles.answer(conn, KEY, "alex", admin=True)["items"][0]
+    said = (whole_minutes(poster["left"]), tile["minutes"], opened["minutes"])
+    assert said == (minutes, minutes, minutes)
+
+
+@pytest.mark.parametrize(("remaining", "minutes"), [(3600, 12), (3601, 13)])
+def test_a_show_of_two_downloads_has_the_same_minutes_left_wherever_it_is_shown(
+    conn, people, remaining, minutes
+):
+    parts = [
+        _queued("downloading", 1, n, size_bytes=9000, remaining_bytes=left, bytes_per_second=5)
+        for n, left in ((1, 3600), (2, remaining))
+    ]
+
+    (row,) = _waited(conn, *parts).rows
+    (opened,) = _gathered(*parts)
+
+    assert (whole_minutes(row["left"]), opened.item["left"]) == (minutes, minutes)
 
 
 def test_a_viewers_answer_holds_nothing_of_others_or_of_what_is_an_admins_alone(conn, people, fake):
@@ -378,6 +412,22 @@ def test_a_viewer_is_told_a_title_they_asked_for_as_it_stands_and_nobody_s_name(
     assert page["state"] == row["state"]
 
 
+def test_a_title_told_alone_has_an_admins_facts_as_the_list_does_and_a_viewer_none(
+    conn, people, fake
+):
+    _two_ask_a_season_each(conn, fake)
+    found = titles.built(conn, KEY)
+    facts = ("indexer", "askers", "failure", "held")
+
+    (row,) = titles.items(conn, found, "alex", admin=True)
+    page = titles.one(conn, found, "tv-701", "alex", admin=True)
+    viewers = titles.one(conn, found, "tv-701", "mia", admin=False)
+
+    assert {k: page.get(k, "not told") for k in facts} == {k: row[k] for k in facts}
+    assert page["askers"]
+    assert not set(facts) & set(viewers)
+
+
 def test_an_open_panel_gets_the_numbers_of_a_season_that_has_landed(conn, people, fake):
     for ref in _two_ask_a_season_each(conn, fake):
         fake.finish(ref)
@@ -565,3 +615,134 @@ def test_a_better_copy_that_waits_for_whoever_watches_says_so(conn, people):
     assert [q.get("step") for q in (*quiet, *going)] == ["watched", None]
     # One part here and another on its way: the better file is not here yet.
     assert "step" not in _waited(conn, here, coming).quiet[0]
+
+
+ADMINS = ("indexer", "askers", "failure", "held")
+
+
+def _grab(conn, ref: str, *, indexer: int | None = None, state: str = "downloading", **more):
+    """The record the live engine keeps of a download."""
+    row = {
+        "tracking_id": ref,
+        "indexer_id": indexer,
+        "kind": "movie",
+        "title_id": 1,
+        "release_title": "Release",
+        "origin": "search",
+        "state": state,
+        "state_since": NOW.isoformat(),
+        "created_at": NOW.isoformat(),
+        "updated_at": NOW.isoformat(),
+    } | more
+    conn.execute(
+        f"INSERT INTO engine_grabs ({','.join(row)}) VALUES ({','.join('?' * len(row))})",
+        list(row.values()),
+    )
+    conn.commit()
+
+
+def _indexer(conn) -> int:
+    made = conn.execute(
+        "INSERT INTO engine_indexers (name, base_url, api_key, added_at)"
+        " VALUES ('Northgate', 'https://example.com', 'x', ?)",
+        (NOW.isoformat(),),
+    )
+    conn.commit()
+    return made.lastrowid
+
+
+def _film_downloading(fake) -> str:
+    fake.add_title(FILM)
+    fake.offer(_release(FILM, "Release.601"))
+    fake.run_searches()
+    (queued,) = fake.queue()
+    fake.progress(queued.ref, 1000, bytes_per_second=10)
+    return queued.ref
+
+
+def _told(conn) -> dict:
+    (row,) = _answer(conn)["rows"]
+    return {key: row[key] for key in ADMINS}
+
+
+def test_an_admin_is_told_the_indexer_and_who_asked_and_a_viewer_neither(conn, people, fake):
+    ref = _film_downloading(fake)
+    number = _indexer(conn)
+    _grab(conn, ref, indexer=number)
+    _ask(conn, "mia", FILM)
+    _ask(conn, "jo", FILM)
+    ids = dict(conn.execute("SELECT username, id FROM admin_users"))
+
+    assert _told(conn) == {
+        "indexer": {"id": number, "name": "Northgate"},
+        "askers": [{"id": ids["mia"], "name": "mia"}, {"id": ids["jo"], "name": "jo"}],
+        "failure": "",
+        "held": None,
+    }
+    seen = _answer(conn, "mia", admin=False)
+    (row,) = seen["rows"]
+    assert not set(ADMINS) & row.keys()
+    (listed,) = titles.answer(conn, KEY, "mia", admin=False)["items"]
+    assert not {*ADMINS, "size"} & listed.keys()
+    assert "Northgate" not in json.dumps(seen)
+
+
+def test_an_older_download_whose_indexer_is_not_held_names_none(conn, people, fake):
+    _grab(conn, _film_downloading(fake))
+
+    assert _told(conn)["indexer"] is None
+
+
+def test_an_admin_is_told_in_words_why_a_download_cannot_go_on(conn, people, fake):
+    fake.hold(_film_downloading(fake), "could not unpack the download")
+
+    told = _told(conn)
+
+    assert told["failure"] and told["failure"].endswith(".")
+    assert told["failure"] == titles.answer(conn, KEY, "alex", admin=True)["items"][0]["why"]
+
+
+def test_an_admin_is_told_why_the_last_copy_failed_while_another_is_looked_for(
+    conn, people, fake, monkeypatch
+):
+    fake.add_title(FILM)
+    queue = fake.queue
+    monkeypatch.setattr(
+        fake, "queue", lambda: tuple(replace(q, outcome="grabbed") for q in queue())
+    )
+    conn.execute(
+        "INSERT INTO engine_movies (id, tmdb_id, title, added_at) VALUES (7, ?, 'Ember Coast', ?)",
+        (FILM.tmdb_id, NOW.isoformat()),
+    )
+    _grab(conn, "gone", state="failed", title_id=7, last_error="the archive was incomplete")
+
+    assert _told(conn)["failure"] == "The archive was incomplete."
+
+
+@pytest.mark.parametrize(("notice", "held"), [("limit", "limit"), ("waiting", "disk")])
+def test_a_wait_for_room_says_whether_the_day_s_limit_holds_it(conn, people, fake, notice, held):
+    fake.hold(_film_downloading(fake), NO_ROOM)
+    conn.execute(
+        "INSERT INTO eviction_notices (disk_key, kind, for_title, for_key, need_bytes)"
+        " VALUES ('d1', ?, 'Ember Coast', ?, 100)",
+        (notice, f"movie:{FILM.tmdb_id}"),
+    )
+    conn.commit()
+
+    assert _told(conn)["held"] == held
+
+
+@pytest.mark.parametrize(
+    ("code", "held"), [("nzbget_down", "nzbget"), ("nzbget_full", "disk"), ("no_folders", None)]
+)
+def test_what_stops_the_queue_says_whether_nzbget_or_a_disk_holds_it(
+    conn, people, fake, monkeypatch, code, held
+):
+    _film_downloading(fake)
+    what = "space" if code == "nzbget_full" else None
+    problem = Problem(
+        "nzbget_paused" if what else code, "stop", "get", "nzbget", "Stopped", what=what
+    )
+    monkeypatch.setattr(fake, "health", lambda: Health(found=(problem,)))
+
+    assert _told(conn)["held"] == held

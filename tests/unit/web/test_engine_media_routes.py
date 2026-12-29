@@ -12,6 +12,7 @@ from mediaman.domain.engine import config_store as cs
 from mediaman.domain.engine import nzbget_right
 from mediaman.domain.engine.library import presence, store
 from mediaman.web.routes.settings import router
+from tests.helpers.factories import insert_media_item
 
 NOW = "2026-01-01T12:00:00+00:00"
 PROFILE = {
@@ -145,6 +146,36 @@ def test_libraries_still_list_saved_settings_when_plex_is_out_of_reach(api, conn
         data = api.get("/api/engine/libraries").json()
     assert data["plex_available"] is False
     assert [(lib["plex_library_id"], lib["title"]) for lib in data["libraries"]] == [("7", None)]
+
+
+def test_each_library_is_told_with_its_own_titles_and_the_largest_first(api, conn):
+    for item_id, library, size, more in (
+        ("m1", 1, 5, {"title": "Small Film"}),
+        ("m2", 1, 9, {"title": "Large Film"}),
+        ("d1", 4, 7, {"title": "Documentary"}),
+        ("s1", 2, 4, {"media_type": "tv_season", "show_rating_key": "900", "season_number": 1}),
+        ("s2", 2, 4, {"media_type": "tv_season", "show_rating_key": "900", "season_number": 2}),
+    ):
+        insert_media_item(
+            conn, id=item_id, plex_library_id=library, plex_rating_key=f"1{item_id[1]}{library}",
+            file_size_bytes=size, **more,
+        )  # fmt: skip
+    with _plex(
+        [
+            {"id": "1", "type": "movie", "title": "Films"},
+            {"id": "2", "type": "show", "title": "TV"},
+            {"id": "3", "type": "movie", "title": "Empty"},
+            {"id": "4", "type": "movie", "title": "Documentaries"},
+        ]
+    ):
+        data = api.get("/api/engine/libraries").json()
+
+    assert [(lib["titles"], lib["size_bytes"], lib["posters"]) for lib in data["libraries"]] == [
+        (2, 14, ["/api/poster/121?w=300", "/api/poster/111?w=300"]),
+        (1, 8, ["/api/poster/900?w=300"]),
+        (0, 0, []),
+        (1, 7, ["/api/poster/114?w=300"]),
+    ]
 
 
 # --- path mappings ---

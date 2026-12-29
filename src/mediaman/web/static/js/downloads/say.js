@@ -109,7 +109,7 @@
   function duration(minutes) {
     if (minutes < 1) return '<1 min';
     if (minutes >= 600) return Math.round(minutes / 60) + ' h';
-    var n = minutes < 60 ? Math.round(minutes) : Math.round(minutes / 5) * 5;
+    var n = Math.round(minutes);
     return n < 60 ? n + ' min' : Math.floor(n / 60) + ' h' + (n % 60 ? ' ' + n % 60 + ' min' : '');
   }
   D.time = duration;
@@ -361,7 +361,8 @@
     if (s < 20) return 'A few seconds';
     if (s < 60) return '<1 min';
     var m = Math.ceil(s / 60);
-    return s < 3600 && m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + two(m % 60);
+    if (m >= 600) return duration(m);
+    return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + two(m % 60);
   }
 
   function aloud(s) {
@@ -829,7 +830,7 @@
       var note = under[words[0]];
       if (note) note.line += ' ' + words[1];
       else {
-        note = under[words[0]] = { title: words[0], line: words[1], retry: false, link: ITSELF[code] ? null : { href: '/settings#setg-downloading', text: 'Settings' }, tone: 'off' };
+        note = under[words[0]] = { title: words[0], line: words[1], retry: false, link: ITSELF[code] ? null : { href: '/?you=downloads', text: 'Settings' }, tone: 'off' };
         out.push(note);
       }
       note.retry = note.retry || code === 'nzbget_down';
@@ -856,11 +857,11 @@
     if (code === 'off') return out('Downloads are switched off on this server.', '');
     if (code === 'starting') return out('Starting. A moment.', '', false, null, 'care');
     if (code === 'paused') {
-      return out('NZBGet is paused.', '', false, { href: '/settings#setg-downloading', text: 'Settings' });
+      return out('NZBGet is paused.', '', false, { href: '/?you=downloads', text: 'Settings' });
     }
     if (code === 'client') return out('Nothing is moving', 'NZBGet isn’t answering.', true);
     if (code === 'news_server') {
-      return out('Nothing is moving', 'NZBGet gets nothing from its news server.', false, { href: '/settings#setg-downloading', text: 'Settings' });
+      return out('Nothing is moving', 'NZBGet gets nothing from its news server.', false, { href: '/?you=downloads', text: 'Settings' });
     }
     return out('Nothing is moving', 'mediaman’s downloader isn’t answering.', true);
   };

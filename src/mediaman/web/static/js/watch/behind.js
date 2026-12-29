@@ -15,7 +15,7 @@
   var MOST_MS = 5000; // for a pane that keeps asking
 
   var title = document.getElementById('ttl');
-  var panes = ['you', 'space', 'ttl'].map(function (id) { return document.getElementById(id); }).filter(Boolean);
+  var panes = ['you', 'ttl'].map(function (id) { return document.getElementById(id); }).filter(Boolean);
   var timer = null;
   var drawnAt = null;
 

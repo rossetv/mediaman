@@ -275,7 +275,7 @@ def _via(entry: AuditRow) -> dict[str, object]:
 
 
 def _event_words(entry: AuditRow, seasons: dict[int, int | None]) -> dict[str, object]:
-    """What an event says, as the History page says it: in words, naming its title."""
+    """What an event says, as the Activity page says it: in words, naming its title."""
     action = entry.action
     if action == "sec:mcp.play":
         return {"what": "played on a TV", **_tv_play(entry)}
@@ -333,10 +333,11 @@ def history(
     page: Page = 1,
     per_page: PerPage = DEFAULT_PAGE_SIZE,
     everyone: Annotated[
-        bool, Field(description="Admins only: everyone's history, not just yours.")
+        bool,
+        Field(description="Everyone's history instead of yours, where this account may read it."),
     ] = False,
 ) -> CallToolResult:
-    """What you watched and did lately, newest first. An admin can ask for everyone's."""
+    """What you watched and did lately, newest first."""
     caller = current_caller()
     conn = get_db()
     viewer = repo.viewer_for(conn, caller.username)
@@ -351,7 +352,7 @@ def history(
             scope="everyone" if everyone else "own",
         )
     except personal.NotAllowed:
-        return refusal("Only an admin can read everyone's history. Ask for your own instead.")
+        return refusal("This account can read only its own history. Ask for that instead.")
     whose = repo.whose(conn, listing.entries) if everyone else {}
     deleted = fetch_deleted_media(conn, [e.id for e in listing.entries if isinstance(e, AuditRow)])
     seasons = {each: found.season_number for each, found in deleted.items()}

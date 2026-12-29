@@ -100,7 +100,7 @@ def test_the_download_chip_and_what_it_opens_come_with_every_signed_in_page(sign
     files = loaded_files(html)
     wanted = ("core/reauth", "downloads/say", "downloads/panel", "downloads/chip")
     assert all(files.count(f"js/{name}.js") == 1 for name in wanted), files
-    assert "css/_dl_panel.css" in files
+    assert "css/_panel_kept.css" in files
     # The panel is the app's pane, which every page that opens it has to carry.
     assert "css/_you.css" in files
 
@@ -122,7 +122,7 @@ def test_a_strip_card_opens_downloading_on_watch_unless_it_knows_its_title():
 def test_the_noscript_link_opens_downloading_on_watch():
     nav = (_TEMPLATES / "_nav.html").read_text()
 
-    assert '<noscript><a class="nav-noscript" href="/?dl=1">' in nav
+    assert '<noscript><a class="nav-noscript" href="/downloads">' in nav
 
 
 @pytest.mark.parametrize("path", ["/", "/downloads"])

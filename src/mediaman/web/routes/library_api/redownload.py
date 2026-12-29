@@ -65,6 +65,8 @@ def api_media_redownload(
     told: dict[str, object] = {"setup": result.setup} if result.setup else {}
     if result.ok:
         return JSONResponse({"ok": True, "message": result.message, **told})
+    if result.error == "asking_off":
+        told["reason"] = result.error
     return respond_err(
         result.error or result.message, status=result.status, message=result.message, **told
     )

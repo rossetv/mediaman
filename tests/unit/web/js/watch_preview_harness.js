@@ -102,7 +102,7 @@ const FILM_PLAYS = '/watch/play/1?resume=1&from=/';
 function load(opts = {}) {
   const doc = makeDocument();
   doc.createElement = ((make) => (tag) => { const n = make(tag); n.style.setProperty = (name, value) => { n.style[name] = value; }; return n; })(doc.createElement);
-  doc.body.appendChild(build(doc, ['div', { id: 'watch-page' }, ['div', { id: 'watch-keep-menu', class: 'watch-keep-menu', hidden: '' }, ['button', { class: 'watch-keep-menu__item', 'data-days': '30' }, 'Keep 30 days']], ['input', { id: 'watch-search' }], ['div', { id: 'watch-browse' }, ['div', { class: 'watch-row__scroll' }, ...CARDS]]]));
+  doc.body.appendChild(build(doc, ['div', { id: 'watch-page' }, ['input', { id: 'watch-search' }], ['div', { id: 'watch-browse' }, ['div', { class: 'watch-row__scroll' }, ...CARDS]]]));
   if (opts.pageData) doc.body.appendChild(build(doc, ['script', { id: 'watch-page-data' }, JSON.stringify(opts.pageData)]));
   const ttl = doc.body.appendChild(build(doc, ['div', { id: 'ttl', hidden: '' }, ['div', { class: 'ttl__hero' }, ['img', { class: 'ttl__art' }]]]));
   ttl.style.removeProperty = (name) => { delete ttl.style[name]; };
@@ -1360,7 +1360,7 @@ const scenarios = {
     return { over, page: await opened('other') };
   },
   /* The search sheet makes the page under it inert, as search.js does, the rows only hidden:
-     the menu of a preview over it is still in reach, and so are the shared Keep menu and the preview.
+     the menu of a preview over it is still in reach, and so is the preview.
      A dialog over the sheet takes the preview out of reach again. */
   async menuUnderSheet() {
     const h = load({ modals: true });
@@ -1373,7 +1373,7 @@ const scenarios = {
     more.click();
     const inert = (n) => { for (let a = n; a; a = a.parentNode) if (a.inert) return true; return false; };
     const menu = h.doc.querySelector('.pv-menu');
-    const out = { open: !menu.hidden, menu: inert(menu), keep: inert(h.doc.querySelector('#watch-keep-menu')), preview: inert(more) };
+    const out = { open: !menu.hidden, menu: inert(menu), preview: inert(more) };
     const dialog = h.doc.body.appendChild(h.doc.createElement('div'));
     h.ctx.MM.inertPage.hold(dialog);
     out.underDialog = [inert(menu), inert(more)];

@@ -191,7 +191,7 @@
       MM.you.go('profile/picture');
     });
     document.addEventListener('mm:you-shown', function (e) {
-      if (e.detail && e.detail.group === 'profile' && e.detail.view === 'profile/picture') fresh();
+      if (e.detail && e.detail.group === 'profile' && e.detail.view === 'profile/picture' && !e.detail.again) fresh();
     });
     document.addEventListener('mm:you-hidden', function (e) {
       if (e.detail && e.detail.group === 'profile') fresh();

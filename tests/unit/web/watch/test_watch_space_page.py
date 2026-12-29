@@ -1,4 +1,4 @@
-"""The storage meter, its panel and what they read are for admins: nothing of them reaches a viewer."""
+"""The storage meter, Disk space and what they read are for admins: nothing of them reaches a viewer."""
 
 from __future__ import annotations
 
@@ -17,9 +17,10 @@ from mediaman.platform.db import set_connection
 from tests.helpers.assets import loaded_files
 from tests.helpers.factories import insert_media_item, insert_scheduled_action, insert_settings
 
-_CSS = Path(__file__).resolve().parents[4] / "src/mediaman/web/static/css/_watch_space.css"
-_OF_IT = ("space-meter", "data-space-open", 'id="space"')
-_ITS_FILES = {"js/watch/space.js", "css/_watch_space.css"}
+_STATIC = Path(__file__).resolve().parents[4] / "src/mediaman/web/static"
+_METER = _STATIC / "css/_watch_meter.css"
+_OF_IT = ("space-meter", "data-space-open")
+_ITS_FILES = {"js/watch/meter.js", "css/_watch_meter.css"}
 
 
 @pytest.fixture
@@ -49,30 +50,13 @@ def _page(client: TestClient, path: str) -> str:
 
 
 @pytest.mark.parametrize("path", ["/watch", "/watch?view=list", "/watch?q=film"])
-def test_an_admin_s_page_has_the_one_meter_and_one_panel(app, authed_client, conn, path):
+def test_an_admin_s_page_has_the_one_meter_and_no_panel_of_its_own(app, authed_client, conn, path):
     html = _page(authed_client(app, conn), path)
 
     assert all(part in html for part in _OF_IT)
     assert set(loaded_files(html)) >= _ITS_FILES
-    meters = re.findall(r'<button[^>]*class="space-meter[^"]*"', html)
-    assert len(meters) == 1
-    assert html.count('id="space"') == 1
-    # out of the part of the page that is inert while it is open
-    assert html.index('id="space"') > html.index("</main>")
-
-
-def test_the_panel_s_tabs_and_panes_name_each_other_and_its_figures_come_later(
-    app, authed_client, conn
-):
-    # the pane over Watch comes after the panel and is a modal of its own
-    panel = _page(authed_client(app, conn), "/watch").split('id="space"')[1].split('id="you"')[0]
-
-    for name in ("storage", "reclaimable", "evicted"):
-        assert f'id="space-tab-{name}"' in panel
-        assert f'aria-controls="space-{name}"' in panel
-        assert f'aria-labelledby="space-tab-{name}"' in panel
-    assert "aria-modal" not in panel
-    assert not re.search(r"\d+(\.\d+)? (KB|MB|GB|TB)", panel)
+    assert len(re.findall(r'<button[^>]*class="space-meter[^"]*"', html)) == 1
+    assert 'id="space"' not in html
 
 
 @pytest.mark.parametrize("path", ["/watch", "/watch?view=list", "/watch?q=film", "/downloads"])
@@ -121,14 +105,14 @@ def test_a_viewer_s_re_download_of_what_was_not_evicted_is_refused_in_words(
     assert "admin" in resp.json()["message"]
 
 
-def _rules(selector: str) -> str:
-    css = re.sub(r"/\*.*?\*/", "", _CSS.read_text(encoding="utf-8"), flags=re.S)
+def _rules(selector: str, sheet: Path) -> str:
+    css = re.sub(r"/\*.*?\*/", "", sheet.read_text(encoding="utf-8"), flags=re.S)
     return " ".join(re.findall(rf"(?:^|[}}{{])\s*{re.escape(selector)} \{{([^}}]*)\}}", css))
 
 
 def test_the_phone_s_meter_gives_way_to_the_profile_button_beside_it():
-    meter = _rules(".space-meter")
-    words = _rules(".space-meter .space-meter__free")
+    meter = _rules(".space-meter", _METER)
+    words = _rules(".space-meter .space-meter__free", _METER)
 
     assert "flex: 0 1 auto" in meter
     assert "min-width: 44px" in meter
@@ -138,7 +122,7 @@ def test_the_phone_s_meter_gives_way_to_the_profile_button_beside_it():
 
 def _hidden() -> set[str]:
     """Every selector of the meter that hides something, at whatever width."""
-    css = re.sub(r"/\*.*?\*/", "", _CSS.read_text(encoding="utf-8"), flags=re.S)
+    css = re.sub(r"/\*.*?\*/", "", _METER.read_text(encoding="utf-8"), flags=re.S)
     hiding = re.findall(r"([^{}]+)\{[^{}]*display: none", css)
     return {" ".join(rule.split()) for rule in hiding if "space-meter" in rule}
 
@@ -153,21 +137,12 @@ def test_the_meter_gives_up_its_bar_before_its_figure_and_never_the_word_beside_
     }
 
 
-def test_a_figure_too_long_for_a_phone_wraps():
-    assert "flex-wrap: wrap" in _rules(".space-fig__n")
-
-
-def test_a_listed_title_s_tap_area_is_its_whole_text_on_a_phone():
-    assert "inset: -6px 0" in _rules("a.space-item__title::after")
-    assert "position: relative" in _rules(".space-item__text:has(> a)")
-
-
 def test_on_the_narrowest_phone_the_bar_narrows_before_the_words_do_and_never_to_nothing():
     (rest,) = re.findall(
         r"@media \(max-width: 339\.98px\) \{((?:[^{}]*\{[^{}]*\})*)\s*\}",
-        re.sub(r"/\*.*?\*/", "", _CSS.read_text(encoding="utf-8"), flags=re.S),
+        re.sub(r"/\*.*?\*/", "", _METER.read_text(encoding="utf-8"), flags=re.S),
     )
-    bar = _rules(".space-meter .space-meter__bar")
+    bar = _rules(".space-meter .space-meter__bar", _METER)
     least = int(re.search(r"min-width: (\d+)px", bar)[1])
 
     assert "flex-shrink: 99" in bar
@@ -175,17 +150,17 @@ def test_on_the_narrowest_phone_the_bar_narrows_before_the_words_do_and_never_to
     (narrow,) = re.findall(r"__bar \{ width: (\d+)px", rest)
     assert int(narrow) >= least
     # A mark, or the drive, is never squeezed.
-    assert "flex: none" in _rules(".space-meter .ico")
+    assert "flex: none" in _rules(".space-meter .ico", _METER)
 
 
 def test_every_reason_the_server_gives_for_not_reclaimable_has_words_in_the_panel():
-    js = (_CSS.parents[1] / "js/watch/space.js").read_text(encoding="utf-8")
+    js = (_STATIC / "js/panel/disk_lists.js").read_text(encoding="utf-8")
     words = re.search(r"var WHY = \{(.*?)\};", js, flags=re.S).group(1)
 
     assert "hardlinked: 'Hardlinked: removing it frees no space'" in words
     # What a line says of a title: its status, and the reason where it has one.
     given = re.findall(r'(?:return|state, reason =) "(\w+)", (?:"(\w+)"|None)', getsource(line))
     codes = {reason or status for status, reason in given} | set(get_args(copies.Reason))
-    # The row's tag says these; "playing" has its words beside the table.
-    codes -= {"kept", "reclaimable", "arrived_today", "playing"}
+    # A line says these in words of its own, not as a reason something cannot go.
+    codes -= {"kept", "reclaimable", "arrived_today"}
     assert codes - set(re.findall(r"(\w+): '", words)) == set()

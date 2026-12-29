@@ -21,7 +21,13 @@ from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from tests.e2e.watch import library as lib
-from tests.e2e.watch import states_admin, states_setup, states_sign_in, states_viewer_screens
+from tests.e2e.watch import (
+    states_admin,
+    states_household,
+    states_setup,
+    states_sign_in,
+    states_viewer_screens,
+)
 from tests.e2e.watch.library import GB
 
 if TYPE_CHECKING:
@@ -70,6 +76,7 @@ STATES = (
     *states_setup.STATES,
     *states_sign_in.STATES,
     *states_admin.STATES,
+    *states_household.STATES,
 )
 #: The states with amy's taste portrait.
 TASTE = ("taste", "taste_updating", "taste_held", "taste_moved", "taste_old")
@@ -187,6 +194,14 @@ class World:
     #: how many times the PIN has been asked about since it was made
     pin_polls: int = 0
     state: str = ""
+    #: the services that do not answer: "plex", "nzbget"
+    down: set[str] = field(default_factory=set)
+    #: whether Plex's libraries hold nothing
+    bare: bool = False
+    #: the token hash of each TV that answers
+    tvs_on: set[str] = field(default_factory=set)
+    #: the rows of somebody a state took out, by table, for the next one to put back
+    removed: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
     _base: datetime = field(default_factory=lambda: _at(lib.NOW))
     _started: datetime = field(default_factory=lambda: datetime.now(UTC))
     _pinned: threading.local = field(default_factory=threading.local)
@@ -796,7 +811,9 @@ def _track(engine: FakeEngine, title: str) -> tuple[TitleKey, frozenset[int] | N
     return key, seasons
 
 
-def _download(engine: FakeEngine, title: str, size_gb: float, done: float) -> str:
+def _download(
+    engine: FakeEngine, title: str, size_gb: float, done: float, indexer: str = "Stand-in"
+) -> str:
     """Have the engine download *title* (a film, or ``<show> · Season N`` as one pack), *done*
     of it fetched: waiting its turn at 0, being moved into the library at 1. Its ref."""
     from mediaman.domain.engine.api import EpisodeRef, QueueStatus, Release
@@ -824,7 +841,7 @@ def _download(engine: FakeEngine, title: str, size_gb: float, done: float) -> st
             key,
             guid=title,
             indexer_id=1,
-            indexer="Stand-in",
+            indexer=indexer,
             name=f"{title}.2160p.WEB-DL",
             quality="WEBDL-2160p",
             size_bytes=size,
@@ -2073,7 +2090,12 @@ _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
 _ADDS.update(
     {
         n: (lambda c, w: None)
-        for n in (*states_setup.STATES, *states_sign_in.STATES, *states_admin.STATES)
+        for n in (
+            *states_setup.STATES,
+            *states_sign_in.STATES,
+            *states_admin.STATES,
+            *states_household.STATES,
+        )
     }
 )
 
@@ -2089,6 +2111,7 @@ def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) ->
     world.start_clock(lib.NOW)
     world.state, world.steps, world.playing, world.returned = name, [], [], set()
     world.plex_tv, world.pin_polls = "approve", 0
+    world.down, world.bare = set(), False
     world.disks = {disk: (total * GB, free * GB) for disk, (total, free) in lib.DISKS.items()}
     world.folders = {}
     _stand_in_folders(world)
@@ -2124,6 +2147,8 @@ def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) ->
         conn.commit()
         return
     states_admin.restore(conn)
+    # Before the sign-in states', which would make bob anew with another id.
+    states_household.restore(conn, world)
     states_sign_in.restore(conn)
     _settings(conn, secret_key)
     _download_client(conn, secret_key, on=name != "setup_partial")
@@ -2136,8 +2161,13 @@ def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) ->
         states_sign_in.STATES[name](conn, secret_key)
     if name in states_admin.STATES:
         states_admin.STATES[name](conn, world, secret_key)
+    if name in states_household.STATES:
+        states_household.STATES[name](conn, world, secret_key)
     if name in ("ai_anthropic", "search_many", *TASTE):
         _ai_anthropic(conn, secret_key)
+    if name == "ai_budget_near":
+        # What has been spent was spent with a key.
+        _set_secret(conn, "openai_api_key", "sk-e2e-openai", secret_key)
     if name == "search_many":
         states_viewer_screens.read_titles(conn, secret_key)
     # What the evictor's pass keeps of the disks.

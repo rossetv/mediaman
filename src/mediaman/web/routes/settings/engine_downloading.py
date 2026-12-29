@@ -1,4 +1,4 @@
-"""Admin JSON routes of Settings, Downloading: whether mediaman can download, what stands in
+"""Admin JSON routes of Settings, Downloads: whether mediaman can download, what stands in
 its way, and what it downloads with. Absent (404) while the engine gate is off.
 
 The read asks NZBGet for its status and settings and no indexer. Where NZBGet lacks what mediaman

@@ -199,7 +199,7 @@ class SettingsUpdate(BaseModel):
     # Where Keep me signed in works: any network, the same network only, or not offered.
     keep_signed_in: Literal["anywhere", "same_network", "off"] | None = None
 
-    # What of Overview's "When you like" the admin said they do not need.
+    # What of Finish setting up's "When you like" the admin said they do not need.
     overview_hidden: Annotated[
         list[Literal["email", "address", "delete"]] | None, Field(max_length=3)
     ] = None
@@ -416,7 +416,7 @@ class SettingsUpdate(BaseModel):
     def validate_library_sync_interval(cls, v: object) -> object:
         """Bound library_sync_interval to 0–1440 minutes (0 = disabled, max = 1 day).
 
-        The dropdown in ``_sec_libraries.html`` writes this value in minutes
+        The Libraries page writes this value in minutes
         (matching how ``bootstrap/scheduling.py`` consumes it as
         ``sync_interval_minutes``), so the bound is in minutes, the unit
         the rest of the codebase uses.

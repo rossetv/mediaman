@@ -169,9 +169,9 @@
 .ui-confirm-overlay.is-visible::before { opacity: 1; }
 
 /* The page does not scroll behind an open dialog (confirm, password, keep and season,
-   abandon, picture: MM.dom.holdPage marks the page). A title's page, the storage panel
+   abandon, picture: MM.dom.holdPage marks the page). A title's page
    and the TV remote hold the html already. */
-html.page-held:not(.has-space, .has-ttl, .has-tv-remote) body {
+html.page-held:not(.has-ttl, .has-tv-remote) body {
   overflow: hidden;
 }
 /* The scrollbar that goes with the scrolling keeps its room on a page that had one
@@ -227,7 +227,7 @@ html.page-bar { scrollbar-gutter: stable; }
 /* A phone, upright or on its side, shows no third layer of glass: over a title's sheet, the storage
    sheet or the pane over Watch, each with glass of its own on it, the card is solid. */
 @media (max-width: 699.98px), (max-height: 500px) and (pointer: coarse) {
-  html:is(.has-ttl, .has-space) .ui-confirm-card,
+  html.has-ttl .ui-confirm-card,
   .you.is-open ~ .ui-confirm-overlay .ui-confirm-card {
     background: var(--g-opaque);
     -webkit-backdrop-filter: none;
@@ -262,8 +262,7 @@ html.page-bar { scrollbar-gutter: stable; }
 }
 
 /* Desktop: the stack sits bottom-right, where it never covers a page header's
-   controls (Clear schedule, Scan). The newest toast is the lowest. Settings' save bar, at the foot of
-   its pane while edits wait, lifts it clear. */
+   controls (Clear schedule, Scan). The newest toast is the lowest. */
 @media (min-width: 700px) {
   .ui-toast-host {
     --toast-bottom: 20px;
@@ -274,9 +273,8 @@ html.page-bar { scrollbar-gutter: stable; }
     align-items: flex-end;
     max-height: calc(100dvh - var(--nav-h) - var(--toast-bottom) - 16px);
   }
-  html[data-save-bar] .ui-toast-host { --toast-bottom: calc(var(--save-bar) + 32px); }
   /* Where the host is moved to the left edge, its toasts line up there. */
-  html:is(.has-space, .has-you) body .ui-toast-host { align-items: flex-start; }
+  html.has-you body .ui-toast-host { align-items: flex-start; }
 }
 
 /* Phones: full-width 44px buttons, stacked so Confirm lands nearest the thumb. */
@@ -329,8 +327,8 @@ html.has-player .ui-toast-host {
   .ui-toast-host { --toast-reserve: 86px; }
 }
 
-/* Watch on a phone: the stack stands just above the foot of the screen. What raises it (the TV bar,
-   the save bar) sets --toast-foot, so the lift over Add a language takes it off again. */
+/* Watch on a phone: the stack stands just above the foot of the screen. What raises it (the TV bar)
+   sets --toast-foot, so the lift over Add a language takes it off again. */
 @media (max-width: 699.98px) {
   html.has-watch-search .ui-toast-host {
     --toast-foot: max(12px, env(safe-area-inset-bottom, 0px));
@@ -339,8 +337,6 @@ html.has-player .ui-toast-host {
     max-height: calc(100dvh - var(--nav-h) - 24px);
     justify-content: flex-end;
   }
-  /* Over Settings' save bar, at the foot of its pane while edits wait; its height holds the safe area. */
-  html[data-save-bar] .ui-toast-host { --toast-foot: calc(var(--save-bar) + 12px); bottom: var(--toast-foot); }
   /* A title's Add a language sheet rises from the foot: the toasts go up to the top, clear of it,
      every one still there to press. Carried by their own height and the screen's, less the top
      edge and their foot, so a toast that comes or goes keeps them there. The player, and the

@@ -18,7 +18,7 @@ from tests.e2e.watch.app import WatchApp
 pytestmark = pytest.mark.e2e
 
 _HOME_ONLY = re.compile(r"/api/(poster/|watch/(img/|asked|discover|recommended|next))")
-_PANE = re.compile(r"[?&]pane=1")
+_PANE = re.compile(r"/pane/")
 _TITLE = re.compile(r"/api/watch/title/(movie|show)-[0-9]+$")
 _TITLE_OR_ITS_ART = re.compile(r"/api/watch/title/movie-1021$|/api/poster/1021\?kind=art")
 _LEAD_DRAWN = """() => {

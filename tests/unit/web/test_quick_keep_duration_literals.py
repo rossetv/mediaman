@@ -14,6 +14,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
 from mediaman.web.models._common import VALID_KEEP_DURATIONS
 
 REPO = Path(__file__).resolve().parents[3]
@@ -91,9 +93,9 @@ def test_js_duration_fallbacks_are_valid_keep_durations() -> None:
             )
 
 
-def test_the_shared_keep_menu_offers_only_valid_keep_durations() -> None:
-    # watch/keep.js sends "<data-days> days" by the admins' route.
-    card = (TEMPLATES_DIR / "_watch_card.html").read_text(encoding="utf-8")
-    days = re.findall(r'data-days="(\d+)"', card)
-    assert days != []
-    assert {f"{d} days" for d in days} <= set(VALID_KEEP_DURATIONS)
+@pytest.mark.parametrize("script", ["panel/disk.js", "panel/disk_lists.js"])
+def test_the_disk_page_keep_menus_offer_only_valid_keep_durations(script: str) -> None:
+    text = (JS_DIR / script).read_text(encoding="utf-8")
+    menu = re.search(r"var KEEP_FOR = \[(.*?)\];", text, re.S)
+    assert menu
+    assert set(re.findall(r"\['([^']+)',", menu[1])) == set(VALID_KEEP_DURATIONS)

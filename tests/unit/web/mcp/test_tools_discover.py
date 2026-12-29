@@ -305,7 +305,10 @@ def test_a_viewer_is_refused_everyones_history_and_sees_none_of_it(conn, as_user
     as_user("bob")
     result = discover.history(everyone=True)
     assert result.is_error
-    assert "admin" in result.content[0].text
+    assert (
+        result.content[0].text
+        == "This account can read only its own history. Ask for that instead."
+    )
     assert "Alice" not in json.dumps(_data(discover.history()))
 
 

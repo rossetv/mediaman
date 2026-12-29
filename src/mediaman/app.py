@@ -362,7 +362,7 @@ def _run_startup_reconciliation(app: FastAPI) -> None:
         # Here, not in a thread: it is done before the engine first decides what to look for.
         setup_import.look_again_if_no_import_can_follow(app.state.db)
         setup_import.read_at_start(app)
-    # rationale: startup must not fail for it; the Overview still offers the reading.
+    # rationale: startup must not fail for it; Finish setting up still offers the reading.
     except Exception:
         logger.exception("the owed reading of Plex did not start")
 
@@ -745,6 +745,7 @@ def _register_routers(app: FastAPI) -> None:
     from mediaman.web.routes.newsletter import router as newsletter_router
     from mediaman.web.routes.oauth import router as oauth_router
     from mediaman.web.routes.oauth_consent import router as oauth_consent_router
+    from mediaman.web.routes.panes import router as panes_router
     from mediaman.web.routes.plex_link import router as plex_link_router
     from mediaman.web.routes.poster import router as poster_router
     from mediaman.web.routes.ratings import router as ratings_router
@@ -803,6 +804,7 @@ def _register_routers(app: FastAPI) -> None:
     app.include_router(kept_router)
     app.include_router(scan_router)
     app.include_router(settings_router)
+    app.include_router(panes_router)
     app.include_router(newsletter_router)
     app.include_router(search_router)
     app.include_router(search_assist_router)

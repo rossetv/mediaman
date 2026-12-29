@@ -301,6 +301,28 @@ class TestAvailable:
         assert kinds["anime"]["disks"] == [world.tv]
         assert kinds["tv"]["titles"] == 0
 
+    def test_each_disk_says_what_every_kind_holds_and_frees_on_it(self, get, conn, world):
+        _film(conn, world, "old", 10)
+        _season(conn, world, "anime-show", 1, 40, kind="anime_season")
+
+        movies, tv = get("/api/dashboard/stats")["storage"]["disks"]
+
+        def held(size, reclaimable=0):
+            return {"size_bytes": size * GB, "reclaimable_bytes": reclaimable * GB}
+
+        assert movies["kinds"] == {
+            "movie": held(10, 10),
+            "tv": held(0),
+            "anime": held(0),
+            "other": held(675 - 10),
+        }
+        assert tv["kinds"] == {
+            "movie": held(0),
+            "tv": held(0),
+            "anime": held(40, 40),
+            "other": held(918 - 40),
+        }
+
     @pytest.mark.parametrize("mode", ["off", "trial"])
     def test_with_eviction_off_nothing_is_held_back_and_all_that_is_free_is_available(
         self, get, conn, world, mode
@@ -760,7 +782,7 @@ class TestHeaviest:
 
         (item,) = get("/api/dashboard/heaviest?kind=movie")["items"]
 
-        assert (item["tag"], item["held"], item["reclaimable_bytes"]) == ("reclaimable", True, 0)
+        assert (item["tag"], item["reclaimable_bytes"]) == ("reclaimable", 0)
 
     def test_other_is_not_a_kind_to_list(self, app, authed_client, conn, world):
         resp = authed_client(app, conn).get("/api/dashboard/heaviest?kind=other")

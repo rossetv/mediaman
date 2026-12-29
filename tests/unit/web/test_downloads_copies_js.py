@@ -29,6 +29,8 @@ def test_a_search_is_sent_once_and_leaving_drops_it() -> None:
 
 def test_the_list_is_summed_up_and_can_be_filtered_by_what_is_in_the_way() -> None:
     told = _run("list")
+    assert told["best"] == ["mediaman takes the best that fits your rules."]
+    assert told["bestElsewhere"] == [[], []]
     assert told["sum"] == [
         "9 copies, 2 fit your rules. For most of the others: larger than the maximum size."
     ]
@@ -93,7 +95,6 @@ def test_only_a_copy_that_can_be_chosen_has_a_press_and_names_are_text() -> None
     assert told["dead"] == {"button": False, "why": "A download of it failed before"}
     assert told["full"].startswith("Copper.Orchard.2016.<img src=x>.xxx")
     assert told["elements"] == 0
-    assert told["tail"] == "1080p.WEB-DL-GROUP1"
 
 
 def test_where_no_copy_can_be_chosen_the_line_says_so_and_all_of_them_stand_below_it() -> None:
@@ -151,7 +152,7 @@ def test_a_refused_choice_says_why_what_to_do_and_that_nothing_changed() -> None
     assert told["search_again"]["presses"] == ["Search again"]
     assert told["gone"]["presses"] == ["Search again"]
     assert told["already_coming"]["presses"] == ["Back to Downloads"]
-    assert told["unavailable"]["presses"] == ["Get this copy"]
+    assert told["unavailable"]["presses"] == ["Take this"]
     assert told["no_room"]["said"] == "Said of no_room. Choose another copy. Nothing changed."
     assert told["gone"]["said"] == "Said of gone. Nothing changed."
 

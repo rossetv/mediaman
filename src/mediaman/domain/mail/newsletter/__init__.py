@@ -9,6 +9,7 @@ This package is a thin aggregator. The heavy lifting is split into focused
 submodules:
 
 * personal    — what one person's mail holds.
+* preview     — one person's next mail, to look at in the app.
 * summary     — a person's own picks.
 * enrich      — per-card download-state annotation.
 * recipients  — who gets it, each copy, and the send loop.
@@ -22,6 +23,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -137,6 +139,63 @@ def _calendar(since: datetime, now: datetime) -> Calendar:
     return read_engine_calendar(engine, since, now)
 
 
+def gather(
+    conn: sqlite3.Connection,
+    secret_key: str,
+    emails: list[str],
+    *,
+    now: datetime,
+    since: datetime,
+    base_url: str,
+    mailed: Mapping[str, Collection[tuple[str, int]]],
+    username: str = "",
+) -> Shared:
+    """What the mails of *emails* are built from: what came after *since*, and each one's own
+    picks less those *mailed* to them; *username* names the account of an empty address. Only
+    reads."""
+    from mediaman.domain.ai.call import key_state
+    from mediaman.domain.library.metadata.tmdb import TmdbClient
+    from mediaman.shared.settings_reader import get_bool_setting
+
+    own_picks: dict[str, list[NewsletterRecItem]] = {}
+    picks_on = get_bool_setting(conn, "suggestions_enabled", default=True)
+    if picks_on:
+        for email in emails:
+            try:
+                own_picks |= load_own_picks(
+                    conn,
+                    [email],
+                    now,
+                    base_url=base_url,
+                    secret_key=secret_key,
+                    mailed=mailed,
+                    username=username,
+                )
+            # rationale: one person's picks must not cost the others their mail, nor them theirs
+            except Exception:
+                logger.exception("newsletter.picks_failed recipient=%s", mask_email(email))
+    rec_items = [pick for picks in own_picks.values() for pick in picks]
+    if rec_items:
+        _annotate_rec_download_states(rec_items)
+
+    answers = read_trending(TmdbClient.from_db(conn, secret_key))
+    library = read_library(conn, since, answers)
+    return Shared(
+        conn=conn,
+        now=now,
+        since=since,
+        library=library,
+        library_new=library.new(base_url=base_url, secret_key=secret_key),
+        trending=trending(answers, library, base_url=base_url, secret_key=secret_key),
+        calendar=_calendar(since, now),
+        picks=own_picks,
+        can_invite=picks_on and key_state(conn, secret_key) == "ok",
+        invited=read_invited(conn),
+        base_url=base_url,
+        secret_key=secret_key,
+    )
+
+
 def send_newsletter(
     conn: sqlite3.Connection,
     secret_key: str,
@@ -181,48 +240,18 @@ def send_newsletter(
         return SendResult()
     since = week.since
 
-    from mediaman.domain.ai.call import key_state
-    from mediaman.domain.library.metadata.tmdb import TmdbClient
-    from mediaman.shared.settings_reader import get_bool_setting
-
-    own_picks: dict[str, list[NewsletterRecItem]] = {}
     # Read with picks off too: a refused mail puts this back.
     had_picks = read_mailed_picks(conn)
-    picks_on = get_bool_setting(conn, "suggestions_enabled", default=True)
-    if picks_on:
-        for email in recipient_emails:
-            try:
-                own_picks |= load_own_picks(
-                    conn,
-                    [email],
-                    now,
-                    base_url=base_url,
-                    secret_key=secret_key,
-                    mailed=had_picks,
-                )
-            # rationale: one person's picks must not cost the others their mail, nor them theirs
-            except Exception:
-                logger.exception("newsletter.picks_failed recipient=%s", mask_email(email))
-    rec_items = [pick for picks in own_picks.values() for pick in picks]
-    if rec_items:
-        _annotate_rec_download_states(rec_items)
-
-    answers = read_trending(TmdbClient.from_db(conn, secret_key))
-    library = read_library(conn, since, answers)
-    shared = Shared(
-        conn=conn,
+    shared = gather(
+        conn,
+        secret_key,
+        recipient_emails,
         now=now,
         since=since,
-        library=library,
-        library_new=library.new(base_url=base_url, secret_key=secret_key),
-        trending=trending(answers, library, base_url=base_url, secret_key=secret_key),
-        calendar=_calendar(since, now),
-        picks=own_picks,
-        can_invite=picks_on and key_state(conn, secret_key) == "ok",
-        invited=read_invited(conn),
         base_url=base_url,
-        secret_key=secret_key,
+        mailed=had_picks,
     )
+    own_picks = shared.picks
     before = read_sent(conn)
     had_it = set(week.to)
     last_before = read_last(conn)
@@ -272,4 +301,4 @@ def send_newsletter(
     return SendResult(sent=sent, attempted=attempted)
 
 
-__all__ = ["NewsletterConfigError", "SendResult", "send_newsletter"]
+__all__ = ["NewsletterConfigError", "SendResult", "gather", "send_newsletter"]

@@ -72,7 +72,7 @@ AI spending {{ "has reached" if at == "cap" else "is near" }} its limit
 {%- endmacro %}
 
 
-{# Settings v2 primitives — used by templates/settings/_sec_*.html.
+{# Settings v2 primitives.
    All rendered markup is scoped under `.setg-pg` on the page root. #}
 
 {# Block (section container with scroll anchor + heading). Use via {% call %}. #}
@@ -126,8 +126,8 @@ AI spending {{ "has reached" if at == "cap" else "is near" }} its limit
 
 
 {# A secret's field, with Show for what is typed. The page is never sent a stored secret, only
-   "****" for one: that stands as "Saved" with Replace and Remove, and never goes into the input
-   (settings/toggles.js). A removed one stands as removed until saved, with Undo. #}
+   "****" for one: that stands as "Saved" with Replace and Remove, and never goes into the input.
+   A removed one stands as removed until saved, with Undo. #}
 {% macro inp_secret(id, value="", placeholder="", aria_label="") -%}
 {% set saved = value == "****" %}
 {% set name = aria_label or "secret" %}
@@ -172,7 +172,7 @@ AI spending {{ "has reached" if at == "cap" else "is near" }} its limit
 
 {# Provider cards: one of ``choices`` chosen, as a radio group named by ``label_id`` or ``name``.
    Each choice is a dict of value, label, logo (a symbol of settings/_logos.html), and maker and
-   tint (a class of the logo's tile), both optional. settings/providers.js draws each card's state
+   tint (a class of the logo's tile), both optional. panel/services.js draws each card's state
    and moves the choice with the arrow keys. #}
 {% macro prov_cards(choices, chosen, label_id="", name="") -%}
 <div class="ai2-pick">
@@ -272,7 +272,7 @@ AI spending {{ "has reached" if at == "cap" else "is near" }} its limit
    A row with a single field is rendered .fld-row--full; two-field rows lay
    out side-by-side. A row may instead be {"fields": [...], "shown_by": id, "shown_for": value,
    "shown": bool}: it is shown only while the choice `id` holds `value`, as `shown` says it does
-   on load (settings/integrations.js keeps it so). Values are read from the `settings` dict in the caller's
+   on load. Values are read from the `settings` dict in the caller's
    scope, which is passed in via the `settings` arg.
 
    `extra` is markup under the fields, from a {% set %} block.

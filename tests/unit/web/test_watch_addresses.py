@@ -4,12 +4,13 @@ sign-in and role checks as the root; a path Watch has no screen at is not found.
 from __future__ import annotations
 
 from types import SimpleNamespace
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.auth.return_path import safe_return_path
 from mediaman.domain.auth.session_store import create_session
 from mediaman.main import create_app
 from mediaman.platform.db import set_connection
@@ -42,6 +43,9 @@ _EVERYONE = [
     "/downloads",
     "/history?user=sam",
     "/account",
+    "/settings",
+    "/tvs",
+    "/tvs/pair",
 ]
 
 _NOWHERE = [
@@ -59,6 +63,22 @@ _NOWHERE = [
     "/profile/audio/language",
     "/person/jane",
     "/all/Row-1",
+    "/storage/music",
+    "/tvs/bogus",
+    "/settings/bogus",
+    "/settings/users/amy",
+    "/settings/users/3/x",
+    "/settings/setup/bogus",
+    "/settings/email/letters",
+    "/settings/ai/x",
+    "/settings/libraries/library-",
+    "/settings/libraries/title-film-5",
+    "/settings/libraries/not-taken/bogus",
+    "/settings/connections/plex/x",
+    "/downloads/bogus",
+    "/downloads/indexer-x",
+    "/downloads/copies/5",
+    "/downloads/copies/movie-0",
 ]
 
 
@@ -143,6 +163,104 @@ def test_settings_and_the_library_serve_watch_to_an_admin(signed_in, path):
     assert _SHELL in resp.text
 
 
+#: Every page of the panel that is an admin's alone, and the old addresses that lead to one.
+_ADMIN_PAGES = [
+    "/storage",
+    "/storage/reclaimable",
+    "/storage/evicted",
+    "/storage/films",
+    "/storage/tv",
+    "/storage/anime",
+    "/storage/other",
+    "/downloads/indexer-3",
+    "/downloads/indexer-new",
+    "/downloads/order",
+    "/downloads/nzbget",
+    "/downloads/library-movie",
+    "/downloads/library-tv",
+    "/downloads/library-anime",
+    "/downloads/copies/movie-603",
+    "/downloads/copies/tv-95396:better",
+    "/settings/libraries",
+    "/settings/libraries/library-2",
+    "/settings/libraries/title-tv-5",
+    "/settings/libraries/choose",
+    "/settings/libraries/paths",
+    "/settings/libraries/not-taken",
+    "/settings/libraries/not-taken/title-movie-5",
+    "/settings/users/3",
+    "/settings/ai",
+    "/settings/email/letter",
+    "/settings/connections/omdb",
+    "/settings/setup",
+    "/settings/setup/plex",
+    "/settings/setup/delete",
+    "/settings/overview",
+    "/settings/overview/nzbget",
+    "/settings/cleanup",
+    "/settings/downloading",
+    "/settings/downloading/indexer-3",
+    "/settings/tvs",
+]
+
+
+@pytest.mark.parametrize("path", _ADMIN_PAGES)
+def test_each_page_of_the_panel_serves_watch_to_an_admin(signed_in, monkeypatch, path):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+
+    resp = signed_in("admin").get(path)
+
+    assert resp.status_code == 200
+    assert _SHELL in resp.text
+
+
+def test_a_viewer_is_sent_home_from_each_admin_page_of_the_panel(signed_in, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    viewer = signed_in("viewer")
+
+    for path in _ADMIN_PAGES:
+        resp = viewer.get(path)
+        assert (path, resp.status_code, resp.headers.get("location")) == (path, 303, "/")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/downloads/indexer-3",
+        "/downloads/nzbget",
+        "/downloads/copies/movie-603",
+        "/settings/libraries/library-2",
+        "/settings/downloading",
+    ],
+)
+def test_with_downloads_off_the_pages_of_downloading_are_not_there(signed_in, monkeypatch, path):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
+
+    assert signed_in("admin").get(path).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/account?you=profile/notifications",
+        "/?you=profile/notifications",
+        "/?you=settings/indexers",
+        "/?you=settings/integrations/ai",
+        "/settings/indexers",
+        "/settings/integrations/ai",
+    ],
+)
+def test_an_address_from_an_earlier_email_opens_after_sign_in(app, signed_in, monkeypatch, path):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+
+    signed_out = TestClient(app, follow_redirects=False).get(path)
+    to_login = urlsplit(signed_out.headers["location"])
+
+    assert (to_login.path, parse_qs(to_login.query)["next"]) == ("/login", [path])
+    assert safe_return_path(path) == path
+    assert _SHELL in signed_in("admin").get(path).text
+
+
 @pytest.mark.parametrize(
     "path",
     [
@@ -167,7 +285,6 @@ def test_a_settings_path_of_no_shape_is_not_found(signed_in, path):
         "/settings/users",
         "/settings/integrations/plex",
         "/library",
-        "/settings",
         "/storage",
         "/storage/deleted",
     ],

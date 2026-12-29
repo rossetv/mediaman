@@ -1,0 +1,61 @@
+{# AI: the admin's picks and the month's spend, then picks, search and spending, the rest behind
+   More. panel/ai.js and ai_options.js fill the empty places with the panel's controls. #}
+<div data-you-group="ai" data-styles="/static/css/_panel_ai.css?v={{ asset_v('css/_panel_ai.css') }}" data-scripts="/static/js/panel/services.js?v={{ asset_v('js/panel/services.js') }} /static/js/panel/ai_options.js?v={{ asset_v('js/panel/ai_options.js') }} /static/js/panel/ai.js?v={{ asset_v('js/panel/ai.js') }}">
+<div class="you-view" data-view="settings/ai" data-title="AI">
+<div class="setg-pg"><div class="stx__body"><section class="stx-sec is-on" aria-label="AI"><div class="setg-block dlg" id="pai">
+  <div id="pai-wrong"></div>
+  <div class="ai-now">
+    <div class="ai-picks"><p class="ai-k" id="pai-k"></p><div class="ai-three" id="pai-three"></div></div>
+    <div class="ai-spend"><p class="ai-k">This month</p><b id="pai-spent"></b><p id="pai-of"></p><span class="gl-bar" data-v="ai-bar"><i id="pai-bar"></i></span><p class="ai-calls" id="pai-calls"></p></div>
+  </div>
+
+  <h3 class="yo-group__head">Picks</h3>
+  <div class="setg-card"><div class="setg-card-bd">
+    <div class="setg-row"><div><div class="setg-row-lbl">AI recommendations</div><div class="setg-row-sub">Each person’s own, from what they watch.</div></div><div data-slot="suggestions_enabled"></div></div>
+    <div class="setg-row"><div><div class="setg-row-lbl">New picks</div></div><div data-slot="ai_picks_every_days"></div></div>
+  </div></div>
+
+  <h3 class="yo-group__head">Search</h3>
+  <div class="setg-card"><div class="setg-card-bd">
+    <div class="setg-row aio-row"><div class="aio-words"><div class="setg-row-lbl">Questions a person can ask</div><div class="setg-row-sub">0 turns AI search off for everyone.</div></div><div class="aio-ctl" data-slot="ai_questions_per_day"></div></div>
+  </div></div>
+
+  <h3 class="yo-group__head">Spending</h3>
+  <div class="setg-card"><div class="setg-card-bd">
+    <div class="setg-row"><div><div class="setg-row-lbl">Monthly limit</div><div class="setg-row-sub" id="pai-est"></div></div><div data-slot="ai_monthly_budget"></div></div>
+  </div></div>
+
+  <button type="button" class="gl-more" aria-expanded="false">More</button><div class="gl-fold" inert><div>
+    <h3 class="yo-group__head">Models</h3>
+    <div class="setg-card"><div class="setg-card-bd">
+      <div class="setg-row ai-model-row"><div><div class="setg-row-lbl">For picks</div><div class="setg-row-sub" id="pai-est1"></div></div><div><div class="ai-model" data-slot="picks"></div></div></div>
+      <div class="setg-row ai-model-row"><div><div class="setg-row-lbl">For search</div><div class="setg-row-sub" id="pai-est2"></div></div><div><div class="ai-model" data-slot="search"></div></div></div>
+    </div></div>
+
+    <h3 class="yo-group__head">More for picks</h3>
+    <div class="setg-card"><div class="setg-card-bd">
+      <div class="setg-row aio-row"><div class="aio-words"><div class="setg-row-lbl" data-label="ai_picks_per_person">Picks for each person</div></div><div class="aio-ctl" data-slot="ai_picks_per_person"></div></div>
+      <div class="setg-row aio-row"><div class="aio-words"><div class="setg-row-lbl" data-label="ai_people_per_scan">People each time</div><div class="setg-row-sub">Longest waiting first; the rest the next day.</div></div><div class="aio-ctl" data-slot="ai_people_per_scan"></div></div>
+      <div class="setg-row aio-row"><div class="aio-words"><div class="setg-row-lbl" data-label="ai_history_titles">Watch history sent</div><div class="setg-row-sub">More can sharpen the picks, and costs more.</div></div><div class="aio-ctl" data-slot="ai_history_titles"></div></div>
+      <div class="setg-row aio-row"><div class="aio-words"><div class="setg-row-lbl" data-label="ai_refresh_every_days">Wait between refreshes</div></div><div class="aio-ctl" data-slot="ai_refresh_every_days"></div></div>
+      <div class="setg-row aio-row"><div class="aio-words"><div class="setg-row-lbl" data-label="ai_refreshes_per_day">Refreshes, everyone together</div><div class="setg-row-sub">0 turns asking off.</div></div><div class="aio-ctl" data-slot="ai_refreshes_per_day"></div></div>
+    </div></div>
+
+    <h3 class="yo-group__head">More for search</h3>
+    <div class="setg-card"><div class="setg-card-bd">
+      <div class="setg-row aio-row"><div class="aio-words"><div class="setg-row-lbl" data-label="ai_everyone_per_day">Calls, everyone together</div><div class="setg-row-sub">Starts again at midnight UTC.</div></div><div class="aio-ctl" data-slot="ai_everyone_per_day"></div></div>
+      <div class="setg-row aio-row"><div class="aio-words"><div class="setg-row-lbl" data-label="ai_answer_titles">Titles in an answer</div></div><div class="aio-ctl" data-slot="ai_answer_titles"></div></div>
+      <div class="setg-row aio-row"><div class="aio-words"><div class="setg-row-lbl" data-label="ai_phrases">Suggested phrases</div><div class="setg-row-sub">0 turns them off.</div></div><div class="aio-ctl" data-slot="ai_phrases"></div></div>
+    </div></div>
+
+    <h3 class="yo-group__head">Provider</h3>
+    <div class="setg-card"><div class="setg-card-bd">
+      <div class="setg-row"><div><div class="setg-row-lbl">Provider</div></div><div><button type="button" class="gl-btn" id="pai-prov" data-changes><span id="pai-prov-name"></span><svg class="ico" aria-hidden="true"><use href="#i-chevron-down"/></svg></button></div></div>
+      <div class="setg-row"><div><div class="setg-row-lbl">API key</div><div class="setg-row-sub" id="pai-keysay"></div></div><div><span class="ai-key"><button type="button" class="gl-btn" id="pai-test" data-changes>Test</button><button type="button" class="gl-btn" id="pai-key" data-changes>Change <svg class="ico" aria-hidden="true"><use href="#i-chevron-down"/></svg></button></span></div></div>
+      <button type="button" class="gl-row" id="pai-gets"><span class="gl-row__t"><span id="pai-gets-name"></span><small>Titles and picks, never a name.</small></span><svg class="ico" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
+    </div></div>
+  </div></div>
+</div></section></div></div>
+<script type="application/json" id="pai-models">{{ ai_models | tojson }}</script>
+</div>
+</div>

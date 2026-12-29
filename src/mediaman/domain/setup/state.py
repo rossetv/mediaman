@@ -1,4 +1,4 @@
-"""What the setup page and Settings' Overview show an admin.
+"""What the setup page and Finish setting up show an admin.
 
 All of it comes from the database and what mediaman already holds: neither Plex nor a media
 disk is asked, so the page opens at once whatever is away.

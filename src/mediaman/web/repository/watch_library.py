@@ -173,7 +173,7 @@ class TitleFacts:
     show_keep: Keep | None  # a show keep in force
 
 
-# Matches the storage panel's recently-deleted window (5 batches of 50).
+# Matches the Disk space page's recently-deleted window (5 batches of 50).
 _DELETED_POSTER_WINDOW = 250
 
 
@@ -302,6 +302,21 @@ def library_movies(conn: sqlite3.Connection, libraries: list[str]) -> list[Libra
 def library_shows(conn: sqlite3.Connection, libraries: list[str]) -> list[LibraryShow]:
     """Every show (TV and anime) in the scanned libraries, grouped from its seasons, by title."""
     return _shows(conn, libraries)
+
+
+def library_holdings(conn: sqlite3.Connection) -> dict[str, list[tuple[str, int]]]:
+    """By library id, the rating key and bytes of each title in it, a show with all its
+    seasons, the largest first."""
+    found: dict[str, list[tuple[str, int]]] = {}
+    # rationale: NOT_EVICTED is a fixed fragment
+    for row in conn.execute(  # nosec B608
+        "SELECT CAST(plex_library_id AS TEXT) AS library,"
+        " COALESCE(show_rating_key, plex_rating_key) AS title_key, SUM(file_size_bytes) AS size"
+        f" FROM media_items WHERE unlisted = 0 AND {NOT_EVICTED}"
+        " GROUP BY library, title_key ORDER BY size DESC, title_key"
+    ):
+        found.setdefault(row["library"], []).append((row["title_key"], row["size"]))
+    return found
 
 
 def _plain(text: str) -> str:
@@ -897,7 +912,7 @@ def is_poster_key_allowed(conn: sqlite3.Connection, libraries: list[str], key: s
 
     True for the key of a movie or season in the scanned libraries, or of
     the show such a season belongs to, and for an item the audit log records
-    as deleted or evicted (the storage panel and the evicted titles still show those, from the
+    as deleted or evicted (Disk space and the evicted titles still show those, from the
     poster cache).
     """
     lib_sql, params = _in_libraries(libraries)
@@ -910,7 +925,7 @@ def is_poster_key_allowed(conn: sqlite3.Connection, libraries: list[str], key: s
     if row is not None:
         return True
     # The audit row keeps the rating key only inside its detail text, so look at the newest
-    # deleted rows (the window the storage panel shows) rather than every audit row.
+    # deleted rows (the window Disk space shows) rather than every audit row.
     row = conn.execute(
         "SELECT 1 FROM audit_log WHERE action IN ('deleted', 'evicted') AND media_item_id = ?"
         " LIMIT 1",

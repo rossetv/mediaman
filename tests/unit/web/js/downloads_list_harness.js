@@ -1,4 +1,4 @@
-// Runs the real Downloads panel over the real downloading.js against the fake DOM, on the made-up
+// Runs the real Downloads page over the real downloading.js against the fake DOM, on the made-up
 // answers of downloads_rows.json, and prints one scenario's outcome as JSON.
 // Usage: node downloads_list_harness.js <scenario>
 'use strict';
@@ -41,7 +41,7 @@ function asABrowser() {
   };
 }
 
-function page({ name = 'one', who = 'admin', phone = false, more = {}, copies = false, reduced = false, drawn = null } = {}) {
+function page({ name = 'one', who = 'admin', phone = false, more = {}, copies = false, reduced = false, drawn = null, room = null } = {}) {
   asABrowser();
   const doc = makeDocument();
   doc.dispatchEvent = (e) => (doc.listeners[e.type] || []).slice().forEach((fn) => fn(e));
@@ -55,19 +55,10 @@ function page({ name = 'one', who = 'admin', phone = false, more = {}, copies = 
   const server = { rows: [], quiet: [], ...moment(name, who), items: [], chip: CHIPS[name] || {}, rate: 61000000, status: 200, post: () => ({}), ...more };
   const setTimeout = (fn, ms) => { timers.push({ fn, at: clock + (ms || 0) }); return timers.length; };
   const clearTimeout = (id) => { if (id) timers[id - 1] = null; };
-  const popped = [];
-  const entries = [null];
-  const history = {
-    get state() { return entries[entries.length - 1]; },
-    pushState(s) { entries.push(copy(s)); },
-    back() { history.go(-1); },
-    go(n) { entries.splice(entries.length + n); setImmediate(() => popped.forEach((fn) => fn({ stopImmediatePropagation() {} }))); },
-  };
   const win = {
     performance: { now: () => clock },
     matchMedia: (q) => ({ matches: q.includes('reduced-motion') ? reduced : phone && q.includes('max-width'), addEventListener() {} }),
-    setTimeout, clearTimeout, history,
-    addEventListener: (type, fn) => { if (type === 'popstate') popped.push(fn); },
+    setTimeout, clearTimeout, addEventListener() {},
     location: { href: '/', pathname: '/', search: '', assign() {} },
   };
   doc.readyState = 'complete';
@@ -107,12 +98,15 @@ function page({ name = 'one', who = 'admin', phone = false, more = {}, copies = 
   // How often the presses were held back, as a title that goes does.
   const moving = win.MM.dom.moving;
   win.MM.dom.moving = (...args) => { sent.held += 1; return moving(...args); };
-  if (copies) {
-    win.MM.downloads.copies = {
-      open: (row, host) => { sent.copies.push({ row, host }); host.wide(true); },
-      close: () => sent.copies.push('closed'),
-    };
-  }
+  if (copies) win.MM.downloads.copies = {};
+  // The pane's own box: its script hands it to the page.
+  const box = doc.body.appendChild(doc.createElement('div'));
+  box.className = 'dl-main';
+  const panel = {
+    open: (title) => win.MM.downloads.panel.show(box, { admin: who === 'admin', copies, room, title }),
+    close: () => win.MM.downloads.panel.hide(true),
+    leave: () => win.MM.downloads.panel.hide(false),
+  };
   const q = (s) => doc.body.querySelector(s);
   const text = (node, s) => { const n = node && node.querySelector(s); return n ? n.textContent : ''; };
   // What the word under a poster says, apart from how many of a show are ready.
@@ -120,7 +114,7 @@ function page({ name = 'one', who = 'admin', phone = false, more = {}, copies = 
   const live = (s) => doc.body.querySelectorAll(s).filter((n) => !n._gone);
   const of = (s, key) => live(s).find((n) => n.getAttribute('data-row') === key);
   const p = {
-    doc, server, sent, q, lose, history, panel: win.MM.downloads.panel,
+    doc, win, server, sent, q, lose, panel, list: win.MM.downloads.panel,
     async advance(ms) {
       const until = clock + ms;
       for (;;) {
@@ -137,7 +131,7 @@ function page({ name = 'one', who = 'admin', phone = false, more = {}, copies = 
     // The first answer is in before the panel opens, as on a page that drew its header.
     async open() {
       await p.advance(0);
-      p.panel.open(null, who === 'admin');
+      p.panel.open();
       await p.advance(0);
       return p;
     },
@@ -157,7 +151,7 @@ function page({ name = 'one', who = 'admin', phone = false, more = {}, copies = 
       const tray = p.tray(key);
       return tile && {
         title: text(tile, '.sh__title'), when: word(tile.querySelector('.sh__word')), ready: text(tile, '.sh__word small'),
-        sub: text(tray, '.tr__sub'), say: text(tray, '.tr__say'), notes: tray ? tray.querySelectorAll('.dl-note').filter((n) => !n.classList.contains('tr__sub')).map((n) => n.textContent) : [],
+        sub: [text(tray, '.tr__title > span'), text(tray, '.tr__sub')].filter(Boolean).join(' · '), say: text(tray, '.tr__say'), notes: tray ? tray.querySelectorAll('.dl-note').filter((n) => !n.classList.contains('tr__sub')).map((n) => n.textContent) : [],
       };
     },
     // Each heading with what stands at its right, and the titles under it.
@@ -224,7 +218,7 @@ const scenarios = {
     await p.advance(60000);
     out.shut = p.sent.got.slice(-1)[0];
     const many = await page({ name: 'mixed' }).open();
-    out.closed = many.openRows();
+    out.arrived = many.openRows();
     await many.act('movie-101', 'row');
     await many.act('tv-201', 'row');
     out.one = many.openRows();
@@ -344,7 +338,6 @@ const scenarios = {
     const [rows] = process.argv.slice(3).map((a) => JSON.parse(a));
     const p = await page({ more: { rows } }).open();
     const [first, second] = rows.map((r) => r.key);
-    await p.act(first, 'row');
     const drawn = (key) => [...p.tray(key).querySelectorAll('progress'), ...p.tray(key).querySelectorAll('.tr-ring__fill')];
     const before = drawn(first);
     await p.act(second, 'row');
@@ -376,7 +369,7 @@ const scenarios = {
 
   async look() {
     const p = await page({ name: 'looking' }).open();
-    await p.act('movie-102', 'row');
+    if (!p.tray('movie-102')) await p.act('movie-102', 'row');
     let answer;
     p.server.post = () => new Promise((resolve) => { answer = resolve; });
     await p.act('movie-102', 'look');
@@ -389,30 +382,74 @@ const scenarios = {
     await p.advance(30000);
     out.after = [button().textContent, p.sent.toasts, p.sent.posted.length];
     const spent = await page({ name: 'quota' }).open();
-    await spent.act('movie-102', 'row');
+    if (!spent.tray('movie-102')) await spent.act('movie-102', 'row');
     await spent.act('movie-102', 'look');
     out.spent = [spent.sent.toasts, spent.sent.posted.length];
     return out;
   },
 
+  // Other copies is a place of the panel: the tray's button leads there, where it may be had.
   async copies() {
-    const p = await page({ name: 'season', copies: true, more: {} }).open();
-    p.server.rows[0].eps[8].state = 'missing';
-    await p.advance(30000);
-    await p.act('tv-201', 'copies');
-    const root = p.q('.dlp');
-    const { row, host } = p.sent.copies[0];
-    const out = { asked: [row.key, row.season, row.episode], title: p.q('.you__title').textContent, wide: root.classList.contains('is-wide'), box: host.box.classList.contains('is-on') };
-    fire(p.doc, p.doc.activeElement, 'keydown', { key: 'Escape' });
-    await settle();
-    out.back = [p.q('.you__title').textContent, root.classList.contains('is-wide'), p.panel.isOpen(), p.doc.activeElement.textContent, p.sent.copies[1]];
-    out.onTray = !!p.doc.activeElement.closest('.tr');
-    await p.act('tv-201', 'copies');
-    p.sent.copies[2].host.chosen({});
-    p.sent.copies[2].host.back();
-    await settle();
-    out.chosen = [p.told('tv-201').when, p.q('.you__title').textContent, p.doc.activeElement === p.tray('tv-201').querySelector('[data-act="copies"]')];
-    out.without = (await page({ name: 'season' }).open()).buttons('tv-201');
+    const p = await page({ name: 'season', copies: true }).open();
+    const button = p.tray('tv-201').querySelector('[data-act="copies"]');
+    const out = { to: button.getAttribute('data-you-go'), words: button.textContent };
+    const without = await page({ name: 'season' }).open();
+    out.without = without.buttons('tv-201');
+    p.list.chosen('tv-201');
+    out.chosen = p.told('tv-201').when;
+    return out;
+  },
+
+  // What was opened and unfolded is there again for who comes back, and gone once the panel is shut.
+  // Which title stands opened on arriving, once closed, and by its address.
+  async arrive() {
+    const rows = JSON.parse(process.argv[3]);
+    const more = { rows, quiet: [] };
+    const p = await page({ more }).open();
+    const out = { first: p.openRows(), order: p.keys(), art: p.tile(rows[0].key).querySelectorAll('[data-v]').map((n) => n.getAttribute('data-v')) };
+    await p.act(out.first[0], 'row');
+    await p.advance(60000);
+    p.panel.leave();
+    await p.open();
+    out.closed = p.openRows();
+    p.panel.close();
+    await p.open();
+    out.afresh = p.openRows();
+    const named = page({ more });
+    await named.advance(0);
+    named.panel.open(rows[1].key);
+    await named.advance(0);
+    out.named = named.openRows();
+    out.none = (await page({ more: { rows: [], quiet: [] } }).open()).openRows();
+    return out;
+  },
+
+  // Find something of an empty page: the pane closes, moves the keyboard, and only then is the
+  // search field to take it.
+  async find() {
+    const p = await page({ more: { rows: [], quiet: [] } }).open();
+    const field = p.doc.body.appendChild(p.doc.createElement('input'));
+    field.className = 'watch-search__input';
+    p.win.MM.you = { close: () => Promise.resolve(true) };
+    await p.press(p.q('.dl-none [data-act="search"]'));
+    p.doc.activeElement = p.doc.body; // the pane, gone, puts the keyboard elsewhere
+    await p.advance(1000);
+    return p.doc.activeElement === field;
+  },
+
+  async kept_open() {
+    const p = await page({ name: 'three' }).open();
+    const [, second] = p.keys();
+    await p.act(second, 'row');
+    const value = p.list.keep();
+    p.panel.close();
+    await p.open();
+    const out = { afresh: p.trays() };
+    p.list.put(value);
+    out.put = p.trays();
+    p.panel.leave();
+    await p.open();
+    out.left = p.trays();
     return out;
   },
 
@@ -420,16 +457,18 @@ const scenarios = {
   async tray() {
     const [rows, phone] = process.argv.slice(3).map((a) => JSON.parse(a));
     const p = await page({ more: { rows }, phone }).open();
+    // The first stands open on arriving.
+    await p.act('movie-1', 'row');
     const out = { closed: p.trays(), orders: [] };
     const node = () => p.q('.tr');
-    for (const key of ['movie-1', 'movie-2', 'movie-5', 'movie-6']) {
+    for (const key of ['movie-1', 'movie-2', 'movie-7', 'movie-8']) {
       const before = node();
       await p.act(key, 'row');
       out.orders.push({ key, order: p.order('come'), trays: p.trays(), same: node() === before, expanded: p.tile(key).querySelector('.sh__b').getAttribute('aria-expanded'), controls: p.tile(key).querySelector('.sh__b').getAttribute('aria-controls') });
     }
     const held = p.sent.held;
-    await p.act('movie-6', 'row');
-    out.shut = [p.trays(), p.tile('movie-6').querySelector('.sh__b').getAttribute('aria-controls')];
+    await p.act('movie-8', 'row');
+    out.shut = [p.trays(), p.tile('movie-8').querySelector('.sh__b').getAttribute('aria-controls')];
     out.held = p.sent.held - held;
     // A title that is gone is another matter.
     p.server.rows = p.server.rows.filter((r) => r.key !== 'movie-2');
@@ -486,6 +525,8 @@ const scenarios = {
     box.getBoundingClientRect = () => tops.view;
     Node.prototype.getBoundingClientRect = function () { return this.classList.contains('tr') ? tops.tray : tops.tile; };
     const press = async (key, next) => { Object.assign(tops, next); await p.act(key, 'row'); await p.advance(1000); };
+    await p.act('movie-1', 'row'); // open on arriving: shut it first
+    by.length = 0;
     await press('movie-1', {});
     // Too tall for the view: no further than keeps the poster in it.
     await press('movie-5', { tray: { top: 500, bottom: 1400 } });
@@ -517,25 +558,6 @@ const scenarios = {
     return out;
   },
 
-  // Shut by Back or by Escape: the focus is where it was, and with motion reduced nothing of the
-  // pane is left to fade.
-  async shut() {
-    const out = {};
-    for (const way of ['back', 'escape']) {
-      const p = page({ reduced: true });
-      const chip = p.doc.body.appendChild(p.doc.createElement('button'));
-      await p.advance(0);
-      chip.focus();
-      p.panel.open(chip, true);
-      await settle();
-      if (way === 'back') p.history.back();
-      else fire(p.doc, p.doc.activeElement, 'keydown', { key: 'Escape' });
-      await settle();
-      out[way] = [p.panel.isOpen(), p.q('.dlp').hidden, p.doc.activeElement === chip];
-    }
-    return out;
-  },
-
   // The route's own answers as a title lands, one after another into an open panel.
   async lands() {
     const [who, ...answers] = process.argv.slice(3).map((a) => JSON.parse(a));
@@ -549,7 +571,7 @@ const scenarios = {
         const t = p.told(key);
         const tray = p.tray(key);
         const tiles = tray ? tray.querySelectorAll('.dl-ep').map((e) => e.getAttribute('href') || e.className) : [];
-        return { key, tiles, when: t.when, sub: t.sub, notes: t.notes, play: pic && pic.getAttribute('href'), said: p.q('.dlp__said').textContent };
+        return { key, tiles, when: t.when, sub: t.sub, notes: t.notes, play: pic && pic.getAttribute('href'), said: p.q('.dl-said').textContent };
       }));
     }
     return out;
@@ -645,7 +667,7 @@ const scenarios = {
     const [rows, answer] = process.argv.slice(3).map((a) => JSON.parse(a));
     const p = await page({ more: { rows } }).open();
     const [key] = p.keys();
-    const told = () => [p.told(key).when, p.told(key).say, !!p.tile(key).querySelector('.sh__mark')];
+    const told = () => [p.told(key).when, p.told(key).say];
     let done;
     p.server.post = () => new Promise((resolve) => { done = resolve; });
     await p.act(key, 'look');
@@ -728,7 +750,7 @@ const scenarios = {
       const tile = p.tile(key);
       const pill = tile.querySelector('.sh__step');
       out[key] = {
-        pill: pill ? pill.textContent : '', marked: !!tile.querySelector('.sh__mark'),
+        pill: pill ? pill.textContent : '',
         steps: tray.querySelectorAll('.tr-step').map((s) => [s.className.replace('tr-step is-', ''), s.textContent]),
         said: tray.querySelectorAll('.tr__say').map((s) => s.textContent),
         tiles: tray.querySelectorAll('.dl-ep').map((t) => t.className.replace('dl-ep is-', '') + (t.querySelector('progress') ? ' ' + t.querySelector('progress').getAttribute('value') : '')),
@@ -752,7 +774,7 @@ const scenarios = {
   // No read has answered: refused, then signed out, then answered at last.
   async refused() {
     const p = page({ more: { status: 429 } });
-    p.panel.open(null, true);
+    p.panel.open();
     const stands = () => [p.all('.dl-main > .sr-only'), p.all('.dl-stop h3'), p.all('.dl-none h3'), p.keys()];
     await p.advance(0);
     const out = { once: stands() };
@@ -762,7 +784,7 @@ const scenarios = {
     await p.advance(60000);
     out.answered = stands();
     const gone = page({ more: { status: 401 } });
-    gone.panel.open(null, true);
+    gone.panel.open();
     await gone.advance(2000);
     out.signedOut = [gone.all('.dl-none h3'), gone.all('.dl-main > .sr-only')];
     return out;
@@ -783,12 +805,12 @@ const scenarios = {
     await p.advance(30000);
     out.signedOut = [p.all('.dl-none h3'), p.keys()];
     const first = page();
-    first.panel.open(null, true);
+    first.panel.open();
     out.first = first.all('.dl-main > .sr-only');
     // A page drawn with the header's answer, which has no rows: nothing is known of what comes,
     // however long the first read takes to answer.
     const drawn = page({ drawn: { summary: { active: 1 }, items: [], chip: {} }, more: { status: 429 } });
-    drawn.panel.open(null, true);
+    drawn.panel.open();
     await drawn.advance(2000);
     out.drawn = [drawn.all('.dl-main > .sr-only'), drawn.all('.dl-none h3')];
     return out;

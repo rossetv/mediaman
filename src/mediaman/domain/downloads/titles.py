@@ -48,6 +48,7 @@ from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.setup.progress import setup_note
+from mediaman.shared.format import seconds_to_fetch, whole_minutes
 from mediaman.shared.time import now_utc, parse_iso_utc
 from mediaman.shared.title_path import title_path
 from mediaman.shared.title_states import most_telling
@@ -87,6 +88,10 @@ Press = Literal[
 ]  # fmt: skip
 Kind = Literal["film", "show"]
 Stuck = Literal["room", "disk", "other", "admin"]
+#: What holds a title up, of the things an admin can see to.
+Held = Literal["limit", "disk", "nzbget"]
+# What only an admin is told of a title, beside what a row says of how it stands.
+_ADMIN_FACTS = ("indexer", "askers", "failure", "held")
 
 _GROUPS: tuple[Group, ...] = get_args(Group)
 # Within "way": what moves, then what waits. A viewer's stuck title stands here too.
@@ -187,9 +192,19 @@ class Episode(TypedDict):
     play: str | None
 
 
+class Indexer(TypedDict):
+    id: int
+    name: str
+
+
+class Asker(TypedDict):
+    id: int
+    name: str
+
+
 class Item(TypedDict):
     """A row as a page is told it. A viewer's has no key of who, why, part, size, seasons,
-    last_look or room."""
+    last_look, room, indexer, askers, failure or held."""
 
     key: str
     group: Group
@@ -234,6 +249,12 @@ class Item(TypedDict):
     arriving: NotRequired[bool]
     at: NotRequired[str]
     who: NotRequired[list[str]]
+    #: An admin's, always there on theirs: the indexer its download is from, None where not
+    #: known; everyone who asked for it; why it failed, "" where it did not; what holds it.
+    indexer: NotRequired[Indexer | None]
+    askers: NotRequired[list[Asker]]
+    failure: NotRequired[str]
+    held: NotRequired[Held | None]
     size: NotRequired[Size]
     #: Of a show with several downloads: until all of them are in, None while a part of it stands
     #: still or is looked for, and how many episodes come by themselves. ``percent`` is then of all
@@ -320,6 +341,12 @@ class Built:
     rows: tuple[Row, ...] = ()
     #: "", off, starting, engine, client or paused; see `told_outage` for a viewer's.
     outage: str = ""
+    #: By download ref, the indexer it was taken from, where that is still known.
+    indexers: Mapping[str, Indexer] = field(default_factory=dict)
+    #: By search ref, why the last download of what it searches for failed.
+    failures: Mapping[str, str] = field(default_factory=dict)
+    #: The keys of the rows that wait for room a disk's daily limit holds back.
+    limited: frozenset[str] = frozenset()
 
 
 # --- gathering --------------------------------------------------------------------------------
@@ -368,7 +395,7 @@ def _download_part(
         state=state,
         episodes=q.episodes,
         percent=100 if state == "almost_ready" else q.progress if started else None,
-        minutes=None if seconds is None else seconds // 60,
+        minutes=None if seconds is None else whole_minutes(seconds),
         size=size,
         added=_epoch(q.added_at),
         stuck=stuck,
@@ -707,11 +734,8 @@ def _tell_all(
     timed = not unfound and all(
         p.state in ("downloading", "queued", "almost_ready") for p in downloads
     )
-    item["left"] = (
-        sum(max(q.remaining_bytes, 0) for q in going) // speed // 60
-        if timed and speed > 0 and not outage
-        else None
-    )
+    seconds = seconds_to_fetch(sum(max(q.remaining_bytes, 0) for q in going), speed)
+    item["left"] = whole_minutes(seconds) if timed and seconds is not None and not outage else None
 
 
 def _row(
@@ -1356,6 +1380,60 @@ def _not_out(
     }
 
 
+def _indexers(conn: sqlite3.Connection, rows: Sequence[Row]) -> dict[str, Indexer]:
+    refs = [q.ref for row in rows for q in row.downloads]
+    if not refs:
+        return {}
+    marks = ",".join("?" * len(refs))
+    # rationale: only "?" placeholders are interpolated; every value is bound
+    found = conn.execute(
+        "SELECT g.tracking_id, i.id, i.name FROM engine_grabs g"  # nosec B608
+        f" JOIN engine_indexers i ON i.id = g.indexer_id WHERE g.tracking_id IN ({marks})",
+        refs,
+    )
+    return {ref: {"id": number, "name": name} for ref, number, name in found}
+
+
+def _failures(conn: sqlite3.Connection, rows: Sequence[Row]) -> dict[str, str]:
+    """By search ref, why the last download of what a failed search is for failed."""
+    failed = [p.search for row in rows for p in row.parts if p.search and p.told == "failed"]
+    if not failed:
+        return {}
+    # Imported where used: with downloads off no engine code is loaded.
+    from mediaman.domain.engine.reasons import plain_reason
+
+    found: dict[str, str] = {}
+    for q in failed:
+        table = "engine_movies" if q.key.kind == "movie" else "engine_series"
+        seasons = sorted({e.season for e in q.episodes})
+        marks = ",".join("?" * len(seasons))
+        of_season = (
+            " AND EXISTS (SELECT 1 FROM engine_grab_items i JOIN engine_episodes e"
+            f" ON e.id = i.episode_id WHERE i.grab_id = g.id AND e.season_number IN ({marks}))"
+        )
+        # rationale: a fixed table name and "?" placeholders alone are interpolated
+        row = conn.execute(
+            f"SELECT g.last_error FROM engine_grabs g JOIN {table} t ON t.id = g.title_id"  # nosec B608
+            " WHERE g.kind = ? AND t.tmdb_id = ? AND g.state = 'failed'"
+            f"{of_season if seasons else ''} ORDER BY g.state_since DESC, g.id DESC LIMIT 1",
+            (q.key.kind, q.key.tmdb_id, *seasons),
+        ).fetchone()
+        if row and row[0]:
+            found[q.ref] = _why(Part(state="searching", why=plain_reason(row[0])))
+    return found
+
+
+def _limited(conn: sqlite3.Connection, engine: Engine, rows: Sequence[Row]) -> frozenset[str]:
+    """The keys of the *rows* that wait for room which a disk's daily limit holds back."""
+    space = Space(conn, engine)
+    found = set()
+    for row in rows:
+        short = any(p.state == "waiting_for_space" or p.stuck == "room" for p in row.parts)
+        if short and space.limit_holds(row.media):
+            found.add(row.item["key"])
+    return frozenset(found)
+
+
 def _gathered(conn: sqlite3.Connection) -> Built:
     """The list before what only draws it is read: its rows have no address or poster, and one
     that arrived is not told from one Plex lists."""
@@ -1388,9 +1466,17 @@ def _gathered(conn: sqlite3.Connection) -> Built:
             not_out=_not_out(engine, response, now.date()),
         )
         _date(conn, rows)
+        limited = _limited(conn, engine, rows)
     except EngineError:
         return Built(response, outage="engine")
-    return Built(response, tuple(rows), outage)
+    return Built(
+        response,
+        tuple(rows),
+        outage,
+        indexers=_indexers(conn, rows),
+        failures=_failures(conn, rows),
+        limited=limited,
+    )
 
 
 def _date(conn: sqlite3.Connection, rows: Iterable[Row]) -> None:
@@ -1576,6 +1662,62 @@ def _tell(
     return cast(Item, seen)
 
 
+def _held_by(found: Built, row: Row, parts: Sequence[Part]) -> Held | None:
+    """What holds the *parts* of *row* up: a day's limit, a disk, or NZBGet."""
+    if any(
+        p.state == "waiting_for_space"
+        or p.stuck == "room"
+        or p.told in ("no_space", "unsure_no_space")
+        for p in parts
+    ):
+        return "limit" if row.item["key"] in found.limited else "disk"
+    stops = found.response.get("stops", ())
+    if any(p.stuck == "disk" or p.asks or p.told == "library_away" for p in parts) or (
+        "nzbget_full" in stops and any(p.download for p in parts)
+    ):
+        return "disk"
+    # What is being put in its place has left NZBGet.
+    fetching = any(
+        p.download and p.download.status is not QueueStatus.IMPORTING for p in parts
+    ) or any(p.told in (_NOT_SENT, _HELD_UP) for p in parts)
+    down = any(s == "no_nzbget" or s.startswith("nzbget_") for s in stops)
+    return "nzbget" if fetching and (down or any(p.told == _HELD_UP for p in parts)) else None
+
+
+def _admin_facts(
+    found: Built, row: Row, names: Sequence[str], ids: Mapping[str, int]
+) -> dict[str, object]:
+    """What `_ADMIN_FACTS` names of *row*, which *names* asked for."""
+    # Imported here: what that module reads imports this one.
+    from mediaman.domain.downloads.waiting import split
+
+    # A copy fetched by itself says nothing of what is waited for.
+    parts = split(row)[0] or list(row.parts)
+    downloading = sorted((p for p in parts if p.download), key=_lands)
+    indexer = next(
+        (
+            found.indexers[p.download.ref]
+            for p in downloading
+            if p.download and p.download.ref in found.indexers
+        ),
+        None,
+    )
+    if row.item.get("stuck") == "other":
+        failure = row.item.get("why", "")
+    else:
+        failure = next(
+            (found.failures[p.search.ref] for p in parts
+             if p.search and p.search.ref in found.failures),
+            "",
+        )  # fmt: skip
+    return {
+        "indexer": indexer,
+        "askers": [{"id": ids[n], "name": n} for n in names if n in ids],
+        "failure": failure,
+        "held": _held_by(found, row, parts),
+    }
+
+
 def items(conn: sqlite3.Connection, found: Built, username: str, *, admin: bool) -> list[Item]:
     """The rows of *found* that *username* may see, as they are told them, in order. An admin
     sees everybody's and what nobody asked for, and a viewer what they asked for themselves,
@@ -1590,6 +1732,7 @@ def items(conn: sqlite3.Connection, found: Built, username: str, *, admin: bool)
     mailed = list_keys(conn, username, others)
     keys = [key for row in found.rows for _, key in row.plays]
     begun, watched = _watched(conn, username, keys)
+    ids = dict(conn.execute("SELECT username, id FROM admin_users")) if admin else {}
     listed: list[tuple[Row, Item]] = []
     for row, names in named:
         names = _asked_by_mail(row, names, username, mailed)
@@ -1600,7 +1743,10 @@ def items(conn: sqlite3.Connection, found: Built, username: str, *, admin: bool)
             not names or (mine and all(key in begun for _, key in row.plays))
         ):
             continue
-        listed.append((row, _tell(row, names, username, watched, admin=admin)))
+        told = _tell(row, names, username, watched, admin=admin)
+        if admin:
+            told = cast(Item, {**told, **_admin_facts(found, row, names, ids)})
+        listed.append((row, told))
     listed.sort(key=lambda pair: _place(*pair))
     return [item for _, item in listed]
 
@@ -1716,6 +1862,10 @@ def glance(
     listed = items(conn, found, username, admin=admin)
     waited = waiting(conn, found, listed, username, admin=admin, panel=panel)
     stands = {r["key"]: r for r in waited.rows}
+    if admin:
+        facts = {i["key"]: {k: i[k] for k in _ADMIN_FACTS} for i in listed}  # type: ignore[literal-required]
+        for waited_row in waited.rows:
+            cast("dict[str, object]", waited_row).update(facts[waited_row["key"]])
     own = sorted(
         (i for i in listed if i["mine"] and i["group"] != "back" and i["key"] not in waited.hushed),
         key=lambda i: place.get(i["key"], len(place)),
@@ -1816,7 +1966,11 @@ def one(
     if username and username not in names:
         names = _asked_by_mail(row, names, username, list_keys(conn, username, {key}))
     watched = _watched(conn, username, [k for _, k in row.plays])[1] if username else set()
-    return _tell(row, names, username, watched, admin=admin)
+    told = _tell(row, names, username, watched, admin=admin)
+    if not admin:
+        return told
+    ids = dict(conn.execute("SELECT username, id FROM admin_users"))
+    return cast(Item, {**told, **_admin_facts(found, row, names, ids)})
 
 
 def _of_season(row: Row, season: int) -> list[Part]:

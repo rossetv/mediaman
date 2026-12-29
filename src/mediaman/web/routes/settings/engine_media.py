@@ -25,6 +25,7 @@ from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
 from mediaman.shared.settings_reader import ConfigDecryptError
 from mediaman.shared.time import now_iso
 from mediaman.web.cookies import read_session_token
+from mediaman.web.repository.watch_library import library_holdings
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes.settings.engine_common import reauth_refusal, require_engine, throttled
 
@@ -137,11 +138,15 @@ _SETTINGS_FIELDS = (
 )
 
 
+_POSTERS = 6
+
+
 def _library_out(
     library_id: str,
     plex: dict[str, Any] | None,
     settings: Any,
     guess: tuple[str | None, str | None],
+    held: list[tuple[str, int]],
 ) -> dict[str, Any]:
     plex_type = plex.get("type") if plex else None
     return {
@@ -152,6 +157,10 @@ def _library_out(
         "guess_kind": guess[0],
         "guess_path": guess[1],
         "settings": None if settings is None else {k: settings[k] for k in _SETTINGS_FIELDS},
+        "titles": len(held),
+        "size_bytes": sum(size for _, size in held),
+        # The titles that take most room, at the width the page draws them.
+        "posters": [f"/api/poster/{key}?w=300" for key, _ in held[:_POSTERS]],
     }
 
 
@@ -175,12 +184,19 @@ def list_libraries(request: Request) -> JSONResponse:
             for lib in listed
         ],
     )
+    held = library_holdings(conn)
     libraries = [
-        _library_out(str(lib["id"]), lib, saved.pop(str(lib["id"]), None), guesses[str(lib["id"])])
+        _library_out(
+            str(lib["id"]),
+            lib,
+            saved.pop(str(lib["id"]), None),
+            guesses[str(lib["id"])],
+            held.get(str(lib["id"]), []),
+        )
         for lib in listed
     ]
     # A library with settings that Plex no longer lists (or while Plex is out of reach).
-    libraries += [_library_out(i, None, s, (None, None)) for i, s in saved.items()]
+    libraries += [_library_out(i, None, s, (None, None), held.get(i, [])) for i, s in saved.items()]
     return respond_ok({"libraries": libraries, "plex_available": plex is not None})
 
 

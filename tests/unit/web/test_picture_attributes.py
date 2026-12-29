@@ -51,7 +51,7 @@ def test_the_hero_poster_stand_ins_stay_lazy_and_decode_off_the_main_thread() ->
 
 
 def test_the_profile_pane_pictures_load_lazily_but_the_head_photo_does_not() -> None:
-    source = (_TEMPLATES / "panes" / "_profile.html").read_text()
+    source = (_TEMPLATES / "panes" / "_p_profile.html").read_text()
     imgs = [t.split(">", 1)[0] for t in source.split("<img")[1:]]
     assert len(imgs) == 3
     head, rest = imgs[0], imgs[1:]
@@ -102,7 +102,7 @@ def test_the_nav_avatar_and_the_profile_head_are_not_lazy() -> None:
     nav = (_TEMPLATES / "_nav.html").read_text()
     top = [line for line in nav.splitlines() if "profile-ava" in line and "avatar(" in line]
     assert top and all("true" in line.lower() for line in top)
-    head = (_TEMPLATES / "panes" / "_profile.html").read_text()
+    head = (_TEMPLATES / "panes" / "_p_profile.html").read_text()
     assert 'alt="" loading="lazy"' not in head.split('class="yo-pic"')[1].split("</button>")[0]
 
 

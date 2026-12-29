@@ -54,20 +54,20 @@ def _after(conn, found, hours: float):
 @pytest.mark.parametrize(
     ("found", "href"),
     [
-        (_found(nzbget=NzbgetFacts("login", worked=True)), "/settings/downloading/nzbget"),
+        (_found(nzbget=NzbgetFacts("login", worked=True)), "/downloads/nzbget"),
         (
             _found(nzbget=NzbgetFacts("ok", worked=True, news_server_down=True)),
-            "/settings/downloading/nzbget",
+            "/downloads/nzbget",
         ),
-        (_found(indexers=(_indexer(1, failure="key"),)), "/settings/downloading"),
+        (_found(indexers=(_indexer(1, failure="key"),)), "/downloads"),
         (
             _found(libraries=(LibraryFacts("tv", "/shows", "not_writable", "/shows"),)),
-            "/settings/downloading/library-tv",
+            "/downloads/library-tv",
         ),
         *(
             (
                 _found(cannot_file=CannotFile(what, NOW, ("tv",), "/shows")),
-                "/settings/downloading/library-tv",
+                "/downloads/library-tv",
             )
             for what in ("no_folder", "not_unpacked", "not_writable")
         ),
@@ -270,7 +270,7 @@ def _no_category(level: str, what: str | None) -> Problem:
 def test_an_nzbget_that_refuses_to_be_set_up_is_told_at_once(conn):
     told = on_fire.call(conn, [_no_category("stop", "refused")], NOW)
 
-    assert told is not None and told.href == "/settings/downloading"
+    assert told is not None and told.href == "/downloads"
     assert told.text.startswith("NZBGet doesn’t let mediaman set it up")
 
 

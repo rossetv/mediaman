@@ -23,19 +23,12 @@ _KEPT = "public, max-age=31536000, immutable"
 #: the panes over Watch, and the downloads the nav's pill shows.
 _SIGNED_IN = {
     "css/_search_field.css",
-    "css/_history.css",
     "css/_modal.css",
     "css/_tiles.css",
-    "css/_settings.css",
-    "css/_profile_plex.css",
-    "css/_settings_pg.css",
-    "css/_settings_pg_panels.css",
-    "css/_setup_checklist.css",
-    "css/_profile.css",
-    "css/_profile_picture.css",
+    "css/_panel_kept.css",
     "js/downloading.js",
-    "css/_dl_panel.css",
-    "css/_dl_copies.css",
+    "css/_you.css",
+    "css/_panel_parts.css",
     "js/core/reauth.js",
     "js/downloads/say.js",
     "js/downloads/move.js",
@@ -199,7 +192,7 @@ def test_the_passkey_parts_are_on_both_sides_of_signing_in(page, path, signed_in
     for earlier in ("css/_login.css", "css/_buttons.css", "css/_oauth.css"):
         assert files.index(earlier) < files.index("css/_passkey.css")
     if signed_in:
-        assert files.index("css/_profile.css") < files.index("css/_passkey.css")
+        assert files.index("css/_panel_kept.css") < files.index("css/_passkey.css")
         assert files.index("js/core/passkey.js") < files.index("js/core/reauth.js")
     assert "js/core/passkey.js" in files
 

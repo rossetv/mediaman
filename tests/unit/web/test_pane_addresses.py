@@ -1,12 +1,11 @@
-"""Profile, History and Settings open as panes over Watch: their addresses serve Watch, which
-opens the pane, and with ``pane=1`` they answer the pane's fragment."""
+"""Profile, Activity and Settings open in the panel over Watch: their addresses serve Watch,
+which opens the panel and asks ``/pane/<name>`` for the fragment it draws."""
 
 from __future__ import annotations
 
 import re
 from html.parser import HTMLParser
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from fastapi.templating import Jinja2Templates
@@ -20,6 +19,7 @@ from mediaman.platform.db import set_connection
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.account import router as account_router
 from mediaman.web.routes.history import router as history_router
+from mediaman.web.routes.panes import router as panes_router
 from mediaman.web.routes.settings import router as settings_router
 from mediaman.web.routes.watch import pages as watch_pages
 from tests.helpers.factories import insert_settings
@@ -77,7 +77,6 @@ _PROFILE_IDS = [
     "plex-error",
     "plex-status",
     "account-tvs",
-    "account-tvs-all",
     "account-sessions",
     "account-revoke-others",
     "account-revoke-why",
@@ -91,83 +90,19 @@ _PROFILE_IDS = [
 # carries a close or cancel button of its own any more.
 _PROFILE_IDS_GONE = ["pic-close", "pic-cancel", "account-cancel-email", "account-cancel-password"]
 
-_SETTINGS_IDS = [
-    "setg-bootstrap",
-    "setg-savebar",
-    "save-status",
-    "btn-discard",
-    "btn-save",
-    "setg-overview",
-    "setg-email",
-    "setg-connections",
-    "setg-libraries",
-    "setg-cleanup",
-    "setg-tvs",
-    "setg-newsletter",
-    "setg-users",
-    "ov-disks",
-    "ov-now",
-    "ov-status",
-    "base_url",
-    "scan_day",
-    "scan_time",
-    "scan_timezone",
-    "btn-sync-library",
-    "library_sync_interval",
-    "suggestions_enabled",
-    "setg-ai-sub",
-    "setg-ai-need",
-    "setg-ai-more",
-    "lib-pill-count",
-    "plex-library-pills",
-    "disk-threshold-rows",
-    "eviction_mode",
-    "keep_free_gb",
-    "daily_limit_gb",
-    "daily_limit_on",
-    "evict_only_recoverable",
-    "set-disks",
-    "intg-plex",
-    "intg-email",
-    "intg-ai",
-    "intg-tmdb",
-    "intg-omdb",
-    "plex_url",
-    "plex_token",
-    "mail_provider",
-    "mailgun_domain",
-    "mailgun_from_address",
-    "mailgun_api_key",
-    "ses_region",
-    "ses_from_address",
-    "ses_access_key_id",
-    "ses_secret_access_key",
-    "smtp_host",
-    "smtp_port",
-    "smtp_security",
-    "smtp_from_address",
-    "smtp_username",
-    "smtp_password",
-    "openai_api_key",
-    "openai_model",
-    "ai_questions_per_day",
-    "ai_everyone_per_day",
-    "tmdb_read_token",
-    "omdb_api_key",
-    "tv-list-wrap",
-    "btn-send-newsletter",
-    "newsletter-send-panel",
-    "newsletter-recipient-list",
-    "newsletter-base-note",
-    "btn-confirm-newsletter",
-    "newsletter-send-status",
-    "btn-add-user",
-    "add-user-form",
-    "new-username",
-    "new-user-role",
-    "new-user-password",
-    "add-user-live",
-    "user-list",
+_PANES = [
+    "tiles",
+    "disk",
+    "downloads",
+    "libraries",
+    "people",
+    "activity",
+    "ai",
+    "email",
+    "tvs",
+    "connections",
+    "profile",
+    "setup",
 ]
 
 
@@ -211,6 +146,7 @@ def app(app_factory, conn):
         account_router,
         history_router,
         settings_router,
+        panes_router,
         watch_pages.router,
         conn=conn,
         state_extras={"templates": _TEMPLATES},
@@ -266,100 +202,39 @@ def test_each_pane_address_serves_watch_in_place(admin, path):
     assert _SHELL in resp.text
 
 
-@pytest.mark.parametrize("path", ["/account?pane=1", "/history?pane=1&q=dune", "/settings?pane=1"])
-def test_a_fragment_opened_as_a_page_serves_watch(admin, path):
-    resp = admin.get(path, headers=_NAVIGATE)
-
-    assert resp.status_code == 200
-    assert _SHELL in resp.text
+def _pane(client, name: str) -> str:
+    resp = client.get(f"/pane/{name}")
+    assert resp.status_code == 200, name
+    return resp.text
 
 
-@pytest.mark.parametrize(
-    ("path", "group", "views"),
-    [
-        (
-            "/account?pane=1",
-            "profile",
-            [
-                "profile",
-                "profile/audio",
-                "profile/subtitles",
-                "profile/subtitles/language",
-                "profile/picture",
-                "profile/notifications",
-                "profile/password",
-                "profile/security",
-                "profile/security/two-step",
-                "profile/security/codes",
-                "profile/claude",
-                "profile/plex",
-                "profile/devices",
-            ],
-        ),
-        ("/history?pane=1", "history", ["history"]),
-        ("/settings?pane=1", "settings", ["settings"]),
-    ],
-)
-def test_pane_1_answers_a_fragment_of_views_that_no_one_stores(admin, path, group, views):
-    resp = admin.get(path, headers={"sec-fetch-mode": "cors"})
+@pytest.mark.parametrize("name", _PANES)
+def test_a_pane_is_a_fragment_of_titled_views_with_no_script_of_its_own(admin, name):
+    html = _pane(admin, name)
 
-    assert resp.status_code == 200
-    assert "no-store" in resp.headers["cache-control"]
-    fragment = _fragment(resp.text)
-    assert not {"html", "head", "body", "nav", "header", "main"} & fragment.tags
+    fragment = _fragment(html)
+    assert not {"html", "head", "body", "header", "main"} & fragment.tags
     assert fragment.root["tag"] == "div"
-    assert fragment.root["data-you-group"] == group
-    assert [v["data-view"] for v in fragment.views] == views
-    assert all(v["data-title"] for v in fragment.views)
-    assert resp.text.lstrip().startswith("<div data-you-group")
+    assert fragment.views and all(v["data-title"] for v in fragment.views)
+    assert html.lstrip().startswith("<div data-you-group")
+    scripts = fragment.root["data-scripts"].split()
+    assert len(scripts) == len(set(scripts))
+    assert not re.search(r"<script(?![^>]*application/json)", html)
 
 
-def test_a_fragment_names_its_assets_by_their_digest_and_carries_no_script_tag(admin):
-    for path in ("/account?pane=1", "/history?pane=1", "/settings?pane=1"):
-        html = admin.get(path).text
-        root = _fragment(html).root
-        scripts = root["data-scripts"].split()
-        assert scripts and all(re.fullmatch(r"/static/js/[\w/-]+\.js\?v=v123", s) for s in scripts)
-        assert all(
-            re.fullmatch(r"/static/css/\w+\.css\?v=v123", s) for s in root["data-styles"].split()
-        )
-        assert len(scripts) == len(set(scripts))
-        assert not re.search(r"<script(?![^>]*application/json)", html)
+def test_every_id_and_hook_of_the_panes_stays_and_none_is_used_twice(admin):
+    panes = {name: _fragment(_pane(admin, name)) for name in _PANES}
 
-
-def test_settings_loads_its_modules_after_the_helpers_and_its_bootstrap_last():
-    html = _TEMPLATES.env.get_template("panes/_settings.html").render(
-        settings={},
-        plex_libraries_selected=[],
-        timezones=[],
-        username="a",
-        request=SimpleNamespace(base_url="http://mm.local/"),
-    )
-    scripts = [s.split("?")[0] for s in _fragment(html).root["data-scripts"].split()]
-
-    # core/reauth.js comes with the admin's Watch bundle, which is loaded before this pane opens.
-    assert "/static/js/core/reauth.js" not in scripts
-    assert scripts.index("/static/js/settings/savebar.js") < scripts.index(
-        "/static/js/settings/general.js"
-    )
-    assert scripts[-1] == "/static/js/settings.js"
-
-
-def test_every_id_and_hook_of_the_three_panes_stays_and_none_is_used_twice(admin):
-    profile = _fragment(admin.get("/account?pane=1").text)
-    history = _fragment(admin.get("/history?pane=1").text)
-    settings = _fragment(admin.get("/settings?pane=1").text)
-
-    assert set(_PROFILE_IDS) <= set(profile.ids)
-    assert set(_SETTINGS_IDS) <= set(settings.ids)
-    assert "history-data" in history.ids
-    assert {"data-hist", "data-hist-clear", "data-hist-said"} <= history.hooks
-    every = profile.ids + history.ids + settings.ids
-    assert len(every) == len(set(every))
+    assert set(_PROFILE_IDS) <= set(panes["profile"].ids)
+    assert "history-data" in panes["activity"].ids
+    assert {"data-hist", "data-hist-clear", "data-hist-said"} <= panes["activity"].hooks
+    # The services' logos are one set of symbols, drawn alike by each pane that shows them.
+    every = [i for pane in panes.values() for i in pane.ids if not i.startswith("logo-")]
+    assert sorted({i for i in every if every.count(i) > 1}) == []
 
 
 def test_a_view_has_no_way_out_of_its_own_and_the_pane_over_watch_has_up_and_close(admin):
-    profile = _fragment(admin.get("/account?pane=1").text)
+    profile = _fragment(_pane(admin, "profile"))
     watch = admin.get("/").text
 
     assert not set(_PROFILE_IDS_GONE) & set(profile.ids)
@@ -370,25 +245,18 @@ def test_a_view_has_no_way_out_of_its_own_and_the_pane_over_watch_has_up_and_clo
 
 def test_no_pane_id_is_one_watch_already_uses(admin):
     watch = _fragment(admin.get("/").text)
-    panes = [
-        _fragment(admin.get(p).text)
-        for p in ("/account?pane=1", "/history?pane=1", "/settings?pane=1")
-    ]
+    panes = [_fragment(_pane(admin, name)) for name in _PANES]
 
     assert not set(watch.ids) & {i for p in panes for i in p.ids}
 
 
 def test_only_a_form_with_a_real_post_target_declares_post(admin):
-    for path in ("/account?pane=1", "/history?pane=1", "/settings?pane=1"):
-        forms = _fragment(admin.get(path).text).forms
-        assert forms, path
-        assert all(f["method"] != "post" or f["action"] for f in forms), path
-    profile = _fragment(admin.get("/account?pane=1").text).forms
-    posted = {f["id"] for f in profile if f["method"] == "post"}
-    assert posted == {"account-logout"}
-    history = _fragment(admin.get("/history?pane=1").text).forms
-    settings = _fragment(admin.get("/settings?pane=1").text).forms
-    assert not [f for f in history + settings if f["method"] == "post"]
+    forms = {name: _fragment(_pane(admin, name)).forms for name in _PANES}
+
+    assert forms["profile"] and forms["activity"]
+    assert {f["id"] for f in forms["profile"] if f["method"] == "post"} == {"account-logout"}
+    for name, found in forms.items():
+        assert all(f["method"] != "post" or f["action"] for f in found), name
 
 
 def test_reading_any_pane_or_its_address_writes_nothing(admin, conn):
@@ -396,31 +264,22 @@ def test_reading_any_pane_or_its_address_writes_nothing(admin, conn):
     conn.commit()
     for path in (
         "/account",
-        "/account?pane=1",
+        "/pane/profile",
         "/history?q=x",
-        "/history?pane=1&event=1",
+        "/pane/activity?event=1",
         "/settings",
-        "/settings?pane=1",
+        "/pane/tiles",
     ):
         admin.get(path)
 
     assert _audit_rows(conn) == 0
 
 
-@pytest.mark.parametrize("path", ["/settings", "/settings?pane=1", "/settings?pane=1&x=1"])
-def test_a_viewer_asking_for_settings_is_still_sent_to_watch(viewer, path):
-    resp = viewer.get(path)
+def test_a_viewer_is_served_watch_at_the_settings_address(viewer):
+    resp = viewer.get("/settings")
 
-    assert (resp.status_code, resp.headers["location"]) == (303, "/")
-
-
-def test_a_viewer_gets_their_own_profile_and_history_fragments(viewer):
-    profile = viewer.get("/account?pane=1")
-    history = viewer.get("/history?pane=1")
-
-    assert profile.status_code == history.status_code == 200
-    assert "account-tvs-all" not in _fragment(profile.text).ids
-    assert 'class="hx is-mine"' in history.text
+    assert resp.status_code == 200
+    assert _SHELL in resp.text
 
 
 @pytest.mark.parametrize(
@@ -428,7 +287,7 @@ def test_a_viewer_gets_their_own_profile_and_history_fragments(viewer):
     [
         ("/account", "/login?next=%2Faccount"),
         ("/history?q=dune&page=2", "/login?next=%2Fhistory%3Fq%3Ddune%26page%3D2"),
-        ("/settings?pane=1", "/login?next=%2Fsettings%3Fpane%3D1"),
+        ("/settings", "/login?next=%2Fsettings"),
     ],
 )
 def test_someone_signed_out_is_sent_to_sign_in_and_back(app, path, login):
@@ -448,7 +307,7 @@ def test_a_flagged_admin_changes_their_password_before_any_pane(real_app, conn):
     client = TestClient(real_app, follow_redirects=False)
     client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "a"))
 
-    for path in ("/settings", "/settings?pane=1", "/account?pane=1", "/history"):
+    for path in ("/settings", "/pane/tiles", "/pane/profile", "/history"):
         assert client.get(path).headers["location"] == "/force-password-change", path
 
 

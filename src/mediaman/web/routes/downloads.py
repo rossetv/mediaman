@@ -7,16 +7,20 @@ from __future__ import annotations
 import sqlite3
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from starlette.responses import Response
 
-from mediaman.domain.auth.middleware import get_current_user, resolve_page_session
+from mediaman.domain.auth.middleware import (
+    get_current_user,
+    resolve_admin_page_session,
+    resolve_page_session,
+)
 from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.downloads import strip, titles
 from mediaman.platform.db import get_db
 from mediaman.web.routes.downloads_strip import current, library_of
-from mediaman.web.routes.watch.pages import watch_shell
+from mediaman.web.routes.watch.pages import copies_key_valid, downloads_sub_valid, watch_shell
 
 router = APIRouter()
 
@@ -46,6 +50,27 @@ def downloads_page(request: Request) -> Response:
         return resolved
     username, conn = resolved
     return watch_shell(request, username, conn, dl_open=True)
+
+
+def _admin_shell(request: Request, valid: bool) -> Response:
+    """The Watch page at a page of Downloads that is an admin's alone."""
+    resolved = resolve_admin_page_session(request)
+    if isinstance(resolved, RedirectResponse):
+        return resolved
+    if not valid:
+        raise HTTPException(status_code=404)
+    username, conn = resolved
+    return watch_shell(request, username, conn)
+
+
+@router.api_route("/downloads/{sub}", methods=["GET", "HEAD"])
+def downloads_sub_page(request: Request, sub: str) -> Response:
+    return _admin_shell(request, downloads_sub_valid(sub))
+
+
+@router.api_route("/downloads/copies/{key}", methods=["GET", "HEAD"])
+def downloads_copies_page(request: Request, key: str) -> Response:
+    return _admin_shell(request, copies_key_valid(key))
 
 
 @router.get("/api/downloads")

@@ -202,9 +202,6 @@ def heaviest(
                 "size": format_bytes(size),
                 "reclaimable_bytes": room(t.members),
                 "tag": t.tag,
-                # Reclaimable, but eviction is stopped on its disk, so it will not go.
-                "held": t.tag == "reclaimable"
-                and any(disk_of[c.media_item_id] in held for c in t.members if c.evictable),
                 "why": _why(t.members) if t.tag == "not_reclaimable" else None,
                 "poster_url": _poster(rating_key),
                 "last_watched_at": _newest([f.last_watched_at for f in mine]),

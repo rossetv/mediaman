@@ -124,9 +124,9 @@ def test_a_modal_brings_its_dim_in_and_out_and_fades_only_its_sheet() -> None:
 @pytest.mark.parametrize(
     ("over", "card", "sheet"),
     [
-        ("html:is(.has-ttl, .has-space) .ui-confirm-card", ".ui-confirm-card", CONFIRM),
+        ("html.has-ttl .ui-confirm-card", ".ui-confirm-card", CONFIRM),
         (".you.is-open ~ .ui-confirm-overlay .ui-confirm-card", ".ui-confirm-card", CONFIRM),
-        ("html:is(.has-ttl, .has-space) :is(.modal-sheet, .keep-dialog)", ".modal-sheet", MODAL),
+        ("html.has-ttl :is(.modal-sheet, .keep-dialog)", ".modal-sheet", MODAL),
         (".you.is-open ~ * :is(.modal-sheet, .keep-dialog)", ".modal-sheet", MODAL),
         ("html:is(.has-ttl, .has-tv-rem) .play-on", ".play-on", PLAY_ON),
     ],
@@ -197,8 +197,8 @@ def test_a_button_that_cannot_be_pressed_yet_does_not_shrink_when_pressed() -> N
 
 
 def test_save_email_is_quiet_when_aria_disabled_as_when_disabled() -> None:
-    assert '.yo-foot .btn--primary:is(:disabled, [aria-disabled="true"])' in {
-        s for _, sels, _ in rules("_profile.css") for s in sels
+    assert '#you .setg-pg .pf-foot > .btn:is(:disabled, [aria-disabled="true"])' in {
+        s for _, sels, _ in rules("_panel_profile.css") for s in sels
     }
 
 

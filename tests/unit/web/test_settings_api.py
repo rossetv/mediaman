@@ -1784,23 +1784,6 @@ class TestSsrfBlockedLogScrubs:
 
 class TestAiLimits:
     @pytest.mark.parametrize(
-        ("stored", "shown"),
-        [
-            ({}, (20, 100)),
-            ({"ai_questions_per_day": "abc", "ai_everyone_per_day": ""}, (20, 100)),
-            ({"ai_questions_per_day": "-4", "ai_everyone_per_day": "99999"}, (0, 500)),
-            ({"ai_questions_per_day": "0", "ai_everyone_per_day": "7"}, (0, 7)),
-        ],
-    )
-    def test_the_page_shows_the_limits_in_force(
-        self, app_factory, authed_client, conn, templates_stub, stored, shown
-    ):
-        insert_settings(conn, **stored)
-        app = app_factory(router, conn=conn, state_extras={"templates": templates_stub})
-        found = authed_client(app, conn).get("/settings?pane=1").json()["settings"]
-        assert (found["ai_questions_per_day"], found["ai_everyone_per_day"]) == shown
-
-    @pytest.mark.parametrize(
         ("key", "high"), [("ai_questions_per_day", 200), ("ai_everyone_per_day", 500)]
     )
     @pytest.mark.parametrize("value", [-1, "high + 1", "", "ten", 1.5])
@@ -1825,19 +1808,6 @@ class TestAiLimits:
 
 
 class TestAiOptions:
-    def test_the_page_shows_each_option_in_force_held_to_its_range(
-        self, app_factory, authed_client, conn, templates_stub
-    ):
-        insert_settings(conn, ai_picks_per_person="99", ai_people_per_scan="abc", ai_phrases="-3")
-        app = app_factory(router, conn=conn, state_extras={"templates": templates_stub})
-        found = authed_client(app, conn).get("/settings?pane=1").json()["settings"]
-        assert (found["ai_picks_per_person"], found["ai_people_per_scan"], found["ai_phrases"]) == (
-            40,
-            10,
-            0,
-        )
-        assert (found["ai_refresh_every_days"], found["ai_answer_titles"]) == (7, 24)
-
     @pytest.mark.parametrize(
         ("key", "low", "high"),
         [

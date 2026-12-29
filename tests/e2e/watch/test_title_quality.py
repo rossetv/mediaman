@@ -1,10 +1,11 @@
-"""A quality of its own for one title, in real browsers: chosen in Settings, kept for that title
+"""A quality of its own for one title, in real browsers: chosen on Libraries, kept for that title
 alone, told on its page, and gone once it gets what its library gets again; and the way there from
 the title's page and back to it."""
 
 from __future__ import annotations
 
 import contextlib
+import re
 import sqlite3
 from collections.abc import Iterator
 from typing import Any
@@ -21,18 +22,24 @@ pytestmark = [
     pytest.mark.parametrize("watch_state", ["files_titles"], indirect=True),
 ]
 
-VIEW = ".stx__body--view:not(.is-ahead)"
+#: The view of Libraries that a title's quality, and the search for one, stand in.
+VIEW = '#you .you-view[data-view="settings/libraries/*"]'
 FILM = ("movie-1021", "Copper Lane")
 SHOW = ("show-3014", "Brightwater")
-#: The quick choice the view of a title stands at.
-PICKED = f"{VIEW} .stxf-rules [data-seg='pick'] [aria-checked='true']"
+#: The quality the view of a title stands at.
+PICKED = f"{VIEW} [role='radiogroup'][aria-label='Quality'] [aria-checked='true']"
 
 
-def _press(page: Any, what: str) -> None:
-    """Press *what* in the view on show, once that has stood: just come in, it takes no press."""
-    page.wait_for_selector(f"{VIEW} {what}")
-    page.wait_for_timeout(800)
-    page.click(f"{VIEW} {what}")
+def _pick(page: Any, quality: str, said: str = "") -> None:
+    """Press *quality* in the view of a title, and wait until it is *said* to be saved."""
+    group = page.locator(VIEW).get_by_role("radiogroup", name="Quality")
+    group.get_by_role("radio", name=quality).click()
+    expect(page.get_by_text(said or f"Quality is {quality}.")).to_be_visible()
+
+
+def _row(page: Any, name: str) -> Any:
+    """A title's row on Libraries and in its search: its name, its library and what it gets."""
+    return page.locator("#you").get_by_role("button", name=re.compile(f"^{name}"))
 
 
 def _title_page(page: Any, app: WatchApp, path: str) -> Any:
@@ -61,16 +68,15 @@ def test_a_title_keeps_a_quality_of_its_own_until_it_gets_its_library_s_again(
         browser, watch_state.url, viewport="1280", token=watch_state.token("amy")
     )
     page = context.new_page()
-    chosen = page.locator(f"{VIEW} [role='radio'][aria-checked='true']").first
+    choose = page.locator('#you [data-you-go="settings/libraries/choose"]')
     try:
         page.goto(f"{watch_state.url}/?you=settings/libraries")
-        page.click("[data-you-go='settings/libraries/choose']")
-        page.locator(f"{VIEW} .stxf-search").fill(name)
-        _press(page, f"[data-found-at]:has-text('{name}')")
-        expect(chosen).to_have_text("Full HD")
-        _press(page, "[role='radio']:has-text('4K')")
-        page.click("#setg-libraries-bar .stx-save__go")
-        expect(page.locator(f"{VIEW} [data-same-as]")).to_be_visible()
+        choose.click()
+        page.get_by_role("textbox", name="Search your titles").fill(name)
+        expect(_row(page, name)).to_contain_text("Full HD")
+        _row(page, name).click()
+        page.get_by_role("menuitemradio", name=re.compile("^4K")).click()
+        expect(page.get_by_text(f"{name} is looked for in 4K.")).to_be_visible()
 
         after = stored()
         own = [t for t in after["own"] if t not in before["own"]]
@@ -81,17 +87,18 @@ def test_a_title_keeps_a_quality_of_its_own_until_it_gets_its_library_s_again(
         assert made["max_quality"] == "Bluray-2160p"
         assert [p for p in after["profiles"] if p != made] == before["profiles"]
 
-        page.reload()
-        expect(chosen).to_have_text("4K")
+        # Libraries lists it among the titles with a quality of their own.
+        page.goto(f"{watch_state.url}/?you=settings/libraries")
+        expect(_row(page, name)).to_contain_text("4K")
         expect(_title_page(page, watch_state, path)).to_have_text("4K, its own")
 
         page.goto(f"{watch_state.url}/?you=settings/libraries/title-{own[0]['ref'][5:]}")
-        _press(page, "[data-same-as]")
-        page.wait_for_selector(".ui-toast.is-visible")
+        page.locator(VIEW).get_by_role("button", name=re.compile("^Same as ")).click()
+        expect(page.get_by_text(re.compile(f"^{name} gets the same as .* now"))).to_be_visible()
         assert stored()["own"] == before["own"]
         page.goto(f"{watch_state.url}/?you=settings/libraries")
-        page.wait_for_selector("[data-you-go='settings/libraries/choose']")
-        assert page.locator("[data-files] .stxf-title", has_text=name).count() == 0
+        expect(choose).to_be_visible()
+        expect(_row(page, name)).to_have_count(0)
         expect(_title_page(page, watch_state, path)).to_have_text("Full HD")
     finally:
         capture.close(page)
@@ -164,9 +171,7 @@ def test_the_row_opens_the_title_in_settings_and_back_shows_what_it_gets_now(
     wide = page.viewport_size["width"] > 999
     assert page.locator(".you__back-label").inner_text() == (name if wide else "Back")
     assert page.evaluate("() => !!document.activeElement.closest('#you')")
-    page.locator(f"{VIEW} [data-seg='pick'] button:text-is('4K')").click()
-    page.locator("#setg-libraries-bar [data-save]").click()
-    page.wait_for_selector("#setg-libraries-bar.is-saved")
+    _pick(page, "4K")
 
     page.go_back()
     _back_on_the_page(page, "4K, its own")
@@ -219,9 +224,7 @@ def test_a_page_loaded_again_with_its_sheet_open_is_left_and_come_back_to_in_one
     # On a phone the row is in a sheet again, opened over the title loaded with one.
     _press_row(page)
     page.wait_for_selector(PICKED)
-    page.locator(f"{VIEW} [data-seg='pick'] button:text-is('4K')").click()
-    page.locator("#setg-libraries-bar [data-save]").click()
-    page.wait_for_selector("#setg-libraries-bar.is-saved")
+    _pick(page, "4K")
     page.go_back()
     _back_on_the_page(page, "4K, its own")
     assert page.url == at
@@ -236,9 +239,8 @@ def test_a_library_with_no_rules_is_no_dead_end(page: Any, watch_state: WatchApp
     _open(page, watch_state, FILM[0])
     _press_row(page)
     page.wait_for_selector(f"{VIEW} :text('Not set yet, so nothing is downloaded')")
-    page.locator(PICKED).click()
-    page.locator("#setg-libraries-bar [data-save]").click()
-    page.wait_for_selector("#setg-libraries-bar.is-saved")
+    # The choice the page starts at is a choice too.
+    _pick(page, "Full HD", f"{FILM[1]} is looked for in Full HD.")
     page.go_back()
     _back_on_the_page(page, "Full HD, its own")
 

@@ -1,7 +1,7 @@
 """First-time setup in Chromium and WebKit, against the stand-in app (tests/e2e/watch): an
 install with no account goes from the code in its log to the list of what mediaman needs and
-on to the app, the refusal screens show, a row stays open over a reload, and the Overview
-opens the row its address names. plex.tv, Radarr, Sonarr and NZBGet are the stand-in's fakes."""
+on to the app, the refusal screens show, a row stays open over a reload, and the panel's page
+of what is left to set up opens the row its address names. plex.tv, Radarr, Sonarr and NZBGet are the stand-in's fakes."""
 
 from __future__ import annotations
 
@@ -17,7 +17,6 @@ from playwright.sync_api import expect
 
 from tests.e2e.watch import states
 from tests.e2e.watch.app import WatchApp, running
-from tests.e2e.watch.downloading_scenes import send_with_pane
 
 pytestmark = pytest.mark.e2e
 
@@ -169,10 +168,10 @@ def test_an_open_row_stays_open_over_a_reload_and_back_shuts_it(fresh) -> None:
     assert urlsplit(page.url).path == "/setup"
 
 
-def _overview(
+def _checklist(
     browser, tmp_path, state: str = "usual"
 ) -> Iterator[tuple[WatchApp, object, list[str]]]:
-    """Settings' Overview, signed in, with what its scripts throw."""
+    """The app, signed in, for the page of what is left to set up, with what its scripts throw."""
     for app, page in _open(browser, tmp_path, state):
         thrown: list[str] = []
         page.on("pageerror", lambda error, thrown=thrown: thrown.append(str(error)))
@@ -234,21 +233,21 @@ def test_a_token_pasted_during_a_check_takes_the_place_of_the_one_before(browser
     next(opened, None)
 
 
-def test_the_overview_opens_the_row_its_address_names(browser, tmp_path) -> None:
-    for app, page, _ in _overview(browser, tmp_path):
-        page.goto(f"{app.url}/settings/overview/email")
+def test_the_checklist_opens_the_row_its_address_names(browser, tmp_path) -> None:
+    for app, page, _ in _checklist(browser, tmp_path):
+        page.goto(f"{app.url}/settings/setup/email")
 
         page.wait_for_selector('[aria-controls="fs-row-email"][aria-expanded="true"]')
-        _press(page, '#fs-row-email a[href="#intg-email"]')
-        page.wait_for_url(f"{app.url}/settings/email")
+        _press(page, '#fs-row-email a[href="/?you=settings/email"]')
+        expect(page.locator('#you .you-view[data-view="settings/email"]')).to_be_visible()
 
 
-def test_an_indexer_added_on_the_overview_is_told_as_working(browser, tmp_path) -> None:
-    for app, page, _ in _overview(browser, tmp_path):
-        # Overview has a row for an indexer only while none is connected.
+def test_an_indexer_added_on_the_checklist_is_told_as_working(browser, tmp_path) -> None:
+    for app, page, _ in _checklist(browser, tmp_path):
+        # The list has a row for an indexer only while none is connected.
         with contextlib.closing(sqlite3.connect(app.data / "mediaman.db")) as db, db:
             db.execute("DELETE FROM engine_indexers")
-        page.goto(f"{app.url}/settings/overview/indexer")
+        page.goto(f"{app.url}/settings/setup/indexer")
         page.fill('#fs-row-indexer [name="address"]', "http://indexer.test/second")
         page.fill('#fs-row-indexer [name="key"]', "k")
 
@@ -256,19 +255,14 @@ def test_an_indexer_added_on_the_overview_is_told_as_working(browser, tmp_path) 
 
         page.wait_for_selector(".ui-toast:has-text('works')", timeout=20000)
         expect(page.locator("#fs-row-indexer")).to_have_count(0)
-        expect(
-            page.locator("[data-ov-setup] [data-card] .fs-item__hd:visible").first
-        ).to_be_focused()
+        expect(page.locator("#su [data-card] .fs-item__hd:visible").first).to_be_focused()
 
 
-def test_a_row_mended_on_the_overview_goes_and_keeps_the_keyboard(browser, tmp_path) -> None:
+def test_a_row_mended_on_the_checklist_goes_and_keeps_the_keyboard(browser, tmp_path) -> None:
     down = {"code": "nzbget_down", "level": "stop", "about": "nzbget", "text": "Away."}
-    for app, page, _ in _overview(browser, tmp_path):
+    for app, page, _ in _checklist(browser, tmp_path):
         mended: list[bool] = []
         fault = {**down, "kinds": [], "path": None, "id": None}
-        # The server knows of the fault as the page opens: one found later moves no row.
-        known = page.request.get(f"{app.url}/api/engine/downloading?known=true").json()
-        send_with_pane(page, {**known, "problems": [fault]})
 
         def answer(route, app=app, page=page, mended=mended, fault=fault) -> None:
             data = page.request.get(f"{app.url}/api/engine/downloading").json()
@@ -281,20 +275,18 @@ def test_a_row_mended_on_the_overview_goes_and_keeps_the_keyboard(browser, tmp_p
 
         page.route("**/api/engine/downloading", lambda route, _, answer=answer: answer(route))
         page.route("**/api/engine/downloading/check", check)
-        page.goto(f"{app.url}/settings/overview/nzbget")
+        page.goto(f"{app.url}/settings/setup/nzbget")
 
         _press(page, '[data-card="left"] #fs-row-nzbget [data-go="checking"]')
 
         expect(page.locator("#fs-row-nzbget")).to_have_count(0, timeout=20000)
-        expect(
-            page.locator("[data-ov-setup] [data-card] .fs-item__hd:visible").first
-        ).to_be_focused()
+        expect(page.locator("#su [data-card] .fs-item__hd:visible").first).to_be_focused()
         page.unroute_all(behavior="ignoreErrors")
 
 
 def test_a_folder_fault_of_downloads_leads_to_the_plex_row(browser, tmp_path) -> None:
-    for app, page, _ in _overview(browser, tmp_path):
-        page.goto(f"{app.url}/settings/overview/nzbget")
+    for app, page, _ in _checklist(browser, tmp_path):
+        page.goto(f"{app.url}/settings/setup/nzbget")
 
         _press(page, "#fs-row-nzbget [data-plex]")
 
@@ -302,26 +294,30 @@ def test_a_folder_fault_of_downloads_leads_to_the_plex_row(browser, tmp_path) ->
 
 
 def test_putting_a_row_off_and_undoing_it_keeps_the_keyboard(browser, tmp_path) -> None:
-    for app, page, _ in _overview(browser, tmp_path):
-        page.goto(f"{app.url}/settings/overview/address")
+    for app, page, _ in _checklist(browser, tmp_path):
+        page.goto(f"{app.url}/settings/setup/address")
         hide = page.locator("#fs-row-address [data-hide]")
         hide.focus()
 
         page.keyboard.press("Enter")
-        page.wait_for_selector(".ui-toast__action:focus")
-        page.keyboard.press("Enter")
+        expect(page.locator('[aria-controls="fs-row-address"]')).to_have_count(0)
+        # The keyboard is still in the list, from where the message's Undo is a shortcut away.
+        expect(page.locator("#su button.fs-item__hd:focus")).to_have_count(1)
+        page.keyboard.press("Control+z")
 
-        page.wait_for_selector('[aria-controls="fs-row-address"]:focus')
+        expect(page.locator('[aria-controls="fs-row-address"]')).to_be_visible()
 
 
-def test_before_setup_is_finished_the_overview_says_one_thing(browser, tmp_path) -> None:
-    for app, page, _ in _overview(browser, tmp_path):
+def test_before_setup_is_finished_the_checklist_says_nothing_is_searched_for(
+    browser, tmp_path
+) -> None:
+    for app, page, _ in _checklist(browser, tmp_path):
         with contextlib.closing(sqlite3.connect(app.data / "mediaman.db")) as db, db:
             db.execute("DELETE FROM settings WHERE key = 'setup_finished'")
-        page.goto(f"{app.url}/settings/overview")
+        page.goto(f"{app.url}/settings/setup")
 
-        page.wait_for_selector('[data-ov-setup] [aria-controls="fs-row-plex"]')
-        expect(page.locator("#ov-now .dlg-now__t")).to_have_text("Nothing is searched for yet")
+        page.wait_for_selector('#su [aria-controls="fs-row-plex"]')
+        expect(page.locator("#su").get_by_text("Nothing is searched for yet")).to_be_visible()
 
 
 # --- read with large text -----------------------------------------------------------------------

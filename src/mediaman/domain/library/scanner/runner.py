@@ -447,6 +447,8 @@ def run_library_sync(
                     "unread": [titles[i] for i in left if i in titles],
                     "gone": sum(i not in titles for i in left),
                 }
+            if len(engine.left_out) < len(bundle.lib_ids):
+                plex_server.note_answered(conn)
     finally:
         PASS_LOCK.release()
 

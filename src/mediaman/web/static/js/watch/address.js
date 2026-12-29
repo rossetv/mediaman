@@ -94,12 +94,14 @@
 
   /* ── Paths ──
      The layers read and write the page's address as it always was, the query and the hash of
-     "/"; the bar shows it as a path: /show/severance-9530, /settings/users, /storage/evicted.
+     "/"; the bar shows it as a path: /show/severance-9530, /settings/users/3, /storage/evicted.
      The number at the end of a title's path decides; its name is only for people. */
 
   var H_KEYS = ['q', 'user', 'action', 'title', 'since', 'until', 'date', 'page', 'event']; // Activity's own
-  var STORAGE = /^#storage(?:-(reclaimable|evicted))?$/;
   var TITLE = /^#title=([^&]+)(?:&season=([0-9]{1,4}))?$/;
+  // The places of the pane over Watch (watch/you.js), as the start of a path and what follows it.
+  var PANE_PATH = /^\/(account|profile|settings|history|storage|downloads|tvs)((?:\/[A-Za-z0-9_:-]+){0,3})$/;
+  var PANE_PLACE = /^(profile|settings|history|storage|downloads|tvs)(\/[A-Za-z0-9_:-]+){0,3}$/;
   var names = {}; // what each title's (and person's) path says before its number, by ref
 
   /* Lower case, accents dropped, every run of anything but a-z and 0-9 one "-", as the server's. */
@@ -156,20 +158,19 @@
       var ref = refOf(m[1], m[2]);
       if (!ref) return null;
       hash = '#title=' + ref + (m[3] && m[1] === 'show' && /^show-/.test(ref) ? '&season=' + Number(m[3]) : '');
-    } else if ((m = /^\/(profile|settings|history|account)((?:\/[a-z-]+){0,2})$/.exec(path))) {
-      var pane = m[1] === 'account' ? 'profile' : m[1];
-      own.push(['you', pane + m[2]]);
-      if (pane === 'history') {
+    } else if (path === '/storage/activity') {
+      own.push(['you', 'history']);
+    } else if ((m = PANE_PATH.exec(path))) {
+      // A ?you= of its own says the place better than the path, as in an email's link.
+      var place = query.get('you') || (m[1] === 'account' ? 'profile' : m[1]) + m[2];
+      own.push(['you', place]);
+      if (place.split('/')[0] === 'history') {
         var h = new URLSearchParams();
         if (query.has('h')) h = new URLSearchParams(query.get('h'));
         else H_KEYS.forEach(function (k) { query.getAll(k).forEach(function (v) { h.append(k, v); }); query.delete(k); });
         query.delete('h');
         if (h.toString()) own.push(['h', h.toString()]);
       }
-    } else if (path === '/storage/activity') {
-      own.push(['you', 'history']);
-    } else if ((m = /^\/storage(?:\/(reclaimable|evicted))?$/.exec(path))) {
-      hash = '#storage' + (m[1] ? '-' + m[1] : '');
     } else if ((m = /^\/genre\/([A-Za-z0-9-]{1,40})$/.exec(path))) {
       own.push(['genre', m[1].toLowerCase()]);
     } else if ((m = /^\/person\/([0-9]{1,18})(?:-([^/]*))?$/.exec(path))) {
@@ -179,10 +180,17 @@
       own.push(['all', m[1]]);
     } else if (path === '/library') {
       own.push(['all', 'library']);
-    } else if (path === '/downloads') {
-      own.push(['dl', '1']);
     } else if (path !== '/search' && path !== '/') {
       return null;
+    }
+    // The old addresses of Downloads and of the disk, on Watch's own.
+    if (path === '/' && query.get('dl') === '1') {
+      query.delete('dl');
+      if (!query.has('you')) own.push(['you', 'downloads']);
+    }
+    if ((m = /^#storage(?:-([a-z]+))?$/.exec(hash)) && !query.has('you')) {
+      own.push(['you', 'storage' + (m[1] ? '/' + m[1] : '')]);
+      hash = '';
     }
     own.forEach(function (kv) { query.delete(kv[0]); });
     var out = new URLSearchParams(own.map(function (kv) { return kv[0] + '=' + encodeURIComponent(kv[1]); }).join('&'));
@@ -232,7 +240,7 @@
     if (ref && titlePath(ref)) {
       path = titlePath(ref) + (title[2] && /^show-/.test(ref) ? '/season-' + title[2] : '');
       hash = '';
-    } else if (/^(profile|settings|history)(\/[a-z-]+){0,2}$/.test(q.get('you') || '')) {
+    } else if (PANE_PLACE.test(q.get('you') || '')) {
       path = '/' + take('you');
       var h = take('h');
       if (path === '/history') {
@@ -240,9 +248,6 @@
         if (clash) q = new URLSearchParams('h=' + encodeURIComponent(h || '') + (q.toString() ? '&' + q : ''));
         else if (h) q = new URLSearchParams(h + (q.toString() ? '&' + q : ''));
       }
-    } else if ((m = STORAGE.exec(hash))) {
-      path = '/storage' + (m[1] ? '/' + m[1] : '');
-      hash = '';
     } else if ((q.get('q') || '').trim()) {
       path = '/search';
     } else if (/^[a-z0-9-]{1,40}$/.test(q.get('genre') || '')) {
@@ -251,9 +256,6 @@
       var id = take('person');
       var who = said('person-' + id);
       path = '/person/' + id + (who ? '-' + who : '');
-    } else if (q.get('dl') === '1') {
-      take('dl');
-      path = '/downloads';
     } else if (/^[a-z_]{1,40}$/.test(q.get('all') || '')) {
       path = '/all/' + take('all');
     }

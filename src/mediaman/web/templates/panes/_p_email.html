@@ -1,0 +1,93 @@
+{% import "_components.html" as c %}
+<div data-you-group="email"
+     data-styles="/static/css/_panel_email.css?v={{ asset_v('css/_panel_email.css') }}"
+     data-scripts="/static/js/settings/rows.js?v={{ asset_v('js/settings/rows.js') }} /static/js/panel/services.js?v={{ asset_v('js/panel/services.js') }} /static/js/panel/letter.js?v={{ asset_v('js/panel/letter.js') }} /static/js/panel/email.js?v={{ asset_v('js/panel/email.js') }}">
+<div class="you-view setg-pg" data-view="settings/email" data-title="Email">
+{% include "settings/_logos.html" %}
+<div class="stx__body" data-place="email"><section class="stx-sec is-on" aria-label="Email"><div class="setg-block dlg" id="setg-email">
+
+  <div class="em-now">
+    <div class="gl-lead">
+      <p class="em-now__k">Next weekly email</p>
+      <h3 id="em-when">Reading the schedule…</h3>
+      <p id="em-who"></p>
+      <p id="em-lacks" hidden><a class="gl-link em-in" id="em-lacks-to"></a> to send it.</p>
+      <p class="em-last" id="em-last"></p>
+      <button type="button" class="gl-btn gl-btn--main" id="em-send" data-changes>Send now</button>
+    </div>
+    <div class="em-side">
+      <button type="button" class="em-letter" id="em-letter" data-you-go="settings/email/letter" hidden><span class="em-letter__in" id="em-preview"></span></button>
+      <p class="gl-note" id="em-none" role="status" hidden></p>
+    </div>
+  </div>
+
+  <div class="setg-card"><div class="setg-card-hd"><div class="head-info"><h3>When it goes out</h3></div></div><div class="setg-card-bd">
+    <div class="setg-row"><div><div class="setg-row-lbl">Day</div></div><div>
+      <select class="inp" id="em-day" aria-label="Weekly email day" data-changes>
+        {% for value, name in [('mon', 'Monday'), ('tue', 'Tuesday'), ('wed', 'Wednesday'), ('thu', 'Thursday'), ('fri', 'Friday'), ('sat', 'Saturday'), ('sun', 'Sunday')] %}<option value="{{ value }}">{{ name }}</option>{% endfor %}
+      </select>
+    </div></div>
+    <div class="setg-row"><div><div class="setg-row-lbl">Time</div></div><div>
+      <input class="inp" id="em-time" type="time" required aria-label="Weekly email time" data-changes>
+    </div></div>
+    <div class="setg-row"><div><div class="setg-row-lbl">Timezone</div></div><div>
+      <select class="inp inp--md" id="em-zone" aria-label="Timezone" data-changes>
+        <option value="UTC">UTC</option>
+        {% for zone in request.state.timezones %}<option value="{{ zone }}">{{ zone }}</option>{% endfor %}
+      </select>
+    </div></div>
+  </div></div>
+
+  <div class="setg-card"><div class="setg-card-hd"><div class="head-info"><h3>Who gets it</h3></div><div class="head-actions"><a class="gl-link" href="/?you=settings/users">People</a></div></div><div class="setg-card-bd">
+    <ul class="em-ppl" id="em-ppl"></ul>
+    <div id="em-ppl-said"></div>
+  </div></div>
+  <p class="gl-note">Each person turns it on or off in their Profile, or an admin on that person’s page. <a class="gl-link em-in" href="/?you=profile/notifications">Yours</a></p>
+
+  <h3 class="yo-group__head">Sent with</h3>
+  <div class="svc-one">
+    <div class="intg-card is-collapsed" id="intg-email">
+      <div class="intg-card-hd" data-intg-toggle>
+        {{ c.logo_tile("email", "mailgun") }}
+        <div class="hd-main">
+          <div class="h-info">
+            <h3><button type="button" class="intg-fold" aria-expanded="false" aria-controls="intg-body-email" aria-describedby="intg-sub-email">Mailgun</button></h3>
+            <div class="sub" id="intg-sub-email"></div>
+          </div>
+          <div class="hd-actions">
+            {{ c.conn_pill("email") }}
+            <div class="hd-btns">{{ c.icon("i-chevron-down", "intg-chev") }}</div>
+          </div>
+        </div>
+      </div>
+      <div class="intg-card-bd setg-fold" id="intg-body-email" hidden><div class="setg-fold-inner">
+        <div class="fld-row fld-row--full"><div class="fld">
+          <div class="fld-lbl">Provider</div>
+          {{ c.prov_cards([{"value": "mailgun", "label": "Mailgun", "logo": "mailgun", "tint": "is-mailgun"},
+                           {"value": "ses", "label": "Amazon SES", "logo": "ses"},
+                           {"value": "smtp", "label": "SMTP", "logo": "smtp"}], "mailgun", name="Email provider") }}
+          <div class="fld-sub">Mailgun and Amazon SES are reached over HTTPS, through a proxy if one is set. SMTP needs a direct connection to the mail server.</div>
+          <div class="fld-sub" id="em-still" role="status" hidden></div>
+        </div></div>
+        <div id="em-fields"></div>
+        <div class="intg-acts"><button type="button" class="btn-test" data-test-service="email" data-changes>Test</button></div>
+      </div></div>
+    </div>
+  </div>
+
+  <div class="yo-group"><a class="yo-row ico-row" href="/?you=settings/connections">
+    <span class="yo-row__ico yo-ico--blue">{{ c.icon("i-globe") }}</span>
+    <span class="yo-row__label">Its links open mediaman at<span class="yo-row__sub" id="em-address"></span></span>
+    {{ c.icon("i-chevron-right", "yo-row__chev") }}
+  </a></div>
+
+</div></section></div>
+</div>
+<div class="you-view setg-pg" data-view="settings/email/letter" data-title="The next email">
+<div class="stx__body" data-place="letter"><section class="stx-sec is-on" aria-label="The next email">
+  <p class="gl-note em-subject" id="em-subject"></p>
+  <div class="em-full" id="em-full" hidden></div>
+  <p class="gl-note" id="em-full-none" role="status" hidden></p>
+</section></div>
+</div>
+</div>

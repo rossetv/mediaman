@@ -24,7 +24,7 @@ from mediaman.main import create_app
 from mediaman.platform.db import set_connection
 from mediaman.shared.time import now_utc
 from mediaman.web.routes import taste as taste_route
-from mediaman.web.routes.account import router as account_router
+from mediaman.web.routes.panes.profile import router as profile_pane
 from tests.helpers.factories import insert_media_item, insert_settings, insert_user_pick
 from tests.helpers.templates import with_app_globals
 
@@ -35,7 +35,7 @@ _SUMMARY = "You like quiet films about the sea, and stories that take their time
 @pytest.fixture
 def app(app_factory, conn, tmp_path):
     return app_factory(
-        account_router,
+        profile_pane,
         taste_route.router,
         conn=conn,
         state_extras={"templates": _TEMPLATES, "db_path": str(tmp_path / "unused.db")},
@@ -95,8 +95,10 @@ def test_no_one_else_sees_a_persons_portrait_not_even_an_admin(app, authed_clien
     admin = authed_client(app, conn, username="admin")
 
     assert _portrait_json(viewer)["portrait"]["summary"] == _SUMMARY
-    for path in ("/account?pane=1", "/api/account/taste/portrait"):
-        assert "Quiet sea stories" not in admin.get(path).text
+    for path in ("/pane/profile", "/api/account/taste/portrait"):
+        resp = admin.get(path)
+        assert resp.status_code == 200
+        assert "Quiet sea stories" not in resp.text
     # No address names anyone else's.
     assert "Quiet sea stories" not in admin.get("/api/account/taste/portrait?username=amy").text
 

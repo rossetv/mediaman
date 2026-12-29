@@ -36,7 +36,7 @@ def test_an_admin_gets_its_role_on_the_request(guarded_app, conn, authed_client)
     assert reached == [("GET", "/settings", "admin")]
 
 
-@pytest.mark.parametrize("path", ["/settings", "/library"])
+@pytest.mark.parametrize("path", ["/settings/users", "/library"])
 def test_a_viewer_is_redirected_from_an_admin_page_to_watch(guarded_app, conn, viewer_client, path):
     app, reached = guarded_app
     client = viewer_client(app, conn)
@@ -122,7 +122,7 @@ def test_a_role_other_than_admin_or_viewer_is_refused(guarded_app, conn, authed_
     client = authed_client(app, conn, username="odd")
     _set_role(conn, "odd", "superuser")
 
-    resp = client.get("/settings", follow_redirects=False)
+    resp = client.get("/settings/users", follow_redirects=False)
 
     assert resp.headers["location"] == "/"
     assert reached == []
@@ -131,13 +131,13 @@ def test_a_role_other_than_admin_or_viewer_is_refused(guarded_app, conn, authed_
 def test_a_demotion_applies_on_the_next_request(guarded_app, conn, authed_client):
     app, reached = guarded_app
     client = authed_client(app, conn)
-    assert client.get("/settings").status_code == 204
+    assert client.get("/settings/users").status_code == 204
 
     _set_role(conn, "admin", "viewer")
-    resp = client.get("/settings", follow_redirects=False)
+    resp = client.get("/settings/users", follow_redirects=False)
 
     assert resp.headers["location"] == "/"
-    assert reached == [("GET", "/settings", "admin")]
+    assert reached == [("GET", "/settings/users", "admin")]
 
 
 @pytest.mark.parametrize(
@@ -162,9 +162,10 @@ def test_a_path_that_only_looks_allowed_is_refused(guarded_app, conn, viewer_cli
 
 
 @pytest.mark.parametrize(
-    "path", ["/profile/", "/profile/notifications/", "/profile/subtitles/language/"]
+    "path",
+    ["/settings/", "/profile/", "/profile/notifications/", "/profile/subtitles/language/"],
 )
-def test_a_viewer_reaches_a_profile_address_with_a_trailing_slash(
+def test_a_viewer_reaches_their_own_page_with_a_trailing_slash(
     guarded_app, conn, viewer_client, path
 ):
     app, reached = guarded_app
@@ -177,7 +178,6 @@ def test_a_viewer_reaches_a_profile_address_with_a_trailing_slash(
 @pytest.mark.parametrize(
     ("method", "path"),
     [
-        ("GET", "/settings/"),
         ("GET", "/settings/users/"),
         ("GET", "/library/"),
         ("GET", "/profile//"),

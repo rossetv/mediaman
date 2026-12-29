@@ -18,7 +18,7 @@ _FOCUSED = """() => {
   if (!a || a === document.body) return 'BODY';
   if (a.dataset.youGo) return 'go:' + a.dataset.youGo;
   if (a.id) return '#' + a.id;
-  if (a.dataset.sec) return 'sec:' + a.dataset.sec;
+  if (a.dataset.tile) return 'tile:' + a.dataset.tile;
   return a.tagName + '.' + a.className;
 }"""
 
@@ -108,44 +108,18 @@ def test_stepping_back_from_the_picture_view_puts_the_focus_on_the_avatar_that_o
 
 
 @pytest.mark.parametrize("reduced", [False, True])
-def test_a_settings_section_on_a_phone_takes_the_focus_to_its_title_and_back_to_its_link(
+def test_a_tile_on_a_phone_takes_the_focus_to_its_page_s_title_and_back_to_the_tile(
     browser: Any, watch_state: WatchApp, reduced: bool
 ) -> None:
     page = _open(browser, watch_state, "390", "amy", reduced)
     try:
-        _press(page, '.you-view[data-view="profile"] .yo-tile[data-you-go="settings"]')
+        _press(page, ".you__back")
         _shown(page, "settings")
-        page.locator(".stx-link[data-sec=cleanup]").click()
-        page.wait_for_function("() => document.querySelector('.stx__nav').inert")
-        capture.settle(page)
+        _press(page, '#you [data-tile="disk"]')
+        _shown(page, "storage")
         assert page.evaluate(_FOCUSED) == "#you-title"
         page.click(".you__back")
-        page.wait_for_function("() => !document.querySelector('.stx__nav').inert")
-        capture.settle(page)
-        assert page.evaluate(_FOCUSED) == "sec:cleanup"
-    finally:
-        capture.close(page)
-
-
-# The part of Settings a step on a phone sends away, read the moment the step has been taken.
-_LEAVING = """into => {
-  const stx = document.querySelector('.stx');
-  if (stx.classList.contains('is-in') !== into) return null;
-  return getComputedStyle(stx.querySelector(into ? '.stx__nav' : '.stx__body')).visibility;
-}"""
-
-
-def test_a_settings_step_on_a_phone_lets_what_it_sends_away_slide_out_before_it_hides(
-    browser: Any, watch_state: WatchApp
-) -> None:
-    page = _open(browser, watch_state, "390", "amy")
-    try:
-        _press(page, '.you-view[data-view="profile"] .yo-tile[data-you-go="settings"]')
         _shown(page, "settings")
-        page.locator(".stx-link[data-sec=cleanup]").click()
-        assert page.wait_for_function(_LEAVING, arg=True).json_value() == "visible"
-        capture.settle(page)
-        page.click(".you__back")
-        assert page.wait_for_function(_LEAVING, arg=False).json_value() == "visible"
+        assert page.evaluate(_FOCUSED) == "tile:disk"
     finally:
         capture.close(page)

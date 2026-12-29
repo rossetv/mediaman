@@ -95,13 +95,13 @@ _GAPS = {
 }
 _GAP_TEXTS = {
     "no_nzbget": "No download client is set up, so nothing can be downloaded. Add NZBGet in"
-    " Settings, Downloading.",
+    " Settings, Downloads.",
     "nzbget_off": "The download client is switched off, so nothing can be downloaded. Switch it"
-    " on in Settings, Downloading.",
+    " on in Settings, Downloads.",
     "no_indexer": "No indexer is set up, so nothing can be found to download. Add one in"
-    " Settings, Downloading.",
+    " Settings, Downloads.",
     "indexers_off": "No indexer is switched on, so nothing can be found to download. Switch one"
-    " on in Settings, Downloading.",
+    " on in Settings, Downloads.",
     "no_tmdb": "No TMDB key is saved, so no new film or show can be added. Save a TMDB API Read"
     " Token in Settings, under Connections.",
 }
@@ -122,7 +122,7 @@ _EXPIRY_WARNS_DAYS = 30
 _NAME_GONE_AFTER = timedelta(hours=24)
 _CANNOT_FILE = {
     "no_folder": "A folder that finished downloads go through can’t be used, so nothing gets into the"
-    " library. Check NZBGet’s category folders and the folder names in Settings, Downloading.",
+    " library. Check NZBGet’s category folders and the folder names in Settings, Downloads.",
     "not_unpacked": "NZBGet doesn’t unpack what it downloads, so nothing gets into the library. Check"
     " Unpack in NZBGet under Settings, Unpack.",
     "not_writable": "mediaman can’t write to {path}, so finished downloads don’t get into the"
@@ -416,7 +416,7 @@ def _nzbget(client: NzbgetFacts) -> list[Problem]:
                 stop(
                     "nzbget_address",
                     f"The address of NZBGet {why}, so nothing downloads or imports. Check it in"
-                    " Settings, Downloading.",
+                    " Settings, Downloads.",
                     what,
                 )
             ]
@@ -425,7 +425,7 @@ def _nzbget(client: NzbgetFacts) -> list[Problem]:
                 stop(
                     "nzbget_login",
                     "NZBGet turns mediaman’s login away, so nothing downloads or imports. Check"
-                    " its user name and password in Settings, Downloading.",
+                    " its user name and password in Settings, Downloads.",
                     "wrong",
                 )
             ]
@@ -434,7 +434,7 @@ def _nzbget(client: NzbgetFacts) -> list[Problem]:
                 stop(
                     "nzbget_login",
                     "NZBGet’s login may only add downloads, so nothing can be followed or"
-                    " imported. Use its full or restricted login, in Settings, Downloading.",
+                    " imported. Use its full or restricted login, in Settings, Downloads.",
                     "add_only",
                 )
             ]

@@ -283,7 +283,7 @@ def in_library(
     return read is not None and read >= done
 
 
-# CSS px of the strip's poster at its widest: the Downloading page's card in a touch screen's row.
+# CSS px of the strip's poster at its widest: the Downloads page's card in a touch screen's row.
 STRIP_DRAWN_WIDTH = 170
 # CSS px of the widest small poster: the Downloads panel's shelf, three across on a 430 px phone.
 SMALL_DRAWN_WIDTH = 126

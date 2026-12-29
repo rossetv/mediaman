@@ -591,7 +591,7 @@ def test_a_library_that_takes_no_writing_is_told_as_that_by_the_page_and_a_press
     assert api.post(f"/api/engine/roots/{root['id']}/connected").status_code == 200
 
 
-def test_the_page_draws_each_folders_note_from_what_the_server_sends(
+def test_the_page_says_what_each_folder_lacks_from_what_the_server_sends(
     api, conn, tmp_path, monkeypatch
 ):
     monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
@@ -610,14 +610,14 @@ def test_the_page_draws_each_folders_note_from_what_the_server_sends(
     finally:
         shut.chmod(0o755)
 
-    harness = Path(__file__).parent / "js" / "settings_files_lists_harness.js"
+    harness = Path(__file__).parent / "js" / "panel_libraries_page_harness.js"
     drawn = subprocess.run(
         ["node", str(harness), "served", sent], capture_output=True, text=True, timeout=30
     )
 
     assert drawn.returncode == 0, drawn.stderr
     notes = json.loads(drawn.stdout)
-    assert "can’t write to this folder" in notes["1"]
+    assert "can’t write to" in notes["1"]
     assert "isn’t connected" in notes["2"]
     assert notes["3"] == "", json.loads(sent)["roots"]
 
@@ -684,11 +684,25 @@ def test_a_search_finds_any_tracked_title_and_says_which_has_its_own_rules(api, 
         ("tmdb-tv-2", small),
         ("tmdb-movie-1", None),
     ]
-    assert api.get(f"{URL}/titles", params={"q": ""}).status_code == 422
     # Its address alone finds it too, with rules of its own or without.
     for title in found:
         assert api.get(f"{URL}/titles/{title['ref']}").json()["title"] == title
     assert api.get(f"{URL}/titles/tmdb-movie-3").status_code == 404
+
+
+def test_an_empty_search_lists_every_title_by_name_a_page_at_a_time(api, conn):
+    for tmdb_id in range(1, 23):
+        store.add_movie(conn, tmdb_id=tmdb_id, title=f"Film {tmdb_id:02d}", now=NOW)
+
+    first = api.get(f"{URL}/titles").json()
+    rest = api.get(f"{URL}/titles", params={"offset": 20}).json()
+
+    assert (len(first["titles"]), first["titles"][0]["name"], first["more"]) == (
+        20,
+        "Film 01",
+        True,
+    )
+    assert ([t["name"] for t in rest["titles"]], rest["more"]) == (["Film 21", "Film 22"], False)
 
 
 def test_only_an_admin_reads_a_title_s_quality(app_factory, viewer_client, conn, monkeypatch):

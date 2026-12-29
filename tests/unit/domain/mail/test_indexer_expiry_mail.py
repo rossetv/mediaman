@@ -98,7 +98,7 @@ def test_each_mark_is_mailed_once_and_not_again_after_a_restart(conn, db_path, m
 
 
 def _link(indexer_id: int) -> str:
-    page = f"%2F%3Fyou%3Dsettings%2Fdownloading%2Findexer-{indexer_id}"
+    page = f"%2F%3Fyou%3Ddownloads%2Findexer-{indexer_id}"
     return f'href="https://media.example.test/login?next={page}"'
 
 
@@ -122,7 +122,7 @@ def test_a_mail_about_two_leads_to_the_page_that_lists_them(conn, mailer):
 
     (mail,) = mailer.sent
     assert mail["subject"] == "2 indexers are ending soon"
-    page = "https://media.example.test/login?next=%2F%3Fyou%3Dsettings%2Fdownloading"
+    page = "https://media.example.test/login?next=%2F%3Fyou%3Ddownloads"
     assert mail["html"].count(f'href="{page}"') == 1
     assert [_link(i) in mail["html"] for i in ids] == [False, False]
 
@@ -145,7 +145,7 @@ def test_with_no_address_set_the_mail_says_where_to_go_and_has_no_button(conn, m
     _check(conn, _before(14))
 
     (mail,) = mailer.sent
-    assert "Settings, Downloading" in mail["html"]
+    assert "Settings, Downloads" in mail["html"]
     assert "<a " not in mail["html"]
 
 

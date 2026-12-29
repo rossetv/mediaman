@@ -1,5 +1,5 @@
 /* SETUP PARTS — Plex, TMDB, the library, NZBGet, indexers and the first title, as rows that open in
-   place (js/setup/). The setup page and the Settings Overview both draw them, so nothing here leans
+   place (js/setup/). The setup page and Finish setting up both draw them, so nothing here leans
    on either. */
 
 .fs-in, .fs-body, .fs-fold { min-width: 0; }
@@ -204,7 +204,7 @@
 .fs-body { padding: 2px 16px 20px 62px; }
 .is-quick > .fs-fold, .is-quick .fs-fold { transition: none; }
 
-/* ---- Overview: the cards its rows stand in ---- */
+/* ---- Finish setting up: the cards its rows stand in ---- */
 .setg-pg .ov-rows { margin: 0 0 14px; padding: 0 0 4px; background: var(--s1); border: 1px solid var(--hair); border-radius: var(--r-lg); }
 .setg-pg .ov-rows[hidden] { display: none; }
 .setg-pg .run + .ov-setup { margin-top: 22px; }

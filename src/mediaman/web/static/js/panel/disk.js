@@ -1,0 +1,884 @@
+/* The panel's Disk space page: what is available, what goes next, each disk and the eviction
+   settings. The settings save as they change, through MM.save; the space to keep free says what
+   would go first and is saved by its own Save.
+
+   Needs core/api.js, core/dom.js, core/reauth.js, panel/save.js, panel/parts.js,
+   panel/controls.js and panel/disks.js. */
+(function () {
+  'use strict';
+
+  var MM = window.MM;
+  var D = document;
+  var el = MM.dom.el;
+  var icon = MM.dom.icon;
+  var page = D.querySelector('[data-you-group="disk"] .dk-page');
+  if (!page) return;
+
+  var ASK_MS = 400; // after the last key, before the server is asked what would go
+  var LIVE_MS = 2000; // between readings while room is made
+  var IDLE_MS = 15000; // and otherwise, while the page is looked at
+  var SHOWN = 5; // titles in the row of what goes next
+  var DAY = 86400000;
+  var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September',
+    'October', 'November', 'December'];
+  var KINDS = [
+    { kind: 'movie', name: 'Films', cls: 'space-c--movies', to: 'films', one: 'Film' },
+    { kind: 'tv', name: 'TV', cls: 'space-c--tv', to: 'tv', one: 'TV' },
+    { kind: 'anime', name: 'Anime', cls: 'space-c--anime', to: 'anime', one: 'Anime' },
+    { kind: 'other', name: 'Other', cls: 'space-c--other', to: 'other' },
+  ];
+  var KEEP_FOR = [
+    ['7 days', 'For 7 days'], ['30 days', 'For 30 days'], ['90 days', 'For 90 days'], ['forever', 'For good'],
+  ];
+
+  MM.save.keys('disk', ['eviction_mode', 'keep_free_gb', 'daily_limit_gb', 'daily_limit_on',
+    'evict_only_recoverable']);
+
+  function part(name) { return page.querySelector('[data-dk="' + name + '"]'); }
+
+  var view = {
+    note: part('note'), body: part('body'), fig: part('fig'), track: part('track'), key: part('key'),
+    say: part('say'), next: part('next'), all: part('all'), row: part('row'), none: part('none'),
+    last: part('last'), disks: part('disks'), lines: part('lines'), form: part('keep'),
+    field: part('field'), save: part('save'), would: part('would'), keepRow: part('keep-row'),
+    onlyOn: part('only-on'), limitRow: part('limit-row'), enough: part('enough'), perm: part('perm'),
+    more: part('more'),
+  };
+
+  var values = null; // the settings as saved
+  var stats = null; // the disks' last reading
+  var line = null; // /api/dashboard/reclaimable
+  var lineMark = null; // the reading its titles go with
+  var lineAsked = 0;
+  var permission = null; // what mediaman may delete
+  var held = {}; // by disk: the smallest limit that lets its download start, or null
+  var heldMark = null;
+  var answer = null; // {v, a} of the space to keep free as typed
+  var askTimer = null;
+  var asked = 0;
+  var saving = {}; // switches and numbers with a save on its way, by key
+  var failed = false;
+  var lookedAt = null; // when Look again found the disk unreadable still
+  var looking = false;
+  var pollTimer = null;
+  var keeping = {}; // titles whose Keep is on its way, by id
+
+  /* ── Words ── */
+
+  function nb(text) { return String(text).replace(/ /g, '\u00a0'); }
+  function size(n) { return nb(MM.panel.disks.size(n)); }
+  function gb(n) { return nb(n + ' GB'); }
+  function clock(d) { return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
+  function dayOf(d) { return d.getDate() + '\u00a0' + MONTHS[d.getMonth()]; }
+  function sameDay(a, b) { return a.toDateString() === b.toDateString(); }
+  function truthy(v) { return ['false', '0', 'off', 'no', ''].indexOf(String(v).toLowerCase()) === -1; }
+
+  // "today at 04:40", "yesterday at 21:10", "on 8 December".
+  function at(iso) {
+    var d = new Date(iso);
+    var now = new Date();
+    if (sameDay(d, now)) return 'today at ' + clock(d);
+    if (sameDay(d, new Date(now.getTime() - DAY))) return 'yesterday at ' + clock(d);
+    return 'on ' + dayOf(d);
+  }
+
+  function ago(iso) {
+    var days = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / DAY));
+    if (days < 1) return 'today';
+    if (days === 1) return 'yesterday';
+    if (days < 7) return days + ' days ago';
+    if (days < 14) return 'last week';
+    if (days < 61) return Math.round(days / 7) + ' weeks ago';
+    var months = Math.round(days / 30.44);
+    return months < 24 ? months + ' months ago' : Math.floor(days / 365.25) + ' years ago';
+  }
+
+  function joined(names) {
+    return names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
+  }
+
+  function disks() { return (stats && stats.storage.disks) || []; }
+  function diskOf(key) { return disks().filter(function (d) { return d.key === key; })[0] || null; }
+  function unread() { return disks().filter(function (d) { return d.readable === false; }); }
+  function on() { return !!values && values.eviction_mode === 'on'; }
+  function set(node, text) { if (node.textContent !== text) node.textContent = text; }
+
+  function link(cls, place, children, attrs) {
+    return el('a', cls, children, Object.assign({ href: '/?you=' + place }, attrs || {}));
+  }
+
+  function changes(cls, label, press) {
+    var b = el('button', cls, label, { type: 'button', 'data-changes': '' });
+    b.addEventListener('click', function () { if (b.getAttribute('aria-disabled') !== 'true') press(b); });
+    return b;
+  }
+
+  /* ── The headline, the bar and its key ── */
+
+  // A kind lies on disks that can't be read alone.
+  function lost(kind) {
+    var k = stats.storage.kinds[kind];
+    var keys = (k && k.disks) || [];
+    return keys.length > 0 && keys.every(function (key) {
+      var d = diskOf(key);
+      return d && d.readable === false;
+    });
+  }
+
+  function drawFigure() {
+    var s = stats.storage;
+    var words = ' available of ' + size(s.total_bytes);
+    if (unread().length) {
+      words += ' on ' + joined(disks().filter(function (d) { return d.readable !== false; })
+        .map(function (d) { return d.path; }));
+    }
+    view.fig.textContent = '';
+    view.fig.append(el('b', null, size(s.available_bytes)), D.createTextNode(words));
+  }
+
+  function shownKinds() {
+    return KINDS.filter(function (k) {
+      var kind = stats.storage.kinds[k.kind];
+      return !!kind && (kind.size_bytes > 0 || kind.titles > 0);
+    });
+  }
+
+  function drawBar() {
+    var s = stats.storage;
+    var total = s.total_bytes || 1;
+    var parts = shownKinds().map(function (k, i) {
+      var kind = s.kinds[k.kind];
+      var gone = k.kind !== 'other' && lost(k.kind);
+      var room = gone ? 0 : (kind.reclaimable_bytes || 0);
+      var label = k.name + ': ' + (gone ? 'can’t be read'
+        : size(kind.size_bytes) + (k.kind === 'other' ? '' : ', ' + size(room) + ' can go'));
+      var seg = link('space-seg space-seg--' + k.kind + ' ' + k.cls + (i ? '' : ' space-seg--first') +
+        (gone ? ' is-lost' : ''), 'storage/' + k.to, null, { 'aria-label': label, 'data-k': k.kind });
+      seg.style.setProperty('--v', (kind.size_bytes / total * 1000) || 0);
+      seg.style.setProperty('--part', room / (kind.size_bytes || 1));
+      if (k.kind !== 'other' && !gone) seg.appendChild(el('i', 'space-seg__room space-hatch'));
+      return seg;
+    });
+    var free = el('span', 'space-seg space-seg--free space-c--free space-seg--last', null,
+      { role: 'img', 'aria-label': 'Free: ' + size(s.free_bytes), 'data-k': 'free' });
+    free.style.setProperty('--v', s.free_bytes / total * 1000);
+    view.track.replaceChildren.apply(view.track, parts.concat(free));
+    view.key.replaceChildren.apply(view.key, shownKinds().map(function (k) {
+      var gone = k.kind !== 'other' && lost(k.kind);
+      return link('dk-key__i ' + k.cls + (gone ? ' is-lost' : ''), 'storage/' + k.to, [
+        el('i', 'space-dot'), k.name,
+        el('small', null, gone ? 'Can’t be read' : size(s.kinds[k.kind].size_bytes)),
+      ]);
+    }));
+  }
+
+  function drawSay() {
+    var off = stats.mode !== 'on' && !on();
+    var server = (stats.notices || []).some(function (n) { return n.kind === 'downloads_off'; });
+    set(view.say, server ? 'Downloads are switched off on this server, so nothing is evicted.'
+      : off ? 'Nothing is evicted. Downloads wait when their disk is full.'
+        : 'The dimmer part goes only when a disk needs room. Kept titles always stay.');
+  }
+
+  /* ── What goes next ── */
+
+  function nextTitles() {
+    var all = [];
+    ((line && line.disks) || []).forEach(function (d) {
+      var disk = diskOf(d.key);
+      if (disk && disk.readable === false) return;
+      all = all.concat(d.items);
+    });
+    all.sort(function (a, b) { return String(a.untouched_at || '').localeCompare(String(b.untouched_at || '')); });
+    return all.slice(0, SHOWN);
+  }
+
+  function poster(t) {
+    var box = el('span', 'gl-poster');
+    if (t.poster_url) {
+      box.appendChild(el('img', null, null, {
+        src: t.poster_url.replace('?w=100', '?w=300'), alt: '', loading: 'lazy', 'data-broken-on-error': '',
+      }));
+    }
+    return box;
+  }
+
+  function titleRow(t) {
+    var kind = KINDS.filter(function (k) { return k.kind === t.kind; })[0];
+    var what = t.season_number === null || t.season_number === undefined ? kind.one
+      : t.season_number ? 'Season ' + t.season_number : 'Specials';
+    var name = t.show_title || t.title;
+    var when = t.last_watched_at ? 'Watched ' + ago(t.last_watched_at) : 'Never watched';
+    var small = el('small', null, [what + ', ' + size(t.size_bytes), el('br'), when]);
+    var keep = changes('gl-btn dk-keep', 'Keep', function (b) { keepMenu(b, t); });
+    keep.setAttribute('aria-label', 'Keep ' + t.title);
+    if (keeping[t.media_item_id]) {
+      keep.setAttribute('aria-disabled', 'true');
+      keep.setAttribute('aria-busy', 'true');
+    }
+    return el('li', null, [poster(t), el('b', null, name, { title: t.title }), small, keep],
+      { 'data-id': t.media_item_id });
+  }
+
+  var rowMark = '';
+
+  function drawNext() {
+    var titles = nextTitles();
+    var mark = JSON.stringify([titles, Object.keys(keeping)]);
+    // As the list's own headline counts them: a held disk's titles are listed there, not counted.
+    var count = line ? line.summary.titles : 0;
+    view.next.hidden = !line;
+    view.all.hidden = !titles.length;
+    set(view.all, count ? 'All ' + count + (count === 1 ? ' title' : ' titles') : 'See all');
+    view.none.hidden = !line || !!titles.length;
+    if (mark === rowMark) return;
+    rowMark = mark;
+    var held = D.activeElement && view.row.contains(D.activeElement) &&
+      D.activeElement.closest('li').getAttribute('data-id');
+    view.row.replaceChildren.apply(view.row, titles.map(titleRow));
+    if (held) {
+      var back = view.row.querySelector('li[data-id="' + held + '"] .dk-keep');
+      if (back) back.focus({ preventScroll: true });
+    }
+  }
+
+  function loadLine() {
+    var mine = ++lineAsked;
+    MM.api.get('/api/dashboard/reclaimable?limit=' + (SHOWN + 1)).then(function (data) {
+      if (mine !== lineAsked) return;
+      line = data;
+      drawNext();
+      if (data.reading) setTimeout(function () { if (mine === lineAsked && looked()) loadLine(); }, LIVE_MS);
+    }, function () {
+      // Asked again with the next reading of the disks.
+      if (mine === lineAsked) lineMark = null;
+    });
+  }
+
+  function keepMenu(button, t) {
+    MM.parts.menu(button, KEEP_FOR.map(function (o) { return { value: o[0], label: o[1], changes: true }; }),
+      null, function (duration) { keep(t, duration); });
+  }
+
+  function keep(t, duration) {
+    var id = t.media_item_id;
+    if (keeping[id]) return;
+    keeping[id] = true;
+    drawNext();
+    var span = duration === 'forever' ? 'for good' : 'for ' + duration;
+    MM.api.postForm('/api/media/' + encodeURIComponent(id) + '/keep',
+      { duration: duration, read_action: 'none' }).then(function (data) {
+      delete keeping[id];
+      var li = view.row.querySelector('li[data-id="' + id + '"]');
+      if (li) li.classList.add('is-going');
+      var made = data && data.keep;
+      // Kept too late: its files may be gone already.
+      if (data && data.deletion_running && data.message) MM.parts.say(data.message);
+      else MM.parts.say(t.title + ' stays ' + span, made ? { undo: function () { unkeep(t, made); } } : {});
+      again();
+    }, function (err) {
+      delete keeping[id];
+      drawNext();
+      MM.parts.say(MM.api.messageOf(err, 'Couldn’t keep ' + t.title + '. Try again.'), { error: true });
+    });
+  }
+
+  function unkeep(t, made) {
+    MM.reauth.run(function () {
+      return MM.api.post('/api/media/' + encodeURIComponent(t.media_item_id) + '/unprotect', { read: made });
+    }, { what: 'stop keeping this' }).then(function () {
+      MM.parts.say('Keep undone for ' + t.title + '.');
+      again();
+    }, function (err) {
+      if (err && err.error === 'reauth_cancelled') return;
+      MM.parts.say(MM.api.messageOf(err, 'Couldn’t undo for ' + t.title + '. It stays kept.'), { error: true });
+    });
+  }
+
+  function drawLast() {
+    var last = stats.last_evicted;
+    view.last.hidden = !last;
+    if (!last) return;
+    var why = last.for_title ? ', to make room for ' + last.for_title
+      : last.keep_free_disk ? ', to keep ' + (last.keep_free_bytes ? size(last.keep_free_bytes) + ' free on ' : 'room free on ') + last.keep_free_disk
+        : '';
+    view.last.replaceChildren(link('gl-link dk-in', 'storage/evicted', 'Last evicted ' + at(last.at) + ': ' + last.title + why));
+  }
+
+  /* ── The disks ── */
+
+  function diskCard(disk) {
+    var lostDisk = disk.readable === false;
+    var was = lostDisk && MM.panel.disks.last(disk);
+    var read = '';
+    if (was) {
+      var when = new Date(was.at);
+      read = 'Last read ' + (sameDay(when, new Date()) ? 'at ' + clock(when) : 'on ' + dayOf(when));
+    }
+    var av = lostDisk ? read : size(disk.available_bytes) + ' available of ' + size(disk.total_bytes);
+    var trouble = !lostDisk && MM.panel.disks.trouble(disk);
+    var bar = lostDisk ? el('span', 'dk-bar is-lost', null, { role: 'img', 'aria-label': 'Can’t be read' })
+      : MM.panel.disks.bar(disk);
+    return el('div', 'dk-disk' + (lostDisk ? ' is-lost' : ''), [
+      el('span', 'dk-disk__l', [el('b', null, disk.path), el('span', 'dk-av', av)]),
+      bar,
+      was && el('p', 'dk-was', size(was.available_bytes) + ' was available of ' + size(was.total_bytes)),
+      trouble && (trouble.case === 'full' || trouble.case === 'off') && el('p', 'dk-was', trouble.text),
+    ]);
+  }
+
+  function drawDisks() {
+    var rank = function (d) { var k = MM.panel.disks.kinds(d); return k.length ? ['movie', 'tv', 'anime'].indexOf(k[0]) : 3; };
+    var sorted = disks().slice().sort(function (a, b) { return rank(a) - rank(b); });
+    view.disks.replaceChildren.apply(view.disks, sorted.map(diskCard));
+    page.querySelector('[data-dk="making"]').hidden = !disks().length;
+  }
+
+  /* ── What is wrong ── */
+
+  function lookAgain(button) {
+    if (looking) return;
+    looking = true;
+    var done = MM.parts.wait(button, 'Looking…');
+    var finish = function (data) {
+      // The answer at once is the one from before: the disks' newer figures are waited for.
+      if (data && data.reading) return;
+      D.removeEventListener('mm:disks-read', told);
+      looking = false;
+      done();
+      lookedAt = !data || unread().length ? clock(new Date()) : null;
+      drawNote();
+    };
+    var told = function (e) { finish(e.detail.failed ? null : e.detail.data); };
+    D.addEventListener('mm:disks-read', told);
+    MM.panel.disks.again();
+  }
+
+  function unreadWords(disk) {
+    var kinds = MM.panel.disks.kinds(disk);
+    var what = kinds.length === 1 ? { movie: 'New films', tv: 'New shows', anime: 'New anime' }[kinds[0]]
+      : 'New downloads for it';
+    return what + ' wait, and nothing is evicted from it.';
+  }
+
+  var noteMark = '';
+
+  function note(title, text, label, press) {
+    return MM.parts.note({ title: title, text: text, action: label && { label: label, onPress: press } });
+  }
+
+  function drawNote() {
+    var notes = [];
+    var s = stats && stats.storage;
+    if (!stats && failed) notes.push(['Couldn’t load storage', '', 'Try again']);
+    if (s && !s.total_bytes && !unread().length) {
+      if (s.configured) notes.push(['Can’t read the disks right now', '', 'Look again']);
+      else if (stats.show_storage) notes.push(['No library paths are set', 'Set a folder in Libraries to see the room on its disk.', 'Open Libraries', 'settings/libraries']);
+      else notes.push(['Connect Plex to get started', '', 'Open Connections', 'settings/connections']);
+    }
+    unread().forEach(function (d) {
+      var text = unreadWords(d);
+      if (lookedAt) text = 'Still can’t be read. Looked at ' + lookedAt + '.';
+      notes.push(['The ' + d.path + ' disk can’t be read', text, 'Look again']);
+    });
+    var mark = JSON.stringify(notes);
+    if (mark === noteMark || looking) return;
+    noteMark = mark;
+    view.note.replaceChildren.apply(view.note, notes.map(function (n) {
+      return note(n[0], n[1], n[2], n[3] ? function () { MM.you.go(n[3]); } : lookAgain);
+    }));
+  }
+
+  function allow(button, n) {
+    var done = MM.parts.wait(button, 'Allowing…');
+    MM.reauth.run(function () {
+      return MM.api.post('/api/eviction/allow', { disk_key: n.disk, seen: n.seen });
+    }, { what: 'let deleting go on' }).then(function (data) {
+      done();
+      MM.parts.say('Allowed ' + gb(data.allowed_gb) + ' more today on ' + n.name + '.');
+      again();
+    }, function (err) {
+      done();
+      if (err && err.error === 'reauth_cancelled') return;
+      again();
+      if (err && err.status === 409 && err.error !== 'limit_changed') {
+        return MM.parts.say('The daily limit is off, so nothing needs allowing.');
+      }
+      MM.parts.say(MM.api.messageOf(err, 'Couldn’t allow more. Try again.'), { error: true });
+    });
+  }
+
+  function check(button, n) {
+    var done = MM.parts.wait(button, 'Checking…');
+    MM.reauth.run(function () {
+      return MM.api.post('/api/eviction/check-again', { disk_key: n.disk });
+    }, { what: 'let deleting go on' }).then(function () {
+      done();
+      MM.parts.say(n.name + ' is fine again.');
+      again();
+    }, function (err) {
+      done();
+      if (err && err.error === 'reauth_cancelled') return;
+      again();
+      if (err && err.status === 409) return MM.parts.say(n.name + ' is not stopped any more.');
+      MM.parts.say(MM.api.messageOf(err, 'Couldn’t check the disk. Try again.'), { error: true });
+    });
+  }
+
+  function raise() {
+    MM.parts.more(view.more).set(true);
+    var input = view.limitRow.querySelector('input');
+    var calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    // The fold has to open before there is a place to scroll to.
+    setTimeout(function () {
+      input.closest('.setg-row').scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' });
+      input.focus({ preventScroll: true });
+      input.select();
+    }, calm ? 0 : 260);
+  }
+
+  function limitWords(n) {
+    var day = gb(n.allow_gb);
+    var words = n.title ? n.title + ' waits: ' : '';
+    var disk = 'the ' + n.name + ' disk';
+    if (n.next_bytes) {
+      words += 'the next title to go on ' + disk + ' is ' + size(n.next_bytes) + ', more than the ' + day + ' a day.';
+    } else if (n.title && !n.goes_on) {
+      words += 'it needs ' + size(n.need_bytes) + ' on ' + disk + ', more than the ' + day + ' a day.';
+    } else {
+      words += disk + ' has evicted its ' + day + ' for today.';
+    }
+    words = words.charAt(0).toUpperCase() + words.slice(1);
+    if (n.title && n.disk in held) {
+      words += held[n.disk] === null ? ' Only switching the limit off lets it start.'
+        : ' ' + gb(held[n.disk]) + ' a day would let it start.';
+    } else if (n.goes_on) words += ' It goes on by itself tomorrow.';
+    return words;
+  }
+
+  function heldFiles(n) {
+    var files = n.files || [];
+    var paths = files.map(function (f) { return (files.length === 1 ? '' : f.title + ': ') + f.path; }).join('; ');
+    var whose = files.length === 1 ? files[0].title : files.length + ' titles';
+    return n.kind === 'held_newer'
+      ? 'mediaman kept the old copies of ' + whose + ' apart. A newer copy is in the library. Delete them if you don’t need them: ' + paths + '.'
+      : 'mediaman holds the only copy of ' + whose + ' and couldn’t put it back. Move it back by hand from ' + paths + '.';
+  }
+
+  // Each as {words, quiet, acts: [[label, press]] or [label, place] links}.
+  function wrong() {
+    var out = [];
+    (stats.notices || []).forEach(function (n) {
+      var name = n.name || n.disk;
+      var waiting = (n.waiting || []).length ? ' ' + joined(n.waiting) + (n.waiting.length === 1 ? ' is' : ' are') + ' waiting.' : '';
+      switch (n.kind) {
+        case 'limit':
+          out.push({ title: n.title, words: limitWords(n), acts: [['Raise the limit', raise]],
+            changes: [['Allow ' + gb(n.allow_gb) + ' more today', function (b) { allow(b, n); }]] });
+          break;
+        case 'stopped':
+          out.push({ words: 'Eviction has stopped on the ' + name + ' disk: ' +
+            (n.reason === 'no_rise' || !n.reason ? 'its free space did not rise after ' + (n.title || 'a title') + ' was evicted.'
+              : 'something went wrong evicting ' + (n.title || 'a title') + '.') +
+            ' A recycle bin or a snapshot may be holding the files.' + waiting,
+          changes: [['Check the disk again', function (b) { check(b, n); }]] });
+          break;
+        case 'making_room':
+          out.push({ quiet: true, words: 'Making room' + (n.title ? ' for ' + n.title : ' on ' + name) + ': ' +
+            n.evicted + (n.evicted === 1 ? ' title' : ' titles') + ' evicted, ' + size(n.freed_bytes) + ' freed, ' +
+            size(n.need_bytes) + ' still short.' });
+          break;
+        case 'waiting':
+          out.push({ words: (n.title ? n.title + ' waits' : 'A download waits') + ' for ' + size(n.need_bytes) + ' more on the ' + name + ' disk.' });
+          break;
+        case 'waits':
+          out.push({ quiet: true, words: n.say });
+          break;
+        case 'no_folder':
+          out.push({ words: (n.libraries || []).length + ((n.libraries || []).length === 1 ? ' library has' : ' libraries have') +
+            ' no folder set, so nothing in ' + ((n.libraries || []).length === 1 ? 'it' : 'them') + ' is evicted.',
+          acts: [['Libraries', 'settings/libraries']] });
+          break;
+        case 'plex_server':
+          out.push({ words: 'mediaman is deleting nothing. ' + n.reason, acts: [['Connections', 'settings/connections']] });
+          break;
+        case 'cannot_tell':
+          out.push({ words: 'mediaman can’t tell if ' + (n.title || 'a download') + ' fits.' + (n.detail ? ' ' + n.detail : '') });
+          break;
+        case 'held_file':
+        case 'held_newer':
+          out.push({ words: heldFiles(n) });
+          break;
+      }
+    });
+    disks().forEach(function (d) {
+      if (d.held_by === 'not_moved_in' && on()) {
+        out.push({ quiet: true, words: 'A library is being brought in, so nothing is evicted on the ' + d.path + ' disk.' });
+      }
+    });
+    return out;
+  }
+
+  var linesMark = '';
+
+  function drawLines() {
+    var found = wrong();
+    var mark = JSON.stringify(found, function (k, v) { return typeof v === 'function' ? '' : v; });
+    if (mark === linesMark) return;
+    linesMark = mark;
+    view.lines.replaceChildren.apply(view.lines, found.map(function (w) {
+      var acts = (w.acts || []).map(function (a) {
+        if (typeof a[1] === 'string') return link('gl-link dk-in', a[1], a[0]);
+        var b = el('button', 'gl-link dk-in', a[0], { type: 'button' });
+        b.addEventListener('click', a[1]);
+        return b;
+      }).concat((w.changes || []).map(function (a) { return changes('gl-link dk-in', a[0], a[1]); }));
+      // The download's name leads to it.
+      var words = w.title && w.words.indexOf(w.title) === 0
+        ? [link('dk-title', 'downloads', w.title), w.words.slice(w.title.length)] : [w.words];
+      return el('p', 'dk-wait ' + (w.quiet ? 'is-quiet' : 'gl-amber'), [el('span', null, words)].concat(acts));
+    }));
+    view.lines.hidden = !found.length;
+  }
+
+  // The limit that would let a held download start: asked where a disk is held by today's limit.
+  function askHeld() {
+    var at = (stats.notices || []).filter(function (n) { return n.kind === 'limit' && n.title; });
+    var mark = JSON.stringify(at.map(function (n) { return [n.disk, n.title, n.need_bytes, n.seen]; })) +
+      JSON.stringify(values && values.daily_limit_gb);
+    if (mark === heldMark) return;
+    heldMark = mark;
+    held = {};
+    if (!at.length) return;
+    MM.api.post('/api/dashboard/would-go', { values: {} }, { ask: false }).then(function (data) {
+      if (mark !== heldMark || !data.known) return;
+      data.held.forEach(function (h) { held[h.disk] = h.limit_gb; });
+      drawLines();
+      drawEnough();
+    }, function () {});
+  }
+
+  function drawEnough() {
+    var found = disks().filter(function (d) { return d.key in held && held[d.key] !== null; })[0];
+    set(view.enough, found ? gb(held[found.key]) + ' lets what waits start today.' : '');
+  }
+
+  /* ── The settings ── */
+
+  function control(key, ctl, read) {
+    return {
+      el: ctl.el, rest: ctl.rest,
+      set: function (v) { ctl.set(read ? read(v) : v); },
+    };
+  }
+
+  function save(key, value, said, ctl) {
+    saving[key] = true;
+    var wanted = {};
+    wanted[key] = value;
+    return MM.save.put(wanted, { said: said, control: ctl }).then(function () {
+      delete saving[key];
+      return MM.save.values().then(function (now) {
+        values = now;
+        paint();
+      });
+    });
+  }
+
+  function toggle(slot, label, key, words, read) {
+    var ctl = MM.controls.toggle({
+      label: label, value: false,
+      onChange: function (v) {
+        save(key, key === 'eviction_mode' ? (v ? 'on' : 'off') : v, words[v ? 0 : 1], wrapper);
+      },
+    });
+    var wrapper = control(key, ctl, read || truthy);
+    part(slot).replaceWith(ctl.el);
+    return ctl;
+  }
+
+  var evict = toggle('tog-evict', 'Automatic eviction', 'eviction_mode',
+    ['Automatic eviction is on', 'Automatic eviction is off'], function (v) { return v === 'on'; });
+  var onlyAgain = toggle('tog-again', 'Only evict what can be downloaded again', 'evict_only_recoverable',
+    ['Only what can be downloaded again is evicted', 'Anything may be evicted']);
+  var limited = toggle('tog-limit', 'Limit evictions per day', 'daily_limit_on',
+    ['Evictions are limited each day', 'No limit on evictions each day']);
+
+  var limit = MM.controls.number({
+    label: 'Most per disk each day, in GB', value: 250, min: 10, max: 10000, unit: 'GB',
+    onChange: function (n) { save('daily_limit_gb', n, 'Each disk evicts at most ' + n + ' GB a day', limit); },
+  });
+  part('num-limit').replaceWith(limit.el);
+
+  function paint() {
+    if (!values) return;
+    var isOn = on();
+    var cap = truthy(values.daily_limit_on);
+    var only = truthy(values.evict_only_recoverable);
+    if (!saving.eviction_mode) evict.set(isOn);
+    if (!saving.evict_only_recoverable) onlyAgain.set(only);
+    if (!saving.daily_limit_on) limited.set(cap);
+    if (!saving.daily_limit_gb && !limit.el.contains(D.activeElement)) limit.set(Number(values.daily_limit_gb));
+    set(part('sub-evict'), isOn ? 'Deletes the longest untouched titles when a disk runs short.' : 'Nothing is deleted.');
+    set(part('sub-again'), only ? 'If no other copy is found, the title stays.' : 'An evicted title may be gone for good.');
+    set(part('sub-limit'), cap ? 'A download that needs more waits.' : 'A disk evicts as much as it needs.');
+    view.keepRow.hidden = !isOn;
+    view.onlyOn.hidden = !isOn;
+    view.limitRow.hidden = !(isOn && cap);
+    drawPermission();
+    if (D.activeElement !== view.field && !typed()) view.field.value = values.keep_free_gb;
+    if (stats) drawSay();
+  }
+
+  /* ── Keep free: says what would go, then saves ── */
+
+  function typed() {
+    return view.field.value !== '' && values && Number(view.field.value) !== Number(values.keep_free_gb) &&
+      !view.save.hidden;
+  }
+
+  function wanted() {
+    var n = Math.round(Number(view.field.value));
+    return view.field.value === '' || isNaN(n) ? null : Math.min(1000, Math.max(1, n));
+  }
+
+  function wouldWords(a) {
+    if (!a || a.known !== true) {
+      return 'mediaman can’t tell what would go.' + (a && a.reason ? ' ' + a.reason : '');
+    }
+    if (!a.count) return 'Nothing would go.';
+    var names = a.titles.slice(0, a.count > 2 ? 2 : a.count).map(function (t) { return t.title; });
+    if (a.count > names.length) names.push((a.count - names.length) + ' more');
+    var words = joined(names) + ' would go, ' + (a.about ? 'about ' : '') + size(a.bytes) + '.';
+    var today = a.today.count;
+    if (today === a.count) return words;
+    return words + (today ? ' ' + today + ' of them today.' : ' None of them today.');
+  }
+
+  function drawWould() {
+    if (saving.keep_free_gb) return;
+    var v = wanted();
+    var changed = v !== null && values && v !== Number(values.keep_free_gb);
+    view.save.hidden = !changed;
+    var a = answer && answer.v === v ? answer.a : null;
+    view.save.textContent = a && a.known === true && a.count
+      ? 'Save and evict ' + (a.about ? 'about ' : '') + a.count : 'Save';
+    set(view.would, changed && answer && answer.v === v ? wouldWords(answer.a) : '');
+  }
+
+  // *anew* asks again for the number already answered, whose answer stands until the new one comes.
+  function ask(anew) {
+    clearTimeout(askTimer);
+    var v = wanted();
+    var mine = ++asked;
+    drawWould();
+    if (v === null || !values || v === Number(values.keep_free_gb) || (!anew && answer && answer.v === v)) return;
+    askTimer = setTimeout(function () {
+      MM.api.post('/api/dashboard/would-go', { values: { keep_free_gb: v } }, { ask: false }).then(function (a) {
+        // An answer for an older number says nothing of the one now typed.
+        if (mine !== asked || wanted() !== v) return;
+        answer = { v: v, a: a };
+        drawWould();
+      }, function () {
+        if (mine !== asked || wanted() !== v) return;
+        answer = { v: v, a: null };
+        drawWould();
+      });
+    }, ASK_MS);
+  }
+
+  function reckon() {
+    answer = null;
+    ask();
+  }
+
+  // What would go hangs on every other setting and on the day, so the answer is asked for anew once
+  // one is saved or the page is shown again.
+  function askAnew() {
+    reckon();
+    return MM.save.values().then(function (now) {
+      values = now;
+      paint();
+      ask();
+    }, function () {});
+  }
+
+  view.field.addEventListener('input', function () { ask(); });
+  view.field.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape' || !typed()) return;
+    e.stopPropagation();
+    e.preventDefault();
+    view.field.value = values.keep_free_gb;
+    ask();
+  });
+
+  view.form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var v = wanted();
+    if (v === null || !values || view.save.getAttribute('aria-disabled') === 'true') return;
+    if (v === Number(values.keep_free_gb)) return;
+    var seen = answer && answer.v === v && answer.a && answer.a.known === true ? answer.a : undefined;
+    view.field.value = v;
+    var ctl = { el: view.form, set: function (x) { view.field.value = x; drawWould(); }, rest: function (on) { view.field.readOnly = on; } };
+    var label = view.save.textContent;
+    var done = MM.parts.wait(view.save, 'Saving…');
+    clearTimeout(askTimer);
+    asked += 1;
+    saving.keep_free_gb = true;
+    MM.save.put({ keep_free_gb: v }, { seen: seen, control: ctl, said: 'Keeps ' + v + ' GB free on each disk' }).then(function (result) {
+      done();
+      view.save.textContent = label;
+      delete saving.keep_free_gb;
+      return MM.save.values().then(function (now) {
+        values = now;
+        answer = null;
+        if (result.saved) view.field.value = now.keep_free_gb;
+        ask();
+        paint();
+      });
+    });
+  });
+
+  /* ── Permission to delete ── */
+
+  function folders() {
+    var thresholds = values.disk_thresholds || {};
+    var found = [];
+    (values.plex_libraries || []).forEach(function (id) {
+      var path = thresholds[id] && thresholds[id].path;
+      if (path && found.indexOf(path) === -1) found.push(path);
+    });
+    return found;
+  }
+
+  function mayDelete() {
+    var line = permission && permission.line;
+    if (!permission) return '';
+    if (permission.state === 'cannot') return 'A library’s folder is one mediaman may not delete from. Put its files in a folder of their own.';
+    if (permission.state === 'some') return 'mediaman may not delete in every library’s folder yet.';
+    if (line) return 'mediaman may not delete in your libraries’ folders yet.';
+    var named = folders();
+    if (permission.state === 'ok') return named.length ? 'In ' + joined(named) : 'mediaman may delete in your libraries’ folders.';
+    return 'Once a library has a folder, the line to add shows here.';
+  }
+
+  var permMark = '';
+
+  function drawPermission() {
+    if (!permission || !values) return;
+    var words = mayDelete();
+    var mark = words + permission.line;
+    if (mark === permMark) return;
+    permMark = mark;
+    var head = el('span', 'gl-row__t', ['Permission to delete', el('small', null, words)]);
+    if (!permission.line) {
+      return view.perm.replaceChildren(link('gl-row', 'settings/libraries',
+        [head, el('span', 'gl-row__v', 'Libraries'), icon('i-chevron-right')]));
+    }
+    var how = el('div', 'dk-how', [
+      el('p', null, 'Where mediaman runs, add this line and restart it.'),
+      el('code', null, permission.line),
+    ], { id: 'dk-how' });
+    how.hidden = true;
+    var copy = el('button', 'gl-link', 'Copy', { type: 'button', 'aria-label': 'Copy the line' });
+    copy.addEventListener('click', function () {
+      MM.dom.copyText(permission.line).then(function () { copy.textContent = 'Copied'; }, function () { copy.textContent = 'Couldn’t copy'; });
+    });
+    how.appendChild(copy);
+    var show = el('button', 'gl-btn', 'Show how', { type: 'button', 'aria-expanded': 'false', 'aria-controls': 'dk-how' });
+    show.addEventListener('click', function () {
+      how.hidden = !how.hidden;
+      show.setAttribute('aria-expanded', String(!how.hidden));
+    });
+    view.perm.replaceChildren(el('div', 'gl-row dk-perm', [head, show]), how);
+  }
+
+  function loadPermission() {
+    MM.api.get('/api/setup/state').then(function (data) {
+      permission = data.delete || null;
+      drawPermission();
+    }, function () {});
+  }
+
+  /* ── The page ── */
+
+  function draw() {
+    drawNote();
+    var s = stats && stats.storage;
+    view.body.hidden = !stats;
+    if (!stats) return;
+    view.fig.hidden = !s.total_bytes;
+    page.querySelector('[data-dk="bar"]').hidden = view.key.hidden = !s.total_bytes;
+    if (s.total_bytes) {
+      drawFigure();
+      drawBar();
+    }
+    drawSay();
+    drawNext();
+    drawLast();
+    drawDisks();
+    askHeld();
+    drawLines();
+    drawEnough();
+  }
+
+  function read(data) {
+    stats = data;
+    var mark = JSON.stringify([data.lines, data.storage.reclaimable_bytes, data.storage.disks.map(function (d) { return d.state; })]);
+    if (mark !== lineMark) {
+      // A title kept or deleted elsewhere changes what would go as well.
+      if (lineMark) ask(true);
+      lineMark = mark;
+      loadLine();
+    }
+    draw();
+  }
+
+  function looked() {
+    return D.documentElement.classList.contains('has-you') && !D.hidden && MM.you.shown('disk');
+  }
+
+  function schedule() {
+    clearTimeout(pollTimer);
+    var busy = stats && (stats.notices || []).some(function (n) { return n.kind === 'making_room'; });
+    pollTimer = setTimeout(MM.api.poll(function () {
+      if (!looked()) return schedule();
+      MM.panel.disks.again();
+      schedule();
+    }), busy ? LIVE_MS : IDLE_MS);
+  }
+
+  function again() {
+    lineMark = null;
+    reckon();
+    MM.panel.disks.again();
+  }
+
+  function shown() {
+    askAnew().then(function () { if (stats) draw(); });
+    MM.panel.disks.read();
+    loadPermission();
+    schedule();
+  }
+
+  D.addEventListener('mm:disks-read', function (e) {
+    failed = e.detail.failed;
+    if (e.detail.data) read(e.detail.data);
+    else draw();
+  });
+  D.addEventListener('mm:you-shown', function (e) {
+    if (e.detail.group !== 'disk' || e.detail.path !== 'storage') return;
+    if (e.detail.again) lineMark = null;
+    shown();
+  });
+  D.addEventListener('mm:you-hidden', function (e) {
+    if (e.detail.group !== 'disk') return;
+    clearTimeout(pollTimer);
+    lookedAt = null;
+    // An amount left without Save is not kept for the next visit.
+    if (!values || saving.keep_free_gb) return;
+    view.field.value = values.keep_free_gb;
+    ask();
+  });
+  D.addEventListener('mm:saved', askAnew);
+})();

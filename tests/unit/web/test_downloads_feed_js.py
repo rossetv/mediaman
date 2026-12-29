@@ -45,8 +45,8 @@ def test_a_download_leads_to_its_title_or_to_downloading_when_none_is_known(out)
     assert out["links"] == {
         "own": {"ref": "tmdb-movie-1", "href": "/watch#title=tmdb-movie-1"},
         "library": {"ref": "movie-12", "href": "/watch#title=movie-12"},
-        "noRef": {"ref": "", "href": "/?dl=1"},
-        "elsewhere": {"ref": "tmdb-movie-1", "href": "/?dl=1"},
+        "noRef": {"ref": "", "href": "/?you=downloads"},
+        "elsewhere": {"ref": "tmdb-movie-1", "href": "/?you=downloads"},
         "picture": ["/api/poster/1", ""],
     }
 

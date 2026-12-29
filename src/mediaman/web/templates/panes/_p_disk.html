@@ -1,0 +1,49 @@
+<div data-you-group="disk" data-styles="/static/css/_panel_disk.css?v={{ asset_v('css/_panel_disk.css') }} /static/css/_panel_disk_lists.css?v={{ asset_v('css/_panel_disk_lists.css') }}" data-scripts="/static/js/panel/disks.js?v={{ asset_v('js/panel/disks.js') }} /static/js/panel/disk.js?v={{ asset_v('js/panel/disk.js') }} /static/js/panel/disk_lists.js?v={{ asset_v('js/panel/disk_lists.js') }}">
+<div class="you-view setg-pg" data-view="storage" data-title="Disk space"><div class="stx__body"><section class="stx-sec is-on dk-page" aria-label="Disk space">
+  <div data-dk="note"></div>
+  <div data-dk="body" hidden>
+    <div class="bd-fig dk-fig" data-v="disk-fig" data-dk="fig"></div>
+    <div data-v="disk-bar" data-dk="bar"><div class="space-bar" role="group" aria-label="Disk space by kind"><div class="space-bar__track" data-dk="track"></div></div></div>
+    <span class="dk-key" data-v="disk-key" data-dk="key"></span>
+    <p class="dk-say" data-dk="say"></p>
+
+    <div data-dk="next" hidden>
+      <h3 class="gl-title"><span>Next to go</span><a class="gl-link dk-all" data-dk="all" href="/?you=storage/reclaimable"></a></h3>
+      <ul class="dk-row" data-dk="row"></ul>
+      <p class="gl-note" data-dk="none" hidden>Nothing can go now.</p>
+    </div>
+    <p class="gl-note dk-last" data-dk="last" hidden></p>
+
+    <div data-dk="making" hidden>
+      <h3 class="gl-title">Making room</h3>
+      <div class="dk-disks" data-dk="disks"></div>
+    </div>
+    <div class="dk-lines" data-dk="lines" role="status" hidden></div>
+
+    <div class="gl-group">
+      <div class="setg-row"><div><div class="setg-row-lbl">Automatic eviction</div><div class="setg-row-sub" data-dk="sub-evict"></div></div><div><span data-dk="tog-evict"></span></div></div>
+      <div class="dk-if" data-dk="keep-row" hidden>
+        <form class="setg-row" data-dk="keep" novalidate>
+          <div><div class="setg-row-lbl">Keep free on each disk</div><div class="setg-row-sub" id="dk-would" data-dk="would" role="status"></div></div>
+          <div class="dk-num"><button type="submit" class="gl-btn gl-btn--main" data-dk="save" data-changes hidden>Save</button><div class="thresh-field"><input class="inp inp--num" type="number" min="1" max="1000" inputmode="numeric" data-dk="field" data-changes aria-label="Keep free on each disk, in GB" aria-describedby="dk-would"><span class="unit">GB</span></div></div>
+        </form>
+      </div>
+    </div>
+
+    <button type="button" class="gl-more" data-dk="more" aria-expanded="false">More</button><div class="gl-fold" inert><div><div class="gl-group">
+      <div class="dk-if" data-dk="only-on" hidden>
+        <div class="setg-row"><div><div class="setg-row-lbl">Only evict what can be downloaded again</div><div class="setg-row-sub" data-dk="sub-again"></div></div><div><span data-dk="tog-again"></span></div></div>
+        <div class="setg-row"><div><div class="setg-row-lbl">Limit evictions per day</div><div class="setg-row-sub" data-dk="sub-limit"></div></div><div><span data-dk="tog-limit"></span></div></div>
+        <div class="dk-if" data-dk="limit-row" hidden><div class="setg-row"><div><div class="setg-row-lbl">Most per disk each day</div><div class="setg-row-sub" data-dk="enough"></div></div><div><span data-dk="num-limit"></span></div></div></div>
+      </div>
+      <div class="dk-permission" data-dk="perm"></div>
+    </div></div></div>
+  </div>
+</section></div></div>
+<div class="you-view setg-pg" data-view="storage/reclaimable" data-title="Next to go"><div class="stx__body"><section class="stx-sec is-on" aria-label="Next to go" data-dkl="reclaimable"></section></div></div>
+<div class="you-view setg-pg" data-view="storage/evicted" data-title="Evicted"><div class="stx__body"><section class="stx-sec is-on" aria-label="Evicted" data-dkl="evicted"></section></div></div>
+<div class="you-view setg-pg" data-view="storage/films" data-title="Films"><div class="stx__body"><section class="stx-sec is-on" aria-label="Films" data-dkl="movie"></section></div></div>
+<div class="you-view setg-pg" data-view="storage/tv" data-title="TV"><div class="stx__body"><section class="stx-sec is-on" aria-label="TV" data-dkl="tv"></section></div></div>
+<div class="you-view setg-pg" data-view="storage/anime" data-title="Anime"><div class="stx__body"><section class="stx-sec is-on" aria-label="Anime" data-dkl="anime"></section></div></div>
+<div class="you-view setg-pg" data-view="storage/other" data-title="Other"><div class="stx__body"><section class="stx-sec is-on" aria-label="Other" data-dkl="other"></section></div></div>
+</div>

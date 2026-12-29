@@ -252,7 +252,7 @@
     }
     h += '<div class="ck-ov__row"><dt>In your words</dt><dd' + (data.note ? '' : ' class="is-none"') + '>' + esc(data.note || 'Nothing yet.') + '</dd>' +
       '<dd class="ck-ov__act"><button type="button" class="ck-ov__link" data-go="say"' + off + '>' + (data.note ? 'Change' : 'Add something') + '</button></dd></div></dl>' +
-      '<p class="ck-ov__foot">' + ico('i-lock') + '<span>Only you can see this, an admin included' + (p.made ? '. Updated ' + esc(p.made) : '') + '.</span></p></div>';
+      '<p class="ck-ov__foot">' + ico('i-lock') + '<span>Only you can see this' + (p.made ? '. Updated ' + esc(p.made) : '') + '.</span></p></div>';
     return h;
   }
 

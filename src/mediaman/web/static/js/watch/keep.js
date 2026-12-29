@@ -149,7 +149,7 @@
     if (r.bottom <= 0 || r.top >= window.innerHeight || r.right <= 0 || r.left >= window.innerWidth) {
       return false;
     }
-    var box = trigger.closest('.watch-row__scroll, .space-pane');
+    var box = trigger.closest('.watch-row__scroll');
     if (!box) return true;
     var b = box.getBoundingClientRect();
     return r.right > b.left && r.left < b.right && r.bottom > b.top && r.top < b.bottom;
@@ -190,7 +190,7 @@
         node.scrollTop = scrolled;
       }
       var top = above ? rect.top - gap - h : rect.bottom + gap;
-      var at = trigger.closest('.space-pane') ? rect.right - w : rect.left;
+      var at = rect.left;
       var left = Math.max(edge, Math.min(at, window.innerWidth - w - edge));
       node.classList.toggle('is-above', above);
       node.style.top = top + 'px';

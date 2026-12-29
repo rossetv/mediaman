@@ -42,6 +42,7 @@ function load(who, items) {
     ['span', { class: 'dl-chip__say' }, ['span', {}]], ['span', { class: 'dl-chip__n' }]]));
   if (who === 'admin') chip.setAttribute('data-admin', '');
   doc.body.appendChild(build(doc, ['button', { class: 'profile-btn' }]));
+  doc.body.appendChild(build(doc, ['div', { id: 'you' }]));
   doc.body.appendChild(build(doc, ['div', { class: 'watch-rows' }, ['div', { id: 'watch-asked', hidden: '' }]]));
 
   const clock = { now: Date.parse(SAMPLE.now), timers: [] };
@@ -75,6 +76,9 @@ function load(who, items) {
     getComputedStyle: () => ({ getPropertyValue: () => '' }),
     matchMedia: window.matchMedia,
   });
+  // The pane's shell: where the chip's press asked to go.
+  const went = [];
+  window.MM.you = { go: (to) => went.push(to), shown: () => went.length > 0 };
   const lose = require('./fake_reach')(ctx);
   const run = (f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx);
   ['core/dom.js', 'downloads/say.js', 'downloads/move.js', 'downloads/list.js', 'downloads/act.js', 'downloads/panel.js', 'downloads/chip.js', 'watch/core.js'].forEach(run);
@@ -100,7 +104,14 @@ function load(who, items) {
       clock.timers.filter((t) => t.at <= clock.now).forEach((t) => { const fn = t.fn; t.fn = () => {}; t.at = Infinity; fn(); });
       await settle();
     },
-    async open() { click(doc, chip); await settle(); },
+    // The press, and Downloads as it then stands, drawn by the same list.
+    async open() {
+      click(doc, chip);
+      const box = doc.body.appendChild(doc.createElement('div'));
+      window.MM.downloads.panel.show(box, { admin: who === 'admin' });
+      await settle();
+    },
+    went,
     header: () => ({
       mode: ['on', 'ready', 'stopped', 'off'].filter((m) => chip.classList.contains('is-' + m)).join(' '),
       word: chip.classList.contains('has-say') ? text(chip.querySelector('.dl-chip__say').firstElementChild) : '',
@@ -118,7 +129,7 @@ function load(who, items) {
         const when = li.querySelector('.sh__word');
         const seen = when.querySelector('[aria-hidden]');
         const said = when.childNodes.filter((n) => n.tagName !== 'SMALL').map(text).join('');
-        return [li.getAttribute('data-row'), seen ? text(seen) : said.replace('Looks again ', '')];
+        return [li.getAttribute('data-row'), seen ? text(seen) : said.replace('Looks again: ', '')];
       }));
     },
   };
@@ -137,7 +148,7 @@ async function moment(name, who) {
   const header = p.header();
   const cards = p.cards();
   await p.open();
-  return { header, cards, rows: await p.rows(), states: answer.rows.map((r) => [r.key, r.state, r.title]) };
+  return { went: p.went, header, cards, rows: await p.rows(), states: answer.rows.map((r) => [r.key, r.state, r.title]) };
 }
 
 const scenarios = {

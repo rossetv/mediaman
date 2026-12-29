@@ -29,7 +29,7 @@ After that sync, the library's page, under Settings → Libraries, warns of it b
 
 1. Open `http://<host>:8282` by its home-network address and type the code from `docker logs mediaman`. Expired? `docker compose restart mediaman` prints a new one.
 2. Make the admin account. The password needs 12 characters of mixed kinds, or a phrase of 20.
-3. Connect your services on the one page that lists them, in any order. Once Plex is connected you can leave; the rest waits in Settings → Overview.
+3. Connect your services on the one page that lists them, in any order. Once Plex is connected you can leave; the rest waits in Settings, where a line says what is left to set up.
 
 | Service | You enter |
 |---|---|
@@ -46,14 +46,19 @@ Write URLs as the container sees them, such as `http://plex:32400`. Set **Web ad
 
 ## People
 
-Add them in Settings → Users & Access. They choose their own password at first sign-in. In Profile → Security they can add a passkey or an authenticator app.
+Add them in Settings → People with **Add a person**. They choose their own password at first sign-in. In Profile → Security they can add a passkey or an authenticator app.
+
+Press somebody there to open their page:
+
+- **Ask for titles** says who may ask. It is on until you switch it off, and then they can't ask in the app, from the weekly email, on a TV or through Claude.
+- **Sign out** signs them out of every browser, phone, TV and connected Claude at once. Their password stays the same.
 
 | | Viewer | Admin |
 |---|---|---|
 | Watch, search, ask for titles, download again | ✓ | ✓ |
 | Own history and picks | ✓ | ✓ |
 | Keep, delete, cancel downloads | | ✓ |
-| Settings, storage, everyone's history | | ✓ |
+| Settings and storage | | ✓ |
 
 Or from the command line:
 

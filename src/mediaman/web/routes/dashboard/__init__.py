@@ -30,7 +30,7 @@ from mediaman.web.repository.dashboard import (
     last_press,
     storage_mark,
 )
-from mediaman.web.routes.dashboard import eviction
+from mediaman.web.routes.dashboard import eviction, would_go
 from mediaman.web.routes.dashboard._data import (
     DISKS_SILENT,
     Plays,
@@ -46,6 +46,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 router.include_router(eviction.router)
+router.include_router(would_go.router)
 
 
 _making = threading.Lock()

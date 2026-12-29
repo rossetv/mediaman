@@ -13,6 +13,7 @@ from starlette.requests import Request
 
 from mediaman.domain.auth.password_hash import set_user_email
 from mediaman.web.routes.account import router as account_router
+from mediaman.web.routes.panes.profile import router as profile_pane
 from mediaman.web.routes.watch import pages as watch_pages
 from tests.helpers.factories import insert_admin_user
 
@@ -105,7 +106,7 @@ def test_no_page_has_a_menu_of_links_in_its_bar_or_at_its_foot(role):
 
 def test_without_scripts_downloading_on_watch_is_still_a_link_in_every_bar():
     for html in (_render("viewer"), _watch_bar("viewer", is_admin=False, view="rows", q="")):
-        assert re.search(r'<noscript><a [^>]*href="/\?dl=1">', _bar_of(html))
+        assert re.search(r'<noscript><a [^>]*href="/downloads">', _bar_of(html))
 
 
 def test_on_watch_one_bar_holds_the_search_and_the_storage_in_reading_order():
@@ -332,7 +333,7 @@ def test_nav_renders_without_a_request():
 class TestAccountPage:
     @pytest.fixture
     def client(self, app_factory, authed_client, conn):
-        app = app_factory(account_router, conn=conn, state_extras={"templates": _TEMPLATES})
+        app = app_factory(profile_pane, conn=conn, state_extras={"templates": _TEMPLATES})
         return authed_client(app, conn)
 
     def test_requires_a_session(self, app_factory, conn):
@@ -343,7 +344,7 @@ class TestAccountPage:
         assert resp.headers["location"] == "/login?next=%2Faccount"
 
     def test_shows_who_you_are_and_the_change_password_form(self, client):
-        resp = client.get("/account?pane=1")
+        resp = client.get("/pane/profile")
 
         assert resp.status_code == 200
         assert "admin" in resp.text
@@ -358,19 +359,19 @@ class TestAccountPage:
         set_user_email(conn, "admin", "mine@example.com")
         set_user_email(conn, "other", "theirs@example.com")
 
-        resp = client.get("/account?pane=1")
+        resp = client.get("/pane/profile")
 
         assert 'value="mine@example.com"' in resp.text
         assert "theirs@example.com" not in resp.text
 
     def test_keeps_the_place_links_to_the_plex_account_go_to(self, client):
-        assert client.get("/account?pane=1").text.count('id="plex"') == 1
+        assert client.get("/pane/profile").text.count('id="plex"') == 1
 
     def test_a_viewer_at_the_profile_pane_gets_watch_with_the_viewer_menu_and_a_viewers_profile(
         self, app_factory, viewer_client, conn
     ):
         app = app_factory(
-            account_router, watch_pages.router, conn=conn, state_extras={"templates": _TEMPLATES}
+            profile_pane, watch_pages.router, conn=conn, state_extras={"templates": _TEMPLATES}
         )
 
         @app.middleware("http")
@@ -380,7 +381,7 @@ class TestAccountPage:
 
         client = viewer_client(app, conn)
         watch = client.get("/?you=profile")
-        pane = client.get("/account?pane=1")
+        pane = client.get("/pane/profile")
 
         assert watch.status_code == 200
         assert re.search(r'<a class="brand" href="/" [^>]*aria-current="page"', watch.text)

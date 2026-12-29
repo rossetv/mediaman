@@ -1,9 +1,10 @@
-/* "See the copies": every copy on offer of one title, for an admin to pick one by hand. It draws
- * into the box its host gives it and needs nothing else of the page. On MM.downloads.copies:
+/* Other copies: every copy on offer of one title in plain words, those that fit the rules apart
+ * from those that do not, for an admin to take one by hand. It draws into the box its host gives it
+ * and needs nothing else of the page. On MM.downloads.copies:
  *
  *   open(row, host)   *row*: a Downloads row with `copies`; of a show it carries `season`, and
  *                     `episode` where one episode is asked for, or else `seasons` and `eps`, for
- *                     a button to each season. *host*: {box, back(), wide(on), chosen(answer)}.
+ *                     a button to each season. *host*: {box, back(), chosen(answer)}.
  *                     After a choice the host is told the server's answer, then asked to go back.
  *   close()           drops a search still under way
  *
@@ -29,7 +30,8 @@
   function reason(text) {
     return text.replace(/^it (is|contains|was) /, function (all, verb) { return verb === 'contains' ? 'contains ' : ''; });
   }
-  function picture(p) { return p === '2160p' ? '4K' : p; }
+  var PICTURES = { '2160p': '4K', '1080p': 'Full HD', '720p': 'HD', '576p': 'SD', '480p': 'Low SD' };
+  function picture(p) { return PICTURES[p] || p; }
   function plural(n, one, many) { return n === 1 ? one : n + ' ' + many; }
   function canChoose(c) { return c.can_choose; }
   function button(className, content, onClick, attrs) {
@@ -45,18 +47,6 @@
     if (days < 60) return plural(days, '1 day', 'days') + ' old';
     if (days < 700) return Math.round(days / 30) + ' months old';
     return Math.round(days / 365) + ' years old';
-  }
-
-  /* The name without the title everybody knows, so that the end that tells them apart shows. */
-  function tail(name, title) {
-    function bare(word) { return word.toLowerCase().replace(/[!-\/:-@\[-`{-~’]/g, ''); }
-    var words = title.split(/\s+/).map(bare).filter(Boolean);
-    var token = /[^\s._]+/g;
-    for (var i = 0; i < words.length; i++) {
-      var found = token.exec(name);
-      if (!found || bare(found[0]) !== words[i]) return name;
-    }
-    return name.slice(token.lastIndex).replace(/^[\s._-]+/, '').replace(/^\(?(19|20)\d\d\)?[\s._-]+/, '') || name;
   }
 
   /* A long name breaks after its dots and dashes. */
@@ -108,10 +98,11 @@
 
   function facts(c) {
     return [
-      inside(c),
-      c.dolby_vision && !has(c, 'dolby_vision') ? 'Dolby Vision' : '',
       c.languages.length ? c.languages.join(', ') : 'Language not named',
-      age(c.age_days)
+      c.source ? cap(c.source) : '',
+      c.dolby_vision && !has(c, 'dolby_vision') ? 'Dolby Vision' : '',
+      inside(c),
+      c.indexer
     ].filter(Boolean).join(' · ');
   }
 
@@ -121,43 +112,45 @@
     return waits ? 'This is the one waiting for room' : 'This is the one on its way';
   }
 
+  /* One line: what the copy is in words, its size and its press; the file's own name and what
+     else is worth knowing stand behind a press on the words. */
   function row(c, pane) {
     var open = pane.open === c.id;
     var id = 'cp-' + c.id;
-    var what = [c.picture ? el('b', '', picture(c.picture)) : '', c.picture ? ' ' : '',
-      c.source ? cap(c.source) : c.picture ? '' : 'Picture not named'];
-    var name = el('span', 'cp__name', tail(c.release, pane.row.title), { 'aria-hidden': open ? 'true' : null });
+    var what = c.picture ? picture(c.picture) : 'Picture not named';
     var head = button('cp__row', [
       el('span', 'cp__what', what),
-      el('span', 'cp__gb', c.size_bytes == null ? '' : D.gb(c.size_bytes)),
       el('span', 'cp__facts', facts(c)),
       c.why_not.length ? el('span', 'cp__why', c.why_not.map(function (w) { return cap(reason(w.text)); }).join('. ')) : null,
-      c.ref ? el('span', 'cp__now', onItsWay(c, pane.answer)) : null,
-      name
-    ], function () { toggle(pane, c.id); }, { 'aria-expanded': String(open), 'aria-controls': id, 'data-f': c.id });
-    var from = (c.indexer ? 'From ' + c.indexer + '.' : '') + (c.waits_for_room ? ' It waits until there is room for it.' : '');
+      c.ref ? el('span', 'cp__now', onItsWay(c, pane.answer)) : null
+    ].concat(does(c, pane).map(function (words) { return el('span', 'cp__does', words); })),
+    function () { toggle(pane, c.id); }, { 'aria-expanded': String(open), 'aria-controls': id, 'data-f': c.id });
     var more = el('div', 'cp__more', [
       soft(c.release),
-      from ? el('p', 'cp__from', from.trim()) : null,
+      c.age_days == null ? null : el('p', 'cp__from', 'Posted ' + (age(c.age_days) === 'today' ? 'today.' : age(c.age_days).replace(' old', ' ago.'))),
+      c.waits_for_room ? el('p', 'cp__from', 'It waits until there is room for it.') : null,
       !c.can_choose ? el('p', 'cp__from', 'It can’t be chosen.')
-        : !c.fits && !c.ref ? el('p', 'cp__from', 'Once it is here, only a copy posted later can replace it by itself.') : null,
-    ].concat(does(c, pane).map(function (words) { return el('p', 'cp__from', words); }),
-      c.can_choose && !c.ref ? actions(c, pane) : null));
+        : !c.fits && !c.ref ? el('p', 'cp__from', 'Once it is here, only a copy posted later can replace it by itself.') : null
+    ]);
     return el('li', 'cp' + (open ? ' is-open' : '') + (c.can_choose ? '' : ' is-never'), [
       head,
+      el('span', 'cp__gb', c.size_bytes == null ? '' : D.gb(c.size_bytes)),
+      actions(c, pane),
       el('div', 'cp-fold' + (open ? ' is-open' : ''), el('div', 'cp-fold__in', more), { id: id })
     ], { 'data-id': c.id });
   }
 
   function actions(c, pane) {
+    if (c.ref) return el('div', 'cp__acts', el('span', 'cp-now', [window.MM.dom.icon('i-check'), 'This one']));
+    if (!c.can_choose) return el('div', 'cp__acts');
     var err = pane.failed && pane.failed.id === c.id ? pane.failed : null;
     var busy = pane.busy === c.id;
-    var get = button('btn btn--primary cp__get', busy ? [el('span', 'btn-spinner', null, { 'aria-hidden': 'true' }), 'Getting it…'] : 'Get this copy',
-      function () { choose(pane, c); }, { 'aria-disabled': busy ? 'true' : null, 'data-f': 'get-' + c.id });
-    return el('div', 'cp__acts', [
+    var get = button('btn gl-btn cp__get', busy ? [el('span', 'btn-spinner', null, { 'aria-hidden': 'true' }), 'Getting it…'] : 'Take this',
+      function () { choose(pane, c); }, { 'aria-disabled': busy ? 'true' : null, 'data-changes': '', 'data-f': 'get-' + c.id });
+    return el('div', 'cp__acts' + (err ? ' is-failed' : ''), [
       err ? el('p', 'cp__err', err.words, { role: 'alert', tabindex: '-1' }) : null,
-      err && err.again ? button('btn btn--secondary', 'Search again', function () { again(pane); }, { 'data-f': 'again-' + c.id }) : null,
-      err && err.back ? button('btn btn--secondary', 'Back to Downloads', function () { pane.host.back(); }) : null,
+      err && err.again ? button('btn gl-btn', 'Search again', function () { again(pane); }, { 'data-f': 'again-' + c.id, 'data-changes': '' }) : null,
+      err && err.back ? button('btn gl-btn', 'Back to Downloads', function () { pane.host.back(); }) : null,
       err && (err.again || err.back) ? null : get
     ]);
   }
@@ -170,8 +163,6 @@
       li.classList.toggle('is-open', on);
       li.querySelector('.cp-fold').classList.toggle('is-open', on);
       li.querySelector('.cp__row').setAttribute('aria-expanded', String(on));
-      if (on) li.querySelector('.cp__name').setAttribute('aria-hidden', 'true');
-      else li.querySelector('.cp__name').removeAttribute('aria-hidden');
     });
   }
 
@@ -241,7 +232,10 @@
       return el('option', '', picture(p), { value: p });
     })), { 'aria-label': 'Picture' });
     select.addEventListener('change', function () { pane.pic = select.value; filtered(pane); });
-    return el('div', 'cp-tools', [el('div', 'cp-pills', pills, { role: 'group', 'aria-label': 'Show by what is in the way' }), select]);
+    var rows = el('div', 'cp-tools', [el('div', 'cp-pills', pills, { role: 'group', 'aria-label': 'Show by what is in the way' }), select]);
+    var fold = el('div', 'gl-fold', el('div', '', rows));
+    fold.inert = true;
+    return el('div', 'cp-filter', [el('button', 'gl-more', 'More', { type: 'button', 'aria-expanded': 'false' }), fold]);
   }
 
   function filtered(pane) {
@@ -262,19 +256,22 @@
     var some = copies.some(canChoose);
     var not = copies.filter(function (c) { return !c.fits && (c.can_choose || !some) && pass(c); });
     var never = copies.filter(function (c) { return some && !c.can_choose; });
-    function group(list) { return el('ul', 'cp-list', list.map(function (c) { return row(c, pane); })); }
+    function group(list) { return el('ul', 'cp-list gl-group', list.map(function (c) { return row(c, pane); })); }
     pane.results.textContent = '';
     function add(node) { pane.results.appendChild(node); }
+    function rules() {
+      return el('a', 'gl-link', 'Your rules', { href: '/?you=settings/libraries', 'data-you-go': 'settings/libraries' });
+    }
     if (fit.length) {
-      add(el('h4', 'yo-group__head', 'Fit your rules, best first'));
+      add(el('h4', 'gl-title', 'Fit your rules'));
       add(group(fit));
     }
     if (not.length) {
-      if (fit.length) add(el('h4', 'yo-group__head', 'Don’t fit'));
+      add(el('h4', 'gl-title', ['Don’t fit', rules()]));
       add(group(not.slice(0, pane.max)));
     }
     if (not.length > pane.max) {
-      add(button('btn btn--ghost cp-more', 'Show ' + (not.length - pane.max) + ' more', function () {
+      add(button('btn gl-btn cp-more', 'Show ' + (not.length - pane.max) + ' more', function () {
         var next = not[pane.max].id;
         pane.max += MORE;
         draw(pane);
@@ -315,7 +312,7 @@
     pane.body.textContent = '';
     pane.body.appendChild(el('div', 'cp-none', [el('h3', '', title)].concat(
       lines.filter(Boolean).map(function (words) { return el('p', '', words); }),
-      press ? button('btn btn--secondary', press, function () { again(pane); }) : null
+      press ? button('btn gl-btn', press, function () { again(pane); }, { 'data-changes': '' }) : null
     )));
     say(pane, [title].concat(lines.filter(Boolean)).join('. '));
   }
@@ -332,10 +329,12 @@
         [out ? 'It is out on ' + window.MM.dom.day(out) + '. mediaman gets it then.' : when ? 'mediaman looks again ' + when + ', by itself.' : ''], 'Look again now');
     }
     var words = summary(copies);
+    // Unless none fits, which the sum says, or a copy is already on its way.
+    pane.best.hidden = !copies.some(function (c) { return c.fits; }) || !!(answer.coming || []).length;
     pane.results = el('div', 'cp-results');
     pane.body.appendChild(el('div', 'cp-top', [
       el('p', 'cp-sum', words),
-      button('cp-again', 'Search again', function () { again(pane); })
+      button('gl-link cp-again', 'Search again', function () { again(pane); }, { 'data-changes': '' })
     ]));
     notes(answer).forEach(function (note) { pane.body.appendChild(note); });
     var some = copies.some(canChoose);
@@ -388,6 +387,7 @@
   }
 
   function waiting(pane, since) {
+    pane.best.hidden = true;
     pane.body.textContent = '';
     var line = el('p', 'cp-sum', 'Looking for copies…');
     pane.body.appendChild(line);
@@ -485,6 +485,7 @@
     var old = li.querySelector('.cp__acts');
     var held = old.contains(document.activeElement);
     var fresh = actions(c, pane);
+
     old.replaceWith(fresh);
     if (held) (fresh.querySelector('.cp__err') || fresh.querySelector('button')).focus({ preventScroll: true });
   }
@@ -499,6 +500,7 @@
       : seasons.filter(function (n) { return lacking(shown, n).length; }).concat(seasons)[0];
     var title = el('h3', 'cp-title', shown.title, { tabindex: '-1' });
     var part = el('p');
+    var best = el('p', 'cp-best', 'mediaman takes the best that fits your rules.');
     function head(n) {
       var numbers = lacking(shown, n);
       var episode = several ? (numbers.length === 1 ? numbers[0] : null) : shown.episode;
@@ -518,16 +520,19 @@
       sent: {},
       asking: new window.AbortController(),
       title: title,
+      best: best,
       status: el('p', 'sr-only', null, { role: 'status' }),
       body: el('div')
     };
     host.box.textContent = '';
     host.box.appendChild(el('div', 'cp-pane', [
-      el('header', 'cp-head', [title, part, several ? seasonButtons(pane, seasons, head) : null]),
+      el('header', 'cp-head cp-lead', [
+        D.poster ? D.poster(shown.title, shown.kind, shown.poster_url, 'cp-art') : null,
+        el('div', 'gl-lead', [title, part, best, several ? seasonButtons(pane, seasons, head) : null])
+      ]),
       pane.status,
       pane.body
     ]));
-    host.wide(true);
     title.focus({ preventScroll: true });
     look(pane);
   }

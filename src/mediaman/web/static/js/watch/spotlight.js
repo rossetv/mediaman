@@ -112,7 +112,7 @@
      MMWatch.asking, for watch/preview.js too. */
 
   var LOOKS = { play: 'watch-btn--play', get: 'btn--primary', off: 'btn--primary', way: 'watch-btn--grey', stuck: 'watch-btn--grey' };
-  var DOWNLOADS = '/?dl=1';
+  var DOWNLOADS = '/?you=downloads';
 
   function standOf(d) { return d.now ? window.MM.title.words.stand(d, d.now, core.isAdmin()) : null; }
 
@@ -145,7 +145,7 @@
     var words = el('span', null, line.text);
     var link = line.link;
     if (link) {
-      var href = { downloads: DOWNLOADS, settings: '/settings#setg-downloading', mail: core.settingsUrl }[link.act];
+      var href = { downloads: DOWNLOADS, settings: '/?you=downloads', mail: core.settingsUrl }[link.act];
       var a = el(href ? 'a' : 'button', 'ttl-link', link.text);
       if (href) a.setAttribute('href', href);
       else a.setAttribute('type', 'button');

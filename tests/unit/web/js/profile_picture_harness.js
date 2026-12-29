@@ -74,7 +74,7 @@ function page({ attrs = { 'data-choice': '', 'data-default': '2' }, api = {}, fe
   ctx.performance = ctx.performance || performance;
   // The shell's pane, as watch/you.js gives it, at the view it shows; null while it is closed.
   const you = { at: null, went: [], shown: (group) => group === 'profile' && you.at !== null, go: (to) => { you.went.push(to); you.at = to; } };
-  const tell = (type) => (doc.listeners[type] || []).forEach((fn) => fn({ detail: { group: 'profile', view: you.at } }));
+  const tell = (type, again = false) => (doc.listeners[type] || []).forEach((fn) => fn({ detail: { group: 'profile', view: you.at, again } }));
   ctx.MM = { you };
   vm.createContext(ctx);
   require('./fake_reach')(ctx);
@@ -91,6 +91,7 @@ function page({ attrs = { 'data-choice': '', 'data-default': '2' }, api = {}, fe
     close: () => { tell('mm:you-hidden'); you.at = null; },
     // the pane opened at the picture by its address
     arrive: () => { you.at = 'profile/picture'; tell('mm:you-shown'); },
+    answeredAgain: () => tell('mm:you-shown', true),
     click: (id) => { if (!$(id).disabled) fire(id, 'click'); },
     pick: (n) => radios[n - 1].listeners.change.forEach((fn) => fn({})),
     file: (f) => { $('pic-file').files = [f]; fire('pic-file', 'change'); },
@@ -132,6 +133,13 @@ const scenarios = {
     p.click('pic-save');
     await settle();
     return { first, picked, saved, again, removed, last: { told: p.told, toasts: p.toasts }, sent };
+  },
+  async answeredAgain() {
+    const p = page();
+    p.click('pic-open');
+    p.pick(4);
+    p.answeredAgain();
+    return { state: p.state(), checked: p.checked() };
   },
   async cancel() {
     const p = page();

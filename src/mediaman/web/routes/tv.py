@@ -542,11 +542,13 @@ def end_plays_of(username: str, *, by: str | None = None, unpaired: Sequence[rep
         players.mark_gone(user_id, held.id, "account", _removal(None, held, stopped))
 
 
-def leave_every_tv(request: Request, username: str) -> None:
-    """Unpair every TV from *username*, as they sign out everywhere: no TV goes on as them."""
+def leave_every_tv(request: Request, username: str, *, by: str | None = None) -> None:
+    """Unpair every TV from *username*, as they are signed out everywhere, by *by* or by
+    themselves: no TV goes on as them."""
+    actor = by or username
     for held in repo.owned(get_db(), username):
-        if _leave(request, held, username, actor=username) == "last":
-            _unpair(request, held, actor=username)
+        if _leave(request, held, username, actor=actor) == "last":
+            _unpair(request, held, actor=actor)
 
 
 def restart_for_loud(request: Request, username: str) -> None:

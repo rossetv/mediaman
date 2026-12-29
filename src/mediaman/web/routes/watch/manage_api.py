@@ -29,12 +29,15 @@ from mediaman.domain.engine.api import (
     Evicted,
     MediaFile,
     Title,
+    TitleKey,
+    TitleState,
     TitleStatus,
     UnknownTitle,
 )
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.eviction.disks import disk_of_path, library_disks
-from mediaman.domain.media_actions import jobs
+from mediaman.domain.media_actions import jobs, taken_back
+from mediaman.domain.media_actions.requests import ASKING_OFF, may_ask
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.shared.time import now_utc
@@ -208,7 +211,8 @@ def manage_wanted(
     ref: str, body: _Wanted, request: Request, admin: str = Depends(get_current_admin)
 ) -> Response:
     """Fetch, or stop fetching, the title, a season or some episodes of one. Wanting what was
-    deleted to free space fetches it again: this press is the person asking for it."""
+    deleted to free space fetches it again: this press is the person asking for it, so the
+    rule of who may ask stands here too."""
     # Switching off stops the download, so it asks as stopping one does.
     if not body.wanted and (refused := touch_refusal(request, admin)) is not None:
         return refused
@@ -218,10 +222,62 @@ def manage_wanted(
     conn, engine, title = opened
     if body.episodes is not None and body.season is None:
         return respond_err("invalid", message="Episodes need their season.")
+
+    def change() -> Response:
+        return _change_wanted(conn, engine, title, ref, body, admin)
+
+    if not body.wanted:
+        return change()
+    parts: taken_back.Parts = (
+        taken_back.WHOLE
+        if body.season is None
+        else {body.season: None if body.episodes is None else frozenset(body.episodes)}
+    )
+    claim = may_ask(conn, admin, title.key.kind, title.key.tmdb_id, parts)
+    if claim is None:
+        return respond_err(
+            "asking_off", status=403, message=ASKING_OFF, reason="asking_off", retry=False
+        )
+    return claim.settle(change, lambda answer: answer.status_code < 400)
+
+
+def _switched_off(
+    engine: Engine, key: TitleKey, state: TitleState | None, body: _Wanted
+) -> taken_back.Parts:
+    """What of the title a switch off is about to end: what was wanted until now."""
+    if state is None:
+        return {}
+    if key.kind == "movie":
+        return {} if state.status is TitleStatus.NOT_WANTED else taken_back.WHOLE
+    wanted = {s.number: s for s in state.seasons if s.wanted}
+    if body.season is None:
+        every = {s.number for s in state.seasons if s.number}
+        return taken_back.WHOLE if every and every <= wanted.keys() else dict.fromkeys(wanted)
+    season = wanted.get(body.season)
+    if season is None:
+        return {}
+    if body.episodes is None and not season.stopped:
+        return {body.season: None}
+    numbers = frozenset(e.episode.number for e in engine.episodes(key, body.season) if e.wanted)
+    if body.episodes is not None:
+        numbers &= frozenset(body.episodes)
+    return {body.season: numbers} if numbers else {}
+
+
+def _change_wanted(
+    conn: sqlite3.Connection,
+    engine: Engine,
+    title: Title,
+    ref: str,
+    body: _Wanted,
+    admin: str,
+) -> Response:
+    """manage_wanted, once the press is allowed."""
     pressed_at = now_utc()
     try:
         state = engine.states([title.key]).get(title.key)
         wanted = [s.number for s in state.seasons if s.wanted] if state is not None else []
+        off = {} if body.wanted else _switched_off(engine, title.key, state, body)
         if body.episodes is not None:
             assert body.season is not None  # checked above
             refs = frozenset(EpisodeRef(body.season, n) for n in body.episodes)
@@ -245,6 +301,7 @@ def manage_wanted(
         named = None if body.season is None else frozenset({body.season})
         requested.disclaim(conn, title.key.kind, title.key.tmdb_id, named)
     else:
+        taken_back.note(admin, title.key.kind, title.key.tmdb_id, off)
         stopped = wanted if body.season is None else [body.season]
         jobs.stopped_by_a_person(conn, engine, title.key, pressed_at, admin, stopped)
         # Only what was still to come is cancelled: switching off what is all here is not.

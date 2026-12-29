@@ -1,4 +1,4 @@
-"""The Plex libraries on the setup page and Settings' Overview: what there is, and which are on.
+"""The Plex libraries on the setup page and Finish setting up: what there is, and which are on.
 
 Plex's token stays here; the page is told names, folders and counts. ``adopt_run`` is imported
 where it is used: it loads the engine, which an app with the engine switched off does not load

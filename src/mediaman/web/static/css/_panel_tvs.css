@@ -1,0 +1,34 @@
+/* The panel's TVs page: the screens themselves, and the two steps of pairing one. */
+/* The kept sheet hides a body outside the old page's two panes. */
+#you .tv-wall { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 26px 24px; margin: 8px 0 34px; }
+#you .tv-wall > :is(.gl-note, .st-note) { grid-column: 1 / -1; margin: 0; }
+#you .tv-one { display: flex; flex-direction: column; align-items: center; min-width: 0; text-align: center; }
+#you .tv-set { position: relative; width: 100%; height: 146px; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
+#you .tv-glass { position: relative; width: 100%; aspect-ratio: 16 / 9; box-sizing: border-box; overflow: hidden; border: 3px solid #07080a; border-radius: 8px; background: linear-gradient(125deg, #23272f, #101217 45%, #0b0c10); box-shadow: 0 0 0 1px rgb(255 255 255 / .2), var(--shadow-card); }
+#you .tv-glass::after { content: ""; position: absolute; inset: 0; background: linear-gradient(115deg, rgb(255 255 255 / .1), transparent 38%); }
+#you .tv-glass > span { position: absolute; z-index: 1; left: 0; right: 0; bottom: 0; padding: 26px 10px 8px; text-align: left; font: 600 calc(13rem / 17)/1.2 var(--font-display); color: #fff; }
+#you .tv-glass i { font-style: normal; color: var(--wordmark-blue); }
+#you .is-on > .tv-set .tv-glass { background: linear-gradient(150deg, #2b5f70, #173446 48%, #0d1620); box-shadow: 0 0 0 1px rgb(255 255 255 / .26), 0 14px 50px -8px rgb(110 200 190 / .34), var(--shadow-card); }
+#you .tv-set::after { content: ""; flex: none; width: 34%; height: 5px; margin-top: 7px; border-radius: 3px 3px 1px 1px; background: linear-gradient(#5b616d, #2c3038); }
+#you .tv-name { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; margin-top: 12px; padding: 5px 12px; border: 0; border-radius: 99px; background: none; font: 600 calc(15rem / 17)/1.3 var(--font-text); color: var(--t1); cursor: pointer; transition: background-color var(--dur-fast) var(--ease-out); }
+#you .tv-name > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#you .tv-name[aria-expanded="true"] { background: rgb(255 255 255 / .12); }
+@media (hover: hover) {
+  #you .tv-name:hover { background: rgb(255 255 255 / .12); }
+}
+#you .tv-name .ico { flex: none; font-size: 10px; opacity: .65; }
+#you .tv-one small { font-size: calc(13rem / 17); color: var(--soft); }
+#you .tv-who { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; margin-top: 10px; }
+#you .tv-who .avatar { width: 28px; height: 28px; font-size: calc(12rem / 17); }
+
+html.has-you .tv-code { display: grid; grid-template-columns: repeat(var(--n, 6), 1fr); gap: 8px; margin-top: 20px; }
+html.has-you .gl-sheet .tv-code input { width: 100%; min-width: 0; margin: 0; padding: 0; height: 56px; text-align: center; font: 600 calc(24rem / 17)/1.2 var(--font-display); font-variant-numeric: tabular-nums; }
+
+@media (max-width: 699.98px) {
+  #you .tv-wall { grid-template-columns: minmax(0, 1fr); gap: 22px; margin: 6px 0 26px; }
+  #you .tv-one { display: grid; grid-template-columns: 148px minmax(0, 1fr); grid-template-rows: 1fr auto auto 1fr; column-gap: 18px; justify-items: start; text-align: left; }
+  #you .tv-set { grid-area: 1 / 1 / 5 / 2; height: auto; justify-content: center; }
+  #you .tv-one > :not(.tv-set) { grid-column: 2; }
+  #you .tv-name { grid-row: 1; align-self: end; min-height: 44px; margin: 0 0 -8px -12px; }
+  #you .tv-who { grid-row: 3 / 5; justify-content: flex-start; margin-top: 8px; }
+}

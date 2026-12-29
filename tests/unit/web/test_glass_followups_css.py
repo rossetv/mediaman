@@ -95,14 +95,16 @@ OWN_RINGS = {
     ("_password.css", "var(--danger-text)"),
     ("_login.css", "var(--danger-text)"),
     ("_nav.css", "var(--t1)"),
-    ("_profile_picture.css", "var(--t1)"),
+    # The chosen picture's white ring.
+    ("_panel_kept.css", "var(--t1)"),
     ("_play_on.css", "var(--accent)"),
     ("_setup_parts.css", "var(--danger-text)"),
+    # A refused field keeps its amber while it holds the focus.
+    ("_panel_parts.css", "var(--amber-text)"),
 }
 # How many visible rings each sheet draws in the glass's ring: one dropped to `none` is one lost.
 RINGS = {
     "_base.css": 2,
-    "_dl_panel.css": 1,
     "_download_page.css": 1,
     "_login.css": 3,
     "_modal.css": 1,
@@ -113,13 +115,10 @@ RINGS = {
     "_password.css": 2,
     "_play_on.css": 2,
     "_player.css": 17,
-    "_profile.css": 1,
     "_search_field.css": 1,
     "_settings_pg_panels.css": 1,
     "_settings_ai.css": 3,
-    "_settings_ai_options.css": 3,
     "_setup_parts.css": 1,
-    "_settings_files.css": 2,
     "_title_seasons.css": 1,
     "_tv_remote.css": 3,
     "_ui_feedback.css": 2,
@@ -136,7 +135,7 @@ RINGS = {
     "_watch_lead.css": 2,
     "_watch_next.css": 3,
     "_watch_search.css": 9,
-    "_watch_space.css": 11,
+    "_watch_meter.css": 1,
     "_you.css": 1,
 }
 FOCUSED = re.compile(r":focus(?:-visible|-within)?\b|\.is-picked\b")
@@ -169,7 +168,9 @@ def test_every_keyboard_ring_in_the_app_is_the_glass_s_ring() -> None:
             if (path.name, colour) in OWN_RINGS:
                 continue
             assert colour == "var(--g-focus)", (path.name, sels)
-            counted[path.name] = counted.get(path.name, 0) + 1
+            # The panel's sheets are one per page and grow with each: held to the colour, not counted.
+            if not path.name.startswith("_panel_"):
+                counted[path.name] = counted.get(path.name, 0) + 1
     assert counted == RINGS
 
 
@@ -189,23 +190,6 @@ def test_the_title_s_hero_draws_no_fill_past_its_fading_foot() -> None:
     foot = style(".ttl__hero > :is(.ttl__hero-skel, .ttl__art)", "_watch_detail.css")["mask-image"]
     assert fill["mask-image"] == fill["-webkit-mask-image"] == foot
     assert foot.startswith("linear-gradient(0deg, transparent,")
-
-
-def test_the_space_bar_s_parts_grow_without_stretching_free_s_edge() -> None:
-    seen = 0
-    for _, sels, decls in rules("_watch_space.css"):
-        if any(".space-seg" in sel and sel.endswith("::before") for sel in sels):
-            seen += 1
-            assert "transform" not in decls and "will-change" not in decls, sels
-    assert seen >= 4
-    # The bar is resized from its middle by --k: the chosen part grows, the others shrink.
-    inset = style(".space-seg::before", "_watch_space.css")["inset"]
-    assert re.fullmatch(r"calc\(50% - 11px \* var\(--k, 1\)\) 0", inset), inset
-    chosen = style(".space-bar.has-active .space-seg.is-active::before", "_watch_space.css")
-    others = style(".space-bar.has-active .space-seg::before", "_watch_space.css")
-    pressed = style(".space-bar:not(.has-active) .space-seg:active::before", "_watch_space.css")
-    assert float(chosen["--k"]) > 1 > float(others["--k"])
-    assert float(pressed["--k"]) > 1
 
 
 def _eased(curve: str, at: float) -> float:

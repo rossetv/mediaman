@@ -1,0 +1,41 @@
+{# An admin gets the engine's pages and their files only while downloads are on. #}
+{% set engine = is_admin and engine_settings %}
+<div data-you-group="downloads"
+     data-styles="{% if engine %}/static/css/_panel_downloads.css?v={{ asset_v('css/_panel_downloads.css') }} /static/css/_panel_downloading.css?v={{ asset_v('css/_panel_downloading.css') }}{% else %}/static/css/_panel_downloads.css?v={{ asset_v('css/_panel_downloads.css') }}{% endif %}"
+     data-scripts="{% if engine %}/static/js/password-form.js?v={{ asset_v('js/password-form.js') }} /static/js/settings/rows.js?v={{ asset_v('js/settings/rows.js') }} /static/js/settings/downloading/words.js?v={{ asset_v('js/settings/downloading/words.js') }} /static/js/settings/downloading/connect.js?v={{ asset_v('js/settings/downloading/connect.js') }} /static/js/panel/services.js?v={{ asset_v('js/panel/services.js') }} /static/js/panel/disks.js?v={{ asset_v('js/panel/disks.js') }} /static/js/panel/downloading/core.js?v={{ asset_v('js/panel/downloading/core.js') }} /static/js/panel/downloading/summary.js?v={{ asset_v('js/panel/downloading/summary.js') }} /static/js/panel/downloading/fix.js?v={{ asset_v('js/panel/downloading/fix.js') }} /static/js/panel/downloading/order.js?v={{ asset_v('js/panel/downloading/order.js') }} /static/js/panel/downloading/home.js?v={{ asset_v('js/panel/downloading/home.js') }} /static/js/panel/downloading/indexer.js?v={{ asset_v('js/panel/downloading/indexer.js') }} /static/js/panel/downloading/nzbget.js?v={{ asset_v('js/panel/downloading/nzbget.js') }} /static/js/panel/downloading/library.js?v={{ asset_v('js/panel/downloading/library.js') }} /static/js/panel/downloads.js?v={{ asset_v('js/panel/downloads.js') }}{% else %}/static/js/panel/downloads.js?v={{ asset_v('js/panel/downloads.js') }}{% endif %}">
+<div class="you-view" data-view="downloads" data-title="Downloads">
+  <div class="setg-pg stx is-in">
+    <div class="stx__body">
+      <section class="stx-sec is-on" aria-label="Downloads">
+        <div class="setg-block dlg">
+          <div class="dl-main" data-dl-list></div>
+          {% if not engine_settings %}
+          <p class="dl-off">Downloads are switched off on this server.</p>
+          {% elif is_admin %}
+          <div data-dl-settings></div>
+          {% endif %}
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+{% if engine %}
+{% include "settings/_logos.html" %}
+<div class="you-view" data-view="downloads/copies/*" data-title="Other copies">
+  <div class="setg-pg stx is-in">
+    <div class="stx__body">
+      <section class="stx-sec is-on" aria-label="Other copies">
+        <div class="setg-block dlg" data-dl-copies></div>
+      </section>
+    </div>
+  </div>
+</div>
+<div class="you-view" data-view="downloads/indexer-*" data-title="Indexer"></div>
+<div class="you-view" data-view="downloads/indexer-new" data-title="Add an indexer"></div>
+<div class="you-view" data-view="downloads/order" data-title="Who goes first"></div>
+<div class="you-view" data-view="downloads/nzbget" data-title="NZBGet"></div>
+<div class="you-view" data-view="downloads/library-movie" data-title="Films"></div>
+<div class="you-view" data-view="downloads/library-tv" data-title="TV"></div>
+<div class="you-view" data-view="downloads/library-anime" data-title="Anime"></div>
+{% endif %}
+</div>

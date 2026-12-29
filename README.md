@@ -10,7 +10,7 @@ A home for your Plex library. Watch in the browser or on the TV, find what to wa
 |---|---|
 | ![An answer to “something quiet for a rainy evening”: a top pick with its reason, and rows of titles by style.](docs/images/search.webp) | ![The TV’s home page, with a row of titles to go on with.](docs/images/tv.webp) |
 | **Ask in your own words.** What you own comes first. | **Watch on the TV.** Your phone is the remote. |
-| ![The Downloads panel: posters of films on the way and not found yet, one opened with its buttons.](docs/images/downloads.webp) | ![The storage panel: what stays, what can be reclaimed and what is free.](docs/images/storage.webp) |
+| ![Downloads: posters of titles on the way, one opened to say that it waits for space, with its buttons, and under it the indexers.](docs/images/downloads.webp) | ![Disk space: the room available, what each kind of title takes, the titles next to go, each with Keep, and the room on each disk.](docs/images/storage.webp) |
 | **See what is coming.** Press a poster for more. | **Make room on a full disk.** Off until you turn it on. |
 
 ## Run it
@@ -53,7 +53,7 @@ Open `http://<host>:8282` from your home network within 30 minutes and type the 
 |---|---|
 | Finish setting up, add people | [Install](docs/install.md) |
 | Download films and shows, or bring your library from another app | [Downloads](docs/downloads.md) |
-| Make room on a full disk | [Storage](docs/storage.md) |
+| Make room on a full disk | [Disk space](docs/storage.md) |
 | Watch on a TV | [TVs](docs/tv.md) |
 | Open it from outside, over https | [Https](docs/https.md) |
 | Back up, update, go back | [Backup](docs/backup.md) |

@@ -1722,7 +1722,7 @@ def test_a_title_picked_from_half_its_name_is_kept_by_its_name() -> None:
 def test_what_is_downloading_leads_the_results_from_what_the_page_knows_already() -> None:
     out = _run("downloading")
     gate = ["The Órchard Gate", "42% · 14 min left", "tmdb-movie-9", "/#title=tmdb-movie-9"]
-    salt = ["Salt", "Waiting its turn", None, "/?dl=1"]
+    salt = ["Salt", "Waiting its turn", None, "/?you=downloads"]
     # Shown as it is typed, before anything is asked, and nothing is asked for it.
     assert out["typed"] == [gate]
     # The two searches, and then the best match's preview.
@@ -1782,7 +1782,7 @@ def test_a_title_downloading_shows_what_critics_scored_it_over_its_name() -> Non
 def test_the_empty_search_leads_to_all_titles_and_to_downloads() -> None:
     out = _run("libraryBlock")
     # Downloads holds what is looked for and what is ready too: nothing is said to be downloading.
-    assert out["look"] == [["All titles36", None, False], ["Downloads", "/?dl=1", True]]
+    assert out["look"] == [["All titles36", None, False], ["Downloads", "/?you=downloads", True]]
     assert out["column"] is True
     assert out["later"] == "Downloads"
     # All titles opens in place, with the sheet shut, and nothing is asked for.

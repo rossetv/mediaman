@@ -374,12 +374,17 @@ def _laid_over(raw: str | None) -> dict[str, Any]:
     return {k: changes[k] for k in ("refused_terms", "dolby_vision_allowed") if k in changes}
 
 
+#: How many titles one search answers with.
+PAGE = 20
+
+
 def titles(
-    conn: sqlite3.Connection, term: str | None = None, *, ref: str | None = None
+    conn: sqlite3.Connection, term: str | None = None, *, ref: str | None = None, offset: int = 0
 ) -> list[dict[str, Any]]:
     """The titles whose rules, or what is laid over them, are not their library's; with *term*,
-    instead, up to twenty of all the titles whose name holds it, those that start with it first,
-    and with *ref* that title alone.
+    instead, the titles whose name holds it, those that start with it first, from *offset*: up to
+    PAGE of them and one more where others follow, every title for an empty *term*; and with *ref*
+    that title alone.
     ``profile_id`` is None for a title that follows its library, ``overrides`` for one with
     nothing laid over."""
     libraries = {
@@ -421,7 +426,7 @@ def titles(
             }
         )
     out.sort(key=lambda t: (not t["name"].casefold().startswith(wanted_name), t["name"].casefold()))
-    return out if term is None else out[:20]
+    return out if term is None else out[offset : offset + PAGE + 1]
 
 
 def delete_title_rules(conn: sqlite3.Connection, profile_id: int) -> bool:

@@ -444,6 +444,16 @@ def keep_answer(
     fields = ("ok", "error", "message", "name", "libraries")
     kept |= {field: answer[field] for field in fields if field in answer}
     note_in_passing(conn, f"service_answer:{service}", json.dumps(kept))
+    if service == "plex" and answer.get("ok"):
+        plex_server.note_answered(conn)
+
+
+def asked_at(conn: sqlite3.Connection, service: str, secret_key: str) -> str | None:
+    """When *service* was last asked with the settings now saved, or None."""
+    answer = _kept(conn, service)
+    if answer.get("mark") != settings_mark(conn, service, secret_key):
+        return None
+    return str(answer["at"])
 
 
 def _kept(conn: sqlite3.Connection, service: str) -> dict[str, Any]:

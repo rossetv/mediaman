@@ -123,15 +123,3 @@ def test_a_refused_password_announces_its_reason_and_each_item_of_it():
     assert 'aria-describedby="{{ id }}-why' in parts
     assert '<ul role="list">' in parts
     assert "{% if bad %}, not met{% endif %}" in parts
-
-
-def test_settings_save_status_is_a_live_region():
-    """A save confirmation in the bar must be spoken, not only shown."""
-    assert 'id="save-status" role="status"' in _tpl("panes/_settings.html")
-
-
-def test_disk_folder_inputs_name_their_library():
-    """The JS-built folder input has no visible <label>, so it needs an aria-label
-    that says which library it belongs to."""
-    js = (REPO / "src/mediaman/web/static/js/settings/disk_thresholds.js").read_text("utf-8")
-    assert "pathInput.setAttribute('aria-label', 'Filesystem path, ' + lib.title)" in js

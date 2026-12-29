@@ -166,6 +166,8 @@ def test_a_double_tap_on_devices_signs_out_nobody(
         page.wait_for_function(
             "b => !b.closest('.you-view').getAnimations().length", arg=button.element_handle()
         )
+        # While the browser moves one page to the next, a tap reaches nothing of either.
+        page.wait_for_function("() => !document.documentElement.hasAttribute('data-vt')")
         where = _middle(button)
         page.clock.run_for(200)
         page.touchscreen.tap(*where)

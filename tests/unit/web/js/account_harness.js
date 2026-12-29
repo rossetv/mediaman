@@ -35,11 +35,10 @@ Node.prototype.scrollIntoView = function (how) { revealed.push([this.id, how && 
 Node.prototype.getBoundingClientRect = () => ({ top: 300, bottom: 320 });
 
 // `ai` adds the AI section, `tvs` the lists of TVs of a role, and `yes` answers a question.
-// `tiles` puts the hub's tiles of a role: History's for everyone, Settings' for an admin.
 // Done, as the server says it of a new password too.
 const DONE = { ok: true, signed_out: 0, unpaired: [] };
 
-function page(api, { ai = false, yes = true, tvs = '', changed = '', tiles = '', apps = false, scripts = ['password-form.js'], email = 'was@example.com' } = {}) {
+function page(api, { ai = false, yes = true, tvs = '', changed = '', apps = false, scripts = ['password-form.js'], email = 'was@example.com' } = {}) {
   const doc = makeDocument();
   doc.readyState = 'complete';
   doc.documentElement.clientHeight = 600;
@@ -71,23 +70,13 @@ function page(api, { ai = false, yes = true, tvs = '', changed = '', tiles = '',
     root.appendChild(build(doc, ['section', { id: 'account-ai' }, ['button', { id: 'account-history', class: 'tog' }], ['button', { id: 'account-auto', class: 'tog', 'aria-checked': 'false' }], ['button', { id: 'account-tonight', class: 'tog', 'aria-checked': 'false' }], ['button', { id: 'account-clear-searches' }, 'Clear']]));
     doc.getElementById('account-ai').hidden = true;
   }
-  if (tiles) {
-    root.appendChild(build(doc, ['span', { id: 'account-tile-history', class: 'yo-tile__sub', 'data-me': 'amy' }, 'What was played']));
-    if (tiles === 'admin') root.appendChild(build(doc, ['span', { id: 'account-tile-settings', class: 'yo-tile__sub' }, 'Libraries and more']));
-  }
   if (apps) {
     root.appendChild(build(doc, ['section', { id: 'account-apps' },
-      ['div', { id: 'account-apps-list' }, ['button', { 'data-claude-row': '' }, ['span', { 'data-claude-name': '' }, 'Connect Claude']]],
-      ['p', { class: 'yo-apps__note' }, 'Revoking cuts a connection at once.']]));
-    doc.querySelector('.yo-apps__note').hidden = true;
+      ['div', { id: 'account-apps-list' }, ['button', { 'data-claude-row': '' }, ['span', { 'data-claude-name': '' }, 'Connect Claude']]]]));
   }
   if (tvs) {
     root.appendChild(build(doc, ['section', { id: 'account-tvs', 'data-me': 'amy' }, ['ul', { class: 'dev-list' }]]));
     doc.getElementById('account-tvs').hidden = true;
-  }
-  if (tvs === 'admin') {
-    root.appendChild(build(doc, ['section', { id: 'account-tvs-all' }, ['ul', { class: 'dev-list' }]]));
-    doc.getElementById('account-tvs-all').hidden = true;
   }
   const $ = (id) => doc.getElementById(id);
   let resets = 0;
@@ -111,7 +100,7 @@ function page(api, { ai = false, yes = true, tvs = '', changed = '', tiles = '',
   const told = [];
   const session = { 'mm.watch.ask': 'a question', other: 'x' };
   doc.dispatchEvent = (e) => { told.push(e.type); };
-  const ctx = vm.createContext({ document: doc, MM, UIFeedback, setTimeout, clearTimeout() {}, TextEncoder, window: page.window = { MM, performance, innerWidth: 390, resized: [], scrolled: [], scrollTo() { this.scrolled.push('scrollTo'); }, scrollBy() { this.scrolled.push('scrollBy'); }, scroll() { this.scrolled.push('scroll'); }, get scrollY() { this.scrolled.push('scrollY'); return 0; }, addEventListener(type, fn) { if (type === 'resize') this.resized.push(fn); }, matchMedia: () => ({ matches: true }), sessionStorage: { removeItem: (k) => { delete session[k]; } } }, Date: FixedDate, Event, getComputedStyle });
+  const ctx = vm.createContext({ document: doc, MM, UIFeedback, setTimeout, clearTimeout() {}, TextEncoder, window: page.window = { MM, performance, fetch: () => Promise.resolve({ ok: false }), innerWidth: 390, resized: [], scrolled: [], scrollTo() { this.scrolled.push('scrollTo'); }, scrollBy() { this.scrolled.push('scrollBy'); }, scroll() { this.scrolled.push('scroll'); }, get scrollY() { this.scrolled.push('scrollY'); return 0; }, addEventListener(type, fn) { if (type === 'resize') this.resized.push(fn); }, matchMedia: () => ({ matches: true }), sessionStorage: { removeItem: (k) => { delete session[k]; } } }, Date: FixedDate, Event, getComputedStyle });
   const run = (f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx);
   page.ctx = ctx;
   ['core/dom.js', 'settings/rows.js', ...scripts, 'account.js'].forEach(run);
@@ -132,7 +121,7 @@ function page(api, { ai = false, yes = true, tvs = '', changed = '', tiles = '',
     says: () => ['account-old-password-why', 'account-new-password-why', 'account-password-result'].filter((id) => $(id).textContent),
     line: () => $('account-password-sub').lastElementChild.textContent,
     sub: () => $('account-password-sub').children.filter((n) => !n.hidden).map((n) => n.textContent).join(' '),
-    shown: (view) => (doc.listeners['mm:you-shown'] || []).forEach((fn) => fn({ detail: { group: view.split('/')[0], view } })),
+    shown: (view, again = false) => (doc.listeners['mm:you-shown'] || []).forEach((fn) => fn({ detail: { group: view.split('/')[0], view, again } })),
     focused: () => doc.activeElement.id || 'body',
     active: () => doc.activeElement,
     press: (id) => {
@@ -163,14 +152,6 @@ const scenarios = {
     const none = page(tvApi([], []), { tvs: 'viewer' });
     await settle();
     return { hidden: p.$('account-tvs').hidden, rows: tvRows(p).map((r) => r.querySelector('.me-txt').children.map((c) => c.textContent)), none: none.$('account-tvs').hidden };
-  },
-  async tvsOfAll() {
-    const all = [tvOf(1, 'Mine', { owner: 'amy', kind: 'page' }), tvOf(2, 'Theirs', { owner: 'bob', kind: 'page' })];
-    const p = page(tvApi([tvOf(1, 'Mine')], all), { tvs: 'admin', yes: false });
-    await settle();
-    push(buttonOf(tvRows(p, 'account-tvs-all')[0], 'Unpair'));
-    await settle();
-    return { rows: tvRows(p, 'account-tvs-all').map((r) => r.textContent), asked: p.asked, left: tvRows(p, 'account-tvs-all').length };
   },
   async tvRename() {
     const sent = [];
@@ -291,9 +272,7 @@ const scenarios = {
     await settle();
     const listEl = p.$('account-apps-list');
     const text = () => listEl.children.map((r) => r.textContent);
-    const why = () => !p.doc.querySelector('.yo-apps__note').hidden;
     const first = text();
-    const noted = why();
     const label = listEl.children[0].querySelector('button').getAttribute('aria-label');
     const press = async (n) => { push(listEl.children[n].querySelector('button')); await p.rest(); };
     await press(0);
@@ -302,7 +281,55 @@ const scenarios = {
     await press(0);
     const one = { rows: text().length, toasts: p.toasts.splice(0) };
     await press(0);
-    return { first, noted, label, sent, words: p.asked[0], refused, one, last: text(), notedLast: why() };
+    return { first, label, sent, words: p.asked.find((a) => a.what), question: p.asked[0].title, refused, one, last: text() };
+  },
+  // Nothing is cut off where the question is turned down.
+  async connectionsNo() {
+    const sent = [];
+    const list = [{ public_id: 'a', display_name: 'Claude on iPhone', created_at: at(-24), last_used_at: null }];
+    const p = page({
+      get: (url) => Promise.resolve(url === '/api/account/connections' ? { connections: list } : { sessions: [] }),
+      delete: (url) => { sent.push(url); return Promise.resolve(DONE); },
+    }, { apps: true, yes: false });
+    await settle();
+    push(p.$('account-apps-list').children[0].querySelector('button'));
+    await p.rest();
+    return { sent, rows: p.$('account-apps-list').children.length };
+  },
+  // Mediaman answering again reads the lists anew and leaves the field being typed in alone.
+  async answeredAgain() {
+    const urls = [];
+    const p = page({ get: (url) => { urls.push(url); return url === '/api/tvs' ? Promise.resolve({ tvs: [] }) : Promise.resolve({ sessions: [], connections: [] }); } }, { tvs: 'viewer', apps: true });
+    await settle();
+    p.shown('profile');
+    p.$('account-open-password').focus();
+    urls.length = 0;
+    p.shown('profile/password', true);
+    await settle();
+    return { urls, focused: p.focused() };
+  },
+  // Mediaman answering again brings the address and the one waiting up to date, not what is typed.
+  async emailAgain() {
+    const look = async (typed) => {
+      const p = page({ get: () => Promise.resolve({ sessions: [], connections: [] }) });
+      page.ctx.DOMParser = class {
+        parseFromString() {
+          const doc = makeDocument();
+          doc.body.append(
+            build(doc, ['input', { id: 'account-email', value: 'new@example.com' }]),
+            build(doc, ['div', { id: 'account-email-pending' }, ['b', { id: 'account-email-pending-to' }, 'next@example.com']]));
+          return doc;
+        }
+      };
+      page.window.fetch = () => Promise.resolve({ ok: true, redirected: false, text: () => Promise.resolve('<div></div>') });
+      await settle();
+      p.shown('profile/notifications');
+      if (typed) p.$('account-email').value = typed;
+      p.shown('profile/notifications', true);
+      await settle();
+      return [p.$('account-email').value, !p.$('account-email-pending').hidden, p.$('account-email-pending-to').textContent, p.$('account-head-email').textContent];
+    };
+    return { untouched: await look(''), typed: await look('half@example') };
   },
   // The sign-ins and the TVs are read again each time the Devices view is shown.
   async devicesShown() {
@@ -332,20 +359,15 @@ const scenarios = {
     return { first, again: urls.length - started - first };
   },
   async thisDevice() {
-    const p = page({ get: () => Promise.resolve({ sessions: [session(9), session(5, { current: true, device_label: 'Chrome on macOS' }), session(5, { created_at: '2025-11-02T20:20:00Z', device_label: '<b>Safari on iPhone' })] }) });
+    const p = page({ get: () => Promise.resolve({ sessions: [session(9), session(5, { current: true, device_label: 'Chrome on macOS' }), session(5, { created_at: '2025-11-02T20:20:00Z', last_used_at: '2025-11-02T20:20:00Z', device_label: '<b>Safari on iPhone' })] }) });
     await settle();
     return p.rows();
   },
-  // each row's dates, as the blocks they stack in
-  async dateBlocks() {
-    const p = page({ get: () => Promise.resolve({ sessions: [session(9, { current: true, device_label: 'Chrome on macOS' }), session(5, { device_label: 'Safari on iPhone' })] }) });
+  // each row's line under its name, and the text that says the rest
+  async signInLines() {
+    const p = page({ get: () => Promise.resolve({ sessions: [session(9, { current: true, device_label: 'Chrome on macOS', remembered: true }), session(5, { device_label: 'Safari on iPhone', last_used_at: at(-48) }), session(6, { last_used_at: at(0) })] }) });
     await settle();
-    return p.$('account-sessions').children.map((li) => li.querySelector('.me-sub').children.map((d) => d.tagName));
-  },
-  async remembered() {
-    const p = page({ get: () => Promise.resolve({ sessions: [session(9, { current: true, remembered: true }), session(5, { device_label: 'Safari on iPhone' })] }) });
-    await settle();
-    return p.rows();
+    return p.$('account-sessions').children.map((li) => [li.querySelector('.me-sub').textContent, li.title || li.getAttribute('title') || '']);
   },
   // one device signed out: refused first, then gone
   async signOutOne() {
@@ -434,54 +456,6 @@ const scenarios = {
     how.discard();
     out.passwordDiscarded = [p.$('account-old-password').value, p.$('account-new-password').value, dirty()];
     return out;
-  },
-  // the hub's tiles: the latest event, and for an admin how the services stood when Settings last checked them
-  async tiles() {
-    const clock = (iso) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-    const event = (who, hours, more) => ({ who: { name: who }, fields: [{ key: 'when' }, { key: 'when', at: at(hours) }], line_title: 'Interstellar', ...more });
-    const signIn = (who, hours) => event(who, hours, { action: 'sec:login.success', is_security: true, line_title: 'Signed in', action_label: 'security' });
-    // `conn` is Settings' pills as its own checks left them ([service, tone]), or null where Settings never loaded.
-    async function hub(items, conn, role = 'admin', missing = []) {
-      const asked = [];
-      const p = page({
-        get: (url) => {
-          asked.push(url);
-          if (url === '/api/setup/state' && !missing) return Promise.reject(new Error('down'));
-          if (url === '/api/setup/state') return Promise.resolve({ ok: true, progress: { missing } });
-          return Promise.resolve(url.indexOf('/api/history') === 0 ? { items } : { sessions: [] });
-        },
-        post: (url) => { asked.push(url); return Promise.resolve(DONE); },
-      }, { tiles: role });
-      (conn || []).forEach(([service, tone]) => {
-        p.doc.body.appendChild(build(p.doc, ['span', { class: 'conn ' + tone, 'data-conn': service }, ['span', { 'data-conn-label': '' }, tone]]));
-      });
-      await p.rest();
-      p.shown('profile');
-      await p.rest();
-      const first = asked.filter((u) => u !== '/api/users/sessions');
-      p.shown('profile');
-      await p.rest();
-      const tile = (id) => p.$(id) && [p.$(id).textContent, p.$(id).classList.contains('is-bad')];
-      return { history: tile('account-tile-history'), settings: tile('account-tile-settings'), asked: first, again: asked.length > first.length + 1 };
-    }
-    return {
-      play: [await hub([signIn('amy', -1), event('marlowe', -2, { action: 'play', finished: true, action_label: 'finished' })], null),
-        'marlowe finished Interstellar\u00a0\u00b7\u00a0' + clock(at(-2))],
-      down: await hub([], [['plex', 'err'], ['openai', 'err'], ['sonarr', 'warn'], ['radarr', 'off']]),
-      oneDown: await hub([signIn('amy', -1)], [['plex', 'ok'], ['sonarr', 'err'], ['sonarr', 'err']]),
-      refused: await hub([], [['plex', 'err'], ['sonarr', 'err is-refused'], ['openai', 'err is-refused'], ['radarr', 'ok']]),
-      oneRefused: await hub([], [['plex', 'ok'], ['openai', 'err is-refused']]),
-      fine: await hub([event('amy', -30, { action: 'downloaded', action_label: 'downloaded', line_title: 'Weapons' })], [['plex', 'ok'], ['sonarr', 'ok'], ['radarr', 'off']]),
-      lacking: await hub([], [['plex', 'ok']], 'admin', ['indexer']),
-      stateDown: await hub([], [['plex', 'err']], 'admin', null),
-      limited: await hub([], [['plex', 'ok'], ['sonarr', 'warn']]),
-      testing: await hub([], [['plex', 'ok'], ['sonarr', 'untested']]),
-      none: await hub([], [['plex', 'off'], ['sonarr', 'off']]),
-      noVerb: await hub([event('mediaman', -2, { action: 'delete_failed', action_label: 'delete failed', line_title: 'Big Hero 6' })], null, 'viewer'),
-      own: [await hub([signIn('amy', -1), signIn('rosa', -3)], null, 'viewer'), clock(at(-1))],
-      someone: await hub([signIn('rosa', -3)], null, 'viewer'),
-      day: new Date(at(-30)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }).replace(' ', '\u00a0'),
-    };
   },
   // Save waits for what the rules ask; pressed before, it says what is missing
   async passwordHold() {

@@ -119,12 +119,20 @@ def read_quality_files(request: Request) -> JSONResponse:
 
 @router.get("/quality-files/titles")
 def find_titles(
-    request: Request, q: Annotated[str, Query(min_length=1, max_length=100)]
+    request: Request,
+    q: Annotated[str, Query(max_length=100)] = "",
+    offset: Annotated[int, Query(ge=0, le=10**6)] = 0,
 ) -> JSONResponse:
-    """The tracked titles, in the library or asked for, whose name holds *q*."""
+    """A page of the tracked titles, in the library or asked for, whose name holds *q*."""
     from mediaman.domain.engine import quality_files
 
-    return respond_ok({"titles": _with_posters(request, quality_files.titles(get_db(), q))})
+    found = quality_files.titles(get_db(), q, offset=offset)
+    return respond_ok(
+        {
+            "titles": _with_posters(request, found[: quality_files.PAGE]),
+            "more": len(found) > quality_files.PAGE,
+        }
+    )
 
 
 @router.get("/quality-files/titles/{ref}")

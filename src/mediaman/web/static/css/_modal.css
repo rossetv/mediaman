@@ -43,7 +43,7 @@
 /* A phone, upright or on its side, shows no third layer of glass: over a title's sheet, the storage
    sheet or the pane over Watch, each with glass of its own on it, the sheet is solid. */
 @media (max-width: 699.98px), (max-height: 500px) and (pointer: coarse) {
-  html:is(.has-ttl, .has-space) :is(.modal-sheet, .keep-dialog),
+  html.has-ttl :is(.modal-sheet, .keep-dialog),
   .you.is-open ~ * :is(.modal-sheet, .keep-dialog) {
     background: var(--g-opaque);
     -webkit-backdrop-filter: none;

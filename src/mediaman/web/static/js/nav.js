@@ -1,4 +1,5 @@
-/* Profile menu. On Watch the profile button opens the pane over it (watch/you.js) instead.
+/* Profile menu. On Watch the profile button opens the pane over it (watch/you.js) instead, and
+ * the storage meter opens Disk space there.
  * Elsewhere, a press on the profile button, or an arrow
  * key on it, opens the menu; arrows, Home and End move in it; Escape, Tab, a press
  * outside, focus moving away and the sheet's Close button close it. Below 700 px it
@@ -25,12 +26,22 @@
     target.scrollIntoView();
   });
 
+  // The storage meter opens Disk space in the pane, ahead of any other listener of its press.
+  // Without the pane, the press is left to them.
+  document.addEventListener('click', function (e) {
+    var meter = e.target && e.target.closest ? e.target.closest('.space-meter') : null;
+    if (!meter || !window.MM.you) return;
+    e.preventDefault();
+    e.stopPropagation();
+    window.MM.you.go('storage', { opener: meter });
+  }, true);
+
   // A shared page's pill swells round the pointer as the bar's islands do (core/swell.js).
   var sharePill = document.querySelector('.share-bar .btn');
   if (sharePill && window.MM.swell) window.MM.swell.attach(sharePill);
 
   // The page says when the focus is in a bar that stays in sight, whose scroll padding would
-  // scroll the page for it (_watch_search.css, _history.css).
+  // scroll the page for it (_watch_search.css, _panel_activity.css).
   var BARS = '.nav-glass, .hx-tools, .watch-all__head';
   function inBar(node) {
     document.documentElement.classList.toggle('is-bar-focus', !!(node && node.closest && node.closest(BARS)));

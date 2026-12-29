@@ -72,8 +72,6 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
     win.MM.downloading = { importing, label, left, ...downloading };
     if (subscribe) win.MM.downloading.subscribe = (fn) => subscribe.call(downloading, (state) => fn(withOverall(state, extra.admin)));
   }
-  // The panel's stand-in: how it was opened and shut, and whether it is open.
-  const panel = { on: false, opened: [], closed: [] };
   if (pane) win.MM = { ...win.MM, you: pane };
   win.visualViewport = { height: 800, scale: 1, addEventListener(t, fn) { win.listeners['seen ' + t] = fn; } };
   const images = [];
@@ -89,11 +87,6 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
   win.MM.dom.icon = icon;
   const load = (file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx);
   ['core/swell.js', 'modal-a11y.js', 'nav.js', 'downloads/say.js', 'downloads/list.js'].forEach(load);
-  win.MM.downloads.panel = {
-    open: (from, admin, link) => { panel.on = true; panel.opened.push([from.id, admin, link ? link.id : null]); },
-    close: (back) => { if (panel.on) panel.closed.push(back); panel.on = false; },
-    isOpen: () => panel.on,
-  };
   load('downloads/chip.js');
 
   const fire = (type, target, extra) => {
@@ -105,7 +98,7 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
     return e;
   };
   return {
-    $, win, media, fire, images, doc, clock, store, panel, replaced, observed,
+    $, win, media, fire, images, doc, clock, store, replaced, observed,
     click: (id, extra) => click(doc, $(id), extra),
     key: (key) => fire('keydown', doc.activeElement, { key }),
     focused: () => doc.activeElement.id,
@@ -393,67 +386,37 @@ const scenarios = {
     const arrow = p.key('ArrowDown');
     return { went, open: p.open(), arrowed: arrow.prevented, popup: p.$('button').getAttribute('aria-haspopup'), controls: p.$('button').getAttribute('aria-controls') };
   },
-  // A press on the chip opens the panel and another shuts it.
+  // A press on the chip opens Downloads in the pane, and every link to it does.
   press() {
-    const p = page(false, { subscribe() {} });
+    const went = [];
+    const pane = { go: (to, opts) => went.push([to, opts.opener.getAttribute('class') || opts.opener.id]) };
+    const p = page(false, { subscribe() {} }, false, pane);
     p.click('chip');
-    const out = { opened: p.panel.opened.slice() };
-    p.click('chip');
-    out.closed = p.panel.closed;
-    const admin = page(false, null, false, false, {}, 'alex', undefined, false, { admin: true });
-    admin.click('chip');
-    out.admin = admin.panel.opened;
-    return out;
-  },
-  // Every link to Downloads opens the panel over the page, and tells it where the focus came from.
-  dlOpen() {
-    const p = page(false, { subscribe() {} });
     let prevented = null;
     p.doc.addEventListener('click', (e) => { prevented = e.defaultPrevented; });
     p.click('dl-link');
-    const out = { prevented, opened: p.panel.opened.slice() };
-    p.panel.on = false;
+    const out = { prevented, went: went.splice(0) };
     p.click('dl-link', { metaKey: true });
-    out.newTab = p.panel.on;
+    out.newTab = went.length;
     return out;
   },
-  // The old address of Downloads opens the panel as the page loads, and leaves the address clean.
-  dlAddress() {
-    const p = page(false, { subscribe() {} }, false, null, {}, 'robin', undefined, false, { search: '?view=list&dl=1' });
-    const q = page(false, { subscribe() {} }, false, null, {}, 'robin', undefined, false, { search: '?dl=10' });
-    return { open: p.panel.on, address: p.replaced, other: q.panel.on };
+  // Without the pane, on an error or pairing page, the chip is a link to Downloads.
+  chipLink() {
+    const p = page(false, { subscribe() {} });
+    const link = p.doc.querySelector('.dl-chip');
+    return { tag: link.tagName, href: link.getAttribute('href'), name: link.getAttribute('aria-label'), drawn: !!link.querySelector('.dl-chip__say'), buttons: p.doc.querySelectorAll('.dl-chip').length };
   },
-  // The Profile pane's Downloads row shuts the pane, and the panel opens once it is gone.
-  dlFromPane() {
-    const pane = { closed: 0, close() { pane.closed += 1; return Promise.resolve(true); } };
-    const p = page(false, null, false, pane, {}, 'robin', undefined, false, { admin: true });
-    p.$('you').classList.add('is-open');
-    p.click('dl-link');
-    const out = { closed: pane.closed, openAtOnce: p.panel.on };
-    p.$('you').classList.remove('is-open');
-    p.fire('mm:you-hidden', null);
-    out.openAfter = p.panel.on;
-    p.fire('mm:you-hidden', null);
-    out.panels = p.panel.opened.length;
-    return out;
-  },
-  // The pane asks first about unsaved changes. Kept (Keep editing), a later close with no press or
-  // key opens no panel; let go (Discard), the panel opens once the pane is gone.
-  async dlFromPaneAsked({ kept = true } = {}) {
-    const pane = { close: () => Promise.resolve(!kept) };
-    const p = page(false, null, false, pane, {}, 'robin', undefined, false, { admin: true });
-    p.$('you').classList.add('is-open');
-    p.click('dl-link');
-    await null;
-    p.$('you').classList.remove('is-open');
-    p.fire('mm:you-hidden', null);
-    return { open: p.panel.on };
-  },
-  // /downloads opens the panel as the page loads, and the address becomes the page's own.
-  dlPath() {
-    const p = page(false, { subscribe() {} }, false, null, {}, 'robin', undefined, false, { pathname: '/downloads', search: '?view=list' });
-    const q = page(false, { subscribe() {} }, false, null, {}, 'robin', undefined, false, { pathname: '/downloads-old' });
-    return { open: p.panel.on, address: p.replaced, other: q.panel.on };
+  // The storage meter opens Disk space in the pane, ahead of the other listeners of its press;
+  // without the pane the press is theirs.
+  meter() {
+    const press = (pane) => {
+      const p = page(false, null, false, pane);
+      const meter = p.doc.querySelector('.nav-glass').appendChild(build(p.doc, ['button', { class: 'space-meter', id: 'meter' }, ['span', { id: 'meter-bar' }]]));
+      return p.fire('click', meter.querySelector('#meter-bar'));
+    };
+    const went = [];
+    const e = press({ go: (to, opts) => went.push([to, opts.opener.id]) });
+    return { went, stopped: e.stopped, prevented: e.prevented, alone: press(false).stopped };
   },
   // One of this person's own seen on its way and now ready: a toast offers to play it.
   readyMoment() {
@@ -529,13 +492,6 @@ const scenarios = {
     const picture = toasts[0].node.querySelector('.ui-toast__poster img');
     toasts[0].opts.action.onClick();
     return { poster: picture && picture.getAttribute('src'), label: toasts[0].opts.action.label, went };
-  },
-  // The old address of Downloads over a sheet: the panel comes once the sheet is up, so over it.
-  dlOverSheet() {
-    const p = page(false, { subscribe() {} }, false, { close() {} }, {}, 'robin', undefined, false, { pathname: '/history', search: '?dl=1', admin: true });
-    const early = p.panel.on;
-    p.fire('DOMContentLoaded', null);
-    return { early, open: p.panel.on, address: p.replaced };
   },
   // An admin is told when one of their own is ready, and not of everybody's.
   adminReady() {

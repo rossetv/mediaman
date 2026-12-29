@@ -132,7 +132,7 @@ video.pv__frame { object-fit: cover; }
 /* An error stays long at the foot of the screen, over the cards: a card's preview, there only while
    it is pointed at, comes over it, or the message would lie over its buttons. */
 @media (min-width: 700px) {
-  html:not(.has-ttl, .has-space, .has-you, .has-dlp):has(.pv.is-open) body .ui-toast-host:has(.ui-toast--error) { z-index: calc(var(--z-dropdown) - 11); }
+  html:not(.has-ttl, .has-you):has(.pv.is-open) body .ui-toast-host:has(.ui-toast--error) { z-index: calc(var(--z-dropdown) - 11); }
 }
 /* Of a card in the title's detail: over its sheet, under what it opens (its menus and dialogs). */
 .pv--ttl { z-index: calc(var(--z-modal-backdrop) + 3); }

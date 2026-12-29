@@ -16,7 +16,7 @@ from typing import Literal, NotRequired, TypedDict, get_args
 
 from mediaman.domain.downloads import titles
 from mediaman.domain.downloads.space import is_making
-from mediaman.domain.downloads.titles import Built, Item, Part, Row
+from mediaman.domain.downloads.titles import Asker, Built, Held, Indexer, Item, Part, Row
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     NO_ROOM_CAME,
@@ -26,6 +26,7 @@ from mediaman.domain.engine.api import (
     EpisodeRef,
     QueueStatus,
 )
+from mediaman.shared.format import seconds_to_fetch
 from mediaman.shared.time import now_utc
 from mediaman.shared.title_states import most_telling
 
@@ -124,6 +125,11 @@ class WaitRow(TypedDict):
     failed: NotRequired[bool]
     held_by: NotRequired[Literal["disk", "folder"]]
     asks: NotRequired[dict[str, str]]
+    #: An admin's, always there on theirs: as on an `Item` of the list.
+    indexer: NotRequired[Indexer | None]
+    askers: NotRequired[list[Asker]]
+    failure: NotRequired[str]
+    held: NotRequired[Held | None]
     #: Only while the panel is open.
     eps: NotRequired[list[WaitEpisode]]
     #: "" where it is too late to stop it.
@@ -258,7 +264,7 @@ def _left(parts: Sequence[Part], outage: str) -> int | None:
     going = [p.download for p in parts if p.download and _state(p, outage) in _MOVES]
     speed = sum(q.bytes_per_second for q in going)
     left = sum(max(q.remaining_bytes, 0) for q in going)
-    return left // speed if speed > 0 else None
+    return seconds_to_fetch(left, speed)
 
 
 def _episodes(

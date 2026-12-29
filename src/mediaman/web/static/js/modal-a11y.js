@@ -106,7 +106,7 @@
     veiled = [];
     if (!open.length) return;
     var own = keeps[keeps.length - 1];
-    var keep = [topModal(), document.getElementById('ui-toast-host'), document.getElementById('watch-keep-menu')]
+    var keep = [topModal(), document.getElementById('ui-toast-host')]
       .concat(typeof own === 'function' ? own() : own).filter(Boolean);
     Array.prototype.push.apply(keep, document.querySelectorAll('.ui-confirm-overlay.is-leaving'));
     if (tvBar()) keep.push(tvBar());

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import time
 from datetime import UTC, datetime, timedelta
@@ -13,6 +14,7 @@ from fastapi.templating import Jinja2Templates
 from mediaman.shared.audit import security_event
 from mediaman.web.routes._history_view import _VALUE_MAX, describe, redact_text
 from mediaman.web.routes.history import router as history_router
+from mediaman.web.routes.panes.activity import router as activity_pane
 from tests.helpers.factories import insert_audit_log
 
 _TEMPLATES = Jinja2Templates(
@@ -391,9 +393,19 @@ def test_a_sign_in_refused_unread_says_so_and_not_that_the_password_was_wrong():
     assert "Wrong" not in _all_values(view)
 
 
+def _island(client, query: str = "") -> dict:
+    """What the Activity pane sends its script to draw."""
+    resp = client.get(f"/pane/activity{query}")
+    assert resp.status_code == 200
+    found = re.search(r'id="history-data">(.*?)</script>', resp.text, re.S)
+    return json.loads(found[1])
+
+
 class TestPage:
     def _client(self, app_factory, authed_client, conn):
-        app = app_factory(history_router, conn=conn, state_extras={"templates": _TEMPLATES})
+        app = app_factory(
+            history_router, activity_pane, conn=conn, state_extras={"templates": _TEMPLATES}
+        )
         return authed_client(app, conn)
 
     def _event_at(self, conn, stored):
@@ -403,12 +415,13 @@ class TestPage:
         )
         conn.commit()
 
-    def test_every_row_is_a_details_element_and_the_script_is_loaded(
+    def test_the_pane_comes_with_every_event_and_loads_its_script(
         self, app_factory, authed_client, conn
     ):
         insert_audit_log(conn, media_item_id="m1", action="scanned")
-        html = self._client(app_factory, authed_client, conn).get("/history?pane=1").text
-        assert html.count("<details") == html.count("<summary") == 1
+        client = self._client(app_factory, authed_client, conn)
+        assert len(_island(client)["items"]) == 1
+        html = client.get("/pane/activity").text
         assert re.search(r'data-scripts="/static/js/history\.js\?v=[^"]*"', html)
 
     @pytest.mark.parametrize("stored", ["2026-11-24T10:15:03+00:00", "2026-11-24T10:15:03"])
@@ -416,21 +429,19 @@ class TestPage:
         self, app_factory, authed_client, conn, stored
     ):
         self._event_at(conn, stored)
-        html = self._client(app_factory, authed_client, conn).get("/history?pane=1").text
-        times = re.findall(r"<time ([^>]*)>([^<]*)</time>", html)
-        assert [text for _, text in times] == ["2026-11-24 10:15 UTC", "2026-11-24 10:15:03 UTC"]
-        assert all('datetime="2026-11-24T10:15:03Z"' in attrs for attrs, _ in times)
-        assert 'title="2026-11-24 10:15:03 UTC"' in times[0][0]
+        [item] = _island(self._client(app_factory, authed_client, conn))["items"]
+        [when] = [f for f in item["fields"] if f.get("at")]
+        assert (when["at"], when["value"]) == ("2026-11-24T10:15:03Z", "2026-11-24 10:15:03 UTC")
 
     def test_a_stored_time_that_cannot_be_read_is_shown_without_a_moment(
         self, app_factory, authed_client, conn
     ):
         self._event_at(conn, "soon")
-        html = self._client(app_factory, authed_client, conn).get("/history?pane=1").text
-        assert "<time" not in html
-        assert '<span class="hist-date">soon</span>' in html
+        [item] = _island(self._client(app_factory, authed_client, conn))["items"]
+        assert not [f for f in item["fields"] if f.get("at")]
+        assert item["created_at"] == "soon"
 
-    def test_deep_link_opens_the_right_row_on_its_page_under_the_filter(
+    def test_a_deep_link_comes_with_its_events_page_under_the_filter(
         self, app_factory, authed_client, conn
     ):
         base = datetime(2026, 1, 1, tzinfo=UTC)
@@ -441,25 +452,20 @@ class TestPage:
                 action="deleted",
                 created_at=base + timedelta(minutes=i),
             )
-            for i in range(30)
+            for i in range(130)
         ]
         client = self._client(app_factory, authed_client, conn)
-        html = client.get(f"/history?pane=1&action=deleted&event={ids[0]}").text
-        assert re.findall(r"<details[^>]* open>", html) == [
-            f'<details class="hist" id="event-{ids[0]}" data-event="{ids[0]}" open>'
-        ]
-        assert re.findall(r'data-event="(\d+)"', html)[-1] == str(ids[0])
-        assert 'rel="next"' not in html
-        hidden = client.get(f"/history?pane=1&action=kept&event={ids[0]}").text
-        assert not re.findall(r"<details[^>]* open>", hidden)
+        data = _island(client, f"?action=deleted&event={ids[0]}")
+        assert data["items"][-1]["id"] == ids[0]
+        assert data["page"] == 2 and data["cursor"] is None
+        assert _island(client, f"?action=kept&event={ids[0]}")["items"] == []
 
     def test_a_bad_event_value_is_ignored(self, app_factory, authed_client, conn):
         insert_audit_log(conn, media_item_id="m1", action="scanned")
         client = self._client(app_factory, authed_client, conn)
         for bad in ("abc", "-1", "9" * 40, ""):
-            resp = client.get(f"/history?pane=1&event={bad}")
-            assert resp.status_code == 200
-            assert 'data-event="1" open' not in resp.text
+            data = _island(client, f"?event={bad}")
+            assert (data["page"], len(data["items"])) == (1, 1)
 
     def test_api_items_gain_the_new_keys_and_keep_title_and_detail(
         self, app_factory, authed_client, conn
@@ -502,10 +508,14 @@ def test_a_quoted_file_path_is_not_taken_for_the_title(app_factory, authed_clien
 class TestMainLine:
     def _row(self, app_factory, authed_client, conn, **row):
         insert_audit_log(conn, **row)
-        app = app_factory(history_router, conn=conn, state_extras={"templates": _TEMPLATES})
+        app = app_factory(
+            history_router, activity_pane, conn=conn, state_extras={"templates": _TEMPLATES}
+        )
         client = authed_client(app, conn)
-        html = client.get("/history?pane=1").text
-        [line] = re.findall(r"<summary.*?</summary>", html, re.S)
+        [shown] = _island(client)["items"]
+        line = " ".join(
+            str(shown.get(k) or "") for k in ("before", "line_title", "action_label", "summary")
+        )
         return line, client.get("/api/history").json()["items"][0]
 
     def test_a_folder_row_has_no_path(self, app_factory, authed_client, conn):
@@ -572,3 +582,14 @@ class TestUnclosedBracket:
     def test_a_list_closed_on_a_later_line_is_hidden_whole(self):
         out = redact_text('tokens: [\n"abc",\n"def"\n] after')
         assert out == "tokens: [hidden] after"
+
+
+@pytest.mark.parametrize("event", ["user.signed_out", "user.asking"])
+def test_an_event_about_another_person_names_them(event):
+    view = _describe(
+        action=f"sec:{event}",
+        detail='actor=amy ip=192.0.2.1 {"target_username":"bob"}',
+        actor="amy",
+    )
+
+    assert view.summary == "bob"

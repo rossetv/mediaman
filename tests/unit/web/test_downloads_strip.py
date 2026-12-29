@@ -349,6 +349,14 @@ def test_what_is_ready_says_what_each_person_marked_it_as(viewer, conn, monkeypa
     assert not {"level", "watched"} & {*coming, *unknown}
 
 
+def test_a_viewer_is_told_no_size_of_what_finished(engine, viewer):
+    engine.finish(_ref(engine, 11))
+
+    film = _by_title(_get(viewer).json()["items"])["Ember Coast"]
+
+    assert (film["state"], film["size_bytes"]) == ("ready", None)
+
+
 def test_a_download_carries_what_critics_scored_it_as_the_ratings_cache_holds(engine, viewer, conn):
     conn.execute(
         "INSERT INTO ratings_cache (tmdb_id, media_type, imdb_rating, rt_rating, metascore,"
@@ -611,7 +619,7 @@ def test_only_an_admin_is_told_what_mediaman_cannot_get_over_alone(
     fire = _get(viewer).json()["chip"].get("fire", "absent")
 
     if admin:
-        assert fire["text"].startswith("NZBGet refuses") and fire["href"].startswith("/settings/")
+        assert fire["text"].startswith("NZBGet refuses") and fire["href"] == "/downloads/nzbget"
     else:
         assert fire == "absent"
 

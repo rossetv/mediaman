@@ -1,5 +1,5 @@
 /**
- * Activity over Watch — everyone's events and plays for an admin, else a person's own, and what
+ * The panel's Activity — everyone's events and plays for an admin, else a person's own, and what
  * came of the requests.
  *
  *  - The first page comes with the pane (#history-data) and the rest by cursor as the reader
@@ -11,13 +11,13 @@
  *    reader's own zone; the server is asked for the moments they begin and end at,
  *    and for `since` and `until` as an address names them.
  *  - The newest are asked for again each time the pane is shown, and listed only where they are
- *    others than before.
+ *    others than before. After mediaman has not answered for a while they are read again at once,
+ *    and what is open stays open.
  *  - Only the last question's answer is shown: a slower one before it is dropped.
- *  - Events of one day that tell of the same thing share a row, which opens to each of them;
- *    every event is in one row, in whatever order the pages bring them.
- *  - Each row is a <details>. Opening one keeps `event=<id>` in the address (a replace, so
- *    Back does not step through every row). What lies below a row slides along with it, and the
- *    edge of its card moves with them; with reduced motion it opens and folds at once.
+ *  - Events of one day that tell of the same thing share a row, which opens to a line for each of
+ *    them; every event is in one row, in whatever order the pages bring them.
+ *  - A row opens in place. Opening one keeps `event=<id>` in the address (a replace, so Back does
+ *    not step through every row), so it is still open after Back.
  *  - Times are shown in the reader's zone; the details copied hold the UTC time too.
  */
 (function () {
@@ -84,35 +84,131 @@
   };
   /* A security event: what a person did, as a verb. What is not here reads by its label. */
   var DEEDS = {
-    'login.success': 'signed in', 'login.second_step': 'entered their password', logout: 'signed out', 'user.created': 'added',
-    'user.deleted': 'deleted the user', 'user.role_changed': 'changed a role:',
-    'user.email_updated': 'changed an email address', 'user.unlocked': 'unlocked a user',
-    'password.changed': 'changed a password', 'password.force_changed': 'changed a password',
-    'reauth.granted': 'confirmed it was them', 'reauth.failed': 'failed to confirm it was them',
-    'reauth.passkey': 'confirmed with a passkey', 'login.code_failed': 'entered a wrong sign-in code',
-    'passkey.added': 'added a passkey', 'passkey.removed': 'removed a passkey',
-    'two_step.on': 'turned on two-step sign-in', 'two_step.off': 'turned off two-step sign-in',
-    'codes.made': 'made new recovery codes', 'user.sign_in_reset': 'reset the sign-in of',
-    'mcp.window_opened': 'opened ten minutes to connect a Claude', 'mcp.connected': 'connected a Claude',
+    'login.success': 'signed in',
+    'login.second_step': 'entered their password',
+    'logout': 'signed out',
+    'user.created': 'added {name} as {role}',
+    'user.deleted': 'deleted the user {name}',
+    'user.role_changed': 'made {name} {role}',
+    'user.asking': 'switched asking for titles {onoff} for {name}',
+    'user.email_updated': 'changed {name}’s email address',
+    'user.email_change_asked': 'asked to change their email address',
+    'user.email_change_cancelled': 'cancelled a change of email address',
+    'user.unlocked': 'unlocked {name}',
+    'user.signed_out': 'signed {name} out',
+    'user.password_reset': 'reset {name}’s password',
+    'user.sign_in_reset': 'reset {name}’s sign-in',
+    'user.delete.rate_limited': 'was held back from deleting users',
+    'user.email_update.rate_limited': 'was held back from changing email addresses',
+    'password.changed': 'changed a password',
+    'password.force_changed': 'changed a password',
+    'password.change_failed': 'failed to change a password',
+    'password.force_change_failed': 'failed to change a password',
+    'password.weak_detected': 'has a weak password',
+    'reauth.granted': 'confirmed it was them',
+    'reauth.failed': 'failed to confirm it was them',
+    'reauth.passkey': 'confirmed with a passkey',
+    'login.code_failed': 'entered a wrong sign-in code',
+    'passkey.added': 'added a passkey',
+    'passkey.removed': 'removed a passkey',
+    'two_step.on': 'turned on two-step sign-in',
+    'two_step.off': 'turned off two-step sign-in',
+    'codes.made': 'made new recovery codes',
+    'mcp.window_opened': 'opened ten minutes to connect a Claude',
+    'mcp.connected': 'connected a Claude',
     'mcp.refused': 'had a Claude refused',
-    'session.revoke_one': 'signed out a device', 'session.revoke_all': 'ended all sessions',
-    'settings.write': 'changed settings', 'scan.triggered': 'started a scan',
-    'scan.cleared': 'cleared the leaving list', 'library.sync': 'synced the library',
-    'newsletter.sent': 'sent the weekly email', 'subscriber.added': 'added a subscriber',
-    'subscriber.removed': 'removed a subscriber', 'plex.linked': 'linked Plex',
-    'plex.unlinked': 'unlinked Plex', 'plex.link_started': 'began to link Plex',
-    'plex.link_failed': 'couldn’t link Plex', 'session.destroy': 'ended a session',
-    'user.password_reset': 'reset the password of',
-    'tv.app.play': 'played', 'tv.app.request': 'asked for',
-    'mcp.play': 'played on a TV via Claude',
-    'tv.app.viewer': 'was picked as who is watching', 'tv.play_replaced': 'played over a title on a TV'
+    'mcp.play': 'played {title} on a TV via Claude',
+    'session.destroy': 'ended a session',
+    'session.revoke_one': 'signed out a device',
+    'session.revoke_all': 'ended all sessions',
+    'settings.write': 'changed settings',
+    'settings.write.throttled': 'was held back from changing settings',
+    'scan.triggered': 'started a scan',
+    'scan.cleared': 'cleared the leaving list',
+    'library.sync': 'synced the library',
+    'library.sync.failed': 'couldn’t sync the library',
+    'newsletter.started': 'started sending the weekly email',
+    'newsletter.sent': 'sent the weekly email',
+    'subscriber.added': 'added a subscriber',
+    'subscriber.removed': 'removed a subscriber',
+    'subscriber.opted_out': 'turned an email off',
+    'subscriber.opted_in': 'turned an email back on',
+    'plex.linked': 'linked Plex',
+    'plex.unlinked': 'unlinked Plex',
+    'plex.link_started': 'began to link Plex',
+    'plex.link_failed': 'couldn’t link Plex',
+    'tv.paired': 'paired {device}',
+    'tv.joined': 'added {device} to their TVs',
+    'tv.taken_over': 'took over {device}',
+    'tv.unpaired': 'took {device} off {whose} TVs',
+    'tv.left': 'took {device} off {whose} TVs',
+    'tv.pairing_locked': 'had TV pairing paused after many wrong codes',
+    'tv.play_replaced': 'played over a title on a TV',
+    'tv.together': 'began watching a title together on {device}',
+    'tv.together_ended': 'stopped watching a title together on {device}',
+    'tv.app.play': 'played {title}',
+    'tv.app.request': 'asked for {title}',
+    'tv.app.viewer': 'was picked as who is watching',
+    'aes.canary_failed': 'found the encryption check failing',
+    'aes.key_rotated': 'changed the encryption key',
+    'auto_abandon.fired': 'gave up on a download'
   };
-  var NAMED = ['user.created', 'user.deleted', 'user.role_changed', 'user.email_updated', 'user.password_reset', 'user.sign_in_reset'];
-  /* Filters, by the server's names for them. */
-  var FILTER_ICONS = {
-    plays: 'i-play', downloads: 'i-download', keeps: 'i-lock', evictions: 'i-eject', deletions: 'i-trash-can', sign_ins: 'i-user',
-    people: 'i-users', settings: 'i-gear', scans: 'i-rotate-right', newsletter: 'i-envelope'
-  };
+  /* The page each stored setting is on, by its name. */
+  var SETTING_PAGES = [
+    [/^plex_libraries$|^disk_thresholds$|^library_sync_interval$/, 'settings/libraries', 'Libraries'],
+    [/^(plex_url|plex_token|tmdb_read_token|omdb_api_key|base_url)$/, 'settings/connections', 'Connections'],
+    [/^(mail|ses_|smtp_)|^scan_(day|time|timezone)$/, 'settings/email', 'Email'],
+    [/^(ai_|openai_|anthropic_|suggestions_)/, 'settings/ai', 'AI'],
+    [/^(eviction_mode|keep_free_gb|daily_limit_gb|daily_limit_on|evict_only_recoverable)$/, 'storage', 'Disk space'],
+    [/^keep_signed_in$/, 'settings/users', 'People']
+  ];
+
+  /* A line of an event's details, by its label, or ''. */
+  function detailOf(item, label) {
+    var found = (item.fields || []).filter(function (f) { return f.key === 'detail' && f.label === label; })[0];
+    return found && !found.empty ? found.value : '';
+  }
+
+  /* The words for what a person did: {verb, object, after}, the object being whom or what it was
+     done to. */
+  function didOf(item, event) {
+    var user = detailOf(item, 'New user') || detailOf(item, 'User');
+    var role = detailOf(item, 'Role').toLowerCase();
+    var words = {
+      name: user || 'someone',
+      title: detailOf(item, 'Title'),
+      device: detailOf(item, 'Device') || 'a TV',
+      role: role ? (/^[aeiou]/.test(role) ? 'an ' : 'a ') + role : 'a user',
+      onoff: detailOf(item, 'Allowed') === 'No' ? 'off' : 'on',
+      whose: user && user !== item.actor ? user + '’s' : 'their'
+    };
+    var said = DEEDS[event];
+    var object = /\{(name|device|title)\}/.exec(said);
+    function fill(text) { return text.replace(/\{(\w+)\}/g, function (all, key) { return words[key]; }).trim(); }
+    if (!object) return { verb: fill(said), object: '' };
+    // The parts of a line are set apart by spaces, so a possessive goes with its name.
+    var tail = said.slice(object.index + object[0].length);
+    var owns = tail.indexOf('’s') === 0 ? '’s' : '';
+    return {
+      verb: fill(said.slice(0, object.index)), object: words[object[1]] + owns,
+      after: fill(tail.slice(owns.length))
+    };
+  }
+
+  /* The page of the settings an event names, where they are all on one. */
+  function settingsPage(item) {
+    var found = detailOf(item, 'Settings').split(', ').map(function (words) {
+      var key = words.toLowerCase().replace(/ /g, '_');
+      return SETTING_PAGES.filter(function (p) { return p[0].test(key); })[0];
+    });
+    var one = found[0];
+    return one && found.every(function (p) { return p === one; }) ? one.slice(1) : null;
+  }
+  /* Events of a library and of a download, for the page they lead to. */
+  var LIBRARY_EVENTS = ['library_left_out', 'library_disk_unread'];
+  var DOWNLOAD_EVENTS = /^(downloaded|re_downloaded|download_cancelled|copy_chosen|copy_given_up|chosen_\w+)$/;
+  /* The colour of the small mark on a face, by the event's kind. */
+  var MARK_COLOURS = { play: 'play', evict: 'del', del: 'del', bad: 'warn' };
 
   var el = window.MM.dom.el;
 
@@ -182,12 +278,12 @@
     var icon = MM.dom.icon;
     var q = MM.dom.q;
     var tools = q('.hx-tools', root);
-    var search = q('.hx-search', root);
-    var input = q('.hx-search input', root);
-    var filtersBox = q('.hx-filters', root);
+    var search = q('.ac-search', root);
+    var input = q('.ac-find', root);
+    var clearFind = q('.ac-x', root);
     var chipsBox = q('.hx-chips', root);
-    var sum = q('.hx-sum', root);
-    var count = q('.hx-sum span', root);
+    var sum = q('.ac-sum', root);
+    var count = q('.ac-sum span', root);
     var clearAllBtn = q('[data-hist-clear]', root);
     var list = q('.hx-list', root);
     var more = q('.hx-more', root);
@@ -201,9 +297,9 @@
     var F = {};            // what is searched and filtered by
     var cursor = null;     // where the next page begins
     var seen = {};         // the ids listed
+    var known = {};        // and every id ever listed, to tell which are new
     var lastRow = null;    // the last event listed
     var opened = null;     // the id of the event the address opens
-    var everything = null; // how many events there are unfiltered
     var total = 0;
     var asked = 0;         // numbers each question, so a late answer to an older one is dropped
     var asking = null;     // the question under way
@@ -217,12 +313,8 @@
     var pageAt = '';       // the page of the list the address names, past the first
     var at = '';           // the address listed
     var scrollEl = null;
-    var tuckBy = 0;        // how far the pills and chips tuck up under the search on a phone
-    var lastTop = 0;       // where the scroller was, for which way it goes
-    var travel = 0;        // how far it has gone that way
-    var dayCheck = false;  // a look for the stuck day's head is due at the next frame
 
-    function shown() { return !!(MM.you && MM.you.shown('history')); }
+    function shown() { return !!(MM.you && MM.you.shown('activity')); }
     function scroller() { return MM.you && MM.you.scroller('history'); }
 
     /* The pane's own keys of the address, as a URLSearchParams. */
@@ -306,26 +398,27 @@
       return out;
     }
 
+    function picture(url, alt) {
+      var img = document.createElement('img');
+      img.setAttribute('src', url);
+      img.setAttribute('alt', alt || '');
+      img.setAttribute('loading', 'lazy');
+      img.setAttribute('decoding', 'async');
+      img.setAttribute('data-broken-on-error', '');
+      return img;
+    }
+
     /* A photo is asked for at 3 times the size it is drawn at (phones are 3x), rounded up to one the server keeps. */
     function face(name, url, unsigned, size) {
-      var span = el('span', 'avatar');
-      span.setAttribute('aria-hidden', 'true');
+      var span;
       if (url) {
-        span.className = 'avatar avatar--pic';
-        var img = document.createElement('img');
-        img.setAttribute('src', url.indexOf('/api/avatars/') === 0 ? url + '&s=' + size : url);
-        img.setAttribute('alt', '');
-        img.setAttribute('loading', 'lazy');
-        img.setAttribute('decoding', 'async');
-        img.setAttribute('data-broken-on-error', '');
-        span.appendChild(img);
+        span = el('span', 'gl-face', picture(url.indexOf('/api/avatars/') === 0 ? url + '&s=' + size : url));
       } else if (!name || unsigned) {
-        span.className = 'avatar is-mm';
-        span.appendChild(icon(unsigned ? 'i-user' : 'i-gear'));
+        span = el('span', 'gl-ico is-mm', icon(unsigned ? 'i-user' : 'i-gear'));
       } else {
-        span.className = 'avatar is-gone';
-        span.textContent = name.charAt(0).toUpperCase();
+        span = el('span', 'gl-ico is-gone', name.charAt(0).toUpperCase());
       }
+      span.setAttribute('aria-hidden', 'true');
       return span;
     }
 
@@ -354,10 +447,6 @@
       return name ? name + ' (former)' : 'A former user';
     }
 
-    function faceOf(p) {
-      return face(p.kind === 'system' ? '' : p.kind === 'former' ? formerName(p.username) || '?' : p.username, p.avatar, false, 96);
-    }
-
     function deedOf(item) {
       var out = { verb: item.action_label, object: item.line_title, sub: item.summary, kind: 'scan', icon: 'i-gear' };
       var act = ACTIONS[item.action];
@@ -373,7 +462,7 @@
         var several = eps.length > 1;
         out.verb = item.finished || several ? 'finished' : 'started';
         if (several) out.verb = (item.finished ? 'watched ' : 'started ') + eps.length + ' episodes of';
-        var facts = item.media_type === 'movie' ? ['Movie', item.year] : [];
+        var facts = item.media_type === 'movie' ? ['Film', item.year] : [];
         if (item.summary) facts.push(item.summary);
         if (item.finished && !several) facts.push(item.runtime_text);
         out.sub = facts.filter(Boolean).join('\u00a0\u00b7\u00a0');
@@ -383,20 +472,29 @@
         var event = item.action.slice(4);
         var deed = DEEDS[event];
         out.kind = /^(login|logout|session|password|reauth|passkey|two_step|codes|mcp\.(window|connected|refused))/.test(event) ? 'sign' : 'people';
-        out.icon = out.kind === 'sign' ? 'i-user' : /^(user|subscriber)/.test(event) ? 'i-users'
+        out.icon = out.kind === 'sign' ? 'i-key' : /^(user|subscriber)/.test(event) ? 'i-users'
           : /^newsletter/.test(event) ? 'i-envelope' : /^(scan|library)/.test(event) ? 'i-rotate-right'
             : /^plex/.test(event) ? 'i-plug' : 'i-gear';
         if (/failed|throttled|rate_limited/.test(event)) { out.kind = 'bad'; out.icon = 'i-triangle-exclamation'; }
-        out.verb = deed || '';
+        out.verb = '';
         out.object = '';
         if (event === 'newsletter.sent') {
           var sent = /^(\d+) sent$/.exec(out.sub);
           if (sent) out.sub = 'To ' + sent[1] + (sent[1] === '1' ? ' person' : ' people');
         }
-        if (!deed) out.label = item.line_title;
-        else if (NAMED.indexOf(event) >= 0 && item.summary) { out.object = item.summary; out.sub = ''; }
-        var role = event === 'user.created' && /^(.*) \((\w+)\)$/.exec(item.summary);
-        if (role) { out.object = role[1]; out.after = 'as ' + (/^[aeiou]/.test(role[2]) ? 'an ' : 'a ') + role[2]; }
+        // Words about a title say nothing without one.
+        if (!deed || (/\{title\}/.test(deed) && !detailOf(item, 'Title'))) out.label = item.line_title;
+        else {
+          var did = didOf(item, event);
+          out.verb = did.verb;
+          out.object = did.object;
+          out.after = did.after;
+          // The words name whom it was done to, so the line under them need not.
+          if (/\{name\}/.test(deed)) out.sub = '';
+          // Nor the title, only where it was.
+          var device = detailOf(item, 'Device');
+          if (/\{title\}/.test(deed)) out.sub = device ? (event === 'mcp.play' ? 'On ' : 'From ') + device : '';
+        }
       } else if (act) {
         out.verb = act[0];
         out.kind = act[1];
@@ -477,31 +575,74 @@
         NOT_A_TITLE.indexOf(item.action) === -1 && !(item.action === 'eviction_waiting' && !/^for:/.test(item.detail));
     }
 
-    function rowOf(item) {
-      var what = deedOf(item);
-      var who = whoOf(item);
-      var at = momentOf(item);
-      var row = el('details', 'hist');
-      row.setAttribute('data-event', item.id);
+    /* The poster of the title a row is of; its tinted stand-in where none is known or it fails. */
+    function posterOf(items) {
+      var titled = items.filter(hasTitle);
+      var item = titled.filter(function (i) { return i.poster; })[0] || titled[0];
+      if (!item) return null;
+      var box = el('span', 'gl-poster', item.poster ? picture(item.poster) : null);
+      var title = item.line_title.split(/\s\u00b7\s(?:Season |Specials)/)[0];
+      window.MMWatch.core.standIn(box, { title: title, media_type: item.media_type }, item.poster);
+      box.setAttribute('aria-hidden', 'true');
+      return box;
+    }
 
-      var act = el('span', 'hx-act hx-act--' + what.kind, icon(what.icon));
-      var msg = el('span', 'hist-msg', lineOf(item, what));
-      if (what.sub) {
-        var sub = marked('span', what.sub);
-        sub.className = 'hx-l2' + (what.kind === 'bad' ? ' is-bad' : '');
-        msg.appendChild(sub);
+    /* The page of the panel an event is about, as [place, its name]; none where there is none, or
+       where this person has no such page. */
+    function pageOf(item) {
+      var page = null;
+      if (item.is_security) {
+        var event = item.action.slice(4);
+        var mine = item.actor === data.me;
+        if (/^tv\./.test(event)) page = ['tvs', 'TVs'];
+        else if (event === 'settings.write') page = settingsPage(item);
+        else if (/^plex\./.test(event)) page = ['settings/connections/plex', 'Plex'];
+        else if (/^(newsletter|subscriber)\./.test(event)) page = ['settings/email', 'Email'];
+        else if (/^user\./.test(event)) page = ['settings/users', 'People'];
+        else if (/^(library|scan)\./.test(event)) page = ['settings/libraries', 'Libraries'];
+        else if (mine && /^(passkey|two_step|codes|password)\./.test(event)) page = ['profile/security', 'Security'];
+        else if (mine && /^mcp\.(window|connected|refused)/.test(event)) page = ['profile/claude', 'Connect Claude'];
+      } else if (item.action === 'play') {
+        return null;
+      } else if (item.action === 'evicted' || item.action === 'evicted_trial') {
+        page = ['storage/evicted', 'Evicted titles'];
+      } else if (LIBRARY_EVENTS.indexOf(item.action) >= 0) {
+        page = ['settings/libraries', 'Libraries'];
+      } else if ('before' in item || DOWNLOAD_EVENTS.test(item.action)) {
+        page = ['downloads', 'Downloads'];
+      } else if (ACTIONS[item.action]) {
+        page = ['storage', 'Disk space'];
       }
-      var time = el(at ? 'time' : 'span', 'hist-date', at ? clock(at) : String(item.created_at).slice(0, 16));
-      if (at) {
-        time.setAttribute('datetime', at.toISOString());
-        time.setAttribute('title', fullTime(at) + ' (' + timeField(item).value + ')');
-      }
-      row.appendChild(el('summary', 'hist-sum', [
-        el('span', 'hx-who', [face(item.who.kind === 'system' ? '' : who.name || '?', item.avatar, who.unsigned, 224), act]),
-        msg, time, el('span', 'hist-chev', icon('i-chevron-down'))
-      ]));
+      if (!page || (!data.admin && !/^(downloads|tvs|profile\/)/.test(page[0]))) return null;
+      return page;
+    }
 
-      var fields = el('dl', 'hist-fields');
+    function actions(items) {
+      var box = el('div', 'ac-acts');
+      var top = items[0];
+      var titles = [];
+      var whos = [];
+      items.forEach(function (i) {
+        if (hasTitle(i) && titles.indexOf(i.line_title) < 0) titles.push(i.line_title);
+        var name = whoOf(i).name;
+        if (data.admin && i.who.kind !== 'system' && name && !whos.some(function (w) { return w.value === i.who.value; })) {
+          whos.push({ value: i.who.value, name: name });
+        }
+      });
+      if (titles.length === 1) {
+        box.appendChild(button('gl-btn', titles[0].length > 28 ? 'Only this title' : 'Only ' + titles[0], { 'data-title': titles[0] }));
+      }
+      whos.forEach(function (w) {
+        box.appendChild(button('gl-btn', 'Only ' + (w.name.length > 22 ? 'this user' : w.name), { 'data-user': w.value }));
+      });
+      box.appendChild(button('gl-btn', 'Copy details', { 'data-hist-copy': '' }));
+      var page = pageOf(top);
+      if (page) box.appendChild(button('gl-link', page[1], { 'data-you-go': page[0] }));
+      return box;
+    }
+
+    function fieldsOf(item) {
+      var fields = el('dl', 'ac-fields');
       item.fields.forEach(function (f) {
         if (f.empty) return;
         var moment = f.at ? new Date(f.at) : NaN;
@@ -510,18 +651,77 @@
         if (item.progress && f.key === 'progress') {
           var done = el('i');
           done.style.width = Math.round(item.progress.fraction * 100) + '%';
-          dd.appendChild(el('span', 'hx-bar', done));
+          dd.appendChild(el('span', 'gl-bar', done));
         }
         fields.appendChild(el('div', 'hist-field', [el('dt', '', f.label), dd]));
       });
-      var acts = el('div', 'hx-acts', button('btn btn--ghost btn--sm', 'Copy details', { 'data-hist-copy': '' }));
-      if (hasTitle(item)) acts.appendChild(button('btn btn--ghost btn--sm', 'Only this title', { 'data-title': item.line_title }));
-      if (data.admin && item.who.kind !== 'system' && who.name) {
-        acts.appendChild(button('btn btn--ghost btn--sm', 'Only ' + (who.name.length > 22 ? 'this user' : who.name), { 'data-user': item.who.value }));
+      return fields;
+    }
+
+    /* A row that opens in place: its summary, and the fold that holds *inside*. */
+    function opening(className, inside) {
+      var summary = button('gl-row hist-sum', [], { 'aria-expanded': 'false' });
+      var fold = el('div', 'gl-fold', el('div', '', el('div', 'ac-in', inside)));
+      fold.inert = true;
+      return el('div', 'ac-e ' + className, [summary, fold]);
+    }
+
+    function setOpen(row, on) {
+      if (on) row.setAttribute('open', '');
+      else row.removeAttribute('open');
+      var summary = row.firstElementChild;
+      summary.setAttribute('aria-expanded', String(on));
+      var fold = summary.nextElementSibling;
+      fold.classList.toggle('is-open', on);
+      fold.inert = !on;
+    }
+
+    function isOpen(row) { return row.hasAttribute('open'); }
+
+    function faces(people, mark) {
+      var box = el('span', 'ac-who' + (people.length > 1 ? ' ac-who--two' : ''), people);
+      box.appendChild(mark);
+      return box;
+    }
+
+    function markOf(what) {
+      var mark = el('i', 'ac-mark hx-act hx-act--' + what.kind + ' ac-mark--' + (MARK_COLOURS[what.kind] || 'plain'), icon(what.icon));
+      mark.setAttribute('aria-hidden', 'true');
+      return mark;
+    }
+
+    function summaryOf(who, msg, items, time) {
+      return [who, msg, posterOf(items), time, icon('i-chevron-down', 'ac-chev')].filter(Boolean);
+    }
+
+    function timeOf(item) {
+      var at = momentOf(item);
+      var time = el(at ? 'time' : 'span', 'ac-time', at ? clock(at) : String(item.created_at).slice(0, 16));
+      if (at) {
+        time.setAttribute('datetime', at.toISOString());
+        var field = timeField(item);
+        time.setAttribute('title', fullTime(at) + ' (' + field.value + ')');
       }
-      row.appendChild(el('div', 'hist-body', [fields, acts]));
+      return time;
+    }
+
+    function rowOf(item) {
+      var what = deedOf(item);
+      var who = whoOf(item);
+      var row = opening('hist', [fieldsOf(item), actions([item])]);
+      row.setAttribute('data-event', item.id);
+      var msg = el('span', 'gl-row__t', lineOf(item, what));
+      if (what.sub) {
+        var sub = marked('small', what.sub);
+        sub.className = 'hx-l2';
+        msg.appendChild(sub);
+      }
+      var mine = face(item.who.kind === 'system' ? '' : who.name || '?', item.avatar, who.unsigned, 224);
+      row.firstElementChild.append.apply(row.firstElementChild, summaryOf(faces([mine], markOf(what)), msg, [item], timeOf(item)));
       return row;
     }
+
+    /* --- events told on one row --- */
 
     /* --- events told on one row --- */
 
@@ -667,7 +867,7 @@
           var named = items.filter(function (i) { return i.episodes[n].title; })[0];
           return named ? named.episodes[n].label : e.label;
         });
-        var facts = top.media_type === 'movie' ? ['Movie', String(top.year || '')] : [labels.join(', ')];
+        var facts = top.media_type === 'movie' ? ['Film', String(top.year || '')] : [labels.join(', ')];
         if (eps > 1) facts = [];
         if (done && eps < 2) facts.push(top.runtime_text);
         if (!done) items.forEach(function (i, n) { facts.push(names[n] + ' ' + (i.finished ? 'finished' : i.summary || 'started')); });
@@ -727,35 +927,26 @@
     function lotSummary(items) {
       var top = items[0];
       var what = deedOf(top);
-      var said = lotWords(items);
-      var faces = top.action === 'play';
-      var line = said.line || el('span', 'hx-l1');
-      (said.bits || []).forEach(function (b, i) {
+      var words = lotWords(items);
+      var line = words.line || el('span', 'hx-l1');
+      (words.bits || []).forEach(function (b, i) {
         if (i) line.appendChild(document.createTextNode(' '));
         line.appendChild(marked(b[0], b[1]));
       });
-      var msg = el('span', 'hist-msg', line);
-      if (said.sub) {
-        var sub = marked('span', said.sub);
-        sub.className = 'hx-l2' + (what.kind === 'bad' ? ' is-bad' : '');
+      var msg = el('span', 'gl-row__t', line);
+      if (words.sub) {
+        var sub = marked('small', words.sub);
+        sub.className = 'hx-l2';
         msg.appendChild(sub);
       }
-      var who = el('span', 'hx-who' + (faces ? ' hx-who--two' : ''));
-      items.slice(0, faces ? 2 : 1).forEach(function (i) {
+      var two = items.slice(0, top.action === 'play' ? 2 : 1).map(function (i) {
         var w = whoOf(i);
         /* A failed sign-in is nobody's doing, but the account it was for has a face. */
         var tried = SIGN_FAILED.test(i.action) && people[triedName(i)];
-        who.appendChild(face(tried ? tried.username : i.who.kind === 'system' ? '' : w.name || '?',
-          tried ? tried.avatar : i.avatar, !tried && w.unsigned, 224));
+        return face(tried ? tried.username : i.who.kind === 'system' ? '' : w.name || '?',
+          tried ? tried.avatar : i.avatar, !tried && w.unsigned, 224);
       });
-      who.appendChild(el('span', 'hx-act hx-act--' + what.kind, icon(what.icon)));
-      var at = momentOf(top);
-      var time = el('time', 'hist-date', at ? clock(at) : '');
-      if (at) {
-        time.setAttribute('datetime', at.toISOString());
-        time.setAttribute('title', fullTime(at));
-      }
-      return [who, msg, el('span', 'hx-when', [time, el('span', 'hx-n', items.length + ' events')]), el('span', 'hist-chev', icon('i-chevron-down'))];
+      return summaryOf(faces(two, markOf(what)), msg, items, timeOf(top));
     }
 
     /* Puts *nodes* in *parent* in this order, moving no node that is in its place. */
@@ -781,19 +972,27 @@
           return lot[0].row;
         }
         var held = lot.map(function (r) { return r.lot; }).filter(function (l) { return l && claimed.indexOf(l) < 0; })[0];
-        var node = held || el('details', 'hist hist--lot' + (lot[0].item.action === 'play' ? ' is-people' : ''),
-          [el('summary', 'hist-sum'), el('div', 'hist-body')]);
+        var node = held;
+        if (!node) {
+          node = opening('hist hist--lot', [el('div', 'ac-steps'), el('div', 'ac-acts')]);
+          node.steps = node.querySelector('.ac-steps');
+        }
         claimed.push(node);
         var ids = lot.map(function (r) { return r.item.id; }).join();
         if (node.getAttribute('data-lot') !== ids) {
           var summary = node.firstElementChild;
           empty(summary);
-          summary.append.apply(summary, lotSummary(lot.map(function (r) { return r.item; })));
+          var items = lot.map(function (r) { return r.item; });
+          summary.append.apply(summary, lotSummary(items));
+          var old = node.querySelector('.ac-steps').nextElementSibling;
+          var acts = actions(items);
+          old.parentNode.insertBefore(acts, old);
+          old.remove();
           node.setAttribute('data-lot', ids);
         }
         /* One opened or held by the keyboard does not go out of sight inside a new row. */
-        if (lot.some(function (r) { return (!held && r.row.hasAttribute('open')) || (focused && r.row.contains(focused)); })) node.setAttribute('open', '');
-        order(node.lastElementChild, lot.map(function (r) { r.lot = node; return r.row; }));
+        if (lot.some(function (r) { return (!held && isOpen(r.row)) || (focused && r.row.contains(focused)); })) setOpen(node, true);
+        order(node.steps, lot.map(function (r) { r.lot = node; return r.row; }));
         return node;
       });
       order(card, nodes);
@@ -804,18 +1003,15 @@
     /* --- the list --- */
 
     function dayName(at) {
-      if (!at) return ['Day not known', ''];
-      var now = new Date();
-      var gap = Math.round((dayStart(now) - dayStart(at)) / DAY_MS);
+      if (!at) return 'Day not known';
       var words = { weekday: 'long', day: 'numeric', month: 'long' };
-      if (at.getFullYear() !== now.getFullYear()) words.year = 'numeric';
-      var text = at.toLocaleDateString('en-GB', words).replace(',', '').replace(/(\d) (?=[A-Za-z])/, '$1\u00a0');
-      return gap === 0 ? ['Today', text] : gap === 1 ? ['Yesterday', text] : [text, ''];
+      if (at.getFullYear() !== new Date().getFullYear()) words.year = 'numeric';
+      return at.toLocaleDateString('en-GB', words).replace(',', '').replace(/(\d) (?=[A-Za-z])/, '$1\u00a0');
     }
 
     /* Lists those of the items that are not listed yet. Answers how many, and the row that tells the
        first of them. */
-    function put(items) {
+    function put(items, fresh) {
       var added = [];
       var days = [];
       items.forEach(function (item) {
@@ -825,33 +1021,33 @@
         lastRow = item;
         var at = momentOf(item);
         var name = dayName(at);
-        var day = MM.dom.findByAttr(list, 'data-day', name.join('|'));
+        var day = MM.dom.findByAttr(list, 'data-day', name);
         if (!day) {
-          var h = el('h2', 'hx-day__h', name[0]);
-          if (name[1]) h.appendChild(el('small', '', name[1]));
-          day = el('section', 'hx-day hx-in', [el('div', 'hx-day__top', h), el('div', 'card card--bordered card--hist hx-card')]);
-          day.setAttribute('data-day', name.join('|'));
+          day = el('section', 'hx-day ac-day hx-in', [el('h3', 'gl-title hx-day__top', name), el('div', 'gl-group hx-card')]);
+          day.setAttribute('data-day', name);
           day.recs = [];
           list.appendChild(day);
         }
         if (days.every(function (d) { return d.day !== day; })) days.push({ day: day, had: day.recs.length });
-        var rec = { item: item, row: rowOf(item), at: at ? +at : 0, n: day.recs.length, lot: null };
+        var rec = { item: item, row: rowOf(item), at: at ? +at : 0, n: day.recs.length, lot: null, fresh: !!fresh && !known[id] };
+        known[id] = true;
         day.recs.push(rec);
         added.push(rec);
       });
       days.forEach(function (d) {
         arrange(d.day);
-        if (!d.had) return;
         d.day.recs.slice(d.had).forEach(function (rec) {
           var alone = rec.lot && d.day.recs.every(function (r) { return r.lot !== rec.lot || r.n >= d.had; });
-          (alone ? rec.lot : rec.row).classList.add('hx-in');
+          var node = alone ? rec.lot : rec.row;
+          if (rec.fresh) node.classList.add('is-fresh');
+          else if (d.had) node.classList.add('hx-in');
         });
       });
       return { count: added.length, first: added.length ? added[0].lot || added[0].row : null };
     }
 
     function skelRows(n) {
-      var card = el('div', 'card card--bordered hx-card');
+      var card = el('div', 'gl-group hx-card');
       card.setAttribute('aria-hidden', 'true');
       for (var i = 0; i < n; i++) {
         var lines = el('div', '', [el('i', 'skel'), el('i', 'skel')]);
@@ -867,61 +1063,40 @@
     function foot() {
       empty(more);
       if (cursor) {
-        more.appendChild(skelRows(3));
-        more.appendChild(button('btn btn--secondary btn--sm hx-more__btn', 'Show earlier events', { 'data-hist-more': '' }));
+        more.appendChild(skelRows(2));
+        more.appendChild(button('gl-btn', 'Show earlier events', { 'data-hist-more': '' }));
         return;
       }
-      if (!lastRow) return;
+      if (!lastRow || filtered()) return;
       var at = momentOf(lastRow);
-      more.appendChild(el('p', 'hx-end', filtered() || !at ? 'That is every match.' : dayName(at)[0] === 'Today' ? 'That is everything.' : 'That is everything, back to ' +
-        MM.dom.day(at) + '.'));
+      var today = at && dayStart(at).getTime() === dayStart(new Date()).getTime();
+      more.appendChild(el('p', 'ac-end', !at || today ? 'That is everything.' : 'That is everything, back to ' +
+        at.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: at.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' }) + '.'));
     }
 
     function countText() {
       if (!total) return '';
-      var n = total.toLocaleString('en-GB');
-      var of = filtered() && everything !== null && everything >= total;
-      if (of) n += ' of ' + everything.toLocaleString('en-GB');
-      n += ' event' + ((of ? everything : total) === 1 ? '' : 's');
-      // It stands on the first day's line, where it would pass for that day's.
-      return filtered() ? n : n + ' in all';
-    }
-
-    function box(iconEl, title, text, label, attr) {
-      var kids = [el('div', 'empty-ico', iconEl), el('h3', '', title), el('p', '', text)];
-      if (label) {
-        var attrs = {};
-        attrs[attr] = '';
-        kids.push(button('btn btn--secondary', label, attrs));
-      }
-      return el('div', 'empty hx-in', kids);
-    }
-
-    function words() {
-      var w = [];
-      if (F.q) w.push('“' + F.q + '”');
-      if (F.user) w.push(nameOf(person(F.user)));
-      if (F.action) w.push(actionLabel(F.action).toLowerCase());
-      if (F.title) w.push('“' + F.title + '”');
-      if (F.since || F.until) w.push(momentsLabel(F.since, F.until));
-      if (F.date) w.push(DATES[F.date] ? DATES[F.date].toLowerCase() : dateLabel(F.date));
-      return w.join(', ');
+      return total.toLocaleString('en-GB') + ' event' + (total === 1 ? '' : 's');
     }
 
     /* The search, the filters and the count go when there is nothing to search. */
-    function showTools(on) {
-      tools.hidden = !on;
-      sum.hidden = !on;
-    }
+    function showTools(on) { tools.hidden = !on; }
 
-    /* The count stands on the first day's line, and waits among the filters while there is none. */
+    /* The count stands on the first day's line, and nowhere while there is none. */
     function placeSum() {
       var top = q('.hx-day__top', list);
-      if (sum.parentNode !== (top || filtersBox)) (top || filtersBox).appendChild(sum);
+      if (top) {
+        if (sum.parentNode !== top) top.appendChild(sum);
+        sum.hidden = false;
+      } else {
+        sum.hidden = true;
+        list.parentNode.insertBefore(sum, list);
+      }
     }
 
     function emptyList() {
-      filtersBox.appendChild(sum);
+      sum.hidden = true;
+      list.parentNode.insertBefore(sum, list);
       empty(list);
       seen = {};
       lastRow = null;
@@ -932,60 +1107,83 @@
       var link = q('.hx-newest', root);
       if (link) link.remove();
       if (!(page > 1)) return;
-      sum.appendChild(button('hx-newest', 'Show the newest', { 'data-hist-newest': '' }));
+      sum.appendChild(button('gl-link hx-newest', 'Show the newest', { 'data-hist-newest': '' }));
     }
 
     function signOf(items) {
       return items.map(function (i) { return i.id + ' ' + i.created_at + ' ' + i.summary; }).join('|');
     }
 
-    /* The newest again, in silence: a reader further down, or in a row, is left where they are. */
-    function freshen() {
+    function openIds() {
+      return MM.dom.qa('.hist[open]', list).map(function (r) { return r.getAttribute('data-event') || r.getAttribute('data-lot'); });
+    }
+
+    /* The newest again, in silence: a reader further down, or in a row, is left where they are.
+       *again* asks for them even then, and keeps what is open. */
+    function freshen(again) {
       function read() {
         /* What is open inside a folded shared row is out of sight, and holds nothing. */
         var open = MM.dom.qa('.hist[open]', list).some(function (r) { return r.parentNode.classList.contains('hx-card'); });
         return scrollEl.scrollTop > 100 || open || list.contains(document.activeElement);
       }
-      if (asking || opened || pageAt || !scrollEl || read()) return;
+      if (asking || (!again && (opened || pageAt || read())) || !scrollEl) return;
       var me = ask();
-      MM.api.get(query(), { signal: me.signal }).then(function (res) {
+      var extra = pageAt ? { page: pageAt } : opened ? { event: opened } : {};
+      MM.api.get(query(extra), { signal: me.signal }).then(function (res) {
         if (me.n !== asked) return;
         asking = null;
-        if (signOf(res.items) !== listed && !read()) show({ items: res.items, cursor: res.next_cursor, total: res.total, page: res.page });
-        else near();
+        if (signOf(res.items) !== listed && (again || !read())) {
+          var open = openIds();
+          show({ items: res.items, cursor: res.next_cursor, total: res.total, page: res.page }, true);
+          MM.dom.qa('.hist', list).forEach(function (r) {
+            if (open.indexOf(r.getAttribute('data-event') || r.getAttribute('data-lot')) >= 0) setOpen(r, true);
+          });
+        } else near();
       }, function () { if (me.n === asked) asking = null; });
     }
 
-    function show(page) {
+    function findSomething() {
+      MM.you.close().then(function (yes) {
+        var field = yes && document.querySelector('.watch-search input');
+        if (field) window.setTimeout(function () { field.focus(); }, 300);
+      });
+    }
+
+    function nothing(title, words, label, attr, main) {
+      var attrs = {};
+      attrs[attr] = '';
+      var kids = [el('h3', '', title)];
+      if (words) kids.push(el('p', '', words));
+      kids.push(button('gl-btn' + (main ? ' gl-btn--main' : ''), label, attrs));
+      return el('div', (words ? 'st-none' : 'ac-none') + ' hx-in', kids);
+    }
+
+    function show(page, fresh) {
       emptyList();
       listed = signOf(page.items);
       cursor = page.cursor;
       total = page.total || 0;
-      if (!filtered()) everything = total;
       list.classList.remove('is-old');
       list.removeAttribute('aria-busy');
-      sum.classList.remove('is-waiting');
-      var none = !put(page.items).count;
+      var none = !put(page.items, fresh).count;
       showTools(filtered() || !none);
       clearAllBtn.hidden = none || !filtered();
       MM.dom.setText(count, countText());
       foot();
       if (none && filtered()) {
-        list.appendChild(box(icon('i-magnifying-glass'), 'Nothing matches', 'No event fits ' + words() + '.', 'Clear search and filters', 'data-hist-clear'));
+        list.appendChild(nothing('Nothing matches', '', 'Clear search and filters', 'data-hist-clear'));
         said.textContent = 'Nothing matches';
       } else if (none) {
-        list.appendChild(box(icon('i-clock-rotate-left'), 'No activity yet', data.admin
-          ? 'What people play, download and keep, and what mediaman does by itself, will show here.'
-          : 'What you play, download and keep will show here.'));
+        list.appendChild(nothing('Nothing yet', 'What you watch and ask for shows here.', 'Find something to watch', 'data-hist-find', true));
       } else {
         said.textContent = '';
       }
       var row = opened && MM.dom.findByAttr(list, 'data-event', opened);
       if (row) {
         var lot = row.parentNode.closest('.hist--lot');
-        if (lot) lot.setAttribute('open', '');
-        row.setAttribute('open', '');
-        if (row.scrollIntoView) row.scrollIntoView({ block: 'center', behavior: 'auto' });
+        if (lot) setOpen(lot, true);
+        setOpen(row, true);
+        if (!fresh && row.scrollIntoView) row.scrollIntoView({ block: 'center', behavior: 'auto' });
       } else if (opened) {
         opened = null;
         go('replace');
@@ -1006,9 +1204,7 @@
       empty(more);
       list.classList.remove('is-old');
       list.setAttribute('aria-busy', 'true');
-      sum.classList.add('is-waiting');
-      var bar = el('i', 'skel');
-      list.appendChild(el('section', 'hx-day', [el('div', 'hx-day__top', el('div', 'hx-day__h', bar)), skelRows(8)]));
+      list.appendChild(el('section', 'hx-day ac-day', [el('h3', 'gl-title hx-day__top', el('i', 'skel')), skelRows(8)]));
     }
 
     function failed() {
@@ -1018,10 +1214,12 @@
       cursor = null;
       list.classList.remove('is-old');
       list.removeAttribute('aria-busy');
-      sum.classList.add('is-waiting');
-      var node = box(icon('i-triangle-exclamation'), 'Activity did not load', 'Couldn’t reach mediaman. Nothing is lost.', 'Try again', 'data-hist-retry');
-      node.setAttribute('role', 'alert');
-      list.appendChild(node);
+      var note = MM.parts.note({
+        title: 'Activity did not load', text: 'Couldn’t reach mediaman. Nothing is lost.',
+        action: { label: 'Try again', onPress: function () { retry(); } }
+      });
+      note.setAttribute('role', 'alert');
+      list.appendChild(note);
     }
 
     function ask() {
@@ -1048,7 +1246,6 @@
         if (me.n !== asked) return;
         asking = null;
         show({ items: res.items, cursor: res.next_cursor, total: res.total, page: res.page });
-        tellEverything();
       }, function () {
         window.clearTimeout(slow);
         if (me.n !== asked) return;
@@ -1064,15 +1261,6 @@
         var next = q('.hist-sum', list) || q('button', list);
         if (document.activeElement === list && next) next.focus({ preventScroll: true });
       });
-    }
-
-    /* How many there are in all, for "12 of 340": asked once, and never waited for. */
-    function tellEverything() {
-      if (everything !== null || !filtered() || !total) return;
-      MM.api.get('/api/history?per_page=1').then(function (res) {
-        if (everything === null) everything = res.total;
-        MM.dom.setText(count, countText());
-      }, function () {});
     }
 
     function loadMore(byHand) {
@@ -1100,7 +1288,7 @@
         var held = more.contains(document.activeElement);
         empty(more);
         var fail = el('div', 'hx-fail', [el('span', '', 'The earlier events did not load.'),
-          button('btn btn--secondary btn--sm', 'Try again', { 'data-hist-more': '' })]);
+          button('gl-btn', 'Try again', { 'data-hist-more': '' })]);
         fail.setAttribute('role', 'alert');
         more.appendChild(fail);
         if (held) q('button', fail).focus({ preventScroll: true });
@@ -1115,75 +1303,13 @@
       if (cursor && more.getBoundingClientRect().top < bottom + 300) loadMore(false);
     }
 
-    // What the keyboard brings into view clears the tools, however many lines their pills take;
-    // the days' heads stick under them, and on a phone the pills and chips tuck up by --hx-fold.
-    if (window.ResizeObserver) {
-      var view = root.closest('.you-view');
-      var formLine = q('.hx-line', root);
-      if (view) {
-        new window.ResizeObserver(function () {
-          tuckBy = Math.max(0, filtersBox.offsetTop + filtersBox.offsetHeight - formLine.offsetTop - formLine.offsetHeight);
-          view.style.setProperty('--hx-tools', tools.offsetHeight + 'px');
-          view.style.setProperty('--hx-fold', tuckBy + 'px');
-        }).observe(tools);
-      }
-    }
-
-    function tuck(on) { tools.classList.toggle('is-tucked', on); }
-
-    /* On a phone, going down tucks the pills and chips under the search and going up brings them
-       back. Only once the list has passed under where they stood, so tucking leaves no gap. */
-    function tuckFor(top) {
-      var deep = tuckBy > 0 && top >= tuckBy && window.innerWidth < 700;
-      var way = top - lastTop;
-      travel = way * travel > 0 ? travel + way : way;
-      lastTop = top;
-      if (!deep) tuck(false);
-      else if (travel > 8 && !menuOf && !filtersBox.contains(document.activeElement)) tuck(true);
-      else if (travel < -32) tuck(false);
-    }
-
-    /* The day whose head is stuck under the tools draws the hairline in their place; pushed up by
-       the next day's, it slides under them. */
-    function markDay() {
-      dayCheck = false;
-      var heads = MM.dom.qa('.hx-day__top', list);
-      var stuck = null;
-      var line = 0;
-      if (scrollEl && heads.length) {
-        line = scrollEl.getBoundingClientRect().top + parseFloat(window.getComputedStyle(heads[0]).top) + 0.5;
-        for (var i = 0; i < heads.length && heads[i].getBoundingClientRect().top <= line; i++) stuck = heads[i];
-      }
-      heads.forEach(function (h) {
-        h.classList.toggle('is-stuck', h === stuck);
-        h.classList.toggle('is-pushed', h === stuck && h.getBoundingClientRect().top < line - 1);
-      });
-      tools.classList.toggle('has-day', !!stuck);
-    }
-
-    function onScroll() {
-      var top = scrollEl.scrollTop;
-      tools.classList.toggle('is-stuck', top > 0);
-      tuckFor(top);
-      if (!dayCheck) {
-        dayCheck = true;
-        window.requestAnimationFrame(markDay);
-      }
-      near();
-    }
-
-    /* The keyboard on a tucked pill or chip brings them back. */
-    tools.addEventListener('focusin', function (e) {
-      if (filtersBox.contains(e.target)) tuck(false);
-    });
-
     /* The pane's scroller may come only once it is shown. */
     function bindScroll() {
       var sc = scroller();
       if (!sc || sc === scrollEl) return;
-      if (scrollEl) scrollEl.removeEventListener('scroll', onScroll);
+      if (scrollEl) scrollEl.removeEventListener('scroll', near);
       scrollEl = sc;
-      sc.addEventListener('scroll', onScroll, { passive: true });
+      sc.addEventListener('scroll', near, { passive: true });
     }
 
     /* --- search and filters --- */
@@ -1201,25 +1327,24 @@
       return k === 'action' ? actionLabel(F[k]) : k === 'date' ? dateLabel(F[k]) : F[k];
     }
 
+    function showFind() {
+      clearFind.hidden = !input.value;
+      search.classList.toggle('has-q', !!input.value);
+    }
+
     function chips() {
       var had = document.activeElement && document.activeElement.getAttribute ? document.activeElement.getAttribute('data-menu') : null;
       empty(chipsBox);
       ['action', 'user', 'title', 'date'].forEach(function (k) {
         if (k === 'user' && !data.admin) return;
         var label = chipLabel(k);
-        var open = button('hx-chip__open', [], {
+        chipsBox.appendChild(button('ac-chip' + (label ? ' is-set' : ''), el('span', '', label || NAMES[k]), {
           'data-menu': k, 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-label': NAMES[k] + (label ? ': ' + label : '')
-        });
-        if (k === 'user' && F.user) open.appendChild(faceOf(person(F.user)));
-        open.appendChild(el('span', '', label || NAMES[k]));
-        open.appendChild(icon('i-chevron-down'));
-        var chip = el('span', 'hx-chip' + (label ? ' is-set' : ''), open);
-        if (label) chip.appendChild(button('hx-chip__clear', icon('i-xmark'), { 'data-clear': k, 'aria-label': 'Clear ' + NAMES[k].toLowerCase() }));
-        chipsBox.appendChild(chip);
+        }));
       });
       if (had) focusChip(had);
-      input.setAttribute('placeholder', window.innerWidth < 400 ? 'Search activity' : data.admin ? 'Search people, titles and events' : 'Search your activity');
-      search.classList.toggle('has-q', !!input.value);
+      input.setAttribute('placeholder', data.admin ? 'Search people, titles and events' : 'Search your activity');
+      showFind();
     }
 
     function focusChip(k) {
@@ -1227,11 +1352,10 @@
       if (b) b.focus({ preventScroll: true });
     }
 
-    /* The list's top, under the tools, when the reader is further down. */
+    /* The list's top, when the reader is further down. */
     function toTop() {
       var sc = scroller();
-      var away = list.getBoundingClientRect().top - tools.getBoundingClientRect().bottom;
-      if (sc && away < 0) sc.scrollTo({ top: sc.scrollTop + away });
+      if (sc && sc.scrollTop > 0) sc.scrollTo({ top: 0 });
     }
 
     /* A change of what is asked for: the address's next step, unless it goes on from the one there is. */
@@ -1278,29 +1402,31 @@
     /* The filter's menu is a sheet, as the styles have it. */
     function phone() { return window.innerWidth < 700 || window.innerHeight < 520; }
 
-    function option(k, value, kids) {
-      var o = button('hx-opt', kids, { role: 'menuitemradio', 'aria-checked': String(F[k] === value), 'data-k': k, 'data-v': value });
-      o.appendChild(icon('i-check', 'tick'));
-      return o;
-    }
+    function eventsOf(n) { return n.toLocaleString('en-GB') + (n === 1 ? ' event' : ' events'); }
 
     function countOf(n) {
       var small = el('small');
-      if (n != null) small.textContent = n.toLocaleString('en-GB');
+      if (n != null) small.textContent = eventsOf(n);
       return small;
     }
 
+    function option(k, value, label, small) {
+      var words = el('span', 'n', [el('span', 'hx-opt__name', label), small]);
+      var o = button('hx-opt', [icon('i-check', 'tick'), words], { role: 'menuitemradio', 'aria-checked': String(F[k] === value), 'data-k': k, 'data-v': value });
+      return o;
+    }
+
     function userOptions() {
-      return data.people.map(function (p) {
+      return [option('user', '', 'Everybody')].concat(data.people.map(function (p) {
         var you = p.kind === 'account' && p.username === data.me ? ' (you)' : '';
-        return option('user', p.value, [faceOf(p), el('span', 'n', nameOf(p) + you), countOf()]);
-      });
+        return option('user', p.value, nameOf(p) + you, countOf());
+      }));
     }
 
     function actionOptions() {
-      return data.actions.map(function (a) {
-        return option('action', a[0], [el('span', 'k', icon(FILTER_ICONS[a[0]] || 'i-gear')), el('span', 'n', a[1]), countOf()]);
-      });
+      return [option('action', '', 'All types')].concat(data.actions.map(function (a) {
+        return option('action', a[0], a[1], countOf());
+      }));
     }
 
     /* A menu's choices with their counts, unless another menu was opened since. */
@@ -1320,7 +1446,7 @@
           var row = MM.dom.findByAttr(scroll, 'data-v', o.value);
           if (!row) return;
           var small = row.querySelector('small');
-          small.textContent = o.count.toLocaleString('en-GB');
+          small.textContent = eventsOf(o.count);
           small.classList.add('hx-in');
         });
       });
@@ -1330,7 +1456,7 @@
        has had, then of all. */
     function titleMenu(scroll, field) {
       var none = el('p', 'hx-none');
-      var known = titlesOf && titlesOf.question === query() ? titlesOf.options : [];
+      var had = titlesOf && titlesOf.question === query() ? titlesOf.options : [];
       var wait = null;
       none.setAttribute('role', 'status');
 
@@ -1339,8 +1465,9 @@
         var at = active && scroll.contains(active) ? active.getAttribute('data-v') : null;
         var top = scroll.scrollTop;
         empty(scroll);
+        if (!field.value.trim()) scroll.appendChild(option('title', '', 'All titles'));
         options.forEach(function (o) {
-          scroll.appendChild(option('title', o.value, [el('span', 'n', o.label), countOf(o.count)]));
+          scroll.appendChild(option('title', o.value, o.label, countOf(o.count)));
         });
         scroll.appendChild(none);
         none.hidden = true;
@@ -1357,14 +1484,14 @@
 
       function keep(options) {
         options.forEach(function (o) {
-          if (!known.some(function (k) { return k.value === o.value; })) known = known.concat(o);
+          if (!had.some(function (k) { return k.value === o.value; })) had = had.concat(o);
         });
       }
 
       function failed(byHand) {
         MM.dom.qa('.hx-opt-skel', scroll).forEach(function (s) { s.remove(); });
         say('The titles did not load.');
-        var again = button('btn btn--secondary btn--sm', 'Try again', { 'data-titles-retry': '' });
+        var again = button('gl-btn', 'Try again', { 'data-titles-retry': '' });
         none.appendChild(again);
         if (byHand) again.focus({ preventScroll: true });
       }
@@ -1378,7 +1505,7 @@
             var held = byHand && none.contains(document.activeElement);
             if (!find) {
               titlesOf = { question: query(), options: res.options };
-              known = res.options;
+              had = res.options;
             }
             keep(res.options);
             show(res.options);
@@ -1390,8 +1517,8 @@
         menuAsked += 1;
         if (byHand) { ask(); return; }
         if (!find && titlesOf && titlesOf.question === query()) show(titlesOf.options);
-        else if (known.length) {
-          var held = known.filter(function (o) { return o.label.toLowerCase().indexOf(low) >= 0; });
+        else if (had.length) {
+          var held = had.filter(function (o) { return o.label.toLowerCase().indexOf(low) >= 0; });
           show(held);
           if (!held.length) scroll.appendChild(el('div', 'hx-opt-skel is-late', el('i', 'skel')));
         }
@@ -1440,7 +1567,7 @@
       wrong.setAttribute('role', 'alert');
       wrong.hidden = true;
       form.appendChild(wrong);
-      var show = el('button', 'btn btn--primary', 'Show these days');
+      var show = el('button', 'gl-btn gl-btn--main', 'Show these days');
       form.appendChild(show);
       /* Nothing to show until a day is set. */
       function ready() { show.disabled = !(fields[0].value || fields[1].value); }
@@ -1456,7 +1583,8 @@
         choose('date', a + '..' + b);
       });
       menu.appendChild(form);
-      Object.keys(DATES).forEach(function (d) { scroll.appendChild(option('date', d, el('span', 'n', DATES[d]))); });
+      scroll.appendChild(option('date', '', 'All days'));
+      Object.keys(DATES).forEach(function (d) { scroll.appendChild(option('date', d, DATES[d])); });
     }
 
     function openMenu(k, btn) {
@@ -1485,15 +1613,13 @@
       if (k === 'action') actionOptions().forEach(function (o) { scroll.appendChild(o); });
       if (k === 'date') dateForm(scroll);
       if (k === 'user' || k === 'action') fillCounts(k, scroll);
-      if (find) {
-        titleMenu(scroll, find);
-      }
+      if (find) titleMenu(scroll, find);
       var r = btn.getBoundingClientRect();
       var left = Math.max(12, Math.min(r.left, document.documentElement.clientWidth - 312));
       /* The veil covers what the menu is placed in, which a pane drawn as glass makes its own. */
       var origin = veil.getBoundingClientRect();
       menu.style.left = left - origin.left + 'px';
-      menu.style.top = r.bottom + 6 - origin.top + 'px';
+      menu.style.top = r.bottom + 8 - origin.top + 'px';
       menu.style.maxHeight = phone() ? '' : Math.min(440, window.innerHeight - r.bottom - 20) + 'px';
       if (menu.style.setProperty) menu.style.setProperty('--ox', r.left - left + 30 + 'px');
       btn.setAttribute('aria-expanded', 'true');
@@ -1517,7 +1643,8 @@
     }
 
     function menuKeys(e) {
-      if (e.key === 'Escape') { e.preventDefault(); closeMenu(true); return; }
+      /* The panel would take Escape for a step back. */
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMenu(true); return; }
       if (e.key === 'Tab') {
         var stops = MM.dom.qa('button, input', menu).filter(function (n) {
           return n.getClientRects().length && window.getComputedStyle(n).visibility !== 'hidden';
@@ -1547,87 +1674,38 @@
 
     function syncEvent(row) {
       /* A shared row folded over the event the address opens takes its link away. */
-      var id = !row.open && opened && MM.dom.findByAttr(row, 'data-event', opened) ? opened : row.getAttribute('data-event');
+      var id = !isOpen(row) && opened && MM.dom.findByAttr(row, 'data-event', opened) ? opened : row.getAttribute('data-event');
       /* Only what is recorded has a number to link to; a sitting has not. */
       if (!/^\d+$/.test(id)) return;
-      if (row.open) opened = id;
+      if (isOpen(row)) opened = id;
       else if (opened === id) opened = null;
       else return;
       go('replace');
     }
 
-    /* Slide what follows the row, up to the page's end, along with its details. */
-    function slideBelow(row, body, closing) {
-      if (!body.animate || MM.dom.reducedMotion()) return [];
-      var style = window.getComputedStyle(body);
-      var timing = { duration: parseFloat(style.animationDuration) * 1000, easing: style.animationTimingFunction };
-      var height = body.offsetHeight;
-      var away = 'translateY(' + -height + 'px)';
-      var below = [];
-      for (var from = row; from && from !== root; from = from.parentNode) {
-        for (var n = from.nextElementSibling; n; n = n.nextElementSibling) below.push(n);
-      }
-      var moves = below.map(function (node) {
-        return node.animate({ transform: closing ? ['none', away] : [away, 'none'] },
-          Object.assign({ fill: closing ? 'forwards' : 'none', composite: 'add' }, timing));
-      });
-      var card = row.closest('.hx-card');
-      if (card && card.animate) {
-        var whole = 'inset(0 0 0 0 round 12px)';
-        var cut = 'inset(0 0 ' + height + 'px 0 round 12px)';
-        moves.push(card.animate({ clipPath: closing ? [whole, cut] : [cut, whole] },
-          Object.assign({ fill: closing ? 'forwards' : 'none' }, timing)));
-      }
-      return moves;
-    }
-
-    function fold(row) {
-      var body = row.querySelector('.hist-body');
-      var done = false;
-      var slides = [];
-      function finish() {
-        if (done) return;
-        done = true;
-        row.classList.remove('is-closing');
-        row.removeAttribute('open');
-        slides.forEach(function (a) { a.cancel(); });
-        syncEvent(row);
-        near();
-      }
-      if (MM.dom.reducedMotion()) return finish();
-      row.classList.add('is-closing');
-      slides = slideBelow(row, body, true);
-      body.addEventListener('animationend', finish, { once: true });
-      window.setTimeout(finish, CLOSE_FALLBACK_MS);
+    function toggle(row) {
+      setOpen(row, !isOpen(row));
+      syncEvent(row);
+      if (!isOpen(row)) near();
     }
 
     function onCopy(btn) {
-      var text = Array.prototype.map.call(btn.closest('.hist').querySelectorAll('.hist-field'), function (f) {
-        var dd = f.querySelector('dd');
-        var utc = dd.getAttribute('title');
-        return f.querySelector('dt').textContent + ': ' + dd.textContent + (utc ? ' (' + utc + ')' : '');
-      }).join('\n');
+      var row = btn.closest('.hist');
+      var records = row.classList.contains('hist--lot') ? MM.dom.qa('.ac-steps .hist', row) : [row];
+      var text = records.map(function (record) {
+        return Array.prototype.map.call(record.querySelectorAll('.hist-field'), function (f) {
+          var dd = f.querySelector('dd');
+          var utc = dd.getAttribute('title');
+          return f.querySelector('dt').textContent + ': ' + dd.textContent + (utc ? ' (' + utc + ')' : '');
+        }).join('\n');
+      }).join('\n\n');
       MM.dom.copyText(text).then(function () {
         btn.focus();
-        if (window.UIFeedback) window.UIFeedback.toast('Details copied.', { variant: 'success' });
+        MM.parts.say('Details copied.');
       }, function () {
         btn.focus();
-        if (window.UIFeedback) window.UIFeedback.error('Couldn’t copy. Select the text and copy it by hand.');
+        MM.parts.say('Couldn’t copy. Select the text and copy it by hand.', { error: true });
       });
-    }
-
-    function onSummary(e, row) {
-      if (row.open && !row.classList.contains('is-closing')) {
-        e.preventDefault();
-        fold(row);
-      } else if (row.classList.contains('is-closing')) {
-        e.preventDefault();
-      } else {
-        /* Open by the next frame, and not yet painted. */
-        window.requestAnimationFrame(function () {
-          if (row.open) slideBelow(row, row.querySelector('.hist-body'), false);
-        });
-      }
     }
 
     /* --- wiring --- */
@@ -1639,17 +1717,14 @@
         return n && root.contains(n) ? n : null;
       }
       var b;
-      if ((b = hit('.hist-sum'))) onSummary(e, b.parentNode);
+      if ((b = hit('.hist-sum'))) toggle(b.parentNode);
       else if ((b = hit('[data-hist-copy]'))) onCopy(b);
       else if ((b = hit('[data-menu]'))) openMenu(b.getAttribute('data-menu'), b);
-      else if ((b = hit('[data-clear]'))) {
-        var k = b.getAttribute('data-clear');
-        choose(k, '');
-      } else if ((b = hit('[data-title]'))) choose('title', b.getAttribute('data-title'));
+      else if ((b = hit('[data-title]'))) choose('title', b.getAttribute('data-title'));
       else if ((b = hit('[data-user]'))) choose('user', b.getAttribute('data-user'));
       else if (hit('[data-hist-newest]')) change(false);
       else if (hit('[data-hist-clear]')) clearAll();
-      else if (hit('[data-hist-retry]')) retry();
+      else if (hit('[data-hist-find]')) findSomething();
       else if (hit('[data-hist-more]')) {
         var failing = q('.hx-fail', more);
         if (failing) {
@@ -1657,35 +1732,28 @@
           q('[data-hist-more]', more).focus({ preventScroll: true });
         }
         loadMore(true);
-      } else if (hit('.hx-x')) {
+      } else if (hit('.ac-x')) {
         input.value = '';
         searchNow();
-        search.classList.remove('has-q');
+        showFind();
         input.focus({ preventScroll: true });
       }
     });
 
     menu.addEventListener('click', function (e) {
       var b = e.target.closest('.hx-opt');
-      if (b) {
-        var k = b.getAttribute('data-k');
-        var v = b.getAttribute('data-v');
-        choose(k, F[k] === v ? '' : v);
-      } else if (e.target.closest('[data-menu-close]')) closeMenu(true);
+      if (b) choose(b.getAttribute('data-k'), b.getAttribute('data-v'));
+      else if (e.target.closest('[data-menu-close]')) closeMenu(true);
     });
     menu.addEventListener('keydown', menuKeys);
     veil.addEventListener('click', function () { closeMenu(true); });
 
-    list.addEventListener('toggle', function (e) {
-      if (e.target.open) syncEvent(e.target);
-    }, true);
-
-    q('form.hx-line', root).addEventListener('submit', function (e) {
+    q('form.ac-search', root).addEventListener('submit', function (e) {
       e.preventDefault();
       searchNow();
     });
     input.addEventListener('input', function () {
-      search.classList.toggle('has-q', !!input.value);
+      showFind();
       window.clearTimeout(typed);
       typed = window.setTimeout(searchNow, TYPING_MS);
     });
@@ -1693,8 +1761,9 @@
     input.addEventListener('keydown', function (e) {
       if (e.key !== 'Escape' || !input.value) return;
       e.preventDefault();
+      e.stopPropagation();
       input.value = '';
-      search.classList.remove('has-q');
+      showFind();
       searchNow();
     });
 
@@ -1712,9 +1781,10 @@
       near();
     });
 
-    /* Back and Forward move the shell's address; the list follows it while it is shown. */
+    /* The shell's address moves with Back and with links; the list follows it while it is shown.
+       Answers whether it had moved. */
     function follow() {
-      if (here() === at) return;
+      if (here() === at) return false;
       at = here();
       window.clearTimeout(typed);
       typing = false;
@@ -1723,20 +1793,21 @@
       input.value = F.q;
       chips();
       load(false);
+      return true;
     }
-    window.addEventListener('popstate', function () { if (shown()) follow(); });
     document.addEventListener('mm:you-shown', function (e) {
-      if (!e.detail || e.detail.group !== 'history') return;
+      if (!e.detail || e.detail.group !== 'activity') return;
       bindScroll();
-      follow();
-      near();
-      freshen();
+      if (!follow()) {
+        near();
+        freshen(e.detail.again);
+      }
     });
     document.addEventListener('mm:you-hidden', function (e) {
-      if (!e.detail || e.detail.group !== 'history') return;
+      if (!e.detail || e.detail.group !== 'activity') return;
       window.clearTimeout(typed);
       input.value = F.q;
-      search.classList.toggle('has-q', !!F.q);
+      showFind();
       closeMenu(false);
     });
 
@@ -1750,13 +1821,10 @@
     bindScroll();
     if (unread) go('replace');
     if (F.date || unread || !same) load(true);
-    else {
-      show({ items: data.items, cursor: data.cursor, total: data.total, page: data.page });
-      tellEverything();
-    }
+    else show({ items: data.items, cursor: data.cursor, total: data.total, page: data.page });
   }
 
-  /* Once for each History pane, however often the script runs. */
+  /* Once for each Activity pane, however often the script runs. */
   function init() {
     var root = document.querySelector('[data-hist]:not([data-mounted])');
     var group = root && (root.closest('[data-you-group]') || document);

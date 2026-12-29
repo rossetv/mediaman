@@ -10,10 +10,8 @@ from tests.unit.web._css import rules, style, token
 
 FLOORED_SHEETS = [
     "_watch_detail.css",
-    "_history.css",
+    "_panel_kept.css",
     "_settings_pg_panels.css",
-    "_profile.css",
-    "_watch_space.css",
     "_player.css",
 ]
 
@@ -48,7 +46,6 @@ def test_every_chip_lays_the_floor_as_its_background_image(sheet: str) -> None:
         (".setg-pg .intg-card-hd .conn.warn", "_settings_pg_panels.css"),
         (".setg-pg .intg-card-hd .conn.err", "_settings_pg_panels.css"),
         (".setg-pg .intg-card .intg-why.is-warn", "_settings_pg_panels.css"),
-        (".yo-role__pill.is-admin", "_profile.css"),
         *(
             (f".setg-pg .gy-{brand}", "_settings_pg_panels.css")
             for brand in (
@@ -75,20 +72,17 @@ SHEET_ORDER = [
     "_base",
     "_forms",
     "_search_field",
-    "_history",
     "_modal",
     "_login",
     "_nav",
     "_buttons",
     "_tiles",
     "_download_page",
+    "_panel_kept",
     "_settings",
     "_settings_pg",
     "_settings_pg_panels",
     "_settings_ai",
-    "_profile",
-    "_profile_plex",
-    "_profile_picture",
     "_ui_feedback",
     "_watch",
     "_player",
@@ -112,7 +106,7 @@ SHEET_ORDER = [
     "_watch_next",
     "_you",
     "_watch_list",
-    "_watch_space",
+    "_watch_meter",
 ]
 
 # Each floored chip, and the other classes the templates and scripts put on the same element.
@@ -126,11 +120,6 @@ FLOORS = {
         "ttl-rating--meta",
     ],
     (".ttl .watch-ep__state", "_watch_detail.css"): ["watch-ep__state--active"],
-    (".hx-day__top.is-stuck", "_history.css"): ["is-pushed"],
-    (
-        ".hx-tools.is-stuck :is(.hx-search input, .hx-chip)",
-        "_history.css",
-    ): ["hx-chip", "is-set"],
     (".setg-pg .glyph", "_settings_pg_panels.css"): [
         f"gy-{brand}"
         for brand in (
@@ -148,9 +137,6 @@ FLOORS = {
     (".setg-pg .lib-pill.on", "_settings_pg_panels.css"): [],
     (".setg-pg .dt-head .dt-glyph", "_settings_pg_panels.css"): [],
     (".setg-pg .usr-row .you-pill", "_settings_pg_panels.css"): [],
-    (".yo-role__pill", "_profile.css"): ["is-admin"],
-    (".dev-here", "_profile.css"): [],
-    (".space-item .watch-keep::before", "_watch_space.css"): [],
     (".player-rate .rate__hl", "_player.css"): [],
     (".player-av-row.lp-fresh .player-av-tag", "_player.css"): ["lp-here", "lp-best"],
     (".lp-best", "_player.css"): ["player-av-tag", "lp-here"],
@@ -228,9 +214,3 @@ def test_no_rule_for_a_floored_chip_s_own_classes_wipes_the_floor(floored: str, 
         and (_specificity(selector), pos) > (weight, where)
     ]
     assert not wiping, wiping
-
-
-def test_a_filter_chip_button_answers_a_tap_over_the_chip_s_own_rim() -> None:
-    rim = style(".hx-chip > button::after", "_history.css", "(pointer: coarse)")
-    assert rim["position"] == "absolute"
-    assert rim["inset"] == "-1px 0"

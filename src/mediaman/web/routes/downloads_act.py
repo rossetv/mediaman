@@ -9,6 +9,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable
+from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
@@ -18,7 +19,7 @@ from mediaman.domain.auth.middleware import get_current_admin, get_current_user
 from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.downloads import titles
 from mediaman.domain.downloads.waiting import COPY_KEY
-from mediaman.domain.media_actions import jobs
+from mediaman.domain.media_actions import jobs, taken_back
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.middleware.rate_limit import refusal
@@ -56,6 +57,13 @@ class StopBody(BaseModel):
     seasons: list[int] = Field(default_factory=list, max_length=100)
     #: The episodes the page showed as arriving, as (season, number), to say which came in.
     episodes: list[tuple[int, int]] = Field(default_factory=list, max_length=5000)
+
+
+def _note_stopped(username: str, row: titles.Row, answer: dict[str, Any]) -> None:
+    """Keep what a press stopped, for its Undo."""
+    if row.media is not None:
+        parts = taken_back.parts_of(answer["again"])
+        taken_back.note(username, row.media.kind, row.media.tmdb_id, parts)
 
 
 def _press(
@@ -127,6 +135,7 @@ def downloads_stop(
             said.update(jobs.stop_copy(conn, row, admin))
         else:
             said.update(jobs.cancel_row(conn, row, frozenset(body.seasons), body.episodes, admin))
+        _note_stopped(admin, row, said)
 
     return _press(request, admin, key.removesuffix(COPY_KEY), stop, more=lambda: said, body=body)
 
@@ -161,6 +170,7 @@ def downloads_forget(
 
     def forget(conn: sqlite3.Connection, row: titles.Row) -> None:
         said.update(jobs.cancel_request(conn, row, username, body.episodes if body else ()))
+        _note_stopped(username, row, said)
 
     return _press(
         request,

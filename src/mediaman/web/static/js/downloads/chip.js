@@ -1,10 +1,10 @@
 /* The header's Downloads control, always there. At rest it is only an arrow; while something
  * comes, a ring that fills, the soonest one's word or time and how many; else "Ready", "On hold" or
- * "Offline". It tells of the very rows the Downloads panel (panel.js) lists, in the same words. A
- * press opens the panel, as every link to /?dl=1 does. It also says when one of this person's own
- * becomes ready.
+ * "Offline". It tells of the very rows Downloads lists, in the same words. A press opens Downloads in
+ * the pane over Watch (watch/you.js), as every link to /?you=downloads does; on a page without the pane it
+ * is a link there. It also says when one of this person's own becomes ready.
  *
- * Needs core/dom.js, downloading.js, ui-feedback.js, and say.js and panel.js beside it.
+ * Needs core/dom.js, downloading.js, ui-feedback.js and say.js.
  */
 (function () {
   'use strict';
@@ -14,10 +14,18 @@
   if (!chip || !button) return;
 
   var D = window.MM.downloads;
-  var panel = D.panel;
   var el = window.MM.dom.el;
-  var admin = chip.hasAttribute('data-admin');
   var pane = document.getElementById('you');
+
+  // Without the pane (an error, pairing or unavailable page) it is a link to Downloads.
+  if (!pane) {
+    var link = el('a', chip.className, null, { href: '/downloads', 'aria-label': 'Downloads' });
+    while (chip.firstChild) link.appendChild(chip.firstChild);
+    chip.replaceWith(link);
+    chip = link;
+  }
+
+  function onShow() { return !!(window.MM.you && window.MM.you.shown('downloads')); }
 
   // Only what this person asked for.
   function ownOf(state) {
@@ -28,7 +36,7 @@
 
   function open(from) {
     settle();
-    panel.open(chip, admin, from);
+    window.MM.you.go('downloads', { opener: from });
   }
 
   /* ── The chip ── */
@@ -110,7 +118,7 @@
 
   // Only an address of this site: what the answer says is opened as a link.
   function safeHref(href) {
-    return typeof href === 'string' && /^\/(?![\/\\])[^\t\n\r]*$/.test(href) ? href : '/?dl=1';
+    return typeof href === 'string' && /^\/(?![\/\\])[^\t\n\r]*$/.test(href) ? href : '/?you=downloads';
   }
 
   var DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -176,8 +184,8 @@
     var done = before ? own.filter(function (item) { return now[item.key] && before[item.key] === false; }) : [];
     before = now;
     var item = done[0];
-    // The panel says it itself while it is open.
-    if (item && panel.isOpen()) return;
+    // Downloads says it itself while it is on show.
+    if (item && onShow()) return;
     var feedback = window.UIFeedback;
     if (!item) return;
     clearTimeout(readyTimer);
@@ -194,54 +202,22 @@
 
   /* ── The ways in ── */
 
-  chip.addEventListener('click', function () {
-    if (panel.isOpen()) panel.close(true);
-    else open(chip);
-  });
+  if (pane) {
+    chip.addEventListener('click', function () { open(chip); });
 
-  // Every way to Downloads, <a href="/?dl=1" data-dl-open>, opens the panel over the page.
-  document.addEventListener('click', function (e) {
-    var link = e.target && e.target.closest ? e.target.closest('[data-dl-open]') : null;
-    if (!link || e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-    e.preventDefault();
-    panel.close(false);
-    // Opened under the Profile pane it would show nothing: the pane goes first, then the panel.
-    // Kept open over unsaved changes, it opens no panel when it shuts later.
-    if (pane && window.MM.you && pane.classList.contains('is-open')) {
-      var later = function () {
-        document.removeEventListener('mm:you-hidden', later);
-        open(link);
-      };
-      document.addEventListener('mm:you-hidden', later);
-      window.MM.you.close().then(function (goes) {
-        if (!goes) document.removeEventListener('mm:you-hidden', later);
-      });
-      return;
-    }
-    open(link);
-  });
-
-  // Back brings the page as it was left; the first showing may be one that opened it.
-  window.addEventListener('pageshow', function (e) { if (e.persisted) panel.close(false); });
+    // Every way to Downloads, <a href="/?dl=1" data-dl-open>, opens it over the page.
+    document.addEventListener('click', function (e) {
+      var link = e.target && e.target.closest ? e.target.closest('[data-dl-open]') : null;
+      if (!link || e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      open(link);
+    });
+  }
 
   if (window.MM.downloading) {
     window.MM.downloading.subscribe(function (state) {
       noticeReady(state);
       draw(state);
     });
-  }
-
-  // The old address of Downloads, /?dl=1, and its own, /downloads, open the panel, and leave the address as the page's own.
-  var onPath = window.location.pathname === '/downloads';
-  if (onPath || /[?&]dl=1(&|$)/.test(window.location.search || '')) {
-    // Profile, History and Settings open over Watch as its scripts run, after this one: the panel
-    // waits for them, so as to stand over them.
-    var sheet = pane && (/^\/(account|history|settings)$/.test(window.location.pathname) || /[?&]you=/.test(window.location.search || ''));
-    if (window.history && window.history.replaceState) {
-      var rest = (window.location.search || '').slice(1).split('&').filter(function (p) { return p && p !== 'dl=1'; }).join('&');
-      window.history.replaceState(window.history.state, '', (onPath ? '/' : window.location.pathname) + (rest ? '?' + rest : '') + (window.location.hash || ''));
-    }
-    if (sheet) document.addEventListener('DOMContentLoaded', function () { open(null); });
-    else open(null);
   }
 })();

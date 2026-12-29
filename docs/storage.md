@@ -1,4 +1,4 @@
-# Storage
+# Disk space
 
 Nothing is deleted on a calendar. Titles go only when a download needs the room.
 
@@ -14,18 +14,20 @@ Nothing is deleted on a calendar. Titles go only when a download needs the room.
 
    Name library folders, not a whole disk: one refused entry, such as `/media` or `/mnt`, stops all eviction.
 2. Give each library its folder, as mediaman sees it, in Settings → Libraries. [Plex sees another path?](install.md#folders)
-3. Switch on **Automatic eviction** in Settings → Cleanup.
+3. Switch on **Automatic eviction** in Settings → Disk space.
 
-| In Cleanup | Default |
+| In Disk space | Default |
 |---|---|
 | Automatic eviction | off |
 | Keep free on each disk | 20 GB |
 | Most per disk each day | 250 GB |
 | Only evict what can be downloaded again | on |
 
-![The storage panel: 1.17 TB available of 1.6 TB, split into what stays, what is reclaimable and what is free, for each library.](images/storage.webp)
+The last two defaults are under **More**. Type a new amount to keep free and mediaman shows which titles would go, before you press **Save**. Any other change that would evict titles names them and asks first.
 
-The panel opens from the meter at the top of the home page.
+![Disk space: the room available, what each kind of title takes, the titles next to go, each with Keep, and the room on each disk.](images/storage.webp)
+
+Disk space also opens from the meter at the top of the home page.
 
 ## Good to know
 

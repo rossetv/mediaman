@@ -137,6 +137,9 @@ def get_again(
     # Imported here, so that a start with downloads off loads no engine.
     from mediaman.domain.engine.live import lost
 
+    # Joining another's ask and wanting lost episodes are asks too, and pass no add_title.
+    if media_requests.may_ask(conn, user) is None:
+        return media_requests.asking_off()
     if (over := media_requests.check_limits(user, client_ip)) is not None:
         return over
     admin = get_user_role(conn, user) == "admin"

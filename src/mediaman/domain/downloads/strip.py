@@ -356,7 +356,7 @@ def _shown(item: StripItem, *, admin: bool) -> dict[str, Any]:
         "attention_hint": item.attention_hint if told else "",
         "space": item.space,
         "finished_at": item.finished_at,
-        "size_bytes": item.size_bytes,
+        "size_bytes": item.size_bytes if admin else None,
         "seasons": list(item.seasons),
     }
 
@@ -370,8 +370,8 @@ def payload(
     soon: int | None = None,
 ) -> dict[str, Any]:
     """What a page is told: the same for an admin and a viewer, but that a viewer, as anyone
-    not said to be an admin, is told of an outage only that downloads are not available, and of
-    one that needs attention not what is wrong with it. The titles
+    not said to be an admin, is told no size, of an outage only that downloads are not available,
+    and of one that needs attention not what is wrong with it. The titles
     of *keep*'s keys are told past the first MAX_ITEMS too. With *only*, of those keys
     alone, counted as if there were no others. *soon* is how many titles are coming soon, when
     not all of them."""

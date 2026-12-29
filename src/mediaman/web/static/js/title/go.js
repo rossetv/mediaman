@@ -13,7 +13,7 @@
   var T = window.MM.title = window.MM.title || {};
 
   var LOOKS = { play: 'watch-btn--play', get: 'btn--primary', off: 'btn--primary', way: 'watch-btn--grey' };
-  var DOWNLOADS = '/?dl=1';
+  var DOWNLOADS = '/?you=downloads';
 
   /* What came between the two: how many episodes, or the film, and whether that is all of it. */
   function arrived(was, now) {
@@ -208,7 +208,7 @@
     }
 
     function linkOf(link) {
-      var href = { downloads: DOWNLOADS, settings: '/settings#setg-downloading', mail: window.MMWatch.core.settingsUrl }[link.act];
+      var href = { downloads: DOWNLOADS, settings: '/?you=downloads', mail: window.MMWatch.core.settingsUrl }[link.act];
       if (href) {
         return el('a', 'ttl-link', link.text, { href: href, 'data-dl-open': link.act === 'downloads' ? '' : null });
       }

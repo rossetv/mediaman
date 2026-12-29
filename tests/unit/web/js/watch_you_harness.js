@@ -29,46 +29,32 @@ Node.prototype.animate = function (frames, opts) {
   return a;
 };
 
-// The motion tokens as the stylesheet declares them, read by the pane from the computed style.
-const TOKENS = {};
-fs.readFileSync(path.resolve(JS, '../css/_tokens.css'), 'utf8').replace(/(--ease-[\w-]+)\s*:\s*([^;]+);/g, (_m, k, v) => { TOKENS[k] = v.trim(); });
-
-// The panel's width as the stylesheet sets it: the screen's on a phone, else 1100 px held or wider (Settings),
-// 880 px wide (History), 440 px narrow; a view as wide as the panel it ends in, pinned to its right.
-function layout(doc, opts) {
-  const root = doc.getElementById('you');
-  const has = (c) => root.classList.contains(c);
-  const panelW = () => (opts.phone ? 402 : has('is-sizing') || has('is-wider') ? 1100 : has('is-wide') ? 880 : 440);
-  Object.defineProperty(doc.getElementById('panel'), 'offsetWidth', { get: panelW });
-  doc.getElementById('panel').getBoundingClientRect = () => ({ top: 12, left: 1428 - panelW(), width: panelW(), height: 876 });
-  Object.defineProperty(Node.prototype, 'offsetLeft', {
-    configurable: true,
-    get() {
-      if (!this.classList.contains('you-view')) return 0;
-      const inner = panelW() - 2;
-      return inner - (opts.phone ? inner : this.hasAttribute('data-wider') ? 1098 : this.hasAttribute('data-wide') ? 878 : 438);
-    },
-  });
-}
-
-const view = (name, title, kids, wide) => ['div', Object.assign({ class: 'you-view', 'data-view': name, 'data-title': title }, wide ? { ['data-' + wide]: '' } : {}), ...kids];
+const view = (name, title, kids) => ['div', { class: 'you-view', 'data-view': name, 'data-title': title }, ...kids];
+const pane = (name, scripts, views, styles = '') => ['div', { 'data-you-group': name, 'data-styles': styles, 'data-scripts': scripts }, ...views];
+const PASSWORD_CSS = '/static/css/password.css?v=1';
 const FRAGMENTS = {
-  '/account': ['div', { 'data-you-group': 'profile', 'data-styles': '/static/css/password.css?v=1', 'data-scripts': '/static/js/reauth.js?v=1 /static/js/account.js?v=1' },
+  '/pane/profile': pane('profile', '/static/js/reauth.js?v=1 /static/js/account.js?v=1', [
     view('profile', 'Profile', [['button', { id: 'to-email', 'data-you-go': 'profile/password' }], ['a', { id: 'to-history', href: '/history?action=plays&bogus=1' }], ['button', { id: 'last' }],
       ['div', { id: 'inner', class: 'scroller' }, ['p', { id: 'deep' }]]]),
-    view('profile/password', 'Password', [['input', { id: 'email' }], ['a', { id: 'out', href: '/downloads' }],
-      ['form', { id: 'loose', method: 'post' }], ['form', { id: 'logout', method: 'post', action: '/api/auth/logout' }], ['div', { class: 'yo-foot' }]]),
-    view('profile/notifications', 'Notification settings', [['input', { id: 'weekly' }]]),
+    view('profile/password', 'Password', [['input', { id: 'email' }], ['a', { id: 'out', href: '/help' }],
+      ['form', { id: 'loose', method: 'post' }], ['form', { id: 'logout', method: 'post', action: '/api/auth/logout' }], ['div', { class: 'pf-foot' }]]),
+    view('profile/notifications', 'Your emails', [['input', { id: 'weekly' }]]),
     view('profile/subtitles', 'Subtitles', [['button', { id: 'to-sublang', 'data-you-go': 'profile/subtitles/language' }]]),
-    view('profile/subtitles/language', 'Subtitle language', [['button', { id: 'lang' }]])],
-  '/history': ['div', { 'data-you-group': 'history', 'data-styles': '', 'data-scripts': '/static/js/reauth.js?v=1 /static/js/history.js?v=1' }, view('history', 'Activity', [], 'wide')],
-  '/settings': ['div', { 'data-you-group': 'settings', 'data-styles': '/static/css/password.css?v=1', 'data-scripts': '/static/js/settings.js?v=1' }, view('settings', 'Settings', [['button', { id: 'field' }],
-    ['section', { class: 'stx-sec', 'data-sec': 'ai', 'data-title': 'AI' }],
-    ['section', { class: 'stx-sec', 'data-sec': 'libraries', 'data-title': 'Libraries' }]], 'wider')],
+    view('profile/subtitles/language', 'Subtitle language', [['button', { id: 'lang' }]])], PASSWORD_CSS),
+  '/pane/activity': pane('activity', '/static/js/reauth.js?v=1 /static/js/history.js?v=1', [view('history', 'Activity', [])]),
+  '/pane/tiles': pane('tiles', '', [view('settings', 'Settings', [['a', { id: 'tile-connections', 'data-tile': 'connections', href: '/?you=settings/connections' }]])]),
+  '/pane/connections': pane('connections', '/static/js/panel/connections.js?v=1', [view('settings/connections', 'Connections', [['button', { id: 'field' }]])], PASSWORD_CSS),
+  '/pane/ai': pane('ai', '', [view('settings/ai', 'AI', [['div', { class: 'stx__body', id: 'ai-body' }]])]),
+  '/pane/libraries': pane('libraries', '', [view('settings/libraries', 'Libraries', []), view('settings/libraries/*', 'One library', [])]),
+  '/pane/disk': pane('disk', '', ['storage', 'storage/reclaimable', 'storage/evicted'].map((n) => view(n, { storage: 'Disk space', 'storage/reclaimable': 'Next to go', 'storage/evicted': 'Evicted' }[n], []))),
+  '/pane/downloads': pane('downloads', '', [view('downloads', 'Downloads', [['button', { id: 'to-order', 'data-you-go': 'downloads/order' }]]),
+    view('downloads/indexer-*', 'Indexer', []), view('downloads/indexer-new', 'Add an indexer', []), view('downloads/copies/*', 'Other copies', []), view('downloads/order', 'Who goes first', [])]),
+  '/pane/people': pane('people', '', [view('settings/users', 'People', []), view('settings/users/*', 'People', [])]),
 };
 
 function open(url, opts = {}) {
-  const tab = { entries: [{ url, state: null }], index: 0, calls: [] };
+  // opts.tab is the tab of a page loaded again: the same history, everything else new.
+  const tab = opts.tab || { entries: [{ url, state: null }], index: 0, calls: [] };
   const doc = makeDocument();
   doc.head = doc.documentElement.insertBefore(doc.createElement('head'), doc.body);
   doc.dispatchEvent = (e) => (doc.listeners[e.type] || []).slice().forEach((fn) => fn(e));
@@ -97,16 +83,13 @@ function open(url, opts = {}) {
       ['div', { class: 'you__wait', id: 'wait' }],
       ['div', { class: 'you__views', id: 'views' }]]]));
   const $ = (id) => doc.getElementById(id);
-  layout(doc, opts);
 
-  const widths = [];
   const media = (q) => ({
-    get matches() { return /reduce/.test(q) ? !!opts.calm : /min-width/.test(q) ? !!opts.wide : !!opts.phone; },
-    addEventListener: (t, fn) => { if (/min-width/.test(q)) widths.push(fn); else if (/max-width/.test(q)) phones.push(fn); },
+    get matches() { return /reduce/.test(q) ? !!opts.calm : !!opts.phone; },
+    addEventListener: (t, fn) => { if (/max-width/.test(q)) phones.push(fn); },
   });
   const phones = [];
-  // The window made wide or narrow, and what listens to its width told.
-  const resize = (wide) => { opts.wide = wide; widths.forEach((fn) => fn({ matches: wide })); };
+  // The window made a phone's or not, and what listens to its width told.
   const toPhone = (phone) => { opts.phone = phone; phones.forEach((fn) => fn({ matches: phone })); };
   const go = (by) => {
     const to = tab.index + by;
@@ -131,7 +114,7 @@ function open(url, opts = {}) {
     addEventListener: (t, fn) => { (winListeners[t] = winListeners[t] || []).push(fn); },
     removeEventListener: (t, fn) => { winListeners[t] = (winListeners[t] || []).filter((f) => f !== fn); },
     scrollTo() {}, scrollY: 0, innerHeight: 900, innerWidth: 1200,
-    getComputedStyle: (el) => ({ visibility: el.closest('[hidden]') ? 'hidden' : 'visible', transitionDuration: '0s', transitionDelay: '0s', getPropertyValue: (k) => TOKENS[k] || '' }),
+    getComputedStyle: (el) => ({ visibility: el.closest('[hidden]') ? 'hidden' : 'visible', transitionDuration: '0s', transitionDelay: '0s' }),
     matchMedia: media,
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
     Date: { now: () => clock.now },
@@ -151,7 +134,7 @@ function open(url, opts = {}) {
         tab.entries = tab.entries.slice(0, tab.index + 1).concat({ url: u, state: JSON.parse(JSON.stringify(state)) });
         tab.index++;
       },
-      replaceState(state, _t, u) { tab.entries[tab.index] = { url: u, state: JSON.parse(JSON.stringify(state)) }; },
+      replaceState(state, _t, u) { tab.entries[tab.index] = { url: u.replace(/^http:\/\/mm/, ''), state: JSON.parse(JSON.stringify(state)) }; },
       go(by) { tab.calls.push('go ' + by); setImmediate(() => go(by)); },
       back() { this.go(-1); },
     },
@@ -164,6 +147,19 @@ function open(url, opts = {}) {
     },
   };
   ctx.window = ctx;
+  // Where the browser has view transitions: what is named before and after each step, and its kind.
+  const moves = [];
+  if (opts.transitions) {
+    const named = () => [doc.body, ...doc.body.querySelectorAll('*')].filter((n) => n.style.viewTransitionName)
+      .map((n) => [n.style.viewTransitionName, n.getAttribute('data-tile') || n.getAttribute('class') || n.getAttribute('data-v')]);
+    doc.startViewTransition = (update) => {
+      const move = { kind: doc.documentElement.getAttribute('data-vt'), before: named() };
+      moves.push(move);
+      const drawn = update();
+      if (drawn) drawn.then(() => { move.after = named(); }); else move.after = named();
+      return { ready: Promise.resolve(), finished: Promise.resolve() };
+    };
+  }
   vm.createContext(ctx);
   require('./fake_reach')(ctx);
   // Each script added to the page loads a moment later; what was loaded by then is noted.
@@ -200,7 +196,8 @@ function open(url, opts = {}) {
   };
   const late = () => { for (let n = 0; n < 5; n++) timers.filter((t) => t.on).forEach((t) => { t.on = false; t.fn(); }); };
   const api = {
-    doc, tab, $, ctx, fetched, assets, loaded, preloads, toasts, told, assigned, timers, clock, winListeners, resize, toPhone, release, animations,
+    doc, tab, $, ctx, fetched, assets, loaded, preloads, toasts, told, assigned, timers, clock, winListeners, toPhone, release, animations, moves,
+    label: () => $('up-label').textContent,
     idle: async () => { idles.splice(0).forEach((fn) => fn({ didTimeout: false, timeRemaining: () => 50 })); await api.settle(); },
     you: ctx.MM.you,
     at: () => tab.entries[tab.index].url,
@@ -253,6 +250,37 @@ async function dirtyEmail(opts) {
 }
 
 const scenarios = {
+  // Opened by the profile button (which Safari does not focus), the downloads button and the disk
+  // meter: what each of the two buttons says while the pane is open, and once it is shut.
+  async whoSaysOpen() {
+    const p = open('/');
+    const nav = p.doc.querySelector('#nav');
+    nav.appendChild(build(p.doc, ['button', { class: 'dl-chip', id: 'chip', 'aria-expanded': 'false' }]));
+    nav.appendChild(build(p.doc, ['button', { class: 'space-meter', id: 'meter' }]));
+    const said = () => ['btn', 'chip'].map((id) => p.$(id).getAttribute('aria-expanded'));
+    const out = {};
+    for (const [place, opener] of [['profile'], ['downloads', 'chip'], ['disk', 'meter']]) {
+      p.you.go(place === 'disk' ? 'storage' : place, opener ? { opener: p.$(opener) } : {});
+      await p.settle();
+      const open = said();
+      p.you.close();
+      await p.settle();
+      out[place] = [open, said()];
+    }
+    return out;
+  },
+
+  // A filter in Activity is an entry of its own: the browser's Back from it tells the page again.
+  async filterThenBack() {
+    const p = open('/?you=history');
+    await p.settle();
+    p.ctx.MM.history.address.write({ q: 'dune' }, 'push');
+    await p.settle();
+    const told = p.told.length;
+    await p.step(-1);
+    return { told: p.told.slice(told), filter: p.ctx.MM.history.address.read().toString(), title: p.title() };
+  },
+
   // A link to the pane's address, as a reload or a shared link: Back closes it and stays on Watch.
   async deepLinkBack() {
     const p = open('/?you=profile');
@@ -366,52 +394,13 @@ const scenarios = {
     };
   },
 
-  // Libraries: the pages it replaced, and the views below it.
-  async filesPlaces() {
-    const at = (u) => open(u).at();
-    const out = {
-      old: ['/settings/profiles', '/?you=settings/media', '/?you=settings#setg-profiles', '/settings#setg-media',
-        '/settings/files/doubts', '/settings/files/turned', '/?you=settings/files/turned/library-2',
-        '/?you=settings/files/new', '/?you=settings/files/rules-3'].map(at),
-      kept: ['/?you=settings/files/library-2', '/?you=settings/files/paths',
-        '/?you=settings/files/not-taken/library-2'].map(at),
-      unknown: at('/?you=settings/files/nothing'),
-    };
-    for (const wide of [false, true]) {
-      const p = open('/?you=settings', { wide });
-      await p.settle();
-      // The views name themselves (settings/views.js).
-      p.ctx.MM.settings = { libraries: { title: (path) => 'View ' + path.split('/').pop() } };
-      const bar = () => [p.at(), p.title(), p.$('up-label').textContent];
-      const steps = [];
-      for (const to of ['settings/libraries', 'settings/libraries/library-2']) {
-        p.you.go(to);
-        await p.settle();
-        steps.push(bar());
-      }
-      await p.key('Escape');
-      steps.push(bar());
-      out[wide ? 'wide' : 'narrow'] = steps;
-    }
-    return out;
-  },
-
-  // Where each old address of Settings leads: as a page, as the pane's own address and as a hash.
-  async movedAddresses() {
-    const paths = ['general', 'integrations', 'integrations/docker', 'integrations/plex', 'integrations/tmdb',
-      'integrations/omdb', 'integrations/email', 'newsletter', 'integrations/ai', 'integrations/openai',
-      'integrations/anthropic', 'files', 'profiles', 'media', 'files/paths', 'files/choose', 'files/not-taken',
-      'files/library-2', 'files/doubts', 'files/turned', 'files/new', 'files/rules-3'];
-    const hashes = ['setg-general', 'setg-integrations', 'setg-files', 'setg-newsletter', 'intg-plex',
-      'intg-email', 'intg-ai', 'intg-openai', 'intg-docker'];
-    // A path with a number in it has no address of its own, only the query.
-    const urls = [].concat(...paths.map((x) => (/[0-9]/.test(x) ? [] : ['/settings/' + x]).concat('/?you=settings/' + x)),
-      hashes.map((h) => '/settings#' + h));
+  // Where each old address leads: as a page, as the pane's own address and as a hash.
+  async movedAddresses(urls) {
     const out = {};
     for (const u of urls) {
       const p = open(u);
       await p.settle();
-      out[u] = decodeURIComponent(p.at()).replace('/?you=', '/');
+      out[u] = decodeURIComponent(p.at());
     }
     return out;
   },
@@ -423,19 +412,6 @@ const scenarios = {
       const p = open(u);
       await p.settle();
       out[u] = [p.at(), p.tab.entries.length];
-    }
-    return out;
-  },
-
-  // Where the addresses of the sections Downloading replaced, and of its own views, lead.
-  async downloadingAddresses() {
-    const out = {};
-    for (const u of ['/settings/indexers', '/settings/clients', '/?you=settings/engine', '/settings#setg-clients',
-      '/settings/downloading/indexer-new', '/?you=settings/downloading/indexer-3', '/?you=settings/downloading/nothing',
-      '/settings/overview/plex', '/?you=settings/overview/email']) {
-      const p = open(u);
-      await p.settle();
-      out[u] = decodeURIComponent(p.at());
     }
     return out;
   },
@@ -464,23 +440,25 @@ const scenarios = {
   },
 
   async didNotLoad() {
-    const p = open('/', { server: (page) => (page === '/history' ? { status: 500 } : null) });
+    const p = open('/', { server: (page) => (page === '/pane/activity' ? { status: 500 } : null) });
     p.you.go('history');
     await p.settle();
     const first = [p.at(), p.title(), p.lost()];
-    const tries = () => p.fetched.filter((u) => u.startsWith('/history')).length;
+    const tries = () => p.fetched.filter((u) => u.startsWith('/pane/activity')).length;
     const asked = tries();
     await p.retry();
     return { first, asked, again: tries(), lost: p.lost() };
   },
 
-  async viewerSettings() {
-    const p = open('/?you=settings', { viewer: true });
-    await p.settle();
-    p.you.go('settings');
-    await p.settle();
-    await p.click('open-settings');
-    return { at: p.at(), fetched: p.fetched, shown: p.you.shown('settings'), entries: p.tab.entries.length };
+  async viewerPlaces() {
+    const own = open('/?you=settings', { viewer: true });
+    await own.settle();
+    const closed = open('/?you=settings/users', { viewer: true });
+    await closed.settle();
+    closed.you.go('storage');
+    await closed.settle();
+    await closed.click('open-settings');
+    return { own: [own.title(), own.at()], closed: { at: closed.at(), fetched: closed.fetched, entries: closed.tab.entries.length } };
   },
 
   async assetsOnce() {
@@ -518,28 +496,11 @@ const scenarios = {
     p.you.go('settings/ai');
     await p.settle();
     return {
-      shown: [p.you.shown('settings'), p.you.shown('profile')],
-      scroller: p.you.scroller('settings/ai').getAttribute('data-view'),
+      shown: [p.you.shown('ai'), p.you.shown('settings'), p.you.shown('profile')],
+      scroller: p.you.scroller('settings/ai').getAttribute('id'),
       told: p.told,
-      wide: p.$('you').classList.contains('is-wider'),
-      up: [p.upHidden(), p.$('up-label').textContent],
+      back: [p.upHidden(), p.label()],
     };
-  },
-
-  // A Settings section on a narrow pane, then on a wide one, and a section not in the fragment.
-  async sectionTitle() {
-    const bar = (p) => [p.title(), p.upHidden(), p.$('up-label').textContent];
-    const p = open('/');
-    p.you.go('settings/ai');
-    await p.settle();
-    const narrow = bar(p);
-    p.resize(true);
-    const widened = bar(p);
-    p.resize(false);
-    const narrowed = bar(p);
-    p.you.go('settings/tvs');
-    await p.settle();
-    return { narrow, widened, narrowed, missing: bar(p) };
   },
 
   // The pane opened over a title's page closes it: the title's hash is not in the pane's address.
@@ -553,28 +514,27 @@ const scenarios = {
   async fromATitle() {
     const view = 'settings/libraries/title-movie-1';
     const out = {};
-    for (const wide of [false, true]) {
-      const p = open('/', { wide });
-      p.ctx.MM.settings = { libraries: { title: (path) => 'View ' + path.split('/').pop() } };
+    for (const phone of [false, true]) {
+      const p = open('/', { phone });
       p.ctx.MMWatch.address.push(null, '/#title=movie-1');
       const at = p.at();
       const ways = { up: () => p.click('up'), escape: () => p.key('Escape'), view: () => p.you.up(), x: () => p.click('x') };
       for (const name of Object.keys(ways)) {
         p.you.go(view, { from: 'Quarry' });
         await p.settle();
-        const label = p.$('up-label').textContent;
+        const label = p.label();
         await ways[name]();
         await p.settle();
-        out[name + (wide ? ' wide' : '')] = [label, p.at() === at, p.you.shown('settings'), p.tab.entries.length];
+        out[name + (phone ? ' phone' : '')] = [label, p.at() === at, p.you.shown('libraries'), p.tab.entries.length];
       }
-      // Within the section it goes one view up, and Back still leads to the title.
+      // Within the page it goes one view up, and Back still leads to the title.
       p.you.go(view, { from: 'Quarry' });
       await p.settle();
       p.you.up(true);
       await p.settle();
-      const above = [p.at(), p.$('up-label').textContent];
+      const above = [p.at(), p.label()];
       await p.click('up');
-      out['within' + (wide ? ' wide' : '')] = above.concat(p.at() === at);
+      out['within' + (phone ? ' phone' : '')] = above.concat(p.at() === at);
     }
     return out;
   },
@@ -667,7 +627,7 @@ const scenarios = {
       view('profile/claude', 'Connect Claude', []),
       view('profile/devices', 'Devices & TVs', [])];
     const fresh = async (url) => {
-      const p = open(url, { fragments: { '/account': account } });
+      const p = open(url, { fragments: { '/pane/profile': account } });
       await p.settle();
       return p;
     };
@@ -695,7 +655,7 @@ const scenarios = {
     return { at: p.at(), title: p.title(), upHidden: p.upHidden() };
   },
 
-  // The old Email address shows Notification settings, and the address says so.
+  // The old Email address shows Your emails, and the address says so.
   async oldEmail() {
     const out = {};
     for (const u of ['/profile/email', '/?you=profile/email']) {
@@ -750,7 +710,7 @@ const scenarios = {
   // A group's scripts: fetched ahead, before any has run, and then run one after another.
   async scriptsAtOnce() {
     const scripts = ['/static/js/a.js', '/static/js/b.js', '/static/js/c.js'];
-    const p = open('/', { fragments: { '/account': ['div', { 'data-you-group': 'profile', 'data-styles': '', 'data-scripts': scripts.join(' ') }, view('profile', 'Profile', [])] } });
+    const p = open('/', { fragments: { '/pane/profile': pane('profile', scripts.join(' '), [view('profile', 'Profile', [])]) } });
     p.you.go('profile');
     await p.settle();
     return { preloads: p.preloads, assets: p.assets, loaded: p.loaded, shown: p.you.shown('profile') };
@@ -760,33 +720,33 @@ const scenarios = {
   async comesAtTheSecondAsking() {
     const at = '/?you=settings/connections';
     const run = async (opts) => {
-      const p = open(at, { wide: true, ...opts });
+      const p = open(at, opts);
       await p.settle();
-      return { at: p.at(), shown: p.you.shown('settings'), lost: p.lost(), toasts: p.toasts };
+      return { at: p.at(), shown: p.you.shown('connections'), lost: p.lost(), toasts: p.toasts };
     };
     let asked = 0;
     return {
-      script: await run({ fails: { '/static/js/settings.js?v=1': 1 } }),
-      fragment: await run({ server: (page) => (page === '/settings' && !asked++ ? { status: 500 } : null) }),
+      script: await run({ fails: { '/static/js/panel/connections.js?v=1': 1 } }),
+      fragment: await run({ server: (page) => (page === '/pane/connections' && !asked++ ? { status: 500 } : null) }),
     };
   },
 
   // One that does not come twice: the pane stays where it was opened, and Try again brings it.
   async neverCameUntilTriedAgain() {
     const scripts = ['/static/js/a.js', '/static/js/b.js', '/static/js/c.js'];
-    const p = open('/?you=settings/connections', { wide: true, fails: { [scripts[1]]: 2 },
-      fragments: { '/settings': ['div', { 'data-you-group': 'settings', 'data-styles': '', 'data-scripts': scripts.join(' ') }, view('settings', 'Settings', [], 'wider')] } });
+    const p = open('/?you=settings/connections', { fails: { [scripts[1]]: 2 },
+      fragments: { '/pane/connections': pane('connections', scripts.join(' '), [view('settings/connections', 'Connections', [])]) } });
     await p.settle();
-    const failed = { at: p.at(), lost: p.lost(), loaded: p.loaded.slice(), shown: p.you.shown('settings'), toasts: p.toasts.slice() };
+    const failed = { at: p.at(), lost: p.lost(), loaded: p.loaded.slice(), shown: p.you.shown('connections'), toasts: p.toasts.slice() };
     await p.retry();
-    return { failed, at: p.at(), lost: p.lost(), loaded: p.loaded, shown: p.you.shown('settings'), copies: p.doc.querySelectorAll('[data-you-group]').length };
+    return { failed, at: p.at(), lost: p.lost(), loaded: p.loaded, shown: p.you.shown('connections'), copies: p.doc.querySelectorAll('[data-you-group]').length };
   },
 
   // A fragment that names styles or scripts from anywhere but the app's own /static/ loads none of them.
   async foreignAssets() {
     const bad = ['//evil.test/x', 'https://evil.test/x', '/static//evil.test/x', '/staticky/x', 'javascript:x', '/static/\\evil.test'];
-    const p = open('/', { fragments: { '/account': ['div', { 'data-you-group': 'profile', 'data-styles': bad.map((u) => u + '.css').join(' ') + ' /static/css/ok.css',
-      'data-scripts': '/static/js/ok.js ' + bad.map((u) => u + '.js').join(' ') }, view('profile', 'Profile', [])] } });
+    const p = open('/', { fragments: { '/pane/profile': pane('profile', '/static/js/ok.js ' + bad.map((u) => u + '.js').join(' '), [view('profile', 'Profile', [])],
+      bad.map((u) => u + '.css').join(' ') + ' /static/css/ok.css') } });
     p.you.go('profile');
     await p.settle();
     return { assets: p.assets, lost: p.lost() };
@@ -822,7 +782,7 @@ const scenarios = {
   // What was fetched ahead, as the pointer came to the profile button, and did not come says nothing, and is asked for again when it is opened.
   async prefetchFails() {
     let down = true;
-    const p = open('/', { server: (page) => (down && page === '/account' ? { status: 500 } : null) });
+    const p = open('/', { server: (page) => (down && page === '/pane/profile' ? { status: 500 } : null) });
     p.event('pointerenter', p.$('btn'));
     await p.settle();
     const quiet = [p.toasts.slice(), p.you.shown('profile'), p.at()];
@@ -855,7 +815,7 @@ const scenarios = {
     await p.settle();
     const on = p.doc.querySelectorAll('.you-view.is-on').map((v) => v.getAttribute('data-view'));
     const hub = p.doc.querySelector('.you-view[data-view="profile"]');
-    const waiting = { on, loading: p.$('you').classList.contains('is-loading'), focus: p.focused(), hubDir: hub.style['--dir'], hubInert: hub.inert };
+    const waiting = { on, loading: p.$('you').classList.contains('is-loading'), focus: p.focused(), hubInert: hub.inert };
     p.release();
     await p.settle();
     const came = p.doc.querySelectorAll('.you-view.is-on').map((v) => v.getAttribute('data-view'));
@@ -941,73 +901,203 @@ const scenarios = {
     return { up, after: [p.$('panel').style.transform, p.at()] };
   },
 
-  // A step moves the bar's title with the view: the old one leaves as the new one comes, both ways.
-  async titleMoves() {
-    const run = async (calm) => {
-      const p = open('/', { calm });
-      p.you.go('profile');
-      await p.settle();
-      p.animations.length = 0;
-      await p.click('to-email');
-      const ghost = p.$('bar').querySelector('.you__title.is-old');
-      const of = (el) => p.animations.filter((a) => a.el === el).map((a) => a.frames.map((f) => [f.opacity, f.transform || 'none']));
-      const when = (el) => p.animations.filter((a) => a.el === el).map((a) => [a.opts.delay || 0, a.opts.duration, a.opts.easing]);
-      const step = { title: p.title(), ghost: ghost && [ghost.textContent, ghost.getAttribute('aria-hidden')], out: ghost && of(ghost), in: of(p.$('title')), label: of(p.$('up-label')),
-        timing: { out: ghost && when(ghost), in: when(p.$('title')) } };
-      p.animations.forEach((a) => a.finish());
-      const left = p.$('bar').querySelectorAll('.is-old').length;
-      p.animations.length = 0;
+  // A disk's list opened by its address, then back three times: the disk, the tiles, the home. The
+  // tiles have no Back button, so the third is Escape.
+  async backFromAnAddress() {
+    const p = open('/storage/evicted');
+    await p.settle();
+    const bar = () => [p.at(), p.title(), p.upHidden() ? null : p.label()];
+    const steps = [bar()];
+    for (let n = 0; n < 2; n++) {
       await p.click('up');
-      const back = p.$('bar').querySelector('.you__title.is-old');
-      return { step, left, back: [p.title(), back && of(back), of(p.$('title'))] };
+      steps.push(bar());
+    }
+    await p.key('Escape');
+    return { steps, home: [p.at(), p.you.shown('settings')], entries: p.tab.entries.map((e) => e.url), index: p.tab.index };
+  },
+
+  // Back goes to the page come from, and said so; the browser's own does the same.
+  async backToWhereFrom() {
+    const out = {};
+    for (const way of ['button', 'escape', 'browser']) {
+      const p = open('/');
+      p.you.go('downloads');
+      await p.settle();
+      p.you.go('storage');
+      await p.settle();
+      const said = p.label();
+      if (way === 'button') await p.click('up');
+      else if (way === 'escape') await p.key('Escape');
+      else await p.step(-1);
+      out[way] = [said, p.at(), p.label()];
+    }
+    return out;
+  },
+
+  // Loaded again two pages deep, Back keeps its name and where it goes; Close from three deep is home.
+  async reloadedDeep() {
+    const p = open('/');
+    for (const to of ['downloads', 'storage', 'storage/evicted']) {
+      p.you.go(to);
+      await p.settle();
+    }
+    const q = open(null, { tab: p.tab });
+    await q.settle();
+    const loaded = [q.at(), q.title(), q.label()];
+    await q.click('up');
+    const back = [q.at(), q.title(), q.label()];
+    q.you.go('storage/evicted');
+    await q.settle();
+    await q.click('x');
+    return { loaded, back, closed: [q.at(), q.tab.index, q.you.shown('storage')] };
+  },
+
+  async framesAndViews() {
+    const p = open('/');
+    p.you.frame('settings/users', { title: (at) => (at === 'settings/users/3' ? 'amy' : '') });
+    const seen = [];
+    const on = () => p.doc.querySelector('.you-view.is-on').getAttribute('data-view');
+    for (const to of ['settings/users', 'settings/users/3', 'downloads/indexer-7', 'downloads/indexer-new', 'downloads/copies/movie-12:better', 'settings/libraries/library-2']) {
+      p.you.go(to);
+      await p.settle();
+      seen.push([on(), p.title(), p.label()]);
+    }
+    return seen;
+  },
+
+  // Going where one is scrolls to the top and adds nothing.
+  async samePlace() {
+    const p = open('/');
+    p.you.go('settings/ai');
+    await p.settle();
+    const scrolled = [];
+    p.$('ai-body').scrollTo = (o) => scrolled.push(o.top);
+    p.you.go('settings/ai');
+    await p.settle();
+    return { scrolled, entries: p.tab.entries.length };
+  },
+
+  // What a view asked to have kept is given back on coming back to it, also after a reload.
+  async remembered() {
+    let open_ = 'none';
+    const got = [];
+    const def = { read: () => open_, put: (v) => got.push(v) };
+    const p = open('/');
+    p.you.remember('downloads', def);
+    p.you.go('downloads');
+    await p.settle();
+    open_ = 'archivist';
+    p.you.go('storage');
+    await p.settle();
+    await p.click('up');
+    const byBack = got.splice(0);
+    open_ = 'later';
+    p.you.go('storage');
+    await p.settle();
+    const q = open(null, { tab: p.tab });
+    await q.settle();
+    q.you.remember('downloads', def);
+    await q.step(-1);
+    return { byBack, afterReload: got };
+  },
+
+  // Each event says the pane, the whole place and whether it was reached by going back.
+  async backFlag() {
+    const p = open('/');
+    const said = [];
+    ['mm:you-shown', 'mm:you-hidden'].forEach((t) => p.doc.addEventListener(t, (e) => said.push([t.slice(7), e.detail.group, e.detail.path, e.detail.back])));
+    p.you.go('downloads');
+    await p.settle();
+    p.you.go('storage');
+    await p.settle();
+    await p.click('up');
+    await p.step(1);
+    return said;
+  },
+
+  // A filtering of Activity is an entry, and Back still leads to where Activity came from.
+  async filtered() {
+    const p = open('/');
+    p.you.go('downloads');
+    await p.settle();
+    p.you.go('history');
+    await p.settle();
+    p.ctx.MM.history.address.write({ action: 'plays' }, 'push');
+    p.you.retitle();
+    const said = p.label();
+    await p.click('up');
+    return { said, at: p.at() };
+  },
+
+  // A step that takes this entry's place with the page before it goes back to that one instead.
+  async replacedByThePageBefore() {
+    const p = open('/');
+    p.you.go('downloads');
+    await p.settle();
+    p.you.go('downloads/order');
+    await p.settle();
+    p.you.go('downloads', { replace: true });
+    await p.settle();
+    return { at: p.at(), index: p.tab.index, back: p.label() };
+  },
+
+  // A tile grows into its page and shrinks back; reduced motion and a browser without them move nothing.
+  async transitions() {
+    const run = async (opts) => {
+      const p = open('/', { transitions: true, ...opts });
+      p.you.go('settings');
+      await p.settle();
+      p.$('tile-connections').getClientRects = () => [1];
+      await p.click('tile-connections');
+      await p.click('up');
+      return p.moves;
     };
-    return { full: await run(false), calm: await run(true) };
+    const without = open('/');
+    without.you.go('settings');
+    await without.settle();
+    without.animations.length = 0;
+    await without.click('tile-connections');
+    const fade = without.animations.filter((a) => a.el.getAttribute('data-view') === 'settings/connections').map((a) => a.opts.duration);
+    return { full: await run({}), calm: await run({ calm: true }), fade };
+  },
+
+  // A page opened for the first time is pictured once it has drawn what travels to it, or in time.
+  async firstDrawing() {
+    const run = async (draws) => {
+      const fragments = {
+        '/pane/tiles': pane('tiles', '', [view('settings', 'Settings', [['a', { id: 'tile-disk', 'data-tile': 'disk', href: '/?you=storage' }, ['div', { id: 'from', 'data-v': 'disk-fig' }, '1 TB']]])]),
+        '/pane/disk': pane('disk', '', [view('storage', 'Disk space', [['div', { id: 'to', 'data-v': 'disk-fig' }]])]),
+      };
+      const p = open('/', { transitions: true, fragments });
+      p.you.go('settings');
+      await p.settle();
+      p.$('from').getClientRects = () => [1];
+      await p.click('tile-disk');
+      const early = !!p.moves[0].after;
+      const fig = p.$('to');
+      fig.getClientRects = () => [1];
+      if (draws) fig.textContent = '1 TB'; else p.clock.now += 1000;
+      await p.settle();
+      return { early, pictured: (p.moves[0].after || []).map((named) => named[0]) };
+    };
+    return { drawn: await run(true), late: await run(false) };
+  },
+
+  // An open menu takes Escape first.
+  async escapeTaken() {
+    const p = open('/');
+    p.you.go('downloads');
+    await p.settle();
+    p.$('to-order').addEventListener('keydown', (e) => e.preventDefault());
+    p.$('to-order').focus();
+    await p.key('Escape');
+    const kept = [p.at(), p.you.shown('downloads')];
+    p.$('title').focus();
+    await p.key('Escape');
+    await p.key('Escape');
+    return { kept, gone: [p.at(), p.you.shown('downloads')] };
   },
 };
-
-// A step between a narrow view and a wide one, out and back, and what moves while the panel changes width.
-async function widthSteps(opts, to = 'history') {
-  const p = open('/', opts);
-  p.you.go('profile');
-  await p.settle();
-  p.animations.length = 0;
-  if (to === 'history') await p.click('to-history');
-  else p.you.go(to);
-  await p.idle();
-  const grab = (dir) => {
-    const root = p.$('you');
-    const frames = p.doc.querySelectorAll('.you__frame.is-on');
-    const hub = p.doc.querySelector('.you-view[data-view="profile"]');
-    const of = (el, prop) => p.animations.filter((a) => a.el === el && !a.cancelled && a.frames[0][prop] !== undefined).map((a) => a.frames.map((f) => f[prop]));
-    const ease = p.animations.filter((a) => a.el === hub && a.frames[0].transform).map((a) => a.opts.easing);
-    const out = {
-      held: root.classList.contains('is-sizing'),
-      frames: frames.length,
-      edge: frames[0] ? of(frames[0].querySelector('.you__frame-edge'), 'transform') : [],
-      fill: frames[0] ? of(frames[0].querySelector('.you__frame-fill'), 'transform') : [],
-      shade: frames[0] ? of(frames[0].querySelector('.you__frame-shade'), 'transform') : [],
-      fade: frames.map((f) => of(f, 'opacity')),
-      hub: of(hub, 'transform'),
-      hubShown: of(hub, 'opacity'),
-      ease,
-      up: of(p.$('up'), 'translate'),
-      title: of(p.$('title'), 'translate'),
-      old: of(p.$('bar').querySelector('.you__title.is-old'), 'translate'),
-    };
-    p.animations.forEach((a) => a.finish());
-    out.after = [root.classList.contains('is-sizing'), p.animations.filter((a) => a.opts && a.opts.fill === 'forwards' && !a.cancelled && a.el.closest('.you__panel, .you__frame') && !a.el.classList.contains('is-old')).length];
-    p.animations.length = 0;
-    return out;
-  };
-  const first = grab();
-  await p.step(-1);
-  const back = grab();
-  await p.step(1);
-  const into = grab();
-  return { first, back, into, at: p.at(), tokens: TOKENS };
-}
-scenarios.widthSteps = async () => ({ full: await widthSteps({}), calm: await widthSteps({ calm: true }), phone: await widthSteps({ phone: true }) });
-scenarios.settingsSteps = async () => ({ full: await widthSteps({}, 'settings'), calm: await widthSteps({ calm: true }, 'settings') });
 
 // A view whose foot saves marks the page while it shows, so the toasts stand clear of the foot.
 scenarios.formFoot = async () => {
@@ -1042,7 +1132,7 @@ scenarios.openMark = async () => {
 
 // A group on its way leaves no form on show, nor does one that fails to come.
 scenarios.formFootWait = async () => {
-  const p = open('/', { hold: true, server: (page) => (page === '/history' ? { status: 500 } : null) });
+  const p = open('/', { hold: true, server: (page) => (page === '/pane/activity' ? { status: 500 } : null) });
   const marked = () => p.doc.documentElement.classList.contains('has-you-form');
   p.you.go('profile/password');
   await p.settle();
@@ -1105,23 +1195,18 @@ scenarios.backToRow = async () => {
   return { stepped, byButton, byBrowser: [q.at(), q.focused()] };
 };
 
-// On a phone, a section of Settings covers the list whose link led to it, as the view's own script makes
-// the list inert on the step: the focus goes to the title, not to the link it hid.
-scenarios.sectionOnPhone = async () => {
-  const p = open('/', { phone: true });
-  p.doc.addEventListener('mm:you-shown', (e) => {
-    const nav = p.$('stx-nav');
-    if (nav) nav.inert = e.detail.view !== 'settings';
-  });
+// A tile covers the tiles on the step: the focus goes to the title, and back to the tile on the way back.
+scenarios.fromATile = async () => {
+  const p = open('/');
   p.you.go('settings');
   await p.settle();
-  const settings = p.doc.querySelector('.you-view[data-view="settings"]');
-  settings.appendChild(build(p.doc, ['div', { id: 'stx-nav' }, ['a', { id: 'to-sec', href: '/?you=settings/connections' }]]));
-  p.$('to-sec').focus();
-  await p.click('to-sec');
-  return { at: p.at(), focus: p.focused() };
+  p.$('tile-connections').focus();
+  await p.click('tile-connections');
+  const there = [p.at(), p.focused()];
+  await p.click('up');
+  return { there, back: [p.at(), p.focused()] };
 };
 
 const name = process.argv[2];
 if (!scenarios[name]) { console.error('unknown scenario ' + name); process.exit(2); }
-Promise.resolve(scenarios[name]()).then((out) => console.log(JSON.stringify(out)), (err) => { console.error(err.stack); process.exit(1); });
+Promise.resolve(scenarios[name](process.argv[3] && JSON.parse(process.argv[3]))).then((out) => console.log(JSON.stringify(out)), (err) => { console.error(err.stack); process.exit(1); });

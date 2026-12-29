@@ -93,9 +93,7 @@ def test_the_admins_are_mailed_once_after_an_hour_and_nobody_else(conn, mailer):
     assert _to(mailer) == ADMINS
     html = mailer.sent[0][1]
     assert "NZBGet refuses mediaman’s login" in html
-    assert (
-        "https://media.example.test/login?next=%2F%3Fyou%3Dsettings%2Fdownloading%2Fnzbget" in html
-    )
+    assert "https://media.example.test/login?next=%2F%3Fyou%3Ddownloads%2Fnzbget" in html
 
 
 def test_the_end_of_a_fire_is_not_mailed_and_a_break_starts_the_hour_again(conn, mailer):

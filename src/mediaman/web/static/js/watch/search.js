@@ -964,7 +964,7 @@
         nodes.push(all);
       }
       var link = option(el('a', 'watch-try watch-try--row'), 'downloads');
-      link.setAttribute('href', '/?dl=1');
+      link.setAttribute('href', '/?you=downloads');
       link.setAttribute('data-dl-open', '');
       link.appendChild(MM.dom.icon('i-download'));
       link.appendChild(el('span', '', 'Downloads'));
@@ -2003,7 +2003,7 @@
         return get;
       }
       var go = el(listed ? 'a' : 'button');
-      if (listed) go.setAttribute('href', '/?dl=1');
+      if (listed) go.setAttribute('href', '/?you=downloads');
       else go.setAttribute('type', 'button');
       var badge = stand.mode === 'off' ? null : core.stateBadge(
         (d.now.item && d.now.item.state) || item.download_state, stand.pct || item.download_pct, false, item.download_says);
@@ -3448,7 +3448,7 @@
       if (tabbed) openSheet(true);
     });
     // A menu opened from a preview over the sheet takes the focus: the sheet stays under it.
-    function overSheet() { return [document.querySelector('.pv-layer'), byId('watch-keep-menu')]; }
+    function overSheet() { return [document.querySelector('.pv-layer')]; }
     function inOver(n) { return !!n && overSheet().some(function (o) { return !!o && o.contains(n); }); }
     function holdsSheet(n) { return !!n && (n === input || sheet.contains(n) || inOver(n)); }
     // A finger's press outside the sheet and what stands over it drops the focus too, and that one closes it.
@@ -3512,7 +3512,6 @@
       if (e.key !== '/' || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
       var a = document.activeElement;
       if (a && (/^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) || a.isContentEditable || (a.closest && a.closest('[role="menu"]')))) return;
-      // Inert: under the storage panel, which is no aria-modal.
       if (modalOpen() || input.closest('[inert]')) return;
       e.preventDefault();
       // On a screen of little height the bar goes with the page.

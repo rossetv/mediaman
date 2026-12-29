@@ -357,7 +357,7 @@ class TestAStaleChange:
         client = _signed_in(app, conn)
         _ask(client, "new@example.com")
         self._age(conn)
-        client.get("/account?pane=1")
+        client.get("/pane/profile")
         assert tuple(_pending(conn)) == (None, None, None)
 
     def test_a_change_over_a_day_old_is_cleared_and_not_sent_again(self, app, conn, mailer):
@@ -375,6 +375,6 @@ class TestMailSwitchedOff:
         client = _signed_in(app, conn)
         _ask(client, "new@example.com")
         monkeypatch.setattr(route, "load_mailer", lambda conn, key: None)
-        html = client.get("/account?pane=1").text
+        html = client.get("/pane/profile").text
         assert re.search(r'id="account-email-pending" hidden', html)
         assert tuple(_pending(conn)) == (None, None, None)

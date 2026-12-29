@@ -4,7 +4,6 @@
 {% import "_watch_card.html" as w %}
 {% import "_watch_all.html" as g %}
 {% import "_watch_hero.html" as hero %}
-{% import "_watch_space.html" as space %}
 {# Numbers the masks of the double thumbs on this page, in the rows and the grid alike. #}
 {% set cuts = namespace(n=0) %}
 
@@ -83,7 +82,7 @@
   <div class="watch-actions">
     {% if not library_total and not libraries_picked %}<a class="btn btn--lg watch-btn--play" href="/settings/libraries">Choose libraries</a>{% endif %}
     {% if not library_total and not tmdb_configured %}<a class="btn btn--lg {{ 'watch-btn--play' if libraries_picked else 'btn--secondary' }}" href="/settings/connections/tmdb">Connect TMDB</a>{% endif %}
-    {% if downloads_unset and not library_total %}<a class="btn btn--lg {{ 'watch-btn--play' if libraries_picked and tmdb_configured else 'btn--secondary' }}" href="/settings/downloading">Set up downloading</a>{% endif %}
+    {% if downloads_unset and not library_total %}<a class="btn btn--lg {{ 'watch-btn--play' if libraries_picked and tmdb_configured else 'btn--secondary' }}" href="/downloads">Set up downloading</a>{% endif %}
     {% if library_total or (libraries_picked and (tmdb_configured or downloads_off)) %}<a class="btn btn--lg {{ 'btn--secondary' if not library_total and (downloads_unset or not tmdb_configured) else 'watch-btn--play' }}" href="/settings/libraries">Open Settings</a>{% endif %}
   </div>
   {% else %}
@@ -162,7 +161,6 @@
 
   <div id="watch-detail">{% include "_watch_detail.html" %}</div>
 
-  {% if is_admin %}{{ w.keep_menu() }}{% endif %}
   {# Read out on the way into a row: watch-rows.js. #}
   <p id="watch-row-keys" hidden>Left and right arrow keys move along the row, Home and End go to its ends. Down arrow goes to a title’s own buttons, left and right arrows go between them. Tab leaves the row.</p>
   <div class="page-bottom-spacer"></div>
@@ -176,4 +174,4 @@
 
 {% block overlays %}{# The sign-in page's two lights: the frame the two pages meet on, as one signs in or out. #}
 <div class="mm-sky" aria-hidden="true"><i></i><i></i></div>
-{% if is_admin %}{{ space.panel() }}{% endif %}{% include "_you.html" %}{% endblock %}
+{% include "_you.html" %}{% endblock %}

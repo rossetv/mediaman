@@ -39,6 +39,8 @@ from datetime import date, datetime, timedelta
 from enum import StrEnum
 from typing import TYPE_CHECKING, Literal, Protocol
 
+from mediaman.shared.format import seconds_to_fetch
+
 if TYPE_CHECKING:
     from mediaman.domain.engine.problems import Problem
 
@@ -404,9 +406,9 @@ class QueueItem:
     @property
     def seconds_left(self) -> int | None:
         """Time left at the speed it downloads now; None when it is not downloading."""
-        if self.status is not QueueStatus.DOWNLOADING or self.bytes_per_second <= 0:
+        if self.status is not QueueStatus.DOWNLOADING:
             return None
-        return -(-max(self.remaining_bytes, 0) // self.bytes_per_second)
+        return seconds_to_fetch(self.remaining_bytes, self.bytes_per_second)
 
 
 class EventKind(StrEnum):

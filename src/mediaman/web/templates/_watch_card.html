@@ -9,16 +9,6 @@
   {%- if minutes >= 60 -%}{{ minutes // 60 }} h{% if minutes % 60 %} {{ minutes % 60 }} min{% endif %}{%- else -%}{{ minutes }} min{%- endif -%}
 {%- endmacro %}
 
-{# The Keep menu of an admin's title, the storage panel's too: one menu that opens under whichever
-   trigger is pressed. #}
-{% macro keep_menu() -%}
-<div class="watch-keep-menu" id="watch-keep-menu" role="menu" aria-label="Keep for" hidden>
-  <button type="button" class="watch-keep-menu__item" role="menuitem" tabindex="-1" data-days="7">Keep 7 days</button>
-  <button type="button" class="watch-keep-menu__item" role="menuitem" tabindex="-1" data-days="30">Keep 30 days</button>
-  <button type="button" class="watch-keep-menu__item" role="menuitem" tabindex="-1" data-days="90">Keep 90 days</button>
-</div>
-{%- endmacro %}
-
 {# Which of six tints a title's stand-in takes, the same as watch/core.js's tint(): a hash of its
    letters, so it keeps one tint wherever it is drawn. #}
 {% macro tint(title) -%}
