@@ -153,10 +153,9 @@ def stored_poster(folder: Path, name: str) -> Path:
     return folder / f"{hashlib.sha256(name.encode()).hexdigest()}.jpg"
 
 
-def library_band(conn: sqlite3.Connection, rating_key: str) -> str:
-    """The band's colour for a library title's Plex poster, from whichever size of it is stored
-    beside the database; PLAIN_BAND when none is, as Plex is not asked for one."""
-    folder = next(
+def poster_folder(conn: sqlite3.Connection) -> Path | None:
+    """The folder of the kept Plex posters, beside *conn*'s database; None for one in memory."""
+    return next(
         (
             Path(path).parent / "poster_cache"
             for _seq, name, path in conn.execute("PRAGMA database_list")
@@ -164,6 +163,12 @@ def library_band(conn: sqlite3.Connection, rating_key: str) -> str:
         ),
         None,
     )
+
+
+def library_band(conn: sqlite3.Connection, rating_key: str) -> str:
+    """The band's colour for a library title's Plex poster, from whichever size of it is stored
+    beside the database; PLAIN_BAND when none is, as Plex is not asked for one."""
+    folder = poster_folder(conn)
 
     def made() -> str:
         for name in ("", ":w600", ":w480", ":w360", ":w300", ":w200", ":original"):
@@ -186,6 +191,7 @@ __all__ = [
     "PLAIN_BAND",
     "fetch_tmdb_image",
     "library_band",
+    "poster_folder",
     "stored_poster",
     "tmdb_band",
     "tmdb_picture",
