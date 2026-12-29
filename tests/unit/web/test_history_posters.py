@@ -109,6 +109,35 @@ def test_a_title_no_longer_held_has_the_poster_a_record_of_it_leads_to(db) -> No
     ]
 
 
+def test_a_deleted_film_keeps_its_own_poster_not_that_of_a_namesake(db) -> None:
+    insert_audit_log(db, media_item_id="90", action="deleted", detail="")
+    insert_suggestion(
+        db,
+        title="Monsoon Hotel",
+        media_type="movie",
+        tmdb_id=501,
+        poster_url="https://image.tmdb.org/t/p/w500/remake.jpg",
+    )
+
+    assert _posters(db, _item("Monsoon Hotel", action="deleted", media_item_id="90")) == [
+        "/api/poster/90?w=100"
+    ]
+
+
+def test_a_deleted_season_of_a_show_still_held_has_the_shows_poster(db) -> None:
+    insert_audit_log(db, media_item_id="92", action="deleted", detail="")
+
+    assert _posters(
+        db,
+        _item(
+            "Little Comet\u00a0\u00b7\u00a0Season 2",
+            action="deleted",
+            media_item_id="92",
+            media_type="tv",
+        ),
+    ) == ["/api/poster/20?w=100"]
+
+
 def test_a_page_of_events_costs_no_more_queries_than_one_event(db) -> None:
     def queries(items):
         asked: list[str] = []
