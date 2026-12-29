@@ -196,6 +196,21 @@ def test_a_persons_own_details_hold_nothing_of_anyone_else(db):
     assert set(_build_item(_read(db, "ana").entries[0])) == set(items[0])
 
 
+def test_a_person_reads_what_they_played_from_a_tv_and_nothing_of_anyone_else(db):
+    def play(event, who, title):
+        body = f'{{"device":"Den","user":"{who}","title":"{title}","rating_key":"71"}}'
+        _event(db, f"sec:{event}", "_security", owner=who, detail=f"actor={who} ip=10.0.0.1 {body}")
+
+    for event in ("tv.app.play", "tv.app.request", "mcp.play"):
+        play(event, "ana", "Monsoon Hotel")
+    play("tv.app.play", "bob", "Copper Lane")
+    items = [own_item(_build_item(e), "ana") for e in _read(db, "ana").entries]
+
+    told = [[f["value"] for f in i["fields"] if f["key"] == "detail"] for i in items]
+    assert told == [["Monsoon Hotel"]] * 3
+    assert "Copper Lane" not in json.dumps(items)
+
+
 def test_a_stored_key_named_like_a_shown_line_is_not_shown(db):
     detail = 'actor=ana ip=10.0.0.1 {"event":"bob","time":"bob","title":"bob","event_id":"bob"}'
     _event(db, "sec:user.created", "_security", owner="ana", detail=detail)

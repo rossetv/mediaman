@@ -719,6 +719,8 @@ _OWN_KEYS = (
     "created_at",
     "is_security",
 )
+# Their words name what was played or asked for, which the person picked themselves.
+_OWN_TITLED = ("sec:tv.app.play", "sec:tv.app.request", "sec:mcp.play")
 
 
 def own_item(item: dict[str, object], username: str) -> dict[str, object]:
@@ -733,7 +735,9 @@ def own_item(item: dict[str, object], username: str) -> dict[str, object]:
     for field in stored:
         if field["key"] == "title":
             fields.append(_field("title", "Title", str(title) if title != "Unknown" else ""))
-        elif field["key"] in _OWN_FIELDS:
+        elif field["key"] in _OWN_FIELDS or (
+            item["action"] in _OWN_TITLED and (field["key"], field["label"]) == ("detail", "Title")
+        ):
             fields.append(field)
     security = bool(item["is_security"])
     return {k: item[k] for k in _OWN_KEYS} | {
