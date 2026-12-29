@@ -51,19 +51,27 @@ def _watched_lately(conn: sqlite3.Connection, admin: str, username: str) -> list
     if viewer is None:
         return []
     theirs = history.Filters(user=history.Who("account", username).value, action=history.PLAYS)
-    page = history.history_page(conn, viewer, theirs, per_page=history.PER_PAGE_MAX)
     found: dict[tuple[str, str], dict[str, object]] = {}
-    for play in page.entries:
-        if not isinstance(play, history.Play):
-            continue
-        found.setdefault(
-            (play.media_type, play.title_key or play.title),
-            {
-                "title": scrub_control(play.title),
-                "poster_url": poster_url(play.title_key) if play.title_key else None,
-                "at": play.created_at,
-            },
+    cursor = None
+    while True:
+        page = history.history_page(
+            conn, viewer, theirs, cursor=cursor, per_page=history.PER_PAGE_MAX
         )
+        for play in page.entries:
+            if not isinstance(play, history.Play):
+                continue
+            found.setdefault(
+                (play.media_type, play.title_key or play.title),
+                {
+                    "title": scrub_control(play.title),
+                    "poster_url": poster_url(play.title_key) if play.title_key else None,
+                    "at": play.created_at,
+                },
+            )
+        cursor = page.next_cursor
+        # A page of plays can be one show's alone.
+        if cursor is None or len(found) >= _WATCHED_SHOWN:
+            break
     return list(found.values())[:_WATCHED_SHOWN]
 
 
