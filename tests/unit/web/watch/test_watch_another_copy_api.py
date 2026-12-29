@@ -177,6 +177,24 @@ def test_a_title_the_engine_lacks_cannot_be_swapped_and_nothing_is_asked(alice, 
     assert coming(engine) == [] and started == []
 
 
+@pytest.mark.parametrize(("gone", "status"), [(True, 403), (False, 200)])
+def test_with_asking_off_a_bad_copy_is_replaced_and_a_gone_film_is_not_brought_back(
+    alice, engine, conn, started, monkeypatch, gone, status
+):
+    conn.execute("UPDATE admin_users SET may_ask = 0 WHERE username = 'alice'")
+    conn.commit()
+    monkeypatch.setattr(
+        "mediaman.domain.engine.live.lost.gone",
+        lambda *a: frozenset({None}) if gone else frozenset(),
+    )
+
+    resp = _press(alice)
+
+    assert resp.status_code == status, resp.text
+    assert (resp.json().get("message") == download.ASKING_OFF) is gone
+    assert bool(started) is not gone
+
+
 @pytest.mark.parametrize("engine", [show_engine], indirect=True)
 def test_an_episode_is_swapped_by_its_own_episode(alice, engine):
     other = file_of(engine, SHOW, EpisodeRef(1, 8))

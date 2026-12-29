@@ -19,15 +19,22 @@ from starlette.responses import Response
 from mediaman.domain.auth.middleware import get_current_user
 from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, EpisodeRef
+from mediaman.domain.engine.api import (
+    Engine,
+    EngineError,
+    EngineUnavailable,
+    EpisodeRef,
+    UnknownTitle,
+)
 from mediaman.domain.library.metadata.plex_watch import PlexItem
 from mediaman.domain.media_actions import swap as swaps
+from mediaman.domain.media_actions.requests import ASKING_OFF, may_ask
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.responses import rate_limited, respond_err, respond_ok
 from mediaman.web.routes.search.download import _check_rate_limits
-from mediaman.web.routes.watch.languages_api import _engine_target
+from mediaman.web.routes.watch.languages_api import _engine_target, _Target
 from mediaman.web.routes.watch.tracks_api import _title, _valid_key
 
 logger = logging.getLogger(__name__)
@@ -61,6 +68,22 @@ def _is_profile_5(item: PlexItem) -> bool:
     """Whether Plex reads the picture as Dolby Vision Profile 5, which has no HDR10 or SDR base
     for a player without Dolby Vision to show."""
     return item.media is not None and item.media.dovi_profile == 5
+
+
+def _file_gone(conn: sqlite3.Connection, target: _Target, item: PlexItem) -> bool:
+    """Whether the file is seen to be gone from its disk, so that a copy would bring it back."""
+    # Imported here, so that a start with downloads off loads no engine.
+    from mediaman.domain.engine.live import lost
+
+    episodes = (
+        ()
+        if item.type == "movie"
+        else (EpisodeRef(cast(int, item.parent_index), cast(int, item.index)),)
+    )
+    try:
+        return bool(lost.gone(conn, target.key, episodes))
+    except UnknownTitle:  # the engine let it go since it was found above
+        return False
 
 
 def _cannot(reason: str) -> Response:
@@ -166,6 +189,11 @@ def get_another_copy(
         return respond_err("unreachable", status=502, message=_ENGINE_UNREACHABLE)
     if target is None:
         return _not_tracked(item)
+    # A bad copy of what is there may always be replaced; bringing a title back is asking for it.
+    if _file_gone(conn, target, item) and may_ask(conn, username) is None:
+        return respond_err(
+            "asking_off", status=403, message=ASKING_OFF, reason="asking_off", retry=False
+        )
     admin = get_user_role(conn, username) == "admin"
     pressed = {target.episode_id} if target.episode_id else set()
     kind = target.key.kind
