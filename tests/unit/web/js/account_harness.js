@@ -359,20 +359,15 @@ const scenarios = {
     return { first, again: urls.length - started - first };
   },
   async thisDevice() {
-    const p = page({ get: () => Promise.resolve({ sessions: [session(9), session(5, { current: true, device_label: 'Chrome on macOS' }), session(5, { created_at: '2025-11-02T20:20:00Z', device_label: '<b>Safari on iPhone' })] }) });
+    const p = page({ get: () => Promise.resolve({ sessions: [session(9), session(5, { current: true, device_label: 'Chrome on macOS' }), session(5, { created_at: '2025-11-02T20:20:00Z', last_used_at: '2025-11-02T20:20:00Z', device_label: '<b>Safari on iPhone' })] }) });
     await settle();
     return p.rows();
   },
-  // each row's dates, as the blocks they stack in
-  async dateBlocks() {
-    const p = page({ get: () => Promise.resolve({ sessions: [session(9, { current: true, device_label: 'Chrome on macOS' }), session(5, { device_label: 'Safari on iPhone' })] }) });
+  // each row's line under its name, and the text that says the rest
+  async signInLines() {
+    const p = page({ get: () => Promise.resolve({ sessions: [session(9, { current: true, device_label: 'Chrome on macOS', remembered: true }), session(5, { device_label: 'Safari on iPhone', last_used_at: at(-48) }), session(6, { last_used_at: at(0) })] }) });
     await settle();
-    return p.$('account-sessions').children.map((li) => li.querySelector('.me-sub').children.map((d) => d.tagName));
-  },
-  async remembered() {
-    const p = page({ get: () => Promise.resolve({ sessions: [session(9, { current: true, remembered: true }), session(5, { device_label: 'Safari on iPhone' })] }) });
-    await settle();
-    return p.rows();
+    return p.$('account-sessions').children.map((li) => [li.querySelector('.me-sub').textContent, li.title || li.getAttribute('title') || '']);
   },
   // one device signed out: refused first, then gone
   async signOutOne() {

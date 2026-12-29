@@ -620,6 +620,16 @@
 
     function nameOf(s) { return s.device_label || 'Signed in ' + MM.dom.dayTime(s.created_at); }
 
+    function usedOn(iso) {
+      var at = new Date(iso);
+      var now = new Date(Date.now());
+      if (at.toDateString() === now.toDateString()) return 'today';
+      var parts = { day: 'numeric', month: 'long' };
+      if (at.getFullYear() !== now.getFullYear()) parts.year = 'numeric';
+      // The day and month stay on one line.
+      return at.toLocaleDateString('en-GB', parts).replace(' ', '\u00a0');
+    }
+
     function fill(row, s) {
       row.className = s.current ? 'dev here' : 'dev';
       row.textContent = '';
@@ -627,24 +637,13 @@
       icon.appendChild(MM.dom.icon(deviceIcon(s.device_label || '')));
       row.appendChild(icon);
       var text = el('div', 'me-txt');
-      var name = el('div', 'me-lbl', nameOf(s));
-      if (s.current) {
-        name.appendChild(document.createTextNode(' '));
-        name.appendChild(el('span', 'dev-here', 'This device'));
-      }
-      text.appendChild(name);
-      // A line of its own, so it sits the same in every row, however long the name.
-      if (s.remembered) text.appendChild(el('div', 'dev-tags')).appendChild(el('span', 'dev-here dev-kept', 'Kept signed in'));
-      var dates = el('div', 'me-sub');
-      // One line each, so every row stacks them, with a Sign out button beside it or none.
-      function date(words, iso) {
-        var line = dates.appendChild(el('div', '', words + ' '));
-        line.appendChild(el('span', 'dev-date', MM.dom.dayTime(iso)));
-      }
-      date('Last active', s.last_used_at || s.created_at);
-      if (s.device_label) date('Signed in', s.created_at);
-      text.appendChild(dates);
+      text.appendChild(el('div', 'me-lbl', nameOf(s)));
+      text.appendChild(el('div', 'me-sub', s.current ? 'This device' : 'Used ' + usedOn(s.last_used_at || s.created_at)));
       row.appendChild(text);
+      var since = [];
+      if (s.device_label) since.push('Signed in ' + MM.dom.dayTime(s.created_at) + '.');
+      if (s.remembered) since.push('Kept signed in.');
+      row.title = since.join(' ');
       if (s.current || !s.public_id) return;
       var button = el('button', 'btn btn--ghost btn--sm', 'Sign out');
       button.type = 'button';

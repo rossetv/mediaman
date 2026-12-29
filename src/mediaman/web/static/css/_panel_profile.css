@@ -22,6 +22,7 @@
 #you .setg-pg .btn:disabled { opacity: .45; cursor: default; }
 
 /* Sign-ins, TVs and passkeys. */
+#you .setg-pg .fl-prof > section:first-child > .yo-group__head { margin-top: 0; }
 #you .setg-pg .dev { padding: 10px 0; min-height: 62px; gap: 14px; }
 #you .setg-pg .dev + .dev::before { left: 0; border-color: var(--line); }
 #you .setg-pg .me-txt { min-width: 0; }
@@ -30,9 +31,6 @@
 #you .setg-pg :is(.me-sub, .plex-link-fine) { font-size: calc(13rem / 17); color: var(--soft); }
 /* The marks beside a sign-in or a passkey, and what stands where a list did not load. */
 #you .setg-pg .dev-here { padding: 1px 9px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--accent) 34%, transparent); font-size: calc(13rem / 17); font-weight: 600; white-space: nowrap; }
-#you .setg-pg .dev-tags { display: flex; margin: 4px 0 3px; }
-#you .setg-pg .dev-kept { background: var(--fill); font-weight: 500; color: var(--soft); }
-#you .setg-pg .dev-date { white-space: nowrap; }
 #you .setg-pg .dev--note { font-size: calc(14rem / 17); line-height: 1.45; color: var(--soft); }
 #you .setg-pg .dev-foot { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
 #you .setg-pg .dev-foot .yo-wide-btn { width: auto; align-self: center; }

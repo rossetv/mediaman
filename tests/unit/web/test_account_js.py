@@ -19,7 +19,7 @@ def _run(scenario: str, zone: str = "UTC") -> dict:
 def test_live_sign_ins_are_listed_and_the_others_can_be_signed_out() -> None:
     out = _run("sessions")
     assert (out["first"]["rows"], out["first"]["disabled"]) == (2, False)
-    assert "30\u00a0May," in out["first"]["text"] and "1\u00a0Jun," in out["first"]["text"]
+    assert "Signed in 30\u00a0May," in out["first"]["text"] and "Used today" in out["first"]["text"]
     assert out["posts"] == 1
     assert (out["after"]["rows"], out["after"]["disabled"]) == (1, True)
     assert out["after"]["say"][0].endswith(" ok")
@@ -30,25 +30,24 @@ def test_the_sign_in_of_this_device_is_told_from_the_others() -> None:
     assert [("This device" in row) for row in rows] == [True, False, False]
 
 
-def test_a_sign_in_names_its_device_as_text_or_has_its_dates_alone() -> None:
+def test_a_sign_in_names_its_device_as_text_or_by_when_it_was_made() -> None:
     here, unnamed, old = _run("thisDevice")
-    assert here.startswith("Chrome on macOS") and "Signed in 30\u00a0May," in here
-    assert unnamed.startswith("Signed in 30\u00a0May,") and unnamed.count("Signed in") == 1
+    assert here.startswith("Chrome on macOS")
+    assert unnamed.startswith("Signed in 30\u00a0May,")
     assert old.startswith("<b>Safari on iPhone")
 
 
-def test_every_sign_in_stacks_its_dates_whether_or_not_it_has_a_button() -> None:
-    assert _run("dateBlocks") == [["DIV", "DIV"], ["DIV", "DIV"]]
-
-
-def test_a_sign_in_kept_signed_in_says_so() -> None:
-    here, other = _run("remembered")
-    assert "Kept signed in" in here and "Kept signed in" not in other
+def test_a_sign_in_says_one_line_and_keeps_the_rest_for_its_title_text() -> None:
+    (here, held), (other, plain), (today, _) = _run("signInLines")
+    assert here == "This device"
+    assert held.startswith("Signed in 30\u00a0May,") and held.endswith("Kept signed in.")
+    assert other == "Used 30\u00a0May" and "Kept" not in plain
+    assert today == "Used today"
 
 
 def test_a_date_of_another_year_has_its_year() -> None:
-    here, _unnamed, old = _run("thisDevice")
-    assert "2026" not in here and "Nov 2025," in old
+    _here, _unnamed, old = _run("thisDevice")
+    assert "Used 2\u00a0November 2025" in old
 
 
 def test_one_device_is_signed_out_by_its_own_button() -> None:
