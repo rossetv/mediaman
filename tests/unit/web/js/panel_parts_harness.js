@@ -241,6 +241,21 @@ const scenarios = {
     done();
     return { opened, busy, back: { words: send.textContent, disabled: send.getAttribute('aria-disabled') } };
   },
+
+  busyWhere() {
+    const { doc, ctx, you } = page();
+    const heard = (button) => {
+      let n = 0;
+      button.addEventListener('click', () => { n += 1; });
+      press(doc, button);
+      return n;
+    };
+    const busy = (parent) => parent.appendChild(build(doc, ['button', { 'aria-busy': 'true' }, 'More']));
+    const row = you.appendChild(build(doc, ['ul', {}, ['li', { 'aria-busy': 'true' }, ['button', {}, 'Keep']]]));
+    const sheet = ctx.MM.parts.sheet({ title: 'T', ok: 'Go' });
+    ctx.MM.parts.wait(sheet.ok, 'Going…');
+    return { outside: heard(busy(doc.body)), inside: heard(busy(you)), row: heard(row.querySelector('button')), dialog: heard(sheet.ok) };
+  },
 };
 
 (async () => {
