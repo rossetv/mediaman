@@ -128,6 +128,17 @@ def test_at_most_two_toasts_on_a_phone_where_a_new_undo_takes_the_place_of_the_o
     }
 
 
+def test_an_undo_out_of_use_while_mediaman_is_away_stays_and_has_its_full_time_once_back() -> None:
+    assert _run("away") == {
+        "waits": [8000, 2000, 2000, 8000],
+        "there": [True, True, True, False],
+    }
+
+
+def test_a_message_taken_away_while_mediaman_is_away_waits_no_more() -> None:
+    assert _run("awayDismissed")["waits"] == [8000, 2000]
+
+
 def test_a_toast_that_stays_is_never_dropped_to_make_room_for_newer_ones() -> None:
     assert _run("kept") == {
         "phone": ["Stays", "c"],

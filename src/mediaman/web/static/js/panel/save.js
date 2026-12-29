@@ -15,7 +15,8 @@
  *   MM.save.through({send, back, revert, said, evicts, ask})
  *       The same for a save by another route. send() and back() make the request and its Undo,
  *       revert() shows the earlier value again, and *evicts* is {from, to} in settings' terms
- *       where the save may let more be evicted. After a lost answer ask() says whether the new
+ *       where the save may let more be evicted. back() resolves MM.save.CHANGED to leave a later
+ *       change alone. After a lost answer ask() says whether the new
  *       value is stored; without it the result is {unsure: true} and the page reads again.
  *
  * `mm:saved` on document, detail {keys}, says what was stored.
@@ -63,6 +64,8 @@
     smtp_from_address: '', openai_search_model: '', anthropic_search_model: '', overview_hidden: [],
   };
 
+  var SINCE = 'Nothing to undo: it has been changed since.';
+  var CHANGED = {}; // back() resolves it where it left a later change alone
   var BUSY = 'mediaman takes no more changes for a moment. Try again in a minute.';
   var NOT_SAVED = 'That wasn’t saved. Try again.';
   var TURNED_DOWN = { error: 'reauth_cancelled' }; // as MM.reauth.run says it
@@ -395,7 +398,7 @@
           var undo = { wanted: wanted, shows: shows, undo: false, undoing: true };
           if (Object.keys(wanted).length) return send(undo);
           show(undo);
-          say('Nothing to undo: it has been changed since.');
+          say(SINCE);
           return { saved: false };
         }, function (err) {
           return refused(job, why(err));
@@ -571,6 +574,10 @@
     function done(data) {
       writes += 1;
       stale = true;
+      if (undoing && data === CHANGED) {
+        say(SINCE);
+        return { saved: false };
+      }
       if (undoing) {
         revert();
         say('Undone.');
@@ -647,6 +654,7 @@
   }, true);
 
   MM.save = {
+    CHANGED: CHANGED,
     keys: function (page, names, defaults) {
       names.forEach(function (key) { named[key] = page; });
       Object.assign(DEFAULTS, defaults);

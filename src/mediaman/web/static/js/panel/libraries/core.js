@@ -352,6 +352,25 @@
     });
   }
 
+  /* Whether something that a save changed, *before* to *after*, has been changed again by *now*. */
+  function changedSince(before, after, now) {
+    var ours = changes(before, after);
+    var later = changes(after, now);
+    function again(list, id) {
+      return ours[list].some(function (mine) {
+        return later[list].some(function (theirs) {
+          return String(theirs[id]) === String(mine[id]) &&
+            Object.keys(mine).some(function (key) { return key !== id && key in theirs; });
+        });
+      });
+    }
+    return again('profiles', 'key') || again('libraries', 'plex_library_id') || after.profiles.some(function (made) {
+      if (profileIn(before.profiles, made.id)) return false;
+      var here = profileIn(now.profiles, made.id);
+      return !here || !same(here.titles, made.titles);
+    });
+  }
+
   function revert() {
     var keep = offered();
     var mine = F.draft;
@@ -388,14 +407,26 @@
     });
     var undo = inverse(before, sent, body, made);
     var note = effect(before, sent);
+    var after = null;
     return MM.save.through({
-      send: function () { return post(sent, body, made); },
-      back: undo ? function () { return putBack(undo); } : null,
+      send: function () { return post(sent, body, made).then(function () { after = clone(F.saved); }); },
+      back: undo ? function () {
+        return MM.api.get(API).then(function (data) {
+          if (!after || !changedSince(before, after, picked(data))) return putBack(undo);
+          take(data);
+          renderAll();
+          return MM.save.CHANGED;
+        });
+      } : null,
       undo: !!undo,
       said: [said || SAID, note].filter(Boolean).join(' '),
       revert: revert,
       ask: function () {
-        return load().then(function () { return nothing(changes(F.saved, sent)); });
+        return load().then(function () {
+          var is = nothing(changes(F.saved, sent));
+          if (is) after = clone(F.saved);
+          return is;
+        });
       }
     }).then(function (result) {
       // Without an answer nothing can be told of what is stored, so it is read again.

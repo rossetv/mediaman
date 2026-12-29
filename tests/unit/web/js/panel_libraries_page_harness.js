@@ -160,6 +160,18 @@ const scenarios = {
     return { sent, after: w.saved().slice(1), rules: w.server_files.profiles[0] };
   },
 
+  // The Undo of a change, pressed once a later one has been made over it.
+  async olderUndo(args) {
+    const w = page(args);
+    const box = await w.library('1');
+    await w.choose(w.labelled(box, 'Language'), 'fr');
+    const older = w.toasts.find((t) => t.undo);
+    await w.choose(w.labelled(box, 'Language'), 'en');
+    older.undo();
+    await w.advance(1000);
+    return { sent: w.saved(), said: w.toasts[w.toasts.length - 1].text };
+  },
+
   async opening() {
     const w = page({ libraries: [entry('1', 7)] });
     await w.open('settings/libraries');

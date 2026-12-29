@@ -2,7 +2,9 @@
  * panel/pair.js — pairing a TV from the TVs page, in two steps in one dialog: the six numbers the
  * TV shows, then the two it shows once it has been asked. Left half way, the code is ended.
  *
- *   MM.panel.pair.open({address, paired(tv)})
+ *   MM.panel.pair.open({address, paired(tv), find()})
+ *
+ * find() promises the TV paired since the dialog opened, or nothing.
  *
  * Needs core/api.js, core/dom.js and panel/parts.js.
  */
@@ -101,25 +103,38 @@
       });
     }
 
+    function finish(done, tv) {
+      done();
+      step = 0;
+      if (!closed) sheet.close();
+      how.paired(tv);
+    }
+
     function pair(done) {
       clearTimeout(timer);
       MM.api.post(PAIR, { code: code, match: typed() }).then(function (data) {
-        done();
-        step = 0;
-        if (!closed) sheet.close();
-        how.paired(data.tv);
+        finish(done, data.tv);
       }, function (err) {
-        done();
-        still(false);
-        var kind = err && err.error;
-        if (closed) {
-          if (kind !== 'wrong_code' && kind !== 'wrong_match') stop();
-          return;
-        }
-        // At this step a code that is gone has run out.
-        show(1);
-        complain(kind === 'wrong_code' ? RAN_OUT : WHY[kind] || MM.api.messageOf(err, LATER));
+        if (!err || err.error !== 'network_error') return unpaired(done, err);
+        // With the answer lost, the list of TVs says whether it paired.
+        how.find().then(function (tv) {
+          if (tv) finish(done, tv);
+          else unpaired(done, err);
+        }, function () { unpaired(done, err); });
       });
+    }
+
+    function unpaired(done, err) {
+      done();
+      still(false);
+      var kind = err && err.error;
+      if (closed) {
+        if (kind !== 'wrong_code' && kind !== 'wrong_match') stop();
+        return;
+      }
+      // At this step a code that is gone has run out.
+      show(1);
+      complain(kind === 'wrong_code' ? RAN_OUT : WHY[kind] || MM.api.messageOf(err, LATER));
     }
 
     function submit() {

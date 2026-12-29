@@ -563,6 +563,16 @@ def test_the_list_and_the_waits_give_a_long_download_the_same_minutes() -> None:
     assert [s.get("when", s.get("big")) for s in said] == ["1 h 23 min", "1 h 23", "10 h", "10 h"]
 
 
+def test_from_ten_hours_on_the_time_is_read_out_as_it_is_shown() -> None:
+    (told,) = _calls(["tell", _row("downloading", left=605 * 60)])
+    assert (told["big"], told["said"]) == ("10 h", "10 hours")
+
+
+def test_a_title_the_day_s_limit_holds_names_the_limit() -> None:
+    (said,) = _calls(["saying", _row("room", held="limit"), _MOVING, True, False])
+    assert "limit" in said
+
+
 def test_each_state_is_one_sentence_and_a_viewer_is_told_no_reason() -> None:
     folder = {"folder": "films", "page": "/settings"}
     rows = [

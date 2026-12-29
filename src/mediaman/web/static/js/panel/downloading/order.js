@@ -151,7 +151,14 @@
     if (button) button.focus({ preventScroll: true });
     D.save({
       send: function () { return send(levels).then(function (got) { if (pending === levels) pending = null; return got; }); },
-      back: function () { pending = null; return send(from); },
+      back: function () {
+        pending = null;
+        return MM.api.get('/api/engine/downloading').then(function (data) {
+          if (same(levelsOf(data.indexers), fit(levels, data.indexers))) return send(from);
+          D.paint(data);
+          return MM.save.CHANGED;
+        });
+      },
       said: 'The order is saved.',
       revert: function () { if (pending === levels) pending = null; },
       ask: function (data) {

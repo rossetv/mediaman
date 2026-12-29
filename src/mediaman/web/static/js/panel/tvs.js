@@ -260,8 +260,20 @@
     toast.insertBefore(MM.dom.icon('i-check'), toast.firstChild);
   }
 
+  function mine(list) {
+    return list.filter(function (t) { return t.people.indexOf(me) !== -1; });
+  }
+
   function pair() {
-    MM.panel.pair.open({ address: root.getAttribute('data-address'), paired: paired });
+    // A TV of mine that the list did not have as the dialog opened is the one just paired.
+    var had = tvs && mine(tvs).map(function (t) { return t.id; });
+    function find() {
+      if (!had) return Promise.resolve(null);
+      return fetch().then(function (got) {
+        return mine(got).filter(function (t) { return had.indexOf(t.id) === -1; })[0];
+      });
+    }
+    MM.panel.pair.open({ address: root.getAttribute('data-address'), paired: paired, find: find });
   }
 
   pairing.addEventListener('click', function () {
@@ -301,19 +313,26 @@
 
   /* ── The page ── */
 
+  var opening = false; // pairing was asked for by its address, and waits for this page
+
+  document.addEventListener('mm:you-hidden', function (e) {
+    if (e.detail && e.detail.group === 'tvs') opening = false;
+  });
+
   document.addEventListener('mm:you-shown', function (e) {
     var d = e.detail || {};
     if (d.group !== 'tvs') return;
-    // The address of pairing is this page with the dialog open.
+    // The address of pairing is this page with the dialog open. The step there may be one Back
+    // in the history, which would close a dialog opened before it has been taken.
     if (d.path === 'tvs/pair') {
-      setTimeout(function () {
-        MM.you.go('tvs', { replace: true });
-        pair();
-      }, 0);
+      opening = true;
+      setTimeout(function () { MM.you.go('tvs', { replace: true }); }, 0);
       return;
     }
     load();
     if (cast) readCast();
+    if (opening) setTimeout(pair, 0);
+    opening = false;
   });
 
   MM.panel.tvs = { load: load };

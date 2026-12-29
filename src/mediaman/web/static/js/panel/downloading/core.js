@@ -358,9 +358,21 @@
   function toggle(url, key, label, on, read) {
     var control = mark(MM.controls.toggle({
       label: label, value: on,
-      onChange: function (next) { set(url, key, next, on, control, read); }
+      onChange: saving(url, key, on, function () { return control; }, read)
     }), key);
     return control.el;
+  }
+
+  /* What a control does at each change. What it showed before moves along with it, so that the
+     Undo of a second change puts back what the first one saved. */
+  function saving(url, key, was, control, read, wire) {
+    wire = wire || function (v) { return v; };
+    return function (next) {
+      var from = was;
+      was = next;
+      var shows = { set: function (v) { was = v; control().set(v); } };
+      set(url, key, wire(next), wire(from), shows, read);
+    };
   }
 
   /* One value of a record: PUT {key: value}, with Undo. read(data) is the value the server holds. */
@@ -502,6 +514,7 @@
     link: link,
     mark: mark,
     toggle: toggle,
+    saving: saving,
     set: set,
     field: field,
     reload: load,

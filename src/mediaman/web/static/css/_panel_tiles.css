@@ -142,6 +142,8 @@
   #you .bd [data-tile="downloads"] .gl-poster { width: 78px; }
   #you .bd-dl { height: 117px; }
   #you .bd-dl .gl-bar { margin-top: 10px; }
+  #you .bd-dl > span:first-child b { display: block; white-space: nowrap; }
+  #you .bd--viewer [data-tile="downloads"] { min-height: 0; }
   /* three posters, one over the other */
   #you .bd-posters { display: flex; justify-content: center; gap: 0; align-items: center; }
   #you .bd [data-tile="libraries"] .gl-poster { width: 52%; max-width: none; box-shadow: 0 0 0 1px rgb(0 0 0 / .25), 8px 6px 16px -4px rgb(0 0 0 / .7); }

@@ -160,7 +160,8 @@
     [/^(mail|ses_|smtp_)|^scan_(day|time|timezone)$/, 'settings/email', 'Email'],
     [/^(ai_|openai_|anthropic_|suggestions_)/, 'settings/ai', 'AI'],
     [/^(eviction_mode|keep_free_gb|daily_limit_gb|daily_limit_on|evict_only_recoverable)$/, 'storage', 'Disk space'],
-    [/^keep_signed_in$/, 'settings/users', 'People']
+    [/^keep_signed_in$/, 'settings/users', 'People'],
+    [/^google_cast_enabled$/, 'tvs', 'TVs']
   ];
 
   /* A line of an event's details, by its label, or ''. */
@@ -598,7 +599,7 @@
         else if (event === 'settings.write') page = settingsPage(item);
         else if (/^plex\./.test(event)) page = ['settings/connections/plex', 'Plex'];
         else if (/^(newsletter|subscriber)\./.test(event)) page = ['settings/email', 'Email'];
-        else if (/^user\./.test(event)) page = ['settings/users', 'People'];
+        else if (/^user\./.test(event)) page = [item.person ? 'settings/users/' + item.person : 'settings/users', 'People'];
         else if (/^(library|scan)\./.test(event)) page = ['settings/libraries', 'Libraries'];
         else if (mine && /^(passkey|two_step|codes|password)\./.test(event)) page = ['profile/security', 'Security'];
         else if (mine && /^mcp\.(window|connected|refused)/.test(event)) page = ['profile/claude', 'Connect Claude'];

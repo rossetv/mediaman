@@ -119,6 +119,16 @@ def test_watched_lately_is_the_persons_five_newest_titles_a_show_once(amy, conn)
     assert watched[0]["at"] > watched[1]["at"]
 
 
+def test_watched_lately_looks_past_a_long_run_of_one_show(amy, conn):
+    for n in range(101):
+        _played(conn, "bob", str(n), "Monsoon Hotel", 1, show="s1")
+    _played(conn, "bob", "200", "Opal", 2)
+
+    watched = _page(amy, conn, "bob")["watched"]
+
+    assert [w["title"] for w in watched] == ["Monsoon Hotel", "Opal"]
+
+
 def test_asked_for_holds_only_that_persons_own_requests(amy, conn, monkeypatch):
     engine = FakeEngine(now=datetime.now(UTC))
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")

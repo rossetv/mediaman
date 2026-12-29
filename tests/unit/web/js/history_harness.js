@@ -356,7 +356,8 @@ const scenarios = {
       const dl = item(1, { action: 'downloaded' });
       const gone = item(2, { action: 'evicted', actor: null, avatar: null });
       const played = item(3, { action: 'play', episodes: [], media_type: 'movie', line_title: 'P' });
-      const items = [dl, gone, played, sec(4, 'tv.paired'), sec(5, 'passkey.added'), sec(6, 'passkey.added', 'bob'), sec(7, 'user.created'), sec(8, 'settings.write')];
+      const items = [dl, gone, played, sec(4, 'tv.paired'), sec(5, 'passkey.added'), sec(6, 'passkey.added', 'bob'), sec(7, 'user.created'), sec(8, 'settings.write'),
+        { ...sec(9, 'user.asking'), person: 3 }];
       return items.map((i) => {
         const b = open({ admin, items: [i] }).root.querySelector('[data-you-go]');
         return b && b.getAttribute('data-you-go');
@@ -460,7 +461,7 @@ const scenarios = {
     const h = open({ search: '?date=' + d });
     return h.asked.length ? Object.fromEntries(new URL('http://x' + h.asked[0].url).searchParams) : null;
   }),
-  settingsPages: () => ['Plex url, Plex token', 'Openai api key', 'Plex url, Openai api key'].map((value) => {
+  settingsPages: () => ['Plex url, Plex token', 'Openai api key', 'Plex url, Openai api key', 'Google cast enabled'].map((value) => {
     const h = open({ admin: true, items: [item(1, { action: 'sec:settings.write', is_security: true, actor: 'ana', summary: '', line_title: 'L', fields: [{ key: 'detail', label: 'Settings', value, empty: false }] })] });
     const b = h.root.querySelector('[data-you-go]');
     return b && b.getAttribute('data-you-go');

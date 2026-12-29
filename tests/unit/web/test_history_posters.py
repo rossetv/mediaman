@@ -109,6 +109,31 @@ def test_a_title_no_longer_held_has_the_poster_a_record_of_it_leads_to(db) -> No
     ]
 
 
+def test_only_the_records_of_the_titles_on_the_page_are_read(db, monkeypatch) -> None:
+    for n, title in enumerate(("Été Indien", "Glasswater", "Unrelated", "Also Unrelated")):
+        insert_suggestion(
+            db,
+            title=title,
+            media_type="movie",
+            tmdb_id=600 + n,
+            poster_url=f"https://image.tmdb.org/t/p/w500/{n}.jpg",
+        )
+    read: list[str] = []
+    real = catalog.tmdb_image_url
+    monkeypatch.setattr(
+        catalog, "tmdb_image_url", lambda url, size: read.append(url) or real(url, size)
+    )
+
+    posters = _posters(
+        db,
+        _item("Été Indien\u00a0\u00b7\u00a0Season 1"),
+        _item("x", media_type="movie", tmdb_id=601),
+    )
+
+    assert posters == ["/api/watch/img/tmdb/w185/0.jpg", "/api/watch/img/tmdb/w185/1.jpg"]
+    assert len(read) == 2
+
+
 def test_a_page_of_events_costs_no_more_queries_than_one_event(db) -> None:
     def queries(items):
         asked: list[str] = []

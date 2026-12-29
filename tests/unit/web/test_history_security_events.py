@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from mediaman.shared.audit import security_event
 from mediaman.web.routes.history import router as history_router
-from tests.helpers.factories import insert_audit_log
+from tests.helpers.factories import insert_admin_user, insert_audit_log
 
 
 def _add_media_audit(conn, action: str = "scanned") -> None:
@@ -66,6 +66,24 @@ class TestSecurityFilter:
         assert set(listed("people")) == {"user.sign_in_reset"}
         # each has words of its own, not its code name
         assert not [e for e, words in (listed("sign_ins") | listed("people")).items() if e in words]
+
+    def test_an_event_about_a_person_names_their_page_until_they_are_deleted(
+        self, app_factory, authed_client, conn
+    ):
+        app = app_factory(history_router, conn=conn)
+        client = authed_client(app, conn)
+        insert_admin_user(conn, username="bob", role="viewer")
+        bob = conn.execute("SELECT id FROM admin_users WHERE username = 'bob'").fetchone()[0]
+        for event in ("user.asking", "user.signed_out", "user.deleted"):
+            security_event(conn, event=event, actor="admin", detail={"target_username": "bob"})
+
+        items = client.get("/api/history?action=people").json()["items"]
+
+        assert {i["action"].removeprefix("sec:user."): i["person"] for i in items} == {
+            "asking": bob,
+            "signed_out": bob,
+            "deleted": None,
+        }
 
     def test_what_the_server_s_command_did_is_no_account_s_and_names_whom_it_was_for(
         self, app_factory, authed_client, conn

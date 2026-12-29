@@ -54,11 +54,9 @@
     if (!list.some(function (o) { return o.value === client[key]; })) list.push({ value: client[key], label: String(client[key]) });
     var control = D.mark(MM.controls.choice({
       label: label, value: client[key], options: list,
-      onChange: function (value) {
-        D.set(CLIENTS + '/' + client.id, key, Number(value), client[key], control, function (data) {
-          return (data.nzbget || {})[key];
-        });
-      }
+      onChange: D.saving(CLIENTS + '/' + client.id, key, client[key], function () { return control; }, function (data) {
+        return (data.nzbget || {})[key];
+      }, Number)
     }), key);
     return control.el;
   }

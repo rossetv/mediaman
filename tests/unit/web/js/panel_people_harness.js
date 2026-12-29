@@ -198,6 +198,29 @@ const scenarios = {
     };
   },
 
+  // Over a slow line: what the server held when asked is answered only later.
+  async switchAfterUndo() {
+    const w = page();
+    w.ctx.MM.api.patch = () => Promise.resolve({});
+    w.ctx.MM.api.put = (url, body) => { w.shown.weekly = body.on; return Promise.resolve({}); };
+    await w.open('settings/users/2');
+    let back = null;
+    w.ctx.MM.parts.say = (text, o) => { if (o && o.undo) back = o.undo; };
+    await w.press(w.button('asks'));
+    const get = w.ctx.MM.api.get;
+    let arrive = () => {};
+    w.ctx.MM.api.get = (url) => {
+      const held = get(url);
+      return /\/page$/.test(url) ? new Promise((resolve) => { arrive = () => resolve(held); }) : held;
+    };
+    back();
+    await w.advance(1000);
+    await w.press(w.button('weekly'));
+    arrive();
+    await w.advance(1000);
+    return w.button('weekly').getAttribute('aria-checked');
+  },
+
   async toggle({ key, undo = false, away = false, answer }) {
     const answers = answer ? { [answer.at]: answer.said } : {};
     const users = clone(USERS);

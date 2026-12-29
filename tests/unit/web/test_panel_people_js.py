@@ -161,6 +161,10 @@ def test_undo_shows_on_a_page_drawn_again_since_the_switch(key) -> None:
     assert (out["after"], out["end"]) == ("false", "true")
 
 
+def test_a_second_switch_right_after_undo_shows_what_was_saved() -> None:
+    assert _run("switchAfterUndo") == "false"
+
+
 def test_a_refused_switch_goes_back_and_says_why() -> None:
     out = _run(
         "toggle",

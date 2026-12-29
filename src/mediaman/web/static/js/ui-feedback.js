@@ -24,7 +24,8 @@
  *                          adds a button to the toast; clicking it runs onClick
  *                          and dismisses the toast. A toast with an action stays
  *                          8s unless `duration` says otherwise, and is not
- *                          dismissed while the button has keyboard focus. The
+ *                          dismissed while the button has keyboard focus, nor
+ *                          while it is marked `data-offline`. The
  *                          label 'Undo' marks an undo: Ctrl+Z presses its button.
  *                          With `dialog`, the aria-modal it came from, it does
  *                          while that one is open too.
@@ -350,8 +351,22 @@
       if (!held) timer = setTimeout(function () { timer = null; if (mine === runs) expire(); }, ms);
     }
     if (!close) restarts.set(node, function (ms) { if (ms) duration = ms; run(duration); });
+    var rested = false;
     function expire() {
-      if (held) return;
+      // One taken away keeps its data-offline for good, so it must not wait on it.
+      if (held || node.classList.contains('is-leaving')) return;
+      // An action out of use while mediaman is away (panel/offline.js) waits for it, then has its
+      // full time again.
+      if (action && btn.hasAttribute('data-offline')) {
+        rested = true;
+        run(2000);
+        return;
+      }
+      if (rested) {
+        rested = false;
+        run(duration);
+        return;
+      }
       // Never take the button away from someone about to press it, nor an
       // error from under the pointer of someone reading it. A touch screen's
       // sticky :hover after a tap does not count as a pointer.

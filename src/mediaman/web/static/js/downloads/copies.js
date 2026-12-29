@@ -329,8 +329,8 @@
         [out ? 'It is out on ' + window.MM.dom.day(out) + '. mediaman gets it then.' : when ? 'mediaman looks again ' + when + ', by itself.' : ''], 'Look again now');
     }
     var words = summary(copies);
-    // Unless none fits, which the sum says, or a copy is already on its way.
-    pane.best.hidden = !copies.some(function (c) { return c.fits; }) || !!(answer.coming || []).length;
+    // Unless none fits, which the sum says.
+    pane.best.hidden = !copies.some(function (c) { return c.fits; });
     pane.results = el('div', 'cp-results');
     pane.body.appendChild(el('div', 'cp-top', [
       el('p', 'cp-sum', words),

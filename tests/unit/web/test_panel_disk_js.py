@@ -163,6 +163,13 @@ def test_an_answer_that_is_not_sure_says_it_cannot_tell_and_promises_no_number()
     assert got["save"] == "Save"
 
 
+@pytest.mark.parametrize("saved", [20, 1000])
+def test_an_amount_over_the_most_that_is_kept_free_is_said_to_be_so(saved: int) -> None:
+    got = _run("over", values={"keep_free_gb": saved})
+
+    assert got["would"].startswith("1000 GB is the most")
+
+
 def test_an_answer_for_an_older_number_is_dropped() -> None:
     got = _run("stale", would={"30": _would(1), "40": _would(0), "any": _would()})
 
@@ -250,8 +257,9 @@ def test_switching_eviction_on_saves_only_that_setting_once_said_yes() -> None:
     assert got["keepRow"] is False
 
 
-def _lost() -> dict[str, Any]:
-    return _stats(_disk("films", readable=False, total_bytes=0, available_bytes=0), _disk("tv"))
+def _lost(**more: Any) -> dict[str, Any]:
+    films = _disk("films", readable=False, total_bytes=0, available_bytes=0)
+    return _stats(films, _disk("tv"), **more)
 
 
 def test_a_disk_that_cannot_be_read_is_read_again_well() -> None:
@@ -260,6 +268,16 @@ def test_a_disk_that_cannot_be_read_is_read_again_well() -> None:
     assert "The Films disk can’t be read" in got["before"]["note"]
     assert "Films" in got["before"]["disks"]
     assert got["after"]["note"] == ""
+
+
+@pytest.mark.parametrize("pressed", [False, True])
+def test_a_disk_that_is_not_trusted_says_why(pressed: bool) -> None:
+    why = {"kind": "untrusted", "disk": "films", "reason": "the folder is empty"}
+    stats = [_lost(notices=[why])]
+
+    got = _run("look_again", stats=stats)
+
+    assert "the folder is empty" in got["after" if pressed else "before"]["note"]
 
 
 def test_a_disk_that_cannot_be_read_and_is_looked_at_in_vain_says_so() -> None:

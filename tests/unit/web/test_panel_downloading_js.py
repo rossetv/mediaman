@@ -89,6 +89,15 @@ def test_a_switch_saves_at_once_and_undo_puts_it_back() -> None:
     assert out["undone"] == [["PUT", INDEXER, {"enabled": True}]]
 
 
+@pytest.mark.parametrize(
+    ("of", "before"), [("switch", {"enabled": False}), ("list", {"priority_user": 100})]
+)
+def test_undo_after_two_quick_changes_puts_the_first_one_back(
+    of: str, before: dict[str, object]
+) -> None:
+    assert _run("twice", of=of) == [before]
+
+
 def test_a_limit_is_sent_as_a_number_and_a_wrong_one_is_not_sent() -> None:
     assert _run("limit", value="1,000")["writes"] == [["PUT", INDEXER, {"daily_query_limit": 1000}]]
     wrong = _run("limit", value="lots")
@@ -177,6 +186,12 @@ def test_a_row_of_the_order_offers_the_moves_and_saves_with_undo() -> None:
     assert out["writes"] == [["PUT", "/api/engine/indexers/order", {"levels": [[2], [1]]}]]
     assert out["titles"] == ["First", "Then"]
     assert out["undone"] == [["PUT", "/api/engine/indexers/order", {"levels": [[1, 2]]}]]
+
+
+def test_an_older_undo_leaves_a_later_order_alone() -> None:
+    out = _run("olderOrder")
+    assert out["writes"] == 2
+    assert "changed since" in out["said"]
 
 
 def test_a_refused_order_is_put_back() -> None:

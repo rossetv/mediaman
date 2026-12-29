@@ -143,7 +143,8 @@
       back: function () { return send(!value); },
       revert: function () {
         set(!value);
-        load(who.id); // the page may have been drawn again since, with other switches
+        // Drawn again since, it has other switches. Read otherwise, a slow answer could undo a later one.
+        if (!box().contains(control.el)) load(who.id);
       },
       said: said,
       ask: function () { return stored().then(function (v) { return v === value; }); },

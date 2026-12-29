@@ -40,7 +40,7 @@
 {% set text %}{{ "They go" if asked else "It goes" }} to <b>{{ email }}</b>, as before.{% endset %}
 {% call link.page(heading, text) %}{{ link.done("Turned back on") }}{% endcall %}
 {% elif state == "already" %}
-{% set text %}{{ they_do_not }} go to <b>{{ email }}</b>. You can turn {{ "them" if asked else "it" }} back on in mediaman, under Notifications.{% endset %}
+{% set text %}{{ they_do_not }} go to <b>{{ email }}</b>. You can turn {{ "them" if asked else "it" }} back on in mediaman, under Your emails in Profile.{% endset %}
 {% call link.page(heading, text) %}{{ settings() }}{% endcall %}
 {% elif state == "unused" %}
 {% set text %}No account uses <b>{{ email }}</b> any more. If you changed your address, mails go to the new one.{% endset %}
@@ -52,6 +52,6 @@
 {% elif state == "many" %}
 {{ link.many(request.method == "GET") }}
 {% else %}
-{% call link.page(heading, "You can still turn the mail off in mediaman, under Notifications.") %}{{ settings() }}{% endcall %}
+{% call link.page(heading, "You can still turn the mail off in mediaman, under Your emails in Profile.") %}{{ settings() }}{% endcall %}
 {% endif %}
 {% endblock %}

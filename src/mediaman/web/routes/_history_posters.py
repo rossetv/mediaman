@@ -29,6 +29,7 @@ class _Event(NamedTuple):
     tmdb_id: int | None
     tvdb_id: int | None
     title: str  # casefolded, without the season it names
+    said: str  # the same as it is written
 
 
 class _Title(NamedTuple):
@@ -76,7 +77,7 @@ def add_posters(conn: sqlite3.Connection, items: Sequence[dict[str, object]]) ->
             left.append((item, event))
     if not left:
         return
-    records = _records(conn)
+    records = _records(conn, [event for _item, event in left])
     gone = _deleted_keys(conn, [event.key for _item, event in left if event.key])
     told: dict[tuple[str, int], str] = {}
     for item, event in left:
@@ -108,6 +109,7 @@ def _event(item: dict[str, object]) -> _Event | None:
         tmdb_id if isinstance(tmdb_id, int) else named.tmdb_id,
         tvdb_id if isinstance(tvdb_id, int) else named.tvdb_id,
         title.casefold(),
+        title,
     )
 
 
@@ -139,16 +141,25 @@ def _library(conn: sqlite3.Connection) -> tuple[set[str], _Index]:
     return keys, _Index(titles)
 
 
-def _records(conn: sqlite3.Connection) -> _Index:
-    """What the records of wishes, downloads, picks and deletions know of titles, those with a
-    poster first."""
+def _records(conn: sqlite3.Connection, events: Sequence[_Event]) -> _Index:
+    """What the records of wishes, downloads, picks and deletions know of the titles of
+    *events*, those with a poster first."""
     rows = conn.execute(
+        "SELECT * FROM ("
         "SELECT media_type, tmdb_id, NULL AS tvdb_id, title, poster_url FROM suggestions"
         " UNION ALL SELECT media_type, tmdb_id, NULL, title, poster_url FROM user_picks"
         " UNION ALL SELECT media_type, tmdb_id, tvdb_id, title, NULL FROM download_notifications"
         " UNION ALL SELECT media_type, tmdb_id, tvdb_id, title, NULL FROM deleted_media"
         " UNION ALL SELECT 'movie', tmdb_id, NULL, title, NULL FROM engine_movies"
         " UNION ALL SELECT 'tv', tmdb_id, tvdb_id, title, NULL FROM engine_series"
+        ") WHERE tmdb_id IN (SELECT value FROM json_each(?))"
+        " OR tvdb_id IN (SELECT value FROM json_each(?))"
+        " OR title COLLATE NOCASE IN (SELECT value FROM json_each(?))",
+        (
+            json.dumps([e.tmdb_id for e in events if e.tmdb_id]),
+            json.dumps([e.tvdb_id for e in events if e.tvdb_id]),
+            json.dumps([e.said for e in events]),
+        ),
     ).fetchall()
     found = [
         _Title(
