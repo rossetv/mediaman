@@ -48,7 +48,7 @@
   <nav class="bd__less" aria-label="More settings">
     {% if is_admin %}
     {{ quiet("ai", "settings/ai", "AI", "i-sparkles", s.ai.line, s.ai.bad) }}
-    {{ quiet("email", "settings/email", "Email", "i-envelope", s.email.line) }}
+    {{ quiet("email", "settings/email", "Email", "i-envelope", s.email.line, s.email.bad) }}
     {% endif %}
     {{ quiet("tvs", "tvs", "TVs", "i-tv", s.tvs) }}
     {% if is_admin %}

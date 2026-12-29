@@ -166,6 +166,8 @@ def test_a_mail_service_or_ai_that_fails_is_said_on_its_tile_and_on_connections(
     assert _line(html, "email") == "Key refused"
     assert _line(html, "ai") == "Isn’t answering"
     assert _line(html, "connections") == "Mailgun refused the key"
+    for tile in ("email", "ai"):
+        assert re.search(rf'class="bd-quiet st-bad"[^>]*data-tile="{tile}"', html)
 
 
 def test_what_is_due_for_a_check_is_what_is_set_up_and_not_asked_lately(
