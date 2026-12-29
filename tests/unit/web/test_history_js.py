@@ -688,3 +688,12 @@ def test_an_event_with_no_readable_time_stands_alone() -> None:
 
 def test_changed_settings_lead_to_their_page_where_they_are_all_on_one() -> None:
     assert _run("settingsPages") == ["settings/connections", "settings/ai", None]
+
+
+def test_a_title_played_or_asked_for_stands_in_its_line_and_the_device_under_it() -> None:
+    assert _run("titled") == [
+        ["ana played Copper Lane", "From Den"],
+        ["ana asked for Copper Lane", "From Den"],
+        ["ana played Copper Lane on a TV via Claude", "On Den"],
+        ["ana · Label", " from Den"],
+    ]

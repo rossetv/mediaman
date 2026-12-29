@@ -481,6 +481,13 @@ const scenarios = {
       item(1, { action: 'never_heard_of', action_label: 'never heard of' }),
     ].map((i) => open({ items: [i] }).line(0));
   },
+  titled: () => [
+    ['tv.app.play', 'Copper Lane'], ['tv.app.request', 'Copper Lane'], ['mcp.play', 'Copper Lane'], ['tv.app.request', ''],
+  ].map(([event, title]) => {
+    const said = (label, value) => ({ key: 'detail', label, value, empty: !value });
+    const h = open({ items: [item(1, { action: 'sec:' + event, is_security: true, actor: 'ana', avatar: '/a/1', summary: title + ' from Den', line_title: 'Label', fields: [said('Device', 'Den'), said('Title', title)] })] });
+    return [h.line(0), (h.root.querySelector('.hx-l2') || {}).textContent || ''];
+  }),
   signInEvents: () => ['reauth.failed', 'reauth.passkey', 'login.code_failed', 'passkey.added', 'passkey.removed', 'two_step.on', 'two_step.off',
     'codes.made', 'mcp.window_opened', 'mcp.connected', 'mcp.refused', 'user.sign_in_reset'].map((event) => {
     // The server's command signs in to nothing, so its lines are mediaman's own.

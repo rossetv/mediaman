@@ -117,7 +117,7 @@
     'mcp.window_opened': 'opened ten minutes to connect a Claude',
     'mcp.connected': 'connected a Claude',
     'mcp.refused': 'had a Claude refused',
-    'mcp.play': 'played on a TV via Claude',
+    'mcp.play': 'played {title} on a TV via Claude',
     'session.destroy': 'ended a session',
     'session.revoke_one': 'signed out a device',
     'session.revoke_all': 'ended all sessions',
@@ -146,8 +146,8 @@
     'tv.play_replaced': 'played over a title on a TV',
     'tv.together': 'began watching a title together on {device}',
     'tv.together_ended': 'stopped watching a title together on {device}',
-    'tv.app.play': 'played',
-    'tv.app.request': 'asked for',
+    'tv.app.play': 'played {title}',
+    'tv.app.request': 'asked for {title}',
     'tv.app.viewer': 'was picked as who is watching',
     'aes.canary_failed': 'found the encryption check failing',
     'aes.key_rotated': 'changed the encryption key',
@@ -176,13 +176,14 @@
     var role = detailOf(item, 'Role').toLowerCase();
     var words = {
       name: user || 'someone',
+      title: detailOf(item, 'Title'),
       device: detailOf(item, 'Device') || 'a TV',
       role: role ? (/^[aeiou]/.test(role) ? 'an ' : 'a ') + role : 'a user',
       onoff: detailOf(item, 'Allowed') === 'No' ? 'off' : 'on',
       whose: user && user !== item.actor ? user + '’s' : 'their'
     };
     var said = DEEDS[event];
-    var object = /\{(name|device)\}/.exec(said);
+    var object = /\{(name|device|title)\}/.exec(said);
     function fill(text) { return text.replace(/\{(\w+)\}/g, function (all, key) { return words[key]; }).trim(); }
     if (!object) return { verb: fill(said), object: '' };
     // The parts of a line are set apart by spaces, so a possessive goes with its name.
@@ -481,7 +482,8 @@
           var sent = /^(\d+) sent$/.exec(out.sub);
           if (sent) out.sub = 'To ' + sent[1] + (sent[1] === '1' ? ' person' : ' people');
         }
-        if (!deed) out.label = item.line_title;
+        // Words about a title say nothing without one.
+        if (!deed || (/\{title\}/.test(deed) && !detailOf(item, 'Title'))) out.label = item.line_title;
         else {
           var did = didOf(item, event);
           out.verb = did.verb;
@@ -489,6 +491,9 @@
           out.after = did.after;
           // The words name whom it was done to, so the line under them need not.
           if (/\{name\}/.test(deed)) out.sub = '';
+          // Nor the title, only where it was.
+          var device = detailOf(item, 'Device');
+          if (/\{title\}/.test(deed)) out.sub = device ? (event === 'mcp.play' ? 'On ' : 'From ') + device : '';
         }
       } else if (act) {
         out.verb = act[0];

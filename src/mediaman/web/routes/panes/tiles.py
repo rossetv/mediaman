@@ -7,6 +7,7 @@ drawn in the browser from the feeds the top bar reads.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import sqlite3
@@ -39,12 +40,12 @@ from mediaman.domain.setup.state import read_state
 from mediaman.platform.db import get_db
 from mediaman.shared.settings_reader import get_string_setting
 from mediaman.shared.time import now_utc
-from mediaman.web.history_text import EVICTED_ACTIONS, EVICTION_DISK_ACTIONS
+from mediaman.web.history_text import EVICTED_ACTIONS, EVICTION_DISK_ACTIONS, hide_emails
 from mediaman.web.repository import history as history_repo
 from mediaman.web.repository import tv as tv_repo
 from mediaman.web.repository.avatars import avatar_urls
 from mediaman.web.responses import respond_ok
-from mediaman.web.routes._history_view import shown_name
+from mediaman.web.routes._history_view import shown_name, split_security_body
 from mediaman.web.routes.downloads_strip import sized_poster
 from mediaman.web.routes.history import _avatars, _items
 from mediaman.web.routes.panes.setup import steps_left
@@ -110,7 +111,7 @@ _DEEDS = {
     "mcp.window_opened": "opened ten minutes to connect a Claude",
     "mcp.connected": "connected a Claude",
     "mcp.refused": "had a Claude refused",
-    "mcp.play": "played on a TV via Claude",
+    "mcp.play": "played {title} on a TV via Claude",
     "session.destroy": "ended a session",
     "session.revoke_one": "signed out a device",
     "session.revoke_all": "ended all sessions",
@@ -139,8 +140,8 @@ _DEEDS = {
     "tv.play_replaced": "played over a title on a TV",
     "tv.together": "began watching a title together on {device}",
     "tv.together_ended": "stopped watching a title together on {device}",
-    "tv.app.play": "played",
-    "tv.app.request": "asked for",
+    "tv.app.play": "played {title}",
+    "tv.app.request": "asked for {title}",
     "tv.app.viewer": "was picked as who is watching",
     "aes.canary_failed": "found the encryption check failing",
     "aes.key_rotated": "changed the encryption key",
@@ -199,17 +200,31 @@ def _names(names: list[str]) -> str:
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
-def _deed(item: dict[str, object], actor: str) -> str:
+def _title_of(entry: history_repo.Entry) -> str | None:
+    """The title a security event names, which a viewer's reading of it leaves out."""
+    if not isinstance(entry, AuditRow) or not entry.detail:
+        return None
+    rest = split_security_body(entry.detail, entry.actor)[2]
+    try:
+        title = json.loads(rest).get("title")
+    except (ValueError, AttributeError):
+        return None
+    return hide_emails(title) if isinstance(title, str) else None
+
+
+def _deed(item: dict[str, object], actor: str, title: str | None) -> str:
     """What was done and to whom, or the event's label where there are no words for it."""
     words = _DEEDS.get(str(item["action"]).removeprefix("sec:"))
-    if words is None:
-        return str(item["line_title"])
     fields = cast("list[dict[str, Any]]", item["fields"])
     detail = {f["label"]: f["value"] for f in fields if f["key"] == "detail" and not f["empty"]}
+    title = title or detail.get("Title")
+    if words is None or ("{title}" in words and not title):
+        return str(item["line_title"])
     user = detail.get("New user") or detail.get("User")
     role = str(detail.get("Role", "")).lower()
     article = "an" if role.startswith(("a", "e", "i", "o", "u")) else "a"
     return words.format(
+        title=title,
         name=user or "someone",
         device=detail.get("Device") or "a TV",
         role=f"{article} {role}" if role else "a user",
@@ -238,7 +253,7 @@ def _said(
         item = next(items)
         by = cast("dict[str, str]", item["who"])
         said = (
-            _deed(item, by["name"])
+            _deed(item, by["name"], _title_of(entry))
             if item["is_security"]
             else f"{item['action_label']} {item['line_title']}"
         )

@@ -257,6 +257,25 @@ def test_activity_says_whom_a_thing_was_done_to(home, conn) -> None:
     assert "<small>took Living room off bob’s TVs</small>" in html
 
 
+@pytest.mark.parametrize(
+    ("event", "said", "untitled"),
+    [
+        ("tv.app.play", "played Copper Lane", "Played from a TV"),
+        ("tv.app.request", "asked for Copper Lane", "Asked for from a TV"),
+        ("mcp.play", "played Copper Lane on a TV via Claude", "Played on a TV via Claude"),
+    ],
+)
+def test_activity_says_the_title_somebody_played_or_asked_for(home, conn, event, said, untitled):
+    def line(who: str, detail: dict[str, object]) -> str:
+        security_event(conn, event=event, actor="bob", ip="192.0.2.1", detail=detail)
+        conn.commit()
+        return home(who)
+
+    assert f"<small>{untitled}</small>" in line("amy", {"device": "Den"})
+    for who in ("amy", "bob"):
+        assert f"<small>{said}</small>" in line(who, {"device": "Den", "title": "Copper Lane"})
+
+
 def test_the_tile_and_the_activity_page_have_the_same_words_for_every_event() -> None:
     script = (Path(mediaman.__file__).parent / "web/static/js/history.js").read_text()
     table = script.split("var DEEDS = {", 1)[1].split("\n  };", 1)[0]
