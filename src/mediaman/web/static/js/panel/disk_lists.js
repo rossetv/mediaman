@@ -258,12 +258,29 @@
     return keys.length > 0 && keys.every(function (key) { var d = diskOf(key); return d && d.readable === false; });
   }
 
+  // Why eviction is held on the disks a kind lies on, each reason once.
+  function holdWords(kind) {
+    var words = (kind.disks || []).map(function (key) {
+      var d = diskOf(key);
+      var who = d && 'the ' + d.path + ' disk';
+      switch (d && d.held_by) {
+        case 'limit': return 'The day’s limit holds eviction on ' + who + '.';
+        case 'stopped': return 'Eviction has stopped on ' + who + '.';
+        case 'untrusted': return capital(who) + ' can’t be read, so nothing on it is evicted.';
+        case 'downloads_off': return 'Downloads are off, so nothing is evicted.';
+        case 'not_moved_in': return 'A library is being brought in, so nothing is evicted.';
+        default: return '';
+      }
+    });
+    return words.filter(function (w, i) { return w && words.indexOf(w) === i; }).join(' ');
+  }
+
   function roomWords(kind) {
     var room = kind.reclaimable_bytes || 0;
     if (idle()) return room ? size(room) + ' would go if automatic eviction were on.' : 'Nothing would go.';
-    if (room) return size(room) + ' can go when a disk needs room.';
-    var stopped = (kind.disks || []).some(function (key) { var d = diskOf(key); return d && d.held_by; });
-    return stopped ? 'Eviction is held on its disk for now.' : 'Nothing can go now.';
+    var holds = holdWords(kind);
+    if (room) return size(room) + ' can go when a disk needs room.' + (holds && ' ' + holds);
+    return holds || 'Nothing can go now.';
   }
 
   function heavyLine(item) {
@@ -271,7 +288,7 @@
     if (item.tag === 'kept') return sized('Kept', item.size_bytes);
     if (item.tag === 'arrived_today') return sized('Arrived today, so it stays at least a day', item.size_bytes);
     if (item.tag === 'not_reclaimable') return sized(whyWords(item.why), item.size_bytes);
-    return sized(item.held ? 'Can go, but eviction is stopped for now' : watched(item.last_watched_at), item.size_bytes);
+    return sized(watched(item.last_watched_at), item.size_bytes);
   }
 
   function heavyRow(k, item) {

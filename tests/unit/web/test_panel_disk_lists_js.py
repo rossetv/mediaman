@@ -88,7 +88,6 @@ def _title(media_id: str = "7", name: str = "Monsoon Hotel", **over: Any) -> dic
         "seasons": None,
         "size_bytes": 38 * G,
         "tag": "reclaimable",
-        "held": False,
         "why": None,
         "poster_url": "",
         "last_watched_at": None,
@@ -138,7 +137,7 @@ def test_a_kind_says_its_size_what_can_go_and_how_each_title_stands():
         _title(),
         _title("8", "Copper Moon", tag="kept"),
         _title("9", "Paper Harbour", tag="not_reclaimable", why="hand_picked"),
-        _title("10", "Opal", held=True),
+        _title("10", "Opal", last_watched_at="1969-12-31T12:00:00+00:00"),
     ]
 
     out = _run("drawn", heavy={"all": _heavy(*items, titles=214)})
@@ -148,7 +147,7 @@ def test_a_kind_says_its_size_what_can_go_and_how_each_title_stands():
     assert "Never watched" in out["rows"][0]
     assert "Kept" in out["rows"][1]
     assert "Hand-picked copy" in out["rows"][2]
-    assert "eviction is stopped" in out["rows"][3]
+    assert "Watched today" in out["rows"][3]
     assert "The heaviest of 214, first. See all 214 by size" in out["text"]
     assert "Keep Monsoon Hotel" in out["named"]
     assert "Keep Copper Moon" not in out["named"]
@@ -580,7 +579,22 @@ def test_a_held_disk_says_so_and_only_a_day_s_limit_keeps_what_goes_next(
 @pytest.mark.parametrize(
     ("held_by", "would_be", "room", "words"),
     [
-        ("limit", False, 0, "Eviction is held on its disk for now."),
+        ("limit", False, 0, "kept. The day’s limit holds eviction on the /media/films disk."),
+        ("stopped", False, 0, "kept. Eviction has stopped on the /media/films disk."),
+        (
+            "untrusted",
+            False,
+            0,
+            "The /media/films disk can’t be read, so nothing on it is evicted.",
+        ),
+        ("downloads_off", False, 0, "kept. Downloads are off, so nothing is evicted."),
+        ("not_moved_in", False, 0, "kept. A library is being brought in, so nothing is evicted."),
+        (
+            "limit",
+            False,
+            1000 * G,
+            "room. The day’s limit holds eviction on the /media/films disk.",
+        ),
         (None, False, 0, "Nothing can go now."),
         (None, True, 1000 * G, "would go if automatic eviction were on."),
         (None, True, 0, "Nothing would go."),

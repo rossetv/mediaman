@@ -782,7 +782,7 @@ class TestHeaviest:
 
         (item,) = get("/api/dashboard/heaviest?kind=movie")["items"]
 
-        assert (item["tag"], item["held"], item["reclaimable_bytes"]) == ("reclaimable", True, 0)
+        assert (item["tag"], item["reclaimable_bytes"]) == ("reclaimable", 0)
 
     def test_other_is_not_a_kind_to_list(self, app, authed_client, conn, world):
         resp = authed_client(app, conn).get("/api/dashboard/heaviest?kind=other")
