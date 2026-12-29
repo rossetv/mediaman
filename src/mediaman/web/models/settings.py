@@ -416,7 +416,7 @@ class SettingsUpdate(BaseModel):
     def validate_library_sync_interval(cls, v: object) -> object:
         """Bound library_sync_interval to 0–1440 minutes (0 = disabled, max = 1 day).
 
-        The dropdown in ``_sec_libraries.html`` writes this value in minutes
+        The Libraries page writes this value in minutes
         (matching how ``bootstrap/scheduling.py`` consumes it as
         ``sync_interval_minutes``), so the bound is in minutes, the unit
         the rest of the codebase uses.

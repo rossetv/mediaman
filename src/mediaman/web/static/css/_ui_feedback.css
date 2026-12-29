@@ -274,7 +274,6 @@ html.page-bar { scrollbar-gutter: stable; }
     align-items: flex-end;
     max-height: calc(100dvh - var(--nav-h) - var(--toast-bottom) - 16px);
   }
-  html[data-save-bar] .ui-toast-host { --toast-bottom: calc(var(--save-bar) + 32px); }
   /* Where the host is moved to the left edge, its toasts line up there. */
   html.has-you body .ui-toast-host { align-items: flex-start; }
 }
@@ -329,8 +328,8 @@ html.has-player .ui-toast-host {
   .ui-toast-host { --toast-reserve: 86px; }
 }
 
-/* Watch on a phone: the stack stands just above the foot of the screen. What raises it (the TV bar,
-   the save bar) sets --toast-foot, so the lift over Add a language takes it off again. */
+/* Watch on a phone: the stack stands just above the foot of the screen. What raises it (the TV bar)
+   sets --toast-foot, so the lift over Add a language takes it off again. */
 @media (max-width: 699.98px) {
   html.has-watch-search .ui-toast-host {
     --toast-foot: max(12px, env(safe-area-inset-bottom, 0px));
@@ -339,8 +338,6 @@ html.has-player .ui-toast-host {
     max-height: calc(100dvh - var(--nav-h) - 24px);
     justify-content: flex-end;
   }
-  /* Over Settings' save bar, at the foot of its pane while edits wait; its height holds the safe area. */
-  html[data-save-bar] .ui-toast-host { --toast-foot: calc(var(--save-bar) + 12px); bottom: var(--toast-foot); }
   /* A title's Add a language sheet rises from the foot: the toasts go up to the top, clear of it,
      every one still there to press. Carried by their own height and the screen's, less the top
      edge and their foot, so a toast that comes or goes keeps them there. The player, and the
