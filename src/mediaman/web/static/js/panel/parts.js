@@ -263,9 +263,10 @@
 
   /* ---- waiting ---- */
 
-  // A busy button takes no second press, by pointer or by keyboard.
+  // A busy button takes no second press, by pointer or by keyboard. A busy box, as a title or a
+  // row of posters still loading, keeps its own buttons.
   D.addEventListener('click', function (e) {
-    if (!e.target.closest || !e.target.closest('[aria-busy="true"]')) return;
+    if (!e.target.closest || !e.target.closest('button[aria-busy="true"], li[aria-busy="true"]')) return;
     e.preventDefault();
     e.stopPropagation();
   }, true);
