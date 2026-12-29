@@ -145,7 +145,8 @@
   #you .bd-posters .gl-poster:nth-child(1) { z-index: 3; }
   #you .bd-posters .gl-poster:nth-child(2) { z-index: 2; }
   #you .bd-faces:not(.is-alone) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-content: space-evenly; justify-items: center; gap: 8px 0; margin: 10px -6px 0; }
-  #you .bd-faces .bd-face { width: 100%; gap: 4px; }
+  #you .bd-faces:not(.is-alone) .bd-face { width: 100%; }
+  #you .bd-faces .bd-face { gap: 4px; }
   #you .bd .bd-face .gl-face { width: 40px; height: auto; aspect-ratio: 1; }
   #you .bd--viewer [data-tile="activity"] .bd-rows { display: flex; margin-top: auto; }
   #you .bd__less, #you .bd--viewer .bd__less { grid-template-columns: minmax(0, 1fr); padding: 4px 18px; border-radius: 22px; }
