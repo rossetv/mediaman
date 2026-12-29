@@ -30,11 +30,11 @@ SHOW = ("show-3014", "Brightwater")
 PICKED = f"{VIEW} [role='radiogroup'][aria-label='Quality'] [aria-checked='true']"
 
 
-def _pick(page: Any, quality: str) -> None:
-    """Press *quality* in the view of a title, and wait until it is said to be saved."""
+def _pick(page: Any, quality: str, said: str = "") -> None:
+    """Press *quality* in the view of a title, and wait until it is *said* to be saved."""
     group = page.locator(VIEW).get_by_role("radiogroup", name="Quality")
     group.get_by_role("radio", name=quality).click()
-    expect(page.get_by_text(f"is looked for in {quality}.")).to_be_visible()
+    expect(page.get_by_text(said or f"Quality is {quality}.")).to_be_visible()
 
 
 def _row(page: Any, name: str) -> Any:
@@ -87,7 +87,8 @@ def test_a_title_keeps_a_quality_of_its_own_until_it_gets_its_library_s_again(
         assert made["max_quality"] == "Bluray-2160p"
         assert [p for p in after["profiles"] if p != made] == before["profiles"]
 
-        page.reload()
+        # Libraries lists it among the titles with a quality of their own.
+        page.goto(f"{watch_state.url}/?you=settings/libraries")
         expect(_row(page, name)).to_contain_text("4K")
         expect(_title_page(page, watch_state, path)).to_have_text("4K, its own")
 
@@ -239,7 +240,7 @@ def test_a_library_with_no_rules_is_no_dead_end(page: Any, watch_state: WatchApp
     _press_row(page)
     page.wait_for_selector(f"{VIEW} :text('Not set yet, so nothing is downloaded')")
     # The choice the page starts at is a choice too.
-    _pick(page, "Full HD")
+    _pick(page, "Full HD", f"{FILM[1]} is looked for in Full HD.")
     page.go_back()
     _back_on_the_page(page, "Full HD, its own")
 
