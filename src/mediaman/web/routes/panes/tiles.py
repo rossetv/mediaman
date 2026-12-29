@@ -75,6 +75,77 @@ _ROUTINE = (
     "sec:reauth.",
     "sec:settings.",
 )
+#: What a person did, in the words the Activity page has for it.
+_DEEDS = {
+    "login.success": "signed in",
+    "login.second_step": "entered their password",
+    "logout": "signed out",
+    "user.created": "added {name} as {role}",
+    "user.deleted": "deleted the user {name}",
+    "user.role_changed": "made {name} {role}",
+    "user.asking": "switched asking for titles {onoff} for {name}",
+    "user.email_updated": "changed {name}’s email address",
+    "user.email_change_asked": "asked to change their email address",
+    "user.email_change_cancelled": "cancelled a change of email address",
+    "user.unlocked": "unlocked {name}",
+    "user.signed_out": "signed {name} out",
+    "user.password_reset": "reset {name}’s password",
+    "user.sign_in_reset": "reset {name}’s sign-in",
+    "user.delete.rate_limited": "was held back from deleting users",
+    "user.email_update.rate_limited": "was held back from changing email addresses",
+    "password.changed": "changed a password",
+    "password.force_changed": "changed a password",
+    "password.change_failed": "failed to change a password",
+    "password.force_change_failed": "failed to change a password",
+    "password.weak_detected": "has a weak password",
+    "reauth.granted": "confirmed it was them",
+    "reauth.failed": "failed to confirm it was them",
+    "reauth.passkey": "confirmed with a passkey",
+    "login.code_failed": "entered a wrong sign-in code",
+    "passkey.added": "added a passkey",
+    "passkey.removed": "removed a passkey",
+    "two_step.on": "turned on two-step sign-in",
+    "two_step.off": "turned off two-step sign-in",
+    "codes.made": "made new recovery codes",
+    "mcp.window_opened": "opened ten minutes to connect a Claude",
+    "mcp.connected": "connected a Claude",
+    "mcp.refused": "had a Claude refused",
+    "mcp.play": "played on a TV via Claude",
+    "session.destroy": "ended a session",
+    "session.revoke_one": "signed out a device",
+    "session.revoke_all": "ended all sessions",
+    "settings.write": "changed settings",
+    "settings.write.throttled": "was held back from changing settings",
+    "scan.triggered": "started a scan",
+    "scan.cleared": "cleared the leaving list",
+    "library.sync": "synced the library",
+    "library.sync.failed": "couldn’t sync the library",
+    "newsletter.started": "started sending the weekly email",
+    "newsletter.sent": "sent the weekly email",
+    "subscriber.added": "added a subscriber",
+    "subscriber.removed": "removed a subscriber",
+    "subscriber.opted_out": "turned an email off",
+    "subscriber.opted_in": "turned an email back on",
+    "plex.linked": "linked Plex",
+    "plex.unlinked": "unlinked Plex",
+    "plex.link_started": "began to link Plex",
+    "plex.link_failed": "couldn’t link Plex",
+    "tv.paired": "paired {device}",
+    "tv.joined": "added {device} to their TVs",
+    "tv.taken_over": "took over {device}",
+    "tv.unpaired": "took {device} off {whose} TVs",
+    "tv.left": "took {device} off {whose} TVs",
+    "tv.pairing_locked": "had TV pairing paused after many wrong codes",
+    "tv.play_replaced": "played over a title on a TV",
+    "tv.together": "began watching a title together on {device}",
+    "tv.together_ended": "stopped watching a title together on {device}",
+    "tv.app.play": "played",
+    "tv.app.request": "asked for",
+    "tv.app.viewer": "was picked as who is watching",
+    "aes.canary_failed": "found the encryption check failing",
+    "aes.key_rotated": "changed the encryption key",
+    "auto_abandon.fired": "gave up on a download",
+}
 _SERVICES = (("plex", "Plex"), ("tmdb", "TMDB"), ("omdb", "OMDb"))
 _MAIL_NAMES = {"mailgun": "Mailgun", "ses": "Amazon SES", "smtp": "SMTP"}
 _AI_NAMES = {"openai": "OpenAI", "anthropic": "Claude"}
@@ -128,6 +199,25 @@ def _names(names: list[str]) -> str:
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
+def _deed(item: dict[str, object], actor: str) -> str:
+    """What was done and to whom, or the event's label where there are no words for it."""
+    words = _DEEDS.get(str(item["action"]).removeprefix("sec:"))
+    if words is None:
+        return str(item["line_title"])
+    fields = cast("list[dict[str, Any]]", item["fields"])
+    detail = {f["label"]: f["value"] for f in fields if f["key"] == "detail" and not f["empty"]}
+    user = detail.get("New user") or detail.get("User")
+    role = str(detail.get("Role", "")).lower()
+    article = "an" if role.startswith(("a", "e", "i", "o", "u")) else "a"
+    return words.format(
+        name=user or "someone",
+        device=detail.get("Device") or "a TV",
+        role=f"{article} {role}" if role else "a user",
+        onoff="off" if detail.get("Allowed") == "No" else "on",
+        whose=f"{user}’s" if user and user != actor else "their",
+    )
+
+
 def _said(
     conn: sqlite3.Connection, viewer: history_repo.Viewer, entries: list[history_repo.Entry]
 ) -> Iterator[tuple[str, str, str | None]]:
@@ -146,9 +236,12 @@ def _said(
             yield of_disks[entry.id], shown_name(who), avatars.get(who.name)
             continue
         item = next(items)
-        line = item["line_title"]
-        said = str(line) if item["is_security"] else f"{item['action_label']} {line}"
         by = cast("dict[str, str]", item["who"])
+        said = (
+            _deed(item, by["name"])
+            if item["is_security"]
+            else f"{item['action_label']} {item['line_title']}"
+        )
         yield said, by["name"], cast("str | None", item["avatar"])
 
 

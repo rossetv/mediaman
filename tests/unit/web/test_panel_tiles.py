@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
+import mediaman
 from mediaman.app import create_app
 from mediaman.domain.auth.password_hash import create_user
 from mediaman.domain.auth.session_store import create_session
@@ -15,7 +17,8 @@ from mediaman.platform.db import set_connection
 from mediaman.shared.audit import log_audit, security_event
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
-from mediaman.web.routes.panes.tiles import _due
+from mediaman.web.routes.history import SECURITY_EVENT_LABELS
+from mediaman.web.routes.panes.tiles import _DEEDS, _due
 from mediaman.web.routes.settings.testers import keep_answer, settings_mark
 from tests.helpers.factories import insert_media_item, insert_settings
 
@@ -176,8 +179,8 @@ def test_what_is_due_for_a_check_is_what_is_set_up_and_not_asked_lately(
 
 def test_activity_names_who_did_what_and_puts_those_who_did_one_thing_together(home) -> None:
     html = home("amy")
-    assert re.search(r"<b>amy and bob</b><small>Passkey added</small>", html)
-    assert re.search(r"<b>bob</b><small>Passkey added</small>", home("bob"))
+    assert re.search(r"<b>amy and bob</b><small>added a passkey</small>", html)
+    assert re.search(r"<b>bob</b><small>added a passkey</small>", home("bob"))
 
 
 def test_real_events_are_found_behind_any_number_of_routine_ones(home, conn) -> None:
@@ -185,7 +188,7 @@ def test_real_events_are_found_behind_any_number_of_routine_ones(home, conn) -> 
         security_event(conn, event="login.success", actor="amy", ip="192.0.2.1")
         log_audit(conn, "_scan", "scan_completed", "")
     conn.commit()
-    assert re.search(r"<b>amy and bob</b><small>Passkey added</small>", home("amy"))
+    assert re.search(r"<b>amy and bob</b><small>added a passkey</small>", home("amy"))
 
 
 def test_a_disk_event_on_the_tile_reads_no_library_folder(home, conn, monkeypatch) -> None:
@@ -238,3 +241,23 @@ def test_the_activity_tile_looks_up_no_posters(home, conn, monkeypatch) -> None:
     log_audit(conn, "7", "kept", "Kept 'Monsoon Hotel'", actor="amy")
     conn.commit()
     assert "Monsoon Hotel" in home("amy")
+
+
+def test_activity_says_whom_a_thing_was_done_to(home, conn) -> None:
+    for event, detail in (
+        ("user.asking", {"target_username": "bob", "allowed": False}),
+        ("tv.unpaired", {"device": "Living room", "user": "bob"}),
+    ):
+        security_event(conn, event=event, actor="amy", ip="192.0.2.1", detail=detail)
+    conn.commit()
+    html = home("amy")
+    assert "<small>switched asking for titles off for bob</small>" in html
+    assert "<small>took Living room off bob’s TVs</small>" in html
+
+
+def test_the_tile_and_the_activity_page_have_the_same_words_for_every_event() -> None:
+    script = (Path(mediaman.__file__).parent / "web/static/js/history.js").read_text()
+    table = script.split("var DEEDS = {", 1)[1].split("\n  };", 1)[0]
+    assert dict(re.findall(r"'([\w.]+)': '([^']*)'", table)) == _DEEDS
+    # A sign-in that failed is told with the name tried, in words of its own.
+    assert set(SECURITY_EVENT_LABELS) - set(_DEEDS) == {"login.failed"}

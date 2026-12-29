@@ -460,15 +460,21 @@ const scenarios = {
     const h = open({ search: '?date=' + d });
     return h.asked.length ? Object.fromEntries(new URL('http://x' + h.asked[0].url).searchParams) : null;
   }),
+  settingsPages: () => ['Plex url, Plex token', 'Openai api key', 'Plex url, Openai api key'].map((value) => {
+    const h = open({ admin: true, items: [item(1, { action: 'sec:settings.write', is_security: true, actor: 'ana', summary: '', line_title: 'L', fields: [{ key: 'detail', label: 'Settings', value, empty: false }] })] });
+    const b = h.root.querySelector('[data-you-go]');
+    return b && b.getAttribute('data-you-go');
+  }),
   lines: () => {
     const sec = (event, actor, avatar, more) => item(1, { action: 'sec:' + event, is_security: true, actor, avatar, summary: '', line_title: 'Label', ...more });
+    const said = (label, value) => ({ key: 'detail', label, value, empty: false });
     const play = (more) => item(1, { action: 'play', media_type: 'tv', summary: 'S1E2', episodes: [{ label: 'S1E2 · Two', finished: true }], finished: true, line_title: 'Show', ...more });
     return [
       item(1), item(1, { action: 'deleted', actor: null, avatar: null }), item(1, { actor: 'old', avatar: null }),
       item(1, { actor: 'old@x.org', avatar: null }), sec('login.failed', 'hunter2', null), sec('login.failed', 'bob', null),
-      sec('subscriber.opted_out', 'a@x.org', null), sec('subscriber.opted_in', 'a@x.org', null), sec('odd.event', 'ana', '/a/1'), sec('user.created', 'ana', '/a/1', { summary: 'eve (viewer)' }),
-      sec('user.created', 'ana', '/a/1', { summary: 'root (admin)' }), sec('reauth.granted', 'ana', '/a/1'), sec('scan.cleared', 'ana', '/a/1'),
-      sec('user.password_reset', 'ana', '/a/1', { summary: 'eve' }),
+      sec('subscriber.opted_out', 'a@x.org', null), sec('subscriber.opted_in', 'a@x.org', null), sec('odd.event', 'ana', '/a/1'), sec('user.created', 'ana', '/a/1', { summary: 'eve (viewer)', fields: [said('New user', 'eve'), said('Role', 'Viewer')] }),
+      sec('user.created', 'ana', '/a/1', { summary: 'root (admin)', fields: [said('New user', 'root'), said('Role', 'Admin')] }), sec('reauth.granted', 'ana', '/a/1'), sec('scan.cleared', 'ana', '/a/1'),
+      sec('user.password_reset', 'ana', '/a/1', { summary: 'eve', fields: [said('User', 'eve')] }),
       item(1, { action: 're_downloaded' }),
       play(), play({ finished: false, media_type: 'movie', episodes: [], line_title: 'Film' }),
       play({ episodes: [{ label: 'S1E2', finished: true }, { label: 'S1E3', finished: true }] }),
@@ -478,7 +484,7 @@ const scenarios = {
   signInEvents: () => ['reauth.failed', 'reauth.passkey', 'login.code_failed', 'passkey.added', 'passkey.removed', 'two_step.on', 'two_step.off',
     'codes.made', 'mcp.window_opened', 'mcp.connected', 'mcp.refused', 'user.sign_in_reset'].map((event) => {
     // The server's command signs in to nothing, so its lines are mediaman's own.
-    const more = event === 'user.sign_in_reset' ? { actor: 'cli', summary: 'bob', who: { kind: 'system', name: 'mediaman' } } : {};
+    const more = event === 'user.sign_in_reset' ? { actor: 'cli', summary: 'bob', fields: [{ key: 'detail', label: 'User', value: 'bob', empty: false }], who: { kind: 'system', name: 'mediaman' } } : {};
     const h = open({ items: [item(1, { action: 'sec:' + event, is_security: true, actor: 'ana', avatar: '/a/1', summary: '', line_title: 'Label', ...more })] });
     return [h.line(0), /hx-act--(\w+)/.exec(h.rows()[0].querySelector('.hx-act').getAttribute('class'))[1]];
   }),

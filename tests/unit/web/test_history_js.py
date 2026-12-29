@@ -162,14 +162,14 @@ def test_a_line_says_who_did_what_and_names_no_typed_name_or_address() -> None:
         "A former user asked for Film 1",
         "Sign-in failed for an unknown name",
         "Sign-in failed for bob",
-        "a subscriber · Label",
-        "a subscriber · Label",
+        "a subscriber turned an email off",
+        "a subscriber turned an email back on",
         "ana · Label",
         "ana added eve as a viewer",
         "ana added root as an admin",
         "ana confirmed it was them",
         "ana cleared the leaving list",
-        "ana reset the password of eve",
+        "ana reset eve’s password",
         "ana asked for Film 1 again",
         "ana finished Show",
         "ana started Film",
@@ -192,7 +192,7 @@ def test_signing_in_and_connecting_claude_are_said_as_things_a_person_did() -> N
         ["ana opened ten minutes to connect a Claude", "sign"],
         ["ana connected a Claude", "sign"],
         ["ana had a Claude refused", "sign"],
-        ["the command line reset the sign-in of bob", "people"],
+        ["the command line reset bob’s sign-in", "people"],
     ]
 
 
@@ -239,8 +239,8 @@ def test_a_list_that_failed_comes_back_and_one_being_read_stays() -> None:
 def test_a_play_says_how_far_it_went_or_how_long_it_is() -> None:
     out = _run("plays")
     assert out["subs"] == [
-        "Movie\u00a0·\u00a02023\u00a0·\u00a0stopped at 1 h of 2 h",
-        "Movie\u00a0·\u00a02023\u00a0·\u00a02 h",
+        "Film\u00a0·\u00a02023\u00a0·\u00a0stopped at 1 h of 2 h",
+        "Film\u00a0·\u00a02023\u00a0·\u00a02 h",
         "S1E2\u00a0·\u00a046 min",
         "S1E2 to E3",
     ]
@@ -626,7 +626,7 @@ def test_a_shared_row_says_who_did_what_and_counts_its_events() -> None:
     rows = _rows("lots")
     watched = rows[("1", "2")]
     assert watched["line"] == "ana and bob finished The Salt Road"
-    assert watched["sub"] == "Movie\u00a0· 2023\u00a0· 1 h 52 min"
+    assert watched["sub"] == "Film\u00a0· 2023\u00a0· 1 h 52 min"
     assert rows[("4", "5", "6", "7")]["line"] == "bob signed in twice"
     assert rows[("4", "5", "6", "7")]["sub"] == (
         "First at 16:00\u00a0· from 2 addresses\u00a0· signed out once"
@@ -684,3 +684,7 @@ def test_a_removed_person_with_no_name_to_say_is_still_somebody_who_asked() -> N
 
 def test_an_event_with_no_readable_time_stands_alone() -> None:
     assert [row["ids"] for row in _run("lotsNoTime")] == [["1"], ["2"], ["3"], ["4"]]
+
+
+def test_changed_settings_lead_to_their_page_where_they_are_all_on_one() -> None:
+    assert _run("settingsPages") == ["settings/connections", "settings/ai", None]

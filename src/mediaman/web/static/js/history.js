@@ -84,30 +84,125 @@
   };
   /* A security event: what a person did, as a verb. What is not here reads by its label. */
   var DEEDS = {
-    'login.success': 'signed in', 'login.second_step': 'entered their password', logout: 'signed out', 'user.created': 'added',
-    'user.deleted': 'deleted the user', 'user.role_changed': 'changed a role:',
-    'user.email_updated': 'changed an email address', 'user.unlocked': 'unlocked a user',
-    'password.changed': 'changed a password', 'password.force_changed': 'changed a password',
-    'reauth.granted': 'confirmed it was them', 'reauth.failed': 'failed to confirm it was them',
-    'reauth.passkey': 'confirmed with a passkey', 'login.code_failed': 'entered a wrong sign-in code',
-    'passkey.added': 'added a passkey', 'passkey.removed': 'removed a passkey',
-    'two_step.on': 'turned on two-step sign-in', 'two_step.off': 'turned off two-step sign-in',
-    'codes.made': 'made new recovery codes', 'user.sign_in_reset': 'reset the sign-in of',
-    'mcp.window_opened': 'opened ten minutes to connect a Claude', 'mcp.connected': 'connected a Claude',
+    'login.success': 'signed in',
+    'login.second_step': 'entered their password',
+    'logout': 'signed out',
+    'user.created': 'added {name} as {role}',
+    'user.deleted': 'deleted the user {name}',
+    'user.role_changed': 'made {name} {role}',
+    'user.asking': 'switched asking for titles {onoff} for {name}',
+    'user.email_updated': 'changed {name}’s email address',
+    'user.email_change_asked': 'asked to change their email address',
+    'user.email_change_cancelled': 'cancelled a change of email address',
+    'user.unlocked': 'unlocked {name}',
+    'user.signed_out': 'signed {name} out',
+    'user.password_reset': 'reset {name}’s password',
+    'user.sign_in_reset': 'reset {name}’s sign-in',
+    'user.delete.rate_limited': 'was held back from deleting users',
+    'user.email_update.rate_limited': 'was held back from changing email addresses',
+    'password.changed': 'changed a password',
+    'password.force_changed': 'changed a password',
+    'password.change_failed': 'failed to change a password',
+    'password.force_change_failed': 'failed to change a password',
+    'password.weak_detected': 'has a weak password',
+    'reauth.granted': 'confirmed it was them',
+    'reauth.failed': 'failed to confirm it was them',
+    'reauth.passkey': 'confirmed with a passkey',
+    'login.code_failed': 'entered a wrong sign-in code',
+    'passkey.added': 'added a passkey',
+    'passkey.removed': 'removed a passkey',
+    'two_step.on': 'turned on two-step sign-in',
+    'two_step.off': 'turned off two-step sign-in',
+    'codes.made': 'made new recovery codes',
+    'mcp.window_opened': 'opened ten minutes to connect a Claude',
+    'mcp.connected': 'connected a Claude',
     'mcp.refused': 'had a Claude refused',
-    'user.signed_out': 'signed out', 'session.revoke_one': 'signed out a device', 'session.revoke_all': 'ended all sessions',
-    'settings.write': 'changed settings', 'scan.triggered': 'started a scan',
-    'scan.cleared': 'cleared the leaving list', 'library.sync': 'synced the library',
-    'newsletter.sent': 'sent the weekly email', 'subscriber.added': 'added a subscriber',
-    'subscriber.removed': 'removed a subscriber', 'plex.linked': 'linked Plex',
-    'plex.unlinked': 'unlinked Plex', 'plex.link_started': 'began to link Plex',
-    'plex.link_failed': 'couldn’t link Plex', 'session.destroy': 'ended a session',
-    'user.password_reset': 'reset the password of',
-    'tv.app.play': 'played', 'tv.app.request': 'asked for',
     'mcp.play': 'played on a TV via Claude',
-    'tv.app.viewer': 'was picked as who is watching', 'tv.play_replaced': 'played over a title on a TV'
+    'session.destroy': 'ended a session',
+    'session.revoke_one': 'signed out a device',
+    'session.revoke_all': 'ended all sessions',
+    'settings.write': 'changed settings',
+    'settings.write.throttled': 'was held back from changing settings',
+    'scan.triggered': 'started a scan',
+    'scan.cleared': 'cleared the leaving list',
+    'library.sync': 'synced the library',
+    'library.sync.failed': 'couldn’t sync the library',
+    'newsletter.started': 'started sending the weekly email',
+    'newsletter.sent': 'sent the weekly email',
+    'subscriber.added': 'added a subscriber',
+    'subscriber.removed': 'removed a subscriber',
+    'subscriber.opted_out': 'turned an email off',
+    'subscriber.opted_in': 'turned an email back on',
+    'plex.linked': 'linked Plex',
+    'plex.unlinked': 'unlinked Plex',
+    'plex.link_started': 'began to link Plex',
+    'plex.link_failed': 'couldn’t link Plex',
+    'tv.paired': 'paired {device}',
+    'tv.joined': 'added {device} to their TVs',
+    'tv.taken_over': 'took over {device}',
+    'tv.unpaired': 'took {device} off {whose} TVs',
+    'tv.left': 'took {device} off {whose} TVs',
+    'tv.pairing_locked': 'had TV pairing paused after many wrong codes',
+    'tv.play_replaced': 'played over a title on a TV',
+    'tv.together': 'began watching a title together on {device}',
+    'tv.together_ended': 'stopped watching a title together on {device}',
+    'tv.app.play': 'played',
+    'tv.app.request': 'asked for',
+    'tv.app.viewer': 'was picked as who is watching',
+    'aes.canary_failed': 'found the encryption check failing',
+    'aes.key_rotated': 'changed the encryption key',
+    'auto_abandon.fired': 'gave up on a download'
   };
-  var NAMED = ['user.created', 'user.deleted', 'user.role_changed', 'user.email_updated', 'user.password_reset', 'user.sign_in_reset', 'user.signed_out'];
+  /* The page each stored setting is on, by its name. */
+  var SETTING_PAGES = [
+    [/^plex_libraries$|^disk_thresholds$|^library_sync_interval$/, 'settings/libraries', 'Libraries'],
+    [/^(plex_url|plex_token|tmdb_read_token|omdb_api_key|base_url)$/, 'settings/connections', 'Connections'],
+    [/^(mail|ses_|smtp_)|^scan_(day|time|timezone)$/, 'settings/email', 'Email'],
+    [/^(ai_|openai_|anthropic_|suggestions_)/, 'settings/ai', 'AI'],
+    [/^(eviction_mode|keep_free_gb|daily_limit_gb|daily_limit_on|evict_only_recoverable)$/, 'storage', 'Disk space'],
+    [/^keep_signed_in$/, 'settings/users', 'People']
+  ];
+
+  /* A line of an event's details, by its label, or ''. */
+  function detailOf(item, label) {
+    var found = (item.fields || []).filter(function (f) { return f.key === 'detail' && f.label === label; })[0];
+    return found && !found.empty ? found.value : '';
+  }
+
+  /* The words for what a person did: {verb, object, after}, the object being whom or what it was
+     done to. */
+  function didOf(item, event) {
+    var user = detailOf(item, 'New user') || detailOf(item, 'User');
+    var role = detailOf(item, 'Role').toLowerCase();
+    var words = {
+      name: user || 'someone',
+      device: detailOf(item, 'Device') || 'a TV',
+      role: role ? (/^[aeiou]/.test(role) ? 'an ' : 'a ') + role : 'a user',
+      onoff: detailOf(item, 'Allowed') === 'No' ? 'off' : 'on',
+      whose: user && user !== item.actor ? user + '’s' : 'their'
+    };
+    var said = DEEDS[event];
+    var object = /\{(name|device)\}/.exec(said);
+    function fill(text) { return text.replace(/\{(\w+)\}/g, function (all, key) { return words[key]; }).trim(); }
+    if (!object) return { verb: fill(said), object: '' };
+    // The parts of a line are set apart by spaces, so a possessive goes with its name.
+    var tail = said.slice(object.index + object[0].length);
+    var owns = tail.indexOf('’s') === 0 ? '’s' : '';
+    return {
+      verb: fill(said.slice(0, object.index)), object: words[object[1]] + owns,
+      after: fill(tail.slice(owns.length))
+    };
+  }
+
+  /* The page of the settings an event names, where they are all on one. */
+  function settingsPage(item) {
+    var found = detailOf(item, 'Settings').split(', ').map(function (words) {
+      var key = words.toLowerCase().replace(/ /g, '_');
+      return SETTING_PAGES.filter(function (p) { return p[0].test(key); })[0];
+    });
+    var one = found[0];
+    return one && found.every(function (p) { return p === one; }) ? one.slice(1) : null;
+  }
   /* Events of a library and of a download, for the page they lead to. */
   var LIBRARY_EVENTS = ['library_left_out', 'library_disk_unread'];
   var DOWNLOAD_EVENTS = /^(downloaded|re_downloaded|download_cancelled|copy_chosen|copy_given_up|chosen_\w+)$/;
@@ -366,7 +461,7 @@
         var several = eps.length > 1;
         out.verb = item.finished || several ? 'finished' : 'started';
         if (several) out.verb = (item.finished ? 'watched ' : 'started ') + eps.length + ' episodes of';
-        var facts = item.media_type === 'movie' ? ['Movie', item.year] : [];
+        var facts = item.media_type === 'movie' ? ['Film', item.year] : [];
         if (item.summary) facts.push(item.summary);
         if (item.finished && !several) facts.push(item.runtime_text);
         out.sub = facts.filter(Boolean).join('\u00a0\u00b7\u00a0');
@@ -380,20 +475,21 @@
           : /^newsletter/.test(event) ? 'i-envelope' : /^(scan|library)/.test(event) ? 'i-rotate-right'
             : /^plex/.test(event) ? 'i-plug' : 'i-gear';
         if (/failed|throttled|rate_limited/.test(event)) { out.kind = 'bad'; out.icon = 'i-triangle-exclamation'; }
-        out.verb = deed || '';
+        out.verb = '';
         out.object = '';
         if (event === 'newsletter.sent') {
           var sent = /^(\d+) sent$/.exec(out.sub);
           if (sent) out.sub = 'To ' + sent[1] + (sent[1] === '1' ? ' person' : ' people');
         }
-        if (event === 'user.asking') {
-          out.verb = item.summary ? 'changed who may ask for titles:' : 'changed who may ask for titles';
-          out.object = item.summary;
-          out.sub = '';
-        } else if (!deed) out.label = item.line_title;
-        else if (NAMED.indexOf(event) >= 0 && item.summary) { out.object = item.summary; out.sub = ''; }
-        var role = event === 'user.created' && /^(.*) \((\w+)\)$/.exec(item.summary);
-        if (role) { out.object = role[1]; out.after = 'as ' + (/^[aeiou]/.test(role[2]) ? 'an ' : 'a ') + role[2]; }
+        if (!deed) out.label = item.line_title;
+        else {
+          var did = didOf(item, event);
+          out.verb = did.verb;
+          out.object = did.object;
+          out.after = did.after;
+          // The words name whom it was done to, so the line under them need not.
+          if (/\{name\}/.test(deed)) out.sub = '';
+        }
       } else if (act) {
         out.verb = act[0];
         out.kind = act[1];
@@ -494,6 +590,7 @@
         var event = item.action.slice(4);
         var mine = item.actor === data.me;
         if (/^tv\./.test(event)) page = ['tvs', 'TVs'];
+        else if (event === 'settings.write') page = settingsPage(item);
         else if (/^plex\./.test(event)) page = ['settings/connections/plex', 'Plex'];
         else if (/^(newsletter|subscriber)\./.test(event)) page = ['settings/email', 'Email'];
         else if (/^user\./.test(event)) page = ['settings/users', 'People'];
@@ -765,7 +862,7 @@
           var named = items.filter(function (i) { return i.episodes[n].title; })[0];
           return named ? named.episodes[n].label : e.label;
         });
-        var facts = top.media_type === 'movie' ? ['Movie', String(top.year || '')] : [labels.join(', ')];
+        var facts = top.media_type === 'movie' ? ['Film', String(top.year || '')] : [labels.join(', ')];
         if (eps > 1) facts = [];
         if (done && eps < 2) facts.push(top.runtime_text);
         if (!done) items.forEach(function (i, n) { facts.push(names[n] + ' ' + (i.finished ? 'finished' : i.summary || 'started')); });
