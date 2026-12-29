@@ -257,8 +257,9 @@ def test_switching_eviction_on_saves_only_that_setting_once_said_yes() -> None:
     assert got["keepRow"] is False
 
 
-def _lost() -> dict[str, Any]:
-    return _stats(_disk("films", readable=False, total_bytes=0, available_bytes=0), _disk("tv"))
+def _lost(**more: Any) -> dict[str, Any]:
+    films = _disk("films", readable=False, total_bytes=0, available_bytes=0)
+    return _stats(films, _disk("tv"), **more)
 
 
 def test_a_disk_that_cannot_be_read_is_read_again_well() -> None:
@@ -267,6 +268,16 @@ def test_a_disk_that_cannot_be_read_is_read_again_well() -> None:
     assert "The Films disk can’t be read" in got["before"]["note"]
     assert "Films" in got["before"]["disks"]
     assert got["after"]["note"] == ""
+
+
+@pytest.mark.parametrize("pressed", [False, True])
+def test_a_disk_that_is_not_trusted_says_why(pressed: bool) -> None:
+    why = {"kind": "untrusted", "disk": "films", "reason": "the folder is empty"}
+    stats = [_lost(notices=[why])]
+
+    got = _run("look_again", stats=stats)
+
+    assert "the folder is empty" in got["after" if pressed else "before"]["note"]
 
 
 def test_a_disk_that_cannot_be_read_and_is_looked_at_in_vain_says_so() -> None:

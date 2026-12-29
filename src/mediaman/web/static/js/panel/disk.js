@@ -358,7 +358,10 @@
     var kinds = MM.panel.disks.kinds(disk);
     var what = kinds.length === 1 ? { movie: 'New films', tv: 'New shows', anime: 'New anime' }[kinds[0]]
       : 'New downloads for it';
-    return what + ' wait, and nothing is evicted from it.';
+    var told = ((stats && stats.notices) || []).filter(function (n) {
+      return n.kind === 'untrusted' && n.disk === disk.key && n.reason;
+    })[0];
+    return (told ? 'mediaman can’t trust it: ' + told.reason + '. ' : '') + what + ' wait, and nothing is evicted from it.';
   }
 
   var noteMark = '';
@@ -378,7 +381,7 @@
     }
     unread().forEach(function (d) {
       var text = unreadWords(d);
-      if (lookedAt) text = 'Still can’t be read. Looked at ' + lookedAt + '.';
+      if (lookedAt) text = 'Still can’t be read. Looked at ' + lookedAt + '. ' + text;
       notes.push(['The ' + d.path + ' disk can’t be read', text, 'Look again']);
     });
     var mark = JSON.stringify(notes);
