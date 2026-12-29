@@ -672,7 +672,7 @@ def test_asked_for_every_title_one_that_goes_anyway_is_named_too(make_home):
 
     # Those that go because of the amount are named first.
     assert titles(found) == ["c", "d", "a", "b"]
-    assert found.sooner == ("c", "d")
+    assert (found.sooner, found.sooner_bytes) == (("c", "d"), 20 * GB)
     assert (found.count, found.bytes) == (4, 40 * GB)
     assert found.today == preview.Tally(2, 20 * GB)
 

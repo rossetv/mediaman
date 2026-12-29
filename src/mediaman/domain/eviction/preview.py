@@ -102,7 +102,7 @@ class Preview:
     says anything, and ``reason`` says why.
 
     ``sooner`` tells which of ``ids`` go because of what is proposed: all of them, unless every
-    title was asked for, where these are named first. ``stopped`` names the disks of some of
+    title was asked for, where these are named first; ``sooner_bytes`` is their size. ``stopped`` names the disks of some of
     ``ids`` that eviction has stopped on: it goes on once their space comes back or they are
     checked again, and theirs may then go at once. When is not known, so none of theirs is counted
     in ``today``.
@@ -113,6 +113,7 @@ class Preview:
     titles: tuple[Title, ...] = ()
     ids: tuple[str, ...] = ()
     sooner: tuple[str, ...] = ()
+    sooner_bytes: int = 0
     more: int = 0
     count: int = 0
     bytes: int = 0
@@ -434,6 +435,7 @@ def _compare(
         titles=tuple(Title(_named(t), t.size_bytes) for t in titles[:_NAMED]),
         ids=tuple(ids),
         sooner=tuple(media_id for media_id in ids if media_id in first),
+        sooner_bytes=sum(going[media_id][0].size_bytes for media_id in ids if media_id in first),
         more=max(len(titles) - _NAMED, 0),
         count=len(titles),
         bytes=sum(t.size_bytes for t in titles),

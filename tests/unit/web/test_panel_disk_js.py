@@ -103,6 +103,7 @@ def _would(count: int = 4, **over: Any) -> dict[str, Any]:
         "ids": [str(i) for i in range(count)],
         "sooner": [str(i) for i in range(count)],
         "bytes": 96 * G,
+        "sooner_bytes": 96 * G,
         "today": {"count": count, "bytes": 96 * G},
         "titles": [{"title": t, "bytes": G} for t in ("Monsoon Hotel", "Neon Pastoral", "Opal")][
             :count

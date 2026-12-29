@@ -314,13 +314,14 @@ const scenarios = {
     return w.asked[0];
   },
 
-  /* The page has shown *answer*, and the server says *now* as Save is pressed, *over* it where that is given. */
-  async seen({ answer, now = 'two', over }) {
+  /* The page has shown *answer*, and the server says *now* as Save is pressed, *over* it where that is given,
+     and *shown* over what the page showed. */
+  async seen({ answer, now = 'two', over, shown }) {
     const w = world({ keep_free_gb: 100 });
     await w.keys(['keep_free_gb']);
     w.wouldGo = over ? { ...ANSWERS[now], ...over } : now;
     w.answerYes = false;
-    await w.run({ keep_free_gb: 400 }, { seen: ANSWERS[answer] }, 0);
+    await w.run({ keep_free_gb: 400 }, { seen: { ...ANSWERS[answer], ...shown } }, 0);
     return { asked: w.asked.length, stored: w.server.keep_free_gb };
   },
 

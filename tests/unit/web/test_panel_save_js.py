@@ -189,6 +189,25 @@ def test_what_the_page_showed_is_a_yes_to_fewer() -> None:
     assert _run("seen", answer="two", over=fewer) == {"asked": 0, "stored": 400}
 
 
+@pytest.mark.parametrize(
+    ("now", "asked"),
+    [
+        ({"ids": ["1"], "bytes": 2**30}, 0),
+        ({"ids": ["2"], "bytes": 2**30}, 1),
+        ({"ids": ["1"], "bytes": 2 * 2**30}, 1),
+    ],
+    ids=["the same", "one that was going anyway goes sooner", "grown"],
+)
+def test_what_the_page_showed_is_a_yes_only_to_what_it_said_goes_sooner(
+    now: dict, asked: int
+) -> None:
+    # Of two titles listed, the first goes because of the amount and the second would anyway.
+    shown = {"sooner": ["1"], "sooner_bytes": 2**30}
+    over = {"count": 1, "titles": [{"title": "Snowblind"}], "today": {"count": 1}, **now}
+
+    assert _run("seen", answer="two", shown=shown, over=over)["asked"] == asked
+
+
 @pytest.mark.parametrize("reauth", [False, True])
 def test_a_yes_is_asked_for_again_where_more_would_go_by_the_time_it_is_sent(reauth: bool) -> None:
     # With "Confirm it's you" the first yes still holds as the save is first sent.

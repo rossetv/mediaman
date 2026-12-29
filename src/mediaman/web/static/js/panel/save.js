@@ -9,7 +9,7 @@
  *       Sends what differs from the saved values and resolves {saved}. *control* is {set(value)},
  *       with el and rest(on) where it has them, and is left showing the saved value: the one value
  *       of a call with one key, else an object of them. *seen* is the would-go answer the page
- *       already shows for exactly these values: a yes to those titles and no others. Where a
+ *       already shows for exactly these values: a yes to the titles it says go because of them. Where a
  *       secret's save got no answer and the server cannot tell whether it has the new one,
  *       {maybe: true} says to offer Test.
  *   MM.save.through({send, back, revert, said, evicts, ask, still})
@@ -250,11 +250,15 @@
     };
   }
 
-  // Whether what would go now is nothing, or only titles of *shown*, which the person has seen, and
-  // no more bytes than it said.
+  // Whether what would go now is nothing, or only titles that *shown*, which the person has seen,
+  // said go because of the change, and no more bytes than those. It may list others, which were to
+  // go anyway: to have them go sooner is no part of that yes.
   function covers(shown, now) {
-    return !now.count || (known(shown) && now.bytes <= shown.bytes &&
-      now.ids.every(function (id) { return has(shown.ids, id); }));
+    if (!now.count) return true;
+    if (!known(shown)) return false;
+    var ids = shown.sooner || shown.ids;
+    var bytes = shown.sooner ? shown.sooner_bytes : shown.bytes;
+    return now.bytes <= bytes && now.ids.every(function (id) { return has(ids, id); });
   }
 
   /* Resolves true where the change may go: nothing more can be evicted by it, or the server, asked
