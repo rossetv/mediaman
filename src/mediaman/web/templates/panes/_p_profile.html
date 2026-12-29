@@ -20,7 +20,9 @@
     <div class="gl-lead">
       <h3 class="yo-name" title="{{ username }}">{{ username }}</h3>
       <p>{{ "Admin" if admin else "Viewer" }}<span class="pf-mail" id="account-head-email"{% if not email %} hidden{% endif %}>{{ email or '' }}</span></p>
-      <p class="pf-act"><button type="button" class="gl-link" data-you-go="history">Your activity</button></p>
+      {# An admin reads everyone's, so theirs is filtered to them; a name that starts with "~" is marked as a name. #}
+      {% set asked = 'user=' ~ (('~' ~ username if username.startswith('~') else username)|urlencode) %}
+      <p class="pf-act"><a class="gl-link" data-you-from="history" href="/?you=history{% if admin %}&amp;h={{ asked|urlencode }}{% endif %}">Your activity</a></p>
     </div>
   </div>
 

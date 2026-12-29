@@ -96,3 +96,11 @@ def test_only_an_admin_is_led_to_the_email_page_and_to_everybodys_tvs(pane) -> N
     assert "Everybody’s TVs" in admin and "Everybody’s TVs" not in viewer
     assert 'id="account-notify-why" data-admin' in admin
     assert "data-admin>" not in _tag(viewer, "account-notify-why")
+
+
+@pytest.mark.parametrize(
+    ("role", "to"),
+    [("admin", "/?you=history&amp;h=user%3Dadmin"), ("viewer", "/?you=history")],
+)
+def test_your_activity_leads_to_one_s_own(pane, role: str, to: str) -> None:
+    assert f'href="{to}">Your activity</a>' in pane(role)

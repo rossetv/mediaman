@@ -430,7 +430,7 @@ def test_everyone_reaches_their_activity_from_the_head_of_their_profile(
     _as_role(conn, role)
 
     html = client.get("/pane/profile").text
-    assert re.search(r'<button[^>]*data-you-go="history"[^>]*>', html)
+    assert re.search(r'<a[^>]*data-you-from="history"[^>]*href="/\?you=history', html)
     # the whole name is in reach when it is cut short
     assert re.search(r'<h3 class="yo-name" title="[^"]+"', html)
     # the pane sits over a page that has its own h1
