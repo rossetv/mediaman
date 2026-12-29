@@ -523,7 +523,9 @@ def test_leaving_with_styles_changed_rewrites_the_portrait_once_and_it_shows_the
         # This card's own mark: the next card, which comes by itself, is taken in and shows one too.
         mark = dialog.locator('.ck-taken[data-taken="slow-burn-coastal-drama"]').element_handle()
         dialog.get_by_role("radio", name="Less").click()
-        assert mark.evaluate("(n) => n.hidden")
+        assert mark.evaluate(
+            "(n) => n.hidden && (!n.isConnected || getComputedStyle(n).display === 'none')"
+        )
         page.keyboard.press("Escape")
         expect(toasts.filter(has_text="Your portrait updates later.")).to_contain_text(
             "The next can run today at"
