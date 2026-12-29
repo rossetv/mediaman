@@ -283,14 +283,17 @@ def test_while_mediaman_does_not_answer_nothing_in_the_page_changes_anything(
             document.querySelector('.you-view.is-on [data-dk="body"]').prepend(b);
           };
           draw('before');
-          MM.parts.say('Saved', { undo: () => sent.push('undo') });
           document.addEventListener('mm:you-shown', (e) => { if (e.detail.again) sent.push('read again'); });
         }""")
 
         page.context.set_offline(True)
         page.evaluate("() => MM.reach.failed()")
         page.clock.run_for(4000)
-        page.evaluate("() => MM.reach.failed()")
+        # Said in the same breath as mediaman is found away, so none of its time passes before.
+        page.evaluate("""() => {
+          MM.parts.say('Saved', { undo: () => sent.push('undo') });
+          MM.reach.failed();
+        }""")
         line = page.locator(".st-note--line")
         line.wait_for()
         assert "Everything here is as it was at " in line.inner_text()
@@ -313,12 +316,15 @@ def test_while_mediaman_does_not_answer_nothing_in_the_page_changes_anything(
         page.locator(".you__title").focus()
         page.keyboard.press("Control+z")
         assert page.evaluate("() => sent") == []
+        # Its Undo waits out a long silence, with no pointer or focus on it to hold it there.
+        page.mouse.move(0, 0)
+        page.clock.run_for(30_000)
 
         page.context.set_offline(False)
         page.clock.run_for(1000)
         line.wait_for(state="detached")
         assert page.locator("[data-offline]").count() == 0
+        page.locator(".ui-toast__action").click()
         page.locator("#before").click()
         page.locator("#during").press("Enter")
-        page.locator(".ui-toast__action").click()
-        assert page.evaluate("() => sent") == ["read again", "before", "during", "undo"]
+        assert page.evaluate("() => sent") == ["read again", "undo", "before", "during"]

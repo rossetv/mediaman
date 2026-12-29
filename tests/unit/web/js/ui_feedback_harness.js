@@ -162,6 +162,35 @@ const held = () => ({
   plain: underPointer((ui) => ui.toast('Saved'), true),
 });
 
+/* An Undo marked out of use while mediaman is away: whether the message is still there as each of
+   its times runs out, and how long each is. */
+function away() {
+  const doc = makeDocument();
+  const timers = [];
+  const ctx = {
+    document: doc, navigator: { platform: 'Linux' }, setTimeout(fn, ms) { if (ms >= 2000) timers.push([fn, ms]); }, requestAnimationFrame() {}, Array, Math, Date, performance, WeakMap, parseFloat, Promise,
+    matchMedia: () => ({ matches: false }),
+    getComputedStyle: () => ({ transitionDuration: '0s', transitionDelay: '0s' }),
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  load(ctx);
+  const toast = ctx.UIFeedback.toast('Saved', { action: { label: 'Undo', onClick: () => {} } });
+  const button = toast.querySelector('.ui-toast__action');
+  const out = { waits: [], there: [] };
+  const timeUp = () => {
+    timers.splice(0).forEach(([fn, ms]) => { out.waits.push(ms); fn(); });
+    out.there.push(!toast.classList.contains('is-leaving'));
+  };
+  button.setAttribute('data-offline', '');
+  timeUp();
+  timeUp();
+  button.removeAttribute('data-offline');
+  timeUp();
+  timeUp();
+  return out;
+}
+
 /* A toast held hidden while its time runs out, and one made while they are held: whether each is still there,
    and how long each waits once shown again. */
 function waits() {
@@ -691,5 +720,5 @@ function sheetUnderToast() {
   return { byBack, byButton: { at } };
 }
 
-const scenarios = { sheetUnderToast, read, numbered, countdown, same, sameAgain, sameThrice, slides, slidesReduced, pushedOut, leavingStill, leavingStillReduced: () => leavingStill({ reduced: true }), waits, heldTimers, confirmFullscreen, leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, kept, back, focusBack, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
+const scenarios = { sheetUnderToast, read, numbered, countdown, same, sameAgain, sameThrice, slides, slidesReduced, pushedOut, leavingStill, leavingStillReduced: () => leavingStill({ reduced: true }), waits, heldTimers, away, confirmFullscreen, leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, kept, back, focusBack, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
 Promise.resolve(scenarios[process.argv[2]]()).then((out) => console.log(JSON.stringify(out)));
