@@ -20,6 +20,7 @@ pytestmark = pytest.mark.e2e
 # the view drawn.
 _ON = """([path, title, back, view]) => {
   const you = document.getElementById('you');
+  if (!you) return false; // between two documents
   const button = you.querySelector('.you__back');
   const shown = you.querySelector('.you-view.is-on');
   return location.pathname === path && you.classList.contains('is-open') &&
@@ -35,7 +36,7 @@ _STANDS = """() => {
     you.querySelector('.you__back').textContent.trim(), you.querySelector('.you__back').className,
     (you.querySelector('.you-view.is-on') || you).getAttribute('data-view')];
 }"""
-_SHUT = """(path) => location.pathname === path && document.getElementById('you').hidden &&
+_SHUT = """(path) => location.pathname === path && !!document.getElementById('you')?.hidden &&
   !document.documentElement.classList.contains('has-you')"""
 
 
@@ -230,7 +231,7 @@ def test_opened_from_a_title_s_page_every_way_back_leads_to_the_title(
             _on(
                 page,
                 "settings/libraries/title-movie-5021",
-                "Libraries",
+                "Copper Lane",
                 "Copper Lane",
                 "settings/libraries/*",
             )
@@ -254,7 +255,7 @@ def test_opened_from_a_title_s_page_every_way_back_leads_to_the_title(
         _on(
             page,
             "settings/libraries/title-movie-5021",
-            "Libraries",
+            "Copper Lane",
             "Copper Lane",
             "settings/libraries/*",
         )
@@ -269,7 +270,8 @@ def test_while_mediaman_does_not_answer_nothing_in_the_page_changes_anything(
         _home(page, watch_state)
         _go(page, "storage")
         _on(page, "storage", "Disk space", "Settings")
-        # The pages hold nothing yet: what one of them draws is drawn here.
+        # A button of its own stands for what a page draws, on top where a click reaches it.
+        page.locator('.you-view.is-on [data-dk="body"]').wait_for()
         page.evaluate("""() => {
           window.sent = [];
           window.draw = (name) => {
@@ -278,7 +280,7 @@ def test_while_mediaman_does_not_answer_nothing_in_the_page_changes_anything(
             b.textContent = name;
             b.setAttribute('data-changes', '');
             b.addEventListener('click', () => sent.push(name));
-            document.querySelector('.you-view.is-on').appendChild(b);
+            document.querySelector('.you-view.is-on [data-dk="body"]').prepend(b);
           };
           draw('before');
           MM.parts.say('Saved', { undo: () => sent.push('undo') });

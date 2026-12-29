@@ -106,7 +106,7 @@ _TOO_WIDE = """() => {
   return out;
 }"""
 _ARRIVED = """(path) => location.pathname === '/' + path &&
-  !document.getElementById('you').classList.contains('is-loading') &&
+  !document.getElementById('you')?.classList.contains('is-loading') &&
   !!document.querySelector('#you .you-view.is-on')"""
 _REFUSED = """window.__refused = [];
   document.addEventListener('securitypolicyviolation', (e) => {
@@ -236,10 +236,22 @@ def test_every_place_fits_a_phone_and_draws_no_style_its_policy_refuses(
         places = list(_PLACES)
         wrong: dict[str, list[str]] = {}
         for place in places:  # grows as places with an id are found
-            _go(page, place)
-            page.wait_for_function(_ARRIVED, arg=place)
+            pairing = place == "tvs/pair"
+            if pairing:  # its address is the TVs page with the dialog open
+                page.goto(f"{watch_state.url}/{place}")
+                dialog = page.get_by_role("dialog", name="Pair a TV")
+                dialog.wait_for()
+            else:
+                _go(page, place)
+            page.wait_for_function(_ARRIVED, arg="tvs" if pairing else place)
             capture.settle(page)
             found = page.evaluate(_TOO_WIDE) + page.evaluate("() => window.__refused.splice(0)")
+            if pairing:
+                box = dialog.bounding_box()
+                if box["x"] < 0 or box["x"] + box["width"] > page.viewport_size["width"]:
+                    found.append("the dialog")
+                page.keyboard.press("Escape")
+                dialog.wait_for(state="detached")
             if found:
                 wrong[place] = found[:8]
             if place in _BY_ID and (linked := page.evaluate(_LINKED, _BY_ID[place])):
