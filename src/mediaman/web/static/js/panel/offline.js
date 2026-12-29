@@ -86,10 +86,15 @@
     MM.reach.ask(function () { done(); }, true);
   }
 
+  // A browser that is offline says that instead: then it is not mediaman that is silent.
+  function says() {
+    return window.navigator.onLine === false ? MM.reach.words().title : 'mediaman isn’t answering';
+  }
+
   function lose() {
     var views = D.querySelector('#you .you__views');
     if (!views) return;
-    var title = MM.reach.words().title;
+    var title = says();
     if (line) {
       // Gone offline, or back online, while it is up.
       MM.dom.q('b', line).textContent = title;
@@ -98,7 +103,7 @@
     line = MM.parts.note({
       tone: 'line',
       title: title,
-      text: 'Shown as it was at ' + clock(MM.reach.began()),
+      text: 'Everything here is as it was at ' + clock(MM.reach.began()) + '.',
       action: { label: 'Try again', onPress: ask }
     });
     views.parentNode.insertBefore(line, views);

@@ -291,7 +291,7 @@ def test_while_mediaman_does_not_answer_nothing_in_the_page_changes_anything(
         page.evaluate("() => MM.reach.failed()")
         line = page.locator(".st-note--line")
         line.wait_for()
-        assert "Shown as it was at " in line.inner_text()
+        assert "Everything here is as it was at " in line.inner_text()
 
         page.evaluate("() => draw('during')")
         page.wait_for_selector("#during[aria-disabled='true']")

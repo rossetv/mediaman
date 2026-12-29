@@ -57,8 +57,8 @@ def test_the_line_stands_over_the_page_with_the_time_of_what_is_shown_until_an_a
     assert out["early"] is False
     assert out["said"] == {
         "first": True,
-        "words": ["Can’t reach mediaman", "Shown as it was at 20:14"],
+        "words": ["mediaman isn’t answering", "Everything here is as it was at 20:14."],
         "button": "Try again",
     }
-    assert (out["later"], out["count"]) == ("Shown as it was at 20:14", 1)
+    assert (out["later"], out["count"]) == ("Everything here is as it was at 20:14.", 1)
     assert (out["gone"], out["reread"]) == (True, 1)
