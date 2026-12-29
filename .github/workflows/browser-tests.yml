@@ -53,8 +53,11 @@ jobs:
 
       - name: Run browser tests
         # Two tests at once: with three, those that wait for something to move time out. One alone
-        # where the tests that sample frames run, which miss them on a busy machine. The test that
-        # stands still for five minutes is told by where each of its threads is.
+        # where the tests that sample frames run, which miss them on a busy machine. A test that
+        # stands still for five minutes is ended with its worker: it fails by its name, with where
+        # each of its threads stood, and the rest run on in a new worker.
+        # In the frames run, which has one process, the whole slice ends there, and only the thread
+        # dump says where.
         env:
           AT_ONCE: ${{ inputs.frames && '0' || '2' }}
           MARKS: ${{ inputs.frames && 'e2e' || 'e2e and not frames' }}
@@ -64,7 +67,8 @@ jobs:
         shell: bash
         run: |
           read -ra tests <<< "$TESTS"
-          python3 -m pytest -m "$MARKS" -o faulthandler_timeout=300 "${tests[@]}" --shard "$SHARD" \
+          python3 -m pytest -m "$MARKS" -o faulthandler_timeout=300 \
+            -o faulthandler_exit_on_timeout=true "${tests[@]}" --shard "$SHARD" \
             -n "$AT_ONCE" --dist worksteal --durations=0
 
       # Open one with `playwright show-trace`, or at trace.playwright.dev.

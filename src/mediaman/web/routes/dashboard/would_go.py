@@ -35,6 +35,8 @@ class _Body(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     values: _SettingsPut
+    #: Every title that has to go for the values, not only those that go sooner for them.
+    every: bool = False
 
 
 @router.post("/api/dashboard/would-go")
@@ -68,5 +70,7 @@ def api_dashboard_would_go(
             del changes["disk_thresholds"]
         else:
             changes["disk_thresholds"] = thresholds
-    found = would_go(conn, changes, secret_key=request.app.state.config.secret_key)
+    found = would_go(
+        conn, changes, secret_key=request.app.state.config.secret_key, every=body.every
+    )
     return JSONResponse(asdict(found))

@@ -127,6 +127,41 @@ def test_the_question_names_three_the_rest_the_size_and_how_many_go_today() -> N
         assert part in body
 
 
+@pytest.mark.parametrize(
+    ("disks", "today", "words"),
+    [
+        (
+            ["Films"],
+            0,
+            "Eviction has stopped on the Films disk and goes on once its space comes back."
+            " Its titles may then go at once.",
+        ),
+        (
+            ["Films", "TV"],
+            1,
+            "Eviction has stopped on the Films and TV disks and goes on once their space comes"
+            " back. Their titles may then go at once.",
+        ),
+    ],
+)
+def test_the_question_says_on_which_disks_eviction_has_stopped_and_that_it_goes_on(
+    disks: list[str], today: int, words: str
+) -> None:
+    answer = {
+        "known": True,
+        "count": 2,
+        "ids": ["1", "2"],
+        "bytes": 3 * 2**30,
+        "titles": [{"title": "Snowblind"}, {"title": "Neon Pastoral"}],
+        "today": {"count": today},
+        "stopped": disks,
+    }
+
+    body = _run("question", answer=answer)["text"]
+
+    assert body == "Snowblind and Neon Pastoral would go, 3 GB. " + words
+
+
 def test_an_estimate_is_told_as_one() -> None:
     asked = _run("question", answer="estimate")
 
@@ -152,6 +187,25 @@ def test_what_the_page_showed_is_a_yes_to_fewer() -> None:
     }
 
     assert _run("seen", answer="two", over=fewer) == {"asked": 0, "stored": 400}
+
+
+@pytest.mark.parametrize(
+    ("now", "asked"),
+    [
+        ({"ids": ["1"], "bytes": 2**30}, 0),
+        ({"ids": ["2"], "bytes": 2**30}, 1),
+        ({"ids": ["1"], "bytes": 2 * 2**30}, 1),
+    ],
+    ids=["the same", "one that was going anyway goes sooner", "grown"],
+)
+def test_what_the_page_showed_is_a_yes_only_to_what_it_said_goes_sooner(
+    now: dict, asked: int
+) -> None:
+    # Of two titles listed, the first goes because of the amount and the second would anyway.
+    shown = {"sooner": ["1"], "sooner_bytes": 2**30}
+    over = {"count": 1, "titles": [{"title": "Snowblind"}], "today": {"count": 1}, **now}
+
+    assert _run("seen", answer="two", shown=shown, over=over)["asked"] == asked
 
 
 @pytest.mark.parametrize("reauth", [False, True])
@@ -342,6 +396,20 @@ def test_undo_puts_back_the_value_before_the_last_change_and_only_that() -> None
     assert got["neverSaved"] == "09:00"
     assert got["changedSince"] == "sat"
     assert got["without"] is False
+
+
+def test_an_undo_leaves_what_another_device_has_saved_since() -> None:
+    got = _run("undoAfterAnother")
+
+    assert got["stored"] == "fri" and got["shown"] == "fri"
+    assert got["puts"] == 1
+    assert got["last"] == "Nothing to undo: it has been changed since."
+
+
+def test_undos_pressed_one_upon_another_each_put_their_own_back() -> None:
+    got = _run("quickUndos")
+
+    assert got == {"stored": {"scan_day": "mon", "scan_time": "09:00"}, "errors": []}
 
 
 @pytest.mark.parametrize(

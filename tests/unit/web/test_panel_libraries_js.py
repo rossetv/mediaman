@@ -216,6 +216,14 @@ def test_every_pair_of_folder_names_can_be_changed_removed_and_one_added() -> No
     ]
 
 
+def test_the_undo_of_a_removed_pair_leaves_a_later_one_for_that_folder() -> None:
+    got = _page("removedPair")
+
+    assert got["sent"] == []
+    assert got["said"] == "Nothing to undo: it has been changed since."
+    assert "/data/shows" in got["shown"]
+
+
 def test_a_finished_folder_that_cannot_be_found_is_asked_for() -> None:
     got = _page("unfound")
 
@@ -452,6 +460,13 @@ def test_a_title_goes_back_to_what_its_library_gets_and_undo_gives_it_its_own_ag
 
     assert got["taken"] == [{"profile_id": None, "overrides": {}}]
     assert got["undone"] == [{"profile_id": 8, "overrides": {"dolby_vision_allowed": True}}]
+
+
+def test_a_title_given_back_is_not_taken_again_over_a_later_quality() -> None:
+    got = _page("takenBack", since=True)
+
+    assert got["undone"] == []
+    assert got["said"] == "Nothing to undo: it has been changed since."
 
 
 def test_new_rules_a_title_did_not_get_are_deleted_and_the_reason_said() -> None:

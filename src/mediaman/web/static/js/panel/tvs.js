@@ -130,18 +130,26 @@
     var id = tv.id;
     var was = tv.name;
     var sheet = MM.parts.sheet({ title: o.title, ok: o.ok, body: [input], waiting: 'Saving…' }, function () {
-      var name = input.value.trim();
+      // As the server keeps it, or an Undo would look for another name.
+      var name = input.value.trim().replace(/\s+/g, ' ');
       if (!name) {
         input.focus();
         return false;
       }
       if (name === was) return true;
+      function has() {
+        return fetch().then(function (got) { return got.some(function (t) { return t.id === id && t.name === name; }); });
+      }
       return MM.save.through({
         send: function () { return patch(id, name); },
         back: function () { return patch(id, was); },
         revert: function () { rename(id, was); },
-        ask: function () {
-          return fetch().then(function (got) { return got.some(function (t) { return t.id === id && t.name === name; }); });
+        ask: has,
+        still: function () {
+          return has().then(function (yes) {
+            if (!yes) load();
+            return yes;
+          });
         },
         said: o.said(name),
       }).then(function (result) {

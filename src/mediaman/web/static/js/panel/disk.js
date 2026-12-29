@@ -645,6 +645,9 @@
     return view.field.value === '' || isNaN(n) ? null : Math.min(1000, Math.max(1, n));
   }
 
+  // Whether a save of what was answered for makes a title go that would not go without it.
+  function evicts(a) { return !!a && a.known === true && a.sooner.length > 0; }
+
   function wouldWords(a) {
     if (!a || a.known !== true) {
       return 'mediaman can’t tell what would go.' + (a && a.reason ? ' ' + a.reason : '');
@@ -652,9 +655,14 @@
     if (!a.count) return 'Nothing would go.';
     var names = a.titles.slice(0, a.count > 2 ? 2 : a.count).map(function (t) { return t.title; });
     if (a.count > names.length) names.push((a.count - names.length) + ' more');
-    var words = joined(names) + ' would go, ' + (a.about ? 'about ' : '') + size(a.bytes) + '.';
+    var several = a.stopped.length > 1;
+    var stopped = a.stopped.length ? 'Eviction has stopped on the ' + joined(a.stopped) + (several ? ' disks' : ' disk') +
+      ' and goes on once ' + (several ? 'their' : 'its') + ' space comes back. ' +
+      (several ? 'Their' : 'Its') + ' titles may then go at once. ' : '';
+    var words = stopped + joined(names) + (evicts(a) ? ' would go, ' : ' would still go, ') + (a.about ? 'about ' : '') + size(a.bytes) + '.';
     var today = a.today.count;
-    if (today === a.count) return words;
+    // A stopped disk's titles may go today or not, so no count for today would be true.
+    if (stopped || today === a.count) return words;
     return words + (today ? ' ' + today + ' of them today.' : ' None of them today.');
   }
 
@@ -664,8 +672,7 @@
     var changed = v !== null && values && v !== Number(values.keep_free_gb);
     view.save.hidden = !changed;
     var a = answer && answer.v === v ? answer.a : null;
-    view.save.textContent = a && a.known === true && a.count
-      ? 'Save and evict ' + (a.about ? 'about ' : '') + a.count : 'Save';
+    view.save.textContent = evicts(a) ? 'Save and evict ' + (a.about ? 'about ' : '') + a.count : 'Save';
     var words = changed && answer && answer.v === v ? wouldWords(answer.a) : '';
     if (Number(view.field.value) > 1000) words = ('1000 GB is the most it keeps free. ' + words).trim();
     set(view.would, words);
@@ -679,7 +686,8 @@
     drawWould();
     if (v === null || !values || v === Number(values.keep_free_gb) || (!anew && answer && answer.v === v)) return;
     askTimer = setTimeout(function () {
-      MM.api.post('/api/dashboard/would-go', { values: { keep_free_gb: v } }, { ask: false }).then(function (a) {
+      // All that has to go for it; the save itself asks only about what goes sooner.
+      MM.api.post('/api/dashboard/would-go', { values: { keep_free_gb: v }, every: true }, { ask: false }).then(function (a) {
         // An answer for an older number says nothing of the one now typed.
         if (mine !== asked || wanted() !== v) return;
         answer = { v: v, a: a };
@@ -722,7 +730,8 @@
     var v = wanted();
     if (v === null || !values || view.save.getAttribute('aria-disabled') === 'true') return;
     if (v === Number(values.keep_free_gb)) return;
-    var seen = answer && answer.v === v && answer.a && answer.a.known === true ? answer.a : undefined;
+    // Where the button said Save alone, nothing was said yes to.
+    var seen = answer && answer.v === v && evicts(answer.a) ? answer.a : undefined;
     view.field.value = v;
     var ctl = { el: view.form, set: function (x) { view.field.value = x; drawWould(); }, rest: function (on) { view.field.readOnly = on; } };
     var label = view.save.textContent;

@@ -77,7 +77,10 @@ async function open(over = {}, downloading = WELL, settings = {}, answers = {}) 
     looked: async () => { doc.listeners.visibilitychange.forEach((fn) => fn({})); await wait(); },
     keyboard: () => (doc.activeElement.getAttribute('aria-controls') || doc.activeElement.tagName).replace('fs-row-', ''),
     said: () => [q('.gl-lead h3') ? q('.gl-lead h3').textContent : '', q('.gl-lead button') ? q('.gl-lead button').textContent : ''],
-    group: (name) => (q('[data-card="' + name + '"]').hidden ? [] : q('[data-card="' + name + '"]').querySelectorAll('button.fs-item__hd').map((b) => b.getAttribute('aria-controls').slice(7))),
+    group: (name) => {
+      const card = q('[data-card="' + name + '"]');
+      return !card || card.hidden ? [] : card.querySelectorAll('button.fs-item__hd').map((b) => b.getAttribute('aria-controls').slice(7));
+    },
     open: () => doc.body.querySelectorAll('.fs-item.is-open .fs-item__hd').map((b) => b.getAttribute('aria-controls').slice(7)),
     row: (name) => q('[aria-controls="fs-row-' + name + '"]'),
     press: async (node) => { click(doc, node); await wait(); },
@@ -142,6 +145,16 @@ const scenarios = {
     const t = await open(given.state, given.downloading);
     return t.group('left').length + t.group('more').length;
   },
+  // TMDB, NZBGet and the indexer are saved and fail.
+  async failing() {
+    const down = { ...WELL, problems: [
+      { code: 'nzbget_down', level: 'stop', about: 'nzbget', text: 'x' },
+      { code: 'indexer_key', level: 'stop', about: 'indexer', text: 'y', id: 1, name: 'Example Indexer' },
+    ] };
+    const library = { ...STATE.ready_for_a_title.library, unread: 0 };
+    const t = await open({ library }, down, {}, { 'POST /api/settings/test/tmdb?auto=1': { ok: false, error: 'auth_failed', message: 'TMDB refused the key' } });
+    return { state: t.server.state, left: t.group('left'), mend: t.group('mend'), more: t.group('more') };
+  },
   async address() {
     const t = await open();
     await t.press(t.row('address'));
@@ -171,7 +184,7 @@ const scenarios = {
     const t = await open({}, down);
     const reads = () => t.asked('/api/setup/state');
     const failing = () => t.row('nzbget').querySelector('.fs-item__s').classList.contains('is-bad');
-    const bad = { left: t.group('left'), said: failing(), armed: t.minutes() };
+    const bad = { mend: t.group('mend'), said: failing(), armed: t.minutes() };
     t.doc.hidden = true;
     const before = reads();
     await t.later();

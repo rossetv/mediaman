@@ -2,7 +2,9 @@
 
 Each disk is reckoned day after day as the evictor's passes take it, with their own plan and
 limit, for the saved settings and for the proposed ones, until neither would take any more. The
-answer is what goes sooner under the proposed ones than it surely would have.
+answer is what goes sooner under the proposed ones than it surely would have, which is what a save
+is asked about. Asked for every title, it is all that goes under the proposed ones, which is what
+is told as an amount is typed.
 
 A title counts for its size though it may turn out to stay, as when nobody has looked for
 another copy of it, so the answer may be an estimate. From the first such title on, nothing more
@@ -50,7 +52,7 @@ from mediaman.domain.eviction.line import (
 )
 from mediaman.domain.eviction.playing import PlayingNow, playing_now, plex_sessions
 from mediaman.domain.eviction.removed import read_there
-from mediaman.domain.eviction.run import _Look, _named, _Pass, _plan, _Room
+from mediaman.domain.eviction.run import _Look, _named, _notice, _Pass, _plan, _Room
 from mediaman.domain.library.activity.sources import PlexSession
 from mediaman.domain.library.scanner.repository._protection import (
     fetch_kept_show_keys,
@@ -98,18 +100,27 @@ class Preview:
 
     ``about`` says that one of them may turn out to stay, and others go instead. With ``known`` False nothing else
     says anything, and ``reason`` says why.
+
+    ``sooner`` tells which of ``ids`` go because of what is proposed: all of them, unless every
+    title was asked for, where these are named first; ``sooner_bytes`` is their size.
+    ``stopped`` names the disks of some of ``ids`` that eviction has stopped on: it goes on once
+    their space comes back or they are checked again, and theirs may then go at once. When is not
+    known, so none of theirs is counted in ``today``.
     """
 
     known: bool = True
     reason: str | None = None
     titles: tuple[Title, ...] = ()
     ids: tuple[str, ...] = ()
+    sooner: tuple[str, ...] = ()
+    sooner_bytes: int = 0
     more: int = 0
     count: int = 0
     bytes: int = 0
     today: Tally = Tally()
     about: bool = False
     held: tuple[Held, ...] = ()
+    stopped: tuple[str, ...] = ()
 
 
 class _CannotTell(Exception):
@@ -216,6 +227,12 @@ class _Disk:
         self.clock.check()
         own = [p for p in title.paths if os.path.normpath(p) not in self.shared]
         return frees_now(self.disk.disk_key, own) == title.size_bytes
+
+    @property
+    def stopped(self) -> bool:
+        """Whether eviction has stopped on the disk, as the evictor noted."""
+        notice = _notice(self.run.conn, self.disk.disk_key)
+        return notice is not None and notice[0] == "stopped"
 
     @property
     def left(self) -> int | None:
@@ -379,7 +396,11 @@ class _Line(_Room):
         return []
 
 
-def _compare(new: Sequence[_Disk], old: Sequence[_Disk]) -> Preview:
+def _compare(
+    new: Sequence[_Disk], old: Sequence[_Disk], sooner: Sequence[str] | None = None
+) -> Preview:
+    """What goes from the disks of *new* sooner than from those of *old*. With *sooner*, those
+    are named first and told as the ones that go sooner; every title goes so where *old* is empty."""
     before = {d.disk.disk_key: d for d in old}
     asks = [
         disk
@@ -404,17 +425,24 @@ def _compare(new: Sequence[_Disk], old: Sequence[_Disk]) -> Preview:
         raise _CannotTell("mediaman has yet to check whether the next titles in line may go.")
     if not going and any(disk.may_yet_go() for disk in asks):
         raise _CannotTell("A disk stays short of space, and titles held now may go later.")
-    titles = [title for title, _ in going.values()]
-    today = [title for title, day in going.values() if day == 0]
+    first = going if sooner is None else set(sooner)
+    ids = sorted(going, key=lambda media_id: media_id not in first)
+    titles = [going[media_id][0] for media_id in ids]
+    stopped = [disk for disk in asks if disk.stopped and disk.course.days.keys() & going.keys()]
+    waiting = {media_id for disk in stopped for media_id in disk.course.days}
+    today = [title for key, (title, day) in going.items() if day == 0 and key not in waiting]
     return Preview(
         titles=tuple(Title(_named(t), t.size_bytes) for t in titles[:_NAMED]),
-        ids=tuple(going),
+        ids=tuple(ids),
+        sooner=tuple(media_id for media_id in ids if media_id in first),
+        sooner_bytes=sum(going[media_id][0].size_bytes for media_id in ids if media_id in first),
         more=max(len(titles) - _NAMED, 0),
         count=len(titles),
         bytes=sum(t.size_bytes for t in titles),
         today=Tally(len(today), sum(t.size_bytes for t in today)),
         about=doubt,
         held=tuple(one for disk in new for one in disk.held()),
+        stopped=tuple(disk.disk.name for disk in stopped),
     )
 
 
@@ -450,6 +478,7 @@ def _work_out(
     now: datetime,
     read_sessions: Callable[[], Sequence[PlexSession]],
     clock: _Clock,
+    every: bool,
 ) -> Preview:
     # Imported where used: with downloads off the app loads no engine code as it starts.
     from mediaman.domain.engine.library import plex_paths
@@ -495,6 +524,9 @@ def _work_out(
         raise _CannotTell("mediaman has not read a library’s titles yet.")
     old_side = side(saved, old) if read_eviction_config(saved).mode == "on" else []
     found = _compare(new_side, old_side)
+    if every:
+        # With nothing held against it, everything the proposed settings take is told.
+        found = _compare(new_side, [], found.ids)
     clock.check()
     return found
 
@@ -506,9 +538,12 @@ def would_go(
     secret_key: str,
     now: datetime | None = None,
     read_sessions: Callable[[], Sequence[PlexSession]] | None = None,
+    every: bool = False,
 ) -> Preview:
     """What would be evicted were the settings saved with *changes*, each value as a save
-    stores it. *conn* only tells which database to read; nothing is written to it."""
+    stores it: what goes sooner for them, or with *every* all that has to go for them, what
+    would go without them too. *conn* only tells which database to read; nothing is written
+    to it."""
     clock = _Clock()
     path = conn.execute("PRAGMA database_list").fetchone()[2]
     try:
@@ -516,7 +551,7 @@ def would_go(
             if read_eviction_config(proposed).mode == "off" or engine_mode() != "on":
                 return Preview()
             read = read_sessions or (lambda: plex_sessions(saved, secret_key))
-            return _work_out(saved, proposed, now or now_utc(), read, clock)
+            return _work_out(saved, proposed, now or now_utc(), read, clock, every)
     except _CannotTell as exc:
         return Preview(known=False, reason=str(exc))
     except Exception:  # rationale: whatever fails, the answer is "cannot tell", never "nothing"

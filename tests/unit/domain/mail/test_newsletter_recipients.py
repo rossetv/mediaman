@@ -437,7 +437,7 @@ def test_an_address_two_accounts_share_gets_no_one_s_own_sections(conn):
         html = _send(conn)["home@example.com"]["html"]
 
     assert "Ronin" not in html and "You asked" not in html
-    assert _INVITE not in html and "Notification settings" not in html
+    assert _INVITE not in html and "Your emails" not in html
     assert "Heat" in html
 
 

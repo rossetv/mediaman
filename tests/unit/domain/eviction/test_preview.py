@@ -664,6 +664,71 @@ def test_a_raised_amount_names_what_goes_and_how_much_of_it_today(make_home):
     assert (found.today.count, found.about) == (0, False)
 
 
+def test_asked_for_every_title_one_that_goes_anyway_is_named_too(make_home):
+    home = make_home(plain)
+    save(home, {"daily_limit_gb": 20})
+
+    found = ask(home, {"keep_free_gb": 45}, every=True)
+
+    # Those that go because of the amount are named first.
+    assert titles(found) == ["c", "d", "a", "b"]
+    assert (found.sooner, found.sooner_bytes) == (("c", "d"), 20 * GB)
+    assert (found.count, found.bytes) == (4, 40 * GB)
+    assert found.today == preview.Tally(2, 20 * GB)
+
+
+def test_asked_for_every_title_less_to_keep_free_names_what_still_has_to_go(make_home):
+    home = make_home(plain)
+    save(home, {"keep_free_gb": 45})
+
+    assert titles(ask(home, {"keep_free_gb": 20})) == []
+    found = ask(home, {"keep_free_gb": 20}, every=True)
+    assert (titles(found), found.sooner) == (["a", "b"], ())
+
+
+@pytest.mark.parametrize("every", [False, True])
+def test_a_disk_eviction_has_stopped_on_is_named_and_a_save_is_still_asked_about(make_home, every):
+    home = make_home(plain)
+    save(home, {"daily_limit_gb": 20})
+    assert ask(home, {"keep_free_gb": 45}, every=every).stopped == ()
+    run._set_notice(home.conn, home.folder("films"), "stopped", "no_rise")
+
+    found = ask(home, {"keep_free_gb": 45}, every=every)
+
+    assert found.stopped == (home.folder("films"),)
+    assert {"c", "d"} <= set(found.ids) and found.sooner == ("c", "d")
+    assert found.today == preview.Tally()
+
+
+def test_beside_a_disk_eviction_has_stopped_on_another_still_has_titles_going_today(make_home):
+    home = make_home(two_disks)
+    run._set_notice(home.conn, home.folder("more"), "stopped", "no_rise")
+
+    found = ask(home, {"plex_libraries": ["1", "2"], "keep_free_gb": 30}, every=True)
+
+    assert found.stopped == (home.folder("more"),)
+    # a and b go from the disk that works, 15 GB free; x, y and z wait on the other.
+    assert sorted(found.ids) == ["a", "b", "x", "y", "z"]
+    assert found.today == preview.Tally(2, 20 * GB)
+
+
+@pytest.mark.parametrize(("build", "change"), CHANGES)
+def test_asked_for_every_title_the_preview_leaves_out_none_that_goes(
+    make_home, monkeypatch, build, change
+):
+    home = make_home(build)
+    changes = change(home)
+    found = ask(home, changes, every=True)
+    assert found.known, found.reason
+    # What it says goes because of the change is what a save of it is asked about.
+    assert set(found.sooner) == set(ask(home, changes).ids) <= set(found.ids)
+    save(home, changes)
+    took = passes(home, monkeypatch)
+
+    # Which titles is an estimate where nobody has looked for a copy of some.
+    assert found.count if home.unchecked else took.keys() == set(found.ids)
+
+
 def test_more_than_three_titles_are_counted_and_the_first_three_named(make_home, monkeypatch):
     monkeypatch.setattr(preview, "_NAMED", 3)
     home = make_home(plain)

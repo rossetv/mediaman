@@ -652,7 +652,7 @@ const scenarios = {
     return { opened, viaSecurity, viaProfile: p.title() };
   },
 
-  // The notification settings link opens its own view, one step below Profile.
+  // The link to Your emails opens its own view, one step below Profile.
   async notificationsLink() {
     const p = open('/?you=profile/notifications');
     await p.settle();

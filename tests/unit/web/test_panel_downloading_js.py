@@ -194,6 +194,47 @@ def test_an_older_undo_leaves_a_later_order_alone() -> None:
     assert "changed since" in out["said"]
 
 
+SINCE = "Nothing to undo: it has been changed since."
+
+
+@pytest.mark.parametrize(
+    ("of", "later", "sent", "said"),
+    [
+        ("list", "saved", [], SINCE),
+        ("list", "elsewhere", [], SINCE),
+        ("list", "failed", [{"priority_user": 50}], "Undone."),
+        ("list", "other", [{"priority_user": 50}], "Undone."),
+        ("list", "undone", [{"priority_user": 100}, {"priority_user": 50}], "Undone."),
+        ("category", "saved", [], SINCE),
+        ("category", "failed", [{"category_tv": ""}], "Undone."),
+    ],
+)
+def test_an_undo_sends_only_while_what_it_saved_still_stands(
+    of: str, later: str, sent: list[dict[str, object]], said: str
+) -> None:
+    assert _run("olderUndo", of=of, later=later) == {"writes": sent, "said": said}
+
+
+@pytest.mark.parametrize(
+    ("of", "none", "before"),
+    [
+        ("switch", False, {"enabled": True}),
+        ("list", False, {"priority_user": 50}),
+        ("limit", False, {"daily_query_limit": 500}),
+        ("category", True, {"category_tv": "one"}),
+    ],
+)
+def test_the_undo_of_a_change_made_before_the_first_was_answered_puts_back_what_was_held(
+    of: str, none: bool, before: dict[str, object]
+) -> None:
+    assert _run("refusedFirst", of=of, none=none)["undone"] == [before]
+
+
+@pytest.mark.parametrize(("of", "held"), [("list", "50"), ("limit", "500")])
+def test_two_changes_both_turned_down_show_what_is_held(of: str, held: str) -> None:
+    assert _run("refusedFirst", of=of, both=True) == {"shows": held, "undone": []}
+
+
 def test_a_refused_order_is_put_back() -> None:
     out = _run("order", how="first", refuse=True)
     assert out["titles"] == ["All take turns"]

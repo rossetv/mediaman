@@ -67,15 +67,23 @@
     return MM.api.post(API, { client_id: pair.client, remote_prefix: pair.remote, local_prefix: pair.local });
   }
 
+  function bare(path) { return path.replace(/\/+$/, ''); }
+
+  /* Adding takes the place of any pair for the same name, so one saved since would be lost. */
+  function putBack(pair) {
+    MM.api.get(API).then(function (got) {
+      var taken = got.mappings.some(function (m) { return m.client_id === pair.client && bare(m.remote_prefix) === bare(pair.remote); });
+      if (!taken) return asked(function () { return add(pair); }).then(redraw);
+      MM.parts.say('Nothing to undo: it has been changed since.');
+      return redraw();
+    }).catch(function (err) {
+      if (err.error !== 'reauth_cancelled') MM.parts.say(why(err), { error: true });
+    });
+  }
+
   function remove(pair) {
     asked(function () { return MM.api['delete'](API + '/' + pair.id); }).then(function () {
-      MM.parts.say('Folders removed', {
-        undo: function () {
-          asked(function () { return add(pair); }).then(redraw, function (err) {
-            if (err.error !== 'reauth_cancelled') MM.parts.say(why(err), { error: true });
-          });
-        }
-      });
+      MM.parts.say('Folders removed', { undo: function () { putBack(pair); } });
       return redraw();
     }, function (err) {
       if (err.error !== 'reauth_cancelled') MM.parts.say(why(err), { error: true });
@@ -121,7 +129,7 @@
       saving = true;
       var done = MM.parts.wait(save, 'Saving…');
       // The server puts it in the place of an earlier pair for the same name; another name is another pair.
-      var moved = pair.id && next.remote.replace(/\/+$/, '') !== pair.remote.replace(/\/+$/, '');
+      var moved = pair.id && bare(next.remote) !== bare(pair.remote);
       var note = null;
       asked(function () { return add(next); }).then(function (got) {
         note = got.note;

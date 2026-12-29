@@ -81,9 +81,11 @@
           });
         };
       }
+      function read(data) { return (data.nzbget || {})[key] || ''; }
       D.save({
-        send: put(typed), back: put(was), control: control, was: was,
-        ask: function (data) { return ((data.nzbget || {})[key] || '') === typed; }
+        send: put(typed), back: function (held) { return put(held)(); },
+        control: control, was: was, read: read, still: true,
+        ask: function (data) { return read(data) === typed; }
       });
     });
     control.el.querySelector('input').placeholder = lib.category;

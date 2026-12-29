@@ -306,8 +306,8 @@ html.has-you .gl-menu__find:focus-within { box-shadow: inset 0 0 0 2px var(--g-f
   #you .setg-pg input.inp { font-size: max(16px, calc(16rem / 17)); }
   #you .setg-pg .setg-row input[type="time"].inp { min-height: 44px; }
   /* what cannot stand beside its label goes under it, as wide as the row */
-  #you .setg-pg .setg-row:has(.aio-seg, .dl-wide, .lb-words) { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 10px; padding: 14px 0 16px; }
-  #you .setg-pg .setg-row:has(.aio-seg, .dl-wide, .lb-words) > * { flex: none; width: 100%; max-width: none; }
+  #you .setg-pg .setg-row:has(.aio-seg, .dl-wide, .lb-words, .dk-num > .gl-btn:not([hidden])) { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 10px; padding: 14px 0 16px; }
+  #you .setg-pg .setg-row:has(.aio-seg, .dl-wide, .lb-words, .dk-num > .gl-btn:not([hidden])) > * { flex: none; width: 100%; max-width: none; }
   #you .setg-pg .setg-row :is(.aio-seg, .inp.dl-wide, .lb-words) { width: 100%; max-width: none; box-sizing: border-box; }
   #you .setg-pg .setg-row:has(.aio-seg, .dl-wide, .lb-words) .gl-typed { width: 100%; }
   #you .setg-pg .yo-row__label { flex: 1 1 auto; min-width: min-content; overflow-wrap: normal; word-break: normal; }

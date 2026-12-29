@@ -314,13 +314,14 @@ const scenarios = {
     return w.asked[0];
   },
 
-  /* The page has shown *answer*, and the server says *now* as Save is pressed, *over* it where that is given. */
-  async seen({ answer, now = 'two', over }) {
+  /* The page has shown *answer*, and the server says *now* as Save is pressed, *over* it where that is given,
+     and *shown* over what the page showed. */
+  async seen({ answer, now = 'two', over, shown }) {
     const w = world({ keep_free_gb: 100 });
     await w.keys(['keep_free_gb']);
     w.wouldGo = over ? { ...ANSWERS[now], ...over } : now;
     w.answerYes = false;
-    await w.run({ keep_free_gb: 400 }, { seen: ANSWERS[answer] }, 0);
+    await w.run({ keep_free_gb: 400 }, { seen: { ...ANSWERS[answer], ...shown } }, 0);
     return { asked: w.asked.length, stored: w.server.keep_free_gb };
   },
 
@@ -348,6 +349,28 @@ const scenarios = {
     w.answerYes = false;
     await w.run({ keep_free_gb: 50 });
     return { asked: w.asked.length, stored: w.server.keep_free_gb };
+  },
+
+  /* Another device saved since the save that offers Undo. */
+  async undoAfterAnother() {
+    const w = world({ scan_day: 'mon' });
+    await w.keys(['scan_day']);
+    const control = w.control();
+    await w.run({ scan_day: 'tue' }, { control });
+    w.server.scan_day = 'fri';
+    await w.undo();
+    return { stored: w.server.scan_day, shown: control.values[control.values.length - 1], puts: w.puts().length, last: w.said[w.said.length - 1].text };
+  },
+
+  /* Two messages' Undos pressed one upon the other. */
+  async quickUndos() {
+    const w = world({ scan_day: 'mon', scan_time: '09:00' });
+    await w.keys(['scan_day', 'scan_time']);
+    await w.run({ scan_day: 'tue' });
+    await w.run({ scan_time: '10:00' });
+    w.said.slice().forEach((s) => s.undo());
+    await w.advance(2000);
+    return { stored: w.server, errors: w.errors };
   },
 
   async unreadTerms() {

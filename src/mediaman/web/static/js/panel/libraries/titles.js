@@ -106,6 +106,12 @@
         });
       },
       back: function () { return assign(t.ref, was, over).then(F.load); },
+      still: function () {
+        return MM.api.get('/api/engine/quality-files').then(function (data) {
+          var own = data.own.some(function (o) { return o.ref === t.ref && (o.profile_id || o.overrides); });
+          return own ? F.load().then(function () { return false; }) : true;
+        });
+      },
       said: t.name + ' gets the same as ' + library + ' now'
     });
   }

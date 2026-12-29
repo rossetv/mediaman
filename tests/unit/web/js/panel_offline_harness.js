@@ -145,6 +145,27 @@ const scenarios = {
     return { resting, after: tried() };
   },
 
+  // Changed by the person as the line comes up, before the page hears of it.
+  async changedAsItWentSilent() {
+    const p = page();
+    const { doc, views, hear } = p;
+    const add = (attrs) => views.appendChild(build(doc, ['input', { 'data-changes': '', ...attrs }]));
+    const fields = {
+      number: add({ type: 'number' }),
+      limit: add({ type: 'text', inputmode: 'numeric', class: 'inp dl-num' }),
+      words: add({ type: 'text' }),
+    };
+    Object.values(fields).forEach((el) => { el.value = '500'; hear('focusin', el); el.value = '77'; });
+    fields.limit.setAttribute('data-typed', '');
+    p.lose();
+    Object.values(fields).forEach((el) => hear('change', el));
+    await p.back();
+    return {
+      shows: Object.fromEntries(Object.entries(fields).map(([name, el]) => [name, el.value])),
+      typed: fields.limit.hasAttribute('data-typed'),
+    };
+  },
+
   async restForAnotherReason() {
     const p = page();
     const held = p.button(p.views, { 'data-changes': '', 'aria-disabled': 'true' });
@@ -183,6 +204,16 @@ const scenarios = {
     const after = { taken: state(taken), freed: state(freed) };
     taken.rest(false);
     return { during, after, later: state(taken) };
+  },
+
+  // The last answer comes an hour into a visit, and the page then reads nothing for three.
+  async leftForHours() {
+    const p = page();
+    p.clock.now += 3600000;
+    p.ctx.MM.reach.answered();
+    p.clock.now += 3 * 3600000;
+    p.lose();
+    return p.line().querySelector('small').textContent;
   },
 
   async theLine() {

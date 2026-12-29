@@ -19,8 +19,8 @@ def setup_pane(request: Request) -> Response:
 
 
 def steps_left(state: dict[str, Any]) -> list[str]:
-    """The rows of the page that are still to do in *state* (``setup.state.read_state``), as far
-    as the database can tell: the page also asks Plex, TMDB and NZBGet how they are."""
+    """The rows of the page that are still to do in *state* (``setup.state.read_state``), by what
+    is saved. A service that is saved and fails is no step: the page lists it apart."""
     library, hidden = state["library"], state["hidden"]
     steps = {
         "plex": state["plex"]["state"] != "ok",

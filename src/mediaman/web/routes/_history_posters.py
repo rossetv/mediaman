@@ -1,6 +1,8 @@
 """The poster of each title in Activity, from what mediaman already holds: nobody is asked.
 
-A page of events is read with a fixed few queries, however many events it has.
+A deleted title has the copy of Plex's poster kept of it, where one was, before any poster found
+by its name alone, which may be another film's. A page of events is read with a fixed few queries,
+however many events it has.
 """
 
 from __future__ import annotations
@@ -13,9 +15,11 @@ from collections.abc import Iterable, Sequence
 from typing import NamedTuple
 
 from mediaman.domain.library import catalog
+from mediaman.domain.library.pictures import poster_folder, stored_poster
 from mediaman.web.repository.activity import identity_of_id
 from mediaman.web.repository.watch_library import scanned_library_ids
 from mediaman.web.routes.downloads_strip import held_poster, sized_poster
+from mediaman.web.routes.poster.fetch import POSTER_WIDTH, POSTER_WIDTHS
 from mediaman.web.routes.poster.title_art import title_art
 
 # CSS px of the poster in a row of Activity.
@@ -30,6 +34,7 @@ class _Event(NamedTuple):
     tvdb_id: int | None
     title: str  # casefolded, without the season it names
     said: str  # the same as it is written
+    deletion: bool  # it tells that the title was deleted or evicted
 
 
 class _Title(NamedTuple):
@@ -68,11 +73,19 @@ def add_posters(conn: sqlite3.Connection, items: Sequence[dict[str, object]]) ->
     if not wanted:
         return
     keys, library = _library(conn)
+    kept = _kept_posters(conn, {e.key for _item, e in wanted if e.deletion and e.key not in keys})
     left = []
     for item, event in wanted:
-        key = event.key if event.key in keys else _library_key(library, event)
-        if key:
-            item["poster"] = _own_poster(key)
+        if event.key in keys:
+            item["poster"] = _own_poster(event.key)
+            continue
+        held = _matching(library, event)
+        # A held film with only the name may be another; a season's name is its show's.
+        sure = bool(held) and (held[0].kind == "tv" or bool(_numbered(library, event)))
+        if event.key in kept and not sure:
+            item["poster"] = kept[event.key]
+        elif held:
+            item["poster"] = _own_poster(held[0].key)
         else:
             left.append((item, event))
     if not left:
@@ -85,12 +98,30 @@ def add_posters(conn: sqlite3.Connection, items: Sequence[dict[str, object]]) ->
         if poster:
             item["poster"] = sized_poster(poster, _DRAWN_WIDTH)
         elif event.key in gone:
-            # The copy of Plex's poster kept from when the title was here, where one was.
+            # Plex may still have the poster of a title that is gone.
             item["poster"] = _own_poster(event.key)
 
 
 def _own_poster(key: str) -> str:
     return sized_poster(title_art(key)["poster_url"], _DRAWN_WIDTH)
+
+
+def _kept_posters(conn: sqlite3.Connection, keys: set[str]) -> dict[str, str]:
+    """The address of the copy of Plex's poster kept under each of *keys* that has one, at a
+    width the copy is served at once Plex has it no more."""
+    folder = poster_folder(conn) if keys else None
+    kept: dict[str, str] = {}
+    if folder is None:
+        return kept
+    for key in keys:
+        for width in POSTER_WIDTHS:
+            names = [f"{key}:w{width}", f"{key}:original"]
+            if width == POSTER_WIDTH:
+                names.append(key)
+            if any(stored_poster(folder, name).is_file() for name in names):
+                kept[key] = f"{title_art(key)['poster_url']}?w={width}"
+                break
+    return kept
 
 
 def _event(item: dict[str, object]) -> _Event | None:
@@ -102,7 +133,8 @@ def _event(item: dict[str, object]) -> _Event | None:
     media_id, action = str(item.get("media_item_id") or ""), str(item.get("action") or "")
     named = identity_of_id(media_id, action)
     # Gone from the library, a deleted title is still under the id it was held by.
-    key = item.get("plex_rating_key") or (media_id if action in ("deleted", "evicted") else "")
+    deletion = action in ("deleted", "evicted")
+    key = item.get("plex_rating_key") or (media_id if deletion else "")
     return _Event(
         str(key),
         _kind(kind) or named.media_type,
@@ -110,6 +142,7 @@ def _event(item: dict[str, object]) -> _Event | None:
         tvdb_id if isinstance(tvdb_id, int) else named.tvdb_id,
         title.casefold(),
         title,
+        deletion,
     )
 
 
@@ -174,17 +207,22 @@ def _records(conn: sqlite3.Connection, events: Sequence[_Event]) -> _Index:
     return _Index(sorted(found, key=lambda title: not title.poster))
 
 
-def _matching(index: _Index, event: _Event) -> list[_Title]:
-    """Those of the titles that are *event*'s: by its number, else by its exact title where one
-    title alone has it."""
+def _numbered(index: _Index, event: _Event) -> list[_Title]:
+    """Those of the titles that have *event*'s number."""
     if event.tmdb_id and event.kind:
         found = index.numbered.get(("tmdb", event.kind, event.tmdb_id))
         if found:
             return found
     if event.tvdb_id and event.kind != "movie":
-        found = index.numbered.get(("tvdb", "tv", event.tvdb_id))
-        if found:
-            return found
+        return index.numbered.get(("tvdb", "tv", event.tvdb_id), [])
+    return []
+
+
+def _matching(index: _Index, event: _Event) -> list[_Title]:
+    """Those of the titles that are *event*'s: by its number, else by its exact title where one
+    title alone has it."""
+    if found := _numbered(index, event):
+        return found
     named = [
         t
         for t in index.named.get(event.title, ())
@@ -194,11 +232,6 @@ def _matching(index: _Index, event: _Event) -> list[_Title]:
     ]
     one = len({(t.kind, t.tmdb_id or t.tvdb_id or t.key) for t in named}) == 1
     return named if one else []
-
-
-def _library_key(library: _Index, event: _Event) -> str:
-    found = _matching(library, event)
-    return found[0].key if found else ""
 
 
 def _told_poster(records: _Index, event: _Event, told: dict[tuple[str, int], str]) -> str:

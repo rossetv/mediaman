@@ -9,15 +9,17 @@
  *       Sends what differs from the saved values and resolves {saved}. *control* is {set(value)},
  *       with el and rest(on) where it has them, and is left showing the saved value: the one value
  *       of a call with one key, else an object of them. *seen* is the would-go answer the page
- *       already shows for exactly these values: a yes to those titles and no others. Where a
+ *       already shows for exactly these values: a yes to the titles it says go because of them. Where a
  *       secret's save got no answer and the server cannot tell whether it has the new one,
  *       {maybe: true} says to offer Test.
- *   MM.save.through({send, back, revert, said, evicts, ask})
+ *   MM.save.through({send, back, revert, said, evicts, ask, still})
  *       The same for a save by another route. send() and back() make the request and its Undo,
  *       revert() shows the earlier value again, and *evicts* is {from, to} in settings' terms
  *       where the save may let more be evicted. back() resolves MM.save.CHANGED to leave a later
  *       change alone. After a lost answer ask() says whether the new
- *       value is stored; without it the result is {unsure: true} and the page reads again.
+ *       value is stored; without it the result is {unsure: true} and the page reads again. still()
+ *       says, before an Undo, whether the server holds what was saved; where it does not, nothing
+ *       is sent, so it shows what is held where the page does not.
  *
  * `mm:saved` on document, detail {keys}, says what was stored.
  *
@@ -229,21 +231,32 @@
     var today = answer.today.count;
     var about = answer.about ? 'about ' : '';
     var count = about + answer.count + (answer.count === 1 ? ' title' : ' titles');
+    var stopped = answer.stopped || [];
+    var several = stopped.length > 1;
+    // A stopped disk's titles may go today or not, so no count for today would be true.
+    var when = stopped.length
+      ? 'Eviction has stopped on the ' + stopped.join(' and ') + (several ? ' disks' : ' disk') +
+        ' and goes on once ' + (several ? 'their' : 'its') + ' space comes back. ' +
+        (several ? 'Their' : 'Its') + ' titles may then go at once.'
+      : today === answer.count ? (today === 1 ? 'It goes' : 'All of them go') + ' today.'
+        : (today ? today + ' of them ' + (today === 1 ? 'goes' : 'go') : 'None of them goes') + ' today.';
     return {
       title: verb + ' and evict ' + count + '?',
       text: (names.length ? names.join(', ') + ' and ' : '') + last +
-        ' would go, ' + about + size(answer.bytes) + '. ' +
-        (today === answer.count ? (today === 1 ? 'It goes' : 'All of them go') + ' today.'
-          : (today ? today + ' of them ' + (today === 1 ? 'goes' : 'go') : 'None of them goes') + ' today.'),
+        ' would go, ' + about + size(answer.bytes) + '. ' + when,
       ok: verb + ' and evict',
     };
   }
 
-  // Whether what would go now is nothing, or only titles of *shown*, which the person has seen, and
-  // no more bytes than it said.
+  // Whether what would go now is nothing, or only titles that *shown*, which the person has seen,
+  // said go because of the change, and no more bytes than those. It may list others, which were to
+  // go anyway: to have them go sooner is no part of that yes.
   function covers(shown, now) {
-    return !now.count || (known(shown) && now.bytes <= shown.bytes &&
-      now.ids.every(function (id) { return has(shown.ids, id); }));
+    if (!now.count) return true;
+    if (!known(shown)) return false;
+    var ids = shown.sooner || shown.ids;
+    var bytes = shown.sooner ? shown.sooner_bytes : shown.bytes;
+    return now.bytes <= bytes && now.ids.every(function (id) { return has(ids, id); });
   }
 
   /* Resolves true where the change may go: nothing more can be evicted by it, or the server, asked
@@ -377,6 +390,8 @@
       var ticket = claim(job.shows.reduce(function (all, s) { return all.concat(s.keys); }, keys));
       var shows = job.shows.map(function (s) { return { control: s.control, keys: s.keys, ticket: ticket }; });
       return enqueue(function () {
+        // Another device may have saved since: what is put back is held against the server's own.
+        stale = true;
         return values().then(function (now) {
           var wanted = {};
           keys.forEach(function (key) {
@@ -595,7 +610,17 @@
       return !evicts ? Promise.resolve(true)
         : gate(undoing ? evicts.from : evicts.to, undoing ? evicts.to : evicts.from, undoing, yes, pass);
     }
-    return pass().then(function (may) {
+    // An Undo of a value changed since, here or elsewhere, would put an old one over the new.
+    var stands = undoing && how.still ? how.still() : Promise.resolve(true);
+    return stands.then(function (holds) {
+      if (holds) return pass().then(attempt);
+      say(SINCE);
+      return { saved: false };
+    }).catch(function (err) {
+      return no(why(err));
+    });
+
+    function attempt(may) {
       if (!may) return no();
       return sendPassed(undoing ? how.back : how.send, pass, 'save this').then(done, function (err) {
         if (cancelled(err)) return no();
@@ -614,9 +639,7 @@
           return no(why(refusal));
         });
       });
-    }).catch(function (err) {
-      return no(why(err));
-    });
+    }
   }
 
   /* ── The page ── */
