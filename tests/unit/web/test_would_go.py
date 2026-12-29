@@ -83,6 +83,7 @@ def test_an_amount_typed_is_answered_with_what_would_go_and_nothing_is_saved(con
         10 * GB,
     )
     assert found["titles"] == [{"title": "films", "bytes": 10 * GB}]
+    assert found["ids"] == ["films"]
     assert found["today"] == {"count": 1, "bytes": 10 * GB}
     assert found["about"] is False
     assert _stored(conn) == before

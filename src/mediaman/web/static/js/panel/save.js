@@ -9,8 +9,9 @@
  *       Sends what differs from the saved values and resolves {saved}. *control* is {set(value)},
  *       with el and rest(on) where it has them, and is left showing the saved value: the one value
  *       of a call with one key, else an object of them. *seen* is the would-go answer the page
- *       already shows for exactly these values: a yes to that and no more. Where a secret's save got no answer and the server
- *       cannot tell whether it has the new one, {maybe: true} says to offer Test.
+ *       already shows for exactly these values: a yes to those titles and no others. Where a
+ *       secret's save got no answer and the server cannot tell whether it has the new one,
+ *       {maybe: true} says to offer Test.
  *   MM.save.through({send, back, revert, said, evicts, ask})
  *       The same for a save by another route. send() and back() make the request and its Undo,
  *       revert() shows the earlier value again, and *evicts* is {from, to} in settings' terms
@@ -21,8 +22,8 @@
  *
  * Every save and every Undo passes the one gate here. A change that can make a title go is sent only
  * with a yes, unless the server says that nothing would go. One that asks for less can too, where
- * it frees a line that was blocked. A yes is to what the person was shown: the server is asked anew
- * as the change is sent, and where more would go by then, so is the person.
+ * it frees a line that was blocked. A yes is to the titles the person was shown: the server is asked
+ * anew as the change is sent, and where another title would go by then, or more bytes, so is the person.
  *
  * Needs core/api.js, core/reauth.js and panel/parts.js.
  */
@@ -181,6 +182,7 @@
   function known(a) {
     return !!a && a.known === true && counted(a.count) && counted(a.bytes) &&
       Array.isArray(a.titles) && (a.count === 0) === (a.titles.length === 0) &&
+      (Array.isArray(a.ids) ? a.ids.length : 0) === a.count &&
       a.titles.every(function (t) { return !!t && typeof t.title === 'string'; }) &&
       !!a.today && counted(a.today.count) && a.today.count <= a.count;
   }
@@ -234,11 +236,15 @@
     };
   }
 
-  // Whether what would go now is nothing, or no more titles than *shown*, which the person has seen.
-  function covers(shown, now) { return !now.count || (known(shown) && now.count <= shown.count); }
+  // Whether what would go now is nothing, or only titles of *shown*, which the person has seen, and
+  // no more bytes than it said.
+  function covers(shown, now) {
+    return !now.count || (known(shown) && now.bytes <= shown.bytes &&
+      now.ids.every(function (id) { return has(shown.ids, id); }));
+  }
 
   /* Resolves true where the change may go: nothing more can be evicted by it, or the server, asked
-     now, says that nothing would go or no more than the person has said yes to. *yes* holds that,
+     now, says that nothing would go but what the person has said yes to. *yes* holds that,
      from one passing to the next: {shown} the answer they saw, {any} once they went on without one.
      The question may stand open a while, so after a yes the change passes again, by *pass*.
      *answered* hears that the server is waited for no more. */

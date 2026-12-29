@@ -15,6 +15,7 @@ HARNESS = Path(__file__).parent / "js" / "panel_places_harness.js"
 ONE = {
     "known": True,
     "count": 1,
+    "ids": ["7"],
     "bytes": 1 << 30,
     "titles": [{"title": "Monsoon Hotel"}],
     "today": {"count": 1},

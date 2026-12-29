@@ -93,6 +93,8 @@ class Held:
 @dataclass(frozen=True)
 class Preview:
     """What goes to reach the proposed settings: ``count`` titles, ``today`` of them today.
+    ``titles`` names the first of them, and ``ids`` tells every one, so that a later answer can be
+    held against this one.
 
     ``about`` says that one of them may turn out to stay, and others go instead. With ``known`` False nothing else
     says anything, and ``reason`` says why.
@@ -101,6 +103,7 @@ class Preview:
     known: bool = True
     reason: str | None = None
     titles: tuple[Title, ...] = ()
+    ids: tuple[str, ...] = ()
     more: int = 0
     count: int = 0
     bytes: int = 0
@@ -405,6 +408,7 @@ def _compare(new: Sequence[_Disk], old: Sequence[_Disk]) -> Preview:
     today = [title for title, day in going.values() if day == 0]
     return Preview(
         titles=tuple(Title(_named(t), t.size_bytes) for t in titles[:_NAMED]),
+        ids=tuple(going),
         more=max(len(titles) - _NAMED, 0),
         count=len(titles),
         bytes=sum(t.size_bytes for t in titles),

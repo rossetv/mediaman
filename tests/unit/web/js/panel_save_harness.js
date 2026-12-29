@@ -11,9 +11,13 @@ const clone = (x) => JSON.parse(JSON.stringify(x));
 
 const TITLES = ['Monsoon Hotel', 'Neon Pastoral', 'Snowblind'];
 const ANSWERS = {
-  two: { known: true, count: 2, bytes: 3 * 2 ** 30, titles: TITLES.slice(0, 2).map((title) => ({ title })), today: { count: 1 } },
-  estimate: { known: true, about: true, count: 13, bytes: 130 * 2 ** 30, titles: TITLES.map((title) => ({ title })), today: { count: 13 } },
-  many: { known: true, count: 5, bytes: 61 * 2 ** 30, titles: TITLES.map((title) => ({ title })), today: { count: 3 } },
+  two: { known: true, count: 2, ids: ['1', '2'], bytes: 3 * 2 ** 30, titles: TITLES.slice(0, 2).map((title) => ({ title })), today: { count: 1 } },
+  estimate: { known: true, about: true, count: 13, ids: Array.from({ length: 13 }, (_, i) => String(i + 1)), bytes: 130 * 2 ** 30, titles: TITLES.map((title) => ({ title })), today: { count: 13 } },
+  many: { known: true, count: 5, ids: ['1', '2', '3', '4', '5'], bytes: 61 * 2 ** 30, titles: TITLES.map((title) => ({ title })), today: { count: 3 } },
+  // As many as two, and no bigger, with another title in the place of one.
+  others: { known: true, count: 2, ids: ['1', '3'], bytes: 3 * 2 ** 30, titles: [TITLES[0], TITLES[2]].map((title) => ({ title })), today: { count: 1 } },
+  // The titles of two, grown.
+  bigger: { known: true, count: 2, ids: ['1', '2'], bytes: 90 * 2 ** 30, titles: TITLES.slice(0, 2).map((title) => ({ title })), today: { count: 1 } },
   none: { known: true, count: 0, bytes: 0, titles: [], today: { count: 0 } },
   unknown: { known: false, count: 0, bytes: 0, titles: [], today: { count: 0 } },
   // Each says nothing would go, in a shape that cannot be trusted to mean it.
@@ -21,6 +25,7 @@ const ANSWERS = {
   'no figure for today': { known: true, count: 0, bytes: 0, titles: [] },
   'more today than at all': { known: true, count: 0, bytes: 0, titles: [], today: { count: 1 } },
   'a count and no names': { known: true, count: 3, bytes: 9, titles: [], today: { count: 0 } },
+  'titles it does not tell apart': { known: true, count: 1, bytes: 9, titles: [{ title: 'Snowblind' }], today: { count: 0 } },
   'names and a count of none': { known: true, count: 0, bytes: 9, titles: [{ title: 'Snowblind' }], today: { count: 0 } },
   'no size': { known: true, count: 0, titles: [], today: { count: 0 } },
   'known in words': { known: 'true', count: 0, bytes: 0, titles: [], today: { count: 0 } },

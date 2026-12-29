@@ -94,6 +94,7 @@ def test_a_no_to_the_undo_of_another_route_leaves_what_was_saved() -> None:
         "no figure for today",
         "more today than at all",
         "a count and no names",
+        "titles it does not tell apart",
         "names and a count of none",
         "no size",
         "known in words",
@@ -137,13 +138,18 @@ def test_what_the_page_already_showed_is_not_asked_twice_but_an_unknown_one_is()
     assert _run("seen", answer="unknown")["asked"] == 1
 
 
-@pytest.mark.parametrize("now", ["many", "fail", "unknown"])
-def test_what_the_page_showed_is_no_yes_to_more_or_to_not_knowing(now: str) -> None:
+@pytest.mark.parametrize("now", ["many", "others", "bigger", "fail", "unknown"])
+def test_what_the_page_showed_is_no_yes_to_anything_else_or_to_not_knowing(now: str) -> None:
     assert _run("seen", answer="two", now=now) == {"asked": 1, "stored": 100}
 
 
 def test_what_the_page_showed_is_a_yes_to_fewer() -> None:
-    fewer = {"count": 1, "titles": [{"title": "Snowblind"}], "today": {"count": 1}}
+    fewer = {
+        "count": 1,
+        "ids": ["2"],
+        "titles": [{"title": "Neon Pastoral"}],
+        "today": {"count": 1},
+    }
 
     assert _run("seen", answer="two", over=fewer) == {"asked": 0, "stored": 400}
 
@@ -161,12 +167,28 @@ def test_a_yes_is_asked_for_again_where_more_would_go_by_the_time_it_is_sent(rea
     assert yes["asked"] == no["asked"] and yes["stored"] == 400
 
 
+@pytest.mark.parametrize("now", ["others", "bigger"])
+@pytest.mark.parametrize("reauth", [False, True])
+def test_a_yes_is_asked_for_again_where_as_many_would_go_but_not_the_same(
+    now: str, reauth: bool
+) -> None:
+    answers = ["two", "two", now] if reauth else ["two", now]
+
+    no = _run("lateYes", answers=answers, reauth=reauth)
+    yes = _run("lateYes", answers=answers, reauth=reauth, yes=[True, True])
+
+    assert len(no["asked"]) == 2 and no["stored"] == 100
+    assert len(yes["asked"]) == 2 and yes["stored"] == 400
+
+
 @pytest.mark.parametrize("reauth", [False, True])
 def test_a_yes_still_true_is_asked_for_once_and_the_control_is_busy_at_each_check(
     reauth: bool,
 ) -> None:
+    same = _run("lateYes", answers=["two"], reauth=reauth)
     got = _run("lateYes", answers=["many", "two"], reauth=reauth)
 
+    assert same["asked"] == ["Save and evict 2 titles?"] and same["stored"] == 400
     assert got["asked"] == ["Save and evict 5 titles?"] and got["stored"] == 400
     assert got["busy"] == [True] * (3 if reauth else 2) and got["resting"] is False
 

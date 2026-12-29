@@ -672,6 +672,7 @@ def test_more_than_three_titles_are_counted_and_the_first_three_named(make_home,
 
     assert titles(found) == ["c", "d", "e"]
     assert (found.count, found.more, found.bytes) == (4, 1, 40 * GB)
+    assert len(set(found.ids)) == 4
 
 
 @pytest.mark.parametrize("change", [{"daily_limit_on": False}, {"daily_limit_gb": 1000}])
