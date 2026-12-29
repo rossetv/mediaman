@@ -128,8 +128,15 @@
     });
   }
 
-  // A switch saved at once, with Undo. *stored* says, after a lost answer, what the server holds.
+  // A switch saved at once, with Undo. *stored* reads what the server holds.
   function saveSwitch(who, control, value, key, send, stored, said, changed) {
+    // What the server last said it holds: a switch flipped earlier may not have been taken.
+    var held = who.held || (who.held = {});
+    if (!(key in held)) held[key] = !value;
+    var before;
+    function put(v) {
+      return send(v).then(function (got) { held[key] = v; return got; });
+    }
     function set(v) {
       who.page[key] = v;
       control.set(v);
@@ -138,12 +145,16 @@
     who.page[key] = value;
     if (changed) changed();
     drawn = 'changed'; // no longer what was last read, so the next read draws again
-    function holds() { return stored().then(function (v) { return v === value; }); }
-    MM.save.through({
-      send: function () { return send(value); },
-      back: function () { return send(!value); },
+    function holds() { return stored().then(function (v) { held[key] = v; return v === value; }); }
+    var how = {
+      send: function () {
+        before = held[key];
+        how.undo = before !== value; // read as the save ends: held already, nothing to undo
+        return put(value);
+      },
+      back: function () { return put(before); },
       revert: function () {
-        set(!value);
+        set(held[key]);
         // Drawn again since, it has other switches. Read otherwise, a slow answer could undo a later one.
         if (!box().contains(control.el)) load(who.id);
       },
@@ -155,7 +166,8 @@
           return yes;
         });
       },
-    });
+    };
+    MM.save.through(how);
   }
 
   function askSwitch(who, changed) {

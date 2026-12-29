@@ -222,6 +222,26 @@ const scenarios = {
     return w.button('weekly').getAttribute('aria-checked');
   },
 
+  // Switched off and on before the first answer, the first save, or both, turned down.
+  async refusedSwitch({ key, both = false }) {
+    const w = page();
+    const writes = [];
+    ['patch', 'put'].forEach((verb) => {
+      w.ctx.MM.api[verb] = (url, body) => {
+        writes.push(body);
+        if (writes.length === 1 || both) return Promise.reject(new w.ctx.MM.api.APIError('invalid', 'No.', 422));
+        return Promise.resolve({});
+      };
+    });
+    await w.open('settings/users/2');
+    let back = null;
+    w.ctx.MM.parts.say = (text, o) => { if (o && o.undo) back = o.undo; };
+    w.click(w.button(key));
+    w.click(w.button(key));
+    await w.advance(1000);
+    return { writes: writes.length, undo: !!back, shows: w.button(key).getAttribute('aria-checked') };
+  },
+
   async toggle({ key, undo = false, away = false, twice = false, answer }) {
     const answers = answer ? { [answer.at]: answer.said } : {};
     const w = page({ answers });

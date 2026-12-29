@@ -169,6 +169,20 @@ def test_the_undo_of_a_switch_since_switched_back_sends_nothing(key: str) -> Non
     assert out["said"][-1] == "Nothing to undo: it has been changed since."
 
 
+@pytest.mark.parametrize("key", ["asks", "weekly"])
+def test_a_switch_put_back_after_a_refused_save_has_nothing_to_undo(key: str) -> None:
+    assert _run("refusedSwitch", key=key) == {"writes": 2, "undo": False, "shows": "true"}
+
+
+@pytest.mark.parametrize("key", ["asks", "weekly"])
+def test_a_switch_turned_down_twice_shows_what_is_held(key: str) -> None:
+    assert _run("refusedSwitch", key=key, both=True) == {
+        "writes": 2,
+        "undo": False,
+        "shows": "true",
+    }
+
+
 def test_a_second_switch_right_after_undo_shows_what_was_saved() -> None:
     assert _run("switchAfterUndo") == "false"
 
