@@ -160,7 +160,8 @@
     [/^(mail|ses_|smtp_)|^scan_(day|time|timezone)$/, 'settings/email', 'Email'],
     [/^(ai_|openai_|anthropic_|suggestions_)/, 'settings/ai', 'AI'],
     [/^(eviction_mode|keep_free_gb|daily_limit_gb|daily_limit_on|evict_only_recoverable)$/, 'storage', 'Disk space'],
-    [/^keep_signed_in$/, 'settings/users', 'People']
+    [/^keep_signed_in$/, 'settings/users', 'People'],
+    [/^google_cast_enabled$/, 'tvs', 'TVs']
   ];
 
   /* A line of an event's details, by its label, or ''. */

@@ -461,7 +461,7 @@ const scenarios = {
     const h = open({ search: '?date=' + d });
     return h.asked.length ? Object.fromEntries(new URL('http://x' + h.asked[0].url).searchParams) : null;
   }),
-  settingsPages: () => ['Plex url, Plex token', 'Openai api key', 'Plex url, Openai api key'].map((value) => {
+  settingsPages: () => ['Plex url, Plex token', 'Openai api key', 'Plex url, Openai api key', 'Google cast enabled'].map((value) => {
     const h = open({ admin: true, items: [item(1, { action: 'sec:settings.write', is_security: true, actor: 'ana', summary: '', line_title: 'L', fields: [{ key: 'detail', label: 'Settings', value, empty: false }] })] });
     const b = h.root.querySelector('[data-you-go]');
     return b && b.getAttribute('data-you-go');
