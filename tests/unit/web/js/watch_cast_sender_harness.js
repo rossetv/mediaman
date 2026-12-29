@@ -92,7 +92,11 @@ class Emitter {
 }
 
 // One page of the browser, with the script on it.
-async function open(world, { player = false, playOn = true, sdk = 'good', chrome = true, secure = true, devices = true, joins = true, account = 'aa11' } = {}) {
+async function open(world, { player = false, playOn = true, sdk = 'good', chrome = true, secure = true, devices = true, joins = true, account = 'aa11',
+  // The panel over Watch: on the page or not, opened as the page's scripts run, and those not yet all run.
+  panel = false, opens = false, running = false,
+  // Whether "Confirm it's you" stands, or is on its way (core/reauth.js).
+  asking = false } = {}) {
   const { clock, tv, storage } = world;
   const mine = new Set();
   const own = (n) => { mine.add(n); return n; };
@@ -190,13 +194,26 @@ async function open(world, { player = false, playOn = true, sdk = 'good', chrome
 
   page.arrive = arrive;
 
+  // The panel's element, and who is told as it is hidden or shown.
+  const you = { hidden: true };
+  const watching = [];
+  page.panel = async (open) => {
+    you.hidden = !open;
+    watching.forEach((fn) => fn([{ attributeName: 'hidden' }]));
+    await settle();
+  };
+  // What the fields of the shut panel, of its sheets (`in`, on the body) and of the page still hold.
+  page.fields = [];
+  page.asking = asking;
   const doc = {
+    querySelectorAll: (sel) => page.fields.filter((f) => sel.split(', ').some((s) => s.startsWith((f.in || '#you') + ' '))),
     body: { getAttribute: (n) => (n === 'data-cast-account' ? account : null) },
     hidden: false,
-    getElementById: (id) => (id === 'player' && player ? {} : null),
+    getElementById: (id) => (id === 'player' && player ? {} : id === 'you' && panel ? you : null),
     createElement: () => ({ remove() { this.removed = true; } }),
     head: { appendChild: (s) => {
       page.scripts.push(s.src);
+      page.held = page.fields.map((f) => f.value);
       page.policies.push(s.referrerPolicy);
       page.nodes.push(s);
       if (page.sdk === 'good') Promise.resolve().then(arrive);
@@ -231,10 +248,18 @@ async function open(world, { player = false, playOn = true, sdk = 'good', chrome
     } } },
   };
   if (chrome) ctx.chrome = {};
+  ctx.MM.reauth = { asking: () => page.asking };
   if (playOn) ctx.MM.playOn = { register: (way) => page.registered.push(way), changed: () => { page.changes += 1; } };
+  ctx.MutationObserver = class { constructor(fn) { this.fn = fn; } observe(node) { if (node === you) watching.push(this.fn); } };
   ctx.window = ctx;
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(JS, 'watch/cast-sender.js'), 'utf8'), ctx);
+  if (opens) you.hidden = false;
+  page.ran = async () => {
+    if (page.listeners.DOMContentLoaded) page.listeners.DOMContentLoaded();
+    await settle();
+  };
+  if (!running) await page.ran();
   page.ctx = ctx;
   page.doc = doc;
   page.way = page.registered[0];
@@ -2273,6 +2298,92 @@ const scenarios = {
     await w.clock.advance(1000);
     return { posts: places(page), record: RECORD in w.storage };
   },
+};
+
+/* A title plays on the TV, begun by a player's page that is left: the record of it stays. */
+async function leftPlaying() {
+  const w = world();
+  (await casting(w)).close();
+  return w;
+}
+const followed = (page) => !!page.sender.now();
+
+// A page whose address opens the panel, and a title on a TV.
+scenarios.panelLoaded = async () => {
+  const w = await leftPlaying();
+  const page = await open(w, { panel: true, opens: true, running: true });
+  const early = page.scripts.length;
+  await page.ran();
+  page.listeners.visibilitychange();
+  page.listeners.storage({ key: RECORD, newValue: w.storage[RECORD] });
+  await w.clock.advance(30000);
+  const open_ = { scripts: page.scripts.length, followed: followed(page), record: RECORD in w.storage };
+  await page.panel(false);
+  await w.clock.advance(1000);
+  return { early, open: open_, shut: { scripts: page.scripts, followed: followed(page) } };
+};
+
+// The page's scripts have not all run: the panel may be about to open.
+scenarios.panelNotYet = async () => {
+  const w = await leftPlaying();
+  const page = await open(w, { panel: true, running: true });
+  const before = page.scripts.length;
+  await page.ran();
+  await w.clock.advance(1000);
+  return { before, after: page.scripts.length, followed: followed(page) };
+};
+
+// Play on asked to look while the panel is open: nothing fails, and it looks once the panel is shut.
+scenarios.panelLooks = async () => {
+  const w = world();
+  const page = await open(w, { panel: true, opens: true });
+  page.way.look();
+  await w.clock.advance(60000);
+  const open_ = { scripts: page.scripts.length, trouble: page.way.trouble() };
+  await page.panel(false);
+  return { open: open_, shut: { scripts: page.scripts, there: page.way.available() } };
+};
+
+// The panel is shut with a password, a key shown as text, a code and a note left in it.
+scenarios.panelFields = async () => {
+  const page = await open(world(), { panel: true });
+  page.fields = [['password', 'hunter2 hunter2'], ['text', 'abc123'], ['text', '123456'], ['textarea', 'a key'], ['checkbox', 'on'], ['radio', 'viewer'],
+    ['password', 'a sheet key', '.gl-veil'], ['search', 'dune', '.watch-search']]
+    .map(([type, value, where]) => ({ type, value, in: where }));
+  const shut = page.fields.map((f) => f.value);
+  page.way.look();
+  await settle();
+  return { shut, held: page.held };
+};
+
+// Whether the page says Google's script has been on it: before it is asked for, and after it comes or not.
+scenarios.added = async () => {
+  const out = {};
+  for (const sdk of ['good', 'blocked', 'refuses']) {
+    const page = await open(world(), { panel: true, sdk });
+    const before = page.sender.touched();
+    page.way.look();
+    await settle();
+    out[sdk] = [before, page.sender.touched(), page.way.available()];
+  }
+  return out;
+};
+
+// A password is asked for: left standing by the panel that is shut, or on a page with none.
+scenarios.passwordAsked = async () => {
+  const out = {};
+  for (const [name, panel] of [['panelLeft', true], ['noPanel', false]]) {
+    const w = await leftPlaying();
+    const page = await open(w, { panel, opens: panel, asking: true });
+    if (panel) await page.panel(false);
+    page.listeners.visibilitychange();
+    await w.clock.advance(30000);
+    const stands = page.scripts.length;
+    page.asking = false;
+    await w.clock.advance(2000);
+    out[name] = { stands, gone: page.scripts.length, followed: followed(page) };
+  }
+  return out;
 };
 
 scenarios[process.argv[2]]().then((out) => process.stdout.write(JSON.stringify(out)), (err) => { console.error(err); process.exit(1); });

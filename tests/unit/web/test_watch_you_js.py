@@ -626,3 +626,37 @@ def test_the_browser_s_back_after_a_filter_tells_activity_to_list_again() -> Non
     out = _run("filterThenBack")
 
     assert out == {"told": ["shown activity history"], "filter": "", "title": "Activity"}
+
+
+def test_the_pane_opens_in_a_page_loaded_anew_where_google_s_cast_script_has_been() -> None:
+    out = _run("castPress")
+    for way, place, asked in (
+        ("press", "profile", "/pane/profile"),
+        ("link", "history&h=action%3Dplays", "/pane/activity?action=plays"),
+    ):
+        got = out[way]
+        # Nothing is drawn where the script is: the entry is made, and the page asked for at it.
+        assert (got["left"]["open"], got["left"]["fetched"]) == (False, []), way
+        assert got["left"]["reloads"] == [f"/?you={place}"], way
+        assert (got["there"]["open"], got["there"]["reloads"]) == (True, []), way
+        assert (got["there"]["fetched"][0], got["there"]["entries"]) == (asked, 2), way
+        # One Back shuts it, on the same page.
+        assert (got["back"]["at"], got["back"]["open"]) == ("/", False), way
+
+
+def test_the_pane_loaded_anew_over_a_title_still_leads_back_to_it() -> None:
+    out = _run("castFromATitle")
+    assert out == {"label": "Quarry", "at": "/movie/1", "open": False}
+
+
+def test_forward_to_the_pane_loads_the_page_anew_once_where_the_cast_script_has_been() -> None:
+    out = _run("castForward")
+    assert (out["left"]["open"], out["left"]["fetched"]) == (False, [])
+    assert out["left"]["reloads"] == ["/?you=profile"]
+    there = out["there"]
+    assert (there["open"], there["reloads"], there["entries"]) == (True, [], 2)
+
+
+def test_the_pane_opens_in_place_while_google_s_cast_script_is_not_on_the_page() -> None:
+    out = _run("castNotAdded")
+    assert (out["open"], out["reloads"], out["fetched"][0]) == (True, [], "/pane/profile")

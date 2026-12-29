@@ -149,6 +149,18 @@ const scenarios = {
     await accepted.submit('pw');
     return { whileOpen: [open1, open2], afterCancel, afterPassword: key('keydown', { key: 'Escape' }) };
   },
+  // whether a password is being asked for, before the dialog stands, while it does and once shut
+  async asking() {
+    const seen = [ctx.MM.reauth.asking()];
+    ctx.MM.reauth.openModal({});
+    seen.push(ctx.MM.reauth.asking());
+    await flush();
+    const input = top().querySelector('.inp');
+    input.value = 'pw';
+    seen.push(ctx.MM.reauth.asking());
+    top().querySelector('.btn--ghost').emit('click');
+    return { seen, shut: [ctx.MM.reauth.asking(), input.value] };
+  },
   // the width of the page's scrollbar is held while the dialog is open
   async bar() {
     const root = doc.documentElement;

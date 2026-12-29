@@ -256,3 +256,8 @@ def test_cancel_lets_the_focus_go_for_the_asker_to_take_back() -> None:
     # left on Cancel, it would fall to nothing as the dialog goes, and the save bar keeps
     # only a focus it can see was lost
     assert _run("cancelLetGo") == {"onBody": True}
+
+
+def test_a_password_is_said_to_be_asked_for_from_the_refusal_until_the_field_is_empty() -> None:
+    # [before, on its way, standing], then [once shut, what the field holds]
+    assert _run("asking") == {"seen": [False, True, True], "shut": [False, ""]}
