@@ -87,8 +87,8 @@ def test_profile_loading_asks_for_the_persons_tvs_once(browser: Any, watch_state
             "request",
             lambda r: asked.append(r.url) if r.url.endswith("/api/tvs") else None,
         )
-        # The list of everyone's is asked beside the person's own, by Profile alone.
-        with page.expect_response("**/api/tvs/all"):
+        # The TV bar asks for the person's own as the page loads, and Profile takes that answer.
+        with page.expect_response("**/api/tvs"):
             page.goto(f"{watch_state.url}/account")
         capture.settle(page)
         assert len(asked) == 1, asked

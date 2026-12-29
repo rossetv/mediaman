@@ -263,9 +263,11 @@
 
   /* ---- waiting ---- */
 
-  // A busy button takes no second press, by pointer or by keyboard.
+  // A busy button of the panel or its dialogs takes no second press, by pointer or by keyboard. A
+  // busy box, as a list still loading, keeps its own buttons, and the pages under the panel theirs.
+  var BUSY = '#you button[aria-busy="true"], #you li[aria-busy="true"], .gl-veil button[aria-busy="true"]';
   D.addEventListener('click', function (e) {
-    if (!e.target.closest || !e.target.closest('[aria-busy="true"]')) return;
+    if (!e.target.closest || !e.target.closest(BUSY)) return;
     e.preventDefault();
     e.stopPropagation();
   }, true);

@@ -63,6 +63,8 @@ def test_view_in_settings_opens_the_ai_page_where_the_limit_is_said(browser, wat
     # Off Watch, the profile menu's Settings has the dot.
     assert "near its limit" in page.get_attribute(".profile-btn", "aria-label")
     assert page.locator(".profile-item[href='/settings'] .ai-dot").count() == 1
+    # The key answers: the page tests it as it opens, and the stand-in reaches no provider.
+    page.route("**/api/settings/test/openai*", lambda route: route.fulfill(json={"ok": True}))
 
     with page.expect_response(DISMISS):
         page.click(f"{TOAST} .ui-toast__action")

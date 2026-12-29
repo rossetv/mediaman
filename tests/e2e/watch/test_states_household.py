@@ -110,7 +110,8 @@ def test_household_disk_cannot_read_the_films_disk_until_looked_at_again(
 
     watch_app.step()
 
-    assert _disks(watch_app) == {"Films": "ok", "TV & Anime": "ok"}
+    # Read again, it is back to what holds the household's download: today's limit.
+    assert _disks(watch_app) == {"Films": "limit", "TV & Anime": "ok"}
 
 
 def test_household_plex_does_not_answer_until_it_does(watch_app: WatchApp) -> None:

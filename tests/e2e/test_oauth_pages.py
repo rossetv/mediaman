@@ -360,7 +360,13 @@ def _open_profile(page: Any, app: WatchApp) -> None:
 
 
 def _revoke_buttons(page: Any) -> Any:
-    return page.locator("#account-apps-list .btn--danger")
+    rows = page.locator("#account-apps-list")
+    return rows.get_by_role("button", name=re.compile("^Revoke: "))
+
+
+def _say_yes_to_revoking(page: Any, name: str) -> None:
+    question = page.get_by_role("dialog", name=f"Revoke {name}?")
+    question.get_by_role("button", name="Revoke", exact=True).press("Enter")
 
 
 def _connected_rows(page: Any) -> Any:
@@ -400,6 +406,10 @@ def test_two_connected_apps_are_listed_and_each_is_revoked_with_only_the_connect
     else:
         pytest.fail("Tab never reached the Revoke button of Claude on iPhone")
     page.keyboard.press("Enter")
+    # Asked first: nothing is cut off until the answer.
+    expect(page.get_by_role("dialog", name="Revoke Claude on iPhone?")).to_be_visible()
+    assert len(_connections_of(app, "amy")) == 2
+    _say_yes_to_revoking(page, "Claude on iPhone")
     expect(rows).to_have_count(1)
     assert _connections_of(app, "amy") == ["Claude on the web"]
     assert _connections_of(app, "bob") == ["Claude on bob's laptop"]
@@ -407,6 +417,7 @@ def test_two_connected_apps_are_listed_and_each_is_revoked_with_only_the_connect
     # The row has only just come up there: a person's next press is later.
     page.wait_for_timeout(450)
     _revoke_buttons(page).first.click()
+    _say_yes_to_revoking(page, "Claude on the web")
     expect(rows).to_have_count(0)
     assert page.locator("#account-row-claude").is_visible()
     assert _connections_of(app, "amy") == []
