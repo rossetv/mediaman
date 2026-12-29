@@ -20,6 +20,9 @@
 #you #cn .st-said:empty { display: none; }
 #you #cn .st-refused { box-shadow: inset 0 0 0 2px var(--danger); }
 #you #cn-address .gl-typed > .inp, #you #cn-plex-url .gl-typed > .inp { width: 330px; max-width: 100%; }
+@media (max-width: 699.98px) {
+  #you #cn-address { margin-top: 10px; }
+}
 
 #you #su [data-extras] .yo-row__label { flex: 1; min-width: 0; }
 #you #su [data-extras] .yo-row__value { flex: none; max-width: none; overflow: visible; white-space: nowrap; }
