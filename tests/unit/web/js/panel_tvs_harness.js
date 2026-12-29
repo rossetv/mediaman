@@ -364,7 +364,12 @@ const scenarios = {
   },
   async address() {
     const w = await page({ path: 'tvs/pair' });
-    return { went: w.went, sheet: w.sheet() && w.sheet().getAttribute('aria-label') };
+    const sheet = () => w.sheet() && w.sheet().getAttribute('aria-label');
+    // The step to the page itself is under way: a dialog opened now would be closed by it.
+    const out = { went: w.went, before: sheet() };
+    await w.shown();
+    out.after = sheet();
+    return out;
   },
 };
 

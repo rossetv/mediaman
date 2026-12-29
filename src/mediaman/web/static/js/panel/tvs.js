@@ -301,19 +301,26 @@
 
   /* ── The page ── */
 
+  var opening = false; // pairing was asked for by its address, and waits for this page
+
+  document.addEventListener('mm:you-hidden', function (e) {
+    if (e.detail && e.detail.group === 'tvs') opening = false;
+  });
+
   document.addEventListener('mm:you-shown', function (e) {
     var d = e.detail || {};
     if (d.group !== 'tvs') return;
-    // The address of pairing is this page with the dialog open.
+    // The address of pairing is this page with the dialog open. The step there may be one Back
+    // in the history, which would close a dialog opened before it has been taken.
     if (d.path === 'tvs/pair') {
-      setTimeout(function () {
-        MM.you.go('tvs', { replace: true });
-        pair();
-      }, 0);
+      opening = true;
+      setTimeout(function () { MM.you.go('tvs', { replace: true }); }, 0);
       return;
     }
     load();
     if (cast) readCast();
+    if (opening) setTimeout(pair, 0);
+    opening = false;
   });
 
   MM.panel.tvs = { load: load };

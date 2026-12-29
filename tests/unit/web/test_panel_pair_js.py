@@ -91,4 +91,4 @@ def test_a_number_not_typed_in_time_goes_back_to_the_code() -> None:
 
 
 def test_the_address_of_pairing_opens_the_page_with_the_dialog() -> None:
-    assert _run("address") == {"went": [["tvs", True]], "sheet": "Pair a TV"}
+    assert _run("address") == {"went": [["tvs", True]], "before": None, "after": "Pair a TV"}
