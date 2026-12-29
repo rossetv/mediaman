@@ -103,10 +103,22 @@ def test_a_person_s_page_names_what_they_did_and_leads_to_it() -> None:
     assert "Viewer, bob@example.com" in out["words"]
     assert "Here since March" in out["words"]
     assert "Monsoon Hotel" in out["words"] and "Night Ferry" in out["words"]
-    assert "On 3 devices" in out["words"]
     assert out["links"] == ["/?you=history&h=user%3Dbob", "/title/night-ferry"]
     assert out["images"] == ["/api/avatars/2?v=abc&s=400"]
     assert out["marked"] == []
+
+
+@pytest.mark.parametrize(
+    ("devices", "tvs", "said"),
+    [
+        (6, ["Living room"], "6 devices\xa0\u00b7\xa01 TV"),
+        (0, ["Living room", "Kitchen"], "2 TVs"),
+        (1, [], "1 device"),
+    ],
+)
+def test_a_person_s_devices_and_tvs_are_counted_apart(devices, tvs, said) -> None:
+    out = _run("person", person={"devices": devices, "tvs": tvs, "claudes": 0})
+    assert f"Signed in{said}Sign out" in out["words"]
 
 
 def test_a_person_s_name_that_holds_markup_is_text_on_their_page() -> None:

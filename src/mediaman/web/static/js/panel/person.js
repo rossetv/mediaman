@@ -370,12 +370,15 @@
 
   function signIn(who) {
     var page = who.page;
-    var devices = page.devices + page.tvs.length;
-    var where = devices ? 'On ' + devices + (devices > 1 ? ' devices' : ' device') : page.claudes ? 'Only a connected Claude' : 'Nowhere now';
+    var on = [[page.devices, 'device'], [page.tvs.length, 'TV']]
+      .filter(function (of) { return of[0]; })
+      .map(function (of) { return of[0] + ' ' + of[1] + (of[0] > 1 ? 's' : ''); })
+      .join('\u00a0\u00b7\u00a0');
+    var where = on || (page.claudes ? 'Only a connected Claude' : 'Nowhere now');
     var rows = [
       page.email && row('Email address', page.email, button('Change', 'email', function () { email(who); })),
       row('Password', '', button('Reset', 'reset', function () { reset(who); })),
-      row('Signed in', where, devices || page.claudes ? button('Sign out', 'out', function () { signOut(who); }) : null),
+      row('Signed in', where, on || page.claudes ? button('Sign out', 'out', function () { signOut(who); }) : null),
       who.linked && row('Plex account', 'Linked', button('Unlink', 'plex', function () { unlink(who); })),
     ];
     var out = button('Remove ' + page.username, 'remove', function () { remove(who); });
