@@ -329,6 +329,8 @@
         [out ? 'It is out on ' + window.MM.dom.day(out) + '. mediaman gets it then.' : when ? 'mediaman looks again ' + when + ', by itself.' : ''], 'Look again now');
     }
     var words = summary(copies);
+    // Unless none fits, which the sum says, or a copy is already on its way.
+    pane.best.hidden = !copies.some(function (c) { return c.fits; }) || !!(answer.coming || []).length;
     pane.results = el('div', 'cp-results');
     pane.body.appendChild(el('div', 'cp-top', [
       el('p', 'cp-sum', words),
@@ -385,6 +387,7 @@
   }
 
   function waiting(pane, since) {
+    pane.best.hidden = true;
     pane.body.textContent = '';
     var line = el('p', 'cp-sum', 'Looking for copies…');
     pane.body.appendChild(line);
@@ -497,6 +500,7 @@
       : seasons.filter(function (n) { return lacking(shown, n).length; }).concat(seasons)[0];
     var title = el('h3', 'cp-title', shown.title, { tabindex: '-1' });
     var part = el('p');
+    var best = el('p', 'cp-best', 'mediaman takes the best that fits your rules.');
     function head(n) {
       var numbers = lacking(shown, n);
       var episode = several ? (numbers.length === 1 ? numbers[0] : null) : shown.episode;
@@ -516,6 +520,7 @@
       sent: {},
       asking: new window.AbortController(),
       title: title,
+      best: best,
       status: el('p', 'sr-only', null, { role: 'status' }),
       body: el('div')
     };
@@ -523,7 +528,7 @@
     host.box.appendChild(el('div', 'cp-pane', [
       el('header', 'cp-head cp-lead', [
         D.poster ? D.poster(shown.title, shown.kind, shown.poster_url, 'cp-art') : null,
-        el('div', 'gl-lead', [title, part, several ? seasonButtons(pane, seasons, head) : null])
+        el('div', 'gl-lead', [title, part, best, several ? seasonButtons(pane, seasons, head) : null])
       ]),
       pane.status,
       pane.body

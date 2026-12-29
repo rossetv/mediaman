@@ -29,6 +29,8 @@ def test_a_search_is_sent_once_and_leaving_drops_it() -> None:
 
 def test_the_list_is_summed_up_and_can_be_filtered_by_what_is_in_the_way() -> None:
     told = _run("list")
+    assert told["best"] == ["mediaman takes the best that fits your rules."]
+    assert told["bestElsewhere"] == [[], []]
     assert told["sum"] == [
         "9 copies, 2 fit your rules. For most of the others: larger than the maximum size."
     ]

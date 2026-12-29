@@ -87,7 +87,14 @@ const scenarios = {
     ], { left_out: 3, unheard: [{ name: 'Beacon', why: 'no_answer' }] });
     await p.open();
     const ids = () => p.all('.cp').map((li) => li.getAttribute('data-id'));
-    const out = { sum: p.words('.cp-sum'), notes: p.words('.cp-note'), pills: p.words('.fpill'), all: ids(),
+    const best = (at) => at.all('.cp-best').filter((n) => !n.hidden).map((n) => n.textContent);
+    const busy = page();
+    busy.server.get = () => found([copy(1)], { coming: [{ ref: 'movie-1' }] });
+    await busy.open();
+    const none = page();
+    none.server.get = () => found([not(1, [BIG])]);
+    await none.open();
+    const out = { best: best(p), bestElsewhere: [best(busy), best(none)], sum: p.words('.cp-sum'), notes: p.words('.cp-note'), pills: p.words('.fpill'), all: ids(),
       full: p.words('.cp__full')[2], elements: p.all('img').length,
       onWay: { get: !!p.all('.cp')[1].querySelector('.cp__get'), words: p.all('.cp')[1].querySelector('.cp__now').textContent } };
     await p.press(p.byWords('.fpill', 'Wrong language'));
@@ -193,7 +200,7 @@ const scenarios = {
       eps: [{ season: 0, n: 1, state: 'there' }, { season: 1, n: 3, state: 'missing' }, { season: 2, n: 1, state: 'missing' }, { season: 2, n: 2, state: 'missing' }] });
     const shows = () => ({
       on: p.all('.cp-seasons .fpill').filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.textContent),
-      copy: p.all('.cp').map((li) => li.getAttribute('data-id')), head: p.words('.cp-head p').filter(Boolean),
+      copy: p.all('.cp').map((li) => li.getAttribute('data-id')), head: p.all('.cp-head p').filter((n) => n.className !== 'cp-best').map((n) => n.textContent).filter(Boolean),
     });
     const out = { buttons: p.words('.cp-seasons .fpill'), first: shows() };
     await p.press(p.byWords('.cp-seasons .fpill', 'Season 2'));
