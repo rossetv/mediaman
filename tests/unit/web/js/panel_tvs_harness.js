@@ -79,6 +79,8 @@ async function page({ admin = true, me = 'amy', tvs = [LIVING, BEDROOM], routes 
     if (answer) return Promise.resolve(clone(answer));
     if (method === 'GET' && url.startsWith('/api/tvs')) return Promise.resolve({ tvs: clone(w.server.tvs) });
     if (method === 'GET' && url === '/api/settings') return Promise.resolve(clone(w.server.settings));
+    // Kept as the server keeps a name: its runs of blanks one.
+    if (method === 'PATCH') w.server.tvs.find((t) => url === '/api/tvs/' + t.id).name = body.name.trim().split(/\s+/).join(' ');
     if (method === 'PUT') { Object.assign(w.server.settings, body); return Promise.resolve({ ok: true }); }
     return Promise.resolve({ ok: true });
   }
@@ -232,6 +234,18 @@ const scenarios = {
     out.undone = w.cards()[1].name;
     out.patched = w.sent('PATCH');
     return out;
+  },
+  // Renamed twice, or once with doubled blanks, and the first Undo pressed.
+  async olderRename({ names }) {
+    const w = await page();
+    for (const name of names) {
+      await w.menu(1);
+      await w.pick('Rename');
+      w.sheet().querySelector('input').value = name;
+      await w.submit();
+    }
+    await w.press(w.all('.ui-toast__action').filter((b) => b.textContent === 'Undo')[0]);
+    return { name: w.cards()[1].name, patched: w.sent('PATCH').length, toasts: w.toasts() };
   },
   async renameRefused() {
     const w = await page({ routes: (m) => (m === 'PATCH' ? fail(422, 'x', { detail: [{ msg: 'no' }] }) : null) });

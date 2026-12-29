@@ -488,14 +488,22 @@ scenarios.overridden = async () => {
   return { rules: w.saved()[0].profiles[0], given: posts(w, MANAGE) };
 };
 
-scenarios.takenBack = async () => {
+// Given back to its library and then, or not, given a quality of its own again before the Undo.
+scenarios.takenBack = async ({ since }) => {
   const own = [{ ...HOTEL, profile_id: 8, overrides: { dolby_vision_allowed: true } }];
-  const w = page({ own, profiles: [rules(7), rules(8, { titles: ['Monsoon Hotel'], for_titles: true })] });
+  const w = page({
+    own, profiles: [rules(7), rules(8, { titles: ['Monsoon Hotel'], for_titles: true })],
+    answers: (method, url, body, { server }) => {
+      if (method === 'POST' && url === MANAGE) server.own = body.profile_id ? own : [];
+      return null;
+    },
+  });
   await hotelMenu(w, 'library');
   const taken = posts(w, MANAGE);
+  if (since) w.server_files.own = [{ ...HOTEL, profile_id: 7, overrides: null }];
   w.toasts.find((t) => t.undo).undo();
   await w.advance(1000);
-  return { taken, undone: posts(w, MANAGE).slice(taken.length) };
+  return { taken, undone: posts(w, MANAGE).slice(taken.length), said: w.toasts[w.toasts.length - 1].text };
 };
 
 scenarios.notGiven = async () => {

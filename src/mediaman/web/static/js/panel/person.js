@@ -138,6 +138,7 @@
     who.page[key] = value;
     if (changed) changed();
     drawn = 'changed'; // no longer what was last read, so the next read draws again
+    function holds() { return stored().then(function (v) { return v === value; }); }
     MM.save.through({
       send: function () { return send(value); },
       back: function () { return send(!value); },
@@ -147,7 +148,13 @@
         if (!box().contains(control.el)) load(who.id);
       },
       said: said,
-      ask: function () { return stored().then(function (v) { return v === value; }); },
+      ask: holds,
+      still: function () {
+        return holds().then(function (yes) {
+          if (!yes) load(who.id);
+          return yes;
+        });
+      },
     });
   }
 

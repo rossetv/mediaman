@@ -194,6 +194,27 @@ def test_an_older_undo_leaves_a_later_order_alone() -> None:
     assert "changed since" in out["said"]
 
 
+SINCE = "Nothing to undo: it has been changed since."
+
+
+@pytest.mark.parametrize(
+    ("of", "later", "sent", "said"),
+    [
+        ("list", "saved", [], SINCE),
+        ("list", "elsewhere", [], SINCE),
+        ("list", "failed", [{"priority_user": 50}], "Undone."),
+        ("list", "other", [{"priority_user": 50}], "Undone."),
+        ("list", "undone", [{"priority_user": 100}, {"priority_user": 50}], "Undone."),
+        ("category", "saved", [], SINCE),
+        ("category", "failed", [{"category_tv": ""}], "Undone."),
+    ],
+)
+def test_an_undo_sends_only_while_what_it_saved_still_stands(
+    of: str, later: str, sent: list[dict[str, object]], said: str
+) -> None:
+    assert _run("olderUndo", of=of, later=later) == {"writes": sent, "said": said}
+
+
 def test_a_refused_order_is_put_back() -> None:
     out = _run("order", how="first", refuse=True)
     assert out["titles"] == ["All take turns"]

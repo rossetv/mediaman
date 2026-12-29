@@ -161,6 +161,14 @@ def test_undo_shows_on_a_page_drawn_again_since_the_switch(key) -> None:
     assert (out["after"], out["end"]) == ("false", "true")
 
 
+@pytest.mark.parametrize("key", ["asks", "weekly"])
+def test_the_undo_of_a_switch_since_switched_back_sends_nothing(key: str) -> None:
+    out = _run("toggle", key=key, undo=True, twice=True)
+    assert len(out["writes"]) == 2
+    assert (out["after"], out["end"]) == ("true", "true")
+    assert out["said"][-1] == "Nothing to undo: it has been changed since."
+
+
 def test_a_second_switch_right_after_undo_shows_what_was_saved() -> None:
     assert _run("switchAfterUndo") == "false"
 

@@ -141,6 +141,17 @@ def test_a_tv_is_renamed_at_once_and_undo_puts_the_old_name_back() -> None:
     ]
 
 
+def test_the_undo_of_a_name_since_replaced_sends_nothing() -> None:
+    out = _run("olderRename", names=["Guest room", "Den"])
+    assert (out["name"], out["patched"]) == ("Den", 2)
+    assert "Nothing to undo: it has been changed since." in out["toasts"]
+
+
+def test_a_name_typed_with_doubled_blanks_can_still_be_undone() -> None:
+    out = _run("olderRename", names=["Guest   room"])
+    assert (out["name"], out["patched"]) == ("Bedroom", 2)
+
+
 def test_a_refused_name_stays_typed_and_says_why() -> None:
     out = _run("renameRefused")
     assert (out["open"], out["typed"], out["name"]) == (True, "***", "Bedroom")

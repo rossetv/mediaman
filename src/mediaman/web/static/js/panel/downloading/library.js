@@ -82,7 +82,7 @@
         };
       }
       D.save({
-        send: put(typed), back: put(was), control: control, was: was,
+        send: put(typed), back: put(was), control: control, was: was, still: true,
         ask: function (data) { return ((data.nzbget || {})[key] || '') === typed; }
       });
     });

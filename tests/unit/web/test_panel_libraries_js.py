@@ -454,6 +454,13 @@ def test_a_title_goes_back_to_what_its_library_gets_and_undo_gives_it_its_own_ag
     assert got["undone"] == [{"profile_id": 8, "overrides": {"dolby_vision_allowed": True}}]
 
 
+def test_a_title_given_back_is_not_taken_again_over_a_later_quality() -> None:
+    got = _page("takenBack", since=True)
+
+    assert got["undone"] == []
+    assert got["said"] == "Nothing to undo: it has been changed since."
+
+
 def test_new_rules_a_title_did_not_get_are_deleted_and_the_reason_said() -> None:
     got = _page("notGiven")
 

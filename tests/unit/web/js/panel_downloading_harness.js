@@ -76,9 +76,14 @@ async function page(place, { data = body(), answer = () => null, mappings = [] }
       if (url === '/api/engine/indexers/order') {
         sent.levels.forEach((ids, n) => ids.forEach((id) => { server.indexers.find((i) => i.id === id).priority = n + 1; }));
       }
+      const record = /^\/api\/engine\/(indexers|clients)\/(\d+)$/.exec(url);
+      if (method === 'PUT' && record) {
+        Object.assign(record[1] === 'clients' ? server.nzbget : server.indexers.find((i) => i.id === Number(record[2])), sent);
+      }
       return { ok: true };
     },
   });
+  w.held = server;
   const { ctx, doc } = w;
   ctx.MM.api.delete = (url) => ctx.MM.api.put(url, 'DELETE');
   w.says = [];
@@ -308,6 +313,44 @@ run({
     w.says[w.says.length - 1].undo();
     await w.advance();
     return w.writes().slice(sent).map((r) => r[2]);
+  },
+
+  // The Undo of a change, pressed after a later one of the same value, or one of another.
+  async olderUndo({ of, later }) {
+    let refuse = false;
+    const w = await page(of === 'category' ? 'downloads/library-tv' : 'downloads/nzbget', {
+      answer: (method, url) => (method === 'PUT' && refuse ? { fail: 422, error: 'invalid', message: 'No.' } : null),
+    });
+    const change = async (first) => {
+      if (of === 'category') {
+        await w.type(field(w, 'cat'), first ? 'one' : 'two');
+        await w.press(saveOf(w, 'cat'));
+      } else {
+        const list = w.q('select[data-f="priority_' + (later === 'other' && !first ? 'auto' : 'user') + '"]') ||
+          w.all('select')[later === 'other' && !first ? 1 : 0];
+        list.value = first ? '100' : '-100';
+        w.fire(list, 'change');
+        await w.advance();
+      }
+      return w.says[w.says.length - 1];
+    };
+    const older = await change(true);
+    let newer = null;
+    if (later === 'elsewhere') {
+      w.held.nzbget[of === 'category' ? 'category_tv' : 'priority_user'] = of === 'category' ? 'three' : 0;
+    } else {
+      refuse = later === 'failed';
+      newer = await change(false);
+      refuse = false;
+    }
+    const sent = w.writes().length;
+    if (later === 'undone') {
+      newer.undo();
+      await w.advance();
+    }
+    older.undo();
+    await w.advance();
+    return { writes: w.writes().slice(sent).map((r) => r[2]), said: w.says[w.says.length - 1].text };
   },
 
   async olderOrder() {

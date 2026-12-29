@@ -9,7 +9,8 @@
  * .you-view of its place, `downloads/<name>[-<arg>]`. A view draws into v.root from D.data (the
  * body of GET /api/engine/downloading). redraw keeps what somebody has typed (D.typed(v.root)).
  *
- *   D.save({send, back, said, control, was, now, ask})  one change, through MM.save.through
+ *   D.save({send, back, said, control, was, now, ask, still})  one change, through MM.save.through;
+ *       *still* has an Undo send only while ask() finds the value saved
  *   D.work(button, words, request)         a press that changes something, its button waiting
  *   D.lead(v, answer)                      what leads a view: title, words, fix, buttons
  *
@@ -244,6 +245,12 @@
     function then(request) {
       return function () { return request().then(function (got) { return load().then(function () { return got; }); }); };
     }
+    var ask = how.ask && function () {
+      return MM.api.get(API).then(function (data) {
+        paint(data);
+        return how.ask(data);
+      });
+    };
     return MM.save.through({
       send: then(how.send),
       back: how.back && then(how.back),
@@ -254,12 +261,8 @@
         if (how.revert) how.revert();
         render();
       },
-      ask: how.ask && function () {
-        return MM.api.get(API).then(function (data) {
-          paint(data);
-          return how.ask(data);
-        });
-      }
+      ask: ask,
+      still: how.still && ask
     });
   }
 
@@ -383,7 +386,7 @@
       return function () { return MM.api.put(url, body); };
     }
     return save({
-      send: put(value), back: put(was), control: control, was: was, said: said,
+      send: put(value), back: put(was), control: control, was: was, said: said, still: true,
       ask: read && function (data) { return JSON.stringify(read(data)) === JSON.stringify(value); }
     });
   }

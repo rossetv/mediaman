@@ -12,12 +12,14 @@
  *       already shows for exactly these values: a yes to those titles and no others. Where a
  *       secret's save got no answer and the server cannot tell whether it has the new one,
  *       {maybe: true} says to offer Test.
- *   MM.save.through({send, back, revert, said, evicts, ask})
+ *   MM.save.through({send, back, revert, said, evicts, ask, still})
  *       The same for a save by another route. send() and back() make the request and its Undo,
  *       revert() shows the earlier value again, and *evicts* is {from, to} in settings' terms
  *       where the save may let more be evicted. back() resolves MM.save.CHANGED to leave a later
  *       change alone. After a lost answer ask() says whether the new
- *       value is stored; without it the result is {unsure: true} and the page reads again.
+ *       value is stored; without it the result is {unsure: true} and the page reads again. still()
+ *       says, before an Undo, whether the server holds what was saved; where it does not, nothing
+ *       is sent, so it shows what is held where the page does not.
  *
  * `mm:saved` on document, detail {keys}, says what was stored.
  *
@@ -595,7 +597,17 @@
       return !evicts ? Promise.resolve(true)
         : gate(undoing ? evicts.from : evicts.to, undoing ? evicts.to : evicts.from, undoing, yes, pass);
     }
-    return pass().then(function (may) {
+    // An Undo of a value changed since, here or elsewhere, would put an old one over the new.
+    var stands = undoing && how.still ? how.still() : Promise.resolve(true);
+    return stands.then(function (holds) {
+      if (holds) return pass().then(attempt);
+      say(SINCE);
+      return { saved: false };
+    }).catch(function (err) {
+      return no(why(err));
+    });
+
+    function attempt(may) {
       if (!may) return no();
       return sendPassed(undoing ? how.back : how.send, pass, 'save this').then(done, function (err) {
         if (cancelled(err)) return no();
@@ -614,9 +626,7 @@
           return no(why(refusal));
         });
       });
-    }).catch(function (err) {
-      return no(why(err));
-    });
+    }
   }
 
   /* ── The page ── */
