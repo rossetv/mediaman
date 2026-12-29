@@ -103,8 +103,9 @@ class Preview:
 
     ``sooner`` tells which of ``ids`` go because of what is proposed: all of them, unless every
     title was asked for, where these are named first. ``stopped`` names the disks of some of
-    ``ids`` that eviction has stopped on: nothing goes from those until they are checked again,
-    so none of theirs is counted in ``today``.
+    ``ids`` that eviction has stopped on: it goes on once their space comes back or they are
+    checked again, and theirs may then go at once. When is not known, so none of theirs is counted
+    in ``today``.
     """
 
     known: bool = True

@@ -655,10 +655,15 @@
     if (!a.count) return 'Nothing would go.';
     var names = a.titles.slice(0, a.count > 2 ? 2 : a.count).map(function (t) { return t.title; });
     if (a.count > names.length) names.push((a.count - names.length) + ' more');
-    var stopped = a.stopped.length ? 'Eviction has stopped on the ' + joined(a.stopped) + (a.stopped.length > 1 ? ' disks. ' : ' disk. ') : '';
+    var several = a.stopped.length > 1;
+    var stopped = a.stopped.length ? 'Eviction has stopped on the ' + joined(a.stopped) + (several ? ' disks' : ' disk') +
+      ' and goes on once ' + (several ? 'their' : 'its') + ' space comes back. ' +
+      (several ? 'Their' : 'Its') + ' titles may then go at once. ' : '';
     var words = stopped + joined(names) + (evicts(a) ? ' would go, ' : ' would still go, ') + (a.about ? 'about ' : '') + size(a.bytes) + '.';
     var today = a.today.count;
     if (today === a.count) return words;
+    // A stopped disk's titles are not in the count, and may go today all the same.
+    if (stopped) return today ? words + ' At least ' + today + ' of them today.' : words;
     return words + (today ? ' ' + today + ' of them today.' : ' None of them today.');
   }
 

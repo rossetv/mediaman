@@ -159,14 +159,20 @@ def test_where_the_amount_makes_nothing_go_they_would_still_go_and_save_evicts_n
     assert got["save"] == "Save"
 
 
-def test_a_disk_eviction_has_stopped_on_is_said_beside_what_goes_today() -> None:
-    answer = _would(today={"count": 1, "bytes": G}, stopped=["Films"])
+@pytest.mark.parametrize(
+    ("today", "tail"), [(1, " At least 1 of them today."), (0, "")], ids=["another disk", "none"]
+)
+def test_a_stopped_disk_is_said_to_go_on_and_never_that_none_goes_today(
+    today: int, tail: str
+) -> None:
+    answer = _would(today={"count": today, "bytes": today * G}, stopped=["Films"])
 
     got = _run("typing", would={"any": answer})
 
     assert got["would"] == (
-        "Eviction has stopped on the Films disk. "
-        "Monsoon Hotel, Neon Pastoral and 2 more would go, 96 GB. 1 of them today."
+        "Eviction has stopped on the Films disk and goes on once its space comes back."
+        " Its titles may then go at once."
+        " Monsoon Hotel, Neon Pastoral and 2 more would go, 96 GB." + tail
     )
 
 

@@ -232,13 +232,20 @@
     var about = answer.about ? 'about ' : '';
     var count = about + answer.count + (answer.count === 1 ? ' title' : ' titles');
     var stopped = answer.stopped || [];
+    var several = stopped.length > 1;
+    var goes = today === 1 ? ' goes' : ' go';
+    // A stopped disk's titles are not in today's count, and may go today all the same.
+    var when = stopped.length
+      ? 'Eviction has stopped on the ' + stopped.join(' and ') + (several ? ' disks' : ' disk') +
+        ' and goes on once ' + (several ? 'their' : 'its') + ' space comes back. ' +
+        (several ? 'Their' : 'Its') + ' titles may then go at once.' +
+        (today ? ' At least ' + today + ' of them' + goes + ' today.' : '')
+      : today === answer.count ? (today === 1 ? 'It goes' : 'All of them go') + ' today.'
+        : (today ? today + ' of them' + goes : 'None of them goes') + ' today.';
     return {
       title: verb + ' and evict ' + count + '?',
       text: (names.length ? names.join(', ') + ' and ' : '') + last +
-        ' would go, ' + about + size(answer.bytes) + '. ' +
-        (stopped.length ? 'Eviction has stopped on the ' + stopped.join(' and ') + (stopped.length > 1 ? ' disks. ' : ' disk. ') : '') +
-        (today === answer.count ? (today === 1 ? 'It goes' : 'All of them go') + ' today.'
-          : (today ? today + ' of them ' + (today === 1 ? 'goes' : 'go') : 'None of them goes') + ' today.'),
+        ' would go, ' + about + size(answer.bytes) + '. ' + when,
       ok: verb + ' and evict',
     };
   }
