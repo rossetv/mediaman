@@ -100,6 +100,7 @@ def _would(count: int = 4, **over: Any) -> dict[str, Any]:
         "known": True,
         "about": False,
         "count": count,
+        "ids": [str(i) for i in range(count)],
         "bytes": 96 * G,
         "today": {"count": count, "bytes": 96 * G},
         "titles": [{"title": t, "bytes": G} for t in ("Monsoon Hotel", "Neon Pastoral", "Opal")][
@@ -131,7 +132,10 @@ def _run(scenario: str, **given: Any) -> Any:
         "stored": values,
         "stats": [_stats()],
         "would": {"any": _would()},
-        "line": {"disks": [{"key": "films", "titles": 9, "items": [_title()]}]},
+        "line": {
+            "disks": [{"key": "films", "titles": 9, "items": [_title()]}],
+            "summary": {"titles": 9},
+        },
     }
     return run_harness(HARNESS, scenario, json.dumps({**base, **given}))
 
@@ -173,14 +177,40 @@ def test_save_after_the_answer_goes_without_a_second_question() -> None:
     assert got["said"] == ["Keeps 40 GB free on each disk"]
 
 
-@pytest.mark.parametrize("way", ["switch", "library", "back"])
+@pytest.mark.parametrize("way", ["switch", "library", "answers again", "keep", "undo", "allow"])
 def test_the_button_says_what_would_go_anew_once_the_answer_may_be_old(way: str) -> None:
-    got = _run("old", way=way, would={"any": _would(3)}, then=_would(40, titles=_would()["titles"]))
+    got = _run(
+        "old",
+        way=way,
+        would={"any": _would(3)},
+        then=_would(40, titles=_would()["titles"]),
+        stats=[_stats(notices=[_limit()])],
+        routes={"POST /api/media/7/keep": {"ok": True, "keep": {"action": "protected"}}},
+    )
 
     assert got["first"] == "Save and evict 3"
     assert got["between"] == ["Save", ""]
     assert got["label"] == "Save and evict 40"
     assert got["asked"] == [] and got["saved"]
+
+
+def test_the_button_says_what_would_go_anew_once_the_disks_read_otherwise() -> None:
+    # As when a title was kept or deleted from a list, or by somebody else.
+    got = _run(
+        "old",
+        way="read",
+        would={"any": _would(3)},
+        then=_would(2),
+        stats=[_stats(), _stats(lines=2)],
+    )
+
+    assert got["first"] == "Save and evict 3" and got["label"] == "Save and evict 2"
+
+
+def test_an_amount_left_without_save_is_gone_when_the_page_is_opened_again() -> None:
+    got = _run("left")
+
+    assert (got["field"], got["save"], got["would"], got["puts"]) == ("20", None, "", [])
 
 
 def test_save_asks_where_more_would_go_than_the_button_says() -> None:
@@ -364,6 +394,17 @@ def test_the_page_says_what_goes_next_what_went_and_where_it_may_delete() -> Non
     assert got["all"] == "All 9 titles"
     assert got["last"].endswith("Windward, to keep 100 GB free on Films")
     assert "In /media/films" in got["perm"]
+
+
+def test_the_way_to_the_list_counts_what_the_list_says_can_go_and_no_held_title() -> None:
+    held = _disk("films", held_by="limit")
+    line = {"disks": [{"key": "films", "titles": 9, "items": [_title()]}]}
+
+    some = _run("drawn", stats=[_stats(held)], line={**line, "summary": {"titles": 4}})
+    none = _run("drawn", stats=[_stats(held)], line={**line, "summary": {"titles": 0}})
+
+    assert some["all"] == "All 4 titles"
+    assert none["all"] == "See all"
 
 
 def test_a_disk_that_cannot_be_read_keeps_what_was_available_when_it_was_last_read() -> None:

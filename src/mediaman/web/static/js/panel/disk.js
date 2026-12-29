@@ -193,13 +193,6 @@
     return all.slice(0, SHOWN);
   }
 
-  function countTitles() {
-    return ((line && line.disks) || []).reduce(function (n, d) {
-      var disk = diskOf(d.key);
-      return n + (disk && disk.readable === false ? 0 : d.titles);
-    }, 0);
-  }
-
   function poster(t) {
     var box = el('span', 'gl-poster');
     if (t.poster_url) {
@@ -232,10 +225,11 @@
   function drawNext() {
     var titles = nextTitles();
     var mark = JSON.stringify([titles, Object.keys(keeping)]);
-    var count = countTitles();
+    // As the list's own headline counts them: a held disk's titles are listed there, not counted.
+    var count = line ? line.summary.titles : 0;
     view.next.hidden = !line;
-    view.all.hidden = !count;
-    set(view.all, 'All ' + count + (count === 1 ? ' title' : ' titles'));
+    view.all.hidden = !titles.length;
+    set(view.all, count ? 'All ' + count + (count === 1 ? ' title' : ' titles') : 'See all');
     view.none.hidden = !line || !!titles.length;
     if (mark === rowMark) return;
     rowMark = mark;
@@ -672,12 +666,13 @@
     set(view.would, changed && answer && answer.v === v ? wouldWords(answer.a) : '');
   }
 
-  function ask() {
+  // *anew* asks again for the number already answered, whose answer stands until the new one comes.
+  function ask(anew) {
     clearTimeout(askTimer);
     var v = wanted();
     var mine = ++asked;
     drawWould();
-    if (v === null || !values || v === Number(values.keep_free_gb) || (answer && answer.v === v)) return;
+    if (v === null || !values || v === Number(values.keep_free_gb) || (!anew && answer && answer.v === v)) return;
     askTimer = setTimeout(function () {
       MM.api.post('/api/dashboard/would-go', { values: { keep_free_gb: v } }, { ask: false }).then(function (a) {
         // An answer for an older number says nothing of the one now typed.
@@ -692,11 +687,15 @@
     }, ASK_MS);
   }
 
+  function reckon() {
+    answer = null;
+    ask();
+  }
+
   // What would go hangs on every other setting and on the day, so the answer is asked for anew once
   // one is saved or the page is shown again.
   function askAnew() {
-    answer = null;
-    ask();
+    reckon();
     return MM.save.values().then(function (now) {
       values = now;
       paint();
@@ -704,7 +703,7 @@
     }, function () {});
   }
 
-  view.field.addEventListener('input', ask);
+  view.field.addEventListener('input', function () { ask(); });
   view.field.addEventListener('keydown', function (e) {
     if (e.key !== 'Escape' || !typed()) return;
     e.stopPropagation();
@@ -827,6 +826,8 @@
     stats = data;
     var mark = JSON.stringify([data.lines, data.storage.reclaimable_bytes, data.storage.disks.map(function (d) { return d.state; })]);
     if (mark !== lineMark) {
+      // A title kept or deleted elsewhere changes what would go as well.
+      if (lineMark) ask(true);
       lineMark = mark;
       loadLine();
     }
@@ -849,6 +850,7 @@
 
   function again() {
     lineMark = null;
+    reckon();
     MM.panel.disks.again();
   }
 
@@ -873,6 +875,10 @@
     if (e.detail.group !== 'disk') return;
     clearTimeout(pollTimer);
     lookedAt = null;
+    // An amount left without Save is not kept for the next visit.
+    if (!values || saving.keep_free_gb) return;
+    view.field.value = values.keep_free_gb;
+    ask();
   });
   D.addEventListener('mm:saved', askAnew);
 })();

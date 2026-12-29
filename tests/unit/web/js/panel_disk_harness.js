@@ -109,6 +109,12 @@ const scenarios = {
   /* The answer for the number typed grows old in one *way*, more goes by *then*, and Save is pressed. */
   async old({ way, then, ...given }) {
     const w = await page(given);
+    const keep = async () => {
+      await w.press(w.doc.querySelector('.dk-keep'));
+      w.menus[0].then('30 days');
+      await w.advance();
+    };
+    if (way === 'undo') await keep();
     await w.type(40);
     const first = w.shown().save;
     given.would.any = then;
@@ -119,12 +125,15 @@ const scenarios = {
       w.ctx.MM.save.keys('test', ['plex_libraries']);
       w.ctx.MM.save.put({ plex_libraries: ['1'] });
       await w.advance(300);
-    } else if (way === 'back') {
-      w.emit('mm:you-hidden', { group: 'disk' });
-      await w.advance(60000);
-      w.emit('mm:you-shown', { group: 'disk', path: 'storage' });
+    } else if (way === 'answers again') {
+      w.emit('mm:you-shown', { group: 'disk', path: 'storage', again: true });
       await w.advance();
-    }
+    } else if (way === 'keep') await keep();
+    else if (way === 'undo') {
+      w.undo();
+      await w.advance();
+    } else if (way === 'allow') await w.press(w.button('Allow 250 GB more today'));
+    else if (way === 'read') await w.advance(15000);
     const between = w.shown();
     await w.advance(400);
     const label = w.shown().save;
@@ -133,6 +142,17 @@ const scenarios = {
     await w.submit();
     return { first, between: [between.save, between.would], label, asked: w.asked.map((a) => a.title),
       saved: w.puts().some((p) => 'keep_free_gb' in p) };
+  },
+
+  // An amount typed and not saved, once the page is left and opened again.
+  async left(given) {
+    const w = await page(given);
+    await w.type(40);
+    w.emit('mm:you-hidden', { group: 'disk' });
+    await w.advance(1000);
+    w.emit('mm:you-shown', { group: 'disk', path: 'storage' });
+    await w.advance(1000);
+    return { field: String(w.q('field').value), ...w.shown(), puts: w.puts() };
   },
 
   async switch_on({ yes, ...given }) {
