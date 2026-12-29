@@ -9,8 +9,10 @@
        Never rejects. *typed* is the settings as the fields hold them, tested in place of the saved
        ones and not kept as the service's standing. *auto* is the page's own check of what is
        saved: a service not set up is not asked, and one that fails is asked again later.
-   save(service, values, {input, button, said, undo}) -> Promise<{saved, maybe, answer}>
+   save(service, values, {input, button, said, undo, tried}) -> Promise<{saved, maybe, answer}>
        Tests *values* and saves them only where the test passes; else says why under *input*.
+       *tried* holds settings that are tested with them and not saved.
+   testable(service, values) -> whether *values* hold all a test of the service needs
    save(service, key, {title, text, label, also, said}) -> the same
        Asks for that one setting in a dialog with "Check and save".
    save({name, send}, key, o)   for a key checked and saved by another route: send(value) does both
@@ -310,9 +312,10 @@
           return { saved: false, answer: answer };
         });
     }
-    return test(target, { typed: values, button: o.button }).then(function (answer) {
+    var typed = Object.assign({}, o.tried, values);
+    return test(target, { typed: typed, button: o.button }).then(function (answer) {
       if (answer.cancelled || (gone && gone())) return { saved: false };
-      var held = Object.assign({}, saved, values);
+      var held = Object.assign({}, saved, typed);
       if (!answer.ok) {
         if (input) refuse(input, target, answer, held);
         return { saved: false, answer: answer };
@@ -521,5 +524,5 @@
   D.addEventListener('visibilitychange', look);
 
   MM.panel = MM.panel || {};
-  MM.panel.services = { state: state, test: test, save: save, card: card };
+  MM.panel.services = { state: state, test: test, testable: isSet, save: save, card: card };
 })();

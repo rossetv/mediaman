@@ -43,6 +43,9 @@
     ],
   };
   var SCHEDULE = { scan_day: 'em-day', scan_time: 'em-time', scan_timezone: 'em-zone' };
+  // The fields a test of the mail service reads besides its secret.
+  var TESTED = ['mailgun_domain', 'ses_region', 'ses_access_key_id', 'ses_from_address', 'smtp_host',
+    'smtp_port', 'smtp_security', 'smtp_username', 'smtp_from_address'];
   var TIME_MS = 800;
   var POLL_MS = 1500;
   var MAX_FAILURES = 4;
@@ -409,7 +412,44 @@
     f.shown = f.control.get();
   }
 
+  // A secret is stored only once it passes a test, where its provider has enough to be tried.
+  function saveSecret(key, value) {
+    var services = MM.panel.services;
+    var wanted = {};
+    wanted[key] = value;
+    if (!services.testable(chosen, Object.assign({}, values, wanted))) return put(key, value);
+    // What else is typed for the test is saved with it, so that what is stored is what passed.
+    var now = typed();
+    TESTED.forEach(function (name) {
+      if (String(now[name] || '').trim()) wanted[name] = now[name];
+    });
+    var tried = {};
+    if (chosen !== providerOf(values)) {
+      tried.mail_provider = chosen;
+      if (isSet(chosen, Object.assign({}, values, wanted))) wanted.mail_provider = chosen;
+    }
+    var box = fields[key].control.el;
+    var input = box.querySelector('input');
+    services.save('email', wanted, {
+      input: input,
+      button: box.querySelector('.gl-btn--main'),
+      said: fields[key].label + ' saved',
+      tried: tried,
+    }).then(function (done) {
+      if (!done.saved && !done.maybe) return;
+      Object.keys(wanted).forEach(function (name) {
+        if (fields[name]) shownAs(name, wanted[name]);
+      });
+      read();
+    });
+  }
+
   function save(key, value) {
+    if (!fields[key].secret || value === '__CLEAR__') return put(key, value);
+    if (value.trim()) saveSecret(key, value);
+  }
+
+  function put(key, value) {
     var wanted = {};
     wanted[key] = value;
     var held = Object.assign({}, values, wanted);

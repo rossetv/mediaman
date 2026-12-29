@@ -281,3 +281,89 @@ def test_markup_in_the_from_address_stays_text() -> None:
     out = _run("head", stored={"mailgun_from_address": hostile})
 
     assert hostile in out["sub"] and out["made"] == 0
+
+
+_REFUSED = {
+    "POST /api/settings/test/email": {"fail": 200, "error": "auth_failed", "message": "No."}
+}
+
+
+@pytest.mark.parametrize(
+    ("provider", "label", "key", "refusal"),
+    [
+        (None, "Mailgun API key", "mailgun_api_key", "Mailgun refused this key."),
+        ("smtp", "SMTP password", "smtp_password", "SMTP refused this login."),
+    ],
+)
+def test_a_refused_mail_secret_is_said_under_its_field_and_not_saved(
+    provider, label, key, refusal
+) -> None:
+    out = _run(
+        "secret",
+        stored={"smtp_host": "smtp.example.com", "smtp_from_address": "amy@example.com"},
+        provider=provider,
+        type=[[label, "made-up"]],
+        save=label,
+        answers=_REFUSED,
+    )
+
+    # one already set up takes over as its card is chosen
+    assert out["puts"] == []
+    assert out["under"] == f"{refusal} Nothing is saved."
+    assert out["held"] == "made-up"
+    assert out["tests"][-1][key] == "made-up"
+
+
+def test_a_mail_secret_that_passes_its_test_is_saved_once() -> None:
+    out = _run("secret", type=[["Mailgun API key", "made-up"]], save="Mailgun API key")
+
+    assert out["tests"] == [{"mailgun_api_key": "made-up"}]
+    assert out["puts"] == [{"mailgun_api_key": "made-up"}]
+    assert out["said"] == ["Mailgun API key saved"]
+    assert out["held"] == ""
+
+
+_SES = {"ses_region": "eu-west-1", "ses_from_address": "amy@example.com"}
+
+
+def test_the_secret_that_completes_a_provider_is_tried_there_before_it_takes_over() -> None:
+    args: dict[str, Any] = {
+        "stored": {**_SES, "ses_access_key_id": "AKIAEXAMPLE"},
+        "provider": "ses",
+        "type": [["Amazon SES secret access key", "made-up"]],
+        "save": "Amazon SES secret access key",
+    }
+    out = _run("secret", **args)
+    saved = {"ses_secret_access_key": "made-up", "mail_provider": "ses"}
+    assert out["tests"] == [saved] and out["puts"] == [saved]
+
+    refused = _run("secret", **args, answers=_REFUSED)
+    assert refused["puts"] == [] and refused["under"].startswith("Amazon SES refused this key.")
+
+
+def test_a_secret_of_a_provider_that_still_lacks_something_is_saved_untried() -> None:
+    out = _run(
+        "secret",
+        stored=_SES,
+        provider="ses",
+        type=[["Amazon SES secret access key", "made-up"]],
+        save="Amazon SES secret access key",
+    )
+
+    assert out["tests"] == []
+    assert out["puts"] == [{"ses_secret_access_key": "made-up"}]
+
+
+def test_what_is_typed_beside_a_secret_is_tried_and_saved_with_it() -> None:
+    out = _run(
+        "secret",
+        stored={**_SES, "mail_provider": "ses", "ses_access_key_id": "AKIAOLD"},
+        type=[
+            ["Amazon SES access key ID", "AKIAEXAMPLE"],
+            ["Amazon SES secret access key", "made-up"],
+        ],
+        save="Amazon SES secret access key",
+    )
+
+    pair = {"ses_access_key_id": "AKIAEXAMPLE", "ses_secret_access_key": "made-up"}
+    assert out["tests"] == [pair] and out["puts"] == [pair]

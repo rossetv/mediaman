@@ -177,6 +177,21 @@ const scenarios = {
     };
   },
 
+  // A provider's card: what is typed there, and the Save of one secret pressed.
+  async secret(args) {
+    const w = await page(args);
+    if (args.provider) await w.press(w.ctx.document.querySelector(`[data-prov="${args.provider}"]`));
+    for (const [label, value] of args.type) await w.type(label, value);
+    const before = w.puts().length;
+    await w.press(w.field(`Save ${args.save}`));
+    const under = w.ctx.document.querySelector('.st-said');
+    return {
+      // The page's own checks of what is saved send no values.
+      tests: w.sent('POST', '/api/settings/test/').map((r) => r[2]).filter(Boolean), puts: w.puts().slice(before),
+      under: under ? under.textContent : '', held: w.field(args.save).value, said: w.said,
+    };
+  },
+
   async send(args) {
     const w = await page(args);
     await w.press(w.$('em-send'));
