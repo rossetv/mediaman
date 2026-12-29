@@ -233,15 +233,13 @@
     var count = about + answer.count + (answer.count === 1 ? ' title' : ' titles');
     var stopped = answer.stopped || [];
     var several = stopped.length > 1;
-    var goes = today === 1 ? ' goes' : ' go';
-    // A stopped disk's titles are not in today's count, and may go today all the same.
+    // A stopped disk's titles may go today or not, so no count for today would be true.
     var when = stopped.length
       ? 'Eviction has stopped on the ' + stopped.join(' and ') + (several ? ' disks' : ' disk') +
         ' and goes on once ' + (several ? 'their' : 'its') + ' space comes back. ' +
-        (several ? 'Their' : 'Its') + ' titles may then go at once.' +
-        (today ? ' At least ' + today + ' of them' + goes + ' today.' : '')
+        (several ? 'Their' : 'Its') + ' titles may then go at once.'
       : today === answer.count ? (today === 1 ? 'It goes' : 'All of them go') + ' today.'
-        : (today ? today + ' of them' + goes : 'None of them goes') + ' today.';
+        : (today ? today + ' of them ' + (today === 1 ? 'goes' : 'go') : 'None of them goes') + ' today.';
     return {
       title: verb + ' and evict ' + count + '?',
       text: (names.length ? names.join(', ') + ' and ' : '') + last +

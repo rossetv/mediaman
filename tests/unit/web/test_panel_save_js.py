@@ -140,7 +140,7 @@ def test_the_question_names_three_the_rest_the_size_and_how_many_go_today() -> N
             ["Films", "TV"],
             1,
             "Eviction has stopped on the Films and TV disks and goes on once their space comes"
-            " back. Their titles may then go at once. At least 1 of them goes today.",
+            " back. Their titles may then go at once.",
         ),
     ],
 )

@@ -102,10 +102,10 @@ class Preview:
     says anything, and ``reason`` says why.
 
     ``sooner`` tells which of ``ids`` go because of what is proposed: all of them, unless every
-    title was asked for, where these are named first; ``sooner_bytes`` is their size. ``stopped`` names the disks of some of
-    ``ids`` that eviction has stopped on: it goes on once their space comes back or they are
-    checked again, and theirs may then go at once. When is not known, so none of theirs is counted
-    in ``today``.
+    title was asked for, where these are named first; ``sooner_bytes`` is their size.
+    ``stopped`` names the disks of some of ``ids`` that eviction has stopped on: it goes on once
+    their space comes back or they are checked again, and theirs may then go at once. When is not
+    known, so none of theirs is counted in ``today``.
     """
 
     known: bool = True

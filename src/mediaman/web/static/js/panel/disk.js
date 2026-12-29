@@ -661,9 +661,8 @@
       (several ? 'Their' : 'Its') + ' titles may then go at once. ' : '';
     var words = stopped + joined(names) + (evicts(a) ? ' would go, ' : ' would still go, ') + (a.about ? 'about ' : '') + size(a.bytes) + '.';
     var today = a.today.count;
-    if (today === a.count) return words;
-    // A stopped disk's titles are not in the count, and may go today all the same.
-    if (stopped) return today ? words + ' At least ' + today + ' of them today.' : words;
+    // A stopped disk's titles may go today or not, so no count for today would be true.
+    if (stopped || today === a.count) return words;
     return words + (today ? ' ' + today + ' of them today.' : ' None of them today.');
   }
 
