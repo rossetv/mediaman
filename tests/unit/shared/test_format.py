@@ -12,7 +12,12 @@ from mediaman.shared.format import (
     mask_email,
     parse_iso_utc,
     title_from_audit_detail,
+    whole_minutes,
 )
+
+
+def test_the_minutes_left_round_up_and_under_a_minute_is_none_of_them():
+    assert [whole_minutes(s) for s in (59, 60, 61, 750)] == [0, 1, 2, 13]
 
 
 class TestFormatBytes:

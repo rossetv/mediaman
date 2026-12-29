@@ -44,6 +44,11 @@ def mask_addresses(text: str) -> str:
     return _ADDRESS_RE.sub(lambda m: mask_email(re.sub("%40", "@", m.group(), flags=re.I)), text)
 
 
+def whole_minutes(seconds: int) -> int:
+    """*seconds* left as minutes, rounded up as a countdown of them reads; 0 under a minute."""
+    return 0 if seconds < 60 else -(-seconds // 60)
+
+
 def mask_email(address: str | None) -> str:
     """*address* for a log message: its first letter and its domain, ``"a***@example.com"``."""
     if not address:

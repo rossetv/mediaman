@@ -48,6 +48,7 @@ from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.setup.progress import setup_note
+from mediaman.shared.format import whole_minutes
 from mediaman.shared.time import now_utc, parse_iso_utc
 from mediaman.shared.title_path import title_path
 from mediaman.shared.title_states import most_telling
@@ -394,7 +395,7 @@ def _download_part(
         state=state,
         episodes=q.episodes,
         percent=100 if state == "almost_ready" else q.progress if started else None,
-        minutes=None if seconds is None else seconds // 60,
+        minutes=None if seconds is None else whole_minutes(seconds),
         size=size,
         added=_epoch(q.added_at),
         stuck=stuck,
@@ -734,7 +735,7 @@ def _tell_all(
         p.state in ("downloading", "queued", "almost_ready") for p in downloads
     )
     item["left"] = (
-        sum(max(q.remaining_bytes, 0) for q in going) // speed // 60
+        whole_minutes(sum(max(q.remaining_bytes, 0) for q in going) // speed)
         if timed and speed > 0 and not outage
         else None
     )

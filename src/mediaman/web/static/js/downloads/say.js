@@ -109,7 +109,7 @@
   function duration(minutes) {
     if (minutes < 1) return '<1 min';
     if (minutes >= 600) return Math.round(minutes / 60) + ' h';
-    var n = minutes < 60 ? Math.round(minutes) : Math.round(minutes / 5) * 5;
+    var n = Math.round(minutes);
     return n < 60 ? n + ' min' : Math.floor(n / 60) + ' h' + (n % 60 ? ' ' + n % 60 + ' min' : '');
   }
   D.time = duration;
@@ -361,7 +361,8 @@
     if (s < 20) return 'A few seconds';
     if (s < 60) return '<1 min';
     var m = Math.ceil(s / 60);
-    return s < 3600 && m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + two(m % 60);
+    if (m >= 600) return duration(m);
+    return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + two(m % 60);
   }
 
   function aloud(s) {

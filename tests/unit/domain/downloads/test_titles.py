@@ -306,6 +306,19 @@ def test_the_download_that_lands_first_gives_the_time_and_all_of_them_the_percen
     assert (item["percent"], item["minutes"], "size" in item) == (53, 2, False)
 
 
+def test_the_minutes_left_round_up_as_the_countdown_of_the_same_seconds_does():
+    (one,) = _gathered(
+        _queued("downloading", 1, 1, size_bytes=1000, remaining_bytes=750, bytes_per_second=1),
+    )
+    (coming,) = _gathered(
+        _queued("downloading", 1, 1, size_bytes=600, remaining_bytes=600, bytes_per_second=1),
+        _queued("queued", 1, 2, size_bytes=600, remaining_bytes=150),
+    )
+
+    assert one.item["minutes"] == 13
+    assert (coming.item["minutes"], coming.item["left"]) == (10, 13)
+
+
 def test_a_stuck_part_beside_one_that_moves_leaves_the_state_and_names_the_part():
     (row,) = _gathered(
         _queued("downloading", 1, 1, size_bytes=10, remaining_bytes=5),

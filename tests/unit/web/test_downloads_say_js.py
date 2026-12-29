@@ -551,6 +551,18 @@ def _row(state: str, **more: object) -> dict:
     }  # fmt: skip
 
 
+def test_the_list_and_the_waits_give_a_long_download_the_same_minutes() -> None:
+    films = [
+        [
+            ["say", {"kind": "film", "state": "downloading", "minutes": m, "can": []}],
+            ["tell", _row("downloading", left=m * 60)],
+        ]
+        for m in (83, 605)
+    ]
+    said = _calls(*[call for film in films for call in film])
+    assert [s.get("when", s.get("big")) for s in said] == ["1 h 23 min", "1 h 23", "10 h", "10 h"]
+
+
 def test_each_state_is_one_sentence_and_a_viewer_is_told_no_reason() -> None:
     folder = {"folder": "films", "page": "/settings"}
     rows = [
