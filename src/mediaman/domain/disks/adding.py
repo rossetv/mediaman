@@ -60,8 +60,9 @@ _NZBGET_BUSY = "NZBGet is downloading. This goes on once it is done."
 # ``back``, the seasons that came back with it and are to be followed as before.
 _TO_RECORD = "disks:record:"
 _RECORD_FOR = timedelta(days=7)
-# Held while a disk's steps are taken, and while it is given up.
-_locks: defaultdict[int, threading.Lock] = defaultdict(threading.Lock)
+# Held while a disk's steps are taken, while it is given up, and while Plex is told of its folders.
+# Taken again by the step that tells Plex.
+disk_locks: defaultdict[int, threading.RLock] = defaultdict(threading.RLock)
 # The disks a person is giving up, for the step under way to stop at.
 _given_up: set[int] = set()
 _STEP_WAIT_S = 30.0
@@ -605,7 +606,7 @@ def give_up(conn: sqlite3.Connection, plex: PlexClient, disk_id: int) -> None:
 
     _given_up.add(disk_id)
     try:
-        if not _locks[disk_id].acquire(timeout=_STEP_WAIT_S):
+        if not disk_locks[disk_id].acquire(timeout=_STEP_WAIT_S):
             raise Refused("busy", "mediaman is in the middle of a step. Try again in a minute.")
         try:
             disk = places.disk(conn, disk_id)
@@ -621,7 +622,7 @@ def give_up(conn: sqlite3.Connection, plex: PlexClient, disk_id: int) -> None:
                 raise
             _clear(disk)
         finally:
-            _locks[disk_id].release()
+            disk_locks[disk_id].release()
     finally:
         _given_up.discard(disk_id)
 
@@ -1210,7 +1211,7 @@ def carry_on(
         unfinished = disk.state == "adding" or (disk.id in begun and not disk.shared)
         if disk.id not in pending and not unfinished:
             continue
-        with _locks[disk.id]:
+        with disk_locks[disk.id]:
             # Given up since it was listed.
             if places.disk(conn, disk.id) is None:
                 continue

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 
 import pytest
 
-from mediaman.domain.disks import plex_folders
+from mediaman.domain.disks import adding, plex_folders
 from mediaman.domain.engine.library import plex_folders as mapping
 from mediaman.domain.engine.library import store
 from mediaman.domain.library.metadata.plex import PlexClient
@@ -70,6 +71,30 @@ def test_a_folder_of_a_new_disk_is_added_and_scanned_beside_the_persons_own(
     assert plex.sections["1"].folders == ["/elsewhere/mine", new]
     scans = conn.execute("SELECT section_id, folder FROM engine_plex_scans").fetchall()
     assert [tuple(row) for row in scans] == [("1", new)]
+
+
+def test_a_disk_being_added_that_is_held_is_left_to_the_next_time(conn, client, plex, tmp_path):
+    new = str(tmp_path / "Archive" / "films")
+    _disk(conn, tmp_path, "Archive", state="adding", plex_path=new)
+    plex.add_section("1", "movie", ["/elsewhere/mine"])
+    (disk_id,) = conn.execute("SELECT id FROM engine_disks").fetchone()
+    held, done = threading.Event(), threading.Event()
+
+    def step_under_way():
+        with adding.disk_locks[disk_id]:
+            held.set()
+            done.wait(5)
+
+    other = threading.Thread(target=step_under_way)
+    other.start()
+    held.wait(5)
+    plex_folders.settle(conn, client)
+    done.set()
+    other.join(5)
+
+    assert plex.sections["1"].folders == ["/elsewhere/mine"]
+    plex_folders.settle(conn, client)
+    assert plex.sections["1"].folders == ["/elsewhere/mine", new]
 
 
 def test_a_gone_disks_folder_is_left_out_and_goes_back_as_it_was(conn, client, plex, tmp_path):

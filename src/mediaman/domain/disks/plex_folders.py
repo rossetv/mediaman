@@ -11,7 +11,7 @@ import sqlite3
 from collections import defaultdict
 from typing import TYPE_CHECKING
 
-from mediaman.domain.disks import moved, trash
+from mediaman.domain.disks import adding, moved, trash
 from mediaman.domain.engine import state
 from mediaman.domain.engine.importing.plex_scan import PLEX_ERRORS
 from mediaman.domain.engine.library import plex_paths
@@ -31,10 +31,28 @@ _said: set[str] = set()
 def settle(conn: sqlite3.Connection, plex: PlexClient) -> None:
     """Have each Plex library list the folders its disks' root folders have there, and none of a
     disk that is gone or emptied. To be called outside a write transaction."""
+    # One being added may be given up meanwhile, and its folder must not be added after that:
+    # where its lock is held, it is left to the next time.
+    new = conn.execute("SELECT id FROM engine_disks WHERE state = 'adding'").fetchall()
+    held, busy = [], set()
+    for row in new:
+        lock = adding.disk_locks[row["id"]]
+        if lock.acquire(blocking=False):
+            held.append(lock)
+        else:
+            busy.add(row["id"])
+    try:
+        _settle_all(conn, plex, busy)
+    finally:
+        for lock in held:
+            lock.release()
+
+
+def _settle_all(conn: sqlite3.Connection, plex: PlexClient, busy: set[int]) -> None:
     wanted: dict[str, list[str]] = defaultdict(list)
     left: dict[str, list[sqlite3.Row]] = defaultdict(list)
     rows = conn.execute(
-        "SELECT r.id, r.path, r.plex_path, d.state,"
+        "SELECT r.id, r.path, r.plex_path, r.disk_id, d.state,"
         " COALESCE(r.plex_library_id, l.plex_library_id) AS library FROM engine_root_folders r"
         " JOIN engine_disks d ON d.id = r.disk_id"
         " LEFT JOIN engine_library_settings l"
@@ -42,7 +60,7 @@ def settle(conn: sqlite3.Connection, plex: PlexClient) -> None:
         " ORDER BY r.id"
     ).fetchall()
     for row in rows:
-        if row["library"] is None:
+        if row["library"] is None or row["disk_id"] in busy:
             continue
         if row["state"] in ("gone", "empty"):
             left[str(row["library"])].append(row)
