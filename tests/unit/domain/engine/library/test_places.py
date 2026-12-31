@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -196,3 +197,75 @@ def test_a_new_disks_nzbget_step_is_waited_for_no_longer_than_six_hours(conn):
 
     assert places.nzbget_waits(conn, since + timedelta(hours=5))
     assert not places.nzbget_waits(conn, since + timedelta(hours=7))
+
+
+@pytest.mark.parametrize("own_mount", [True, False])
+def test_a_folder_taken_out_and_added_again_finds_its_disks_row(
+    conn, tmp_path, monkeypatch, two_mounts, own_mount
+):
+    if own_mount:
+        # Nothing above the folder is on its mount, so the disk's path is the folder's own.
+        monkeypatch.setattr(places.mounts, "same_mount", lambda *args: False)
+    films = _root(conn, tmp_path / "garage" / "films")
+    places.ensure_disks(conn)
+    [row] = places.disks(conn)
+    store.remove_root_folder(conn, films)
+    again = _root(conn, tmp_path / "garage" / "films")
+    other = _root(conn, tmp_path / "shed" / "films")
+
+    places.ensure_disks(conn)
+    places.ensure_disks(conn)
+
+    first, second = places.disks(conn)
+    assert (first.id, [r.id for r in first.roots]) == (row.id, [again])
+    assert [r.id for r in second.roots] == [other]
+
+
+def test_another_folder_of_a_disk_left_with_none_takes_its_row(conn, tmp_path, monkeypatch):
+    monkeypatch.setattr(places.mounts, "same_mount", lambda *args: False)
+    films = _root(conn, tmp_path / "garage" / "films")
+    places.ensure_disks(conn)
+    store.remove_root_folder(conn, films)
+    _root(conn, tmp_path / "garage" / "movies")
+
+    places.ensure_disks(conn)
+    places.ensure_disks(conn)
+
+    [disk] = places.disks(conn)
+    assert len(disk.roots) == 1
+
+
+def test_setting_up_a_folder_of_a_gone_disk_again_has_it_back_in_use(conn, tmp_path):
+    folder = tmp_path / "garage" / "films"
+    films = _root(conn, folder)
+    places.ensure_disks(conn)
+    conn.execute("UPDATE engine_disks SET state = 'gone', gone_at = ?", (NOW,))
+    conn.commit()
+    store.remove_root_folder(conn, films)
+    _root(conn, folder)
+
+    places.ensure_disks(conn)
+    places.ensure_disks(conn)
+
+    [disk] = places.disks(conn)
+    assert disk.state == "in_use"
+    assert conn.execute("SELECT gone_at FROM engine_disks").fetchone()[0] is None
+
+
+def test_a_disk_that_cannot_be_written_down_keeps_no_other_from_its_row(
+    conn, tmp_path, monkeypatch, two_mounts
+):
+    _root(conn, tmp_path / "garage" / "films")
+    _root(conn, tmp_path / "shed" / "films")
+    name = places.short_name
+
+    def refused(path, others):
+        if path.endswith("garage"):
+            raise sqlite3.IntegrityError("refused")
+        return name(path, others)
+
+    monkeypatch.setattr(places, "short_name", refused)
+
+    places.ensure_disks(conn)
+
+    assert [d.path for d in places.disks(conn)] == [str(tmp_path / "shed")]

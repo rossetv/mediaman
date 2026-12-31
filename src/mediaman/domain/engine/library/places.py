@@ -8,6 +8,7 @@ path, the first two being its own or else its title's (the ``engine_file_places`
 from __future__ import annotations
 
 import json
+import logging
 import os
 import posixpath
 import sqlite3
@@ -20,6 +21,8 @@ from mediaman.platform.storage import mounts
 from mediaman.platform.storage.disk_reads import patiently
 from mediaman.shared.settings_reader import get_setting
 from mediaman.shared.time import now_iso, parse_iso_utc
+
+logger = logging.getLogger(__name__)
 
 #: A disk's NZBGet step waits this long for NZBGet to be idle before downloads go on.
 NZBGET_WAIT = timedelta(hours=6)
@@ -76,6 +79,8 @@ def _above(roots: list[str]) -> str:
 
 def ensure_disks(conn: sqlite3.Connection) -> None:
     """Give each root folder that has no disk the disk it is on, made where there is none yet.
+    A row already there for that disk is taken, whether or not any folder still points at it,
+    and one that counted as gone is in use again.
 
     A folder whose disk does not answer, or is away, is left for a later call. Reads disks, so
     not to be called inside a write transaction.
@@ -87,91 +92,73 @@ def ensure_disks(conn: sqlite3.Connection) -> None:
     from mediaman.domain.engine.library import presence
     from mediaman.domain.eviction import disks as reading
 
+    known = conn.execute("SELECT id, path, state FROM engine_disks ORDER BY id").fetchall()
     with patiently():
-        found = reading._reads.read_all([row["path"] for row in rows], reading._read)
+        found = reading._reads.read_all(
+            dict.fromkeys([row["path"] for row in (*rows, *known)]), reading._read
+        )
+    read = {path: at for path, at in found.items() if isinstance(at, reading._Reading)}
     there = {
-        path: at
-        for path, at in found.items()
-        if isinstance(at, reading._Reading) and not presence.is_away(conn, path, at.look)
+        row["path"]: read[row["path"]]
+        for row in rows
+        if row["path"] in read and not presence.is_away(conn, row["path"], read[row["path"]].look)
     }
     table = reading._mount_table()
 
-    def same(one: str, other: str) -> bool:
-        return reading._one_disk(there[one], there[other], table)
+    def same(root: str, other: str) -> bool:
+        return other in read and reading._one_disk(there[root], read[other], table)
 
-    old = {
-        row["id"]: row["path"]
-        for row in conn.execute("SELECT id, path FROM engine_disks WHERE state != 'gone'")
-    }
+    def row_of(path: str) -> int | None:
+        """The disk there already that the folder at *path* is on."""
+        holding = [
+            d
+            for d in known
+            if path == d["path"] or (_under(path, d["path"]) and same(path, d["path"]))
+        ]
+        if holding:
+            return int(max(holding, key=lambda d: len(d["path"]))["id"])
+        # One that is gone is taken back by its path alone: its path may now read another disk.
+        kept = {d["id"]: d["path"] for d in known if d["state"] != "gone"}
+        beside = (
+            r["disk_id"]
+            for r in rows
+            if r["disk_id"] in kept and r["path"] in there and same(path, r["path"])
+        )
+        return next(beside, next((i for i, at in kept.items() if same(path, at)), None))
+
     joining: dict[int, list[str]] = {}
     new: list[list[str]] = []
     for row in rows:
         path = row["path"]
         if row["disk_id"] is not None or path not in there:
             continue
-        disk_id = next(
-            (
-                r["disk_id"]
-                for r in rows
-                if r["disk_id"] in old and r["path"] in there and same(path, r["path"])
-            ),
-            None,
-        )
+        disk_id = row_of(path)
         if disk_id is not None:
             joining.setdefault(disk_id, []).append(path)
             continue
-        group = next((g for g in new if same(g[0], path)), None)
+        group = next((g for g in new if same(path, g[0])), None)
         if group is None:
             new.append([path])
         else:
             group.append(path)
 
-    used = {row["path"] for row in conn.execute("SELECT path FROM engine_disks")}
-    paths = []
+    ids = {row["path"]: row["id"] for row in rows}
+    old = {d["id"]: d["path"] for d in known}
+    used = set(old.values())
+    for disk_id, added in joining.items():
+        theirs = [r["path"] for r in rows if r["disk_id"] == disk_id and r["path"] in there]
+        try:
+            _join(conn, disk_id, old[disk_id], [ids[p] for p in added], theirs, added, used)
+        except sqlite3.Error:
+            logger.exception("the disk of %s could not be written down", added[0])
     for group in new:
         path = _above(group)
-        paths.append(group[0] if path in used else path)
-        used.add(paths[-1])
-    widened = {}
-    for disk_id, added in joining.items():
-        at = old[disk_id]
-        if all(_under(path, at) for path in added):
-            continue
-        theirs = [r["path"] for r in rows if r["disk_id"] == disk_id and r["path"] in there]
-        wider = _above(theirs + added)
-        if wider not in used and _under(at, wider) and all(_under(p, wider) for p in added):
-            widened[disk_id] = wider
-
-    ids = {row["path"]: row["id"] for row in rows}
-    with write_transaction(conn):
-        names = {row["name"] for row in conn.execute("SELECT name FROM engine_disks")}
-        for disk_id, added in joining.items():
-            _place(conn, disk_id, [ids[p] for p in added])
-            if disk_id in widened:
-                conn.execute(
-                    "UPDATE engine_disks SET path = ? WHERE id = ?", (widened[disk_id], disk_id)
-                )
-        for group, path in zip(new, paths, strict=True):
-            unplaced = [
-                ids[p]
-                for p in group
-                if conn.execute(
-                    "SELECT 1 FROM engine_root_folders WHERE id = ? AND disk_id IS NULL", (ids[p],)
-                ).fetchone()
-            ]
-            if not unplaced:
-                continue
-            base = name = short_name(path, used)
-            number = 1
-            while name in names:
-                number += 1
-                name = f"{base} {number}"
-            names.add(name)
-            made = conn.execute(
-                "INSERT INTO engine_disks (name, path, added_at) VALUES (?, ?, ?)",
-                (name, path, now_iso()),
-            )
-            _place(conn, made.lastrowid, unplaced)
+        path = group[0] if path in used else path
+        try:
+            _make(conn, path, [ids[p] for p in group], used)
+        except sqlite3.Error:
+            logger.exception("the disk of %s could not be written down", group[0])
+        used.add(path)
     presence.fill_marks(
         conn,
         {
@@ -180,6 +167,58 @@ def ensure_disks(conn: sqlite3.Connection) -> None:
             if at.look.marked and not at.look.mark and at.look.holds
         },
     )
+
+
+def _join(
+    conn: sqlite3.Connection,
+    disk_id: int,
+    at: str,
+    root_ids: list[int],
+    theirs: list[str],
+    added: list[str],
+    used: set[str],
+) -> None:
+    """Put the folders *added* on the disk at *at*, widening its path to hold them where it can."""
+    wider = at
+    if not all(_under(path, at) for path in added):
+        above = _above(theirs + added)
+        if above not in used and _under(at, above) and all(_under(p, above) for p in added):
+            wider = above
+    with write_transaction(conn):
+        _place(conn, disk_id, root_ids)
+        conn.execute("UPDATE engine_disks SET path = ? WHERE id = ?", (wider, disk_id))
+        conn.execute(
+            "UPDATE engine_disks SET state = 'in_use', gone_at = NULL, gone_said = NULL,"
+            " away_since = NULL, away_seconds = 0, asked_at = NULL, answer = NULL"
+            " WHERE id = ? AND state = 'gone'",
+            (disk_id,),
+        )
+    used.add(wider)
+
+
+def _make(conn: sqlite3.Connection, path: str, root_ids: list[int], used: set[str]) -> None:
+    """A row for the disk at *path*, with the folders of *root_ids* that still have none."""
+    with write_transaction(conn):
+        unplaced = [
+            root_id
+            for root_id in root_ids
+            if conn.execute(
+                "SELECT 1 FROM engine_root_folders WHERE id = ? AND disk_id IS NULL", (root_id,)
+            ).fetchone()
+        ]
+        if not unplaced:
+            return
+        names = {row["name"] for row in conn.execute("SELECT name FROM engine_disks")}
+        base = name = short_name(path, used)
+        number = 1
+        while name in names:
+            number += 1
+            name = f"{base} {number}"
+        made = conn.execute(
+            "INSERT INTO engine_disks (name, path, added_at) VALUES (?, ?, ?)",
+            (name, path, now_iso()),
+        )
+        _place(conn, made.lastrowid, unplaced)
 
 
 def _place(conn: sqlite3.Connection, disk_id: int | None, root_ids: list[int]) -> None:
