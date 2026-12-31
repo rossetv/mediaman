@@ -32,7 +32,7 @@ services:
       # Several disks: give the folder above them instead, one that holds media
       # disks only, at the same path on both sides and with rslave, so that a disk
       # plugged back in is seen. Name its new folders in MEDIAMAN_DELETE_ROOTS.
-      # - /mnt/disks:/mnt/disks:rslave
+      # - /disks:/disks:rslave
     ports:
       - "${MEDIAMAN_PORT:-8282}:${MEDIAMAN_PORT:-8282}"
     restart: unless-stopped

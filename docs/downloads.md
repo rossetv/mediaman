@@ -2,7 +2,7 @@
 
 You need NZBGet, a Newznab indexer and a free TMDB token. There are no torrents.
 
-![NZBGet unpacks a film into the incoming folder of its category, on the disk mediaman picked. mediaman renames it into its own folder in the library there, tells Plex and empties the incoming folder.](images/folders.svg)
+![Each disk has a folder for each library. mediaman picked the disk Flash for a film: NZBGet unpacks it into the incoming folder of the category mm-movies-flash there, and mediaman renames it into its own folder on the same disk, tells Plex and empties the incoming folder. TV and anime on Flash have mm-tv-flash and mm-anime-flash.](images/folders.svg)
 
 ## 1. Set up NZBGet
 
@@ -15,7 +15,7 @@ You need NZBGet, a Newznab indexer and a free TMDB token. There are no torrents.
 | Categories | `mm-movies`, `mm-tv`, `mm-anime` |
 | Each category's `DestDir` | `<library folder>/.mediaman-incoming/<category>` |
 
-On NZBGet 25.4 or newer, mediaman sets the last three itself. For each disk you [add](storage.md#add-a-disk) it makes categories of its own, such as `mm-movies-garage`.
+On NZBGet 25.4 or newer, mediaman sets the last three itself. For each disk you [add](storage.md#add-a-disk) it makes categories of its own, such as `mm-movies-flash`.
 
 NZBGet sees another path? Once connected, give the folder both names on NZBGet's page, under **Folders with two names**.
 

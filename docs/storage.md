@@ -2,7 +2,7 @@
 
 Nothing is deleted on a calendar. Titles go only when a download needs the room and no disk has it.
 
-![Titles stand in line, untouched longest first. Kept titles, ones being watched, new ones and ones with no copy left are skipped. If enough can go, only those go; if not, nothing goes and the download waits. Anyone can download an evicted title again.](images/eviction.svg)
+![Flash, Archive and Garage: while one has room the new title goes there. When none has, the disk whose titles have been untouched longest gives them up, longest first, skipping kept ones, ones being watched and ones with no copy left. If enough can go, only those go; if not, nothing goes and the download waits. Anyone can download an evicted title again.](images/eviction.svg)
 
 ## Turn it on
 
@@ -32,7 +32,7 @@ Disk space also opens from the meter at the top of the home page.
 
 Films, TV and anime share your disks, and mediaman picks the disk for each film and season. You don't choose.
 
-![A new title goes to the fastest disk with room. Older titles move to a roomier disk. A title is evicted only when every disk is full.](images/disks.svg)
+![A new title goes to the fastest disk with room. When that disk fills up it moves to a slower one, and it is evicted only when every disk is full. Give mediaman the folder above your disks, /disks:/disks:rslave, holding media disks and nothing else.](images/disks.svg)
 
 It measures each disk's speed itself. When the fastest one runs low, it moves the titles untouched longest to a slower disk, one at a time, keeping the original until the copy has been checked and nobody is watching it. It does not move them back.
 
@@ -44,11 +44,11 @@ A disk you already use for one library keeps to that library until you press **U
 
    ```yaml
        volumes:
-         - /mnt/disks:/mnt/disks:rslave
+         - /disks:/disks:rslave
    ```
 
    Give Plex and NZBGet the disk too, at the same path if you can.
-2. Add the new disk's folders to `MEDIAMAN_DELETE_ROOTS`, such as `/mnt/disks/garage/films:/mnt/disks/garage/tv:/mnt/disks/garage/anime`. mediaman makes folders named `films`, `tv` and `anime` (a second library of one kind takes its Plex name). Where one is missing from the list, the page names it.
+2. Add the new disk's folders to `MEDIAMAN_DELETE_ROOTS`, such as `/disks/Garage/films:/disks/Garage/tv:/disks/Garage/anime`. mediaman makes folders named `films`, `tv` and `anime` (a second library of one kind takes its Plex name). Where one is missing from the list, the page names it.
 3. Run `docker compose up -d`.
 4. Open Settings → Disk space → **Add a disk**, pick it and press **Add this disk**.
 
@@ -58,7 +58,7 @@ mediaman makes the folders, adds them to your Plex libraries and sets up NZBGet.
 - NZBGet is set up only while nothing is downloading. Until then mediaman starts no download of its own, for up to six hours. It needs NZBGet 25.4 or newer.
 - If Plex cannot find the disk, type its path under **Where Plex sees it** and press **Try again**.
 
-**A disk given by itself** (`/mnt/garage:/mnt/garage`) also works, but costs you two things. Once unplugged, it is seen again only after a restart, and Compose may not start mediaman while its folder is missing.
+**A disk given by itself** (`/disks/Garage:/disks/Garage`) also works, but costs you two things. Once unplugged, it is seen again only after a restart, and Compose may not start mediaman while its folder is missing.
 
 **On a Mac** the folder above your drives is `/Volumes`, which holds every drive you plug in. To keep one from mediaman, give each media drive by itself. Two drives of the same size and nearly the same free space under one shared folder can look like one.
 

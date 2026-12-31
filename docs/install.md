@@ -6,14 +6,14 @@ Start it as the [README](../README.md#run-it) shows, on an amd64 or arm64 machin
 
 ## Folders
 
-It is simplest when Plex, NZBGet and mediaman see your media under the **same path**, and user 1000 must be able to write to it. Give mediaman the folder **above** your media disks, one that holds nothing else, with `rslave`, even if you have one disk now. If Plex has your films in `/mnt/disks/media/films`:
+It is simplest when Plex, NZBGet and mediaman see your media under the **same path**, and user 1000 must be able to write to it. Give mediaman the folder **above** your media disks, one that holds nothing else, with `rslave`, even if you have one disk now. If Plex has your films in `/disks/Media/films`:
 
 ```yaml
     environment:
-      MEDIAMAN_DELETE_ROOTS: /mnt/disks/media/films
-      MEDIAMAN_MEDIA_PATH: /mnt/disks/media    # for the disk figures in the weekly email
+      MEDIAMAN_DELETE_ROOTS: /disks/Media/films
+      MEDIAMAN_MEDIA_PATH: /disks/Media    # for the disk figures in the weekly email
     volumes:
-      - /mnt/disks:/mnt/disks:rslave
+      - /disks:/disks:rslave
 ```
 
 A folder of one library alone works too, but mediaman cannot put other libraries on that disk, and an unplugged disk is seen again only after a restart. Compose may not start mediaman while the folder is missing. For more disks, and on a Mac, see [Several disks](storage.md#several-disks).

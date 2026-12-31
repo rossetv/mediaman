@@ -2,7 +2,7 @@
 
 A home for your Plex library. Watch in the browser or on the TV, find what to watch next, and ask for what is missing.
 
-![You press Download on a show. mediaman picks the best copy from your own indexers, makes room if the disk is full, NZBGet downloads it, mediaman files it and tells Plex, and you watch.](docs/images/how-it-works.svg)
+![You press Download on a show. mediaman picks the best copy from your own indexers, makes room if no disk has room, NZBGet downloads it, mediaman files it and tells Plex, and you watch.](docs/images/how-it-works.svg)
 
 ![The home page: a film to go on with over its own picture, with Resume and Details, and under it the titles you are in the middle of.](docs/images/watch.webp)
 
