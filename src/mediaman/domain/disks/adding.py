@@ -770,7 +770,8 @@ def _find(conn: sqlite3.Connection, plex: PlexClient, disk: places.Disk) -> bool
     """Ask Plex's folder browser for a folder made on the disk, and note where it sees each of
     the disk's folders. False where it sees it nowhere."""
     row = conn.execute("SELECT plex_path FROM engine_disks WHERE id = ?", (disk.id,)).fetchone()
-    home = disk.roots[0].path
+    # Another library's folder may be missing.
+    home = next((r.path for r in disk.roots if os.path.isdir(r.path)), disk.roots[0].path)
     probe = os.path.join(home, _FIND_PREFIX + secrets.token_hex(6))
     with _on_the_disk():
         for left in os.listdir(home):
@@ -833,10 +834,12 @@ def _plex_step(conn: sqlite3.Connection, disk_id: int, plex: PlexClient | None) 
             disk = places.disk(conn, disk_id)
             assert disk is not None
         plex_folders.settle(conn, plex)
+        # The folders made now: another library's may be missing, and is not waited for.
+        made = _setup(conn, disk_id)["folders"].get("roots", [])
         wanted = [
             (root.library, root.plex_path)
             for root in disk.roots
-            if root.library is not None and root.plex_path is not None
+            if root.id in made and root.library is not None and root.plex_path is not None
         ]
         for library, path in wanted:
             listed = {folder.rstrip("/\\") for folder in plex.folders(library)}

@@ -388,6 +388,30 @@ def test_a_library_ticked_later_gets_its_folder_on_each_shared_disk(conn, garage
     assert _steps(conn, disk_id)["plex"] == ("todo", None)
 
 
+def test_a_library_added_to_a_disk_does_not_wait_for_another_ones_missing_folder(
+    conn, garage, plex, monkeypatch
+):
+    disk_id = adding.begin(conn, garage, "Garage")
+    adding.carry_on(conn, plex, None, now=NOW)
+    os.rename(f"{garage}/films", f"{garage}/movies")
+    plex.listed = {"1": [f"{garage}/movies"]}
+    plex.scans.clear()
+    plex.libraries.append({"id": "3", "type": "show", "title": "Cartoons"})
+    config_store.set_library_settings(conn, "3", kind="tv")
+
+    def settle(conn, _plex):
+        # The missing folder is not put back.
+        plex.listed |= {"2": [f"{garage}/tv"], "3": [f"{garage}/cartoons"]}
+
+    monkeypatch.setattr(plex_folders, "settle", settle)
+
+    adding.library_added(conn, "3")
+    adding.carry_on(conn, plex, None, now=NOW)
+
+    assert _steps(conn, disk_id) == dict.fromkeys(("folders", "plex", "nzbget"), ("done", None))
+    assert plex.scans == [("3", f"{garage}/cartoons")]
+
+
 def test_a_folder_a_later_library_may_not_have_stands_on_the_disks_row(
     conn, garage, plex, monkeypatch
 ):
