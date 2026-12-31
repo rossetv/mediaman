@@ -88,6 +88,9 @@ _looks: DiskReads[Look] = DiskReads(16, late_ttl=150.0)
 # Since when each folder has given no answer.
 _silent: dict[str, float] = {}
 _written: DiskReads[tuple[bool, str]] = DiskReads(16, keeps=False)
+# Whether a look asks the disk itself, past the page cache, which keeps a disk from sleeping: not
+# once it is known that no disks share the libraries.
+_past_cache = True
 
 
 class Look(NamedTuple):
@@ -135,7 +138,7 @@ def _read_mark(folder: str) -> str | None:
         with os.fdopen(os.open(os.path.join(folder, MARKER), flags), errors="replace") as file:
             # A pulled disk on Linux still lists its folders from memory: ask the disk itself.
             fadvise = getattr(os, "posix_fadvise", None)
-            if fadvise is not None:
+            if _past_cache and fadvise is not None:
                 fadvise(file.fileno(), 0, 0, getattr(os, "POSIX_FADV_DONTNEED", 4))
             return file.read(64).strip()
     except FileNotFoundError:
@@ -200,7 +203,7 @@ def _still_unmarked(conn: sqlite3.Connection, folder: str, seen: Look | None) ->
 def unwritable(conn: sqlite3.Connection) -> list[str]:
     """The library folders that mediaman cannot write to now, or could not when they were
     chosen; not one that is away."""
-    looks = _looks.read_all(_folders(conn), _look)
+    looks = _look_at_all(conn, _folders(conn))
     return [
         f
         for f, found in looks.items()
@@ -240,8 +243,17 @@ def _present_in(conn: sqlite3.Connection, folders: Collection[str]) -> list[sqli
     ).fetchall()
 
 
+def _look_at_all(conn: sqlite3.Connection, folders: Iterable[str]) -> dict[str, Look | None]:
+    # Imported here: it reaches this module.
+    from mediaman.domain.engine.library import places
+
+    global _past_cache
+    _past_cache = places.is_shared(conn)
+    return _looks.read_all(folders, _look)
+
+
 def _away(conn: sqlite3.Connection, folders: Iterable[str]) -> list[str]:
-    looks = _looks.read_all(folders, _look)
+    looks = _look_at_all(conn, folders)
     for folder, found in looks.items():
         if found is None:
             _silent.setdefault(folder, time.monotonic())
@@ -449,7 +461,7 @@ def note_seen(conn: sqlite3.Connection, mark: Callable[[str], bool]) -> None:
     ``choose``. One emptied on a shared disk that is plugged in is marked and taken as it is. A
     folder no longer a library is forgotten."""
     folders = _folders(conn)
-    looks = _looks.read_all(folders, _look)
+    looks = _look_at_all(conn, folders)
     for folder, found in looks.items():
         if found is not None:
             _silent.pop(folder, None)

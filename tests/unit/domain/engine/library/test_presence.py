@@ -10,7 +10,7 @@ import pytest
 
 from mediaman.domain.engine import config_store
 from mediaman.domain.engine.importing.run import mark_root
-from mediaman.domain.engine.library import presence, store
+from mediaman.domain.engine.library import places, presence, store
 from mediaman.platform.storage import disk_reads
 from tests.helpers.factories import insert_media_item, insert_settings
 
@@ -360,10 +360,27 @@ def test_a_library_whose_marker_cannot_be_read_from_its_disk_is_away(
     def pulled(*args):
         raise OSError(code, os.strerror(code))
 
+    monkeypatch.setattr(places, "is_shared", lambda conn: True)
     monkeypatch.setattr(presence.os, "posix_fadvise", pulled, raising=False)
 
     assert presence.away(conn) == [str(library)]
     assert presence.disconnected(conn) == [str(library)]
+
+
+def test_only_disks_that_share_the_libraries_are_read_past_the_cache(conn, disk, monkeypatch):
+    asked = []
+    monkeypatch.setattr(presence.os, "posix_fadvise", lambda *how: asked.append(how), raising=False)
+
+    presence.away(conn)
+    presence.note_seen(conn, mark_root)
+    assert asked == []  # one disk, left to sleep
+
+    conn.execute(
+        "INSERT INTO engine_disks (name, path, shared, added_at) VALUES ('Flash', '/f', 1, ?)",
+        (ISO,),
+    )
+    presence.away(conn)
+    assert len(asked) == 2  # its two folders
 
 
 def test_an_empty_folder_of_another_disk_with_a_recorded_file_is_away(conn, library, tmp_path):
