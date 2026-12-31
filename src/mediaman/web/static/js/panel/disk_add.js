@@ -134,7 +134,8 @@
     var words = kindWords(libraries.map(function (l) { return l.kind; }));
     var titles = libraries.map(function (l) { return l.name; });
     var rows = {
-      folders: ['Folders for ' + (joined(words) || 'your libraries'), 'What is on the disk already stays as it is.'],
+      folders: ['Folders for ' + (joined(words) || 'your libraries'), 'What is on the disk already stays as it is. ' +
+        'On a disk you add again, of a title you now have twice the better copy stays; the other is deleted a day later.'],
       plex: ['Plex', 'Adds the folders to ' + (joined(titles) || 'your libraries') + '.'],
       nzbget: ['NZBGet', 'Downloads for this disk finish on it.'],
     };
