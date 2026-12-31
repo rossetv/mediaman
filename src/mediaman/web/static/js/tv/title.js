@@ -1040,7 +1040,9 @@
   /* The page's words that are too long for a tile, said shorter. */
   function inShort(text) {
     return text.replace('Can’t be asked for yet', 'Can’t ask yet').replace('Can’t be filed yet', 'Can’t file yet')
-      .replace(/^Episode (\d+) · (?!\d+%)/, 'E$1 · ');
+      .replace(/^Episode (\d+) · (?!\d+%)/, 'E$1 · ')
+      .replace(/^(\d+) episodes? can’t be played right now$/, '$1 can’t play now')
+      .replace('Can’t be played right now', 'Can’t play now');
   }
 
   /* The few words a tile has room for. */
@@ -1048,6 +1050,7 @@
     var n = season.now && plain(season.now);
     if (!n) return '';
     var row = W.season(n, !!s.data.admin, s.now);
+    if (row.mark === 'away') return inShort(row.text);
     // Its number says more than which episode it is of.
     if (row.mark === 'dl') return inShort(row.text.replace(/^(Episode \d+ · \d+%).*$/, '$1'));
     // The rest of the words has no room.
@@ -1145,7 +1148,7 @@
     }
   }
 
-  function dot(text) { return /[.!?]$/.test(text) ? text : text + '.'; }
+  function dot(text) { return /[.!?…]$/.test(text) ? text : text + '.'; }
 
   /* How a season that has no episodes here stands, and what OK on its tile does. */
   function seasonSaid(s, season) {

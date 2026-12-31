@@ -605,7 +605,7 @@ const SCENARIOS = {
     f.now.seasons.push({ ...copy(FIXTURES.titles.ttl_none_show.now.seasons[0]), number: 3 });
     const t = await titled(f);
     t.answers['app/title/tmdb-tv-601/again'] = [200, { ok: true }];
-    const out = { button: t.look().button };
+    const out = { button: t.look().button, tiles: t.tiles() };
     if (what === 'button') {
       await t.press(OK, 1000);
       out.sent = t.sentTo('app/title/tmdb-tv-601/again');
@@ -623,6 +623,17 @@ const SCENARIOS = {
     out.played = t.sentTo('play').length;
     out.errors = t.errors;
     return out;
+  },
+  // A season being looked for, said under its tile.
+  async finding() {
+    const f = fixture('ttl_coming_show');
+    f.now.item = null;
+    const season = f.now.seasons.find((n) => n.number === 1);
+    Object.assign(season, { status: 'asked', have: 0, part: { state: 'searching', looking: true, wait: 'finding', title: 'X' } });
+    const t = await titled(f);
+    await t.press(DOWN, 400);
+    for (let i = 0; i < 4; i += 1) await t.press(LEFT, 500);
+    return { said: t.all('.tvt-none').map((n) => n.textContent)[0], errors: t.errors };
   },
   // A film's place, kept from before it was evicted: `how` 'arrived' is one seen to come back, the
   // library's answer without the place; 'opened' one opened once back, the server saying it;

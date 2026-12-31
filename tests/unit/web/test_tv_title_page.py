@@ -505,3 +505,12 @@ def test_an_episode_whose_disk_is_away_is_marked_and_never_played() -> None:
     assert out["away"] == [False, True, True]
     assert (out["next"], out["played"], out["errors"]) == (0, 0, [])
     assert out["toast"] == "This can’t be played right now."
+
+
+def test_a_tile_says_in_words_it_has_room_for_that_its_season_cannot_be_played() -> None:
+    assert dict(_run("awayShow", "button")["tiles"])["Season 1"] == "2 can’t play now"
+
+
+def test_no_full_stop_is_put_after_an_ellipsis() -> None:
+    out = _run("finding")
+    assert "…" in out["said"] and "…." not in out["said"]
