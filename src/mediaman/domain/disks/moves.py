@@ -839,7 +839,8 @@ def _copy(conn: sqlite3.Connection, move: _Move, stop: Callable[[], bool]) -> No
     files = move.files
     _take_in_new(conn, move)
     total = sum(f["size"] for f in files)
-    _set(conn, move.id, files=files, bytes_total=total)
+    # A wait noted before the copy began is over.
+    _set(conn, move.id, files=files, bytes_total=total, error=None)
     # Videos last: one that is copied when its disk is lost then has its subtitles too.
     for entry in sorted(files, key=lambda f: f["file_id"] is not None):
         if entry["done"] or entry not in files:

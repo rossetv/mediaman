@@ -254,6 +254,7 @@ def test_an_emptying_says_how_far_it_is_and_what_stays(client, conn, tmp_path, m
         "percent": 25,
         "left": [{"code": "unread", "names": ["Orbit Seven"], "said": "can’t be read."}],
         "rest_moved": True,
+        "silent": False,
     }
 
 
@@ -481,3 +482,17 @@ def test_a_stop_without_leave_to_evict_evicts_nothing_whatever_was_seen(
         conn.execute("SELECT state FROM engine_disks WHERE id = ?", (media,)).fetchone()[0]
         == "in_use"
     )
+
+
+def test_an_emptying_that_waits_for_plex_says_so(client, conn, tmp_path) -> None:
+    media = _disk(conn, tmp_path, "Media", state="emptying", emptying_at="2026-01-01")
+    assert _listed(client)["Media"]["emptying"]["silent"] is False
+
+    conn.execute(
+        "INSERT INTO engine_moves (kind, title_id, from_disk, to_disk, why, state, error, asked_at)"
+        " VALUES ('movie', 9, ?, 9, 'emptying', 'queued', 'plex_silent', 'x')",
+        (media,),
+    )
+    conn.commit()
+
+    assert _listed(client)["Media"]["emptying"]["silent"] is True

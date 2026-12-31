@@ -149,3 +149,11 @@ def test_a_name_that_differs_only_by_spaces_is_not_left_to_be_saved() -> None:
     out = _run("rename", _disk(), name="Passport ")
     assert "Save" not in out["buttons"]
     assert out["writes"] == []
+
+
+@pytest.mark.parametrize("silent", [False, True])
+def test_an_emptying_that_waits_for_plex_says_so(silent: bool) -> None:
+    emptying = {"moved": 0, "of": G, "percent": 0, "left": [], "silent": silent}
+    out = _run("look", _disk(state="emptying", emptying=emptying))
+    line = "Plex isn’t answering, so nothing moves just now. It goes on by itself."
+    assert (line in out["text"]) is silent

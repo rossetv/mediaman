@@ -228,7 +228,13 @@ def _emptying(conn: sqlite3.Connection, disk_id: int, since: str | None) -> dict
     ).fetchone()
     moved, of = gone + under_way, gone + _bytes_on(conn, disk_id)
     left = emptying.left(conn, disk_id)
+    # One move that finds Plex silent holds them all.
+    silent = conn.execute(
+        "SELECT 1 FROM engine_moves WHERE error = 'plex_silent'"
+        " AND state IN ('queued', 'copying', 'copied', 'switched')"
+    ).fetchone()
     return {
+        "silent": silent is not None,
         "moved": moved,
         "of": of,
         "percent": min(100 * moved // of, 100) if of else 100,

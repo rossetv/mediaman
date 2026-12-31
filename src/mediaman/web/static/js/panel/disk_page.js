@@ -234,7 +234,8 @@
     bar.firstChild.style.width = e.percent + '%';
     var move = row('Moving its titles to the other disks',
       size(e.moved) + ' of ' + size(e.of) + ' moved. You get a message when you can unplug it.', keepUsing());
-    return [head(d, found), barFor(found), group([move, el('div', 'dk-go-bar', bar)])].concat(leftLines(d), refusedLine());
+    var waits = e.silent && el('p', 'gl-note gl-amber', 'Plex isn’t answering, so nothing moves just now. It goes on by itself.');
+    return [head(d, found), barFor(found), group([move, el('div', 'dk-go-bar', bar)]), waits].concat(leftLines(d), refusedLine());
   }
 
   function empty(d) {
