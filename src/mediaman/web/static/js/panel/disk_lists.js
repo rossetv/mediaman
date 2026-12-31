@@ -543,7 +543,9 @@
     var rows = [].concat.apply([], groups.map(function (g) { return g.items; }));
     var off = stats() && stats().mode === 'off';
     var bytes = rows.reduce(function (n, it) { return n + (it.size_bytes || 0); }, 0);
-    var words = rows.length ? plural(rows.length, 'title') + ' evicted, ' + size(bytes)
+    // A group with a reason of its own left with its disk.
+    var left = groups.some(function (g) { return g.reason; }) ? ' not here any more, ' : ' evicted, ';
+    var words = rows.length ? plural(rows.length, 'title') + left + size(bytes)
       : off ? 'Nothing has been evicted' : 'Nothing in the last ' + data.days + ' days';
     headline(f, words);
     // With nothing listed, the headline has said how far back that is.

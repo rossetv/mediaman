@@ -496,6 +496,15 @@ def test_what_was_evicted_is_grouped_and_says_where_a_person_was():
     assert out["named"] == ["Re-download Marble Arcade"]
 
 
+def test_what_left_with_its_disk_is_not_counted_as_evicted():
+    evicted = _evicted()
+    evicted["groups"].append({**evicted["groups"][0], "day": "c", "reason": "its disk is gone"})
+
+    out = _run("drawn", place="storage/evicted", evicted=evicted)
+
+    assert out["head"] == "2 titles not here any more, 192 GB"
+
+
 def test_re_download_goes_queued_ready_play_and_the_row_leaves():
     out = _run(
         "again",
