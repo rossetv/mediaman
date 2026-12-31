@@ -8,6 +8,7 @@ import os
 import shutil
 from datetime import timedelta
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -15,7 +16,7 @@ from mediaman.domain.disks import absence, adding, emptying, moves
 from mediaman.domain.engine.api import TitleKey
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.importing.transfer import Failed, Failure
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import parted, store
 from mediaman.domain.eviction import across, line, preview
 from mediaman.domain.eviction import run as eviction
 from mediaman.domain.eviction.playing import PlayingNow
@@ -954,8 +955,11 @@ def test_old_files_go_once_their_disk_lets_them_be_deleted(world, unlocked, used
     world.run(12)
     if used_on:
         emptying.keep_using(world.conn, world.disk_id("archive"))
+    asked_plex = Mock(wraps=parted._in_plex)
+    world.monkeypatch.setattr(parted, "_in_plex", asked_plex)
     world.days(2)
     assert world.disks_with("Old Harbour") == ["archive", "passport"]
+    asked_plex.assert_not_called()
 
     _set_mode(world.disks["archive"].path, 0o755)
     world.days(2)
