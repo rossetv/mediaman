@@ -37,7 +37,7 @@ import shutil
 import sqlite3
 import threading
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
@@ -88,6 +88,7 @@ from mediaman.domain.eviction.playing import PlayingNow, playing_now, plex_sessi
 from mediaman.domain.eviction.removed import (
     CLIENT_SILENT,
     FILES_STAY,
+    Removal,
     Space,
     Watch,
     await_stopped,
@@ -551,6 +552,13 @@ class _Guards(NamedTuple):
     import_dates: ImportDates
 
 
+class _Freed(NamedTuple):
+    """What a removal freed: on the disk it was made for, and by key on others with it."""
+
+    here: int
+    elsewhere: Mapping[str, int]
+
+
 @dataclass
 class _Pass:
     conn: sqlite3.Connection
@@ -729,7 +737,11 @@ class _Pass:
                 self.hung.add(disk.disk_key)
                 # For the pass that finds the disk answering again.
                 watch = read_watch(self.conn, disk.disk_key) or begin_watch()
-                going = [one.path for one in set(removals(self.conn)) - noted]
+                going = [
+                    one.path
+                    for one in set(removals(self.conn)) - noted
+                    if self.on(one.path, disk).disk_key == disk.disk_key
+                ]
                 watch = watch._replace(going=going, hung=True, counted=False)
                 save_watch(self.conn, disk.disk_key, watch if going or watch.gone else None)
             # Any folder that hangs would hold up the removals on every disk.
@@ -826,22 +838,25 @@ class _Pass:
             elif plays:
                 continue
             going = None
+            files = (tracked_paths(deletion) or []) if deletion is not None else []
             if disk is not None:
                 if (look := self.look(disk)) is None:
                     continue
                 watched = read_watch(conn, disk.disk_key) is not None
-                files = (tracked_paths(deletion) or []) if deletion is not None else []
+                here = [path for path in files if self.on(path, disk).disk_key == disk.disk_key]
                 title = None if watched or deletion is None else deletion.title
-                going = self.begin_removal(disk, look, files, title)._replace(counted=True)
+                going = self.begin_removal(disk, look, here, title)._replace(counted=True)
+            noted = set(removals(conn))
             try:
                 result = self.execute({action_id}, disk)
             except DiskHangs:
                 continue
             if result is None:
                 return
-            freed = result["reclaimed_bytes"]
-            if freed and disk is not None and going is not None:
-                _count_evicted(conn, disk.disk_key, freed, self.now)
+            if result["reclaimed_bytes"] and disk is not None and going is not None:
+                went = self.freed(disk, noted, result["reclaimed_bytes"], files)
+                for key, size in ((disk.disk_key, went.here), *went.elsewhere.items()):
+                    _count_evicted(conn, key, size, self.now)
                 save_watch(conn, disk.disk_key, going if watched else None)
 
     def begin_removal(
@@ -882,22 +897,57 @@ class _Pass:
         """What plays now."""
         return playing_now(self.conn, self.read_sessions)
 
-    def evict(self, candidate: Candidate, detail: str, disk: LibraryDisk) -> int | None:
-        """Remove the title from *disk* through the deletion pass; bytes freed, or None if it
-        stayed. Raises ``DiskHangs`` when the disk stops answering part-way."""
+    def on(self, path: str, disk: LibraryDisk) -> LibraryDisk:
+        """The disk of the file at *path* of a title of *disk*; *disk* where it cannot be told."""
+        return disk_of_path(os.path.dirname(path), list(self.disks)) or disk
+
+    def freed(
+        self,
+        disk: LibraryDisk,
+        noted: Collection[Removal],
+        freed: int,
+        title: Collection[str],
+    ) -> _Freed:
+        """Where the *freed* bytes were, of a removal for *disk* of the files at *title*, by the
+        removals *noted* before it."""
+        folders = tuple(os.path.dirname(path).rstrip("/") + "/" for path in title)
+        elsewhere: Counter[str] = Counter()
+        for one in set(removals(self.conn)).difference(noted):
+            on = self.on(one.path, disk).disk_key
+            of_title = on != disk.disk_key and one.path.startswith(folders)
+            if of_title and not os.path.lexists(one.path):
+                elsewhere[on] += one.bytes
+        return _Freed(max(freed - elsewhere.total(), 0), elsewhere)
+
+    def evict(
+        self, candidate: Candidate, detail: str, disk: LibraryDisk, *, limited: bool = True
+    ) -> int | None:
+        """Remove the title through the deletion pass for room on *disk*; the bytes freed
+        there, or None if it stayed. With *limited*, what went from other disks with it counts
+        against their limit of today. Raises ``DiskHangs`` when the disk stops answering
+        part-way."""
         conn = self.conn
         if self.guards is None:
             return None
         noted = set(removals(conn))
         action_id = schedule_eviction(conn, candidate.media_item_id, detail, now_iso())
         conn.commit()
+        deletion = fetch_deletion(conn, action_id)
+        title = (tracked_paths(deletion) or []) if deletion is not None else []
         result = self.execute({action_id}, disk)
         drop_unstarted_eviction(conn, action_id)
         conn.commit()
-        self.own |= {one.path for one in set(removals(conn)) - noted}
+        self.own |= {
+            one.path
+            for one in set(removals(conn)) - noted
+            if self.on(one.path, disk).disk_key == disk.disk_key
+        }
         if result is None or (not result["deleted"] and not result["reclaimed_bytes"]):
             return None
-        return result["reclaimed_bytes"]
+        went = self.freed(disk, noted, result["reclaimed_bytes"], title)
+        for key, size in went.elsewhere.items() if limited else ():
+            _count_evicted(conn, key, size, self.now)
+        return went.here
 
 
 def _spans_disks(conn: sqlite3.Connection, disk: LibraryDisk) -> bool:
@@ -1822,7 +1872,8 @@ def _evict_named(
             if not room.open(candidate):
                 continue
             try:
-                freed = run.evict(candidate, f"emptying:{disk.disk_key}", disk)
+                detail = f"emptying:{disk.disk_key}"
+                freed = run.evict(candidate, detail, disk, limited=False)
             except DiskHangs:
                 break
             if freed is None:

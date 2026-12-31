@@ -2196,3 +2196,53 @@ def test_an_emptying_evicts_nothing_while_a_pass_runs(conn, disk, shared):
         assert _named(conn, disk, shared, ["film"]) == []
 
     assert os.path.exists(film)
+
+
+def _season_on_both(conn, disk, shared, monkeypatch) -> None:
+    """A season of 6 GB on Media and 20 GB on Archive."""
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", f"{disk.root}:{shared.archive}")
+    (shared.archive / "keep.txt").write_text("x")
+    files = []
+    for root, number, gb in ((disk.root, 1, 6), (shared.archive, 2, 20)):
+        season = root / "show" / "Season 1"
+        season.mkdir(parents=True)
+        path = season / f"show.s01e0{number}.mkv"
+        with open(path, "wb") as f:
+            f.truncate(gb * GB)
+        files.append({"path": str(path), "size": gb * GB})
+    disk.files[files[0]["path"]] = 6 * GB
+    insert_media_item(
+        conn,
+        id="season",
+        plex_rating_key="season",
+        title="Show",
+        media_type="tv_season",
+        show_rating_key="show",
+        season_number=1,
+        added_at=(NOW - timedelta(days=300)).isoformat(),
+        file_path=str(disk.root / "show" / "Season 1"),
+        file_size_bytes=26 * GB,
+    )
+    disk.engine.know_show(500, "Show", tvdb_id=501, year=2020, seasons={1: [None, None]})
+    disk.engine.add_title(TitleKey("tv", 500))
+    conn.execute(
+        "UPDATE media_items SET tmdb_id = 500, tracked_files = ? WHERE id = 'season'",
+        (json.dumps(files),),
+    )
+    conn.commit()
+
+
+def test_a_season_on_two_disks_counts_on_each_for_what_it_had_there(
+    conn, disk, shared, monkeypatch
+):
+    disk.base = 20 * GB
+    shared.archive_free = 0
+    shared.lands(monkeypatch, gb=6)
+    _season_on_both(conn, disk, shared, monkeypatch)
+
+    _pass(conn, libraries=lambda: {"1": "show"})
+    _pass(conn, libraries=lambda: {"1": "show"}, now=AFTER)
+
+    days = dict(conn.execute("SELECT disk_key, evicted_bytes FROM eviction_days"))
+    assert days == {str(disk.root): 6 * GB, str(shared.archive): 20 * GB}
+    assert _notice(conn, str(disk.root)) is None
