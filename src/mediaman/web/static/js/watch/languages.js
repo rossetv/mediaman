@@ -795,7 +795,7 @@
       return p;
     }
 
-    var WAITS = 'Waits for room on the disk first';
+    var WAITS = 'Waits for room first';
     /* Said of a copy that is only taken as a person picks it. */
     function onlyPicked(ver) { return 'mediaman doesn’t take it by itself: ' + ver.why; }
 

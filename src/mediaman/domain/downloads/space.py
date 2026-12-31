@@ -47,7 +47,7 @@ _NOTICES = frozenset({"waiting", "limit", "making_room"})
 _ON_ITS_WAY = frozenset({"queued", "almost_ready"})
 
 #: What is said of a download held for want of room that nothing makes room for.
-NO_ROOM_WORDS = "There’s no room on the disk for it"
+NO_ROOM_WORDS = "There’s no room for it"
 IMPORTS_ITSELF = "It’s added by itself once there is room"
 
 

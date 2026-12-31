@@ -377,7 +377,7 @@ def test_a_held_download_waits_for_space_only_where_eviction_makes_room_for_it(
 
     assert (card["state"], card.get("space")) == (state, space)
     if reason == NO_ROOM and not space:
-        assert card["attention"] == "There’s no room on the disk for it"
+        assert card["attention"] == "There’s no room for it"
         assert card["stopped"] == "It’s added by itself once there is room"
 
 

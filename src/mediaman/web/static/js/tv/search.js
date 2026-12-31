@@ -176,7 +176,7 @@
       if (d && /^(downloading|almost_ready)$/.test(d.state)) return '';
       full = full || Boolean(d && d.state === 'waiting_for_space' && !d.making);
     }
-    return full ? 'There is no room on the disk. These carry on by themselves once there is.' : '';
+    return full ? 'There is no room for these. They carry on by themselves once there is.' : '';
   }
 
   function entries(s) {

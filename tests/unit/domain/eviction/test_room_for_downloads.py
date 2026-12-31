@@ -1473,7 +1473,7 @@ def test_nothing_goes_for_a_film_whose_room_cannot_all_be_made_and_its_title_say
     )  # fmt: skip
     items, *_ = engine_queue(LiveEngine(parts, clock=lambda: NOW), NOW)
     [card] = [item for item in items if item["title"] == "Glass Harbour"]
-    assert card["search_hint"].startswith("No room on the disk")
+    assert card["search_hint"].startswith("No room for the copy")
 
 
 @pytest.mark.parametrize("units", [6, KEEP + 9])
