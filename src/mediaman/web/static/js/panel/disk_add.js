@@ -1,6 +1,5 @@
-/* Adding a disk: which one, what mediaman sets up, and how far it has got. The disk picked and the
-   one being set up are remembered in the browser, so a reload or a step away shows them again;
-   the server goes on setting up by itself.
+/* Adding a disk: which one, what mediaman sets up, and how far it has got. The server sets up by
+   itself and says which disks it is setting up; the tab remembers only the one on show.
 
    MM.panel.diskAdd.share(id) takes a disk in use to step 2, to be used for every library.
 
@@ -17,7 +16,6 @@
 
   var POLL_MS = 2000;
   var PICK = 'mm-disk-pick';
-  var ADDING = 'mm-disk-adding';
   var STEPS = ['folders', 'plex', 'nzbget'];
   var KIND_WORDS = { movie: 'films', tv: 'TV', anime: 'anime' };
   var NOT_HERE = 'Not here? Give mediaman the folder above your media disks in docker-compose.yml, then run ' +
@@ -49,20 +47,23 @@
   var sending = false;
   var mark = '';
 
-  /* ── What is remembered ── */
+  /* ── The disk on show ── */
 
-  function store(name) { return name === PICK ? window.sessionStorage : window.localStorage; }
-
-  function recall(name) {
-    try { return JSON.parse(store(name).getItem(name)); } catch (e) { return null; }
+  // {path, disk_id, name} while it is being picked; {adding: its id, ...} once it is being set up.
+  function recall() {
+    try { return JSON.parse(window.sessionStorage.getItem(PICK)); } catch (e) { return null; }
   }
 
-  function remember(name, value) {
+  function remember(value) {
     try {
-      if (value === null) store(name).removeItem(name);
-      else store(name).setItem(name, JSON.stringify(value));
+      if (value === null) window.sessionStorage.removeItem(PICK);
+      else window.sessionStorage.setItem(PICK, JSON.stringify(value));
     } catch (e) { /* only a reload loses it */ }
   }
+
+  function settingUp() { var pool = MM.panel.disks.pool(); return (pool && pool.adding) || []; }
+
+  function record(d) { return { adding: d.id, name: d.name, total: d.total, free: d.free }; }
 
   /* ── Words ── */
 
@@ -175,7 +176,8 @@
     var text = said || 'Something went wrong. Try again.';
     if (code === 'plex_cannot_find') {
       title = 'Plex can’t find ' + disk.name;
-      text = 'Plex has no folder ' + disk.path + '. It may know the disk by another path.';
+      text = (disk.path ? 'Plex has no folder ' + disk.path : 'Plex can’t see its folder') +
+        '. It may know the disk by another path.';
     } else if (code === 'plex_silent') {
       title = 'Plex isn’t answering';
       text = 'Try again once it does.';
@@ -211,17 +213,17 @@
     var b = el('button', 'gl-row', [words, value, icon('i-chevron-right')],
       { type: 'button', 'data-k': 'disk ' + d.path, 'data-you-go': 'storage/add/what' });
     b.addEventListener('click', function () {
-      remember(PICK, { path: d.path, disk_id: held ? d.disk_id : null });
+      remember({ path: d.path, disk_id: held ? d.disk_id : null });
     });
     return b;
   }
 
-  // The disk being set up is not among the candidates, so it keeps a row of its own.
-  function pendingRow(adding) {
+  // A disk being set up is not among the candidates, so it keeps a row of its own.
+  function pendingRow(d) {
     var b = el('button', 'gl-row', [
-      el('span', 'gl-row__t', [adding.name, el('small', null, 'Being set up')]), icon('i-chevron-right'),
-    ], { type: 'button', 'data-k': 'adding', 'data-you-go': 'storage/add/what' });
-    b.addEventListener('click', function () { remember(PICK, null); });
+      el('span', 'gl-row__t', [d.name, el('small', null, 'Being set up')]), icon('i-chevron-right'),
+    ], { type: 'button', 'data-k': 'adding ' + d.id, 'data-you-go': 'storage/add/what' });
+    b.addEventListener('click', function () { remember(record(d)); });
     return b;
   }
 
@@ -232,9 +234,8 @@
         ? [head, alertLine('Couldn’t look for disks.'), foot([press('Try again', 'retry', true, function () { lost = false; drawList(); look(); })])]
         : [head, spin('Looking for disks…')]);
     }
-    var adding = recall(ADDING);
-    var rows = (adding && !adding.done ? [pendingRow(adding)] : []).concat(found.disks.map(diskRow));
-    draw(JSON.stringify(['list', found, adding && !adding.done && adding.id]), [
+    var rows = settingUp().map(pendingRow).concat(found.disks.map(diskRow));
+    draw(JSON.stringify(['list', found, settingUp()]), [
       head,
       rows.length ? el('div', 'gl-group', rows) : el('p', 'gl-note', 'mediaman sees no disk it does not use.'),
       el('p', 'gl-note', NOT_HERE),
@@ -250,20 +251,25 @@
 
   function drawWhat(pick, d) {
     var share = d.disk_id !== null && d.disk_id !== undefined;
-    var leave = refused && refused.code === 'no_leave' ? refused : null;
+    var closed = d.no_leave && d.no_leave.length ? { folders: d.no_leave } : null;
+    var leave = closed || (refused && refused.code === 'no_leave' ? refused : null);
     var name = pick.name !== undefined ? pick.name : d.name;
     var shown = { name: name || d.name, path: d.path, libraries: found.libraries };
     var input = !share && field('Name', name, 'name', { maxlength: '64' });
     if (input) {
       input.addEventListener('input', function () {
         pick.name = input.value;
-        remember(PICK, pick);
+        remember(pick);
       });
     }
     var label = share ? 'Use it for everything' : 'Add this disk';
     var button = leave
-      ? press('Look again', 'add', false, function (b) { send(pick, d, b, 'Looking…'); })
-      : press(label, 'add', true, function (b) { send(pick, d, b, 'Adding…'); });
+      ? press('Look again', 'add', false, function (b) {
+        var done = MM.parts.wait(b, 'Looking…');
+        refused = null;
+        look().then(done);
+      })
+      : press(label, 'add', true, function (b) { send(pick, d, b); });
     if (input) {
       input.addEventListener('keydown', function (e) {
         if (e.key === 'Enter') { e.preventDefault(); button.click(); }
@@ -281,6 +287,8 @@
   }
 
   function drawProgress(adding) {
+    var libraries = (found && found.libraries) || adding.libraries;
+    var disk = { name: adding.name, path: adding.path, libraries: libraries };
     var done = at === 'storage/add/ready';
     var fail = !done && failedStep();
     var cannotFind = fail && fail.code === 'plex_cannot_find';
@@ -290,8 +298,7 @@
     if (done) {
       button = el('button', 'gl-btn gl-btn--main', 'Done', { type: 'button', 'data-k': 'done', 'data-you-go': 'storage' });
     } else if (fail) {
-      button = press(fail.code === 'no_leave' ? 'Look again' : 'Try again', 'retry', fail.code !== 'no_leave',
-        function (b) { retry(adding, b); });
+      button = press('Try again', 'retry', true, function (b) { retry(adding, b); });
       if (where) {
         where.addEventListener('keydown', function (e) {
           if (e.key === 'Enter') { e.preventDefault(); button.click(); }
@@ -301,13 +308,13 @@
       button = el('button', 'gl-btn gl-btn--main', null, { type: 'button', 'data-k': 'busy' });
       MM.parts.wait(button, 'Adding…');
     }
-    draw(JSON.stringify(['progress', at, adding.id, setup, refused]), [
-      fail && failNote(adding, fail),
+    draw(JSON.stringify(['progress', at, adding.adding, libraries, setup, refused]), [
+      fail && failNote(disk, fail),
       done ? lead(adding.name + ' is ready', 'New titles can go there from now on. There is nothing else to do.')
         : lead(adding.name, adding.free === undefined ? '' : roomWords(adding)),
       where && el('div', 'gl-group', row('Where Plex sees it', 'As you would type it in Plex.', where)),
       el('h3', 'gl-title', done ? 'Set up' : 'Setting up'),
-      stepRows(adding, done ? { folders: { sign: 'done' }, plex: { sign: 'done' }, nzbget: { sign: 'done' } } : signs()),
+      stepRows(disk, done ? { folders: { sign: 'done' }, plex: { sign: 'done' }, nzbget: { sign: 'done' } } : signs()),
       refused ? alertLine(refused.words) : null,
       foot([button]),
     ]);
@@ -324,7 +331,7 @@
 
   function look() {
     var mine = turn;
-    MM.api.get('/api/disks/candidates').then(function (data) {
+    return MM.api.get('/api/disks/candidates').then(function (data) {
       if (mine !== turn) return;
       found = data;
       lost = false;
@@ -340,24 +347,23 @@
   function poll() {
     clearTimeout(timer);
     var mine = turn;
-    var adding = recall(ADDING);
-    if (!adding || adding.done) return;
-    MM.api.get('/api/disks/' + adding.id + '/setup').then(function (data) {
+    var adding = recall();
+    if (!adding || !adding.adding || adding.done) return;
+    MM.api.get('/api/disks/' + adding.adding + '/setup').then(function (data) {
       if (mine !== turn) return;
       setup = data;
       if (data.ready) {
         adding.done = true;
-        remember(ADDING, adding);
+        remember(adding);
         MM.panel.disks.again();
-        if (at === 'storage/add/what') return go('storage/add/ready');
-        return show();
+        return go('storage/add/ready');
       }
       show();
-      if (at === 'storage/add/what' && !failedStep()) later();
+      if (!failedStep()) later();
     }, function (err) {
       if (mine !== turn) return;
       if (err && err.status === 404) {
-        remember(ADDING, null);
+        remember(null);
         return go('storage/add');
       }
       later();
@@ -388,7 +394,7 @@
     return MM.reauth.run(function () { return MM.api.post(path, body); }, { what: what });
   }
 
-  function send(pick, d, button, words) {
+  function send(pick, d, button) {
     if (sending) return;
     var share = d.disk_id !== null && d.disk_id !== undefined;
     var name = (share ? d.name : pick.name !== undefined ? pick.name : d.name).trim();
@@ -397,7 +403,7 @@
       return show();
     }
     sending = true;
-    var done = MM.parts.wait(button, words);
+    var done = MM.parts.wait(button, 'Adding…');
     var mine = turn;
     var libraries = found.libraries;
     var sent = share ? post('/api/disks/' + d.disk_id + '/share', undefined, 'use this disk for everything')
@@ -405,10 +411,9 @@
     sent.then(function (data) {
       sending = false;
       done();
-      remember(ADDING, {
-        id: share ? d.disk_id : data.id, name: name, path: d.path, total: d.total, free: d.free, libraries: libraries,
+      remember({
+        adding: share ? d.disk_id : data.id, name: name, path: d.path, total: d.total, free: d.free, libraries: libraries,
       });
-      remember(PICK, null);
       MM.panel.disks.again();
       if (mine !== turn) return;
       refused = null;
@@ -431,7 +436,7 @@
     var done = MM.parts.wait(button, 'Trying…');
     var mine = turn;
     var path = typed.trim();
-    post('/api/disks/' + adding.id + '/setup', path ? { plex_path: path } : {}, 'try setting up the disk again').then(function () {
+    post('/api/disks/' + adding.adding + '/setup', path ? { plex_path: path } : {}, 'try setting up the disk again').then(function () {
       sending = false;
       done();
       if (mine !== turn) return;
@@ -458,23 +463,28 @@
 
   function show() {
     if (at === 'storage/add') return drawList();
-    var adding = recall(ADDING);
+    var pick = recall();
     if (at === 'storage/add/ready') {
-      if (adding && adding.done) return drawProgress(adding);
-      return go(adding ? 'storage/add/what' : 'storage/add');
+      if (pick && pick.done) return drawProgress(pick);
+      return go(pick && pick.adding ? 'storage/add/what' : 'storage/add');
     }
-    var pick = recall(PICK);
+    if (pick && pick.done) return go('storage/add/ready');
+    if (pick && pick.adding) return drawProgress(pick);
     if (pick) {
       if (!found) return draw('what wait ' + lost, lost
         ? [alertLine('Couldn’t look for the disk.'), foot([press('Try again', 'retry', true, function () { lost = false; show(); look(); })])]
         : [spin('Looking…')]);
       var d = candidate(pick);
       if (d && !d.why_not) return drawWhat(pick, d);
-      remember(PICK, null);
+      remember(null);
       return go('storage/add');
     }
-    if (adding && !adding.done) return drawProgress(adding);
-    go(adding ? 'storage/add/ready' : 'storage/add');
+    // Opened with nothing picked: the disk the server is setting up, if there is one.
+    if (!MM.panel.disks.pool()) return draw('what wait', [spin('Looking…')]);
+    if (!settingUp().length) return go('storage/add');
+    remember(record(settingUp()[0]));
+    drawProgress(recall());
+    poll();
   }
 
   function leave() {
@@ -494,26 +504,20 @@
     sending = false;
     typed = '';
     setup = null;
-    var adding = recall(ADDING);
-    var pick = recall(PICK);
-    if (path === 'storage/add' || (path === 'storage/add/what' && pick)) {
-      // What was drawn stands until the newer answer is in.
-      if (lost) found = null;
-      lost = false;
-      show();
-      look();
-      if (path === 'storage/add' && adding && !adding.done) poll();
-      return;
-    }
-    mark = '';
+    // What was drawn stands until the newer answer is in.
+    if (lost) found = null;
+    lost = false;
     show();
+    look();
+    MM.panel.disks.read();
     if (path === 'storage/add/what') poll();
   });
+  D.addEventListener('mm:pool-read', function () { if (at !== null) show(); });
   D.addEventListener('mm:you-hidden', function (e) { if (e.detail.group === 'disk') leave(); });
 
   MM.panel.diskAdd = {
     share: function (id) {
-      remember(PICK, { disk_id: id });
+      remember({ disk_id: id });
       MM.you.go('storage/add/what');
     },
   };

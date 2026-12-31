@@ -9,13 +9,15 @@ const { world, run } = require('./panel_shared_world.js');
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 const plain = (node) => (node ? node.textContent.replace(/\u00a0/g, ' ') : '');
 
-/* *given*: the candidates, the answer of /setup, the refusals of the two posts, and what the
-   browser remembers. */
+/* *given*: the candidates, the disks being set up, the answer of /setup and the refusal of a
+   post. */
 async function page(given) {
   const w = world({
     scripts: ['panel/disks.js'],
     routes: (method, url) => {
       if (url === '/api/disks/candidates') return given.candidates;
+      if (method === 'GET' && url === '/api/disks') return { disks: [], adding: given.adding || [] };
+      if (url === '/api/dashboard/stats') return { storage: { disks: [] } };
       if (method === 'GET' && url.endsWith('/setup')) return given.setup;
       if (method === 'POST' && url === '/api/disks') return given.refusal || { id: 9 };
       return null;
@@ -27,8 +29,6 @@ async function page(given) {
     setItem: (k, v) => { kept[k] = String(v); },
     removeItem: (k) => { delete kept[k]; },
   };
-  w.ctx.localStorage.removeItem = (k) => { delete w.kept[k]; };
-  Object.assign(w.kept, given.kept || {});
   w.went = [];
   w.ctx.MM.you = { shown: () => true, go: (place) => w.went.push(place) };
   w.ctx.MM.parts.note = (o) => w.build(['div', { class: 'st-note' }, o.title + ' ' + o.text]);
@@ -93,10 +93,11 @@ const scenarios = {
 
   async refused(given) {
     const w = await picked(given);
-    await w.press(w.button('Add this disk'));
     const before = w.seen();
+    const reads = () => w.sent('GET', '/candidates').length;
+    const read = reads();
     await w.press(w.button('Look again'));
-    return { before, ...w.seen() };
+    return { before, again: reads() - read, ...w.seen() };
   },
 
   // A page loaded again while a disk is being set up.

@@ -74,18 +74,24 @@ def test_when_plex_cannot_find_the_disk_the_typed_path_is_tried() -> None:
 
 
 def test_without_leave_to_delete_the_folders_are_named_and_nothing_offers_to_add() -> None:
-    refusal = {"fail": 409, "error": "no_leave", "folders": ["/disks/garage/films"]}
-    out = _run("refused", refusal=refusal)
+    closed = _candidate("Garage", no_leave=["/disks/garage/films"])
+    out = _run("refused", candidates={**CANDIDATES, "disks": [closed]})
     assert "/disks/garage/films" in out["before"]["text"]
     assert "MEDIAMAN_DELETE_ROOTS" in out["before"]["text"]
     assert out["before"]["buttons"] == ["Look again"]
-    # Looking again asks the server, which alone knows whether leave is there now.
-    assert [p[0] for p in out["posts"]] == ["/api/disks", "/api/disks"]
+    assert (out["again"], out["posts"]) == (1, [])
 
 
-def test_a_page_loaded_again_shows_how_far_the_disk_has_got() -> None:
-    kept = {"mm-disk-adding": json.dumps({"id": 9, "name": "Garage", "path": "/disks/garage"})}
-    out = _run("reload", kept=kept, setup=_setup("done", "doing", "plex_waiting"))
+ADDING = [{"id": 9, "name": "Garage", "total": 8 * T, "free": 7 * T}]
+
+
+def test_a_disk_the_server_is_setting_up_is_listed_in_any_browser() -> None:
+    out = _run("list", adding=ADDING)
+    assert "GarageBeing set up" in out["text"]
+
+
+def test_a_browser_that_did_not_start_it_shows_how_far_the_disk_has_got() -> None:
+    out = _run("reload", adding=ADDING, setup=_setup("done", "doing", "plex_waiting"))
     assert "Plex hasn’t taken the folder yet" in out["text"]
     assert out["went"] == [] and out["posts"] == []
 
