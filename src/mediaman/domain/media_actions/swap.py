@@ -100,7 +100,7 @@ _sleep = time.sleep
 _SAYS: dict[str, str] = {
     "looking": "Looking for a copy that plays.",
     "downloading": "Downloading a copy that plays. The old copy stays until it is in.",
-    "waits": "A copy that plays was found. It’s downloaded once there is room for it on the disk."
+    "waits": "A copy that plays was found. It’s downloaded once there is room for it."
     " The old copy stays until it is in.",
     "replacing": "Putting the new copy in place of the old one.",
     "done": "The new copy is in.",
@@ -839,8 +839,8 @@ def _wait_for_plex(conn: sqlite3.Connection, secret_key: str, swap: Swap, file: 
 
 
 _NO_SEARCH = "mediaman couldn’t search for a copy just now."
-_DISK_AWAY = "The disk this title is on isn’t connected. Ask again once it’s back."
-_DISK_WAKING = "The disk this title is on isn’t answering yet. Try again in a minute."
+# Kept with the swap, so a viewer reads it, who is told of no disk.
+_CANT_PLAY = "This title can’t be played right now, so nothing was changed."
 _LIMIT_USED = "Every indexer has used up its daily limit."
 _COPIES_GONE = "Several copies were tried and couldn’t be fetched."
 _STOPPED = "The download was stopped."
@@ -1110,12 +1110,12 @@ def _why_not_grabbed(exc: EngineError) -> str:
     from mediaman.domain.engine.library import asking
 
     if isinstance(exc, LibraryWaking):
-        return _DISK_WAKING
+        return _CANT_PLAY
     if isinstance(exc, LibraryShut):
         # Kept with the swap, so whoever opens the title reads it.
         return asking.TO_A_MEMBER
     if isinstance(exc, LibraryAway):
-        return _DISK_AWAY
+        return _CANT_PLAY
     if isinstance(exc, TooManyGone):
         return _COPIES_GONE
     if isinstance(exc, PickNotServed):

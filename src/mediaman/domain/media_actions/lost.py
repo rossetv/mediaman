@@ -38,6 +38,11 @@ _WHY = {
     "busy": "Something of it is being put in place or deleted, so nothing was changed."
     " Try again once that’s done.",
 }
+# A viewer is told of no disk.
+_TO_A_VIEWER = {
+    "away": "This title can’t be played right now, so nothing was changed. Try again later.",
+    "silent": "This title can’t be played right now, so nothing was changed. Try again in a minute.",
+}
 
 
 class Unsure(Exception):
@@ -180,6 +185,7 @@ def get_again(
     if (over := media_requests.check_limits(user, client_ip)) is not None:
         return over
     admin = get_user_role(conn, user) == "admin"
+    why = _WHY if admin else _WHY | _TO_A_VIEWER
 
     def refused() -> AddResult | None:
         return refusal(conn, title, name, season, episodes, admin=admin)
@@ -195,7 +201,7 @@ def get_again(
     unplayable = lost.away(conn, title.key) & (refs or {None})
     if unplayable and lost.has_other_disk(conn, title.key, season):
         if kept := lost.let_go_away(conn, title.key, unplayable):
-            return _unchanged(_WHY[kept])
+            return _unchanged(why[kept])
         # What waits for the missing disk brings nothing.
         lost.drop_stalled(conn, title.key, unplayable)
         forget_built()
@@ -216,7 +222,7 @@ def get_again(
     if looked is lost.Kept.FORBIDDEN:
         return refused() or _unchanged(_WHY["busy"])
     if isinstance(looked, lost.Kept):
-        return _unchanged(_WHY[looked])
+        return _unchanged(why[looked])
     # Another press may have let it go, and an admin stopped or deleted it since.
     if not looked.gone and (said_no := refused()):
         return said_no

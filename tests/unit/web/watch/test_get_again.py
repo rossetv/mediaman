@@ -171,6 +171,9 @@ def client(app_factory, conn, home, pressed, monkeypatch):
     titles.forget_built()
 
 
+_NOT_NOW = "This title can’t be played right now, so nothing was changed. Try again in a minute."
+
+
 def _again(client, url=FILM, name="mia", **body):
     return client(name).post(f"{url}/again", json=body)
 
@@ -820,8 +823,15 @@ def test_a_film_plex_lists_under_another_name_is_not_fetched(client, home, press
     assert _nothing_changed(home, pressed)
 
 
+@pytest.mark.parametrize(
+    ("name", "said"),
+    [
+        ("mia", "This title can’t be played right now, so nothing was changed. Try again later."),
+        ("alex", "The disk it’s on isn’t connected, so nothing was changed."),
+    ],
+)
 @pytest.mark.parametrize("left", ["nothing", "an empty folder", "a marker"])
-def test_a_disk_that_is_away_is_said_and_changes_nothing(client, home, pressed, left):
+def test_a_disk_that_is_away_is_said_and_changes_nothing(client, home, pressed, left, name, said):
     insert_media_item(
         home.conn, id="b", title="Low Water", file_path=str(home.films / "Low Water" / "film.mkv")
     )
@@ -832,10 +842,10 @@ def test_a_disk_that_is_away_is_said_and_changes_nothing(client, home, pressed, 
     if left == "a marker":
         (home.films / presence.MARKER).touch()
 
-    answer = _again(client)
+    answer = _again(client, name=name)
 
     assert answer.status_code == 409
-    assert answer.json()["message"] == "The disk it’s on isn’t connected, so nothing was changed."
+    assert answer.json()["message"] == said
     assert _nothing_changed(home, pressed)
 
 
@@ -876,7 +886,7 @@ def test_an_empty_mount_point_inside_the_library_is_no_deletion(
     answer = _again(client)
 
     assert answer.status_code == 409
-    assert "can’t be read just now" in answer.json()["message"]
+    assert answer.json()["message"] == _NOT_NOW
     assert _nothing_changed(home, pressed)
 
 
@@ -951,7 +961,7 @@ def test_a_disk_that_cannot_be_read_changes_nothing(
         answers.set()
 
     assert answer.status_code == 409
-    assert "can’t be read just now" in answer.json()["message"]
+    assert answer.json()["message"] == _NOT_NOW
     assert _nothing_changed(home, pressed)
 
 

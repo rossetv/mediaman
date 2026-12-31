@@ -1312,8 +1312,14 @@ def test_a_press_is_not_stopped_by_an_indexer_that_is_resting(monkeypatch, conn,
     [
         (EngineUnavailable(news_server.PROBLEM), "An admin has to look at the downloads first."),
         # A viewer may read it, so it names no folder.
-        (LibraryAway("/media/films is not there"), "The disk this title is on isn’t connected."),
-        (LibraryWaking("/media/films is slow"), "The disk this title is on isn’t answering yet."),
+        (
+            LibraryAway("/media/films is not there"),
+            "This title can’t be played right now, so nothing was changed.",
+        ),
+        (
+            LibraryWaking("/media/films is slow"),
+            "This title can’t be played right now, so nothing was changed.",
+        ),
         (
             LibraryShut("/media/anime takes no writing", Asks("anime", "settings")),
             "An admin has to look at the library first.",
