@@ -427,7 +427,10 @@ class _Code:
 def test_every_reason_in_the_code_has_a_row():
     rows = {str(name) for row in TABLE for name in row.of}
     # These only pass on a reason that has a row of its own.
-    assert _reasons() - {"hold", "outcome.failure", "left[0]['error']"} == rows
+    passed_on = {"hold", "outcome.failure", "left[0]['error']"}
+    # Only copy_whole answers this, to whoever told it to stop; an import never calls it.
+    never = {str(Failure.STOPPED)}
+    assert _reasons() - passed_on - never == rows
 
 
 def _past_health_in_the_queue(home: _Home) -> None:
