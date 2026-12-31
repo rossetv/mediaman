@@ -207,6 +207,8 @@ const scenarios = {
         return { say: D.say(item), facts: D.facts(item), viewers: D.facts({ ...item, can: [] }) };
       })(),
       viewersDisk: D.say({ ...find('viewer', 'movie-502'), stuck: 'disk' }),
+      adminsDisk: D.say({ ...find('admin', 'movie-502'), stuck: 'disk' }),
+      viewersLibrary: D.facts({ ...find('viewer', 'movie-503'), told: 'library_away' }),
       viewerNoneTaken: D.facts({ ...find('viewer', 'movie-503'), told: 'none_taken' }),
       unsureRoom: D.facts({ ...searching, told: 'unsure_no_space', next_look: null }),
       nothing: D.pill(null),

@@ -603,7 +603,7 @@ def test_an_admin_is_promised_the_mail_where_the_size_of_a_film_is_not_known() -
 
 @pytest.mark.parametrize(
     ("stuck", "goes_on"),
-    [("disk", "once the disk is back"), ("room", "as soon as there is room")],
+    [("disk", "once it can"), ("room", "as soon as there is room")],
 )
 def test_a_viewer_is_told_whether_what_is_held_up_goes_on_by_itself(stuck, goes_on) -> None:
     item = {**TITLES["ttl_stuck"]["now"]["item"], "stuck": stuck}
@@ -1001,3 +1001,12 @@ def test_a_season_says_how_much_of_it_cannot_be_played_beside_the_press_that_get
 
     d, now, admin = _seasons_away(again=None, s2=away)
     assert _ask(["season", now["seasons"][1], admin, now])[0]["press"] is None
+
+
+def test_only_an_admin_is_told_that_a_download_waits_for_a_disk():
+    item = {"state": "needs_attention", "stuck": "disk", "looking": False, "told": None}
+
+    admins, viewers = (_line("ttl_lost", admin, item=item) for admin in (True, False))
+
+    assert "disk isn’t connected" in admins
+    assert viewers.startswith("It goes on by itself once it can.") and "disk" not in viewers

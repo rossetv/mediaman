@@ -1335,6 +1335,6 @@ def test_a_disk_that_gives_no_answer_is_not_said_to_have_lost_the_file(
     viewer = _film(client, "mia")
 
     assert viewer["plex"] == {
-        "note": "It’s here, but its disk hasn’t answered yet, so it can’t be played just now.",
+        "note": "It’s here, but it can’t be played right now. Try again in a moment.",
         "badge": "Can’t play yet",
     }

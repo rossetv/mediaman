@@ -53,6 +53,8 @@
     news: 'The download program gets nothing just now. It goes on by itself.',
     room: 'It carries on by itself as soon as there is room.'
   };
+  // A viewer is told of no disk.
+  function heldUp(why, admin) { return why === 'disk' && !admin ? 'It goes on by itself once it can.' : HELD_UP[why]; }
   var NOT_YET = 'Still looking';
   // Held, and not to be played for now. No disk is named: whoever reads it may know of none.
   var CANT = 'Can’t be played right now';
@@ -417,7 +419,7 @@
     var mail = mailOf(now, true, item.mine);
     if (item.state === 'coming' || (now.airs && AWAITED[item.state])) return withMail('It’s looked for by itself once it’s out.', mail);
     var why = held(item);
-    if (why) return why === 'none' ? say(notYet(now, item.mine)) : HELD_UP[why] ? say(HELD_UP[why]) : null;
+    if (why) return why === 'none' ? say(notYet(now, item.mine)) : HELD_UP[why] ? say(heldUp(why, admin)) : null;
     if (item.state === 'downloading') {
       var got = item.size || {};
       return withMail(known(got.done) && known(got.total) ? D().gb(got.done).replace(' GB', '') + ' of ' + D().gb(got.total) + '.' : '', mail);
@@ -468,7 +470,7 @@
       var also = seasons.filter(function (s) { return s !== job && !!s.part && SEARCHED[s.part.state] && !isWhole(s); }).length;
       var named = also && SEARCHED[job.part.state] ? name + ' and ' + also + ' more' : '';
       if (why && !stalled(job.part.state, now.outage)) {
-        var said = why === 'none' ? keepLooking(now, !now.item || now.item.mine) : HELD_UP[why] || '';
+        var said = why === 'none' ? keepLooking(now, !now.item || now.item.mine) : heldUp(why, admin) || '';
         if (!have && why === 'none') said = notYet(now, !now.item || now.item.mine);
         if (!have) return said ? say(said) : null;
         return say(why === 'none' && named ? named + ' aren’t here yet. ' + said : name + (why === 'none' ? (job.number ? ' isn’t' : ' aren’t') + ' here yet. ' : (job.number ? ' is ' : ' are ') + (why === 'room' ? 'waiting for space. ' : 'on hold. ')) + said);

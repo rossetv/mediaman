@@ -53,6 +53,8 @@
   var NO_ROOM = 'There’s no room for it yet. It goes on once there is.';
   var UNFILED = 'Can’t be filed yet';
   var DISK_AWAY = 'The library’s disk isn’t connected. It goes on once the disk is back.';
+  // For a viewer, who is told of no disk.
+  var ON_AGAIN = 'It goes on by itself once it can.';
   var LATER = 'It’s looked for again by itself.';
   var TOLD = {
     none_found: 'No good copy is out there yet. mediaman keeps looking by itself.',
@@ -80,7 +82,7 @@
     unheard: LATER,
     client_busy: LATER,
     not_fetched: LATER,
-    library_away: 'An admin has to look at the library’s disk first. This one then goes on by itself.',
+    library_away: 'An admin has to look at the library first. This one then goes on by itself.',
     news_server: 'An admin has to look at the downloads first. This one then goes on by itself.'
   };
 
@@ -231,7 +233,7 @@
     if (isStuck(item)) {
       if (misfiled(item)) return said('Can’t play yet', misfiled(item), { pct: null });
       if (item.stuck === 'room') return said(D.space(item), NO_ROOM, { pct: share(item) });
-      if (item.stuck === 'disk') return said('On hold', waitsFor(item) || DISK_AWAY, { pct: share(item) });
+      if (item.stuck === 'disk') return said('On hold', waitsFor(item) || (isAdmins(item) ? DISK_AWAY : ON_AGAIN), { pct: share(item) });
       // Held for a reason of its own, it is tried again, and then another copy is taken.
       return said(D.word('getting'), 'It carries on by itself.', { pct: null });
     }

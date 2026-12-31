@@ -793,12 +793,20 @@ def test_a_copy_asked_while_the_news_server_gives_nothing_says_so(
     assert message.startswith(said) and "Nothing was asked for" in message
 
 
-@pytest.mark.parametrize("role", ["admin", "viewer"])
-def test_a_copy_asked_while_the_titles_disk_is_away_says_to_ask_again_once_it_is_back(
-    alice, engine, conn, monkeypatch, role
+@pytest.mark.parametrize(
+    ("role", "refusal", "said"),
+    [
+        ("admin", LibraryAway, "The disk this title is on isn’t connected."),
+        ("admin", LibraryWaking, "The disk this title is on isn’t answering yet."),
+        ("viewer", LibraryAway, "This title can’t be played right now."),
+        ("viewer", LibraryWaking, "This title can’t be played right now."),
+    ],
+)
+def test_only_an_admin_is_told_that_the_copy_waits_for_a_disk(
+    alice, engine, conn, monkeypatch, role, refusal, said
 ):
     def refuse(*args, **kwargs):
-        raise LibraryAway("/media/films is not there")
+        raise refusal("/media/films is not there")
 
     _search(alice)
     monkeypatch.setattr(engine, "grab", refuse)
@@ -807,23 +815,9 @@ def test_a_copy_asked_while_the_titles_disk_is_away_says_to_ask_again_once_it_is
 
     message = _ask(alice).json()["message"]
 
-    assert "disk" in message and "isn’t connected" in message
-    assert "once it’s back" in message and "/media" not in message
-
-
-def test_a_copy_asked_while_the_titles_disk_is_waking_says_to_try_in_a_minute(
-    alice, engine, monkeypatch
-):
-    def refuse(*args, **kwargs):
-        raise LibraryWaking("/media/films is slow")
-
-    _search(alice)
-    monkeypatch.setattr(engine, "grab", refuse)
-
-    message = _ask(alice).json()["message"]
-
-    assert "isn’t answering yet" in message and "in a minute" in message
-    assert "connected" not in message
+    assert message.startswith(f"{said} Nothing was asked for")
+    assert "/media" not in message
+    assert ("disk" in message) == (role == "admin")
 
 
 def test_asking_for_a_copy_makes_the_downloads_list_anew(alice):
