@@ -1288,3 +1288,21 @@ def test_the_tv_gets_nothing_again_of_a_title_whose_disk_is_there(tv, home, pres
 
     assert (answer.status_code, answer.json()["error"]) == (409, "refused")
     assert home.film_stands()[0] and 2 in home.held() and pressed == []
+
+
+@pytest.mark.parametrize("how", ["away", "lost"])
+def test_the_first_press_on_a_missing_season_is_who_started_it(client, home, disks, how):
+    if how == "away":
+        disks.unplug()
+    else:
+        home.episode(2).unlink()
+    body = {"season": 1, "episodes": [2]}
+
+    for name in ("mia", "alex"):
+        assert _again(client, SHOW, name, **body).status_code == 200
+
+    started = home.conn.execute(
+        "SELECT u.username, r.started, r.started_seasons FROM user_download_requests r"
+        " JOIN admin_users u ON u.id = r.user_id"
+    )
+    assert {tuple(r) for r in started} == {("mia", 1, "[1]"), ("alex", 0, None)}

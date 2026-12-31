@@ -242,7 +242,11 @@ def get_again(
     unplayable = lost.away(conn, title.key) & (refs or {None})
     if unplayable and lost.has_other_disk(conn, title.key, season):
         # A film that still has its file is not on its way: this press is what sends it.
-        starts = season is None and not media_requests.on_its_way(engine, title.key)
+        if season is None:
+            starts = not media_requests.on_its_way(engine, title.key)
+        else:
+            held = engine.episodes(title.key, season)
+            starts = any(e.has_file and e.episode in unplayable for e in held)
         if kept := lost.let_go_away(conn, title.key, unplayable):
             return _unchanged(why[kept])
         # What waits for the missing disk brings nothing.
@@ -253,7 +257,7 @@ def get_again(
             return _add_film(conn, title, name, user, secret_key, starts=starts)
         episodes_away = frozenset(e for e in unplayable if e)
         return _ask_for_episodes(
-            conn, engine, title, name, season, episodes_away, user, admin=admin
+            conn, engine, title, name, season, episodes_away, user, admin=admin, starts=starts
         )
     if season is not None:
         try:
@@ -292,7 +296,9 @@ def get_again(
             return _join_film(conn, title, name, user)
         return _add_film(conn, title, name, user, secret_key)
     gone = frozenset(e for e in looked.gone if e)
-    result = _ask_for_episodes(conn, engine, title, name, season, gone, user, admin=admin)
+    result = _ask_for_episodes(
+        conn, engine, title, name, season, gone, user, admin=admin, starts=bool(gone)
+    )
     if not result.ok or not (there or renamed):
         return result
     said = _each(len(gone), len(there), len(renamed), admin=admin)
@@ -371,13 +377,16 @@ def _ask_for_episodes(
     user: str,
     *,
     admin: bool,
+    starts: bool,
 ) -> AddResult:
     """Want *episodes*, and note the season as asked for by *user*; with none, another's ask has
-    them on their way and *user* joins it."""
+    them on their way and *user* joins it. *starts* says that this press is what has them
+    fetched again, though the season may be wanted already."""
     key = title.key
     show = show_ids(conn, key.tmdb_id, title.tvdb_id, title)
     state = engine.states([key]).get(key)
     was_wanted = any(s.number == season and s.wanted for s in state.seasons) if state else False
+    started = starts or (bool(episodes) and not was_wanted)
     if episodes:
         try:
             engine.set_episodes_wanted(key, episodes, True, copies=admin)
@@ -392,7 +401,7 @@ def _ask_for_episodes(
     except sqlite3.Error:
         logger.exception("Season %s of %s could not be recorded", season, key)
     requested.record_ask(
-        conn, user, "tv", key.tmdb_id, now_utc(), started=bool(episodes) and not was_wanted,
+        conn, user, "tv", key.tmdb_id, now_utc(), started=started,
         seasons=frozenset({season}), asked_for=frozenset({season}),
     )  # fmt: skip
     forget_built()
