@@ -505,7 +505,7 @@ def read_setup(disk_id: _DiskId) -> JSONResponse:
             missing = libraries and adding._missing(conn, disk.path, disk_id, libraries)
             folders = list((missing or {}).values())
             step["folders"], step["line"] = folders, _delete_line(folders)
-    ready = disk.state != "adding" and all(s["state"] == "done" for s in steps.values())
+    ready = disk_id not in adding.unended(conn)
     # Only one that was never in use can be given up.
     return respond_ok({"ready": ready, "steps": steps, "can_cancel": disk.state == "adding"})
 

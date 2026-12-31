@@ -620,6 +620,7 @@ def test_a_disk_whose_sharing_has_not_ended_is_still_being_set_up(client, conn, 
     garage = _disk(conn, tmp_path, "Garage", shared=0, setup=done)
 
     assert _listed(client)["Garage"]["can_share"] is False
+    assert client.get(f"/api/disks/{garage}/setup").json()["ready"] is False
     [adding_now] = client.get("/api/disks").json()["adding"]
     assert (adding_now["id"], adding_now["state"]) == (garage, "working")
     offered = client.get("/api/disks/candidates").json()["disks"]
