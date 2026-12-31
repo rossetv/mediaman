@@ -9,12 +9,14 @@ The hardened session and the data types live in _plex_session and _plex_types.
 
 from __future__ import annotations
 
+import base64
 import logging
+import re
 import warnings as _warnings
 from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime
 from typing import Any, Literal
-from urllib.parse import urlencode
+from urllib.parse import quote_plus, urlencode
 
 import defusedxml
 import defusedxml.ElementTree as ET
@@ -51,6 +53,7 @@ from mediaman.domain.library.metadata._plex_session import (  # noqa: F401
 )
 from mediaman.domain.library.metadata._plex_types import (  # noqa: F401
     _HISTORY_MAX_BYTES,
+    PlexFile,
     PlexLibrarySection,
     PlexListedSeason,
     PlexMatched,
@@ -110,6 +113,12 @@ _KEYS_ONLY = {
 _LISTING_MAX_PAGES = 1000
 # Full records asked for in one request.
 _FULL_PAGE_SIZE = 50
+
+# What Plex's answer to a single request can fail with.
+_REQUEST_ERRORS = (PlexApiException, http_requests.RequestException, SafeHTTPError, ET.ParseError)
+# How much of a file Plex is asked to send to show that it can read it.
+_PIECE_BYTES = 64 * 1024
+_PART_KEY_RE = re.compile(r"/library/parts/[0-9]+/[0-9]+/file[\w.]*")
 
 _HISTORY_READ_ERRORS = (
     PlexResponseTooLarge,
@@ -618,6 +627,133 @@ class PlexClient:
     def _ask(self, path: str) -> Any:
         found = self.server.query(path)  # type: ignore[no-untyped-call]  # rationale: plexapi has no stubs
         return ET.fromstring("<MediaContainer/>") if found is None else found
+
+    def _put(self, path: str) -> None:
+        self.server.query(path, method=self._safe_session.put)  # type: ignore[no-untyped-call]  # rationale: plexapi has no stubs
+
+    def _section_node(self, section: str) -> Any:
+        for node in self._ask("/library/sections"):
+            if node.get("key") == str(section):
+                return node
+        raise NotFound(f"Plex has no library {int(section)}")
+
+    def folders(self, section: str) -> list[str]:
+        """The folders the library is kept in, as Plex sees them."""
+        locations = self._section_node(section).findall("Location")
+        return [path for location in locations if (path := location.get("path"))]
+
+    def set_folders(self, section: str, paths: Sequence[str]) -> None:
+        """Make *paths* the library's folders; one left out is taken from it. No scan follows.
+
+        Not plexapi's ``edit``, which refuses while a folder cannot be reached.
+        """
+        if not paths or not all(paths):
+            raise ValueError("a library is never left without its folders")
+        agent = self._section_node(section).get("agent")
+        if not agent:
+            raise PlexApiException(f"Plex names no agent for library {int(section)}")
+        asked = urlencode([("agent", agent), *(("location", path) for path in paths)])
+        self._put(f"/library/sections/{int(section)}?{asked}")
+        kept = {path.rstrip("/\\") for path in self.folders(section)}
+        if kept != {path.rstrip("/\\") for path in paths}:
+            raise PlexApiException(f"Plex did not take the folders of library {int(section)}")
+
+    def finds_folder(self, path: str) -> bool:
+        """Whether Plex lists the folder *path* in the one above it."""
+        folder = path.rstrip("/\\")
+        cut = max(folder.rfind("/"), folder.rfind("\\"))
+        # The top of a tree keeps its separator: "/" and "C:\".
+        above = folder[:cut] if cut > 0 and folder[cut - 1] != ":" else folder[: cut + 1]
+        encoded = base64.b64encode(above.encode()).decode()
+        try:
+            listed = self._ask(f"/services/browse/{encoded}?includeFiles=0")
+        except (NotFound, BadRequest):
+            return False
+        return any((e.get("path") or "").rstrip("/\\") == folder for e in listed.findall("Path"))
+
+    def scan(self, section: str, path: str) -> None:
+        """Have Plex look for what is new, or gone, in one folder of the library."""
+        self.server.query(f"/library/sections/{int(section)}/refresh?path={quote_plus(path)}")  # type: ignore[no-untyped-call]  # rationale: plexapi has no stubs
+
+    def scanning(self, section: str) -> bool:
+        """Whether Plex is scanning the library now."""
+        return bool(self._section_node(section).get("refreshing") == "1")
+
+    def empty_trash(self, section: str) -> None:
+        """Drop what the library's scans marked as gone."""
+        self._put(f"/library/sections/{int(section)}/emptyTrash")
+
+    def join(self, original: str, new: str) -> None:
+        """Make one title of two: *original* keeps its match and history, and takes the files."""
+        self._put(f"/library/metadata/{int(original)}/merge?ids={int(new)}")
+
+    def trash_stays(self) -> bool:
+        """Whether Plex keeps what a scan finds gone, turning its automatic emptying off where it
+        is on. False where Plex does not answer.
+
+        With it on, a scan of the folder a title's file left drops the title, another file or not.
+        """
+        try:
+            if not self._empties_trash():
+                return True
+            self._put("/:/prefs?autoEmptyTrash=0")
+            return not self._empties_trash()
+        except _REQUEST_ERRORS as exc:
+            logger.warning("plex.trash_setting_failed error=%s", type(exc).__name__)
+            return False
+
+    def _empties_trash(self) -> bool:
+        for setting in self._ask("/:/prefs"):
+            if setting.get("id") == "autoEmptyTrash":
+                return setting.get("value") not in ("0", "false")
+        # Not seen to be off.
+        return True
+
+    def files_of(self, key: str) -> list[PlexFile]:
+        """The files of the film or episode *key*; none when Plex no longer has it."""
+        try:
+            item = self._ask(f"/library/metadata/{int(key)}?checkFiles=1")
+        except NotFound:
+            return []
+        return [
+            PlexFile(
+                part.get("file") or "",
+                int(part.get("size") or 0),
+                part.get("exists") == "1" and part.get("accessible") == "1",
+            )
+            for part in item.iter("Part")
+        ]
+
+    def reads(self, key: str, path: str) -> bool:
+        """Whether Plex sends a piece from the middle of the file *path* of the item *key*.
+
+        ``checkFiles`` may answer from memory for a disk that was pulled. Raises when Plex does
+        not answer for the item.
+        """
+        try:
+            item = self._ask(f"/library/metadata/{int(key)}")
+        except NotFound:
+            return False
+        part = next((p for p in item.iter("Part") if p.get("file") == path), None)
+        if part is None:
+            return False
+        size, where = int(part.get("size") or 0), part.get("key") or ""
+        if size <= 0 or not _PART_KEY_RE.fullmatch(where):
+            return False
+        first = max(size // 2 - _PIECE_BYTES // 2, 0)
+        last = min(first + _PIECE_BYTES, size) - 1
+        try:
+            resp = self._http.get(
+                f"{self.server._baseurl}{where}",
+                headers={"X-Plex-Token": self.server._token, "Range": f"bytes={first}-{last}"},
+                max_bytes=_PIECE_BYTES,
+                retry=False,
+            )
+        except (SafeHTTPError, http_requests.RequestException):
+            return False
+        sent = len(resp.content)
+        resp.close()
+        return sent == last - first + 1
 
     def get_season_watch_history(self, season_rating_key: str) -> list[PlexWatchEntry]:
         """Aggregate watch history across all episodes in a season.
