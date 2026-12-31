@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import threading
 
 import pytest
 
@@ -15,6 +16,10 @@ from tests.helpers.disks import KEY, World
 def world(conn, tmp_path, monkeypatch, fake_http, fake_response):
     made = World(conn, tmp_path, monkeypatch, fake_http, fake_response)
     yield made
+    # A delete's files go on a thread, which removes folders under the walk below.
+    for thread in threading.enumerate():
+        if thread.name == "delete-aside":
+            thread.join(20)
     for disk in made.disks.values():
         set_mode(disk.shelf if not disk.path.exists() else disk.path, 0o755)
     made.close()
