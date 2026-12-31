@@ -243,7 +243,8 @@ def test_an_emptying_says_how_far_it_is_and_what_stays(client, conn, tmp_path, m
         (media,),
     )
     conn.commit()
-    monkeypatch.setattr(emptying, "left", lambda conn, disk_id: (["Orbit Seven"], []))
+    stays = (["Orbit Seven"], [], ["/disks/media/films/home.mkv"])
+    monkeypatch.setattr(emptying, "left", lambda conn, disk_id: stays)
 
     found = _listed(client)["Media"]
 
@@ -251,7 +252,11 @@ def test_an_emptying_says_how_far_it_is_and_what_stays(client, conn, tmp_path, m
         "moved": 10,
         "of": 40,
         "percent": 25,
-        "left": {"unread": ["Orbit Seven"], "other_item": []},
+        "left": {
+            "unread": ["Orbit Seven"],
+            "other_item": [],
+            "unknown": ["/disks/media/films/home.mkv"],
+        },
     }
 
 
@@ -355,6 +360,11 @@ def test_stopping_a_disk_speaks_the_pages_codes(client, conn, tmp_path, monkeypa
     assert (only.status_code, only.json()["error"]) == (409, "last")
     real = client.get(f"/api/disks/{media}/stop").json()
     assert set(real) == {"ok", "fits", "short", "evicts", "kept_fit", "seen"}
+    back = client.post(f"/api/disks/{media}/use").json()
+    assert (back["error"], back["said"]) == (
+        "not_now",
+        "This disk can’t be taken back into use now.",
+    )
     monkeypatch.setattr(
         emptying, "would", lambda conn, disk_id: emptying.Would(False, 5, 2, True, "s1")
     )

@@ -52,7 +52,6 @@ _STOP_CODES = {
     "kept_dont_fit": "kept_too_large",
     "no_room": "changed",
     "not_in_use": "changed",
-    "not_now": "changed",
 }
 #: The states of a disk that is listed; one being added is shown by the page that adds it.
 _LISTED = ("in_use", "emptying", "empty", "gone")
@@ -212,12 +211,13 @@ def _emptying(conn: sqlite3.Connection, disk_id: int, since: str | None) -> dict
         (disk_id, since or ""),
     ).fetchone()
     moved, of = gone + under_way, gone + _bytes_on(conn, disk_id)
-    unread, other_item = emptying.left(conn, disk_id)
+    # unknown: videos in its folders that are no title of mediaman's.
+    left = zip(("unread", "other_item", "unknown"), emptying.left(conn, disk_id), strict=False)
     return {
         "moved": moved,
         "of": of,
         "percent": min(100 * moved // of, 100) if of else 100,
-        "left": {"unread": list(unread), "other_item": list(other_item)},
+        "left": {name: list(found) for name, found in left},
     }
 
 
@@ -498,7 +498,7 @@ def rename_disk(
 
 
 def _not_emptied(exc: emptying.Refused) -> JSONResponse:
-    return respond_err(_STOP_CODES.get(exc.code, exc.code), status=409, message=str(exc))
+    return _said(_STOP_CODES.get(exc.code, exc.code), 409, str(exc))
 
 
 @router.get("/{disk_id}/stop")
