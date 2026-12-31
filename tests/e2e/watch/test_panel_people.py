@@ -140,23 +140,19 @@ def test_a_tv_is_paired_from_the_tvs_page_and_given_a_name(
         f"{watch_state.url}/api/tv/device/code", data={}, headers={"X-TV-Token": "new"}
     ).json()
 
-    try:
-        amy.goto(f"{watch_state.url}/?you=tvs")
-        wall = _view(amy, "tvs")
-        wall.get_by_role("button", name="Pair", exact=True).click()
-        dialog = amy.get_by_role("dialog", name="Pair a TV")
-        dialog.get_by_role("textbox", name="Digit 1 of 6").click()
-        amy.keyboard.type(re.sub(r"\D", "", asked["code"]))
-        dialog.get_by_role("button", name="Next").click()
-        expect(dialog.get_by_role("textbox", name="Digit 1 of 2")).to_be_focused()
-        amy.keyboard.type(polled_number(api, watch_state.url, asked["token"]))
-        dialog.get_by_role("button", name="Pair", exact=True).click()
+    amy.goto(f"{watch_state.url}/?you=tvs")
+    wall = _view(amy, "tvs")
+    wall.get_by_role("button", name="Pair", exact=True).click()
+    dialog = amy.get_by_role("dialog", name="Pair a TV")
+    dialog.get_by_role("textbox", name="Digit 1 of 6").click()
+    amy.keyboard.type(re.sub(r"\D", "", asked["code"]))
+    dialog.get_by_role("button", name="Next").click()
+    expect(dialog.get_by_role("textbox", name="Digit 1 of 2")).to_be_focused()
+    amy.keyboard.type(polled_number(api, watch_state.url, asked["token"]))
+    dialog.get_by_role("button", name="Pair", exact=True).click()
 
-        amy.get_by_role("button", name="Name it").click()
-        naming = amy.get_by_role("dialog", name="Name the TV")
-        naming.get_by_role("textbox", name="Name").fill("Study")
-        naming.get_by_role("button", name="Save").click()
-        expect(wall.get_by_role("button", name="Study, rename or unpair")).to_be_visible()
-    finally:
-        # The next state takes out only the TVs it made itself.
-        _run(watch_state, "DELETE FROM tvs WHERE token_hash NOT LIKE 'e2e-%'")
+    amy.get_by_role("button", name="Name it").click()
+    naming = amy.get_by_role("dialog", name="Name the TV")
+    naming.get_by_role("textbox", name="Name").fill("Study")
+    naming.get_by_role("button", name="Save").click()
+    expect(wall.get_by_role("button", name="Study, rename or unpair")).to_be_visible()
