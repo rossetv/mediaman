@@ -72,6 +72,17 @@ def test_the_copy_to_stay_has_to_be_whole(world):
     assert old.exists() and new.exists()
 
 
+def test_a_copy_retagged_by_hand_still_settles_the_two(world):
+    _, (_, old), (new_id, new) = _again(world)
+    new.write_bytes(new.read_bytes() + b"tags")
+
+    world.look(DAY)
+
+    assert _current(world) == new_id and new.exists() and not old.exists()
+    (size,) = world.one("SELECT size_bytes FROM engine_movie_files WHERE id = ?", new_id)
+    assert size == new.stat().st_size
+
+
 def test_the_copy_to_stay_has_to_be_one_plex_reaches(world, monkeypatch):
     _, (_, old), (_, new) = _again(world)
     monkeypatch.setattr(world.client, "files_of", lambda key: [])

@@ -325,14 +325,18 @@ def _settle(
         keepers, losers = others, {parted_id: parted}
 
     shown: list[tuple[str, str]] = []
-    for keeper in keepers.values():
+    sizes: dict[int, int] = {}
+    for file_id, keeper in keepers.items():
         assert keeper.path is not None
-        if _size(keeper.path) != keeper.row["size_bytes"]:
+        size = _size(keeper.path)
+        # Tags written by hand change a size by little: a file a tenth short is not whole.
+        if size is None or size < keeper.row["size_bytes"] * 9 // 10:
             return
         in_plex = _in_plex(conn, plex, title_kind, title_id, seasons, keeper.path)
         if in_plex is None:
             return
         shown.append(in_plex)
+        sizes[file_id] = size
     if not plex.trash_stays():
         return
 
@@ -343,6 +347,11 @@ def _settle(
             now_there = _slot(conn, kind, slot_id)
             if now_there is None or now_there["file_id"] != slot["file_id"]:
                 return
+        for file_id, size in sizes.items():
+            conn.execute(
+                f"UPDATE {_SLOTS[kind][2]} SET size_bytes = ? WHERE id = ?",  # nosec B608
+                (size, file_id),
+            )
         if wins:
             _forget(conn, kind, parted_id)
             for slot_id, slot in slots.items():
