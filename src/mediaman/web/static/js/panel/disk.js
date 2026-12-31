@@ -699,6 +699,8 @@
     if (mark === noteMark || looking) return;
     noteMark = mark;
     var had = view.note.contains(D.activeElement);
+    // A click or a tap gives its button the focus too; only the keyboard is shown where it goes.
+    var keyed = had && D.activeElement.matches(':focus-visible');
     view.note.replaceChildren.apply(view.note, notes.map(function (n) {
       return MM.parts.note({ title: n.title, text: n.text, action: n.actions });
     }));
@@ -707,8 +709,8 @@
     answered = null;
     // Another question comes first; with none left, the card of the disk answered for.
     var next = had && (view.note.querySelector('button') || card || view.disks.querySelector('a'));
-    // The card lies far below the question, so it is scrolled to.
-    if (next) next.focus({ preventScroll: next !== card });
+    // The card lies far below the question, so the keyboard is scrolled to it.
+    if (next) next.focus({ preventScroll: !(keyed && next === card) });
   }
 
   function allow(button, n) {

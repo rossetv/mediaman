@@ -300,3 +300,30 @@ def test_the_stand_in_disks_have_no_more_to_give_than_they_hold(watch_state: Wat
 
     for disk in stats["storage"]["disks"]:
         assert disk["available_bytes"] <= disk["total_bytes"]
+
+
+@pytest.mark.parametrize("watch_state", ["disks_asked"], indirect=True)
+def test_a_tap_on_coming_back_leaves_the_page_where_it_was(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    context = capture.new_context(
+        browser,
+        watch_state.url,
+        token=watch_state.token("amy"),
+        reduced=True,
+        viewport="390",
+        scale=1,
+    )
+    page = context.new_page()
+    page.goto(f"{watch_state.url}/?you=storage")
+    button = _panel(page).get_by_role("button", name="Coming back")
+    expect(_panel(page).locator("a.dk-disk", has_text="Passport")).to_have_count(1)
+    button.tap()
+
+    expect(_panel(page)).to_contain_text("You said it is coming back, so mediaman waits.")
+    expect(_panel(page)).not_to_contain_text("Is Passport coming back?")
+    scrolled = (
+        "you => [...you.querySelectorAll('*')].reduce((most, n) => Math.max(most, n.scrollTop), 0)"
+    )
+    assert _panel(page).evaluate(scrolled) == 0
+    capture.close(page)
