@@ -921,6 +921,29 @@ def test_the_question_gives_the_day_it_counts_as_gone_and_coming_back_is_sent() 
     assert sent["posts"] == [["/api/disks/2/coming"]]
 
 
+_MAY_GO = " the longest untouched titles on your other disks go."
+
+
+@pytest.mark.parametrize(
+    ("counts", "last"),
+    [
+        ({"kept": 1, "partly": 0, "others": 7}, f"If there is no room for it,{_MAY_GO}"),
+        ({"kept": 0, "partly": 2, "others": 0}, f"If there is no room for them,{_MAY_GO}"),
+        ({"kept": 0, "partly": 0, "others": 7}, "Nothing on your other disks changes."),
+    ],
+    ids=["a kept title", "seasons partly elsewhere", "nothing downloaded again"],
+)
+def test_gone_for_good_says_what_it_does_to_the_other_disks(counts, last) -> None:
+    got = _run(
+        "answer",
+        press="Gone for good",
+        routes={"GET /api/disks/2/gone": counts},
+        **_on_disks(_listed(1, "Media", 12000), _away()),
+    )
+
+    assert got["sheet"]["text"].endswith(f". {last}")
+
+
 @pytest.mark.parametrize("yes", [False, True])
 def test_gone_for_good_says_what_becomes_of_the_titles_before_it_does_anything(yes: bool) -> None:
     counts = {"kept": 2, "partly": 0, "others": 7}
@@ -935,7 +958,7 @@ def test_gone_for_good_says_what_becomes_of_the_titles_before_it_does_anything(y
 
     assert got["sheet"]["danger"] and got["sheet"]["text"] == (
         "2 kept titles are downloaded again by themselves. The other 7 leave the library until"
-        " somebody asks for them. Nothing on your other disks changes."
+        f" somebody asks for them. If there is no room for them,{_MAY_GO}"
     )
     assert got["posts"] == ([["/api/disks/2/gone"]] if yes else [])
 

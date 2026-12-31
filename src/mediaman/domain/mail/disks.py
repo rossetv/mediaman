@@ -152,4 +152,9 @@ def _gone_words(kept: int, partly: int, others: int) -> str:
         left = _count(others, "other", "others") if again else _count(others, "title", "titles")
         parts.append(f"{left} left until somebody asks")
     done = f"{'; '.join(parts)}. " if parts else ""
+    if again:
+        what = "it" if kept + partly == 1 else "them"
+        done += (
+            f"If there is no room for {what}, the longest untouched titles on your other disks go. "
+        )
     return f"{done}If it is plugged in again, its titles come back."

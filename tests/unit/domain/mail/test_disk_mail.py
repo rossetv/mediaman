@@ -141,28 +141,33 @@ def test_with_no_web_address_the_question_says_where_to_answer(conn, mailer):
     assert "To answer: Settings, Disk space." in html_to_text(mailer.sent[0]["html"])
 
 
+_GO = "the longest untouched titles on your other disks go. "
+MANY = f"If there is no room for them, {_GO}"
+ONE = f"If there is no room for it, {_GO}"
+
+
 @pytest.mark.parametrize(
     ("counts", "said"),
     [
         (
             {"kept": 2, "others": 7},
-            "2 kept titles are downloaded again; 7 others left until somebody asks. ",
+            f"2 kept titles are downloaded again; 7 others left until somebody asks. {MANY}",
         ),
         (
             {"kept": 1, "others": 1},
-            "1 kept title is downloaded again; 1 other left until somebody asks. ",
+            f"1 kept title is downloaded again; 1 other left until somebody asks. {ONE}",
         ),
         (
             {"kept": 2, "partly": 1},
-            "2 kept titles and 1 season that is partly on other disks are downloaded again. ",
+            f"2 kept titles and 1 season that is partly on other disks are downloaded again. {MANY}",
         ),
         (
             {"partly": 2},
-            "2 seasons that are partly on other disks are downloaded again. ",
+            f"2 seasons that are partly on other disks are downloaded again. {MANY}",
         ),
         (
             {"partly": 1},
-            "1 season that is partly on other disks is downloaded again. ",
+            f"1 season that is partly on other disks is downloaded again. {ONE}",
         ),
         ({"others": 1}, "1 title left until somebody asks. "),
         ({}, ""),

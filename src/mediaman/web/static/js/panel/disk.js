@@ -523,7 +523,8 @@
       said.push((again.length ? (n === 1 ? 'The other one leaves' : 'The other ' + n + ' leave')
         : count(n, 'title leaves', 'titles leave')) + ' the library until somebody asks for ' + (n === 1 ? 'it.' : 'them.'));
     }
-    said.push('Nothing on your other disks changes.');
+    said.push(again.length ? 'If there is no room for ' + (one ? 'it' : 'them') + ', the longest untouched titles on your other disks go.'
+      : 'Nothing on your other disks changes.');
     return said.join(' ');
   }
 
