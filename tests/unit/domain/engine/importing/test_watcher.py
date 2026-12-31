@@ -3432,3 +3432,28 @@ def test_a_download_nzbget_could_not_move_to_an_absent_disk_says_so_and_is_finis
     free[0] = 1 << 40
     films.rounds()
     assert len(asked) == 1 and _state(conn, films.gid) == "downloading"
+
+
+def test_a_lost_job_is_found_in_the_category_of_the_disk_it_was_sent_to(
+    conn, lib, client, imports, make
+):
+    category = "mm-movies-garage"
+    folder = lib[0] / ".mediaman-incoming" / category / "Example.Movie"
+    folder.mkdir(parents=True)
+    (folder / "Example.Movie.mkv").write_bytes(b"video")
+    client.queued = [_job(tracking="someone-elses")]
+    client.categories = lambda: [
+        ClientCategory(category, f"/downloads/.mediaman-incoming/{category}")
+    ]
+    root = store.add_root_folder(conn, "movie", str(lib[0]), NOW)
+    conn.execute("UPDATE engine_root_folders SET category = ? WHERE id = ?", (category, root))
+    conn.commit()
+    gid = _grab(conn)
+    conn.execute("UPDATE engine_grabs SET root_folder_id = ? WHERE id = ?", (root, gid))
+    conn.commit()
+    _at(conn, gid, "downloading")
+    w = make()
+    w.poll()
+    w.clock[0] += watcher.VANISHED_SECONDS
+    w.poll()
+    assert [p for _j, p in imports.calls] == [str(folder)]

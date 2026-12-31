@@ -130,7 +130,7 @@ from mediaman.domain.engine.importing.run import MISSING as MISSING
 from mediaman.domain.engine.importing.run import REMOVED_BEFORE_IMPORT as REMOVED_BEFORE_IMPORT
 from mediaman.domain.engine.importing.sample import NotAVideo
 from mediaman.domain.engine.importing.transfer import ROOM_MARGIN, Failure
-from mediaman.domain.engine.library import presence, store
+from mediaman.domain.engine.library import places, presence, store
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
 from mediaman.platform.storage.disk_reads import DiskReads
@@ -1023,15 +1023,23 @@ class Watcher:
         kinds = _kinds_of(grab["kind"])
         # The default names too: a download may have been sent before a client named others.
         wanted = {names[k] for names in (self._categories, DEFAULT_CATEGORIES) for k in kinds}
-        places = []
+        # A disk has categories of its own. Not every caller's row has the grab's id.
+        conn = self._connect()
+        row = conn.execute(
+            "SELECT id FROM engine_grabs WHERE tracking_id = ?", (grab["tracking_id"],)
+        ).fetchone()
+        root = None if row is None else places.root_of_grab(conn, row["id"])
+        if root is not None and root.category:
+            wanted.add(root.category)
+        found = []
         for category in client.categories() if categories is None else categories:
             ours = any(same_category(category.name, name) for name in wanted)
             if not ours or not category.dest_dir.strip():
                 continue
             # NZBGet names a finished job's folder after the NZB.
             with contextlib.suppress(ValueError):
-                places.append((category, self._mapper.map(_in_category(category, name))))
-        return places
+                found.append((category, self._mapper.map(_in_category(category, name))))
+        return found
 
     def _seen_on_disk(
         self, grab: sqlite3.Row, categories: Sequence[ClientCategory]

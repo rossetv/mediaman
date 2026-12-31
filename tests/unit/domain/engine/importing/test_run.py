@@ -2067,3 +2067,99 @@ def test_a_special_numbered_as_another_source_numbers_it_is_filed_by_its_title(c
     _grab(conn, [supper], release=release)
     assert _importer(conn).import_job(_job(), str(job)).result is Result.IMPORTED
     assert _current(conn, supper) is not None
+
+
+# --- the disk a grab was sent to -------------------------------------------------
+
+
+@pytest.fixture
+def second(conn, tmp_path, lib, show):
+    """A second tv folder, on a disk of its own; the show's home stays the first."""
+    root = tmp_path / "Archive" / "tv"
+    root.mkdir(parents=True)
+    (root / "Other Show").mkdir()
+    return root, store.add_root_folder(conn, "tv", str(root), NOW)
+
+
+def _sent_to(conn, root_id, episodes, **kw):
+    gid = _grab(conn, episodes, **kw)
+    conn.execute("UPDATE engine_grabs SET root_folder_id = ? WHERE id = ?", (root_id, gid))
+    conn.commit()
+    return gid
+
+
+def test_a_download_goes_to_the_disk_it_was_sent_to(conn, lib, show, second):
+    _, job = lib
+    _, eps = show
+    root, root_id = second
+    _video(job / f"{RELEASE}.mkv", b"x" * 100)
+    _sent_to(conn, root_id, [eps[0]])
+    scans = []
+
+    result = _importer(conn, request_scan=scans.append).import_job(_job(), str(job))
+
+    assert result.result is Result.IMPORTED
+    row = _current(conn, eps[0])
+    placed = root / "Example Show" / row["relative_path"]
+    assert row["root_folder_id"] == root_id and placed.read_bytes() == b"x" * 100
+    assert scans == [str(placed.parent)]
+
+
+def test_a_better_copy_on_another_disk_replaces_the_old_file_there(conn, lib, show, second):
+    home, job = lib
+    _, eps = show
+    root, root_id = second
+    old = _old_file(conn, home, [eps[0]], "old.mkv")
+    _video(job / f"{RELEASE}.mkv", b"x" * 100)
+    _sent_to(conn, root_id, [eps[0]])
+
+    result = _importer(conn, trash_stays=lambda: True).import_job(_job(), str(job))
+
+    assert result.result is Result.IMPORTED
+    assert not (home / "Example Show" / "old.mkv").exists()
+    assert store.get_episode_file(conn, old) is None
+    assert (root / "Example Show" / _current(conn, eps[0])["relative_path"]).exists()
+
+
+def test_the_old_file_of_a_disk_that_is_away_stays_on_record(conn, lib, show, second, tmp_path):
+    home, job = lib
+    _, eps = show
+    _, root_id = second
+    old = _old_file(conn, home, [eps[0]], "old.mkv")
+    kept = tmp_path / "Archive" / "job"
+    shutil.move(job, kept)
+    _video(kept / f"{RELEASE}.mkv", b"x" * 100)
+    away = tmp_path / "unplugged"
+    home.rename(away)
+    home.mkdir()
+    _sent_to(conn, root_id, [eps[0]])
+
+    result = _importer(conn, trash_stays=lambda: True).import_job(_job(), str(kept))
+
+    assert result.result is Result.IMPORTED
+    assert store.get_episode_file(conn, old)["replaced_by"] == _current(conn, eps[0])["id"]
+    assert (away / "Example Show" / "old.mkv").exists()
+
+
+def test_a_download_waits_for_the_disk_it_was_sent_to(conn, lib, show, second, tmp_path):
+    _, job = lib
+    _, eps = show
+    root, root_id = second
+    mark_root(str(root))
+    _video(job / f"{RELEASE}.mkv", b"x" * 100)
+    gid = _sent_to(conn, root_id, [eps[0]])
+    away = tmp_path / "unplugged"
+    root.rename(away)
+    root.mkdir()
+    importer = _importer(conn)
+
+    held = importer.import_job(_job(), str(job))
+
+    assert held.result is Result.HELD and _current(conn, eps[0]) is None
+    grab = state.get_grab(conn, gid)
+    assert run.waits_for_disk(grab["state"], grab["last_error"])
+
+    root.rmdir()
+    away.rename(root)
+    assert importer.import_job(_job(), str(job)).result is Result.IMPORTED
+    assert _current(conn, eps[0])["root_folder_id"] == root_id

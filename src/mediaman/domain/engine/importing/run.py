@@ -123,7 +123,7 @@ from mediaman.domain.engine.importing.transfer import (
     transfer,
 )
 from mediaman.domain.engine.importing.watching import Old, Playing, Watching
-from mediaman.domain.engine.library import namesakes, presence, store
+from mediaman.domain.engine.library import namesakes, places, presence, store
 from mediaman.domain.engine.problems import CannotFile, CannotFileFor
 from mediaman.domain.engine.release.parsed import ParsedRelease, parse_release
 from mediaman.domain.engine.release.quality import UNKNOWN, Kind, Revision
@@ -662,11 +662,13 @@ class Importer:
         delete: Delete = delete_tracked_files,
         renamed_alike: Callable[[DownloadJob], int | None] = lambda _job: None,
         playing: Playing | None = None,
+        trash_stays: Callable[[], bool] = lambda: False,
     ) -> None:
         """*next_release* grabs the next release for a season or movie whose release turned out
         bad; without it a retry search is queued. *renamed_alike* tells how many videos of a job
         the download client renamed to one name, None when that cannot be told. *playing* reads
-        what plays now; without it no import waits for anyone."""
+        what plays now; without it no import waits for anyone. *trash_stays* sees to it that Plex
+        keeps what a scan finds gone; unless it says so, a file replaced on another disk stays."""
         self._renamed_alike = renamed_alike
         self._connect = connect
         self._next_release = next_release
@@ -676,6 +678,7 @@ class Importer:
         self._read = read
         self._move = move
         self._delete = delete
+        self._trash_stays = trash_stays
         self._watching = None if playing is None else Watching(playing, clock)
         # What the plan of each import that waits for someone to stop watching left, by grab.
         self._waiting: dict[int, tuple[Left, ...]] = {}
@@ -1470,18 +1473,22 @@ class Importer:
         """Have the library sync read the title again, and Plex scan the new file's folder and
         look for its credits."""
         self._mark_for_reread(conn, title)
-        if self._request_scan is not None:
-            try:
-                self._request_scan(posixpath.dirname(target))
-            except sqlite3.Error as exc:
-                # The file is recorded already; Plex finds it at its next scan.
-                logger.warning("plex scan of %s not planned: %s", target, exc)
+        self._scan_folder(target)
         if self._note_credits is not None:
             try:
                 self._note_credits(target)
             except sqlite3.Error as exc:
                 # The file is recorded already; Plex looks for its credits at night.
                 logger.warning("plex credits of %s not noted: %s", target, exc)
+
+    def _scan_folder(self, file: str) -> None:
+        """Have Plex scan the folder of *file*, which came or went."""
+        if self._request_scan is not None:
+            try:
+                self._request_scan(posixpath.dirname(file))
+            except sqlite3.Error as exc:
+                # The library is right already; Plex sees it at its next scan.
+                logger.warning("plex scan of %s not planned: %s", file, exc)
 
     def _mark_for_reread(self, conn: sqlite3.Connection, title: _Title) -> None:
         """Have mediaman's own library sync read the title again: Plex dates no change when a
@@ -1515,8 +1522,10 @@ class Importer:
                 f" AND title_id = f.{owner} ORDER BY id DESC LIMIT 1))"
                 f" FROM {files} f LEFT JOIN {files} n ON n.id = f.replaced_by"
                 " WHERE f.replaced_by IS NOT NULL"
-                " AND (?2 IS NULL OR n.imported_from_grab_id = ?2)",
-                (kind, grab and grab.grab_id),
+                " AND (?2 IS NULL OR n.imported_from_grab_id = ?2)"
+                " AND NOT EXISTS (SELECT 1 FROM engine_parted_files p"
+                " WHERE p.kind = ?3 AND p.file_id = f.id)",
+                (kind, grab and grab.grab_id, _FILES[kind][0]),
             ).fetchall():
                 by = grab or _grab_for(conn, _tracking(tracking))
                 try:
@@ -1544,9 +1553,16 @@ class Importer:
             if aside and target and os.path.lexists(path):
                 _keep_aside(conn, kind, title, old_id, path, target)
             return
-        if not _mounted(conn, title.root) or unavailable_folder(path, [title.root]) is not None:
+        at = places.root_of_file(conn, _FILES[kind][0], old_id)
+        if (
+            at is None
+            or not _mounted(conn, at.path)
+            or unavailable_folder(path, [at.path]) is not None
+        ):
             logger.warning("old file %s kept for now: its root folder is not mounted", path)
             return
+        to = None if new is None else places.root_of_file(conn, _FILES[kind][0], new["id"])
+        elsewhere = to is not None and _other_disk(at, to)
         if new is not None and target and _size(target) != new["size_bytes"]:
             logger.warning("old file %s kept for now: the new one is not whole", path)
             return
@@ -1564,6 +1580,11 @@ class Importer:
             protected.add(path)
         # A title's current file is never deleted, by whatever name or letter case it is known here.
         if not _is_at(path, *protected):
+            # With Plex emptying its trash by itself, losing the file of one disk can drop the
+            # whole title and its history.
+            if elsewhere and not self._trash_stays():
+                logger.warning("old file %s kept for now: Plex may drop its title with it", path)
+                return
             if target:
                 # What goes with another show's file is of that show: it goes with it.
                 others = (
@@ -1584,6 +1605,8 @@ class Importer:
                     return
             if not self._unlink(conn, path, protected):
                 return
+            if elsewhere:
+                self._scan_folder(path)
         with contextlib.suppress(ValueError):  # it came to be current, or is to be replaced again
             store.remove_file(conn, _FILES[kind][0], old_id)
 
@@ -1619,6 +1642,8 @@ class Importer:
             raise _Hold(f"{_PLACED_GONE}{exc}", fail=True) from None
         relative = posixpath.relpath(target, posixpath.join(title.root, title.row["path"]))
         fields = _file_fields(conn, grab, size)
+        if title.root_id != title.row["root_folder_id"]:
+            fields["root_folder_id"] = title.root_id
         if step["temp_path"] and os.path.lexists(step["temp_path"]):
             _point_at(conn, grab.kind, title, step["old_file_id"], step["temp_path"])
         old = {*_old_files(conn, grab, episode_ids), step["old_file_id"]} - {None}
@@ -1924,7 +1949,12 @@ def _move_sidecars(old: str, new: str) -> None:
             if not os.path.lexists(moved):
                 os.rename(sidecar, moved)
         except OSError as exc:
-            logger.warning("sidecar %s not moved to %s: %s", sidecar, moved, exc)
+            # Across disks it is copied, and the original goes with the old video.
+            failed = exc.errno != errno.EXDEV or isinstance(
+                transfer(sidecar, moved, keep_source=True), Failed
+            )
+            if failed:
+                logger.warning("sidecar %s not moved to %s: %s", sidecar, moved, exc)
 
 
 def _sidecars(video: str) -> list[str]:
@@ -2141,7 +2171,8 @@ def _other_show_state(row: sqlite3.Row) -> str | None:
 
 
 def _title(conn: sqlite3.Connection, grab: GrabMatch) -> _Title | None:
-    """The grab's title with its root folder: its own, else its library's. None without one."""
+    """The grab's title with the root folder the grab's files go to: the grab's own, else the
+    title's, else its library's. None without one."""
     kind, table = (
         ("movie", "engine_movies") if grab.kind == "movie" else ("series", "engine_series")
     )
@@ -2149,17 +2180,17 @@ def _title(conn: sqlite3.Connection, grab: GrabMatch) -> _Title | None:
     row = conn.execute(f"SELECT * FROM {table} WHERE id = ?", (title_id,)).fetchone()
     if row is None:
         return None
-    root_id = row["root_folder_id"]
-    if root_id is None and row["path"] is None and row["plex_library_id"] is not None:
-        found = conn.execute(
-            "SELECT root_folder_id FROM engine_library_settings WHERE plex_library_id = ?",
-            (row["plex_library_id"],),
-        ).fetchone()
-        root_id = None if found is None else found["root_folder_id"]
-    if root_id is None:
+    root = places.root_of_grab(conn, grab.grab_id)
+    if root is not None:
+        return _Title(kind, row, root.id, root.path)
+    if row["path"] is not None or row["plex_library_id"] is None:
         return None
-    root = conn.execute("SELECT path FROM engine_root_folders WHERE id = ?", (root_id,)).fetchone()
-    return None if root is None else _Title(kind, row, root_id, root["path"])
+    found = conn.execute(
+        "SELECT r.id, r.path FROM engine_library_settings l"
+        " JOIN engine_root_folders r ON r.id = l.root_folder_id WHERE l.plex_library_id = ?",
+        (row["plex_library_id"],),
+    ).fetchone()
+    return None if found is None else _Title(kind, row, found["id"], found["path"])
 
 
 def _items(grab: GrabMatch, sources: Sequence[str]) -> dict[str, tuple[int, ...]]:
@@ -2191,17 +2222,16 @@ def _file_row(conn: sqlite3.Connection, grab_kind: str, file_id: int) -> sqlite3
 
 
 def _file_path(conn: sqlite3.Connection, grab_kind: str, file_id: int) -> str | None:
-    """The full path of a file row: its title's folder joined with its relative path."""
+    """The full path of a file row, on the disk it is on."""
     row = _file_row(conn, grab_kind, file_id)
     if row is None:
         return None
-    if grab_kind == "movie":
-        folder = store.get_title_path(conn, "movie", row["movie_id"])
-    else:
-        folder = store.get_title_path(conn, "series", row["series_id"])
-    if folder is None:
-        return None
-    return posixpath.join(folder, store.clean_relative_path(row["relative_path"]))
+    store.clean_relative_path(row["relative_path"])  # one that leaves its folder is refused
+    return places.file_path(conn, _FILES[grab_kind][0], file_id)
+
+
+def _other_disk(one: places.Root, other: places.Root) -> bool:
+    return one.id != other.id and (one.disk_id is None or one.disk_id != other.disk_id)
 
 
 def _still_current(conn: sqlite3.Connection, grab_kind: str, file_id: int) -> bool:
