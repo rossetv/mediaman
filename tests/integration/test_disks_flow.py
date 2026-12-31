@@ -3,11 +3,24 @@
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 
 import pytest
 
 from mediaman.domain.disks import adding, emptying
 from tests.helpers.disks import KEEP_FREE, UNIT, World
+
+HOUR = 3600
+DAY = 24 * HOUR
+
+
+def held_off(world: World) -> None:
+    world.monkeypatch.setenv("MEDIAMAN_AUTO_MOVE", "off")
+
+
+MOVING = pytest.mark.parametrize(
+    "moving", [lambda world: None, held_off], ids=["moving", "moving-held-off"]
+)
 
 
 @pytest.fixture
@@ -26,7 +39,9 @@ def two_shared(world: World, *, films: int = 200, tv: int = 200) -> None:
     world.share("archive")
 
 
-def test_films_use_the_tv_disk_when_the_films_disk_is_full(world):
+@MOVING
+def test_films_use_the_tv_disk_when_the_films_disk_is_full(world, moving):
+    moving(world)
     two_shared(world)
     world.film("Old Harbour", "passport")
     world.fill("passport")
@@ -47,7 +62,9 @@ def three(world: World) -> None:
     world.add("flash")
 
 
-def test_a_new_film_goes_to_the_fastest_disk_and_then_to_the_next(world):
+@MOVING
+def test_a_new_film_goes_to_the_fastest_disk_and_then_to_the_next(world, moving):
+    moving(world)
     three(world)
 
     world.ask_for_film("Night Ferry")
@@ -64,25 +81,26 @@ def test_a_new_film_goes_to_the_fastest_disk_and_then_to_the_next(world):
     world.assert_settled()
 
 
-def test_two_downloads_at_once_land_on_two_disks_and_leave_room_on_both(world):
+@MOVING
+def test_two_downloads_at_once_land_on_two_disks_and_leave_room_on_both(world, moving):
+    moving(world)
     two_shared(world)
     world.fill("passport", leaving=15)
 
     world.ask_for_film("Night Ferry")
     world.ask_for_film("Old Harbour")
-    assert world.arrive() == 2
 
-    assert sorted(world.disks_with("Night Ferry") + world.disks_with("Old Harbour")) == [
-        "archive",
-        "passport",
-    ]
+    assert world.headed_for() == ["archive", "passport"]
+    assert world.arrive() == 2
     for disk in world.disks.values():
         assert disk.size - disk.used() // UNIT >= KEEP_FREE
     world.days(3)
     world.assert_settled()
 
 
-def test_with_no_room_anywhere_just_enough_goes_and_a_kept_film_stays(world):
+@MOVING
+def test_with_no_room_anywhere_just_enough_goes_and_a_kept_film_stays(world, moving):
+    moving(world)
     two_shared(world)
     world.film("Long Winter", "passport")
     world.film("Orbit Nine", "archive")
@@ -203,6 +221,8 @@ def test_a_disk_plex_knows_by_another_path_is_added_once_the_path_is_typed(world
     world.until_set_up("garage")
 
     assert str(theirs / "films") in world.plex.sections["1"].folders
+    world.days(3)
+    world.assert_settled()
 
 
 def test_a_disk_taken_out_is_emptied_said_to_be_safe_and_leaves_without_a_question(world):
@@ -249,5 +269,233 @@ def test_too_little_room_is_said_first_and_a_cancel_changes_nothing(world):
     assert world.row("archive")["state"] == "empty"
     assert world.files("Old Harbour") == [] == world.files("Glass Hill")
     assert world.disks_with("Orbit Nine") == ["passport"] == world.disks_with("Long Winter")
+    world.days(3)
+    world.assert_settled()
+
+
+def test_a_disk_unplugged_for_days_is_asked_about_and_nothing_is_done_to_its_films(world):
+    two_shared(world)
+    films = [world.film(name, "archive") for name in ("Old Harbour", "Glass Hill")]
+    before = world.files("Old Harbour") + world.files("Glass Hill")
+
+    world.unplug("archive")
+    world.run(3)
+    assert all(world.unplayable(film) for film in films)
+    assert world.letters == []
+    world.wait_out("archive", HOUR)
+    assert world.letters == [("asked", "archive")]
+    world.coming_back("archive")
+    world.wait_out("archive", 9 * DAY)
+    world.days(3)
+
+    assert world.row("archive")["state"] == "in_use"
+    assert world.downloads.sent == [] and world.moves() == []
+    world.plug("archive")
+    world.run(3)
+    assert not any(world.unplayable(film) for film in films)
+    assert world.files("Old Harbour") + world.files("Glass Hill") == before
+    assert world.plays("Old Harbour") and world.plays("Glass Hill")
+    world.days(3)
+    world.assert_settled()
+
+
+def test_a_film_got_again_arrives_elsewhere_and_one_copy_is_left_after_a_day(world):
+    two_shared(world)
+    film = world.film("Old Harbour", "archive")
+    world.unplug("archive")
+    world.wait_out("archive", HOUR)
+
+    world.get_again("movie", film, "Old Harbour")
+    assert world.arrive() == 1
+    assert world.disks_with("Old Harbour") == ["archive", "passport"]
+    assert world.plays("Old Harbour") and not world.unplayable(film)
+
+    world.plug("archive")
+    world.run(10)
+    # Both are there until the disk has been back for a day.
+    assert world.disks_with("Old Harbour") == ["archive", "passport"]
+    world.days(3)
+    assert world.disks_with("Old Harbour") == ["passport"]
+    assert world.plays("Old Harbour")
+    world.assert_settled()
+
+
+def a_dead_disk(world: World) -> tuple[list[int], list[int]]:
+    """Nine films on "archive", two of them kept, and the disk away for a week with no answer."""
+    two_shared(world)
+    films = [world.film(f"Film {n}", "archive", size=5) for n in "ABCDEFGHI"]
+    world.keep("Film A")
+    world.keep("Film B")
+    world.unplug("archive")
+    world.wait_out("archive", 7 * DAY)
+    return films[:2], films[2:]
+
+
+def test_a_week_without_an_answer_gets_the_kept_films_again_and_lets_the_others_go(world):
+    kept, others = a_dead_disk(world)
+    assert world.row("archive")["state"] == "gone"
+    assert ("gone", "archive") in world.letters
+
+    world.days(1)
+
+    for name in ("Film A", "Film B"):
+        assert world.disks_with(name) == ["archive", "passport"] and world.plays(name)
+    assert all(world.evicted(film) for film in others)
+    assert not any(world.in_library(f"Film {n}") for n in "CDEFGHI")
+    assert len(world.downloads.sent) == 2
+    world.ask_again("Film C")
+    world.run(2)
+    world.arrive()
+    assert "passport" in world.disks_with("Film C") and world.plays("Film C")
+    world.days(3)
+    world.assert_settled()
+
+
+@pytest.mark.parametrize("refusing", [0, 2], ids=["at-once", "after-plex-refuses-twice"])
+def test_a_disk_that_counted_as_gone_brings_its_titles_back(world, refusing):
+    kept, others = a_dead_disk(world)
+    world.days(1)
+
+    world.plex.refuses_folders = bool(refusing)
+    world.plug("archive")
+    world.run(refusing)
+    world.plex.refuses_folders = False
+    world.run(10)
+
+    assert world.row("archive")["state"] == "in_use"
+    assert not any(world.evicted(film) or world.unplayable(film) for film in kept + others)
+    for name in (f"Film {n}" for n in "ABCDEFGHI"):
+        assert world.plays(name) and world.in_library(name), name
+    world.days(3)
+    # The kept films had been got again: one copy of each is left.
+    assert all(len(world.files(f"Film {n}")) == 1 for n in "ABCDEFGHI")
+    world.assert_settled()
+
+
+def test_a_week_with_mediaman_off_does_not_make_a_disk_gone(world):
+    two_shared(world)
+    world.film("Old Harbour", "archive")
+    world.unplug("archive")
+
+    world.now += timedelta(days=8)
+    world.run(5)
+
+    row = world.row("archive")
+    assert row["state"] == "in_use" and 0 < row["away_seconds"] < 600
+    assert world.letters == [] and world.downloads.sent == []
+    world.plug("archive")
+    world.days(3)
+    world.assert_settled()
+
+
+def test_with_one_disk_nothing_is_moved_asked_or_changed_in_plex(world):
+    world.mount("passport", 200, 500)
+    world.as_it_was(films="passport", tv="passport")
+    world.film("Old Harbour", "passport")
+    world.show("Orbit Seven", "passport")
+
+    world.ask_for_film("Night Ferry")
+    assert world.arrive() == 1
+    world.fill("passport")
+    world.days(3)
+
+    assert world.moves() == [] and world.letters == []
+    assert world.plex.asked("PUT", "/") == [] and world.plex.auto_empty
+    assert world.plays("Night Ferry")
+    world.assert_settled()
+
+
+def test_a_film_matched_by_hand_is_joined_to_its_copy_and_keeps_its_place(world):
+    two_shared(world)
+    world.film("Old Harbour", "passport")
+    item = world.item_of("Old Harbour")
+    item.by_hand, item.view_offset = True, 1234
+    key = item.key
+
+    world.fill("passport")
+    world.run(8)
+
+    assert world.files("Old Harbour") == ["archive/films/Old Harbour/Old Harbour.mkv"]
+    item = world.item_of("Old Harbour")
+    assert (item.key, item.view_offset) == (key, 1234)
+    world.days(3)
+    world.assert_settled()
+
+
+def test_where_joining_fails_the_original_stays_and_is_not_moved_again(world):
+    two_shared(world)
+    world.film("Old Harbour", "passport")
+    world.item_of("Old Harbour").by_hand = True
+    world.plex.joins = False
+
+    world.fill("passport")
+    world.days(3)
+
+    assert world.files("Old Harbour") == ["passport/films/Old Harbour/Old Harbour.mkv"]
+    assert world.plays("Old Harbour")
+    assert [(m["state"], m["error"]) for m in world.moves()] == [("failed", "other_item")]
+    world.assert_settled()
+
+
+def test_plex_emptying_turned_on_again_does_not_cost_the_next_moved_film_its_history(world):
+    two_shared(world)
+    world.film("Old Harbour", "passport")
+    world.film("Glass Hill", "passport")
+    later = world.item_of("Glass Hill")
+    later.view_count = 3
+    key = later.key
+    world.plex.watching = {key}
+    world.fill("passport")
+    world.run(8)
+    assert world.disks_with("Old Harbour") == ["archive"]
+    # Its copy is made; the original waits for whoever is watching.
+    assert "passport" in world.disks_with("Glass Hill")
+
+    world.plex.auto_empty = True
+    world.plex.watching = set()
+    world.run(8)
+
+    assert world.files("Glass Hill") == ["archive/films/Glass Hill/Glass Hill.mkv"]
+    item = world.item_of("Glass Hill")
+    assert (item.key, item.view_count) == (key, 3)
+    world.days(3)
+    world.assert_settled()
+
+
+def test_mediaman_move_title_moves_one_film_while_moving_is_held_off(world, capsys):
+    world.monkeypatch.setenv("MEDIAMAN_AUTO_MOVE", "off")
+    two_shared(world)
+    world.film("Old Harbour", "passport")
+    world.film("Glass Hill", "passport")
+    world.fill("passport")
+    world.days(1)
+    assert world.moves() == []
+
+    world.move_title_by_hand("Old Harbour", "archive")
+
+    assert "Done." in capsys.readouterr().out
+    assert world.files("Old Harbour") == ["archive/films/Old Harbour/Old Harbour.mkv"]
+    assert world.disks_with("Glass Hill") == ["passport"]
+    world.days(3)
+    world.assert_settled()
+
+
+def test_a_delete_folder_on_a_broken_disk_does_not_stop_evicting_on_another(world):
+    two_shared(world)
+    world.mount("flash", 200, 250)
+    world.add("flash")
+    world.film("Orbit Nine", "archive")
+    world.film("Glass Hill", "passport")
+    world.film("Long Winter", "flash")
+    for name in ("passport", "archive", "flash"):
+        world.fill(name, leaving=1)
+    world.break_delete_folder("flash")
+
+    world.ask_for_film("Night Ferry")
+    world.run(3)
+    world.arrive()
+
+    assert world.files("Orbit Nine") == []
+    assert world.plays("Night Ferry")
     world.days(3)
     world.assert_settled()

@@ -11,18 +11,23 @@ a file of 640 KiB and can be copied and compared for real.
 from __future__ import annotations
 
 import base64
+import errno
 import json
 import os
 import shutil
+import sys
 from collections import namedtuple
 from concurrent.futures import Future
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from xml.etree.ElementTree import Element, SubElement, tostring
 
+from mediaman.cli import move_title
 from mediaman.domain.disks import absence, adding, claims, emptying, measuring, moves, rules, tick
 from mediaman.domain.downloads import gone, space
 from mediaman.domain.engine import config_store, current, health_check, placing
+from mediaman.domain.engine.api import TitleKey
 from mediaman.domain.engine.clients import nzbget_setup
 from mediaman.domain.engine.clients.base import (
     ClientCategory,
@@ -55,6 +60,7 @@ from mediaman.domain.eviction.playing import playing_now, plex_sessions
 from mediaman.domain.library.scanner.runner import run_library_sync
 from mediaman.domain.mail import disks as mail
 from mediaman.domain.media_actions import lost as asks
+from mediaman.domain.media_actions import requests as media_requests
 from mediaman.platform import db as database
 from mediaman.platform.storage import speed
 from mediaman.shared import time as shared_time
@@ -235,8 +241,22 @@ class Plex(FakeMediaPlex):
         self.watching: set[str] = set()
         #: Folders Plex's folder browser does not find, and what is below them.
         self.hidden: set[str] = set()
+        #: The TMDB id Plex matches each film's name to.
+        self.guids: dict[str, int] = {}
+        #: Whether two items are made one when asked.
+        self.joins = True
         #: Changes to a library's folders are answered and not made.
         self.refuses_folders = False
+
+    def _found(self, section, folder, file):
+        super()._found(section, folder, file)
+        item = self.item_of(file)
+        if item is not None and not item.ids and item.identity[0] in self.guids:
+            item.ids = [f"tmdb://{self.guids[item.identity[0]]}"]
+
+    def join(self, original, new):
+        if self.joins:
+            super().join(original, new)
 
     def set_folders(self, section_key, folders):
         if not self.refuses_folders:
@@ -479,6 +499,9 @@ class World:
 
         return build_plex_from_db(conn, KEY)
 
+    def client(self):
+        return self._plex_for_scans(self.conn)
+
     def close(self) -> None:
         tick.stop()
         self.runner.stop()
@@ -602,6 +625,25 @@ class World:
         """Plex's item of the film."""
         return next(i for i in self.plex.items.values() if any(name in m.file for m in i.media))
 
+    def move_title_by_hand(self, name: str, disk: str) -> None:
+        """``mediaman-move-title``, run while mediaman goes on."""
+        waits = SimpleNamespace(sleep=lambda _seconds: self.minute())
+        self.monkeypatch.setattr(move_title, "time", waits)
+        self.monkeypatch.setenv("MEDIAMAN_DATA_DIR", str(self.tmp))
+        self.monkeypatch.setattr(sys, "argv", ["mediaman-move-title", name, "--to", disk])
+        move_title.move_title_cli()
+
+    def break_delete_folder(self, name: str) -> None:
+        """Opening the disk's folder to delete in it fails as a failing disk does."""
+        real, broken = os.open, str(self.disks[name].path)
+
+        def opened(path, flags, *args, **kwargs):
+            if path == broken:
+                raise OSError(errno.EIO, "Input/output error", path)
+            return real(path, flags, *args, **kwargs)
+
+        self.monkeypatch.setattr(os, "open", opened)
+
     # --- The titles ---
 
     def files_of_release(self, release: str) -> list[tuple[str, int]]:
@@ -677,6 +719,7 @@ class World:
         return series
 
     def _movie(self, name: str, root: int | None) -> int:
+        self.plex.guids[name] = self._tmdb
         movie = store.add_movie(
             self.conn,
             tmdb_id=self._tmdb,
@@ -719,8 +762,6 @@ class World:
         """Plex finds the file, under the TMDB id mediaman knows it by, and mediaman syncs."""
         library = "1" if kind == "movie" else "2"
         self.plex.scan(library)
-        item = self.plex.item_of(str(file))
-        item.ids = [f"tmdb://{tmdb}"] if kind == "movie" else item.ids
         self.sync()
         if kind == "show":
             self.conn.execute(
@@ -809,6 +850,34 @@ class World:
         ]
         return bool(items) and all(any(os.path.isfile(m.file) for m in i.media) for i in items)
 
+    def ask_again(self, name: str) -> None:
+        """A viewer asks for a film that left the library."""
+        tmdb = self.conn.execute(
+            "SELECT tmdb_id FROM engine_movies WHERE title = ?", (name,)
+        ).fetchone()[0]
+        media_requests.add_title(
+            self.conn, kind="movie", tmdb_id=tmdb, seasons=None, user="viewer", via="web",
+            title=name, secret_key=KEY, limited=False,
+        )  # fmt: skip
+        self._searches()
+
+    def unplayable(self, movie: int) -> bool:
+        """Whether the film's page says it can't be played right now."""
+        tmdb = self.conn.execute(
+            "SELECT tmdb_id FROM engine_movies WHERE id = ?", (movie,)
+        ).fetchone()[0]
+        return bool(asks.away(self.conn, TitleKey("movie", tmdb)))
+
+    def in_library(self, name: str) -> bool:
+        found = self.conn.execute(
+            "SELECT 1 FROM media_items WHERE file_path LIKE ?", (f"%/{name}/%",)
+        )
+        return found.fetchone() is not None
+
+    def evicted(self, movie: int) -> bool:
+        row = self.conn.execute("SELECT evicted_at FROM engine_movies WHERE id = ?", (movie,))
+        return row.fetchone()[0] is not None
+
     # --- Time ---
 
     def _searches(self) -> None:
@@ -873,6 +942,15 @@ class World:
     def grabs(self) -> list[tuple[str, str]]:
         rows = self.conn.execute("SELECT release_title, state FROM engine_grabs ORDER BY id")
         return [(r["release_title"], r["state"]) for r in rows]
+
+    def headed_for(self) -> list[str]:
+        """The disk each download is on its way to."""
+        rows = self.conn.execute(
+            "SELECT d.name FROM engine_grabs g JOIN engine_grab_places p ON p.grab_id = g.id"
+            " JOIN engine_root_folders r ON r.id = p.root_folder_id"
+            " JOIN engine_disks d ON d.id = r.disk_id"
+        )
+        return sorted(r["name"] for r in rows)
 
     def moves(self) -> list:
         return self.conn.execute("SELECT * FROM engine_moves ORDER BY id").fetchall()
