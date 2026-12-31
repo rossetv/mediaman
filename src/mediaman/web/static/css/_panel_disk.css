@@ -84,8 +84,10 @@
 #you .dk-how[hidden] { display: none; }
 #you .dk-how p { margin: 0 0 8px; }
 #you .dk-lines .dk-how { padding: 4px 22px 8px; }
-#you .st-note .dk-how { padding: 10px 0 0; }
-#you .dk-how code { display: block; margin-bottom: 4px; padding: 10px 12px; border-radius: 10px; background: rgb(0 0 0 / .25); color: var(--t1); overflow-wrap: anywhere; user-select: all; }
+/* a line to copy takes the note's whole width, under the sign and the words */
+#you .st-note:has(> .dk-how) { flex-wrap: wrap; align-items: flex-start; row-gap: 0; }
+#you .st-note > .dk-how { flex: 1 0 100%; min-width: 0; padding: 12px 0 0; }
+#you .dk-how code { display: block; margin-bottom: 4px; padding: 10px 12px; border-radius: 10px; background: rgb(0 0 0 / .25); color: var(--t1); white-space: nowrap; overflow-x: auto; scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / .3) transparent; user-select: all; }
 
 @media (hover: hover) {
   #you a.dk-disk:hover { background: rgb(255 255 255 / .13); }

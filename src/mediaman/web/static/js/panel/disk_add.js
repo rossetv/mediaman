@@ -170,7 +170,7 @@
       : folders.length ? 'Where mediaman runs, add its folders to MEDIAMAN_DELETE_ROOTS and restart it: ' + folders.join(', ') + '.'
         : closed.words;
     var note = MM.parts.note({ title: 'mediaman may not delete on ' + disk.name, text: text });
-    if (closed.line) (note.querySelector('.st-note__t') || note).appendChild(MM.panel.disks.line(closed.line));
+    if (closed.line) note.appendChild(MM.panel.disks.line(closed.line));
     return note;
   }
 
