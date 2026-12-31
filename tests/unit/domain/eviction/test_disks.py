@@ -289,8 +289,9 @@ def mounts(tmp_path, monkeypatch):
                 for source, point, kind in lines
             )
         )
+        # Here and not at setup: ``container_mounts`` in a test's body makes a table too.
+        monkeypatch.setattr(disks_module, "MOUNTS", str(table))
 
-    monkeypatch.setattr(disks_module, "MOUNTS", str(table))
     return write
 
 

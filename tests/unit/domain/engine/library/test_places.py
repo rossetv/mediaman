@@ -10,8 +10,8 @@ import pytest
 
 from mediaman.domain.engine import config_store
 from mediaman.domain.engine.library import places, presence, store
-from mediaman.domain.eviction import disks as eviction_disks
 from tests.helpers.factories import insert_settings
+from tests.helpers.mountinfo import container_mounts
 
 NOW = "2026-03-01T12:00:00+00:00"
 
@@ -41,10 +41,15 @@ def _rows(conn):
     return [tuple(r) for r in conn.execute("SELECT path, shared, state FROM engine_disks")]
 
 
-@pytest.fixture
-def two_mounts(monkeypatch):
-    """Whatever lies under ``shed`` is on a disk of its own."""
-    monkeypatch.setattr(eviction_disks, "_device", lambda folder: "shed" in folder)
+@pytest.fixture(autouse=True)
+def two_disks(tmp_path, monkeypatch):
+    """``garage`` and ``shed`` are each a mounted disk, whatever this machine has mounted."""
+    container_mounts(
+        monkeypatch,
+        tmp_path,
+        "31 20 0:41 /host/garage {base}/garage rw - ext4 /dev/garage rw",
+        "32 20 0:42 /host/shed {base}/shed rw - ext4 /dev/shed rw",
+    )
 
 
 def test_folders_of_one_disk_get_one_row_and_a_second_look_adds_none(conn, tmp_path):
@@ -59,7 +64,7 @@ def test_folders_of_one_disk_get_one_row_and_a_second_look_adds_none(conn, tmp_p
     assert [r.path.rsplit("/", 1)[-1] for r in disk.roots] == ["films", "tv"]
 
 
-def test_disks_whose_paths_end_alike_get_two_names(conn, tmp_path, two_mounts):
+def test_disks_whose_paths_end_alike_get_two_names(conn, tmp_path):
     _root(conn, tmp_path / "garage" / "media" / "films")
     _root(conn, tmp_path / "shed" / "media" / "films")
 
@@ -200,7 +205,7 @@ def test_a_new_disks_nzbget_step_is_waited_for_no_longer_than_six_hours(conn):
 
 @pytest.mark.parametrize("own_mount", [True, False])
 def test_a_folder_taken_out_and_added_again_finds_its_disks_row(
-    conn, tmp_path, monkeypatch, two_mounts, own_mount
+    conn, tmp_path, monkeypatch, own_mount
 ):
     if own_mount:
         # Nothing above the folder is on its mount, so the disk's path is the folder's own.
@@ -275,7 +280,7 @@ def test_a_folder_on_another_disk_in_the_place_of_a_gone_one_does_not_have_that_
 
 
 def test_a_disk_that_cannot_be_written_down_keeps_no_other_from_its_row(
-    conn, tmp_path, monkeypatch, two_mounts
+    conn, tmp_path, monkeypatch
 ):
     _root(conn, tmp_path / "garage" / "films")
     _root(conn, tmp_path / "shed" / "films")

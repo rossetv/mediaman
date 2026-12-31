@@ -64,7 +64,7 @@ from mediaman.domain.mail import disks as mail
 from mediaman.domain.media_actions import lost as asks
 from mediaman.domain.media_actions import requests as media_requests
 from mediaman.platform import db as database
-from mediaman.platform.storage import speed
+from mediaman.platform.storage import mounts, speed
 from mediaman.shared import time as shared_time
 from tests.helpers.factories import insert_scheduled_action, insert_settings
 from tests.helpers.fake_plex import SERVER, TOKEN, FakeMediaPlex
@@ -415,6 +415,8 @@ class World:
             for n, name in enumerate(self.disks)
         ]
         container_mounts(self.monkeypatch, self.tmp, *rows)
+        # No disk is offered from a system folder, and Linux keeps a test's folders in /tmp.
+        self.monkeypatch.setattr(mounts, "_SYSTEM", ())
         # Leave to delete is given disk by disk, as it is mounted.
         roots = ":".join(str(d.path) for d in self.disks.values())
         self.monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", roots)
