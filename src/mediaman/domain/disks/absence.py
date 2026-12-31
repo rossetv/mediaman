@@ -152,11 +152,26 @@ def _missing(
     others: bool,
     secret_key: str,
 ) -> None:
+    """Count the first hour of the absence, ask, and from the question on count the week."""
     plex_sees = _plex_sees(conn, plex, disk, _row(conn, disk.id))
+    # Where Plex reads it, it is back for everybody but mediaman, so the time does not count.
+    counts = others and plex_sees != 1
+    can_ask = counts and _replaceable(conn, disk)
     with write_transaction(conn):
         row = _row(conn, disk.id)
-        # Where Plex reads it, it is back for everybody but mediaman, so the time does not count.
-        absence = clock.step(_absence(row), missing=True, counts=others and plex_sees != 1, now=now)
+        before = _absence(row)
+        if before.asked_at is not None:
+            counts = can_ask
+        elif clock.asks(before):
+            counts = False
+        absence = clock.step(before, missing=True, counts=counts, now=now)
+        if (
+            can_ask
+            and row["state"] in ("in_use", "emptying")
+            and absence.asked_at is None
+            and clock.asks(absence)
+        ):
+            absence = absence._replace(asked_at=now, away_seconds=0)
         _store(conn, disk.id, absence)
         conn.execute("UPDATE engine_disks SET plex_sees = ? WHERE id = ?", (plex_sees, disk.id))
     if row["state"] == "gone":
@@ -168,18 +183,13 @@ def _missing(
             with contextlib.suppress(Refused):  # its folders are not out of Plex yet
                 take_off(conn, plex, disk.id)
         return
-    if plex_sees == 1 or not others or not _replaceable(conn, disk):
+    if not can_ask or absence.asked_at is None or absence.away_since is None:
         return
     if clock.is_gone(absence):
         if _replaceable(conn, disk, there=True):
             count_as_gone(conn, disk.id)
             _tell_gone(conn, disk, secret_key, now)
-    elif clock.asks(absence) and absence.away_since is not None:
-        if absence.asked_at is None:
-            with write_transaction(conn):
-                conn.execute(
-                    "UPDATE engine_disks SET asked_at = ? WHERE id = ?", (now.isoformat(), disk.id)
-                )
+    elif absence.answer != "coming":
         mail.send(
             conn,
             secret_key,

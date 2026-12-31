@@ -198,8 +198,11 @@ class World:
         absence.look(self.conn, self.client, self.now, secret_key="k")
 
     def missing_for(self, seconds: int, disk: str = "Garage") -> None:
-        """Look as if the disk had been missing for *seconds* of counted time."""
+        """Look as if the disk had been missing for *seconds* of counted time, after the hour
+        that comes before the question where that is longer ago."""
         self.look()
+        if seconds > HOUR and self.disk(disk)["asked_at"] is None:
+            self.missing_for(HOUR, disk)
         self.conn.execute(
             "UPDATE engine_disks SET away_seconds = ? WHERE id = ?",
             (seconds, self.disks[disk]),
@@ -457,6 +460,54 @@ def test_with_no_other_disk_for_its_libraries_it_is_waited_for(world):
     assert world.disk()["state"] == "in_use" and world.letters == []
     with pytest.raises(absence.Refused):
         absence.count_as_gone(world.conn, world.disks["Garage"], by="person")
+
+
+def _asked(world: World) -> list[datetime]:
+    """The date each question so far named."""
+    return [facts["on"] for what, _, facts in world.letters if what == "asked"]
+
+
+def _library_of(world: World, disk: str, library: str) -> None:
+    """Films on *disk* belong to *library*."""
+    world.conn.execute(
+        "UPDATE engine_root_folders SET plex_library_id = ? WHERE id = ?",
+        (library, world.roots[disk, "movie"]),
+    )
+    world.conn.commit()
+
+
+def test_a_disk_nobody_could_be_asked_about_has_a_whole_week_once_somebody_can(world):
+    world.film("Garage", "Orbit Seven")
+    _library_of(world, "Media", "9")
+    world.unplug()
+    world.missing_for(8 * 24 * HOUR)
+    assert world.letters == [] and world.disk()["asked_at"] is None
+
+    _library_of(world, "Media", "1")
+    world.look()
+
+    assert world.disk()["state"] == "in_use" and world.disk()["asked_at"]
+    assert _asked(world) == [world.now + timedelta(days=7)]
+    world.missing_for(WEEK - 120)
+    assert world.disk()["state"] == "in_use"
+    world.look()
+    assert world.disk()["state"] == "gone"
+
+
+def test_the_week_stands_still_while_no_other_disk_can_take_its_titles(world):
+    world.film("Garage", "Orbit Seven")
+    world.unplug()
+    world.missing_for(24 * HOUR)
+    counted = world.disk()["away_seconds"]
+
+    _library_of(world, "Media", "9")
+    for _ in range(3):
+        world.look()
+    assert world.disk()["away_seconds"] == counted
+    _library_of(world, "Media", "1")
+    world.look()
+
+    assert world.disk()["away_seconds"] == counted + 60
 
 
 def test_a_disk_that_is_there_cannot_be_counted_as_gone(world):

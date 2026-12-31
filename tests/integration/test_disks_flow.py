@@ -320,6 +320,12 @@ def test_a_film_got_again_arrives_elsewhere_and_one_copy_is_left_after_a_day(wor
     world.assert_settled()
 
 
+def a_week_without_an_answer(world: World, name: str) -> None:
+    """The disk is asked about after its first hour, and then a week is counted."""
+    world.wait_out(name, HOUR)
+    world.wait_out(name, 7 * DAY)
+
+
 def a_dead_disk(world: World) -> tuple[list[int], list[int]]:
     """Nine films on "archive", two of them kept, and the disk away for a week with no answer."""
     two_shared(world)
@@ -327,7 +333,7 @@ def a_dead_disk(world: World) -> tuple[list[int], list[int]]:
     world.keep("Film A")
     world.keep("Film B")
     world.unplug("archive")
-    world.wait_out("archive", 7 * DAY)
+    a_week_without_an_answer(world, "archive")
     return films[:2], films[2:]
 
 
@@ -369,6 +375,30 @@ def test_a_disk_that_counted_as_gone_brings_its_titles_back(world, refusing):
     world.days(3)
     # The kept films had been got again: one copy of each is left.
     assert all(len(world.files(f"Film {n}")) == 1 for n in "ABCDEFGHI")
+    world.assert_settled()
+
+
+def test_a_disk_long_dead_is_asked_about_and_has_its_week_once_another_can_take_its_films(world):
+    world.mount("archive", 200, 100)
+    world.mount("passport", 200, 500)
+    world.as_it_was(films="archive", tv="passport")
+    film = world.film("Old Harbour", "archive")
+    world.unplug("archive")
+    world.wait_out("archive", 8 * DAY)
+    assert world.letters == []
+
+    world.mount("garage", 200, 900)
+    world.add("garage")
+    world.run(2)
+
+    assert world.letters == [("asked", "archive")]
+    assert world.row("archive")["state"] == "in_use" and not world.evicted(film)
+    world.wait_out("archive", 7 * DAY - HOUR)
+    assert world.row("archive")["state"] == "in_use" and not world.evicted(film)
+    world.wait_out("archive", 7 * DAY)
+    assert world.row("archive")["state"] == "gone" and world.evicted(film)
+    assert world.letters == [("asked", "archive"), ("gone", "archive")]
+    world.days(3)
     world.assert_settled()
 
 
@@ -535,7 +565,7 @@ def test_a_download_headed_for_a_disk_that_goes_away_arrives_somewhere_in_the_en
     if back:
         world.plug("archive")
     else:
-        world.wait_out("archive", 7 * DAY)
+        a_week_without_an_answer(world, "archive")
     world.days(2)
 
     assert world.plays("Night Ferry"), world.grabs()
@@ -588,7 +618,7 @@ def test_a_dead_disk_with_a_show_on_it_and_back_again(world):
     two_shared(world)
     world.show("Orbit Seven", "archive")
     world.unplug("archive")
-    world.wait_out("archive", 7 * DAY)
+    a_week_without_an_answer(world, "archive")
     world.days(2)
     assert world.row("archive")["state"] == "gone"
 
