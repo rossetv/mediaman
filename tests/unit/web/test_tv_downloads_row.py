@@ -209,3 +209,11 @@ def test_a_card_on_its_way_carries_its_row_of_downloads(tv, home, conn, monkeypa
     assert card["download"]["state"] == "searching"
     # No indexer is set up, which the card says as Find and the title's page do.
     assert card["outage"] is None and card["setup"].endswith("setting up downloads.")
+
+
+def test_a_card_whose_disk_is_away_says_that_it_cannot_be_played():
+    out = _js("away")
+    assert out["said"] == ["Can’t play now", "On its way", None]
+    assert out["dimmed"] == [True, False, False]
+    assert "Can’t be played right now" in out["hero"]
+    assert out["errors"] == []

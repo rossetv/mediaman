@@ -908,4 +908,4 @@ def test_a_continue_card_whose_disk_is_away_has_nothing_for_the_play_key(
 
     [card] = _row(tv.get("app/home").json(), "continue")
 
-    assert (card["ref"], card["rating_key"]) == ("movie-102", None)
+    assert (card["ref"], card["rating_key"], card["away"]) == ("movie-102", None, True)

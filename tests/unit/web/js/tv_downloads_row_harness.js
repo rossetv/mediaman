@@ -31,6 +31,16 @@ const SCENARIOS = {
     await t.step(50);
     return { said: said(t.appDoc.querySelectorAll('.tvr-trk')[0].children, '.tvc-st'), errors: t.errors };
   },
+  // Films in Continue watching: one whose disk is away, one of those got again, and one that plays.
+  async away() {
+    const film = (n, more) => ({ ...card(n, null), download: null, progress: 0.4, ...more });
+    const t = opened([film(1, { away: true }), film(2, { away: true, state: 'queued' }), film(3)]);
+    await t.step(50);
+    const all = t.appDoc.querySelectorAll('.tvr-trk')[0].children;
+    const dimmed = all.map((c) => c.classList.contains('is-away'));
+    await t.step(1500);
+    return { said: said(all, '.tvc-st'), dimmed, hero: t.appDoc.querySelectorAll('.tvh-meta').pop().textContent, errors: t.errors };
+  },
   // Which words stand with downloads off.
   async dates() {
     const t = opened();

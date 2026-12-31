@@ -388,6 +388,7 @@ def _card(
         ),
         "progress": pct / 100 if isinstance(pct, int | float) and pct else None,
         "state": _coming(state, done),
+        "away": bool(raw.get("away")),
         "together": _watched_with(here, raw.get("together")),
     }
 
