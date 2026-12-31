@@ -474,6 +474,8 @@ def _sides(
     library folder *dest*."""
     roots = {video["src"]: _root(conn, video["src"]) for video in videos}
     taken = listed | _of_other_moves(conn, title)
+    # The videos on record that do not go, as one given back: what carries their name stays too.
+    stay: set[str] = set()
     asked: dict[str, bool] = {}
     # By folder: the library folder each of the title's own is in, and the videos elsewhere.
     own: dict[str, str] = {}
@@ -484,6 +486,7 @@ def _sides(
             owners = Owners(conn, folder)
             asked[folder] = owners.alone(title, folder)
             taken.update(owners.paths)
+            stay.update(owners.paths - {video["from"] for video in videos})
         return asked[folder]
 
     for video in videos:
@@ -503,6 +506,8 @@ def _sides(
             for at, names in files_in(folder):
                 target = os.path.join(dest, os.path.relpath(at, top))
                 found |= {os.path.join(at, name): os.path.join(target, name) for name in names}
+        owned = owners_of(list(found))
+        found = {path: to for path, to in found.items() if owned.get(path) not in stay}
         for at, ours in shared.items():
             with contextlib.suppress(OSError):
                 for name, video in owners_of(_listed(at)[0]).items():

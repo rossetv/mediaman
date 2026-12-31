@@ -185,7 +185,7 @@ _HAPPENINGS = {
     "the copied subtitle is changed": _changed("archive", ".en.srt"),
 }
 # One more than a move of the season takes: the last is not cut off.
-_LAST = 19
+_LAST = 20
 
 
 @pytest.mark.parametrize("what", _HAPPENINGS)
