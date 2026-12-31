@@ -271,7 +271,7 @@ def test_an_emptying_says_how_far_it_is_and_what_stays(client, conn, tmp_path, m
         (media,),
     )
     conn.commit()
-    stays = [emptying.Stays("unread", ["Orbit Seven"], "can’t be read.")]
+    stays = [emptying.Stays("unread", ["Orbit Seven"], "can’t be read.", 1)]
     monkeypatch.setattr(emptying, "left", lambda conn, disk_id: emptying.Left(stays, True))
 
     found = _listed(client)["Media"]
@@ -280,7 +280,9 @@ def test_an_emptying_says_how_far_it_is_and_what_stays(client, conn, tmp_path, m
         "moved": 10,
         "of": 40,
         "percent": 25,
-        "left": [{"code": "unread", "names": ["Orbit Seven"], "said": "can’t be read."}],
+        "left": [
+            {"code": "unread", "names": ["Orbit Seven"], "said": "can’t be read.", "titles": 1}
+        ],
         "rest_moved": True,
         "silent": False,
     }

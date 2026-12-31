@@ -15,11 +15,12 @@ the name of its video. What lies in a show's own folder goes with the last of it
 
 A video that cannot be read stays where it is and holds no other back, nor does a side file, one
 that is no film or episode, that cannot be moved for whatever reason: it is noted on a move of its
-own that failed as ``unread``.
+own that failed as ``unread``. So is, on a disk that is being emptied, an original that cannot be
+deleted, whose title is its copy all the same.
 
 ``files`` holds, by full path, each video and side file: ``from``, ``to``, ``size``, ``made`` (this
 move wrote the copy), ``done`` (the copy was compared) and ``part`` (a copy that was cut off may
-have left something); a side file that was left, ``why``; a title's video also ``file_id``, None for
+have left something); what was left for a reason of its own, ``why``; a title's video also ``file_id``, None for
 a side file, the folder it goes to (``root``, ``folder``) and Plex's ``keys`` for it. ``error``
 says why a move waits, or why it failed.
 """
@@ -538,7 +539,8 @@ def unread_of(
     conn: sqlite3.Connection, disk_id: int, since: str
 ) -> list[tuple[Title, dict[str, str]]]:
     """For each title with files that were left on the disk since *since*, as they could not be
-    read or, side files, not be moved: which, and why."""
+    read, moved or deleted: which, and why. A side file that only stayed with its video is an
+    ``old_copy``."""
     rows = conn.execute(
         "SELECT kind, title_id, season, files FROM engine_moves WHERE from_disk = ?"
         " AND state = 'failed' AND error = 'unread' AND updated_at >= ?",
@@ -548,7 +550,8 @@ def unread_of(
     for row in rows:
         title = (row["kind"], row["title_id"], row["season"])
         found.setdefault(title, {}).update(
-            (f["from"], f.get("why", "unread")) for f in json.loads(row["files"])
+            (f["from"], f.get("why") or ("old_copy" if f["file_id"] is None else "unread"))
+            for f in json.loads(row["files"])
         )
     return list(found.items())
 
@@ -1554,7 +1557,8 @@ def _delete_originals(
     read_sessions: ReadSessions,
 ) -> None:
     """Delete what is left of the originals and end the move. Those that are not to go, or cannot
-    for a day, are given back to the title."""
+    for a day, are given back to the title. Off a disk that is being emptied the title stays with
+    its copy, and what cannot be deleted is noted as left there."""
     if _ends(conn, move, "src")[0] != "there":
         raise _Wait("disk_away")
 
@@ -1573,9 +1577,12 @@ def _delete_originals(
             _give_back(conn, move, left, end.state, end.error)
             return
         except _Wait as wait:
-            if wait.why not in _MAY_STAY or not _overdue(move):
+            keeps = wait.why != "waiting_for_plex" and _being_emptied(conn, move)
+            # A disk that lets nothing be deleted, as a failing one, is not waited for.
+            in_vain = keeps and not all(parted.may_delete(v["from"]) for v in left)
+            if wait.why not in _MAY_STAY or not (_overdue(move) or in_vain):
                 raise
-            if left := still_there():
+            if not keeps and (left := still_there()):
                 error = "unlisted" if wait.why == "waiting_for_plex" else wait.why
                 _give_back(conn, move, left, "failed", error)
                 return
@@ -1584,7 +1591,30 @@ def _delete_originals(
                 _give_back(conn, move, changed, "failed", "file_changed")
                 return
     _tidy_and_scan(conn, plex, move)
-    _done(conn, move)
+    with write_transaction(conn):
+        if _being_emptied(conn, move):
+            _note_left(conn, move)
+        _done(conn, move)
+
+
+def _being_emptied(conn: sqlite3.Connection, move: _Move) -> bool:
+    row = conn.execute("SELECT state FROM engine_disks WHERE id = ?", (move.from_disk,)).fetchone()
+    return move.why == "emptying" or row["state"] == "emptying"
+
+
+def _note_left(conn: sqlite3.Connection, move: _Move) -> None:
+    """Note the originals that are still there as a failed move of their own, and have the title
+    remember its old files, which go once they can be deleted."""
+    left = [f for f in move.files if _size(f["from"]) is not None]
+    if not left:
+        return
+    for video in _videos(left):
+        parted.remember_copy(
+            conn, _FILE_KIND[move.kind], video["file_id"], video["src"], parted.LEFT
+        )
+    noted = [{**f, "made": False, "part": False, "why": "delete_failed"} for f in left]
+    of = (move.title, move.from_disk, move.to_disk, move.why)
+    _insert(conn, of, noted, "failed", "unread")
 
 
 def _delete_whole(

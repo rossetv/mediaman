@@ -11,10 +11,12 @@ from pathlib import Path
 
 import pytest
 
-from mediaman.domain.disks import absence, adding, emptying
+from mediaman.domain.disks import absence, adding, emptying, moves
+from mediaman.domain.engine.importing.transfer import Failed, Failure
 from mediaman.domain.engine.library import store
 from mediaman.domain.eviction import across, line, preview
 from mediaman.domain.eviction import run as eviction
+from mediaman.domain.library.scanner.repository._protection import is_protected
 from tests.helpers.disks import KEEP_FREE, UNIT, World
 
 HOUR = 3600
@@ -648,6 +650,241 @@ def test_subtitles_and_artwork_come_along_from_a_disk_that_is_emptied(world):
         assert not (world.disks["archive"].path / folder).exists()
     world.days(3)
     world.assert_settled()
+
+
+def lock(world: World, name: str) -> None:
+    """No folder in the disk's libraries lets anything be written or deleted, as on one that
+    fails and turned read-only."""
+    _set_mode(world.disks[name].path, 0o555)
+
+
+def _set_mode(top: Path, mode: int) -> None:
+    for folder, _, _ in os.walk(top):
+        if folder != str(top):
+            os.chmod(folder, mode)
+
+
+@pytest.fixture
+def unlocked(world):
+    """What a test locked can be cleared away after it."""
+    yield
+    for disk in world.disks.values():
+        _set_mode(disk.path, 0o755)
+        _set_mode(disk.shelf, 0o755)
+
+
+def unreadable(world: World, *names: str) -> None:
+    """The files with one of *names* in their path cannot be read any more."""
+    real = moves.copy_whole
+
+    def copy_whole(source, target, **kwargs):
+        if any(name in source for name in names):
+            return Failed(Failure.IO_ERROR, "Input/output error", errno.EIO, "source")
+        return real(source, target, **kwargs)
+
+    world.monkeypatch.setattr(moves, "copy_whole", copy_whole)
+
+
+def left_on(world: World, name: str) -> dict[str, list[str]]:
+    found = emptying.left(world.conn, world.disk_id(name))
+    assert found.rest_moved == bool(found.stays)
+    return {why.code: why.names for why in found.stays}
+
+
+def test_the_titles_of_a_disk_that_lets_nothing_be_deleted_move_all_the_same(world, unlocked):
+    two_shared(world)
+    world.film("Old Harbour", "archive")
+    world.show("Orbit Seven", "archive")
+    world.keep("Old Harbour")
+    item = world.item_of("Old Harbour")
+    item.view_count, item.view_offset = 2, 1234
+    (world.disks["archive"].path / "films/Old Harbour/poster.jpg").write_bytes(b"x")
+    lock(world, "archive")
+
+    emptying.stop_using(world.conn, world.disk_id("archive"))
+    world.run(12)
+
+    episodes = [f"Orbit Seven, Season 1, Episode {n}" for n in (1, 2)]
+    assert left_on(world, "archive") == {"delete_failed": ["Old Harbour", *episodes]}
+    assert world.letters == [("unplug", "archive")]
+    world.unplug("archive")
+    a_week_without_an_answer(world, "archive")
+    world.days(3)
+
+    for name in ("Old Harbour", "Orbit Seven"):
+        assert "passport" in world.disks_with(name) and world.plays(name)
+    assert (world.disks["passport"].path / "films/Old Harbour/poster.jpg").exists()
+    assert world.item_of("Old Harbour") is item
+    assert (item.view_count, item.view_offset) == (2, 1234)
+    assert is_protected(world.conn, world.media_id("Old Harbour"))
+    assert world.grabs() == []
+    world.assert_settled()
+
+
+@pytest.mark.parametrize("used_on", [False, True], ids=["emptied", "used on"])
+def test_old_files_go_once_their_disk_lets_them_be_deleted(world, unlocked, used_on):
+    two_shared(world)
+    world.film("Old Harbour", "archive")
+    world.show("Orbit Seven", "archive")
+    lock(world, "archive")
+    emptying.stop_using(world.conn, world.disk_id("archive"))
+    world.run(12)
+    if used_on:
+        emptying.keep_using(world.conn, world.disk_id("archive"))
+    world.days(2)
+    assert world.disks_with("Old Harbour") == ["archive", "passport"]
+
+    _set_mode(world.disks["archive"].path, 0o755)
+    world.days(2)
+
+    assert world.row("archive")["state"] == ("in_use" if used_on else "empty")
+    for name in ("Old Harbour", "Orbit Seven"):
+        assert world.disks_with(name) == ["passport"] and world.plays(name)
+    world.assert_settled()
+
+
+def test_what_cannot_be_read_is_downloaded_again_once_and_its_old_file_goes(world):
+    two_shared(world)
+    world.film("Old Harbour", "archive")
+    world.film("Glass Hill", "archive")
+    world.show("Orbit Seven", "archive")
+    world.keep("Old Harbour")
+    item = world.item_of("Old Harbour")
+    item.view_count, item.view_offset = 2, 1234
+    # Better than the one that can be had, and worth nothing.
+    world.conn.execute("UPDATE engine_movie_files SET quality_name = 'Bluray-1080p'")
+    world.conn.commit()
+    unreadable(world, "Old Harbour", "Seven S01E02")
+
+    emptying.stop_using(world.conn, world.disk_id("archive"))
+    world.run(12)
+
+    assert left_on(world, "archive") == {
+        "again": ["Old Harbour", "Orbit Seven, Season 1, Episode 2"]
+    }
+    assert world.letters == [("unplug", "archive")]
+    assert world.disks_with("Glass Hill") == ["passport"]
+    assert world.files("Old Harbour") == ["archive/films/Old Harbour/Old Harbour.mkv"]
+    assert world.headed_for() == ["passport", "passport"]
+
+    assert world.arrive() == 2
+    world.days(3)
+
+    assert world.row("archive")["state"] == "empty"
+    for name in ("Old Harbour", "Orbit Seven"):
+        assert world.disks_with(name) == ["passport"] and world.plays(name)
+    assert world.item_of("Old Harbour") is item
+    assert (item.view_count, item.view_offset) == (2, 1234)
+    assert is_protected(world.conn, world.media_id("Old Harbour"))
+    assert len(world.downloads.sent) == 2
+    world.assert_settled()
+
+
+def test_a_film_that_cannot_be_read_or_deleted_is_got_again_and_its_old_file_named(world, unlocked):
+    two_shared(world)
+    world.film("Old Harbour", "archive")
+    unreadable(world, "Old Harbour")
+    lock(world, "archive")
+    emptying.stop_using(world.conn, world.disk_id("archive"))
+    world.run(6)
+    assert left_on(world, "archive") == {"again": ["Old Harbour"]}
+
+    assert world.arrive() == 1
+    world.days(3)
+
+    assert left_on(world, "archive") == {"delete_failed": ["Old Harbour"]}
+    assert len(world.downloads.sent) == 1
+    emptying.keep_using(world.conn, world.disk_id("archive"))
+    world.days(2)
+    assert world.disks_with("Old Harbour") == ["archive", "passport"]
+    assert len(world.downloads.sent) == 1 and world.plays("Old Harbour")
+
+
+def test_a_film_that_cannot_be_read_and_has_no_copy_is_named_and_stays_where_it_is(world):
+    two_shared(world)
+    film = world.film("Old Harbour", "archive")
+    world.indexer.posts.clear()
+    unreadable(world, "Old Harbour")
+    before = world.files("Old Harbour")
+
+    emptying.stop_using(world.conn, world.disk_id("archive"))
+    world.run(8)
+    assert left_on(world, "archive") == {"unread": ["Old Harbour"]}
+    world.days(2)
+    assert world.files("Old Harbour") == before
+    # Asked for once, and then looked for as anything else that is not to be had.
+    presses = "SELECT COUNT(*) FROM engine_search_jobs WHERE reason = 'press'"
+    assert world.conn.execute(presses).fetchone()[0] == 1
+
+    emptying.keep_using(world.conn, world.disk_id("archive"))
+    world.run(2)
+
+    assert world.files("Old Harbour") == before and world.plays("Old Harbour")
+    [place] = world.conn.execute(
+        "SELECT p.path FROM engine_file_places p JOIN engine_movies m ON m.file_id = p.file_id"
+        " WHERE m.id = ? AND p.kind = 'movie'", (film,)
+    ).fetchall()  # fmt: skip
+    assert place["path"].endswith(before[0])
+
+
+def test_a_copy_found_later_of_a_film_that_cannot_be_read_has_room_made_for_it(world):
+    two_shared(world)
+    world.film("Long Winter", "passport", size=20)
+    world.untouched_for(900, "Long Winter")
+    world.film("Old Harbour", "archive")
+    posts = dict(world.indexer.posts)
+    world.indexer.posts.clear()
+    unreadable(world, "Old Harbour")
+    emptying.stop_using(world.conn, world.disk_id("archive"))
+    world.run(8)
+
+    world.fill("passport")
+    world.indexer.posts.update(posts)
+    world.days(1)
+
+    assert world.files("Long Winter") == []
+    assert world.disks_with("Old Harbour") == ["passport"] and world.plays("Old Harbour")
+
+
+def test_a_disk_that_dies_while_it_is_emptied_leaves_what_has_moved_in_place(world, unlocked):
+    two_shared(world)
+    world.film("Old Harbour", "archive", size=12)
+    world.film("Glass Hill", "archive", size=4)
+    lock(world, "archive")
+    emptying.stop_using(world.conn, world.disk_id("archive"))
+    world.run(2)
+    assert [m["state"] for m in world.moves()][:1] == ["done"]
+    assert world.disks_with("Glass Hill") == ["archive"]
+
+    world.unplug("archive")
+    a_week_without_an_answer(world, "archive")
+    world.days(3)
+
+    assert world.row("archive")["state"] == "gone"
+    assert world.plays("Old Harbour") and not world.in_library("Glass Hill")
+    assert "passport" in world.disks_with("Old Harbour")
+    world.assert_settled()
+
+
+def test_titles_that_may_be_evicted_and_cannot_be_deleted_hold_no_emptying_up(world, unlocked):
+    two_shared(world)
+    films = ("Old Harbour", "Glass Hill", "Orbit Nine", "Long Winter")
+    for name in films:
+        world.film(name, "archive")
+    world.fill("passport", leaving=25)
+    lock(world, "archive")
+    found = emptying.would(world.conn, world.disk_id("archive"))
+
+    emptying.stop_using(world.conn, world.disk_id("archive"), evict=True, seen=found.seen)
+    world.run(12)
+
+    moved = [name for name in films if "passport" in world.disks_with(name)]
+    assert len(moved) == 2
+    assert left_on(world, "archive") == {
+        "delete_failed": sorted(moved),
+        "no_room": sorted(set(films) - set(moved)),
+    }
+    assert all(world.plays(name) for name in films)
 
 
 def test_too_little_room_is_said_first_and_a_cancel_changes_nothing(world):

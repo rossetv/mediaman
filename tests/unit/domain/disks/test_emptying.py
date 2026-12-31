@@ -271,10 +271,49 @@ def test_one_episode_that_cannot_be_read_holds_no_other_back_and_is_named(emptie
     assert (moved / f"{SHOW} S01E01.mkv").exists()
     assert (season / f"{SHOW} S01E02.mkv").exists()
     assert not (moved / f"{SHOW} S01E02.mkv").exists()
-    assert emptied.left() == {"unread": [f"{SHOW}, Season 1, Episode 2"]}
+    assert emptied.left() == {"again": [f"{SHOW}, Season 1, Episode 2"]}
     assert emptied.row()["state"] == "emptying"
     # The disk's own error is counted against it.
     assert "EIO" in emptied.row()["errors"]
+
+
+def test_a_film_that_cannot_be_read_is_named_once_and_said_to_come_while_it_does(
+    emptied, monkeypatch
+):
+    film = emptied.film("Night Ferry", 1, day="01-01")
+    for name in ("Night Ferry.en.srt", "poster.jpg", "Trailers/teaser.mkv"):
+        (film.parent / name).parent.mkdir(exist_ok=True)
+        (film.parent / name).write_bytes(b"x")
+    _fails_to_read(monkeypatch, "Night Ferry.mkv")
+    emptied.stop()
+
+    emptied.minutes()
+
+    assert emptied.left() == {"again": ["Night Ferry"]} and emptied.rest_moved()
+    emptied.conn.execute("UPDATE engine_movies SET evicted_at = '2026-03-02', monitored = 0")
+    emptied.conn.commit()
+    assert emptied.left() == {"old_copy": ["Night Ferry"]}
+
+
+def test_only_titles_with_no_other_file_are_counted(emptied, monkeypatch):
+    for number, name in enumerate(("Night Ferry", "Orbit Nine", "Glass Hill"), 1):
+        film = emptied.film(name, number, day="01-01")
+        (film.parent / "poster.jpg").write_bytes(b"x")
+        there = emptied.moved(name).parent
+        there.mkdir()
+        (there / "poster.jpg").write_bytes(b"another")
+    emptied.moved("Glass Hill").write_bytes(b"another film")
+    emptied.stop()
+
+    emptied.minutes()
+
+    [why] = emptying.left(emptied.conn, emptied.rig.disks["media"]).stays
+    assert why.names == [
+        "Glass Hill",
+        "films/Night Ferry/poster.jpg",
+        "films/Orbit Nine/poster.jpg",
+    ]
+    assert why.titles == 1
 
 
 def test_a_subtitle_that_cannot_be_read_stays_and_the_film_moves(emptied, monkeypatch):
@@ -404,7 +443,7 @@ def test_an_episode_that_cannot_be_read_keeps_its_subtitle(emptied, monkeypatch)
     ]
     assert (moved / f"{SHOW} S01E01.English.srt").exists()
     assert not (moved / f"{SHOW} S01E02.English.srt").exists()
-    assert emptied.left() == {"unread": [f"{SHOW}, Season 1, Episode 2"]}
+    assert emptied.left() == {"again": [f"{SHOW}, Season 1, Episode 2"]}
 
 
 def test_a_shows_poster_is_told_by_the_seasons_that_stay(emptied, monkeypatch):
@@ -416,7 +455,7 @@ def test_a_shows_poster_is_told_by_the_seasons_that_stay(emptied, monkeypatch):
 
     emptied.minutes()
 
-    assert list(emptied.left()) == ["unread"] and emptied.rest_moved()
+    assert list(emptied.left()) == ["again"] and emptied.rest_moved()
 
 
 def _undeletable(monkeypatch, *names):
@@ -491,7 +530,7 @@ def test_what_can_still_be_read_of_a_season_is_tried_again(emptied):
     emptied.rig.show()
     emptied.stop()
     season = emptied.rig.path("media", "tv", SHOW, "Season 1")
-    bad = [{"from": str(season / f"{SHOW} S01E02.mkv"), "made": False}]
+    bad = [{"from": str(season / f"{SHOW} S01E02.mkv"), "file_id": 2, "made": False}]
     # As left by a move that went on without it and then did not end.
     emptied.conn.execute(
         "INSERT INTO engine_moves (kind, title_id, season, from_disk, to_disk, why, state, error,"
@@ -634,9 +673,9 @@ def _closed_folder(emptied, monkeypatch):
 @pytest.mark.parametrize(
     ("arrange", "code", "names"),
     [
-        (_unread, "unread", ["Night Ferry"]),
+        (_unread, "again", ["Night Ferry"]),
         (_earlier("other_item", 30, "archive"), "other_item", ["Night Ferry"]),
-        (_two_days_into_it("delete_failed"), "delete_failed", ["Night Ferry"]),
+        (_two_days_into_it("unlisted"), "unlisted", ["Night Ferry"]),
         (_taken_place, "target_exists", ["Night Ferry"]),
         (_fails(Failure.PERMISSION_DENIED), "permission", ["Night Ferry"]),
         (_fails(Failure.IO_ERROR), "copy_failed", ["Night Ferry"]),
@@ -1162,6 +1201,22 @@ def test_a_copy_plex_never_listed_stays_until_the_person_asks_again(emptied, mon
     clock["on"] = timedelta(0)
     emptied.minutes()
     assert emptied.moved("Night Ferry").exists()
+
+
+def test_a_film_does_not_stay_with_a_copy_plex_lists_no_more(emptied, monkeypatch):
+    film = emptied.film("Night Ferry", 1, day="01-01")
+    emptied.stop()
+    with monkeypatch.context() as patch:
+        _undeletable(patch, "Night Ferry")
+        emptied.minutes(2)
+    assert emptied.rig.current_path() == [str(emptied.moved("Night Ferry"))]
+
+    monkeypatch.setattr(moves, "now_utc", lambda: now_utc() + timedelta(hours=25))
+    monkeypatch.setattr(moves, "_plex_has_the_copy", lambda *args: False)
+    emptied.minutes(2)
+
+    assert emptied.rig.current_path() == [str(film)] and film.exists()
+    assert emptied.left() == {"unlisted": ["Night Ferry"]}
 
 
 def test_a_download_not_filed_yet_is_nothing_of_the_persons_that_stays(emptied):

@@ -17,7 +17,6 @@
   var IDLE_MS = 15000;
   var DAY = 86400000;
   var NAMED = 3; // titles named in a sentence before "and N more"
-  var NO_TITLES = ['old_copy', 'unknown', 'folder']; // what stays and is no title
   var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September',
     'October', 'November', 'December'];
   var KIND_WORDS = { movie: 'films', tv: 'TV', anime: 'anime' };
@@ -218,9 +217,7 @@
   // What stays cannot be moved, so the disk may go; the question that follows frees those titles.
   function restMoved(d) {
     var titles = 0;
-    d.emptying.left.forEach(function (why) {
-      if (NO_TITLES.indexOf(why.code) === -1) titles += why.names.length;
-    });
+    d.emptying.left.forEach(function (why) { titles += why.titles; });
     return [
       withErrors(d, lead('You can unplug ' + d.name + ' now', 'The rest has moved to your other disks. What is named below stays on it.')),
     ].concat(leftLines(d), titles && el('p', 'gl-note',

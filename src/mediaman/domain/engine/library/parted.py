@@ -3,6 +3,9 @@
 A film or episode is parted from its file when it is got again elsewhere or its disk counts as
 gone; the file's row stays and says which disk it is on. Where the disk returns and the slot has no
 other file, the old one is taken back. Where there is another by now, one of the two is deleted.
+
+A file that could not leave a disk that is being emptied is ``LEFT`` there: it goes once its title
+has another and it can be deleted, and is taken back only where the disk is used on after all.
 """
 
 from __future__ import annotations
@@ -56,6 +59,8 @@ _WANTED_BY = {
     "engine_episodes": "id",
     "engine_seasons": "series_id || ':' || season_number",
 }
+#: Why a title has let go of what an emptying left behind; else ``again`` or ``gone``.
+LEFT = "left"
 _OF_SEASON = "series_id = ? AND season_number = ?"
 _GRAB_COLUMN = {"movie": "movie_id", "episode": "episode_id"}
 
@@ -117,9 +122,11 @@ def season_as_it_left(conn: sqlite3.Connection, series_id: int, season: int) -> 
             _as_it_left(conn, table, _OF_SEASON, (series_id, season))
 
 
-def remember_copy(conn: sqlite3.Connection, kind: str, file_id: int, root_id: int) -> None:
+def remember_copy(
+    conn: sqlite3.Connection, kind: str, file_id: int, root_id: int, why: str = "gone"
+) -> None:
     """Have the films or episodes of the file remember that the same file may also lie in the
-    library folder *root_id*, on a disk that counts as gone."""
+    library folder *root_id*, on a disk that counts as gone or was emptied."""
     table, _, files = _SLOTS[kind]
     with write_transaction(conn):
         row = conn.execute(f"SELECT * FROM {files} WHERE id = ?", (file_id,)).fetchone()  # nosec B608
@@ -135,7 +142,7 @@ def remember_copy(conn: sqlite3.Connection, kind: str, file_id: int, root_id: in
             f"SELECT id FROM {table} WHERE file_id = ?",  # nosec B608
             (file_id,),
         ).fetchall():
-            _remember(conn, kind, slot["id"], copy_id, "gone")
+            _remember(conn, kind, slot["id"], copy_id, why)
 
 
 def _remember(
@@ -193,10 +200,12 @@ def rejoin(conn: sqlite3.Connection, disk_id: int) -> None:
     """Give each film and episode that has no other file the one on this disk, which is there,
     back. A slot a download is on its way for is left until that has ended."""
     rows = conn.execute(
-        "SELECT p.kind, p.slot_id, p.file_id, p.evicted_at, f.path FROM engine_parted_files p"
+        "SELECT p.kind, p.slot_id, p.file_id, p.evicted_at, f.path,"
+        " p.why = ? AND d.state = 'emptying' AS stays FROM engine_parted_files p"
         " JOIN engine_file_places f ON f.kind = p.kind AND f.file_id = p.file_id"
-        " JOIN engine_root_folders r ON r.id = f.root_folder_id WHERE r.disk_id = ?",
-        (disk_id,),
+        " JOIN engine_root_folders r ON r.id = f.root_folder_id"
+        " JOIN engine_disks d ON d.id = r.disk_id WHERE d.id = ?",
+        (LEFT, disk_id),
     ).fetchall()
     for row in rows:
         kind, slot_id, file_id = row["kind"], row["slot_id"], row["file_id"]
@@ -213,7 +222,7 @@ def rejoin(conn: sqlite3.Connection, disk_id: int) -> None:
                 else:
                     _as_it_left(conn, _SLOTS[kind][0], "id = ?", (slot_id,))
             continue
-        if _downloading(conn, kind, slot_id):
+        if row["stays"] or _downloading(conn, kind, slot_id):
             continue
         there = None if row["path"] is None else _is_there(row["path"])
         if there is None:
@@ -310,7 +319,8 @@ def settle_copies(
     conn: sqlite3.Connection, plex: PlexClient, *, now: datetime, secret_key: str
 ) -> None:
     """Delete one of two copies of each title whose disk has been back for a whole day, the
-    worse one by the engine's ranking, or where they are equal the one that came back."""
+    worse one by the engine's ranking, or where they are equal the one that came back; and what
+    an emptying left behind, as soon as it can be."""
     rows = conn.execute(
         "SELECT DISTINCT kind, file_id FROM engine_parted_files ORDER BY kind, file_id"
     ).fetchall()
@@ -331,13 +341,12 @@ def _settle(
     now: datetime,
     secret_key: str,
 ) -> None:
-    slot_ids = [
-        r["slot_id"]
-        for r in conn.execute(
-            "SELECT slot_id FROM engine_parted_files WHERE kind = ? AND file_id = ?",
-            (kind, parted_id),
-        )
-    ]
+    parted_rows = conn.execute(
+        "SELECT slot_id, why FROM engine_parted_files WHERE kind = ? AND file_id = ?",
+        (kind, parted_id),
+    ).fetchall()
+    slot_ids = [r["slot_id"] for r in parted_rows]
+    left = any(r["why"] == LEFT for r in parted_rows)
     slots = {s: row for s in slot_ids if (row := _slot(conn, kind, s)) is not None}
     current_ids = {slot["file_id"] for slot in slots.values()}
     if not slots or None in current_ids or parted_id in current_ids:
@@ -349,9 +358,12 @@ def _settle(
     others = {i: f for i, f in currents.items() if f is not None}
     every = [parted, *others.values()]
     back = [f.back_at for f in every if f.back_at is not None]
-    if not back or not all(clock.may_drop_second_copy(at, now) for at in back):
+    if not left and not (back and all(clock.may_drop_second_copy(at, now) for at in back)):
         return
     if not all(f.disk_there and f.path for f in every):
+        return
+    # Plex is asked nothing for the many titles of a disk that lets nothing be deleted.
+    if left and not may_delete(parted.path):
         return
 
     title_kind = "movie" if kind == "movie" else "tv"
@@ -362,8 +374,10 @@ def _settle(
     if _watched(conn, title_kind, title_id, seasons, secret_key):
         return
 
-    wins = _better(conn, title_kind, title_id, parted, list(others.values()), now) and all(
-        f.slots <= slots.keys() for f in others.values()
+    wins = (
+        not left
+        and _better(conn, title_kind, title_id, parted, list(others.values()), now)
+        and all(f.slots <= slots.keys() for f in others.values())
     )
     if wins:
         keepers, losers = {parted_id: parted}, others
@@ -420,6 +434,11 @@ def _settle(
             store.remove_file(conn, kind, file_id)
         plex.scan(section, plex_paths.ToPlex(lambda: conn).map(posixpath.dirname(loser.path)))
         trash.expect(conn, section, key, keep[0])
+
+
+def may_delete(path: str | None) -> bool:
+    """Whether the folder of the file lets anything be deleted from it."""
+    return path is not None and os.access(os.path.dirname(path), os.W_OK | os.X_OK)
 
 
 def _delete(conn: sqlite3.Connection, path: str, keep: list[str]) -> bool:

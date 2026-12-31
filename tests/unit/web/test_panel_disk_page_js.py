@@ -39,8 +39,8 @@ def _away(**over: Any) -> dict[str, Any]:
     return _disk(state="away", away={**away, **over})
 
 
-def _stays(code: str, names: list[str], said: str) -> dict[str, Any]:
-    return {"code": code, "names": names, "said": said}
+def _stays(code: str, names: list[str], said: str, titles: int = 0) -> dict[str, Any]:
+    return {"code": code, "names": names, "said": said, "titles": titles}
 
 
 def _run(scenario: str, disk: dict[str, Any], **given: Any) -> Any:
@@ -140,13 +140,13 @@ def test_a_reading_that_comes_while_the_name_is_typed_leaves_the_caret_where_it_
 
 def test_once_all_that_can_move_has_the_disk_can_be_unplugged_and_what_stays_is_named() -> None:
     left = [
-        _stays("unread", ["Night Ferry"], "can’t be read."),
+        _stays("target_exists", ["Night Ferry", "films/b/poster.jpg"], "couldn’t be moved.", 1),
         _stays("unknown", ["films/a.mkv"], "isn’t in mediaman."),
     ]
     emptying = {"moved": G, "of": 2 * G, "percent": 50, "left": left, "rest_moved": True}
     out = _run("look", _disk(state="emptying", emptying=emptying))
     assert "You can unplug Passport now" in out["text"]
-    for words in ("Night Ferry can’t be read.", "films/a.mkv isn’t in mediaman."):
+    for words in ("films/b/poster.jpg couldn’t be moved.", "films/a.mkv isn’t in mediaman."):
         assert words in out["text"]
     assert "“Gone for good” then lets people get that title again." in out["text"]
     assert "It is empty" not in out["text"] and "You get a message" not in out["text"]
