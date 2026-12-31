@@ -20,7 +20,7 @@ import shutil
 import sqlite3
 import threading
 from collections import defaultdict
-from collections.abc import Callable, Collection, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -56,7 +56,8 @@ _FIND_PREFIX = "mediaman-find-"
 _PLEX_SILENT = "Plex isn’t answering. This goes on once it does."
 _NZBGET_BUSY = "NZBGet is downloading. This goes on once it is done."
 # The ``engine_meta`` key, with the disk's id, of a disk whose files are to be recorded, as JSON:
-# ``after``, when it may next be tried, ``since``, when it was first, and ``was_ours``.
+# ``after``, when it may next be tried, ``since``, when it was first, ``was_ours``, and
+# ``back``, the seasons that came back with it and are to be followed as before.
 _TO_RECORD = "disks:record:"
 _RECORD_FOR = timedelta(days=7)
 # Held while a disk's steps are taken, and while it is given up.
@@ -982,16 +983,16 @@ def _record_found(conn: sqlite3.Connection, plex: PlexClient, now: datetime) -> 
             try:
                 if any(plex.scanning(root.library) for root in disk.roots if root.library):
                     continue
-                owed = _record(conn, plex, disk, note["was_ours"], now)
+                owed = _record(conn, plex, disk, note, now)
             except Exception:  # rationale: plexapi raises many kinds; the next minute tries again
                 logger.warning("disks.files_not_recorded disk=%s", disk.id, exc_info=True)
-                continue
-            since = datetime.fromisoformat(note.get("since") or now.isoformat())
-            if owed and now - since < _RECORD_FOR:
-                after = min(now + (now - since), since + _RECORD_FOR)
-                note |= {"after": after.isoformat(), "since": since.isoformat()}
             else:
-                note = None
+                since = datetime.fromisoformat(note.get("since") or now.isoformat())
+                if owed and now - since < _RECORD_FOR:
+                    after = min(now + (now - since), since + _RECORD_FOR)
+                    note |= {"after": after.isoformat(), "since": since.isoformat()}
+                else:
+                    note = None
         with write_transaction(conn):
             if note is None:
                 conn.execute("DELETE FROM engine_meta WHERE key = ?", (row["key"],))
@@ -1002,11 +1003,16 @@ def _record_found(conn: sqlite3.Connection, plex: PlexClient, now: datetime) -> 
 
 
 def _record(
-    conn: sqlite3.Connection, plex: PlexClient, disk: places.Disk, was_ours: bool, now: datetime
+    conn: sqlite3.Connection,
+    plex: PlexClient,
+    disk: places.Disk,
+    note: dict[str, Any],
+    now: datetime,
 ) -> bool:
     """Have each title with no file take the one on *disk*; whether some could not be read and
-    may be at another time. Where the disk *was_ours*, the second copy of a title is recorded
-    beside its file for ``parted.settle_copies``. All else is left as it is."""
+    may be at another time. Where the disk ``was_ours`` by its *note*, the second copy of a title
+    is recorded beside its file for ``parted.settle_copies``. The seasons that came back are added
+    to the note. All else is left as it is."""
     # Imported where used: the engine's reading of Plex is not loaded with this module.
     from mediaman.domain.engine.adopt_plex import adopt_from_plex
     from mediaman.domain.engine.migrate.service import tmdb_client
@@ -1021,7 +1027,8 @@ def _record(
             movies += found.get_movie_items(library)
         else:
             seasons += found.get_show_seasons(library, specials=True)
-    back = _no_longer_evicted(conn, found, movies, seasons)
+    back = note.setdefault("back", [])
+    back += _no_longer_evicted(conn, found, movies, seasons)
     adopted = adopt_from_plex(
         conn,
         found,  # type: ignore[arg-type]  # it has the two listings that are read
@@ -1031,7 +1038,7 @@ def _record(
         whole=False,
     )
     _follow_whole(conn, back, now)
-    if was_ours:
+    if note["was_ours"]:
         _record_copies(conn, found, disk, movies, seasons)
     return bool(adopted.owed)
 
@@ -1070,18 +1077,22 @@ def _no_longer_evicted(
     return back
 
 
-def _follow_whole(conn: sqlite3.Connection, seasons: list[tuple[int, int]], now: datetime) -> None:
-    """Follow each of *seasons* that has a file for all that has aired as it was before."""
+def _follow_whole(conn: sqlite3.Connection, seasons: list[Sequence[int]], now: datetime) -> None:
+    """Follow each of *seasons* that has a file for all that has aired as it was before, but not
+    one that was asked for or evicted since it came back."""
     from mediaman.domain.engine.library import parted
 
-    for season in seasons:
-        lacking = conn.execute(
-            "SELECT 1 FROM engine_episodes WHERE series_id = ? AND season_number = ?"
-            " AND file_id IS NULL AND (air_date_utc IS NULL OR air_date_utc <= ?)",
-            (*season, now.isoformat()),
+    for series_id, number in seasons:
+        whole = conn.execute(
+            "SELECT 1 FROM engine_seasons WHERE series_id = ?1 AND season_number = ?2"
+            " AND evicted_at IS NULL AND NOT monitored"
+            " AND NOT EXISTS (SELECT 1 FROM engine_episodes WHERE series_id = ?1"
+            " AND season_number = ?2 AND file_id IS NULL"
+            " AND (air_date_utc IS NULL OR air_date_utc <= ?3))",
+            (series_id, number, now.isoformat()),
         ).fetchone()
-        if lacking is None:
-            parted.season_as_it_left(conn, *season)
+        if whole is not None:
+            parted.season_as_it_left(conn, series_id, number)
 
 
 def _is_whole(path: str, size: int) -> bool:

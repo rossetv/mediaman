@@ -12,9 +12,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from mediaman.domain.disks import adding, measuring, plex_folders
-from mediaman.domain.engine import config_store
+from mediaman.domain.engine import adopt_plex, config_store
 from mediaman.domain.engine.clients.nzbget_setup import SetupNotDone, disk_categories
-from mediaman.domain.engine.library import places, store
+from mediaman.domain.engine.library import on_disk, parted, places, store, wanted
 from mediaman.domain.engine.metadata.tmdb import TmdbError
 from mediaman.domain.engine.migrate import service
 from mediaman.platform.db import open_thread_connection
@@ -683,6 +683,89 @@ def test_of_episodes_only_whole_files_plex_lists_beside_the_one_on_record_are_co
     adding.carry_on(conn, plex, None, now=NOW + timedelta(minutes=1))
 
     assert sorted(_to_settle(conn)) == [(slots[2], two), (slots[3], two)]
+
+
+def _came_back_with(conn, disks, garage, plex, *, files, followed=True):
+    """A season of two aired episodes and one to come left with its disk, and Plex lists the first
+    *files* of them on the disk that is being added."""
+    _was_mediamans(garage)
+    adding.begin(conn, garage, "Garage")
+    adding.carry_on(conn, plex, None, now=NOW)
+    series, slots = _show(conn, f"{disks}/Media/tv", 2)
+    for number, slot in enumerate(slots, 1):
+        store.add_episode_file(conn, slot, f"S01E0{number}.mkv", NOW.isoformat(), size_bytes=4)
+    store.add_episode(conn, series, 1, 3, air_date_utc=(NOW + timedelta(days=9)).isoformat())
+    conn.execute("UPDATE engine_seasons SET monitored = ?", (followed,))
+    parted.part(conn, "episode", slots, "gone", evicted_at=NOW.isoformat())
+    wanted._evict_season(conn, series, 1, NOW.isoformat(), None)
+    conn.commit()
+    here = f"{garage}/tv/Orbit Seven/Season 1/Orbit Seven"
+    _season(plex, *([[f"{here} S01E0{number}.mkv"]] for number in range(1, files + 1)))
+
+
+def _wanted(conn):
+    """Whether the season is followed, and the numbers of the episodes that are wanted."""
+    rows = conn.execute("SELECT episode_number FROM engine_episodes WHERE monitored ORDER BY 1")
+    season = conn.execute("SELECT monitored FROM engine_seasons").fetchone()
+    return season[0], [row[0] for row in rows]
+
+
+def _silent(root, _sizes):
+    raise on_disk.DiskSilent(root)
+
+
+def _broken(*_args, **_kwargs):
+    raise RuntimeError("no answer")
+
+
+@pytest.mark.parametrize(
+    ("name", "fails"),
+    [("_unusable", _silent), ("adopt_from_plex", _broken)],
+    ids=["disk-silent", "reading-broken-off"],
+)
+def test_a_season_that_came_back_is_followed_again_once_a_later_reading_has_its_files(
+    conn, disks, garage, plex, monkeypatch, name, fails
+):
+    _came_back_with(conn, disks, garage, plex, files=2)
+    with monkeypatch.context() as patch:
+        patch.setattr(adopt_plex, name, fails)
+        adding.carry_on(conn, plex, None, now=NOW + timedelta(minutes=1))
+    assert _wanted(conn) == (0, [])
+
+    adding.carry_on(conn, plex, None, now=NOW + timedelta(minutes=2))
+
+    assert _wanted(conn) == (1, [1, 2, 3])
+
+
+def test_a_season_that_came_back_in_part_has_nothing_wanted(conn, disks, garage, plex):
+    _came_back_with(conn, disks, garage, plex, files=1)
+
+    adding.carry_on(conn, plex, None, now=NOW + timedelta(minutes=1))
+
+    assert conn.execute("SELECT COUNT(file_id) FROM engine_episodes").fetchone()[0] == 1
+    assert _wanted(conn) == (0, [])
+
+
+@pytest.mark.parametrize("asked", [False, True], ids=["evicted", "asked-for"])
+def test_what_was_done_with_a_season_since_it_came_back_stands(
+    conn, disks, garage, plex, monkeypatch, asked
+):
+    _came_back_with(conn, disks, garage, plex, files=2, followed=not asked)
+    with monkeypatch.context() as patch:
+        patch.setattr(adopt_plex, "_unusable", _silent)
+        adding.carry_on(conn, plex, None, now=NOW + timedelta(minutes=1))
+    if asked:
+        conn.execute("UPDATE engine_seasons SET monitored = 1")
+    else:
+        series = conn.execute("SELECT id FROM engine_series").fetchone()[0]
+        wanted._evict_season(conn, series, 1, NOW.isoformat(), None)
+        conn.execute("UPDATE engine_episodes SET air_date_utc = '2030-01-01T00:00:00+00:00'")
+        plex.seasons.clear()
+    conn.commit()
+
+    adding.carry_on(conn, plex, None, now=NOW + timedelta(minutes=2))
+
+    assert _wanted(conn)[0] == asked
 
 
 class _Tmdb:
