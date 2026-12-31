@@ -330,10 +330,11 @@ def _library_of(conn: sqlite3.Connection, root_id: int | None) -> str | None:
 
 
 def _margins(conn: sqlite3.Connection) -> tuple[int, ...]:
-    """What a disk keeps free beyond the margin every release leaves."""
+    """What a disk keeps free beyond the margin every release leaves, as is asked of each first
+    and, where none has that, last: with eviction off nothing has to stay free."""
     cfg = read_eviction_config(conn)
     keep = max(cfg.keep_free_gb * _GB - MIN_FREE_AFTER_BYTES, 0)
-    return (keep,) if cfg.mode == "on" else (0,)
+    return (keep,) if cfg.mode == "on" else (keep, 0)
 
 
 def _present_disk(conn: sqlite3.Connection, unit: Unit, slots: Collection[int]) -> int | None:

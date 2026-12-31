@@ -190,6 +190,15 @@ def test_nothing_goes_for_an_upgrade_nobody_asked_for_or_with_eviction_off(disks
     assert disks.asked_to_give == []
 
 
+def test_with_eviction_off_a_disk_fills_past_what_it_keeps_free_only_when_all_do(disks, conn):
+    conn.execute("UPDATE settings SET value = 'off' WHERE key = 'eviction_mode'")
+    disks.free = {"flash": 55 * GB, "archive": 100 * GB, "passport": 55 * GB}
+    assert disks.choose(disks.film()) == ("archive", False)
+
+    disks.free = dict.fromkeys(SPEEDS, 55 * GB)
+    assert disks.choose(disks.film()) == ("flash", False)
+
+
 def test_a_disk_that_is_away_takes_nothing_and_only_an_asked_title_has_others_go(disks):
     disks.away = {"flash"}
 
