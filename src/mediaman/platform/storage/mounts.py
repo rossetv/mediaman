@@ -135,12 +135,16 @@ def candidates() -> list[str]:
         for point, mount in table.items()
         if point != "/"
         and mount.kind not in _NOT_DISKS
-        and not any(point == top or point.startswith(f"{top}/") for top in _SYSTEM)
+        # Linux desktops mount a person's disks under /run/media.
+        and (point.startswith("/run/media/") or not _is_under(point, _SYSTEM))
         and os.path.isdir(point)
     }
     found: set[str] = set()
     for point in offered:
-        found.update(_disks_in(point, table) or [point])
+        disks = _disks_in(point, table)
+        found.update(disks or [point])
+        if disks and _has_own_content(point, disks):
+            found.add(point)
     return sorted(found)
 
 
@@ -161,6 +165,29 @@ def _disks_in(folder: str, table: dict[str, _Mount]) -> list[str]:
     except OSError:
         pass
     return disks
+
+
+def _is_under(path: str, tops: Iterable[str]) -> bool:
+    return any(path == top or path.startswith(f"{top}/") for top in tops)
+
+
+def _has_own_content(folder: str, disks: list[str]) -> bool:
+    """Whether *folder* holds files of its own beside the *disks* in it, so that it is a disk
+    too and not only where they are mounted."""
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                with contextlib.suppress(OSError):
+                    if entry.name.startswith(".") or entry.is_symlink() or entry.path in disks:
+                        continue
+                    if not entry.is_dir():
+                        return True
+                    with os.scandir(entry.path) as inside:
+                        if any(not child.name.startswith(".") for child in inside):
+                            return True
+    except OSError:
+        pass
+    return False
 
 
 def _size(folder: str) -> int:

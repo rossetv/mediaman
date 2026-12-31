@@ -137,6 +137,33 @@ def test_the_systems_own_folders_are_not_offered(tmp_path, monkeypatch):
     assert candidates() == ["/disks/Flash", "/runner/disk"]
 
 
+def test_a_disk_with_another_mounted_inside_it_is_offered_beside_that_one(
+    tmp_path, monkeypatch, anywhere
+):
+    base = container_mounts(
+        monkeypatch,
+        tmp_path,
+        _mount("{base}/Garage", device="8:2"),
+        _mount("{base}/Garage/usb", device="8:3"),
+    )
+    _folders(base, "Garage/usb", "Garage/films/Film")
+    _sizes(monkeypatch, base)
+
+    assert candidates() == [f"{base}/Garage", f"{base}/Garage/usb"]
+
+
+def test_a_desktops_disks_under_run_media_are_offered(tmp_path, monkeypatch):
+    container_mounts(monkeypatch, tmp_path, _mount("/run/media/amy/Flash"), _mount("/run/lock"))
+    monkeypatch.setattr(os.path, "isdir", lambda _path: True)
+
+    def unreadable(_path):
+        raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(os, "scandir", unreadable)
+
+    assert candidates() == ["/run/media/amy/Flash"]
+
+
 def test_without_a_mount_table_no_disk_is_offered(tmp_path, monkeypatch):
     monkeypatch.setattr(mounts, "_MOUNTINFO", str(tmp_path / "none"))
 
