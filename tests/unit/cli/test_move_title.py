@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -46,6 +47,21 @@ def test_two_titles_that_fit_are_listed_and_neither_is_moved(rig, monkeypatch, c
     said = capsys.readouterr().err
     assert "TMDB 1" in said and "TMDB 2" in said
     assert rig.conn.execute("SELECT COUNT(*) FROM engine_moves").fetchone()[0] == 0
+
+
+def test_a_part_that_cannot_be_moved_is_said_beside_what_was_queued(rig, monkeypatch, capsys):
+    disks = [SimpleNamespace(id=n, name=name) for n, name in enumerate(("media", "flash"), 1)]
+    monkeypatch.setattr(move_title.places, "disks", lambda *_args: disks)
+    refusal = "a move of it is queued already"
+    monkeypatch.setattr(
+        move_title.moves, "why_not", lambda _c, _t, disk, _to: refusal if disk == 2 else None
+    )
+    monkeypatch.setattr(move_title.moves, "queue", lambda *_args: 7)
+
+    queued = move_title._queue(rig.conn, ("tv", 1, None), SimpleNamespace(id=3, name="archive"))
+
+    assert queued == [(7, "media")]
+    assert f"Not moving from flash: {refusal}." in capsys.readouterr().out
 
 
 def test_a_disk_that_has_all_of_it_already_is_said(rig, monkeypatch, capsys):

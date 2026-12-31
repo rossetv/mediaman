@@ -84,9 +84,11 @@ def _queue(conn: sqlite3.Connection, title: moves.Title, to: places.Disk) -> lis
         if why is None and (move := moves.queue(conn, title, disk.id, to.id, "asked")):
             queued.append((move, disk.name))
         elif why and not why.startswith("nothing of it"):
-            refused.append(why)
+            refused.append((disk.name, why))
     if not queued:
-        _fail(refused[0] if refused else f"nothing of it is anywhere but on {to.name}")
+        _fail(refused[0][1] if refused else f"nothing of it is anywhere but on {to.name}")
+    for from_name, why in refused:
+        print(f"Not moving from {from_name}: {why}.")
     return queued
 
 
