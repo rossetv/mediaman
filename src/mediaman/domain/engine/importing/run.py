@@ -56,6 +56,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
+from mediaman.domain.disks import trash
 from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.clients.base import (
     DownloadClientError,
@@ -1606,6 +1607,8 @@ class Importer:
             if not self._unlink(conn, path, protected):
                 return
             if elsewhere:
+                if target:
+                    _expect_in_trash(conn, path, target)
                 self._scan_folder(path)
         with contextlib.suppress(ValueError):  # it came to be current, or is to be replaced again
             store.remove_file(conn, _FILES[kind][0], old_id)
@@ -2282,6 +2285,20 @@ def _others_file(conn: sqlite3.Connection, grab: GrabMatch, path: str) -> bool:
 
 def _tvdb_id(row: sqlite3.Row) -> int | None:
     return row["tvdb_id"] if "tvdb_id" in row.keys() else None  # noqa: SIM118
+
+
+def _expect_in_trash(conn: sqlite3.Connection, old: str, new: str) -> None:
+    """Have Plex's trash wait until each film or episode it lists at *old* shows *new*."""
+    listed = conn.execute(
+        "SELECT plex_library_id, plex_rating_key FROM media_items"
+        " WHERE media_type = 'movie' AND file_path IN (:old, :new)"
+        " UNION SELECT m.plex_library_id, json_extract(e.value, '$.key')"
+        " FROM media_items m, json_each(m.episode_keys) e"
+        " WHERE json_extract(e.value, '$.path') IN (:old, :new)",
+        {"old": old, "new": new},
+    ).fetchall()
+    for section, key in listed:
+        trash.expect(conn, str(section), str(key), new)
 
 
 def _listed_for_another(

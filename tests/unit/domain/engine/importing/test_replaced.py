@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import json
 import os
 from pathlib import Path
 
@@ -364,3 +365,26 @@ def test_a_file_its_title_was_parted_from_is_not_swept(film):
     film.tidy()
 
     assert film.old.read_bytes() == b"old film"
+
+
+@pytest.mark.parametrize("listed", ["a film", "an episode"])
+def test_plexs_trash_waits_for_the_new_file_after_a_file_of_another_disk_goes(
+    film, tmp_path, listed
+):
+    _on_another_disk(film, tmp_path)
+    at = film.old if listed == "a film" else film.folder
+    insert_media_item(
+        film.conn, id="f1", plex_library_id=3, plex_rating_key="f1", file_path=str(at)
+    )
+    if listed == "an episode":
+        episodes = json.dumps([{"key": "e1", "number": 1, "path": str(film.old)}])
+        film.conn.execute(
+            "UPDATE media_items SET media_type = 'tv_season', episode_keys = ?", (episodes,)
+        )
+        film.conn.commit()
+
+    film.tidy(trash_stays=lambda: True)
+
+    due = film.conn.execute("SELECT value FROM engine_meta WHERE key = 'disks:trash:3'").fetchone()
+    key = "f1" if listed == "a film" else "e1"
+    assert json.loads(due[0])["items"] == {key: str(film.new)}
