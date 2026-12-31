@@ -36,8 +36,8 @@ import re
 import shutil
 import sqlite3
 import time
-from collections.abc import Callable, Iterable, Iterator, Sequence
-from datetime import timedelta
+from collections.abc import Callable, Iterator, Sequence
+from datetime import datetime, timedelta
 from functools import partial
 from typing import Any, NamedTuple, Protocol, cast
 
@@ -699,8 +699,10 @@ def _not_joined(conn: sqlite3.Connection, title: Title) -> bool:
 
 def plan_for_speed(conn: sqlite3.Connection) -> int | None:
     """Queue the one move that would make room on the fastest disks; None where none is wanted.
-    A title goes to the fastest slower disk that keeps room ready for new ones after it, else to
-    the one with the most room."""
+    A title goes to the next fastest disks. Where those would have to give up the room they keep
+    ready, whichever is untouched longest, it or one of theirs, goes further down, so that the
+    slowest disks get the oldest. Where nothing can make that room, it goes to the disk with the
+    most."""
     if not auto_move_enabled():
         return None
     disks = [d for d in places.disks(conn, "in_use") if d.shared and not d.bad and d.roots]
@@ -717,30 +719,65 @@ def plan_for_speed(conn: sqlite3.Connection) -> int | None:
     # Each title would fail anew every day on a disk mediaman may not write to.
     slower = [[d for d in g if not any(r.path in closed for r in d.roots)] for g in slower]
     spare_on = {d.id: _spare(conn, d.roots[0].path, "room") or 0 for group in slower for d in group}
-
-    def most_first(disks: Iterable[places.Disk]) -> list[places.Disk]:
-        return sorted(disks, key=lambda d: spare_on[d.id], reverse=True)
-
-    # Each with the room it is to keep ready: none on the slowest, where no new title goes first.
-    by_speed = [
-        (disk, rules.ready_room(_total(disk.path)) if group is not slower[-1] else 0)
+    slower = [sorted(group, key=lambda d: spare_on[d.id], reverse=True) for group in slower]
+    # Beyond the room each is to keep ready: none on the slowest, where no new title goes first.
+    beyond = {
+        d.id: spare_on[d.id] - (rules.ready_room(_total(d.path)) if group is not slower[-1] else 0)
         for group in slower
-        for disk in most_first(group)
-    ]
-    by_spare = [(disk, 0) for disk in most_first(disk for disk, _ in by_speed)]
+        for d in group
+    }
+    slower = [group for group in slower if group]
     playing = playing_now(conn, lambda: ())
-    for title, from_disk, size, items in _untouched(conn, [d.id for d in fastest]):
-        if claims.held(conn, *title) or claims.two_copies(conn, *title):
-            continue
-        if playing.media_ids & items or _failed_lately(conn, title):
-            continue
-        targets = dict.fromkeys(
-            disk.id for disk, ready in (*by_speed, *by_spare) if spare_on[disk.id] >= size + ready
-        )
-        for target in targets:
-            move_id = queue(conn, title, from_disk, target, "room")
-            if move_id is not None:
-                return move_id
+    read: dict[int, list[_Untouched]] = {}
+
+    def on(group: list[places.Disk]) -> list[_Untouched]:
+        """The titles on the disks of *group* that may move, but those found unable to."""
+        first = group[0].id
+        if first not in read:
+            read[first] = [
+                one
+                for one in _untouched(conn, [d.id for d in group])
+                if not claims.held(conn, *one.title)
+                and not claims.two_copies(conn, *one.title)
+                and not playing.media_ids & one.items
+                and not _failed_lately(conn, one.title)
+            ]
+        return read[first]
+
+    def send(one: _Untouched, groups: list[list[places.Disk]]) -> int | None:
+        """Queue the move of *one* to the first of *groups* that has room beyond what it keeps
+        ready, or of an older title there that makes room."""
+        for number, group in enumerate(groups):
+            for disk in group:
+                if beyond[disk.id] >= one.size:
+                    move_id = queue(conn, one.title, one.disk_id, disk.id, "room")
+                    if move_id is not None:
+                        return move_id
+            below = groups[number + 1 :]
+            if not any(beyond[d.id] > 0 for lower in below for d in lower):
+                continue
+            takes = {d.id for d in group if _target_root(conn, one.title, d.id) is not None}
+            for other in list(on(group)):
+                if other.touched >= one.touched:
+                    break
+                if other.disk_id not in takes:
+                    continue
+                move_id = send(other, below)
+                if move_id is not None:
+                    return move_id
+                on(group).remove(other)
+        return None
+
+    by_spare = sorted(spare_on, key=lambda disk_id: spare_on[disk_id], reverse=True)
+    for one in on(fastest):
+        move_id = send(one, slower)
+        if move_id is not None:
+            return move_id
+        for disk_id in by_spare:
+            if spare_on[disk_id] >= one.size:
+                move_id = queue(conn, one.title, one.disk_id, disk_id, "room")
+                if move_id is not None:
+                    return move_id
     return None
 
 
@@ -766,9 +803,15 @@ def _failed_lately(conn: sqlite3.Connection, title: Title) -> bool:
     return found.fetchone() is not None
 
 
-def _untouched(
-    conn: sqlite3.Connection, disk_ids: list[int]
-) -> list[tuple[Title, int, int, set[str]]]:
+class _Untouched(NamedTuple):
+    touched: datetime
+    title: Title
+    disk_id: int
+    size: int
+    items: set[str]
+
+
+def _untouched(conn: sqlite3.Connection, disk_ids: list[int]) -> list[_Untouched]:
     """Each title of Plex with files on the disks, the longest untouched first, with the disk,
     the bytes there and Plex's items."""
     marks = ", ".join("?" * len(disk_ids))
@@ -801,9 +844,8 @@ def _untouched(
             at for row in items for raw in row[1:] if raw and (at := parse_iso_utc(raw)) is not None
         ]
         if touched:
-            found.append((max(touched), title, disk_id, size, {row["id"] for row in items}))
-    found.sort(key=lambda one: (one[0], one[1][1]))
-    return [(title, disk_id, size, items) for _, title, disk_id, size, items in found]
+            found.append(_Untouched(max(touched), title, disk_id, size, {r["id"] for r in items}))
+    return sorted(found, key=lambda one: (one.touched, one.title[1]))
 
 
 # Disks.

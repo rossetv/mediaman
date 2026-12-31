@@ -713,24 +713,30 @@ def test_a_film_moves_off_a_full_fastest_disk_and_keeps_its_history(world):
     world.assert_settled()
 
 
-def test_older_films_go_to_the_second_disk_first_and_then_to_the_slow_one(world):
-    three(world)
-    films = ("Old Harbour", "Glass Hill", "Orbit Nine", "Long Winter")
-    for age, name in zip((900, 800, 700, 600), films, strict=True):
-        world.film(name, "passport")
-        world.untouched_for(age, name)
-    # Of 200, 50 are kept ready for new titles: there is room for two of the films.
-    world.fill("flash", leaving=75)
-    world.fill("passport")
+def test_a_month_of_new_films_leaves_the_newest_on_the_fastest_disk_and_so_on_down(world):
+    world.mount("garage", 120, 100)
+    world.mount("archive", 400, 60)
+    world.as_it_was(films="garage", tv="archive")
+    world.share("garage")
+    world.share("archive")
+    world.mount("flash", 120, 250)
+    world.add("flash")
+    world.mount("passport", 120, 500)
+    world.add("passport")
 
-    world.run(20)
-    world.days(3)
+    # Beside the 30 each of the first three keeps ready, it has room for two.
+    films = [f"Film {letter}" for letter in "ABCDEFGH"]
+    for film in films:
+        world.film(film, "passport", size=30)
+        world.run(5)
+        world.now += timedelta(days=4)
 
-    assert [world.disks_with(name) for name in films] == [
-        ["flash"], ["flash"], ["archive"], ["archive"],
-    ]  # fmt: skip
-    assert len(world.moves()) == 4
-    assert all(world.plays(name) for name in films)
+    disks = ("archive",) * 2 + ("garage",) * 2 + ("flash",) * 2 + ("passport",) * 2
+    assert [world.disks_with(film) for film in films] == [[disk] for disk in disks]
+    assert all(world.plays(film) for film in films)
+    moved = len(world.moves())
+    world.days(2)
+    assert len(world.moves()) == moved
     world.assert_settled()
 
 

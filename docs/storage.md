@@ -34,7 +34,7 @@ Films, TV and anime share your disks, and mediaman picks the disk for each film 
 
 ![A new title goes to the fastest disk with room. When that disk fills up it moves to a slower one, and it is evicted only when every disk is full. Give mediaman the folder above your disks, /disks:/disks:rslave, holding media disks and nothing else.](images/disks.svg)
 
-It measures each disk's speed itself. When the fastest one runs low, it moves the titles untouched longest to a slower disk, one at a time, keeping the original until the copy has been checked and nobody is watching it. It does not move them back.
+It measures each disk's speed itself. When the fastest one runs low, it moves the titles untouched longest to the next fastest, and from there on down, one at a time, keeping the original until the copy has been checked and nobody is watching it. It does not move them back.
 
 A disk you already use for one library keeps to that library until you press **Use it for everything** on its page.
 

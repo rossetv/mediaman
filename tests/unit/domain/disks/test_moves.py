@@ -13,6 +13,7 @@ import requests
 
 from mediaman.domain.disks import moves, trash
 from mediaman.domain.engine.library import places, store
+from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.library.activity.sources import PlexSession
 from mediaman.domain.library.metadata.plex import PlexClient
 from mediaman.platform.db import write_transaction
@@ -65,8 +66,8 @@ class Rig:
     def path(self, disk, *parts):
         return self.top / disk / "/".join(parts)
 
-    def film(self, *, name=FILM, tmdb=1, item="m1", added=NOW):
-        file = self.path("media", "films", name, f"{name}.mkv")
+    def film(self, *, name=FILM, tmdb=1, item="m1", added=NOW, disk="media"):
+        file = self.path(disk, "films", name, f"{name}.mkv")
         file.parent.mkdir(parents=True)
         file.write_bytes(name.encode() * 100)
         movie = store.add_movie(
@@ -74,7 +75,7 @@ class Rig:
             tmdb_id=tmdb,
             title=name,
             now=NOW,
-            root_folder_id=self.roots["media", "movie"],
+            root_folder_id=self.roots[disk, "movie"],
             path=name,
         )
         store.add_movie_file(self.conn, movie, file.name, NOW, size_bytes=file.stat().st_size)
@@ -572,6 +573,104 @@ def test_a_title_goes_to_the_fastest_slower_disk_that_keeps_room_for_new_ones(
     move = moves.plan_for_speed(rig.conn)
 
     assert rig.row(move)["to_disk"] == rig.disks[target]
+
+
+def _on_three_speeds(rig, monkeypatch, *, flash=0, archive=1 << 40):
+    """A film on Media, which is low, and an older one on Flash, both to go down if they can."""
+    rig.disk("flash", 200)
+    rig.fake.add_section("1", "movie", [rig.top / d / "films" for d in rig.disks])
+    spare = {"media": 0, "flash": flash, "archive": archive}
+    monkeypatch.setattr(moves, "_total", lambda folder: 1 << 40)
+    monkeypatch.setattr(moves, "_spare", lambda conn, folder, *_: spare[Path(folder).parent.name])
+    film = rig.film(added="2024-01-01T00:00:00+00:00")
+    older = rig.film(
+        name="Paper Kite (1999)", tmdb=2, item="m2", added="2020-01-01T00:00:00+00:00", disk="flash"
+    )
+    return film, older
+
+
+def _moved_first(rig):
+    row = rig.row(moves.plan_for_speed(rig.conn))
+    names = {disk: name for name, disk in rig.disks.items()}
+    return row["title_id"], names[row["from_disk"]], names[row["to_disk"]]
+
+
+def test_an_older_title_of_the_next_disk_moves_on_to_make_room_there(rig, monkeypatch):
+    # Flash has room for the film, but only in what it keeps ready.
+    _, older = _on_three_speeds(rig, monkeypatch, flash=100 << 30)
+
+    assert _moved_first(rig) == (older, "flash", "archive")
+
+
+def _newer(rig, monkeypatch, older):
+    rig.conn.execute("UPDATE media_items SET added_at = ? WHERE id = 'm2'", (NOW,))
+
+
+def _held(rig, monkeypatch, older):
+    rig.conn.execute(
+        "INSERT INTO delete_intents (media_item_id, target_id, started_at) VALUES ('m2', 't', ?)",
+        (NOW,),
+    )
+
+
+def _watched(rig, monkeypatch, older):
+    playing = PlayingNow(frozenset({"m2"}), frozenset(), readable=True)
+    monkeypatch.setattr(moves, "playing_now", lambda *_: playing)
+
+
+def _failed(rig, monkeypatch, older):
+    move = moves.queue(
+        rig.conn, ("movie", older, None), rig.disks["flash"], rig.disks["archive"], "asked"
+    )
+    rig.conn.execute(
+        "UPDATE engine_moves SET state = 'failed', error = 'unlisted' WHERE id = ?", (move,)
+    )
+
+
+def _in_two_copies(rig, monkeypatch, older):
+    place = rig.conn.execute("SELECT file_id FROM engine_movies WHERE id = ?", (older,)).fetchone()
+    rig.conn.execute(
+        "INSERT INTO engine_parted_files (kind, slot_id, file_id, parted_at, why)"
+        " VALUES ('movie', ?, ?, ?, 'again')",
+        (older, place["file_id"], NOW),
+    )
+
+
+def _not_writable(rig, monkeypatch, older):
+    monkeypatch.setattr(
+        moves.presence, "unwritable", lambda conn: [str(rig.path("flash", "films"))]
+    )
+
+
+@pytest.mark.parametrize(
+    "stays",
+    [_newer, _held, _watched, _failed, _in_two_copies, _not_writable],
+)
+def test_a_title_goes_past_a_disk_where_none_may_move_on_for_it(rig, monkeypatch, stays):
+    film, older = _on_three_speeds(rig, monkeypatch)
+    stays(rig, monkeypatch, older)
+    rig.conn.commit()
+
+    assert _moved_first(rig) == (film, "media", "archive")
+
+
+def test_no_title_moves_on_for_one_its_disk_does_not_take(rig, monkeypatch):
+    _on_three_speeds(rig, monkeypatch)
+    show = rig.show()
+    rig.conn.execute("UPDATE media_items SET added_at = '2023-01-01' WHERE id = 's1'")
+    rig.conn.execute(
+        "UPDATE engine_root_folders SET plex_library_id = '3' WHERE id = ?",
+        (rig.roots["flash", "tv"],),
+    )
+    rig.conn.commit()
+
+    assert _moved_first(rig) == (show, "media", "archive")
+
+
+def test_a_title_goes_where_there_is_most_room_once_nothing_can_move_on(rig, monkeypatch):
+    film, _ = _on_three_speeds(rig, monkeypatch, flash=100 << 30, archive=0)
+
+    assert _moved_first(rig) == (film, "media", "flash")
 
 
 @pytest.mark.parametrize("why", ["held off", "room left", "one speed"])
