@@ -21,7 +21,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 
-from mediaman.domain.engine import failures, state
+from mediaman.domain.engine import failures, placing, state
 from mediaman.domain.engine.api import (
     ANOTHER_COPY,
     CHOICE_TAG,
@@ -891,8 +891,12 @@ def claims(
     ]
     rooms = Rooms(conn) if found else None
     out = []
-    for wish in found:
+    for found_wish in found:
         assert rooms is not None
+        placed = _placed(conn, found_wish, rooms)
+        if placed is None:
+            continue
+        wish = placed
         # The disk of the library first.
         there = rooms.ways(wish.root, wish.library) or ()
         ways = tuple(sorted(there, key=lambda way: way.passing))
@@ -912,7 +916,23 @@ def claims(
         if uses and not uses[0].passing:
             uses = beside_old_files(conn, wish.unit, wish.slots, wish.root, uses)
         out.append((Landing(wish.ref, wish.key, wish.title, wish.folder, wish.size), uses))
+        if placing.shared_roots(conn, wish.unit) is not None:
+            rooms.reserve(wish.root, wish.size)
     return tuple(out)
+
+
+def _choose(conn: sqlite3.Connection, wish: Wish, rooms: Rooms) -> placing.Chosen | None:
+    asked = wish.chosen is not None or wish.reason == "press" or wish.requested_by is not None
+    return placing.choose(conn, wish.unit, wish.slots, wish.size, asked=asked, rooms=rooms)
+
+
+def _placed(conn: sqlite3.Connection, wish: Wish, rooms: Rooms) -> Wish | None:
+    """The wish as going where it would be grabbed to; None where it goes nowhere."""
+    chosen = _choose(conn, wish, rooms)
+    if chosen is None:
+        return None
+    folder = posixpath.join(chosen.root.path, posixpath.relpath(wish.folder, wish.root))
+    return replace(wish, root=chosen.root.path, library=chosen.root.kind, folder=folder)
 
 
 def beside_old_files(
@@ -925,20 +945,18 @@ def beside_old_files(
     """*uses* with the files that a copy of *slots* takes the place of: they give back their room."""
     if unit.kind == "movie":
         old = conn.execute(
-            "SELECT r.path || '/' || t.path || '/' || f.relative_path, 0 FROM engine_movies t"
-            " JOIN engine_movie_files f ON f.id = t.file_id"
-            " JOIN engine_root_folders r ON r.id = t.root_folder_id WHERE t.id = ?",
+            "SELECT p.path, 0 FROM engine_movies t JOIN engine_file_places p"
+            " ON p.kind = 'movie' AND p.file_id = t.file_id WHERE t.id = ?",
             (unit.title_id,),
         ).fetchall()
     else:
         marks = ", ".join("?" for _ in slots)
         old = conn.execute(
             # rationale: only "?" placeholders are interpolated; every value is bound
-            "SELECT DISTINCT r.path || '/' || t.path || '/' || f.relative_path,"  # nosec B608
-            f" EXISTS (SELECT 1 FROM engine_episodes o WHERE o.file_id = f.id AND o.id NOT IN ({marks}))"
-            " FROM engine_episodes e JOIN engine_episode_files f ON f.id = e.file_id"
-            " JOIN engine_series t ON t.id = e.series_id"
-            f" JOIN engine_root_folders r ON r.id = t.root_folder_id WHERE e.id IN ({marks})",
+            "SELECT DISTINCT p.path, EXISTS (SELECT 1 FROM engine_episodes o"  # nosec B608
+            f" WHERE o.file_id = e.file_id AND o.id NOT IN ({marks}))"
+            " FROM engine_episodes e JOIN engine_file_places p"
+            f" ON p.kind = 'episode' AND p.file_id = e.file_id WHERE e.id IN ({marks})",
             (*slots, *slots),
         ).fetchall()
     paths = [(posixpath.normpath(path), bool(shared)) for path, shared in old if path is not None]
@@ -1032,7 +1050,8 @@ def search_again(
         if wish.unsure or wish.spared:
             there = wish.size <= (allowance.spare_room(conn, wish.unit) or 0)
         else:
-            there = has_room(rooms.into(wish.root, wish.library), wish.size)
+            chosen = _choose(conn, wish, rooms)
+            there = chosen is not None and not chosen.evicts
         if there:
             ready[key] = wish
     for wish in ready.values():

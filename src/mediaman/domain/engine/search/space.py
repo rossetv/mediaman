@@ -30,7 +30,10 @@ _free_reads: DiskReads[int] = DiskReads(16, keeps=False)
 def free_bytes_for(conn: sqlite3.Connection, unit: Unit) -> int | None:
     """The size of the largest release there is room for now; None when the title has no
     library folder."""
-    return Rooms(conn).for_title(unit)
+    # Imported here: placing reads the room through this module.
+    from mediaman.domain.engine import placing
+
+    return placing.largest(conn, unit, placing.slots_of(conn, unit), asked=False)
 
 
 def room_in(conn: sqlite3.Connection, root: str) -> int | None:
@@ -69,6 +72,7 @@ class Rooms:
             self._engine = None
         self._temp = self._engine.temp_room() if self._engine else None
         self._count_downloads()
+        self._count_moves()
 
     def _count_downloads(self) -> None:
         """All of a download whose library is on a disk counts there, and one that only passes
@@ -76,8 +80,16 @@ class Rooms:
         counts at its full size on the disk of its library."""
         by_root = reads.landing_by_disk(self._conn)
         uses = self._engine.still_to_write() if self._engine and by_root else {}
-        for root, landings in by_root.items():
+        # A download may go to another folder than its title's own.
+        going = dict(
+            self._conn.execute(
+                "SELECT g.tracking_id, p.root FROM engine_grabs g"
+                " JOIN engine_grab_places p ON p.grab_id = g.id"
+            )
+        )
+        for own, landings in by_root.items():
             for landing in landings:
+                root = going.get(landing.ref, own)
                 found = uses.get(landing.ref)
                 # One whose library's disk is away gives up no room: nothing tells what is there.
                 there = root in self._disks
@@ -96,6 +108,23 @@ class Rooms:
             for use in claims:
                 self._count(use.folder, use.at_once)
 
+    def _count_moves(self) -> None:
+        """What the move under way has still to write on the disk it goes to."""
+        rows = self._conn.execute(
+            "SELECT m.id, r.path, m.bytes_total - m.bytes_done AS left FROM engine_moves m"
+            " JOIN engine_root_folders r ON r.disk_id = m.to_disk WHERE m.state = 'copying'"
+            " ORDER BY r.id"
+        ).fetchall()
+        counted: set[int] = set()
+        for row in rows:
+            if row["id"] not in counted and row["path"] in self._disks:
+                counted.add(row["id"])
+                self._count(row["path"], max(row["left"], 0))
+
+    def reserve(self, root: str, size: int) -> None:
+        """Count *size* as taken on the disk of the folder *root*."""
+        self._count(root, size)
+
     def _count(self, folder: str, size: int) -> None:
         self._to_write[self._disk(folder)] += size
 
@@ -103,7 +132,13 @@ class Rooms:
         return self._disks.get(folder, folder)
 
     def for_title(self, unit: Unit) -> int | None:
-        """The size of the largest release of the title that fits; None without a library folder."""
+        """The size of the largest release of the title that fits one of the folders it may go to;
+        None without a library folder."""
+        from mediaman.domain.engine import placing
+
+        roots = placing.shared_roots(self._conn, unit)
+        if roots is not None:
+            return max((self.into(r.path, r.kind) for r in roots), default=0)
         row = self._conn.execute(_ROOT_OF[unit.kind], (unit.title_id,)).fetchone()
         if row is None:
             return None

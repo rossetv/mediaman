@@ -24,7 +24,7 @@ from mediaman.domain.engine.decide.types import Candidate, TitleContext, Unit
 from mediaman.domain.engine.library import presence
 from mediaman.domain.engine.library.namesakes import NOT_THERE_SQL
 from mediaman.domain.engine.state import TRIED_ANOTHER, cancel_grab
-from mediaman.domain.eviction.config import read_eviction_config
+from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
 from mediaman.domain.eviction.disks import library_disks
 from mediaman.domain.eviction.incoming import _by_path
 from mediaman.shared.arr_move import library_still_in_arr
@@ -87,17 +87,38 @@ def room_after_removals(
     """Tells the largest copy for some of the title's episodes, or the film, there can be room for
     once older titles are removed; -1 where none may be removed."""
     # Imported here: what these read through leads back to the search queue, which imports this.
+    from mediaman.domain.engine import placing
     from mediaman.domain.engine.search.space import _ROOT_OF, Rooms
+
+    cfg = read_eviction_config(conn)
+    if cfg.mode != "on" or library_still_in_arr():
+        return lambda _slots: -1
+    shared = placing.shared_roots(conn, unit)
+    if shared is None:
+        row = conn.execute(_ROOT_OF[unit.kind], (unit.title_id,)).fetchone()
+        folders = [] if row is None else [(row["path"], row["kind"])]
+    else:
+        folders = [(root.path, root.kind) for root in shared]
+    rooms = Rooms(conn)
+    found = [_after_removals(conn, unit, key, cfg, rooms, *folder) for folder in folders]
+    return lambda slots: max((most(slots) for most in found), default=-1)
+
+
+def _after_removals(
+    conn: sqlite3.Connection,
+    unit: Unit,
+    key: TitleKey,
+    cfg: EvictionConfig,
+    rooms: Rooms,
+    path: str,
+    kind: str,
+) -> Callable[[Collection[int]], int]:
+    """``room_after_removals`` for the library folder *path* alone."""
     from mediaman.domain.eviction.line import line_for
     from mediaman.domain.eviction.playing import PlayingNow
 
-    cfg = read_eviction_config(conn)
-    row = conn.execute(_ROOT_OF[unit.kind], (unit.title_id,)).fetchone()
-    if cfg.mode != "on" or row is None or library_still_in_arr():
-        return lambda _slots: -1
-    rooms = Rooms(conn)
-    ways = rooms.ways(row["path"], row["kind"])
-    disk = _by_path(f"{row['path']}/-", library_disks(conn))
+    ways = rooms.ways(path, kind)
+    disk = _by_path(f"{path}/-", library_disks(conn))
     stopped = (
         disk
         and conn.execute(
@@ -105,7 +126,7 @@ def room_after_removals(
             (disk.disk_key,),
         ).fetchone()
     )
-    spare = rooms.free_in(row["path"])
+    spare = rooms.free_in(path)
     if not ways or disk is None or not disk.trusted or disk.pooled or stopped or spare is None:
         return lambda _slots: -1
     own = {

@@ -292,14 +292,24 @@ def _passed_over(conn: sqlite3.Connection, now: datetime) -> set[Unit]:
 
 
 def held_for_library(conn: sqlite3.Connection) -> list[int]:
-    """The waiting searches for titles whose library's disk is away: they wait for it. Not the
+    """The waiting searches for titles that have to wait for a disk that is away. Not the
     sweep's, which is closed unrun then."""
     waiting = conn.execute(
-        "SELECT id, kind, title_id FROM engine_search_jobs"
+        "SELECT id, kind, title_id, season_number FROM engine_search_jobs"
         " WHERE started_at IS NULL AND finished_at IS NULL AND reason != 'cutoff'"
     ).fetchall()
     away = presence.titles_away(conn) if waiting else set()
-    return [job["id"] for job in waiting if (job["kind"], job["title_id"]) in away]
+    return [job["id"] for job in waiting if _waits_for_disk(conn, away, _unit(job))]
+
+
+def _waits_for_disk(conn: sqlite3.Connection, away: set[tuple[str, int]], unit: Unit) -> bool:
+    """Whether the unit, of a title among those *away*, has to wait for its disk."""
+    if (unit.kind, unit.title_id) not in away:
+        return False
+    # Imported here: what it reads the room through leads back to this.
+    from mediaman.domain.engine import placing
+
+    return placing.waits_for_disk(conn, unit)
 
 
 def full_titles(conn: sqlite3.Connection) -> set[tuple[str, int]]:
@@ -617,7 +627,9 @@ def queue_owed(
     """Queue the backlog's search any of *indexers* has owed the longest and return its unit;
     None when they owe none. What is no longer *missing* is owed nothing. One for a library whose
     disk is away, or a title enough of which is on its way, stays owed until it is not."""
-    away = presence.titles_away(conn) | full_titles(conn)  # before the transaction: it reads disks
+    # Before the transaction: it reads disks.
+    away, full = presence.titles_away(conn), full_titles(conn)
+    waits = {unit for _, unit, _ in _owed(conn) if _waits_for_disk(conn, away, unit)}
     with own_transaction(conn):
         before = _owed(conn)
         owed = [o for o in before if o[1] in missing]
@@ -627,7 +639,7 @@ def queue_owed(
         (
             (unit, since)
             for i, unit, since in owed
-            if i in indexers and (unit.kind, unit.title_id) not in away
+            if i in indexers and unit not in waits and (unit.kind, unit.title_id) not in full
         ),
         None,
     )

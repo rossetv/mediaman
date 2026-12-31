@@ -21,6 +21,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, S
 from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 
+from mediaman.domain.disks import claims
 from mediaman.domain.eviction.removed import await_stopped
 from mediaman.platform.db import write_transaction
 from mediaman.shared.time import parse_iso_utc
@@ -108,12 +109,17 @@ _GRAB_COLUMNS = frozenset(
         "guid", "indexer_id", "client_id", "client_job_id", "size_bytes", "quality_source",
         "quality_resolution", "quality_modifier", "quality_name", "revision_version",
         "revision_real", "priority", "requested_by", "asked", "picked", "unsure",
+        "root_folder_id",
     }
 )  # fmt: skip
 
 
 class GrabRefused(Exception):
     """An episode or movie of the grab already has an active grab."""
+
+
+class Held(GrabRefused):
+    """The title is being moved or deleted."""
 
 
 class OpenTransactionError(RuntimeError):
@@ -233,8 +239,10 @@ def begin_grab(
 ) -> int:
     """Write a grab in state ``sending`` with its active items, before it is sent.
 
-    Raises GrabRefused when any episode or the movie already has an active grab;
-    nothing is written then, nor when *first*, called under the same write lock, raises.
+    Raises GrabRefused when any episode or the movie already has an active grab, and Held
+    while the title is being moved or deleted; nothing is written then, nor when *first*,
+    called under the same write lock, raises. A title with no file and no download takes the
+    ``root_folder_id`` given as its home.
     """
     _check(kind, _KINDS, "kind")
     _check(origin, GRAB_ORIGINS, "grab origin")
@@ -254,6 +262,11 @@ def begin_grab(
         with own_transaction(conn):
             if first is not None:
                 first()
+            for season in _seasons_of(conn, kind, episodes):
+                if why := claims.held(conn, kind, title_id, season, grabbing=True):
+                    raise Held(f"it is {why}")
+            if columns.get("root_folder_id") is not None:
+                _give_home(conn, kind, title_id, columns["root_folder_id"])
             grab_id = int(
                 conn.execute(
                     f"INSERT INTO engine_grabs ({', '.join(names)}) VALUES ({marks})", values
@@ -274,6 +287,50 @@ def begin_grab(
             raise GrabRefused("an item of this grab already has an active grab") from exc
         raise
     return grab_id
+
+
+def _seasons_of(conn: sqlite3.Connection, kind: str, episodes: list[int]) -> list[int | None]:
+    if kind == "movie":
+        return [None]
+    marks = ", ".join("?" * len(episodes))
+    rows = conn.execute(
+        f"SELECT DISTINCT season_number FROM engine_episodes WHERE id IN ({marks})",  # nosec B608
+        episodes,
+    )
+    return [row[0] for row in rows]
+
+
+def _give_home(conn: sqlite3.Connection, kind: str, title_id: int, root_folder_id: int) -> None:
+    """Make the folder the home of a title that has no file and no download anywhere else."""
+    # Imported here: both import this module.
+    from mediaman.domain.engine.importing import naming
+    from mediaman.domain.engine.library import store
+
+    table, has_file = (
+        ("engine_movies", "t.file_id IS NOT NULL")
+        if kind == "movie"
+        else (
+            "engine_series",
+            "EXISTS (SELECT 1 FROM engine_episodes e WHERE e.series_id = t.id"
+            " AND e.file_id IS NOT NULL)",
+        )
+    )
+    row = conn.execute(
+        f"SELECT t.root_folder_id, t.path, t.title, t.year, t.tmdb_id, {has_file} AS has_file"  # nosec B608
+        f" FROM {table} t WHERE t.id = ?",
+        (title_id,),
+    ).fetchone()
+    if row is None or row["has_file"] or row["root_folder_id"] == root_folder_id:
+        return
+    if conn.execute(
+        "SELECT 1 FROM engine_grab_items i JOIN engine_grabs g ON g.id = i.grab_id"
+        " WHERE i.active = 1 AND g.kind = ? AND g.title_id = ?",
+        (kind, title_id),
+    ).fetchone():
+        return
+    path = row["path"] or naming.title_folder(row["title"], row["year"], row["tmdb_id"])
+    owner = "movie" if kind == "movie" else "series"
+    store.set_title_path(conn, owner, title_id, root_folder_id, path)
 
 
 def get_grab(conn: sqlite3.Connection, grab_id: int) -> sqlite3.Row | None:

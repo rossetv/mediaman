@@ -1,0 +1,282 @@
+"""Which disk a title goes to. The search's filter, a waiting wish and the grab all ask here, so
+room is never made on one disk for what then lands on another.
+
+A library with folders on one disk goes to its title's own folder, as ever. One on several goes,
+in this order, to the disk that season or film is on, then to the fastest disk with room, then to
+the one that titles are to go from.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Collection
+from typing import NamedTuple
+
+from mediaman.domain.disks import rules
+from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
+from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.library import places, presence
+from mediaman.domain.engine.search import space
+from mediaman.domain.eviction.config import read_eviction_config
+
+_GB = 1024**3
+
+
+class Chosen(NamedTuple):
+    root: places.Root
+    #: Titles have to go from that disk before the release fits.
+    evicts: bool
+
+
+class _Title(NamedTuple):
+    library: str
+    kind: str
+    home: places.Root | None
+    #: The library's folders, on every disk; () unless there are two disks or more.
+    shared: tuple[str, ...]
+
+
+class _Spot(NamedTuple):
+    speed: int | None
+    root: places.Root
+
+
+def slots_of(conn: sqlite3.Connection, unit: Unit) -> frozenset[int]:
+    """The film, or the episodes of the unit."""
+    if unit.kind == "movie":
+        return frozenset({unit.title_id})
+    rows = conn.execute(
+        "SELECT id FROM engine_episodes WHERE series_id = ? AND (? IS NULL OR season_number = ?)",
+        (unit.title_id, unit.season, unit.season),
+    )
+    return frozenset(row[0] for row in rows)
+
+
+def home(conn: sqlite3.Connection, unit: Unit) -> places.Root | None:
+    """The title's own folder."""
+    title = _title(conn, unit)
+    return None if title is None else title.home
+
+
+def choose(
+    conn: sqlite3.Connection,
+    unit: Unit,
+    slots: Collection[int],
+    size: int,
+    *,
+    asked: bool,
+    rooms: space.Rooms,
+) -> Chosen | None:
+    """Where a release of *size* for *slots* goes; None where it is to wait, or the title has
+    no folder to go to."""
+    title = _title(conn, unit)
+    if title is None:
+        return None
+    if not title.shared:
+        home = title.home
+        if home is None:
+            return None
+        return Chosen(home, not space.has_room(rooms.into(home.path, home.kind), size))
+
+    ready, there = _roots(conn, title)
+    margin = _margin(conn)
+    room = {r.id: rooms.into(r.path, r.kind) - margin for r in there}
+
+    def fits(root: places.Root) -> bool:
+        return space.has_room(room[root.id], size)
+
+    present = _present_disk(conn, unit, slots)
+    for root in there:
+        if root.disk_id == present and present is not None and fits(root):
+            return Chosen(root, False)
+    disks = {r.disk_id: places.disk(conn, r.disk_id) for r in there if r.disk_id is not None}
+    spots = [
+        _Spot(d.speed if r.disk_id and (d := disks.get(r.disk_id)) else None, r) for r in there
+    ]
+    for group in rules.by_speed(spots):
+        for spot in sorted(group, key=lambda s: room[s.root.id], reverse=True):
+            if fits(spot.root):
+                return Chosen(spot.root, False)
+    return _after_removals(conn, title, unit, slots, size, asked=asked, there=there)
+
+
+def _after_removals(
+    conn: sqlite3.Connection,
+    title: _Title,
+    unit: Unit,
+    slots: Collection[int],
+    size: int,
+    *,
+    asked: bool,
+    there: list[places.Root],
+) -> Chosen | None:
+    """The disk titles are to go from for it; None where none may."""
+    if read_eviction_config(conn).mode != "on":
+        return None
+    if not asked and (_is_upgrade(conn, unit, slots) or set(title.shared) & _away(conn)):
+        return None
+    # Imported here: eviction reads through the engine, which leads back here.
+    from mediaman.domain.eviction import across
+
+    disks = [places.disk(conn, i) for i in dict.fromkeys(r.disk_id for r in there) if i]
+    out = across.gives_up(conn, [d for d in disks if d is not None], size)
+    if out is None:
+        return None
+    return next((Chosen(r, True) for r in there if r.disk_id == out.id), None)
+
+
+def largest(
+    conn: sqlite3.Connection, unit: Unit, slots: Collection[int], *, asked: bool
+) -> int | None:
+    """The size of the largest release that fits some disk it may go to with nothing removed;
+    None when the title has no library folder. The same whoever *asked*: what a person asks for
+    differs only in what may be removed."""
+    title = _title(conn, unit)
+    rooms = space.Rooms(conn)
+    if title is None or not title.shared:
+        return rooms.for_title(unit)
+    found = rooms.for_title(unit) or 0
+    return found - _margin(conn)
+
+
+def shared_roots(conn: sqlite3.Connection, unit: Unit) -> list[places.Root] | None:
+    """The folders a title of a library on several disks may go to now; None for any other."""
+    title = _title(conn, unit)
+    return _roots(conn, title)[1] if title and title.shared else None
+
+
+def away_folder(conn: sqlite3.Connection, unit: Unit) -> str | None:
+    """Where a library on several disks has no folder to go to now as disks are away, one of
+    those that are."""
+    title = _title(conn, unit)
+    if title is None or not title.shared or _roots(conn, title)[1]:
+        return None
+    away = _away(conn)
+    return next((path for path in title.shared if path in away), None)
+
+
+def waits_for_disk(conn: sqlite3.Connection, unit: Unit) -> bool:
+    """Whether a search for the unit, of a title with something on a disk that is away, has to
+    wait for it: nothing is fetched because a file cannot be reached just now, and a library on
+    one disk has nowhere else to go."""
+    title = _title(conn, unit)
+    if title is None or not title.shared:
+        return True
+    kind = "movie" if unit.kind == "movie" else "episode"
+    files = presence.files_away(conn)
+    gone = any((kind, slot) in files for slot in slots_of(conn, unit))
+    if gone and (unit.kind == "movie" or not _lacks_episodes(conn, unit)):
+        return True
+    return not _roots(conn, title)[1]
+
+
+def _lacks_episodes(conn: sqlite3.Connection, unit: Unit) -> bool:
+    found = conn.execute(
+        "SELECT 1 FROM engine_episodes WHERE series_id = ? AND (? IS NULL OR season_number = ?)"
+        " AND file_id IS NULL AND monitored = 1 LIMIT 1",
+        (unit.title_id, unit.season, unit.season),
+    )
+    return found.fetchone() is not None
+
+
+def _away(conn: sqlite3.Connection) -> set[str]:
+    return set(presence.away(conn))
+
+
+def _roots(conn: sqlite3.Connection, title: _Title) -> tuple[list[places.Root], list[places.Root]]:
+    """The folders on disks that take titles, and those of them that are there."""
+    ready = places.roots_for(conn, title.library, title.kind)
+    away = _away(conn)
+    return ready, [r for r in ready if r.path not in away]
+
+
+def _title(conn: sqlite3.Connection, unit: Unit) -> _Title | None:
+    table = "engine_movies" if unit.kind == "movie" else "engine_series"
+    anime = "0" if unit.kind == "movie" else "t.series_type = 'anime'"
+    row = conn.execute(
+        f"SELECT t.plex_library_id AS library, t.root_folder_id AS home, {anime} AS anime,"  # nosec B608
+        " r.path, r.kind, r.plex_library_id AS of_root, r.category, r.plex_path, r.disk_id"
+        f" FROM {table} t LEFT JOIN engine_root_folders r ON r.id = t.root_folder_id"
+        " WHERE t.id = ?",
+        (unit.title_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    home = None
+    if row["path"] is not None:
+        home = places.Root(
+            row["home"],
+            row["path"],
+            row["kind"],
+            row["of_root"],
+            row["category"],
+            row["plex_path"],
+            row["disk_id"],
+        )
+    kind = home.kind if home else "movie" if unit.kind == "movie" else "tv"
+    if not home and row["anime"]:
+        kind = "anime"
+    library = row["library"] or row["of_root"] or _library_of(conn, row["home"])
+    if library is None:
+        return _Title("", kind, home, ())
+    folders = conn.execute(
+        "SELECT r.path, COALESCE(r.disk_id, -r.id) AS disk FROM engine_root_folders r"
+        " LEFT JOIN engine_disks d ON d.id = r.disk_id WHERE r.kind = :kind AND (r.id IS"
+        " (SELECT root_folder_id FROM engine_library_settings WHERE plex_library_id = :library)"
+        " OR (r.plex_library_id = :library AND d.shared = 1)) ORDER BY r.id",
+        {"library": str(library), "kind": kind},
+    ).fetchall()
+    several = len({f["disk"] for f in folders}) > 1
+    return _Title(str(library), kind, home, tuple(f["path"] for f in folders) if several else ())
+
+
+def _library_of(conn: sqlite3.Connection, root_id: int | None) -> str | None:
+    row = conn.execute(
+        "SELECT plex_library_id FROM engine_library_settings WHERE root_folder_id = ?"
+        " ORDER BY kind = 'anime'",
+        (root_id,),
+    ).fetchone()
+    return None if row is None else row[0]
+
+
+def _margin(conn: sqlite3.Connection) -> int:
+    """What a disk keeps free beyond the margin every release leaves."""
+    cfg = read_eviction_config(conn)
+    if cfg.mode != "on":
+        return 0
+    return max(cfg.keep_free_gb * _GB - MIN_FREE_AFTER_BYTES, 0)
+
+
+def _present_disk(conn: sqlite3.Connection, unit: Unit, slots: Collection[int]) -> int | None:
+    """The disk the film's file is on, or most of the files of the slots' seasons are."""
+    if unit.kind == "movie":
+        sql = (
+            "SELECT r.disk_id FROM engine_movies t JOIN engine_file_places p"
+            " ON p.kind = 'movie' AND p.file_id = t.file_id"
+            " JOIN engine_root_folders r ON r.id = p.root_folder_id WHERE t.id = ?"
+        )
+        values: tuple[int, ...] = (unit.title_id,)
+    else:
+        marks = ", ".join("?" * len(slots))
+        sql = (
+            "SELECT r.disk_id FROM engine_episodes e JOIN engine_file_places p"  # nosec B608
+            " ON p.kind = 'episode' AND p.file_id = e.file_id"
+            " JOIN engine_root_folders r ON r.id = p.root_folder_id WHERE e.series_id = ?"
+            " AND e.season_number IN (SELECT season_number FROM engine_episodes"
+            f" WHERE id IN ({marks})) GROUP BY r.disk_id"
+            " ORDER BY COUNT(DISTINCT p.file_id) DESC, r.disk_id"
+        )
+        values = (unit.title_id, *slots)
+    row = conn.execute(sql, values).fetchone()
+    return None if row is None else row[0]
+
+
+def _is_upgrade(conn: sqlite3.Connection, unit: Unit, slots: Collection[int]) -> bool:
+    """Whether every one of the slots has a file already."""
+    table = "engine_movies" if unit.kind == "movie" else "engine_episodes"
+    marks = ", ".join("?" * len(slots))
+    found = conn.execute(
+        f"SELECT 1 FROM {table} WHERE id IN ({marks}) AND file_id IS NULL LIMIT 1",  # nosec B608
+        tuple(slots),
+    )
+    return bool(slots) and found.fetchone() is None
