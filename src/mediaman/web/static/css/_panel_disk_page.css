@@ -1,4 +1,5 @@
 /* A disk's own page and adding one. */
+#you .dk-page .gl-lead p.gl-amber { color: var(--amber-text); }
 #you .dk-page .gl-lead + .dk-bar { margin-top: 20px; }
 #you .dk-page .dk-bar + .gl-group { margin-top: 24px; }
 #you .setg-pg .dk-page .gl-lead + .gl-group, #you .dk-page [data-dk="add"] .gl-group + .gl-group { margin-top: 20px; }
