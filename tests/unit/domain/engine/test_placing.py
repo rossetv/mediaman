@@ -30,6 +30,7 @@ from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.release.quality import UNKNOWN
 from mediaman.domain.engine.release.upgrade import Standing
 from mediaman.domain.engine.search import space, wishes
+from mediaman.domain.eviction.config import free_enough
 from mediaman.platform.db import get_db
 from tests.unit.domain.engine.grab.test_grabber import ISO, World
 
@@ -199,7 +200,9 @@ def test_the_largest_release_is_what_the_emptiest_disk_there_has_beyond_what_is_
     disks.free.update(flash=60 * GB, archive=300 * GB, passport=900 * GB)
     disks.away = {"passport"}
 
-    assert space.free_bytes_for(conn, disks.film()) == 250 * GB + MIN_FREE_AFTER_BYTES
+    most = space.free_bytes_for(conn, disks.film()) - MIN_FREE_AFTER_BYTES
+
+    assert most == 300 * GB - free_enough(KEEP)
 
 
 def test_a_move_under_way_takes_its_room_on_the_disk_it_goes_to(disks, conn):

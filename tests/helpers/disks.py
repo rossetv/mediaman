@@ -40,7 +40,7 @@ from mediaman.domain.engine.decide import search_state, specs
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
-from mediaman.domain.engine.importing import transfer
+from mediaman.domain.engine.importing import transfer, watcher
 from mediaman.domain.engine.importing.plex_scan import PlexScanner
 from mediaman.domain.engine.importing.run import Importer, mark_root
 from mediaman.domain.engine.importing.watcher import Watcher
@@ -48,13 +48,14 @@ from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import places, presence, store
-from mediaman.domain.engine.live import ticker
+from mediaman.domain.engine.live import ticker, unwritten
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.search import space as search_space
 from mediaman.domain.engine.search import wishes
 from mediaman.domain.engine.search.runner import SearchRunner
 from mediaman.domain.eviction import across, line
+from mediaman.domain.eviction import config as eviction_config
 from mediaman.domain.eviction import run as eviction
 from mediaman.domain.eviction.playing import playing_now, plex_sessions
 from mediaman.domain.library.scanner.runner import run_library_sync
@@ -96,11 +97,13 @@ class Disk:
         #: Where it is while unplugged.
         self.shelf = top.parent / f"unplugged-{name}"
         #: "GB" taken by files that are not mediaman's.
-        self.other = 0
+        self.other: float = 0
 
     def used(self) -> int:
         files = (os.path.join(d, f) for d, _, names in os.walk(self.path) for f in names)
-        return self.other * UNIT + sum(os.lstat(f).st_size for f in files if os.path.lexists(f))
+        return int(self.other * UNIT) + sum(
+            os.lstat(f).st_size for f in files if os.path.lexists(f)
+        )
 
 
 class Downloads:
@@ -253,9 +256,10 @@ class Plex(FakeMediaPlex):
 
     def _found(self, section, folder, file):
         super()._found(section, folder, file)
-        item = self.item_of(file)
-        if item is not None and not item.ids and item.identity[0] in self.guids:
-            item.ids = [f"tmdb://{self.guids[item.identity[0]]}"]
+        for item in self.items.values():
+            holds = any(m.file == file for m in item.media)
+            if holds and not item.ids and item.identity[0] in self.guids:
+                item.ids = [f"tmdb://{self.guids[item.identity[0]]}"]
 
     def _group_node(self, group, check):
         node = super()._group_node(group, check)
@@ -338,9 +342,11 @@ class World:
             (space, "GB"),
         ):  # fmt: skip
             patch(module, name, UNIT)
+        patch(eviction_config, "_SLACK", UNIT // 4)
         patch(measuring, "_ROOM", 5 * UNIT)
         patch(nzbget_setup, "_ROOM_FOR_TEST", UNIT)
-        patch(transfer, "ROOM_MARGIN", UNIT // 10)
+        for module in (transfer, unwritten, watcher):
+            patch(module, "ROOM_MARGIN", UNIT // 10)
         for module in (specs, search_space, placing, across, allowance, health_check):
             patch(module, "MIN_FREE_AFTER_BYTES", UNIT // 10)
 
@@ -585,7 +591,7 @@ class World:
     def plug(self, name: str) -> None:
         self.disks[name].shelf.rename(self.disks[name].path)
 
-    def fill(self, name: str, leaving: int = 0) -> None:
+    def fill(self, name: str, leaving: float = 0) -> None:
         """Other files take all of the disk but *leaving* "GB" beyond what it keeps free."""
         disk = self.disks[name]
         disk.other = 0
@@ -782,6 +788,20 @@ class World:
         unit = Unit("movie", movie)
         self.press(unit)
         return unit
+
+    def take_another_copy(self, name: str, size: int = 10) -> None:
+        """An admin picks another copy of a film that is there, from the list of those on offer."""
+        first = self.release(name, size)
+        other = first.replace("-GRP", "-NEW")
+        self.release_files[other] = [(f"{other}.mkv", size * UNIT)]
+        self.downloads.sizes[other] = self.indexer.posts[other] = size * UNIT
+        engine = current.engine()
+        tmdb = self.conn.execute(
+            "SELECT tmdb_id FROM engine_movies WHERE title = ?", (name,)
+        ).fetchone()[0]
+        key = TitleKey("movie", tmdb)
+        found = next(r for r in engine.offers(key).releases if r.name == other)
+        engine.choose(key, found.id)
 
     def press(self, unit: Unit) -> None:
         search_state.enqueue(self.conn, unit, "press", self.now.isoformat())

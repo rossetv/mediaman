@@ -101,7 +101,10 @@ def room_after_removals(
         kind = placing.kind_of(conn, unit)
         folders = [(root.path, kind) for root in shared]
     rooms = Rooms(conn)
-    found = [_after_removals(conn, unit, key, cfg, rooms, *folder) for folder in folders]
+    found = [
+        _after_removals(conn, unit, key, cfg, rooms, *folder, shared=shared is not None)
+        for folder in folders
+    ]
     return lambda slots: max((most(slots) for most in found), default=-1)
 
 
@@ -113,8 +116,12 @@ def _after_removals(
     rooms: Rooms,
     path: str,
     kind: str,
+    *,
+    shared: bool,
 ) -> Callable[[Collection[int]], int]:
-    """``room_after_removals`` for the library folder *path* alone."""
+    """``room_after_removals`` for the library folder *path* alone. On one disk of several that
+    are *shared*, the room of the files a copy replaces is not counted on, as it is not when its
+    disk is chosen."""
     from mediaman.domain.eviction.line import line_for
     from mediaman.domain.eviction.playing import PlayingNow
 
@@ -150,7 +157,7 @@ def _after_removals(
     beside = (spare + goes - way.margin) // way.times - MIN_FREE_AFTER_BYTES
     apart = rooms.most_apart(ways)
 
-    def most(slots: Collection[int]) -> int:
+    def replaced(slots: Collection[int]) -> int:
         marks = ", ".join("?" for _ in slots)
         if unit.kind == "movie":
             sql = (
@@ -168,9 +175,12 @@ def _after_removals(
             )
             values = (*slots, *slots)
         # rationale: only "?" placeholders are interpolated; every value is bound
-        replaced = sum(found[0] or 0 for found in conn.execute(sql, values))
+        return sum(found[0] or 0 for found in conn.execute(sql, values))
+
+    def most(slots: Collection[int]) -> int:
+        given_back = 0 if shared else replaced(slots)
         # What stays free is measured with the new one there once, the old one gone.
-        end = spare + goes + replaced - keep - MIN_FREE_AFTER_BYTES
+        end = spare + goes + given_back - keep - MIN_FREE_AFTER_BYTES
         found = min(end, beside)
         return found if apart is None else min(found, apart)
 

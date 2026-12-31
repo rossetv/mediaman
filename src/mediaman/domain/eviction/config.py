@@ -14,6 +14,9 @@ KEEP_FREE_GB_RANGE = (1, 1000)
 DAILY_LIMIT_GB_RANGE = (10, 10000)
 DEFAULT_KEEP_FREE_GB = 20
 DEFAULT_DAILY_LIMIT_GB = 250
+#: What a download may take of the room that is kept free: free space falls a little more than the
+#: bytes written, by the disk's own records and a copy's last block.
+_SLACK = 256 << 20
 
 
 @dataclass(frozen=True)
@@ -23,6 +26,12 @@ class EvictionConfig:
     daily_limit_gb: int
     daily_limit_on: bool
     evict_only_recoverable: bool
+
+
+def free_enough(keep_free: int) -> int:
+    """What a download has to leave free where *keep_free* bytes are to stay so. Making room for it
+    and choosing its disk both go by this, or it waits for room that nobody makes."""
+    return keep_free - _SLACK
 
 
 def _clamped(conn: sqlite3.Connection, key: str, default: int, bounds: tuple[int, int]) -> int:

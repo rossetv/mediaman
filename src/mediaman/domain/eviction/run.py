@@ -56,7 +56,7 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.eviction import aside
-from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
+from mediaman.domain.eviction.config import EvictionConfig, free_enough, read_eviction_config
 from mediaman.domain.eviction.copies import check_ahead, check_now, stale_misses
 from mediaman.domain.eviction.disks import (
     NO_ANSWER,
@@ -154,9 +154,6 @@ _BUSY = "files are being deleted there"
 CLIENT_KEY = "client"
 _DISK_AUDIT_ID = "_disk:"
 _DAYS_KEPT = timedelta(days=30)
-#: A shortage for downloads this small evicts nothing: free space falls a little more than the
-#: bytes written, by the disk's own records and a copy's last block.
-_SLACK = 256 << 20
 _LIBRARY_TYPES = frozenset({"movie", "show"})
 #: The disks that did not answer in the last pass: a drive waking from sleep can miss one deadline.
 _unanswered: set[str] = set()
@@ -244,7 +241,9 @@ class _Look:
             most = max(most, one.at_once - there)
             if not one.passing:
                 after += one.gives - one.bytes
-        return max(alone, staying if staying > _SLACK else 0, most, 0)
+        if keep_free - staying >= free_enough(keep_free):
+            staying = 0
+        return max(alone, staying, most, 0)
 
 
 @dataclass

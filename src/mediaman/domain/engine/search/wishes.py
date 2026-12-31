@@ -913,10 +913,12 @@ def claims(
             for way in ways
             if not way.apart
         )
-        if uses and not uses[0].passing:
+        shared = placing.shared_roots(conn, wish.unit) is not None
+        # Among several disks it is fetched only once there is room for it beside the old file.
+        if uses and not uses[0].passing and not shared:
             uses = beside_old_files(conn, wish.unit, wish.slots, wish.root, uses)
         out.append((Landing(wish.ref, wish.key, wish.title, wish.folder, wish.size), uses))
-        if placing.shared_roots(conn, wish.unit) is not None:
+        if shared:
             rooms.reserve(wish.root, wish.size)
     return tuple(out)
 

@@ -15,6 +15,7 @@ from mediaman.domain.engine.api import Engine, EngineUnavailable, Way
 from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.live import reads, unwritten
+from mediaman.domain.eviction.config import free_enough
 from mediaman.platform.storage.disk_reads import DiskReads
 
 _ROOT_OF = {
@@ -142,8 +143,9 @@ class Rooms:
     def into(self, root: str, kind: str, keep: int = 0) -> int:
         """The size of the largest release of a title of *kind* for the library folder *root* that
         fits. *keep* is what the disk it stays on keeps free, beyond every release's margin,
-        once the download is done."""
+        once the download is done, as nearly as ``free_enough`` asks."""
         ways = self.ways(root, kind)
+        keep = max(free_enough(keep), 0)
         rooms = [self._left(way) for way in ways or ()]
         if keep:
             rooms += [(self.left_on(w.folder) or 0) - keep for w in ways or () if not w.passing]
@@ -177,7 +179,10 @@ class Rooms:
             spare = self.left_on(way.folder)
             if spare is None:
                 return None
-            short = max(short, max(needed(way, size), size + MIN_FREE_AFTER_BYTES + keep) - spare)
+            short = max(short, needed(way, size) - spare)
+            left = spare - size - MIN_FREE_AFTER_BYTES
+            if left < free_enough(keep):
+                short = max(short, keep - left)
         return short
 
     def ways(self, root: str, kind: str) -> tuple[Way, ...] | None:

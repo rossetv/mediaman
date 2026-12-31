@@ -48,6 +48,7 @@ from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.search import space, wishes
 from mediaman.domain.engine.search.runner import SearchRunner
+from mediaman.domain.eviction import config as eviction_config
 from mediaman.domain.eviction import removed, run
 from mediaman.domain.eviction.config import EvictionConfig
 from mediaman.domain.eviction.copies import CopyResult
@@ -446,7 +447,7 @@ def world(conn, tmp_path, monkeypatch):
     monkeypatch.setattr(run, "GB", UNIT)
     monkeypatch.setattr(allowance, "GB", UNIT)
     monkeypatch.setattr(allowance, "library_disks", lambda conn: run.library_disks(conn))
-    monkeypatch.setattr(run, "_SLACK", 0)
+    monkeypatch.setattr(eviction_config, "_SLACK", 0)
     monkeypatch.setattr(run, "_free_now", found.free)
     monkeypatch.setattr(unwritten, "ROOM_MARGIN", UNIT)
     monkeypatch.setattr(unwritten, "_usage", found.usage)
