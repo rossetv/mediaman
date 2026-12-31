@@ -11,7 +11,9 @@ from types import SimpleNamespace
 import pytest
 
 from mediaman.bootstrap import engine as boot
+from mediaman.domain.engine.library import places
 from mediaman.domain.engine.live import runtime
+from mediaman.platform import db as database
 
 WAIT = 5.0
 
@@ -74,6 +76,26 @@ def _wait_for_start():
     for thread in threading.enumerate():
         if thread.name == "engine-start":
             thread.join(WAIT)
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_start_finds_the_disks_once_and_goes_on_where_that_fails(app, monkeypatch, fails):
+    calls = []
+
+    def ensure(conn):
+        calls.append(conn)
+        if fails:
+            raise OSError("no answer")
+
+    monkeypatch.setattr(places, "ensure_disks", ensure)
+    monkeypatch.setattr(database, "get_db", object)
+
+    stop = boot.start_engine(app, _config())
+    _wait_for_start()
+
+    assert len(calls) == 1
+    assert isinstance(app.state.engine, _Engine)
+    stop()
 
 
 def test_the_facade_is_set_once_the_engine_runs_and_cleared_by_the_stop(app):
