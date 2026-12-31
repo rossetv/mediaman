@@ -456,3 +456,96 @@ def test_a_file_system_without_such_a_rename_is_renamed_on_all_the_same(
     outcome = transfer(str(src), str(dest))
     assert isinstance(outcome, Failed) and outcome.failure is Failure.TARGET_EXISTS
     assert dest.read_bytes() == b"an import"
+
+
+def _whole(src, dest, *, stop=lambda: False, progress=lambda _done, _total: None):
+    return tr.copy_whole(str(src), str(dest), progress=progress, stop=stop)
+
+
+def _changed_in_the_middle(data):
+    return data[:2500] + bytes([data[2500] ^ 1]) + data[2501:]
+
+
+def test_a_whole_copy_is_a_file_of_its_own_even_on_one_disk(paths):
+    src, dest = paths
+    data = src.read_bytes()
+    seen = []
+
+    assert _whole(src, dest, progress=lambda d, t: seen.append((d, t))) == Placed("copied")
+
+    assert dest.read_bytes() == data and src.read_bytes() == data
+    assert not os.path.samefile(src, dest)
+    assert seen[-1] == (5000, 5000) and _leftovers(dest.parent) == []
+
+
+def test_a_whole_copy_that_differs_only_in_the_middle_is_not_placed(paths, monkeypatch):
+    src, dest = paths
+    data = src.read_bytes()
+    monkeypatch.setattr(
+        os, "write", lambda fd, chunk: _real_write(fd, _garbled(bytes(chunk), data))
+    )
+
+    outcome = _whole(src, dest)
+    monkeypatch.undo()
+
+    assert isinstance(outcome, Failed) and outcome.failure is Failure.VERIFY_FAILED
+    assert os.listdir(dest.parent) == [] and src.read_bytes() == data
+
+
+def _garbled(chunk, data):
+    """*chunk* of *data*, with one byte wrong where it is the third block of 1000."""
+    return bytes([chunk[0] ^ 1]) + chunk[1:] if chunk == data[2000:3000] else chunk
+
+
+def test_the_same_file_already_at_the_target_is_said_to_be_there_and_left(paths):
+    src, dest = paths
+    dest.write_bytes(src.read_bytes())
+    before = os.stat(dest)
+
+    assert _whole(src, dest) == Placed("already")
+
+    assert os.stat(dest).st_ino == before.st_ino and os.stat(dest).st_mtime_ns == before.st_mtime_ns
+
+
+def test_another_file_at_the_target_stays_though_both_ends_match(paths):
+    src, dest = paths
+    other = _changed_in_the_middle(src.read_bytes())
+    dest.write_bytes(other)
+
+    assert _whole(src, dest) == Failed(Failure.TARGET_EXISTS, str(dest))
+
+    assert dest.read_bytes() == other
+
+
+def test_the_source_under_its_own_name_or_a_link_of_it_is_no_copy(paths):
+    src, dest = paths
+    os.link(src, dest)
+
+    for target in (src, dest):
+        assert _whole(src, target) == Failed(Failure.TARGET_EXISTS, str(target))
+
+
+def test_a_file_appearing_at_the_target_during_a_whole_copy_is_kept(paths):
+    src, dest = paths
+
+    def someone_else_writes(done, total):
+        if done == total:
+            dest.write_bytes(b"not ours")
+
+    outcome = _whole(src, dest, progress=someone_else_writes)
+
+    assert outcome == Failed(Failure.TARGET_EXISTS, str(dest))
+    assert dest.read_bytes() == b"not ours" and _leftovers(dest.parent) == []
+
+
+# Five blocks copied, then the source and the copy compared, five blocks each.
+@pytest.mark.parametrize("block", [1, 7, 12])
+def test_a_stop_during_the_copy_or_the_comparing_places_nothing(paths, block):
+    src, dest = paths
+    data = src.read_bytes()
+    asked = iter(range(100))
+
+    outcome = _whole(src, dest, stop=lambda: next(asked) == block)
+
+    assert outcome == Failed(Failure.STOPPED, str(src))
+    assert os.listdir(dest.parent) == [] and src.read_bytes() == data

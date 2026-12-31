@@ -28,6 +28,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Literal
 
+from mediaman.platform.storage.speed import drop_cache
+
 #: Every temp file a copy makes starts with this, so one a crash left behind can be found.
 TEMP_PREFIX = ".mediaman-part-"
 #: Free space a copy leaves on the disk on top of the file itself.
@@ -68,6 +70,8 @@ class Failure(StrEnum):
     IN_USE = "in_use"
     #: The two are on different disks and the caller asked for no copy: nothing was moved.
     NEEDS_COPY = "needs_copy"
+    #: The caller said to stop: nothing was placed.
+    STOPPED = "stopped"
 
 
 @dataclass(frozen=True)
@@ -131,6 +135,74 @@ def transfer(
         return Placed("linked" if keep_source else "renamed")
     except OSError as exc:
         return outcome_of_error(exc, src)
+
+
+class _Stop(Exception):
+    pass
+
+
+def copy_whole(src: str, dest: str, *, progress: Progress, stop: Callable[[], bool]) -> Outcome:
+    """Copy *src* to *dest*, never linking it, and compare the whole of both files before the
+    copy takes the name. "copied" means this call made *dest*; "already" that *dest* held the
+    same bytes before it, and was left as it was. Any other file at *dest* stays, and *src*
+    is never changed. *stop* is asked between blocks, of the copy and of the comparing."""
+
+    def step(done: int, total: int) -> None:
+        if stop():
+            raise _Stop
+        progress(done, total)
+
+    try:
+        source = os.lstat(src)
+        if not stat.S_ISREG(source.st_mode):
+            return Failed(Failure.NOT_A_FILE, src)
+        try:
+            there = os.lstat(dest)
+        except FileNotFoundError:
+            return _copy(
+                src,
+                source,
+                dest,
+                step,
+                aside=None,
+                note=None,
+                in_use=None,
+                same=lambda a, b: _same_whole(a, b, stop),
+            )
+        if (
+            not stat.S_ISREG(there.st_mode)
+            or os.path.samestat(source, there)
+            or there.st_size != source.st_size
+        ):
+            return Failed(Failure.TARGET_EXISTS, dest)
+        # Whoever wrote it may not have: the cache can only be passed for bytes on the disk.
+        sync_placed(dest)
+        if not _same_whole(src, dest, stop):
+            return Failed(Failure.TARGET_EXISTS, dest)
+        return Placed("already")
+    except _Stop:
+        return Failed(Failure.STOPPED, src)
+    except OSError as exc:
+        return outcome_of_error(exc, src)
+
+
+def _same_whole(src: str, copy: str, stop: Callable[[], bool]) -> bool:
+    """Whether all the bytes of the two files are the same, *copy*'s read from its disk."""
+    return _whole_hash(src, stop) == _whole_hash(copy, stop)
+
+
+def _whole_hash(path: str, stop: Callable[[], bool]) -> bytes:
+    digest = hashlib.sha256()
+    with open(path, "rb", buffering=0) as handle:
+        drop_cache(handle.fileno())
+        done = 0
+        while chunk := handle.read(_CHUNK):
+            if stop():
+                raise _Stop
+            digest.update(chunk)
+            drop_cache(handle.fileno(), done, len(chunk))
+            done += len(chunk)
+    return digest.digest()
 
 
 def _refusing_rename() -> Callable[[bytes, bytes], int] | None:
@@ -265,6 +337,7 @@ def _copy(
     aside: str | None,
     note: Note | None,
     in_use: Callable[[str], bool | None] | None,
+    same: Callable[[str, str], bool] | None = None,
 ) -> Outcome:
     folder = os.path.dirname(dest)
     room = os.statvfs(folder)
@@ -292,7 +365,7 @@ def _copy(
             now = os.stat(src)
             if (now.st_size, now.st_mtime_ns) != (source.st_size, source.st_mtime_ns):
                 return Failed(Failure.VERIFY_FAILED, "the source changed during the copy")
-            if not same_content(src, temp):
+            if not (same or same_content)(src, temp):
                 return Failed(Failure.VERIFY_FAILED, "the copy does not match the source")
             if in_use is not None and os.path.lexists(dest):
                 for _ in range(ASKS):
