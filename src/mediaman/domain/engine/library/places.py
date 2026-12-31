@@ -113,7 +113,8 @@ def ensure_disks(conn: sqlite3.Connection) -> None:
         holding = [
             d
             for d in known
-            if path == d["path"] or (_under(path, d["path"]) and same(path, d["path"]))
+            if (path == d["path"] or (_under(path, d["path"]) and same(path, d["path"])))
+            and not presence.is_replaced(conn, d["id"])
         ]
         if holding:
             return int(max(holding, key=lambda d: len(d["path"]))["id"])

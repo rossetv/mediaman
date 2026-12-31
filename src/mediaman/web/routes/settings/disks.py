@@ -239,6 +239,7 @@ def _emptying(conn: sqlite3.Connection, disk_id: int, since: str | None) -> dict
 
 def _away(conn: sqlite3.Connection, disk: places.Disk, row: sqlite3.Row) -> dict[str, Any]:
     from mediaman.domain.disks import absence, clock
+    from mediaman.domain.engine.library import presence
 
     since = parse_iso_utc(row["away_since"])
     assert since is not None
@@ -260,6 +261,7 @@ def _away(conn: sqlite3.Connection, disk: places.Disk, row: sqlite3.Row) -> dict
         "counts_on": counts_on,
         "can_go": can_go,
         "restart": restart,
+        "replaced": presence.is_replaced(conn, disk.id),
         "was": disk.state,
     }
 

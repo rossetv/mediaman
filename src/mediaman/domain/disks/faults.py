@@ -46,7 +46,7 @@ def note(conn: sqlite3.Connection, path: str, exc: object) -> None:
     if not holding:
         return
     disk = max(holding, key=lambda d: len(d.path))
-    if _marked_folder(disk) is not None:
+    if _marked_folder(conn, disk) is not None:
         _record(conn, disk, errno.errorcode[code])
 
 
@@ -59,7 +59,7 @@ def look(conn: sqlite3.Connection) -> None:
     ).fetchall()
     for row in rows:
         disk = places.disk(conn, row["id"])
-        folder = None if disk is None else _marked_folder(disk)
+        folder = None if disk is None else _marked_folder(conn, disk)
         if disk is None or folder is None:
             continue
         now = now_utc()
@@ -87,11 +87,11 @@ def look(conn: sqlite3.Connection) -> None:
             logger.info("disk %s gives no errors any more", disk.name)
 
 
-def _marked_folder(disk: places.Disk) -> str | None:
+def _marked_folder(conn: sqlite3.Connection, disk: places.Disk) -> str | None:
     """A root folder of *disk* whose marker can be read from the disk now."""
     for root in disk.roots:
         found = _looks.read(root.path, presence.look)
-        if found is not None and found.marked:
+        if found and found.marked and not presence.is_away(conn, root.path, found):
             return root.path
     return None
 

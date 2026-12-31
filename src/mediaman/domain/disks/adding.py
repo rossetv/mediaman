@@ -246,6 +246,7 @@ def _is_another(conn: sqlite3.Connection, disk: places.Disk) -> bool:
 
     if absence._there(conn, disk, set(presence.away(conn))) is not False:
         return False
+    known = {root.path: presence.mark_of(conn, root.path) for root in disk.roots}
     for root in disk.roots:
         if presence._looks.read(root.path, presence._look) is None:
             return False
@@ -253,8 +254,7 @@ def _is_another(conn: sqlite3.Connection, disk: places.Disk) -> bool:
             mark = presence._read_mark(root.path)
         except OSError:  # the disk itself, failing
             return False
-        known = presence.mark_of(conn, root.path)
-        if mark is not None and (not mark or not known or mark == known):
+        if mark is not None and (mark in ("", known[root.path]) or not any(known.values())):
             return False
     return True
 
@@ -512,6 +512,10 @@ def begin(conn: sqlite3.Connection, path: str, name: str) -> int:
         except absence.Refused as exc:
             said = f"{old.name}, which was there before, is still on the list. {exc}"
             raise Refused("old_disk", said) from exc
+    setup = _fresh()
+    if replaced:
+        # A marker on it is another mediaman's, and no title there a second copy to delete.
+        setup["folders"]["was_ours"] = False
     with write_transaction(conn):
         for old in replaced:
             absence._forget_disk(conn, old)
@@ -520,7 +524,7 @@ def begin(conn: sqlite3.Connection, path: str, name: str) -> int:
         made = conn.execute(
             "INSERT INTO engine_disks (name, path, state, setup, added_at)"
             " VALUES (?, ?, 'adding', ?, ?)",
-            (name, path, json.dumps(_fresh()), now_iso()),
+            (name, path, json.dumps(setup), now_iso()),
         )
     assert made.lastrowid is not None
     return made.lastrowid
@@ -798,9 +802,9 @@ def _make_folder(
         # Named so that places holds this folder back, and no other, until every step is done.
         setup = _setup(conn, disk_id)
         setup["folders"].setdefault("roots", []).append(root_id)
-        setup["folders"]["was_ours"] = was_ours or setup["folders"].get("was_ours", False)
         ours = setup["folders"].setdefault("ours", [])
         if was_ours:
+            setup["folders"].setdefault("was_ours", True)
             ours.append(root_id)
         _write_setup(conn, disk_id, setup)
     settings = config_store.get_library_settings(conn, library_id)

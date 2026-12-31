@@ -83,6 +83,20 @@ def test_a_disk_without_its_marker_is_away_not_failing(disk):
     assert not disk.bad
 
 
+def test_another_disk_in_the_place_of_a_failing_one_is_not_tested(disk):
+    disk.error()
+    disk.error()
+    disk.conn.execute(
+        "INSERT INTO engine_meta VALUES (?, '1:another')", (f"library_seen:{disk.folder}",)
+    )
+    disk.conn.execute("UPDATE engine_disks SET shared = 1, away_since = ?", (NOW.isoformat(),))
+    (disk.folder / "Old Harbour").mkdir()
+
+    disk.look()
+
+    assert disk.tests == 0 and disk.bad
+
+
 def test_a_failing_disk_is_well_after_three_days_of_clean_tests(disk):
     disk.error()
     disk.error()

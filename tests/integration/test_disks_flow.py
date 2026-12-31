@@ -1844,6 +1844,101 @@ def test_a_gone_disk_that_is_back_or_only_fails_is_not_offered_as_a_new_one(
         assert world.row("archive")["state"] == "in_use" and world.plays("Old Harbour")
 
 
+def swapped(world: World, *, gone: bool, word: str | None) -> Path:
+    """ "archive", with two films of which one is kept, is unplugged and is away, or counts as
+    *gone*, and the kept film was got again. Then a used disk is mounted in its place, with a film
+    of its own, another cut of the kept one, and in its films folder a marker with *word*."""
+    two_shared(world)
+    film = world.film("Old Harbour", "archive")
+    world.film("Glass Hill", "archive")
+    world.keep("Old Harbour")
+    world.unplug("archive")
+    world.run(3)
+    if gone:
+        absence.count_as_gone(world.conn, world.disk_id("archive"), by="person")
+    else:
+        world.get_again("movie", film, "Old Harbour")
+        world.arrive()
+    world.days(1)
+    assert "passport" in world.disks_with("Old Harbour")
+
+    films = world.mount("archive", 60, 300).path / "films"
+    for name, size in (("Old Harbour", 14), ("Long Winter", 20)):
+        world.plex.guids.setdefault(name, 900 + size)
+        (films / name).mkdir(parents=True)
+        with open(films / name / f"{name}.mkv", "wb") as handle:
+            handle.write(b"theirs")
+            handle.truncate(size * UNIT)
+    if word:
+        (films / ".mediaman-root").write_text(word)
+    return films
+
+
+def on_disk(folder: Path) -> dict[str, bytes]:
+    return {str(f.relative_to(folder)): f.read_bytes() for f in folder.rglob("*") if f.is_file()}
+
+
+ANOTHER = pytest.mark.parametrize("word", [None, "0123456789abcdef"], ids=["unmarked", "marked"])
+GONE = pytest.mark.parametrize("gone", [False, True], ids=["away", "gone"])
+
+
+@ANOTHER
+@GONE
+def test_a_used_disk_in_the_place_of_another_is_left_alone_until_it_is_added(world, gone, word):
+    films = swapped(world, gone=gone, word=word)
+    theirs = on_disk(films.parent)
+    world.fill("passport")
+    world.fill("archive")
+
+    world.ask_for_film("Night Ferry")
+    world.days(5)
+
+    assert on_disk(films.parent) == theirs
+    old = world.row("archive")
+    assert old["state"] == ("gone" if gone else "in_use") and old["away_since"]
+    assert old["plex_sees"] == 0
+    assert offered(world) == (["archive"] if gone else [])
+    assert world.disks_with("Night Ferry") == []
+
+    if not gone:
+        world.wait_out("archive", 7 * DAY)
+    assert world.row("archive")["state"] == "gone" and offered(world) == ["archive"]
+    world.disks["archive"].other = 0
+    world.add("archive")
+    world.days(3)
+
+    assert world.disk_id("archive") != old["id"]
+    assert theirs.items() <= on_disk(films.parent).items()
+    assert world.plays("Long Winter") and world.plays("Old Harbour")
+    assert "passport" in world.disks_with("Old Harbour")
+
+
+def test_one_word_that_is_known_is_enough_to_offer_another_disk(world):
+    tv = swapped(world, gone=True, word="0123456789abcdef").with_name("tv")
+    tv.mkdir()
+    (tv / ".mediaman-root").write_text("0123456789abcdef")
+    world.conn.execute("UPDATE engine_meta SET value = '1' WHERE key = ?", (f"library_seen:{tv}",))
+    world.conn.commit()
+
+    assert offered(world) == ["archive"]
+
+
+@GONE
+def test_the_old_disk_is_back_by_itself_after_another_was_in_its_place(world, gone):
+    films = swapped(world, gone=gone, word="0123456789abcdef")
+    world.run(5)
+    assert world.row("archive")["away_since"]
+
+    films.parent.rename(world.tmp / "used")
+    world.run(2)
+    world.plug("archive")
+    world.run(3)
+
+    row = world.row("archive")
+    assert (row["state"], row["away_since"]) == ("in_use", None)
+    assert world.plays("Glass Hill") and world.in_library("Glass Hill")
+
+
 def given_up_half_way(world: World) -> Path:
     """ "garage", whose films folder is in Plex and was mediaman's before, is told to Plex and then
     given up while NZBGet is waited for."""

@@ -206,6 +206,14 @@ def test_a_disk_that_is_away_still_says_that_it_was_being_emptied(state, emptyin
     assert "Away since" in out["text"] and said in out["text"]
 
 
+@pytest.mark.parametrize("replaced", [False, True])
+def test_a_disk_that_is_away_says_that_another_is_in_its_place(replaced: bool) -> None:
+    out = _run("look", _away(replaced=replaced))
+    line = "Another disk is mounted in its place, and can be added once this one is gone for good."
+    assert (line in out["text"]) is replaced
+    assert out["buttons"] == ["Gone for good"]
+
+
 def test_a_name_that_differs_only_by_spaces_is_not_left_to_be_saved() -> None:
     out = _run("rename", _disk(), name="Passport ")
     assert "Save" not in out["buttons"]

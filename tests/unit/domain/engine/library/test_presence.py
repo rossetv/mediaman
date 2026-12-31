@@ -658,6 +658,87 @@ def test_a_person_is_not_sent_to_say_so_about_a_folder_of_a_shared_disk(conn, di
     assert "disk is back" in said and "Settings" not in said
 
 
+_THERE, _AWAY = [], ["films", "shows"]
+
+
+@pytest.mark.parametrize(
+    ("films", "shows", "away"),
+    [
+        ("own", "own", _THERE),
+        ("own", None, _THERE),
+        (None, "other", _AWAY),
+        (None, None, _AWAY),
+        ("other", "other", _AWAY),
+        ("unreadable", "other", _THERE),
+    ],
+)
+@pytest.mark.parametrize("out", ["state = 'gone', shared = 0", "away_since = 'then'"])
+def test_a_disk_that_was_out_is_back_only_with_a_word_of_its_own(
+    conn, disk, films, shows, away, out
+):
+    noted = "SELECT * FROM engine_meta WHERE key LIKE 'library_seen:%' ORDER BY key"
+    before = [tuple(row) for row in conn.execute(noted)]
+    conn.execute(f"UPDATE engine_disks SET {out}")
+    for name, word in (("films", films), ("shows", shows)):
+        marker = disk / name / presence.MARKER
+        if word is None:
+            marker.unlink()
+        elif word == "unreadable":
+            marker.write_text("")
+        elif word == "other":
+            marker.write_text(f"another {name}")
+    left = {f: f.read_bytes() for f in disk.rglob(presence.MARKER)}
+
+    assert presence.away(conn) == [str(disk / name) for name in away]
+    [(disk_id,)] = conn.execute("SELECT id FROM engine_disks")
+    assert presence.is_replaced(conn, disk_id) is bool(away)
+    presence.note_seen(conn, mark_root)
+
+    if away:
+        assert [tuple(row) for row in conn.execute(noted)] == before
+        assert {f: f.read_bytes() for f in disk.rglob(presence.MARKER)} == left
+
+
+def test_naming_an_empty_folder_of_another_disk_does_not_have_the_old_one_back(conn, disk):
+    shows = disk / "shows"
+    (disk / "films" / presence.MARKER).write_text("another")
+    (shows / presence.MARKER).unlink()
+    (shows / "Title").rmdir()
+    conn.execute("UPDATE engine_disks SET away_since = 'then'")
+    conn.execute("UPDATE engine_meta SET value = 'empty' WHERE key = ?", (f"library_seen:{shows}",))
+
+    presence.choose(conn, mark_root, [str(shows)])
+
+    assert not (shows / presence.MARKER).exists()
+    assert presence.away(conn) == [str(disk / "films"), str(shows)]
+
+
+@pytest.mark.parametrize(
+    "why", ["never out", "keeps its own library", "no word known", "one that does not answer"]
+)
+def test_a_disk_without_its_words_is_there_where_nothing_says_it_is_another(
+    conn, disk, monkeypatch, why
+):
+    for name in ("films", "shows"):
+        (disk / name / presence.MARKER).unlink()
+    if why != "never out":
+        conn.execute("UPDATE engine_disks SET away_since = 'then'")
+    if why == "keeps its own library":
+        conn.execute("UPDATE engine_disks SET shared = 0")
+    if why == "no word known":
+        conn.execute("UPDATE engine_meta SET value = '1' WHERE key LIKE 'library_seen:%'")
+    if why == "one that does not answer":
+        monkeypatch.setattr(
+            presence._looks, "read_all", lambda folders, _read: dict.fromkeys(folders)
+        )
+        assert presence.away(conn) and not presence.is_replaced(conn, 1)
+        return
+
+    assert presence.away(conn) == []
+    presence.note_seen(conn, mark_root)
+    assert (disk / "films" / presence.MARKER).is_file()
+
+
 def test_a_title_plex_names_in_another_known_folder_is_still_recorded_where_it_is_mapped(
     conn, tmp_path
 ):

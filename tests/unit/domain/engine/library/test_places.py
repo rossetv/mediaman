@@ -251,6 +251,29 @@ def test_setting_up_a_folder_of_a_gone_disk_again_has_it_back_in_use(conn, tmp_p
     assert conn.execute("SELECT gone_at FROM engine_disks").fetchone()[0] is None
 
 
+def test_a_folder_on_another_disk_in_the_place_of_a_gone_one_does_not_have_that_back(
+    conn, tmp_path
+):
+    garage = tmp_path / "garage"
+    films = _root(conn, garage / "films")
+    _root(conn, garage / "tv")
+    places.ensure_disks(conn)
+    conn.execute(
+        "UPDATE engine_disks SET path = ?, state = 'gone', gone_at = ?", (str(garage), NOW)
+    )
+    conn.execute("INSERT INTO engine_meta VALUES (?, '1:old')", (f"library_seen:{garage}/films",))
+    (garage / "films" / ".mediaman-root").write_text("another")
+    (garage / "films" / "Old Harbour").mkdir()
+    conn.commit()
+    _root(conn, garage / "anime")
+
+    places.ensure_disks(conn)
+
+    [gone, new] = places.disks(conn, "gone", "in_use")
+    assert (gone.state, new.state) == ("gone", "in_use")
+    assert films in {r.id for r in gone.roots} and len(new.roots) == 1
+
+
 def test_a_disk_that_cannot_be_written_down_keeps_no_other_from_its_row(
     conn, tmp_path, monkeypatch, two_mounts
 ):

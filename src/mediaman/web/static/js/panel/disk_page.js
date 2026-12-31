@@ -261,10 +261,11 @@
       Array.prototype.forEach.call(note.querySelectorAll('button'), function (b, i) { b.setAttribute('data-k', 'answer-' + i); });
     }
     // As on its card: nothing on it, or another in its place, is told first.
-    var waits = d.away.answer === 'coming' && d.away.was !== 'empty' && !d.away.replaced;
+    var first = d.away.was === 'empty' ? '' : d.away.replaced ? MM.panel.disks.replaced
+      : d.away.answer === 'coming' ? MM.panel.disks.waits : '';
     return [
       note,
-      waits && el('p', 'gl-note', MM.panel.disks.waits),
+      first && el('p', 'gl-note', first),
       lead(d.name, 'Away since ' + since(d.away.since), true),
       lostBar('Away'),
       was && el('p', 'gl-note', was),

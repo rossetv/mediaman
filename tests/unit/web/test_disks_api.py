@@ -224,6 +224,18 @@ def test_no_date_is_given_where_the_disk_will_not_count_as_gone_by_itself(
     assert (away["counts_on"], away["can_go"], away["restart"]) == (None, can_go, restart)
 
 
+@pytest.mark.parametrize("word", ["x", "y"], ids=["its-own", "of-another"])
+def test_a_disk_that_is_away_says_that_another_is_in_its_place(client, conn, tmp_path, word):
+    _disk(conn, tmp_path, "Media")
+    _disk(conn, tmp_path, "Passport", away_since=_ago(hours=2))
+    films = tmp_path / "Passport" / "films"
+    (films / "Old Harbour").mkdir()
+    conn.execute("INSERT INTO engine_meta VALUES (?, ?)", (f"library_seen:{films}", f"1:{word}"))
+    conn.commit()
+
+    assert _listed(client)["Passport"]["away"]["replaced"] is (word == "y")
+
+
 def test_a_disk_has_the_figures_of_disk_space_and_names_the_folders_it_may_not_delete_in(
     client, conn, tmp_path, monkeypatch
 ) -> None:

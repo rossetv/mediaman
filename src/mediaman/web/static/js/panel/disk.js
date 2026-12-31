@@ -406,6 +406,7 @@
     if (d.state === 'gone') return [goneWords(d.gone)];
     if (d.state === 'away') {
       if (d.away.was === 'empty') return ['Empty. It leaves the list by itself.'];
+      if (d.away.replaced) return [MM.panel.disks.replaced];
       return [d.away.answer === 'coming' ? MM.panel.disks.waits
         : 'Its titles are back once it is. Nothing is deleted.'];
     }

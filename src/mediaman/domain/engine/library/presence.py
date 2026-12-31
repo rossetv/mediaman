@@ -15,6 +15,9 @@ next holds something.
 
 On a shared disk, a folder for each library, the disk tells by itself: where another of its folders
 is there with its marker, an empty one was emptied, and is marked and used as it is.
+
+A shared disk that is noted as away, or any that counts as gone, is back only where one of its
+folders has the word last noted for it. Another disk in its place is away, whatever it holds.
 """
 
 from __future__ import annotations
@@ -154,10 +157,10 @@ def is_away(conn: sqlite3.Connection, folder: str, seen: Look) -> bool:
     """Whether *seen*, what a look at *folder* found, may be only what its disk left behind, or
     nothing at all: the client would make a missing folder on another disk. See the head of the
     module."""
+    if seen.missing or seen.closed or _is_anothers(conn, folder, seen):
+        return True
     if seen.holds:
         return False
-    if seen.missing or seen.closed:
-        return True
     noted, mark = _noted(conn, folder)
     if noted and not seen.marked:
         return True
@@ -169,6 +172,51 @@ def is_away(conn: sqlite3.Connection, folder: str, seen: Look) -> bool:
     # A folder new to mediaman is not away for titles that only might be in it.
     might = maybe and noted in ("", _WAS_SEEN)
     return bool(here or might) or _has_files(conn, folder)
+
+
+# A disk whose return has to be proved. One that keeps its own library may be put back from a backup.
+_OUT = "(state = 'gone' OR (shared = 1 AND away_since IS NOT NULL))"
+
+
+def _is_anothers(conn: sqlite3.Connection, folder: str, seen: Look) -> bool:
+    """Whether *seen*, what a look at *folder* found, is of another disk than the one noted there,
+    which is out. A folder of it that does not answer may not be of that disk either."""
+    rows = conn.execute(
+        "SELECT path FROM engine_root_folders WHERE disk_id = (SELECT r.disk_id"
+        " FROM engine_root_folders r JOIN engine_disks d ON d.id = r.disk_id"
+        f" WHERE r.path = ? AND {_OUT})",  # nosec B608
+        (folder,),
+    ).fetchall()
+    if not rows:
+        return False
+    others = [row["path"] for row in rows if row["path"] != folder]
+    return not _may_be_back(conn, {**_looks.read_all(others, _look), folder: seen})
+
+
+def _may_be_back(conn: sqlite3.Connection, looks: Mapping[str, Look | None]) -> bool:
+    """Whether one of the folders in *looks*, all those of a disk that is out, has the word last
+    noted for it, or the words cannot tell: none is known, or a marker cannot be read."""
+    words = {folder: mark_of(conn, folder) for folder in looks}
+    return not any(words.values()) or any(
+        seen is not None and (seen.closed or (seen.marked and seen.mark in ("", words[folder])))
+        for folder, seen in looks.items()
+    )
+
+
+def is_replaced(conn: sqlite3.Connection, disk_id: int) -> bool:
+    """Whether another disk, with something in its library folders, is surely mounted where the
+    disk that is out was."""
+    rows = conn.execute(
+        "SELECT r.path FROM engine_root_folders r JOIN engine_disks d ON d.id = r.disk_id"
+        f" WHERE d.id = ? AND {_OUT}",  # nosec B608
+        (disk_id,),
+    ).fetchall()
+    looks = _looks.read_all([row["path"] for row in rows], _look)
+    return (
+        None not in looks.values()
+        and any(seen is not None and seen.holds for seen in looks.values())
+        and not _may_be_back(conn, looks)
+    )
 
 
 def _noted(conn: sqlite3.Connection, folder: str) -> tuple[str, str | None]:
@@ -363,7 +411,13 @@ def choose(
     not taken."""
     again = set(again)
     asked = [f for f in dict.fromkeys(named) if f in again or _noted(conn, f)[0] in _NEW]
-    empty = [f for f, found in _looks.read_all(asked, _look).items() if _is_empty(found)]
+    empty = [
+        f
+        for f, found in _looks.read_all(asked, _look).items()
+        if found is not None
+        and _is_empty(found)
+        and (f in again or not _is_anothers(conn, f, found))
+    ]
     written = _written.read_all(empty, _writes(mark))
     with conn:
         for folder, done in written.items():
@@ -471,12 +525,13 @@ def note_seen(conn: sqlite3.Connection, mark: Callable[[str], bool]) -> None:
     """Have *mark* leave the marker in each library folder that holds something, and note it as
     seen. An empty one is noted and not marked here: it may be what a disk left behind, see
     ``choose``. One emptied on a shared disk that is plugged in is marked and taken as it is. A
-    folder no longer a library is forgotten."""
+    folder no longer a library is forgotten. Another disk than the one noted is left as it is."""
     folders = _folders(conn)
     looks = _look_at_all(conn, folders)
     for folder, found in looks.items():
         if found is not None:
             _silent.pop(folder, None)
+    looks = {f: at for f, at in looks.items() if at and not _is_anothers(conn, f, at)}
     there = [f for f, found in looks.items() if found and found.holds]
     empty = [f for f, found in looks.items() if _is_empty(found)]
     emptied = _emptied(conn, looks)

@@ -153,7 +153,11 @@ def _missing(
     secret_key: str,
 ) -> None:
     """Count the first hour of the absence, ask, and from the question on count the week."""
-    plex_sees = _plex_sees(conn, plex, disk, _row(conn, disk.id))
+    # What Plex reads on another disk in its place says nothing of this one.
+    if presence.is_replaced(conn, disk.id):
+        plex_sees: int | None = 0
+    else:
+        plex_sees = _plex_sees(conn, plex, disk, _row(conn, disk.id))
     # Where Plex reads it, it is back for everybody but mediaman, so the time does not count.
     counts = others and plex_sees != 1
     can_ask = counts and _replaceable(conn, disk)
