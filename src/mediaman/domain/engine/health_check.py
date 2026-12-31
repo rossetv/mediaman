@@ -689,7 +689,7 @@ def client_check(
                 CheckResult(
                     Level.PROBLEM,
                     f"No library folder is set for {label}, so category '{category}' "
-                    "cannot be checked. Add one in Settings, under Libraries.",
+                    "cannot be checked. Set up a library in Settings, under Libraries.",
                 )
             )
         else:
@@ -699,7 +699,7 @@ def client_check(
         results.append(
             CheckResult(
                 Level.PROBLEM,
-                "No library folder is set, so no category can be checked. Add one in "
+                "No library folder is set, so no category can be checked. Set up a library in "
                 "Settings, under Libraries.",
             )
         )
