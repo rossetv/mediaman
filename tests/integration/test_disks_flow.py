@@ -672,3 +672,54 @@ def test_a_disk_added_again_leaves_mediaman_knowing_one_copy_of_each_title(world
     taken_off_and_added_again(world, elsewhere=True)
 
     world.assert_settled()
+
+
+@pytest.mark.parametrize("episodes", [2, 1], ids=["whole", "one-episode-left"])
+def test_a_season_that_comes_back_is_followed_only_where_it_is_whole(world, episodes):
+    two_shared(world)
+    series = world.show("Orbit Seven", "archive")
+    world.show("Long Winter", "passport")
+    world.unplug("archive")
+    world.run(3)
+    absence.count_as_gone(world.conn, world.disk_id("archive"), by="person")
+    world.days(1)
+    absence.take_off(world.conn, world.client(), world.disk_id("archive"))
+    if episodes == 1:
+        season = world.disks["archive"].shelf / "tv" / "Orbit Seven" / "Season 1"
+        (season / "Orbit Seven S01E02.mkv").unlink()
+
+    world.plug("archive")
+    world.add("archive")
+    world.days(3)
+
+    assert world.plays("Orbit Seven") and world.in_library("Orbit Seven")
+    assert len(world.files("Orbit Seven")) == episodes
+    assert world.downloads.sent == []
+    season = world.conn.execute(
+        "SELECT monitored, evicted_at FROM engine_seasons WHERE series_id = ?", (series,)
+    ).fetchone()
+    assert tuple(season) == (int(episodes == 2), None)
+    world.assert_settled()
+
+
+@pytest.mark.parametrize("elsewhere", [False, True], ids=["only-there", "on-another-disk-too"])
+@pytest.mark.parametrize("names", [("cd1", "cd2"), ("2160p", "1080p")], ids=["parts", "versions"])
+def test_a_film_of_two_files_on_an_added_disk_keeps_both(world, names, elsewhere):
+    two_shared(world)
+    name = "Old Harbour"
+    if elsewhere:
+        world.film(name, "passport")
+    world.plex.guids.setdefault(name, 99)
+    films = world.mount("garage", 200, 50).path / "films"
+    (films / name).mkdir(parents=True)
+    (films / ".mediaman-root").write_text("0123456789abcdef")
+    for part in names:
+        (films / name / f"{name} - {part}.mkv").write_bytes(part.encode() * UNIT)
+
+    world.add("garage")
+    world.days(4)
+
+    there = [f for f in world.files(name) if f.startswith("garage/")]
+    assert there == sorted(f"garage/films/{name}/{name} - {part}.mkv" for part in names)
+    assert world.plays(name) and world.in_library(name)
+    assert ("passport" in world.disks_with(name)) == elsewhere
