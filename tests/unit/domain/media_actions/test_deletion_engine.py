@@ -22,7 +22,7 @@ from mediaman.domain.engine.api import (
     Release,
     TitleKey,
 )
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import parted, store
 from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.media_actions import deletion
 from mediaman.domain.media_actions.deletion import (
@@ -622,22 +622,9 @@ def _stopped(*args, **kwargs):
     raise KeyboardInterrupt
 
 
-@pytest.mark.parametrize(
-    "cuts",
-    [
-        (),
-        ("_run_delete",),
-        ("_finalise_delete",),
-        ("_drop_copies",),
-        ("_run_delete", "_drop_copies"),
-        ("_finalise_delete", "_drop_copies"),
-    ],
-    ids=" then ".join,
-)
-@pytest.mark.parametrize("away", [None, "2026-03-09T00:00:00+00:00"])
-def test_a_delete_takes_the_copy_a_title_was_parted_from(conn, root, monkeypatch, away, cuts):
-    from mediaman.web.repository.delete_intents import reconcile_pending_delete_intents
-
+def _with_a_parted_copy(conn, root, monkeypatch, away=None):
+    """The film, and an older file it was parted from on a second disk: that disk, the file's id
+    and where it is."""
     engine = _engine(root)
     paths = _film(engine)
     _switch_on(monkeypatch, engine)
@@ -658,9 +645,29 @@ def test_a_delete_takes_the_copy_a_title_was_parted_from(conn, root, monkeypatch
         "INSERT INTO engine_parted_files VALUES ('movie', ?, ?, '', 'again', NULL)", (movie, old)
     )
     conn.commit()
-    parted = other / "Glass Harbour" / "old.mkv"
-    parted.parent.mkdir(parents=True)
-    parted.write_bytes(b"old")
+    copy = other / "Glass Harbour" / "old.mkv"
+    copy.parent.mkdir(parents=True)
+    copy.write_bytes(b"old")
+    return disk, old, copy
+
+
+@pytest.mark.parametrize(
+    "cuts",
+    [
+        (),
+        ("_run_delete",),
+        ("_finalise_delete",),
+        ("_drop_copies",),
+        ("_run_delete", "_drop_copies"),
+        ("_finalise_delete", "_drop_copies"),
+    ],
+    ids=" then ".join,
+)
+@pytest.mark.parametrize("away", [None, "2026-03-09T00:00:00+00:00"])
+def test_a_delete_takes_the_copy_a_title_was_parted_from(conn, root, monkeypatch, away, cuts):
+    from mediaman.web.repository.delete_intents import reconcile_pending_delete_intents
+
+    _, old, copy = _with_a_parted_copy(conn, root, monkeypatch, away)
 
     def finish() -> None:
         reconcile_pending_delete_intents(conn, delete_roots=[str(root)])
@@ -678,6 +685,23 @@ def test_a_delete_takes_the_copy_a_title_was_parted_from(conn, root, monkeypatch
     else:
         _delete(conn, "m1")
 
-    assert parted.exists() == bool(away)
+    assert copy.exists() == bool(away)
     assert conn.execute("SELECT COUNT(*) FROM engine_parted_files").fetchone()[0] == 0
+    assert store.get_movie_file(conn, old) is None
+
+
+def test_a_second_copy_that_cannot_be_deleted_does_not_bring_a_deleted_title_back(
+    conn, root, monkeypatch, caplog
+):
+    disk, old, copy = _with_a_parted_copy(conn, root, monkeypatch)
+    copy.parent.chmod(0o555)
+    try:
+        _delete(conn, "m1")
+    finally:
+        copy.parent.chmod(0o755)
+
+    parted.rejoin(conn, disk)
+
+    assert copy.exists() and str(copy) in caplog.text
+    assert conn.execute("SELECT file_id FROM engine_movies").fetchall()[0][0] is None
     assert store.get_movie_file(conn, old) is None

@@ -378,8 +378,8 @@ def _parted_copies(conn: sqlite3.Connection, snapshot: MediaDeleteSnapshot) -> l
 def _drop_copies(
     conn: sqlite3.Connection, copies: list[_Copy], roots: list[str], protected: Collection[str]
 ) -> None:
-    """Delete the parted *copies* of a deleted title where their disk is there, and forget them
-    where it is not: the title would else come back by itself once the disk does."""
+    """Delete the parted *copies* of a deleted title where their disk is there, and forget every
+    one, its file gone or not: the title would else come back by itself with it."""
     # Imported here: with the engine off none of its code is loaded, and there are no copies.
     from mediaman.domain.engine.library import store
 
@@ -396,7 +396,6 @@ def _drop_copies(
                 failed = [(copy.path, str(exc))]
             if failed:
                 logger.warning("media.delete_copy_left path=%r %r", copy.path, failed)
-                continue
         with write_transaction(conn):
             conn.execute(
                 "DELETE FROM engine_parted_files WHERE kind = ? AND file_id = ?",
