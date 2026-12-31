@@ -12,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.auth.tv_viewer import Viewer, device_viewer
 from mediaman.domain.downloads import titles
 from mediaman.domain.engine import current, placing, state
 from mediaman.domain.engine.api import EpisodeRef, TitleKey
@@ -36,6 +37,8 @@ from mediaman.domain.media_actions import requests as media_requests
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
+from mediaman.web.repository import tv as tv_repo
+from mediaman.web.routes import tv_app
 from mediaman.web.routes.watch import catalog_api, pages, title_now
 from tests.helpers.factories import (
     insert_admin_user,
@@ -1243,3 +1246,44 @@ def test_a_finished_download_that_waits_for_the_missing_disk_does_not_swallow_th
 
     assert home.conn.execute("SELECT state FROM engine_grabs").fetchone()[0] == "cancelled"
     assert len(pressed) == 1
+
+
+# --- From the TV ----------------------------------------------------------
+
+
+@pytest.fixture
+def tv(app_factory, conn, client):
+    """The TV app's routes, on a TV where mia, a viewer, is chosen."""
+    held = tv_repo.Tv(1, "browser", "Lounge", "mia", None, "t" * 43, STAMP, None)
+    web = app_factory(tv_app.router, conn=conn)
+    web.dependency_overrides[device_viewer] = lambda: Viewer(held, "mia", 0)
+
+    def press(ref: str, **body):
+        return TestClient(web).post(f"/api/tv/device/app/title/{ref}/again", json=body)
+
+    return press
+
+
+def test_a_viewer_gets_again_from_the_tv_what_is_on_a_disk_that_is_away(tv, home, disks, pressed):
+    _listed_film(home)
+    disks.unplug()
+
+    assert tv("tmdb-movie-501").status_code == 200
+
+    assert home.film_stands() == (False, True)
+    assert _asked_by(home) == {("mia", "movie")} and len(pressed) == 1
+
+
+@pytest.mark.parametrize(
+    ("ref", "body"),
+    [("tmdb-movie-501", {}), ("tmdb-tv-601", {"season": 1, "episodes": [2]})],
+    ids=["a film", "a season"],
+)
+def test_the_tv_gets_nothing_again_of_a_title_whose_disk_is_there(tv, home, pressed, ref, body):
+    home.film.unlink()
+    home.episode(2).unlink()
+
+    answer = tv(ref, **body)
+
+    assert (answer.status_code, answer.json()["error"]) == (409, "refused")
+    assert home.film_stands()[0] and 2 in home.held() and pressed == []

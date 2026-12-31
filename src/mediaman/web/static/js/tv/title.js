@@ -631,8 +631,8 @@
       stand.text = TV.rows.told(stand.text, s.now.outage).replace(/% · Downloading$/, '%');
       if (stand.text === 'On hold') stand.icon = 'i-clock';
     }
-    // A lost file is got again from the web alone.
-    if (stand.mode !== 'none' && !(stand.mode === 'get' && s.now.plex && s.now.plex.request)) return stand;
+    // A lost file is got again from the web alone; one whose disk is away here too.
+    if (stand.mode !== 'none' && !(stand.mode === 'get' && !stand.away && s.now.plex && s.now.plex.request)) return stand;
     // Only Plex not answering can change by asking again.
     if (s.data.in_library && s.data.plex_error === 'unreachable') return { mode: 'retry', text: 'Try again', pct: null };
     return { mode: 'back', text: 'Back', pct: null };
@@ -777,7 +777,11 @@
       if (s.playGo) play(s, s.playGo.key, s.playGo.at);
     } else if (mode === 'get') {
       var can = seasonsAsked(s);
-      if (s.data.kind === 'movie') {
+      // A film's press is its note's; a season's comes with what the button says.
+      var away = s.main.again || s.main.away && s.data.kind === 'movie' && s.now.plex && s.now.plex.request;
+      if (away) {
+        getAway(s, away);
+      } else if (s.data.kind === 'movie') {
         if (s.now.evicted) again(s); else request(s, null);
       } else if (can.length > 1 && can.every(deleted)) request(s, can.map(function (season) { return season.number; }));
       else askMore(s);
@@ -1307,15 +1311,33 @@
     if (!list.length) track.appendChild(node('p', 'tvt-wait', 'No episodes here yet.'));
     for (i = 0; i < list.length; i++) {
       var made = list[i].here ? episode(s, track, list[i].here) : missing(s, track, season, list[i].away);
-      if (list[i].here && list[i].here.key && list[i].here.key === s.next) {
-        at = i;
-        made.mmPic.appendChild(node('span', 'tvt-next', 'Next up'));
-      }
+      if (list[i].here && list[i].here.key && list[i].here.key === s.next) at = i;
     }
+    awayMarks(s, season);
     for (i = 0; was && i < track.children.length; i++) if (track.children[i].mmKey === was) at = i;
     ready(track, at);
     if (list.length) track.mmLast = at;
     if (back) TV.focus.to(list.length ? track.children[at] : tileOf(s, s.season) || s.parts.main);
+  }
+
+  function isAwayEpisode(season, number) {
+    return Boolean(season && season.now && (season.now.away || []).indexOf(number) >= 0);
+  }
+
+  /* The cards of *season* as they stand: one that can't be played just now is dimmed and never
+     next up. */
+  function awayMarks(s, season) {
+    var cards = s.parts.eps.track.children;
+    for (var i = 0; i < cards.length; i++) {
+      var made = cards[i];
+      if (made.mmNumber === undefined) continue;
+      var away = isAwayEpisode(season, made.mmNumber);
+      made.classList[away ? 'add' : 'remove']('is-away');
+      var mark = made.mmPic.querySelector('.tvt-next');
+      var next = !away && made.mmPlays === s.next;
+      if (next && !mark) made.mmPic.appendChild(node('span', 'tvt-next', 'Next up'));
+      else if (!next && mark) made.mmPic.removeChild(mark);
+    }
   }
 
   function episodeName(number) { return number === null || number === undefined ? 'Special' : 'Episode ' + number; }
@@ -1328,9 +1350,12 @@
     var going = ep.state === 'in_progress';
     var name = ep.title || episodeName(ep.number);
     var made = card(track, 'wide', ep.thumb_url, name, name, '', function () {
-      if (ep.key) play(s, String(ep.key), going ? (typeof ep.kept_place === 'number' ? ep.kept_place : null) : 0);
+      if (isAwayEpisode(byNumber(seasonsOf(s), s.season), ep.number)) TV.toast('This can’t be played right now.');
+      else if (ep.key) play(s, String(ep.key), going ? (typeof ep.kept_place === 'number' ? ep.kept_place : null) : 0);
     });
     made.mmKey = 'episode ' + ep.number;
+    made.mmNumber = ep.number;
+    made.mmPlays = ep.key ? String(ep.key) : '';
     TV.rows.standIn(made.mmPic, s.data.title || s.args.title, true);
     numberOn(made.mmPic, ep.number);
     if (ep.watched) made.mmPic.appendChild(node('span', 'tvt-tick'));
@@ -1359,6 +1384,7 @@
   }
 
   function missingSaid(s, season) {
+    awayMarks(s, season);
     var cards = s.parts.eps.track.children;
     for (var i = 0; i < cards.length; i++) {
       if (!cards[i].mmEpisode) continue;
@@ -1564,6 +1590,22 @@
         return { words: got.setup || '', ok: true };
       }
       if (status === 409 && NO_VIEWER[got.error]) return null;
+      var told = got.setup || (typeof got.message === 'string' && got.message.length < 200 ? got.message : '');
+      return { words: status === 0 ? TV.api.SILENT : told || (status === 429 ? 'Too many tries. Wait a moment.' : 'Couldn’t get it. Try again.') };
+    });
+  }
+
+  /* Gets again what can't be played while its disk is away, by the request the title carries. */
+  function getAway(s, again) {
+    if (s.now.setup) { TV.toast(s.now.setup); return; }
+    send(s, again.url.replace('/api/watch/', 'app/'), again.body, function (status, got) {
+      if (status === 409 && NO_VIEWER[got.error]) return null;
+      if (status === 200 && got.ok !== false) {
+        if (!s.gone) readAgain(s);
+        homeDue(s, true);
+        // Said where there was less to get than was asked.
+        return { words: got.setup || (got.back || got.joined ? got.message : ''), ok: true };
+      }
       var told = got.setup || (typeof got.message === 'string' && got.message.length < 200 ? got.message : '');
       return { words: status === 0 ? TV.api.SILENT : told || (status === 429 ? 'Too many tries. Wait a moment.' : 'Couldn’t get it. Try again.') };
     });

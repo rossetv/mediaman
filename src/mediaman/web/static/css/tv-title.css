@@ -196,6 +196,7 @@
 
 .tvt-tick { position: absolute; z-index: 1; right: 12px; top: 12px; width: 40px; height: 40px; border-radius: 50%; background: rgba(0, 0, 0, .7); }
 .tvt-tick:after { content: '\2713'; display: block; line-height: 40px; text-align: center; font-size: 24px; font-weight: 700; color: #30d158; }
+.tvt-card.is-away .tvt-pic { opacity: .4; }
 .tvt-num { position: absolute; z-index: 1; left: 20px; bottom: 14px; font-size: 24px; font-weight: 700; text-shadow: 0 1px 6px rgba(0, 0, 0, .9); }
 .tvt-card.has-bar .tvt-num { bottom: 28px; }
 /* An episode that is not here: where it stands, in its picture's place. */

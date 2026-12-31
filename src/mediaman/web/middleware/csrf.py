@@ -62,7 +62,8 @@ _CSRF_EXEMPT_ROUTES: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(
             r"^/api/tv/device/"
             r"(?:code|code/drop|poll|ask|unpair|check|viewer|play|tracks|step|settings|search-ask"
-            r"|app/ask|app/request|app/redownload|app/stop|app/another-copy/[^/]+)\Z"
+            r"|app/ask|app/request|app/redownload|app/stop|app/another-copy/[^/]+"
+            r"|app/title/[^/]+/again)\Z"
         ),
     ),
     # The Claude connector: its server-to-server calls carry no cookie and no Origin, and

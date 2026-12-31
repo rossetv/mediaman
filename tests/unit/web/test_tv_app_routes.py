@@ -54,6 +54,7 @@ _ROUTES = [
     ("get", "app/title/show-300/season/1", None),
     ("get", "app/person/31", None),
     ("post", "app/request", {"media_type": "movie", "tmdb_id": 5, "title": "Dune"}),
+    ("post", "app/title/tmdb-movie-5/again", {}),
 ]
 
 
@@ -172,7 +173,7 @@ def test_reads_from_one_tv_are_limited(tv, home, monkeypatch):
 
 @pytest.mark.parametrize(
     ("method", "path", "body"),
-    [r for r in _ROUTES if r[1].split("/")[1] not in ("keep", "unkeep", "request")],
+    [r for r in _ROUTES if r[1].split("/")[-1] not in ("keep", "unkeep", "request", "again")],
 )
 def test_every_read_route_is_held_to_the_read_limit(tv, home, monkeypatch, method, path, body):
     monkeypatch.setattr(

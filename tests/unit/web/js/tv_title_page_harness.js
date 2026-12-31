@@ -578,6 +578,52 @@ const SCENARIOS = {
     out.errors = t.errors;
     return out;
   },
+  // A film whose disk is away, got again at the TV.
+  async awayFilm() {
+    const f = fixture('ttl_here');
+    const url = '/api/watch/title/tmdb-movie-501/again';
+    f.now.plex = { note: 'Or you can get it again.', badge: 'Can’t be played right now', request: { url, body: {} } };
+    const t = await titled(f);
+    t.answers['app/title/tmdb-movie-501/again'] = () => {
+      f.now = fixture('ttl_coming').now;
+      return [200, { ok: true, message: 'Asked for it again' }];
+    };
+    const out = { before: t.look(), at: t.at() };
+    await t.press(OK, 1000);
+    out.after = t.look();
+    out.sent = t.sentTo('app/title/tmdb-movie-501/again');
+    out.other = t.sentTo('app/request').length + t.sentTo('play').length;
+    out.errors = t.errors;
+    return out;
+  },
+  // A show whose next episode is on a disk that is away, with one other season to ask for.
+  async awayShow(what) {
+    const f = fixture('ttl_here_show');
+    f.d.play.href = '/watch/play/e2';
+    const again = { url: '/api/watch/title/tmdb-tv-601/again', body: { season: 1, episodes: [2, 3] } };
+    Object.assign(f.now.seasons[0], { away: [2, 3], again });
+    f.now.seasons.push({ ...copy(FIXTURES.titles.ttl_none_show.now.seasons[0]), number: 3 });
+    const t = await titled(f);
+    t.answers['app/title/tmdb-tv-601/again'] = [200, { ok: true }];
+    const out = { button: t.look().button };
+    if (what === 'button') {
+      await t.press(OK, 1000);
+      out.sent = t.sentTo('app/title/tmdb-tv-601/again');
+    } else {
+      await t.press(DOWN, 500);
+      await t.press(DOWN, 500);
+      const cards = t.all('.is-eps .tvt-card');
+      out.away = cards.map((c) => c.classList.contains('is-away'));
+      out.next = t.all('.tvt-next').length;
+      for (let i = 0; i < 4 && t.at()[1] !== 'Episode name 2'; i++) await t.press(t.at()[1] === 'Episode name 1' ? RIGHT : LEFT, 300);
+      await t.press(OK, 100);
+      out.toast = t.toast();
+    }
+    out.asked = t.sentTo('app/request').length;
+    out.played = t.sentTo('play').length;
+    out.errors = t.errors;
+    return out;
+  },
   // A film's place, kept from before it was evicted: `how` 'arrived' is one seen to come back, the
   // library's answer without the place; 'opened' one opened once back, the server saying it;
   // 'finished' one whose place is gone by the answer read after another film ends.
