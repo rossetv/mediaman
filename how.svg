@@ -1,0 +1,249 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="812" viewBox="0 0 830 812" role="img" aria-label="How mediaman shares the disks: a wanted title gets the fastest disk with room, NZBGet downloads it there, older titles move down to slower disks, titles are evicted only when no disk has room, Plex shows them all, and a disk that is unplugged is asked about."><style>:root{--page:#ffffff;--edge:#d1d9e0;--ink:#1f2328;--quiet:#59636e;--line:#6e7781;--shade:#1f23280f;--grey-tint:#f6f8fa;--grey-edge:#d1d9e0;--grey-ink:#59636e;--grey-solid:#6e7781;--blue-tint:#ddf4ff;--blue-edge:#a5d8ff;--blue-ink:#0969da;--blue-solid:#0969da;--orange-tint:#fff1e5;--orange-edge:#ffcfa3;--orange-ink:#bc4c00;--orange-solid:#d4622a;--purple-tint:#fbefff;--purple-edge:#e2c5ff;--purple-ink:#8250df;--purple-solid:#8250df;--green-tint:#e6fbeb;--green-edge:#9fe3b0;--green-ink:#1a7f37;--green-solid:#1f883d;--yellow-tint:#fff8d6;--yellow-edge:#ecd47e;--yellow-ink:#7d4e00;--yellow-solid:#bf8700;--pink-tint:#ffeff7;--pink-edge:#ffadda;--pink-ink:#a8388c;--pink-solid:#bf3989;--teal-tint:#d9f5f1;--teal-edge:#8bd6cc;--teal-ink:#0b6660;--teal-solid:#0d857c;--red-tint:#ffebe9;--red-edge:#ffc1bc;--red-ink:#cf222e;--red-solid:#cf222e}@media (prefers-color-scheme:dark){:root{--page:#0d1117;--edge:#3d444d;--ink:#f0f6fc;--quiet:#9198a1;--line:#7d8590;--shade:#00000000;--grey-tint:#151b23;--grey-edge:#3d444d;--grey-ink:#9198a1;--grey-solid:#656c76;--blue-tint:#121d2f;--blue-edge:#25487a;--blue-ink:#79c0ff;--blue-solid:#1f6feb;--orange-tint:#241810;--orange-edge:#70401d;--orange-ink:#ffa657;--orange-solid:#bd561d;--purple-tint:#1d1530;--purple-edge:#4b3480;--purple-ink:#d2a8ff;--purple-solid:#8957e5;--green-tint:#11231a;--green-edge:#245c35;--green-ink:#56d364;--green-solid:#238636;--yellow-tint:#211b0c;--yellow-edge:#5f4a14;--yellow-ink:#e3b341;--yellow-solid:#9e6a03;--pink-tint:#2a1322;--pink-edge:#6e2d53;--pink-ink:#f778ba;--pink-solid:#bf4b8a;--teal-tint:#0b2321;--teal-edge:#1d5a54;--teal-ink:#5fd6c9;--teal-solid:#127a71;--red-tint:#2a1517;--red-edge:#6e2b2e;--red-ink:#f85149;--red-solid:#da3633}}
+.f-title{font:700 22px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-sub{font:500 14px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-head{font:650 15px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-bold{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-text{font:400 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-small{font:400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-label{font:600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-code{font:600 13px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}.f-file{font:500 12px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}
+.c-ink{fill:var(--ink)}.c-quiet{fill:var(--quiet)}.c-white{fill:#fff}.s-ink{stroke:var(--ink)}.s-quiet{stroke:var(--quiet)}.s-white{stroke:#fff}.page,.card{fill:var(--page);stroke:var(--edge)}.shade{fill:var(--shade)}.on-page{fill:var(--page)}
+.tint-grey{fill:var(--grey-tint);stroke:var(--grey-edge)}.c-grey{fill:var(--grey-ink)}.s-grey{stroke:var(--grey-ink)}.solid-grey{fill:var(--grey-solid)}.l-grey{stroke:var(--grey-solid)}.tint-blue{fill:var(--blue-tint);stroke:var(--blue-edge)}.c-blue{fill:var(--blue-ink)}.s-blue{stroke:var(--blue-ink)}.solid-blue{fill:var(--blue-solid)}.l-blue{stroke:var(--blue-solid)}.tint-orange{fill:var(--orange-tint);stroke:var(--orange-edge)}.c-orange{fill:var(--orange-ink)}.s-orange{stroke:var(--orange-ink)}.solid-orange{fill:var(--orange-solid)}.l-orange{stroke:var(--orange-solid)}.tint-purple{fill:var(--purple-tint);stroke:var(--purple-edge)}.c-purple{fill:var(--purple-ink)}.s-purple{stroke:var(--purple-ink)}.solid-purple{fill:var(--purple-solid)}.l-purple{stroke:var(--purple-solid)}.tint-green{fill:var(--green-tint);stroke:var(--green-edge)}.c-green{fill:var(--green-ink)}.s-green{stroke:var(--green-ink)}.solid-green{fill:var(--green-solid)}.l-green{stroke:var(--green-solid)}.tint-yellow{fill:var(--yellow-tint);stroke:var(--yellow-edge)}.c-yellow{fill:var(--yellow-ink)}.s-yellow{stroke:var(--yellow-ink)}.solid-yellow{fill:var(--yellow-solid)}.l-yellow{stroke:var(--yellow-solid)}.tint-pink{fill:var(--pink-tint);stroke:var(--pink-edge)}.c-pink{fill:var(--pink-ink)}.s-pink{stroke:var(--pink-ink)}.solid-pink{fill:var(--pink-solid)}.l-pink{stroke:var(--pink-solid)}.tint-teal{fill:var(--teal-tint);stroke:var(--teal-edge)}.c-teal{fill:var(--teal-ink)}.s-teal{stroke:var(--teal-ink)}.solid-teal{fill:var(--teal-solid)}.l-teal{stroke:var(--teal-solid)}.tint-red{fill:var(--red-tint);stroke:var(--red-edge)}.c-red{fill:var(--red-ink)}.s-red{stroke:var(--red-ink)}.solid-red{fill:var(--red-solid)}.l-red{stroke:var(--red-solid)}
+.marked{stroke:var(--blue-solid);stroke-width:1.5}.icon{fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.line{fill:none;stroke:var(--line);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.dash{stroke-dasharray:5 4}.hot{fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}.ring{fill:none;stroke-width:2.2}.halo{opacity:.2}.play{opacity:0;animation:9.7s linear infinite}
+@keyframes k0{0%,5.16%{opacity:0}7.22%,8.77%{opacity:1}10.84%,100%{opacity:0}}@keyframes k1{0%,7.74%{opacity:0;stroke-dashoffset:60}7.95%{opacity:1;stroke-dashoffset:60}9.39%,12.49%{opacity:1;stroke-dashoffset:0}15.58%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k2{0%,7.74%{transform:translate(204px,155px);opacity:0}8.05%{transform:translate(204px,155px);opacity:1}9.39%{transform:translate(264px,155px);opacity:1}11.46%,100%{transform:translate(264px,155px);opacity:0}}@keyframes k3{0%,9.39%{opacity:0}11.46%,13%{opacity:1}15.07%,100%{opacity:0}}@keyframes k4{0%,11.97%{opacity:0;stroke-dashoffset:60}12.18%{opacity:1;stroke-dashoffset:60}13.62%,16.72%{opacity:1;stroke-dashoffset:0}19.81%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k5{0%,11.97%{transform:translate(534px,155px);opacity:0}12.28%{transform:translate(534px,155px);opacity:1}13.62%{transform:translate(594px,155px);opacity:1}15.69%,100%{transform:translate(594px,155px);opacity:0}}@keyframes k6{0%,13.62%{opacity:0}15.69%,17.23%{opacity:1}19.3%,100%{opacity:0}}@keyframes k7{0%,16.2%{opacity:0;stroke-dashoffset:86}16.41%{opacity:1;stroke-dashoffset:86}17.85%,20.95%{opacity:1;stroke-dashoffset:0}24.05%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k8{0%,16.2%{transform:translate(640px,214px);opacity:0}16.51%{transform:translate(640px,214px);opacity:1}17.85%{transform:translate(640px,300px);opacity:1}19.92%,100%{transform:translate(640px,300px);opacity:0}}@keyframes k9{0%,17.85%{opacity:0}19.92%,21.47%{opacity:1}23.53%,100%{opacity:0}}@keyframes k10{0%,20.43%{opacity:0;stroke-dashoffset:88}20.64%{opacity:1;stroke-dashoffset:88}22.08%,25.18%{opacity:1;stroke-dashoffset:0}28.28%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k11{0%,20.43%{transform:translate(478px,681px);opacity:0}20.74%{transform:translate(478px,681px);opacity:1}22.08%{transform:translate(390px,681px);opacity:1}24.15%,100%{transform:translate(390px,681px);opacity:0}}@keyframes k12{0%,22.08%{opacity:0}24.15%,25.7%{opacity:1}27.76%,100%{opacity:0}}@keyframes k13{0%,28.79%{opacity:0}30.86%,32.4%{opacity:1}34.47%,100%{opacity:0}}@keyframes k14{0%,31.37%{opacity:0;stroke-dashoffset:48}31.58%{opacity:1;stroke-dashoffset:48}33.02%,36.12%{opacity:1;stroke-dashoffset:0}39.22%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k15{0%,31.37%{transform:translate(640px,366px);opacity:0}31.68%{transform:translate(640px,366px);opacity:1}33.02%{transform:translate(640px,414px);opacity:1}35.09%,100%{transform:translate(640px,414px);opacity:0}}@keyframes k16{0%,33.02%{opacity:0}35.09%,36.64%{opacity:1}38.7%,100%{opacity:0}}@keyframes k17{0%,35.6%{opacity:0;stroke-dashoffset:48}35.81%{opacity:1;stroke-dashoffset:48}37.25%,40.35%{opacity:1;stroke-dashoffset:0}43.45%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k18{0%,35.6%{transform:translate(640px,574px);opacity:0}35.91%{transform:translate(640px,574px);opacity:1}37.25%{transform:translate(640px,622px);opacity:1}39.32%,100%{transform:translate(640px,622px);opacity:0}}@keyframes k19{0%,37.25%{opacity:0}39.32%,40.87%{opacity:1}42.93%,100%{opacity:0}}@keyframes k20{0%,39.83%{opacity:0;stroke-dashoffset:88}40.04%{opacity:1;stroke-dashoffset:88}41.49%,44.58%{opacity:1;stroke-dashoffset:0}47.68%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k21{0%,39.83%{transform:translate(478px,681px);opacity:0}40.14%{transform:translate(478px,681px);opacity:1}41.49%{transform:translate(390px,681px);opacity:1}43.55%,100%{transform:translate(390px,681px);opacity:0}}@keyframes k22{0%,41.49%{opacity:0}43.55%,45.1%{opacity:1}47.16%,100%{opacity:0}}@keyframes k23{0%,44.07%{opacity:0}46.13%,48.19%{opacity:1}50.26%,100%{opacity:0}}@keyframes k24{0%,51.29%{opacity:0}53.35%,54.9%{opacity:1}56.97%,100%{opacity:0}}@keyframes k25{0%,53.87%{opacity:0;stroke-dashoffset:62}54.08%{opacity:1;stroke-dashoffset:62}55.52%,58.62%{opacity:1;stroke-dashoffset:0}61.71%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k26{0%,53.87%{transform:translate(280px,214px);opacity:0}54.18%{transform:translate(280px,214px);opacity:1}55.52%{transform:translate(280px,276px);opacity:1}57.59%,100%{transform:translate(280px,276px);opacity:0}}@keyframes k27{0%,55.52%{opacity:0}57.59%,59.13%{opacity:1}61.2%,100%{opacity:0}}@keyframes k28{0%,58.1%{opacity:0;stroke-dashoffset:88}58.31%{opacity:1;stroke-dashoffset:88}59.75%,62.85%{opacity:1;stroke-dashoffset:0}65.94%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k29{0%,58.1%{transform:translate(390px,335px);opacity:0}58.41%{transform:translate(390px,335px);opacity:1}59.75%{transform:translate(478px,335px);opacity:1}61.82%,100%{transform:translate(478px,335px);opacity:0}}@keyframes k30{0%,59.75%{opacity:0}61.82%,63.36%{opacity:1}65.43%,100%{opacity:0}}@keyframes k31{0%,62.33%{opacity:0;stroke-dashoffset:86}62.54%{opacity:1;stroke-dashoffset:86}63.98%,67.08%{opacity:1;stroke-dashoffset:0}70.18%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k32{0%,62.33%{transform:translate(640px,214px);opacity:0}62.64%{transform:translate(640px,214px);opacity:1}63.98%{transform:translate(640px,300px);opacity:1}66.05%,100%{transform:translate(640px,300px);opacity:0}}@keyframes k33{0%,63.98%{opacity:0}66.05%,67.6%{opacity:1}69.66%,100%{opacity:0}}@keyframes k34{0%,70.69%{opacity:0;stroke-dashoffset:88}70.9%{opacity:1;stroke-dashoffset:88}72.34%,75.44%{opacity:1;stroke-dashoffset:0}78.53%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k35{0%,70.69%{transform:translate(478px,519px);opacity:0}71%{transform:translate(478px,519px);opacity:1}72.34%{transform:translate(390px,519px);opacity:1}74.41%,100%{transform:translate(390px,519px);opacity:0}}@keyframes k36{0%,72.34%{opacity:0}74.41%,76.47%{opacity:1}78.53%,100%{opacity:0}}@keyframes k37{0%,75.44%{opacity:0;stroke-dashoffset:232}75.64%{opacity:1;stroke-dashoffset:232}77.09%,80.19%{opacity:1;stroke-dashoffset:0}83.28%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k38{0%,75.44%{transform:translate(70px,446px);opacity:0}75.75%{transform:translate(70px,446px);opacity:1}77.09%{transform:translate(70px,214px);opacity:1}79.15%,100%{transform:translate(70px,214px);opacity:0}}@keyframes k39{0%,77.09%{opacity:0}79.15%,80.7%{opacity:1}82.77%,100%{opacity:0}}@keyframes k40{0%,79.67%{opacity:0;stroke-dashoffset:60}79.88%{opacity:1;stroke-dashoffset:60}81.32%,84.42%{opacity:1;stroke-dashoffset:0}87.51%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k41{0%,79.67%{transform:translate(204px,155px);opacity:0}79.98%{transform:translate(204px,155px);opacity:1}81.32%{transform:translate(264px,155px);opacity:1}83.38%,100%{transform:translate(264px,155px);opacity:0}}@keyframes k42{0%,81.32%{opacity:0}83.38%,84.93%{opacity:1}87%,100%{opacity:0}}@keyframes k43{0%,83.9%{opacity:0}85.96%,88.03%{opacity:1}90.09%,100%{opacity:0}}@keyframes k44{0%,87%{opacity:0;stroke-dashoffset:88}87.2%{opacity:1;stroke-dashoffset:88}88.65%,91.74%{opacity:1;stroke-dashoffset:0}94.84%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k45{0%,87%{transform:translate(478px,681px);opacity:0}87.31%{transform:translate(478px,681px);opacity:1}88.65%{transform:translate(390px,681px);opacity:1}90.71%,100%{transform:translate(390px,681px);opacity:0}}@keyframes k46{0%,88.65%{opacity:0}90.71%,92.26%{opacity:1}94.32%,100%{opacity:0}}@keyframes k47{0%,5.16%{opacity:0}7.22%,25.7%{opacity:1}27.76%,100%{opacity:0}}@keyframes k48{0%,28.79%{opacity:0}30.86%,48.19%{opacity:1}50.26%,100%{opacity:0}}@keyframes k49{0%,51.29%{opacity:0}53.35%,67.6%{opacity:1}69.66%,100%{opacity:0}}@keyframes k50{0%,70.69%{opacity:0}72.76%,92.26%{opacity:1}94.32%,100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.play{animation:none}}</style>
+<rect x=".5" y=".5" width="829" height="811" rx="14" class="page"/>
+<text x="24" y="40" textLength="330" class="f-title c-ink">How mediaman shares the disks</text>
+<text x="24" y="63" textLength="638.5" class="f-sub c-quiet">New titles land on the fastest disk, older ones move down, and only when all are full does one go.</text>
+<circle cx="29" cy="85.8" r="4" class="solid-grey"/>
+<g class="play" style="animation-name:k47">
+<circle cx="29" cy="85.8" r="7.5" class="ring l-grey"/>
+</g>
+<text x="43" y="90" textLength="228.6" class="f-label c-grey">A new film: straight to the fastest disk.</text>
+<circle cx="302.6" cy="85.8" r="4" class="solid-grey"/>
+<g class="play" style="animation-name:k48">
+<circle cx="302.6" cy="85.8" r="7.5" class="ring l-grey"/>
+</g>
+<text x="316.6" y="90" textLength="297.5" class="f-label c-grey">The fastest disk runs low: an old title moves down.</text>
+<circle cx="29" cy="105.8" r="4" class="solid-grey"/>
+<g class="play" style="animation-name:k49">
+<circle cx="29" cy="105.8" r="7.5" class="ring l-grey"/>
+</g>
+<text x="43" y="110" textLength="307" class="f-label c-grey">No disk has room: one title goes, the new one lands.</text>
+<circle cx="381" cy="105.8" r="4" class="solid-grey"/>
+<g class="play" style="animation-name:k50">
+<circle cx="381" cy="105.8" r="7.5" class="ring l-grey"/>
+</g>
+<text x="395" y="110" textLength="335.5" class="f-label c-grey">A disk is unplugged: get a title again, or wait for the disk.</text>
+<g transform="translate(0 48)">
+<rect x="24" y="97.5" width="180" height="118" rx="10" class="shade"/>
+<rect x="24" y="96" width="180" height="118" rx="10" class="card"/>
+<rect x="36" y="140" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(41.4 145.4) scale(0.8)" class="icon s-white"><circle cx="12" cy="7.8" r="4"/><path d="M4.4 20.4a7.6 7.6 0 0 1 15.2 0"/></g>
+<text x="76" y="126.5" textLength="101.3" class="f-bold c-ink">A title is wanted</text>
+<text x="76" y="143" textLength="89.2" class="f-small c-quiet">Somebody asks</text>
+<text x="76" y="159.5" textLength="101.5" class="f-small c-quiet">for one, or a show</text>
+<text x="76" y="176" textLength="90.5" class="f-small c-quiet">you follow has a</text>
+<text x="76" y="192.5" textLength="74.8" class="f-small c-quiet">new episode.</text>
+<rect x="264" y="97.5" width="270" height="118" rx="10" class="shade"/>
+<rect x="264" y="96" width="270" height="118" rx="10" class="tint-blue marked"/>
+<rect x="276" y="140" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(281.4 145.4) scale(0.8)" class="icon s-white"><path d="M4.6 18a8.8 8.8 0 1 1 14.8 0M12 14l4-5"/><circle cx="12" cy="14" r="1.4"/></g>
+<text x="316" y="118.3" textLength="156.1" class="f-bold c-ink">mediaman picks the disk</text>
+<text x="316" y="134.8" textLength="160.5" class="f-small c-quiet">The fastest with room, by its</text>
+<text x="316" y="151.3" textLength="179.6" class="f-small c-quiet">own speed test, repeated about</text>
+<text x="316" y="167.8" textLength="178.7" class="f-small c-quiet">weekly. The room is reserved at</text>
+<text x="316" y="184.3" textLength="153.6" class="f-small c-quiet">once, so no two downloads</text>
+<text x="316" y="200.8" textLength="145.6" class="f-small c-quiet">count on the same space.</text>
+<rect x="594" y="97.5" width="212" height="118" rx="10" class="shade"/>
+<rect x="594" y="96" width="212" height="118" rx="10" class="card marked"/>
+<rect x="606" y="140" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(611.4 145.4) scale(0.8)" class="icon s-white"><path d="M20.6 3.4L3.4 10.2l6.8 3.6 3.6 6.8zM10.2 13.8l4.4-4.4"/></g>
+<text x="646" y="126.5" textLength="121.5" class="f-bold c-ink">NZBGet downloads</text>
+<text x="646" y="143" textLength="107.8" class="f-small c-quiet">Straight to the disk</text>
+<text x="646" y="159.5" textLength="126.2" class="f-small c-quiet">that was picked: it has</text>
+<text x="646" y="176" textLength="78.7" class="f-small c-quiet">categories for</text>
+<text x="646" y="192.5" textLength="57.3" class="f-small c-quiet">each disk.</text>
+<rect x="478" y="276" width="328" height="464" rx="14" class="tint-grey"/>
+<rect x="490" y="301.5" width="304" height="66" rx="10" class="shade"/>
+<rect x="490" y="300" width="304" height="66" rx="10" class="card marked"/>
+<rect x="502" y="318" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(507.4 323.4) scale(0.8)" class="icon s-white"><ellipse cx="12" cy="6.4" rx="7.6" ry="2.9"/><path d="M4.4 6.4v11.2c0 1.6 3.4 2.9 7.6 2.9s7.6-1.3 7.6-2.9V6.4M4.4 12c0 1.6 3.4 2.9 7.6 2.9s7.6-1.3 7.6-2.9"/></g>
+<text x="542" y="329.3" textLength="76.1" class="f-bold c-ink">Fastest disk</text>
+<text x="542" y="345.8" textLength="143.3" class="f-small c-quiet">New films, TV and anime.</text>
+<rect x="490" y="415.5" width="304" height="160" rx="10" class="shade"/>
+<rect x="490" y="414" width="304" height="160" rx="10" class="tint-blue marked"/>
+<rect x="502" y="479" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(507.4 484.4) scale(0.8)" class="icon s-white"><path d="M3.6 8h16.8M3.6 16h16.8M7 5.4v5.2M15.4 13.4v5.2"/></g>
+<text x="542" y="449" textLength="206.1" class="f-bold c-ink">mediaman moves old titles down</text>
+<text x="542" y="465.5" textLength="197.9" class="f-small c-quiet">When the fastest disk runs low, the</text>
+<text x="542" y="482" textLength="199.6" class="f-small c-quiet">longest untouched title is copied to</text>
+<text x="542" y="498.5" textLength="196.3" class="f-small c-quiet">the next slower disk, one at a time.</text>
+<text x="542" y="515" textLength="207.9" class="f-small c-quiet">The original goes only once the copy</text>
+<text x="542" y="531.5" textLength="200.5" class="f-small c-quiet">has been compared, Plex has it and</text>
+<text x="542" y="548" textLength="113.1" class="f-small c-quiet">nobody is watching.</text>
+<rect x="490" y="623.5" width="304" height="100" rx="10" class="shade"/>
+<rect x="490" y="622" width="304" height="100" rx="10" class="card marked"/>
+<rect x="502" y="657" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(507.4 662.4) scale(0.8)" class="icon s-white"><ellipse cx="12" cy="6.4" rx="7.6" ry="2.9"/><path d="M4.4 6.4v11.2c0 1.6 3.4 2.9 7.6 2.9s7.6-1.3 7.6-2.9V6.4M4.4 12c0 1.6 3.4 2.9 7.6 2.9s7.6-1.3 7.6-2.9"/></g>
+<text x="542" y="651.8" textLength="79.5" class="f-bold c-ink">Slower disks</text>
+<text x="542" y="668.3" textLength="209" class="f-small c-quiet">Older films, TV and anime. New titles</text>
+<text x="542" y="684.8" textLength="180.3" class="f-small c-quiet">come here when the fastest has</text>
+<text x="542" y="701.3" textLength="50" class="f-small c-quiet">no room.</text>
+<rect x="150" y="277.5" width="240" height="118" rx="10" class="shade"/>
+<rect x="150" y="276" width="240" height="118" rx="10" class="card marked"/>
+<rect x="162" y="320" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(167.4 325.4) scale(0.8)" class="icon s-white"><path d="M6.8 6.8l10.4 10.4M17.2 6.8L6.8 17.2"/></g>
+<text x="202" y="298.3" textLength="106.9" class="f-bold c-ink">mediaman evicts</text>
+<text x="202" y="314.8" textLength="126.7" class="f-small c-quiet">Only when no disk has</text>
+<text x="202" y="331.3" textLength="102.7" class="f-small c-quiet">room. The longest</text>
+<text x="202" y="347.8" textLength="136.7" class="f-small c-quiet">untouched titles go, just</text>
+<text x="202" y="364.3" textLength="129.9" class="f-small c-quiet">enough, from one disk.</text>
+<text x="202" y="380.8" textLength="86.7" class="f-small c-quiet">Kept titles stay.</text>
+<rect x="24" y="447.5" width="366" height="146" rx="10" class="shade"/>
+<rect x="24" y="446" width="366" height="146" rx="10" class="tint-blue marked"/>
+<rect x="36" y="504" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(41.4 509.4) scale(0.8)" class="icon s-white"><path d="M2.8 12c4.6-7.2 13.8-7.2 18.4 0-4.6 7.2-13.8 7.2-18.4 0z"/><circle cx="12" cy="12" r="2.7"/></g>
+<text x="76" y="482.3" textLength="182.5" class="f-bold c-ink">mediaman watches the disks</text>
+<text x="76" y="498.8" textLength="266.2" class="f-small c-quiet">When one has been away for an hour, an admin</text>
+<text x="76" y="515.3" textLength="240.3" class="f-small c-quiet">is asked. After a week without an answer it</text>
+<text x="76" y="531.8" textLength="242.7" class="f-small c-quiet">counts as gone: kept titles are downloaded</text>
+<text x="76" y="548.3" textLength="271.7" class="f-small c-quiet">again, the rest when somebody asks. If it comes</text>
+<text x="76" y="564.8" textLength="117" class="f-small c-quiet">back, so do its titles.</text>
+<rect x="24" y="641.5" width="366" height="82" rx="10" class="shade"/>
+<rect x="24" y="640" width="366" height="82" rx="10" class="card marked"/>
+<rect x="36" y="666" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(41.4 671.4) scale(0.8)" class="icon s-white"><rect x="3.6" y="3.6" width="7" height="7" rx="1.6"/><rect x="13.4" y="3.6" width="7" height="7" rx="1.6"/><rect x="3.6" y="13.4" width="7" height="7" rx="1.6"/><rect x="13.4" y="13.4" width="7" height="7" rx="1.6"/></g>
+<text x="76" y="669" textLength="26.6" class="f-bold c-ink">Plex</text>
+<text x="76" y="685.5" textLength="259.3" class="f-small c-quiet">Each library has a folder on every disk, so one</text>
+<text x="76" y="702" textLength="124.3" class="f-small c-quiet">library spans them all.</text>
+<path d="M204 155L264 155" class="line"/>
+<path d="M259.2 151.4L264 155L259.2 158.6" class="line"/>
+<text x="234" y="146" text-anchor="middle" textLength="31.6" class="f-small c-quiet">a title</text>
+<path d="M534 155L594 155" class="line"/>
+<path d="M589.2 151.4L594 155L589.2 158.6" class="line"/>
+<text x="564" y="146" text-anchor="middle" textLength="44.8" class="f-small c-quiet">the disk</text>
+<path d="M640 214L640 300" class="line"/>
+<path d="M636.4 295.2L640 300L643.6 295.2" class="line"/>
+<text x="652" y="244" textLength="69.8" class="f-small c-quiet">the new title</text>
+<path d="M640 366L640 414" class="line"/>
+<path d="M636.4 409.2L640 414L643.6 409.2" class="line"/>
+<text x="652" y="392" textLength="59.4" class="f-small c-quiet">an old title</text>
+<path d="M640 574L640 622" class="line"/>
+<path d="M636.4 617.2L640 622L643.6 617.2" class="line"/>
+<text x="652" y="600" textLength="44.3" class="f-small c-quiet">its copy</text>
+<path d="M280 214L280 276" class="line"/>
+<path d="M276.4 271.2L280 276L283.6 271.2" class="line"/>
+<text x="292" y="242" textLength="96.3" class="f-small c-quiet">no disk has room</text>
+<path d="M390 335L478 335" class="line"/>
+<path d="M473.2 331.4L478 335L473.2 338.6" class="line"/>
+<text x="434" y="326" text-anchor="middle" textLength="58.8" class="f-small c-quiet">room for it</text>
+<path d="M478 519L390 519" class="line"/>
+<path d="M394.8 515.4L390 519L394.8 522.6" class="line"/>
+<text x="434" y="510" text-anchor="middle" textLength="65.3" class="f-small c-quiet">one is away</text>
+<path d="M70 446L70 214" class="line"/>
+<path d="M66.4 218.8L70 214L73.6 218.8" class="line"/>
+<text x="82" y="306" textLength="31.6" class="f-small c-quiet">a title</text>
+<text x="82" y="322.5" textLength="33.3" class="f-small c-quiet">to get</text>
+<text x="82" y="339" textLength="30.5" class="f-small c-quiet">again</text>
+<path d="M478 681L390 681" class="line"/>
+<path d="M394.8 677.4L390 681L394.8 684.6" class="line"/>
+<text x="434" y="672" text-anchor="middle" textLength="43.9" class="f-small c-quiet">all titles</text>
+<g class="play" style="animation-name:k0">
+<rect x="23" y="95" width="182" height="120" rx="11" class="ring l-grey"/>
+</g>
+<path d="M204 155L264 155" stroke-dasharray="60" class="play hot l-grey" style="animation-name:k1"/>
+<g class="play" style="animation-name:k2"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k3">
+<rect x="263" y="95" width="272" height="120" rx="11" class="ring l-blue"/>
+</g>
+<path d="M534 155L594 155" stroke-dasharray="60" class="play hot l-blue" style="animation-name:k4"/>
+<g class="play" style="animation-name:k5"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k6">
+<rect x="593" y="95" width="214" height="120" rx="11" class="ring l-blue"/>
+</g>
+<path d="M640 214L640 300" stroke-dasharray="86" class="play hot l-blue" style="animation-name:k7"/>
+<g class="play" style="animation-name:k8"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k9">
+<rect x="489" y="299" width="306" height="68" rx="11" class="ring l-blue"/>
+</g>
+<path d="M478 681L390 681" stroke-dasharray="88" class="play hot l-blue" style="animation-name:k10"/>
+<g class="play" style="animation-name:k11"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k12">
+<rect x="23" y="639" width="368" height="84" rx="11" class="ring l-blue"/>
+</g>
+<g class="play" style="animation-name:k13">
+<rect x="489" y="299" width="306" height="68" rx="11" class="ring l-blue"/>
+</g>
+<path d="M640 366L640 414" stroke-dasharray="48" class="play hot l-blue" style="animation-name:k14"/>
+<g class="play" style="animation-name:k15"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k16">
+<rect x="489" y="413" width="306" height="162" rx="11" class="ring l-blue"/>
+</g>
+<path d="M640 574L640 622" stroke-dasharray="48" class="play hot l-blue" style="animation-name:k17"/>
+<g class="play" style="animation-name:k18"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k19">
+<rect x="489" y="621" width="306" height="102" rx="11" class="ring l-blue"/>
+</g>
+<path d="M478 681L390 681" stroke-dasharray="88" class="play hot l-blue" style="animation-name:k20"/>
+<g class="play" style="animation-name:k21"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k22">
+<rect x="23" y="639" width="368" height="84" rx="11" class="ring l-blue"/>
+</g>
+<g class="play" style="animation-name:k23">
+<rect x="489" y="413" width="306" height="162" rx="11" class="ring l-blue"/>
+</g>
+<g class="play" style="animation-name:k24">
+<rect x="263" y="95" width="272" height="120" rx="11" class="ring l-blue"/>
+</g>
+<path d="M280 214L280 276" stroke-dasharray="62" class="play hot l-blue" style="animation-name:k25"/>
+<g class="play" style="animation-name:k26"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k27">
+<rect x="149" y="275" width="242" height="120" rx="11" class="ring l-blue"/>
+</g>
+<path d="M390 335L478 335" stroke-dasharray="88" class="play hot l-blue" style="animation-name:k28"/>
+<g class="play" style="animation-name:k29"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k30">
+<rect x="593" y="95" width="214" height="120" rx="11" class="ring l-blue"/>
+</g>
+<path d="M640 214L640 300" stroke-dasharray="86" class="play hot l-blue" style="animation-name:k31"/>
+<g class="play" style="animation-name:k32"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k33">
+<rect x="477" y="275" width="330" height="466" rx="15" class="ring l-blue"/>
+</g>
+<path d="M478 519L390 519" stroke-dasharray="88" class="play hot l-blue" style="animation-name:k34"/>
+<g class="play" style="animation-name:k35"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k36">
+<rect x="23" y="445" width="368" height="148" rx="11" class="ring l-blue"/>
+</g>
+<path d="M70 446L70 214" stroke-dasharray="232" class="play hot l-blue" style="animation-name:k37"/>
+<g class="play" style="animation-name:k38"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k39">
+<rect x="23" y="95" width="182" height="120" rx="11" class="ring l-grey"/>
+</g>
+<path d="M204 155L264 155" stroke-dasharray="60" class="play hot l-grey" style="animation-name:k40"/>
+<g class="play" style="animation-name:k41"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k42">
+<rect x="263" y="95" width="272" height="120" rx="11" class="ring l-blue"/>
+</g>
+<g class="play" style="animation-name:k43">
+<rect x="477" y="275" width="330" height="466" rx="15" class="ring l-blue"/>
+</g>
+<path d="M478 681L390 681" stroke-dasharray="88" class="play hot l-blue" style="animation-name:k44"/>
+<g class="play" style="animation-name:k45"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k46">
+<rect x="23" y="639" width="368" height="84" rx="11" class="ring l-blue"/>
+</g>
+<rect x="472.9" y="85" width="47.1" height="22" rx="11" class="on-page"/>
+<text x="482.9" y="100.2" textLength="24.2" class="f-label c-blue">new</text>
+<rect x="714.9" y="85" width="77.1" height="22" rx="11" class="on-page"/>
+<text x="724.9" y="100.2" textLength="51" class="f-label c-blue">changed</text>
+<rect x="494" y="265" width="83.2" height="22" rx="11" class="on-page"/>
+<text x="504" y="280.2" textLength="56.4" class="f-label c-grey">The disks</text>
+<rect x="702.9" y="289" width="77.1" height="22" rx="11" class="on-page"/>
+<text x="712.9" y="304.2" textLength="51" class="f-label c-blue">changed</text>
+<rect x="732.9" y="403" width="47.1" height="22" rx="11" class="on-page"/>
+<text x="742.9" y="418.2" textLength="24.2" class="f-label c-blue">new</text>
+<rect x="702.9" y="611" width="77.1" height="22" rx="11" class="on-page"/>
+<text x="712.9" y="626.2" textLength="51" class="f-label c-blue">changed</text>
+<rect x="298.9" y="265" width="77.1" height="22" rx="11" class="on-page"/>
+<text x="308.9" y="280.2" textLength="51" class="f-label c-blue">changed</text>
+<rect x="328.9" y="435" width="47.1" height="22" rx="11" class="on-page"/>
+<text x="338.9" y="450.2" textLength="24.2" class="f-label c-blue">new</text>
+<rect x="298.9" y="629" width="77.1" height="22" rx="11" class="on-page"/>
+<text x="308.9" y="644.2" textLength="51" class="f-label c-blue">changed</text>
+</g>
+</svg>
