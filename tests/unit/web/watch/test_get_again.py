@@ -34,6 +34,7 @@ from mediaman.domain.library.metadata.plex_watch import (
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.media_actions import lost as asks
 from mediaman.domain.media_actions import requests as media_requests
+from mediaman.domain.media_actions import withdraw
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
@@ -1290,19 +1291,43 @@ def test_the_tv_gets_nothing_again_of_a_title_whose_disk_is_there(tv, home, pres
     assert home.film_stands()[0] and 2 in home.held() and pressed == []
 
 
+def _take_back(home, name: str, user: str) -> None:
+    built = titles.built(home.conn, "k" * 64)
+    [key] = [r.item["key"] for r in built.rows if r.item["title"] == name]
+    withdraw.withdraw(home.conn, "k" * 64, user, key)
+
+
 @pytest.mark.parametrize("how", ["away", "lost"])
-def test_the_first_press_on_a_missing_season_is_who_started_it(client, home, disks, how):
+@pytest.mark.parametrize("followed", [True, False], ids=["followed", "not followed"])
+def test_taking_back_a_get_again_leaves_the_season_followed_as_it_was(
+    client, home, disks, how, followed
+):
+    if not followed:
+        home.conn.execute("UPDATE engine_seasons SET monitored = 0")
+        home.conn.commit()
     if how == "away":
         disks.unplug()
     else:
         home.episode(2).unlink()
-    body = {"season": 1, "episodes": [2]}
+    assert _again(client, SHOW, "mia", season=1, episodes=[2]).status_code == 200
 
-    for name in ("mia", "alex"):
-        assert _again(client, SHOW, name, **body).status_code == 200
+    _take_back(home, "Harbour Lights", "mia")
 
-    started = home.conn.execute(
-        "SELECT u.username, r.started, r.started_seasons FROM user_download_requests r"
-        " JOIN admin_users u ON u.id = r.user_id"
-    )
-    assert {tuple(r) for r in started} == {("mia", 1, "[1]"), ("alex", 0, None)}
+    [state] = current.engine().states([TitleKey("tv", 601)]).values()
+    assert [s.wanted for s in state.seasons if s.number == 1] == [followed]
+
+
+@pytest.mark.parametrize("followed", [True, False], ids=["followed", "not followed"])
+def test_taking_back_a_get_again_leaves_the_film_wanted_as_it_was(client, home, disks, followed):
+    _listed_film(home)
+    if not followed:
+        home.conn.execute("UPDATE engine_movies SET monitored = 0")
+        home.conn.commit()
+    disks.unplug()
+    answer = _again(client).json()
+    assert answer["ok"] is True and "joined" not in answer
+    assert home.film_stands() == (False, True)
+
+    _take_back(home, "Quarry", "mia")
+
+    assert home.film_stands() == (False, followed)
