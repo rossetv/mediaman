@@ -45,7 +45,7 @@ logger = logging.getLogger(__name__)
 _GB = 1024**3
 # A mount that hangs without an error must not stop the minute's job. A large library on a share
 # takes longer to walk than anybody waits: what was found counts for some minutes.
-_walks: DiskReads[tuple[set[str], list[str]]] = DiskReads(16, late_ttl=300.0)
+_walks: DiskReads[tuple[set[str], dict[str, list[str]], list[str]]] = DiskReads(16, late_ttl=300.0)
 _sizes: DiskReads[dict[str, int]] = DiskReads(16, keeps=False)
 # So long an emptying leaves the room to the downloads that wait for it.
 _AFTER_DOWNLOADS = timedelta(days=1)
@@ -148,7 +148,8 @@ class Would(NamedTuple):
 class Stays(NamedTuple):
     """What stays on the disk for one reason."""
 
-    #: Titles, or paths from above the library folder: ``unknown``, ``old_copy``, ``folder``.
+    #: Titles, or paths from above the library folder: ``unknown``, ``old_copy``, ``folder``, and
+    #: a side file that carries no title's name.
     code: str
     names: list[str]
     #: The reason, to follow the names.
@@ -182,6 +183,10 @@ class _Found(NamedTuple):
     unknown: list[str]
     old: list[str]
     closed: list[str]
+    #: The files that are no video and go with no title, as the walk saw them.
+    loose: list[str]
+    #: The videos the walk saw.
+    seen: set[str]
 
 
 class _Account(NamedTuple):
@@ -214,11 +219,13 @@ _ON_DISK = (
 )
 
 
-def _videos(disk: places.Disk) -> tuple[set[str], list[str]] | None:
-    """The videos on the disk and what cannot be opened; None where it does not answer."""
+def _walked(disk: places.Disk) -> tuple[set[str], dict[str, list[str]], list[str]] | None:
+    """The videos on the disk, the names of the other files by folder, and what cannot be opened;
+    None where it does not answer."""
 
-    def walk(_: str) -> tuple[set[str], list[str]]:
+    def walk(_: str) -> tuple[set[str], dict[str, list[str]], list[str]]:
         seen: set[str] = set()
+        others: dict[str, list[str]] = {}
         closed: list[str] = []
 
         def note(error: OSError) -> None:
@@ -226,8 +233,13 @@ def _videos(disk: places.Disk) -> tuple[set[str], list[str]] | None:
                 closed.append(error.filename)
 
         for root in disk.roots:
-            seen.update(moves.videos_in(root.path, note))
-        return seen, closed
+            for folder, names in moves.files_in(root.path, note):
+                for name in names:
+                    if moves.is_video(name):
+                        seen.add(os.path.join(folder, name))
+                    else:
+                        others.setdefault(folder, []).append(name)
+        return seen, others, closed
 
     return _walks.read(disk.path, walk)
 
@@ -235,10 +247,10 @@ def _videos(disk: places.Disk) -> tuple[set[str], list[str]] | None:
 def _found(conn: sqlite3.Connection, disk: places.Disk) -> _Found | None:
     """What is on the disk, which is there; None where it does not answer. A title is on it
     only by a file that is."""
-    walked = _videos(disk)
+    walked = _walked(disk)
     if walked is None:
         return None
-    seen, closed = walked
+    seen, beside, closed = walked
     recorded = conn.execute(_ON_DISK, {"disk": disk.id}).fetchall()
     # What the walk and the records do not both have may have come or gone since the walk.
     sizes = _sizes_of(disk, seen ^ {row["path"] for row in recorded})
@@ -249,7 +261,8 @@ def _found(conn: sqlite3.Connection, disk: places.Disk) -> _Found | None:
         if row["path"] in seen or row["path"] in sizes:
             rows.setdefault((row["kind"], row["id"], row["season"]), []).append(row)
     paths = {row["path"] for files in rows.values() for row in files}
-    extras, old, unknown = _others(conn, sizes.keys() - paths, rows)
+    whose = _Whose(conn, rows)
+    extras, old, unknown = whose.videos(sizes.keys() - paths)
     items: dict[tuple[bool, int, int | None], list[str]] = {}
     for item in conn.execute(
         "SELECT id, media_type, tmdb_id, season_number FROM media_items WHERE tmdb_id IS NOT NULL"
@@ -274,35 +287,79 @@ def _found(conn: sqlite3.Connection, disk: places.Disk) -> _Found | None:
         )
     # A title's own folder that cannot be opened is told by the title.
     closed = [c for c in closed if not any(path.startswith(c + os.sep) for path in paths)]
-    return _Found(titles, sorted(unknown), sorted(old), sorted(closed))
+    return _Found(
+        titles,
+        sorted(unknown),
+        sorted(old),
+        sorted(closed),
+        whose.loose(beside, seen),
+        seen,
+    )
 
 
-def _others(
-    conn: sqlite3.Connection, strays: set[str], rows: dict[moves.Title, list[sqlite3.Row]]
-) -> tuple[dict[moves.Title, list[str]], list[str], list[str]]:
-    """The videos that are no title's present file: the extras that go with each title, the
-    copies a title has no more, and those mediaman does not know."""
-    extras: dict[moves.Title, list[str]] = {}
-    old: list[str] = []
-    unknown: list[str] = []
-    if not strays:
+class _Whose:
+    """What goes with the titles on the disk, by the rules a move takes it by."""
+
+    def __init__(
+        self, conn: sqlite3.Connection, rows: dict[moves.Title, list[sqlite3.Row]]
+    ) -> None:
+        self._owners = moves.Owners(conn)
+        files = {
+            (title, row["root"], row["folder"], os.path.dirname(row["path"])): row["path"]
+            for title, found in rows.items()
+            for row in found
+        }
+        owned = {
+            folder: title
+            for (title, root, within, _), path in files.items()
+            for folder in moves.own_folders(title[0], root, within, path)
+        }
+        self._alone = {f: title for f, title in owned.items() if self._owners.alone(title, f)}
+        # What lies in a show's folder is told by its seasons while any is there.
+        self._shows = {
+            folder
+            for folder, (kind, show, _) in owned.items()
+            if kind == "tv" and self._owners.alone((kind, show, None), folder)
+        }
+
+    def videos(
+        self, strays: Collection[str]
+    ) -> tuple[dict[moves.Title, list[str]], list[str], list[str]]:
+        """Of videos that are no title's present file: the extras that go with each title, the
+        copies a title has no more, and those mediaman does not know."""
+        extras: dict[moves.Title, list[str]] = {}
+        old: list[str] = []
+        unknown: list[str] = []
+        for path in strays:
+            if path in self._owners.paths:
+                old.append(path)
+            elif title := next(
+                (self._alone[f] for f in moves.above(path) if f in self._alone), None
+            ):
+                extras.setdefault(title, []).append(path)
+            else:
+                unknown.append(path)
         return extras, old, unknown
-    owners = moves.Owners(conn)
-    owned = {
-        folder: title
-        for title, files in rows.items()
-        for row in files
-        if (folder := moves.own_folder(title[0], row["root"], row["folder"], row["path"]))
-    }
-    alone = {folder: title for folder, title in owned.items() if owners.alone(title, folder)}
-    for path in strays:
-        if path in owners.paths:
-            old.append(path)
-        elif title := next((alone[f] for f in moves.above(path) if f in alone), None):
-            extras.setdefault(title, []).append(path)
-        else:
-            unknown.append(path)
-    return extras, old, unknown
+
+    def loose(self, beside: dict[str, list[str]], videos: Collection[str]) -> list[str]:
+        """The files *beside* the *videos*, by folder, that go with none of them."""
+        settled = self._alone.keys() | self._shows
+        left = {
+            folder: names
+            for folder, names in beside.items()
+            if folder not in settled and settled.isdisjoint(moves.above(folder))
+        }
+        if not left:
+            return []
+        there: dict[str, list[str]] = {}
+        for path in videos:
+            folder, name = os.path.split(path)
+            there.setdefault(folder, []).append(name)
+        return [
+            os.path.join(folder, name)
+            for folder, names in left.items()
+            for name in set(names) - moves.owners_of([*names, *there.get(folder, ())]).keys()
+        ]
 
 
 def _sizes_of(disk: places.Disk, paths: Collection[str]) -> dict[str, int] | None:
@@ -328,18 +385,51 @@ def _name(conn: sqlite3.Connection, title: moves.Title) -> str:
     return _named(row["title"] if row else "", title[2])
 
 
-def _episodes(conn: sqlite3.Connection, one: _Title) -> list[str]:
-    """What cannot be read of a title: of a season, those of its episodes that are still there."""
-    kind, title_id, season = one.title
+def _left_of(
+    conn: sqlite3.Connection, disk: places.Disk, title: moves.Title, paths: Collection[str]
+) -> list[str]:
+    """How the files at *paths*, left of a title, are named: by the film or the episode they are,
+    or carry the name of, wherever that is now; any other by its path."""
+    kind, title_id, season = title
     if kind == "movie":
-        return [one.name]
-    rows = conn.execute(
-        "SELECT e.episode_number, p.path FROM engine_episodes e JOIN engine_file_places p"
-        " ON p.kind = 'episode' AND p.file_id = e.file_id"
-        " WHERE e.series_id = ? AND e.season_number = ? ORDER BY e.episode_number",
-        (title_id, season),
-    )
-    return [f"{one.name}, Episode {row[0]}" for row in rows if row[1] in one.paths]
+        rows = conn.execute(
+            "SELECT p.path, NULL, NULL FROM engine_movies m JOIN engine_file_places p"
+            " ON p.kind = 'movie' AND p.file_id = m.file_id WHERE m.id = ?",
+            (title_id,),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT p.path, e.season_number, e.episode_number FROM engine_episodes e"
+            " JOIN engine_file_places p ON p.kind = 'episode' AND p.file_id = e.file_id"
+            " WHERE e.series_id = ? AND (? IS NULL OR e.season_number = ?)",
+            (title_id, season, season),
+        ).fetchall()
+    named = {number: _name(conn, (kind, title_id, number)) for number in {row[1] for row in rows}}
+    of: dict[str, list[str]] = {}
+    for path, number, episode in rows:
+        of.setdefault(os.path.basename(path), []).append(
+            named[number] if episode is None else f"{named[number]}, Episode {episode}"
+        )
+    videos = moves.owners_of([*{*of, *map(os.path.basename, paths)}])
+    found: dict[str, None] = {}
+    for path in paths:
+        name = os.path.basename(path)
+        for said in of.get(videos.get(name, name)) or [_from_library(disk, path)]:
+            found[said] = None
+    return list(found)
+
+
+def _by_folder(disk: places.Disk, paths: Collection[str], videos: Collection[str]) -> list[str]:
+    """The files at *paths*, those of a folder without any of the *videos* by the outermost such
+    folder."""
+    told: dict[str, None] = {}
+    stops = {folder for path in (videos if paths else ()) for folder in moves.above(path)}
+    stops |= {os.path.normpath(root.path) for root in disk.roots}
+    for path in paths:
+        while (folder := os.path.dirname(path)) not in stops:
+            path = folder
+        told[path] = None
+    return sorted(told)
 
 
 def _failed(conn: sqlite3.Connection, disk_id: int, since: str | None) -> dict[moves.Title, str]:
@@ -406,14 +496,15 @@ def _account(conn: sqlite3.Connection, disk: places.Disk) -> _Account | None:
     takes, spare = _rooms(conn, disk.id, titles, after=after)
     still: list[_Title] = []
     held: set[moves.Title] = set()
+    all_left: set[moves.Title] = set()
     why: dict[str, list[str]] = {}
     for one in titles:
         if one.title in moving or (*one.title[:2], None) in moving:
             held.add(one.title)
         elif one.title in failed:
             why.setdefault(failed[one.title], []).append(one.name)
-        elif one.paths <= unread.get(one.title, set()):
-            why.setdefault("unread", []).extend(_episodes(conn, one))
+        elif one.paths <= unread.get(one.title, {}).keys():
+            all_left.add(one.title)
         elif one.title in twice:
             why.setdefault("two_copies", []).append(one.name)
         else:
@@ -445,20 +536,29 @@ def _account(conn: sqlite3.Connection, disk: places.Disk) -> _Account | None:
             code = "no_room" if takes[one.title] else "no_place"
             why.setdefault(code, []).append(one.name)
 
-    # Only what lies beside a title may be left: its subtitle, or an extra.
-    known = {one.title for one in found.titles}
+    # Of a title that has moved, side files may be left.
+    known = {one.title for one in found.titles} - all_left
+    of_titles = {path: code for paths in unread.values() for path, code in paths.items()}
+    there = _sizes_of(disk, of_titles)
     for title, paths in unread.items():
-        if title not in known and title not in moving and _sizes_of(disk, paths) != {}:
-            why.setdefault("unread", []).append(_name(conn, title))
+        if title in known or title in moving:
+            continue
+        for code in set(paths.values()):
+            stay = [p for p, of in paths.items() if of == code and (there is None or p in there)]
+            if stay:
+                why.setdefault(code, []).extend(_left_of(conn, disk, title, stay))
     if waiting := _held_downloads(conn, disk.id):
         why["download"] = waiting
     going = bool(pending or waits or held) or _busy(conn, disk.id)
     if not going:
         # Until then some of these may only be on their way out.
-        of_titles = set().union(*unread.values())
+        loose = _sizes_of(disk, [path for path in found.loose if path not in of_titles])
+        if loose is None:
+            return None
+        unknown = [path for path in found.unknown if path not in of_titles]
         for code, others in (
             ("old_copy", found.old),
-            ("unknown", [path for path in found.unknown if path not in of_titles]),
+            ("unknown", [*unknown, *_by_folder(disk, loose, found.seen)]),
             ("folder", found.closed),
         ):
             if others:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import json
 import re
+import shutil
 import threading
 import time
 from dataclasses import replace
@@ -29,7 +30,7 @@ from mediaman.platform.storage import disk_reads
 from mediaman.shared.time import now_utc
 from tests.helpers.factories import insert_media_item, insert_settings
 from tests.helpers.fake_plex import SERVER, TOKEN
-from tests.unit.domain.disks.test_moves import FILM, SHOW, Rig
+from tests.unit.domain.disks.test_moves import FILM, SHOW, Rig, _part_of_a_season
 
 GB = 1 << 30
 KEY = "k" * 64
@@ -342,6 +343,81 @@ def test_a_video_left_in_a_library_folder_keeps_the_disk_from_being_empty(emptie
     assert emptied.row()["state"] == "empty"
 
 
+def test_a_disk_is_not_empty_while_something_that_is_not_the_systems_lies_on_it(emptied):
+    films = emptied.rig.path("media", "films")
+    for name in (".DS_Store", "Thumbs.db", ".nfs0000a1", ".mediaman-write-probe-1"):
+        (films / name).write_bytes(b"x")
+    long_gone = films / "Long Winter"
+    (long_gone / "Subs").mkdir(parents=True)
+    for name in ("poster.jpg", "movie.nfo", "Subs/English.srt"):
+        (long_gone / name).write_bytes(b"x")
+    emptied.stop()
+
+    emptied.minutes(2)
+    # Once, and not by each of its files.
+    assert emptied.left() == {"unknown": ["films/Long Winter"]}
+    assert emptied.row()["state"] == "emptying"
+    shutil.rmtree(long_gone)
+    emptied.minutes(1)
+
+    assert emptied.row()["state"] == "empty"
+
+
+def test_side_files_that_stay_are_named_by_their_episode_or_their_path(emptied, monkeypatch):
+    film = emptied.film("Night Ferry", 1, day="01-01")
+    emptied.rig.show()
+    season = emptied.rig.path("media", "tv", SHOW, "Season 1")
+    (season / f"{SHOW} S01E01.English.srt").write_text("words")
+    (season / f"{SHOW} S01E02.en.srt").write_text("words")
+    (film.parent / "poster.jpg").write_bytes(b"x")
+    there = emptied.moved("Night Ferry").parent
+    there.mkdir()
+    (there / "poster.jpg").write_bytes(b"another")
+    _fails_to_read(monkeypatch, "S01E01.English.srt")
+    emptied.stop()
+
+    emptied.minutes()
+
+    assert not film.exists() and not (season / f"{SHOW} S01E01.mkv").exists()
+    assert emptied.left() == {
+        "unread": [f"{SHOW}, Season 1, Episode 1"],
+        "target_exists": ["films/Night Ferry/poster.jpg"],
+    }
+    assert emptied.rest_moved() and emptied.row()["state"] == "emptying"
+
+
+def test_an_episode_that_cannot_be_read_keeps_its_subtitle(emptied, monkeypatch):
+    emptied.rig.show()
+    season = emptied.rig.path("media", "tv", SHOW, "Season 1")
+    for name in ("S01E01.English.srt", "S01E02.English.srt"):
+        (season / f"{SHOW} {name}").write_text("words")
+    _fails_to_read(monkeypatch, "S01E02.mkv")
+    emptied.stop()
+
+    emptied.minutes()
+
+    moved = emptied.rig.path("archive", "tv", SHOW, "Season 1")
+    assert sorted(f.name for f in season.iterdir()) == [
+        f"{SHOW} S01E02.English.srt",
+        f"{SHOW} S01E02.mkv",
+    ]
+    assert (moved / f"{SHOW} S01E01.English.srt").exists()
+    assert not (moved / f"{SHOW} S01E02.English.srt").exists()
+    assert emptied.left() == {"unread": [f"{SHOW}, Season 1, Episode 2"]}
+
+
+def test_a_shows_poster_is_told_by_the_seasons_that_stay(emptied, monkeypatch):
+    emptied.rig.show()
+    _part_of_a_season(emptied.rig, 2)
+    (emptied.rig.path("media", "tv", SHOW) / "poster.jpg").write_bytes(b"x")
+    _fails_to_read(monkeypatch, ".mkv")
+    emptied.stop()
+
+    emptied.minutes()
+
+    assert list(emptied.left()) == ["unread"] and emptied.rest_moved()
+
+
 def _listed_twice(emptied):
     """A title that was not moved because Plex would list it as another one."""
     file = emptied.rig.path("media", "films", FILM, "a.mkv")
@@ -564,8 +640,8 @@ def test_all_that_stays_is_named_with_its_reason_and_the_disk_may_then_go(
 def test_every_way_a_move_can_fail_has_words_of_its_own():
     source = Path(moves.__file__).read_text()
     codes = set(re.findall(r'_End\("failed", "(\w+)"', source))
-    codes |= set(re.findall(r': "(\w+)",$', source[source.index("reasons = {") :][:300], re.M))
-    codes |= set(moves._MAY_STAY) - {"waiting_for_plex"} | {"file_changed"}
+    codes |= set(moves._WHY_FAILED.values()) | {"unread", "file_changed"}
+    codes |= set(moves._MAY_STAY) - {"waiting_for_plex"}
 
     assert {"unread", "target_exists", "delete_failed", "unlisted"} <= codes
     assert codes <= set(emptying._WHY)
@@ -788,6 +864,7 @@ def test_the_library_and_the_disks_are_read_as_often_for_many_titles_as_for_few(
         for number in numbers:
             film = emptied.film(f"Orbit {number}", number, day="01-01")
             (film.parent / "trailer.mkv").write_bytes(b"x")
+            (film.parent / "poster.jpg").write_bytes(b"x")
 
     films(range(1, 3))
     few = costs()
@@ -856,7 +933,7 @@ def test_a_disk_that_hangs_as_it_is_read_holds_nothing_up(emptied, monkeypatch):
     emptied.film("Night Ferry", 1, day="01-01")
     emptied.stop()
     release = threading.Event()
-    monkeypatch.setattr(moves, "videos_in", lambda *args: [release.wait(20)][1:])
+    monkeypatch.setattr(moves, "files_in", lambda *args: [release.wait(20)][1:])
     monkeypatch.setattr(disk_reads, "_PATIENT_SECONDS", 0.05)
     started = time.monotonic()
 
@@ -871,13 +948,13 @@ def test_a_disk_that_hangs_as_it_is_read_holds_nothing_up(emptied, monkeypatch):
 def _slow_walk(monkeypatch):
     """Have the disk take longer to read than anybody waits; what ends that reading."""
     release = threading.Event()
-    real = moves.videos_in
+    real = moves.files_in
 
     def slow(*args):
         release.wait(20)
         yield from real(*args)
 
-    monkeypatch.setattr(moves, "videos_in", slow)
+    monkeypatch.setattr(moves, "files_in", slow)
 
     def end():
         monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.0)
@@ -911,7 +988,9 @@ def test_a_disk_that_is_always_slow_to_read_is_emptied_by_what_a_late_answer_tol
 def test_what_has_moved_since_a_late_answer_is_not_named_as_staying(emptied, monkeypatch):
     film = emptied.film("Night Ferry", 1, day="01-01")
     emptied.stop()
-    monkeypatch.setattr(emptying, "_videos", lambda disk: ({str(film)}, []))
+    (film.parent / "poster.jpg").write_bytes(b"x")
+    seen = {str(film)}, {str(film.parent): ["poster.jpg"]}, []
+    monkeypatch.setattr(emptying, "_walked", lambda disk: seen)
 
     emptied.minutes()
 

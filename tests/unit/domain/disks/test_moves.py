@@ -181,7 +181,6 @@ def test_a_moved_film_is_the_same_title(rig):
     added = rig.fake.items[key].added_at
     subtitle = rig.original().with_suffix(".en.srt")
     subtitle.write_text("words")
-    (rig.original().parent / "notes.txt").write_text("mine")
 
     move = rig.queue(("movie", movie, None))
     rig.run()
@@ -189,7 +188,6 @@ def test_a_moved_film_is_the_same_title(rig):
     assert rig.row(move)["state"] == "done"
     assert not rig.original().exists() and not subtitle.exists()
     assert rig.copy().exists() and rig.copy().with_suffix(".en.srt").read_text() == "words"
-    assert (rig.original().parent / "notes.txt").exists()
     item = rig.fake.items[key]
     assert (item.view_offset, item.added_at) == (4200, added)
     assert [m.file for m in item.media] == [str(rig.copy())]
@@ -650,7 +648,7 @@ def test_a_disk_that_hangs_as_a_move_is_planned_holds_nothing_up(rig, monkeypatc
     rig.film()
     release = threading.Event()
     waited: list[bool] = []
-    monkeypatch.setattr(moves, "_sidecars", lambda video: [waited.append(release.wait(20))][1:])
+    monkeypatch.setattr(moves, "files_in", lambda top: [waited.append(release.wait(20))][1:])
     monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.5)
 
     try:
@@ -684,3 +682,295 @@ def test_what_a_copy_that_was_cut_off_left_goes_as_the_move_goes_on(rig, monkeyp
 
     assert rig.row(move)["state"] == "done"
     assert part.exists() is importing
+
+
+def _put(folder, *names):
+    for name in names:
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_bytes(name.encode() * 10)
+
+
+def _under(folder):
+    return sorted(str(f.relative_to(folder)) for f in folder.rglob("*") if f.is_file())
+
+
+ARTWORK = ("poster.jpg", "fanart.jpg", "movie.nfo", "theme.mp3", ".actors/Ann Example.jpg")
+SUBTITLES = (
+    "Subs/English.srt",
+    f"{FILM}.English.srt",
+    f"{FILM}.eng.1.srt",
+    f"{FILM}.en.srt",
+    f"{FILM}.en.sup",
+)
+
+
+def _part_of_a_season(rig, number):
+    """A season of the show with one episode, on Media, and the folder it is in."""
+    series = rig.conn.execute("SELECT id FROM engine_series").fetchone()[0]
+    file = rig.path("media", "tv", SHOW, f"Season {number}", f"{SHOW} S0{number}E01.mkv")
+    _put(file.parent, file.name)
+    store.add_season(rig.conn, series, number)
+    episode = store.add_episode(rig.conn, series, number, 1)
+    store.add_episode_file(rig.conn, episode, f"Season {number}/{file.name}", NOW, size_bytes=1)
+    rig.fake.scan("2")
+    key = rig.fake.item_of(file).key
+    rig._item(
+        f"s{number}", 9, "tv_season", "2", f"season-{number}", str(file.parent), file,
+        season=number, episodes=[{"key": key, "number": 1, "path": str(file)}],
+    )  # fmt: skip
+    return file
+
+
+def test_all_in_a_films_own_folder_goes_with_it(rig):
+    movie = rig.film()
+    folder = rig.original().parent
+    _put(folder, *ARTWORK, *SUBTITLES)
+    before = {name: (folder / name).read_bytes() for name in _under(folder)}
+    # The system's own neither goes along nor keeps the folder.
+    _put(folder, ".DS_Store", "Subs/Thumbs.db", "@eaDir/poster.jpg/THUMB.jpg")
+
+    move = rig.queue(("movie", movie, None))
+    rig.run()
+
+    assert rig.row(move)["state"] == "done"
+    there = rig.copy().parent
+    assert {name: (there / name).read_bytes() for name in _under(there)} == before
+    assert not folder.exists()
+
+
+def test_from_a_folder_two_films_share_goes_what_carries_the_films_name(rig):
+    movie = rig.film()
+    folder = rig.original().parent
+    other = store.add_movie(
+        rig.conn,
+        tmdb_id=5,
+        title="Paper Kite",
+        now=NOW,
+        root_folder_id=rig.roots["media", "movie"],
+        path=FILM,
+    )
+    stay = [
+        f"{FILM} Returns.mkv",
+        f"{FILM} Returns.en.srt",
+        f"{FILM}.A longer story.srt",
+        "Subs/English.srt",
+        "poster.jpg",
+    ]
+    go = [
+        f"{FILM}.mkv",
+        f"{FILM}.English.srt",
+        f"{FILM}.eng.1.srt",
+        f"{FILM}.pt-BR.forced.srt",
+        f"{FILM}.en.srt",
+        f"{FILM}.en.sup",
+        f"{FILM}-poster.jpg",
+        f"{FILM}.nfo",
+    ]
+    _put(folder, *stay, *go[1:])
+    store.add_movie_file(rig.conn, other, stay[0], NOW, size_bytes=1)
+
+    move = rig.queue(("movie", movie, None))
+    rig.run()
+
+    assert rig.row(move)["state"] == "done"
+    assert _under(rig.copy().parent) == sorted(go)
+    assert _under(folder) == sorted(stay)
+
+
+def test_a_shows_own_files_go_with_the_last_of_its_seasons(rig):
+    series = rig.show()
+    second = _part_of_a_season(rig, 2)
+    show, first = second.parent.parent, second.parent.parent / "Season 1"
+    _put(show, "poster.jpg", "theme.mp3")
+    _put(first, "season01-poster.jpg", f"{SHOW} S01E01-thumb.jpg")
+
+    rig.queue(("tv", series, 1))
+    rig.run()
+
+    there = rig.path("archive", "tv", SHOW)
+    assert not first.exists() and (there / "Season 1/season01-poster.jpg").exists()
+    assert (there / f"Season 1/{SHOW} S01E01-thumb.jpg").exists()
+    assert _under(show) == [f"Season 2/{second.name}", "poster.jpg", "theme.mp3"]
+    rig.queue(("tv", series, 2))
+    rig.run()
+
+    assert not show.exists()
+    assert (there / "poster.jpg").exists() and (there / "theme.mp3").exists()
+
+
+def test_a_season_leaves_alone_what_the_move_of_another_has_yet_to_delete(rig):
+    """The season that is watched is on record on its new disk, and still lies on the old one."""
+    series = rig.show()
+    second = _part_of_a_season(rig, 2)
+    watched = rig.path("media", "tv", SHOW, "Season 1", f"{SHOW} S01E01.mkv")
+    first = rig.queue(("tv", series, 1))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(moves, "_delete_originals", lambda *args: None)
+        rig.run()
+    assert rig.row(first)["state"] == "switched"
+    rig.sessions.append(PlexSession(rating_key=rig.fake.item_of(watched).key))
+
+    other = rig.queue(("tv", series, 2))
+    rig.run()
+
+    assert (rig.row(first)["error"], rig.row(other)["state"]) == ("watching", "done")
+    assert watched.exists() and not second.exists()
+
+
+def test_a_cancelled_move_leaves_nothing_of_the_side_files_on_the_target(rig, monkeypatch):
+    movie = rig.film()
+    folder = rig.original().parent
+    _put(folder, *ARTWORK, *SUBTITLES)
+    before = _under(folder)
+    move = rig.queue(("movie", movie, None))
+    with monkeypatch.context() as patch:
+        patch.setattr(moves, "_watched", lambda *args: True)
+        rig.run()
+    assert _under(rig.copy().parent) == before
+
+    assert moves.cancel(rig.conn, move)
+    rig.run()
+
+    assert not rig.copy().parent.exists() and _under(folder) == before
+
+
+def test_where_the_copy_becomes_the_film_its_side_files_stay_with_it(rig, monkeypatch):
+    movie = rig.film()
+    _put(rig.original().parent, *ARTWORK, *SUBTITLES)
+    move = rig.queue(("movie", movie, None))
+    with monkeypatch.context() as patch:
+        patch.setattr(moves, "_watched", lambda *args: True)
+        rig.run()
+    rig.original().unlink()
+
+    rig.run()
+
+    assert rig.row(move)["state"] == "cancelled"
+    assert rig.current_path() == [str(rig.copy())]
+    assert _under(rig.copy().parent) == sorted([f"{FILM}.mkv", *ARTWORK, *SUBTITLES])
+
+
+def _closed(rig, poster):
+    poster.chmod(0)
+
+
+def _place_taken(rig, poster):
+    _put(rig.copy().parent, "other")
+    (rig.copy().parent / "other").rename(rig.copy().parent / "poster.jpg")
+
+
+def _a_link(rig, poster):
+    poster.unlink()
+    poster.symlink_to(rig.top)
+
+
+@pytest.mark.parametrize(
+    ("arrange", "why"),
+    [(_closed, "permission"), (_place_taken, "target_exists"), (_a_link, "not_a_file")],
+)
+@pytest.mark.parametrize("late", [False, True])
+def test_a_poster_that_cannot_be_copied_stays_and_the_film_moves(
+    rig, monkeypatch, arrange, why, late
+):
+    movie = rig.film()
+    poster = rig.original().parent / "poster.jpg"
+
+    def put():
+        _put(poster.parent, poster.name)
+        arrange(rig, poster)
+
+    if not late:
+        put()
+    move = rig.queue(("movie", movie, None))
+    if late:
+        with monkeypatch.context() as patch:
+            patch.setattr(moves, "_watched", lambda *args: True)
+            rig.run()
+        put()
+    rig.run()
+
+    assert rig.row(move)["state"] == "done"
+    assert rig.copy().exists() and not rig.original().exists()
+    assert poster.is_symlink() or poster.exists()
+    assert moves.unread_of(rig.conn, rig.disks["media"], NOW) == [
+        (("movie", movie, None), {str(poster): why})
+    ]
+
+
+def test_a_subtitle_that_cannot_be_deleted_ends_the_move_all_the_same(rig):
+    movie = rig.film()
+    subs = rig.original().parent / "Subs"
+    _put(subs, "English.srt")
+    subs.chmod(0o555)
+
+    move = rig.queue(("movie", movie, None))
+    rig.run()
+    subs.chmod(0o755)
+
+    assert rig.row(move)["state"] == "done" and not rig.original().exists()
+    assert (rig.copy().parent / "Subs/English.srt").exists()
+    assert moves.unread_of(rig.conn, rig.disks["media"], NOW) == [
+        (("movie", movie, None), {str(subs / "English.srt"): "delete_failed"})
+    ]
+
+
+def test_an_original_that_cannot_be_deleted_is_not_left_without_its_subtitles(rig):
+    movie = rig.film()
+    folder = rig.original().parent
+    _put(folder, "Subs/English.srt")
+    folder.chmod(0o555)
+
+    move = rig.queue(("movie", movie, None))
+    rig.run()
+    folder.chmod(0o755)
+
+    assert (rig.row(move)["state"], rig.row(move)["error"]) == ("switched", "delete_failed")
+    assert rig.original().exists() and (folder / "Subs/English.srt").exists()
+
+
+def test_a_subtitle_put_right_since_it_was_copied_is_not_lost(rig, monkeypatch):
+    movie = rig.film()
+    subtitle = rig.original().with_suffix(".en.srt")
+    subtitle.write_text("wrods")
+    move = rig.queue(("movie", movie, None))
+    with monkeypatch.context() as patch:
+        patch.setattr(moves, "_watched", lambda *args: True)
+        rig.run()
+    subtitle.write_text("words")
+
+    rig.run()
+
+    assert rig.row(move)["state"] == "done" and not rig.original().exists()
+    assert subtitle.read_text() == "words"
+
+
+def test_a_poster_that_was_left_keeps_no_film_from_being_moved_for_speed(rig, monkeypatch):
+    movie = rig.film()
+    files = [{"from": "/x/poster.jpg", "file_id": None, "made": False, "why": "permission"}]
+    rig.conn.execute(
+        "INSERT INTO engine_moves (kind, title_id, from_disk, to_disk, why, state, error, files,"
+        " asked_at, updated_at) VALUES ('movie', ?, ?, ?, 'room', 'failed', 'unread', ?, ?, ?)",
+        (movie, rig.disks["media"], rig.disks["archive"], json.dumps(files), NOW, NOW),
+    )
+    rig.conn.commit()
+
+    assert _plan(rig, monkeypatch) is not None
+
+
+def test_what_a_copy_that_was_cut_off_left_goes_once_the_move_is_cancelled(rig, monkeypatch):
+    move = rig.queue(("movie", rig.film(), None))
+
+    def killed(source, target, **kwargs):
+        (rig.copy().parent / ".mediaman-part-abcd1234").write_bytes(b"half of it")
+        raise KeyError("mediaman stopped")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(moves, "copy_whole", killed)
+        with pytest.raises(KeyError):
+            rig.run()
+    assert moves.cancel(rig.conn, move)
+
+    rig.run()
+
+    assert rig.row(move)["state"] == "cancelled"
+    assert not rig.copy().parent.exists() and rig.original().exists()

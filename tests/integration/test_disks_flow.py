@@ -542,6 +542,32 @@ def test_a_disk_taken_out_is_emptied_said_to_be_safe_and_leaves_without_a_questi
     world.assert_settled()
 
 
+def test_subtitles_and_artwork_come_along_from_a_disk_that_is_emptied(world):
+    two_shared(world)
+    world.film("Old Harbour", "archive")
+    world.show("Orbit Seven", "archive")
+    beside = {
+        "films/Old Harbour": ["Old Harbour.English.srt", "Subs/English.srt", "poster.jpg"],
+        "tv/Orbit Seven": ["poster.jpg", "Season 1/season01-poster.jpg"],
+    }
+    paths = [f"{folder}/{name}" for folder, names in beside.items() for name in names]
+    for path in paths:
+        file = world.disks["archive"].path / path
+        file.parent.mkdir(exist_ok=True)
+        file.write_text(path)
+
+    emptying.stop_using(world.conn, world.disk_id("archive"))
+    world.run(14)
+
+    assert world.row("archive")["state"] == "empty"
+    for path in paths:
+        assert (world.disks["passport"].path / path).read_text() == path
+    for folder in beside:
+        assert not (world.disks["archive"].path / folder).exists()
+    world.days(3)
+    world.assert_settled()
+
+
 def test_too_little_room_is_said_first_and_a_cancel_changes_nothing(world):
     two_shared(world)
     for name in ("Old Harbour", "Glass Hill", "Orbit Nine", "Long Winter"):
