@@ -1,6 +1,6 @@
 # Disk space
 
-Nothing is deleted on a calendar. Titles go only when a download needs the room.
+Nothing is deleted on a calendar. Titles go only when a download needs the room and no disk has it.
 
 ![Titles stand in line, untouched longest first. Kept titles, ones being watched, new ones and ones with no copy left are skipped. If enough can go, only those go; if not, nothing goes and the download waits. Anyone can download an evicted title again.](images/eviction.svg)
 
@@ -13,8 +13,7 @@ Nothing is deleted on a calendar. Titles go only when a download needs the room.
    ```
 
    Name library folders, not a whole disk: one refused entry, such as `/media` or `/mnt`, stops all eviction.
-2. Give each library its folder, as mediaman sees it, in Settings → Libraries. [Plex sees another path?](install.md#folders)
-3. Switch on **Automatic eviction** in Settings → Disk space.
+2. Switch on **Automatic eviction** in Settings → Disk space.
 
 | In Disk space | Default |
 |---|---|
@@ -28,6 +27,72 @@ The last two defaults are under **More**. Type a new amount to keep free and med
 ![Disk space: the room available, what each kind of title takes, the titles next to go, each with Keep, and the room on each disk.](images/storage.webp)
 
 Disk space also opens from the meter at the top of the home page.
+
+## Several disks
+
+Films, TV and anime share your disks, and mediaman picks the disk for each film and season. You don't choose.
+
+![A new title goes to the fastest disk with room. Older titles move to a roomier disk. A title is evicted only when every disk is full.](images/disks.svg)
+
+It measures each disk's speed itself. When the fastest one runs low, it moves the titles untouched longest to a slower disk, one at a time, keeping the original until the copy has been checked and nobody is watching it. It does not move them back.
+
+A disk you already use for one library keeps to that library until you press **Use it for everything** on its page.
+
+### Add a disk
+
+1. Keep your media disks in one folder, one that holds nothing else, and give mediaman that folder with `rslave`, at the same path on both sides:
+
+   ```yaml
+       volumes:
+         - /mnt/disks:/mnt/disks:rslave
+   ```
+
+   Give Plex and NZBGet the disk too, at the same path if you can.
+2. Add the new disk's folders to `MEDIAMAN_DELETE_ROOTS`, such as `/mnt/disks/garage/films:/mnt/disks/garage/tv:/mnt/disks/garage/anime`. mediaman makes folders named `films`, `tv` and `anime` (a second library of one kind takes its Plex name). Where one is missing from the list, the page names it.
+3. Run `docker compose up -d`.
+4. Open Settings → Disk space → **Add a disk**, pick it and press **Add this disk**.
+
+mediaman makes the folders, adds them to your Plex libraries and sets up NZBGet. What is already on the disk stays as it is.
+
+- User 1000 must be able to write to the disk.
+- NZBGet is set up only while nothing is downloading. Until then mediaman starts no download of its own, for up to six hours. It needs NZBGet 25.4 or newer.
+- If Plex cannot find the disk, type its path under **Where Plex sees it** and press **Try again**.
+
+**A disk given by itself** (`/mnt/garage:/mnt/garage`) also works, but costs you two things. Once unplugged, it is seen again only after a restart, and Compose may not start mediaman while its folder is missing.
+
+**On a Mac** the folder above your drives is `/Volumes`, which holds every drive you plug in. To keep one from mediaman, give each media drive by itself. Two drives of the same size and nearly the same free space under one shared folder can look like one.
+
+### Take a disk out
+
+Open the disk in Disk space and press **Stop using it**. mediaman moves its titles to the other disks, then says when you can unplug it, and emails admins. **Keep using it** stops the move.
+
+Where the other disks have too little room, it says how much does not fit and about how many titles it would evict, and asks first. Kept titles always move; if they alone do not fit, it does not start.
+
+On a Mac, Eject can be refused while mediaman runs: `docker compose stop mediaman`, eject, then `docker compose up -d`. If you gave the disk by itself, remove its line from `docker-compose.yml` first.
+
+A disk that gives errors gets no new titles. **Stop using this disk** moves what can still be read, and names what cannot.
+
+### When a disk goes away
+
+Its titles show as unavailable, and mediaman deletes, moves and downloads nothing because of it. With another disk to take it, anyone can press **Get it again** on a film or season to download a new copy there.
+
+| When | What happens |
+|---|---|
+| After an hour | Admins are asked whether it is coming back (in Disk space, and by email). **Coming back** makes mediaman wait, however long |
+| **Gone for good**, or a week with no answer | Kept titles are downloaded again, into free room only. The others leave the library until somebody asks for them. **Take it off** removes the disk from the list |
+| You plug it back in | Its titles come back by themselves, even after it counted as gone. Of a title you now have twice, the better copy stays; the other is deleted a day later |
+
+The week counts only while mediaman runs. You are asked only where every library on the disk has another disk too; otherwise mediaman just waits. After **Take it off**, add the disk again to get its titles back. On Linux, a disk that cannot be read at all counts as away.
+
+### What you can lose
+
+mediaman is not a backup: it holds one copy of each title. If a disk dies, a title that cannot be found for download again is gone.
+
+### In Plex
+
+- Once two disks are shared, mediaman turns off Plex's automatic trash emptying and empties the trash itself, only while every disk is there and working. While one is missing or giving errors, titles you delete can stay listed in Plex.
+- Plex's own apps have no **Get it again**. Where a title has two copies, they start the first, even if its disk is away: pick the other version by hand.
+- After a disk that counted as gone returns, Plex treats its titles as new: "date added" changes. Watch history and resume points stay.
 
 ## Good to know
 

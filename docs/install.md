@@ -6,24 +6,24 @@ Start it as the [README](../README.md#run-it) shows, on an amd64 or arm64 machin
 
 ## Folders
 
-It is simplest when Plex, NZBGet and mediaman see your media under the **same path**, and user 1000 must be able to write to it. If Plex has your films in `/mnt/films`:
+It is simplest when Plex, NZBGet and mediaman see your media under the **same path**, and user 1000 must be able to write to it. Give mediaman the folder **above** your media disks, one that holds nothing else, with `rslave`, even if you have one disk now. If Plex has your films in `/mnt/disks/media/films`:
 
 ```yaml
     environment:
-      MEDIAMAN_DELETE_ROOTS: /mnt/films
-      MEDIAMAN_MEDIA_PATH: /mnt/films    # for the disk figures in the weekly email
+      MEDIAMAN_DELETE_ROOTS: /mnt/disks/media/films
+      MEDIAMAN_MEDIA_PATH: /mnt/disks/media    # for the disk figures in the weekly email
     volumes:
-      - /mnt/films:/mnt/films
+      - /mnt/disks:/mnt/disks:rslave
 ```
 
-**Plex sees another path?** One installed on the host often does. Choose each library's folder, as mediaman sees it, in setup or in Settings → Libraries. The next library sync looks for some of Plex's files there and matches the two. A library stays unmatched, so Delete refuses its titles and none is evicted, when:
+A folder of one library alone works too, but mediaman cannot put other libraries on that disk, and an unplugged disk is seen again only after a restart. Compose may not start mediaman while the folder is missing. For more disks, and on a Mac, see [Several disks](storage.md#several-disks).
+
+**Plex sees another path?** One installed on the host often does. Choose each library's folder, as mediaman sees it, in setup. The next library sync looks for some of Plex's files there and matches the two. A library stays unmatched, so Delete refuses its titles and none is evicted, when:
 
 - it has no folder for new titles, only **Where its files are**;
 - fewer than half of those files are in the folder, at the same place and of the same size;
 - one of the two paths is inside the other, or you typed Plex's path as **Where its files are**;
 - two of Plex's folders would be one folder of yours.
-
-After that sync, the library's page, under Settings → Libraries, warns of it beside the folder.
 
 ## First sign-in
 

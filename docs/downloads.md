@@ -2,7 +2,7 @@
 
 You need NZBGet, a Newznab indexer and a free TMDB token. There are no torrents.
 
-![NZBGet unpacks a film into the incoming folder of its category. mediaman renames it into its own folder in the library, tells Plex and empties the incoming folder.](images/folders.svg)
+![NZBGet unpacks a film into the incoming folder of its category, on the disk mediaman picked. mediaman renames it into its own folder in the library there, tells Plex and empties the incoming folder.](images/folders.svg)
 
 ## 1. Set up NZBGet
 
@@ -15,18 +15,18 @@ You need NZBGet, a Newznab indexer and a free TMDB token. There are no torrents.
 | Categories | `mm-movies`, `mm-tv`, `mm-anime` |
 | Each category's `DestDir` | `<library folder>/.mediaman-incoming/<category>` |
 
-On NZBGet 25.4 or newer, mediaman sets the last three itself.
+On NZBGet 25.4 or newer, mediaman sets the last three itself. For each disk you [add](storage.md#add-a-disk) it makes categories of its own, such as `mm-movies-garage`.
 
 NZBGet sees another path? Once connected, give the folder both names on NZBGet's page, under **Folders with two names**.
 
 ## 2. Tell mediaman
 
 1. **Settings → Downloads**: connect NZBGet and add each indexer by address and API key. With a **Paid until** date, admins get an email 30, 14 and 7 days before.
-2. **Settings → Libraries**: for each library, choose the folder for new titles and the quality. Its lowest, highest and where upgrades stop are under **More**. Nothing downloads for a library until you set it up.
+2. **Settings → Libraries**: for each library, choose the quality. Its lowest, highest and where upgrades stop are under **More**. Nothing downloads for a library until you set it up.
 
 ![Downloads. On the way: The Hollow Archive in 12 minutes, Paper Lanterns waiting for space, The Tin Lighthouse waiting, Northern Reach still looking. Paper Lanterns is opened: 8 GB more is needed, with Make room in Disk space, Other copies, Open the film and Stop. Under it, Found on lists the indexers.](images/downloads.webp)
 
-"Isn’t connected" means a library folder is empty or gone where it held titles before. Its disk is taken to be away: nothing downloads there, nothing counts as deleted, and it goes on by itself once the disk is back. If you emptied it yourself, choose the folder again in Settings → Libraries.
+"Isn’t connected" means a library folder is empty or gone where it held titles before. Its disk is taken to be away: nothing downloads there, nothing counts as deleted, and it goes on by itself once the disk is back. See [When a disk goes away](storage.md#when-a-disk-goes-away).
 
 A download that says it waits for space goes on by itself once there is room. [Disk space](storage.md) says when titles are evicted to make it.
 
