@@ -305,11 +305,12 @@ def folders(conn: sqlite3.Connection) -> dict[str, list[str]]:
 
 
 def _ready(row: sqlite3.Row) -> bool:
+    if row["state"] != "in_use" or row["bad_since"] is not None:
+        return False
     steps = json.loads(row["setup"] or "{}")
-    return (
-        row["state"] == "in_use"
-        and row["bad_since"] is None
-        and all(step.get("state") == "done" for step in steps.values())
+    # A disk in use goes on serving while more is set up on it: only the new folders wait.
+    return all(step.get("state") == "done" for step in steps.values()) or row["id"] not in (
+        steps.get("folders", {}).get("roots", ())
     )
 
 

@@ -366,6 +366,15 @@ def _write_setup(conn: sqlite3.Connection, disk_id: int, setup: Mapping[str, Any
     conn.execute("UPDATE engine_disks SET setup = ? WHERE id = ?", (json.dumps(setup), disk_id))
 
 
+def _start_again(conn: sqlite3.Connection, disk_id: int) -> None:
+    """Have every step taken anew. Folders still waiting for an earlier round's go on waiting."""
+    old = _setup(conn, disk_id)
+    setup = _fresh()
+    if any(step["state"] != "done" for step in old.values()):
+        setup["folders"]["roots"] = old["folders"].get("roots", [])
+    _write_setup(conn, disk_id, setup)
+
+
 def _set(
     conn: sqlite3.Connection,
     disk_id: int,
@@ -382,7 +391,7 @@ def _set(
         # Kept while it waits: downloads are held back for so long and no longer.
         since = setup[step]["since"] if state == "doing" else None
         since = since or (now.isoformat() if now else now_iso())
-        setup[step] = {"state": state, "code": code, "said": said, "since": since}
+        setup[step] |= {"state": state, "code": code, "said": said, "since": since}
         _write_setup(conn, disk_id, setup)
 
 
@@ -483,7 +492,7 @@ def library_added(conn: sqlite3.Connection, library_id: str) -> None:
             if missing is not None and library_id not in missing:
                 continue
         with write_transaction(conn):
-            _write_setup(conn, disk.id, _fresh())
+            _start_again(conn, disk.id)
         if libraries is None:
             _set(conn, disk.id, "folders", "failed", "plex_silent", _PLEX_SILENT)
         else:
@@ -587,6 +596,10 @@ def _make_folder(
             "UPDATE engine_root_folders SET disk_id = ?, plex_library_id = ? WHERE id = ?",
             (disk_id, library_id, root_id),
         )
+        # Named so that places holds this folder back, and no other, until every step is done.
+        setup = _setup(conn, disk_id)
+        setup["folders"].setdefault("roots", []).append(root_id)
+        _write_setup(conn, disk_id, setup)
     settings = config_store.get_library_settings(conn, library_id)
     if settings is None or settings["root_folder_id"] is None:
         _save_library(conn, library_id, library, folder)

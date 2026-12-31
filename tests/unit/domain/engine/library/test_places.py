@@ -138,12 +138,11 @@ def test_a_library_has_its_own_folders_and_those_on_shared_disks_but_none_gone(c
 def test_a_new_title_goes_only_to_a_disk_that_is_in_use_set_up_and_well(conn):
     own = store.add_root_folder(conn, "movie", "/disks/media/films", NOW)
     config_store.set_library_settings(conn, "1", kind="movie", root_folder_id=own)
-    step = {"folders": {"state": "doing"}}
     cases = {
         "garage": {},
         "shoebox": {"state": "emptying"},
         "flash": {"bad_since": NOW},
-        "passport": {"setup": json.dumps(step)},
+        "passport": {"state": "adding"},
     }
     for name, columns in cases.items():
         root = store.add_root_folder(conn, "movie", f"/disks/{name}/films", NOW)

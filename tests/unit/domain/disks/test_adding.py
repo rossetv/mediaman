@@ -301,3 +301,46 @@ def test_with_no_shared_disk_a_library_takes_the_folder_plex_has_it_in(conn, gar
     assert [r["path"] for r in store.list_root_folders(conn) if r["id"] == root] == [
         f"{garage}/Old"
     ]
+
+
+def _places_for(conn, garage):
+    """Whether films and shows may each go to a folder of the Garage."""
+    return [
+        any(r.path.startswith(garage) for r in places.roots_for(conn, library, kind))
+        for library, kind in (("1", "movie"), ("2", "tv"))
+    ]
+
+
+def test_a_disk_in_use_goes_on_taking_films_while_nzbget_is_waited_for(
+    conn, disks, garage, plex, monkeypatch
+):
+    old = _old_disk(conn, disks, garage)
+    _nzbget(conn)
+    answers = ["busy", "done"]
+    monkeypatch.setattr(adding, "add_for", lambda *_: answers.pop(0))
+    adding.share(conn, old.id)
+
+    adding.carry_on(conn, plex, object(), now=NOW)
+    assert _places_for(conn, garage) == [True, False]
+
+    adding.carry_on(conn, plex, object(), now=NOW)
+    assert _places_for(conn, garage) == [True, True]
+
+
+def test_a_step_that_failed_holds_back_the_new_folders_alone_and_for_good(
+    conn, disks, garage, plex
+):
+    old = _old_disk(conn, disks, garage)
+    plex.prefix = "/mnt/pool"
+    adding.share(conn, old.id)
+    adding.carry_on(conn, plex, None, now=NOW)
+
+    assert _steps(conn, old.id)["plex"] == ("failed", "plex_cannot_find")
+    assert _places_for(conn, garage) == [True, False]
+
+    plex.libraries.append({"id": "3", "type": "movie", "title": "Kids Films"})
+    config_store.set_library_settings(conn, "3", kind="movie")
+    adding.library_added(conn, "3")
+
+    assert _places_for(conn, garage) == [True, False]
+    assert places.roots_for(conn, "3", "movie") == []
