@@ -152,15 +152,6 @@ def read_title(
     return respond_ok({"title": found[0]}) if found else not_found()
 
 
-@router.get("/folder")
-def look_for_folder(path: Annotated[str, Query(min_length=1, max_length=4096)]) -> JSONResponse:
-    """Whether a typed folder is there, before the page takes it: ``found`` is null when its
-    disk does not answer."""
-    from mediaman.domain.engine import quality_files
-
-    return respond_ok({"found": quality_files.typed_folder(get_db(), path)})
-
-
 @router.post("/quality-files")
 def save_quality_files(
     request: Request, body: _Save, admin: str = Depends(get_current_admin)

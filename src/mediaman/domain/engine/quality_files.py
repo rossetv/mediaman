@@ -345,10 +345,7 @@ def read(conn: sqlite3.Connection) -> dict[str, Any]:
     settings = config_store.list_library_settings(conn)
     roots = store.list_root_folders(conn)
     mappings = config_store.list_path_mappings(conn)
-    known, listings = _media_folders(conn)
-    facts = _look(
-        [*(r["path"] for r in roots), *(m["local_prefix"] for m in mappings), *known, *listings],
-    )
+    facts = _look([*(r["path"] for r in roots), *(m["local_prefix"] for m in mappings)])
     unread = dict.fromkeys(("exists", "total_bytes", "free_bytes", "deletable"))
 
     titles_in: dict[int, int] = dict(
@@ -391,7 +388,6 @@ def read(conn: sqlite3.Connection) -> dict[str, Any]:
             }
             for r in roots
         ],
-        "found": _found(facts, known, listings, [r["path"] for r in roots]),
         "stock": _stock(conn),
         "mappings": [
             {
@@ -676,7 +672,12 @@ class _Save:
             )
         # A library saved before without a folder may still be changed without one.
         if root_id is None and (not current or current["root_folder_id"] is not None):
-            raise Refused("no_folder", "Choose a folder for this library.", library=library_id)
+            raise Refused(
+                "no_folder",
+                "mediaman doesn’t know where this library’s files are. Check that it sees the"
+                " same folders as Plex, then try again.",
+                library=library_id,
+            )
 
         same_kind = current.get("kind") == kind
         config_store.set_library_settings(

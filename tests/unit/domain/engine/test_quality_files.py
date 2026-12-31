@@ -65,28 +65,17 @@ def test_the_files_are_summed_by_library_own_rules_and_quality(conn):
     )
 
 
-def test_folders_tell_their_space_and_the_media_folders_not_yet_used_are_found(
-    conn, tmp_path, monkeypatch
-):
-    media = tmp_path / "media"
-    for name in ("tv", "films", "cartoons", ".trash", "tv/Show"):
-        (media / name).mkdir(parents=True)
-    store.add_root_folder(conn, "tv", str(media / "tv"), NOW)
+def test_folders_tell_their_space(conn, tmp_path, monkeypatch):
+    (tmp_path / "tv").mkdir()
+    store.add_root_folder(conn, "tv", str(tmp_path / "tv"), NOW)
     store.add_root_folder(conn, "movie", str(tmp_path / "away"), NOW)
     monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", "")
-    conn.execute(
-        "INSERT INTO settings (key, value, encrypted, updated_at)"
-        " VALUES ('disk_thresholds', ?, 0, ?)",
-        (json.dumps({"1": {"path": str(media / "films")}}), NOW),
-    )
 
-    page = quality_files.read(conn)
+    tv, away = quality_files.read(conn)["roots"]
 
-    tv, away = page["roots"]
     assert tv["exists"] and tv["total_bytes"] >= tv["free_bytes"] > 0
     assert tv["deletable"] == "no"
     assert (away["exists"], away["free_bytes"], away["deletable"]) == (False, None, None)
-    assert page["found"] == [str(media / "cartoons"), str(media / "films")]
 
 
 def test_a_disk_that_hangs_leaves_its_folder_unread_and_the_page_read(conn, tmp_path, monkeypatch):

@@ -65,43 +65,12 @@ def test_a_visitor_without_a_session_is_refused(app_factory, conn, monkeypatch):
 # --- roots ---
 
 
-def test_a_root_folder_is_added_listed_and_removed(api, tmp_path):
-    resp = api.post("/api/engine/roots", json={"kind": "tv", "path": str(tmp_path)})
-    assert resp.status_code == 201
-    root = resp.json()["root"]
-    assert root["path"] == str(tmp_path) and root["exists"] is True
-    assert [r["id"] for r in api.get("/api/engine/roots").json()["roots"]] == [root["id"]]
-    assert api.delete(f"/api/engine/roots/{root['id']}").status_code == 200
-    assert api.get("/api/engine/roots").json()["roots"] == []
+def test_the_root_folders_are_listed_and_told_whether_they_are_there(api, conn, tmp_path):
+    root_id = store.add_root_folder(conn, "tv", str(tmp_path), "2026-03-01T12:00:00+00:00")
 
+    [root] = api.get("/api/engine/roots").json()["roots"]
 
-def test_a_root_folder_must_be_an_absolute_existing_folder(api, tmp_path):
-    a_file = tmp_path / "file.txt"
-    a_file.write_text("x")
-    for path, error in [
-        ("relative/tv", "not_absolute"),
-        (str(tmp_path / "missing"), "not_a_folder"),
-        (str(a_file), "not_a_folder"),
-    ]:
-        resp = api.post("/api/engine/roots", json={"kind": "tv", "path": path})
-        assert resp.status_code == 400 and resp.json()["error"] == error
-    assert api.get("/api/engine/roots").json()["roots"] == []
-
-
-def test_a_root_folder_inside_another_is_refused(api, tmp_path):
-    (tmp_path / "sub").mkdir()
-    api.post("/api/engine/roots", json={"kind": "tv", "path": str(tmp_path)})
-    resp = api.post("/api/engine/roots", json={"kind": "tv", "path": str(tmp_path / "sub")})
-    assert resp.status_code == 400
-    assert resp.json()["error"] == "invalid_root"
-
-
-def test_a_root_folder_a_library_uses_is_not_removed(api, conn, tmp_path):
-    root = api.post("/api/engine/roots", json={"kind": "tv", "path": str(tmp_path)}).json()["root"]
-    cs.set_library_settings(conn, "2", kind="tv", root_folder_id=root["id"])
-    resp = api.delete(f"/api/engine/roots/{root['id']}")
-    assert resp.status_code == 409 and resp.json()["error"] == "in_use"
-    assert api.delete("/api/engine/roots/99").status_code == 404
+    assert (root["id"], root["path"], root["exists"]) == (root_id, str(tmp_path), True)
 
 
 # --- libraries ---
@@ -302,30 +271,3 @@ def test_a_path_mapping_is_added_and_removed_only_after_a_recent_password_check(
         assert resp.status_code == 403
         assert resp.json()["error"] == "reauth_required"
     assert [m["id"] for m in cs.list_path_mappings(conn)] == [mapping_id]
-
-
-def test_root_folder_writes_are_rate_limited(api, tmp_path):
-    codes = [
-        api.post("/api/engine/roots", json={"kind": "tv", "path": "nope"}).status_code
-        for _ in range(25)
-    ]
-    assert codes[0] == 400 and codes[-1] == 429
-    assert api.delete("/api/engine/roots/1").status_code == 429
-
-
-def test_adding_an_empty_root_folder_marks_it(api, tmp_path):
-    folder = tmp_path / "tv"
-    folder.mkdir()
-
-    resp = api.post("/api/engine/roots", json={"kind": "tv", "path": str(folder)})
-
-    assert resp.status_code == 201
-    assert (folder / ".mediaman-root").is_file()
-
-
-def test_a_root_folder_added_is_put_on_a_disk(api, conn, tmp_path):
-    resp = api.post("/api/engine/roots", json={"kind": "tv", "path": str(tmp_path)})
-
-    assert resp.status_code == 201, resp.text
-    [row] = conn.execute("SELECT disk_id FROM engine_root_folders").fetchall()
-    assert row["disk_id"] is not None

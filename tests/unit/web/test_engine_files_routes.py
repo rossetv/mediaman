@@ -6,7 +6,6 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
-import threading
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -22,7 +21,6 @@ from mediaman.domain.engine.live import lost
 from mediaman.domain.engine.migrate import config as migrate_config
 from mediaman.platform.db.engine_schema import DEFAULT_PROFILE_NAMES
 from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
-from mediaman.platform.storage import disk_reads
 from mediaman.web.routes.settings import router
 from tests.helpers.factories import insert_media_item
 
@@ -403,25 +401,6 @@ def test_the_default_rules_stay_when_the_last_library_leaves_them(api, conn, sha
     assert shared["both"] in _rules(conn)
 
 
-def test_a_typed_folder_is_looked_for_before_it_is_saved(api, conn, tmp_path, monkeypatch):
-    def found(path):
-        return api.get("/api/engine/folder", params={"path": path}).json()["found"]
-
-    assert found(str(tmp_path)) is True
-    assert found(str(tmp_path / "nowhere")) is False
-    assert found(f"{tmp_path}/sub/..") is False  # a save refuses it
-
-    release = threading.Event()
-    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.05)
-    monkeypatch.setattr(quality_files, "_read_folder", lambda *_: release.wait(5))
-    try:
-        # A disk that does not answer is said to be that, not a folder that is missing.
-        assert found(str(tmp_path / "asleep")) is None
-    finally:
-        release.set()
-        quality_files._disk_reads.reset()
-
-
 def test_one_save_counts_as_one_change_and_the_limit_says_how_long_to_wait(api, conn):
     SETTINGS_WRITE_LIMITER.reset()
     body = {"profiles": [{"key": str(_default(conn, k)), "upgrades_allowed": False}
@@ -620,7 +599,7 @@ def test_the_page_says_what_each_folder_lacks_from_what_the_server_sends(
     assert drawn.returncode == 0, drawn.stderr
     notes = json.loads(drawn.stdout)
     assert "can’t write to" in notes["1"]
-    assert "isn’t connected" in notes["2"]
+    assert notes["2"] == "Its TV folder is empty"
     assert notes["3"] == "", json.loads(sent)["roots"]
 
 
