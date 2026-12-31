@@ -55,12 +55,22 @@ class PlexTrackedFile(TypedDict):
     size: int
 
 
+class PlexFile(NamedTuple):
+    """A file of a film or an episode, and whether Plex finds it now."""
+
+    path: str
+    size: int
+    there: bool
+
+
 class PlexEpisodeFile(TypedDict):
     key: str
     number: int | None
     path: str
     #: The day it first aired, as Plex lists it; None when Plex has none.
     air_date: NotRequired[date | None]
+    #: Each version's files.
+    versions: list[list[PlexTrackedFile]]
 
 
 class PlexMovieItem(TypedDict):
@@ -74,6 +84,8 @@ class PlexMovieItem(TypedDict):
     year: int | None
     tmdb_id: int | None
     tracked_files: list[PlexTrackedFile]
+    #: Each version's files; ``file_path`` and ``file_size_bytes`` are the first one's.
+    versions: NotRequired[list[list[PlexTrackedFile]]]
 
 
 class PlexSeasonItem(TypedDict):
@@ -94,6 +106,9 @@ class PlexSeasonItem(TypedDict):
     tmdb_id: int | None
     tvdb_id: int | None
     tracked_files: list[PlexTrackedFile]
+    #: Never set, a season's versions being its episodes'; declared so that films and seasons
+    #: read together keep the films' key.
+    versions: NotRequired[list[list[PlexTrackedFile]]]
 
 
 class PlexWatchEntry(TypedDict, total=False):
@@ -176,6 +191,10 @@ def _part_files(media_lists: Iterable[Any]) -> list[PlexTrackedFile]:
     return files
 
 
+def _versions(media_list: Any) -> list[list[PlexTrackedFile]]:
+    return [files for media in media_list or [] if (files := _part_files([[media]]))]
+
+
 def _movie_to_item(movie: Any) -> PlexMovieItem:
     file_path = ""
     file_size = 0
@@ -194,6 +213,7 @@ def _movie_to_item(movie: Any) -> PlexMovieItem:
         "year": _year(movie),
         "tmdb_id": _external_id(movie, "tmdb", _LEGACY_TMDB_PREFIX),
         "tracked_files": _part_files([movie.media]),
+        "versions": _versions(movie.media),
     }
 
 
@@ -232,6 +252,7 @@ def _season_to_item(show: Any, season: Any, episodes: list[Any] | None = None) -
                 # Plex may list the versions of an episode in any order.
                 "path": min((f["path"] for f in _part_files([ep.media])), default=""),
                 "air_date": ep.originallyAvailableAt,
+                "versions": _versions(ep.media),
             }
             for ep in episodes
         ],

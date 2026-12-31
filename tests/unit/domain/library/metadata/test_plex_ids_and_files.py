@@ -166,8 +166,39 @@ class TestTrackedFiles:
             _episode(key=23, number=6),
         ]
         item = _season_to_item(_show("plex://show/1"), _season(episodes))
+        one, other = [{"path": "/tv/b.mkv", "size": 1}], [{"path": "/tv/a.mkv", "size": 1}]
         assert item["episodes"] == [
-            {"key": "21", "number": 4, "path": "/tv/a.mkv", "air_date": datetime(2020, 3, 1)},
-            {"key": "22", "number": None, "path": "/tv/a.mkv", "air_date": None},
-            {"key": "23", "number": 6, "path": "", "air_date": None},
+            {
+                "key": "21",
+                "number": 4,
+                "path": "/tv/a.mkv",
+                "air_date": datetime(2020, 3, 1),
+                "versions": [one, other],
+            },
+            {
+                "key": "22",
+                "number": None,
+                "path": "/tv/a.mkv",
+                "air_date": None,
+                "versions": [other, one],
+            },
+            {"key": "23", "number": 6, "path": "", "air_date": None, "versions": []},
         ]
+
+
+def test_versions_keep_their_files_apart_and_the_path_stays_the_first_ones():
+    movie = _movie(
+        "local://1",
+        media=[
+            _media(_part("/a/one.mkv", 1), _part("/a/two.mkv", 2)),
+            _media(_part("/b/one.mkv", 5)),
+        ],
+    )
+
+    item = _movie_to_item(movie)
+
+    assert [[f["path"] for f in v] for v in item["versions"]] == [
+        ["/a/one.mkv", "/a/two.mkv"],
+        ["/b/one.mkv"],
+    ]
+    assert (item["file_path"], item["file_size_bytes"]) == ("/a/one.mkv", 3)
