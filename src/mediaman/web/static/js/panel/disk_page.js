@@ -158,6 +158,13 @@
         refused = WORDS.bad_name;
         return draw(true);
       }
+      // Only spaces differ: there is nothing to send.
+      if (name === d.name) {
+        typed = null;
+        input.value = d.name;
+        save.hidden = true;
+        return input.focus();
+      }
       var target = '/api/disks/' + id;
       send(function () { return MM.api.put(target, { name: name }); }, 'rename a disk', save, 'Saving…', function () {
         typed = null;
@@ -175,6 +182,12 @@
   }
 
   function head(d, found) {
+    var top = figuresLead(d, found);
+    if (d.state === 'errors') top.appendChild(el('p', 'gl-amber', 'Giving errors, so no new titles go there'));
+    return top;
+  }
+
+  function figuresLead(d, found) {
     if (found.total_bytes) return lead(d.name, size(found.available_bytes) + ' available of ' + size(found.total_bytes));
     var mine = reading(d);
     var failed = !!mine && mine.readable === false;

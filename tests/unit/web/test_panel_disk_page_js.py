@@ -138,3 +138,14 @@ def test_a_disk_with_no_total_known_gets_no_made_up_figure(
     out = _run("look", _disk(total=0, free=0), readings=readings)
     assert "available of" not in out["text"]
     assert ("Can’t be read right now" in out["text"]) is failed
+
+
+def test_a_disk_giving_errors_says_so_on_its_page() -> None:
+    out = _run("look", _disk(state="errors"))
+    assert "Giving errors, so no new titles go there" in out["text"]
+
+
+def test_a_name_that_differs_only_by_spaces_is_not_left_to_be_saved() -> None:
+    out = _run("rename", _disk(), name="Passport ")
+    assert "Save" not in out["buttons"]
+    assert out["writes"] == []

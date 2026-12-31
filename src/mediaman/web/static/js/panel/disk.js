@@ -661,9 +661,13 @@
     var mark = JSON.stringify(notes);
     if (mark === noteMark || looking) return;
     noteMark = mark;
+    var had = view.note.contains(D.activeElement);
     view.note.replaceChildren.apply(view.note, notes.map(function (n) {
       return MM.parts.note({ title: n.title, text: n.text, action: n.actions });
     }));
+    // A question answered by the keyboard goes with its buttons.
+    var next = had && (view.note.querySelector('button') || view.disks.querySelector('a'));
+    if (next) next.focus({ preventScroll: true });
   }
 
   function allow(button, n) {

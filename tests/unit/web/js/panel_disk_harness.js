@@ -263,6 +263,18 @@ const scenarios = {
     };
   },
 
+  // A question answered by the keyboard goes: what has the focus then.
+  async comingBack({ then, ...given }) {
+    const w = await page(given);
+    const press = w.button('Coming back');
+    press.focus();
+    given.pool = then;
+    await w.press(press);
+    await w.advance(1000);
+    const at = w.doc.activeElement;
+    return at !== w.doc.body && w.doc.body.contains(at) ? plain(at) : 'body';
+  },
+
   // A press on the question or the note, and what the server was sent.
   async answer({ press, yes, ...given }) {
     const w = await page(given);
