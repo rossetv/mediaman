@@ -40,24 +40,27 @@ class Rig:
         self.roots: dict[tuple[str, str], int] = {}
         self.disks: dict[str, int] = {}
         for name, speed in (("media", 500), ("archive", 100)):
-            path = self.top / name
-            self.disks[name] = conn.execute(
-                "INSERT INTO engine_disks (name, path, shared, state, speed, added_at)"
-                " VALUES (?, ?, 1, 'in_use', ?, ?)",
-                (name, str(path), speed, NOW),
-            ).lastrowid
-            for kind, folder, library in (("movie", "films", "1"), ("tv", "tv", "2")):
-                (path / folder).mkdir(parents=True)
-                (path / folder / ".mediaman-root").write_text("")
-                root = store.add_root_folder(conn, kind, str(path / folder), NOW)
-                conn.execute(
-                    "UPDATE engine_root_folders SET disk_id = ?, plex_library_id = ? WHERE id = ?",
-                    (self.disks[name], library, root),
-                )
-                self.roots[name, kind] = root
+            self.disk(name, speed)
         conn.commit()
         self.fake.add_section("1", "movie", [self.top / "media/films", self.top / "archive/films"])
         self.fake.add_section("2", "show", [self.top / "media/tv", self.top / "archive/tv"])
+
+    def disk(self, name, speed):
+        path = self.top / name
+        self.disks[name] = self.conn.execute(
+            "INSERT INTO engine_disks (name, path, shared, state, speed, added_at)"
+            " VALUES (?, ?, 1, 'in_use', ?, ?)",
+            (name, str(path), speed, NOW),
+        ).lastrowid
+        for kind, folder, library in (("movie", "films", "1"), ("tv", "tv", "2")):
+            (path / folder).mkdir(parents=True)
+            (path / folder / ".mediaman-root").write_text("")
+            root = store.add_root_folder(self.conn, kind, str(path / folder), NOW)
+            self.conn.execute(
+                "UPDATE engine_root_folders SET disk_id = ?, plex_library_id = ? WHERE id = ?",
+                (self.disks[name], library, root),
+            )
+            self.roots[name, kind] = root
 
     def path(self, disk, *parts):
         return self.top / disk / "/".join(parts)
@@ -538,6 +541,37 @@ def test_the_longest_untouched_title_leaves_a_fastest_disk_that_runs_low(rig, mo
     row = rig.row(move)
     assert (row["title_id"], row["why"], row["to_disk"]) == (old, "room", rig.disks["archive"])
     assert _plan(rig, monkeypatch) is None
+
+
+@pytest.mark.parametrize(
+    ("spare", "target"),
+    [
+        ({"flash": 300, "garage": 400, "archive": 5000}, "garage"),
+        ({"flash": 100, "garage": 100, "passport": 300, "archive": 5000}, "passport"),
+        ({"flash": 100, "garage": 100, "passport": 100, "archive": 1}, "archive"),
+        ({"flash": 100, "garage": 150, "passport": 120, "archive": 0}, "garage"),
+    ],
+    ids=["the next fastest", "a slower one", "the slowest", "the one with most room"],
+)
+def test_a_title_goes_to_the_fastest_slower_disk_that_keeps_room_for_new_ones(
+    rig, monkeypatch, spare, target
+):
+    rig.disk("flash", 200)
+    rig.disk("garage", 190)
+    rig.disk("passport", 140)
+    rig.film()
+    gb = 1 << 30
+    # A disk of 4000 GB keeps 200 GB ready.
+    monkeypatch.setattr(moves, "_total", lambda folder: 4000 * gb)
+    monkeypatch.setattr(
+        moves,
+        "_spare",
+        lambda conn, folder, *_: spare.get(Path(folder).parent.name, 0) * gb,
+    )
+
+    move = moves.plan_for_speed(rig.conn)
+
+    assert rig.row(move)["to_disk"] == rig.disks[target]
 
 
 @pytest.mark.parametrize("why", ["held off", "room left", "one speed"])

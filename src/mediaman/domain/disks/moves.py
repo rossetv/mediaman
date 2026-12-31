@@ -35,7 +35,7 @@ import re
 import shutil
 import sqlite3
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from datetime import timedelta
 from functools import partial
 from typing import Any, NamedTuple, Protocol, cast
@@ -690,7 +690,9 @@ def _not_joined(conn: sqlite3.Connection, title: Title) -> bool:
 
 
 def plan_for_speed(conn: sqlite3.Connection) -> int | None:
-    """Queue the one move that would make room on the fastest disks; None where none is wanted."""
+    """Queue the one move that would make room on the fastest disks; None where none is wanted.
+    A title goes to the fastest slower disk that keeps room ready for new ones after it, else to
+    the one with the most room."""
     if not auto_move_enabled():
         return None
     disks = [d for d in places.disks(conn, "in_use") if d.shared and not d.bad and d.roots]
@@ -699,26 +701,38 @@ def plan_for_speed(conn: sqlite3.Connection) -> int | None:
     groups = rules.by_speed(disks)
     if len(groups) < 2 or _a_move_is_going(conn):
         return None
-    fastest, others = groups[0], [d for group in groups[1:] for d in group]
+    fastest, slower = groups[0], groups[1:]
     for disk in fastest:
         spare = _spare(conn, disk.roots[0].path)
         if spare is None or spare >= rules.ready_room(_total(disk.path)):
             return None
     # Each title would fail anew every day on a disk mediaman may not write to.
-    others = [d for d in others if not any(root.path in closed for root in d.roots)]
-    spare_on = {d.id: _spare(conn, d.roots[0].path, "room") for d in others}
+    slower = [[d for d in g if not any(r.path in closed for r in d.roots)] for g in slower]
+    spare_on = {d.id: _spare(conn, d.roots[0].path, "room") or 0 for group in slower for d in group}
+
+    def most_first(disks: Iterable[places.Disk]) -> list[places.Disk]:
+        return sorted(disks, key=lambda d: spare_on[d.id], reverse=True)
+
+    # Each with the room it is to keep ready: none on the slowest, where no new title goes first.
+    by_speed = [
+        (disk, rules.ready_room(_total(disk.path)) if group is not slower[-1] else 0)
+        for group in slower
+        for disk in most_first(group)
+    ]
+    by_spare = [(disk, 0) for disk in most_first(disk for disk, _ in by_speed)]
     playing = playing_now(conn, lambda: ())
-    by_spare = sorted(others, key=lambda d: spare_on[d.id] or 0, reverse=True)
     for title, from_disk, size, items in _untouched(conn, [d.id for d in fastest]):
         if claims.held(conn, *title) or claims.two_copies(conn, *title):
             continue
         if playing.media_ids & items or _failed_lately(conn, title):
             continue
-        for disk in by_spare:
-            if (spare_on[disk.id] or 0) >= size:
-                move_id = queue(conn, title, from_disk, disk.id, "room")
-                if move_id is not None:
-                    return move_id
+        targets = dict.fromkeys(
+            disk.id for disk, ready in (*by_speed, *by_spare) if spare_on[disk.id] >= size + ready
+        )
+        for target in targets:
+            move_id = queue(conn, title, from_disk, target, "room")
+            if move_id is not None:
+                return move_id
     return None
 
 
