@@ -461,6 +461,19 @@ def test_a_disk_that_is_there_cannot_be_counted_as_gone(world):
         absence.count_as_gone(world.conn, world.disks["Garage"], by="person")
 
 
+def test_a_disk_back_since_the_last_look_does_not_count_as_gone(world):
+    movie, file_id, _ = world.film("Garage", "Orbit Seven")
+    world.unplug()
+    world.look()
+    world.plug()
+
+    with pytest.raises(absence.Refused):
+        absence.count_as_gone(world.conn, world.disks["Garage"], by="person")
+
+    assert world.disk()["state"] == "in_use"
+    assert world.one("SELECT file_id FROM engine_movies WHERE id = ?", movie)[0] == file_id
+
+
 def test_a_download_on_its_way_to_a_gone_disk_is_cancelled(world):
     movie = world.film("Media", "Orbit Seven")[0]
     grab = world.conn.execute(
@@ -685,6 +698,47 @@ def test_a_download_being_placed_on_a_disk_that_is_there_is_not_let_go(world):
     downloads.rounds()
 
     assert presses and downloads.state(grab) == "imported"
+
+
+def test_an_import_that_runs_as_its_download_is_let_go_of_records_its_file(world):
+    movie = _new_film(world)
+
+    def move(src, target, **how):
+        placed = transfer(src, target, **how)
+        assert state.cancel_for_missing_disk(world.conn, grab, NOW.isoformat(), error="away")
+        return placed
+
+    downloads = Downloads(world, move=move)
+    grab, _folder = downloads.finished("Garage", movie, "Low Water")
+
+    downloads.rounds()
+
+    [placed] = _files(world)
+    path = world.one(
+        "SELECT p.path FROM engine_movies m JOIN engine_file_places p"
+        " ON p.kind = 'movie' AND p.file_id = m.file_id WHERE m.id = ?",
+        movie,
+    )[0]
+    assert path == str(world.base / placed)
+
+
+def test_a_title_being_moved_is_not_let_go_of(world):
+    movie, file_id, _ = world.film("Garage", "Orbit Seven")
+    world.unplug()
+    world.look()
+    key = TitleKey("movie", 1)
+    unplayable = lost.away(world.conn, key)
+    assert unplayable
+    world.conn.execute(
+        "INSERT INTO engine_moves (kind, title_id, from_disk, to_disk, why, state, asked_at)"
+        " VALUES ('movie', ?, ?, ?, 'room', 'copying', ?)",
+        (movie, world.disks["Garage"], world.disks["Media"], NOW.isoformat()),
+    )
+    world.conn.commit()
+
+    assert lost.let_go_away(world.conn, key, unplayable) is lost.Kept.BUSY
+
+    assert world.one("SELECT file_id FROM engine_movies WHERE id = ?", movie)[0] == file_id
 
 
 def _new_film(world: World) -> int:

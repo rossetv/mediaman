@@ -618,7 +618,7 @@ def test_a_grab_for_a_missing_disk_is_let_go_from_any_state_it_waits_in(conn, ep
 
 
 @pytest.mark.parametrize("reached", ["transferring", "verified", "done"])
-def test_letting_go_part_way_stops_the_open_steps_and_keeps_what_was_placed(conn, eps, reached):
+def test_letting_go_part_way_stops_only_what_was_not_begun(conn, eps, reached):
     gid = _grab(conn, episodes=eps)
     for new in ("completed", "importing", "held"):
         state.set_grab_state(conn, gid, new, NOW)
@@ -634,4 +634,4 @@ def test_letting_go_part_way_stops_the_open_steps_and_keeps_what_was_placed(conn
     assert state.get_grab(conn, gid)["state"] == "cancelled"
     assert _active(conn, gid) == [0, 0]
     steps = [r[0] for r in conn.execute("SELECT step FROM engine_import_steps ORDER BY id")]
-    assert steps == ["failed", "done" if reached == "done" else "failed"]
+    assert steps == ["failed", reached]

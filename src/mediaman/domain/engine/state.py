@@ -887,9 +887,8 @@ def cancel_for_missing_disk(
     conn: sqlite3.Connection, grab_id: int, now: str, *, error: str
 ) -> bool:
     """Cancel a grab in any state, as cancel_grab does: only for one whose disk is seen to be
-    away or counts as gone, which would else wait for it. What it placed there goes the way of
-    the disk's other files, and an import of it under way stops. False, with nothing written,
-    once the grab is over."""
+    away or counts as gone, which would else wait for it. A file part way in goes on by itself,
+    and is recorded or taken back. False, with nothing written, once the grab is over."""
     _measure_its_files(conn, grab_id)
     with own_transaction(conn):
         if not _one(
@@ -901,10 +900,10 @@ def cancel_for_missing_disk(
 
 
 def _cancel_and_stop_import(conn: sqlite3.Connection, grab_id: int, now: str, error: str) -> None:
-    """Fail the steps still open and cancel the grab, inside the caller's transaction."""
+    """Fail the steps not begun and cancel the grab, inside the caller's transaction."""
     conn.execute(
         "UPDATE engine_import_steps SET step = ?, error = ?, updated_at = ?"
-        " WHERE grab_id = ? AND step NOT IN ('done', 'failed')",
+        " WHERE grab_id = ? AND step = 'planned'",
         (IMPORT_FAILED, error, now, grab_id),
     )
     conn.execute(

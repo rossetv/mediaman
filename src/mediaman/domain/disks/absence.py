@@ -318,6 +318,11 @@ def count_as_gone(conn: sqlite3.Connection, disk_id: int, by: str = "week") -> N
     # Imported here: the mover imports what this does.
     from mediaman.domain.disks import moves
 
+    if by == "person":
+        # The last look may be a minute old, and the disk back since.
+        seen = places.disk(conn, disk_id)
+        if seen is not None and _there(conn, seen, set(presence.away(conn))):
+            raise Refused("This disk is back.")
     with write_transaction(conn):
         disk = places.disk(conn, disk_id)
         row = None if disk is None else _row(conn, disk_id)
