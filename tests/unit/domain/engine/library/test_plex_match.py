@@ -128,3 +128,12 @@ def test_a_show_plex_takes_for_another_is_found_where_plex_names_the_folder_its_
     assert plex_match.plays_another_title(
         conn, "200", "/data/shows/Harbour Lights/Season 1/one.mkv"
     )
+
+
+def test_a_file_on_another_disk_than_its_shows_is_told(conn, root):
+    other = store.add_root_folder(conn, "tv", "/flash/tv", NOW)
+    _show(conn, root, OLDER, 2001, "Harbour Lights", files=("one.mkv",))
+    conn.execute("UPDATE engine_episode_files SET root_folder_id = ?", (other,))
+    _scanned(conn, NEWER, ["/flash/tv/Harbour Lights/Season 1/one.mkv"])
+
+    assert _found(conn) == [("Harbour Lights (2001)", "Harbour Lights (2020)")]

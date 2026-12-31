@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -1803,3 +1804,113 @@ def test_the_folder_of_one_season_s_release_is_not_the_shows(conn, libs, folder,
 
     paths = [row[0] for row in conn.execute("SELECT path FROM engine_series")]
     assert paths == ([own] if own else [])
+
+
+# --- A library on several disks -------------------------------------------
+
+
+@pytest.fixture
+def two_disks(conn, libs):
+    """Make library "1" of *kind*, its own root folder under /media and another under /flash."""
+
+    def make(kind="movie"):
+        sub = "movies" if kind == "movie" else "tv"
+        home = libs(kind=kind, root=f"/media/{sub}")
+        other = store.add_root_folder(conn, kind, f"/flash/{sub}", NOW)
+        conn.execute(
+            "INSERT INTO engine_disks (id, name, path, shared, added_at)"
+            " VALUES (2, 'Flash', '/flash', 1, ?)",
+            (NOW,),
+        )
+        conn.execute(
+            "UPDATE engine_root_folders SET disk_id = 2, plex_library_id = '1' WHERE id = ?",
+            (other,),
+        )
+        return home, other
+
+    return make
+
+
+def _places(conn, kind="episode"):
+    rows = conn.execute(
+        "SELECT root_folder_id, path FROM engine_file_places WHERE kind = ? ORDER BY path", (kind,)
+    )
+    return [tuple(row) for row in rows]
+
+
+def _move(conn, state, source, target, *, made=True):
+    files = [{"file_id": 1, "from": source, "to": target, "size": 1, "made": made}]
+    conn.execute(
+        "INSERT INTO engine_moves (kind, title_id, from_disk, to_disk, why, state, files, asked_at)"
+        " VALUES ('movie', 1, 1, 2, 'asked', ?, ?, ?)",
+        (state, json.dumps(files), NOW),
+    )
+
+
+FLASH_FILM = "/flash/movies/Example Film (2020)/Example.Film.2020.mkv"
+
+
+def test_a_film_on_another_disk_is_adopted_there(conn, two_disks):
+    _, other = two_disks()
+
+    summary = adopt_from_plex(conn, FakePlex(movies=[_movie(path=FLASH_FILM)]), None, now=NOW)
+
+    assert summary.skipped == []
+    assert _places(conn, "movie") == [(other, FLASH_FILM)]
+
+
+def test_of_two_copies_of_a_film_the_one_on_the_librarys_own_disk_is_taken(conn, two_disks):
+    home, _ = two_disks()
+    here = "/media/movies/Example Film (2020)/Example.Film.2020.mkv"
+    item = _movie(path=here)
+    item["tracked_files"].insert(0, {"path": FLASH_FILM, "size": 4_000_000_000})
+
+    adopt_from_plex(conn, FakePlex(movies=[item]), None, now=NOW)
+
+    assert _places(conn, "movie") == [(home, here)]
+
+
+@pytest.mark.parametrize(
+    ("state", "made", "taken"),
+    [("copying", False, 0), ("failed", True, 0), ("failed", False, 1), ("done", False, 1)],
+)
+def test_the_files_of_a_move_are_not_taken(conn, two_disks, state, made, taken):
+    two_disks()
+    _move(conn, state, "/media/movies/Example Film (2020)/Example.Film.2020.mkv", FLASH_FILM,
+          made=made)  # fmt: skip
+
+    adopt_from_plex(conn, FakePlex(movies=[_movie(path=FLASH_FILM)]), None, now=NOW)
+
+    assert len(_places(conn, "movie")) == taken
+
+
+@pytest.mark.parametrize("folder", ["Example Show", "Example Show (2019)"])
+def test_a_show_on_two_disks_is_one_show(conn, two_disks, folder):
+    home, other = two_disks("tv")
+    ones = [(1, "/media/tv/Example Show/Season 01/S01E01.mkv")]
+    ones.append((2, "/media/tv/Example Show/Season 01/S01E02.mkv"))
+    third = f"/flash/tv/{folder}/Season 01/S01E03.mkv"
+    plex = FakePlex(seasons=[_season(1, [*ones, (3, third)])])
+
+    adopt_from_plex(conn, plex, FakeTmdb(series=_info()), now=NOW)
+
+    assert _shows(conn) == [("Example Show", 3)]
+    series = conn.execute("SELECT * FROM engine_series").fetchone()
+    assert (series["root_folder_id"], series["path"]) == (home, "Example Show")
+    assert _places(conn) == [(other, third), (home, ones[0][1]), (home, ones[1][1])]
+
+
+def test_an_episode_found_on_another_disk_is_filed_there_for_a_tracked_show(conn, two_disks):
+    home, other = two_disks("tv")
+    first = "/media/tv/Example Show/Season 01/S01E01.mkv"
+    second = "/flash/tv/Example Show/Season 01/S01E02.mkv"
+    tmdb = FakeTmdb(series=_info())
+    adopt_from_plex(conn, FakePlex(seasons=[_season(1, [(1, first)])]), tmdb, now=NOW)
+    conn.execute("UPDATE engine_episodes SET monitored = 1")
+
+    plex = FakePlex(seasons=[_season(1, [(1, first), (2, second)])])
+    adopt_from_plex(conn, plex, tmdb, now=NOW)
+
+    assert _places(conn) == [(other, second), (home, first)]
+    series = conn.execute("SELECT root_folder_id FROM engine_series").fetchone()
+    assert series["root_folder_id"] == home

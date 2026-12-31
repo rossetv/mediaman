@@ -1137,3 +1137,14 @@ def test_a_season_a_name_leaves_open_marks_no_file(world, title, release, at, lo
     file = world.file(series, [episodes[(at[0] - 1) * 24 + at[1] - 1]], release)
     world.look(minutes=48)
     assert world.state_of(file) is None
+
+
+def test_a_file_on_another_disk_is_looked_at_where_it_is(world, tmp_path):
+    world.add_newer()
+    other = store.add_root_folder(world.conn, "tv", str(tmp_path / "flash"), ISO)
+    world.file(world.old, world.eps[0], "Harbour.Lights.S01E01.720p.HDTV.x264-GRP")
+    world.conn.execute("UPDATE engine_episode_files SET root_folder_id = ?", (other,))
+
+    [found] = namesakes.files_of(world.conn, world.old)
+
+    assert found.path == tmp_path / "flash" / "Harbour Lights [2005]" / "old.mkv"
