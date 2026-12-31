@@ -35,7 +35,8 @@ from mediaman.platform.db.engine_schema import SWITCHED_ON_KEY
 logger = logging.getLogger(__name__)
 
 LOST_SEND = "the engine stopped before the download client took it"
-#: How long after its cancel a grab's job is still looked for in the client.
+#: How long after its cancel a grab's job is still looked for in the client. One let go for its
+#: disk has no such end: the disk may be back at any time, with the download's folder on it.
 STRAY_DAYS = 30
 
 _OPEN = "s.step IN ({})".format(", ".join(f"'{step}'" for step in state.IMPORT_STEPS[:-1]))
@@ -108,7 +109,8 @@ def stray(conn: sqlite3.Connection, *, since: str) -> list[sqlite3.Row]:
     return conn.execute(
         "SELECT g.tracking_id, g.kind, g.release_title, g.state, g.state_since, g.last_error"
         " FROM engine_grabs g"
-        " WHERE g.state IN ('cancelled', 'failed', 'imported') AND g.state_since >= ?"
+        " WHERE g.state IN ('cancelled', 'failed', 'imported')"
+        " AND (g.state_since >= ? OR g.last_error IN (?, ?))"
         f" AND COALESCE(g.last_error, '') != ? AND NOT {_IS_OPEN} ORDER BY g.id",
-        (since, LOST_SEND),
+        (since, state.ELSEWHERE, state.DISK_GONE, LOST_SEND),
     ).fetchall()

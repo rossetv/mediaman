@@ -883,6 +883,12 @@ def cancel_waiting_import(conn: sqlite3.Connection, grab_id: int, now: str, *, e
     return True
 
 
+#: Why ``cancel_for_missing_disk`` let a download go: a person had it got again elsewhere, or
+#: its disk counts as gone.
+ELSEWHERE = "Its disk isn’t connected, so it is downloaded to another one."
+DISK_GONE = "its disk is gone"
+
+
 def cancel_for_missing_disk(
     conn: sqlite3.Connection, grab_id: int, now: str, *, error: str
 ) -> bool:

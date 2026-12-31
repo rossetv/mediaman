@@ -6,7 +6,7 @@ import sqlite3
 
 import pytest
 
-from mediaman.domain.engine import state
+from mediaman.domain.engine import restart, state
 from mediaman.domain.engine.library import store
 from tests.helpers.failed_downloads import fail_a_download
 from tests.helpers.import_steps import begin_step
@@ -440,6 +440,14 @@ def test_a_grab_not_yet_importing_can_be_cancelled_and_frees_its_items(conn, eps
         state.set_grab_state(conn, gid, step, NOW)
     state.set_grab_state(conn, gid, "cancelled", LATER)
     assert _active(conn, gid) == [0, 0]
+
+
+def test_what_was_let_go_of_for_its_disk_is_looked_for_however_long_the_disk_was_away(conn, eps):
+    for ref, episode, error in (("let-go", eps[0], state.ELSEWHERE), ("stopped", eps[1], "x")):
+        gid = _grab(conn, tracking_id=ref, episodes=[episode])
+        state.cancel_for_missing_disk(conn, gid, NOW, error=error)
+
+    assert [row["tracking_id"] for row in restart.stray(conn, since=LATER)] == ["let-go"]
 
 
 # === Events ===

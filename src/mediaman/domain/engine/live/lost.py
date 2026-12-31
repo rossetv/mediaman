@@ -41,8 +41,6 @@ class Kept(StrEnum):
     FORBIDDEN = "forbidden"
 
 
-_ELSEWHERE = "Its disk isn’t connected, so it is downloaded to another one."
-
 #: Episodes; None stands for a film.
 _Refs = frozenset[EpisodeRef | None]
 
@@ -278,7 +276,7 @@ def drop_stalled(conn: sqlite3.Connection, key: TitleKey, refs: _Refs) -> None:
     it is searched for anew. Outside any open transaction."""
     for grab, of in stalled(conn, key).items():
         if of & refs:
-            state.cancel_for_missing_disk(conn, grab, now_iso(), error=_ELSEWHERE)
+            state.cancel_for_missing_disk(conn, grab, now_iso(), error=state.ELSEWHERE)
 
 
 def has_other_disk(conn: sqlite3.Connection, key: TitleKey, season: int | None) -> bool:
