@@ -1426,7 +1426,7 @@ def watch_shell(
         )
         if entries[door_id]
     ]
-    asked_waiting = has_any(conn, username, libraries, index, continuing)
+    asked_waiting = has_any(conn, username, libraries, index, up_next)
     later = [_ASKED_ROW, *([_RECOMMENDED_ROW] if picks_on else [])] + (
         [catalog.SHELVES[0][:2]] if tmdb_configured else []
     )

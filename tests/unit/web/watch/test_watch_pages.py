@@ -1991,6 +1991,18 @@ def test_no_place_is_held_for_what_stands_in_continue_watching(
     assert "asked-skel" not in html
 
 
+def test_no_place_is_held_for_a_film_asked_for_that_stands_in_up_next_as_just_arrived(
+    app_factory, conn, library, plex, monkeypatch
+):
+    _asked(conn, "aoife")
+    html = _page(app_factory, conn, monkeypatch, "/", "aoife").text
+
+    page_data = json.loads(re.search(r'id="watch-page-data">(.*?)</script>', html, re.S)[1])
+    assert "movie-101" in page_data["up_next"]
+    assert 'id="watch-asked"' in html
+    assert "asked-skel" not in html
+
+
 def test_the_row_of_what_was_asked_for_opens_as_a_grid(get):
     ctx = get("/?all=asked").json()
 
