@@ -7,7 +7,7 @@ from datetime import timedelta
 
 import pytest
 
-from mediaman.domain.disks import adding, emptying
+from mediaman.domain.disks import absence, adding, emptying
 from tests.helpers.disks import KEEP_FREE, UNIT, World
 
 HOUR = 3600
@@ -498,4 +498,162 @@ def test_a_delete_folder_on_a_broken_disk_does_not_stop_evicting_on_another(worl
     assert world.files("Orbit Nine") == []
     assert world.plays("Night Ferry")
     world.days(3)
+    world.assert_settled()
+
+
+def test_a_season_got_again_leaves_one_copy_once_its_disk_is_back(world):
+    two_shared(world)
+    show = world.show("Orbit Seven", "archive")
+    world.unplug("archive")
+    world.wait_out("archive", HOUR)
+
+    world.get_again("tv", show, "Orbit Seven", season=1, episodes=(1, 2))
+    assert world.arrive() == 1
+    assert "passport" in world.disks_with("Orbit Seven")
+
+    world.plug("archive")
+    world.days(3)
+
+    assert len(world.files("Orbit Seven")) == 2, world.files("Orbit Seven")
+    assert world.disks_with("Orbit Seven") == ["passport"]
+    world.assert_settled()
+
+
+@pytest.mark.parametrize("back", [True, False], ids=["comes-back", "counts-as-gone"])
+def test_a_download_headed_for_a_disk_that_goes_away_arrives_somewhere_in_the_end(world, back):
+    two_shared(world)
+    world.fill("passport")
+    unit = world.ask_for_film("Night Ferry")
+    assert world.headed_for() == ["archive"]
+
+    world.unplug("archive")
+    world.days(1)
+    assert world.files("Night Ferry") == []
+    world.fill("passport", leaving=60)
+    if back:
+        world.plug("archive")
+    else:
+        world.wait_out("archive", 7 * DAY)
+    world.days(2)
+
+    assert world.plays("Night Ferry"), world.grabs()
+    assert world.disks_with("Night Ferry") == (["archive"] if back else ["passport"])
+    assert not world.unplayable(unit.title_id)
+    world.assert_settled()
+
+
+def test_a_disk_unplugged_while_it_is_emptied_is_emptied_once_it_is_back(world):
+    two_shared(world)
+    for name in ("Old Harbour", "Glass Hill", "Orbit Nine"):
+        world.film(name, "archive")
+    world.show("Orbit Seven", "archive")
+
+    emptying.stop_using(world.conn, world.disk_id("archive"))
+    world.run(1)
+    world.unplug("archive")
+    world.days(2)
+    assert world.row("archive")["state"] == "emptying"
+    for name in ("Old Harbour", "Glass Hill", "Orbit Nine", "Orbit Seven"):
+        assert world.files(name), name
+    world.plug("archive")
+    world.days(3)
+
+    assert world.row("archive")["state"] == "empty"
+    for name in ("Old Harbour", "Glass Hill", "Orbit Nine", "Orbit Seven"):
+        assert world.disks_with(name) == ["passport"] and world.plays(name), name
+    world.assert_settled()
+
+
+def test_a_disk_kept_in_use_after_all_stays_as_far_as_the_emptying_got(world):
+    two_shared(world)
+    for name in ("Old Harbour", "Glass Hill", "Orbit Nine"):
+        world.film(name, "archive")
+    emptying.stop_using(world.conn, world.disk_id("archive"))
+    world.run(1)
+
+    emptying.keep_using(world.conn, world.disk_id("archive"))
+    world.days(3)
+
+    assert world.row("archive")["state"] == "in_use"
+    for name in ("Old Harbour", "Glass Hill", "Orbit Nine"):
+        assert len(world.files(name)) == 1 and world.plays(name), name
+    world.assert_settled()
+
+
+def test_a_dead_disk_with_a_show_on_it_and_back_again(world):
+    two_shared(world)
+    world.show("Orbit Seven", "archive")
+    world.unplug("archive")
+    world.wait_out("archive", 7 * DAY)
+    world.days(2)
+    assert world.row("archive")["state"] == "gone"
+
+    world.plug("archive")
+    world.days(3)
+
+    assert world.row("archive")["state"] == "in_use"
+    assert len(world.files("Orbit Seven")) == 2 and world.plays("Orbit Seven")
+    world.assert_settled()
+
+
+ELSEWHERE = pytest.mark.parametrize(
+    "elsewhere",
+    [
+        True,
+        pytest.param(
+            False,
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="a dead disk cannot be taken off the list while a library whose own folder"
+                " was on it has no title on another disk: its missing folder is read as the folder"
+                " of the same name that Plex does have, so Plex seems to list it still",
+            ),
+        ),
+    ],
+    ids=["shows-on-another-disk-too", "no-show-left-elsewhere"],
+)
+
+
+def taken_off_and_added_again(world: World, *, elsewhere: bool) -> None:
+    """ "archive" dies with two films, one of them kept, and a show; an admin gives it up, takes
+    it off the list, and later plugs it in and adds it once more. *elsewhere*: the TV library has
+    a show on another disk too."""
+    two_shared(world)
+    world.film("Old Harbour", "archive")
+    world.film("Glass Hill", "archive")
+    world.keep("Glass Hill")
+    world.show("Orbit Seven", "archive")
+    if elsewhere:
+        world.show("Long Winter", "passport")
+    world.unplug("archive")
+    world.run(3)
+    absence.count_as_gone(world.conn, world.disk_id("archive"), by="person")
+    world.days(1)
+    assert world.plays("Glass Hill") and "passport" in world.disks_with("Glass Hill")
+
+    absence.take_off(world.conn, world.client(), world.disk_id("archive"))
+    world.days(1)
+    assert world.conn.execute("SELECT COUNT(*) FROM engine_disks").fetchone()[0] == 1
+    world.plug("archive")
+    world.add("archive")
+    world.days(3)
+
+
+@ELSEWHERE
+def test_a_disk_taken_off_the_list_and_added_again_lists_its_titles(world, elsewhere):
+    taken_off_and_added_again(world, elsewhere=elsewhere)
+
+    for name in ("Old Harbour", "Glass Hill", "Orbit Seven"):
+        assert world.plays(name) and world.in_library(name), name
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="nothing records the files of a disk that was taken off the list and added again: its"
+    " films stand as deleted to make room, and a kept film that was downloaded meanwhile keeps"
+    " two copies for good",
+)
+def test_a_disk_added_again_leaves_mediaman_knowing_one_copy_of_each_title(world):
+    taken_off_and_added_again(world, elsewhere=True)
+
     world.assert_settled()

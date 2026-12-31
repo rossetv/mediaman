@@ -193,6 +193,9 @@ class Downloads:
     def spare_room(self) -> int | None:
         return None
 
+    def news_server_fails(self, since) -> bool | None:
+        return None
+
 
 class Indexer:
     """Has one release of each title somebody can ask for."""
@@ -253,6 +256,12 @@ class Plex(FakeMediaPlex):
         item = self.item_of(file)
         if item is not None and not item.ids and item.identity[0] in self.guids:
             item.ids = [f"tmdb://{self.guids[item.identity[0]]}"]
+
+    def _group_node(self, group, check):
+        node = super()._group_node(group, check)
+        if group.identity[0] in self.guids:
+            SubElement(node, "Guid", id=f"tmdb://{self.guids[group.identity[0]]}")
+        return node
 
     def join(self, original, new):
         if self.joins:
@@ -687,7 +696,7 @@ class World:
             folder=name,
         )
         self.release(name, size)
-        self.listed(file, self._tmdb)
+        self.listed("movie")
         return movie
 
     def show(self, name: str, disk: str, episodes: int = 2, size: int = 10) -> int:
@@ -715,7 +724,7 @@ class World:
             )
             files.append(file)
         self.release(name, size, season=1, episodes=episodes)
-        self.listed(files[0], self._tmdb, kind="show")
+        self.listed("show")
         return series
 
     def _movie(self, name: str, root: int | None) -> int:
@@ -737,6 +746,7 @@ class World:
         return movie
 
     def _series(self, name: str, root: int | None) -> int:
+        self.plex.guids[name] = self._tmdb
         series = store.add_series(
             self.conn,
             tmdb_id=self._tmdb,
@@ -758,17 +768,10 @@ class World:
     def _profile(self, library: str) -> int:
         return config_store.get_library_settings(self.conn, library)["profile_id"]
 
-    def listed(self, file: Path, tmdb: int, *, kind: str = "movie") -> None:
-        """Plex finds the file, under the TMDB id mediaman knows it by, and mediaman syncs."""
-        library = "1" if kind == "movie" else "2"
-        self.plex.scan(library)
+    def listed(self, kind: str) -> None:
+        """Plex finds what is new in the library, and mediaman syncs."""
+        self.plex.scan("1" if kind == "movie" else "2")
         self.sync()
-        if kind == "show":
-            self.conn.execute(
-                "UPDATE media_items SET tmdb_id = ? WHERE file_path LIKE ?",
-                (tmdb, f"%/{file.parent.parent.name}%"),
-            )
-            self.conn.commit()
 
     def ask_for_film(self, name: str, size: int = 10) -> Unit:
         """Somebody asks for a film mediaman does not have."""
