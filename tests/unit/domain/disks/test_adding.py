@@ -165,6 +165,43 @@ def test_a_disk_plex_knows_by_another_path_goes_on_from_what_a_person_types(conn
     assert places.disk(conn, disk_id).roots[1].plex_path == "/mnt/pool/Garage/tv"
 
 
+def test_a_disk_that_fails_under_the_test_folder_is_not_told_as_plex_being_silent(
+    conn, garage, plex, monkeypatch
+):
+    real = os.mkdir
+
+    def mkdir(path, *args, **kwargs):
+        if os.path.basename(path).startswith("mediaman-find-"):
+            raise OSError(5, "Input/output error")
+        real(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "mkdir", mkdir)
+    disk_id = adding.begin(conn, garage, "Garage")
+
+    adding.carry_on(conn, plex, None, now=NOW)
+
+    assert _steps(conn, disk_id)["plex"] == ("failed", "folder_failed")
+
+
+def test_an_nzbget_that_has_not_loaded_its_settings_is_asked_again(conn, garage, plex, monkeypatch):
+    _nzbget(conn)
+    answers = [SetupNotDone("nzbget_unloaded", "Restart NZBGet."), "done"]
+
+    def add_for(_conn, _client, _roots):
+        if isinstance(answer := answers.pop(0), Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(adding, "add_for", add_for)
+    disk_id = adding.begin(conn, garage, "Garage")
+
+    adding.carry_on(conn, plex, object(), now=NOW)
+    assert _steps(conn, disk_id)["nzbget"] == ("doing", "nzbget_unloaded")
+    adding.carry_on(conn, plex, object(), now=NOW)
+
+    assert places.disk(conn, disk_id).state == "in_use"
+
+
 def test_plex_is_asked_for_a_new_disk_by_the_names_it_has_for_the_others(conn, disks, garage, plex):
     plex.prefix = "/mnt/pool"
     old = _old_disk(conn, disks, f"{disks}/Archive")

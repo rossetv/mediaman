@@ -15,7 +15,7 @@ import posixpath
 import secrets
 import shutil
 import sqlite3
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -655,17 +655,31 @@ def _plex_names(conn: sqlite3.Connection, disk: places.Disk, typed: str | None) 
     return list(dict.fromkeys(names))
 
 
+class _DiskFailed(Exception):
+    """The disk failed under the folder Plex is asked for."""
+
+
+@contextlib.contextmanager
+def _on_the_disk() -> Iterator[None]:
+    """Tell the disk's errors from Plex's, among which every ``OSError`` counts."""
+    try:
+        yield
+    except OSError as exc:
+        raise _DiskFailed from exc
+
+
 def _find(conn: sqlite3.Connection, plex: PlexClient, disk: places.Disk) -> bool:
     """Ask Plex's folder browser for a folder made on the disk, and note where it sees each of
     the disk's folders. False where it sees it nowhere."""
     row = conn.execute("SELECT plex_path FROM engine_disks WHERE id = ?", (disk.id,)).fetchone()
     home = disk.roots[0].path
-    for left in os.listdir(home):
-        if left.startswith(_FIND_PREFIX):
-            with contextlib.suppress(OSError):
-                os.rmdir(os.path.join(home, left))
     probe = os.path.join(home, _FIND_PREFIX + secrets.token_hex(6))
-    os.mkdir(probe)
+    with _on_the_disk():
+        for left in os.listdir(home):
+            if left.startswith(_FIND_PREFIX):
+                with contextlib.suppress(OSError):
+                    os.rmdir(os.path.join(home, left))
+        os.mkdir(probe)
     try:
         rest = probe[len(disk.path) :]
         seen = next(
@@ -677,7 +691,8 @@ def _find(conn: sqlite3.Connection, plex: PlexClient, disk: places.Disk) -> bool
             None,
         )
     finally:
-        os.rmdir(probe)
+        with _on_the_disk():
+            os.rmdir(probe)
     if seen is None:
         return False
     with write_transaction(conn):
@@ -731,6 +746,11 @@ def _plex_step(conn: sqlite3.Connection, disk_id: int, plex: PlexClient | None) 
                 return
         for library, path in wanted:
             plex.scan(library, path)
+    except _DiskFailed:
+        logger.warning("disks.probe_folder_failed disk=%s", disk_id, exc_info=True)
+        said = "mediaman couldn’t use the disk. Check it, then try again."
+        _set(conn, disk_id, "plex", "failed", "folder_failed", said)
+        return
     except PLEX_ERRORS:
         logger.warning("disks.plex_step_waits disk=%s", disk_id, exc_info=True)
         _set(conn, disk_id, "plex", "doing", "plex_silent", _PLEX_SILENT)
@@ -749,7 +769,9 @@ def _nzbget_step(
     try:
         answer = "busy" if nzbget is None else add_for(conn, nzbget, disk.roots)
     except SetupNotDone as exc:
-        _set(conn, disk_id, "nzbget", "failed", exc.code, str(exc))
+        # NZBGet loads what it has saved as it restarts: asked again until it has.
+        state = "doing" if exc.code == "nzbget_unloaded" else "failed"
+        _set(conn, disk_id, "nzbget", state, exc.code, str(exc), now)
         return
     if answer == "busy":
         _set(conn, disk_id, "nzbget", "doing", "nzbget_busy", _NZBGET_BUSY, now)
