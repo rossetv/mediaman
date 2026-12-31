@@ -595,14 +595,18 @@ _ADMINS_ALONE = {"now", "last_look", "failed", "held_by", "asks"}
     ],
     ids=["looking", "nothing-to-tell", "disk", "folder"],
 )
-def test_why_something_stands_is_told_to_an_admin_alone(conn, people, part, told):
+def test_why_something_stands_is_told_to_an_admin_and_to_a_viewer_of_a_disk_alone(
+    conn, people, part, told
+):
     _ask(conn, "mia", SHOW)
 
     (row,) = _waited(conn, part).rows
     (seen,) = _waited(conn, part, user="mia", admin=False).rows
 
     assert {k: row[k] for k in row.keys() & _ADMINS_ALONE} == told
-    assert not seen.keys() & _ADMINS_ALONE
+    assert {k: seen[k] for k in seen.keys() & _ADMINS_ALONE} == (
+        told if told == {"held_by": "disk"} else {}
+    )
 
 
 def test_a_better_copy_that_waits_for_whoever_watches_says_so(conn, people):

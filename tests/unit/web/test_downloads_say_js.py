@@ -606,11 +606,15 @@ def test_each_state_is_one_sentence_and_a_viewer_is_told_no_reason() -> None:
         "The last copy failed. mediaman looks for another.",
         "The copy you chose couldn’t be fetched. mediaman keeps looking.",
     ]
-    held, gone = _calls(
+    held, away, gone = _calls(
         ["saying", _row("hold"), _MOVING, False, False],
+        ["saying", _row("hold", held_by="disk"), _MOVING, False, False],
         ["saying", _row("looking", none="rules", failed=True), _MOVING, False, False],
     )
     assert held == "An admin has to look at the library first. This then goes on by itself."
+    assert away == (
+        "Part of the library isn’t connected right now. This goes on by itself once it is."
+    )
     assert gone == "mediaman keeps looking by itself."
     stopped = {**_MOVING, "stopped": True}
     assert _calls(["saying", _row("downloading", percent=37), stopped, True, False]) == [

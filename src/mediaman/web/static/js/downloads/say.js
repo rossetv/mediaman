@@ -510,7 +510,11 @@
         // Only an admin is told what holds it.
         return row.held === 'limit' ? 'There’s no room for it, and today’s limit on evicting is reached.' : NO_ROOM;
       case 'hold':
-        if (!admin) return 'An admin has to look at the library first. This then goes on by itself.';
+        // A viewer is told of no disk.
+        if (!admin) {
+          return row.held_by === 'disk' ? 'Part of the library isn’t connected right now. This goes on by itself once it is.'
+            : 'An admin has to look at the library first. This then goes on by itself.';
+        }
         if (row.asks) return waitsFor(row);
         return row.held_by === 'disk' ? DISK_AWAY : 'It goes on by itself.' + part;
       case 'downloading': {
