@@ -594,3 +594,46 @@ def test_a_second_copy_stays_while_plex_would_drop_the_title(rig):
     rig.look(DAY)
 
     assert not rig.original().exists() and rig.copy().exists()
+
+
+def _with_trailer(rig):
+    """A film with a trailer in its folder, its move, and the trailer's two places."""
+    movie = rig.film()
+    trailer = rig.original().with_name("trailer.mkv")
+    trailer.write_bytes(b"trailer")
+    return rig.queue(("movie", movie, None)), trailer, rig.copy().with_name("trailer.mkv")
+
+
+def test_an_extra_stays_while_its_copy_is_not_whole(rig):
+    move, trailer, copied = _with_trailer(rig)
+    rig.until("switched", move)
+    copied.write_bytes(b"")
+
+    rig.tick()
+
+    assert trailer.read_bytes() == b"trailer"
+    assert not rig.original().exists()
+
+
+def test_the_copy_of_an_extra_whose_original_is_lost_outlives_the_cancel(rig):
+    move, trailer, copied = _with_trailer(rig)
+    rig.until("copied", move)
+    trailer.unlink()
+    assert moves.cancel(rig.conn, move)
+
+    rig.tick()
+
+    assert copied.read_bytes() == b"trailer"
+    assert not rig.copy().exists()
+
+
+def test_a_title_that_had_gone_over_to_a_disk_now_gone_is_given_back(rig):
+    movie = rig.film()
+    move = rig.queue(("movie", movie, None))
+    rig.until("switched", move)
+
+    rig.unplug("archive")
+    rig.gone("archive")
+
+    assert rig.current_path() == [str(rig.original())]
+    assert rig.item()["file_path"] == str(rig.original())
