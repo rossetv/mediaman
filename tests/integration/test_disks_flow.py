@@ -28,6 +28,11 @@ MOVING = pytest.mark.parametrize(
 )
 
 
+def assert_settled(world: World, moving) -> None:
+    world.assert_settled()
+    assert moving is not held_off or world.moves() == []
+
+
 @pytest.fixture
 def world(conn, tmp_path, monkeypatch, fake_http, fake_response):
     made = World(conn, tmp_path, monkeypatch, fake_http, fake_response)
@@ -57,7 +62,7 @@ def test_films_use_the_tv_disk_when_the_films_disk_is_full(world, moving):
     assert world.disks_with("Night Ferry") == ["archive"]
     assert world.files("Old Harbour") and world.plays("Night Ferry")
     world.days(3)
-    world.assert_settled()
+    assert_settled(world, moving)
 
 
 def three(world: World) -> None:
@@ -83,7 +88,7 @@ def test_a_new_film_goes_to_the_fastest_disk_and_then_to_the_next(world, moving)
     assert world.disks_with("Old Harbour") == ["flash"]
     world.days(3)
     assert world.plays("Night Ferry") and world.plays("Old Harbour")
-    world.assert_settled()
+    assert_settled(world, moving)
 
 
 @MOVING
@@ -100,7 +105,7 @@ def test_two_downloads_at_once_land_on_two_disks_and_leave_room_on_both(world, m
     for disk in world.disks.values():
         assert disk.size - disk.used() // UNIT >= KEEP_FREE
     world.days(3)
-    world.assert_settled()
+    assert_settled(world, moving)
 
 
 @MOVING
@@ -123,7 +128,7 @@ def test_with_no_room_anywhere_just_enough_goes_and_a_kept_film_stays(world, mov
     assert world.files("Long Winter") and world.files("Glass Hill")
     assert world.plays("Night Ferry")
     world.days(3)
-    world.assert_settled()
+    assert_settled(world, moving)
 
 
 @pytest.mark.parametrize(
