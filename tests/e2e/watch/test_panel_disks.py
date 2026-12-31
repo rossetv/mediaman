@@ -30,6 +30,7 @@ def page(browser: Any, watch_state: WatchApp) -> Iterator[Any]:
     assert errors == []
 
 
+# Pressed by key throughout: a click on what has only just been drawn is thrown away, as meant.
 def _panel(page: Any) -> Any:
     return page.locator("#you")
 
@@ -42,13 +43,13 @@ def _disks(app: WatchApp) -> dict[str, str]:
 
 def _pick(page: Any, watch_state: WatchApp) -> None:
     page.goto(f"{watch_state.url}/?you=storage/add")
-    _panel(page).locator("button.gl-row", has_text=NEW_DISK).click()
+    _panel(page).locator("button.gl-row", has_text=NEW_DISK).press("Enter")
 
 
 @pytest.mark.parametrize("watch_state", ["disks_add"], indirect=True)
 def test_a_disk_is_added_to_ready_and_listed(page: Any, watch_state: WatchApp) -> None:
     _pick(page, watch_state)
-    _panel(page).get_by_role("button", name="Add this disk").click()
+    _panel(page).get_by_role("button", name="Add this disk").press("Enter")
 
     expect(_panel(page)).to_contain_text(f"{NEW_DISK} is ready", timeout=30_000)
     assert _disks(watch_state)[NEW_DISK] == "ok"
@@ -59,11 +60,11 @@ def test_where_plex_cannot_find_it_a_typed_path_sets_the_disk_up(
     page: Any, watch_state: WatchApp
 ) -> None:
     _pick(page, watch_state)
-    _panel(page).get_by_role("button", name="Add this disk").click()
+    _panel(page).get_by_role("button", name="Add this disk").press("Enter")
     expect(_panel(page)).to_contain_text(f"Plex can’t find {NEW_DISK}", timeout=30_000)
 
     _panel(page).get_by_label("Where Plex sees it").fill(PLEX_ALIAS)
-    _panel(page).get_by_role("button", name="Try again").click()
+    _panel(page).get_by_role("button", name="Try again").press("Enter")
     expect(_panel(page)).to_contain_text(f"{NEW_DISK} is ready", timeout=30_000)
     assert _disks(watch_state)[NEW_DISK] == "ok"
 
@@ -84,7 +85,7 @@ def test_coming_back_ends_the_question_and_the_disk_is_waited_for(
     page: Any, watch_state: WatchApp
 ) -> None:
     page.goto(f"{watch_state.url}/?you=storage")
-    _panel(page).get_by_role("button", name="Coming back").click()
+    _panel(page).get_by_role("button", name="Coming back").press("Enter")
 
     expect(_panel(page)).to_contain_text("You said it is coming back, so mediaman waits.")
     expect(_panel(page)).not_to_contain_text("Is Passport coming back?")
@@ -95,15 +96,15 @@ def test_gone_for_good_is_asked_twice_and_for_the_password(
     page: Any, watch_state: WatchApp
 ) -> None:
     page.goto(f"{watch_state.url}/?you=storage")
-    _panel(page).get_by_role("button", name="Gone for good").click()
+    _panel(page).get_by_role("button", name="Gone for good").press("Enter")
     question = page.get_by_role("alertdialog", name="Is Passport gone for good?")
     expect(question).to_contain_text("2 kept titles are downloaded again by themselves.")
     assert _disks(watch_state)["Passport"] == "away"
-    question.get_by_role("button", name="Gone for good").click()
+    question.get_by_role("button", name="Gone for good").press("Enter")
 
     reauth = page.locator(".reauth-sheet")
     reauth.locator("input[type=password]").fill(watch_state.people["amy"]["password"])
-    reauth.get_by_role("button", name="Confirm").click()
+    reauth.get_by_role("button", name="Confirm").press("Enter")
 
     expect(_panel(page)).to_contain_text("Counted as gone")
     assert _disks(watch_state)["Passport"] == "gone"
@@ -114,12 +115,12 @@ def test_stopping_a_disk_with_too_little_room_elsewhere_can_be_cancelled(
     page: Any, watch_state: WatchApp
 ) -> None:
     page.goto(f"{watch_state.url}/?you=storage")
-    _panel(page).locator("a.dk-disk", has_text="Media").click()
+    _panel(page).locator("a.dk-disk", has_text="Media").press("Enter")
     stop = _panel(page).get_by_role("button", name="Stop using it")
-    stop.click()
+    stop.press("Enter")
     question = page.get_by_role("alertdialog", name="The other disks have too little room")
     expect(question).to_contain_text("mediaman would evict about")
-    question.get_by_role("button", name="Cancel").click()
+    question.get_by_role("button", name="Cancel").press("Enter")
 
     expect(question).to_have_count(0)
     expect(stop).to_be_visible()

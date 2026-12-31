@@ -26,6 +26,7 @@ TV = [
 SETUP = f"{E2E}test_setup.py"
 PANEL = [
     f"{E2E}watch/test_panel_disk.py",
+    f"{E2E}watch/test_panel_disks.py",
     f"{E2E}watch/test_panel_everywhere.py",
     f"{E2E}watch/test_panel_moves.py",
     f"{E2E}watch/test_panel_people.py",
@@ -79,7 +80,7 @@ def test_two_areas_run_both_and_nothing_else():
         (f"{W}static/css/_watch_asked.css", [f"{E2E}watch/test_asked_cards.py", f"{E2E}watch/test_asked_row.py"]),
         (f"{W}static/js/watch/you.js", [f"{E2E}watch/test_broken_pictures.py", *PANEL, f"{E2E}watch/test_title_quality.py", f"{E2E}watch/test_top_bar_panels.py", f"{E2E}watch/test_you_cast.py", f"{E2E}watch/test_you_email.py", f"{E2E}watch/test_you_focus.py", f"{E2E}watch/test_you_open.py"]),
         (f"{W}static/js/account.js", [f"{E2E}watch/test_broken_pictures.py", *PANEL, f"{E2E}watch/test_title_quality.py", f"{E2E}watch/test_top_bar_panels.py", f"{E2E}watch/test_you_cast.py", f"{E2E}watch/test_you_email.py", f"{E2E}watch/test_you_focus.py", f"{E2E}watch/test_you_open.py"]),
-        (f"{W}static/js/watch/detail.js", [f"{E2E}watch/test_broken_pictures.py", f"{E2E}watch/test_title_close_focus.py", f"{E2E}watch/test_title_deep_link.py", f"{E2E}watch/test_title_downloads_link.py", f"{E2E}watch/test_title_episode_rows.py", f"{E2E}watch/test_title_facts_room.py", f"{E2E}watch/test_title_presses.py", f"{E2E}watch/test_title_quality.py", f"{E2E}watch/test_title_season_bar_narrow.py", f"{E2E}watch/test_title_season_change.py"]),
+        (f"{W}static/js/watch/detail.js", [f"{E2E}watch/test_broken_pictures.py", f"{E2E}watch/test_title_away.py", f"{E2E}watch/test_title_close_focus.py", f"{E2E}watch/test_title_deep_link.py", f"{E2E}watch/test_title_downloads_link.py", f"{E2E}watch/test_title_episode_rows.py", f"{E2E}watch/test_title_facts_room.py", f"{E2E}watch/test_title_presses.py", f"{E2E}watch/test_title_quality.py", f"{E2E}watch/test_title_season_bar_narrow.py", f"{E2E}watch/test_title_season_change.py"]),
     ],
 )  # fmt: skip
 def test_a_watch_feature_runs_its_own_tests(changed, tests):

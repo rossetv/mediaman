@@ -53,7 +53,8 @@ def test_a_viewer_gets_again_what_cannot_be_played_and_is_offered_no_play_meanwh
 
     press = title_page.locator(".ttl-go")
     expect(press).to_have_text(button)
-    press.click()
+    # A key's press: a click on what has only just been drawn is thrown away, as meant.
+    press.press("Enter")
     expect(title_page.locator(".ttl-go.is-get")).to_have_count(0)
     watch_app.download(moving, "downloading", 40)
 
