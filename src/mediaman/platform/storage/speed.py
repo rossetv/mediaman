@@ -41,6 +41,7 @@ def measure(folder: str, *, stop: Callable[[], bool]) -> int:
     each as fast as the slower of writing and reading back. Where what was written cannot be
     read from the disk again, writing counts alone. Raises the OSError it meets, and Stopped
     once *stop* says so."""
+    _clear(folder)
     block = os.urandom(_CHUNK)
     return sorted(_round(folder, block, stop) for _ in range(_ROUNDS))[_ROUNDS // 2]
 
@@ -48,6 +49,7 @@ def measure(folder: str, *, stop: Callable[[], bool]) -> int:
 def clean_test(folder: str) -> None:
     """Write a file in *folder* and read it back. Raises the OSError it meets, EIO where the
     disk gives back other bytes."""
+    _clear(folder)
     block = os.urandom(_CHUNK)
     with _test_file(folder) as fd:
         _write(fd, block, _CLEAN_SIZE, lambda: False)
@@ -60,6 +62,14 @@ def clean_test(folder: str) -> None:
             done += len(data)
         if done != _CLEAN_SIZE:
             raise OSError(errno.EIO, "the disk gave back other bytes", folder)
+
+
+def _clear(folder: str) -> None:
+    """Remove the files an earlier test left in *folder*, one a restart cut off."""
+    with contextlib.suppress(OSError), os.scandir(folder) as entries:
+        for entry in entries:
+            if entry.name.startswith(FILE_PREFIX):
+                os.unlink(entry.path)
 
 
 def _round(folder: str, block: bytes, stop: Callable[[], bool]) -> int:

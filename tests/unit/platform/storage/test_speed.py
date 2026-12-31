@@ -106,3 +106,14 @@ def test_a_disk_that_gives_back_something_else_fails_the_clean_test(tmp_path, mo
 
     assert raised.value.errno == errno.EIO
     assert os.listdir(tmp_path) == []
+
+
+@pytest.mark.parametrize("run", ["measure", "clean_test"])
+def test_a_file_an_earlier_run_left_is_removed_and_no_other(tmp_path, run):
+    (tmp_path / ".mediaman-speed-left").write_bytes(b"x")
+    (tmp_path / "film.mkv").write_bytes(b"x")
+    args = {} if run == "clean_test" else {"stop": lambda: False}
+
+    getattr(speed, run)(str(tmp_path), **args)
+
+    assert os.listdir(tmp_path) == ["film.mkv"]
