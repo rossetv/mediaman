@@ -237,10 +237,10 @@
         v.finished = el('div', 'lb-mend');
         v.missing = el('div', 'lb-missing');
         v.own = el('div', 'gl-group lb-own');
+        v.free = el('span');
         v.body.append.apply(v.body, [
           v.top, v.libs,
-          el('p', 'gl-note', ['How much stays free is set in ',
-            el('button', 'gl-link lb-in', 'Disk space', { type: 'button', 'data-you-go': 'storage' })]),
+          el('p', 'gl-note', [v.free, el('button', 'gl-link lb-in', 'Disk space', { type: 'button', 'data-you-go': 'storage' })]),
           v.setup, v.finished, v.missing,
           el('h3', 'gl-title', 'Titles with their own quality'), v.own
         ].concat(syncParts(v)));
@@ -256,6 +256,9 @@
         F.notTaken.paintRow(v.missing);
       }
       libraries(v);
+      v.free.textContent = F.data.libraries.some(function (l) { return l.shared; })
+        ? 'mediaman picks the disk for each title. Disks, and how much stays free, are in '
+        : 'How much stays free is set in ';
       notes(v);
       F.titles.paint(v.own);
     }

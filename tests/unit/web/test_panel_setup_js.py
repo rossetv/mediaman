@@ -42,7 +42,7 @@ def test_each_row_stands_in_the_group_of_how_it_stands() -> None:
 def test_the_folders_and_eviction_are_asked_about_only_until_they_are_on() -> None:
     out = _run("groups")
 
-    assert out["bare"]["extras"] == ["/?you=settings/libraries", "/?you=storage"]
+    assert out["bare"]["extras"] == ["/?you=storage"]
     assert out["done"]["extras"] == []
 
 

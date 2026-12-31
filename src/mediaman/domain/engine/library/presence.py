@@ -37,7 +37,7 @@ MARKER = ".mediaman-root"
 AWAY = (
     "The library folder {folder} isn’t connected, so nothing is downloaded for it. Check its"
     " disk. It goes on by itself once the disk is back; if you emptied the folder yourself, or"
-    " put an empty disk in its place, choose the folder again in Settings, Libraries."
+    " put an empty disk in its place, say so in Settings, Libraries."
 )
 #: What a person is told of one whose disk has not answered yet.
 WAKING = (
@@ -47,13 +47,13 @@ WAKING = (
 #: What a person is told of one that could not be marked when it was chosen.
 UNMARKED = (
     "mediaman can’t write to the library folder {folder}, so nothing can be added to it. Check"
-    " the folder’s permissions, then choose it again in Settings, Libraries."
+    " the folder’s permissions, then try again in Settings, Libraries."
 )
 #: What a person is told of one mediaman may not look into.
 CLOSED = (
     "mediaman may not open the library folder {folder}, so nothing is downloaded for it. Check the"
-    " folder’s permissions. It goes on by itself after that; an empty folder has to be chosen again"
-    " in Settings, Libraries."
+    " folder’s permissions. It goes on by itself after that; for an empty folder, say in Settings,"
+    " Libraries to use it as it is."
 )
 #: What a person is told of one that holds something and takes no writing.
 READ_ONLY = (
