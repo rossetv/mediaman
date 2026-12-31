@@ -580,12 +580,9 @@ def _folder_of(
 
 def _evicts(conn: sqlite3.Connection, folder: str, lacks: int, cfg: EvictionConfig) -> bool:
     """Whether the evictor would remove titles to give the disk of *folder* what it *lacks*."""
-    disks = library_disks(conn)
-    disk = disk_of_path(folder, disks)
+    disk = disk_of_path(folder, library_disks(conn))
     if disk is None:
         return False
-    # The others' lines tell whether a season may go together with its later ones there.
-    disks = [disk, *(one for one in disks if one != disk)]
     now = now_utc()
     try:
         queue = current.engine().queue()
@@ -593,7 +590,7 @@ def _evicts(conn: sqlite3.Connection, folder: str, lacks: int, cfg: EvictionConf
         return False
     # Plex is not asked: what plays there frees nothing now, and is one title among many.
     playing = playing_now(conn, tuple)
-    figures = reclaimable_by_disk(conn, disks, playing=playing, queue=queue, cfg=cfg, now=now)[0]
+    figures = reclaimable_by_disk(conn, [disk], playing=playing, queue=queue, cfg=cfg, now=now)[0]
     today = left_today(conn, disk.disk_key, cfg, now)
     return figures.reclaimable_bytes >= lacks and (today is None or today >= lacks)
 

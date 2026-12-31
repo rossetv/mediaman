@@ -394,7 +394,7 @@
     var holds = Object.keys(KINDS).some(function (k) {
       return (((stats().storage.kinds[k] || {}).disks) || []).indexOf(d.key) >= 0;
     });
-    return holds ? 'Nothing here can go: what is left is kept, being watched or arrived today.'
+    return holds ? 'Nothing here can go: what is left is kept, being watched, arrived today or can’t be deleted.'
       : 'Nothing of your library is on this disk yet.';
   }
 

@@ -179,7 +179,8 @@ def paths_deletable(
     got_on: Callable[[], object] = lambda: None,
 ) -> dict[str, bool]:
     """Whether each of *paths* passes both ``path_within_delete_roots`` and
-    ``path_on_delete_root_device``, by path, for a list of many titles.
+    ``path_on_delete_root_device``, and is no file in a folder mediaman may not write to, by path,
+    for a list of many titles.
 
     The roots and the mount table are read once for all of them, and each folder's links are
     resolved once. A folder holding several of them is listed once and one file in it looked
@@ -206,6 +207,7 @@ def paths_deletable(
         if path not in may:
             asked[os.path.dirname(path)] = asked.get(os.path.dirname(path), 0) + 1
     listings: dict[str, tuple[int, dict[str, os.DirEntry[str]]] | None] = {}
+    writable: dict[Path, bool] = {}
 
     def judged(path: str) -> bool:
         above, name = os.path.split(path)
@@ -227,15 +229,20 @@ def paths_deletable(
         entry = listing[1].get(name) if listing else None
         try:
             if listing and entry and not entry.is_dir(follow_symlinks=False):
-                link, device = entry.is_symlink(), listing[0]
+                link, device, is_file = entry.is_symlink(), listing[0], True
             else:
                 found = os.lstat(real)
                 link, device = _stat.S_ISLNK(found.st_mode), found.st_dev
+                is_file = _stat.S_ISREG(found.st_mode)
         except OSError:
             return pinned is not None
         if link:
             return _deletable(path, allowed_roots)
         if pinned is None:
+            return False
+        if is_file and folder not in writable:
+            writable[folder] = os.access(folder, os.W_OK | os.X_OK)
+        if is_file and not writable[folder]:
             return False
         if pinned not in devices:
             try:

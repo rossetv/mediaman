@@ -183,6 +183,18 @@ def test_a_disk_whose_title_is_being_watched_leaves_it_to_another(conn, library)
     assert found is not None and (found.disk.name, found.covers) == ("media", True)
 
 
+def test_a_title_that_got_another_link_since_the_last_look_leaves_it_to_another_disk(
+    conn, library, tmp_path
+):
+    flash = library("flash", titles=[("linked", 500, 10)])
+    media = library("media", titles=[("newer", 100, 10)])
+    assert _name(across.gives_up(conn, [flash, media], 10 * GB)) == "flash"
+
+    os.link(tmp_path / "flash" / "films" / "linked", tmp_path / "another")
+
+    assert _name(across.gives_up(conn, [flash, media], 10 * GB)) == "media"
+
+
 def test_what_waits_for_room_does_not_give_up_its_own_file(conn, library):
     flash = library("flash", titles=[("mine", 500, 10)])
     media = library("media", titles=[("newer", 100, 10)])

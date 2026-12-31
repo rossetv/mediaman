@@ -22,7 +22,7 @@ from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
 from mediaman.domain.eviction.disks import LibraryDisk, disk_name, known_disks, library_disks
 from mediaman.domain.eviction.incoming import _by_path, notice_key, room_is_made_on
 from mediaman.domain.eviction.line import GB
-from mediaman.domain.eviction.removed import WAITS_FOR
+from mediaman.domain.eviction.removed import WAITS_FOR, shut_words
 from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.format import format_bytes
 
@@ -205,7 +205,8 @@ class Space:
     def room(self, key: TitleKey, ref: str, size: int = 0) -> dict[str, object]:
         """What the download or search *ref* of the title *key* needs of which disk, as far as
         the evictor's notice tells: the disk's name, the bytes it needs and, while room is made
-        for it, those still to go; each None when not known. *size* is that of a copy that is
+        for it, those still to go; each None when not known. Where titles there stay as mediaman may
+        not write to their folders, "shut" says so. *size* is that of a copy that is
         fetched only once there is room for it: with no notice of it, that tells what it needs."""
         notice = self._notice_for(key)
         disk = notice.disk if notice else None
@@ -226,6 +227,7 @@ class Space:
             "disk": disk_name(disk, self._disks) if disk else None,
             "need": need,
             "togo": need if making else None,
+            "shut": shut_words(notice.detail if notice else None),
         }
 
     def _disks_of(self, key: TitleKey) -> list[LibraryDisk]:
@@ -306,4 +308,4 @@ class Space:
         if notice.reclaimable:
             there = format_bytes(notice.reclaimable).replace(".0 ", " ")
             return f"{needs} on {disk}; {there} there is reclaimable."
-        return f"{needs} on {disk}. Nothing there is reclaimable."
+        return f"{needs} on {disk}. {shut_words(notice.detail) or 'Nothing there is reclaimable.'}"

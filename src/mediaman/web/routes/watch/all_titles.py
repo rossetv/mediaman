@@ -17,8 +17,10 @@ from datetime import datetime, tzinfo
 from typing import Any, Literal, cast, get_args
 
 from mediaman.domain.downloads import card_words
-from mediaman.domain.eviction import across
+from mediaman.domain.eviction.config import read_eviction_config
+from mediaman.domain.eviction.disks import library_disks
 from mediaman.domain.eviction.kept import kept_under_another_key
+from mediaman.domain.eviction.line import line_for
 from mediaman.domain.eviction.playing import playing_now
 from mediaman.domain.library.catalog import DownloadView, EngineView, held_details
 from mediaman.domain.library.following import still_fetched
@@ -427,11 +429,15 @@ def _line(conn: sqlite3.Connection) -> tuple[dict[str, str], dict[str, int]]:
     The order is the evictor's, estimated without asking Plex what plays or the engine
     what downloads: the evictor asks them before it evicts anything.
     """
-    lines = across.Lines(conn, playing=playing_now(conn, lambda: ()), queue=())
+    cfg = read_eviction_config(conn)
+    now = now_utc()
+    playing = playing_now(conn, lambda: ())
     touched: dict[str, str] = {}
     freed: dict[str, int] = {}
-    for disk in lines.disks:
-        for c in lines.of(disk.disk_key):
+    for disk in library_disks(conn):
+        if not disk.trusted:
+            continue
+        for c in line_for(conn, disk, playing=playing, queue=(), cfg=cfg, now=now):
             if not c.evictable or c.untouched_at is None:
                 continue
             key = f"show:{c.show_rating_key}" if c.show_rating_key else f"id:{c.media_item_id}"

@@ -114,6 +114,7 @@ const scenarios = {
     return { sub: D.say(film).sub, facts: D.facts(film), viewers: D.say(theirs).sub };
   },
   // One whose title plays, so that Play stands where the list says its state.
+  shut: () => D.waitsWhy({ told: 'no_space', room: { disk: 'Films', need: 11 * 1024 ** 3, shut: 'mediaman can’t write to /films/A.' } }),
   playsAndWaits: () => [false, true].map((making) => D.say({ ...find('admin', 'movie-513'), making, copy: 'another', play: '/play', room: {} }).sub),
   // A show of several seasons, many episodes of which come one after another.
   busy: () => {

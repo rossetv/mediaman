@@ -1036,31 +1036,17 @@ def test_a_folder_of_a_library_not_ticked_inside_a_ticked_one_takes_nothing_out_
     assert _status(conn)["show-s1"] == ("reclaimable", None)
 
 
-def test_a_season_stays_while_a_later_one_is_on_another_disk(conn, root):
+def test_a_later_season_on_another_disk_holds_no_season_back(conn, root):
     one, other = _show_on_two_disks(conn, root)
 
     assert _statuses(conn, one) == [
-        ("show-s1", "not_reclaimable", "later_season_stays"),
+        ("show-s1", "reclaimable", None),
         ("film", "reclaimable", None),
     ]
     assert _statuses(conn, other) == [("show-s3", "reclaimable", None)]
-
-
-def test_a_season_is_free_to_go_once_the_later_one_has_gone(conn, root):
-    one, _ = _show_on_two_disks(conn, root)
-    conn.execute("DELETE FROM media_items WHERE id = 'show-s3'")
-
-    assert _statuses(conn, one)[0] == ("show-s1", "reclaimable", None)
 
 
 def test_a_watch_of_a_season_on_another_disk_holds_the_shows_place_back(conn, root):
     one, _ = _show_on_two_disks(conn, root, watched_third=1)
 
     assert [media_id for media_id, *_ in _statuses(conn, one)] == ["film", "show-s1"]
-
-
-def test_a_season_is_not_held_by_a_later_one_on_a_disk_that_is_away(conn, root):
-    one, _ = _show_on_two_disks(conn, root)
-    shutil.rmtree(root / "there")
-
-    assert ("show-s1", "reclaimable", None) in _statuses(conn, one)

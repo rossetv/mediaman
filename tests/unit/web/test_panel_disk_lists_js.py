@@ -635,7 +635,7 @@ def test_with_no_title_that_can_go_the_head_says_nothing_can_go_now() -> None:
         (
             {},
             ["films"],
-            "Nothing here can go: what is left is kept, being watched or arrived today.",
+            "Nothing here can go: what is left is kept, being watched, arrived today or can’t be deleted.",
         ),
     ],
 )

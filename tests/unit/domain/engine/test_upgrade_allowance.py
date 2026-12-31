@@ -516,7 +516,7 @@ def test_room_after_removals_is_what_making_the_room_would_allow(
         free_in=lambda _path: 10,
         most_apart=lambda _ways: None,
     )
-    line = [SimpleNamespace(evictable=True, later=(), media_item_id="other", size_bytes=1000)]
+    line = [SimpleNamespace(evictable=True, media_item_id="other", size_bytes=1000)]
     film = store.add_movie(conn, tmdb_id=1, title="Example Film", now=ISO)
     store.add_movie_file(conn, film, "old.mkv", ISO, size_bytes=40)
     monkeypatch.setattr(allowance, "GB", 1)
@@ -524,7 +524,7 @@ def test_room_after_removals_is_what_making_the_room_would_allow(
     monkeypatch.setattr(allowance, "library_disks", lambda _conn: [disk])
     monkeypatch.setattr(allowance, "_by_path", lambda *_a: disk)
     monkeypatch.setattr(current, "engine", lambda: SimpleNamespace(queue=list))
-    monkeypatch.setattr("mediaman.domain.eviction.across.line_for", lambda *_a, **_k: line)
+    monkeypatch.setattr("mediaman.domain.eviction.line.line_for", lambda *_a, **_k: line)
 
     most = allowance._after_removals(
         conn,

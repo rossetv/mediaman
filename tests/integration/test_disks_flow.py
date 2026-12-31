@@ -22,9 +22,10 @@ from mediaman.domain.eviction import across, line, preview
 from mediaman.domain.eviction import run as eviction
 from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.library.scanner.repository._protection import is_protected
+from mediaman.web.routes.dashboard._data import space_reading
 from mediaman.web.routes.dashboard._lists import reclaimable_lines
 from mediaman.web.routes.watch import all_titles, title_admin
-from tests.helpers.disks import KEEP_FREE, UNIT, World
+from tests.helpers.disks import KEEP_FREE, KEY, UNIT, World
 
 HOUR = 3600
 DAY = 24 * HOUR
@@ -219,73 +220,46 @@ def a_show_on_two_disks(world: World) -> None:
     two_shared(world)
     world.show("Orbit Seven", "passport", season=1, size=30)
     world.show("Orbit Seven", "archive", season=2, size=4)
-    world.untouched_for(801, "Orbit Seven", season=1)
-    world.untouched_for(800, "Orbit Seven", season=2)
+    world.untouched_for(501, "Orbit Seven", season=1)
+    world.untouched_for(500, "Orbit Seven", season=2)
 
 
-def test_a_first_season_goes_with_the_later_one_where_nothing_else_is_enough(world):
-    a_show_on_two_disks(world)
-    both_full(world)
-
-    world.ask_for_film("Night Ferry")
-    world.run(3)
-    world.arrive()
-
-    assert world.plays("Night Ferry") and world.files("Orbit Seven") == []
-    world.days(3)
-    world.assert_settled()
-
-
-def test_a_show_untouched_longest_goes_from_both_its_disks_before_a_newer_film(world):
-    a_show_on_two_disks(world)
-    world.film("Glass Hill", "passport", 12)
-    world.untouched_for(2, "Glass Hill")
-    both_full(world)
-
-    world.ask_for_film("Night Ferry")
-    world.run(3)
-    world.arrive()
-
-    assert world.plays("Night Ferry") and world.files("Orbit Seven") == []
-    assert world.files("Glass Hill")
-    world.days(3)
-    world.assert_settled()
-
-
-def test_the_preview_tells_the_seasons_that_then_go(world):
-    a_show_on_two_disks(world)
-    world.film("Glass Hill", "passport", 12)
-    world.untouched_for(2, "Glass Hill")
-    both_full(world)
-    world.ask_for_film("Night Ferry")
-    seasons = {world.media_id(f"Orbit Seven/Season {number}") for number in (1, 2)}
-
-    told = preview.would_go(
-        world.conn,
-        {"daily_limit_gb": 60},
-        secret_key="x",
-        now=world.now,
-        read_sessions=list,
-        every=True,
-    )
-    world.run(3)
-
-    assert set(told.ids) == seasons and told.count == told.today.count == 2
-    assert world.files("Orbit Seven") == [] and world.files("Glass Hill")
-
-
-def shows_on_two_disks(world: World, shows: dict[str, int], first: int, later: int) -> None:
-    """Shows untouched for so many days, their first seasons on "passport" and their second on
-    "archive", which is so short that all of those are not enough for a film there."""
+def test_only_the_last_season_on_the_disk_that_needs_the_room_goes(world):
     held_off(world)
     two_shared(world)
-    for name, days in shows.items():
-        world.show(name, "passport", season=1, size=first)
-        world.show(name, "archive", season=2, size=later)
-        world.untouched_for(days + 1, name, season=1)
-        world.untouched_for(days, name, season=2)
-    world.fill("passport")
-    world.fill("archive", leaving=-KEEP_FREE)
+    for season, disk, size in ((1, "passport", 12), (2, "passport", 12), (3, "archive", 4)):
+        world.show("Orbit Seven", disk, season=season, size=size)
+        world.untouched_for(500, "Orbit Seven", season=season)
+    both_full(world)
+
+    world.ask_for_film("Night Ferry")
+    world.run(3)
+    world.arrive()
+
+    assert world.plays("Night Ferry")
+    assert len(world.files("Orbit Seven/Season 1")) == len(world.files("Orbit Seven/Season 3")) == 2
+    assert world.files("Orbit Seven/Season 2") == []
+    world.days(3)
+    world.assert_settled()
+
+
+def test_a_show_untouched_longest_gives_up_its_season_there_before_a_newer_film(world):
+    a_show_on_two_disks(world)
+    world.film("Glass Hill", "passport", 12)
+    world.untouched_for(2, "Glass Hill")
+    both_full(world)
+    first = world.media_id("Orbit Seven/Season 1")
+
+    world.ask_for_film("Night Ferry")
+    told = everything_that_would_go(world)
+    world.run(3)
+    world.arrive()
+
+    assert (told.ids, told.count, told.today.count) == ((first,), 1, 1)
+    assert world.plays("Night Ferry") and world.files("Glass Hill")
+    assert world.disks_with("Orbit Seven") == ["archive"]
+    world.days(3)
+    world.assert_settled()
 
 
 def everything_that_would_go(world: World) -> preview.Preview:
@@ -294,38 +268,13 @@ def everything_that_would_go(world: World) -> preview.Preview:
     )
 
 
-def test_the_preview_counts_what_it_takes_from_the_later_seasons_disk_against_its_limit(world):
-    shows_on_two_disks(world, {"Orbit Seven": 800, "Long Road": 700}, first=6, later=7)
-    world.limit(13)
-    world.ask_for_film("Night Ferry", size=5)
-    world.ask_for_film("Old Harbour", size=5)
-
-    told = everything_that_would_go(world)
-    world.run(3)
-
-    assert (told.count, told.today.count) == (4, 2)
-    assert world.files("Orbit Seven") == [] and len(world.files("Long Road")) == 4
-
-
-def test_the_preview_counts_each_day_anew_against_the_limit_of_the_later_seasons_disk(world):
-    shows = {"Orbit Seven": 800, "Long Road": 700, "Orbit Nine": 600}
-    shows_on_two_disks(world, shows, first=9, later=6)
-    world.limit(11)
-    for name in ("Night Ferry", "Old Harbour", "Long Winter"):
-        world.ask_for_film(name, size=8)
-
-    told = everything_that_would_go(world)
-
-    assert (told.count, told.today.count) == (6, 2)
-
-
-@pytest.mark.parametrize("why", ["kept", "watched"])
-def test_a_season_is_passed_over_where_the_later_one_may_not_go_with_it(world, why):
+@pytest.mark.parametrize("when", ["lately", "now"])
+def test_a_show_whose_later_season_is_watched_on_another_disk_stays_whole(world, when):
     a_show_on_two_disks(world)
     world.film("Glass Hill", "passport", 12)
-    world.untouched_for(2, "Glass Hill")
-    if why == "kept":
-        world.keep("Orbit Seven/Season 2")
+    world.untouched_for(300, "Glass Hill")
+    if when == "lately":
+        world.untouched_for(1.5, "Orbit Seven", season=2)
     else:
         world.plex.watching = {world.item_of("Orbit Seven S02E01").key}
     both_full(world)
@@ -338,41 +287,16 @@ def test_a_season_is_passed_over_where_the_later_one_may_not_go_with_it(world, w
     assert len(world.files("Orbit Seven")) == 4
 
 
-@pytest.mark.parametrize("why", ["kept", "watched", "limit"])
-def test_no_season_goes_where_the_later_one_on_the_other_disk_may_not(world, why):
+def test_a_later_season_kept_on_another_disk_holds_only_itself(world):
     a_show_on_two_disks(world)
-    if why == "kept":
-        world.keep("Orbit Seven/Season 2")
-    elif why == "watched":
-        world.plex.watching = {world.item_of("Orbit Seven S02E01").key}
-    else:
-        world.limit(20)
-    both_full(world)
-
-    world.ask_for_film("Night Ferry")
-    world.run(3)
-
-    assert len(world.files("Orbit Seven")) == 4
-    [notice] = world.conn.execute("SELECT kind, for_title FROM eviction_notices").fetchall()
-    assert tuple(notice) == ("limit" if why == "limit" else "waiting", "Night Ferry")
-
-
-def test_the_disk_that_loses_fewer_titles_of_a_show_gives_the_room(world):
-    held_off(world)
-    two_shared(world)
-    world.show("Orbit Seven", "passport", season=1, size=12)
-    world.show("Orbit Seven", "archive", season=2, size=12)
-    world.untouched_for(801, "Orbit Seven", season=1)
-    world.untouched_for(800, "Orbit Seven", season=2)
+    world.keep("Orbit Seven/Season 2")
     both_full(world)
 
     world.ask_for_film("Night Ferry")
     world.run(3)
     world.arrive()
 
-    assert world.plays("Night Ferry") and world.disks_with("Orbit Seven") == ["passport"]
-    world.days(3)
-    world.assert_settled()
+    assert world.plays("Night Ferry") and world.disks_with("Orbit Seven") == ["archive"]
 
 
 def test_what_can_be_freed_counts_a_season_whose_later_one_is_on_another_disk(world):
@@ -398,76 +322,138 @@ def reclaimable(world: World) -> dict:
     return reclaimable_lines(world.conn, storage, cfg, [], 10)
 
 
-def test_a_season_is_listed_as_next_to_go_together_with_its_later_one_on_another_disk(world):
+def test_a_season_is_said_to_go_after_a_later_one_on_its_own_disk_only(world):
     a_show_on_two_disks(world)
-    world.film("Glass Hill", "passport", 12)
-    world.untouched_for(2, "Glass Hill")
+    world.show("Orbit Seven", "archive", season=3, size=4)
+    world.untouched_for(500, "Orbit Seven", season=3)
 
     listed = reclaimable(world)
 
     archive, passport = listed["disks"]
-    assert [(i["season_number"], i["after_season"]) for i in archive["items"]] == [(2, None)]
-    assert [(i["season_number"], i["after_season"]) for i in passport["items"]] == [
-        (1, 2),
-        (None, None),
+    assert [(i["season_number"], i["after_season"]) for i in archive["items"]] == [
+        (3, None),
+        (2, 3),
     ]
-    assert (listed["summary"]["titles"], listed["not_reclaimable"]) == (2, [])
+    assert [(i["season_number"], i["after_season"]) for i in passport["items"]] == [(1, None)]
+    assert (listed["summary"]["titles"], listed["not_reclaimable"]) == (1, [])
 
 
-def test_a_season_is_listed_as_staying_with_its_later_one_that_is_kept_on_another_disk(world):
-    a_show_on_two_disks(world)
-    world.keep("Orbit Seven/Season 2")
-
-    listed = reclaimable(world)
-
-    assert [disk["items"] for disk in listed["disks"]] == [[], []]
-    assert [i["season_number"] for i in listed["not_reclaimable"]] == [1]
+def shut(world: World, name: str) -> Path:
+    """The folder of the title's files, in which mediaman may not write."""
+    disk, _, path = world.files(name)[0].partition("/")
+    folder = (world.disks[disk].path / path).parent
+    os.chmod(folder, 0o555)
+    return folder
 
 
-def a_later_season_over_the_limit(world: World) -> None:
-    """The second season on "archive", which has given up 12 of the 15 it may today."""
+@pytest.mark.parametrize("what", ["a film", "a later season", "all of a disk"])
+def test_what_mediaman_may_not_delete_holds_up_no_download_while_another_disk_can_give(
+    world, unlocked, what
+):
     held_off(world)
     two_shared(world)
-    world.show("Orbit Seven", "passport", season=1, size=12)
-    world.show("Orbit Seven", "archive", season=2, size=4)
-    world.film("Long Winter", "archive", 12)
-    world.untouched_for(801, "Orbit Seven", season=1)
-    world.untouched_for(800, "Orbit Seven", season=2)
-    world.untouched_for(900, "Long Winter")
-    world.limit(15)
+    if what == "a later season":
+        for season in (1, 2):
+            world.show("Orbit Nine", "passport", season=season, size=12)
+            world.untouched_for(300, "Orbit Nine", season=season)
+        shut(world, "Orbit Nine/Season 2")
+    else:
+        world.film("Orbit Nine", "passport", 12)
+        world.untouched_for(300, "Orbit Nine")
+        shut(world, "Orbit Nine")
+    if what == "all of a disk":
+        world.film("Long Winter", "passport", 12)
+        world.untouched_for(290, "Long Winter")
+        shut(world, "Long Winter")
+    world.film("Glass Hill", "archive", 12)
+    world.untouched_for(200, "Glass Hill")
+    both_full(world)
+    stay = [*world.files("Orbit Nine"), *world.files("Long Winter")]
+    goes = world.media_id("Glass Hill")
+    archive, passport = reclaimable(world)["disks"]
+    _, freed = all_titles._line(world.conn)
+
+    world.ask_for_film("Night Ferry")
+    told = everything_that_would_go(world)
+    world.run(3)
+    world.arrive()
+
+    assert ([i["media_item_id"] for i in archive["items"]], passport["items"]) == ([goes], [])
+    assert (told.ids, list(freed)) == ((goes,), [f"id:{goes}"])
+    assert world.plays("Night Ferry") and world.files("Glass Hill") == []
+    assert [*world.files("Orbit Nine"), *world.files("Long Winter")] == stay
+    world.days(3)
+    world.assert_settled()
+
+
+@pytest.mark.parametrize("other", ["archive", "garage"], ids=["same-disk", "another-disk"])
+def test_a_film_whose_old_copy_cannot_be_deleted_holds_up_no_download(world, unlocked, other):
+    two_shared(world)
+    world.film("Orbit Nine", "passport", 12)
+    world.untouched_for(300, "Orbit Nine")
+    lock(world, "passport")
+    emptying.stop_using(world.conn, world.disk_id("passport"))
+    world.run(12)
+    assert world.disks_with("Orbit Nine") == ["archive", "passport"]
+    held_off(world)
+    if other == "garage":
+        world.mount("garage", 200, 100)
+        world.add("garage")
+    world.film("Glass Hill", other, 12)
+    world.untouched_for(200, "Glass Hill")
+    both_full(world)
+
+    goes = world.media_id("Glass Hill")
+    listed = [i["media_item_id"] for disk in reclaimable(world)["disks"] for i in disk["items"]]
+
+    world.ask_for_film("Night Ferry")
+    told = everything_that_would_go(world)
+    world.run(3)
+    world.arrive()
+
+    assert (listed, told.ids) == ([goes], (goes,))
+    assert world.plays("Night Ferry") and world.files("Glass Hill") == []
+    assert world.disks_with("Orbit Nine") == ["archive", "passport"]
+
+    world.unplug("passport")
+    a_week_without_an_answer(world, "passport")
+    world.film("Long Winter", other, 12)
+    world.untouched_for(100, "Long Winter")
     both_full(world)
     world.ask_for_film("Old Harbour")
     world.run(3)
     world.arrive()
-    assert world.files("Long Winter") == [] and world.plays("Old Harbour")
-    both_full(world)
+
+    assert world.plays("Old Harbour") and "archive" not in world.disks_with("Orbit Nine")
 
 
-def test_a_season_is_passed_over_where_the_limit_of_the_later_ones_disk_holds_it(world):
-    a_later_season_over_the_limit(world)
-    world.film("Glass Hill", "passport", 12)
-    world.untouched_for(2, "Glass Hill")
+def test_where_only_what_mediaman_may_not_delete_is_left_its_folder_is_named(world, unlocked):
+    held_off(world)
+    two_shared(world)
+    world.film("Orbit Nine", "passport", 12)
+    world.untouched_for(300, "Orbit Nine")
+    folder = shut(world, "Orbit Nine")
     world.fill("passport")
+    world.fill("archive", leaving=-KEEP_FREE)
 
-    world.ask_for_film("Night Ferry")
+    world.look_for_film("Night Ferry", user="viewer")
     world.run(3)
+
+    words = (
+        f"mediaman can’t write to {folder}, so nothing there can be evicted. Check its permissions."
+    )
+    assert world.row_of("Night Ferry", admin=True)["room"]["shut"] == words
+    assert "Orbit Nine" not in json.dumps(world.row_of("Night Ferry", admin=False))
+    assert words in [n.get("say") for n in space_reading(world.conn, KEY).stats["notices"]]
+    assert [i["title"] for i in reclaimable(world)["not_reclaimable"]] == ["Orbit Nine"]
+    written = world.conn.execute("SELECT detail FROM audit_log WHERE action = 'eviction_waiting'")
+    assert [detail for (detail,) in written] == ["for:Night Ferry"]
+
+    os.chmod(folder, 0o755)
+    world.run(12)
     world.arrive()
 
-    assert world.plays("Night Ferry") and world.files("Glass Hill") == []
-    assert len(world.files("Orbit Seven")) == 4
-
-
-def test_the_preview_tells_the_limit_on_the_later_seasons_disk_that_lets_both_go(world):
-    a_later_season_over_the_limit(world)
-    world.ask_for_film("Night Ferry")
-
-    told = preview.would_go(
-        world.conn, {"daily_limit_gb": 14}, secret_key="x", now=world.now, read_sessions=list
-    )
-
-    [held] = told.held
-    assert "/archive/" in held.disk and held.title == "Night Ferry"
-    assert 15 < (held.limit_gb or 0) <= 17
+    assert world.plays("Night Ferry") and world.files("Orbit Nine") == []
 
 
 def test_the_preview_tells_the_limit_that_lets_a_second_film_in_beside_the_first(world):
@@ -489,26 +475,6 @@ def test_the_preview_tells_the_limit_that_lets_a_second_film_in_beside_the_first
     assert told.today.count == 1
     [held] = told.held
     assert 23 < (held.limit_gb or 0) <= 25
-
-
-def test_the_limit_of_the_later_seasons_disk_is_told_there_where_a_press_lets_both_go(world):
-    a_later_season_over_the_limit(world)
-
-    world.ask_for_film("Night Ferry")
-    world.run(3)
-
-    assert len(world.files("Orbit Seven")) == 4
-    [notice] = world.conn.execute("SELECT * FROM eviction_notices").fetchall()
-    assert (notice["kind"], notice["for_title"]) == ("limit", "Night Ferry")
-    assert "/archive/" in notice["disk_key"]
-
-    eviction.allow_more_today(world.conn, notice["disk_key"], world.now)
-    world.run(3)
-    world.arrive()
-
-    assert world.files("Orbit Seven") == [] and world.plays("Night Ferry")
-    world.days(3)
-    world.assert_settled()
 
 
 def test_a_later_season_on_a_disk_that_is_away_holds_nothing_back(world):

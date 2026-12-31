@@ -40,9 +40,35 @@ WAITS_FOR = {
     CLIENT_SILENT: "Making room waits for NZBGet to answer.",
     FILES_STAY: "Making room waits for NZBGet to remove the files of a download that is over.",
 }
+# In the detail of a notice, after whom it waits for: how many more folders than the first there are
+# in which mediaman may not write, and that one.
+_SHUT = "\nshut:"
 
 #: By download, what of it is on each disk, by the disk's key: what goes by itself, and what stays.
 There = dict[str, dict[str, tuple[int, int]]]
+
+
+def with_shut(detail: str | None, folders: Sequence[str]) -> str | None:
+    """The *detail* of a notice that waits beside titles in *folders*, where mediaman may not
+    write."""
+    return f"{detail}{_SHUT}{len(folders) - 1}:{folders[0]}" if folders else detail
+
+
+def without_shut(detail: str | None) -> str | None:
+    return detail and detail.partition(_SHUT)[0]
+
+
+def shut_words(detail: str | None) -> str:
+    """What an admin is told of the folders in the *detail* of a notice, "" where it has none."""
+    more, _, folder = (detail or "").partition(_SHUT)[2].partition(":")
+    if not folder:
+        return ""
+    others = {"0": "", "1": " and one other folder"}.get(more, f" and {more} other folders")
+    whose = "their" if others else "its"
+    return (
+        f"mediaman can’t write to {folder}{others}, so nothing there can be evicted."
+        f" Check {whose} permissions."
+    )
 
 
 class Removal(NamedTuple):

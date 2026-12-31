@@ -59,6 +59,7 @@ _UNLINKED_HOLD_S = 3600
 _link_reads: DiskReads[bool] = DiskReads(4)
 # With each, the paths it is of: another caller may be given the read under way.
 _now_reads: DiskReads[tuple[tuple[str, ...], int | None]] = DiskReads(16, keeps=False)
+_shut_reads: DiskReads[tuple[tuple[str, ...], list[str] | None]] = DiskReads(16, keeps=False)
 #: How many reads of a disk's files are waited for before one's own are not read in time.
 _TURNS = 5
 _root_reads: DiskReads[bool] = DiskReads(16, keeps=False)
@@ -155,6 +156,17 @@ def frees_now(disk_key: str, paths: Sequence[str]) -> int | None:
         return freed
 
     return _read_of(_now_reads, disk_key, paths, read)
+
+
+def shut_folders(disk_key: str, paths: Sequence[str]) -> list[str]:
+    """The folders of the files at *paths* in which mediaman may not write, each once, in their
+    order; none where that is not read in time."""
+
+    def read(paths: Sequence[str]) -> list[str]:
+        folders = dict.fromkeys(os.path.dirname(path) for path in paths if os.path.isfile(path))
+        return [folder for folder in folders if not os.access(folder, os.W_OK | os.X_OK)]
+
+    return _read_of(_shut_reads, disk_key, paths, read) or [] if paths else []
 
 
 def answering_roots() -> list[str]:

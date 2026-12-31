@@ -1462,9 +1462,10 @@ def test_nothing_goes_for_a_film_whose_room_cannot_all_be_made_and_its_title_say
     assert all(path.exists() for path in paths)
     assert _asked_again(world) == 0
     kind, detail, need = world.notice(str(world.library))
+    shut = f"\nshut:0:{paths[-1].parent}" if why == "cannot be deleted" else ""
     assert (kind, detail) == (
         "limit" if why == "over the limit" else "waiting",
-        "for:Glass Harbour",
+        f"for:Glass Harbour{shut}",
     )
     # No person waits for a search of it.
     runner = SimpleNamespace(waited_for=frozenset)

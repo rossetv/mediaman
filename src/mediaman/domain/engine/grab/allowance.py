@@ -122,12 +122,11 @@ def _after_removals(
     """``room_after_removals`` for the library folder *path* alone. On one disk of several that
     are *shared*, the room of the files a copy replaces is not counted on, as it is not when its
     disk is chosen."""
-    from mediaman.domain.eviction import across
+    from mediaman.domain.eviction.line import line_for
     from mediaman.domain.eviction.playing import PlayingNow
 
     ways = rooms.ways(path, kind)
-    disks = library_disks(conn)
-    disk = _by_path(f"{path}/-", disks)
+    disk = _by_path(f"{path}/-", library_disks(conn))
     stopped = (
         disk
         and conn.execute(
@@ -145,10 +144,9 @@ def _after_removals(
     queue = current.engine().queue()
     # An estimate: what plays is not read, and the evictor itself leaves it.
     playing = PlayingNow(frozenset(), frozenset(), False)
-    lines = across.Lines(conn, cfg=cfg, disks=disks, playing=playing, queue=queue)
     goes = sum(
         one.size_bytes
-        for one in lines.of(disk.disk_key)
+        for one in line_for(conn, disk, playing=playing, queue=queue, cfg=cfg)
         if one.evictable and one.media_item_id not in own
     )
     if not goes:

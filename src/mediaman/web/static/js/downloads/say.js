@@ -641,7 +641,7 @@
     var disk = room.disk || 'the disk';
     var text = item.told === 'no_space' ? 'The copy found needs ' + D.gb(room.need) + ' more on ' + disk + '.'
       : (room.disk || 'The disk') + ' is full. This one needs ' + D.gb(room.need) + ' more.';
-    return text + ' It goes on by itself once there is room.';
+    return text + (room.shut ? ' ' + room.shut : '') + ' It goes on by itself once there is room.';
   };
 
   function whyHeld(item) {

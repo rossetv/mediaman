@@ -116,6 +116,13 @@ def test_a_row_with_play_still_says_how_it_stands() -> None:
     assert busy["held"][1].endswith("on hold")
 
 
+def test_a_wait_for_room_names_the_folder_mediaman_can_not_delete_from() -> None:
+    assert _run("shut") == (
+        "The copy found needs 11 GB more on Films. mediaman can’t write to /films/A. "
+        "It goes on by itself once there is room."
+    )
+
+
 def test_a_stuck_title_gives_an_admin_the_reason_with_the_disk_and_what_stayed() -> None:
     whys = {key: told["why"] for key, told in _run("admin").items() if told["why"]}
     assert whys == {

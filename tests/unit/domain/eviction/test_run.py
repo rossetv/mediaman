@@ -7,7 +7,6 @@ import os
 import threading
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 
 import pytest
 
@@ -980,6 +979,23 @@ def test_a_title_with_no_copy_to_be_found_stays_and_the_next_goes(conn, disk, mo
     assert not os.path.exists(found)
 
 
+def test_a_title_whose_removal_is_refused_stays_and_the_next_goes(conn, disk, monkeypatch):
+    refused = _movie(conn, disk, "refused", days_untouched=300)
+    film = _movie(conn, disk, "next", days_untouched=200)
+    evict = run._Pass.evict
+
+    def refusing(self, candidate, *args, **given):
+        named = candidate.media_item_id == "refused"
+        return None if named else evict(self, candidate, *args, **given)
+
+    monkeypatch.setattr(run._Pass, "evict", refusing)
+
+    _pass(conn)
+
+    assert os.path.exists(refused)
+    assert not os.path.exists(film)
+
+
 def test_downloads_whose_disk_cannot_be_told_are_noticed(conn, disk, monkeypatch):
     from mediaman.domain.eviction.incoming import CannotTell
 
@@ -1628,23 +1644,6 @@ LATER = NOW + timedelta(minutes=1)
 def _just_passed(monkeypatch) -> None:
     """Make the evictor have made a full pass a minute before LATER."""
     monkeypatch.setattr(run, "_last_in_full", NOW)
-
-
-def test_what_another_disks_limit_holds_is_listed_once_beside_what_that_disk_tells_itself(conn):
-    run._set_notice(conn, "/disks/archive", "waiting", "for:Dune", need=GB, for_title="Dune")
-    landing = Landing("Night Ferry", 10 * GB, "d", key="movie:4")
-    a_pass = SimpleNamespace(
-        conn=conn, held_there=[("/disks/archive", landing, 4 * GB)], quiet={}, allowed={}
-    )
-
-    run._tell_held_there(a_pass)
-    run._tell_held_there(a_pass)
-
-    [notice] = conn.execute("SELECT kind, for_title, held FROM eviction_notices").fetchall()
-    assert (notice["kind"], notice["for_title"]) == ("waiting", "Dune")
-    assert json.loads(notice["held"]) == [
-        {"title": "Night Ferry", "key": "movie:4", "kind": "limit", "need": 4 * GB}
-    ]
 
 
 def _no_reads(monkeypatch) -> list[str]:

@@ -24,8 +24,7 @@ running yet, nothing is evicted.
 Where a library is on several disks, a disk of it gives up titles only for a download that has
 started, which stays on that disk, or for a release not fetched yet for which none of them has
 room; being short of its keep-free amount alone costs no title, and neither does what nobody
-asked for while one of them is away. The titles that go for one download can be on several of
-them: a season goes together with the later ones of its show, wherever they are.
+asked for while one of them is away.
 
 With eviction switched off nothing goes.
 """
@@ -67,6 +66,7 @@ from mediaman.domain.eviction.disks import (
     known_disks,
     library_disks,
     remember_disks,
+    shut_folders,
 )
 from mediaman.domain.eviction.incoming import (
     CannotTell,
@@ -102,6 +102,8 @@ from mediaman.domain.eviction.removed import (
     removals,
     save_there,
     save_watch,
+    with_shut,
+    without_shut,
 )
 from mediaman.domain.eviction.removing import (
     DiskHangs,
@@ -257,9 +259,6 @@ class _Plan:
     landings: list[Landing] = field(default_factory=list)
     waiting: list[Landing] = field(default_factory=list)
     held: list[Landing] = field(default_factory=list)
-    #: Those that today's limit of another disk alone holds, each with that disk and the bytes
-    #: that would go from it.
-    held_there: list[tuple[str, Landing, int]] = field(default_factory=list)
     #: Whether a library of the disk is on others too: then nothing goes for it to keep free.
     shared: bool = False
 
@@ -283,9 +282,6 @@ class _Plan:
         gone = sum(o.written for o in self.landings if o.id not in now and not o.passing)
         for kept in (self.landings, self.waiting, self.held):
             kept[:] = [now[one.id] for one in kept if one.id in now]
-        self.held_there[:] = [
-            (key, now[one.id], size) for key, one, size in self.held_there if one.id in now
-        ]
         return gone
 
     @property
@@ -580,10 +576,6 @@ class _Pass:
     own: set[str] = field(default_factory=set)
     #: The downloads and releases it could make no room for.
     left_waiting: list[Landing] = field(default_factory=list)
-    #: ``_Plan.held_there`` of every disk.
-    held_there: list[tuple[str, Landing, int]] = field(default_factory=list)
-    #: The disks with nothing of their own to tell, each with its notice before the pass.
-    quiet: dict[str, tuple[str, str | None] | None] = field(default_factory=dict)
     #: Why each file a download replaces is not counted on to go, by its path.
     uncounted: dict[str, str] = field(default_factory=dict)
     #: The disks a removal of its own hung on, left alone until the next pass though they answer.
@@ -697,7 +689,7 @@ class _Pass:
         played as the title may be."""
         doubt = old.doubt
         if not doubt and not paths_deletable([old.path], self.roots)[old.path]:
-            doubt = "it is outside the folders mediaman may delete from"
+            doubt = "mediaman may not delete it where it is"
         if doubt:
             self.uncounted[old.path] = doubt
         return not doubt
@@ -1084,7 +1076,7 @@ class _Room:
     and the copy checks asked."""
 
     def __init__(self, run: _Pass, disk: LibraryDisk, line: list[Candidate]) -> None:
-        self.run, self.disk, self.lines = run, disk, run.lines
+        self.run, self.disk = run, disk
         self.line = [candidate for candidate in line if candidate.evictable]
         #: The titles that went or stay, and the shows a season of which stays.
         self.done: set[str] = set()
@@ -1122,34 +1114,12 @@ class _Room:
         return sum(self.size(c) for c in self.line if self.open(c))
 
     def choose(self, need: int, *, whole: bool) -> list[Candidate]:
-        """The titles next in line that free *need* bytes, with those on other disks that go
-        before one of them: with *whole* all of them or none, else the first of them."""
-        key, may, is_open, size = self.disk.disk_key, self._comes_back, self.open, self.size
+        """The titles next in line that free *need* bytes: with *whole* all of them or none, else
+        the first of them."""
         if whole:
-            return self.lines.choose(key, need, may=may, is_open=is_open, size=size)
-        return next(self.lines.steps(key, may=may, is_open=is_open, size=size), [])
-
-    def frees(self, chosen: Iterable[Candidate]) -> int:
-        """The bytes *chosen* free on the disk."""
-        return sum(self.size(c) for c in chosen if c.disk_key == self.disk.disk_key)
-
-    def left_out(
-        self, plan: _Plan, landing: Landing, chosen: Sequence[Candidate], left: int | None
-    ) -> bool:
-        """Note in *plan* that *landing* has to do without its room, where *chosen* are none, or
-        more than may go today: from the disk the bytes *left*. Whether it has."""
-        going = across.going(chosen, self.size)
-        here, lines = going.pop(self.disk.disk_key, 0), self.lines
-        over = next((key for key, size in going.items() if not lines.fits_today({key: size})), None)
-        if not chosen or (over is not None and lines.is_stopped(over)):
-            plan.waiting.append(landing)
-        elif left is not None and here > left:
-            plan.held.append(landing)
-        elif over is not None:
-            plan.held_there.append((over, landing, going[over]))
-        else:
-            return False
-        return True
+            line = [c for c in self.line if self.open(c)]
+            return across.choose(line, need, may=self._comes_back, size=self.size)
+        return next(([c] for c in self.line if self.open(c) and self._comes_back(c)), [])
 
     def may_go(self, chosen: list[Candidate]) -> bool | None:
         """Whether every one of *chosen* may go this moment and frees what was counted on; one
@@ -1164,7 +1134,7 @@ class _Room:
             going = goes.get(candidate.media_item_id, ())
             # One another title tracks stays, and frees nothing.
             paths = [path for path in candidate.paths if os.path.normpath(path) in going]
-            frees = frees_now(candidate.disk_key, paths)
+            frees = frees_now(self.disk.disk_key, paths)
             if (
                 not frees
                 or _plays(playing, candidate.media_item_id, candidate.show_rating_key)
@@ -1198,8 +1168,12 @@ def _plan(
             continue  # the disk has room for it as it is
         need = plan.short_for(landing, look)
         chosen = room.choose(need, whole=True) if need else []
-        if need and room.left_out(plan, landing, chosen, left):
-            over = over or (room.frees(chosen) if plan.held else 0)
+        total = sum(map(room.size, chosen))
+        if need and not chosen:
+            plan.waiting.append(landing)
+        elif left is not None and total > left:
+            plan.held.append(landing)
+            over = over or total
         else:
             plan.landings.append(landing)
     return plan, over
@@ -1307,19 +1281,6 @@ def _go(
     return freed, after
 
 
-def _goes_elsewhere(run: _Pass, candidate: Candidate, plan: _Plan, short: int) -> bool:
-    """Remove *candidate* from another disk than the one *plan* is of, where a season that goes
-    after it is; whether it went."""
-    disk = next(d for d in run.disks if d.disk_key == candidate.disk_key)
-    look = run.look(disk)
-    if look is None:
-        return False
-    try:
-        return _go(run, disk, look, candidate, plan, short)[0] is not None
-    except DiskHangs:
-        return False
-
-
 def _make_room(run: _Pass, disk: LibraryDisk, missed_before: Collection[str]) -> bool:
     """Evict from *disk* until it has what it needs, and tell the admin what holds it back;
     return whether its free space could not be read."""
@@ -1363,15 +1324,15 @@ def _make_room(run: _Pass, disk: LibraryDisk, missed_before: Collection[str]) ->
     # By the start as well: while the space of what went is late, only that tells of it.
     while need := max(min(plan.short(start) - back, plan.short(now)), 0):
         chosen = room.choose(need, whole=bool(plan.landings))
-        if plan.landings:
-            if room.left_out(plan, plan.landings[-1], chosen, left):
-                plan.landings.pop()
-                over_limit = over_limit or (room.frees(chosen) if plan.held else 0)
-                continue
-        elif not chosen:
+        total = sum(map(room.size, chosen))
+        if plan.landings and (not chosen or (left is not None and total > left)):
+            (plan.held if chosen else plan.waiting).append(plan.landings.pop())
+            over_limit = over_limit or total
+            continue
+        if not chosen:
             break
-        elif left is not None and room.frees(chosen) > left:
-            by_limit, over_limit = True, room.frees(chosen)
+        if left is not None and total > left:
+            by_limit, over_limit = True, total
             break
         # Finding copies can take minutes, in which any of them may have begun to play.
         may_go = room.may_go(chosen)
@@ -1402,10 +1363,6 @@ def _make_room(run: _Pass, disk: LibraryDisk, missed_before: Collection[str]) ->
         if min(plan.short(start) - back, plan.short(now)) <= 0:
             continue
         candidate = chosen[0]
-        if candidate.disk_key != key:
-            if not _goes_elsewhere(run, candidate, plan, short_at_start):
-                room.stay(candidate)
-            continue
         try:
             freed, after = _go(run, disk, now, candidate, plan, short_at_start)
         except DiskHangs:
@@ -1420,8 +1377,7 @@ def _make_room(run: _Pass, disk: LibraryDisk, missed_before: Collection[str]) ->
             return True
         now = after
         back += plan.look_again(now)
-    run.left_waiting += plan.waiting + plan.held + [one for _, one, _ in plan.held_there]
-    run.held_there += plan.held_there
+    run.left_waiting += plan.waiting + plan.held
     _tell(run, plan, now, room, before, need, by_limit, over_limit)
     return False
 
@@ -1451,10 +1407,11 @@ def _tell(
         if plan.short(look.unanswered):
             detail = CLIENT_SILENT if look.incoming.unsure else FILES_STAY
     else:
-        run.quiet[key] = before
+        _clear_notice(conn, key)
         return
     for_title = named.title if named else None
     too_much = kind == "limit" and over_limit > run.cfg.daily_limit_gb * GB
+    shut = shut_folders(key, _cannot_go(run.lines.of(key))) if kind == "waiting" else []
     reclaimable, held = room.reclaimable(), _held_json(plan, look, named)
     # One step, so that more allowed meanwhile is either seen here or takes this notice away.
     with write_transaction(conn):
@@ -1465,7 +1422,7 @@ def _tell(
             conn,
             key,
             kind,
-            detail,
+            with_shut(detail, shut),
             need=need,
             for_title=for_title,
             for_key=named.key if named else None,
@@ -1479,7 +1436,7 @@ def _tell(
         _audit_change(
             conn,
             key,
-            before,
+            before and (before[0], without_shut(before[1])),
             kind,
             detail,
             f"eviction_{kind}",
@@ -1490,63 +1447,9 @@ def _tell(
         )
 
 
-def _tell_held_there(run: _Pass) -> None:
-    """Tell of each download that the limit of another disk holds on that disk, where allowing
-    more lets it go on, and clear the notices of the disks with nothing to tell."""
-    conn = run.conn
-    held: dict[str, list[tuple[Landing, int]]] = {}
-    for key, landing, size in run.held_there:
-        held.setdefault(key, []).append((landing, size))
-    for key in run.quiet.keys() - held.keys():
-        _clear_notice(conn, key)
-    for key, those in held.items():
-        with write_transaction(conn):
-            own = None if key in run.quiet else _notice(conn, key)
-            if _allowed(conn).get(key) != run.allowed.get(key):
-                if own is None:
-                    _clear_notice(conn, key)
-                continue
-            listed = [
-                {"title": one.title, "key": one.key, "kind": "limit", "need": size}
-                for one, size in those[own is None :]
-            ]
-            if own is not None:
-                (raw,) = conn.execute(
-                    "SELECT held FROM eviction_notices WHERE disk_key = ?", (key,)
-                ).fetchone()
-                # One the pass did not write anew lists them already.
-                others = [h for h in json.loads(raw or "[]") if h not in listed]
-                conn.execute(
-                    "UPDATE eviction_notices SET held = ? WHERE disk_key = ?",
-                    (json.dumps([*others, *listed]), key),
-                )
-                continue
-            first, size = those[0]
-            detail = f"for:{first.title}"
-            _set_notice(
-                conn,
-                key,
-                "limit",
-                detail,
-                need=size,
-                for_title=first.title,
-                for_key=first.key,
-                reclaimable=sum(c.size_bytes for c in run.lines.of(key) if c.evictable),
-                held=json.dumps(listed) if listed else None,
-                next_bytes=size if size > run.cfg.daily_limit_gb * GB else None,
-            )
-        _audit_change(
-            conn,
-            key,
-            run.quiet.get(key),
-            "limit",
-            detail,
-            "eviction_limit",
-            detail,
-            need=size,
-            for_title=first.title,
-            keep_free=run.keep_free,
-        )
+def _cannot_go(line: Iterable[Candidate]) -> list[str]:
+    """The files of the titles in *line* that mediaman may not delete."""
+    return [path for one in line if one.reason == "cannot_delete" for path in one.paths]
 
 
 def _tell_changed(run: _Pass, room: _Room) -> None:
@@ -1859,7 +1762,6 @@ def _one_pass(
                     _go_on(conn, each, "untrusted", "trusted")
         elif disk.reason != _BUSY and _hold(conn, disk, _unanswered):
             missed.add(disk.disk_key)
-    _tell_held_there(run)
     _unanswered.clear()
     _unanswered.update(missed)
     keys = [CANNOT_TELL_KEY, *(d.disk_key for d in disks)]
