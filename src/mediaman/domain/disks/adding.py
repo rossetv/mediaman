@@ -778,8 +778,8 @@ def _nzbget_step(
     try:
         answer = "busy" if nzbget is None else add_for(conn, nzbget, disk.roots)
     except SetupNotDone as exc:
-        # NZBGet loads what it has saved as it restarts: asked again until it has.
-        state = "doing" if exc.code == "nzbget_unloaded" else "failed"
+        # NZBGet loads what it has saved as it restarts, and a person ends a pause: asked again.
+        state = "doing" if exc.code in ("nzbget_unloaded", "nzbget_paused") else "failed"
         _set(conn, disk_id, "nzbget", state, exc.code, str(exc), now)
         return
     if answer == "busy":

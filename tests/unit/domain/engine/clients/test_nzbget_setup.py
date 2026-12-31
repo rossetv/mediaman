@@ -1315,6 +1315,19 @@ def test_nzbget_downloading_is_to_be_tried_again_and_nothing_is_written(shelf, c
     assert nzbget.file == before and "reload" not in nzbget.methods
 
 
+@pytest.mark.parametrize("what", ["PostPaused", "ScanPaused"])
+def test_nzbget_paused_by_hand_is_told_apart_from_a_busy_one(shelf, client, nzbget, what):
+    conn, roots = shelf
+    nzbget.status[what] = True
+    before = nzbget.file
+
+    with pytest.raises(SetupNotDone) as caught:
+        add_for(conn, client, roots())
+
+    assert caught.value.code == "nzbget_paused"
+    assert nzbget.file == before
+
+
 @pytest.mark.parametrize("why", ["not told its name", "does not see it"])
 def test_a_disk_nzbget_cannot_find_is_said_and_nothing_is_written(
     shelf, client, nzbget, tmp_path, why

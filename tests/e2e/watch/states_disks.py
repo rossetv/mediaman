@@ -620,7 +620,7 @@ def _let_engine_ask(world: World) -> None:
 
 
 def _add(
-    *, leave: bool = True, plex: str = "", busy: bool = False
+    *, leave: bool = True, plex: str = "", busy: bool = False, paused: bool = False
 ) -> Callable[[sqlite3.Connection, World], None]:
     def state(conn: sqlite3.Connection, world: World) -> None:
         from tests.unit.domain.engine.clients.test_nzbget_setup import StandInNzbget
@@ -640,6 +640,9 @@ def _add(
             _plex_trouble(world, plex)
         if busy:
             world.nzbget_disks.nzbget.queue = [{"NZBID": 1, "Status": "DOWNLOADING"}]
+            _begin(conn, _folder(world, NEW_DISK))
+        if paused:
+            world.nzbget_disks.nzbget.status["PostPaused"] = True
             _begin(conn, _folder(world, NEW_DISK))
         world.ticking = True
 
@@ -730,6 +733,7 @@ STATES: dict[str, Callable[[sqlite3.Connection, World], object]] = {
     "disks_add": _add(),
     "disks_add_working": _add(plex="waits"),
     "disks_add_nzbget": _add(busy=True),  # added, and waiting for NZBGet to be idle
+    "disks_add_paused": _add(paused=True),  # the same, for a pause that a person has to end
     "disks_add_plex_fails": _add(plex="alias"),
     "disks_add_no_leave": _add(leave=False),
     "title_away": _title_away,

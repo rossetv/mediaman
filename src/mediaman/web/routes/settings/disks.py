@@ -336,7 +336,7 @@ def _being_set_up(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
     def state(disk_id: int) -> str:
         steps = adding._setup(conn, disk_id).values()
-        if any(step["state"] == "failed" for step in steps):
+        if any(step["state"] == "failed" or step["code"] == "nzbget_paused" for step in steps):
             return "needs_you"
         if any(step["code"] == "nzbget_busy" for step in steps):
             return "waiting"

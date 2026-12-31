@@ -306,6 +306,23 @@ def test_a_disk_is_offered_and_added(client, conn, garage) -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("code", "state"), [("nzbget_busy", "waiting"), ("nzbget_paused", "needs_you")]
+)
+def test_a_disk_being_set_up_needs_somebody_where_nzbget_was_paused_by_hand(
+    client, conn, garage, code, state
+) -> None:
+    step = {"state": "doing", "code": code, "said": "x"}
+    conn.execute(
+        "INSERT INTO engine_disks (name, path, state, setup, added_at)"
+        " VALUES ('Garage', ?, 'adding', ?, 'x')",
+        (garage, json.dumps({"nzbget": step})),
+    )
+    conn.commit()
+
+    assert [d["state"] for d in client.get("/api/disks").json()["adding"]] == [state]
+
+
 def test_adding_without_leave_to_delete_names_the_folders(
     client, conn, garage, monkeypatch
 ) -> None:

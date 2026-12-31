@@ -345,7 +345,7 @@ def add_for(
             whose=f"{row['id']} {row['url']}",
         )
     except SetupNotDone as exc:
-        if exc.code in ("nzbget_busy", "nzbget_paused", "nzbget_restart"):
+        if exc.code in ("nzbget_busy", "nzbget_restart"):
             return "busy"
         if exc.code != "nzbget_left_paused":  # the change is made, and health tells of the pause
             raise

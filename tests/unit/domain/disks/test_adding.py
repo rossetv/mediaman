@@ -231,6 +231,27 @@ def test_plex_is_asked_for_a_new_disk_by_the_names_it_has_for_the_others(conn, d
     assert places.disk(conn, disk_id).roots[0].plex_path.startswith("/mnt/pool/Garage/")
 
 
+def test_the_setup_goes_on_by_itself_once_a_paused_nzbget_is_resumed(
+    conn, garage, plex, monkeypatch
+):
+    _nzbget(conn)
+    paused = [SetupNotDone("nzbget_paused", "NZBGet's unpacking is paused.")]
+
+    def add_for(_conn, _client, _roots):
+        if paused:
+            raise paused.pop()
+        return "done"
+
+    monkeypatch.setattr(adding, "add_for", add_for)
+    disk_id = adding.begin(conn, garage, "Garage")
+
+    adding.carry_on(conn, plex, object(), now=NOW)
+    assert _steps(conn, disk_id)["nzbget"] == ("doing", "nzbget_paused")
+
+    adding.carry_on(conn, plex, object(), now=NOW)
+    assert places.disk(conn, disk_id).state == "in_use"
+
+
 def test_a_busy_nzbget_is_waited_for_and_a_refusal_is_told(conn, garage, plex, monkeypatch):
     _nzbget(conn)
     answers = ["busy", "busy", SetupNotDone("nzbget_shut", "NZBGet may not write there.")]

@@ -24,6 +24,7 @@
   var VOLUME_LINE = '- /disks:/disks:rslave';
   var BUSY_WORDS = {
     nzbget_busy: 'NZBGet is downloading. This goes on once it is done.',
+    nzbget_paused: 'NZBGet’s unpacking or folder scan is paused. Resume it in NZBGet, and this goes on.',
     plex_silent: 'Plex isn’t answering. This goes on once it does.',
     plex_waiting: 'Plex hasn’t taken the folder yet. mediaman tries again.',
   };

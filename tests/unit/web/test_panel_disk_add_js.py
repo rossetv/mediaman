@@ -97,6 +97,15 @@ def test_a_browser_that_did_not_start_it_shows_how_far_the_disk_has_got() -> Non
     assert out["went"] == [] and out["posts"] == []
 
 
+def test_a_paused_nzbget_is_named_with_what_to_do_about_it() -> None:
+    setup = _setup("done", "done")
+    setup["ready"] = False
+    setup["steps"]["nzbget"] = {"state": "doing", "code": "nzbget_paused", "said": "x"}
+    out = _run("reload", adding=ADDING, setup=setup)
+    assert "paused. Resume it in NZBGet" in out["text"]
+    assert "NZBGet is downloading" not in out["text"]
+
+
 def test_a_browser_that_did_not_start_it_names_the_folder_plex_cannot_find() -> None:
     out = _run("reload", adding=ADDING, setup=_setup("done", "failed", "plex_cannot_find"))
     assert "Plex has no folder /disks/garage." in out["text"]
