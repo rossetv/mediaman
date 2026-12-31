@@ -360,7 +360,7 @@ def test_stopping_a_disk_speaks_the_pages_codes(client, conn, tmp_path, monkeypa
 
     assert (only.status_code, only.json()["error"]) == (409, "last")
     real = client.get(f"/api/disks/{media}/stop").json()
-    assert set(real) == {"ok", "fits", "short", "evicts", "kept_fit", "seen"}
+    assert set(real) == {"ok", "fits", "short", "evicts", "kept_fit", "may_evict", "seen"}
     back = client.post(f"/api/disks/{media}/use").json()
     assert (back["error"], back["said"]) == (
         "not_now",
@@ -375,6 +375,7 @@ def test_stopping_a_disk_speaks_the_pages_codes(client, conn, tmp_path, monkeypa
         "short": 5,
         "evicts": 2,
         "kept_fit": True,
+        "may_evict": True,
         "seen": "s1",
     }
 

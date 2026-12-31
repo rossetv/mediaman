@@ -546,13 +546,17 @@ def would_stop(disk_id: _DiskId) -> JSONResponse:
     from mediaman.domain.disks import emptying
 
     _found(disk_id)
-    would = emptying.would(get_db(), disk_id)
+    try:
+        would = emptying.would(get_db(), disk_id)
+    except emptying.Refused as exc:
+        return _not_emptied(exc)
     return respond_ok(
         {
             "fits": would.fits,
             "short": would.short_bytes,
             "evicts": would.evicts,
             "kept_fit": would.kept_fit,
+            "may_evict": would.may_evict,
             "seen": would.seen,
         }
     )

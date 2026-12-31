@@ -874,10 +874,16 @@ def test_gone_for_good_says_what_becomes_of_the_titles_before_it_does_anything(y
             id="too-little-room",
         ),
         pytest.param(
-            {"fits": False, "kept_fit": False},
+            {"fits": False, "kept_fit": False, "may_evict": True},
             "What has to stay on Archive doesn’t fit on the other disks",
             [],
             id="kept-too-large",
+        ),
+        pytest.param(
+            {"fits": False, "kept_fit": False, "may_evict": False, "short": 2000 * G},
+            "The other disks have too little room",
+            [],
+            id="nothing-to-evict",
         ),
     ],
 )

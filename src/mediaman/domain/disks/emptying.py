@@ -33,14 +33,19 @@ from mediaman.domain.eviction.disks import library_disks
 from mediaman.domain.eviction.line import Candidate, line_for
 from mediaman.domain.eviction.playing import playing_now, plex_sessions
 from mediaman.domain.eviction.run import evict_named
+from mediaman.domain.library.activity.sources import PlexSession
 from mediaman.domain.mail import disks as mail
 from mediaman.platform.db import write_transaction
+from mediaman.platform.storage.disk_reads import DiskReads, patiently
 from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.time import now_iso, parse_iso_utc
 
 logger = logging.getLogger(__name__)
 
 _GB = 1024**3
+# A mount that hangs without an error must not stop the minute's job. Nothing is kept: a disk
+# is called empty only by what is on it now.
+_walks: DiskReads[tuple[set[str], list[str]]] = DiskReads(16, keeps=False)
 _ACTIVE = "('queued', 'copying', 'copied', 'switched')"
 # What the line says of a title that is not to be evicted, whatever leave was given.
 _NOT_EVICTED = ("kept", "not_reclaimable", "unreadable", "outside_folders")
@@ -129,6 +134,8 @@ class Would(NamedTuple):
     kept_fit: bool
     #: A digest of the answer, which the press that gives leave sends back.
     seen: str
+    #: False where nothing on the disk is up for eviction, kept or not.
+    may_evict: bool = True
 
 
 class Stays(NamedTuple):
@@ -201,18 +208,31 @@ _ON_DISK = (
 )
 
 
-def _found(conn: sqlite3.Connection, disk: places.Disk) -> _Found:
-    """What is on the disk, which is there. A title is on it only by a file that is."""
-    closed: list[str] = []
-    seen: set[str] = set()
+def _videos(disk: places.Disk) -> tuple[set[str], list[str]] | None:
+    """The videos on the disk and what cannot be opened; None where it does not answer."""
 
-    def note(error: OSError) -> None:
-        if not isinstance(error, FileNotFoundError):
-            closed.append(error.filename)
+    def walk(_: str) -> tuple[set[str], list[str]]:
+        seen: set[str] = set()
+        closed: list[str] = []
 
-    for root in disk.roots:
-        seen.update(moves.videos_in(root.path, note))
+        def note(error: OSError) -> None:
+            if not isinstance(error, FileNotFoundError):
+                closed.append(error.filename)
 
+        for root in disk.roots:
+            seen.update(moves.videos_in(root.path, note))
+        return seen, closed
+
+    return _walks.read(disk.path, walk)
+
+
+def _found(conn: sqlite3.Connection, disk: places.Disk) -> _Found | None:
+    """What is on the disk, which is there; None where it does not answer. A title is on it
+    only by a file that is."""
+    walked = _videos(disk)
+    if walked is None:
+        return None
+    seen, closed = walked
     rows: dict[moves.Title, list[sqlite3.Row]] = {}
     for row in conn.execute(_ON_DISK, {"disk": disk.id}):
         if row["path"] in seen or _there(row["path"]):
@@ -331,7 +351,8 @@ def _two_copies(conn: sqlite3.Connection) -> set[moves.Title]:
 
 
 def _account(conn: sqlite3.Connection, disk: places.Disk) -> _Account | None:
-    """What becomes of all that is on a disk being emptied; None while the disk is away."""
+    """What becomes of all that is on a disk being emptied; None while the disk is away or does
+    not answer."""
     away = set(presence.away(conn))
     row = conn.execute(
         "SELECT emptying_at, leave FROM engine_disks WHERE id = ?", (disk.id,)
@@ -339,6 +360,8 @@ def _account(conn: sqlite3.Connection, disk: places.Disk) -> _Account | None:
     if _out(conn, disk, away):
         return None
     found = _found(conn, disk)
+    if found is None:
+        return None
     failed = _failed(conn, disk.id, row["emptying_at"])
     unread = dict(moves.unread_of(conn, disk.id, row["emptying_at"] or "9999"))
     twice = _two_copies(conn)
@@ -490,7 +513,13 @@ def _unplaced(
     titles: Sequence[_Title], takes: dict[moves.Title, list[int]], spare: dict[int, int]
 ) -> list[_Title]:
     """The titles that find no room, each whole on one disk, the largest placed first."""
-    free = dict(spare)
+    return _place(titles, takes, dict(spare))
+
+
+def _place(
+    titles: Sequence[_Title], takes: dict[moves.Title, list[int]], free: dict[int, int]
+) -> list[_Title]:
+    """``_unplaced``, which takes what it places off *free*."""
     over = []
     for one in sorted(titles, key=lambda t: -t.size):
         fitting = [d for d in takes[one.title] if free[d] >= one.size]
@@ -499,6 +528,37 @@ def _unplaced(
         else:
             over.append(one)
     return over
+
+
+def _take_off_others(conn: sqlite3.Connection, disk_id: int, spare: dict[int, int]) -> None:
+    """Take off *spare* what the other disks being emptied have still to move."""
+    for other in places.disks(conn, "emptying"):
+        if _out(conn, other, set(presence.away(conn))) or (found := _found(conn, other)) is None:
+            continue
+        leave = frozenset(
+            json.loads(
+                conn.execute("SELECT leave FROM engine_disks WHERE id = ?", (other.id,)).fetchone()[
+                    "leave"
+                ]
+                or "[]"
+            )
+        )
+        # What is being written is off the free room already.
+        begun = {
+            (r["kind"], r["title_id"], r["season"])
+            for r in conn.execute(
+                "SELECT kind, title_id, season FROM engine_moves WHERE from_disk = ?"
+                " AND state IN ('copying', 'copied', 'switched')",
+                (other.id,),
+            )
+        }
+        stays = begun | _failed(conn, other.id, None).keys()
+        titles = [t for t in found.titles if t.title not in stays and not t.items & leave]
+        takes, free = _rooms(conn, other.id, titles)
+        free |= spare
+        takes = {title: [d for d in on if d != disk_id] for title, on in takes.items()}
+        _place(titles, takes, free)
+        spare.update({d: free[d] for d in spare})
 
 
 def _line(conn: sqlite3.Connection, disk_id: int) -> list[Candidate]:
@@ -523,12 +583,17 @@ def _plan(conn: sqlite3.Connection, disk: places.Disk) -> tuple[Would, list[str]
     """What stopping would take, and the titles it would evict, as the library lists them."""
     disk_id = disk.id
     stays = _failed(conn, disk_id, None)
-    found = _found(conn, disk)
-    titles = [t for t in found.titles if t.title not in stays]
-    takes, spare = _rooms(conn, disk_id, titles)
+    # A person waits for this answer: a sleeping disk may take its time.
+    with patiently():
+        found = _found(conn, disk)
+        if found is None:
+            raise Refused("silent", f"{disk.name} doesn’t answer just now. Try again later.")
+        titles = [t for t in found.titles if t.title not in stays]
+        takes, spare = _rooms(conn, disk_id, titles)
+        _take_off_others(conn, disk_id, spare)
     over = _unplaced(titles, takes, spare)
     evicted: list[_Title] = []
-    kept_fit = True
+    kept_fit = may_evict = True
     if over:
         by_item = {item: t for t in titles for item in t.items}
         line = _line(conn, disk_id) if _may_evict() else []
@@ -540,12 +605,13 @@ def _plan(conn: sqlite3.Connection, disk: places.Disk) -> tuple[Would, list[str]
             gone = {t.title for t in list(going)[:count]}
             return not _unplaced([t for t in titles if t.title not in gone], takes, spare)
 
+        may_evict = bool(line)
         kept_fit = fits_without(len(going))
         evicted = list(going)[: bisect_left(range(len(going)), True, key=fits_without)]
     ids = sorted(item for t in evicted for item in t.items)
     seen = hashlib.sha256(json.dumps([disk_id, not over, kept_fit, ids]).encode()).hexdigest()
     short = sum(t.size for t in over)
-    return Would(not over, short, len(evicted), kept_fit, seen[:16]), ids
+    return Would(not over, short, len(evicted), kept_fit, seen[:16], may_evict), ids
 
 
 def would(conn: sqlite3.Connection, disk_id: int) -> Would:
@@ -576,6 +642,10 @@ def stop_using(
     if _out(conn, disk, set(presence.away(conn))):
         raise Refused("away", f"{disk.name} is away. Plug it in first.")
     found, ids = _plan(conn, disk)
+    if not found.kept_fit and not found.may_evict:
+        raise Refused(
+            "no_space", "The other disks have too little room. Add a disk, or make room on them."
+        )
     if not found.kept_fit:
         raise Refused(
             "kept_dont_fit",
@@ -627,6 +697,11 @@ def _use(conn: sqlite3.Connection, disk_id: int, was: str) -> None:
 def carry_on(conn: sqlite3.Connection, secret_key: str, *, now: datetime) -> None:
     """Take each emptying a step further, and tell the admins of a disk that can be unplugged.
     To be called outside a write transaction."""
+    with patiently():
+        _carry_on(conn, secret_key, now)
+
+
+def _carry_on(conn: sqlite3.Connection, secret_key: str, now: datetime) -> None:
     for disk in places.disks(conn, "emptying"):
         # A move that found no room after all is chosen again, perhaps to another disk.
         for row in conn.execute(
@@ -718,7 +793,19 @@ def _evict_one(
     secret_key: str,
 ) -> None:
     """Evict the longest untouched of the titles leave was given for."""
+    silent = False
+
+    def sessions() -> list[PlexSession]:
+        nonlocal silent
+        try:
+            return plex_sessions(conn, secret_key)
+        except Exception:
+            silent = True
+            raise
+
     for candidate in line:
+        if silent:
+            return
         if (
             candidate.media_item_id in leave
             and candidate.evictable
@@ -727,7 +814,7 @@ def _evict_one(
                 [candidate.media_item_id],
                 disk_id=disk_id,
                 secret_key=secret_key,
-                read_sessions=lambda: plex_sessions(conn, secret_key),
+                read_sessions=sessions,
             )
         ):
             return

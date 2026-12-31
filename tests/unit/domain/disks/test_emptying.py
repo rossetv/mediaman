@@ -5,6 +5,8 @@ from __future__ import annotations
 import errno
 import json
 import re
+import threading
+import time
 from datetime import timedelta
 from pathlib import Path
 
@@ -22,6 +24,7 @@ from mediaman.domain.eviction import disks as eviction_disks
 from mediaman.domain.library.activity.sources import PlexSession
 from mediaman.domain.mail import disks as mail
 from mediaman.platform import db as database
+from mediaman.platform.storage import disk_reads
 from mediaman.shared.time import now_utc
 from tests.helpers.factories import insert_media_item, insert_settings
 from tests.helpers.fake_plex import SERVER, TOKEN
@@ -43,9 +46,9 @@ class Emptied:
         self.free = {"media": 1 << 40, "archive": 1 << 40}
 
         def left_on(rooms, folder):
-            disk = "archive" if "/archive/" in folder else "media"
+            disk = folder.split("/disks/")[1].split("/")[0]
             held = sum(f.stat().st_size for f in (self.rig.top / disk).rglob("*.mkv"))
-            return self.free[disk] - (held if disk == "archive" else 0) + 20 * GB
+            return self.free[disk] - (0 if disk == "media" else held) + 20 * GB
 
         monkeypatch.setattr(Rooms, "left_on", left_on)
         # Both lie on one device here.
@@ -785,3 +788,75 @@ def test_the_library_and_the_disks_are_read_as_often_for_many_titles_as_for_few(
     films(range(3, 12))
 
     assert costs() == few
+
+
+def test_two_disks_stopped_are_not_both_promised_the_same_room(emptied):
+    conn, rig = emptied.conn, emptied.rig
+    rig.queue(("movie", rig.film(name="Orbit Nine", tmdb=1, item="m1"), None))
+    rig.run()
+    second = emptied.film("Night Ferry", 2, day="02-01")
+    garage = conn.execute(
+        "INSERT INTO engine_disks (name, path, shared, state, added_at)"
+        " VALUES ('garage', ?, 1, 'in_use', 'x')",
+        (str(rig.top / "garage"),),
+    ).lastrowid
+    (rig.top / "garage/films").mkdir(parents=True)
+    (rig.top / "garage/films/.mediaman-root").write_text("")
+    root = store.add_root_folder(conn, "movie", str(rig.top / "garage/films"), "x")
+    conn.execute(
+        "UPDATE engine_root_folders SET disk_id = ?, plex_library_id = '1' WHERE id = ?",
+        (garage, root),
+    )
+    conn.commit()
+    # Room on the third disk for either film, and nowhere else.
+    emptied.free.update(
+        media=0, archive=emptied.moved("Orbit Nine").stat().st_size, garage=second.stat().st_size
+    )
+    emptying.stop_using(conn, rig.disks["archive"])
+
+    assert emptied.would().fits is False
+
+
+def test_a_silent_plex_is_asked_once_however_many_titles_have_leave(emptied, monkeypatch):
+    for number in range(1, 4):
+        emptied.film(f"Orbit {number}", number, day="01-01")
+    emptied.free["archive"] = 0
+    emptied.stop(evict=True, seen=emptied.would().seen)
+    asked: list[int] = []
+
+    def silent(conn, key):
+        asked.append(1)
+        raise OSError("no answer")
+
+    monkeypatch.setattr(emptying, "plex_sessions", silent)
+
+    emptying.carry_on(emptied.conn, KEY, now=now_utc())
+
+    assert len(asked) == 1
+
+
+def test_where_nothing_may_be_evicted_no_kept_title_is_blamed(emptied, monkeypatch):
+    emptied.film("Orbit Nine", 1, day="01-01")
+    emptied.free["archive"] = 0
+    monkeypatch.setattr(emptying, "library_still_in_arr", lambda: True)
+
+    assert emptied.would().may_evict is False
+    with pytest.raises(emptying.Refused) as refused:
+        emptied.stop()
+    assert refused.value.code == "no_space"
+
+
+def test_a_disk_that_hangs_as_it_is_read_holds_nothing_up(emptied, monkeypatch):
+    emptied.film("Night Ferry", 1, day="01-01")
+    emptied.stop()
+    release = threading.Event()
+    monkeypatch.setattr(moves, "videos_in", lambda *args: [release.wait(20)][1:])
+    monkeypatch.setattr(disk_reads, "_PATIENT_SECONDS", 0.05)
+    started = time.monotonic()
+
+    emptying.carry_on(emptied.conn, KEY, now=now_utc())
+    took = time.monotonic() - started
+    release.set()
+
+    assert took < 5
+    assert (emptied.row()["state"], emptied.sent) == ("emptying", [])
