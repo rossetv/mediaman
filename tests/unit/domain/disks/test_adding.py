@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mediaman.domain.disks import adding, measuring, plex_folders
+from mediaman.domain.disks import adding, emptying, measuring, plex_folders
 from mediaman.domain.engine import adopt_plex, config_store
 from mediaman.domain.engine.clients.nzbget_setup import SetupNotDone, disk_categories
 from mediaman.domain.engine.library import on_disk, parted, places, store, wanted
@@ -386,6 +386,148 @@ def test_a_library_ticked_later_gets_its_folder_on_each_shared_disk(conn, garage
     assert os.path.isdir(f"{garage}/kids-films")
     assert config_store.get_library_settings(conn, "3")["root_folder_id"] is not None
     assert _steps(conn, disk_id)["plex"] == ("todo", None)
+
+
+def _tick_while_measured(conn, plex, monkeypatch):
+    """Have a third library ticked while the disk's speed is measured."""
+
+    def measure(_conn, _disk, *, stop):
+        plex.libraries.append({"id": "3", "type": "movie", "title": "Kids Films"})
+        conn.execute("INSERT INTO settings (key, value, encrypted, updated_at) VALUES"
+                     " ('plex_libraries', '[\"1\", \"2\", \"3\"]', 0, '')")  # fmt: skip
+        conn.commit()
+        adding.library_added(conn, "3")
+        return True
+
+    monkeypatch.setattr(measuring, "run", measure)
+
+
+def test_a_library_ticked_while_a_disk_is_measured_gets_its_folder_on_it(
+    conn, disks, garage, plex, monkeypatch
+):
+    old = _old_disk(conn, disks, garage)
+    adding.share(conn, old.id)
+    _tick_while_measured(conn, plex, monkeypatch)
+
+    adding.carry_on(conn, plex, None, now=NOW)
+
+    assert os.path.isdir(f"{garage}/kids-films")
+    assert places.disk(conn, old.id).shared
+
+    adding.carry_on(conn, plex, None, now=NOW + timedelta(minutes=1))
+
+    assert _steps(conn, old.id) == dict.fromkeys(("folders", "plex", "nzbget"), ("done", None))
+    assert ("3", f"{garage}/kids-films") in plex.scans
+
+
+def test_a_disk_that_was_mediamans_stays_known_as_that_when_a_library_is_ticked_meanwhile(
+    conn, disks, garage, plex, monkeypatch
+):
+    _was_mediamans(conn, garage)
+    adding.begin(conn, garage, "Garage")
+    _tick_while_measured(conn, plex, monkeypatch)
+    adding.carry_on(conn, plex, None, now=NOW)
+    movie, _, elsewhere = _on_record(conn, disks)
+    here = f"{garage}/films/Old Harbour/Old Harbour.mkv"
+    _film(plex, 7, [elsewhere], [here])
+
+    adding.carry_on(conn, plex, None, now=NOW + timedelta(minutes=1))
+
+    assert _to_settle(conn) == [(movie, here)]
+
+
+def _stopped_while_measured(conn, disks, garage, plex, monkeypatch):
+    """A disk that is being shared, stopped while its speed is measured; its id."""
+    old = _old_disk(conn, disks, garage)
+    conn.execute(
+        "INSERT INTO engine_disks (name, path, shared, added_at) VALUES ('Media', ?, 1, 'x')",
+        (f"{disks}/Media",),
+    )
+    conn.commit()
+    adding.share(conn, old.id)
+
+    def measure(_conn, _disk, *, stop):
+        emptying.stop_using(conn, old.id)
+        return True
+
+    monkeypatch.setattr(measuring, "run", measure)
+    adding.carry_on(conn, plex, None, now=NOW)
+    monkeypatch.setattr(measuring, "run", lambda conn, disk, *, stop: True)
+    return old.id
+
+
+def test_stopping_a_disk_while_it_is_measured_holds_and_it_empties(
+    conn, disks, garage, plex, monkeypatch
+):
+    disk_id = _stopped_while_measured(conn, disks, garage, plex, monkeypatch)
+    assert places.disk(conn, disk_id).state == "emptying"
+
+    adding.carry_on(conn, plex, None, now=NOW)
+    emptying.carry_on(conn, "k", now=NOW)
+
+    assert places.disk(conn, disk_id).state == "empty"
+
+
+def test_a_disk_kept_after_being_stopped_while_measured_ends_its_setup(
+    conn, disks, garage, plex, monkeypatch
+):
+    disk_id = _stopped_while_measured(conn, disks, garage, plex, monkeypatch)
+
+    emptying.keep_using(conn, disk_id)
+    adding.carry_on(conn, plex, None, now=NOW)
+
+    disk = places.disk(conn, disk_id)
+    assert (disk.state, disk.shared) == ("in_use", True)
+    assert disk_id not in adding.unended(conn)
+
+
+def _stopped(conn, garage, plex, *, emptied=False):
+    """A disk that serves every library, being emptied or already empty; its id."""
+    disk_id = adding.begin(conn, garage, "Garage")
+    adding.carry_on(conn, plex, None, now=NOW)
+    conn.execute(
+        "INSERT INTO engine_disks (name, path, shared, added_at) VALUES ('M', '/m', 1, '')"
+    )
+    conn.commit()
+    emptying.stop_using(conn, disk_id)
+    if emptied:
+        emptying.carry_on(conn, "k", now=NOW)
+        assert places.disk(conn, disk_id).state == "empty"
+    return disk_id
+
+
+@pytest.mark.parametrize(
+    ("emptied", "take_back"),
+    [(False, emptying.keep_using), (True, emptying.use_again)],
+    ids=["kept", "used again"],
+)
+def test_a_library_ticked_while_a_disk_is_out_of_use_gets_its_folder_once_it_is_back(
+    conn, garage, plex, emptied, take_back
+):
+    disk_id = _stopped(conn, garage, plex, emptied=emptied)
+    plex.libraries.append({"id": "3", "type": "movie", "title": "Kids Films"})
+    conn.execute("INSERT INTO settings (key, value, encrypted, updated_at) VALUES"
+                 " ('plex_libraries', '[\"1\", \"2\", \"3\"]', 0, '')")  # fmt: skip
+    conn.commit()
+    adding.library_added(conn, "3")
+
+    take_back(conn, disk_id)
+    adding.carry_on(conn, plex, None, now=NOW)
+
+    assert os.path.isdir(f"{garage}/kids-films")
+    assert _steps(conn, disk_id) == dict.fromkeys(("folders", "plex", "nzbget"), ("done", None))
+    assert [r.path for r in places.roots_for(conn, "3", "movie")] == [f"{garage}/kids-films"]
+
+
+def test_a_disk_taken_back_with_nothing_missing_takes_titles_at_once_and_is_not_set_up_again(
+    conn, garage, plex
+):
+    disk_id = _stopped(conn, garage, plex)
+
+    emptying.keep_using(conn, disk_id)
+
+    assert [r.path for r in places.roots_for(conn, "1", "movie")] == [f"{garage}/films"]
+    assert disk_id not in adding.unended(conn)
 
 
 def test_a_library_added_to_a_disk_does_not_wait_for_another_ones_missing_folder(

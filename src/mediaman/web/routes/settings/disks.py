@@ -313,7 +313,7 @@ def _disk(
             in_use
             and not disk.shared
             and not disk.bad
-            and disk.id not in adding._pending(conn)
+            and disk.id not in adding.unended(conn)
             and adding.can_serve_more(conn, disk)
         ),
         "can_stop": in_use and any(d.state == "in_use" and d.id != disk.id for d in listed),
@@ -345,10 +345,10 @@ def _being_set_up(conn: sqlite3.Connection) -> list[dict[str, Any]]:
             return "waiting"
         return "working"
 
-    pending = adding._pending(conn)
+    unended = adding.unended(conn)
     found = []
     for disk in places.disks(conn, "adding", "in_use"):
-        if disk.state == "adding" or disk.id in pending:
+        if disk.id in unended:
             total, free = _room_reads.read(disk.path, room) or (0, 0)
             found.append(
                 {
@@ -492,7 +492,7 @@ def share_disk(
 def read_setup(disk_id: _DiskId) -> JSONResponse:
     from mediaman.domain.disks import adding
 
-    disk = _found(disk_id)
+    disk = _found(disk_id, "adding", "in_use")
     conn = get_db()
     stored = adding._setup(conn, disk_id)
     steps = {
@@ -505,7 +505,7 @@ def read_setup(disk_id: _DiskId) -> JSONResponse:
             missing = libraries and adding._missing(conn, disk.path, disk_id, libraries)
             folders = list((missing or {}).values())
             step["folders"], step["line"] = folders, _delete_line(folders)
-    ready = disk.state != "adding" and all(s["state"] == "done" for s in steps.values())
+    ready = disk_id not in adding.unended(conn)
     # Only one that was never in use can be given up.
     return respond_ok({"ready": ready, "steps": steps, "can_cancel": disk.state == "adding"})
 

@@ -366,6 +366,7 @@ def _revoke_buttons(page: Any) -> Any:
 
 def _say_yes_to_revoking(page: Any, name: str) -> None:
     question = page.get_by_role("dialog", name=f"Revoke {name}?")
+    capture.wait_for_keyboard(question)
     question.get_by_role("button", name="Revoke", exact=True).press("Enter")
 
 

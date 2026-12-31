@@ -24,7 +24,7 @@ from collections.abc import Collection, Iterable, Sequence
 from datetime import datetime, timedelta
 from typing import NamedTuple, cast
 
-from mediaman.domain.disks import absence, claims, moves
+from mediaman.domain.disks import absence, adding, claims, moves
 from mediaman.domain.engine import current, placing, state
 from mediaman.domain.engine.api import EngineUnavailable, Kind
 from mediaman.domain.engine.decide import search_state
@@ -1031,6 +1031,8 @@ def _use(conn: sqlite3.Connection, disk_id: int, was: str) -> None:
             " WHERE id = ? AND state = ?",
             (disk_id, was),
         )
+        if done.rowcount:
+            adding.taken_back(conn, disk_id)
     if not done.rowcount:
         raise Refused("not_now", "This disk can’t be taken back into use now.")
 

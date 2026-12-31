@@ -29,6 +29,7 @@ from typing import Any
 
 from PIL import Image, ImageChops
 from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import expect
 
 from tests.e2e.server import AT_HOME, pair_tv, polled_number
 from tests.e2e.watch import library as lib
@@ -321,6 +322,12 @@ def settle(page: Any, timeout_ms: int = 30000) -> None:
         left_ms = (deadline - time.monotonic()) * 1000
         assert left_ms > 0, "the page kept starting animations as each one ended"
         page.wait_for_function(_AT_REST, timeout=left_ms)
+
+
+def wait_for_keyboard(question: Any) -> None:
+    """Wait until the question just opened has put the keyboard on its Cancel. It does so a moment
+    after it shows, and a key sent to another button before then can land on Cancel."""
+    expect(question.get_by_role("button", name="Cancel")).to_be_focused()
 
 
 def shows_through(page: Any, keep: str, box: dict[str, float]) -> float:

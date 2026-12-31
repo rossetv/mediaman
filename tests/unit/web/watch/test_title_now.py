@@ -117,7 +117,7 @@ def fake(monkeypatch):
     monkeypatch.setattr(catalog, "held_details", lambda kind, i: HELD.get((kind, i)))
     monkeypatch.setattr(TmdbClient, "from_db", lambda *_a, **_k: None)
     # The made-up library folders here stand for disks that are there.
-    monkeypatch.setattr(presence, "disconnected", lambda conn: [])
+    monkeypatch.setattr(presence, "disconnected", lambda conn, folders=None: [])
 
     def no_plex(*_a, **_k):
         raise AssertionError("Plex was asked")

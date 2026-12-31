@@ -78,13 +78,16 @@ def _named(row: sqlite3.Row) -> str:
 def _queue(conn: sqlite3.Connection, title: moves.Title, to: places.Disk) -> list[tuple[int, str]]:
     """Queue a move from each disk that has something of the title; each move's id and disk."""
     queued, refused = [], []
-    for disk in places.disks(conn, "in_use", "emptying"):
-        if disk.id == to.id:
-            continue
-        why = moves.why_not(conn, title, disk.id, to.id)
-        if why is None and (move := moves.queue(conn, title, disk.id, to.id, "asked")):
-            queued.append((move, disk.name))
-        elif why and not why.startswith("nothing of it"):
+    disks = [d for d in places.disks(conn, "in_use", "emptying") if d.id != to.id]
+    # Every disk is asked before any move is queued, which would answer for them all.
+    asked = [(disk, moves.why_not(conn, title, disk.id, to.id)) for disk in disks]
+    for disk, why in asked:
+        if why is None:
+            if move := moves.queue(conn, title, disk.id, to.id, "asked"):
+                queued.append((move, disk.name))
+                continue
+            why = moves.why_not(conn, title, disk.id, to.id)
+        if why and not why.startswith("nothing of it"):
             refused.append((disk.name, why))
     if not queued:
         _fail(refused[0][1] if refused else f"nothing of it is anywhere but on {to.name}")

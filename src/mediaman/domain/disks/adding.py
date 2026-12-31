@@ -283,7 +283,7 @@ def candidates(conn: sqlite3.Connection, client: NzbgetClient | None = None) -> 
     found: list[Candidate] = []
     # Disks that serve only their own libraries come first, at their widest folder.
     for disk in rows:
-        if disk.shared or disk.state != "in_use" or disk.id in _pending(conn):
+        if disk.shared or disk.state != "in_use" or disk.id in unended(conn):
             continue
         if not can_serve_more(conn, disk):
             continue
@@ -431,6 +431,17 @@ def _pending(conn: sqlite3.Connection) -> set[int]:
     }
 
 
+def unended(conn: sqlite3.Connection) -> set[int]:
+    """The disks whose setup has not ended: a step is not done, or the disk is not yet in use for
+    everything, as while its speed is measured."""
+    begun = {r["id"] for r in conn.execute("SELECT id FROM engine_disks WHERE setup IS NOT NULL")}
+    return _pending(conn) | {
+        disk.id
+        for disk in places.disks(conn, "adding", "in_use")
+        if disk.state == "adding" or (disk.id in begun and not disk.shared)
+    }
+
+
 def _fresh() -> dict[str, dict[str, Any]]:
     setup: dict[str, dict[str, Any]] = {
         step: {"state": "todo", "code": None, "said": None, "since": None} for step in _STEPS
@@ -449,7 +460,7 @@ def _start_again(conn: sqlite3.Connection, disk_id: int) -> None:
     what was found of them stays known."""
     old = _setup(conn, disk_id)
     setup = _fresh()
-    if any(step["state"] != "done" for step in old.values()):
+    if disk_id in unended(conn):
         setup["folders"]["roots"] = old["folders"].get("roots", [])
         found = (("folders", "was_ours"), ("folders", "ours"), ("plex", "listed"))
         for step, key in found:
@@ -457,6 +468,17 @@ def _start_again(conn: sqlite3.Connection, disk_id: int) -> None:
             if key in old[step]:
                 setup[step][key] = old[step][key]
     _write_setup(conn, disk_id, setup)
+
+
+def taken_back(conn: sqlite3.Connection, disk_id: int) -> None:
+    """A disk is in use again. Where it serves every library, or was to, and one that was ticked
+    meanwhile has no folder on it, have its steps taken anew. Joins the caller's transaction."""
+    disk = places.disk(conn, disk_id)
+    assert disk is not None
+    if not (disk.shared or _setup(conn, disk_id)):
+        return
+    if not _known_libraries(conn) <= set(_serves(conn, disk)):
+        _start_again(conn, disk_id)
 
 
 def _set(
@@ -581,11 +603,9 @@ def library_added(conn: sqlite3.Connection, library_id: str) -> None:
     plex = _plex(conn)
     if moved.follow_plex(conn, library_id, plex):
         return
-    pending = _pending(conn)
+    pending, waiting = _pending(conn), unended(conn)
     shared = [
-        disk
-        for disk in places.disks(conn, "adding", "in_use")
-        if disk.shared or disk.id in pending or disk.state == "adding"
+        disk for disk in places.disks(conn, "adding", "in_use") if disk.shared or disk.id in waiting
     ]
     if not shared:
         _take_plex_folder(conn, library_id, plex)
@@ -1026,9 +1046,14 @@ def _finish(
         return
     was_ours = _setup(conn, disk_id)["folders"].get("was_ours", False)
     with write_transaction(conn):
-        conn.execute(
-            "UPDATE engine_disks SET state = 'in_use', shared = 1 WHERE id = ?", (disk_id,)
+        # One stopped or counted as gone meanwhile stays so, and is finished once used again.
+        finished = conn.execute(
+            "UPDATE engine_disks SET state = 'in_use', shared = 1"
+            " WHERE id = ? AND state IN ('adding', 'in_use')",
+            (disk_id,),
         )
+        if not finished.rowcount:
+            return
         conn.execute(
             "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)",
             (
@@ -1338,12 +1363,10 @@ def carry_on(
     """Take each disk that is being set up as far as it goes now, and record what one that is
     set up already has on it. To be called outside a write transaction."""
     now = now or now_utc()
-    pending = _pending(conn)
-    begun = {r["id"] for r in conn.execute("SELECT id FROM engine_disks WHERE setup IS NOT NULL")}
+    waiting = unended(conn)
+    # One whose steps are all done but which was not finished is finished here.
     for disk in places.disks(conn, "adding", "in_use"):
-        # One whose steps are all done but which was not finished is finished here.
-        unfinished = disk.state == "adding" or (disk.id in begun and not disk.shared)
-        if disk.id not in pending and not unfinished:
+        if disk.id not in waiting:
             continue
         with disk_locks[disk.id]:
             # Given up since it was listed.
