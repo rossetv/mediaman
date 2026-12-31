@@ -39,6 +39,7 @@ _SAYS = {
     "permission": "mediaman may not write on the disk",
     "target_exists": "another file is where the copy was to go",
     "file_changed": "a file of it changed",
+    "not_a_file": "it is a link, not a file",
     "disk_gone": "a disk is gone",
     "nothing_there": "nothing of it is on that disk any more",
 }
