@@ -17,7 +17,7 @@ import logging
 import os
 import sqlite3
 from bisect import bisect_left
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from datetime import datetime, timedelta
 from typing import NamedTuple, cast
 
@@ -29,7 +29,7 @@ from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.engine.library import places, presence
 from mediaman.domain.engine.search.space import Rooms
 from mediaman.domain.eviction.config import read_eviction_config
-from mediaman.domain.eviction.disks import library_disks
+from mediaman.domain.eviction.disks import LibraryDisk, library_disks
 from mediaman.domain.eviction.line import Candidate, line_for
 from mediaman.domain.eviction.playing import playing_now, plex_sessions
 from mediaman.domain.eviction.run import evict_named
@@ -49,6 +49,10 @@ _walks: DiskReads[tuple[set[str], dict[str, list[str]], list[str]]] = DiskReads(
 _sizes: DiskReads[dict[str, int]] = DiskReads(16, keeps=False)
 # So long an emptying leaves the room to the downloads that wait for it.
 _AFTER_DOWNLOADS = timedelta(days=1)
+# So long a library folder that cannot be read may only be so for a moment.
+_SHUT_FOR = timedelta(hours=1)
+# Since when each has been so at every look.
+_shut_since: dict[str, datetime] = {}
 _ACTIVE = "('queued', 'copying', 'copied', 'switched')"
 # What the line says of a title that is not to be evicted, whatever leave was given.
 _NOT_EVICTED = ("kept", "not_reclaimable", "unreadable", "outside_folders")
@@ -481,12 +485,23 @@ def _account(conn: sqlite3.Connection, disk: places.Disk) -> _Account | None:
     failed = _failed(conn, disk.id, row["emptying_at"])
     unread = dict(moves.unread_of(conn, disk.id, row["emptying_at"] or "9999"))
     twice = _two_copies(conn)
-    moving = {
-        (r["kind"], r["title_id"], r["season"])
-        for r in conn.execute(
-            f"SELECT kind, title_id, season FROM engine_moves WHERE state IN {_ACTIVE}"  # nosec B608
-        )
+    leave = frozenset(json.loads(row["leave"] or "[]"))
+    trusted: list[LibraryDisk] = []
+    shut = {root.path for root in disk.roots if root.path in away}
+    if _may_evict() and any(one.items & leave for one in found.titles):
+        trusted, untrusted = _by_trust(conn, disk.id)
+        shut |= untrusted
+    lost = _shut_for_good(disk, shut)
+    active = conn.execute(
+        f"SELECT id, kind, title_id, season, from_disk, files FROM engine_moves WHERE state IN {_ACTIVE}"  # nosec B608
+    ).fetchall()
+    # A move out of such a folder waits for it, and nobody for the move.
+    stuck = {
+        r["id"]
+        for r in active
+        if r["from_disk"] == disk.id and _in_any(lost, (f["from"] for f in json.loads(r["files"])))
     }
+    moving = {(r["kind"], r["title_id"], r["season"]) for r in active if r["id"] not in stuck}
     # Room that is made for a download is not filled first, or more would be evicted for it. Only
     # for a day: one that never gets its room holds up no emptying for good.
     began = parse_iso_utc(row["emptying_at"])
@@ -497,6 +512,7 @@ def _account(conn: sqlite3.Connection, disk: places.Disk) -> _Account | None:
     still: list[_Title] = []
     held: set[moves.Title] = set()
     all_left: set[moves.Title] = set()
+    waits: list[_Title] = []
     why: dict[str, list[str]] = {}
     for one in titles:
         if one.title in moving or (*one.title[:2], None) in moving:
@@ -507,26 +523,33 @@ def _account(conn: sqlite3.Connection, disk: places.Disk) -> _Account | None:
             all_left.add(one.title)
         elif one.title in twice:
             why.setdefault("two_copies", []).append(one.name)
+        elif _in_any(lost, one.paths):
+            why.setdefault("unread", []).append(one.name)
+        elif _in_any(shut, one.paths):
+            waits.append(one)
         else:
             still.append(one)
 
-    leave = frozenset(json.loads(row["leave"] or "[]"))
-    line: list[Candidate] | None = []
-    if any(one.items & leave for one in still):
-        line = _line(conn, disk.id) if _may_evict() else []
-        if line is not None:
-            # One that is kept by now, or of which no copy is found, is moved like the rest.
-            leave &= {c.media_item_id for c in line if c.status not in _NOT_EVICTED}
-    fits = not _unplaced([t for t in still if takes[t.title] or t.items & leave], takes, spare)
+    # The line cannot be told without the folder of a title with leave.
+    judged = not any(one.items & leave for one in waits)
+    line: list[Candidate] = []
+    if judged and any(one.items & leave for one in still):
+        line = _line(conn, trusted)
+        # One that is kept by now, or of which no copy is found, is moved like the rest.
+        leave &= {c.media_item_id for c in line if c.status not in _NOT_EVICTED}
+    # No eviction makes room for a title that fits on no disk by itself.
+    fits = not _unplaced(
+        [t for t in still if t.items & leave or any(spare[d] >= t.size for d in takes[t.title])],
+        takes,
+        spare,
+    )
     # Nothing is evicted, or given up, for room that may be back soon.
     settled = not after and not any(
         _out(conn, d, away) for d in places.disks(conn, "in_use") if d.id != disk.id
     )
     pending: list[_Title] = []
-    waits: list[_Title] = []
     for one in still:
-        # Without a reading of the disk that can be trusted the line cannot be told.
-        if one.items & leave and (line is None or not fits):
+        if one.items & leave and not (judged and fits):
             waits.append(one)
         elif any(spare[d] >= one.size for d in takes[one.title]):
             pending.append(one)
@@ -549,7 +572,7 @@ def _account(conn: sqlite3.Connection, disk: places.Disk) -> _Account | None:
                 why.setdefault(code, []).extend(_left_of(conn, disk, title, stay))
     if waiting := _held_downloads(conn, disk.id):
         why["download"] = waiting
-    going = bool(pending or waits or held) or _busy(conn, disk.id)
+    going = bool(pending or waits or held) or _busy(conn, disk.id, stuck)
     if not going:
         # Until then some of these may only be on their way out.
         loose = _sizes_of(disk, [path for path in found.loose if path not in of_titles])
@@ -567,14 +590,27 @@ def _account(conn: sqlite3.Connection, disk: places.Disk) -> _Account | None:
         pending,
         takes,
         spare,
-        [c for c in line or () if c.media_item_id in leave] if settled and not fits else [],
-        [c.media_item_id for c in reversed(line or ()) if c.media_item_id in leave],
+        [c for c in line if c.media_item_id in leave] if settled and not fits else [],
+        [c.media_item_id for c in reversed(line) if c.media_item_id in leave],
         going,
         [
             Stays(code, sorted(why[code]), _said(code, len(why[code]), disk.name))
             for code in sorted(why, key=[*_WHY, *why].index)
         ],
     )
+
+
+def _in_any(folders: Collection[str], paths: Iterable[str]) -> bool:
+    return any(path.startswith(folder + os.sep) for path in paths for folder in folders)
+
+
+def _shut_for_good(disk: places.Disk, shut: Collection[str]) -> set[str]:
+    """Those of the *shut* library folders of the disk that have been so for long enough."""
+    now = now_utc()
+    for root in disk.roots:
+        if root.path not in shut:
+            _shut_since.pop(root.path, None)
+    return {f for f in shut if now - _shut_since.setdefault(f, now) >= _SHUT_FOR}
 
 
 def _out(conn: sqlite3.Connection, disk: places.Disk, away: set[str]) -> bool:
@@ -609,15 +645,21 @@ def left(conn: sqlite3.Connection, disk_id: int) -> Left:
     return Left(account.stays, bool(account.stays) and not account.going)
 
 
-def _busy(conn: sqlite3.Connection, disk_id: int) -> bool:
-    """Whether a move from or to the disk, or a download onto it, is not over."""
+def _busy(conn: sqlite3.Connection, disk_id: int, stuck: Collection[int]) -> bool:
+    """Whether a move from or to the disk, but for the *stuck* ones, or a download onto it, is not
+    over."""
+    under_way = conn.execute(
+        f"SELECT id FROM engine_moves WHERE (from_disk = ? OR to_disk = ?) AND state IN {_ACTIVE}",  # nosec B608
+        (disk_id, disk_id),
+    )
+    if any(move_id not in stuck for (move_id,) in under_way):
+        return True
     return (
         conn.execute(
-            f"SELECT 1 FROM engine_moves WHERE (from_disk = ? OR to_disk = ?) AND state IN {_ACTIVE}"  # nosec B608
-            " UNION ALL SELECT 1 FROM engine_grabs g JOIN engine_grab_places p ON p.grab_id = g.id"
+            "SELECT 1 FROM engine_grabs g JOIN engine_grab_places p ON p.grab_id = g.id"
             " JOIN engine_root_folders r ON r.id = p.root_folder_id"
             " WHERE r.disk_id = ? AND g.state NOT IN ('imported', 'failed', 'cancelled')",
-            (disk_id, disk_id, disk_id),
+            (disk_id,),
         ).fetchone()
         is not None
     )
@@ -724,19 +766,24 @@ def _take_off_others(conn: sqlite3.Connection, disk_id: int, spare: dict[int, in
         spare.update({d: free[d] for d in spare})
 
 
-def _line(conn: sqlite3.Connection, disk_id: int) -> list[Candidate] | None:
-    """The disk's line of titles, the next to be evicted first; Plex is not asked. None without a
-    reading of the disk that can be trusted."""
+def _by_trust(conn: sqlite3.Connection, disk_id: int) -> tuple[list[LibraryDisk], set[str]]:
+    """The disk as eviction reads it, and those of its folders it has no reading of to trust."""
+    read = [disk for disk in library_disks(conn) if disk.disk_id == disk_id]
+    return (
+        [disk for disk in read if disk.trusted],
+        {folder for disk in read if not disk.trusted for folder in disk.folders},
+    )
+
+
+def _line(conn: sqlite3.Connection, trusted: Sequence[LibraryDisk]) -> list[Candidate]:
+    """The disk's line of titles, the next to be evicted first; Plex is not asked."""
     try:
         queue = current.engine().queue()
     except EngineUnavailable:
         queue = None
-    read = [disk for disk in library_disks(conn) if disk.disk_id == disk_id]
-    if not all(disk.trusted for disk in read):
-        return None
     return [
         candidate
-        for disk in read
+        for disk in trusted
         for candidate in line_for(conn, disk, playing=playing_now(conn, lambda: ()), queue=queue)
     ]
 
@@ -755,7 +802,9 @@ def _plan(conn: sqlite3.Connection, disk: places.Disk) -> tuple[Would, list[str]
         found = _found(conn, disk)
         if found is None:
             raise silent
-        titles = [t for t in found.titles if t.title not in stays]
+        # What lies in a library folder that is closed stays as it is.
+        shut = {root.path for root in disk.roots} & set(presence.away(conn))
+        titles = [t for t in found.titles if t.title not in stays and not _in_any(shut, t.paths)]
         takes, spare = _rooms(conn, disk_id, titles)
         _take_off_others(conn, disk_id, spare)
     over = _unplaced(titles, takes, spare)
@@ -763,9 +812,10 @@ def _plan(conn: sqlite3.Connection, disk: places.Disk) -> tuple[Would, list[str]
     kept_fit = may_evict = True
     if over:
         by_item = {item: t for t in titles for item in t.items}
-        line = _line(conn, disk_id) if _may_evict() else []
-        if line is None:
+        trusted, untrusted = _by_trust(conn, disk_id) if _may_evict() else ([], set())
+        if any(_in_any(untrusted, t.paths) for t in titles):
             raise silent
+        line = _line(conn, trusted)
         going = dict.fromkeys(
             by_item[c.media_item_id] for c in line if c.evictable and c.media_item_id in by_item
         )

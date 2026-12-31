@@ -1012,6 +1012,94 @@ def test_titles_with_leave_wait_while_the_disk_has_no_reading_to_trust(emptied, 
     assert not film.exists() and emptied.row()["state"] == "empty"
 
 
+def _delete_folder(folder):
+    shutil.rmtree(folder)
+
+
+def _close_folder(folder):
+    folder.chmod(0)
+
+
+@pytest.mark.parametrize("shut", [_delete_folder, _close_folder])
+def test_a_library_folder_that_is_missing_or_closed_holds_up_nothing_in_the_others(emptied, shut):
+    film = emptied.film("Orbit Nine", 1, day="01-01")
+    emptied.free["archive"] = 0
+    tv = emptied.rig.path("media", "tv")
+    shut(tv)
+
+    emptied.stop(evict=True, seen=emptied.would().seen)
+    emptied.minutes(3)
+
+    assert not film.exists()
+    assert ("unplug", "media") in emptied.sent
+    if tv.exists():
+        assert emptied.left() == {"folder": ["tv"]}
+        tv.chmod(0o755)
+
+
+@pytest.mark.parametrize("leave", [True, False])
+@pytest.mark.parametrize("moving", [True, False])
+def test_a_season_in_a_folder_closed_for_good_is_waited_for_and_then_named(
+    emptied, monkeypatch, leave, moving
+):
+    emptied.rig.show()
+    film = emptied.film("Orbit Nine", 1, day="01-01")
+    if leave:
+        emptied.free["archive"] = 0
+        emptied.stop(evict=True, seen=emptied.would().seen)
+        assert len(json.loads(emptied.row()["leave"])) == 2
+    else:
+        emptied.stop()
+    if moving:
+        moves.queue(
+            emptied.conn, ("tv", 1, 1), emptied.rig.disks["media"], emptied.rig.disks["archive"],
+            "emptying",
+        )  # fmt: skip
+    tv = emptied.rig.path("media", "tv")
+    tv.chmod(0)
+
+    emptied.minutes(3)
+    assert emptied.sent == [] and emptied.left() == {}
+    later = now_utc() + timedelta(hours=2)
+    monkeypatch.setattr(emptying, "now_utc", lambda: later)
+    emptied.minutes(4)
+    named, moved_on = emptied.left(), emptied.rest_moved()
+    tv.chmod(0o755)
+
+    assert named == {"unread": [f"{SHOW}, Season 1"]} and moved_on
+    assert not film.exists() and ("unplug", "media") in emptied.sent
+
+
+def test_a_season_in_a_closed_folder_goes_once_it_is_open_again(emptied):
+    emptied.rig.show()
+    emptied.stop()
+    tv = emptied.rig.path("media", "tv")
+    tv.chmod(0)
+    emptied.minutes(2)
+    tv.chmod(0o755)
+
+    emptied.minutes()
+
+    assert emptied.row()["state"] == "empty"
+    assert emptied.rig.path("archive", "tv", SHOW, "Season 1", f"{SHOW} S01E01.mkv").exists()
+
+
+def test_a_title_that_fits_nowhere_costs_none_with_leave(emptied):
+    small = emptied.film("Orbit Nine", 1, day="01-01")
+    large = emptied.film("The Long Way to Night Ferry", 2, day="02-01")
+    emptied.keep("m2")
+    emptied.free["archive"] = large.stat().st_size
+    emptied.stop(evict=True, seen=emptied.would().seen)
+    assert json.loads(emptied.row()["leave"]) == ["m1"]
+    # Something else took the room meanwhile.
+    emptied.free["archive"] = small.stat().st_size
+
+    emptied.minutes()
+
+    assert emptied.moved("Orbit Nine").exists()
+    assert emptied.left() == {"no_room": ["The Long Way to Night Ferry"]}
+
+
 def test_a_title_with_leave_is_moved_once_all_that_is_left_fits(emptied):
     film = _leave_for_one(emptied)
     emptied.free["archive"] = 1 << 40
