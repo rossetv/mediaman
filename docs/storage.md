@@ -1,6 +1,6 @@
 # Disk space
 
-Nothing is deleted on a calendar. Titles go only when a download needs the room and no disk has it.
+Nothing is deleted on a calendar. Titles are evicted only when a download needs the room and no disk has it, or when you take a disk out and agree to it.
 
 ![Flash, Archive and Garage: while one has room the new title goes there. When none has, the disk whose titles have been untouched longest gives them up, longest first, skipping kept ones, ones being watched and ones with no copy left. If enough can go, only those go; if not, nothing goes and the download waits. Anyone can download an evicted title again.](images/eviction.svg)
 
@@ -55,7 +55,7 @@ Renamed or moved a library's folder on a disk? [Tell mediaman and Plex](install.
 3. Run `docker compose up -d`.
 4. Open Settings → Disk space → **Add a disk**, pick it and press **Add this disk**.
 
-mediaman makes the folders, adds them to your Plex libraries and sets up NZBGet. What is on the disk already stays as it is, and its films and episodes are in your library once Plex has scanned them. Only a disk mediaman used before is tidied: where a film or episode on it was downloaded again meanwhile, the better copy stays and the other is deleted a day later. One in parts, or in several versions on that disk, is left alone.
+mediaman makes the folders, adds them to your Plex libraries and sets up NZBGet. What is on the disk already stays as it is. Films and episodes in those `films`, `tv` and `anime` folders are in your library once Plex has scanned them; move others into them. Only a disk mediaman used before is tidied: where a film or episode on it was downloaded again meanwhile, the better copy stays and the other is deleted a day later. One in parts, or in several versions on that disk, is left alone.
 
 - User 1000 must be able to write to the disk.
 - NZBGet is set up only while nothing is downloading. Until then mediaman starts no download of its own, for up to six hours. It needs NZBGet 25.4 or newer.
@@ -70,7 +70,7 @@ mediaman makes the folders, adds them to your Plex libraries and sets up NZBGet.
 
 Open the disk in Disk space and press **Stop using it**. mediaman moves its titles to the other disks, then says when you can unplug it, and emails admins. What it cannot move, such as a video it does not know, stays and is named. **Keep using it** stops the move.
 
-Where the other disks have too little room, it says how much does not fit and about how many titles it would evict, and asks first. Titles that are kept, or have no copy to download again, are never evicted; if they alone do not fit, it does not start.
+Where the other disks have too little room, it says how much does not fit and about how many titles it would evict, and asks first. Kept titles are never evicted, nor, while **Only evict what can be downloaded again** is on, titles with no copy to download; if those alone do not fit, it does not start.
 
 A disk that lets nothing be deleted, such as one that has turned read-only, is emptied of what fits elsewhere; the rest is named, and nothing on it is evicted. You can delete a title that moved off it only once it is unplugged.
 

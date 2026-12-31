@@ -9,7 +9,7 @@
 | Sign-in brings the sign-in page back | You are on plain http: set `MEDIAMAN_FORCE_SECURE_COOKIES: "false"`, or use [https](https.md) |
 | Every request is refused | Add the name you use to `MEDIAMAN_ALLOWED_HOSTS` |
 | Nothing downloads | Settings → Downloads says what is missing; each library must be set up in [Libraries](downloads.md#2-tell-mediaman) |
-| Nothing is evicted | Check the three steps in [Disk space](storage.md#turn-it-on); the log names a refused folder |
+| Nothing is evicted | Check the two steps in [Disk space](storage.md#turn-it-on); the log names a refused folder |
 | A disk is not under **Add a disk** | Give mediaman the folder above your media disks: [Add a disk](storage.md#add-a-disk) |
 | A disk you plugged back in is still away | You gave it by itself: `docker compose restart mediaman` |
 | Video stalls behind a proxy | [The proxy buffers it](https.md#set-it-up) |
