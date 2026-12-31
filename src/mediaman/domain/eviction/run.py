@@ -21,9 +21,10 @@ has it checked again.
 What downloads and what lands where is read from the download engine; while it is off or not
 running yet, nothing is evicted.
 
-Where a library is on several disks, a disk of it gives up titles only for a download for
-which none of those has room; being short of its keep-free amount alone costs no title, and
-neither does what nobody asked for while one of them is away.
+Where a library is on several disks, a disk of it gives up titles only for a download that has
+started, which stays on that disk, or for a release not fetched yet for which none of them has
+room; being short of its keep-free amount alone costs no title, and neither does what nobody
+asked for while one of them is away.
 
 With eviction switched off nothing goes.
 """
@@ -968,7 +969,8 @@ def _spans_disks(conn: sqlite3.Connection, disk: LibraryDisk) -> bool:
 
 def _goes_for(conn: sqlite3.Connection, disk: LibraryDisk, landing: Landing) -> bool:
     """Whether titles may go from *disk* for *landing*: of a title whose library is on several
-    disks, only while none of those has room for it."""
+    disks, for a release not fetched yet only while none of those has room for it. A download
+    that has started never goes to another of them."""
     if landing.passing or not _spans_disks(conn, disk):
         return True
     from mediaman.domain.engine import placing
@@ -987,18 +989,18 @@ def _goes_for(conn: sqlite3.Connection, disk: LibraryDisk, landing: Landing) -> 
     unit = Unit("movie" if kind == "movie" else "tv", row[0])
     if placing.shared_roots(conn, unit) is None:
         return True
+    if landing.wish:
+        largest = placing.largest(conn, unit, (), asked=True)
+        return largest is None or not space.has_room(largest, landing.bytes)
     grab = conn.execute(
         "SELECT asked OR picked FROM engine_grabs WHERE tracking_id = ?", (landing.download_id,)
     ).fetchone()
-    # A release not fetched yet is one the engine has placed by this rule already.
-    if grab is not None and not grab[0]:
-        folders = places.folders(conn)
-        libraries = (str(row[1]),) if row[1] else disk.library_ids
-        own = {f for lib in libraries for f in folders.get(lib, ())}
-        if own & set(presence.away(conn)):
-            return False
-    largest = placing.largest(conn, unit, (), asked=True)
-    return largest is None or not space.has_room(largest, landing.bytes)
+    if grab is None or grab[0]:
+        return True
+    folders = places.folders(conn)
+    libraries = (str(row[1]),) if row[1] else disk.library_ids
+    own = {f for lib in libraries for f in folders.get(lib, ())}
+    return not own & set(presence.away(conn))
 
 
 def _claimed(conn: sqlite3.Connection, media_item_id: str) -> bool:

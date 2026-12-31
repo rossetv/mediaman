@@ -2009,8 +2009,8 @@ class _Shared:
         self.conn.commit()
         return movie
 
-    def lands(self, monkeypatch, *, gb: int = 10, ref: str = "dl0") -> None:
-        landing = Landing("Wanted", gb * GB, ref, "movie:99")
+    def lands(self, monkeypatch, *, gb: int = 10, ref: str = "dl0", wish: bool = False) -> None:
+        landing = Landing("Wanted", gb * GB, ref, "movie:99", wish=wish)
         _incoming(monkeypatch, str(self.media.root), landing)
 
     def grab(self, *, asked: bool) -> None:
@@ -2063,12 +2063,12 @@ def test_the_preview_of_more_to_keep_free_takes_nothing_from_a_shared_disk(
     [(31, True), (29, False)],
     ids=["room_elsewhere", "no_room_elsewhere"],
 )
-def test_titles_go_for_a_download_only_when_no_disk_has_room_for_it(
+def test_titles_go_for_a_release_not_fetched_only_when_no_disk_has_room_for_it(
     conn, disk, shared, monkeypatch, archive_gb, stays
 ):
     disk.base = 20 * GB
     shared.archive_free = archive_gb * GB
-    shared.lands(monkeypatch)
+    shared.lands(monkeypatch, wish=True)
     film = _movie(conn, disk, "film", days_untouched=300)
 
     _pass(conn)
@@ -2076,12 +2076,35 @@ def test_titles_go_for_a_download_only_when_no_disk_has_room_for_it(
     assert os.path.exists(film) is stays
 
 
+@pytest.mark.parametrize("kept", [False, True], ids=["title_goes", "told"])
+def test_a_started_download_has_room_made_on_its_own_disk_though_another_has_room(
+    conn, disk, shared, monkeypatch, kept
+):
+    disk.base = 20 * GB
+    shared.grab(asked=False)
+    shared.lands(monkeypatch)
+    film = _movie(conn, disk, "film", days_untouched=300)
+    if kept:
+        conn.execute(
+            "INSERT INTO scheduled_actions (media_item_id, action, scheduled_at, execute_at)"
+            " VALUES ('film', 'snoozed', 'x', ?)",
+            ((NOW + timedelta(days=3)).isoformat(),),
+        )
+        conn.commit()
+
+    _pass(conn)
+
+    assert os.path.exists(film) is kept
+    if kept:
+        assert _notice(conn, str(disk.root))["kind"] == "waiting"
+
+
 def test_room_freed_on_another_disk_after_the_plan_stops_the_eviction(
     conn, disk, shared, monkeypatch
 ):
     disk.base = 20 * GB
     shared.archive_free = 0
-    shared.lands(monkeypatch)
+    shared.lands(monkeypatch, wish=True)
     film = _movie(conn, disk, "film", days_untouched=300)
     reads = []
 
