@@ -200,7 +200,7 @@ def _engine_files(
         )
         if title is None or not title.folder:
             continue
-        if not any(_is_in(path, title.folder) for path in item.paths):
+        if not any(_is_in(path, folder) for folder in title.folders for path in item.paths):
             continue
         recorded = whole.setdefault(title.key, engine.files_of(title.key))
         if not _is_title(item, title, recorded):
