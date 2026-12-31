@@ -7,7 +7,12 @@ import secrets
 
 import pytest
 
-from mediaman.config import _SECRET_KEY_FILE_MAX_BYTES, ConfigError, load_config
+from mediaman.config import (
+    _SECRET_KEY_FILE_MAX_BYTES,
+    ConfigError,
+    auto_move_enabled,
+    load_config,
+)
 
 _GOOD_KEY = "0123456789abcdef" * 4  # 64 hex chars, 16 unique — passes entropy check
 
@@ -402,3 +407,12 @@ class TestPreviousSecretKeyFile:
             load_config()
         assert str(path) in str(exc.value)
         assert _OTHER_GOOD_KEY not in str(exc.value)
+
+
+@pytest.mark.parametrize(("value", "moves"), [(None, True), ("off", False), (" OFF ", False)])
+def test_automatic_moving_is_on_unless_held_off(monkeypatch, value, moves):
+    if value is None:
+        monkeypatch.delenv("MEDIAMAN_AUTO_MOVE", raising=False)
+    else:
+        monkeypatch.setenv("MEDIAMAN_AUTO_MOVE", value)
+    assert auto_move_enabled() is moves

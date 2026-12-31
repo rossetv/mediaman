@@ -22,7 +22,6 @@ import shutil
 import sqlite3
 from collections.abc import Callable, Sequence
 from datetime import timedelta
-from pathlib import Path
 from typing import Any, NamedTuple, cast
 
 from mediaman.config import auto_move_enabled
@@ -48,11 +47,17 @@ from mediaman.platform.storage import (
     path_within_delete_roots,
     same_file,
 )
-from mediaman.platform.storage.deletion import _protected_by_name, _sidecars_of
+from mediaman.platform.storage.deletion import (
+    _SIDECAR_EXTENSIONS,
+    _extension,
+    _is_sidecar,
+)
 from mediaman.shared.time import now_iso, now_utc, parse_iso_utc
 
 logger = logging.getLogger(__name__)
 
+#: What a person is told who would delete or swap a title that is being moved.
+BEING_MOVED = "It’s being moved to another disk. Try again in a few minutes."
 #: Plex has this long to list a copy before the move is given up.
 LISTED_WITHIN = timedelta(hours=24)
 _AGAIN_AFTER = timedelta(hours=24)
@@ -152,6 +157,11 @@ def _step(conn: sqlite3.Connection, move_id: int, was: str, state: str) -> bool:
     return done.rowcount == 1
 
 
+def being_moved(conn: sqlite3.Connection, kind: str, title_id: int, season: int | None) -> bool:
+    """Whether a move of the title is under way; asked inside the caller's write transaction."""
+    return claims.held(conn, kind, title_id, season) == "being moved to another disk"
+
+
 def cancel(conn: sqlite3.Connection, move_id: int) -> bool:
     """End a move that has not switched yet; its copies are cleared away by ``run_one``."""
     with write_transaction(conn):
@@ -202,15 +212,33 @@ def _entry(source: str, target: str, size: int, file_id: int | None = None) -> E
     }
 
 
+def _sidecars(video: str) -> list[str]:
+    """The names of what belongs to *video*, by the rules of its deletion, which are asked there
+    once the video is gone: here it still stands."""
+    folder, name = os.path.split(video)
+    stem = os.path.splitext(name)[0]
+    with os.scandir(folder) as entries:
+        files = [e.name for e in entries if e.is_file(follow_symlinks=False)]
+    owners = {
+        os.path.splitext(other)[0]
+        for other in files
+        if other != name and _extension(other) not in _SIDECAR_EXTENSIONS
+    }
+    if stem in owners:
+        return []
+    return [other for other in files if _is_sidecar(other, stem, owners | {stem})]
+
+
 def _beside(video: Entry, listed: set[str]) -> list[Entry]:
     """What belongs to *video* and is not listed yet."""
     found = []
-    target = os.path.dirname(video["to"])
+    source, target = os.path.dirname(video["from"]), os.path.dirname(video["to"])
     with contextlib.suppress(OSError):
-        for side in _sidecars_of(Path(video["from"]), _protected_by_name(())):
-            if str(side) not in listed:
-                size = os.lstat(side).st_size
-                found.append(_entry(str(side), os.path.join(target, side.name), size))
+        for name in _sidecars(video["from"]):
+            path = os.path.join(source, name)
+            if path not in listed:
+                size = os.lstat(path).st_size
+                found.append(_entry(path, os.path.join(target, name), size))
     return found
 
 
@@ -387,7 +415,7 @@ def _untouched(
         kind, title_id, season = title
         table = "engine_movies" if kind == "movie" else "engine_series"
         items = conn.execute(
-            f"SELECT m.id, m.added_at, m.last_watched_at, m.credited_at FROM media_items m"  # nosec B608
+            f"SELECT m.id, m.added_at, m.last_watched_at FROM media_items m"  # nosec B608
             f" JOIN {table} t ON t.tmdb_id = m.tmdb_id WHERE t.id = ?"
             " AND (m.media_type = 'movie') = ? AND (? IS NULL OR m.season_number = ?)",
             (title_id, kind == "movie", season, season),
@@ -741,22 +769,29 @@ def _plex_has_the_copy(conn: sqlite3.Connection, plex: PlexClient, move: _Move) 
             changed = True
     if changed:
         _set(conn, move.id, files=move.files)
-    lacking: dict[tuple[str, str], None] = {}
-    all_listed = True
-    for video in videos:
+
+    def lacking() -> list[Entry]:
+        return [
+            video
+            for video in videos
+            if not video["keys"]
+            or not all(
+                _listed_both(plex, conn, key, video) or _second_item(plex, conn, move, key, video)
+                for key in video["keys"]
+            )
+        ]
+
+    folders: dict[tuple[str, str], None] = {}
+    for video in lacking():
         section = _section(conn, video)
         assert section is not None
-        listed = bool(video["keys"]) and all(
-            _listed_both(plex, conn, key, video) or _second_item(plex, conn, move, key, video)
-            for key in video["keys"]
-        )
-        if not listed:
-            all_listed = False
-            lacking[section, os.path.dirname(video["to"])] = None
-    for section, folder in lacking:
+        folders[section, os.path.dirname(video["to"])] = None
+    if not folders:
+        return True
+    for section, folder in folders:
         if not plex.scanning(section):
             plex.scan(section, _to_plex(conn, folder))
-    return all_listed
+    return not lacking()
 
 
 def _watched(conn: sqlite3.Connection, move: _Move, read_sessions: ReadSessions) -> bool:
@@ -851,7 +886,6 @@ def _move_home(conn: sqlite3.Connection, move: _Move) -> None:
 def _repoint(conn: sqlite3.Connection, files: Sequence[Entry], old: str, new: str) -> None:
     """Point the paths Plex's items are stored with from each file's *old* place to its *new*."""
     moved = {f[old]: f[new] for f in files}
-    folders = {os.path.dirname(a): os.path.dirname(b) for a, b in moved.items()}
     for row in conn.execute(
         "SELECT id, file_path, tracked_files, episode_keys FROM media_items"
     ).fetchall():
@@ -864,16 +898,8 @@ def _repoint(conn: sqlite3.Connection, files: Sequence[Entry], old: str, new: st
         for one in (*tracked, *episodes):
             one["path"] = moved.get(one.get("path"), one.get("path"))
         file_path = moved.get(row["file_path"], row["file_path"])
-        # A season is listed by its folder, which follows once none of its files is left behind.
         if file_path == row["file_path"]:
-            for before, after in folders.items():
-                under = [f["path"] for f in tracked]
-                if (before == file_path or before.startswith(file_path + "/")) and all(
-                    path.startswith(after[: len(after) - len(before[len(file_path) :])] + "/")
-                    for path in under
-                ):
-                    file_path = after[: len(after) - len(before[len(file_path) :])]
-                    break
+            file_path = _folder_after(file_path, moved, [f["path"] for f in tracked])
         conn.execute(
             "UPDATE media_items SET file_path = ?, tracked_files = ?, episode_keys = ?"
             " WHERE id = ?",
@@ -884,6 +910,18 @@ def _repoint(conn: sqlite3.Connection, files: Sequence[Entry], old: str, new: st
                 row["id"],
             ),
         )
+
+
+def _folder_after(folder: str, moved: dict[str, str], tracked: list[str]) -> str:
+    """Where the *folder* a season is listed by is now: it follows once none of its *tracked*
+    files is left behind."""
+    for before, after in moved.items():
+        inside = before[len(folder) :]
+        if before.startswith(folder + "/") and after.endswith(inside):
+            found = after[: -len(inside)]
+            if all(path.startswith(found + "/") for path in tracked):
+                return found
+    return folder
 
 
 def _switch_back(conn: sqlite3.Connection, move: _Move, state: str) -> None:
@@ -1086,7 +1124,7 @@ def _clear_ended(conn: sqlite3.Connection, plex: PlexClient) -> None:
         try:
             if _ends(conn, move, "root")[0] == "there" and plex.trash_stays():
                 _clear(conn, plex, move)
-        except PLEX_ERRORS as exc:
+        except (OSError, *PLEX_ERRORS) as exc:
             logger.warning("moves.not_cleared move=%s error=%s", move.id, type(exc).__name__)
 
 

@@ -94,6 +94,7 @@ mediaman-create-user = "mediaman.domain.auth.cli:create_user_cli"
 mediaman-unlock-user = "mediaman.domain.auth.cli:unlock_user_cli"
 mediaman-rotate-key = "mediaman.cli.rotate_key:rotate_key_cli"
 mediaman-reset-sign-in = "mediaman.domain.auth.cli:reset_sign_in_cli"
+mediaman-move-title = "mediaman.cli.move_title:move_title_cli"
 
 [tool.setuptools.packages.find]
 where = ["src"]
