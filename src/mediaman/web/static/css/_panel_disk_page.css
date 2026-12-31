@@ -14,6 +14,7 @@
 #you .setg-pg .ad-name { width: 240px; max-width: 100%; }
 #you .dk-go-bar { padding: 0 0 16px; }
 #you .dk-page [data-dk="add"] .gl-note + .dk-how { padding-top: 8px; }
+#you .dk-page [data-dk="disk"] > .gl-note:first-child { margin: 0 0 22px; }
 
 @media (max-width: 699.98px) {
   /* A field takes its own line under its name; the free space sits under the path. */

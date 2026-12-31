@@ -507,6 +507,8 @@ def _moved_to_media(
         (base + "/", _folder(world, "Media") + "/", stays),
     )
     conn.commit()
+    moved = PASSPORT.total - PASSPORT.free - PASSPORT.other
+    _resize_disk(world, "Media", MEDIA.total, MEDIA.free - moved)
 
 
 def _resize_disk(world: World, disk: str, total: int, free: int) -> None:

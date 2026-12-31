@@ -288,3 +288,11 @@ def test_both_answers_stay_within_the_question_on_a_narrow_screen(
     first, last = [button.bounding_box() for button in note.locator(".gl-btn").all()]
     right = around["x"] + around["width"] - last["x"] - last["width"]
     assert first["x"] - around["x"] >= 16 and right >= 16
+
+
+@pytest.mark.parametrize("watch_state", ["disks_empty", "disks_left"], indirect=True)
+def test_the_stand_in_disks_have_no_more_to_give_than_they_hold(watch_state: WatchApp) -> None:
+    stats = watch_state.get_json("/api/dashboard/stats", who="amy")
+
+    for disk in stats["storage"]["disks"]:
+        assert disk["available_bytes"] <= disk["total_bytes"]
