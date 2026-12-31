@@ -25,6 +25,7 @@
  *   room(size)               what it takes and what is spare, of an admin's {low, high, spare, evicts}
  *   missing(n)               the press for the n films of a collection that are not here
  *   lost(n)                  what is said over a season of its n episodes whose files are lost
+ *   gone(s)                  whether none of what one of now.seasons holds can be played just now
  *
  * The page marks *now* `lost` when mediaman has not answered for a minute, and `stalled` when
  * the downloader is still starting after it stopped asking.
@@ -53,6 +54,9 @@
     room: 'It carries on by itself as soon as there is room.'
   };
   var NOT_YET = 'Still looking';
+  // Held, and not to be played for now. No disk is named: whoever reads it may know of none.
+  var CANT = 'Can’t be played right now';
+  var CANT_LINE = 'This can’t be played right now. It may come back by itself';
   var MAILED = 'You’ll get an email when it’s ready.';
   // The press for what is held and its file lost.
   var AGAIN = W.again = 'Get it again';
@@ -179,6 +183,30 @@
     return best;
   }
 
+  /* How many episodes of season *s*, one of now.seasons, can't be played for now. */
+  function awayOf(s) { return (s.away || []).length; }
+
+  W.gone = function (s) { return !!s && awayOf(s) > 0 && awayOf(s) >= (s.have || 0); };
+
+  /* The season whose episode Play would start, where that one can't be played for now; or null. */
+  function nextAway(d, now) {
+    if (d.kind !== 'show' || !d.in_library) return null;
+    // Play names its episode, "Play S1 · E2"; with no Play, the first season that has any.
+    var next = d.play && /S(\d+)\D+E(\d+)/.exec(d.play.label);
+    for (var i = 0; i < now.seasons.length; i++) {
+      var s = now.seasons[i];
+      if (next ? s.number === Number(next[1]) && (s.away || []).indexOf(Number(next[2])) >= 0 : !d.play && awayOf(s)) return s;
+    }
+    return null;
+  }
+
+  /* Whether what Play would start is there, and can't be played for now. A film's `now` says so
+   * by the press that gets it again or, where there is none, by what its cards are to say. */
+  function isAway(d, now) {
+    if (d.kind === 'movie') return !!now.again || !!now.plex && now.plex.badge === CANT;
+    return !!nextAway(d, now);
+  }
+
   /* ── The button ── */
 
   function shown(mode, text, icon, more) {
@@ -261,6 +289,7 @@
 
   W.stand = function (d, now, admin) {
     var b = standing(d, now, admin);
+    b.away = isAway(d, now);
     b.listed = isListed(now, admin);
     return b;
   };
@@ -269,11 +298,20 @@
   function isListed(now, admin) { return admin || !!now.item && !!now.item.mine; }
 
   function standing(d, now, admin) {
-    if (d.play && d.in_library) return shown('play', d.play.label || 'Play', 'i-play', { href: d.play.href });
+    var away = isAway(d, now);
+    if (d.play && d.in_library && !away) return shown('play', d.play.label || 'Play', 'i-play', { href: d.play.href });
     // Its files are here already: asking would fetch them a second time, but where the file is
     // lost. A show's get asks only for the seasons that lack something.
-    if (now.plex && d.kind === 'movie') {
-      return now.plex.request && W.takes(now) ? shown('get', AGAIN, 'i-download') : shown('none', '', null);
+    // Got again, what can't be played for now stands as any download does.
+    if ((now.plex || now.again) && d.kind === 'movie' && !(away && now.item)) {
+      var again = now.again || now.plex.request;
+      return again && W.takes(now) ? shown('get', AGAIN, 'i-download', { again: now.again || null }) : shown('none', '', null);
+    }
+    var gone = nextAway(d, now);
+    if (gone) {
+      if (gone.part) return onItsWay(now.item || gone.part, now);
+      if (gone.again && W.takes(now)) return shown('get', 'Get ' + nameOf(d, gone.number) + ' again', 'i-download', { again: gone.again });
+      return now.item ? onItsWay(now.item, now) : shown('none', '', null);
     }
     if (now.item) {
       if (d.kind === 'movie' && now.airs && AWAITED[now.item.state]) return shown('way', now.comes, 'i-clock', { badge: now.comes_short });
@@ -497,7 +535,11 @@
     if (!playing) {
       if (d.in_library && PLEX_SAYS[d.plex_error]) return say(PLEX_SAYS[d.plex_error]);
     }
-    if (now.plex) return say(now.plex.note);
+    if (now.plex && !(now.item && isAway(d, now))) return say(now.plex.note);
+    var gone = nextAway(d, now);
+    if (gone && !gone.part && !now.item) {
+      return say(CANT_LINE + (W.stand(d, now, admin).mode === 'get' ? ', or you can get it again.' : '.'));
+    }
     if (!playing) {
       if (now.setup) return say(now.setup);
       if (outage === 'off') {
@@ -513,7 +555,13 @@
         return say(stopped(note.title) + (note.line ? ' ' + note.line : ''));
       }
     }
-    var line = d.kind === 'movie' ? filmLine(d, now, admin, playing, size) : showLine(d, now, admin, playing);
+    var line = null;
+    if (d.kind === 'movie') line = filmLine(d, now, admin, playing, size);
+    else {
+      // Being got again, it says only what a film then does: that an email is to come.
+      if (gone && gone.part && !held(gone.part)) line = withMail('', mailOf(now, true, !now.item || now.item.mine));
+      line = line || showLine(d, now, admin, playing);
+    }
     return playing || !now.item || isListed(now, admin) ? line : askedByOthers(d, now, line);
   };
 
@@ -614,7 +662,7 @@
   W.season = function (s, admin, now, listed) {
     now = now || {};
     var r = seasonRow(s, admin, now, listed || {});
-    var copy = s.status === 'held' ? W.copyOf(s, now) : '';
+    var copy = s.status === 'held' && r.mark !== 'away' ? W.copyOf(s, now) : '';
     if (copy) r.text += (r.text ? ' · ' : '') + copy;
     if (admin && !r.press && s.asked && s.part && s.part.state !== 'almost_ready' && !isWhole(s) && W.takes(now)) r.press = { act: 'cancel', text: 'Cancel' };
     brief(r, s, admin, now);
@@ -626,7 +674,9 @@
     r.short = r.text;
     r.rest = '';
     r.over = r.text && stopped(r.text);
-    if (s.status === 'partly_held') {
+    // Said once, beside its press: nothing stands over its episodes.
+    if (r.mark === 'away') r.over = '';
+    else if (s.status === 'partly_held') {
       var cut = r.text.indexOf(' · ');
       if (cut >= 0) {
         r.short = r.text.slice(0, cut);
@@ -693,6 +743,12 @@
     var more = s.askable || (admin && s.stopped > 0 && s.asked);
     function get(text) { return more && W.takes(now) ? { act: 'get', text: text } : null; }
 
+    // Being got again, it stands as any download does.
+    if (awayOf(s) && !s.part) {
+      var cant = W.gone(s) ? CANT : plural(awayOf(s), 'episode') + ' can’t be played right now';
+      return row('away', cant, { press: s.again && W.takes(now) ? { act: 'anew', text: AGAIN } : null });
+    }
+
     if (s.status === 'partly_held') {
       if (!known(s.have)) return row('part', 'Partly here', { press: get('Get') });
       var here = s.have + ' of ' + count + ' here';
@@ -726,6 +782,7 @@
   /* What every season of a fold has in common: the caller folds only those alike. */
   function ofRun(list, now, admin) {
     var s = list[0];
+    if (awayOf(s) && !s.part) return CANT;
     if (s.part) {
       if (s.part.state === 'coming') return 'Not out yet';
       if (now.setup && SEARCHED[s.part.state]) return 'Not looking yet';

@@ -23,7 +23,7 @@ function world() {
   const window = {
     UIFeedback: { toast: (text, opts) => toasts.push({ text, undo: opts && opts.action && opts.action.onClick }), error: (text) => toasts.push({ text }) },
     performance,
-    MMWatch: { core: { safePath: (p) => p, settingsUrl: '/settings#notifications' } },
+    MMWatch: { core: { safePath: (p) => p, settingsUrl: '/settings#notifications', viewerRefusal: () => '', toast: (text) => toasts.push({ text }) } },
     MM: {
       api: {
         poll: (fn) => fn,
@@ -434,6 +434,24 @@ const SCENARIOS = {
     p.go.draw();
     return { urls: p.reads.map((r) => r.url), viewer: viewer.reads.length, line: p.go.under.textContent };
   },
+};
+
+/* The press that gets again what can't be played just now: what it sends, and what a refusal says. */
+SCENARIOS.getAgain = async () => {
+  const again = { url: '/api/watch/title/tmdb-movie-501/again', body: {} };
+  const p = paged('ttl_here', false);
+  p.state.now.plex = { note: 'N', badge: 'Can’t be played right now' };
+  p.state.now.again = again;
+  p.go.draw();
+  const before = { button: p.go.button.textContent, more: p.go.more.hasAttribute('hidden'), languages: p.go.under.textContent.includes('languages of') };
+  click(p.document, p.go.button);
+  p.posts[0].reject({ message: 'No room.', data: {} });
+  await settle();
+  const refused = p.go.under.textContent;
+  click(p.document, p.go.under.querySelector('.ttl__retry'));
+  p.posts[1].resolve({ ok: true, joined: true, message: 'Already on its way.' });
+  await settle();
+  return { before, sent: p.posts.map((c) => [c.url, c.body]), refused, asked: p.state.asked.length, toasts: p.toasts.map((t) => t.text), refreshed: p.state.refreshed };
 };
 
 SCENARIOS[process.argv[2]]().then((out) => process.stdout.write(JSON.stringify(out)));

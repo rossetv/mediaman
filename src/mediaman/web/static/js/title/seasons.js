@@ -297,11 +297,19 @@
     var mark = here(s) && key ? window.MMWatch.core.markOf({ mark_kind: 'season', mark_key: key }) : null;
     var seen = data ? data.watched : s.watched;
     var items = [];
+    var press = words(s).press;
+    if (press && press.act === 'anew') items.push({ k: 'anew' });
     if (mark && all_) items.push({ k: 'mark' + mark, mark: mark, watched: !!seen, count: all_ });
     var keep = keptOf(s);
     // A season's languages, as its Keep and Delete, are an admin's: a viewer's menu would be empty.
     if (keep.library || (page().admin && held)) items.push({ k: 'more' });
     keyed(box, items, function (i) { return i.k; }, function (i) {
+      if (i.k === 'anew') {
+        var anew = pressButton('mk mk-season sa-anew', 'anew', s);
+        anew.insertBefore(el('span', 'mk-season__ico', MM.dom.icon('i-download')), anew.firstChild);
+        anew.lastChild.classList.add('mk-season__off');
+        return anew;
+      }
       if (i.k === 'more') {
         ensureMenu();
         return el('button', 'ep-more sa-more', MM.dom.icon('i-ellipsis'), { type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false' });
@@ -310,7 +318,8 @@
       b.setAttribute('data-mark-ref', page().data().library_ref);
       return b;
     }, function (node, i) {
-      if (i.k === 'more') {
+      if (i.k === 'anew') paintPress(node, s, 'anew', press.text);
+      else if (i.k === 'more') {
         attr(node, 'aria-label', 'More for ' + s.name);
         attr(node, 'aria-busy', episodes().removing(s.number) ? 'true' : null);
       } else if (node.getAttribute('aria-busy') !== 'true') {
@@ -388,7 +397,7 @@
   function paintState(node, w, s, list) {
     var kind = '';
     var said = w.short;
-    if (list && next(s)) {
+    if (list && next(s) && w.mark !== 'away') {
       kind = 'next';
       said = 'Next up';
     } else if (leaving(s)) kind = 'i-clock-regular';
@@ -398,7 +407,7 @@
     } else if (s.now) {
       if (w.mark === 'part' || w.mark === 'dl') kind = w.mark;
       else if (w.mark === 'off') kind = s.now.status === 'not_out' ? 'i-clock-regular' : 'none';
-      else kind = ICONS[w.mark];
+      else kind = ICONS[w.mark] || '';
     } else said = '';
     var cls = 'sw' + (kind === 'next' ? ' sw--next' : kind === 'i-check' ? ' sw--watched' : w.mark === 'off' && !leaving(s) && kind ? ' sw--off' : '');
     attr(node, 'class', cls);
@@ -438,7 +447,8 @@
   function paintPress(button, s, act, said) {
     var busy = busyFor(s, act);
     text(button.querySelector('.sl-press__t'), said);
-    attr(button, 'aria-label', said.indexOf(s.name) < 0 ? said + ' ' + s.name : said);
+    var named = act === 'anew' ? 'Get ' + s.name + ' again' : said.indexOf(s.name) < 0 ? said + ' ' + s.name : said;
+    attr(button, 'aria-label', named);
     attr(button, 'aria-busy', busy ? 'true' : null);
     attr(button, 'aria-disabled', busy ? 'true' : null);
     spinner(button, busy);
@@ -455,8 +465,10 @@
   function strip(s) {
     var w = words(s);
     var why = refused[s.number];
-    if (!why && (!s.now || (w.mark === 'here' && !leaving(s)))) return null;
+    if (!why && (!s.now || (w.mark === 'here' && !leaving(s)) || w.mark === 'away')) return null;
     var offer = offerOf(s, w);
+    // Got again, its episodes are all still listed: only a Cancel is to stand over them.
+    if (!why && MM.title.words.gone(s.now) && !(offer && offer.act === 'cancel')) return null;
     var said = why ? why.text : w.over;
     var label = offer && offer.text;
     var cls = 'btn btn--sm tl-get';
@@ -489,7 +501,27 @@
     else if (act === 'get' && !s.now.askable) episodes().fetch(s, true);
     else if (act === 'get') ask(n, [n], [s], button);
     else if (act === 'again') refused[n].again(button);
+    else if (act === 'anew') anew(n, s.now.again);
     else episodes().keep(s, button);
+  }
+
+  /* Gets again what of season *n* can't be played for now. */
+  function anew(n, again) {
+    if (sending[n]) return;
+    var mine = sending;
+    sending[n] = true;
+    delete refused[n];
+    MM.title.go.again(page(), again).then(function () {
+      if (mine !== sending) return;
+      delete sending[n];
+      draw(host);
+    }, function (why) {
+      if (mine !== sending) return;
+      delete sending[n];
+      refused[n] = { text: why.text, again: why.final ? null : function () { anew(n, again); } };
+      draw(host);
+    });
+    draw(host);
   }
 
   function number(s) { return s.number; }
@@ -781,7 +813,9 @@
     }
     var small = go.querySelector('small');
     text(small, [yearOf(s), size(s) ? count(size(s)) : ''].filter(Boolean).join(' · '));
-    var under = next(s) && w.mark === 'part' ? [w.short, w.rest].filter(Boolean).join(' · ') : w.rest;
+    // What can't be played just now is too long to stand beside the name and the press.
+    var away = w.mark === 'away';
+    var under = away ? w.short : next(s) && w.mark === 'part' ? [w.short, w.rest].filter(Boolean).join(' · ') : w.rest;
     text(small.nextSibling, under);
 
     var end = li.childNodes[1];
@@ -792,7 +826,7 @@
       lock.appendChild(el('span', null, 'Kept'));
     }
     lock.hidden = !(keep.library && keep.kept);
-    paintState(end.childNodes[1], w, s, true);
+    paintState(end.childNodes[1], away ? { mark: w.mark, short: '' } : w, s, true);
 
     var offer = offerOf(s, w);
     // A partly here season's Get stands over its episodes.

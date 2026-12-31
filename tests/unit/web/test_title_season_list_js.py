@@ -417,3 +417,15 @@ def test_a_held_episode_switched_off_still_says_why_it_does_not_play():
 
 def test_what_was_shown_of_one_title_is_not_shown_on_another():
     assert _run("openOfAnotherTitle") == "Season 2 of 17"
+
+
+def test_a_season_that_cannot_be_played_just_now_leads_nowhere_and_is_got_again_from_its_bar():
+    out = _run("awaySeason")
+    assert "Can’t be played right now" in out["facts"]
+    assert (out["label"], out["first"], out["strip"]) == ("Get Season 1 again", True, None)
+    assert out["links"] == [None, None]
+    # Under the name: beside it, it would cut the name short.
+    assert (out["listed"]["stands"], out["listed"]["rest"]) == ("", "Can’t be played right now")
+    assert out["listed"]["press"] == "Get it again"
+    assert (out["busy"], out["refused"]) == ("true", "No room.")
+    assert [s["url"] for s in out["sent"]] == ["/api/watch/title/tmdb-tv-601/again"] * 2

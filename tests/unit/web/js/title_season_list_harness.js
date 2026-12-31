@@ -960,6 +960,37 @@ const scenarios = {
   },
 };
 
+/* A season whose episodes can't be played just now: its bar, its episodes and its press. */
+scenarios.awaySeason = async () => {
+  const again = { url: '/api/watch/title/tmdb-tv-601/again', body: { season: 1, episodes: [1, 2] } };
+  const sent = [];
+  const t = setUp('ttl_here_show', {
+    change: (f) => {
+      f.d.seasons[0].selected = true;
+      f.d.episodes = [held(1), held(2)];
+      Object.assign(f.now.seasons[0], { have: 2, out: 2, all: 2, away: [1, 2], again });
+    },
+  });
+  t.window.MM.title.go.again = (page, what) => new Promise((resolve, reject) => sent.push({ what, resolve, reject }));
+  const press = () => t.host.querySelector('.sa-anew');
+  const out = {
+    facts: t.facts(),
+    label: press().getAttribute('aria-label'),
+    strip: t.said(),
+    first: t.host.querySelector('.sh__acts').children[0] === press(),
+    links: t.host.querySelectorAll('.watch-ep').map((a) => a.getAttribute('href')),
+    listed: (t.openList(), t.listed(1)),
+  };
+  t.click(press());
+  out.busy = press().getAttribute('aria-busy');
+  sent[0].reject({ text: 'No room.', final: false });
+  await t.settle();
+  out.refused = t.said();
+  t.click(t.press());
+  out.sent = sent.map((c) => c.what);
+  return out;
+};
+
 scenarios[process.argv[2]]().then((out) => process.stdout.write(JSON.stringify(out)), (err) => {
   process.stderr.write(String(err.stack || err));
   process.exit(1);

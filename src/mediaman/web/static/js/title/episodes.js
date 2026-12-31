@@ -200,7 +200,7 @@
         kit().keyed(node, shown, function (r) { return (r.held ? 'h' : 'm') + r.n; }, function (r) {
           return r.held ? heldRow(r.held, s.number) : missingRow();
         }, function (li, r) {
-          if (r.held) paintHeld(li, r.held);
+          if (r.held) paintHeld(li, r.held, ((s.now || {}).away || []).indexOf(r.n) >= 0);
           else paintMissing(li, s, r.miss);
         });
       }]);
@@ -404,18 +404,20 @@
     return said;
   }
 
-  function paintHeld(li, e) {
+  /* *away*: it can't be played just now, so it leads nowhere. */
+  function paintHeld(li, e, away) {
     var a = li.querySelector('.watch-ep');
-    var next = isNext(e);
+    var next = !away && isNext(e);
     var begun = e.state === 'in_progress';
     var mark = li.querySelector('.mk-ep');
     // A mark on its way has already drawn what the row will be.
     var watched = mark && mark.getAttribute('aria-busy') === 'true' ? mark.getAttribute('aria-pressed') === 'true' : !!e.watched;
     if (mark) pressed(mark, e.watched);
-    var sig = JSON.stringify([e.title, e.href, e.minutes, e.aired, e.state, e.minutes_left, e.progress_pct, e.summary, next, watched]);
+    var sig = JSON.stringify([e.title, e.href, e.minutes, e.aired, e.state, e.minutes_left, e.progress_pct, e.summary, next, away, watched]);
     if (li.drawnAs === sig) return;
     li.drawnAs = sig;
-    kit().attr(a, 'href', core().safePath(e.href) || '#');
+    kit().attr(a, 'href', away ? null : core().safePath(e.href) || '#');
+    a.classList.toggle('watch-ep--away', away);
     a.classList.toggle('watch-ep--in-progress', begun);
     a.classList.toggle('watch-ep--next', next);
     var thumb = a.querySelector('.watch-ep__thumb');
@@ -426,7 +428,7 @@
     } else if (bar) bar.remove();
     var text = a.querySelector('.watch-ep__text');
     var state = text.querySelector('.watch-ep__state');
-    var label = next ? (begun ? 'Continue' : 'Next up') : begun ? 'In progress' : '';
+    var label = next ? (begun ? 'Continue' : 'Next up') : begun && !away ? 'In progress' : '';
     if (label && !state) {
       state = el('span', 'watch-ep__state watch-ep__state--active');
       text.insertBefore(state, text.firstChild);
@@ -440,6 +442,7 @@
     var title = text.querySelector('.watch-ep__title');
     title.textContent = e.title || 'Episode ' + e.number;
     core().rowWatched(li, watched);
+    if (away) title.appendChild(el('span', 'sr-only', ', can’t be played right now'));
     var meta = text.querySelector('.watch-ep__meta');
     meta.textContent = '';
     facts(e).forEach(function (fact, i) {

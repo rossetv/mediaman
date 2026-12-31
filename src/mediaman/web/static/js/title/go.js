@@ -2,6 +2,8 @@
  * line under it. MM.title.go.make(page) answers {button, cancel, more, under, draw()}: the four
  * nodes for the page to place, and draw() to bring them up to what page.data() and page.now() say.
  * *cancel* stops what is on its way, and *more* is a held film's "..." button.
+ * MM.title.go.again(page, again) sends the {url, body} that gets a title, or a season, again, and
+ * rejects with {text, final} where that is turned down.
  * MM.title.go.cancelled(name, came, again) says what a cancel that was answered came to: *came* is
  * {arrived, all}, how much had arrived and whether that is everything, and *again* asks once more for
  * just what was cancelled. MM.title.go.since(ref, was) tells *came* from the `now` it was pressed on.
@@ -44,6 +46,20 @@
       came.all || !again ? {} : { action: { label: 'Undo', onClick: again } });
   }
 
+  function getAgain(page, again) {
+    var MM = window.MM;
+    var core = window.MMWatch.core;
+    return MM.api.post(core.safePath(again.url), again.body).then(function (got) {
+      if (got.back || got.joined) core.toast(got.message, { variant: 'info' });
+      // A read that fails is not the press turned down.
+      return Promise.resolve(page.refresh()).catch(function () {});
+    }, function (err) {
+      // What it was pressed on may be back or gone since.
+      page.refresh();
+      throw { text: core.viewerRefusal(err) || MM.api.messageOf(err, 'Couldn’t get it again. Try again.'), final: (err.data || {}).retry === false };
+    });
+  }
+
   function make(page) {
     var dom = window.MM.dom;
     var el = dom.el;
@@ -68,24 +84,24 @@
     var drawn = {};
     var spoken = el('p', 'sr-only', null, { role: 'status' }); // what the button turned into, where no line says it
 
-    function ask(seasons, from) {
+    function ask(seasons, from, again) {
       if (pending) return;
       pending = true;
       refused = null;
       var mode = stand.mode;
       draw();
-      page.ask(seasons, from).then(function () {
+      (again ? getAgain(page, again) : page.ask(seasons, from)).then(function () {
         pending = false;
         draw();
       }, function (why) {
         pending = false;
-        refused = { text: why.text, final: why.final, seasons: seasons, mode: mode };
+        refused = { text: why.text, final: why.final, seasons: seasons, again: again, mode: mode };
         draw();
       });
     }
 
     function press() {
-      if (stand.mode === 'get') ask(stand.seasons, 'main');
+      if (stand.mode === 'get') ask(stand.seasons, 'main', stand.again);
     }
     button.addEventListener('click', press);
     // Without an href the browser presses it for neither key.
@@ -187,7 +203,8 @@
 
     /* The held film *d* as more.js takes it, or null. */
     function heldFilm(d) {
-      if (d.kind !== 'movie' || stand.mode !== 'play' || !d.library_ref) return null;
+      // One that can't be played just now is held all the same.
+      if (d.kind !== 'movie' || (stand.mode !== 'play' && !stand.away) || !d.library_ref) return null;
       var key = d.library_ref.replace(/^movie-/, '');
       if (!film || film.key !== key) {
         film = { key: key, title: d.title, episode: null, art: d.backdrop_url };
@@ -238,7 +255,7 @@
       if (!why.final) {
         again = el('button', 'ttl__retry', 'Try again', { type: 'button', 'data-ttl-act': 'retry' });
         dom.placed(again);
-        again.addEventListener('click', function () { ask(why.seasons, 'main'); });
+        again.addEventListener('click', function () { ask(why.seasons, 'main', why.again); });
       }
       return el('p', 'ttl__error', [dom.icon('i-circle-exclamation'), el('span', '', why.text), again], { role: 'alert' });
     }
@@ -251,7 +268,8 @@
         part('progress', play, progressOf),
         part('line', line, lineOf),
         part('error', refused, errorOf),
-        heldFilm(d) ? langs : null
+        // Its languages are read from the file.
+        heldFilm(d) && !stand.away ? langs : null
       ].filter(Boolean);
       // Only what differs is moved, so that the focus and a screen reader stay where they are.
       Array.prototype.slice.call(under.childNodes).forEach(function (n) {
@@ -316,5 +334,5 @@
     return { button: button, cancel: cancel, more: more, under: under, draw: draw };
   }
 
-  T.go = { make: make, cancelled: cancelled, since: since };
+  T.go = { make: make, again: getAgain, cancelled: cancelled, since: since };
 })();

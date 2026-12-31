@@ -926,3 +926,78 @@ def test_a_film_that_came_out_lately_with_no_copy_says_since_when_it_is_out() ->
     said = _line("ttl_lost", out_since="2026-12-14")
     assert said.startswith("Out since 14 Dec. No copy found yet.")
     assert "Out since" not in _line("ttl_lost")
+
+
+AGAIN = {"url": "/api/watch/title/tmdb-movie-1/again", "body": {}}
+CANT = "This can’t be played right now. It may come back by itself"
+OFF_DISK = {"note": CANT + ", or you can get it again.", "badge": "Can’t be played right now"}
+
+
+def _seasons_away(admin: bool = False, again: dict | None = AGAIN, **away: list) -> tuple:
+    """The show that plays S1 E2, with the episodes *away* of season ``s1``, ``s2``."""
+    d, now = _title("ttl_here_show")
+    for season in now["seasons"]:
+        if gone := away.get(f"s{season['number']}"):
+            season.update(away=gone, again=again)
+    return d, now, admin
+
+
+@pytest.mark.parametrize("press", [{"again": AGAIN}, {"plex": {**OFF_DISK, "request": AGAIN}}])
+def test_a_film_that_cannot_be_played_just_now_offers_to_be_got_again_and_not_to_play(press):
+    d, now = (
+        _title("ttl_here", plex=OFF_DISK, **press)
+        if "again" in press
+        else _title("ttl_here", **press)
+    )
+    stand, line = _ask(["stand", d, now, False], ["line", d, now, False])
+    assert (stand["mode"], stand["text"]) == ("get", "Get it again")
+    assert line["text"] == CANT + ", or you can get it again."
+
+
+def test_a_film_with_nowhere_to_be_got_to_only_says_that_it_cannot_be_played():
+    d, now = _title("ttl_here", plex={**OFF_DISK, "note": CANT + "."})
+    stand, line = _ask(["stand", d, now, False], ["line", d, now, False])
+    assert (stand["mode"], line["text"]) == ("none", CANT + ".")
+
+
+def test_a_film_being_got_again_stands_as_any_download_and_says_no_more_that_it_cannot_play():
+    item = {**TITLES["ttl_coming"]["now"]["item"], "mine": True}
+    d, now = _title("ttl_here", plex=OFF_DISK, item=item, mailed=True)
+    stand, line = _ask(["stand", d, now, False], ["line", d, now, False])
+    assert stand["mode"] == "way"
+    assert CANT not in line["text"] and "email" in line["text"]
+
+
+def test_the_season_next_up_that_cannot_be_played_takes_the_main_button():
+    d, now, admin = _seasons_away(s1=list(range(1, 9)))
+    stand, line = _ask(["stand", d, now, admin], ["line", d, now, admin])
+    assert (stand["mode"], stand["text"]) == ("get", "Get Season 1 again")
+    assert line["text"] == CANT + ", or you can get it again."
+
+    d, now, admin = _seasons_away(again=None, s1=list(range(1, 9)))
+    stand, line = _ask(["stand", d, now, admin], ["line", d, now, admin])
+    assert (stand["mode"], line["text"]) == ("none", CANT + ".")
+
+
+@pytest.mark.parametrize("away", [{"s2": [1, 2]}, {"s1": [3, 4]}])
+def test_play_stays_while_the_episode_next_up_is_there(away):
+    d, now, admin = _seasons_away(**away)
+    assert _ask(["stand", d, now, admin])[0]["mode"] == "play"
+
+
+@pytest.mark.parametrize(
+    ("away", "said"),
+    [
+        (list(range(1, 9)), "Can’t be played right now"),
+        ([3], "1 episode can’t be played right now"),
+        ([3, 4], "2 episodes can’t be played right now"),
+    ],
+)
+def test_a_season_says_how_much_of_it_cannot_be_played_beside_the_press_that_gets_it(away, said):
+    d, now, admin = _seasons_away(s2=away)
+    season = _ask(["season", now["seasons"][1], admin, now])[0]
+    assert (season["short"], season["over"]) == (said, "")
+    assert season["press"] == {"act": "anew", "text": "Get it again"}
+
+    d, now, admin = _seasons_away(again=None, s2=away)
+    assert _ask(["season", now["seasons"][1], admin, now])[0]["press"] is None
