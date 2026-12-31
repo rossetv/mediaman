@@ -159,7 +159,8 @@ def _shown(
     conn: sqlite3.Connection, plex: PlexClient, section: str, due: dict[str, dict[str, str]]
 ) -> bool:
     """Whether each item that was to show a new file does; one whose file is gone again, or that
-    Plex has no more, has nothing to wait for. Plex is asked daily to look for one not shown."""
+    Plex has no more, has nothing to wait for, nor has one whose new file Plex made another title
+    of. Plex is asked daily to look for one not shown."""
     to_plex = plex_paths.ToPlex(lambda: conn)
     shown = True
     for key, path in due["items"].items():
@@ -168,6 +169,8 @@ def _shown(
         files = plex.files_of(key)
         names = {path, to_plex.map(path)}
         if not files or any(f.path in names and f.there for f in files):
+            continue
+        if _second_title(conn, plex, section, key, to_plex.map(path), names):
             continue
         shown = False
         asked = _asked.get((section, key))
@@ -179,3 +182,33 @@ def _shown(
             _asked[section, key] = now_utc()
             state.plan_scan(conn, section, to_plex.map(os.path.dirname(path)), now_iso())
     return shown
+
+
+def _second_title(
+    conn: sqlite3.Connection,
+    plex: PlexClient,
+    section: str,
+    key: str,
+    path: str,
+    names: set[str],
+) -> bool:
+    """Whether Plex lists the new file at *path* under another title than *key*, as it does for
+    one matched by hand. That one is joined to *key*, which keeps its match and history. Where
+    it holds other files too, or Plex will not join it, *key* is not waited for any more."""
+    movie = conn.execute(
+        "SELECT 1 FROM media_items WHERE media_type = 'movie' AND plex_rating_key = ?", (key,)
+    ).fetchone()
+    found = plex.items_of_file(section, path, shows=movie is None)
+    others = [other for other, _ in found if other != key]
+    if not others:
+        return False
+    # Two episodes of one file are two titles, and a title with other files is not this one.
+    if len(others) == 1 and all(f.path in names for f in plex.files_of(others[0])):
+        try:
+            plex.join(key, others[0])
+        except PLEX_ERRORS as exc:
+            logger.warning("plex title %s not joined: %s", key, type(exc).__name__)
+        if any(f.path in names and f.there for f in plex.files_of(key)):
+            return True
+    logger.warning("plex has %s as another title, which is not joined to the first", path)
+    return True

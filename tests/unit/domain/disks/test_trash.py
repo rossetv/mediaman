@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -202,3 +203,53 @@ def test_a_new_file_that_is_gone_again_is_not_waited_for(conn, client, plex, fil
     trash.look(conn, client)
 
     assert _emptied(plex) == 1
+
+
+def _given_a_second_title(conn, plex, films) -> str:
+    """A film matched by hand, replaced by a new file on the other disk, which Plex made a
+    title of its own."""
+    media, archive = films
+    old = _film(media)
+    plex.scan("1")
+    key = next(iter(plex.items))
+    plex.items[key].by_hand, plex.items[key].view_offset = True, 99
+    conn.execute(
+        "INSERT INTO media_items (id, title, media_type, plex_library_id, plex_rating_key,"
+        " added_at, file_path, file_size_bytes) VALUES (?, ?, 'movie', 1, ?, ?, ?, 4)",
+        (key, FILM, key, NOW, str(old)),
+    )
+    new = _film(archive)
+    old.unlink()
+    plex.auto_empty = False
+    plex.scan("1")
+    trash.expect(conn, "1", key, str(new))
+    return key
+
+
+def test_a_second_title_is_joined_to_the_one_with_the_history(conn, client, plex, films):
+    key = _given_a_second_title(conn, plex, films)
+
+    trash.look(conn, client)
+
+    assert _emptied(plex) == 1 and list(plex.items) == [key]
+    assert plex.items[key].view_offset == 99
+    assert [m.file for m in plex.items[key].media] == [str(films[1] / FILM / f"{FILM}.mkv")]
+
+
+def test_trash_is_not_held_back_where_plex_will_not_join(conn, client, plex, films, monkeypatch):
+    _given_a_second_title(conn, plex, films)
+    monkeypatch.setattr(plex, "join", lambda original, new: None)
+
+    trash.look(conn, client)
+
+    assert _emptied(plex) == 1
+
+
+def test_a_title_with_other_files_is_not_joined(conn, client, plex, films):
+    key = _given_a_second_title(conn, plex, films)
+    other = next(item for item_key, item in plex.items.items() if item_key != key)
+    other.media.append(replace(other.media[0], id=1, file=str(films[0] / "Another.mkv")))
+
+    trash.look(conn, client)
+
+    assert _emptied(plex) == 1 and other.key in plex.items
