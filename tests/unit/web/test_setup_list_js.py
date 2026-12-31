@@ -120,6 +120,13 @@ def test_too_many_codes_hold_the_field_for_the_time_the_server_says_then_empty_i
     assert door["freed"] == [False, ""]
 
 
+def test_the_line_for_a_cookie_is_said_to_take_the_place_of_one_of_its_name():
+    # The compose file has the key already, and two of it do not load.
+    assert (
+        "add this line, in place of the one of that name if there is one," in _out("door")["cookie"]
+    )
+
+
 def test_a_refusal_answered_to_a_code_takes_the_card():
     assert _out("door")["refused"] == ["Setup has closed", True]
 

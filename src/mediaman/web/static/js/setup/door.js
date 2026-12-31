@@ -20,7 +20,7 @@
     away: ['Open this at home', 'The first account can only be made from the network mediaman runs on, not through a proxy or tunnel.', 'Try again'],
     host: ['Use mediaman’s IP address', 'The first setup doesn’t open by name. Go to an address such as ' + ADDRESS + ', or add the name to MEDIAMAN_ALLOWED_HOSTS and restart mediaman.', 'Try again'],
     spent: ['This code no longer works', 'It was tried too many times. In a minute there’s a new one in mediaman’s log.', 'Enter the new code'],
-    cookie: ['Your browser won’t keep you signed in', 'It refuses to over plain http. Open mediaman at its https address, or add this line to mediaman’s compose file and restart it.', 'Try again', 'MEDIAMAN_FORCE_SECURE_COOKIES: "false"'],
+    cookie: ['Your browser won’t keep you signed in', 'It refuses to over plain http. Open mediaman at its https address, or add this line, in place of the one of that name if there is one, in mediaman’s compose file and restart it.', 'Try again', 'MEDIAMAN_FORCE_SECURE_COOKIES: "false"'],
     taken: ['mediaman already has an account', 'Sign in with it to carry on. If that wasn’t you, stop mediaman, delete its mediaman-data volume and start again.', 'Sign in'],
     offline: ['Setup didn’t load', 'Something went wrong in mediaman.', 'Try again'],
   };
