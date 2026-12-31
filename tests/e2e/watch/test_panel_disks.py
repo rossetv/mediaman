@@ -85,6 +85,16 @@ def test_done_reached_by_address_leads_back_to_settings(page: Any, watch_state: 
     expect(_panel(page).locator("[data-you-back]")).to_have_text("Settings")
 
 
+@pytest.mark.parametrize("watch_state", ["disks_add"], indirect=True)
+def test_done_in_a_pane_opened_at_add_a_disk_leads_back_to_settings(
+    page: Any, watch_state: WatchApp
+) -> None:
+    _pick(page, watch_state)
+    _finish_adding(page)
+
+    expect(_panel(page).locator("[data-you-back]")).to_have_text("Settings")
+
+
 @pytest.mark.parametrize("watch_state", ["disks_add_plex_fails"], indirect=True)
 def test_where_plex_cannot_find_it_a_typed_path_sets_the_disk_up(
     page: Any, watch_state: WatchApp

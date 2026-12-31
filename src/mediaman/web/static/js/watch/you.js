@@ -890,8 +890,8 @@
     return v && (v.querySelector('.stx__body') || v);
   }
 
-  /* opts.past: what is above *p* is done with, so step back to it where it lies under this entry
-     (use with opts.replace, for where it does not). */
+  /* opts.past: what is above *p* is done with, so step back to it where it lies under this entry,
+     else put it below the pages above it (use with opts.replace, for where there are none). */
   function go(p, opts) {
     opts = opts || {};
     p = clean(p);
@@ -915,6 +915,15 @@
       var past = opts.past ? under.lastIndexOf(p) : -1;
       keep();
       if (past !== -1) { window.history.go(past - under.length); return; }
+      // Never under it: *p* then takes the entry of the lowest of its own pages.
+      var own = under.length;
+      while (opts.past && own && under[own - 1].indexOf(p + '/') === 0) own -= 1;
+      if (own < under.length) {
+        // After address.js's own listener, which has shown that page by then.
+        window.addEventListener('popstate', function () { replaceWith(p, h); show(p, 'replace'); }, { once: true });
+        window.history.go(own - under.length);
+        return;
+      }
       if (!opts.replace) pushTo(p, from, opts.from, h);
       // Where the entry before is that place already, a second of it would make Back go nowhere.
       else if (entry().mmWas === p && !h) { window.history.go(-(entry().mmSteps || 1)); return; }

@@ -982,14 +982,23 @@ const scenarios = {
       p.you.go(to);
       await p.settle();
     }
-    const past = async (url, tab) => {
+    const past = async (url, tab, then = []) => {
       const q = open(url, { tab });
       await q.settle();
+      for (const to of then) {
+        q.you.go(to);
+        await q.settle();
+      }
       q.you.go('storage', { replace: true, past: true });
       await q.settle();
       return [q.at(), q.label(), q.tab.index];
     };
-    return { reloaded: await past(null, p.tab), byAddress: await past('/?you=storage/disk/1') };
+    return {
+      reloaded: await past(null, p.tab),
+      byAddress: await past('/?you=storage/disk/1'),
+      // Opened by its address at a page above, which the step is past as well.
+      fromAbove: await past('/?you=storage/add', undefined, ['storage/disk/1']),
+    };
   },
 
   async framesAndViews() {
