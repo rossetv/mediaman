@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import traceback
 
 import pytest
@@ -13,6 +14,7 @@ from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetConfig
 from mediaman.domain.engine.clients.nzbget_setup import (
     Needs,
     SetupNotDone,
+    add_for,
     incoming_dest,
     known_names,
     make_incoming,
@@ -20,9 +22,10 @@ from mediaman.domain.engine.clients.nzbget_setup import (
     set_right,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import places, store
 from mediaman.platform.db import init_db, set_connection
 
+NOW = "2026-01-01T12:00:00+00:00"
 SECRETS = ("news-stand-in", "control-stand-in", "token-stand-in", "start-stand-in")
 
 #: An option in every kind of line NZBGet may hold, and a last line with no line break.
@@ -1222,3 +1225,110 @@ def test_a_library_that_is_a_link_to_another_disk_is_not_named_after_its_neighbo
     names = known_names(database, client_id).pairs
 
     assert incoming_dest(f"{tmp_path}/media/tv", "mm-tv", names) is None
+
+
+@pytest.fixture
+def shelf(tmp_path, monkeypatch, nzbget):
+    """A database with NZBGet saved and a disk "Garage" with a folder for films and one for TV."""
+    monkeypatch.setattr("shutil.disk_usage", lambda _path: shutil._ntuple_diskusage(1, 0, 10**12))
+    conn = init_db(str(tmp_path / "shelf.db"))
+    set_connection(conn)
+    config_store.add_client(
+        conn, "0123456789abcdef" * 4, kind="nzbget", name="NZBGet",
+        url="http://nzbget.example.invalid:6789", username="nzbget", password="pw",
+    )  # fmt: skip
+    disk = conn.execute(
+        "INSERT INTO engine_disks (name, path, shared, state, added_at) VALUES (?, ?, 1, ?, ?)",
+        ("Garage", str(tmp_path), "adding", NOW),
+    ).lastrowid
+    for kind, folder in (("movie", "films"), ("tv", "tv")):
+        (tmp_path / folder).mkdir()
+        root = store.add_root_folder(conn, kind, str(tmp_path / folder), NOW)
+        conn.execute("UPDATE engine_root_folders SET disk_id = ? WHERE id = ?", (disk, root))
+    conn.commit()
+    yield conn, lambda: places.disk(conn, disk).roots
+    conn.close()
+
+
+def _held(nzbget) -> dict[str, str]:
+    """NZBGet's categories as it runs, each with its folder."""
+    values = {name.decode(): value.decode() for name, value in nzbget._running}
+    return {
+        value: values[name.replace(".Name", ".DestDir")]
+        for name, value in values.items()
+        if re.fullmatch(r"Category\d+\.Name", name)
+    }
+
+
+def test_a_disks_folders_get_categories_of_their_own_in_one_restart(
+    shelf, client, nzbget, tmp_path
+):
+    conn, roots = shelf
+
+    assert add_for(conn, client, roots()) == "done"
+
+    assert _held(nzbget) == {
+        "Films": "/srv/filmy/films",
+        "mm-movies-garage": f"{tmp_path}/films/.mediaman-incoming/mm-movies-garage",
+        "mm-tv-garage": f"{tmp_path}/tv/.mediaman-incoming/mm-tv-garage",
+    }
+    assert nzbget.methods.count("saveconfig") == nzbget.methods.count("reload") == 1
+    assert [root.category for root in roots()] == ["mm-movies-garage", "mm-tv-garage"]
+    nzbget.methods.clear()
+    assert add_for(conn, client, roots()) == "done"
+    assert "saveconfig" not in nzbget.methods
+
+
+def test_a_category_that_is_there_is_left_and_the_new_one_is_numbered(
+    shelf, client, nzbget, tmp_path
+):
+    conn, roots = shelf
+    nzbget.file += b"\nCategory2.Name=MM-Movies-Garage\nCategory2.DestDir=/srv/mine\n"
+    nzbget._running = nzbget._start()
+
+    add_for(conn, client, roots())
+
+    assert _held(nzbget)["MM-Movies-Garage"] == "/srv/mine"
+    assert _held(nzbget)["mm-movies-garage-2"].endswith(
+        "/films/.mediaman-incoming/mm-movies-garage-2"
+    )
+
+
+def test_a_folder_the_kinds_category_leads_to_already_keeps_it(shelf, client, nzbget, tmp_path):
+    conn, roots = shelf
+    dest = f"{tmp_path}/films/.mediaman-incoming/mm-movies".encode()
+    nzbget.file += b"\nCategory2.Name=mm-movies\nCategory2.DestDir=" + dest + b"\n"
+    nzbget._running = nzbget._start()
+
+    add_for(conn, client, roots())
+
+    assert [root.category for root in roots()] == [None, "mm-tv-garage"]
+    assert "mm-movies-garage" not in _held(nzbget)
+
+
+def test_nzbget_downloading_is_to_be_tried_again_and_nothing_is_written(shelf, client, nzbget):
+    conn, roots = shelf
+    nzbget.queue.append({"NZBID": 1, "Status": "DOWNLOADING"})
+    before = nzbget.file
+
+    assert add_for(conn, client, roots()) == "busy"
+    assert nzbget.file == before and "reload" not in nzbget.methods
+
+
+@pytest.mark.parametrize("why", ["not told its name", "does not see it"])
+def test_a_disk_nzbget_cannot_find_is_said_and_nothing_is_written(
+    shelf, client, nzbget, tmp_path, why
+):
+    conn, roots = shelf
+    if why == "not told its name":
+        [client_id] = conn.execute("SELECT id FROM engine_download_clients").fetchone()
+        config_store.add_path_mapping(conn, client_id, "/downloads", "/elsewhere")
+    else:
+        nzbget.why_not = lambda _folder: "No such file or directory"
+    before = nzbget.file
+
+    with pytest.raises(SetupNotDone) as caught:
+        add_for(conn, client, roots())
+
+    assert caught.value.code == "nzbget_cannot_find"
+    assert nzbget.file == before
