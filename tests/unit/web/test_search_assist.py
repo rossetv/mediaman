@@ -19,6 +19,7 @@ from mediaman.domain.ai.picks import mix, personal, prompts
 from mediaman.domain.ai.picks.taste import read_taste
 from mediaman.domain.ai.search import answers, phrases, tonight
 from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.engine.live import lost as engine_lost
 from mediaman.domain.library import catalog as catalog
 from mediaman.domain.library.catalog import _discover, _library, _title_meta
 from mediaman.domain.library.metadata.tmdb import TmdbClient
@@ -674,6 +675,15 @@ class TestPrivacy:
 
 
 class TestAsk:
+    def test_a_film_whose_disk_is_away_is_not_offered_to_play(self, amy, model, conn, monkeypatch):
+        _own(conn, 2)
+        model.items = [_title("Alibi", 2019)]
+        monkeypatch.setattr(engine_lost, "away", lambda _c, key: frozenset({None}))
+
+        [found] = _ask(amy)["owned"]
+
+        assert (found["library_ref"], found["play_href"]) == ("movie-102", None)
+
     def test_only_real_titles_are_answered_those_owned_first(self, amy, model, conn):
         _own(conn, 2)
         model.items = [

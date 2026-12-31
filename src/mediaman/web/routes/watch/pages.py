@@ -49,6 +49,7 @@ from mediaman.domain.library.metadata.plex_watch import (
     is_in_libraries,
 )
 from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.domain.media_actions import lost
 from mediaman.domain.tv.players import get_players
 from mediaman.platform.http import SafeHTTPClient, SafeHTTPError, allowed_outbound_hosts
 from mediaman.platform.idle_pool import IdlePool
@@ -56,6 +57,7 @@ from mediaman.shared.scrub_filter import register_secret
 from mediaman.shared.settings_reader import get_bool_setting, get_string_setting, plex_is_configured
 from mediaman.shared.time import now_utc, parse_iso_strict_utc
 from mediaman.shared.title_path import title_path
+from mediaman.shared.title_states import unplayed_words
 from mediaman.web.repository import asked as asked_repo
 from mediaman.web.repository import recommended_visits as visits
 from mediaman.web.repository import search_assist as assist_repo
@@ -786,7 +788,12 @@ def _continue_watching(
                 continue
             pct, left = progress_fields(progress)
             left_text = f"{duration_text(left)} left" if left else ""
-            href = play_href(key, resume=True, origin="/")
+            away = lost.cannot_play(conn, "movie", movie.tmdb_id)
+            if away:
+                href = title_path(f"movie-{key}", movie.title, year=movie.year)
+                left_text, left = unplayed_words("away", "movie"), None
+            else:
+                href = play_href(key, resume=True, origin="/")
             cards.append(
                 card(
                     "movie",
@@ -794,6 +801,7 @@ def _continue_watching(
                     " · ".join(p for p in ("Movie", left_text) if p),
                     poster_url(movie.key),
                     href,
+                    ref=f"movie-{key}" if away else None,
                     progress_pct=pct,
                     minutes_left=left,
                     mark=("movie", movie.key),
@@ -805,6 +813,8 @@ def _continue_watching(
             made = _banner(movie, left_text, pct, href, "movie")
             _mark_banner(made, cards[-1])
             made["dock_line"] = left_text or "Movie"
+            if away:
+                _cannot_play(cards[-1], made, href)
             lead_of(made, progress)
             continue
 
@@ -817,14 +827,19 @@ def _continue_watching(
             if episode is None:
                 continue
             label = episode_label(episode.season_index, episode.index)
-            href = play_href(episode.rating_key, origin="/")
+            away = episode_away(conn, show, episode.season_index, episode.index)
+            if away:
+                href = _episodes_href(show, episode.season_index)
+            else:
+                href = play_href(episode.rating_key, origin="/")
             cards.append(
                 card(
                     "show",
                     show.title,
-                    label,
+                    f"{label} · {unplayed_words('away', 'tv')}" if away else label,
                     poster_url(show.key),
                     href,
+                    ref=f"show-{show.key}" if away else None,
                     mark=("episode", episode.rating_key),
                     dismiss_ref=f"show-{show.key}",
                     title_fields=_title_fields(marks, show),
@@ -838,6 +853,8 @@ def _continue_watching(
             made["line_short"] = label
             made["episodes_href"] = _episodes_href(show, episode.season_index)
             made["dock_line"] = " · ".join(p for p in (label, episode.title) if p)
+            if away:
+                _cannot_play(cards[-1], made, href, label)
             lead_of(made, progress)
             continue
 
@@ -847,13 +864,20 @@ def _continue_watching(
         pct, left = progress_fields(progress)
         left_text = f"{duration_text(left)} left" if left else ""
         label = episode_label(item.parent_index, item.index) if item else ""
+        away = item is not None and episode_away(conn, show, item.parent_index, item.index)
+        if item is not None and away:
+            href = _episodes_href(show, item.parent_index)
+            left_text, left = unplayed_words("away", "tv"), None
+        else:
+            href = play_href(key, resume=True, origin="/")
         cards.append(
             card(
                 "show",
                 show.title,
                 " · ".join(p for p in (label, left_text) if p),
                 poster_url(show.key),
-                play_href(key, resume=True, origin="/"),
+                href,
+                ref=f"show-{show.key}" if away else None,
                 progress_pct=pct,
                 minutes_left=left,
                 mark=("episode", key),
@@ -870,13 +894,34 @@ def _continue_watching(
         else:
             line = line_short = left_text
             episodes_href = _episodes_href(show, None)
-        made = _banner(show, line, pct, play_href(key, resume=True, origin="/"), "show")
+        made = _banner(show, line, pct, href, "show")
         _mark_banner(made, cards[-1])
         made["line_short"] = line_short
         made["episodes_href"] = episodes_href
         made["dock_line"] = " · ".join(p for p in (label, item.title if item else left_text) if p)
+        if away:
+            _cannot_play(cards[-1], made, href, label)
         lead_of(made, progress)
     return cards, banner
+
+
+_CANNOT_PLAY = "This can’t be played right now."
+
+
+def _cannot_play(of: dict[str, Any], banner: dict[str, Any], href: str, episode: str = "") -> None:
+    """Have the card *of* and its *banner* lead to the title's page at *href*, and say that
+    what they stand for cannot be played while its disk is away."""
+    # The TV's cards play by the title's key unless told not to.
+    of["away"] = True
+    banner["primary"] = {"label": "Details", "href": href, "away": True}
+    banner["line"] = banner["line_short"] = " · ".join(p for p in (episode, _CANNOT_PLAY) if p)
+    banner["dock_line"] = " · ".join(p for p in (episode, unplayed_words("away", "tv")) if p)
+
+
+def episode_away(
+    conn: sqlite3.Connection, show: lib.LibraryShow, season: int | None, number: int | None
+) -> bool:
+    return lost.cannot_play(conn, "tv", held_show_tmdb_id(conn, show), season, number)
 
 
 def watched_with(conn: sqlite3.Connection, username: str) -> dict[str, dict[str, Any]]:
@@ -1279,7 +1324,15 @@ def watch_shell(
     def lead_of_ref(ref: str, why: str, words: str, line: str | None = None) -> dict[str, Any]:
         title = library_title(ref)
         assert title is not None
-        return _why(_library_lead(title, cards_of([title])[0], line), why, words)
+        of = cards_of([title])[0]
+        lead = _library_lead(title, of, line)
+        if isinstance(title, lib.LibraryMovie):
+            away = lost.cannot_play(conn, "movie", title.tmdb_id)
+        else:
+            away = lost.cannot_play(conn, "tv", held_show_tmdb_id(conn, title))
+        if away:
+            _cannot_play({}, lead, lead["href"])
+        return _why(lead, why, words)
 
     arrived = _arrived(conn, username, libraries, index, continuing) if set_up else []
     # Each Up next card's lead and when it was played, taken off the card the row sends.
@@ -1960,6 +2013,9 @@ def _following(
     )
     if following is None:
         return None, "end", missing
+    show = lib.find_show(conn, lib.scanned_library_ids(conn), show_key)
+    if show and episode_away(conn, show, following.season_index, following.index):
+        return None, "unknown", None
     label = episode_label(following.season_index, following.index)
     shown = {
         "href": play_href(following.rating_key, origin=_origin_for(origin, following)),

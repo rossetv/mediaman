@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 from collections.abc import Callable, Collection
+from typing import Literal
 
 from mediaman.domain.auth.password_hash import get_user_email, get_user_role
 from mediaman.domain.downloads import requested
@@ -128,6 +129,34 @@ def away(conn: sqlite3.Connection, key: TitleKey) -> frozenset[EpisodeRef | None
     from mediaman.domain.engine.live import lost
 
     return lost.away(conn, key)
+
+
+def titles_away(conn: sqlite3.Connection) -> set[tuple[str, int]]:
+    """The titles, as (kind, TMDB id), of which nothing can be played as their disk is away."""
+    from mediaman.domain.engine.live import lost
+
+    return lost.away_titles(conn)
+
+
+def cannot_play(
+    conn: sqlite3.Connection,
+    kind: Literal["movie", "tv"],
+    tmdb_id: int | None,
+    season: int | None = None,
+    number: int | None = None,
+) -> bool:
+    """Whether the disk it is on being away keeps the film, or the episode, from being played;
+    of a show without an episode, whether it keeps all of it."""
+    from mediaman.domain.engine.live import lost
+
+    if not tmdb_id:
+        return False
+    if kind == "tv" and season is None:
+        return (kind, tmdb_id) in titles_away(conn)
+    if season is not None and number is None:
+        return False
+    episode = EpisodeRef(season, number) if season is not None and number is not None else None
+    return episode in lost.away(conn, TitleKey(kind, tmdb_id))
 
 
 def waits_for_away(conn: sqlite3.Connection, key: TitleKey, season: int | None = None) -> bool:

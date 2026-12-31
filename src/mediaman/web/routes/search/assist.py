@@ -36,6 +36,7 @@ from mediaman.domain.auth.middleware import get_current_user
 from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.domain.media_actions import lost
 from mediaman.platform.db import get_db, open_thread_connection
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.storage import disk_cache
@@ -930,7 +931,11 @@ def _card(
         "reason": title["reason"],
         # An answer kept from before the lead was given has none.
         "reason_lead": title.get("reason_lead"),
-        "play_href": play_href(film) if film else None,
+        "play_href": (
+            None
+            if not film or lost.cannot_play(get_db(), "movie", title["tmdb_id"])
+            else play_href(film)
+        ),
         "media_kind": _media_kind(title, ref, anime_shows),
     }
 
@@ -1100,11 +1105,12 @@ def _candidates(
     }
     seen = lib.seen_films(conn, username, libraries) | repo.films_seen_in_plex(conn, username)
     keys = _tmdb_by_ref(index)
+    gone = lost.titles_away(conn)
     found: list[tuple[str, tonight.Candidate]] = []
     for m in lib.library_movies(conn, libraries):
         ref = f"movie-{m.key}"
         key = keys.get(ref)
-        if key is None or own.levels.get(key) == -2:
+        if key is None or own.levels.get(key) == -2 or key in gone:
             continue
         level = own.levels.get(key, 0)
         p = partway.get(m.key)
@@ -1125,6 +1131,8 @@ def _candidates(
         key = keys.get(ref)
         next_up = ahead.get(s.key)
         if key is None or next_up is None or own.levels.get(key) == -2:
+            continue
+        if lost.cannot_play(conn, "tv", key[1], next_up.season, next_up.number):
             continue
         found.append(
             (

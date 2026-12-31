@@ -10,6 +10,7 @@ import pytest
 
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
+from mediaman.domain.engine.live import lost as engine_lost
 from mediaman.domain.library.metadata.plex_watch import PlexEpisode, PlexWatch
 from tests.helpers.factories import insert_media_item
 from tests.helpers.fake_engine import FakeEngine
@@ -193,3 +194,12 @@ def test_a_pause_from_the_phone_holds_the_countdown(tv, home, amy, clock, follow
     assert (play["state"], play["upnext_in_s"]) == ("upnext", None)
     clock.now += 60
     assert tv.ask("auto").status_code == 409
+
+
+def test_an_episode_on_a_disk_that_is_away_is_not_what_plays_next(
+    tv, home, amy, engine, follows, monkeypatch
+):
+    monkeypatch.setattr(engine_lost, "away", lambda _c, _key: frozenset({EpisodeRef(1, 6)}))
+    _play(amy, home, "504")
+    play = tv.poll("ended", 2880)["play"]
+    assert (play["next"], play["upnext_in_s"]) == (None, None)

@@ -32,6 +32,7 @@ from mediaman.domain.library.metadata.plex_watch import (
 )
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.library.seasons import is_still_to_air
+from mediaman.domain.media_actions import lost
 from mediaman.domain.setup.progress import setup_note
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter
@@ -423,7 +424,12 @@ class _Row:
         shows = [self.held.shows[key] for kind, _, key in refs if kind != "movie"]
         plays = _show_plays(self.conn, self.username, self.libraries, shows, self.held.seen_shows)
         for item, (kind, _, key) in zip(ready, refs, strict=True):
-            item["play"] = play_href(key, resume=True) if kind == "movie" else plays[key]
+            if kind != "movie":
+                item["play"] = plays[key]
+            elif lost.cannot_play(self.conn, "movie", item["tmdb_id"]):
+                item["play"] = None
+            else:
+                item["play"] = play_href(key, resume=True)
 
     def _with_ids(self, request: asked.Request) -> asked.Request:
         """*request* with the TMDB id of its TVDB one, where it lacks it."""
@@ -727,7 +733,13 @@ def _show_plays(
         progress = seen_titles.with_covered(
             conn, username, libraries, show.key, progress_of[show.key], covered
         )
-        found[show.key] = _show_play(listed_of[show.key], progress, kept, show, counted)
+        href = _show_play(listed_of[show.key], progress, kept, show, counted)
+        for season, number, key in listed_of[show.key]:
+            if href and href.split("?")[0] == play_href(key):
+                if lost.cannot_play(conn, "tv", tmdb_ids[show.key], season, number):
+                    href = None
+                break
+        found[show.key] = href
     return found
 
 

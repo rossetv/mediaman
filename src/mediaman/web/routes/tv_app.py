@@ -358,6 +358,8 @@ def _card(
     rating_key = played.group(1) if played else None
     if rating_key is None and ref.startswith("movie-"):
         rating_key = ref.removeprefix("movie-")
+    if raw.get("away"):
+        rating_key = None
     show = raw.get("kind") in ("show", "tv") or ref.startswith(("show-", "tmdb-tv-"))
     pct = raw.get("progress_pct")
     refs = (raw.get("tmdb_ref"), raw.get("ref"), ref)

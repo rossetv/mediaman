@@ -23,6 +23,7 @@ from mediaman.domain.auth import tv_viewer
 from mediaman.domain.downloads import requested, strip
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Release, TitleKey
+from mediaman.domain.engine.live import lost as engine_lost
 from mediaman.domain.library.metadata.plex_watch import PlexWatch
 from mediaman.domain.media_actions import requests as media_requests
 from mediaman.domain.media_actions import seasons as _seasons
@@ -895,3 +896,15 @@ def test_a_download_waiting_for_room_says_so_on_the_tv(tv, home, conn, engine):
 
     assert [c["state"] for c in rows["downloads"]["items"]] == ["waiting_for_space"]
     assert tv.post("app/request", _DUNE).json()["outcome"] == "already_downloading"
+
+
+def test_a_continue_card_whose_disk_is_away_has_nothing_for_the_play_key(
+    tv, home, library, conn, monkeypatch
+):
+    conn.execute("UPDATE media_items SET tmdb_id = 11 WHERE id = '102'")
+    _watched_part(conn, "amy", "102")
+    monkeypatch.setattr(engine_lost, "away", lambda _c, _key: frozenset({None}))
+
+    [card] = _row(tv.get("app/home").json(), "continue")
+
+    assert (card["ref"], card["rating_key"]) == ("movie-102", None)

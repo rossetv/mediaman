@@ -337,6 +337,22 @@ def test_banner_shows_why_it_leads_and_nothing_when_it_has_no_reason() -> None:
     assert "watch-lead__why" not in _watch(banner={**banner, "why": None})
 
 
+def test_a_lead_whose_disk_is_away_offers_its_page_and_no_play() -> None:
+    lead = {
+        "title": "Salt & Iron",
+        "ref": "show-7",
+        "href": "/show/salt-iron-7",
+        "line": "This can’t be played right now.",
+        "progress_pct": 30,
+        "primary": {"label": "Details", "href": "/show/salt-iron-7/season-2", "away": True},
+        "episodes_href": "/show/salt-iron-7/season-2",
+        "backdrop_url": None,
+    }
+    html = _watch(banner=lead)
+    assert "/watch/play/" not in html
+    assert html.count(">Details</a>") == 1 and ">Episodes</a>" in html
+
+
 def test_banner_poster_waits_for_the_backdrop_and_every_picture_may_fail() -> None:
     banner = {
         "title": "Salt & Iron",

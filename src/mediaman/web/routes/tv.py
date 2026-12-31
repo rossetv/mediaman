@@ -87,7 +87,11 @@ from mediaman.web.repository import avatars, track_choices
 from mediaman.web.repository import tv as repo
 from mediaman.web.repository import watch_together as together
 from mediaman.web.repository.ratings import find_user_id
-from mediaman.web.repository.watch_library import is_poster_key_allowed, scanned_library_ids
+from mediaman.web.repository.watch_library import (
+    find_show,
+    is_poster_key_allowed,
+    scanned_library_ids,
+)
 from mediaman.web.repository.watch_progress import get_progress
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes.avatars import photo_answer
@@ -98,7 +102,7 @@ from mediaman.web.routes.poster.fetch import ART_WIDTH, snap_width
 from mediaman.web.routes.watch.browse_api import api_watch_thumb
 from mediaman.web.routes.watch.chapter_api import chapter_picture
 from mediaman.web.routes.watch.image_api import is_tmdb_image, tmdb_image_response
-from mediaman.web.routes.watch.pages import open_plex, resumable
+from mediaman.web.routes.watch.pages import episode_away, open_plex, resumable
 from mediaman.web.routes.watch.stream_api import (
     ITEM_TIMEOUT,
     DecodesIn,
@@ -1302,6 +1306,11 @@ def _following(
     )
     if episode is None:
         return "end", None, missing
+    conn = get_db()
+    show_key = str(play.about.get("show_ref") or "").removeprefix("show-")
+    show = find_show(conn, scanned_library_ids(conn), show_key)
+    if show and episode_away(conn, show, episode.season_index, episode.index):
+        return "end", None, None
     found = {
         "rating_key": episode.rating_key,
         "season": episode.season_index,
