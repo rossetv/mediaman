@@ -97,6 +97,7 @@ from tests.e2e.watch import (
     tmdb,
 )
 from tests.e2e.watch.states_sign_in import PASSWORDS, ROLES
+from tests.helpers import fake_plex
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -325,6 +326,7 @@ def _install_key_checks() -> None:
 
 
 def _install_disks() -> None:
+    from mediaman.domain.engine.clients import nzbget_setup
     from mediaman.domain.engine.library import presence
     from mediaman.domain.eviction import disks, line, preview
     from mediaman.platform.storage import mounts
@@ -342,6 +344,8 @@ def _install_disks() -> None:
         return usage(path)
 
     shutil.disk_usage = disk_usage  # type: ignore[assignment]
+    # How long NZBGet is watched after its restart, which no test waits for.
+    nzbget_setup._PAUSE_WATCH_SECONDS = 1
     # On Linux a test's folders are under /tmp, which holds no media disk.
     mounts._SYSTEM = ("/proc", "/sys", "/dev")
     world.mountinfo = mounts._MOUNTINFO
@@ -775,7 +779,11 @@ def _install_fakes(log: Path) -> None:
             ours = parts.path.startswith(("/services/browse", "/library/sections", "/:/prefs"))
             if method != "GET" or (ours and not parts.path.endswith("/all")):
                 return world.plex_disks.dispatch(  # type: ignore[no-any-return]
-                    None, method, url, headers=_kwargs.get("headers"), params=params
+                    None,
+                    method,
+                    url.replace(f"{parts.scheme}://{parts.netloc}", fake_plex.SERVER, 1),
+                    headers=_kwargs.get("headers"),
+                    params=params,
                 )
         if parts.netloc == "plex.test:32400" and method == "GET":
             if parts.path == "/transcode/sessions":

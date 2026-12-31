@@ -8,19 +8,20 @@ stand-ins that act on those folders, and the server runs the disks' setup while 
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import shutil
 import sqlite3
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import requests
 
 from tests.e2e.watch import library as lib
-from tests.e2e.watch import states_admin
+from tests.e2e.watch import states_admin, states_household
 from tests.e2e.watch.library import GB
 
 if TYPE_CHECKING:
@@ -247,7 +248,9 @@ def _disks(
     from tests.helpers.fake_plex import FakeMediaPlex
 
     conn.commit()
-    _mount_table(world, [d.name for d in disks] + [c[0] for c in _CANDIDATES if candidates])
+    mounted = [d.name for d in disks] + [c[0] for c in _CANDIDATES if candidates]
+    _mount_table(world, mounted)
+    _may_delete(world, mounted)
     ids: dict[str, int] = {}
     roots: dict[tuple[str, str], tuple[int, str]] = {}
     for speed, disk in enumerate(disks):
@@ -297,6 +300,7 @@ def _disks(
     _engine_rows(conn, roots, films, shows)
     conn.commit()
     presence.note_seen(conn, mark_root)
+    _last_evicted(conn, world, roots[disks[0].name, "movie"][1])
 
     plex = FakeMediaPlex()
     plex.auto_empty = False
@@ -311,10 +315,28 @@ def _disks(
     return ids
 
 
+def _last_evicted(conn: sqlite3.Connection, world: World, folder: str) -> None:
+    """One title went last night, to keep the free amount on the disk of *folder*: the
+    library's own history names folders that are no disk here."""
+    from tests.e2e.watch import states
+
+    states_household._clear_history(conn)
+    gone = replace(
+        lib.EVICTIONS[0], at=states_admin._utc(1, "03:10"), detail=f"keep_free:{folder}"
+    )
+    states._evict(conn, world, gone, states.evicted_key(0))
+
+
 def _set(conn: sqlite3.Connection, disk_id: int, **columns: Any) -> None:
     names = ", ".join(f"{c} = ?" for c in columns)
     conn.execute(f"UPDATE engine_disks SET {names} WHERE id = ?", (*columns.values(), disk_id))
     conn.commit()
+
+
+def _may_delete(world: World, disks: list[str]) -> None:
+    """Leave to delete on each of *disks*, its mount."""
+    roots = [world.delete_roots, *(_folder(world, d) for d in disks)]
+    os.environ["MEDIAMAN_DELETE_ROOTS"] = ":".join(roots)
 
 
 def _clock(world: World, at: str) -> None:
@@ -508,8 +530,7 @@ def _add(*, leave: bool = True, plex: str = "") -> Callable[[sqlite3.Connection,
                 os.chmod(base, 0o555)
         if not leave:
             # Leave to delete on the disks in use, and none on a new one.
-            roots = ":".join(_folder(world, d.name) for d in FOUR)
-            os.environ["MEDIAMAN_DELETE_ROOTS"] = roots
+            _may_delete(world, [d.name for d in FOUR])
         world.nzbget_disks = _Nzbget(StandInNzbget)
         world.ticking = True
         if plex:
@@ -534,7 +555,7 @@ def _response(
 ) -> requests.Response:
     answer = requests.Response()
     answer.status_code = status
-    answer._content = json.dumps(json_data).encode() if content is None else content
+    answer.raw = io.BytesIO(json.dumps(json_data).encode() if content is None else content)
     return answer
 
 

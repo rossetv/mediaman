@@ -2139,9 +2139,9 @@ def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) ->
     _stand_in_folders(world)
     states_viewer_screens.prepare(world, name)
     os.environ["MEDIAMAN_ENGINE"] = "on"
-    # Every disk of a state with several may be deleted from, unless the state says otherwise.
+    # What a state with several disks allowed is not the next one's.
     if world.disk_base is not None:
-        os.environ["MEDIAMAN_DELETE_ROOTS"] = world.delete_roots + ":" + world.disk_base
+        os.environ["MEDIAMAN_DELETE_ROOTS"] = world.delete_roots
     # An install with no account has no library yet.
     world.engine = FakeEngine(now=world.now()) if name in FRESH else _library_engine(world)
     current.publish(world.engine)
