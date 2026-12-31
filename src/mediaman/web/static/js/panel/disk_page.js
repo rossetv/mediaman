@@ -265,7 +265,8 @@
       : d.away.answer === 'coming' ? MM.panel.disks.waits : '';
     return [
       note,
-      first && el('p', 'gl-note', first),
+      // Where the focus on "Coming back" goes, by its key: the next button would end the wait.
+      first && el('p', 'gl-note', first, { tabindex: '-1', 'data-k': 'answer-0' }),
       lead(d.name, 'Away since ' + since(d.away.since), true),
       lostBar('Away'),
       was && el('p', 'gl-note', was),

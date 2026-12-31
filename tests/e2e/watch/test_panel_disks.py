@@ -327,3 +327,17 @@ def test_a_tap_on_coming_back_leaves_the_page_where_it_was(
     )
     assert _panel(page).evaluate(scrolled) == 0
     capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["disks_asked"], indirect=True)
+def test_after_coming_back_on_its_page_a_second_press_does_nothing(
+    page: Any, watch_state: WatchApp
+) -> None:
+    page.goto(f"{watch_state.url}/?you=storage")
+    _panel(page).locator("a.dk-disk", has_text="Passport").press("Enter")
+    _panel(page).get_by_role("button", name="Coming back").press("Enter")
+
+    said = _panel(page).locator('[data-dk="disk"]').get_by_text("so mediaman waits")
+    expect(said).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(page.get_by_role("alertdialog")).to_have_count(0)
