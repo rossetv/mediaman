@@ -1,0 +1,149 @@
+"""Several disks in the panel, in a real browser against the stand-in app: adding one, the
+questions about one that is away, stopping the use of one, and one disk as before. Each press is
+answered by the real routes, over the states' own folders."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from typing import Any
+
+import pytest
+from playwright.sync_api import expect
+
+from tests.e2e.watch import capture
+from tests.e2e.watch.app import WatchApp
+from tests.e2e.watch.states_disks import NEW_DISK, PLEX_ALIAS
+
+pytestmark = pytest.mark.e2e
+
+
+@pytest.fixture
+def page(browser: Any, watch_state: WatchApp) -> Iterator[Any]:
+    context = capture.new_context(
+        browser, watch_state.url, token=watch_state.token("amy"), reduced=True
+    )
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    yield page
+    capture.close(page)
+    assert errors == []
+
+
+def _panel(page: Any) -> Any:
+    return page.locator("#you")
+
+
+def _disks(app: WatchApp) -> dict[str, str]:
+    """Each listed disk's state, by its name."""
+    answer = app.get_json("/api/disks", who="amy")
+    return {disk["name"]: disk["state"] for disk in answer["disks"]}
+
+
+def _pick(page: Any, watch_state: WatchApp) -> None:
+    page.goto(f"{watch_state.url}/?you=storage/add")
+    _panel(page).locator("button.gl-row", has_text=NEW_DISK).click()
+
+
+@pytest.mark.parametrize("watch_state", ["disks_add"], indirect=True)
+def test_a_disk_is_added_to_ready_and_listed(page: Any, watch_state: WatchApp) -> None:
+    _pick(page, watch_state)
+    _panel(page).get_by_role("button", name="Add this disk").click()
+
+    expect(_panel(page)).to_contain_text(f"{NEW_DISK} is ready", timeout=30_000)
+    assert _disks(watch_state)[NEW_DISK] == "ok"
+
+
+@pytest.mark.parametrize("watch_state", ["disks_add_plex_fails"], indirect=True)
+def test_where_plex_cannot_find_it_a_typed_path_sets_the_disk_up(
+    page: Any, watch_state: WatchApp
+) -> None:
+    _pick(page, watch_state)
+    _panel(page).get_by_role("button", name="Add this disk").click()
+    expect(_panel(page)).to_contain_text(f"Plex can’t find {NEW_DISK}", timeout=30_000)
+
+    _panel(page).get_by_label("Where Plex sees it").fill(PLEX_ALIAS)
+    _panel(page).get_by_role("button", name="Try again").click()
+    expect(_panel(page)).to_contain_text(f"{NEW_DISK} is ready", timeout=30_000)
+    assert _disks(watch_state)[NEW_DISK] == "ok"
+
+
+@pytest.mark.parametrize("watch_state", ["disks_add_no_leave"], indirect=True)
+def test_without_leave_to_delete_there_the_disk_cannot_be_added(
+    page: Any, watch_state: WatchApp
+) -> None:
+    _pick(page, watch_state)
+
+    expect(_panel(page)).to_contain_text(f"mediaman may not delete on {NEW_DISK}")
+    expect(_panel(page)).to_contain_text(f"/{NEW_DISK}/films")
+    expect(_panel(page).get_by_role("button", name="Add this disk")).to_have_count(0)
+
+
+@pytest.mark.parametrize("watch_state", ["disks_asked"], indirect=True)
+def test_coming_back_ends_the_question_and_the_disk_is_waited_for(
+    page: Any, watch_state: WatchApp
+) -> None:
+    page.goto(f"{watch_state.url}/?you=storage")
+    _panel(page).get_by_role("button", name="Coming back").click()
+
+    expect(_panel(page)).to_contain_text("You said it is coming back, so mediaman waits.")
+    expect(_panel(page)).not_to_contain_text("Is Passport coming back?")
+
+
+@pytest.mark.parametrize("watch_state", ["disks_asked"], indirect=True)
+def test_gone_for_good_is_asked_twice_and_for_the_password(
+    page: Any, watch_state: WatchApp
+) -> None:
+    page.goto(f"{watch_state.url}/?you=storage")
+    _panel(page).get_by_role("button", name="Gone for good").click()
+    question = page.get_by_role("alertdialog", name="Is Passport gone for good?")
+    expect(question).to_contain_text("2 kept titles are downloaded again by themselves.")
+    assert _disks(watch_state)["Passport"] == "away"
+    question.get_by_role("button", name="Gone for good").click()
+
+    reauth = page.locator(".reauth-sheet")
+    reauth.locator("input[type=password]").fill(watch_state.people["amy"]["password"])
+    reauth.get_by_role("button", name="Confirm").click()
+
+    expect(_panel(page)).to_contain_text("Counted as gone")
+    assert _disks(watch_state)["Passport"] == "gone"
+
+
+@pytest.mark.parametrize("watch_state", ["disks_full"], indirect=True)
+def test_stopping_a_disk_with_too_little_room_elsewhere_can_be_cancelled(
+    page: Any, watch_state: WatchApp
+) -> None:
+    page.goto(f"{watch_state.url}/?you=storage")
+    _panel(page).locator("a.dk-disk", has_text="Media").click()
+    stop = _panel(page).get_by_role("button", name="Stop using it")
+    stop.click()
+    question = page.get_by_role("alertdialog", name="The other disks have too little room")
+    expect(question).to_contain_text("mediaman would evict about")
+    question.get_by_role("button", name="Cancel").click()
+
+    expect(question).to_have_count(0)
+    expect(stop).to_be_visible()
+    assert _disks(watch_state)["Media"] == "ok"
+
+
+@pytest.mark.parametrize("watch_state", ["disks_restart"], indirect=True)
+def test_a_disk_only_plex_can_read_asks_for_a_restart_and_nothing_else(
+    page: Any, watch_state: WatchApp
+) -> None:
+    page.goto(f"{watch_state.url}/?you=storage")
+
+    expect(_panel(page)).to_contain_text("Passport is back, but mediaman can’t see it yet")
+    expect(_panel(page)).to_contain_text("Restart mediaman")
+    expect(_panel(page)).not_to_contain_text("coming back?")
+    expect(_panel(page).get_by_role("button", name="Gone for good")).to_have_count(0)
+
+
+@pytest.mark.parametrize("watch_state", ["disks_one"], indirect=True)
+def test_one_disk_reads_as_before_and_offers_to_add_another(
+    page: Any, watch_state: WatchApp
+) -> None:
+    page.goto(f"{watch_state.url}/?you=storage")
+
+    expect(_panel(page)).to_contain_text("goes only when a disk needs room")
+    expect(_panel(page).get_by_role("link", name="Add a disk")).to_be_visible()
+    expect(_panel(page).locator("a.dk-disk")).to_have_count(0)
