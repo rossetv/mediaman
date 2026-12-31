@@ -336,6 +336,18 @@ def test_a_stuck_part_beside_one_that_moves_leaves_the_state_and_names_the_part(
 
 
 @pytest.mark.parametrize(
+    ("state", "told"),
+    [("queued", "needs_attention"), ("paused", "needs_attention"), ("downloading", "downloading")],
+)
+def test_only_a_download_that_stands_still_says_that_its_disk_is_away(state, told):
+    queued = _queued(state, 1, 1)
+
+    (row,) = _gathered(queued, stalled={queued.ref})
+
+    assert (row.item["state"], row.item.get("stuck")) == (told, "disk" if told != state else None)
+
+
+@pytest.mark.parametrize(
     ("episodes", "season", "episode", "seasons"),
     [
         ([(1, 2)], 1, 2, None),

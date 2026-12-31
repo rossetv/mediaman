@@ -110,6 +110,9 @@ _SEARCHED: frozenset[State] = frozenset({"searching", "stuck", "given_up"})
 # Which of a title's stuck parts speaks for it: what only a person can put right first.
 _STUCK: tuple[Stuck, ...] = ("other", "room", "disk")
 
+# Not begun, or not going on: so it stays while its library disk is away.
+_STANDS = frozenset({QueueStatus.QUEUED, QueueStatus.PAUSED})
+_NO_DISK = "The library’s disk isn’t connected. It goes on once the disk is back."
 _STATUS_STATES: Mapping[QueueStatus, State] = {
     QueueStatus.DOWNLOADING: "downloading",
     QueueStatus.QUEUED: "queued",
@@ -825,6 +828,7 @@ def gather(
     wanted: Mapping[str, float] | None = None,
     marked: Mapping[TitleKey, Collection[EpisodeRef]] | None = None,
     not_out: Mapping[TitleKey, date | None] | None = None,
+    stalled: Collection[str] = (),
 ) -> list[Row]:
     """A row a title of *response*, the queue's cards, of the *tried*
     replacements (title, name and how the try stands) and of what
@@ -837,7 +841,8 @@ def gather(
     ref, since when a download or search has been looked for, and *marked* by show which of its
     episodes are looked for though they are there, as their files are being replaced.
     *not_out* holds the films searched for that cannot be watched at home yet, with the day they
-    can where that is known: such a film comes, and is not looked for."""
+    can where that is known: such a film comes, and is not looked for. *stalled* are the refs of
+    the downloads whose library disk is away."""
     room, there, wanted, marked = room or {}, there or {}, wanted or {}, marked or {}
     not_out = not_out or {}
     goes_on = goes_on_at(response.get("stops", ()))
@@ -871,6 +876,14 @@ def gather(
             else:
                 # A better copy nobody asked for is no news of the title: it has its own row.
                 unasked = q.replaces_existing and not q.asked
+                # One that still downloads goes on without the disk.
+                if q.ref in stalled and q.status in _STANDS:
+                    q = replace(
+                        q,
+                        status=QueueStatus.NEEDS_ATTENTION,
+                        attention=_NO_DISK,
+                        disk_away=True,
+                    )
                 part = _download_part(
                     q, room, outage, server_down=server_down, there=there.get(q.key, ())
                 )
@@ -1454,6 +1467,21 @@ def _limited(conn: sqlite3.Connection, engine: Engine, rows: Sequence[Row]) -> f
     return frozenset(found)
 
 
+def _stalled(conn: sqlite3.Connection, response: DownloadsResponse) -> set[str]:
+    # Imported here, as that module reads this one.
+    from mediaman.domain.media_actions import lost
+
+    hero = response["hero"]
+    cards = [*([hero] if hero else []), *response["queue"]]
+    waiting = {
+        q.key
+        for card in cards
+        for q in cast("tuple[QueueItem, ...]", card.get("q", ()))
+        if q.status in _STANDS
+    }
+    return lost.stalled_downloads(conn, waiting)
+
+
 def _gathered(conn: sqlite3.Connection) -> Built:
     """The list before what only draws it is read: its rows have no address or poster, and one
     that arrived is not told from one Plex lists."""
@@ -1486,6 +1514,7 @@ def _gathered(conn: sqlite3.Connection) -> Built:
             wanted=_wanted(conn, response, landed),
             marked=_marked(conn),
             not_out=_not_out(engine, response, now.date()),
+            stalled=_stalled(conn, response),
         )
         _date(conn, rows)
         limited = _limited(conn, engine, rows)

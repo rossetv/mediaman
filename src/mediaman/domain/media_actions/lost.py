@@ -166,6 +166,18 @@ def waits_for_away(conn: sqlite3.Connection, key: TitleKey, season: int | None =
     return lost.only_stalled(conn, key, season)
 
 
+def stalled_downloads(conn: sqlite3.Connection, keys: Collection[TitleKey]) -> set[str]:
+    """The downloads of *keys*, by their client's name for them, whose library disk is away."""
+    from mediaman.domain.engine.live import lost
+
+    grabs = [grab for key in keys for grab in lost.stalled(conn, key)]
+    if not grabs:
+        return set()
+    marks = ",".join("?" * len(grabs))
+    rows = conn.execute(f"SELECT tracking_id FROM engine_grabs WHERE id IN ({marks})", grabs)  # nosec B608
+    return {row[0] for row in rows}
+
+
 def may_get_away(
     conn: sqlite3.Connection,
     title: Title,
