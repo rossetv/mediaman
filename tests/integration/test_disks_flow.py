@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import errno
 import json
+import os
 import shutil
 from datetime import timedelta
 from pathlib import Path
@@ -1361,6 +1363,76 @@ def test_a_disk_plex_never_finds_is_given_up_and_left_as_it_was(world):
     assert film.read_bytes() == b"mine"
     assert not list(garage.rglob(".mediaman*"))
     assert [c.path for c in adding.candidates(world.conn)] == [str(garage)]
+
+
+def offered(world: World) -> list[str]:
+    return [Path(c.path).name for c in adding.candidates(world.conn)]
+
+
+def test_a_new_disk_in_the_place_of_a_gone_one_is_added_and_the_old_one_leaves_the_list(world):
+    two_shared(world)
+    world.film("Old Harbour", "archive")
+    world.film("Glass Hill", "archive")
+    world.keep("Glass Hill")
+    world.unplug("archive")
+    place = world.disks["archive"].path
+    place.mkdir()
+    world.run(3)
+    assert offered(world) == []  # what an unplugged disk leaves behind
+    place.rmdir()
+    absence.count_as_gone(world.conn, world.disk_id("archive"), by="person")
+    world.days(1)
+    old = world.disk_id("archive")
+    assert offered(world) == []
+
+    world.mount("archive", 200, 300)
+    assert [(c.name, c.why_not) for c in adding.candidates(world.conn)] == [("archive", None)]
+    world.add("archive")
+    world.days(3)
+
+    assert world.disk_id("archive") != old
+    assert world.conn.execute("SELECT COUNT(*) FROM engine_disks").fetchone()[0] == 2
+    assert world.plays("Glass Hill") and not world.in_library("Old Harbour")
+    for section, folder in (("1", "films"), ("2", "tv")):
+        assert world.plex.sections[section].folders.count(str(place / folder)) == 1
+    world.fill("passport")
+    world.ask_for_film("Night Ferry")
+    world.arrive()
+    assert world.disks_with("Night Ferry") == ["archive"] and world.plays("Night Ferry")
+    world.assert_settled()
+
+
+@pytest.mark.parametrize("failing", [False, True], ids=["well", "failing"])
+def test_a_gone_disk_that_is_back_or_only_fails_is_not_offered_as_a_new_one(
+    world, monkeypatch, failing
+):
+    two_shared(world)
+    world.film("Old Harbour", "archive")
+    world.unplug("archive")
+    world.run(3)
+    absence.count_as_gone(world.conn, world.disk_id("archive"), by="person")
+    world.plug("archive")
+    archive = str(world.disks["archive"].path)
+    if failing:
+        scan, opened = os.scandir, os.open
+
+        def broken(real):
+            def call(path=".", *args, **kwargs):
+                if str(path).startswith(f"{archive}/"):
+                    raise OSError(errno.EIO, "Input/output error", path)
+                return real(path, *args, **kwargs)
+
+            return call
+
+        monkeypatch.setattr(os, "scandir", broken(scan))
+        monkeypatch.setattr(os, "open", broken(opened))
+
+    assert offered(world) == []
+    with pytest.raises(adding.Refused):
+        adding.begin(world.conn, archive, "new")
+    if not failing:
+        world.run(3)
+        assert world.row("archive")["state"] == "in_use" and world.plays("Old Harbour")
 
 
 def test_a_download_bound_for_a_disk_that_is_pulled_out_says_so_and_goes_on(world):

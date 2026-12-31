@@ -234,9 +234,44 @@ def can_serve_more(conn: sqlite3.Connection, disk: places.Disk) -> bool:
     return bool(others) or not _known_libraries(conn) <= set(_serves(conn, disk))
 
 
+def _stands_at(disk: places.Disk, path: str) -> bool:
+    """Whether *disk* is the one at *path*, or has a library folder just below it."""
+    return disk.path == path or any(posixpath.dirname(root.path) == path for root in disk.roots)
+
+
+def _is_another(conn: sqlite3.Connection, disk: places.Disk) -> bool:
+    """Whether what is mounted where *disk* was is surely not that disk: none of its library
+    folders is there with the marker mediaman left in it."""
+    from mediaman.domain.disks import absence
+
+    if absence._there(conn, disk, set(presence.away(conn))) is not False:
+        return False
+    for root in disk.roots:
+        if presence._looks.read(root.path, presence._look) is None:
+            return False
+        try:
+            mark = presence._read_mark(root.path)
+        except OSError:  # the disk itself, failing
+            return False
+        known = presence.mark_of(conn, root.path)
+        if mark is not None and (not mark or not known or mark == known):
+            return False
+    return True
+
+
+def _replaced(conn: sqlite3.Connection, path: str) -> list[places.Disk]:
+    """The disks that count as gone and have another in their place at *path*."""
+    return [
+        disk
+        for disk in places.disks(conn, "gone")
+        if _stands_at(disk, path) and _is_another(conn, disk)
+    ]
+
+
 def candidates(conn: sqlite3.Connection, client: NzbgetClient | None = None) -> list[Candidate]:
     """The disks mediaman sees and does not use for every library, without the only one in use
-    where that holds them all. *client*, where NZBGet is set up, tells which folders are its
+    where that holds them all. One in the place of a disk that counts as gone is offered as any
+    other. *client*, where NZBGet is set up, tells which folders are its
     own."""
     offered = mounts.candidates()
     data = os.path.normpath(os.environ.get("MEDIAMAN_DATA_DIR") or "/data")
@@ -263,18 +298,25 @@ def candidates(conn: sqlite3.Connection, client: NzbgetClient | None = None) -> 
         if entry is not None:
             found.append(entry)
 
-    taken = [*used, *(entry.path for entry in found)]
+    shared = [entry.path for entry in found]
     new: list[str] = []
     for path in offered:
         if any(_under(path, folder) for folder in skipped):
             continue
+        replaced = _replaced(conn, path)
+        kept = [row for row in rows if row not in replaced]
+        # The empty mount point of a disk that is out.
+        if any(_stands_at(row, path) and not os.path.isdir(row.path) for row in kept):
+            continue
+        taken = [*(row.path for row in kept), *shared]
         if any(_same_disk(path, other) for other in taken):
             continue
         if any(_mounted_twice(path, other) for other in (*taken, *new)):
             continue
         base = name = places.short_name(path, [*used, *offered])
         number = 1
-        while name.casefold() in names:
+        others = names - {row.name.casefold() for row in replaced}
+        while name.casefold() in others:
             number += 1
             name = f"{base} {number}"
         entry = _candidate(conn, path, name, _why_not(conn, path, libraries))
@@ -431,7 +473,10 @@ def _set(
 
 
 def begin(conn: sqlite3.Connection, path: str, name: str) -> int:
-    """Take up the disk at *path*, one ``candidates`` offers; its id. Raises Refused."""
+    """Take up the disk at *path*, one ``candidates`` offers; its id. One that counts as gone and
+    was there before it is taken off the list. Raises Refused."""
+    from mediaman.domain.disks import absence
+
     path = os.path.normpath(path)
     found = next((c for c in candidates(conn) if c.path == path and c.disk_id is None), None)
     if found is None:
@@ -441,11 +486,24 @@ def begin(conn: sqlite3.Connection, path: str, name: str) -> int:
     name = name.strip()
     if not 0 < len(name) <= 64 or not name.isprintable():
         raise Refused("bad_name", "Give the disk a name.")
-    taken = {row["name"].casefold() for row in conn.execute("SELECT name FROM engine_disks")}
-    if name.casefold() in taken:
+    replaced = _replaced(conn, path)
+    own = {disk.id for disk in replaced}
+    rows = conn.execute("SELECT id, name FROM engine_disks").fetchall()
+    if name.casefold() in {row["name"].casefold() for row in rows if row["id"] not in own}:
         raise Refused("name_taken", "Another disk has that name.")
-    _check_leave(conn, path, None, name, _plex(conn))
+    plex = _plex(conn)
+    _check_leave(conn, path, None, name, plex)
+    for old in replaced:
+        if plex is None:
+            raise Refused("plex_silent", "Plex isn’t answering. Try again once it does.")
+        try:
+            absence._check_plex_forgot(conn, plex, old)
+        except absence.Refused as exc:
+            said = f"{old.name}, which was there before, is still on the list. {exc}"
+            raise Refused("old_disk", said) from exc
     with write_transaction(conn):
+        for old in replaced:
+            absence._forget_disk(conn, old)
         if conn.execute("SELECT 1 FROM engine_disks WHERE path = ?", (path,)).fetchone():
             raise Refused("not_listed", "That disk is being added already.")
         made = conn.execute(

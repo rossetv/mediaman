@@ -84,7 +84,7 @@ Its titles can’t be played, and mediaman deletes, moves and downloads nothing 
 | **Gone for good**, or a week with no answer | Kept titles are downloaded again, into free room only. The others leave the library until somebody asks for them. **Take it off** removes the disk from the list |
 | You plug it back in | Its titles come back by themselves, even after it counted as gone. Of a title you now have twice, the better copy stays; the other is deleted a day later |
 
-The week counts only while mediaman runs. You are asked only where every library on the disk has another disk too; otherwise mediaman just waits. After **Take it off**, add the disk again to get its titles back. On Linux, a disk that cannot be read at all counts as away. To see that each disk is there, mediaman reads a small file on it every minute, so disks that share the libraries do not go to sleep.
+The week counts only while mediaman runs. You are asked only where every library on the disk has another disk too; otherwise mediaman just waits. After **Take it off**, add the disk again to get its titles back. A new disk in the place of one that is gone is added like any other, and takes the old one off the list. On Linux, a disk that cannot be read at all counts as away. To see that each disk is there, mediaman reads a small file on it every minute, so disks that share the libraries do not go to sleep.
 
 ### What you can lose
 
