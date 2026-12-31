@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from mediaman.domain.disks import faults
 from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.clients.base import (
     DownloadJob,
@@ -2163,3 +2164,17 @@ def test_a_download_waits_for_the_disk_it_was_sent_to(conn, lib, show, second, t
     away.rename(root)
     assert importer.import_job(_job(), str(job)).result is Result.IMPORTED
     assert _current(conn, eps[0])["root_folder_id"] == root_id
+
+
+def test_a_disk_error_met_by_a_transfer_is_noted_for_the_disk(conn, lib, show, monkeypatch):
+    _, job = lib
+    _, eps = show
+    _video(job / f"{RELEASE}.mkv")
+    _grab(conn, [eps[0]])
+    noted: list[tuple[str, int | None]] = []
+    monkeypatch.setattr(faults, "note", lambda conn, path, exc: noted.append((path, exc.errno)))
+    broken = Failed(Failure.IO_ERROR, "read error", errno.EIO, "source")
+
+    _importer(conn, move=lambda *_a, **_k: broken).import_job(_job(), str(job))
+
+    assert noted == [(str(job / f"{RELEASE}.mkv"), errno.EIO)]

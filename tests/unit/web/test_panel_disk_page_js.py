@@ -84,6 +84,28 @@ def test_a_new_name_is_saved_and_a_taken_one_is_said() -> None:
     assert "Another disk has that name." in out["text"]
 
 
+@pytest.mark.parametrize(
+    ("videos", "words"),
+    [
+        (["films/Garden party.mkv"], "films/Garden party.mkv isn’t in mediaman, so it stays on"),
+        (["a.mkv", "b.mkv", "c.mkv", "d.mkv", "e.mkv"], "a.mkv, b.mkv, c.mkv and 2 more aren’t"),
+    ],
+)
+def test_videos_that_are_no_title_are_named(videos: list[str], words: str) -> None:
+    emptying = {"moved": 0, "of": G, "percent": 0, "left": {"unknown": videos}}
+    out = _run("look", _disk(state="emptying", emptying=emptying))
+    assert words in out["text"]
+
+
+def test_a_refused_press_says_what_the_server_said() -> None:
+    silent = {"fail": 409, "error": "plex_silent", "said": "Plex isn’t answering."}
+    routes = {"POST /api/disks/3/keep": silent}
+    emptying = {"moved": 0, "of": G, "percent": 0, "left": {}}
+    disk = _disk(state="emptying", emptying=emptying)
+    out = _run("act", disk, press="Keep using it", routes=routes)
+    assert "Plex isn’t answering." in out["text"]
+
+
 def test_a_disk_that_holds_one_library_is_offered_for_all_of_them() -> None:
     disk = _disk(shared=False, can_share=True, holds=["movie"])
     out = _run("act", disk, press="Use it for everything")

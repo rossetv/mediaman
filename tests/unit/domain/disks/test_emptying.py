@@ -19,7 +19,7 @@ from mediaman.domain.eviction import disks as eviction_disks
 from mediaman.domain.mail import disks as mail
 from mediaman.platform import db as database
 from mediaman.shared.time import now_utc
-from tests.helpers.factories import insert_settings
+from tests.helpers.factories import insert_media_item, insert_settings
 from tests.helpers.fake_plex import SERVER, TOKEN
 from tests.unit.domain.disks.test_moves import FILM, SHOW, Rig
 
@@ -221,28 +221,93 @@ def test_keeping_on_ends_the_move_under_way_and_the_leave(emptied):
     assert states == ["cancelled"]
 
 
-def test_a_file_that_cannot_be_read_keeps_the_disk_from_being_empty_and_is_named(
-    emptied, monkeypatch
-):
-    film = emptied.film("Night Ferry", 1, day="01-01")
-    emptied.rig.show()
+def _fails_to_read(monkeypatch, name):
     real = moves.copy_whole
 
-    def one_episode_fails(source, target, **kwargs):
-        if "S01E02" in source:
+    def one_fails(source, target, **kwargs):
+        if name in source:
             return Failed(Failure.IO_ERROR, "read error", errno.EIO, "source")
         return real(source, target, **kwargs)
 
-    monkeypatch.setattr(moves, "copy_whole", one_episode_fails)
+    monkeypatch.setattr(moves, "copy_whole", one_fails)
+
+
+def test_one_episode_that_cannot_be_read_holds_no_other_back_and_is_named(emptied, monkeypatch):
+    film = emptied.film("Night Ferry", 1, day="01-01")
+    emptied.rig.show()
+    _fails_to_read(monkeypatch, "S01E02")
     emptied.stop()
 
     emptied.minutes()
 
+    season = emptied.rig.path("media", "tv", SHOW, "Season 1")
+    moved = emptied.rig.path("archive", "tv", SHOW, "Season 1")
     assert not film.exists()
-    assert emptying.left(emptied.conn, emptied.rig.disks["media"]) == ([f"{SHOW}, Season 1"], [])
+    assert not (season / f"{SHOW} S01E01.mkv").exists()
+    assert (moved / f"{SHOW} S01E01.mkv").exists()
+    assert (season / f"{SHOW} S01E02.mkv").exists()
+    assert not (moved / f"{SHOW} S01E02.mkv").exists()
+    assert emptying.left(emptied.conn, emptied.rig.disks["media"]) == (
+        [f"{SHOW}, Season 1"],
+        [],
+        [],
+    )
     assert emptied.row()["state"] == "emptying"
     # The disk's own error is counted against it.
     assert "EIO" in emptied.row()["errors"]
+
+
+def test_a_subtitle_that_cannot_be_read_stays_and_the_film_moves(emptied, monkeypatch):
+    film = emptied.film("Night Ferry", 1, day="01-01")
+    subtitle = film.with_suffix(".en.srt")
+    subtitle.write_text("words")
+    _fails_to_read(monkeypatch, ".srt")
+    emptied.stop()
+
+    emptied.minutes()
+
+    assert not film.exists() and emptied.moved("Night Ferry").exists()
+    assert subtitle.read_text() == "words"
+    assert emptying.left(emptied.conn, emptied.rig.disks["media"]) == (["Night Ferry"], [], [])
+    assert emptied.row()["state"] == "emptying"
+
+
+def test_what_lies_in_a_titles_own_folder_goes_with_it(emptied):
+    film = emptied.film("Night Ferry", 1, day="01-01")
+    trailer = film.parent / "Trailers" / "teaser.mkv"
+    trailer.parent.mkdir()
+    trailer.write_bytes(b"trailer")
+    trailer.with_suffix(".en.srt").write_text("words")
+    stray = emptied.rig.path("media", "films", "Garden party.mkv")
+    stray.write_bytes(b"x")
+    emptied.stop()
+
+    emptied.minutes()
+
+    there = emptied.moved("Night Ferry").parent / "Trailers"
+    assert (there / "teaser.mkv").read_bytes() == b"trailer"
+    assert (there / "teaser.en.srt").read_text() == "words"
+    assert not trailer.parent.exists()
+    left = emptying.left(emptied.conn, emptied.rig.disks["media"])
+    assert left == ([], [], ["films/Garden party.mkv"])
+    assert emptied.row()["state"] == "emptying"
+
+
+def test_a_folder_with_another_title_in_it_gives_up_no_extra(emptied):
+    film = emptied.film("Night Ferry", 1, day="01-01")
+    extra = film.parent / "extra.mkv"
+    extra.write_bytes(b"x")
+    insert_media_item(
+        emptied.conn, id="other", media_type="movie", plex_rating_key="o", file_path=str(extra)
+    )
+    emptied.stop()
+
+    emptied.minutes()
+
+    assert extra.exists() and emptied.moved("Night Ferry").exists()
+    assert emptying.left(emptied.conn, emptied.rig.disks["media"])[2] == [
+        "films/Night Ferry/extra.mkv"
+    ]
 
 
 def test_a_video_left_in_a_library_folder_keeps_the_disk_from_being_empty(emptied):
@@ -281,7 +346,7 @@ def test_a_title_plex_would_list_twice_is_left_and_named(emptied):
 
     emptied.minutes(2)
 
-    assert emptying.left(emptied.conn, emptied.rig.disks["media"]) == ([], [FILM])
+    assert emptying.left(emptied.conn, emptied.rig.disks["media"]) == ([], [FILM], [])
     assert emptied.row()["state"] == "emptying"
 
 
@@ -298,3 +363,27 @@ def test_only_the_titles_leave_was_given_for_are_evicted(emptied):
 
     assert not leaved.exists()
     assert elder.exists() and newer.exists()
+
+
+def test_what_can_still_be_read_of_a_season_is_tried_again(emptied):
+    emptied.rig.show()
+    emptied.stop()
+    season = emptied.rig.path("media", "tv", SHOW, "Season 1")
+    bad = [{"from": str(season / f"{SHOW} S01E02.mkv"), "made": False}]
+    # As left by a move that went on without it and then did not end.
+    emptied.conn.execute(
+        "INSERT INTO engine_moves (kind, title_id, season, from_disk, to_disk, why, state, error,"
+        " files, asked_at, updated_at) VALUES ('tv', 1, 1, ?, ?, 'emptying', 'failed', 'unread',"
+        " ?, ?, ?)",
+        (
+            emptied.rig.disks["media"],
+            emptied.rig.disks["archive"],
+            json.dumps(bad),
+            now_utc().isoformat(),
+            now_utc().isoformat(),
+        ),
+    )
+
+    emptied.minutes()
+
+    assert emptied.rig.path("archive", "tv", SHOW, "Season 1", f"{SHOW} S01E01.mkv").exists()

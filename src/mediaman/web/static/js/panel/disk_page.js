@@ -108,7 +108,8 @@
       if (err && err.error === 'reauth_cancelled') return;
       MM.panel.disks.again();
       if (at !== id) return;
-      refused = (err && WORDS[err.error]) || (err && err.error === 'network_error' ? err.message : 'That did not work. Try again.');
+      var said = err && err.data && err.data.said;
+      refused = (err && WORDS[err.error]) || said || (err && err.error === 'network_error' ? err.message : 'That did not work. Try again.');
       draw(true);
     });
   }
@@ -189,6 +190,12 @@
       var single = other.length === 1;
       out.push(names(other) + ' couldn’t be moved: Plex would list ' + (single ? 'it as another title' : 'them as other titles') +
         '. Delete ' + (single ? 'it' : 'them') + ' here, or leave the disk in.');
+    }
+    var unknown = left.unknown || [];
+    if (unknown.length) {
+      var lone = unknown.length === 1;
+      out.push(names(unknown) + (lone ? ' isn’t' : ' aren’t') + ' in mediaman, so ' + (lone ? 'it stays' : 'they stay') +
+        ' on ' + d.name + '. Move ' + (lone ? 'it' : 'them') + ' yourself if you want to keep ' + (lone ? 'it' : 'them') + '.');
     }
     return out.map(function (words) { return el('p', 'gl-note gl-amber', words); });
   }

@@ -21,7 +21,6 @@ from mediaman.domain.engine import current, placing
 from mediaman.domain.engine.api import EngineUnavailable, Kind
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.gate import engine_mode
-from mediaman.domain.engine.importing.select import VIDEO_EXTENSIONS
 from mediaman.domain.engine.library import places, presence
 from mediaman.domain.engine.search.space import Rooms
 from mediaman.domain.eviction.config import read_eviction_config
@@ -104,8 +103,41 @@ def _on_disk(conn: sqlite3.Connection, disk_id: int) -> list[_Title]:
             if raw and (at := parse_iso_utc(raw)) is not None
         ]
         ids = frozenset(item["id"] for item in items)
-        found.append(_Title(title, name, row["size"] or 0, ids, max(touched, default=None)))
+        size = (row["size"] or 0) + sum(map(_size, moves.extras_on(conn, title, disk_id)))
+        found.append(_Title(title, name, size, ids, max(touched, default=None)))
     return found
+
+
+def _size(path: str) -> int:
+    try:
+        return os.lstat(path).st_size
+    except OSError:
+        return 0
+
+
+def _there(path: str) -> bool:
+    """Whether something is at *path*, or the disk cannot say."""
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        pass
+    return True
+
+
+def _unread(conn: sqlite3.Connection, disk_id: int, emptying_at: str | None) -> list[moves.Title]:
+    """The titles with a file still on the disk that could not be read in this emptying."""
+    found = moves.unread_of(conn, disk_id, emptying_at) if emptying_at else []
+    return [title for title, paths in found if any(map(_there, paths))]
+
+
+def _name(conn: sqlite3.Connection, title: moves.Title) -> str:
+    kind, title_id, season = title
+    table = "engine_movies" if kind == "movie" else "engine_series"
+    row = conn.execute(f"SELECT title FROM {table} WHERE id = ?", (title_id,)).fetchone()  # nosec B608
+    name = str(row["title"]) if row else ""
+    return name if season is None else f"{name}, Season {season}"
 
 
 def _items(conn: sqlite3.Connection, title: moves.Title) -> list[sqlite3.Row]:
@@ -123,7 +155,8 @@ def _failed(
     conn: sqlite3.Connection, disk_id: int, emptying_at: str | None
 ) -> dict[moves.Title, str]:
     """The titles not to be moved from the disk again for now, with why: those Plex would list
-    as another title, those that could not be read in this emptying, and what failed lately."""
+    as another title, those of which only what could not be read in this emptying is left, and
+    what failed lately."""
     lately = (now_utc() - _AGAIN_AFTER).isoformat()
     rows = conn.execute(
         "SELECT kind, title_id, season, error FROM engine_moves WHERE from_disk = ?"
@@ -131,18 +164,47 @@ def _failed(
         " OR (error != 'unread' AND updated_at >= ?)) ORDER BY id",
         (disk_id, emptying_at or "9999", lately),
     ).fetchall()
-    return {(r["kind"], r["title_id"], r["season"]): r["error"] for r in rows}
+    found = {(r["kind"], r["title_id"], r["season"]): r["error"] for r in rows}
+    unread = dict(moves.unread_of(conn, disk_id, emptying_at or "9999"))
+    return {
+        title: why
+        for title, why in found.items()
+        if why != "unread" or moves.paths_on(conn, title, disk_id) <= unread[title]
+    }
 
 
-def left(conn: sqlite3.Connection, disk_id: int) -> tuple[list[str], list[str]]:
-    """The names of the titles that stay on the disk: those that cannot be read, and those Plex
-    would list as another title."""
+def left(conn: sqlite3.Connection, disk_id: int) -> tuple[list[str], list[str], list[str]]:
+    """What stays on the disk, by name: the titles with something that cannot be read, those
+    Plex would list as another title and, once nothing else is left to move, the videos that are
+    no title of mediaman's, by their path from above the library folder."""
     row = conn.execute("SELECT emptying_at FROM engine_disks WHERE id = ?", (disk_id,)).fetchone()
-    failed = _failed(conn, disk_id, row["emptying_at"] if row else None)
-    here = sorted(_on_disk(conn, disk_id), key=lambda t: (t.name.casefold(), t.title[2] or 0))
-    return (
-        [t.name for t in here if failed.get(t.title) == "unread"],
-        [t.name for t in here if failed.get(t.title) == "other_item"],
+    emptying_at = row["emptying_at"] if row else None
+    failed = _failed(conn, disk_id, emptying_at)
+    here = _on_disk(conn, disk_id)
+    other = sorted(t.name for t in here if failed.get(t.title) == "other_item")
+    unread = sorted(_name(conn, t) for t in _unread(conn, disk_id, emptying_at))
+    moving = conn.execute(
+        f"SELECT 1 FROM engine_moves WHERE from_disk = ? AND state IN {_ACTIVE}",  # nosec B608
+        (disk_id,),
+    ).fetchone()
+    disk = places.disk(conn, disk_id)
+    if emptying_at is None or disk is None or moving or any(t.title not in failed for t in here):
+        return unread, other, []
+    return unread, other, _unknown(conn, disk, here)
+
+
+def _unknown(conn: sqlite3.Connection, disk: places.Disk, here: Sequence[_Title]) -> list[str]:
+    known = {row[0] for row in conn.execute("SELECT path FROM engine_file_places")}
+    for one in here:
+        known.update(moves.extras_on(conn, one.title, disk.id))
+    for _, paths in moves.unread_of(conn, disk.id, ""):
+        known.update(paths)
+    return sorted(
+        os.path.relpath(path, os.path.dirname(root.path))
+        for root in disk.roots
+        if not presence.root_away(conn, root)
+        for path in moves.videos_in(root.path)
+        if path not in known
     )
 
 
@@ -447,7 +509,10 @@ def _finish(conn: sqlite3.Connection, disk: places.Disk) -> None:
         (disk.id, disk.id, disk.id),
     ).fetchone():
         return
-    if any(_has_video(root.path) for root in disk.roots):
+    emptying_at = conn.execute(
+        "SELECT emptying_at FROM engine_disks WHERE id = ?", (disk.id,)
+    ).fetchone()["emptying_at"]
+    if _unread(conn, disk.id, emptying_at) or any(_has_video(root.path) for root in disk.roots):
         return
     with write_transaction(conn):
         conn.execute(
@@ -464,10 +529,6 @@ def _has_video(folder: str) -> bool:
         raise error
 
     try:
-        return any(
-            not name.startswith(".") and os.path.splitext(name)[1].lower() in VIDEO_EXTENSIONS
-            for _, _, names in os.walk(folder, onerror=refuse)
-            for name in names
-        )
+        return next(moves.videos_in(folder, refuse), None) is not None
     except OSError:
         return True

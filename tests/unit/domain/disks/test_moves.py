@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 from datetime import timedelta
 from pathlib import Path
@@ -517,3 +518,20 @@ def test_the_trash_waits_for_nothing_after_a_move(rig):
     assert (
         rig.conn.execute("SELECT 1 FROM engine_meta WHERE key = 'disks:trash:1'").fetchone() is None
     )
+
+
+def test_a_file_the_disk_cannot_say_anything_of_is_the_sources_fault(rig, monkeypatch):
+    movie = rig.film()
+    real = moves.file_stamp
+
+    def unreadable(path):
+        if path == str(rig.original()):
+            raise OSError(errno.EIO, "Input/output error")
+        return real(path)
+
+    monkeypatch.setattr(moves, "file_stamp", unreadable)
+    move = rig.queue(("movie", movie, None))
+    rig.run()
+
+    assert (rig.row(move)["state"], rig.row(move)["error"]) == ("failed", "unread")
+    assert rig.original().exists()
