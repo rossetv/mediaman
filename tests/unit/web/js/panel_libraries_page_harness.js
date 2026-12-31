@@ -398,8 +398,9 @@ scenarios.troubles = async () => {
 };
 
 /* The notes of a library whose folders are *roots*; *press* is a button pressed on them. */
-scenarios.folderNotes = async ({ roots, press, refused }) => {
-  const w = page({ roots: roots.map((more) => root(more)),
+/* *served* is what the server says of the library's disks. */
+scenarios.folderNotes = async ({ roots, press, refused, served }) => {
+  const w = page({ roots: roots.map((more) => root(more)), libraries: [entry('1', 7, served)],
     answers: (method, url) => (refused && url.endsWith('/connected') ? { fail: 409, error: 'no', message: refused } : null) });
   const box = await w.library('1');
   const said = notes(box);

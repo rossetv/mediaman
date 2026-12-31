@@ -229,6 +229,14 @@ def test_nothing_else_about_a_folder_is_noted_on_a_librarys_page(roots) -> None:
     assert _page("folderNotes", roots=roots)["said"] == []
 
 
+@pytest.mark.parametrize("exists", [True, False])
+def test_a_library_on_several_disks_leaves_a_disk_that_may_be_away_to_disk_space(exists) -> None:
+    several = {"shared": True, "disks": 2, "on": None}
+    got = _page("folderNotes", roots=[{"away": True, "exists": exists}], served=several)
+
+    assert got["said"] == []
+
+
 @pytest.mark.parametrize(
     ("served", "disks", "lead", "link", "picks"),
     [

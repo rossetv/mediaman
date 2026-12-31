@@ -104,15 +104,17 @@
   }
 
   /* The folders of the library that wait for a person: {root, empty}. An empty one can be taken
-     as it is only where it is the library's own, which the save takes; a folder that is not there
-     at all is its disk's trouble, told in Disk space. */
+     as it is only where it is the library's own, which the save takes, and its only one: on several
+     disks it may be what a disk that is away left. That, and a folder that is not there at all, is
+     told in Disk space. */
   function faults(id) {
     var saved = F.savedLibrary(id);
+    var served = F.data.libraries.filter(function (l) { return String(l.plex_library_id) === String(id); })[0] || {};
     return F.data.roots.filter(function (r) {
       return String(r.plex_library_id) === String(id) || (r.libraries || []).indexOf(String(id)) !== -1;
     }).map(function (r) {
       if (r.unmarked) return { root: r, empty: false };
-      return r.away && r.exists === true && saved && saved.root_folder_id === r.id ? { root: r, empty: true } : null;
+      return r.away && r.exists === true && !served.shared && saved && saved.root_folder_id === r.id ? { root: r, empty: true } : null;
     }).filter(Boolean);
   }
 
