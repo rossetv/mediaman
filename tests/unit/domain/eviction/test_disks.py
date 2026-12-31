@@ -24,6 +24,7 @@ from mediaman.domain.eviction.disks import (
 )
 from mediaman.domain.eviction.line import line_for
 from mediaman.domain.eviction.playing import PlayingNow
+from mediaman.domain.eviction.removed import begin_watch, save_watch
 from mediaman.platform.storage import disk_reads
 from mediaman.shared.audit import log_audit
 from tests.helpers.factories import insert_media_item
@@ -697,6 +698,41 @@ def test_a_disk_is_keyed_by_its_oldest_folder(conn, folders):
     [disk] = library_disks(conn)
 
     assert disk.disk_key == older
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        "INSERT INTO eviction_notices (disk_key, kind) VALUES (?, 'stopped')",
+        None,
+        "INSERT INTO eviction_days (disk_key, day, evicted_bytes) VALUES (?, '2026-01-01', 1)",
+    ],
+    ids=["stop", "watch", "day"],
+)
+def test_a_disk_keeps_the_key_eviction_has_stored_something_under(conn, folders, stored):
+    films, anime = folders("films", 4000, 900), folders("anime", 4000, 900)
+    _root(conn, films)
+    _libraries(conn, ["1", "2"], {"1": films, "2": anime})
+    if stored:
+        conn.execute(stored, (anime,))
+    else:
+        save_watch(conn, anime, begin_watch())
+
+    [disk] = library_disks(conn)
+
+    assert disk.disk_key == anime
+
+
+def test_a_stop_outranks_a_days_count_under_another_folder(conn, folders):
+    films, anime = folders("films", 4000, 900), folders("anime", 4000, 900)
+    _root(conn, films)
+    _libraries(conn, ["1", "2"], {"1": films, "2": anime})
+    conn.execute("INSERT INTO eviction_days (disk_key, day) VALUES (?, '2026-01-01')", (films,))
+    conn.execute("INSERT INTO eviction_notices (disk_key, kind) VALUES (?, 'stopped')", (anime,))
+
+    [disk] = library_disks(conn)
+
+    assert disk.disk_key == anime
 
 
 def test_a_folder_whose_disk_fails_is_one_that_cannot_be_read(conn, folders, monkeypatch):

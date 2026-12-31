@@ -15,6 +15,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from mediaman.domain.eviction.removed import read_watch
 from mediaman.domain.eviction.removing import hanging_folders
 from mediaman.platform.storage import configured_delete_roots
 from mediaman.platform.storage.disk_reads import DiskReads, is_patient
@@ -169,9 +170,10 @@ def answering_roots() -> list[str]:
 class LibraryDisk:
     """One disk holding library folders.
 
-    ``disk_key`` is the oldest of its folders, so it holds while the libraries on the
-    disk do. An untrusted disk has a folder of its own, no bytes, and a
-    ``reason``; nothing on it may be removed.
+    ``disk_key`` is one of its folders: the one eviction has stored a stop, a watch or a
+    day's count under, else the oldest, so a folder added beside it changes nothing. An
+    untrusted disk has a folder of its own, no bytes, and a ``reason``; nothing on it may be
+    removed.
     """
 
     disk_key: str
@@ -252,6 +254,25 @@ def _root_folders(conn: sqlite3.Connection) -> dict[str, tuple[int, int | None]]
     """Each root folder's id, the lower the older, and its ``engine_disks`` row."""
     rows = conn.execute("SELECT id, path, disk_id FROM engine_root_folders")
     return {os.path.normpath(row["path"]): (row["id"], row["disk_id"]) for row in rows}
+
+
+def _key_of(
+    conn: sqlite3.Connection, members: Sequence[str], roots: Mapping[str, tuple[int, int | None]]
+) -> str:
+    """The folder a disk of *members* is stored under. A stop, a watch and a day's count must
+    not be lost with the key; with none of them, the oldest folder."""
+
+    def stored(folder: str) -> tuple[bool, bool, str]:
+        stopped = conn.execute(
+            "SELECT 1 FROM eviction_notices WHERE disk_key = ? AND kind = 'stopped'", (folder,)
+        ).fetchone()
+        day = conn.execute(
+            "SELECT MAX(day) FROM eviction_days WHERE disk_key = ?", (folder,)
+        ).fetchone()[0]
+        return stopped is not None, read_watch(conn, folder) is not None, day or ""
+
+    oldest_first = sorted(members, key=lambda f: (roots[f][0] if f in roots else float("inf"), f))
+    return max(oldest_first, key=stored)  # the first of equals
 
 
 def _device(folder: str) -> Hashable:
@@ -413,9 +434,8 @@ def library_disks(conn: sqlite3.Connection) -> list[LibraryDisk]:
         libs = tuple(lib for folder in members for lib in folders[folder])
         mount = _mount_of(first.real, table)
         pooled = mount is not None and _pooled(mount[1])
-        # The oldest, so that a folder added beside it leaves the disk's key as it was.
-        oldest = min(members, key=lambda f: (roots[f][0] if f in roots else float("inf"), f))
-        trusted = LibraryDisk(oldest, libs, tuple(members), first.total, first.free, True)
+        key = _key_of(conn, members, roots)
+        trusted = LibraryDisk(key, libs, tuple(members), first.total, first.free, True)
         out.append(replace(trusted, pooled=pooled, disk_id=disk_of(members)))
     return _named(conn, sorted(out, key=lambda disk: disk.disk_key))
 
