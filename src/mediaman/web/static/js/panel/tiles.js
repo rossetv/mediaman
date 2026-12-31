@@ -143,7 +143,7 @@
     if (asked) return 'Is ' + asked.name + ' coming back?';
     var bad = of(function (d) { return d.state === 'errors'; });
     if (bad) return bad.name + ' is giving errors';
-    var empty = of(function (d) { return d.state === 'empty'; });
+    var empty = of(function (d) { return d.state === 'empty' || !!d.emptying && d.emptying.rest_moved; });
     if (empty) return 'You can unplug ' + empty.name;
     var trouble = disks.troubles().filter(function (t) {
       if (t.case !== 'unread') return false;

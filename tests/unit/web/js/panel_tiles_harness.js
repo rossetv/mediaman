@@ -219,6 +219,7 @@ async function pooled() {
     errors: [listed(3, 'Archive', 'errors'), listed(2, 'Passport', 'empty')],
     empty: [listed(2, 'Passport', 'empty')],
     quiet: [away({ answer: 'coming' })],
+    moved: [listed(2, 'Passport', 'emptying', { emptying: { rest_moved: true } })],
   };
   const out = {};
   for (const [name, more] of Object.entries(states)) {

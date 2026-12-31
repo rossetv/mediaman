@@ -95,4 +95,6 @@ def test_the_disk_tile_asks_first_then_tells_of_errors_and_names_what_it_leaves_
     }
     assert seen["errors"]["mark"] == "Archive is giving errors"
     assert seen["empty"]["mark"] == "You can unplug Passport"
+    # Something stays on it, and all that can be moved off it has been.
+    assert seen["moved"]["mark"] == "You can unplug Passport"
     assert seen["quiet"]["mark"] == ""
