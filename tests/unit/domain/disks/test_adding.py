@@ -388,6 +388,54 @@ def test_a_library_ticked_later_gets_its_folder_on_each_shared_disk(conn, garage
     assert _steps(conn, disk_id)["plex"] == ("todo", None)
 
 
+def _tick_while_measured(conn, plex, monkeypatch):
+    """Have a third library ticked while the disk's speed is measured."""
+
+    def measure(_conn, _disk, *, stop):
+        plex.libraries.append({"id": "3", "type": "movie", "title": "Kids Films"})
+        conn.execute("INSERT INTO settings (key, value, encrypted, updated_at) VALUES"
+                     " ('plex_libraries', '[\"1\", \"2\", \"3\"]', 0, '')")  # fmt: skip
+        conn.commit()
+        adding.library_added(conn, "3")
+        return True
+
+    monkeypatch.setattr(measuring, "run", measure)
+
+
+def test_a_library_ticked_while_a_disk_is_measured_gets_its_folder_on_it(
+    conn, disks, garage, plex, monkeypatch
+):
+    old = _old_disk(conn, disks, garage)
+    adding.share(conn, old.id)
+    _tick_while_measured(conn, plex, monkeypatch)
+
+    adding.carry_on(conn, plex, None, now=NOW)
+
+    assert os.path.isdir(f"{garage}/kids-films")
+    assert places.disk(conn, old.id).shared
+
+    adding.carry_on(conn, plex, None, now=NOW + timedelta(minutes=1))
+
+    assert _steps(conn, old.id) == dict.fromkeys(("folders", "plex", "nzbget"), ("done", None))
+    assert ("3", f"{garage}/kids-films") in plex.scans
+
+
+def test_a_disk_that_was_mediamans_stays_known_as_that_when_a_library_is_ticked_meanwhile(
+    conn, disks, garage, plex, monkeypatch
+):
+    _was_mediamans(conn, garage)
+    adding.begin(conn, garage, "Garage")
+    _tick_while_measured(conn, plex, monkeypatch)
+    adding.carry_on(conn, plex, None, now=NOW)
+    movie, _, elsewhere = _on_record(conn, disks)
+    here = f"{garage}/films/Old Harbour/Old Harbour.mkv"
+    _film(plex, 7, [elsewhere], [here])
+
+    adding.carry_on(conn, plex, None, now=NOW + timedelta(minutes=1))
+
+    assert _to_settle(conn) == [(movie, here)]
+
+
 def test_a_library_added_to_a_disk_does_not_wait_for_another_ones_missing_folder(
     conn, garage, plex, monkeypatch
 ):

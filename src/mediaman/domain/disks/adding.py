@@ -460,7 +460,7 @@ def _start_again(conn: sqlite3.Connection, disk_id: int) -> None:
     what was found of them stays known."""
     old = _setup(conn, disk_id)
     setup = _fresh()
-    if any(step["state"] != "done" for step in old.values()):
+    if disk_id in unended(conn):
         setup["folders"]["roots"] = old["folders"].get("roots", [])
         found = (("folders", "was_ours"), ("folders", "ours"), ("plex", "listed"))
         for step, key in found:
@@ -592,11 +592,9 @@ def library_added(conn: sqlite3.Connection, library_id: str) -> None:
     plex = _plex(conn)
     if moved.follow_plex(conn, library_id, plex):
         return
-    pending = _pending(conn)
+    pending, waiting = _pending(conn), unended(conn)
     shared = [
-        disk
-        for disk in places.disks(conn, "adding", "in_use")
-        if disk.shared or disk.id in pending or disk.state == "adding"
+        disk for disk in places.disks(conn, "adding", "in_use") if disk.shared or disk.id in waiting
     ]
     if not shared:
         _take_plex_folder(conn, library_id, plex)
