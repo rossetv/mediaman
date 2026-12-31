@@ -67,6 +67,9 @@
     ['storage/tv', 'TV', 'disk'],
     ['storage/anime', 'Anime', 'disk'],
     ['storage/other', 'Other', 'disk'],
+    ['storage/add', 'Add a disk', 'disk'],
+    [/^storage\/add\/(what|ready)$/, 'Add a disk', 'disk'],
+    [/^storage\/disk\/\d{1,18}$/, 'Disk', 'disk'],
     ['downloads', 'Downloads', 'downloads', true],
     [/^downloads\/copies\/(movie|tv)-[1-9]\d{0,9}(:better)?$/, 'Other copies', 'downloads'],
     [/^downloads\/indexer-\d{1,18}$/, 'Indexer', 'downloads'],
@@ -200,6 +203,7 @@
     if (p === HOME) return null;
     var up = p.split('/').slice(0, -1).join('/');
     if (up === 'downloads/copies') return 'downloads';
+    if (up === 'storage/disk') return 'storage';
     if (!up || up === 'settings/connections' || up === 'settings/setup') return HOME;
     return up;
   }

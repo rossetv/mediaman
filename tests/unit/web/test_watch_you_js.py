@@ -660,3 +660,14 @@ def test_forward_to_the_pane_loads_the_page_anew_once_where_the_cast_script_has_
 def test_the_pane_opens_in_place_while_google_s_cast_script_is_not_on_the_page() -> None:
     out = _run("castNotAdded")
     assert (out["open"], out["reloads"], out["fetched"][0]) == (True, [], "/pane/profile")
+
+
+def test_a_disks_addresses_open_after_a_reload_and_back_leads_up_to_disk_space() -> None:
+    out = _run("diskPlaces")
+    assert out["disk"] == [["Disk", "Disk space"], ["Disk space", "/storage"]]
+    assert out["step"] == [
+        ["Add a disk", "Add a disk"],
+        ["Add a disk", "/storage/add"],
+        ["Disk space", "/storage"],
+    ]
+    assert out["viewer"] == "/"

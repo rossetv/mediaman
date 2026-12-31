@@ -1580,6 +1580,8 @@ _SETTINGS_CARDS = frozenset(
 )
 _CONNECTIONS_CARDS = frozenset({"plex", "tmdb", "omdb"})
 _STORAGE_TABS = frozenset({"reclaimable", "evicted", "films", "tv", "anime", "other"})
+_DISK_ADD_STEPS = frozenset({"what", "ready"})
+_DISK_ID_RE = re.compile(r"[0-9]{1,18}")
 _STORAGE_TABS_MOVED = {
     "scheduled": "/storage/reclaimable",
     "deleted": "/storage/evicted",
@@ -1615,6 +1617,7 @@ def season_at(request: Request, name: str, season: str) -> Response:
 
 @router.api_route("/profile", methods=["GET", "HEAD"], response_class=HTMLResponse)
 @router.api_route("/storage", methods=["GET", "HEAD"], response_class=HTMLResponse)
+@router.api_route("/storage/add", methods=["GET", "HEAD"], response_class=HTMLResponse)
 @router.api_route("/tvs", methods=["GET", "HEAD"], response_class=HTMLResponse)
 @router.api_route("/tvs/pair", methods=["GET", "HEAD"], response_class=HTMLResponse)
 def pane_at(request: Request) -> Response:
@@ -1637,6 +1640,28 @@ def storage_tab_at(request: Request, tab: str) -> Response:
         # Links people kept still land on what the tab became.
         return RedirectResponse(_STORAGE_TABS_MOVED[tab], status_code=301)
     return _shell_at(request, tab in _STORAGE_TABS)
+
+
+@router.api_route("/storage/add/{step}", methods=["GET", "HEAD"], response_class=HTMLResponse)
+def disk_add_at(request: Request, step: str) -> Response:
+    return _shell_at(request, step in _DISK_ADD_STEPS)
+
+
+@router.api_route("/storage/disk/{disk_id}", methods=["GET", "HEAD"], response_class=HTMLResponse)
+def disk_at(request: Request, disk_id: str) -> Response:
+    resolved = resolve_page_session(request)
+    if isinstance(resolved, RedirectResponse):
+        return resolved
+    username, conn = resolved
+    if not (_DISK_ID_RE.fullmatch(disk_id) and _disk_known(conn, int(disk_id))):
+        raise HTTPException(status_code=404)
+    return watch_shell(request, username, conn)
+
+
+def _disk_known(conn: sqlite3.Connection, disk_id: int) -> bool:
+    return (
+        conn.execute("SELECT 1 FROM engine_disks WHERE id = ?", (disk_id,)).fetchone() is not None
+    )
 
 
 @router.api_route("/genre/{slug}", methods=["GET", "HEAD"], response_class=HTMLResponse)

@@ -9,7 +9,7 @@
 #you .ad-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 18px; }
 #you .ad-wait .gl-spin { display: inline-block; margin-right: 8px; vertical-align: -2px; }
 #you .setg-pg .gl-row.is-not { cursor: default; }
-#you .setg-pg .gl-row__t, #you .dk-page .gl-lead :is(h3, p), #you .dk-page .setg-row-sub { overflow-wrap: anywhere; }
+#you .dk-page :is([data-dk="add"], [data-dk="disk"]) :is(.gl-row__t, .gl-lead h3, .gl-lead p, .setg-row-sub) { overflow-wrap: anywhere; }
 #you .setg-pg .ad-name { width: 240px; max-width: 100%; }
 #you .dk-go-bar { padding: 0 0 16px; }
 

@@ -286,7 +286,7 @@
     var held = D.activeElement && root.contains(D.activeElement) && D.activeElement.getAttribute('data-k');
     root.replaceChildren.apply(root, body().filter(Boolean));
     if (held) {
-      var back = root.querySelector('[data-k="' + held + '"]');
+      var back = root.querySelector('[data-k="' + held + '"]') || root.querySelector('button');
       if (back) back.focus({ preventScroll: true });
     }
     MM.you.retitle();

@@ -1,0 +1,96 @@
+"""Adding a disk: what can be picked, what is sent, and what a step that fails asks for."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from tests.helpers.node_batch import run_harness
+
+HARNESS = Path(__file__).parent / "js" / "panel_disk_add_harness.js"
+T = 1 << 40
+
+
+def _candidate(name: str, **over: Any) -> dict[str, Any]:
+    disk = {
+        "path": f"/disks/{name.lower()}",
+        "name": name,
+        "total": 8 * T,
+        "free": 7 * T,
+        "why_not": None,
+        "holds": [],
+        "disk_id": None,
+    }
+    return {**disk, **over}
+
+
+CANDIDATES = {
+    "libraries": [{"id": "1", "name": "Films", "kind": "movie"}],
+    "disks": [_candidate("Garage"), _candidate("Passport", why_not="read_only")],
+}
+
+
+def _setup(folders: str = "done", plex: str = "doing", code: str | None = None) -> dict[str, Any]:
+    step = {"code": None, "said": None}
+    return {
+        "ready": folders == plex == "done",
+        "steps": {
+            "folders": {**step, "state": folders},
+            "plex": {**step, "state": plex, "code": code},
+            "nzbget": {**step, "state": "done" if plex == "done" else "todo"},
+        },
+    }
+
+
+def _run(scenario: str, **given: Any) -> Any:
+    base = {"candidates": CANDIDATES, "setup": _setup()}
+    return run_harness(HARNESS, scenario, json.dumps({**base, **given}))
+
+
+def test_a_disk_that_cannot_be_used_says_why_and_cannot_be_picked() -> None:
+    out = _run("list")
+    assert "Check the permissions of /disks/passport" in out["text"]
+    assert len(out["buttons"]) == 1 and out["buttons"][0].startswith("Garage")
+
+
+def test_the_disk_is_added_under_the_name_typed_and_ends_on_its_ready_page() -> None:
+    out = _run("add", name="Shed", setup=_setup("done", "done"))
+    assert out["posts"] == [["/api/disks", {"path": "/disks/garage", "name": "Shed"}]]
+    assert out["went"][-1] == "storage/add/ready"
+
+
+def test_a_step_still_running_is_asked_after_again() -> None:
+    out = _run("run")
+    assert out["asked"] == 2
+    assert out["went"] == []
+
+
+def test_when_plex_cannot_find_the_disk_the_typed_path_is_tried() -> None:
+    failed = _setup("done", "failed", "plex_cannot_find")
+    out = _run("fail", setup=failed, plex="/Volumes/Garage")
+    assert "Plex can’t find Garage" in out["before"]["text"]
+    assert out["posts"][-1] == ["/api/disks/9/setup", {"plex_path": "/Volumes/Garage"}]
+
+
+def test_without_leave_to_delete_the_folders_are_named_and_nothing_offers_to_add() -> None:
+    refusal = {"fail": 409, "error": "no_leave", "folders": ["/disks/garage/films"]}
+    out = _run("refused", refusal=refusal)
+    assert "/disks/garage/films" in out["before"]["text"]
+    assert "MEDIAMAN_DELETE_ROOTS" in out["before"]["text"]
+    assert out["before"]["buttons"] == ["Look again"]
+    # Looking again asks the server, which alone knows whether leave is there now.
+    assert [p[0] for p in out["posts"]] == ["/api/disks", "/api/disks"]
+
+
+def test_a_page_loaded_again_shows_how_far_the_disk_has_got() -> None:
+    kept = {"mm-disk-adding": json.dumps({"id": 9, "name": "Garage", "path": "/disks/garage"})}
+    out = _run("reload", kept=kept, setup=_setup("done", "doing", "plex_waiting"))
+    assert "Plex hasn’t taken the folder yet" in out["text"]
+    assert out["went"] == [] and out["posts"] == []
+
+
+def test_a_disk_in_use_is_taken_up_for_every_library_by_its_own_route() -> None:
+    shared = _candidate("Archive", disk_id=3, holds=["movie"])
+    out = _run("share", candidates={**CANDIDATES, "disks": [shared]})
+    assert [p[0] for p in out["posts"]] == ["/api/disks/3/share"]

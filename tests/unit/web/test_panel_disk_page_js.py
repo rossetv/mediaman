@@ -1,0 +1,91 @@
+"""A disk's own page: what each state of the disk offers, and what each press sends."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.helpers.node_batch import run_harness
+
+HARNESS = Path(__file__).parent / "js" / "panel_disk_page_harness.js"
+G = 1 << 30
+
+
+def _disk(**over: Any) -> dict[str, Any]:
+    disk = {
+        "id": 3,
+        "name": "Passport",
+        "total": 2000 * G,
+        "free": 1000 * G,
+        "by_kind": {},
+        "holds": ["movie", "tv", "anime"],
+        "shared": True,
+        "can_share": False,
+        "can_stop": True,
+        "state": "ok",
+        "emptying": None,
+        "away": None,
+        "gone": None,
+    }
+    return {**disk, **over}
+
+
+def _away(**over: Any) -> dict[str, Any]:
+    away = {"since": "2026-12-29T20:46:00+00:00", "can_go": True, "restart": False}
+    return _disk(state="away", away={**away, **over})
+
+
+def _run(scenario: str, disk: dict[str, Any], **given: Any) -> Any:
+    return run_harness(HARNESS, scenario, json.dumps({"disk": disk, **given}))
+
+
+def test_titles_being_left_behind_are_named_and_the_rest_counted() -> None:
+    left = {"unread": ["Night Ferry"], "other_item": ["A", "B", "C", "D", "E"]}
+    emptying = {"moved": 1 * G, "of": 2 * G, "percent": 50, "left": left}
+    out = _run("act", _disk(state="emptying", emptying=emptying), press="Keep using it")
+    assert "Night Ferry can’t be read, so it stays on Passport" in out["text"]
+    assert "A, B, C and 2 more couldn’t be moved" in out["text"]
+    assert out["writes"] == [["POST", "/api/disks/3/keep", None]]
+
+
+@pytest.mark.parametrize(
+    ("disk", "offered"),
+    [
+        (_disk(), ["Stop using it"]),
+        (_disk(can_stop=False), []),
+        (_disk(state="empty"), ["Use it again", "Done"]),
+        (_away(), ["Gone for good"]),
+        (_away(can_go=False), []),
+        (_away(restart=True), []),
+    ],
+    ids=["healthy", "the last disk", "empty", "away", "nowhere to go", "needs a restart"],
+)
+def test_each_state_of_a_disk_offers_only_what_can_be_done(
+    disk: dict[str, Any], offered: list[str]
+) -> None:
+    assert _run("look", disk)["buttons"] == offered
+
+
+def test_a_disk_counted_as_gone_is_taken_off_the_list() -> None:
+    gone = {"at": "2026-12-19T10:00:00+00:00", "restart": False}
+    out = _run("act", _disk(state="gone", gone=gone), press="Take it off")
+    assert out["writes"] == [["DELETE", "/api/disks/3", None]]
+    assert out["went"] == ["storage"]
+
+
+def test_a_new_name_is_saved_and_a_taken_one_is_said() -> None:
+    taken = {"PUT /api/disks/3": {"fail": 409, "error": "name_taken"}}
+    out = _run("rename", _disk(), name="Media", routes=taken)
+    assert "Save" not in out["before"]["buttons"]
+    assert out["writes"] == [["PUT", "/api/disks/3", {"name": "Media"}]]
+    assert "Another disk has that name." in out["text"]
+
+
+def test_a_disk_that_holds_one_library_is_offered_for_all_of_them() -> None:
+    disk = _disk(shared=False, can_share=True, holds=["movie"])
+    out = _run("act", disk, press="Use it for everything")
+    assert "It holds only films now." in out["text"]
+    assert out["shared"] == [3]

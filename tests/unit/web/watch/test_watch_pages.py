@@ -2328,3 +2328,25 @@ def test_the_asked_row_s_place_is_as_tall_as_its_cards_with_or_without_scores(
 
     assert ('class="asked-skel is-scored"' in html) is marked
     assert 'class="asked-skel' in html
+
+
+class TestDiskAddresses:
+    @pytest.fixture
+    def disk_id(self, conn):
+        with conn:
+            made = conn.execute(
+                "INSERT INTO engine_disks (name, path, state, added_at)"
+                " VALUES ('Garage', '/disks/garage', 'in_use', '2026-12-01T00:00:00+00:00')"
+            )
+        return made.lastrowid
+
+    def test_each_opens_its_page_when_loaded_anew(self, get, disk_id):
+        paths = ["/storage/add", "/storage/add/what", "/storage/add/ready"]
+        for path in [*paths, f"/storage/disk/{disk_id}"]:
+            assert get(path).status_code == 200, path
+
+    @pytest.mark.parametrize(
+        "path", ["/storage/add/other", "/storage/disk/999", "/storage/disk/abc"]
+    )
+    def test_a_disk_or_a_step_that_does_not_exist_is_not_found(self, get, path):
+        assert get(path).status_code == 404

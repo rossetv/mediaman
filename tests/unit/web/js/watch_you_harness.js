@@ -46,7 +46,7 @@ const FRAGMENTS = {
   '/pane/connections': pane('connections', '/static/js/panel/connections.js?v=1', [view('settings/connections', 'Connections', [['button', { id: 'field' }]])], PASSWORD_CSS),
   '/pane/ai': pane('ai', '', [view('settings/ai', 'AI', [['div', { class: 'stx__body', id: 'ai-body' }]])]),
   '/pane/libraries': pane('libraries', '', [view('settings/libraries', 'Libraries', []), view('settings/libraries/*', 'One library', [])]),
-  '/pane/disk': pane('disk', '', ['storage', 'storage/reclaimable', 'storage/evicted'].map((n) => view(n, { storage: 'Disk space', 'storage/reclaimable': 'Next to go', 'storage/evicted': 'Evicted' }[n], []))),
+  '/pane/disk': pane('disk', '', ['storage', 'storage/reclaimable', 'storage/evicted', 'storage/add', 'storage/disk/*'].map((n) => view(n, { storage: 'Disk space', 'storage/reclaimable': 'Next to go', 'storage/evicted': 'Evicted', 'storage/add': 'Add a disk', 'storage/disk/*': 'Disk' }[n], []))),
   '/pane/downloads': pane('downloads', '', [view('downloads', 'Downloads', [['button', { id: 'to-order', 'data-you-go': 'downloads/order' }]]),
     view('downloads/indexer-*', 'Indexer', []), view('downloads/indexer-new', 'Add an indexer', []), view('downloads/copies/*', 'Other copies', []), view('downloads/order', 'Who goes first', [])]),
   '/pane/people': pane('people', '', [view('settings/users', 'People', []), view('settings/users/*', 'People', [])]),
@@ -399,6 +399,25 @@ const scenarios = {
   },
 
   // Where each old address leads: as a page, as the pane's own address and as a hash.
+  // Where the app's Back leads from a disk's page and from each step of adding one, loaded anew.
+  async diskPlaces() {
+    const out = {};
+    for (const [name, url, steps] of [['disk', '/?you=storage/disk/3', 1], ['step', '/?you=storage/add/what', 2]]) {
+      const p = open(url);
+      await p.settle();
+      const went = [[p.title(), p.label()]];
+      for (let i = 0; i < steps; i++) {
+        await p.click('up');
+        went.push([p.title(), p.at()]);
+      }
+      out[name] = went;
+    }
+    const v = open('/?you=storage/add', { viewer: true });
+    await v.settle();
+    out.viewer = v.at();
+    return out;
+  },
+
   async movedAddresses(urls) {
     const out = {};
     for (const u of urls) {

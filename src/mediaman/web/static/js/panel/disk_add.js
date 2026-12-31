@@ -196,7 +196,8 @@
     var held = D.activeElement && root.contains(D.activeElement) && D.activeElement.getAttribute('data-k');
     root.replaceChildren.apply(root, nodes.filter(Boolean));
     if (!held) return;
-    var back = root.querySelector('[data-k="' + held + '"]');
+    // A press that redraws its own button leaves the focus on the one now in its place.
+    var back = root.querySelector('[data-k="' + held + '"]') || root.querySelector('.ad-foot button');
     if (back) back.focus({ preventScroll: true });
   }
 
