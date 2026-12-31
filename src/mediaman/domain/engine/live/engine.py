@@ -351,8 +351,15 @@ class LiveEngine:
         )
 
     def way_in(self, root: str, kind: str) -> tuple[api.Way, ...] | None:
-        category = self._parts.categories[config_store.download_kind(self._conn(), kind)]
-        return unwritten.way_in(self._conn(), self._folders(), self._parts.mapper, root, category)
+        conn = self._conn()
+        # A folder on a disk of several has a category of its own, which downloads there get.
+        own = conn.execute(
+            "SELECT category FROM engine_root_folders WHERE path = ?", (root,)
+        ).fetchone()
+        category = (own and own[0]) or self._parts.categories[
+            config_store.download_kind(conn, kind)
+        ]
+        return unwritten.way_in(conn, self._folders(), self._parts.mapper, root, category)
 
     def temp_room(self) -> int | None:
         return unwritten.temp_room(self._folders(), self._jobs())

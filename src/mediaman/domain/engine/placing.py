@@ -30,7 +30,9 @@ class Chosen(NamedTuple):
 
 class _Title(NamedTuple):
     library: str
+    #: The kind of its folders, and the title's own, which its download's category goes by.
     kind: str
+    of: str
     home: places.Root | None
     #: The library's folders, on every disk; () unless there are two disks or more.
     shared: tuple[str, ...]
@@ -50,6 +52,12 @@ def slots_of(conn: sqlite3.Connection, unit: Unit) -> frozenset[int]:
         (unit.title_id, unit.season, unit.season),
     )
     return frozenset(row[0] for row in rows)
+
+
+def kind_of(conn: sqlite3.Connection, unit: Unit) -> str:
+    """The kind the title is, movie, tv or anime, which need not be that of the library it is in."""
+    title = _title(conn, unit)
+    return title.of if title else "movie" if unit.kind == "movie" else "tv"
 
 
 def home(conn: sqlite3.Connection, unit: Unit) -> places.Root | None:
@@ -76,14 +84,15 @@ def choose(
         home = title.home
         if home is None:
             return None
-        return Chosen(home, not space.has_room(rooms.into(home.path, home.kind), size))
+        return Chosen(home, not space.has_room(rooms.into(home.path, title.of), size))
 
-    ready, there = _roots(conn, title)
-    margin = _margin(conn)
-    room = {r.id: rooms.into(r.path, r.kind) - margin for r in there}
+    there = _roots(conn, title)[1]
+    keep = 0 if rooms.upgrade else _margin(conn)
+    room = {r.id: rooms.into(r.path, title.of, keep) for r in there}
 
     def fits(root: places.Root) -> bool:
-        return space.has_room(room[root.id], size)
+        # What a better copy was let through by: the room to spare itself, no margin besides.
+        return size <= room[root.id] if rooms.upgrade else space.has_room(room[root.id], size)
 
     present = _present_disk(conn, unit, slots)
     for root in there:
@@ -97,7 +106,9 @@ def choose(
         for spot in sorted(group, key=lambda s: room[s.root.id], reverse=True):
             if fits(spot.root):
                 return Chosen(spot.root, False)
-    return _after_removals(conn, title, unit, slots, size, asked=asked, there=there)
+    if rooms.upgrade:
+        return None  # no title goes for what has to fit the room to spare
+    return _after_removals(conn, title, unit, slots, size, asked=asked, there=there, rooms=rooms)
 
 
 def _after_removals(
@@ -109,6 +120,7 @@ def _after_removals(
     *,
     asked: bool,
     there: list[places.Root],
+    rooms: space.Rooms,
 ) -> Chosen | None:
     """The disk titles are to go from for it; None where none may."""
     if read_eviction_config(conn).mode != "on":
@@ -118,8 +130,13 @@ def _after_removals(
     # Imported here: eviction reads through the engine, which leads back here.
     from mediaman.domain.eviction import across
 
-    disks = [places.disk(conn, i) for i in dict.fromkeys(r.disk_id for r in there) if i]
-    out = across.gives_up(conn, [d for d in disks if d is not None], size)
+    of_disk = {r.disk_id: r for r in reversed(there) if r.disk_id}
+    disks = [
+        d._replace(roots=(of_disk[i],))
+        for i in dict.fromkeys(r.disk_id for r in there)
+        if i and (d := places.disk(conn, i)) is not None
+    ]
+    out = across.gives_up(conn, disks, size, kind=title.of, rooms=rooms)
     if out is None:
         return None
     return next((Chosen(r, True) for r in there if r.disk_id == out.id), None)
@@ -135,8 +152,8 @@ def largest(
     rooms = space.Rooms(conn)
     if title is None or not title.shared:
         return rooms.for_title(unit)
-    found = rooms.for_title(unit) or 0
-    return found - _margin(conn)
+    keep = _margin(conn)
+    return max((rooms.into(r.path, title.of, keep) for r in _roots(conn, title)[1]), default=0)
 
 
 def shared_roots(conn: sqlite3.Connection, unit: Unit) -> list[places.Root] | None:
@@ -155,7 +172,9 @@ def away_folder(conn: sqlite3.Connection, unit: Unit) -> str | None:
     return next((path for path in title.shared if path in away), None)
 
 
-def waits_for_disk(conn: sqlite3.Connection, unit: Unit) -> bool:
+def waits_for_disk(
+    conn: sqlite3.Connection, unit: Unit, files_away: Collection[tuple[str, int]]
+) -> bool:
     """Whether a search for the unit, of a title with something on a disk that is away, has to
     wait for it: nothing is fetched because a file cannot be reached just now, and a library on
     one disk has nowhere else to go."""
@@ -163,8 +182,7 @@ def waits_for_disk(conn: sqlite3.Connection, unit: Unit) -> bool:
     if title is None or not title.shared:
         return True
     kind = "movie" if unit.kind == "movie" else "episode"
-    files = presence.files_away(conn)
-    gone = any((kind, slot) in files for slot in slots_of(conn, unit))
+    gone = any((kind, slot) in files_away for slot in slots_of(conn, unit))
     if gone and (unit.kind == "movie" or not _lacks_episodes(conn, unit)):
         return True
     return not _roots(conn, title)[1]
@@ -213,12 +231,11 @@ def _title(conn: sqlite3.Connection, unit: Unit) -> _Title | None:
             row["plex_path"],
             row["disk_id"],
         )
-    kind = home.kind if home else "movie" if unit.kind == "movie" else "tv"
-    if not home and row["anime"]:
-        kind = "anime"
+    of = "movie" if unit.kind == "movie" else "anime" if row["anime"] else "tv"
+    kind = home.kind if home else of
     library = row["library"] or row["of_root"] or _library_of(conn, row["home"])
     if library is None:
-        return _Title("", kind, home, ())
+        return _Title("", kind, of, home, ())
     folders = conn.execute(
         "SELECT r.path, COALESCE(r.disk_id, -r.id) AS disk FROM engine_root_folders r"
         " LEFT JOIN engine_disks d ON d.id = r.disk_id WHERE r.kind = :kind AND (r.id IS"
@@ -227,7 +244,9 @@ def _title(conn: sqlite3.Connection, unit: Unit) -> _Title | None:
         {"library": str(library), "kind": kind},
     ).fetchall()
     several = len({f["disk"] for f in folders}) > 1
-    return _Title(str(library), kind, home, tuple(f["path"] for f in folders) if several else ())
+    return _Title(
+        str(library), kind, of, home, tuple(f["path"] for f in folders) if several else ()
+    )
 
 
 def _library_of(conn: sqlite3.Connection, root_id: int | None) -> str | None:

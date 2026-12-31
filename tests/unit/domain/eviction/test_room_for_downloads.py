@@ -1643,7 +1643,7 @@ def test_no_title_goes_while_a_better_copy_nobody_asked_for_can_give_up_its_room
     # It is not sent again into the room it gave up.
     film = store.add_movie(world.conn, tmdb_id=555, title="Other", now=ISO)
     store.set_title_path(world.conn, "movie", film, world.root[world.library], "Other")
-    assert allowance._rooms(world.conn).for_title(Unit("movie", film)) < 8 * UNIT
+    assert allowance.spare_rooms(world.conn).for_title(Unit("movie", film)) < 8 * UNIT
 
 
 class _Episodes:

@@ -411,7 +411,17 @@ class Grabber:
                 spare = allowance.spare_room(conn, unit) if doubted else None
                 if spare is not None and candidate.size_bytes > spare:
                     raise HeldBack(f"{candidate.name}: no title goes for it, and it does not fit")
-                root = _place(conn, unit, slots, candidate, asked=asked, doubted=doubted)
+                root = _place(
+                    conn,
+                    unit,
+                    slots,
+                    candidate,
+                    asked=asked,
+                    doubted=doubted,
+                    # Placed by the same room it was let through by.
+                    spare_only=doubted
+                    or (limited and not (only_way and fills and not still_there)),
+                )
                 grab_id = state.begin_grab(
                     conn,
                     tracking_id=tracking_id,
@@ -849,12 +859,13 @@ def _place(
     *,
     asked: bool,
     doubted: bool,
+    spare_only: bool,
 ) -> places.Root | None:
     """The folder the download goes to, None where the title has none. For a library on several
     disks it raises where there is no room; on one, room was judged with the release."""
     if placing.shared_roots(conn, unit) is None:
         return placing.home(conn, unit)
-    rooms = space.Rooms(conn)
+    rooms = allowance.spare_rooms(conn) if spare_only else space.Rooms(conn)
     chosen = placing.choose(conn, unit, slots, candidate.size_bytes, asked=asked, rooms=rooms)
     if chosen is None or chosen.evicts:
         short = GrabRefused if doubted else LacksRoom

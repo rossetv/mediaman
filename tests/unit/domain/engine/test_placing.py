@@ -9,18 +9,26 @@ import sys
 import threading
 import types
 from dataclasses import replace
+from datetime import UTC, datetime
 
 import pytest
 
 from mediaman.domain import eviction
-from mediaman.domain.engine import placing
-from mediaman.domain.engine.api import GrabRefused
+from mediaman.domain.engine import current, placing
+from mediaman.domain.engine.api import DiskUse, GrabRefused, Landing, TitleKey
+from mediaman.domain.engine.clients.base import ClientCategory
+from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
 from mediaman.domain.engine.decide.types import Unit, Verdict
+from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import SETTING_UP, LacksRoom, WaitingFull
 from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.live import unwritten
+from mediaman.domain.engine.live.engine import LiveEngine
+from mediaman.domain.engine.live.runtime import RuntimeParts
+from mediaman.domain.engine.release.quality import UNKNOWN
+from mediaman.domain.engine.release.upgrade import Standing
 from mediaman.domain.engine.search import space, wishes
 from mediaman.platform.db import get_db
 from tests.unit.domain.engine.grab.test_grabber import ISO, World
@@ -85,7 +93,7 @@ class Disks(World):
     def free_on(self, folder: str) -> int:
         return self.free[folder.split("/")[2]]
 
-    def _gives_up(self, conn, disks, size):  # type: ignore[no-untyped-def]
+    def _gives_up(self, conn, disks, size, **_promised):  # type: ignore[no-untyped-def]
         self.asked_to_give.append(size)
         return next((d for d in disks if d.name.lower() == self.gives_up), None)
 
@@ -109,7 +117,10 @@ class Disks(World):
         store.add_movie_file(self.conn, self.movie, "film.mkv", ISO)
 
     def take(self, ctx, gb: int, *, origin: str = "press", connect=None, **options):  # type: ignore[no-untyped-def]
-        release = self.release(ctx, name=f"Example.Film.{ctx.unit.title_id}.2014.1080p.WEB-DL-GRP")
+        film = f"Example.Film.{ctx.unit.title_id}.2014.1080p.WEB-DL-GRP"
+        release = self.release(
+            ctx, name=film if ctx.unit.kind == "movie" else "Example.Show.S01.1080p.WEB-DL-GRP"
+        )
         grabber = options.pop("grabber", None) or self.grabber()
         return grabber.grab(
             Verdict(replace(release, item=replace(release.item, size=gb * GB))),
@@ -328,3 +339,173 @@ def test_room_is_made_on_the_disk_a_waiting_release_would_be_grabbed_to(disks, c
 
     assert landing.folder == "/media/archive/movie/Film"
     assert [u.folder for u in uses] == ["/media/archive/movie"]
+
+
+def client_on(disks, monkeypatch, *, category_disk=None, wishes_for=()):  # type: ignore[no-untyped-def]
+    """The real engine, its client unpacking and finishing each category on one disk: that of the
+    disk's own folder, and for a kind's category the disk *category_disk* names."""
+    category_disk = category_disk or {}
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    kinds = {"movie": "mm-movies", "tv": "mm-tv", "anime": "mm-anime"}
+    categories = [
+        ClientCategory(f"mm-{kind}-{name}", f"/media/{name}/downloads/{kind}")
+        for name in SPEEDS
+        for kind in ("movie", "tv")
+    ] + [
+        ClientCategory(name, f"/media/{category_disk.get(kind, 'flash')}/downloads/{kind}")
+        for kind, name in kinds.items()
+    ]
+    parts = RuntimeParts(
+        connect=lambda: disks.conn, runner=None, grabber=None, watcher=None,  # type: ignore[arg-type]
+        client_for=lambda: None, mapper=PathMapper([]), slots={}, categories=kinds,
+    )  # fmt: skip
+    engine = LiveEngine(parts, clock=lambda: disks.now)
+    folders = unwritten.ClientFolders(categories, "", {})
+    monkeypatch.setattr(engine, "_folders", lambda: folders)
+    monkeypatch.setattr(engine, "still_to_write", dict)
+    monkeypatch.setattr(engine, "temp_room", lambda: None)
+    monkeypatch.setattr(engine, "wishes", lambda: wishes_for)
+    monkeypatch.setattr(unwritten, "_in_sight", lambda _folder: True)
+    monkeypatch.setattr(unwritten, "_nearest", lambda folder: folder)
+    monkeypatch.setattr(
+        unwritten, "same_mount", lambda one, two: one.split("/")[2] == two.split("/")[2]
+    )
+    monkeypatch.setattr(current, "_published", [engine])
+
+
+def held_against_each_other(disks, ctx, gb: int = 10):  # type: ignore[no-untyped-def]
+    """Where a release of *gb* goes, or None, once the search's filter, ``choose`` and the grab
+    are seen to say the same."""
+    unit = ctx.unit
+    found = disks.choose(unit, gb)
+    fits = found is not None and not found[1]
+    assert space.has_room(space.free_bytes_for(disks.conn, unit), gb * GB) == fits
+    if not fits:
+        with pytest.raises(LacksRoom):
+            disks.take(ctx, gb)
+        return None
+    assert disks.went(disks.take(ctx, gb)) == found[0]
+    return found[0]
+
+
+def test_a_full_first_disk_leaves_the_others_to_download_to(disks, monkeypatch):
+    client_on(disks, monkeypatch)
+    disks.free.update(flash=0, archive=500 * GB, passport=400 * GB)
+
+    assert held_against_each_other(disks, disks.movie_ctx()) == "archive"
+
+
+@pytest.mark.parametrize("free", [61, 100, 115])
+def test_room_to_keep_free_is_asked_once_where_the_client_unpacks_on_the_disk(
+    disks, monkeypatch, free
+):
+    client_on(disks, monkeypatch)
+    disks.free = dict.fromkeys(SPEEDS, free * GB)
+
+    assert held_against_each_other(disks, disks.movie_ctx()) == "flash"
+
+
+def test_less_than_what_stays_free_and_the_release_is_no_room_to_anyone(disks, monkeypatch):
+    client_on(disks, monkeypatch)
+    disks.free = dict.fromkeys(SPEEDS, 59 * GB)
+
+    assert held_against_each_other(disks, disks.movie_ctx()) is None
+
+
+@pytest.mark.parametrize(("anime_disk", "lands"), [("flash", None), ("archive", "flash")])
+def test_an_anime_show_in_a_tv_library_goes_by_the_category_it_is_downloaded_in(
+    disks, conn, monkeypatch, anime_disk, lands
+):
+    """Its folders are those of the TV library, its downloads those of anime."""
+    client_on(disks, monkeypatch, category_disk={"anime": anime_disk, "tv": "passport"})
+    conn.execute("UPDATE engine_root_folders SET category = NULL")
+    conn.execute("UPDATE engine_series SET series_type = 'anime'")
+    store.set_title_path(conn, "series", disks.series, disks.root["passport", "tv"], "Show")
+    other = store.add_root_folder(conn, "anime", "/media/flash/anime", ISO)
+    conn.execute(
+        "INSERT INTO engine_library_settings (plex_library_id, kind, root_folder_id)"
+        " VALUES ('3', 'anime', ?)",
+        (other,),
+    )
+    conn.commit()
+    # Anime's category is on a full disk in the one case, TV's in both.
+    disks.free.update(passport=0, **({"flash": 0} if lands is None else {}))
+
+    assert held_against_each_other(disks, disks.tv(series_type="anime")) == lands
+
+
+def test_an_upgrade_is_placed_by_the_room_to_spare_that_let_it_through(disks, monkeypatch):
+    disks.file_on("flash")
+    waiting = (
+        Landing(
+            "wish-1", TitleKey("movie", 99), "Other Film", "/media/flash/movie/Other", 465 * GB
+        ),
+        (DiskUse("/media/flash/movie", 0, at_once=465 * GB),),
+    )
+    client_on(disks, monkeypatch, wishes_for=(waiting,))
+    ctx = replace(disks.movie_ctx(), standings={disks.movie: Standing(UNKNOWN)})
+
+    ref = disks.take(ctx, 10, origin="rss", replace_existing=True)
+
+    assert disks.went(ref) == "archive"
+
+
+def test_an_upgrade_that_fits_no_disk_to_spare_is_held_back(disks, monkeypatch):
+    disks.file_on("flash")
+    client_on(disks, monkeypatch)
+    disks.free = dict.fromkeys(SPEEDS, 55 * GB)
+
+    assert allowance.short_of_room(disks.conn, disks.film(), 10 * GB) == allowance.NO_SPARE_ROOM
+
+
+def test_two_films_that_wait_are_not_promised_the_same_room(disks, conn, monkeypatch):
+    disks.free = dict.fromkeys(SPEEDS, 55 * GB)
+    other = store.add_movie(conn, tmdb_id=13, title="Other Film", now=ISO, plex_library_id="1")
+    conn.commit()
+    promised: list[int | None] = []
+
+    def gives_up(conn, found, size, *, kind=None, rooms=None):  # type: ignore[no-untyped-def]
+        promised.append(rooms.left_on("/media/archive/movie"))
+        return next(d for d in found if d.name == "Archive")
+
+    monkeypatch.setattr(sys.modules["mediaman.domain.eviction.across"], "gives_up", gives_up)
+    waits = [
+        wishes.Wish(
+            Unit("movie", title),
+            10 * GB,
+            "press",
+            None,
+            f"wish-{title}",
+            None,
+            "Film",  # type: ignore[arg-type]
+            "/media/flash/movie",
+            "movie",
+            "/media/flash/movie/Film",
+        )
+        for title in (disks.movie, other)
+    ]
+    for title in (disks.movie, other):
+        store.set_title_path(conn, "movie", title, disks.root["flash", "movie"], f"Film {title}")
+    monkeypatch.setattr(wishes, "waiting", lambda *_args: waits)
+
+    wishes.claims(conn, datetime(2026, 1, 1, tzinfo=UTC))
+
+    assert promised == [55 * GB, 45 * GB]
+
+
+def test_the_files_of_a_disk_that_is_away_are_read_once_for_all_the_searches_that_wait(
+    disks, conn, monkeypatch
+):
+    other = store.add_movie(conn, tmdb_id=13, title="Other Film", now=ISO, plex_library_id="1")
+    for title in (disks.movie, other):
+        store.set_title_path(conn, "movie", title, disks.root["passport", "movie"], f"F{title}")
+        search_state.enqueue(conn, Unit("movie", title), "backlog", ISO)
+    conn.commit()
+    disks.away = {"passport"}
+    reads = []
+    files_away = presence.files_away
+    monkeypatch.setattr(presence, "files_away", lambda c: reads.append(1) or files_away(c))
+
+    search_state.held_for_library(conn)
+
+    assert len(reads) == 1

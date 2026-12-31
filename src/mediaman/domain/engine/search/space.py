@@ -59,6 +59,8 @@ class Rooms:
         upgrade: bool = False,
     ) -> None:
         self._conn, self._kept, self._upgrade = conn, kept, upgrade
+        #: Whether what must stay free is already held back by *kept*.
+        self.upgrade = upgrade
         self._disks = unwritten.library_disks(conn)
         # Free space first: what is written after it is read is then not counted twice.
         self._free = _free_reads.read_all(dict.fromkeys(self._disks.values()), unwritten.free_on)
@@ -80,16 +82,8 @@ class Rooms:
         counts at its full size on the disk of its library."""
         by_root = reads.landing_by_disk(self._conn)
         uses = self._engine.still_to_write() if self._engine and by_root else {}
-        # A download may go to another folder than its title's own.
-        going = dict(
-            self._conn.execute(
-                "SELECT g.tracking_id, p.root FROM engine_grabs g"
-                " JOIN engine_grab_places p ON p.grab_id = g.id"
-            )
-        )
-        for own, landings in by_root.items():
+        for root, landings in by_root.items():
             for landing in landings:
-                root = going.get(landing.ref, own)
                 found = uses.get(landing.ref)
                 # One whose library's disk is away gives up no room: nothing tells what is there.
                 there = root in self._disks
@@ -138,16 +132,21 @@ class Rooms:
 
         roots = placing.shared_roots(self._conn, unit)
         if roots is not None:
-            return max((self.into(r.path, r.kind) for r in roots), default=0)
+            kind = placing.kind_of(self._conn, unit)
+            return max((self.into(r.path, kind) for r in roots), default=0)
         row = self._conn.execute(_ROOT_OF[unit.kind], (unit.title_id,)).fetchone()
         if row is None:
             return None
         return self.into(row["path"], row["kind"])
 
-    def into(self, root: str, kind: str) -> int:
-        """The size of the largest release for the library folder *root*, of *kind*, that fits."""
+    def into(self, root: str, kind: str, keep: int = 0) -> int:
+        """The size of the largest release of a title of *kind* for the library folder *root* that
+        fits. *keep* is what the disk it stays on keeps free, beyond every release's margin,
+        once the download is done."""
         ways = self.ways(root, kind)
         rooms = [self._left(way) for way in ways or ()]
+        if keep:
+            rooms += [(self.left_on(w.folder) or 0) - keep for w in ways or () if not w.passing]
         if self._temp is not None:
             rooms.append(self._temp)
         return min(rooms) if ways else 0
@@ -157,6 +156,29 @@ class Rooms:
         where that has less; None where its disk does not answer."""
         spare = self._spare(self._disk(root))
         return spare if spare is None or self._temp is None else min(spare, self._temp)
+
+    def left_on(self, folder: str) -> int | None:
+        """What is left on the disk of *folder* for something written straight to it, which never
+        passes through the client's own disk; None where it does not answer."""
+        return self._spare(self._disk(folder))
+
+    def lacks(self, root: str, kind: str, size: int, keep: int) -> int | None:
+        """The bytes the disk of *root* has to get back before ``into``, with the same *keep*, has
+        room for a release of *size*; None where giving titles away there cannot do that."""
+        ways = self.ways(root, kind)
+        if not ways or not self.fits_apart(ways, size):
+            return None
+        short = 0
+        for way in ways:
+            if way.passing:
+                if not way.apart and not has_room(self._left(way), size):
+                    return None
+                continue
+            spare = self.left_on(way.folder)
+            if spare is None:
+                return None
+            short = max(short, max(needed(way, size), size + MIN_FREE_AFTER_BYTES + keep) - spare)
+        return short
 
     def ways(self, root: str, kind: str) -> tuple[Way, ...] | None:
         """The disks a download for *root* goes through, None where it is not to be taken: they

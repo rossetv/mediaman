@@ -98,7 +98,8 @@ def room_after_removals(
         row = conn.execute(_ROOT_OF[unit.kind], (unit.title_id,)).fetchone()
         folders = [] if row is None else [(row["path"], row["kind"])]
     else:
-        folders = [(root.path, root.kind) for root in shared]
+        kind = placing.kind_of(conn, unit)
+        folders = [(root.path, kind) for root in shared]
     rooms = Rooms(conn)
     found = [_after_removals(conn, unit, key, cfg, rooms, *folder) for folder in folders]
     return lambda slots: max((most(slots) for most in found), default=-1)
@@ -178,7 +179,7 @@ def _after_removals(
 def spare_room(conn: sqlite3.Connection, unit: Unit) -> int | None:
     """The size of the largest release of the title that no other title would go for; None without
     a library folder."""
-    return _rooms(conn).for_title(unit)
+    return spare_rooms(conn).for_title(unit)
 
 
 def room_for(
@@ -238,7 +239,7 @@ def sweep_passes_over(conn: sqlite3.Connection, now: datetime) -> Callable[[Unit
     """Tells whether the sweep is to leave a unit be, since no upgrade would be sent for it now:
     a disk it would go through is away or has no space to spare, or too many of its copies have
     failed lately."""
-    rooms = _rooms(conn)
+    rooms = spare_rooms(conn)
 
     def passes_over(unit: Unit) -> bool:
         if unit.season in _failing_seasons(conn, unit, now):
@@ -293,7 +294,7 @@ def _failing_seasons(conn: sqlite3.Connection, unit: Unit, now: datetime) -> set
     return {row[0] for row in rows}
 
 
-def _rooms(conn: sqlite3.Connection) -> Rooms:
+def spare_rooms(conn: sqlite3.Connection) -> Rooms:
     """What an upgrade may still take on each disk its download goes through, beyond what must
     stay free there: what eviction keeps, so that an upgrade never has a title evicted for it."""
     # Imported here: what this reads through leads back to the search queue, which imports this.
@@ -336,7 +337,7 @@ def make_way(conn: sqlite3.Connection, now: datetime) -> None:
     from mediaman.domain.engine.live.reads import unasked_upgrades
 
     upgrades = unasked_upgrades(conn)
-    rooms = _rooms(conn) if upgrades else None
+    rooms = spare_rooms(conn) if upgrades else None
     for _, ref in upgrades:
         if rooms and ref in rooms.idle and rooms.withdraw(ref):
             take_back(conn, ref, now)
@@ -346,7 +347,7 @@ def note_waiting(conn: sqlite3.Connection) -> None:
     """Keep which libraries' upgrades wait for room, for ``upgrades_waiting``. It reads the
     disks, so it is noted as searches are queued and not each time it is asked."""
     roots = conn.execute("SELECT path, kind FROM engine_root_folders ORDER BY id").fetchall()
-    rooms = _rooms(conn) if roots else None
+    rooms = spare_rooms(conn) if roots else None
     away = presence.away(conn)  # told of as that, and not as full
     full = [
         row["path"]

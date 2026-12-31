@@ -41,7 +41,7 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Protocol, cast
 
-from mediaman.domain.engine import failures, state
+from mediaman.domain.engine import failures, placing, state
 from mediaman.domain.engine.api import EngineError, Kind, UnknownTitle
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.candidate import build_candidate
@@ -698,6 +698,9 @@ class RssLoop:
                 logger.warning("RSS: %s failed to grab: %s", offered.name, type(exc).__name__)
                 continue
             grabs += 1
-            if free is not None:
+            if placing.shared_roots(conn, ctx.unit) is not None:
+                # The next may go to another disk: its grab is counted where it went.
+                free = free_bytes_for(conn, ctx.unit)
+            elif free is not None:
                 free -= offered.size_bytes
         return grabs

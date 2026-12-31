@@ -299,17 +299,23 @@ def held_for_library(conn: sqlite3.Connection) -> list[int]:
         " WHERE started_at IS NULL AND finished_at IS NULL AND reason != 'cutoff'"
     ).fetchall()
     away = presence.titles_away(conn) if waiting else set()
-    return [job["id"] for job in waiting if _waits_for_disk(conn, away, _unit(job))]
+    files = presence.files_away(conn) if away else set()
+    return [job["id"] for job in waiting if _waits_for_disk(conn, away, files, _unit(job))]
 
 
-def _waits_for_disk(conn: sqlite3.Connection, away: set[tuple[str, int]], unit: Unit) -> bool:
+def _waits_for_disk(
+    conn: sqlite3.Connection,
+    away: set[tuple[str, int]],
+    files: set[tuple[str, int]],
+    unit: Unit,
+) -> bool:
     """Whether the unit, of a title among those *away*, has to wait for its disk."""
     if (unit.kind, unit.title_id) not in away:
         return False
     # Imported here: what it reads the room through leads back to this.
     from mediaman.domain.engine import placing
 
-    return placing.waits_for_disk(conn, unit)
+    return placing.waits_for_disk(conn, unit, files)
 
 
 def full_titles(conn: sqlite3.Connection) -> set[tuple[str, int]]:
@@ -629,7 +635,8 @@ def queue_owed(
     disk is away, or a title enough of which is on its way, stays owed until it is not."""
     # Before the transaction: it reads disks.
     away, full = presence.titles_away(conn), full_titles(conn)
-    waits = {unit for _, unit, _ in _owed(conn) if _waits_for_disk(conn, away, unit)}
+    files = presence.files_away(conn) if away else set()
+    waits = {unit for _, unit, _ in _owed(conn) if _waits_for_disk(conn, away, files, unit)}
     with own_transaction(conn):
         before = _owed(conn)
         owed = [o for o in before if o[1] in missing]

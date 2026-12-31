@@ -28,7 +28,8 @@ from mediaman.domain.engine.indexers.newznab import (
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import store, wanted
-from mediaman.domain.engine.search import rss
+from mediaman.domain.engine.live import unwritten
+from mediaman.domain.engine.search import rss, space
 from mediaman.domain.engine.search.rss import PAGE_SIZE, RssLoop, clamp_interval
 from mediaman.domain.engine.search.runner import take_query
 from tests.helpers.grabbers import grabber_for
@@ -1014,3 +1015,32 @@ def test_a_post_that_cannot_be_judged_does_not_cost_the_poll_the_others(world):
     assert loop.poll() == 1
 
     assert world.client.adds == [(E01, "mm-tv", 50)]
+
+
+def test_a_second_pick_of_a_round_goes_to_another_disk_with_room(
+    world, conn, monkeypatch, tmp_path
+):
+    for name in ("flash", "archive"):
+        folder = tmp_path / name / "tv"
+        folder.mkdir(parents=True)
+        (folder / "keep").write_bytes(b"x")
+        disk = conn.execute(
+            "INSERT INTO engine_disks (name, path, shared, added_at) VALUES (?, ?, 1, ?)",
+            (name, str(folder.parent), ISO),
+        ).lastrowid
+        root = store.add_root_folder(conn, "tv", str(folder), ISO)
+        conn.execute(
+            "UPDATE engine_root_folders SET disk_id = ?, plex_library_id = '2' WHERE id = ?",
+            (disk, root),
+        )
+    conn.execute("UPDATE engine_series SET plex_library_id = '2'")
+    store.set_title_path(conn, "series", world.series, root, "Example Show")
+    conn.commit()
+    # Room for one of the two episodes on each disk, and not for both on either.
+    monkeypatch.setattr(unwritten, "free_on", lambda _folder: 3 * 1024**3)
+    monkeypatch.setattr(unwritten, "same_source", lambda one, two: one == two)
+    monkeypatch.setattr(unwritten, "_usage", lambda path: (len(path) * 10**12, 3 * 1024**3))
+    space._free_reads.reset()
+    loop = world.loop(world.indexers(_Indexer(_item(E01, 0), _item(E02, 0))))
+
+    assert loop.poll() == 2

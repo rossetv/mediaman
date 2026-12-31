@@ -136,7 +136,7 @@ class Wish:
     ref: str
     key: TitleKey
     title: str
-    #: The library folder it goes to, the kind of that library, and the title's own folder.
+    #: The library folder it goes to, the title's kind, and the title's own folder.
     root: str
     library: str
     folder: str
@@ -932,7 +932,7 @@ def _placed(conn: sqlite3.Connection, wish: Wish, rooms: Rooms) -> Wish | None:
     if chosen is None:
         return None
     folder = posixpath.join(chosen.root.path, posixpath.relpath(wish.folder, wish.root))
-    return replace(wish, root=chosen.root.path, library=chosen.root.kind, folder=folder)
+    return replace(wish, root=chosen.root.path, folder=folder)
 
 
 def beside_old_files(

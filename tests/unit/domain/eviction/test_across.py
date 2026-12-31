@@ -35,6 +35,9 @@ class _HoldsEveryTitle:
     def temp_room(self):
         return None
 
+    def way_in(self, root, kind):
+        return None
+
 
 @pytest.fixture(autouse=True)
 def _engine(monkeypatch):

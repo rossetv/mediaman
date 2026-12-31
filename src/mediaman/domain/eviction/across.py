@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineUnavailable
+from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.disks import library_disks
 from mediaman.domain.eviction.line import left_today, reclaimable_by_disk
@@ -18,13 +19,24 @@ from mediaman.shared.time import now_utc
 
 if TYPE_CHECKING:
     from mediaman.domain.engine.library import places
+    from mediaman.domain.engine.search.space import Rooms
+
+
+_GB = 1024**3
 
 
 def gives_up(
-    conn: sqlite3.Connection, disks: Sequence[places.Disk], size: int
+    conn: sqlite3.Connection,
+    disks: Sequence[places.Disk],
+    size: int,
+    *,
+    kind: str | None = None,
+    rooms: Rooms | None = None,
 ) -> places.Disk | None:
     """The one of *disks* to make room for *size* bytes on: the one whose titles that have to go
     have been untouched longest. None where no disk's line, within its daily limit, covers it.
+    The download is of a title of *kind*, into the first folder of each disk; *rooms* holds what
+    is already promised of them.
 
     An estimate, which the evictor asks again before anything goes: Plex is not asked what
     plays on it.
@@ -44,16 +56,18 @@ def gives_up(
     except EngineUnavailable:
         queue = None
     now = now_utc()
-    rooms = Rooms(conn)
+    rooms = rooms or Rooms(conn)
+    keep = max(cfg.keep_free_gb * _GB - MIN_FREE_AFTER_BYTES, 0)
     found: list[tuple[datetime, int, places.Disk]] = []
     for figures in reclaimable_by_disk(
         conn, mine, playing=playing_now(conn, lambda: ()), queue=queue, cfg=cfg, now=now
     ):
         disk = by_id[figures.disk.disk_id or 0]
-        spare = rooms.free_in(disk.roots[0].path)
-        if figures.held_by or spare is None:
+        root = disk.roots[0]
+        lacks = rooms.lacks(root.path, kind or root.kind, size, keep)
+        if figures.held_by or lacks is None:
             continue
-        short = size + figures.keep_free_bytes - spare - figures.leaving_bytes
+        short = lacks - figures.leaving_bytes
         if short <= 0:
             return disk
         total = 0
