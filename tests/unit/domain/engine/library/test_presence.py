@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import json
 import os
 import threading
 
@@ -10,7 +11,7 @@ import pytest
 
 from mediaman.domain.engine import config_store
 from mediaman.domain.engine.importing.run import mark_root
-from mediaman.domain.engine.library import places, presence, store
+from mediaman.domain.engine.library import places, plex_paths, presence, store
 from mediaman.platform.storage import disk_reads
 from tests.helpers.factories import insert_media_item, insert_settings
 
@@ -655,3 +656,25 @@ def test_a_person_is_not_sent_to_say_so_about_a_folder_of_a_shared_disk(conn, di
     said = presence.why_away(conn, str(disk / "films"))
 
     assert "disk is back" in said and "Settings" not in said
+
+
+def test_a_title_plex_names_in_another_known_folder_is_still_recorded_where_it_is_mapped(
+    conn, tmp_path
+):
+    flash, media = tmp_path / "flash" / "films", tmp_path / "media" / "films"
+    for library, folder in (("1", flash), ("2", media)):
+        folder.mkdir(parents=True)
+        root = store.add_root_folder(conn, "movie", str(folder), ISO)
+        config_store.set_library_settings(conn, library, kind="movie", root_folder_id=root)
+    insert_settings(conn, setup_plex_locations=json.dumps({"1": [str(media)], "2": [str(media)]}))
+    for library in ("1", "2"):
+        insert_media_item(
+            conn,
+            id=library,
+            title=f"Film {library}",
+            plex_library_id=int(library),
+            file_path=f"{media}/Film {library}",
+        )
+
+    assert plex_paths.recorded(conn, str(flash)) == (1, 0)
+    assert plex_paths.recorded(conn, str(media)) == (2, 0)

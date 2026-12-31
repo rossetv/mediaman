@@ -12,6 +12,7 @@ import os
 import posixpath
 import sqlite3
 from collections.abc import Callable
+from functools import cache
 
 from mediaman.domain.engine import config_store
 from mediaman.domain.engine.clients.path_mapping import PathMapper
@@ -169,8 +170,10 @@ def placed(mapper: PathMapper, path: str) -> str:
 def stored_mapper(conn: sqlite3.Connection) -> Callable[[str, str], str]:
     """Maps a path stored of a library, the first, to where mediaman looks for the file; one
     mapped already is left."""
-    before, now = decided(conn), _as_they_read(conn)
+    return _mapped(decided(conn), _as_they_read(conn))
 
+
+def _mapped(before: Decisions, now: Decisions) -> Callable[[str, str], str]:
     def mapped(library: str, path: str) -> str:
         mine = [folder for _, folder in before[library].rules] if library in before else []
         if _under(os.path.normpath(path), mine):
@@ -223,18 +226,37 @@ def recorded(conn: sqlite3.Connection, *folders: str) -> tuple[int, int]:
     besides may be in them: of a library in one of them, at a path that cannot be placed. A
     folder no library is in may hold those of a library that has none."""
     asked = {os.path.normpath(f) for f in folders}
-    mapped = stored_mapper(conn)
+    before, now = decided(conn), _as_they_read(conn)
+    mapped = _mapped(before, now)
     libraries = library_folders(conn)
     known = {row[0] for row in conn.execute("SELECT path FROM engine_root_folders")}
     known = {os.path.normpath(f) for f in known.union(*libraries.values())}
     ours = {lib for lib, own in libraries.items() if own & asked}
     here: set[str] = set()
     maybe: set[str] = set()
-    for row in conn.execute(
+
+    @cache
+    def others(listed_in: object) -> tuple[str, ...]:
+        """Where the library's titles are surely not in those asked about: what each other known
+        folder starts with, but for one that a path in it may be mapped out of."""
+        library = str(listed_in)
+        mine = [folder for _, folder in before[library].rules] if library in before else []
+        moved = [t for t, m in now[library].rules if t != m] if library in now else []
+        return tuple(
+            os.path.join(f, "")
+            for f in known
+            if not any(plex_folders.overlap(f, a) for a in asked)
+            and (_under(f, mine) or not any(plex_folders.overlap(f, t) for t in moved))
+        )
+
+    for name, listed_in, named in conn.execute(
         "SELECT COALESCE(show_rating_key, show_title, id), plex_library_id, file_path"
         f" FROM media_items WHERE file_path != '' AND {NOT_EVICTED}"
     ):
-        title, library, path = str(row[0]), str(row[1]), os.path.normpath(row[2])
+        path = os.path.normpath(named)
+        if path.startswith(others(listed_in)):
+            continue
+        title, library = str(name), str(listed_in)
         there = os.path.normpath(mapped(library, path))
         if _under(path, asked) or _under(there, asked):
             here.add(title)
