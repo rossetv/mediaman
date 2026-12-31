@@ -7,9 +7,11 @@ import os
 import shutil
 import smtplib
 import ssl
+import sys
 import threading
 import xml.etree.ElementTree as ET
 from datetime import UTC
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -2028,3 +2030,25 @@ class TestAiBudget:
         client = _client(app_factory, authed_client, conn)
         assert client.put("/api/settings", json={"ai_monthly_budget": value}).status_code == 200
         assert client.get("/api/settings").json()["ai_monthly_budget"] == int(value)
+
+
+def _adding(monkeypatch):
+    """Stand in for the module that gives a ticked library its folders; the list holds the ids."""
+    added: list[str] = []
+    stand_in = SimpleNamespace(library_added=lambda _conn, library_id: added.append(library_id))
+    monkeypatch.setitem(sys.modules, "mediaman.domain.disks.adding", stand_in)
+    return added
+
+
+def test_a_library_ticked_in_settings_is_given_its_folders(
+    app_factory, authed_client, conn, monkeypatch
+):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    added = _adding(monkeypatch)
+    insert_settings(conn, plex_libraries='["1"]')
+    client = _client(app_factory, authed_client, conn)
+
+    resp = client.put("/api/settings", json={"plex_libraries": ["1", "2"]})
+
+    assert resp.status_code == 200, resp.text
+    assert added == ["2"]

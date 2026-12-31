@@ -362,3 +362,19 @@ def test_with_nothing_downloaded_a_folder_whose_titles_lie_in_ours_is_as_it_is_n
     named = str(tmp_path / root).rstrip("/")
 
     assert reroot.find_folders(conn, _nothing_downloaded(named, *folders), []) == ([], [])
+
+
+def test_a_disk_found_under_a_folder_s_old_name_is_dropped(conn, media):
+    tv = store.add_root_folder(conn, "tv", "/srv/arr/tv", NOW)
+    conn.execute(
+        "INSERT INTO engine_disks (id, name, path, added_at) VALUES (1, 'arr', '/srv/arr', ?)",
+        (NOW,),
+    )
+    conn.execute("UPDATE engine_root_folders SET disk_id = 1 WHERE id = ?", (tv,))
+    conn.commit()
+
+    apply_root_map(conn, _map(f"/srv/arr={media}"), {})
+    conn.commit()
+
+    assert conn.execute("SELECT COUNT(*) FROM engine_disks").fetchone()[0] == 0
+    assert conn.execute("SELECT disk_id FROM engine_root_folders").fetchone()[0] is None

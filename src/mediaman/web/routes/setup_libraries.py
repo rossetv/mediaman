@@ -166,6 +166,7 @@ def save_libraries(
     job's id for the page to poll, or null where none was started. ``said`` is what there is to
     know of the folders chosen, in sentences.
     """
+    from mediaman.domain.engine import quality_files
     from mediaman.domain.setup import adopt_run
 
     conn = get_db()
@@ -200,6 +201,7 @@ def save_libraries(
     with setup_import.held_off() as free:
         if not free:
             return _busy()
+        ticked = set(adopt_run.chosen_libraries(conn))
         try:
             adopt_run.save_libraries(
                 conn, choices, actor=admin, ip=ip, another_server=server_id if other else ""
@@ -212,6 +214,7 @@ def save_libraries(
     adopt_run.remember_locations(conn, sections)
     folders = setup_import.library_folders(conn).values()
     setup_import.mark_roots(conn, folders)
+    quality_files.libraries_added(conn, set(adopt_run.chosen_libraries(conn)) - ticked)
     scan = None
     if first and adopt_run.needs_scan(conn):
         scan, _ = setup_import.start_scan(request.app, admin, session_token)

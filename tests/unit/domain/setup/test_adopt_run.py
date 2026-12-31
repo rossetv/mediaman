@@ -8,7 +8,7 @@ import os
 import pytest
 
 from mediaman.domain.engine import config_store
-from mediaman.domain.engine.library import store, wanted
+from mediaman.domain.engine.library import places, store, wanted
 from mediaman.domain.engine.metadata.types import EpisodeInfo, MovieInfo, SeasonInfo, SeriesInfo
 from mediaman.domain.setup import adopt_run
 
@@ -728,3 +728,27 @@ def test_a_stop_asked_before_the_next_library_ends_the_run_and_that_library_is_n
         adopt_run.run(conn, plex, None, progress)
 
     assert plex.listed == ["1"]
+
+
+@pytest.mark.parametrize("way", ["prepare", "save_libraries"])
+def test_the_folders_of_a_choice_are_put_on_a_disk_once_it_is_written(
+    conn, folders, monkeypatch, way
+):
+    ensure = places.ensure_disks
+    inside: list[bool] = []
+
+    def noting(connection):
+        inside.append(connection.in_transaction)
+        ensure(connection)
+
+    monkeypatch.setattr(places, "ensure_disks", noting)
+    movies, _ = folders
+    choices = [{"plex_library": "1", "kind": "movie", "folder": movies}]
+
+    if way == "prepare":
+        adopt_run.prepare(conn, choices)
+    else:
+        adopt_run.save_libraries(conn, choices, actor="amy", ip="127.0.0.1")
+
+    assert inside == [False]
+    assert [r.path for d in places.disks(conn) for r in d.roots] == [movies]

@@ -321,3 +321,11 @@ def test_adding_an_empty_root_folder_marks_it(api, tmp_path):
 
     assert resp.status_code == 201
     assert (folder / ".mediaman-root").is_file()
+
+
+def test_a_root_folder_added_is_put_on_a_disk(api, conn, tmp_path):
+    resp = api.post("/api/engine/roots", json={"kind": "tv", "path": str(tmp_path)})
+
+    assert resp.status_code == 201, resp.text
+    [row] = conn.execute("SELECT disk_id FROM engine_root_folders").fetchall()
+    assert row["disk_id"] is not None

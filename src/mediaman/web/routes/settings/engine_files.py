@@ -11,7 +11,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.engine.gate import engine_mode
@@ -39,6 +39,8 @@ class _Profile(BaseModel):
     New rules ``for_library`` start as a copy of that library's present ones.
     """
 
+    model_config = ConfigDict(extra="forbid")
+
     key: _Key
     for_library: _LibraryId | None = None
     name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] | None = None
@@ -60,6 +62,8 @@ class _Profile(BaseModel):
 class _Library(BaseModel):
     """A library's rules and folder; what is not sent stays as it is."""
 
+    model_config = ConfigDict(extra="forbid")
+
     plex_library_id: _LibraryId
     kind: Literal["movie", "tv", "anime"] | None = None
     profile: _Key | None = None
@@ -70,6 +74,8 @@ class _Library(BaseModel):
 
 
 class _Save(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     profiles: Annotated[list[_Profile], Field(max_length=200)] = []
     libraries: Annotated[list[_Library], Field(max_length=100)] = []
 
@@ -184,6 +190,7 @@ def save_quality_files(
         if lib.get("new_folder") is not None or lib.get("root_folder_id") is not None
     }
     now = setup_import.library_folders(conn)
+    quality_files.libraries_added(conn, now.keys() - before.keys())
     chosen = {lib: path for lib, path in now.items() if lib in named}
     if not chosen:
         return _page(request)

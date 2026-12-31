@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -730,3 +732,57 @@ def test_only_rules_made_for_titles_that_nothing_uses_can_be_deleted(api, conn):
     cs.set_library_settings(conn, "1", kind="movie", profile_id=default, root_folder_id=None)
     assert api.delete(f"{URL}/rules/{made}").status_code == 200
     assert made not in _rules(conn) and default in _rules(conn)
+
+
+def _adding(monkeypatch):
+    """Stand in for the module that gives a ticked library its folders; the list holds the ids."""
+    added: list[str] = []
+    stand_in = SimpleNamespace(library_added=lambda _conn, library_id: added.append(library_id))
+    monkeypatch.setitem(sys.modules, "mediaman.domain.disks.adding", stand_in)
+    return added
+
+
+@pytest.mark.parametrize("sent", ["new_folder", "root_folder_id", "nothing"])
+def test_a_set_up_library_s_folder_is_not_changed_by_a_save(api, conn, tmp_path, sent):
+    _empty_library(api, tmp_path)
+    (tmp_path / "other").mkdir()
+    other = {
+        "new_folder": str(tmp_path / "other"),
+        "root_folder_id": store.add_root_folder(conn, "movie", str(tmp_path / "set"), NOW),
+        "nothing": None,
+    }[sent]
+    conn.commit()
+    before = _stored(conn)
+    field = "root_folder_id" if sent == "nothing" else sent
+
+    resp = api.post(
+        URL,
+        json={
+            "libraries": [{"plex_library_id": "1", "monitor_new": "all", field: other}],
+        },
+    )
+
+    assert (resp.status_code, resp.json()["error"]) == (422, "folder_fixed")
+    assert resp.json()["at"] == {"library": "1"}
+    assert _stored(conn) == before
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"libraries": [{"plex_library_id": "1", "folder": "/x"}]},
+        {"profiles": [{"key": "1", "folder": "/x"}]},
+        {"folder": "/x"},
+    ],
+)
+def test_a_save_holding_a_field_it_does_not_know_is_refused(api, body):
+    assert api.post(URL, json=body).status_code == 422
+
+
+def test_a_library_set_up_by_a_save_is_given_its_folders(api, tmp_path, monkeypatch):
+    added = _adding(monkeypatch)
+    _empty_library(api, tmp_path)
+
+    api.post(URL, json={"libraries": [{"plex_library_id": "1", "monitor_new": "all"}]})
+
+    assert added == ["1"]

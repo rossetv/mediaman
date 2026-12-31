@@ -207,9 +207,28 @@ def apply_root_map(
             "UPDATE engine_root_folders SET path = ? WHERE id = ?",
             [(new, root_id) for root_id, _, new in moved],
         )
+        _drop_left_disks(conn)
     for obj, name, value, app in found:
         obj[name] = map_path(value, pairs, app)
     return [(path, new) for _, path, new in moved]
+
+
+def _drop_left_disks(conn: sqlite3.Connection) -> None:
+    """Forget each unshared disk that no root folder of its own is on any more, by their
+    paths, so that the disks are looked for afresh."""
+    left = [
+        row["id"]
+        for row in conn.execute("SELECT id, path FROM engine_disks WHERE shared = 0")
+        if not any(
+            f"{root['path']}/".startswith(row["path"].rstrip("/") + "/")
+            for root in conn.execute(
+                "SELECT path FROM engine_root_folders WHERE disk_id = ?", (row["id"],)
+            )
+        )
+    ]
+    for disk_id in left:
+        conn.execute("UPDATE engine_root_folders SET disk_id = NULL WHERE disk_id = ?", (disk_id,))
+        conn.execute("DELETE FROM engine_disks WHERE id = ?", (disk_id,))
 
 
 def _named_by_us(

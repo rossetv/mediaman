@@ -60,7 +60,7 @@ def list_roots() -> JSONResponse:
 
 @router.post("/roots")
 def add_root(body: _RootNew, admin: str = Depends(get_current_admin)) -> JSONResponse:
-    from mediaman.domain.engine.library import store
+    from mediaman.domain.engine.library import places, store
 
     refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
     if refused is not None:
@@ -78,6 +78,7 @@ def add_root(body: _RootNew, admin: str = Depends(get_current_admin)) -> JSONRes
 
     root = next(r for r in store.list_root_folders(conn) if r["id"] == root_id)
     setup_import.mark_roots(conn, [root["path"]])
+    places.ensure_disks(conn)
     return respond_ok({"root": _root_out(root)}, status=201)
 
 
