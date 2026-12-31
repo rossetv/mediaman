@@ -532,7 +532,7 @@
       action: { label: 'Set up', changes: true, onPress: function () { F.save(true); } }
     } : state === 'lost' ? {
       title: 'Not set up yet',
-      text: (theirs.length ? 'Plex keeps it in ' + F.join(theirs) + ', and mediaman finds no such folder' : 'mediaman finds no folder for it') +
+      text: (theirs.length ? 'Plex keeps it in ' + F.join(theirs) + ', and mediaman finds no folder it can use for it' : 'mediaman finds no folder for it') +
         ', so nothing is downloaded. Say where mediaman sees it.'
     } : null;
     v.setup.replaceChildren.apply(v.setup, note ? [MM.parts.note(note), whereRow(id)] : []);

@@ -312,6 +312,8 @@ def test_a_ticked_library_the_server_found_no_folder_for_says_what_to_check() ->
 
     (note,) = got["after"]["notes"]
     assert "Plex keeps it in /media/films" in note and got["asked"] and got["saved"] == []
+    # The folder may well be there, and refused.
+    assert "mediaman finds no folder it can use for it" in note
 
 
 def test_a_library_whose_folder_is_not_found_is_set_up_once_it_is_said_where_it_is() -> None:
