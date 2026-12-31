@@ -74,6 +74,7 @@
     turn: 'It’s looked for by itself when its turn comes.',
     news_server: 'NZBGet gets nothing from its news server. This goes on by itself once the server answers.'
   };
+  var AWAY_VIEWERS = 'Part of the library isn’t connected right now. This goes on by itself once it is.';
   // Where a viewer is told other words than an admin.
   var VIEWERS = {
     none_taken: 'No good copy is out there yet.',
@@ -84,7 +85,7 @@
     client_busy: LATER,
     disk_setup: LATER,
     not_fetched: LATER,
-    library_away: 'An admin has to look at the library first. This one then goes on by itself.',
+    library_away: AWAY_VIEWERS,
     news_server: 'An admin has to look at the downloads first. This one then goes on by itself.'
   };
 
@@ -512,7 +513,7 @@
       case 'hold':
         // A viewer is told of no disk.
         if (!admin) {
-          return row.held_by === 'disk' ? 'Part of the library isn’t connected right now. This goes on by itself once it is.'
+          return row.held_by === 'disk' ? AWAY_VIEWERS
             : 'An admin has to look at the library first. This then goes on by itself.';
         }
         if (row.asks) return waitsFor(row);
