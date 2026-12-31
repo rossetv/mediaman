@@ -18,6 +18,11 @@ EMPTIED = ("PUT", f"{SERVER}/library/sections/1/emptyTrash")
 FILM = "Night Ferry (2019)"
 
 
+@pytest.fixture(autouse=True)
+def _nothing_asked(monkeypatch):
+    monkeypatch.setattr(trash, "_asked", {})
+
+
 @pytest.fixture
 def plex(monkeypatch) -> FakeMediaPlex:
     return FakeMediaPlex().install(monkeypatch)
@@ -140,24 +145,59 @@ def test_nothing_is_emptied_while_plex_scans_the_library(conn, client, plex, fil
     assert _emptied(plex) == 0
 
 
-def test_a_moved_title_is_waited_for_until_plex_shows_its_new_file(conn, client, plex, films):
+def _send_scans(conn, client) -> list[str]:
+    """What the scanner does with each planned scan, two minutes ago."""
+    planned = conn.execute(
+        "SELECT id, folder FROM engine_plex_scans WHERE state = 'planned'"
+    ).fetchall()
+    for row in planned:
+        state.claim_scan(conn, row["id"])
+        client.scan("1", row["folder"])
+        ago = (datetime.now(UTC) - timedelta(minutes=2)).isoformat()
+        state.set_scan_state(conn, row["id"], "sent", ago)
+    return [row["folder"] for row in planned]
+
+
+def _moved_but_not_listed(conn, plex, films) -> str:
+    """A film Plex has on the first disk, expected to show a copy on the second."""
     media, archive = films
     _film(media)
     plex.scan("1")
     key = next(iter(plex.items))
-    new = _film(archive)
-    trash.expect(conn, "1", key, str(new))
+    trash.expect(conn, "1", key, str(_film(archive)))
+    return key
+
+
+def test_a_title_is_waited_for_until_plex_shows_its_new_file(conn, client, plex, films, caplog):
+    key = _moved_but_not_listed(conn, plex, films)
+    plex.answers["GET", f"{SERVER}/library/sections/1/refresh"] = (200, "")
 
     trash.look(conn, client)
-    assert _emptied(plex) == 0
-
-    plex.scan("1")
+    assert _send_scans(conn, client) == [str(films[1] / FILM)]
     trash.look(conn, client)
+
+    assert _emptied(plex) == 0 and _send_scans(conn, client) == []
+    del plex.answers["GET", f"{SERVER}/library/sections/1/refresh"]
+    trash._asked["1", key] -= timedelta(days=1)
+    trash.look(conn, client)
+    assert _send_scans(conn, client) == [str(films[1] / FILM)]
+    trash.look(conn, client)
+    assert _emptied(plex) == 1
+    assert len([r for r in caplog.records if "does not show" in r.message]) == 1
+
+
+def test_a_title_plex_no_longer_has_is_not_waited_for(conn, client, plex, films):
+    key = _moved_but_not_listed(conn, plex, films)
+    del plex.items[key]
+
+    trash.look(conn, client)
+
     assert _emptied(plex) == 1
 
 
 def test_a_new_file_that_is_gone_again_is_not_waited_for(conn, client, plex, films):
-    trash.expect(conn, "1", "999", str(films[1] / "no longer there.mkv"))
+    key = _moved_but_not_listed(conn, plex, films)
+    trash.expect(conn, "1", key, str(films[1] / "no longer there.mkv"))
 
     trash.look(conn, client)
 

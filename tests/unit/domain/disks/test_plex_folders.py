@@ -17,6 +17,11 @@ from tests.helpers.fake_plex import SERVER, TOKEN, FakeMediaPlex
 NOW = "2026-03-01T12:00:00+00:00"
 
 
+@pytest.fixture(autouse=True)
+def _nothing_said(monkeypatch):
+    monkeypatch.setattr(plex_folders, "_said", set())
+
+
 @pytest.fixture
 def plex(monkeypatch) -> FakeMediaPlex:
     return FakeMediaPlex().install(monkeypatch)
@@ -101,13 +106,14 @@ def test_a_gone_folder_that_plex_names_its_own_way_is_left_out(conn, client, ple
     assert kept.fetchone()[0] == "/data/archive"
 
 
-def test_a_library_is_never_left_without_a_folder(conn, client, plex, tmp_path):
+def test_a_library_is_never_left_without_a_folder(conn, client, plex, tmp_path, caplog):
     archive = _disk(conn, tmp_path, "Archive", state="gone")
     plex.add_section("1", "movie", [archive])
 
     plex_folders.settle(conn, client)
 
     assert plex.sections["1"].folders == [archive]
+    assert "not changed" not in caplog.text
 
 
 def test_a_plex_that_refuses_is_asked_again_and_said_once(conn, client, plex, tmp_path, caplog):

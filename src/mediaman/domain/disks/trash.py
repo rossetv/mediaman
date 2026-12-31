@@ -11,15 +11,16 @@ import json
 import logging
 import os
 import sqlite3
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 from plexapi.exceptions import NotFound
 
+from mediaman.domain.engine import state
 from mediaman.domain.engine.importing.plex_scan import PLEX_ERRORS, read_sections, section_for
 from mediaman.domain.engine.library import places, plex_paths, presence
 from mediaman.platform.db import write_transaction
-from mediaman.shared.time import now_utc, parse_iso_utc
+from mediaman.shared.time import now_iso, now_utc, parse_iso_utc
 
 if TYPE_CHECKING:
     from mediaman.domain.library.metadata.plex import PlexClient
@@ -34,8 +35,10 @@ _SCANS = "disks:trash_scans"
 # A scan sent this lately may not have been looked at yet.
 _SETTLING = timedelta(minutes=1)
 
-# Items already in the log as not showing their new file.
-_said: set[tuple[str, str]] = set()
+_ASK_AGAIN = timedelta(days=1)
+
+# When Plex was last asked to look for the new file of an item that does not show it.
+_asked: dict[tuple[str, str], datetime] = {}
 
 
 def mark(conn: sqlite3.Connection, section: str) -> None:
@@ -155,18 +158,24 @@ def _may_empty(conn: sqlite3.Connection) -> bool:
 def _shown(
     conn: sqlite3.Connection, plex: PlexClient, section: str, due: dict[str, dict[str, str]]
 ) -> bool:
-    """Whether each item that was to show a new file does; one whose file is gone again has
-    nothing to wait for."""
+    """Whether each item that was to show a new file does; one whose file is gone again, or that
+    Plex has no more, has nothing to wait for. Plex is asked daily to look for one not shown."""
     to_plex = plex_paths.ToPlex(lambda: conn)
+    shown = True
     for key, path in due["items"].items():
         if not os.path.lexists(path):
             continue
+        files = plex.files_of(key)
         names = {path, to_plex.map(path)}
-        if not any(f.path in names and f.there for f in plex.files_of(key)):
-            if (section, key) not in _said:
-                _said.add((section, key))
-                logger.warning(
-                    "trash of Plex library %s not emptied: it does not show %s yet", section, path
-                )
-            return False
-    return True
+        if not files or any(f.path in names and f.there for f in files):
+            continue
+        shown = False
+        asked = _asked.get((section, key))
+        if asked is None:
+            logger.warning(
+                "trash of Plex library %s not emptied: it does not show %s yet", section, path
+            )
+        if asked is None or now_utc() - asked >= _ASK_AGAIN:
+            _asked[section, key] = now_utc()
+            state.plan_scan(conn, section, to_plex.map(os.path.dirname(path)), now_iso())
+    return shown
