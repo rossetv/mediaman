@@ -84,6 +84,12 @@ def library_names(request: Request) -> dict[str, str]:
     return {str(lib["id"]): lib["title"] for lib in plex if lib.get("title")}
 
 
+def library_folders(request: Request) -> dict[str, list[str]]:
+    """The folders Plex has each library in, by id; empty while Plex cannot say."""
+    plex = _plex_libraries(request) or []
+    return {str(lib["id"]): lib.get("folders") or [] for lib in plex}
+
+
 _SETTINGS_FIELDS = (
     "kind",
     "profile_id",

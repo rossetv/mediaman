@@ -103,24 +103,29 @@
     return entry.new_folder ? { path: entry.new_folder, root: null } : null;
   }
 
-  /* The folders of the library that wait for a person: {root, empty}. An empty one can be taken
-     as it is only where it is the library's own, which the save takes, and its only one: on several
-     disks it may be what a disk that is away left. That, and a folder that is not there at all, is
-     told in Disk space. */
+  /* The folders of the library that wait for a person: {root, what}, *what* being 'closed',
+     'missing' or 'empty'. A missing or empty one is told only of a library with one folder: on
+     several disks it may be a disk that is away, which Disk space tells. */
   function faults(id) {
     var saved = F.savedLibrary(id);
     var served = F.data.libraries.filter(function (l) { return String(l.plex_library_id) === String(id); })[0] || {};
     return F.data.roots.filter(function (r) {
       return String(r.plex_library_id) === String(id) || (r.libraries || []).indexOf(String(id)) !== -1;
     }).map(function (r) {
-      if (r.unmarked) return { root: r, empty: false };
-      return r.away && r.exists === true && !served.shared && saved && saved.root_folder_id === r.id ? { root: r, empty: true } : null;
+      if (r.unmarked) return { root: r, what: 'closed' };
+      if (!r.away || r.exists === null || served.shared || !saved || saved.root_folder_id !== r.id) return null;
+      return { root: r, what: r.exists ? 'empty' : 'missing' };
     }).filter(Boolean);
   }
 
   function folderName(id) {
     var entry = F.library(id);
     return FOLDER[(entry && entry.kind) || 'tv'] + ' folder';
+  }
+
+  function titleOf(id, fault) {
+    if (fault.what === 'closed') return 'mediaman can’t write to its ' + folderName(id);
+    return 'Its ' + folderName(id) + (fault.what === 'empty' ? ' is empty' : ' can’t be found');
   }
 
   /* What is wrong with a library, or ''. */
@@ -134,7 +139,7 @@
     if (!folder(entry)) return 'Not set up, so nothing is downloaded';
     var fault = faults(id)[0];
     if (!fault) return '';
-    return fault.empty ? 'Its ' + folderName(id) + ' is empty' : 'mediaman can’t write to its ' + folderName(id);
+    return titleOf(id, fault);
   }
 
   F.libs = {
@@ -158,7 +163,11 @@
       failed = err;
     }).then(F.load).then(function () {
       if (failed) MM.parts.say(MM.api.messageOf(failed, 'mediaman didn’t answer. Try again.'), { error: true });
-      else MM.parts.say('mediaman uses ' + root.path + ' now.');
+      else {
+        // A folder that was moved has another path by now.
+        var now = F.data.roots.filter(function (r) { return r.id === root.id; })[0] || root;
+        MM.parts.say('mediaman uses ' + now.path + ' now.');
+      }
     });
   }
 
@@ -179,15 +188,23 @@
 
     function note(fault) {
       var root = fault.root;
-      if (fault.empty) {
+      var title = titleOf(id, fault);
+      if (fault.what === 'missing') {
         return MM.parts.note({
-          title: 'Its ' + folderName(id) + ' is empty',
-          text: 'If its disk isn’t connected, wait: it goes on by itself. If you emptied it yourself, use it as it is.',
+          title: title,
+          text: root.path + '. If its disk isn’t connected, wait: nothing is lost, and it goes on by itself. If you moved or renamed the folder, choose the new one in Plex, then look again.',
+          action: { label: 'Look again', changes: true, onPress: function () { tryAgain(root); } }
+        });
+      }
+      if (fault.what === 'empty') {
+        return MM.parts.note({
+          title: title,
+          text: 'If its disk isn’t connected, wait: it goes on by itself. If you moved its files, choose the new folder in Plex. If you emptied it yourself, use it as it is.',
           action: { label: 'Use it as it is', changes: true, onPress: function () { useAsItIs(id, root); } }
         });
       }
       return MM.parts.note({
-        title: 'mediaman can’t write to its ' + folderName(id),
+        title: title,
         text: 'Check the permissions of ' + root.path + ', then try again.',
         action: { label: 'Try again', changes: true, onPress: function () { tryAgain(root); } }
       });
@@ -195,7 +212,7 @@
 
     function sync() {
       var found = faults(id);
-      var signature = JSON.stringify([folderName(id), found.map(function (f) { return [f.root.id, f.root.path, f.empty]; })]);
+      var signature = JSON.stringify([folderName(id), found.map(function (f) { return [f.root.id, f.root.path, f.what]; })]);
       if (signature === told) return;
       told = signature;
       box.replaceChildren.apply(box, found.map(note));

@@ -552,6 +552,24 @@ def test_a_press_left_over_on_an_old_page_takes_no_bare_mount_point_for_the_libr
     _film_is_kept(conn, movie)
 
 
+def test_a_press_finds_a_library_folder_that_was_renamed_where_plex_has_it_now(
+    api, conn, tmp_path, plex
+):
+    films, saved = _empty_library(api, tmp_path)
+    root = saved["roots"][0]["id"]
+    films.rename(tmp_path / "movies")
+    url = f"/api/engine/roots/{root}/connected"
+    library = {"id": "1", "type": "movie", "title": "Films", "folders": [str(films)]}
+    plex.get_libraries.return_value = [library]
+    assert api.post(url).status_code == 409
+
+    library["folders"] = [str(tmp_path / "movies")]
+    assert api.post(url).status_code == 200
+
+    [now] = api.get(URL).json()["roots"]
+    assert (now["id"], now["path"], now["away"]) == (root, str(tmp_path / "movies"), False)
+
+
 @pytest.mark.parametrize("mode", [0o555, 0], ids=["read only", "closed"])
 def test_a_library_that_takes_no_writing_is_told_as_that_by_the_page_and_a_press(
     api, conn, tmp_path, mode

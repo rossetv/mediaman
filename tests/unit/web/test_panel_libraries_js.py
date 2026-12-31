@@ -209,8 +209,6 @@ def test_an_emptied_folder_is_used_as_it_is_by_naming_it_once_more() -> None:
 @pytest.mark.parametrize(
     "roots",
     [
-        # Not there at all: its disk's trouble, told in Disk space.
-        [{"away": True, "exists": False}],
         # Another disk's folder is one the save can't name.
         [
             {},
@@ -227,6 +225,20 @@ def test_an_emptied_folder_is_used_as_it_is_by_naming_it_once_more() -> None:
 )
 def test_nothing_else_about_a_folder_is_noted_on_a_librarys_page(roots) -> None:
     assert _page("folderNotes", roots=roots)["said"] == []
+
+
+def test_a_librarys_only_folder_that_is_missing_is_named_and_looked_for_again() -> None:
+    got = _page(
+        "folderNotes",
+        roots=[{"away": True, "exists": False}],
+        press="Look again",
+        moved="/media/movies",
+    )
+
+    (note,) = got["said"]
+    assert note.startswith("Its films folder can’t be found /media/films.") and "in Plex" in note
+    assert got["connected"] == ["/api/engine/roots/1/connected"]
+    assert got["toasts"] == ["mediaman uses /media/movies now."] and got["after"] == []
 
 
 @pytest.mark.parametrize("exists", [True, False])
@@ -455,7 +467,7 @@ def test_a_size_that_is_no_size_keeps_the_limit_there_was_and_says_so() -> None:
 def test_each_library_s_row_says_only_what_a_person_has_to_do_about_its_folder() -> None:
     assert _page("troubles") == [
         "Your own",
-        "Your own",
+        "Its films folder can’t be found",
         "mediaman can’t write to its films folder",
         "Its films folder is empty",
         "Your own",

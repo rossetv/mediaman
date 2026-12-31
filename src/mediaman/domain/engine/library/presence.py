@@ -179,6 +179,18 @@ def _noted(conn: sqlite3.Connection, folder: str) -> tuple[str, str | None]:
     return noted, mark if known else None
 
 
+def mark_of(conn: sqlite3.Connection, folder: str) -> str:
+    """What the marker of *folder* said when it was last seen; "" where that is not known."""
+    return _noted(conn, folder)[1] or ""
+
+
+def renamed(conn: sqlite3.Connection, folder: str, to: str) -> None:
+    """Have what is known of *folder* be known of *to*, the same folder at its new path. Joins
+    the caller's transaction."""
+    conn.execute("DELETE FROM engine_meta WHERE key = ?", (_SEEN + to,))
+    conn.execute("UPDATE engine_meta SET key = ? WHERE key = ?", (_SEEN + to, _SEEN + folder))
+
+
 def is_unmarked(conn: sqlite3.Connection, folder: str) -> bool:
     """Whether mediaman could not write its marker into the folder when it was chosen."""
     return _noted(conn, folder)[0] == _NOT_MARKED

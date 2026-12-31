@@ -20,7 +20,7 @@ from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
 from mediaman.shared.time import now_iso
 from mediaman.web.responses import not_found, respond_err, respond_ok
 from mediaman.web.routes.settings.engine_common import require_engine, throttled
-from mediaman.web.routes.settings.engine_media import library_names
+from mediaman.web.routes.settings.engine_media import library_folders, library_names
 
 router = APIRouter(
     prefix="/api/engine", dependencies=[Depends(require_engine), Depends(get_current_admin)]
@@ -208,8 +208,12 @@ def delete_title_rules(
 
 
 @router.post("/roots/{root_id}/connected")
-def say_connected(root_id: int, admin: str = Depends(get_current_admin)) -> JSONResponse:
-    """Try once more to write to a library folder that took no writing when it was chosen."""
+def say_connected(
+    request: Request, root_id: int, admin: str = Depends(get_current_admin)
+) -> JSONResponse:
+    """Try once more to write to a library folder that took no writing when it was chosen, and to
+    find one that is missing where Plex has it now."""
+    from mediaman.domain.disks import moved
     from mediaman.domain.engine.library import presence, store
     from mediaman.web.routes import setup_import
 
@@ -222,7 +226,9 @@ def say_connected(root_id: int, admin: str = Depends(get_current_admin)) -> JSON
         return respond_err("not_found", status=404, message="This folder is gone.")
     if presence.may_try_again(conn, path):
         setup_import.mark_roots(conn, [path])
-    if path in presence.away(conn):
+    if path in presence.away(conn) and not moved.look_again(
+        conn, root_id, library_folders(request)
+    ):
         return respond_err("cannot_use", status=409, message=presence.why_away(conn, path))
     if path in presence.unwritable(conn):
         message = presence.READ_ONLY.format(folder=path)

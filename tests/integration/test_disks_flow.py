@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from datetime import timedelta
 from pathlib import Path
 
@@ -585,6 +586,117 @@ def test_with_one_disk_nothing_is_moved_asked_or_changed_in_plex(world):
     assert world.plex.asked("PUT", "/") == [] and world.plex.auto_empty
     assert world.plays("Night Ferry")
     world.assert_settled()
+
+
+def one_disk(world: World) -> int:
+    """One disk with a kept film, another film and a show; the show's id."""
+    world.mount("media", 200, 100)
+    world.as_it_was(films="media", tv="media")
+    world.film("Old Harbour", "media")
+    world.film("Glass Hill", "media")
+    show = world.show("Lantern Street", "media", episodes=3)
+    world.keep("Old Harbour")
+    world.run(2)
+    return show
+
+
+def plex_has(world: World, library: str, folder: Path) -> None:
+    """A person has Plex keep the library in *folder* alone, and Plex reads it."""
+    world.client().set_folders(library, [str(folder)])
+    world.plex.scan(library)
+    world.plex.empty_trash(library)
+
+
+def all_there(world: World) -> None:
+    for name in ("Old Harbour", "Glass Hill", "Lantern Street"):
+        assert world.plays(name), name
+    world.assert_settled()
+    assert not world.downloads.sent
+    kept = world.conn.execute(
+        "SELECT m.file_path FROM scheduled_actions s JOIN media_items m ON m.id = s.media_item_id"
+        " WHERE s.action = 'protected_forever'"
+    ).fetchall()
+    assert [Path(r["file_path"]).name for r in kept] == ["Old Harbour.mkv"]
+
+
+def test_a_renamed_library_folder_is_followed_to_where_plex_has_it(world):
+    one_disk(world)
+    disk = world.disks["media"].path
+    (disk / "films").rename(disk / "movies")
+    world.run(3)
+    assert not world.downloads.sent
+
+    plex_has(world, "1", disk / "movies")
+    world.days(1)
+
+    all_there(world)
+    assert world.root("media", "movie").path == str(disk / "movies")
+    assert world.row("media")["away_since"] is None
+
+
+def test_a_drive_mounted_at_another_path_is_the_same_disk_there(world):
+    one_disk(world)
+    old = world.disk_id("media")
+    was = world.disks["media"]
+    world.mount("drive", 200, 100)
+    world.disks["drive"].path.rmdir()
+    was.path.rename(world.disks["drive"].path)
+    was.path.mkdir()  # the mount point it leaves
+
+    plex_has(world, "1", world.disks["drive"].path / "films")
+    world.run(3)
+    plex_has(world, "2", world.disks["drive"].path / "tv")
+    world.days(1)
+
+    all_there(world)
+    disks = world.conn.execute("SELECT id, path, state FROM engine_disks").fetchall()
+    assert [tuple(d) for d in disks] == [(old, str(world.disks["drive"].path), "in_use")]
+
+
+@pytest.mark.parametrize("mount_point", [False, True])
+def test_an_unplugged_disk_is_not_taken_for_a_moved_folder(world, mount_point):
+    one_disk(world)
+    disk = world.disks["media"]
+    # Plex has the library in another folder besides, with a copy of a film.
+    world.mount("shoebox", 200, 100)
+    other = world.disks["shoebox"].path / "films"
+    shutil.copytree(disk.path / "films" / "Glass Hill", other / "Glass Hill")
+    world.client().set_folders("1", [str(disk.path / "films"), str(other)])
+    world.unplug("media")
+    if mount_point:
+        (disk.path / "films").mkdir(parents=True)
+
+    world.days(1)
+    adding.library_added(world.conn, "1")
+    world.run(2)
+
+    assert world.root("media", "movie").path == str(disk.path / "films")
+    if mount_point:
+        (disk.path / "films").rmdir()
+        disk.path.rmdir()
+    world.plug("media")
+    world.run(3)
+    for name in ("Old Harbour", "Glass Hill", "Lantern Street"):
+        assert world.plays(name), name
+    assert not world.downloads.sent
+
+
+def test_a_moved_folder_with_its_files_sorted_anew_is_taken_once_the_library_is_ticked(world):
+    one_disk(world)
+    disk = world.disks["media"].path
+    (disk / "movies" / "drama").mkdir(parents=True)
+    for name in ("Old Harbour", "Glass Hill"):
+        (disk / "films" / name).rename(disk / "movies" / "drama" / name)
+    plex_has(world, "1", disk / "movies")
+    world.run(3)
+    assert world.root("media", "movie").path == str(disk / "films")
+
+    adding.library_added(world.conn, "1")
+    world.run(3)
+
+    assert world.root("media", "movie").path == str(disk / "movies")
+    assert world.plays("Old Harbour") and world.plays("Glass Hill")
+    assert not world.downloads.sent
 
 
 def test_a_film_matched_by_hand_is_joined_to_its_copy_and_keeps_its_place(world):

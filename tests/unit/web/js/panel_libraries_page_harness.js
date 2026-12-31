@@ -398,15 +398,19 @@ scenarios.troubles = async () => {
 };
 
 /* The notes of a library whose folders are *roots*; *press* is a button pressed on them. */
-/* *served* is what the server says of the library's disks. */
-scenarios.folderNotes = async ({ roots, press, refused, served }) => {
+/* *served* is what the server says of the library's disks; *moved*, the folder it is found in once pressed. */
+scenarios.folderNotes = async ({ roots, press, refused, served, moved }) => {
   const w = page({ roots: roots.map((more) => root(more)), libraries: [entry('1', 7, served)],
-    answers: (method, url) => (refused && url.endsWith('/connected') ? { fail: 409, error: 'no', message: refused } : null) });
+    answers: (method, url, body, { server }) => {
+      if (!url.endsWith('/connected')) return null;
+      if (moved) Object.assign(server.roots[0], { path: moved, exists: true, away: false });
+      return refused ? { fail: 409, error: 'no', message: refused } : null;
+    } });
   const box = await w.library('1');
   const said = notes(box);
   if (press) await w.press(button(box, press));
   return { said, connected: w.requests.filter((r) => r[0] === 'POST' && r[1].endsWith('/connected')).map((r) => r[1]),
-    saved: w.saved(), errors: w.toasts.filter((t) => t.error).map((t) => t.text) };
+    saved: w.saved(), errors: w.toasts.filter((t) => t.error).map((t) => t.text), toasts: w.toasts.map((t) => t.text), after: notes(box) };
 };
 
 /* What the lead of a library and the line under the list say: the server's figures of the library

@@ -498,13 +498,19 @@ def retry(conn: sqlite3.Connection, disk_id: int, plex_path: str | None = None) 
 
 
 def library_added(conn: sqlite3.Connection, library_id: str) -> None:
-    """A library was ticked: each disk that serves every library makes it a folder. Where there
-    is no such disk, it takes the folder Plex has it in.
+    """A library was ticked: one whose only folder is missing takes the one Plex has it in now.
+    Else each disk that serves every library makes it a folder; where there is no such disk, it
+    takes the folder Plex has it in.
 
     What goes wrong with a folder stands as a failed step on its disk.
     """
+    # Imported where used: it takes parts of this module.
+    from mediaman.domain.disks import moved
+
     library_id = str(library_id)
     plex = _plex(conn)
+    if moved.follow_plex(conn, library_id, plex):
+        return
     pending = _pending(conn)
     shared = [
         disk

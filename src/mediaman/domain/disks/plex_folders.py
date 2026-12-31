@@ -11,7 +11,7 @@ import sqlite3
 from collections import defaultdict
 from typing import TYPE_CHECKING
 
-from mediaman.domain.disks import trash
+from mediaman.domain.disks import moved, trash
 from mediaman.domain.engine import state
 from mediaman.domain.engine.importing.plex_scan import PLEX_ERRORS
 from mediaman.domain.engine.library import plex_paths
@@ -74,6 +74,9 @@ def _settle(
     have = {_plain(folder) for folder in listed}
     keep = {_plain(folder) for folder in wanted}
     added = [folder for folder in wanted if _plain(folder) not in have]
+    # Else the folder Plex was told to leave would be put back beside the new one.
+    if added and moved.follow(conn, library, listed):
+        return
     mapper = mapper_of(plex_paths.in_force(conn), library) if left else None
     dropped: dict[str, int] = {}
     for folder in listed:
