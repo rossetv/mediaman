@@ -194,3 +194,69 @@ def test_a_disk_that_cannot_be_set_up_is_given_up_and_offered_again(
     expect(page.get_by_text(f"{NEW_DISK} was not added")).to_be_visible(timeout=30_000)
     page.goto(f"{watch_state.url}/?you=storage/add")
     expect(_panel(page).locator("button.gl-row", has_text=NEW_DISK)).to_contain_text("free of")
+
+
+# Longer than any screen is wide, with nowhere to break but at the folders.
+_LONG_LINE = "MEDIAMAN_DELETE_ROOTS: " + ":".join(
+    f"/disks/{name}/{kind}"
+    for name in ("Media", "Archive", "Passport")
+    for kind in ("films", "tv", "anime")
+)
+
+
+def _with_a_long_line(route: Any) -> None:
+    """The server's own answer, with leave to delete missing and a long line that gives it."""
+    response = route.fetch()
+    answer = response.json()
+    if "/api/setup/state" in route.request.url:
+        answer["delete"] = {"state": "none", "line": _LONG_LINE}
+    else:
+        for disk in answer["disks"]:
+            if disk.get("no_leave"):
+                disk["delete_line"] = _LONG_LINE
+    route.fulfill(response=response, json=answer)
+
+
+@pytest.mark.parametrize("width", ["390", "1280"])
+@pytest.mark.parametrize(
+    ("watch_state", "place"),
+    [
+        ("disks_one", "show how"),
+        ("disks_four", "show how"),
+        ("disks_one", "setup"),
+        ("disks_add_no_leave", "adding"),
+    ],
+    indirect=["watch_state"],
+)
+def test_a_long_line_to_copy_stays_on_the_screen(
+    browser: Any, watch_state: WatchApp, place: str, width: str
+) -> None:
+    context = capture.new_context(
+        browser,
+        watch_state.url,
+        token=watch_state.token("amy"),
+        reduced=True,
+        viewport=width,
+        scale=1,
+    )
+    page = context.new_page()
+    page.route("**/api/setup/state*", _with_a_long_line)
+    page.route("**/api/disks/candidates", _with_a_long_line)
+    if place == "adding":
+        _pick(page, watch_state)
+        line = _panel(page).locator(".dk-how")
+    elif place == "setup":
+        page.goto(f"{watch_state.url}/?you=settings/setup")
+        _panel(page).locator('[aria-controls="fs-row-delete"]').press("Enter")
+        line = _panel(page).locator("#fs-row-delete .fs-copy")
+    else:
+        page.goto(f"{watch_state.url}/?you=storage")
+        _panel(page).get_by_role("button", name="More").press("Enter")
+        _panel(page).get_by_role("button", name="Show how").press("Enter")
+        line = _panel(page).locator("#dk-how")
+
+    expect(line).to_be_visible()
+    expect(line).to_contain_text("MEDIAMAN_DELETE_ROOTS")
+    box = line.bounding_box()
+    assert box["x"] + box["width"] <= int(width)
+    capture.close(page)
