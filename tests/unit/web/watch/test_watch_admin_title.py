@@ -701,6 +701,41 @@ def test_what_is_kept_free_is_never_offered_as_room(
     assert (size["spare"], size["evicts"]) == (told[0] * GIB, told[1])
 
 
+def test_room_on_another_disk_of_the_library_is_the_films_to_go_to(
+    admin, library, engine, held, monkeypatch, tmp_path
+):
+    held[("movie", 88)] = {"runtime_min": 100}
+    engine.know_movie(88, "The Glasshouse", year=2024)
+    engine.add_title(TitleKey("movie", 88))
+    roots = {}
+    for name in ("Media", "Garage"):
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "kept").touch()
+        disk = library.execute(
+            "INSERT INTO engine_disks (name, path, shared, added_at) VALUES (?, ?, 1, ?)",
+            (name, str(folder), NOW.isoformat()),
+        ).lastrowid
+        roots[name] = store.add_root_folder(library, "movie", str(folder), NOW.isoformat())
+        library.execute(
+            "UPDATE engine_root_folders SET disk_id = ?, plex_library_id = '7' WHERE id = ?",
+            (disk, roots[name]),
+        )
+    store.add_movie(
+        library, tmdb_id=88, title="The Glasshouse", now=NOW.isoformat(),
+        plex_library_id="7", root_folder_id=roots["Media"], path="The Glasshouse",
+    )  # fmt: skip
+    library.commit()
+    monkeypatch.setattr(
+        space.Rooms, "into", lambda _rooms, root, *_: 0 if root.endswith("Media") else 90 * GIB
+    )
+
+    size = admin.get("/api/watch/admin/title/tmdb-movie-88/size").json()
+
+    assert size["evicts"] is False
+    assert size["spare"] == 90 * GIB
+
+
 def test_seasons_take_what_is_out_and_not_here(admin, engine, held):
     held[("tv", 601)] = {"runtime_min": 50, "tmdb_seasons": []}
 

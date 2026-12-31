@@ -1,7 +1,9 @@
-"""Files the engine holds that are gone from a disk that is connected.
+"""Files the engine holds that are gone from a disk that is connected, and those on a disk that
+is away.
 
 Only a person's press has one let go: the disk is looked at afresh, and whatever it cannot say
-for certain leaves the record as it is.
+for certain leaves the record as it is. A file on a disk that is away is parted from its title
+instead, where another disk can take a new copy, and comes back with its disk.
 """
 
 from __future__ import annotations
@@ -14,11 +16,15 @@ from collections.abc import Callable, Collection, Iterable, Mapping
 from enum import Enum, StrEnum, auto
 from typing import NamedTuple
 
+from mediaman.domain.disks import claims
+from mediaman.domain.engine import placing
 from mediaman.domain.engine.api import EpisodeRef, MediaFile, TitleKey
+from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing.select import VIDEO_EXTENSIONS
-from mediaman.domain.engine.library import on_disk, presence, store, wanted
+from mediaman.domain.engine.library import on_disk, parted, presence, store, wanted
 from mediaman.domain.engine.live import reads
 from mediaman.domain.library.scanner.repository import fetch_unbooked_media_ids
+from mediaman.platform.db import write_transaction
 
 
 class Kept(StrEnum):
@@ -77,11 +83,11 @@ def let_go(
     title = _title(conn, key)
     if not files or title is None:
         return Looked(back=back)
-    found = _find(conn, key, title, files.values(), on_disk.SAVE_SECONDS)
-    if isinstance(found, Kept):
-        return found
+    found, unsaid = _find(conn, key, title, files, on_disk.SAVE_SECONDS)
     if _At.UNKNOWN in found.values():
         return Kept.SILENT
+    if unsaid and _At.GONE not in found.values():
+        return unsaid
     # What moved while the disk was read is not what was looked for.
     files = {i: f for i, f in _files(conn, key, episodes).items() if i not in stay}
     lost = {i: f for i, f in files.items() if found.get(f.path) is _At.GONE}
@@ -111,16 +117,14 @@ def gone(conn: sqlite3.Connection, key: TitleKey, episodes: Collection[EpisodeRe
     files, title = _files(conn, key, episodes), _title(conn, key)
     if not files or title is None:
         return frozenset()
-    found = _find(conn, key, title, files.values(), _PAGE_SECONDS)
-    if isinstance(found, Kept):
-        return frozenset()
-    return _refs(f for f in files.values() if found[f.path] is _At.GONE)
+    found, _unsaid = _find(conn, key, title, files, _PAGE_SECONDS)
+    return _refs(f for f in files.values() if found.get(f.path) is _At.GONE)
 
 
 def _title(conn: sqlite3.Connection, key: TitleKey) -> sqlite3.Row | None:
-    """The title's id, library folder and own folder."""
+    """The title's id, where it has a folder of its own in a library folder."""
     row: sqlite3.Row | None = conn.execute(
-        "SELECT t.id, r.path AS root, t.path FROM "
+        "SELECT t.id FROM "
         f"{'engine_movies' if key.kind == 'movie' else 'engine_series'} t"  # nosec B608
         " JOIN engine_root_folders r ON r.id = t.root_folder_id"
         " WHERE t.tmdb_id = ? AND t.path IS NOT NULL",
@@ -133,21 +137,105 @@ def _find(
     conn: sqlite3.Connection,
     key: TitleKey,
     title: sqlite3.Row,
-    files: Iterable[MediaFile],
+    files: Mapping[int, MediaFile],
     seconds: float,
-) -> dict[str, _At] | Kept:
-    """Where each of *files* is, by path, or why its disk says nothing of any."""
-    root = title["root"]
-    folder = posixpath.join(root, title["path"])
-    by_path = {f.path: f for f in files}
+) -> tuple[dict[str, _At], Kept | None]:
+    """Where each of *files*, by id, is, by path, and why one library folder they are in says
+    nothing of its own, where one does."""
+    places = {
+        row["file_id"]: (row["root"], posixpath.join(row["root"], row["folder"]))
+        for row in conn.execute(
+            "SELECT file_id, root, folder FROM engine_file_places WHERE kind = ? AND title_id = ?",
+            ("movie" if key.kind == "movie" else "episode", title["id"]),
+        )
+    }
+    asked: dict[str, tuple[str, dict[str, MediaFile]]] = {}
+    for file_id, file in files.items():
+        root, folder = places[file_id]
+        asked.setdefault(folder, (root, {}))[1][file.path] = file
     known = {f.path for f in reads.files_by_id(conn, key).values()}
-    seen = on_disk.look_at_all([root], lambda _: _look(root, folder, by_path, known), seconds).get(
-        root
+
+    def read(folder: str) -> tuple[presence.Look, dict[str, _At]]:
+        root, theirs = asked[folder]
+        return _look(root, folder, theirs, known)
+
+    seen = on_disk.look_at_all(list(asked), read, seconds)
+    found: dict[str, _At] = {}
+    unsaid: Kept | None = None
+    for folder, (root, _theirs) in asked.items():
+        answer = seen.get(folder)
+        if answer is None:
+            unsaid = unsaid or Kept.SILENT
+        elif presence.is_away(conn, root, answer[0]):
+            unsaid = unsaid or Kept.AWAY
+        else:
+            found |= answer[1]
+    return found, unsaid
+
+
+# The films and episodes whose file, the present one or else one let go of, has a place.
+_PLACED = (
+    "SELECT {numbers}, p.root, d.plex_sees, d.state FROM {tables}"
+    " LEFT JOIN engine_parted_files x ON s.file_id IS NULL AND x.kind = '{kind}'"
+    " AND x.slot_id = s.id"
+    " JOIN engine_file_places p ON p.kind = '{kind}' AND p.file_id = COALESCE(s.file_id, x.file_id)"
+    " JOIN engine_root_folders r ON r.id = p.root_folder_id"
+    " LEFT JOIN engine_disks d ON d.id = r.disk_id WHERE {title}.tmdb_id = ?"
+)
+_AWAY = {
+    "movie": _PLACED.format(
+        numbers="NULL AS season, NULL AS number",
+        tables="engine_movies s",
+        kind="movie",
+        title="s",
+    ),
+    "tv": _PLACED.format(
+        numbers="s.season_number AS season, s.episode_number AS number",
+        tables="engine_series t JOIN engine_episodes s ON s.series_id = t.id",
+        kind="episode",
+        title="t",
+    ),
+}
+
+
+def away(conn: sqlite3.Connection, key: TitleKey) -> _Refs:
+    """The film (None) or the episodes that cannot be played as their file is on a disk that is
+    away, those let go of to be got again among them. None of a disk Plex still reads."""
+    rows = conn.execute(_AWAY[key.kind], (key.tmdb_id,)).fetchall()
+    # A disk that counts as gone holds nothing any more, and one only waking is not away.
+    rows = [r for r in rows if r["state"] != "gone" and r["plex_sees"] != 1]
+    folders = set(presence.disconnected(conn)) if rows else set()
+    return frozenset(
+        None if r["season"] is None else EpisodeRef(r["season"], r["number"])
+        for r in rows
+        if r["root"] in folders
     )
-    if seen is None:
-        return Kept.SILENT
-    library, found = seen
-    return Kept.AWAY if presence.is_away(conn, root, library) else found
+
+
+def has_other_disk(conn: sqlite3.Connection, key: TitleKey, season: int | None) -> bool:
+    """Whether a disk that is there can take a new copy of the film or the season."""
+    title = _title_id(conn, key)
+    return title is not None and bool(placing.shared_roots(conn, Unit(key.kind, title, season)))
+
+
+def let_go_away(
+    conn: sqlite3.Connection, key: TitleKey, refs: Collection[EpisodeRef | None]
+) -> Kept | None:
+    """Part the film, or each of the episodes *refs*, from its file, which is on a disk that is
+    away; why nothing was parted, where nothing was."""
+    title = _title_id(conn, key)
+    if title is None:
+        return None
+    episodes = [r for r in refs if r is not None]
+    season = episodes[0].season if episodes else None
+    with write_transaction(conn):
+        if claims.held(conn, key.kind, title, season, grabbing=True):
+            return Kept.BUSY
+        if key.kind == "movie":
+            parted.part(conn, "movie", [title])
+        else:
+            parted.part(conn, "episode", _episode_ids(conn, title, episodes))
+    return None
 
 
 def is_stopped(

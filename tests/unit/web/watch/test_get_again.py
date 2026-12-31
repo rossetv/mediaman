@@ -196,8 +196,8 @@ def test_only_the_lost_episodes_of_a_season_are_offered_again(client, home):
 @pytest.mark.parametrize(
     ("why", "badge"),
     [
-        ("unplugged", "Disk isn’t connected"),
-        ("unplugged, its mount point left", "Disk isn’t connected"),
+        ("unplugged", "Can’t be played right now"),
+        ("unplugged, its mount point left", "Can’t be played right now"),
         ("silent", "Can’t play yet"),
         ("failing", "Can’t play yet"),
         ("a disk inside the library unplugged", "File can’t be found"),
@@ -985,3 +985,189 @@ def test_another_episode_downloading_does_not_hold_up_a_lost_one_but_an_import_d
     state.set_grab_state(home.conn, grab, "completed", STAMP)
     assert _again(client, SHOW, season=1, episodes=[2]).status_code == 409
     assert home.held() == [2, 3, 4, 5]
+
+
+# --- A disk that is away -------------------------------------------------
+
+
+CANT = "This can’t be played right now. It may come back by itself."
+
+
+class Disks:
+    """Home's folders as the disk Media, shared with a second disk, Garage."""
+
+    def __init__(self, home: Home, tmp_path) -> None:
+        self.home, self.conn = home, home.conn
+        self.garage = tmp_path / "garage"
+        self.roots: dict[tuple[str, str], int] = {}
+        self.media = self._disk("Media", {"movie": home.films, "tv": home.tv})
+        self._disk("Garage", {kind: self.garage / kind for kind in ("movie", "tv")})
+        self.conn.execute("UPDATE engine_movies SET plex_library_id = '1'")
+        self.conn.execute("UPDATE engine_series SET plex_library_id = '2'")
+        self.conn.commit()
+        presence.note_seen(self.conn, mark_root)
+
+    def _disk(self, name: str, folders) -> int:
+        disk = self.conn.execute(
+            "INSERT INTO engine_disks (name, path, shared, added_at) VALUES (?, ?, 1, ?)",
+            (name, f"/disks/{name.lower()}", STAMP),
+        ).lastrowid
+        for kind, folder in folders.items():
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "kept").touch()
+            row = self.conn.execute(
+                "SELECT id FROM engine_root_folders WHERE path = ?", (str(folder),)
+            ).fetchone()
+            root = row["id"] if row else store.add_root_folder(self.conn, kind, str(folder), STAMP)
+            self.conn.execute(
+                "UPDATE engine_root_folders SET disk_id = ?, plex_library_id = ? WHERE id = ?",
+                (disk, "1" if kind == "movie" else "2", root),
+            )
+            self.roots[name, kind] = root
+        return disk
+
+    def on_garage(self, *numbers: int) -> list:
+        """Move the files of these episodes over to Garage; where they are now."""
+        moved = []
+        for n in numbers:
+            path = self.garage / "tv" / "Harbour Lights" / "Season 1" / f"S01E{n:02}.mkv"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self.home.episode(n).rename(path)
+            self.conn.execute(
+                "UPDATE engine_episode_files SET root_folder_id = ? WHERE relative_path = ?",
+                (self.roots["Garage", "tv"], f"Season 1/{path.name}"),
+            )
+            moved.append(path)
+        self.conn.commit()
+        return moved
+
+    def unplug(self) -> None:
+        for folder in (self.home.films, self.home.tv):
+            folder.rename(folder.with_name(f"{folder.name} unplugged"))
+
+    def plug(self) -> None:
+        for folder in (self.home.films, self.home.tv):
+            folder.with_name(f"{folder.name} unplugged").rename(folder)
+
+
+@pytest.fixture
+def disks(home, tmp_path, monkeypatch):
+    monkeypatch.setattr(presence, "_silent", {})
+    return Disks(home, tmp_path)
+
+
+def _listed_film(home) -> None:
+    insert_media_item(
+        home.conn, id="a", title="Quarry", file_path=str(home.film), plex_library_id=1
+    )
+    home.conn.execute("UPDATE media_items SET tmdb_id = 501 WHERE id = 'a'")
+    home.conn.commit()
+
+
+@pytest.mark.parametrize("who", ["mia", "alex"])
+def test_a_film_on_a_disk_that_is_away_is_got_again_once(client, home, disks, pressed, who):
+    _listed_film(home)
+    disks.unplug()
+
+    answer = client(who).get(f"{FILM}/now")
+    now = answer.json()
+
+    assert now["library_ref"] == "movie-a"
+    assert now["plex"] == {
+        "note": f"{CANT[:-1]}, or you can get it again.",
+        "badge": "Can’t be played right now",
+        "request": {"url": f"{FILM}/again", "body": {}},
+    }
+    assert "Media" not in answer.text and "Garage" not in answer.text
+
+    assert _again(client, name=who).status_code == 200
+    assert home.film_stands() == (False, True)
+    assert _asked_by(home) == {(who, "movie")} and len(pressed) == 1
+    grab = home.conn.execute(
+        "INSERT INTO engine_grabs (kind, title_id, release_title, state, created_at, updated_at,"
+        " state_since, origin, tracking_id) VALUES ('movie', 1, 'Quarry', 'downloading', ?, ?, ?,"
+        " 'request', 't1')",
+        (STAMP,) * 3,
+    ).lastrowid
+    home.conn.execute(
+        "INSERT INTO engine_grab_items (grab_id, movie_id, active) VALUES (?, 1, 1)", (grab,)
+    )
+    home.conn.commit()
+    titles.forget_built()
+
+    assert _again(client, name="alex").status_code == 200
+    assert len(pressed) == 1
+    during = client("mia").get(f"{FILM}/now").json()["plex"]
+    assert during == {"note": CANT, "badge": "Can’t be played right now"}
+
+
+def test_a_disk_back_while_its_film_is_downloaded_again_says_nothing(client, home, disks):
+    _listed_film(home)
+    disks.unplug()
+    assert _again(client).status_code == 200
+
+    disks.plug()
+
+    assert client().get(f"{FILM}/now").json()["plex"] is None
+
+
+@pytest.mark.parametrize("why", ["no other disk", "the other is away too", "may not ask"])
+def test_where_no_new_copy_can_be_had_nothing_is_offered(client, home, disks, pressed, why):
+    _listed_film(home)
+    disks.unplug()
+    if why == "no other disk":
+        home.conn.execute("UPDATE engine_disks SET state = 'adding' WHERE name = 'Garage'")
+    elif why == "the other is away too":
+        disks.garage.rename(disks.garage.with_name("garage unplugged"))
+    else:
+        home.conn.execute("UPDATE admin_users SET may_ask = 0 WHERE username = 'mia'")
+    home.conn.commit()
+
+    plex = client().get(f"{FILM}/now").json()["plex"]
+
+    assert plex == {"note": CANT, "badge": "Can’t be played right now"}
+    assert _again(client).status_code in (403, 409)
+    assert home.film_stands() == (True, False) and pressed == []
+
+
+def test_a_film_plex_still_reads_plays_as_ever(client, home, disks, pressed):
+    _listed_film(home)
+    disks.unplug()
+    home.conn.execute("UPDATE engine_disks SET plex_sees = 1 WHERE id = ?", (disks.media,))
+    home.conn.commit()
+
+    assert client().get(f"{FILM}/now").json()["plex"] is None
+    assert _again(client).json()["message"] == "It can be played already, so nothing was fetched."
+    assert home.film_stands() == (True, False) and pressed == []
+
+
+def test_of_a_season_partly_away_only_the_missing_episodes_are_got(client, home, disks):
+    disks.on_garage(1, 2)
+    disks.unplug()
+
+    [season] = client().get(f"{SHOW}/now").json()["seasons"]
+
+    assert season["away"] == [3, 4, 5]
+    assert season["again"] == {
+        "url": f"{SHOW}/again",
+        "body": {"season": 1, "episodes": [3, 4, 5]},
+    }
+    assert client().post(season["again"]["url"], json=season["again"]["body"]).status_code == 200
+    assert home.held() == [1, 2] and home.sought() == [3, 4, 5]
+    [after] = client().get(f"{SHOW}/now").json()["seasons"]
+    assert after["away"] == [3, 4, 5]
+
+
+@pytest.mark.parametrize("away", [False, True])
+def test_a_file_deleted_from_a_second_disk_is_found_gone(client, home, disks, away):
+    gone, _ = disks.on_garage(4, 5)
+    gone.unlink()
+    home.episode(2).unlink()
+    if away:
+        disks.garage.rename(disks.garage.with_name("garage unplugged"))
+
+    missing = client().get(f"{SHOW}/season/1").json()["missing"]
+
+    assert [e["number"] for e in missing if e.get("again")] == ([2] if away else [2, 4])
+    assert _again(client, SHOW, season=1, episodes=[2]).status_code == 200
+    assert home.held() == [1, 3, 4, 5]

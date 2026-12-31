@@ -22,7 +22,14 @@ from mediaman.domain.auth.middleware import get_current_user
 from mediaman.domain.auth.password_hash import get_user_email, get_user_role
 from mediaman.domain.downloads import titles
 from mediaman.domain.downloads.card_words import date_words
-from mediaman.domain.engine.api import Engine, EngineError, EpisodeState, Title, TitleKey
+from mediaman.domain.engine.api import (
+    Engine,
+    EngineError,
+    EpisodeRef,
+    EpisodeState,
+    Title,
+    TitleKey,
+)
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.line import scan_zone
 from mediaman.domain.library import catalog
@@ -64,6 +71,9 @@ _NOW_LIMITER = RateLimiter(max_attempts=60, window_seconds=60, key="actor")
 _FIND_LIMITER = RateLimiter(max_attempts=40, window_seconds=60, key="actor")
 _MOST_FOUND = 7
 _LOST = "Its file can’t be found, so it can’t be played just now."
+# No disk is named: whoever reads it may know of none.
+_AWAY = "This can’t be played right now. It may come back by itself."
+_AWAY_AGAIN = "This can’t be played right now. It may come back by itself, or you can get it again."
 
 # What is told of a season on its way.
 _PART = (
@@ -186,11 +196,13 @@ def build(
             title.kind, title.tmdb_id, name, view, year=year, tvdb_id=tvdb_id
         )
     item, copy = _rows(conn, found, title.key, username, library_ref is not None, admin=admin)
+    away = lost.away(conn, title.tracked.key) if title.engine and title.tracked else frozenset()
     seasons: list[dict[str, Any]] = []
     if title.kind == "tv":
         seasons = _seasons(
             conn, view, found, username, title, tvdb_id=tvdb_id, name=name, held=held, admin=admin
         )
+        _mark_away(conn, seasons, title, away, username)
     email = get_user_email(conn, username)
     # A season asked for by itself has a notice of its own.
     asked_seasons = {s["number"] for s in seasons if s["part"]}
@@ -207,7 +219,7 @@ def build(
     if title.kind == "movie" and library_ref is None:
         evicted = _evicted_film(conn, username, title.tmdb_id, admin=admin)
         airs, at_home, out_since = _airs(conn, title.tracked, held)
-    plex = _plex(conn, title, library_ref, arriving=item is not None, admin=admin)
+    plex = _plex(conn, title, library_ref, away=bool(away), arriving=item is not None, admin=admin)
     if (
         plex
         and plex["note"] == _LOST
@@ -215,6 +227,12 @@ def build(
         and (again := _film_again(conn, title, admin))
     ):
         plex["request"] = again
+    elif plex and title.kind == "movie" and away and item is None:
+        assert title.tracked is not None
+        if lost.may_get_away(conn, title.tracked, title.name, None, (), user=username):
+            plex |= {"note": _AWAY_AGAIN, "request": _again_request(title.tracked.key)}
+    elif plex and plex["note"] == _AWAY and any("again" in s for s in seasons):
+        plex["note"] = _AWAY_AGAIN
     return {
         "ok": True,
         "library_ref": library_ref,
@@ -251,12 +269,16 @@ def _plex(
     title: _Title,
     library_ref: str | None,
     *,
+    away: bool,
     arriving: bool,
     admin: bool,
 ) -> dict[str, Any] | None:
     """Why a file the engine holds does not play as this title, and what its cards say then;
     for an admin also that a film's page plays a file of another. None where neither is so.
-    *arriving*: something of it is on its way, or has only just landed."""
+    *arriving*: something of it is on its way, or has only just landed. *away*: it is a film
+    that cannot be played while its disk is away, which is said also as it is fetched anew."""
+    if away and title.kind == "movie":
+        return {"note": _AWAY, "badge": unplayed_words("away", "movie")}
     # A show that plays says nothing of one wrong episode among its right ones.
     if title.engine is None or (library_ref is not None and not (admin and title.kind == "movie")):
         return None
@@ -331,7 +353,7 @@ def _why_unplayable(
     notes = {
         "misfiled": "It’s here, but it can’t be played just now.",
         "unset": "It’s here, but Plex isn’t set up yet, so it can’t be played.",
-        "away": "The disk this title is on isn’t connected, so it can’t be played.",
+        "away": _AWAY,
         "lost": _LOST,
         "unknown": "It’s here, but its disk hasn’t answered yet, so it can’t be played just now.",
     }
@@ -344,8 +366,32 @@ def _film_again(conn: sqlite3.Connection, title: _Title, admin: bool) -> dict[st
         return None
     if not lost.is_offered(conn, title.tracked, title.name, admin=admin):
         return None
-    url = f"/api/watch/title/tmdb-movie-{title.tracked.key.tmdb_id}/again"
-    return {"url": url, "body": {}}
+    return _again_request(title.tracked.key)
+
+
+def _again_request(key: TitleKey, **body: Any) -> dict[str, Any]:
+    return {"url": f"/api/watch/title/tmdb-{key.kind}-{key.tmdb_id}/again", "body": body}
+
+
+def _mark_away(
+    conn: sqlite3.Connection,
+    seasons: list[dict[str, Any]],
+    title: _Title,
+    away: Collection[EpisodeRef | None],
+    username: str,
+) -> None:
+    """Say of each season which of its episodes cannot be played while their disk is away, and
+    what gets them again where this person may."""
+    for season in seasons:
+        number = season["number"]
+        episodes = sorted(e.number for e in away if e is not None and e.season == number)
+        if not episodes:
+            continue
+        season["away"] = episodes
+        assert title.tracked is not None
+        if lost.may_get_away(conn, title.tracked, title.name, number, episodes, user=username):
+            again = _again_request(title.tracked.key, season=number, episodes=episodes)
+            season["again"] = again
 
 
 def _unplayed(
@@ -738,7 +784,8 @@ class _Again(BaseModel):
 def api_watch_title_again(
     ref: str, body: _Again, request: Request, username: str = Depends(get_current_user)
 ) -> JSONResponse:
-    """Get again what the title holds whose file is gone from its disk, which is looked at anew."""
+    """Get again what the title holds whose file is gone from its disk, which is looked at anew,
+    or is on a disk that is away."""
     conn = get_db()
     title = _title(conn, username, ref)
     if not isinstance(title, _Title) or (title.kind == "tv") != (body.season is not None):
@@ -752,7 +799,8 @@ def api_watch_title_again(
     secret_key = request.app.state.config.secret_key
     # Plex may have listed it since the page was read, under another name.
     library_ref = (build(conn, secret_key, username, ref) or {}).get("library_ref")
-    if title.kind == "movie" and library_ref:
+    # Plex lists a film on a disk that is away all the same.
+    if title.kind == "movie" and library_ref and not lost.away(conn, title.tracked.key):
         return respond_ok({"back": True, "message": lost.PLAYS})
 
     def played() -> set[int]:
