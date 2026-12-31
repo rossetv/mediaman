@@ -572,7 +572,7 @@ class _Pass:
     read_sessions: Callable[[], Sequence[PlexSession]]
     read_libraries: Callable[[], Mapping[str, str]]
     started: float = field(default_factory=time.monotonic)
-    #: The files its own evictions removed, whose space the room made this pass counts already.
+    #: The files its own evictions removed, whose space the room made this round counts already.
     own: set[str] = field(default_factory=set)
     #: The downloads and releases it could make no room for.
     left_waiting: list[Landing] = field(default_factory=list)
@@ -1758,7 +1758,7 @@ def _one_pass(
     missed = set()
     again = True
     while again:
-        run.stayed, run.left_waiting = False, []
+        run.stayed, run.left_waiting, run.own = False, [], set()
         for disk in disks:
             if disk.trusted:
                 told = _untrusted_keys(conn, disk)

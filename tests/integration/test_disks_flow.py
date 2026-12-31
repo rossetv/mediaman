@@ -463,6 +463,40 @@ def test_where_a_removal_is_refused_and_the_rest_there_is_not_enough_another_dis
     world.assert_settled()
 
 
+def test_no_more_goes_than_two_downloads_need_where_a_removal_is_refused_and_space_comes_late(
+    world,
+):
+    held_off(world)
+    two_shared(world)
+    films = {"Orbit Nine": 300, "Glass Hill": 200, "Long Road": 100, "Long Winter": 90}
+    for name, days in films.items():
+        world.film(name, "archive" if name == "Orbit Nine" else "passport", 12)
+        world.untouched_for(days, name)
+    both_full(world)
+    refused, evict = world.media_id("Orbit Nine"), eviction._Pass.evict
+    snapshot = world.disks["passport"]
+    full = snapshot.other
+
+    def evict_late(self, candidate, *args, **given):
+        if candidate.media_item_id == refused:
+            return None
+        freed = evict(self, candidate, *args, **given)
+        snapshot.other += 12
+        return freed
+
+    world.monkeypatch.setattr(eviction._Pass, "evict", evict_late)
+
+    world.ask_for_film("Night Ferry")
+    world.ask_for_film("Old Harbour")
+    world.run(3)
+    snapshot.other = full
+    world.run(12)
+    world.arrive()
+
+    assert world.plays("Night Ferry") and world.plays("Old Harbour")
+    assert [bool(world.files(name)) for name in films] == [True, False, False, True]
+
+
 def test_where_only_what_mediaman_may_not_delete_is_left_its_folder_is_named(world, unlocked):
     held_off(world)
     two_shared(world)
