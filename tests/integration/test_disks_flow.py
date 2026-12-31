@@ -636,12 +636,6 @@ def test_a_disk_taken_off_the_list_and_added_again_lists_its_titles(world, elsew
         assert world.plays(name) and world.in_library(name), name
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="nothing records the files of a disk that was taken off the list and added again: its"
-    " films stand as deleted to make room, and a kept film that was downloaded meanwhile keeps"
-    " two copies for good",
-)
 def test_a_disk_added_again_leaves_mediaman_knowing_one_copy_of_each_title(world):
     taken_off_and_added_again(world, elsewhere=True)
 

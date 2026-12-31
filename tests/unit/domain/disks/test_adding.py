@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -28,6 +28,17 @@ class _Plex:
         ]
         self.listed: dict[str, list[str]] = {}
         self.scans: list[tuple[str, str]] = []
+        self.movies: list[dict] = []
+        self.busy = False
+
+    def scanning(self, library):
+        return self.busy
+
+    def get_movie_items(self, library):
+        return self.movies
+
+    def get_show_seasons(self, library, *, specials=False):
+        return []
 
     def get_libraries(self):
         return self.libraries
@@ -395,3 +406,70 @@ def test_a_step_that_failed_holds_back_the_new_folders_alone_and_for_good(
 
     assert _places_for(conn, garage) == [True, False]
     assert places.roots_for(conn, "3", "movie") == []
+
+
+def _film(conn, plex, path, tmdb_id, *, lists):
+    """Put a film's file at *path* and have Plex list it."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as file:
+        file.write(b"film")
+    title = os.path.basename(os.path.dirname(path))
+    plex.movies.append(
+        {
+            "title": title,
+            "tmdb_id": tmdb_id,
+            "year": 2019,
+            "added_at": NOW,
+            "tracked_files": [{"path": file_path, "size": 4} for file_path in (*lists, path)],
+        }
+    )
+
+
+def test_films_a_disk_has_already_are_recorded_once_plex_has_read_it(conn, garage, plex):
+    disk_id = adding.begin(conn, garage, "Garage")
+    adding.carry_on(conn, plex, None, now=NOW)
+    _film(conn, plex, f"{garage}/films/Old Harbour/Old Harbour.mkv", 7, lists=())
+    _film(conn, plex, f"{garage}/films/Home Video/Home Video.mkv", None, lists=())
+
+    plex.busy = True
+    adding.carry_on(conn, plex, None, now=NOW + timedelta(minutes=1))
+    assert conn.execute("SELECT COUNT(*) FROM engine_movies").fetchone()[0] == 0
+    plex.busy = False
+    adding.carry_on(conn, plex, None, now=NOW + timedelta(minutes=2))
+
+    found = conn.execute(
+        "SELECT m.tmdb_id, p.path FROM engine_movies m"
+        " JOIN engine_file_places p ON p.kind = 'movie' AND p.file_id = m.file_id"
+    ).fetchall()
+    assert [tuple(r) for r in found] == [(7, f"{garage}/films/Old Harbour/Old Harbour.mkv")]
+    assert os.path.isfile(f"{garage}/films/Home Video/Home Video.mkv")
+    assert places.disk(conn, disk_id).state == "in_use"
+    assert not conn.execute("SELECT 1 FROM engine_meta WHERE key LIKE 'disks:record:%'").fetchone()
+
+
+def test_a_second_copy_on_an_added_disk_is_kept_beside_the_one_on_record(conn, disks, garage, plex):
+    adding.begin(conn, garage, "Garage")
+    adding.carry_on(conn, plex, None, now=NOW)
+    elsewhere = f"{disks}/Media/films/Old Harbour/Old Harbour.mkv"
+    root = store.add_root_folder(conn, "movie", f"{disks}/Media/films", NOW.isoformat())
+    movie = store.add_movie(
+        conn,
+        tmdb_id=7,
+        title="Old Harbour",
+        now=NOW.isoformat(),
+        plex_library_id="1",
+        root_folder_id=root,
+        path="Old Harbour",
+    )
+    current = store.add_movie_file(conn, movie, "Old Harbour.mkv", NOW.isoformat(), size_bytes=4)
+    conn.commit()
+    _film(conn, plex, f"{garage}/films/Old Harbour/Old Harbour.mkv", 7, lists=[elsewhere])
+
+    adding.carry_on(conn, plex, None, now=NOW + timedelta(minutes=1))
+
+    assert conn.execute("SELECT file_id FROM engine_movies").fetchone()[0] == current
+    parted = conn.execute(
+        "SELECT p.slot_id, f.path FROM engine_parted_files p"
+        " JOIN engine_file_places f ON f.kind = p.kind AND f.file_id = p.file_id"
+    ).fetchall()
+    assert [tuple(r) for r in parted] == [(movie, f"{garage}/films/Old Harbour/Old Harbour.mkv")]
