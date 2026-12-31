@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from mediaman.domain.eviction.removing import hanging_folders
 from mediaman.platform.storage import configured_delete_roots
-from mediaman.platform.storage.disk_reads import DiskReads
+from mediaman.platform.storage.disk_reads import DiskReads, is_patient
 from mediaman.platform.storage.disk_usage import is_same_disk
 from mediaman.platform.storage.mounts import disk_key
 from mediaman.shared.settings_reader import get_setting
@@ -331,6 +331,25 @@ def _usage(path: str) -> tuple[int, int]:
     return usage.total, usage.free
 
 
+# Why each folder that cannot be trusted was last logged as such.
+_logged: dict[str, str] = {}
+
+
+def _log_trust(folder: str, reading: _Reading | str) -> None:
+    """Log that *folder* stopped or started being trusted, once for each change."""
+    if not isinstance(reading, str):
+        if _logged.pop(folder, None) is not None:
+            logger.info("Library folder %s is trusted again", folder)
+    # A request gives up too soon to tell a sleeping drive from one that is gone.
+    elif (reading != NO_ANSWER or is_patient()) and _logged.get(folder) != reading:
+        _logged[folder] = reading
+        logger.warning(
+            "Library folder %s is not trusted, and nothing is evicted from it: %s",
+            folder,
+            reading,
+        )
+
+
 def library_disks(conn: sqlite3.Connection) -> list[LibraryDisk]:
     """The disks the ticked libraries' folders are on, read now.
 
@@ -356,8 +375,8 @@ def library_disks(conn: sqlite3.Connection) -> list[LibraryDisk]:
     hanging = hanging_folders()
     for folder in sorted(folders):
         reading = NO_ANSWER if folder in hanging else readings[folder] or NO_ANSWER
+        _log_trust(folder, reading)
         if isinstance(reading, str):
-            logger.info("Library folder %s is not trusted: %s", folder, reading)
             out.append(LibraryDisk(folder, tuple(folders[folder]), (folder,), 0, 0, False, reading))
             continue
         for first, members in groups:
