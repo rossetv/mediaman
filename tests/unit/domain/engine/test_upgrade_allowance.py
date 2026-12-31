@@ -8,6 +8,7 @@ import contextlib
 import threading
 from dataclasses import replace
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -494,3 +495,32 @@ def test_an_upgrade_is_not_stopped_nor_said_to_want_room_as_its_librarys_disk_is
 
     assert world.grab_row(ref)["state"] == "queued"
     assert allowance.upgrades_waiting(world.conn) == []
+
+
+def test_room_after_removals_is_what_making_the_room_would_allow(conn, monkeypatch):
+    disk = SimpleNamespace(trusted=True, pooled=False, disk_key="media", path="/disks/Media")
+    rooms = SimpleNamespace(
+        ways=lambda *_a: (Way("/disks/Media", times=2),),
+        free_in=lambda _path: 10,
+        most_apart=lambda _ways: None,
+    )
+    line = [SimpleNamespace(evictable=True, media_item_id="other", size_bytes=1000)]
+    monkeypatch.setattr(allowance, "GB", 1)
+    monkeypatch.setattr(allowance, "MIN_FREE_AFTER_BYTES", 1)
+    monkeypatch.setattr(allowance, "library_disks", lambda _conn: [disk])
+    monkeypatch.setattr(allowance, "_by_path", lambda *_a: disk)
+    monkeypatch.setattr(current, "engine", lambda: SimpleNamespace(queue=list))
+    monkeypatch.setattr("mediaman.domain.eviction.line.line_for", lambda *_a, **_k: line)
+
+    most = allowance._after_removals(
+        conn,
+        Unit("movie", 1),
+        TitleKey("movie", 1),
+        SimpleNamespace(keep_free_gb=100),
+        rooms,
+        "/disks/Media",
+        "movie",
+    )
+
+    # Written twice beside what is kept: half of 1010, not half of what is left of it after that.
+    assert most([1]) == 504

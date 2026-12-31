@@ -169,7 +169,8 @@ def _after_removals(
             values = (*slots, *slots)
         # rationale: only "?" placeholders are interpolated; every value is bound
         replaced = sum(found[0] or 0 for found in conn.execute(sql, values))
-        end = (spare + goes + replaced - keep - way.margin) // way.times
+        # What stays free is measured with the new one there once, the old one gone.
+        end = spare + goes + replaced - keep - MIN_FREE_AFTER_BYTES
         found = min(end, beside)
         return found if apart is None else min(found, apart)
 
