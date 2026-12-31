@@ -1,0 +1,503 @@
+"""A disk that goes away: what is counted, asked and done, and what a return undoes."""
+
+from __future__ import annotations
+
+import os
+import sys
+import types
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+import mediaman.domain.disks as disks_package
+from mediaman.domain.disks import absence
+from mediaman.domain.engine import config_store
+from mediaman.domain.engine.decide.profiles import quality_named
+from mediaman.domain.engine.library import parted, store
+from mediaman.domain.engine.release import quality
+from mediaman.domain.library.metadata.plex import PlexClient
+from tests.helpers.factories import insert_media_item, insert_scheduled_action
+from tests.helpers.fake_plex import SERVER, TOKEN, FakeMediaPlex
+
+NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
+MINUTE = timedelta(minutes=1)
+HOUR = 3600
+WEEK = 7 * 24 * HOUR
+
+
+class World:
+    """Two shared disks, Media and Garage, each with a films and a TV folder, in one Plex."""
+
+    def __init__(self, conn, plex: FakeMediaPlex, base: Path) -> None:
+        self.conn, self.plex, self.base = conn, plex, base
+        self.client = PlexClient(SERVER, TOKEN)
+        self.letters: list[tuple[str, str, dict]] = []
+        self.roots: dict[tuple[str, str], int] = {}
+        self.disks: dict[str, int] = {}
+        self.now = NOW
+        self.tmdb = 0
+        profile = config_store.add_profile(
+            conn,
+            name="Any",
+            kind="movie",
+            min_quality="WEBDL-720p",
+            cutoff_quality="Bluray-2160p",
+            max_quality="Bluray-2160p",
+            rank=lambda name: quality.rank("movie", quality_named(name)),
+        )
+        config_store.set_library_settings(conn, "1", kind="movie", profile_id=profile)
+        for name in ("Media", "Garage"):
+            self.add_disk(name)
+        for library, kind, section in (("1", "movie", "movie"), ("2", "tv", "show")):
+            plex.add_section(library, section, [self.folder(n, kind) for n in self.disks])
+
+    def folder(self, disk: str, kind: str = "movie") -> Path:
+        return self.base / "disks" / disk / ("films" if kind == "movie" else "tv")
+
+    def add_disk(self, name: str) -> int:
+        disk = self.conn.execute(
+            "INSERT INTO engine_disks (name, path, shared, added_at) VALUES (?, ?, 1, ?)",
+            (name, str(self.base / "disks" / name), NOW.isoformat()),
+        ).lastrowid
+        self.disks[name] = disk
+        for library, kind in (("1", "movie"), ("2", "tv")):
+            folder = self.folder(name, kind)
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / ".mediaman-root").write_text("x")
+            root = store.add_root_folder(self.conn, kind, str(folder), NOW.isoformat())
+            self.conn.execute(
+                "UPDATE engine_root_folders SET disk_id = ?, plex_library_id = ? WHERE id = ?",
+                (disk, library, root),
+            )
+            self.roots[name, kind] = root
+        self.conn.commit()
+        return disk
+
+    def film(
+        self,
+        disk: str,
+        title: str,
+        *,
+        kept: bool = False,
+        movie: int | None = None,
+        quality_name: str = "WEBDL-1080p",
+    ) -> tuple[int, int, Path]:
+        """A film with a file on *disk*, listed by Plex; its movie id, file id and path."""
+        file = self.folder(disk) / title / f"{title}.mkv"
+        file.parent.mkdir(exist_ok=True)
+        file.write_bytes(title.encode())
+        new = movie is None
+        if new:
+            self.tmdb += 1
+            movie = store.add_movie(
+                self.conn,
+                tmdb_id=self.tmdb,
+                title=title,
+                now=NOW.isoformat(),
+                plex_library_id="1",
+                root_folder_id=self.roots[disk, "movie"],
+                path=title,
+            )
+        file_id = store.add_movie_file(
+            self.conn,
+            movie,
+            f"{title}.mkv",
+            NOW.isoformat(),
+            size_bytes=file.stat().st_size,
+            quality_name=quality_name,
+            root_folder_id=self.roots[disk, "movie"],
+            folder=title,
+        )
+        self.plex.scan("1")
+        if new:
+            media_id = self.plex.item_of(str(file)).key
+            insert_media_item(
+                self.conn,
+                id=media_id,
+                media_type="movie",
+                plex_library_id=1,
+                plex_rating_key=media_id,
+                file_path=str(file),
+            )
+            self._matched(media_id)
+            if kept:
+                insert_scheduled_action(
+                    self.conn, media_item_id=media_id, action="protected_forever", token=media_id
+                )
+        self.conn.commit()
+        return movie, file_id, file
+
+    def _matched(self, media_id: str) -> None:
+        self.conn.execute("UPDATE media_items SET tmdb_id = ? WHERE id = ?", (self.tmdb, media_id))
+
+    def season(self, where: list[str]) -> tuple[int, list[int]]:
+        """A show's first season, an episode on each disk named in *where*."""
+        self.tmdb += 1
+        show = store.add_series(
+            self.conn,
+            tmdb_id=self.tmdb,
+            title="Night Ferry",
+            now=NOW.isoformat(),
+            plex_library_id="2",
+            root_folder_id=self.roots[where[0], "tv"],
+            path="Night Ferry",
+        )
+        store.add_season(self.conn, show, 1)
+        episodes = []
+        for number, disk in enumerate(where, 1):
+            episode = store.add_episode(self.conn, show, 1, number)
+            name = f"Night Ferry - S01E0{number}.mkv"
+            (self.folder(disk, "tv") / "Night Ferry").mkdir(exist_ok=True)
+            (self.folder(disk, "tv") / "Night Ferry" / name).write_bytes(b"episode")
+            store.add_episode_file(
+                self.conn,
+                episode,
+                name,
+                NOW.isoformat(),
+                size_bytes=7,
+                root_folder_id=self.roots[disk, "tv"],
+                folder="Night Ferry",
+            )
+            episodes.append(episode)
+        insert_media_item(
+            self.conn,
+            id=f"s{show}",
+            media_type="tv",
+            season_number=1,
+            plex_library_id=2,
+            file_path=str(self.folder(where[0], "tv") / "Night Ferry"),
+        )
+        self._matched(f"s{show}")
+        self.conn.commit()
+        return show, episodes
+
+    def unplug(self, disk: str = "Garage") -> None:
+        (self.base / "disks" / disk).rename(self.base / f"away-{disk}")
+
+    def plug(self, disk: str = "Garage") -> None:
+        (self.base / f"away-{disk}").rename(self.base / "disks" / disk)
+
+    def look(self, after: timedelta = MINUTE) -> None:
+        self.now += after
+        absence.look(self.conn, self.client, self.now, secret_key="k")
+
+    def missing_for(self, seconds: int, disk: str = "Garage") -> None:
+        """Look as if the disk had been missing for *seconds* of counted time."""
+        self.look()
+        self.conn.execute(
+            "UPDATE engine_disks SET away_seconds = ? WHERE id = ?",
+            (seconds, self.disks[disk]),
+        )
+        self.conn.commit()
+        self.look()
+
+    def disk(self, name: str = "Garage"):
+        return self.conn.execute(
+            "SELECT * FROM engine_disks WHERE id = ?", (self.disks[name],)
+        ).fetchone()
+
+    def one(self, sql: str, *args):
+        return self.conn.execute(sql, args).fetchone()
+
+
+@pytest.fixture
+def moves(monkeypatch):
+    """A stand-in for the mover: ``switch`` notes what it was asked to switch."""
+    switched: list[int] = []
+
+    def switch(conn, move_id):
+        switched.append(move_id)
+        conn.execute("UPDATE engine_moves SET state = 'switched' WHERE id = ?", (move_id,))
+
+    fake = types.ModuleType("mediaman.domain.disks.moves")
+    fake.switch = switch
+    fake.switched = switched
+    monkeypatch.setitem(sys.modules, fake.__name__, fake)
+    monkeypatch.setattr(disks_package, "moves", fake, raising=False)
+    return fake
+
+
+@pytest.fixture
+def world(conn, tmp_path, monkeypatch, moves) -> World:
+    plex = FakeMediaPlex().install(monkeypatch)
+    plex.auto_empty = False
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path / "disks"))
+    monkeypatch.setattr(parted, "plex_sessions", lambda conn, key: [])
+    world = World(conn, plex, tmp_path)
+
+    def send(conn, secret_key, what, name, **facts):
+        world.letters.append((what, name, facts))
+
+    monkeypatch.setattr(absence.mail, "send", send)
+    return world
+
+
+def _files(world: World) -> list[str]:
+    return sorted(str(p.relative_to(world.base)) for p in world.base.rglob("*.mkv"))
+
+
+def test_an_unplugged_disk_is_asked_about_after_an_hour_and_nothing_happens_to_it(world):
+    movie, file_id, _ = world.film("Garage", "Orbit Seven")
+    world.unplug()
+    before = _files(world)
+
+    world.missing_for(HOUR - 120)
+    assert world.letters == []
+    world.missing_for(HOUR)
+
+    what, name, facts = world.letters[0]
+    assert (what, name) == ("asked", "Garage")
+    assert facts["once"] == f"{world.disks['Garage']}:{world.disk()['away_since']}"
+    assert facts["on"] - world.now > timedelta(days=6)
+    absence.answer(world.conn, world.disks["Garage"], "coming")
+    world.missing_for(WEEK + HOUR)
+
+    assert world.disk()["state"] == "in_use"
+    assert world.one("SELECT file_id, evicted_at FROM engine_movies")[:] == (file_id, None)
+    assert _files(world) == before
+
+    world.plug()
+    world.look()
+    assert world.disk()["away_since"] is None and world.disk()["answer"] is None
+
+
+def test_a_week_without_an_answer_keeps_the_kept_wanted_and_lets_the_others_leave(world):
+    kept = [world.film("Garage", f"Kept {n}", kept=True)[0] for n in range(2)]
+    others = [world.film("Garage", f"Other {n}")[0] for n in range(3)]
+    stays = world.film("Media", "Elsewhere")[1]
+    world.unplug()
+
+    world.missing_for(WEEK)
+
+    disk = world.disk()
+    assert disk["state"] == "gone"
+    rows = {r["id"]: r for r in world.conn.execute("SELECT * FROM engine_movies")}
+    for movie in kept:
+        assert rows[movie]["file_id"] is None and rows[movie]["evicted_at"] is None
+        assert rows[movie]["monitored"] == 1
+    for movie in others:
+        assert rows[movie]["file_id"] is None and rows[movie]["evicted_at"]
+        assert not rows[movie]["monitored"]
+    assert world.one("SELECT file_id FROM engine_movies WHERE title = 'Elsewhere'")[0] == stays
+    assert world.one("SELECT COUNT(*) FROM engine_parted_files")[0] == 5
+    audited = world.conn.execute(
+        "SELECT a.detail FROM audit_log a JOIN deleted_media d ON d.audit_id = a.id"
+        " WHERE a.action = 'evicted'"
+    ).fetchall()
+    assert [r[0] for r in audited] == ["disk_gone:Garage"] * 3
+    what, _, facts = world.letters[-1]
+    assert what == "gone" and (facts["kept"], facts["partly"], facts["others"]) == (2, 0, 3)
+
+
+def test_a_season_partly_elsewhere_is_not_evicted_and_stays_wanted(world):
+    show, (here, there) = world.season(["Media", "Garage"])
+    assert absence.would_leave(world.conn, world.disks["Garage"]) == (0, 1, 0)
+    world.unplug()
+
+    world.missing_for(WEEK)
+
+    assert world.one("SELECT evicted_at FROM engine_seasons")[0] is None
+    assert world.one("SELECT file_id FROM engine_episodes WHERE id = ?", here)[0] is not None
+    assert world.one("SELECT file_id, monitored FROM engine_episodes WHERE id = ?", there)[:] == (
+        None,
+        1,
+    )
+
+
+def test_a_season_all_on_the_disk_leaves_as_an_evicted_one(world):
+    world.season(["Garage", "Garage"])
+    world.unplug()
+
+    world.missing_for(WEEK)
+
+    assert world.one("SELECT evicted_at FROM engine_seasons")[0]
+    assert world.one("SELECT COUNT(*) FROM engine_episodes WHERE file_id IS NOT NULL")[0] == 0
+
+
+def test_a_disk_back_from_the_dead_brings_its_titles_back(world):
+    movie, file_id, _ = world.film("Garage", "Orbit Seven")
+    show, (episode,) = world.season(["Garage"])
+    world.unplug()
+    world.missing_for(WEEK)
+
+    world.plug()
+    world.look()
+
+    assert world.disk()["state"] == "in_use" and world.disk()["back_at"]
+    assert world.one("SELECT file_id, evicted_at, monitored FROM engine_movies")[:] == (
+        file_id,
+        None,
+        1,
+    )
+    assert world.one("SELECT evicted_at, monitored FROM engine_seasons")[:] == (None, 1)
+    assert world.one("SELECT file_id FROM engine_episodes")[0] is not None
+    assert world.one("SELECT COUNT(*) FROM engine_parted_files")[0] == 0
+
+
+def test_time_mediaman_was_off_does_not_count(world):
+    world.film("Garage", "Orbit Seven")
+    world.unplug()
+    world.look()
+
+    world.look(timedelta(days=8))
+    world.look()
+
+    assert world.disk()["state"] == "in_use"
+    assert world.disk()["away_seconds"] < HOUR
+
+
+def test_nothing_is_counted_while_every_disk_is_away(world):
+    world.film("Garage", "Orbit Seven")
+    world.unplug("Garage")
+    world.unplug("Media")
+
+    world.look()
+    world.look()
+
+    assert world.disk()["away_seconds"] == 0 and world.disk("Media")["away_seconds"] == 0
+    assert world.letters == []
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root opens any folder")
+def test_a_disk_mediaman_may_not_open_is_not_missing(world):
+    world.film("Garage", "Orbit Seven")
+    folders = [world.folder("Garage", "movie"), world.folder("Garage", "tv")]
+    for folder in folders:
+        folder.chmod(0)
+    try:
+        world.look()
+    finally:
+        for folder in folders:
+            folder.chmod(0o755)
+
+    assert world.disk()["away_since"] is None
+
+
+def test_a_disk_plex_still_reads_is_not_counted(world, monkeypatch):
+    world.film("Garage", "Orbit Seven")
+    world.unplug()
+    monkeypatch.setattr(world.client, "reads", lambda key, path: True)
+
+    world.look()
+    world.look()
+    assert world.disk()["away_seconds"] == 0
+    world.missing_for(WEEK)
+
+    assert world.disk()["plex_sees"] == 1 and world.disk()["state"] == "in_use"
+    assert world.letters == []
+
+
+def test_with_no_other_disk_for_its_libraries_it_is_waited_for(world):
+    world.film("Garage", "Orbit Seven")
+    world.conn.execute(
+        "UPDATE engine_disks SET state = 'emptying' WHERE id = ?", (world.disks["Media"],)
+    )
+    world.unplug()
+
+    world.missing_for(WEEK)
+
+    assert world.disk()["state"] == "in_use" and world.letters == []
+    with pytest.raises(absence.Refused):
+        absence.count_as_gone(world.conn, world.disks["Garage"], by="person")
+
+
+def test_a_disk_that_is_there_cannot_be_counted_as_gone(world):
+    world.film("Garage", "Orbit Seven")
+
+    with pytest.raises(absence.Refused):
+        absence.count_as_gone(world.conn, world.disks["Garage"], by="person")
+
+
+def test_gone_switches_a_whole_copy_first_and_ends_the_other_moves(world, moves):
+    world.unplug()
+    world.look()
+    for state_, source, target in (
+        ("copied", "Garage", "Media"),
+        ("copying", "Media", "Garage"),
+        ("switched", "Garage", "Media"),
+    ):
+        world.conn.execute(
+            "INSERT INTO engine_moves (kind, title_id, from_disk, to_disk, why, state, asked_at)"
+            " VALUES ('movie', 1, ?, ?, 'room', ?, ?)",
+            (world.disks[source], world.disks[target], state_, NOW.isoformat()),
+        )
+    world.conn.commit()
+
+    absence.count_as_gone(world.conn, world.disks["Garage"], by="person")
+
+    assert moves.switched == [1]
+    states = [r[0] for r in world.conn.execute("SELECT state FROM engine_moves ORDER BY id")]
+    assert states == ["switched", "cancelled", "switched"]
+
+
+def test_a_download_on_its_way_to_a_gone_disk_is_cancelled(world):
+    movie = world.film("Media", "Orbit Seven")[0]
+    grab = world.conn.execute(
+        "INSERT INTO engine_grabs (kind, title_id, root_folder_id, release_title, state,"
+        " created_at, updated_at, state_since, origin, tracking_id) VALUES ('movie', ?, ?,"
+        " 'Orbit.Seven', 'downloading', ?, ?, ?, 'request', 't1')",
+        (movie, world.roots["Garage", "movie"], *[NOW.isoformat()] * 3),
+    ).lastrowid
+    world.conn.execute(
+        "INSERT INTO engine_grab_items (grab_id, movie_id, active) VALUES (?, ?, 1)",
+        (grab, movie),
+    )
+    world.conn.commit()
+    world.unplug()
+
+    world.missing_for(WEEK)
+
+    assert world.one("SELECT state FROM engine_grabs")[0] == "cancelled"
+
+
+def test_a_gone_disk_is_taken_off_once_plex_has_let_go_of_its_folders(world):
+    movie = world.film("Garage", "Orbit Seven")[0]
+    world.unplug()
+    world.missing_for(WEEK)
+    disk = world.disks["Garage"]
+
+    with pytest.raises(absence.Refused, match="still in Plex"):
+        absence.take_off(world.conn, world.client, disk)
+    world.client.set_folders("1", [str(world.folder("Media"))])
+    world.client.set_folders("2", [str(world.folder("Media", "tv"))])
+    absence.take_off(world.conn, world.client, disk)
+
+    assert world.one("SELECT COUNT(*) FROM engine_disks")[0] == 1
+    assert world.one("SELECT COUNT(*) FROM engine_movie_files")[0] == 0
+    assert world.one("SELECT COUNT(*) FROM engine_parted_files")[0] == 0
+    assert (
+        world.one("SELECT root_folder_id FROM engine_movies WHERE id = ?", movie)[0]
+        == (world.roots["Media", "movie"])
+    )
+    world.plug()
+    world.add_disk("Garage")
+    world.look()
+    assert world.disk()["state"] == "in_use"
+
+
+def test_a_silent_plex_stops_taking_off(world, monkeypatch):
+    world.film("Garage", "Orbit Seven")
+    world.unplug()
+    world.missing_for(WEEK)
+
+    def silent(section):
+        raise ConnectionError
+
+    monkeypatch.setattr(world.client, "folders", silent)
+
+    with pytest.raises(absence.Refused, match="isn’t answering"):
+        absence.take_off(world.conn, world.client, world.disks["Garage"])
+
+
+def test_an_empty_disk_that_is_unplugged_leaves_the_list_without_a_question(world):
+    world.conn.execute(
+        "UPDATE engine_disks SET state = 'empty' WHERE id = ?", (world.disks["Garage"],)
+    )
+    world.client.set_folders("1", [str(world.folder("Media"))])
+    world.client.set_folders("2", [str(world.folder("Media", "tv"))])
+    world.unplug()
+
+    world.look()
+
+    assert world.disk() is None and world.letters == []
