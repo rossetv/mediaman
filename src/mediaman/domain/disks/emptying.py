@@ -563,11 +563,18 @@ def _account(conn: sqlite3.Connection, disk: places.Disk) -> _Account | None:
     known = {one.title for one in found.titles} - all_left
     of_titles = {path: code for paths in unread.values() for path, code in paths.items()}
     there = _sizes_of(disk, of_titles)
+    # What lies beside several seasons may have been left by more than one of them.
+    told: set[str] = set()
     for title, paths in unread.items():
         if title in known or title in moving:
             continue
         for code in set(paths.values()):
-            stay = [p for p, of in paths.items() if of == code and (there is None or p in there)]
+            stay = [
+                p
+                for p, of in paths.items()
+                if of == code and p not in told and (there is None or p in there)
+            ]
+            told.update(stay)
             if stay:
                 why.setdefault(code, []).extend(_left_of(conn, disk, title, stay))
     if waiting := _held_downloads(conn, disk.id):

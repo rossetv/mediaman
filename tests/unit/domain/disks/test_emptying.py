@@ -26,6 +26,7 @@ from mediaman.domain.eviction import disks as eviction_disks
 from mediaman.domain.library.activity.sources import PlexSession
 from mediaman.domain.mail import disks as mail
 from mediaman.platform import db as database
+from mediaman.platform.storage import deletion as storage
 from mediaman.platform.storage import disk_reads
 from mediaman.shared.time import now_utc
 from tests.helpers.factories import insert_media_item, insert_settings
@@ -416,6 +417,37 @@ def test_a_shows_poster_is_told_by_the_seasons_that_stay(emptied, monkeypatch):
     emptied.minutes()
 
     assert list(emptied.left()) == ["unread"] and emptied.rest_moved()
+
+
+def _undeletable(monkeypatch, *names):
+    """No file with one of *names* in its path can be deleted, as on a disk turned read-only."""
+    real = storage._unlink_regular_file
+
+    def refuse(path, *args, **kwargs):
+        if any(name in str(path) for name in names):
+            raise OSError(errno.EROFS, "Read-only file system", str(path))
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(storage, "_unlink_regular_file", refuse)
+
+
+def test_a_poster_that_stayed_behind_two_seasons_is_named_once(emptied, monkeypatch):
+    emptied.rig.show()
+    _part_of_a_season(emptied.rig, 2)
+    show = emptied.rig.path("media", "tv", SHOW)
+    (show / "poster.jpg").write_bytes(b"x")
+    there = emptied.rig.path("archive", "tv", SHOW, "poster.jpg")
+    there.parent.mkdir()
+    there.write_bytes(b"another")
+    emptied.stop()
+    with monkeypatch.context() as patch:
+        _undeletable(patch, "S01E0")
+        emptied.minutes()
+
+    emptied.minutes()
+
+    assert not list(show.rglob("*.mkv"))
+    assert emptied.left() == {"target_exists": [f"tv/{SHOW}/poster.jpg"]}
 
 
 def _listed_twice(emptied):
