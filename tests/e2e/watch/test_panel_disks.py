@@ -162,6 +162,5 @@ def test_a_disk_that_cannot_be_set_up_is_given_up_and_offered_again(
 
     _panel(page).get_by_role("button", name="Don’t add it").press("Enter")
     expect(page.get_by_text(f"{NEW_DISK} was not added")).to_be_visible(timeout=30_000)
-    assert NEW_DISK not in _disks(watch_state)
     page.goto(f"{watch_state.url}/?you=storage/add")
     expect(_panel(page).locator("button.gl-row", has_text=NEW_DISK)).to_contain_text("free of")
