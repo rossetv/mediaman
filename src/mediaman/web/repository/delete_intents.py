@@ -30,7 +30,6 @@ from mediaman.domain.library.scanner.repository import (
     is_protected,
 )
 from mediaman.domain.library.scanner.repository.rekeyed import hand_keeps_to_copies
-from mediaman.domain.library.scanner.repository.scheduled_actions import fetch_others_paths
 from mediaman.platform.db import write_transaction
 from mediaman.platform.storage import (
     Stamp,
@@ -367,12 +366,12 @@ def _reconcile_one_intent(
         on_disk = gone and _tracked_file_on_disk(
             conn, media_item_id, delete_roots or [], intent_files(intent) or ()
         )
-        copies = []
         if gone and not on_disk:
-            from mediaman.domain.media_actions.deletion import _drop_copies, _parted_copies
+            from mediaman.domain.media_actions.deletion import drop_parted_copies
 
-            # Read first: the engine may forget the title with its files.
-            copies = _parted_copies(conn, MediaDeleteSnapshot(**item))
+            # Before the booking, which nothing comes back to; and before the engine may
+            # forget the title with its files.
+            drop_parted_copies(conn, media_item_id, MediaDeleteSnapshot(**item), delete_roots or [])
             _engine_forgets(conn, item, media_item_id, intent_files(intent))
         if on_disk and not confirmed:
             _fail_delete_intent(
@@ -457,9 +456,6 @@ def _reconcile_one_intent(
                 except EngineError as exc:
                     # The delete is booked; the keep stays, which loses nothing.
                     logger.warning("delete_intent.show_keep_left intent_id=%s — %s", intent_id, exc)
-            if copies:
-                others = fetch_others_paths(conn, [c.path for c in copies], [media_item_id])
-                _drop_copies(conn, copies, delete_roots or [], others)
             watch_catalog.clear_library_index()
             logger.info(
                 "delete_intent.reconciled intent_id=%s media_id=%s reason=verified_gone",

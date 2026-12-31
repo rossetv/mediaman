@@ -622,9 +622,20 @@ def _stopped(*args, **kwargs):
     raise KeyboardInterrupt
 
 
-@pytest.mark.parametrize("cut_at", [None, "_run_delete", "_finalise_delete"])
+@pytest.mark.parametrize(
+    "cuts",
+    [
+        (),
+        ("_run_delete",),
+        ("_finalise_delete",),
+        ("_drop_copies",),
+        ("_run_delete", "_drop_copies"),
+        ("_finalise_delete", "_drop_copies"),
+    ],
+    ids=" then ".join,
+)
 @pytest.mark.parametrize("away", [None, "2026-03-09T00:00:00+00:00"])
-def test_a_delete_takes_the_copy_a_title_was_parted_from(conn, root, monkeypatch, away, cut_at):
+def test_a_delete_takes_the_copy_a_title_was_parted_from(conn, root, monkeypatch, away, cuts):
     from mediaman.web.repository.delete_intents import reconcile_pending_delete_intents
 
     engine = _engine(root)
@@ -651,13 +662,19 @@ def test_a_delete_takes_the_copy_a_title_was_parted_from(conn, root, monkeypatch
     parted.parent.mkdir(parents=True)
     parted.write_bytes(b"old")
 
-    if cut_at:
-        with monkeypatch.context() as patch:
-            patch.setattr(deletion, cut_at, _stopped)
-            with pytest.raises(KeyboardInterrupt):
-                _delete(conn, "m1")
-        assert parted.exists()
+    def finish() -> None:
         reconcile_pending_delete_intents(conn, delete_roots=[str(root)])
+
+    steps = [lambda: _delete(conn, "m1"), finish]
+    for step, cut in zip(steps, cuts, strict=False):
+        with monkeypatch.context() as patch:
+            patch.setattr(deletion, cut, _stopped)
+            with pytest.raises(KeyboardInterrupt):
+                step()
+        # Not booked yet: a booked delete is never looked at again.
+        assert _exists(conn, "m1")
+    if cuts:
+        finish()
     else:
         _delete(conn, "m1")
 

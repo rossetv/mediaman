@@ -77,7 +77,10 @@ from mediaman.domain.library.scanner.removal import (
     forget_gone,
     plan_removal,
 )
-from mediaman.domain.library.scanner.repository.scheduled_actions import is_latest_audit
+from mediaman.domain.library.scanner.repository.scheduled_actions import (
+    fetch_others_paths,
+    is_latest_audit,
+)
 from mediaman.platform.db import write_transaction
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.storage import (
@@ -402,6 +405,15 @@ def _drop_copies(
             # The engine may have dropped the whole title, its file rows with it.
             with contextlib.suppress(ValueError):
                 store.remove_file(conn, copy.kind, copy.file_id)
+
+
+def drop_parted_copies(
+    conn: sqlite3.Connection, media_id: str, snapshot: MediaDeleteSnapshot, roots: list[str]
+) -> None:
+    """Drop the parted copies of a title whose delete is about to be booked as confirmed."""
+    copies = _parted_copies(conn, snapshot)
+    others = fetch_others_paths(conn, [copy.path for copy in copies], [media_id])
+    _drop_copies(conn, copies, roots, others)
 
 
 def _look(paths: Iterable[str]) -> dict[str, os.stat_result]:
@@ -769,6 +781,8 @@ def finish_delete(conn: sqlite3.Connection, intent: sqlite3.Row, secret_key: str
             detail = f"Not deleted: {found[0][1].title} — {said}"
             _fail_delete_intent(conn, intent_id, media_id, detail, said, space_bytes=freed or None)
             return True
+        # Before the booking: a delete cut short between the two is still to be finished.
+        _drop_copies(conn, copies, roots, plan.protected)
         _finalise_delete(
             found[0][1],
             conn=conn,
@@ -777,7 +791,6 @@ def finish_delete(conn: sqlite3.Connection, intent: sqlite3.Row, secret_key: str
             username=None,
             freed=freed,
         )
-        _drop_copies(conn, copies, roots, plan.protected)
         whole = intent["target_id"].endswith(_WHOLE_SHOW)
         if whole and not _asked_since(conn, found[0][1], intent["started_at"]):
             # Who pressed is not on record, so nobody's ask is left out.
@@ -1651,6 +1664,7 @@ def _delete_all(
                     roots=roots,
                     username=username,
                 )
+                _drop_copies(conn, copies, roots, removal.protected)
                 _finalise_delete(
                     snapshot,
                     conn=conn,
@@ -1660,7 +1674,6 @@ def _delete_all(
                     freed=done.freed,
                     via=via,
                 )
-                _drop_copies(conn, copies, roots, removal.protected)
             except DeleteRefused as refused:
                 logger.info(
                     "media.delete_refused id=%s reason=%s via=%s", each, refused.message, via
