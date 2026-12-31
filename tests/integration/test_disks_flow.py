@@ -272,6 +272,51 @@ def test_the_preview_tells_the_seasons_that_then_go(world):
     assert world.files("Orbit Seven") == [] and world.files("Glass Hill")
 
 
+def shows_on_two_disks(world: World, shows: dict[str, int], first: int, later: int) -> None:
+    """Shows untouched for so many days, their first seasons on "passport" and their second on
+    "archive", which is so short that all of those are not enough for a film there."""
+    held_off(world)
+    two_shared(world)
+    for name, days in shows.items():
+        world.show(name, "passport", season=1, size=first)
+        world.show(name, "archive", season=2, size=later)
+        world.untouched_for(days + 1, name, season=1)
+        world.untouched_for(days, name, season=2)
+    world.fill("passport")
+    world.fill("archive", leaving=-KEEP_FREE)
+
+
+def everything_that_would_go(world: World) -> preview.Preview:
+    return preview.would_go(
+        world.conn, {}, secret_key="x", now=world.now, read_sessions=list, every=True
+    )
+
+
+def test_the_preview_counts_what_it_takes_from_the_later_seasons_disk_against_its_limit(world):
+    shows_on_two_disks(world, {"Orbit Seven": 800, "Long Road": 700}, first=6, later=7)
+    world.limit(13)
+    world.ask_for_film("Night Ferry", size=5)
+    world.ask_for_film("Old Harbour", size=5)
+
+    told = everything_that_would_go(world)
+    world.run(3)
+
+    assert (told.count, told.today.count) == (4, 2)
+    assert world.files("Orbit Seven") == [] and len(world.files("Long Road")) == 4
+
+
+def test_the_preview_counts_each_day_anew_against_the_limit_of_the_later_seasons_disk(world):
+    shows = {"Orbit Seven": 800, "Long Road": 700, "Orbit Nine": 600}
+    shows_on_two_disks(world, shows, first=9, later=6)
+    world.limit(11)
+    for name in ("Night Ferry", "Old Harbour", "Long Winter"):
+        world.ask_for_film(name, size=8)
+
+    told = everything_that_would_go(world)
+
+    assert (told.count, told.today.count) == (6, 2)
+
+
 @pytest.mark.parametrize("why", ["kept", "watched"])
 def test_a_season_is_passed_over_where_the_later_one_may_not_go_with_it(world, why):
     a_show_on_two_disks(world)

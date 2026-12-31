@@ -268,7 +268,7 @@ class _Disk:
         found, line = _Course(), _Line(self)
         look, left = self.look, self.left
         for day in count():
-            if day == 1:
+            if day:
                 line.go_on(self.tomorrow, found.days)
             if day and self.run.cfg.daily_limit_on:
                 left = self.run.cfg.daily_limit_gb * GB
@@ -313,7 +313,7 @@ class _Disk:
             elif not chosen or (left is not None and line.frees(chosen) > left):
                 break
             title = chosen[0]
-            line.lines.went(title.media_item_id)
+            line.lines.plan(title, line.size(title))
             found.days[title.media_item_id] = day
             found.titles[title.media_item_id] = title
             if not line.doubt:

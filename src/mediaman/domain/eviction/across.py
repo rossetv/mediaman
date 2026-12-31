@@ -65,6 +65,8 @@ class Lines:
         self.ways: Ways = {} if ways is None else ways
         self._may = may
         self._gone: set[str] = set()
+        # By disk, the bytes planned to go that its count of the day does not hold.
+        self._planned: Counter[str] = Counter()
         # By disk, its titles by their id in line order: each by its own line alone, and joined.
         self._read: dict[str, dict[str, Candidate]] = {}
         self._joined: dict[str, dict[str, Candidate]] = {}
@@ -129,10 +131,15 @@ class Lines:
         """Take the title out of the lines: it is gone."""
         self._gone.add(media_item_id)
 
+    def plan(self, one: Candidate, size: int) -> None:
+        """Take *one* out of the lines as if it went, its *size* counted for its disk's limit."""
+        self.went(one.media_item_id)
+        self._planned[one.disk_key] += size
+
     def with_none_gone(self) -> Lines:
         """The same lines, which lose nothing by what goes from these, nor these by them."""
         fresh = copy(self)
-        fresh._gone = set()
+        fresh._gone, fresh._planned = set(), Counter()
         return fresh
 
     def steps(
@@ -204,7 +211,9 @@ class Lines:
         """Whether each disk may lose today the bytes *going* from it."""
         for disk_key, size in going.items():
             left = left_today(self.conn, disk_key, self.cfg, self.now)
-            if self.is_stopped(disk_key) or (left is not None and size > left):
+            if self.is_stopped(disk_key) or (
+                left is not None and size + self._planned[disk_key] > left
+            ):
                 return False
         return True
 
