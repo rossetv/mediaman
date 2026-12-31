@@ -675,7 +675,7 @@ CREATE TABLE IF NOT EXISTS engine_parted_files (
     slot_id INTEGER NOT NULL,
     file_id INTEGER NOT NULL,
     parted_at TEXT NOT NULL,
-    -- again | gone | left
+    -- again | gone | left | unread
     why TEXT NOT NULL,
     evicted_at TEXT,
     PRIMARY KEY (kind, slot_id, file_id)

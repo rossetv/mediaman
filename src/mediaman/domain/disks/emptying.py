@@ -8,12 +8,11 @@ One account, ``_account``, says what becomes of all that is on the disk: it is s
 stays and why. Once nothing is still to go the admins are told that the disk can be unplugged, and
 it is called empty where nothing stays.
 
-A title that cannot be read is downloaded again to another disk; its file here is ``parted.LEFT``.
+A title that cannot be read is downloaded again to another disk; its file here is ``parted.UNREAD``.
 """
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import json
 import logging
@@ -31,7 +30,7 @@ from mediaman.domain.engine.api import EngineUnavailable, Kind
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.gate import engine_mode
-from mediaman.domain.engine.library import parted, places, presence, wanted
+from mediaman.domain.engine.library import parted, places, presence
 from mediaman.domain.engine.search.space import Rooms
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.disks import LibraryDisk, library_disks
@@ -455,23 +454,32 @@ def _left_of(
 
 def _let_go(conn: sqlite3.Connection, disk_id: int) -> dict[moves.Title, dict[str, str]]:
     """The files on the disk that their titles have let go of, by path, with what is said of each:
-    that its title has another by now, is downloaded again, or that no copy was found; and that
-    it is an old copy where nobody wants the title any more."""
+    that it cannot be deleted, or still ``waits`` to be, or to be given back; that its title is
+    downloaded again, or no copy was found; and that it is an old copy where nobody wants the
+    title any more."""
     found: dict[moves.Title, dict[str, str]] = {}
     for row in conn.execute(
-        "SELECT f.path, f.title_id, p.kind, p.slot_id, p.parted_at, e.season_number AS season,"
-        " COALESCE(m.file_id, e.file_id) AS file_id FROM engine_parted_files p"
+        "SELECT f.path, f.title_id, p.kind, p.slot_id, p.parted_at, p.why,"
+        " e.season_number AS season, COALESCE(m.file_id, e.file_id) AS file_id,"
+        " COALESCE(mf.added_at, ef.added_at, '') AS arrived FROM engine_parted_files p"
         " JOIN engine_file_places f ON f.kind = p.kind AND f.file_id = p.file_id"
         " JOIN engine_root_folders r ON r.id = f.root_folder_id"
         " LEFT JOIN engine_movies m ON p.kind = 'movie' AND m.id = p.slot_id"
         " LEFT JOIN engine_episodes e ON p.kind = 'episode' AND e.id = p.slot_id"
-        " WHERE p.why = ? AND r.disk_id = ?",
-        (parted.LEFT, disk_id),
+        " LEFT JOIN engine_movie_files mf ON mf.id = m.file_id"
+        " LEFT JOIN engine_episode_files ef ON ef.id = e.file_id"
+        " WHERE p.why IN (?, ?) AND r.disk_id = ?",
+        (parted.LEFT, parted.UNREAD, disk_id),
     ).fetchall():
         kind = "movie" if row["kind"] == "movie" else "tv"
         codes = found.setdefault((kind, row["title_id"], row["season"]), {})
         if row["file_id"] is not None:
-            codes.setdefault(row["path"], "delete_failed")
+            since = max(row["parted_at"], row["arrived"])
+            waits = moves.waits_to_go(row["path"], since)
+            codes.setdefault(row["path"], "waits" if waits else "delete_failed")
+            continue
+        if row["why"] == parted.LEFT:
+            codes[row["path"]] = "waits"
             continue
         if not search_state.is_wanted(conn, Unit(cast(Kind, kind), row["title_id"], row["season"])):
             codes[row["path"]] = "old_copy"
@@ -597,9 +605,9 @@ def _account(conn: sqlite3.Connection, disk: places.Disk) -> _Account | None:
             held.add(one.title)
         elif one.title in failed:
             stays(failed[one.title], one)
-        elif one.paths <= unread.get(one.title, {}).keys():
+        elif one.paths <= {p for p, of in unread.get(one.title, {}).items() if of == "unread"}:
             all_left.add(one.title)
-            of_title["unread"] += 1
+            of_title["unread"] += not takes[one.title]
         elif one.title in twice:
             stays("two_copies", one)
         elif _in_any(lost, one.paths):
@@ -639,6 +647,9 @@ def _account(conn: sqlite3.Connection, disk: places.Disk) -> _Account | None:
 
     # Of a title that has moved, side files may be left.
     known = {one.title for one in found.titles} - all_left
+    again = {title for title in all_left if takes[title]}
+    for title in again:
+        unread[title] = {p: "again" if c == "unread" else c for p, c in unread[title].items()}
     let_go = _let_go(conn, disk.id)
     for title, paths in let_go.items():
         unread[title] = unread.get(title, {}) | paths
@@ -646,6 +657,7 @@ def _account(conn: sqlite3.Connection, disk: places.Disk) -> _Account | None:
     there = _sizes_of(disk, of_titles)
     # What lies beside several seasons may have been left by more than one of them.
     told: set[str] = set()
+    deleting = False
     for title, paths in unread.items():
         if title in moving:
             continue
@@ -655,11 +667,14 @@ def _account(conn: sqlite3.Connection, disk: places.Disk) -> _Account | None:
             if path not in told and (there is None or path in there)
         }
         told.update(stay)
+        deleting = deleting or "waits" in stay.values()
+        stay = {path: code for path, code in stay.items() if code != "waits"}
         for code, names in _left_of(conn, disk, title, stay).items():
             why.setdefault(code, []).extend(names)
     if waiting := _held_downloads(conn, disk.id):
         why["download"] = waiting
-    going = bool(pending or waits or held) or _busy(conn, disk.id, stuck)
+    # A title that is to be downloaded again is first to let go of its file here.
+    going = bool(pending or waits or held or again or deleting) or _busy(conn, disk.id, stuck)
     if not going:
         # Until then some of these may only be on their way out.
         beside = {f for paths in let_go.values() for path in paths for f in moves.above(path)}
@@ -688,7 +703,7 @@ def _account(conn: sqlite3.Connection, disk: places.Disk) -> _Account | None:
             Stays(code, sorted(why[code]), _said(code, len(why[code]), disk.name), of_title[code])
             for code in sorted(why, key=[*_WHY, *why].index)
         ],
-        {title for title in all_left if takes[title]},
+        again,
     )
 
 
@@ -909,7 +924,11 @@ def _plan(conn: sqlite3.Connection, disk: places.Disk) -> tuple[Would, list[str]
             raise silent
         line = _line(conn, trusted)
         going = dict.fromkeys(
-            by_item[c.media_item_id] for c in line if c.evictable and c.media_item_id in by_item
+            one
+            for c in line
+            if c.evictable
+            and (one := by_item.get(c.media_item_id))
+            and all(parted.may_delete(path) for path in one.paths)
         )
 
         def fits_without(count: int) -> bool:
@@ -1014,6 +1033,9 @@ def carry_on(conn: sqlite3.Connection, secret_key: str, *, now: datetime) -> Non
 
 def _carry_on(conn: sqlite3.Connection, secret_key: str, now: datetime) -> None:
     for disk in places.disks(conn, "emptying"):
+        if not _out(conn, disk, set(presence.away(conn))):
+            # Before anything is searched for whose old file here is its only one again.
+            parted.rejoin(conn, disk.id)
         account = _account(conn, disk)
         if account is None:
             continue
@@ -1129,30 +1151,25 @@ def _get_again(conn: sqlite3.Connection, disk_id: int, titles: Collection[moves.
         if title not in titles:
             continue
         now = now_iso()
+        movie = one.season is None
         with write_transaction(conn):
             if claims.held(conn, *title):
                 continue
-            parted.part(conn, "movie" if one.season is None else "episode", one.slots, parted.LEFT)
-        if one.season is None:
-            wanted.want(conn, "movie", one.title_id)
-        else:
-            _want_episodes(conn, one.title_id, one.slots)
-        season = -1 if one.season is None else one.season
-        state.reset_attempts(conn, one.kind, one.title_id, now, season_number=season)
+            parted.part(conn, "movie" if movie else "episode", one.slots, parted.UNREAD)
+            if one.season is not None:
+                absence._switch_on(conn, one.title_id, one.season)
+            conn.executemany(
+                f"UPDATE {'engine_movies' if movie else 'engine_episodes'} SET monitored = 1"  # nosec B608
+                " WHERE id = ?",
+                [(slot,) for slot in one.slots],
+            )
+            season = -1 if one.season is None else one.season
+            conn.execute(state.RESET_ATTEMPTS_SQL, (one.kind, one.title_id, season, now))
+        # Stopped before this, it is still looked for as all that is wanted is.
         unit = Unit(cast(Kind, one.kind), one.title_id, one.season)
         search_state.enqueue(conn, unit, "press", now)
         done = True
     return done
-
-
-def _want_episodes(conn: sqlite3.Connection, series_id: int, slots: Collection[int]) -> None:
-    marks = ", ".join("?" * len(slots))
-    episodes = conn.execute(
-        f"SELECT season_number, episode_number FROM engine_episodes WHERE id IN ({marks})",  # nosec B608
-        (*slots,),
-    ).fetchall()
-    with contextlib.suppress(wanted.SeasonEvicted):
-        wanted.set_episodes_wanted(conn, series_id, [tuple(e) for e in episodes], True)
 
 
 def _call_empty(conn: sqlite3.Connection, disk_id: int) -> None:

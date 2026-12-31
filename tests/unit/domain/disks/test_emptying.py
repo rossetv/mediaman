@@ -8,6 +8,7 @@ import re
 import shutil
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
@@ -293,6 +294,59 @@ def test_a_film_that_cannot_be_read_is_named_once_and_said_to_come_while_it_does
     emptied.conn.execute("UPDATE engine_movies SET evicted_at = '2026-03-02', monitored = 0")
     emptied.conn.commit()
     assert emptied.left() == {"old_copy": ["Night Ferry"]}
+
+
+def test_a_film_that_cannot_be_read_is_said_to_come_again_from_the_start(emptied, monkeypatch):
+    emptied.film("Night Ferry", 1, day="01-01")
+    _fails_to_read(monkeypatch, "Night Ferry")
+    emptied.stop()
+    emptying.carry_on(emptied.conn, KEY, now=now_utc())
+
+    emptied.rig.run()
+
+    assert emptied.left() == {"again": ["Night Ferry"]} and not emptied.rest_moved()
+    emptying.carry_on(emptied.conn, KEY, now=now_utc())
+    assert emptied.left() == {"again": ["Night Ferry"]} and emptied.rest_moved()
+
+
+def test_a_film_nobody_follows_is_not_lost_where_mediaman_stops_halfway(emptied, monkeypatch):
+    emptied.film("Night Ferry", 1, day="01-01")
+    emptied.conn.execute("UPDATE engine_movies SET monitored = 0")
+    emptied.conn.commit()
+    _fails_to_read(monkeypatch, "Night Ferry")
+    emptied.stop()
+    emptying.carry_on(emptied.conn, KEY, now=now_utc())
+    emptied.rig.run()
+    real = emptying.write_transaction
+
+    @contextmanager
+    def stopping(conn):
+        with real(conn):
+            yield
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(emptying, "write_transaction", stopping)
+        with pytest.raises(KeyboardInterrupt):
+            emptying.carry_on(emptied.conn, KEY, now=now_utc())
+    emptied.minutes(2)
+
+    assert emptied.left() == {"again": ["Night Ferry"]}
+
+
+def test_no_title_that_cannot_be_deleted_is_offered_to_be_evicted(emptied):
+    films = [emptied.film(name, n, day="01-01") for n, name in enumerate(("Orbit", "Kite"), 1)]
+    emptied.free["archive"] = films[0].stat().st_size
+    assert emptied.would().evicts == 1
+
+    films[0].parent.chmod(0o555)
+    assert (emptied.would().evicts, emptied.would().kept_fit) == (1, True)
+    films[1].parent.chmod(0o555)
+    found = emptied.would()
+    for film in films:
+        film.parent.chmod(0o755)
+
+    assert (found.evicts, found.kept_fit) == (0, False)
 
 
 def test_only_titles_with_no_other_file_are_counted(emptied, monkeypatch):

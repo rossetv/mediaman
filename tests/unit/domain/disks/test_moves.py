@@ -1038,13 +1038,12 @@ def test_a_subtitle_that_cannot_be_deleted_ends_the_move_all_the_same(rig):
 
     move = rig.queue(("movie", movie, None))
     rig.run()
+    left = moves.unread_of(rig.conn, rig.disks["media"], NOW)
     subs.chmod(0o755)
 
     assert rig.row(move)["state"] == "done" and not rig.original().exists()
     assert (rig.copy().parent / "Subs/English.srt").exists()
-    assert moves.unread_of(rig.conn, rig.disks["media"], NOW) == [
-        (("movie", movie, None), {str(subs / "English.srt"): "delete_failed"})
-    ]
+    assert left == [(("movie", movie, None), {str(subs / "English.srt"): "delete_failed"})]
 
 
 def test_an_original_that_cannot_be_deleted_is_not_left_without_its_subtitles(rig):

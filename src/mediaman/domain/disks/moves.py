@@ -535,24 +535,33 @@ def _of_other_moves(conn: sqlite3.Connection, title: Title) -> set[str]:
     return {f["from"] for row in rows for f in json.loads(row["files"])}
 
 
+def waits_to_go(path: str, since: str) -> bool:
+    """Whether an old file that its title no longer needs since *since* is still to be deleted;
+    one that could be for a day, and was not, never will."""
+    at = parse_iso_utc(since)
+    return at is not None and now_utc() - at < LISTED_WITHIN and parted.may_delete(path)
+
+
 def unread_of(
     conn: sqlite3.Connection, disk_id: int, since: str
 ) -> list[tuple[Title, dict[str, str]]]:
     """For each title with files that were left on the disk since *since*, as they could not be
     read, moved or deleted: which, and why. A side file that only stayed with its video is an
-    ``old_copy``."""
+    ``old_copy``, and what is still to be deleted ``waits``."""
     rows = conn.execute(
-        "SELECT kind, title_id, season, files FROM engine_moves WHERE from_disk = ?"
+        "SELECT kind, title_id, season, files, updated_at FROM engine_moves WHERE from_disk = ?"
         " AND state = 'failed' AND error = 'unread' AND updated_at >= ?",
         (disk_id, since),
     ).fetchall()
     found: dict[Title, dict[str, str]] = {}
     for row in rows:
         title = (row["kind"], row["title_id"], row["season"])
-        found.setdefault(title, {}).update(
-            (f["from"], f.get("why") or ("old_copy" if f["file_id"] is None else "unread"))
-            for f in json.loads(row["files"])
-        )
+        whys = found.setdefault(title, {})
+        for f in json.loads(row["files"]):
+            why = f.get("why") or ("old_copy" if f["file_id"] is None else "unread")
+            if why == "delete_failed" and waits_to_go(f["from"], row["updated_at"]):
+                why = "waits"
+            whys[f["from"]] = why
     return list(found.items())
 
 
@@ -909,6 +918,7 @@ def run_one(
     the move looked at last, None with none."""
     if plex is not None:
         _clear_ended(conn, plex)
+    _clear_left(conn, stop)
     _drop_ended(conn)
     rows = conn.execute(
         f"SELECT * FROM engine_moves WHERE state IN {_ACTIVE}"  # nosec B608
@@ -1655,8 +1665,46 @@ def _note_left(conn: sqlite3.Connection, move: _Move) -> None:
             conn, _FILE_KIND[move.kind], video["file_id"], video["src"], parted.LEFT
         )
     noted = [{**f, "made": False, "part": False, "why": "delete_failed"} for f in left]
-    of = (move.title, move.from_disk, move.to_disk, move.why)
+    of = (move.title, move.from_disk, move.to_disk, "emptying")
     _insert(conn, of, noted, "failed", "unread")
+
+
+def _clear_left(conn: sqlite3.Connection, stop: Callable[[], bool]) -> None:
+    """Delete the side files that were left on an emptied disk once they can be, and the videos
+    left with them have gone: each that is as it was, and whose copy is whole."""
+    rows = conn.execute(
+        "SELECT * FROM engine_moves WHERE why = 'emptying' AND state = 'failed'"
+        " AND error = 'unread' AND files LIKE '%\"why\": \"delete_failed\"%'"
+    ).fetchall()
+    for move in map(_move, rows):
+        left = [
+            f for f in move.files if f.get("why") == "delete_failed" and os.path.lexists(f["from"])
+        ]
+        if not left or _videos(left) or not all(parted.may_delete(f["from"]) for f in left):
+            continue
+        if any(_disk_state(conn, d) != "there" for d in (move.from_disk, move.to_disk)):
+            continue
+        whole = [f for f in left if _full(f)]
+        try:
+            stay = _changed(conn, move, whole, stop)
+        except _Wait:
+            continue
+        going = [f["from"] for f in whole if f not in stay]
+        for side in left:
+            if side["from"] not in going:
+                side["why"] = "old_copy"
+        _set(conn, move.id, files=move.files)
+        protected = {f[end] for f in move.files for end in ("from", "to")} - set(going)
+        try:
+            delete_tracked_files(
+                [{"path": path} for path in going],
+                allowed_roots=configured_delete_roots(),
+                protected_paths=protected | fetch_others_paths(conn, going, []),
+                note=partial(note_removal, conn),
+            )
+        except DeletionRefused as exc:
+            logger.warning("moves.not_cleared move=%s: %s", move.id, exc)
+        _tidy(going, _root_paths(conn))
 
 
 def _delete_whole(

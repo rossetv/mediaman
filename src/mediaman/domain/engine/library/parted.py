@@ -58,9 +58,12 @@ _WANTED_BY = {
     "engine_movies": "id",
     "engine_episodes": "id",
     "engine_seasons": "series_id || ':' || season_number",
+    "engine_series": "id",
 }
-#: Why a title has let go of what an emptying left behind; else ``again`` or ``gone``.
+#: Why a title has let go of what an emptying left behind, which could not be deleted or not be
+#: read; else ``again`` or ``gone``.
 LEFT = "left"
+UNREAD = "unread"
 _OF_SEASON = "series_id = ? AND season_number = ?"
 _GRAB_COLUMN = {"movie": "movie_id", "episode": "episode_id"}
 
@@ -74,16 +77,24 @@ def part(
     evicted_at: str | None = None,
 ) -> None:
     """Have each film or episode of *slots* let go of its file, and remember which it was. Of a
-    disk that is *gone*, also whether it was wanted; given *evicted_at*, they are of one season,
-    which leaves whole."""
+    disk that is *gone*, and of what cannot be read, also whether it was wanted; episodes are then
+    of one season, which given *evicted_at* leaves whole."""
     table = _SLOTS[kind][0]
     with write_transaction(conn):
-        if why == "gone":
-            for slot in slots:
-                _note_wanted(conn, table, "id = ?", (slot,))
-            if kind == "episode" and evicted_at and (one := _slot(conn, kind, next(iter(slots)))):
-                for of_season in ("engine_seasons", "engine_episodes"):
-                    _note_wanted(conn, of_season, _OF_SEASON, (one["title"], one["season"]))
+        if why in ("gone", UNREAD):
+            one = _slot(conn, kind, next(iter(slots))) if slots else None
+            if kind == "movie":
+                for slot in slots:
+                    _note_wanted(conn, table, "id = ?", (slot,))
+            elif one is not None:
+                # What misses something already may be on for that alone.
+                known = _misses(conn, one["title"])
+                show = (one["title"],)
+                _note_wanted(conn, "engine_series", "id = ?", show, known=known)
+                _note_wanted(conn, "engine_seasons", "series_id = ?", show, known=known)
+                of_season = (one["title"], one["season"])
+                known = _misses(conn, *of_season)
+                _note_wanted(conn, "engine_episodes", _OF_SEASON, of_season, known=known)
         for slot in slots:
             row = conn.execute(f"SELECT file_id FROM {table} WHERE id = ?", (slot,)).fetchone()  # nosec B608
             if row is None or row["file_id"] is None:
@@ -92,9 +103,17 @@ def part(
             conn.execute(f"UPDATE {table} SET file_id = NULL WHERE id = ?", (slot,))  # nosec B608
 
 
-def _note_wanted(conn: sqlite3.Connection, table: str, where: str, params: tuple[int, ...]) -> None:
+def _note_wanted(
+    conn: sqlite3.Connection,
+    table: str,
+    where: str,
+    params: tuple[int, ...],
+    *,
+    known: bool = False,
+) -> None:
+    """Note whether each was wanted; where that is *known* already, only of those not noted."""
     conn.execute(
-        "INSERT OR REPLACE INTO engine_meta (key, value)"  # nosec B608
+        f"INSERT OR {'IGNORE' if known else 'REPLACE'} INTO engine_meta (key, value)"  # nosec B608
         f" SELECT '{_WANTED}{table}:' || {_WANTED_BY[table]}, monitored FROM {table} WHERE {where}",
         params,
     )
@@ -113,6 +132,28 @@ def _as_it_left(conn: sqlite3.Connection, table: str, where: str, params: tuple[
         f"DELETE FROM engine_meta WHERE key IN (SELECT {key} FROM {table} WHERE {where})",  # nosec B608
         params,
     )
+
+
+def _misses(conn: sqlite3.Connection, series_id: int, season: int | None = None) -> bool:
+    """Whether an episode of the show, or of the season, has let go of its file and got no other."""
+    found = conn.execute(
+        "SELECT 1 FROM engine_parted_files p JOIN engine_episodes e ON e.id = p.slot_id"
+        " WHERE p.kind = 'episode' AND e.file_id IS NULL AND e.series_id = ?"
+        " AND (? IS NULL OR e.season_number = ?)",
+        (series_id, season, season),
+    )
+    return found.fetchone() is not None
+
+
+def _slot_as_it_left(conn: sqlite3.Connection, kind: str, slot: sqlite3.Row, slot_id: int) -> None:
+    """``_as_it_left`` for a film or an episode that has a file again, and for its season and its
+    show once they miss nothing more."""
+    _as_it_left(conn, _SLOTS[kind][0], "id = ?", (slot_id,))
+    if kind == "episode" and not _misses(conn, slot["title"], slot["season"]):
+        season_as_it_left(conn, slot["title"], slot["season"])
+        if not _misses(conn, slot["title"]):
+            _as_it_left(conn, "engine_series", "id = ?", (slot["title"],))
+            _as_it_left(conn, "engine_seasons", "series_id = ?", (slot["title"],))
 
 
 def season_as_it_left(conn: sqlite3.Connection, series_id: int, season: int) -> None:
@@ -201,11 +242,13 @@ def rejoin(conn: sqlite3.Connection, disk_id: int) -> None:
     back. A slot a download is on its way for is left until that has ended."""
     rows = conn.execute(
         "SELECT p.kind, p.slot_id, p.file_id, p.evicted_at, f.path,"
-        " p.why = ? AND d.state = 'emptying' AS stays FROM engine_parted_files p"
+        " p.why = ? AND d.state = 'emptying' AS stays, (SELECT MAX(o.evicted_at)"
+        " FROM engine_parted_files o WHERE o.kind = p.kind AND o.slot_id = p.slot_id) AS left_at"
+        " FROM engine_parted_files p"
         " JOIN engine_file_places f ON f.kind = p.kind AND f.file_id = p.file_id"
         " JOIN engine_root_folders r ON r.id = f.root_folder_id"
         " JOIN engine_disks d ON d.id = r.disk_id WHERE d.id = ?",
-        (LEFT, disk_id),
+        (UNREAD, disk_id),
     ).fetchall()
     for row in rows:
         kind, slot_id, file_id = row["kind"], row["slot_id"], row["file_id"]
@@ -220,7 +263,7 @@ def rejoin(conn: sqlite3.Connection, disk_id: int) -> None:
                 if row["evicted_at"] is not None:
                     _came_back(conn, kind, slot)
                 else:
-                    _as_it_left(conn, _SLOTS[kind][0], "id = ?", (slot_id,))
+                    _slot_as_it_left(conn, kind, slot, slot_id)
             continue
         if row["stays"] or _downloading(conn, kind, slot_id):
             continue
@@ -237,9 +280,10 @@ def rejoin(conn: sqlite3.Connection, disk_id: int) -> None:
                     f"UPDATE {_SLOTS[kind][0]} SET file_id = ? WHERE id = ?",  # nosec B608
                     (file_id, slot_id),
                 )
-                if row["evicted_at"] is None:
-                    _as_it_left(conn, _SLOTS[kind][0], "id = ?", (slot_id,))
-                elif _unmark(conn, kind, slot, row["evicted_at"]) and kind == "episode":
+                # A title may have left with the disk of its other copy.
+                if row["left_at"] is None:
+                    _slot_as_it_left(conn, kind, slot, slot_id)
+                elif _unmark(conn, kind, slot, row["left_at"]) and kind == "episode":
                     season_as_it_left(conn, slot["title"], slot["season"])
             else:
                 with contextlib.suppress(ValueError):  # an import still names it
@@ -346,7 +390,7 @@ def _settle(
         (kind, parted_id),
     ).fetchall()
     slot_ids = [r["slot_id"] for r in parted_rows]
-    left = any(r["why"] == LEFT for r in parted_rows)
+    left = any(r["why"] in (LEFT, UNREAD) for r in parted_rows)
     slots = {s: row for s in slot_ids if (row := _slot(conn, kind, s)) is not None}
     current_ids = {slot["file_id"] for slot in slots.values()}
     if not slots or None in current_ids or parted_id in current_ids:
