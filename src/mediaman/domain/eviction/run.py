@@ -21,6 +21,10 @@ has it checked again.
 What downloads and what lands where is read from the download engine; while it is off or not
 running yet, nothing is evicted.
 
+Where a library is on several disks, a disk of it gives up titles only for a download for
+which none of those has room; being short of its keep-free amount alone costs no title, and
+neither does what nobody asked for while one of them is away.
+
 With eviction switched off nothing goes.
 """
 
@@ -40,6 +44,7 @@ from datetime import datetime, timedelta
 from functools import cached_property
 from typing import TYPE_CHECKING, NamedTuple
 
+from mediaman.domain.disks import claims
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     EngineError,
@@ -250,9 +255,15 @@ class _Plan:
     landings: list[Landing] = field(default_factory=list)
     waiting: list[Landing] = field(default_factory=list)
     held: list[Landing] = field(default_factory=list)
+    #: Whether a library of the disk is on others too: then nothing goes for it to keep free.
+    shared: bool = False
 
     def short(self, look: _Look) -> int:
         """The bytes the disk lacks by *look* for its keep-free amount and what is covered."""
+        return 0 if self.shared and not self.landings else self.lacks(look)
+
+    def lacks(self, look: _Look) -> int:
+        """``short``, of a shared disk with nothing covered too."""
         ids = [one.id for one in self.landings]
         return look.short(self.keep_free, (one for one in look.incoming.landings if one.id in ids))
 
@@ -860,7 +871,12 @@ class _Pass:
         if notice is not None and notice[0] == "stopped":
             return False
         look = self.look(disk)
-        return look is not None and look.short(self.keep_free, look.incoming.landings) > 0
+        if look is None:
+            return False
+        landings = [one for one in look.incoming.landings if _goes_for(self.conn, disk, one)]
+        if not landings and _spans_disks(self.conn, disk):
+            return False
+        return look.short(self.keep_free, landings) > 0
 
     def playing(self) -> PlayingNow:
         """What plays now."""
@@ -882,6 +898,75 @@ class _Pass:
         if result is None or (not result["deleted"] and not result["reclaimed_bytes"]):
             return None
         return result["reclaimed_bytes"]
+
+
+def _spans_disks(conn: sqlite3.Connection, disk: LibraryDisk) -> bool:
+    """Whether a library of *disk* has a folder on another disk too."""
+    # Imported where used: with downloads off the app loads no engine code as it starts.
+    from mediaman.domain.engine.library import places
+
+    folders = places.folders(conn)
+    others = {f for lib in disk.library_ids for f in folders.get(lib, ())} - set(disk.folders)
+    if not others:
+        return False
+    rows = conn.execute(
+        "SELECT r.path, r.disk_id FROM engine_root_folders r JOIN engine_disks d"
+        " ON d.id = r.disk_id WHERE d.state != 'adding'"
+    )
+    return any(os.path.normpath(r[0]) in others and r[1] != disk.disk_id for r in rows)
+
+
+def _goes_for(conn: sqlite3.Connection, disk: LibraryDisk, landing: Landing) -> bool:
+    """Whether titles may go from *disk* for *landing*: of a title whose library is on several
+    disks, only while none of those has room for it."""
+    if landing.passing or not _spans_disks(conn, disk):
+        return True
+    from mediaman.domain.engine import placing
+    from mediaman.domain.engine.decide.types import Unit
+    from mediaman.domain.engine.library import places, presence
+    from mediaman.domain.engine.search import space
+
+    kind, _, tmdb_id = landing.key.partition(":")
+    table = "engine_movies" if kind == "movie" else "engine_series"
+    row = conn.execute(
+        f"SELECT id, plex_library_id FROM {table} WHERE tmdb_id = ?",  # nosec B608
+        (tmdb_id,),
+    ).fetchone()
+    if row is None:
+        return False  # where else it may go cannot be told
+    unit = Unit("movie" if kind == "movie" else "tv", row[0])
+    if placing.shared_roots(conn, unit) is None:
+        return True
+    grab = conn.execute(
+        "SELECT asked OR picked FROM engine_grabs WHERE tracking_id = ?", (landing.download_id,)
+    ).fetchone()
+    # A release not fetched yet is one the engine has placed by this rule already.
+    if grab is not None and not grab[0]:
+        folders = places.folders(conn)
+        libraries = (str(row[1]),) if row[1] else disk.library_ids
+        own = {f for lib in libraries for f in folders.get(lib, ())}
+        if own & set(presence.away(conn)):
+            return False
+    largest = placing.largest(conn, unit, (), asked=True)
+    return largest is None or not space.has_room(largest, landing.bytes)
+
+
+def _claimed(conn: sqlite3.Connection, media_item_id: str) -> bool:
+    """Whether the title is being worked on, or has two copies until one is left."""
+    item = conn.execute(
+        "SELECT media_type, season_number, tmdb_id FROM media_items WHERE id = ?",
+        (media_item_id,),
+    ).fetchone()
+    if item is None:
+        return False
+    kind = "movie" if item[0] == "movie" else "tv"
+    table = "engine_movies" if kind == "movie" else "engine_series"
+    season = None if kind == "movie" else item[1]
+    ids = conn.execute(f"SELECT id FROM {table} WHERE tmdb_id = ?", (item[2],))  # nosec B608
+    return any(
+        claims.held(conn, kind, title_id, season) or claims.two_copies(conn, kind, title_id, season)
+        for (title_id,) in ids.fetchall()
+    )
 
 
 def _plays(playing: PlayingNow, media_item_id: str, show_key: str | None) -> bool | None:
@@ -1001,6 +1086,7 @@ class _Room:
                 not frees
                 or _plays(playing, candidate.media_item_id, candidate.show_rating_key)
                 or is_replacing(self.run.conn, candidate.media_item_id)
+                or _claimed(self.run.conn, candidate.media_item_id)
             ):
                 logger.info("eviction: %s cannot go now; it stays", candidate.title)
                 self.stay(candidate)
@@ -1016,10 +1102,12 @@ def _plan(
 ) -> tuple[_Plan, int]:
     """The keep-free amount plus each download that titles can cover whole within today's limit;
     any other costs no title. With it, the bytes that would go for the first the limit holds."""
-    plan = _Plan(disk.disk_key, run.keep_free)
+    plan = _Plan(disk.disk_key, run.keep_free, shared=_spans_disks(run.conn, disk))
     over, here = 0, look.as_it_is
     for landing in look.incoming.landings:
-        if landing.passing and plan.short_for(landing, here) == plan.short(here):
+        if not _goes_for(run.conn, disk, landing):
+            continue
+        if landing.passing and plan.short_for(landing, here) == plan.lacks(here):
             continue  # the disk has room for it as it is
         need = plan.short_for(landing, look)
         chosen = room.choose(need, whole=True) if need else []
@@ -1157,7 +1245,8 @@ def _make_room(
         _stop(run, disk, now, evicted, before)
     room = _Room(run, disk, line)
     if late == "unsure" and not stopped:
-        waits = _Plan(key, run.keep_free, list(now.incoming.landings))
+        landings = [one for one in now.incoming.landings if _goes_for(conn, disk, one)]
+        waits = _Plan(key, run.keep_free, landings, shared=_spans_disks(conn, disk))
         _tell(run, waits, now, room, before, 0, False, 0)
     if late in ("missing", "unsure"):
         return False
@@ -1216,6 +1305,8 @@ def _make_room(
             _unread(conn, key, before, missed_before)
             return True
         back += plan.look_again(now)
+        # Room may have been freed on another disk since the plan was made.
+        plan.landings[:] = [one for one in plan.landings if _goes_for(conn, disk, one)]
         if min(plan.short(start) - back, plan.short(now)) <= 0:
             continue
         candidate = chosen[0]
@@ -1465,7 +1556,13 @@ def _nothing_to_do(
 
     def short(disk: LibraryDisk) -> int:
         incoming = report.by_disk.get(disk.disk_key, Incoming()).counting(lambda old: False)
-        landings = [one for one in incoming.landings if one.download_id not in refused]
+        landings = [
+            one
+            for one in incoming.landings
+            if one.download_id not in refused and _goes_for(conn, disk, one)
+        ]
+        if not landings and _spans_disks(conn, disk):
+            return 0
         return _Look(disk.free_bytes, incoming).unanswered.short(cfg.keep_free_gb * GB, landings)
 
     def settled(disk: LibraryDisk) -> bool:
@@ -1647,3 +1744,89 @@ def run_eviction(
         return True
     finally:
         PASS_LOCK.release()
+
+
+def evict_named(
+    conn: sqlite3.Connection,
+    ids: Collection[str],
+    *,
+    disk_id: int,
+    secret_key: str,
+    now: datetime | None = None,
+    read_sessions: Callable[[], Sequence[PlexSession]] | None = None,
+    read_libraries: Callable[[], Mapping[str, str]] | None = None,
+    wait_seconds: float = 0.0,
+) -> list[str]:
+    """Evict those of the titles *ids* that may go from the disk *disk_id*, for an emptying a
+    person gave leave for; returns those that went.
+
+    It is beyond the daily limit and counts nothing against it. Else a title goes as in a pass:
+    not one that is kept, played or worked on, or of which no copy is found. Nothing goes, and
+    the list is empty, while a pass runs.
+    """
+    if not ids or not PASS_LOCK.acquire(timeout=max(wait_seconds, 0.0)):
+        return []
+    try:
+        return _evict_named(
+            conn,
+            set(ids),
+            disk_id,
+            now or now_utc(),
+            read_sessions or (lambda: plex_sessions(conn, secret_key)),
+            read_libraries or _plex_libraries(conn, secret_key),
+        )
+    finally:
+        PASS_LOCK.release()
+
+
+def _evict_named(
+    conn: sqlite3.Connection,
+    ids: set[str],
+    disk_id: int,
+    now: datetime,
+    read_sessions: Callable[[], Sequence[PlexSession]],
+    read_libraries: Callable[[], Mapping[str, str]],
+) -> list[str]:
+    cfg = read_eviction_config(conn)
+    if cfg.mode == "off" or engine_mode() != "on" or library_still_in_arr():
+        return []
+    with patiently():
+        disks = library_disks(conn)
+    try:
+        engine = current.engine()
+        run = _Pass(conn, engine, disks, cfg, now, read_sessions, read_libraries)
+        queue = run.queue()
+    except EngineUnavailable as exc:
+        logger.info("eviction: evicting nothing: %s", exc)
+        return []
+    if not _plex_is_known(conn):
+        return []
+    gone: list[str] = []
+    for disk in [_looked_at(run, one) for one in disks if one.disk_id == disk_id]:
+        if not disk.trusted:
+            continue
+        playing = playing_now(conn, read_sessions)
+        if not playing.readable:
+            break
+        line = line_for(conn, disk, playing=playing, queue=queue, cfg=cfg, now=now, may=run.may)
+        room = _Room(run, disk, line)
+        for candidate in room.line:
+            if candidate.media_item_id not in ids:
+                room.stay(candidate)  # and so the earlier seasons of its show
+                continue
+            if not room.open(candidate) or not room._comes_back(candidate):
+                continue
+            may_go = room.may_go([candidate])
+            if may_go is None:
+                return gone
+            if not room.open(candidate):
+                continue
+            try:
+                freed = run.evict(candidate, f"emptying:{disk.disk_key}", disk)
+            except DiskHangs:
+                break
+            if freed is None:
+                room.stay(candidate)
+            else:
+                gone.append(candidate.media_item_id)
+    return gone
