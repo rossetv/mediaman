@@ -376,6 +376,8 @@ def test_a_week_with_mediaman_off_does_not_make_a_disk_gone(world):
     two_shared(world)
     world.film("Old Harbour", "archive")
     world.unplug("archive")
+    # The count has begun when mediaman is stopped.
+    world.run(2)
 
     world.now += timedelta(days=8)
     world.run(5)
