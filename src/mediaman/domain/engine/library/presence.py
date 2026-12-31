@@ -393,9 +393,11 @@ def titles_away(conn: sqlite3.Connection) -> set[tuple[str, int]]:
     return found
 
 
-def disconnected(conn: sqlite3.Connection) -> list[str]:
-    """The library folders to tell a person of as away: not one whose disk may only be waking."""
-    return [f for f in away(conn) if not waking(f)]
+def disconnected(conn: sqlite3.Connection, folders: Collection[str] | None = None) -> list[str]:
+    """The library folders, all or those of *folders*, to tell a person of as away: not one whose
+    disk may only be waking."""
+    asked = [f for f in _folders(conn) if folders is None or f in folders]
+    return [f for f in _away(conn, asked) if not waking(f)]
 
 
 def waking(folder: str) -> bool:

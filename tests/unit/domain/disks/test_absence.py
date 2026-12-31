@@ -12,7 +12,7 @@ import pytest
 
 from mediaman.domain.disks import absence
 from mediaman.domain.engine import config_store, placing, state
-from mediaman.domain.engine.api import TitleKey
+from mediaman.domain.engine.api import EpisodeRef, TitleKey
 from mediaman.domain.engine.clients.base import ClientCategory, DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide.profiles import quality_named
@@ -973,3 +973,36 @@ def test_a_folder_of_plexs_own_does_not_hold_a_dead_disk_on_the_list(world):
     absence.take_off(world.conn, world.client, world.disks["Garage"])
 
     assert world.disk() is None
+
+
+def test_asking_about_one_title_looks_at_no_folder_but_its_own(world, monkeypatch):
+    movie = world.film("Garage", "Orbit Seven")[0]
+    world.season(["Garage"])
+    grab = state.begin_grab(
+        world.conn,
+        tracking_id="t",
+        kind="movie",
+        title_id=movie,
+        movie_id=movie,
+        release_title="Orbit Seven",
+        origin="press",
+        now=NOW.isoformat(),
+        root_folder_id=world.roots["Garage", "movie"],
+    )
+    state.set_grab_state(world.conn, grab, "downloading", NOW.isoformat())
+    world.unplug()
+    looked: list[str] = []
+    look = presence.look
+    monkeypatch.setattr(presence, "look", lambda folder: (looked.append(folder), look(folder))[1])
+    films, shows = str(world.folder("Garage")), str(world.folder("Garage", "tv"))
+    film, show = TitleKey("movie", 1), TitleKey("tv", 2)
+
+    for ask, found, folders in (
+        (lambda: lost.away(world.conn, film), {None}, [films]),
+        (lambda: lost.away(world.conn, show), {EpisodeRef(1, 1)}, [shows]),
+        (lambda: lost.stalled(world.conn, film), {grab: {None}}, [films]),
+        (lambda: lost.away_titles(world.conn), {("movie", 1), ("tv", 2)}, [films, shows]),
+    ):
+        looked.clear()
+        assert ask() == found
+        assert sorted(looked) == folders

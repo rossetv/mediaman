@@ -806,3 +806,10 @@ def test_a_title_plex_names_in_another_known_folder_is_still_recorded_where_it_i
 
     assert plex_paths.recorded(conn, str(flash)) == (1, 0)
     assert plex_paths.recorded(conn, str(media)) == (2, 0)
+
+
+def test_a_folder_that_is_no_library_folder_any_more_is_not_told_of_as_away(conn, library):
+    gone = str(library.with_name("films"))
+    library.rmdir()
+
+    assert presence.disconnected(conn, [str(library), gone]) == [str(library)]

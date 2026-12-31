@@ -209,7 +209,7 @@ def away(conn: sqlite3.Connection, key: TitleKey) -> _Refs:
     rows = conn.execute(_AWAY[key.kind], (key.tmdb_id,)).fetchall()
     # A disk that counts as gone holds nothing any more, and one only waking is not away.
     rows = [r for r in rows if r["state"] != "gone" and r["plex_sees"] != 1]
-    folders = set(presence.disconnected(conn)) if rows else set()
+    folders = set(presence.disconnected(conn, {r["root"] for r in rows})) if rows else set()
     return frozenset(
         None if r["season"] is None else EpisodeRef(r["season"], r["number"])
         for r in rows
@@ -219,9 +219,10 @@ def away(conn: sqlite3.Connection, key: TitleKey) -> _Refs:
 
 def away_titles(conn: sqlite3.Connection) -> set[tuple[str, int]]:
     """The titles, as (``movie`` or ``tv``, TMDB id), of which nothing can be played as their
-    disk is away. Reads each library folder once, however many titles there are."""
+    disk is away. Reads each folder that has a file once, however many titles there are."""
     rows = [(kind, r) for kind, sql in _ALL_PLACED.items() for r in conn.execute(sql)]
-    folders = set(presence.disconnected(conn)) if rows else set()
+    roots = {r["root"] for _, r in rows if r["state"] != "gone" and r["plex_sees"] != 1}
+    folders = set(presence.disconnected(conn, roots)) if roots else set()
     found: dict[tuple[str, int], bool] = {}
     for kind, row in rows:
         if row["state"] != "gone":
@@ -244,10 +245,11 @@ def stalled(conn: sqlite3.Connection, key: TitleKey) -> dict[int, _Refs]:
         f" WHERE g.kind = ? AND g.title_id = ? AND {state.UNFINISHED_SQL}",
         (key.kind, title),
     ).fetchall()
-    folders = set(presence.disconnected(conn)) if rows else set()
+    rows = [r for r in rows if r["plex_sees"] != 1]
+    folders = set(presence.disconnected(conn, {r["root"] for r in rows})) if rows else set()
     found: dict[int, set[EpisodeRef | None]] = {}
     for r in rows:
-        if r["plex_sees"] != 1 and r["root"] in folders:
+        if r["root"] in folders:
             episode = r["season_number"]
             ref = None if episode is None else EpisodeRef(episode, r["episode_number"])
             found.setdefault(r["id"], set()).add(ref)
