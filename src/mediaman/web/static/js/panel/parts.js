@@ -12,7 +12,7 @@
    MM.parts.more(button) -> {el, get, set(open)}
    MM.parts.wait(button, words) -> done(said)
    MM.parts.say(text, {undo, error, dialog})
-   MM.parts.note({tone: 'line', title, text, action: {label, onPress, href, go, changes}}) */
+   MM.parts.note({tone: 'line', title, text, action: {label, onPress, href, go, changes} or two of them}) */
 (function () {
   'use strict';
 
@@ -317,24 +317,25 @@
 
   /* ---- what is wrong ---- */
 
-  function note(o) {
-    var action = o.action;
-    var press = null;
-    if (action) {
-      var attrs = { 'data-changes': action.changes ? '' : null };
-      if (action.href) {
-        attrs.href = action.href;
-        press = el('a', 'gl-btn', action.label, attrs);
-      } else {
-        attrs.type = 'button';
-        press = el('button', 'gl-btn', action.label, attrs);
-        press.addEventListener('click', function () {
-          if (off(press)) return;
-          if (action.go) MM.you.go(action.go);
-          else action.onPress(press);
-        });
-      }
+  function noteButton(action) {
+    var attrs = { 'data-changes': action.changes ? '' : null };
+    if (action.href) {
+      attrs.href = action.href;
+      return el('a', 'gl-btn', action.label, attrs);
     }
+    attrs.type = 'button';
+    var press = el('button', 'gl-btn', action.label, attrs);
+    press.addEventListener('click', function () {
+      if (off(press)) return;
+      if (action.go) MM.you.go(action.go);
+      else action.onPress(press);
+    });
+    return press;
+  }
+
+  function note(o) {
+    var presses = [].concat(o.action || []).map(noteButton);
+    var press = presses.length > 1 ? el('span', 'ad-two', presses) : presses[0];
     var words = el('span', 'st-note__t', [el('b', null, o.title), o.text && ' ', o.text && el('small', null, o.text)]);
     return el('div', 'st-note' + (o.tone === 'line' ? ' st-note--line' : ''),
       [el('span', 'st-note__ico', icon('i-triangle-exclamation')), words, press], { role: 'status' });
