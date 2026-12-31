@@ -15,7 +15,7 @@ from collections.abc import Collection, Iterable
 from datetime import datetime
 from typing import NamedTuple
 
-from mediaman.domain.disks import clock
+from mediaman.domain.disks import adding, clock
 from mediaman.domain.engine import state
 from mediaman.domain.engine.library import parted, places, plex_paths, presence, store
 from mediaman.domain.engine.library.wanted import _ONLY_WHAT_IS_ASKED, _evict_season
@@ -128,6 +128,8 @@ def _back(conn: sqlite3.Connection, disk: places.Disk, now: datetime) -> None:
                 "UPDATE engine_disks SET state = ?, gone_at = NULL, gone_said = NULL WHERE id = ?",
                 (was, disk.id),
             )
+            if was == "in_use":
+                adding.taken_back(conn, disk.id)
         parted_here = conn.execute(
             "SELECT 1 FROM engine_parted_files p"
             " JOIN engine_file_places f ON f.kind = p.kind AND f.file_id = p.file_id"

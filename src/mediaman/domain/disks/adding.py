@@ -470,6 +470,17 @@ def _start_again(conn: sqlite3.Connection, disk_id: int) -> None:
     _write_setup(conn, disk_id, setup)
 
 
+def taken_back(conn: sqlite3.Connection, disk_id: int) -> None:
+    """A disk is in use again. Where it serves every library, or was to, and one that was ticked
+    meanwhile has no folder on it, have its steps taken anew. Joins the caller's transaction."""
+    disk = places.disk(conn, disk_id)
+    assert disk is not None
+    if not (disk.shared or _setup(conn, disk_id)):
+        return
+    if not _known_libraries(conn) <= set(_serves(conn, disk)):
+        _start_again(conn, disk_id)
+
+
 def _set(
     conn: sqlite3.Connection,
     disk_id: int,

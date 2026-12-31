@@ -481,6 +481,55 @@ def test_a_disk_kept_after_being_stopped_while_measured_ends_its_setup(
     assert disk_id not in adding.unended(conn)
 
 
+def _stopped(conn, garage, plex, *, emptied=False):
+    """A disk that serves every library, being emptied or already empty; its id."""
+    disk_id = adding.begin(conn, garage, "Garage")
+    adding.carry_on(conn, plex, None, now=NOW)
+    conn.execute(
+        "INSERT INTO engine_disks (name, path, shared, added_at) VALUES ('M', '/m', 1, '')"
+    )
+    conn.commit()
+    emptying.stop_using(conn, disk_id)
+    if emptied:
+        emptying.carry_on(conn, "k", now=NOW)
+        assert places.disk(conn, disk_id).state == "empty"
+    return disk_id
+
+
+@pytest.mark.parametrize(
+    ("emptied", "take_back"),
+    [(False, emptying.keep_using), (True, emptying.use_again)],
+    ids=["kept", "used again"],
+)
+def test_a_library_ticked_while_a_disk_is_out_of_use_gets_its_folder_once_it_is_back(
+    conn, garage, plex, emptied, take_back
+):
+    disk_id = _stopped(conn, garage, plex, emptied=emptied)
+    plex.libraries.append({"id": "3", "type": "movie", "title": "Kids Films"})
+    conn.execute("INSERT INTO settings (key, value, encrypted, updated_at) VALUES"
+                 " ('plex_libraries', '[\"1\", \"2\", \"3\"]', 0, '')")  # fmt: skip
+    conn.commit()
+    adding.library_added(conn, "3")
+
+    take_back(conn, disk_id)
+    adding.carry_on(conn, plex, None, now=NOW)
+
+    assert os.path.isdir(f"{garage}/kids-films")
+    assert _steps(conn, disk_id) == dict.fromkeys(("folders", "plex", "nzbget"), ("done", None))
+    assert [r.path for r in places.roots_for(conn, "3", "movie")] == [f"{garage}/kids-films"]
+
+
+def test_a_disk_taken_back_with_nothing_missing_takes_titles_at_once_and_is_not_set_up_again(
+    conn, garage, plex
+):
+    disk_id = _stopped(conn, garage, plex)
+
+    emptying.keep_using(conn, disk_id)
+
+    assert [r.path for r in places.roots_for(conn, "1", "movie")] == [f"{garage}/films"]
+    assert disk_id not in adding.unended(conn)
+
+
 def test_a_library_added_to_a_disk_does_not_wait_for_another_ones_missing_folder(
     conn, garage, plex, monkeypatch
 ):

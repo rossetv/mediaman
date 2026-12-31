@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from mediaman.domain.disks import absence
+from mediaman.domain.disks import absence, adding
 from mediaman.domain.engine import config_store, placing, state
 from mediaman.domain.engine.api import EpisodeRef, TitleKey
 from mediaman.domain.engine.clients.base import ClientCategory, DownloadJob, JobStatus
@@ -1006,3 +1006,16 @@ def test_asking_about_one_title_looks_at_no_folder_but_its_own(world, monkeypatc
         looked.clear()
         assert ask() == found
         assert sorted(looked) == folders
+
+
+def test_a_gone_disk_that_comes_back_is_set_up_for_a_library_ticked_meanwhile(world):
+    world.unplug()
+    world.missing_for(WEEK)
+    assert world.disk()["state"] == "gone"
+    config_store.set_library_settings(world.conn, "3", kind="movie")
+    world.conn.commit()
+
+    world.plug()
+    world.look()
+
+    assert world.disks["Garage"] in adding.unended(world.conn)
