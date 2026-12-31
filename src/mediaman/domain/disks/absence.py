@@ -173,8 +173,9 @@ def _missing(
     if plex_sees == 1 or not others or not _replaceable(conn, disk):
         return
     if clock.is_gone(absence):
-        count_as_gone(conn, disk.id)
-        _tell_gone(conn, disk, secret_key, now)
+        if _replaceable(conn, disk, there=True):
+            count_as_gone(conn, disk.id)
+            _tell_gone(conn, disk, secret_key, now)
     elif clock.asks(absence) and absence.away_since is not None:
         if absence.asked_at is None:
             with write_transaction(conn):
@@ -277,13 +278,15 @@ def _libraries(conn: sqlite3.Connection, root: places.Root) -> set[str]:
     return {str(r[0]) for r in rows} | ({root.library} if root.library else set())
 
 
-def _replaceable(conn: sqlite3.Connection, disk: places.Disk) -> bool:
-    """Whether each of the disk's libraries has another disk: else "gone" brings nothing back."""
+def _replaceable(conn: sqlite3.Connection, disk: places.Disk, *, there: bool = False) -> bool:
+    """Whether each of the disk's libraries has another disk: else "gone" brings nothing back.
+    With *there* only a disk that is not away itself counts."""
     mine = {lib for root in disk.roots for lib in _libraries(conn, root)}
+    away = set(presence.away(conn)) if there else set()
     elsewhere = {
         lib
         for other in places.disks(conn, "in_use")
-        if other.id != disk.id
+        if other.id != disk.id and (not there or _there(conn, other, away))
         for root in other.roots
         for lib in _libraries(conn, root)
     }

@@ -742,3 +742,25 @@ def _new_film(world: World) -> int:
     )
     world.conn.commit()
     return movie
+
+
+def test_a_disk_does_not_count_as_gone_while_the_other_for_its_libraries_is_away_too(world):
+    world.add_disk("Archive")
+    world.conn.execute(
+        "UPDATE engine_root_folders SET plex_library_id = '9' WHERE disk_id = ?",
+        (world.disks["Archive"],),
+    )
+    world.conn.commit()
+    world.film("Garage", "Orbit Seven")
+    world.unplug("Media")
+    world.unplug()
+
+    world.missing_for(WEEK)
+
+    assert world.disk()["state"] == "in_use" and world.disk("Media")["state"] == "in_use"
+    assert world.one("SELECT COUNT(*) FROM engine_parted_files")[0] == 0
+
+    world.plug("Media")
+    world.look()
+
+    assert world.disk()["state"] == "gone"
