@@ -1167,13 +1167,17 @@ def test_a_disk_that_dies_while_it_is_emptied_leaves_what_has_moved_in_place(wor
     world.assert_settled()
 
 
-def test_titles_that_may_be_evicted_and_cannot_be_deleted_hold_no_emptying_up(world, unlocked):
+@pytest.mark.parametrize("begun", [True, False], ids=["while emptied", "before"])
+def test_a_disk_that_lets_nothing_be_deleted_is_emptied_of_what_fits(world, unlocked, begun):
     two_shared(world)
     films = ("Old Harbour", "Glass Hill", "Orbit Nine", "Long Winter")
     for name in films:
         world.film(name, "archive")
     world.fill("passport", leaving=25)
+    if not begun:
+        lock(world, "archive")
     found = emptying.would(world.conn, world.disk_id("archive"))
+    assert (found.evicts, found.stays) == ((2, 0) if begun else (0, 2))
 
     emptying.stop_using(world.conn, world.disk_id("archive"), evict=True, seen=found.seen)
     lock(world, "archive")

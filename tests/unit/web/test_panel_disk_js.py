@@ -1023,6 +1023,12 @@ def test_gone_for_good_says_what_becomes_of_the_titles_before_it_does_anything(y
             id="too-little-room",
         ),
         pytest.param(
+            {"fits": False, "kept_fit": True, "short": 2000 * G, "evicts": 0, "stays": 3},
+            "The other disks have too little room",
+            [["/api/disks/2/stop", {"evict": True, "seen": "s1"}]],
+            id="nothing-can-be-deleted",
+        ),
+        pytest.param(
             {"fits": False, "kept_fit": False, "may_evict": True},
             "What has to stay on Archive doesn’t fit on the other disks",
             [],
@@ -1047,6 +1053,8 @@ def test_stopping_a_disk_with_errors_evicts_only_once_said_yes(would, title, pos
 
     assert (got["sheet"] or {}).get("title") == title
     assert got["posts"] == posts
+    if stays := would.get("stays"):
+        assert f"nothing is evicted: about {stays} titles stay" in got["sheet"]["text"]
 
 
 @pytest.mark.parametrize(

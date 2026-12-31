@@ -585,7 +585,13 @@
           ok: null, no: 'Close',
         });
       }
-      MM.parts.sheet({
+      MM.parts.sheet(would.stays ? {
+        title: 'The other disks have too little room',
+        text: size(would.short) + ' of what is on ' + disk.name + ' doesn’t fit. Nothing can be deleted from ' +
+          disk.name + ', so nothing is evicted: about ' + count(would.stays, 'title stays', 'titles stay') +
+          ' on it, and the rest moves. You can also add a disk first.',
+        ok: 'Move the rest', waiting: 'Saving…',
+      } : {
         title: 'The other disks have too little room',
         text: size(would.short) + ' of what is on ' + disk.name + ' doesn’t fit. mediaman would evict about ' +
           count(would.evicts, 'title', 'titles') + ', the longest untouched first, and move the rest. Kept titles ' +

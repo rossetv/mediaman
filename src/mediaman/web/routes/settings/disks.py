@@ -569,6 +569,7 @@ def would_stop(disk_id: _DiskId) -> JSONResponse:
             "evicts": would.evicts,
             "kept_fit": would.kept_fit,
             "may_evict": would.may_evict,
+            "stays": would.stays,
             "seen": would.seen,
         }
     )

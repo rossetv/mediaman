@@ -68,7 +68,7 @@ mediaman makes the folders, adds them to your Plex libraries and sets up NZBGet.
 
 Open the disk in Disk space and press **Stop using it**. mediaman moves its titles to the other disks, then says when you can unplug it, and emails admins. What it cannot move, such as a video it does not know, stays and is named. So is an old file that the disk does not let it delete: its title is on another disk by then. **Keep using it** stops the move.
 
-Where the other disks have too little room, it says how much does not fit and about how many titles it would evict, and asks first. Titles that are kept, or have no copy to download again, are never evicted; if they alone do not fit, it does not start.
+Where the other disks have too little room, it says how much does not fit and about how many titles it would evict, and asks first. Titles that are kept, or have no copy to download again, are never evicted; if they alone do not fit, it does not start. From a disk that lets nothing be deleted, nothing is evicted: what fits moves, and the rest stays.
 
 On a Mac, Eject can be refused while mediaman runs: `docker compose stop mediaman`, eject, then `docker compose up -d`. If you gave the disk by itself, remove its line from `docker-compose.yml` first.
 

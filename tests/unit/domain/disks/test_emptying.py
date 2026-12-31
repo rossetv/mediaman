@@ -334,7 +334,7 @@ def test_a_film_nobody_follows_is_not_lost_where_mediaman_stops_halfway(emptied,
     assert emptied.left() == {"again": ["Night Ferry"]}
 
 
-def test_no_title_that_cannot_be_deleted_is_offered_to_be_evicted(emptied):
+def test_a_disk_that_lets_nothing_be_deleted_moves_what_fits_and_evicts_nothing(emptied):
     films = [emptied.film(name, n, day="01-01") for n, name in enumerate(("Orbit", "Kite"), 1)]
     emptied.free["archive"] = films[0].stat().st_size
     assert emptied.would().evicts == 1
@@ -343,10 +343,13 @@ def test_no_title_that_cannot_be_deleted_is_offered_to_be_evicted(emptied):
     assert (emptied.would().evicts, emptied.would().kept_fit) == (1, True)
     films[1].parent.chmod(0o555)
     found = emptied.would()
+    emptied.free["archive"] = 0
+    none = emptied.would()
     for film in films:
         film.parent.chmod(0o755)
 
-    assert (found.evicts, found.kept_fit) == (0, False)
+    assert (found.fits, found.evicts, found.kept_fit, found.stays) == (False, 0, True, 1)
+    assert (none.evicts, none.kept_fit, none.stays) == (0, False, 0)
 
 
 def test_only_titles_with_no_other_file_are_counted(emptied, monkeypatch):

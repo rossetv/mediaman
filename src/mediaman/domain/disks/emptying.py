@@ -162,6 +162,8 @@ class Would(NamedTuple):
     seen: str
     #: False where nothing on the disk is up for eviction, kept or not.
     may_evict: bool = True
+    #: How many titles would stay for want of room, as nothing can be deleted from the disk.
+    stays: int = 0
 
 
 class Stays(NamedTuple):
@@ -917,7 +919,10 @@ def _plan(conn: sqlite3.Connection, disk: places.Disk) -> tuple[Would, list[str]
     over = _unplaced(titles, takes, spare)
     evicted: list[_Title] = []
     kept_fit = may_evict = True
-    if over:
+    # No eviction makes room on a disk that lets nothing be deleted: what fits moves all the same.
+    shut_in = bool(over) and not any(parted.may_delete(p) for t in titles for p in t.paths)
+    staying = len(over) if shut_in and len(over) < len(titles) else 0
+    if over and not staying:
         by_item = {item: t for t in titles for item in t.items}
         trusted, untrusted = _by_trust(conn, disk_id) if _may_evict() else ([], set())
         if any(_in_any(untrusted, t.paths) for t in titles):
@@ -935,13 +940,14 @@ def _plan(conn: sqlite3.Connection, disk: places.Disk) -> tuple[Would, list[str]
             gone = {t.title for t in list(going)[:count]}
             return not _unplaced([t for t in titles if t.title not in gone], takes, spare)
 
-        may_evict = bool(line)
+        may_evict = shut_in or bool(line)
         kept_fit = fits_without(len(going))
         evicted = list(going)[: bisect_left(range(len(going)), True, key=fits_without)]
     ids = sorted(item for t in evicted for item in t.items)
-    seen = hashlib.sha256(json.dumps([disk_id, not over, kept_fit, ids]).encode()).hexdigest()
+    answer = json.dumps([disk_id, not over, kept_fit, ids, staying])
+    seen = hashlib.sha256(answer.encode()).hexdigest()
     short = sum(t.size for t in over)
-    return Would(not over, short, len(evicted), kept_fit, seen[:16], may_evict), ids
+    return Would(not over, short, len(evicted), kept_fit, seen[:16], may_evict, staying), ids
 
 
 def would(conn: sqlite3.Connection, disk_id: int) -> Would:
@@ -963,7 +969,8 @@ def stop_using(
     seen: str | None = None,
 ) -> None:
     """Begin to empty the disk. Where the other disks have too little room, *evict* and the
-    ``seen`` of what ``would`` said give leave to evict those titles. Raises Refused."""
+    ``seen`` of what ``would`` said give leave to evict those titles, or to leave them there.
+    Raises Refused."""
     disk = places.disk(conn, disk_id)
     if disk is None or disk.state != "in_use":
         raise Refused("not_in_use", "This disk can’t be emptied now.")
