@@ -291,9 +291,12 @@ def _on_another_disk(film, tmp_path):
     new.parent.mkdir(parents=True)
     film.new.rename(new)
     film.new = new
-    film.conn.execute(
-        "UPDATE engine_movie_files SET root_folder_id = ? WHERE id = ?", (other, film.new_id)
-    )
+    # The title's home moves with the new copy, so the old file says its own disk.
+    for file_id, root in ((film.old_id, film.root_id), (film.new_id, other)):
+        film.conn.execute(
+            "UPDATE engine_movie_files SET root_folder_id = ? WHERE id = ?", (root, file_id)
+        )
+    film.conn.execute("UPDATE engine_movies SET root_folder_id = ?", (other,))
     film.conn.commit()
 
 
@@ -329,6 +332,8 @@ def test_a_file_on_a_disk_that_is_away_stays_on_record(film, tmp_path):
     away = tmp_path / "unplugged"
     film.root.rename(away)
     film.root.mkdir()
+    # An empty mount point can hold a hidden file of the system's.
+    (film.root / ".DS_Store").write_bytes(b"x")
 
     film.tidy(trash_stays=lambda: True)
 
