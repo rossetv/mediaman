@@ -13,7 +13,8 @@ from unittest.mock import Mock
 import pytest
 
 from mediaman.domain.disks import absence, adding, emptying, moves
-from mediaman.domain.engine.api import TitleKey
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import TitleKey, TitleStatus
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.importing.transfer import Failed, Failure
 from mediaman.domain.engine.library import parted, store
@@ -1709,6 +1710,64 @@ def test_a_dead_disk_with_a_show_on_it_and_back_again(world):
     assert world.row("archive")["state"] == "in_use"
     assert len(world.files("Orbit Seven")) == 2 and world.plays("Orbit Seven")
     world.assert_settled()
+
+
+def next_episode(world: World, series: int) -> None:
+    """The third episode of the season airs, and there is a release of it."""
+    listed = [
+        {"season_number": 1, "episode_number": n, "tmdb_episode_id": 100 + n,
+         "air_date_utc": world.now.isoformat()}
+        for n in (1, 2, 3)
+    ]  # fmt: skip
+    store.refresh_episodes(world.conn, series, listed, world.now.isoformat())
+    one_episode(world, 3)
+
+
+def one_episode(world: World, number: int) -> None:
+    release = f"Orbit.Seven.S01E{number:02}.1080p.WEB-DL.x264-GRP"
+    world.release_files[release] = [(f"{release}.mkv", 5 * UNIT)]
+    world.downloads.sizes[release] = world.indexer.posts[release] = 5 * UNIT
+
+
+@pytest.mark.parametrize("off", [None, "engine_seasons", "engine_series"])
+@pytest.mark.parametrize("partly", [False, True], ids=["whole", "partly-elsewhere"])
+def test_a_kept_season_comes_again_from_a_gone_disk_followed_or_not(world, partly, off):
+    two_shared(world)
+    series = world.show("Orbit Seven", "archive")
+    world.keep("Orbit Seven/Season 1")
+    if partly:
+        first = "Orbit Seven/Season 1/Orbit Seven S01E01.mkv"
+        there = Path(world.root("passport", "tv").path) / first
+        there.parent.mkdir(parents=True)
+        (Path(world.root("archive", "tv").path) / first).rename(there)
+        world.conn.execute(
+            "UPDATE engine_episode_files SET root_folder_id = ? WHERE relative_path LIKE '%E01.mkv'",
+            (world.root("passport", "tv").id,),
+        )
+        world.conn.commit()
+        world.listed("show")
+        one_episode(world, 2)
+    if off:
+        world.conn.execute(f"UPDATE {off} SET monitored = 0")
+        world.conn.commit()
+    world.unplug("archive")
+    world.run(3)
+
+    absence.count_as_gone(world.conn, world.disk_id("archive"), by="person")
+    world.days(2)
+
+    there = [f for f in world.files("Orbit Seven") if f.startswith("passport/")]
+    assert len(there) == 2 and world.plays("Orbit Seven")
+    tmdb = world.conn.execute("SELECT tmdb_id FROM engine_series").fetchone()[0]
+    key = TitleKey("tv", tmdb)
+    state = current.engine().states([key])[key]
+    assert state.status is TitleStatus.IN_LIBRARY
+    assert [(n.wanted, n.with_file, n.missing) for n in state.seasons] == [(True, 2, 0)]
+    if off != "engine_seasons":
+        next_episode(world, series)
+        world.days(2)
+        new = [f for f in world.files("Orbit Seven") if "S01E03" in f]
+        assert len(new) == (off is None)
 
 
 ELSEWHERE = pytest.mark.parametrize(

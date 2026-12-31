@@ -17,8 +17,8 @@ from typing import NamedTuple
 
 from mediaman.domain.disks import clock
 from mediaman.domain.engine import state
-from mediaman.domain.engine.library import parted, places, plex_paths, presence
-from mediaman.domain.engine.library.wanted import _evict_season
+from mediaman.domain.engine.library import parted, places, plex_paths, presence, store
+from mediaman.domain.engine.library.wanted import _ONLY_WHAT_IS_ASKED, _evict_season
 from mediaman.domain.eviction.kept import kept_under_another_key
 from mediaman.domain.library.metadata.plex import PlexClient
 from mediaman.domain.library.scanner.repository._protection import (
@@ -433,6 +433,8 @@ def _let_go(conn: sqlite3.Connection, disk: places.Disk, one: _Held, now: str) -
             conn.execute("UPDATE engine_movies SET monitored = 1 WHERE id = ?", (one.title_id,))
             conn.execute(state.RESET_ATTEMPTS_SQL, ("movie", one.title_id, -1, now))
         else:
+            assert one.season is not None
+            _switch_on(conn, one.title_id, one.season)
             conn.executemany(
                 "UPDATE engine_episodes SET monitored = 1 WHERE id = ?",
                 [(slot,) for slot in one.slots],
@@ -465,6 +467,38 @@ def _let_go(conn: sqlite3.Connection, disk: places.Disk, one: _Held, now: str) -
             season_number=item["season_number"],
             title=item["title"],
         )
+
+
+def _switch_on(conn: sqlite3.Connection, series_id: int, season: int) -> None:
+    """Have what the season lost be looked for where the season or its show is not followed, and
+    nothing else of either."""
+    on = conn.execute(
+        "SELECT 1 FROM engine_seasons n JOIN engine_series s ON s.id = n.series_id"
+        " WHERE s.id = ? AND n.season_number = ? AND s.monitored AND n.monitored",
+        (series_id, season),
+    ).fetchone()
+    if on is not None:
+        return
+    conn.execute(_ONLY_WHAT_IS_ASKED, (series_id,))
+    of_season = (series_id, season)
+    conn.execute(
+        "UPDATE engine_episodes SET monitored = 0"
+        " WHERE series_id = ? AND season_number = ? AND file_id IS NULL",
+        of_season,
+    )
+    conn.execute(
+        "UPDATE engine_seasons SET monitored = 1 WHERE series_id = ? AND season_number = ?",
+        of_season,
+    )
+    conn.execute(
+        "UPDATE engine_series SET monitored = 1, monitor_new = 'none'"
+        " WHERE id = ? AND monitored = 0",
+        (series_id,),
+    )
+    conn.execute(
+        "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, '1')",
+        (f"{store.ALONE}{series_id}:{season}",),
+    )
 
 
 def _cancel_downloads(conn: sqlite3.Connection, disk: places.Disk, *, before: str) -> None:
