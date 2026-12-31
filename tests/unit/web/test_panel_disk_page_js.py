@@ -38,16 +38,23 @@ def _away(**over: Any) -> dict[str, Any]:
     return _disk(state="away", away={**away, **over})
 
 
+def _stays(code: str, names: list[str], said: str) -> dict[str, Any]:
+    return {"code": code, "names": names, "said": said}
+
+
 def _run(scenario: str, disk: dict[str, Any], **given: Any) -> Any:
     return run_harness(HARNESS, scenario, json.dumps({"disk": disk, **given}))
 
 
 def test_titles_being_left_behind_are_named_and_the_rest_counted() -> None:
-    left = {"unread": ["Night Ferry"], "other_item": ["A", "B", "C", "D", "E"]}
+    left = [
+        _stays("unread", ["Night Ferry"], "can’t be read."),
+        _stays("no_room", ["A", "B", "C", "D", "E"], "don’t fit."),
+    ]
     emptying = {"moved": 1 * G, "of": 2 * G, "percent": 50, "left": left}
     out = _run("act", _disk(state="emptying", emptying=emptying), press="Keep using it")
-    assert "Night Ferry can’t be read, so it stays on Passport" in out["text"]
-    assert "A, B, C and 2 more couldn’t be moved" in out["text"]
+    assert "Night Ferry can’t be read." in out["text"]
+    assert "A, B, C and 2 more don’t fit." in out["text"]
     assert out["writes"] == [["POST", "/api/disks/3/keep", None]]
 
 
@@ -84,23 +91,10 @@ def test_a_new_name_is_saved_and_a_taken_one_is_said() -> None:
     assert "Another disk has that name." in out["text"]
 
 
-@pytest.mark.parametrize(
-    ("videos", "words"),
-    [
-        (["films/Garden party.mkv"], "films/Garden party.mkv isn’t in mediaman, so it stays on"),
-        (["a.mkv", "b.mkv", "c.mkv", "d.mkv", "e.mkv"], "a.mkv, b.mkv, c.mkv and 2 more aren’t"),
-    ],
-)
-def test_videos_that_are_no_title_are_named(videos: list[str], words: str) -> None:
-    emptying = {"moved": 0, "of": G, "percent": 0, "left": {"unknown": videos}}
-    out = _run("look", _disk(state="emptying", emptying=emptying))
-    assert words in out["text"]
-
-
 def test_a_refused_press_says_what_the_server_said() -> None:
     silent = {"fail": 409, "error": "plex_silent", "said": "Plex isn’t answering."}
     routes = {"POST /api/disks/3/keep": silent}
-    emptying = {"moved": 0, "of": G, "percent": 0, "left": {}}
+    emptying = {"moved": 0, "of": G, "percent": 0, "left": []}
     disk = _disk(state="emptying", emptying=emptying)
     out = _run("act", disk, press="Keep using it", routes=routes)
     assert "Plex isn’t answering." in out["text"]
@@ -119,13 +113,16 @@ def test_a_reading_that_comes_while_the_name_is_typed_leaves_the_caret_where_it_
 
 
 def test_once_all_that_can_move_has_the_disk_can_be_unplugged_and_what_stays_is_named() -> None:
-    left = {"unread": ["Night Ferry"], "other_item": ["Orbit Nine"], "unknown": ["films/a.mkv"]}
+    left = [
+        _stays("unread", ["Night Ferry"], "can’t be read."),
+        _stays("unknown", ["films/a.mkv"], "isn’t in mediaman."),
+    ]
     emptying = {"moved": G, "of": 2 * G, "percent": 50, "left": left, "rest_moved": True}
     out = _run("look", _disk(state="emptying", emptying=emptying))
     assert "You can unplug Passport now" in out["text"]
-    for words in ("Night Ferry can’t be read", "Orbit Nine couldn’t be moved", "films/a.mkv isn’t"):
+    for words in ("Night Ferry can’t be read.", "films/a.mkv isn’t in mediaman."):
         assert words in out["text"]
-    assert "“Gone for good” then lets people get those titles again." in out["text"]
+    assert "“Gone for good” then lets people get that title again." in out["text"]
     assert "It is empty" not in out["text"] and "You get a message" not in out["text"]
     assert out["buttons"] == ["Keep using it", "Done"]
 

@@ -17,6 +17,7 @@
   var IDLE_MS = 15000;
   var DAY = 86400000;
   var NAMED = 3; // titles named in a sentence before "and N more"
+  var NO_TITLES = ['old_copy', 'unknown', 'folder']; // what stays and is no title
   var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September',
     'October', 'November', 'December'];
   var KIND_WORDS = { movie: 'films', tv: 'TV', anime: 'anime' };
@@ -180,32 +181,13 @@
     return lead(d.name, failed ? 'Can’t be read right now' : '', failed);
   }
 
-  /* *done* once all that can move has: what is named stays, and nothing is left to wait for. */
-  function leftLines(d, done) {
-    var left = (d.emptying && d.emptying.left) || {};
-    function names(all) {
+  // What stays, a line for each reason.
+  function leftLines(d) {
+    return d.emptying.left.map(function (why) {
+      var all = why.names;
       var shown = all.length > NAMED ? all.slice(0, NAMED).concat((all.length - NAMED) + ' more') : all;
-      return joined(shown);
-    }
-    var out = [];
-    var unread = left.unread || [];
-    if (unread.length) {
-      var one = unread.length === 1;
-      out.push(names(unread) + ' can’t be read, so ' + (one ? 'it stays' : 'they stay') + ' on ' + d.name + '.');
-    }
-    var other = left.other_item || [];
-    if (other.length) {
-      var single = other.length === 1;
-      out.push(names(other) + ' couldn’t be moved: Plex would list ' + (single ? 'it as another title' : 'them as other titles') +
-        '.' + (done ? '' : ' Delete ' + (single ? 'it' : 'them') + ' here, or leave the disk in.'));
-    }
-    var unknown = left.unknown || [];
-    if (unknown.length) {
-      var lone = unknown.length === 1;
-      out.push(names(unknown) + (lone ? ' isn’t' : ' aren’t') + ' in mediaman, so ' + (lone ? 'it stays' : 'they stay') +
-        ' on ' + d.name + '. Move ' + (lone ? 'it' : 'them') + ' yourself if you want to keep ' + (lone ? 'it' : 'them') + '.');
-    }
-    return out.map(function (words) { return el('p', 'gl-note gl-amber', words); });
+      return el('p', 'gl-note gl-amber', joined(shown) + ' ' + why.said);
+    });
   }
 
   function keepUsing() {
@@ -218,11 +200,13 @@
 
   // What stays cannot be moved, so the disk may go; the question that follows frees those titles.
   function restMoved(d) {
-    var left = d.emptying.left;
-    var titles = (left.unread || []).length + (left.other_item || []).length;
+    var titles = 0;
+    d.emptying.left.forEach(function (why) {
+      if (NO_TITLES.indexOf(why.code) === -1) titles += why.names.length;
+    });
     return [
       lead('You can unplug ' + d.name + ' now', 'The rest has moved to your other disks. What is named below stays on it.'),
-    ].concat(leftLines(d, true), titles && el('p', 'gl-note',
+    ].concat(leftLines(d), titles && el('p', 'gl-note',
       'Once it is unplugged, mediaman asks whether it is coming back. “Gone for good” then lets people get ' +
       (titles === 1 ? 'that title' : 'those titles') + ' again.'), refusedLine(), el('div', 'ad-foot', [keepUsing(), done()]));
   }

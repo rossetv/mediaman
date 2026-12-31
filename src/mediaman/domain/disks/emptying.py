@@ -1,9 +1,12 @@
 """Stop using a disk: its titles move to the other disks, and then it can be unplugged.
 
 ``stop_using`` says first what does not fit and takes the person's leave to evict for it. From then
-on ``carry_on``, each minute, queues one move at a time, evicts a title leave was given for only
-where nothing more fits, and calls the disk empty once nothing of a title is left on it. Where only
-what cannot be moved stays, the admins are told that it can be unplugged all the same.
+on ``carry_on``, each minute, queues one move at a time and evicts a title leave was given for only
+where nothing more fits.
+
+One account, ``_account``, says what becomes of all that is on the disk: it is still to go, or it
+stays and why. Once nothing is still to go the admins are told that the disk can be unplugged, and
+it is called empty where nothing stays.
 """
 
 from __future__ import annotations
@@ -13,11 +16,12 @@ import json
 import logging
 import os
 import sqlite3
+from bisect import bisect_left
 from collections.abc import Sequence
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import NamedTuple, cast
 
-from mediaman.domain.disks import claims, moves
+from mediaman.domain.disks import absence, claims, moves
 from mediaman.domain.engine import current, placing
 from mediaman.domain.engine.api import EngineUnavailable, Kind
 from mediaman.domain.engine.decide.types import Unit
@@ -32,14 +36,79 @@ from mediaman.domain.eviction.run import evict_named
 from mediaman.domain.mail import disks as mail
 from mediaman.platform.db import write_transaction
 from mediaman.shared.arr_move import library_still_in_arr
-from mediaman.shared.time import now_iso, now_utc, parse_iso_utc
+from mediaman.shared.time import now_iso, parse_iso_utc
 
 logger = logging.getLogger(__name__)
 
 _GB = 1024**3
-# A move that failed is not tried again sooner.
-_AGAIN_AFTER = timedelta(days=1)
 _ACTIVE = "('queued', 'copying', 'copied', 'switched')"
+# What the line says of a title that is not to be evicted, whatever leave was given.
+_NOT_EVICTED = ("kept", "not_reclaimable", "unreadable", "outside_folders")
+# Why something stays, for one and for several, to follow their names; {disk} is the disk's name.
+_WHY = {
+    "unread": (
+        "can’t be read, so it stays on {disk}.",
+        "can’t be read, so they stay on {disk}.",
+    ),
+    "other_item": (
+        "couldn’t be moved: Plex would list it as another title.",
+        "couldn’t be moved: Plex would list them as other titles.",
+    ),
+    "target_exists": (
+        "couldn’t be moved: another file is in its place on the other disk.",
+        "couldn’t be moved: other files are in their place on the other disk.",
+    ),
+    "permission": (
+        "couldn’t be moved: mediaman may not read it here, or not write on the other disk.",
+        "couldn’t be moved: mediaman may not read them here, or not write on the other disk.",
+    ),
+    "no_leave": (
+        "couldn’t be moved: mediaman may not delete from its folder.",
+        "couldn’t be moved: mediaman may not delete from their folders.",
+    ),
+    "delete_failed": (
+        "couldn’t be moved: its files on {disk} can’t be deleted.",
+        "couldn’t be moved: their files on {disk} can’t be deleted.",
+    ),
+    "copy_failed": ("couldn’t be copied.", "couldn’t be copied."),
+    "unlisted": (
+        "couldn’t be moved: Plex didn’t list the copy.",
+        "couldn’t be moved: Plex didn’t list the copies.",
+    ),
+    "file_changed": (
+        "couldn’t be moved: its file changed meanwhile.",
+        "couldn’t be moved: their files changed meanwhile.",
+    ),
+    "not_a_file": (
+        "couldn’t be moved: it is a link, not a file.",
+        "couldn’t be moved: they are links, not files.",
+    ),
+    "two_copies": (
+        "isn’t moved: it has a second copy.",
+        "aren’t moved: they have second copies.",
+    ),
+    "no_room": (
+        "doesn’t fit on your other disks.",
+        "don’t fit on your other disks.",
+    ),
+    "no_place": (
+        "can’t be moved: no other disk takes titles of its library.",
+        "can’t be moved: no other disk takes titles of their libraries.",
+    ),
+    "old_copy": (
+        "is a copy mediaman no longer uses, so it stays on {disk}.",
+        "are copies mediaman no longer uses, so they stay on {disk}.",
+    ),
+    "unknown": (
+        "isn’t in mediaman, so it stays on {disk}. Move it yourself if you want to keep it.",
+        "aren’t in mediaman, so they stay on {disk}. Move them yourself if you want to keep them.",
+    ),
+    "folder": (
+        "can’t be opened, so mediaman can’t tell what is in it.",
+        "can’t be opened, so mediaman can’t tell what is in them.",
+    ),
+}
+_COULD_NOT = ("couldn’t be moved.", "couldn’t be moved.")
 
 
 class Refused(Exception):
@@ -62,6 +131,22 @@ class Would(NamedTuple):
     seen: str
 
 
+class Stays(NamedTuple):
+    """What stays on the disk for one reason."""
+
+    #: Titles, or paths from above the library folder: ``unknown``, ``old_copy``, ``folder``.
+    code: str
+    names: list[str]
+    #: The reason, to follow the names.
+    said: str
+
+
+class Left(NamedTuple):
+    stays: list[Stays]
+    #: All that can go from the disk has, and *stays* is what is left.
+    rest_moved: bool
+
+
 class _Title(NamedTuple):
     """A film, or a season, with files on the disk."""
 
@@ -72,41 +157,128 @@ class _Title(NamedTuple):
     items: frozenset[str]
     #: Its latest watch or its arrival.
     touched: datetime | None
+    paths: frozenset[str]
+    #: Titles of one library go to the same folders.
+    library: tuple[object, ...]
 
 
-def _on_disk(conn: sqlite3.Connection, disk_id: int) -> list[_Title]:
-    rows = conn.execute(
-        "SELECT 'movie' AS kind, id, season, name, SUM(size) AS size FROM ("
-        " SELECT m.id, NULL AS season, m.title AS name, f.size_bytes AS size"
-        " FROM engine_movies m JOIN engine_movie_files f ON f.id = m.file_id"
-        " JOIN engine_file_places p ON p.kind = 'movie' AND p.file_id = f.id"
-        " JOIN engine_root_folders r ON r.id = p.root_folder_id WHERE r.disk_id = :disk"
-        ") GROUP BY id UNION ALL"
-        " SELECT 'tv', id, season, name, SUM(size) FROM ("
-        " SELECT DISTINCT e.series_id AS id, e.season_number AS season, s.title AS name,"
-        " f.id AS file, f.size_bytes AS size FROM engine_episodes e"
-        " JOIN engine_series s ON s.id = e.series_id"
-        " JOIN engine_episode_files f ON f.id = e.file_id"
-        " JOIN engine_file_places p ON p.kind = 'episode' AND p.file_id = f.id"
-        " JOIN engine_root_folders r ON r.id = p.root_folder_id WHERE r.disk_id = :disk"
-        ") GROUP BY id, season",
-        {"disk": disk_id},
-    ).fetchall()
-    found = []
-    for row in rows:
-        title = (row["kind"], row["id"], row["season"])
-        name = row["name"] if row["season"] is None else f"{row['name']}, Season {row['season']}"
-        items = _items(conn, title)
+class _Found(NamedTuple):
+    """All that is on the disk, from one reading of it."""
+
+    titles: list[_Title]
+    #: The other videos, and what cannot be opened, by path.
+    unknown: list[str]
+    old: list[str]
+    closed: list[str]
+
+
+class _Account(NamedTuple):
+    #: Those that fit on another disk, to be moved.
+    pending: list[_Title]
+    takes: dict[moves.Title, list[int]]
+    spare: dict[int, int]
+    #: The disk's line where a title that does not fit may be evicted for it, and which those are.
+    line: list[Candidate]
+    leave: frozenset[str]
+    #: Whether something is still to go from the disk, or on its way to it.
+    going: bool
+    stays: list[Stays]
+
+
+_ON_DISK = (
+    "SELECT 'movie' AS kind, t.id, NULL AS season, t.title AS name, t.tmdb_id,"
+    " t.plex_library_id, t.root_folder_id AS home, NULL AS series_type,"
+    " p.root, p.folder, p.path, f.size_bytes AS size"
+    " FROM engine_movies t JOIN engine_movie_files f ON f.id = t.file_id"
+    " JOIN engine_file_places p ON p.kind = 'movie' AND p.file_id = f.id"
+    " JOIN engine_root_folders r ON r.id = p.root_folder_id WHERE r.disk_id = :disk"
+    " UNION SELECT 'tv', t.id, e.season_number, t.title, t.tmdb_id,"
+    " t.plex_library_id, t.root_folder_id, t.series_type, p.root, p.folder, p.path, f.size_bytes"
+    " FROM engine_episodes e JOIN engine_series t ON t.id = e.series_id"
+    " JOIN engine_episode_files f ON f.id = e.file_id"
+    " JOIN engine_file_places p ON p.kind = 'episode' AND p.file_id = f.id"
+    " JOIN engine_root_folders r ON r.id = p.root_folder_id WHERE r.disk_id = :disk"
+)
+
+
+def _found(conn: sqlite3.Connection, disk: places.Disk) -> _Found:
+    """What is on the disk, which is there. A title is on it only by a file that is."""
+    closed: list[str] = []
+    seen: set[str] = set()
+
+    def note(error: OSError) -> None:
+        if not isinstance(error, FileNotFoundError):
+            closed.append(error.filename)
+
+    for root in disk.roots:
+        seen.update(moves.videos_in(root.path, note))
+
+    rows: dict[moves.Title, list[sqlite3.Row]] = {}
+    for row in conn.execute(_ON_DISK, {"disk": disk.id}):
+        if row["path"] in seen or _there(row["path"]):
+            rows.setdefault((row["kind"], row["id"], row["season"]), []).append(row)
+    paths = {row["path"] for files in rows.values() for row in files}
+    extras, old, unknown = _others(conn, seen - paths, rows)
+    items: dict[tuple[bool, int, int | None], list[sqlite3.Row]] = {}
+    for item in conn.execute(
+        "SELECT id, media_type, tmdb_id, season_number, added_at, last_watched_at FROM media_items"
+        " WHERE tmdb_id IS NOT NULL"
+    ):
+        film = item["media_type"] == "movie"
+        key = (film, item["tmdb_id"], None if film else item["season_number"])
+        items.setdefault(key, []).append(item)
+    titles = []
+    for title, files in rows.items():
+        first = files[0]
+        listed = items.get((title[0] == "movie", first["tmdb_id"], title[2]), [])
         touched = [
             at
-            for item in items
+            for item in listed
             for raw in (item["added_at"], item["last_watched_at"])
             if raw and (at := parse_iso_utc(raw)) is not None
         ]
-        ids = frozenset(item["id"] for item in items)
-        size = (row["size"] or 0) + sum(map(_size, moves.extras_on(conn, title, disk_id)))
-        found.append(_Title(title, name, size, ids, max(touched, default=None)))
-    return found
+        titles.append(
+            _Title(
+                title,
+                _named(first["name"], title[2]),
+                sum(row["size"] or 0 for row in files) + sum(map(_size, extras.get(title, ()))),
+                frozenset(item["id"] for item in listed),
+                max(touched, default=None),
+                frozenset(row["path"] for row in files),
+                (title[0], first["plex_library_id"], first["home"], first["series_type"]),
+            )
+        )
+    # A title's own folder that cannot be opened is told by the title.
+    closed = [c for c in closed if not any(path.startswith(c + os.sep) for path in paths)]
+    return _Found(titles, sorted(unknown), sorted(old), sorted(closed))
+
+
+def _others(
+    conn: sqlite3.Connection, strays: set[str], rows: dict[moves.Title, list[sqlite3.Row]]
+) -> tuple[dict[moves.Title, list[str]], list[str], list[str]]:
+    """The videos that are no title's present file: the extras that go with each title, the
+    copies a title has no more, and those mediaman does not know."""
+    extras: dict[moves.Title, list[str]] = {}
+    old: list[str] = []
+    unknown: list[str] = []
+    if not strays:
+        return extras, old, unknown
+    owners = moves.Owners(conn)
+    owned = {
+        folder: title
+        for title, files in rows.items()
+        for row in files
+        if (folder := moves.own_folder(title[0], row["root"], row["folder"], row["path"]))
+    }
+    alone = {folder: title for folder, title in owned.items() if owners.alone(title, folder)}
+    for path in strays:
+        if path in owners.paths:
+            old.append(path)
+        elif title := next((alone[f] for f in moves.above(path) if f in alone), None):
+            extras.setdefault(title, []).append(path)
+        else:
+            unknown.append(path)
+    return extras, old, unknown
 
 
 def _size(path: str) -> int:
@@ -127,86 +299,150 @@ def _there(path: str) -> bool:
     return True
 
 
-def _unread(conn: sqlite3.Connection, disk_id: int, emptying_at: str | None) -> list[moves.Title]:
-    """The titles with a file still on the disk that could not be read in this emptying."""
-    found = moves.unread_of(conn, disk_id, emptying_at) if emptying_at else []
-    return [title for title, paths in found if any(map(_there, paths))]
-
-
-def _name(conn: sqlite3.Connection, title: moves.Title) -> str:
-    kind, title_id, season = title
-    table = "engine_movies" if kind == "movie" else "engine_series"
-    row = conn.execute(f"SELECT title FROM {table} WHERE id = ?", (title_id,)).fetchone()  # nosec B608
-    name = str(row["title"]) if row else ""
+def _named(name: str, season: int | None) -> str:
     return name if season is None else f"{name}, Season {season}"
 
 
-def _items(conn: sqlite3.Connection, title: moves.Title) -> list[sqlite3.Row]:
-    kind, title_id, season = title
-    table = "engine_movies" if kind == "movie" else "engine_series"
-    return conn.execute(
-        f"SELECT m.id, m.added_at, m.last_watched_at FROM media_items m"  # nosec B608
-        f" JOIN {table} t ON t.tmdb_id = m.tmdb_id WHERE t.id = ?"
-        " AND (m.media_type = 'movie') = ? AND (? IS NULL OR m.season_number = ?)",
-        (title_id, kind == "movie", season, season),
-    ).fetchall()
+def _name(conn: sqlite3.Connection, title: moves.Title) -> str:
+    table = "engine_movies" if title[0] == "movie" else "engine_series"
+    row = conn.execute(f"SELECT title FROM {table} WHERE id = ?", (title[1],)).fetchone()  # nosec B608
+    return _named(row["title"] if row else "", title[2])
 
 
-def _failed(
-    conn: sqlite3.Connection, disk_id: int, emptying_at: str | None
-) -> dict[moves.Title, str]:
-    """The titles not to be moved from the disk again for now, with why: those Plex would list
-    as another title, those of which only what could not be read in this emptying is left, and
-    what failed lately."""
-    lately = (now_utc() - _AGAIN_AFTER).isoformat()
+def _failed(conn: sqlite3.Connection, disk_id: int, since: str | None) -> dict[moves.Title, str]:
+    """The titles not to be moved from the disk, with why: what failed in this emptying, but for
+    what could not be read, and those Plex would list as another title, whenever that was."""
     rows = conn.execute(
-        "SELECT kind, title_id, season, error FROM engine_moves WHERE from_disk = ?"
-        " AND state = 'failed' AND (error = 'other_item' OR (error = 'unread' AND updated_at >= ?)"
-        " OR (error != 'unread' AND updated_at >= ?)) ORDER BY id",
-        (disk_id, emptying_at or "9999", lately),
-    ).fetchall()
-    found = {(r["kind"], r["title_id"], r["season"]): r["error"] for r in rows}
-    unread = dict(moves.unread_of(conn, disk_id, emptying_at or "9999"))
-    return {
-        title: why
-        for title, why in found.items()
-        if why != "unread" or moves.paths_on(conn, title, disk_id) <= unread[title]
-    }
-
-
-def left(conn: sqlite3.Connection, disk_id: int) -> tuple[list[str], list[str], list[str]]:
-    """What stays on the disk, by name: the titles with something that cannot be read, those
-    Plex would list as another title and, once nothing else is left to move, the videos that are
-    no title of mediaman's, by their path from above the library folder."""
-    row = conn.execute("SELECT emptying_at FROM engine_disks WHERE id = ?", (disk_id,)).fetchone()
-    emptying_at = row["emptying_at"] if row else None
-    failed = _failed(conn, disk_id, emptying_at)
-    here = _on_disk(conn, disk_id)
-    other = sorted(t.name for t in here if failed.get(t.title) == "other_item")
-    unread = sorted(_name(conn, t) for t in _unread(conn, disk_id, emptying_at))
-    moving = conn.execute(
-        f"SELECT 1 FROM engine_moves WHERE from_disk = ? AND state IN {_ACTIVE}",  # nosec B608
-        (disk_id,),
-    ).fetchone()
-    disk = places.disk(conn, disk_id)
-    if emptying_at is None or disk is None or moving or any(t.title not in failed for t in here):
-        return unread, other, []
-    return unread, other, _unknown(conn, disk, here)
-
-
-def _unknown(conn: sqlite3.Connection, disk: places.Disk, here: Sequence[_Title]) -> list[str]:
-    known = {row[0] for row in conn.execute("SELECT path FROM engine_file_places")}
-    for one in here:
-        known.update(moves.extras_on(conn, one.title, disk.id))
-    for _, paths in moves.unread_of(conn, disk.id, ""):
-        known.update(paths)
-    return sorted(
-        os.path.relpath(path, os.path.dirname(root.path))
-        for root in disk.roots
-        if not presence.root_away(conn, root)
-        for path in moves.videos_in(root.path)
-        if path not in known
+        "SELECT kind, title_id, season, error FROM engine_moves WHERE state = 'failed'"
+        " AND (error = 'other_item' OR (from_disk = ? AND updated_at >= ? AND error != 'unread'))"
+        " ORDER BY error = 'other_item', id",
+        (disk_id, since or "9999"),
     )
+    return {(r["kind"], r["title_id"], r["season"]): r["error"] for r in rows}
+
+
+def _two_copies(conn: sqlite3.Connection) -> set[moves.Title]:
+    rows = conn.execute(
+        "SELECT DISTINCT 'movie', slot_id, NULL FROM engine_parted_files WHERE kind = 'movie'"
+        " UNION SELECT 'tv', e.series_id, e.season_number FROM engine_parted_files p"
+        " JOIN engine_episodes e ON e.id = p.slot_id WHERE p.kind = 'episode'"
+    ).fetchall()
+    return {title for row in rows if claims.two_copies(conn, *(title := tuple(row)))}
+
+
+def _account(conn: sqlite3.Connection, disk: places.Disk) -> _Account | None:
+    """What becomes of all that is on a disk being emptied; None while the disk is away."""
+    away = set(presence.away(conn))
+    row = conn.execute(
+        "SELECT emptying_at, leave FROM engine_disks WHERE id = ?", (disk.id,)
+    ).fetchone()
+    if _out(conn, disk, away):
+        return None
+    found = _found(conn, disk)
+    failed = _failed(conn, disk.id, row["emptying_at"])
+    unread = dict(moves.unread_of(conn, disk.id, row["emptying_at"] or "9999"))
+    twice = _two_copies(conn)
+    moving = {
+        (r["kind"], r["title_id"], r["season"])
+        for r in conn.execute(
+            f"SELECT kind, title_id, season FROM engine_moves WHERE state IN {_ACTIVE}"  # nosec B608
+        )
+    }
+    takes, spare = _rooms(conn, disk.id, found.titles)
+    pending: list[_Title] = []
+    unfit: list[_Title] = []
+    held: set[moves.Title] = set()
+    why: dict[str, list[str]] = {}
+    for one in found.titles:
+        if one.title in moving or (*one.title[:2], None) in moving:
+            held.add(one.title)
+        elif one.title in failed:
+            why.setdefault(failed[one.title], []).append(one.name)
+        elif one.paths <= unread.get(one.title, set()):
+            why.setdefault("unread", []).append(one.name)
+        elif one.title in twice:
+            why.setdefault("two_copies", []).append(one.name)
+        elif any(spare[d] >= one.size for d in takes[one.title]):
+            pending.append(one)
+        else:
+            unfit.append(one)
+
+    line: list[Candidate] = []
+    leave = frozenset(json.loads(row["leave"] or "[]"))
+    if any(one.items & leave for one in (*pending, *unfit)):
+        line = _line(conn, disk.id) if _may_evict() else []
+        # One that is kept by now, or of which no copy is found, is moved like the rest.
+        leave &= {c.media_item_id for c in line if c.status not in _NOT_EVICTED}
+    # Nothing is evicted, or given up, for room that may be back soon.
+    there = not any(_out(conn, d, away) for d in places.disks(conn, "in_use") if d.id != disk.id)
+    waits: list[_Title] = []
+    for one in unfit:
+        if one.items & leave or not there:
+            waits.append(one)
+        else:
+            code = "no_room" if takes[one.title] else "no_place"
+            why.setdefault(code, []).append(one.name)
+
+    # Only what lies beside a title may be left: its subtitle, or an extra.
+    known = {one.title for one in found.titles}
+    for title, paths in unread.items():
+        if title not in known and title not in moving and any(map(_there, paths)):
+            why.setdefault("unread", []).append(_name(conn, title))
+    going = bool(pending or waits or held) or _busy(conn, disk.id)
+    if not going:
+        # Until then some of these may only be on their way out.
+        of_titles = set().union(*unread.values())
+        for code, others in (
+            ("old_copy", found.old),
+            ("unknown", [path for path in found.unknown if path not in of_titles]),
+            ("folder", found.closed),
+        ):
+            if others:
+                why[code] = [_from_library(disk, path) for path in others]
+    return _Account(
+        pending,
+        takes,
+        spare,
+        line if there and any(one.items & leave for one in waits) else [],
+        leave,
+        going,
+        [
+            Stays(code, sorted(why[code]), _said(code, len(why[code]), disk.name))
+            for code in sorted(why, key=[*_WHY, *why].index)
+        ],
+    )
+
+
+def _out(conn: sqlite3.Connection, disk: places.Disk, away: set[str]) -> bool:
+    """Whether the disk is out, or may only be waking. One folder of it that is closed, or was
+    emptied, does not make it so."""
+    row = conn.execute("SELECT away_since FROM engine_disks WHERE id = ?", (disk.id,)).fetchone()
+    return row["away_since"] is not None or (
+        bool(disk.roots)
+        and (
+            absence._there(conn, disk, away) is not True
+            or any(r.path in away and presence.waking(r.path) for r in disk.roots)
+        )
+    )
+
+
+def _from_library(disk: places.Disk, path: str) -> str:
+    """The *path* from above the library folder it is in."""
+    root = next(r.path for r in disk.roots if path == r.path or path.startswith(r.path + os.sep))
+    return os.path.relpath(path, os.path.dirname(root))
+
+
+def _said(code: str, count: int, disk_name: str) -> str:
+    return _WHY.get(code, _COULD_NOT)[count > 1].format(disk=disk_name)
+
+
+def left(conn: sqlite3.Connection, disk_id: int) -> Left:
+    """What stays on a disk that is being emptied and why, and whether the rest has moved."""
+    disk = places.disk(conn, disk_id)
+    account = _account(conn, disk) if disk and disk.state == "emptying" else None
+    if account is None:
+        return Left([], False)
+    return Left(account.stays, bool(account.stays) and not account.going)
 
 
 def _busy(conn: sqlite3.Connection, disk_id: int) -> bool:
@@ -223,16 +459,6 @@ def _busy(conn: sqlite3.Connection, disk_id: int) -> bool:
     )
 
 
-def rest_moved(conn: sqlite3.Connection, disk_id: int, stays: tuple[list[str], ...]) -> bool:
-    """Whether all that can be moved from an emptying disk has been, and what is left of it is
-    what *stays*, the answer of ``left``, names."""
-    row = conn.execute("SELECT emptying_at FROM engine_disks WHERE id = ?", (disk_id,)).fetchone()
-    if not any(stays) or row is None or row["emptying_at"] is None or _busy(conn, disk_id):
-        return False
-    failed = _failed(conn, disk_id, row["emptying_at"])
-    return all(failed.get(t.title) in ("unread", "other_item") for t in _on_disk(conn, disk_id))
-
-
 # What the other disks take.
 
 
@@ -244,19 +470,20 @@ def _rooms(
     rooms = Rooms(conn)
     keep = read_eviction_config(conn).keep_free_gb * _GB
     spare: dict[int, int] = {}
-    takes: dict[moves.Title, list[int]] = {}
+    of_library: dict[tuple[object, ...], list[int]] = {}
     for one in titles:
+        if one.library in of_library:
+            continue
         kind, title_id, season = one.title
-        unit = Unit(cast(Kind, kind), title_id, season)
-        takes[one.title] = []
-        for root in placing.shared_roots(conn, unit) or []:
+        of_library[one.library] = []
+        for root in placing.shared_roots(conn, Unit(cast(Kind, kind), title_id, season)) or []:
             if root.disk_id is None or root.disk_id == disk_id:
                 continue
             if root.disk_id not in spare:
                 free = rooms.left_on(root.path)
                 spare[root.disk_id] = 0 if free is None else free - keep
-            takes[one.title].append(root.disk_id)
-    return takes, spare
+            of_library[one.library].append(root.disk_id)
+    return {one.title: of_library[one.library] for one in titles}, spare
 
 
 def _unplaced(
@@ -292,10 +519,12 @@ def _may_evict() -> bool:
     return engine_mode() == "on" and not library_still_in_arr()
 
 
-def _plan(conn: sqlite3.Connection, disk_id: int) -> tuple[Would, list[str]]:
+def _plan(conn: sqlite3.Connection, disk: places.Disk) -> tuple[Would, list[str]]:
     """What stopping would take, and the titles it would evict, as the library lists them."""
-    stays = {t for t, why in _failed(conn, disk_id, None).items() if why == "other_item"}
-    titles = [t for t in _on_disk(conn, disk_id) if t.title not in stays]
+    disk_id = disk.id
+    stays = _failed(conn, disk_id, None)
+    found = _found(conn, disk)
+    titles = [t for t in found.titles if t.title not in stays]
     takes, spare = _rooms(conn, disk_id, titles)
     over = _unplaced(titles, takes, spare)
     evicted: list[_Title] = []
@@ -306,14 +535,13 @@ def _plan(conn: sqlite3.Connection, disk_id: int) -> tuple[Would, list[str]]:
         going = dict.fromkeys(
             by_item[c.media_item_id] for c in line if c.evictable and c.media_item_id in by_item
         )
-        must = [t for t in titles if t not in going]
-        kept_fit = not _unplaced(must, takes, spare)
-        rest = list(titles)
-        for one in going:
-            rest.remove(one)
-            evicted.append(one)
-            if not _unplaced(rest, takes, spare):
-                break
+
+        def fits_without(count: int) -> bool:
+            gone = {t.title for t in list(going)[:count]}
+            return not _unplaced([t for t in titles if t.title not in gone], takes, spare)
+
+        kept_fit = fits_without(len(going))
+        evicted = list(going)[: bisect_left(range(len(going)), True, key=fits_without)]
     ids = sorted(item for t in evicted for item in t.items)
     seen = hashlib.sha256(json.dumps([disk_id, not over, kept_fit, ids]).encode()).hexdigest()
     short = sum(t.size for t in over)
@@ -322,7 +550,10 @@ def _plan(conn: sqlite3.Connection, disk_id: int) -> tuple[Would, list[str]]:
 
 def would(conn: sqlite3.Connection, disk_id: int) -> Would:
     """Whether what is on the disk fits on the others, and if not, what would be evicted."""
-    return _plan(conn, disk_id)[0]
+    disk = places.disk(conn, disk_id)
+    if disk is None:
+        raise Refused("not_in_use", "This disk can’t be emptied now.")
+    return _plan(conn, disk)[0]
 
 
 # What a person presses.
@@ -342,9 +573,9 @@ def stop_using(
         raise Refused("not_in_use", "This disk can’t be emptied now.")
     if not any(d.id != disk_id for d in places.disks(conn, "in_use")):
         raise Refused("last_disk", "It is the only disk in use.")
-    if _away(conn, disk):
+    if _out(conn, disk, set(presence.away(conn))):
         raise Refused("away", f"{disk.name} is away. Plug it in first.")
-    found, ids = _plan(conn, disk_id)
+    found, ids = _plan(conn, disk)
     if not found.kept_fit:
         raise Refused(
             "kept_dont_fit",
@@ -397,11 +628,22 @@ def carry_on(conn: sqlite3.Connection, secret_key: str, *, now: datetime) -> Non
     """Take each emptying a step further, and tell the admins of a disk that can be unplugged.
     To be called outside a write transaction."""
     for disk in places.disks(conn, "emptying"):
-        if not _away(conn, disk):
-            _step(conn, disk, secret_key)
-            stays = left(conn, disk.id)
-            if rest_moved(conn, disk.id, stays):
-                _tell(conn, disk, secret_key, now, [name for names in stays for name in names])
+        # A move that found no room after all is chosen again, perhaps to another disk.
+        for row in conn.execute(
+            "SELECT id FROM engine_moves WHERE from_disk = ? AND why = 'emptying'"
+            " AND error = 'no_room' AND state = 'queued'",
+            (disk.id,),
+        ).fetchall():
+            moves.cancel(conn, row["id"])
+        account = _account(conn, disk)
+        if account is None:
+            continue
+        if account.going:
+            _step(conn, disk, account, secret_key)
+        elif account.stays:
+            _tell(conn, disk, secret_key, now, account.stays)
+        elif not _out(conn, disk, set(presence.away(conn))):  # pulled as it was being read
+            _call_empty(conn, disk.id)
     for disk in places.disks(conn, "empty"):
         _tell(conn, disk, secret_key, now, [])
 
@@ -411,7 +653,7 @@ def _tell(
     disk: places.Disk,
     secret_key: str,
     now: datetime,
-    stays: list[str],
+    stays: list[Stays],
 ) -> None:
     """The mail that the disk can be unplugged, once for one emptying."""
     row = conn.execute("SELECT emptying_at FROM engine_disks WHERE id = ?", (disk.id,)).fetchone()
@@ -421,82 +663,37 @@ def _tell(
         "unplug",
         disk.name,
         once=f"{disk.id}:{row['emptying_at']}",
-        stays=stays,
+        stays=[(why.names, why.said) for why in stays],
         now=now,
     )
 
 
-def _away(conn: sqlite3.Connection, disk: places.Disk) -> bool:
-    row = conn.execute("SELECT away_since FROM engine_disks WHERE id = ?", (disk.id,)).fetchone()
-    return row["away_since"] is not None or any(presence.root_away(conn, r) for r in disk.roots)
-
-
-def _step(conn: sqlite3.Connection, disk: places.Disk, secret_key: str) -> None:
-    # A move that found no room after all is chosen again, perhaps to another disk.
-    for row in conn.execute(
-        "SELECT id FROM engine_moves WHERE from_disk = ? AND why = 'emptying'"
-        " AND error = 'no_room' AND state = 'queued'",
-        (disk.id,),
-    ).fetchall():
-        moves.cancel(conn, row["id"])
-    # One at a time; a move that a title or a disk holds up lets another by.
+def _step(conn: sqlite3.Connection, disk: places.Disk, account: _Account, secret_key: str) -> None:
+    # One at a time; a move that waits for something of its own lets another by.
+    holds = ", ".join("?" * len(moves.HOLDS_ALL))
     if conn.execute(
         f"SELECT 1 FROM engine_moves WHERE state IN {_ACTIVE}"  # nosec B608
-        " AND COALESCE(error, '') NOT IN ('title_busy', 'disk_away')"
+        f" AND (error IS NULL OR error IN ({holds}))",
+        moves.HOLDS_ALL,
     ).fetchone():
         return
-    here = _on_disk(conn, disk.id)
-    row = conn.execute(
-        "SELECT emptying_at, leave FROM engine_disks WHERE id = ?", (disk.id,)
-    ).fetchone()
-    failed = _failed(conn, disk.id, row["emptying_at"])
-    pending = [
-        t
-        for t in here
-        if t.title not in failed
-        and not claims.two_copies(conn, *t.title)
-        and not _moving(conn, t.title)
-    ]
-    leave = frozenset(json.loads(row["leave"] or "[]"))
-    line = _line(conn, disk.id) if leave else []
-    # One that is kept by now, or of which no copy is found, is moved like the rest.
-    leave -= {c.media_item_id for c in line if c.status in ("kept", "not_reclaimable")}
-    if _queue_one(conn, disk.id, pending, leave):
-        return
-    takes, spare = _rooms(conn, disk.id, pending)
-    short = any(all(spare[d] < t.size for d in takes[t.title]) for t in pending)
-    if short and leave and _all_there(conn):
-        _evict_one(conn, disk.id, line, leave, secret_key)
-    if not here:
-        _finish(conn, disk)
+    if not _queue_one(conn, disk.id, account) and account.line:
+        _evict_one(conn, disk.id, account.line, account.leave, secret_key)
 
 
-def _moving(conn: sqlite3.Connection, title: moves.Title) -> bool:
-    kind, title_id, season = title
-    return (
-        conn.execute(
-            f"SELECT 1 FROM engine_moves WHERE kind = ? AND title_id = ? AND season IS ?"  # nosec B608
-            f" AND state IN {_ACTIVE}",
-            (kind, title_id, season),
-        ).fetchone()
-        is not None
-    )
-
-
-def _queue_one(
-    conn: sqlite3.Connection, disk_id: int, pending: list[_Title], leave: frozenset[str]
-) -> bool:
+def _queue_one(conn: sqlite3.Connection, disk_id: int, account: _Account) -> bool:
     """Queue the move of one title that fits: one leave was not given for, the largest first,
     else the latest touched of those it was given for."""
-    others = sorted((t for t in pending if not t.items & leave), key=lambda t: -t.size)
+    leave, spare = account.leave, account.spare
+    others = sorted((t for t in account.pending if not t.items & leave), key=lambda t: -t.size)
     given = sorted(
-        (t for t in pending if t.items & leave),
+        (t for t in account.pending if t.items & leave),
         key=lambda t: t.touched.timestamp() if t.touched else 0,
         reverse=True,
     )
-    takes, spare = _rooms(conn, disk_id, pending)
     for one in (*others, *given):
-        for target in sorted(takes[one.title], key=lambda d: -spare[d]):
+        fitting = [d for d in account.takes[one.title] if spare[d] >= one.size]
+        for target in sorted(fitting, key=lambda d: -spare[d]):
             move_id = moves.queue(conn, one.title, disk_id, target, "emptying")
             if move_id is None:
                 continue
@@ -507,12 +704,10 @@ def _queue_one(
             if state["state"] != "emptying":
                 moves.cancel(conn, move_id)
             return True
+        # With its subtitles it is larger than what is on record.
+        if moves.why_not(conn, one.title, disk_id, fitting[0]) == moves.NO_ROOM:
+            moves.refuse(conn, one.title, disk_id, fitting[0], "no_room")
     return False
-
-
-def _all_there(conn: sqlite3.Connection) -> bool:
-    """Whether no disk in use is away: nothing is evicted for room that may be back soon."""
-    return not any(_away(conn, d) for d in places.disks(conn, "in_use"))
 
 
 def _evict_one(
@@ -538,30 +733,10 @@ def _evict_one(
             return
 
 
-def _finish(conn: sqlite3.Connection, disk: places.Disk) -> None:
-    """Call the disk empty, unless something of a title is still on it or on its way to it."""
-    if _busy(conn, disk.id):
-        return
-    emptying_at = conn.execute(
-        "SELECT emptying_at FROM engine_disks WHERE id = ?", (disk.id,)
-    ).fetchone()["emptying_at"]
-    if _unread(conn, disk.id, emptying_at) or any(_has_video(root.path) for root in disk.roots):
-        return
+def _call_empty(conn: sqlite3.Connection, disk_id: int) -> None:
     with write_transaction(conn):
         conn.execute(
             "UPDATE engine_disks SET state = 'empty', leave = NULL"
             " WHERE id = ? AND state = 'emptying'",
-            (disk.id,),
+            (disk_id,),
         )
-
-
-def _has_video(folder: str) -> bool:
-    """Whether a video is left anywhere in *folder*, or it cannot all be read."""
-
-    def refuse(error: OSError) -> None:
-        raise error
-
-    try:
-        return next(moves.videos_in(folder, refuse), None) is not None
-    except OSError:
-        return True

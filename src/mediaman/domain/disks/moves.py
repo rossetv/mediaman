@@ -79,6 +79,10 @@ logger = logging.getLogger(__name__)
 LISTED_WITHIN = timedelta(hours=24)
 # What holds up the deletion of an original and may never pass by itself.
 _MAY_STAY = ("waiting_for_plex", "copy_failed", "delete_failed", "no_leave")
+#: What no move can go on for; any other wait is of one title, and the others pass it by.
+HOLDS_ALL = ("plex_silent", "plex_empties_trash", "importing")
+#: What ``why_not`` says where the disk is too full.
+NO_ROOM = "there is not enough room on that disk"
 _AGAIN_AFTER = timedelta(hours=24)
 _TRIES = 3
 _GB = 1024**3
@@ -96,12 +100,11 @@ Entry = dict[str, Any]
 
 
 class _Wait(Exception):
-    """The move cannot go on now; *blocked* where a disk is why, so another may go first."""
+    """The move cannot go on now."""
 
-    def __init__(self, why: str, *, blocked: bool = False) -> None:
+    def __init__(self, why: str) -> None:
         super().__init__(why)
         self.why = why
-        self.blocked = blocked
 
 
 class _End(Exception):
@@ -291,55 +294,78 @@ def _under(path: str, folder: str) -> bool:
     return path.startswith(folder + os.sep)
 
 
-def _is_alone(conn: sqlite3.Connection, title: Title, folder: str) -> bool:
-    """Whether nothing of another film, show or season lies in *folder*."""
-    kind, title_id, season = title
-    prefix = folder + os.sep
-    for row in conn.execute(
-        "SELECT p.kind, p.title_id, e.season_number FROM engine_file_places p"
-        " LEFT JOIN engine_episodes e ON p.kind = 'episode' AND e.file_id = p.file_id"
-        " WHERE substr(p.path, 1, ?) = ?",
-        (len(prefix), prefix),
-    ):
-        if (row["kind"], row["title_id"]) != (_FILE_KIND[kind], title_id):
-            return False
-        if season is not None and row["season_number"] not in (None, season):
-            return False
-    table = "engine_movies" if kind == "movie" else "engine_series"
-    own = {
-        row["id"]
+class Owners:
+    """Whose each folder is, from one reading of all that is on record."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        #: Each file of the engine, a title's present one or not.
+        self.paths: set[str] = set()
+        self._files: dict[str, set[Title]] = {}
+        self._items: dict[str, set[Title]] = {}
         for row in conn.execute(
-            f"SELECT m.id FROM media_items m JOIN {table} t ON t.tmdb_id = m.tmdb_id"  # nosec B608
-            " WHERE t.id = ? AND (m.media_type = 'movie') = ?"
-            " AND (? IS NULL OR m.season_number = ?)",
-            (title_id, kind == "movie", season, season),
+            "SELECT p.kind, p.title_id, e.season_number, p.path FROM engine_file_places p"
+            " LEFT JOIN engine_episodes e ON p.kind = 'episode' AND e.file_id = p.file_id"
+        ):
+            self.paths.add(row["path"])
+            kind = "movie" if row["kind"] == "movie" else "tv"
+            for folder in above(row["path"]):
+                self._files.setdefault(folder, set()).add(
+                    (kind, row["title_id"], row["season_number"])
+                )
+        self._tmdb = {
+            (kind, row["id"]): row["tmdb_id"]
+            for kind, table in (("movie", "engine_movies"), ("tv", "engine_series"))
+            for row in conn.execute(f"SELECT id, tmdb_id FROM {table}")  # nosec B608
+        }
+        for row in conn.execute(
+            "SELECT media_type, tmdb_id, season_number, file_path, tracked_files FROM media_items"
+        ):
+            kind = "movie" if row["media_type"] == "movie" else "tv"
+            item = (kind, row["tmdb_id"], row["season_number"])
+            tracked = json.loads(row["tracked_files"] or "[]")
+            for path in {row["file_path"], *(f.get("path") for f in tracked)}:
+                for folder in above(path) if path else ():
+                    self._items.setdefault(folder, set()).add(item)
+
+    def alone(self, title: Title, folder: str) -> bool:
+        """Whether nothing of another film, show or season lies in *folder*."""
+        kind, title_id, season = title
+        tmdb = self._tmdb.get((kind, title_id))
+        return all(
+            (of, owner) == (kind, title_id) and (season is None or theirs in (None, season))
+            for of, owner, theirs in self._files.get(folder, ())
+        ) and all(
+            tmdb is not None
+            and (of, owner) == (kind, tmdb)
+            and (season is None or theirs == season)
+            for of, owner, theirs in self._items.get(folder, ())
         )
-    }
-    for row in conn.execute("SELECT id, file_path, tracked_files FROM media_items"):
-        if row["id"] in own:
-            continue
-        tracked = json.loads(row["tracked_files"] or "[]")
-        paths = [row["file_path"], *(f.get("path") for f in tracked)]
-        if any(path and _under(path, folder) for path in paths):
-            return False
-    return True
+
+
+def above(path: str) -> Iterator[str]:
+    """Every folder *path* lies in."""
+    while (folder := os.path.dirname(path)) != path:
+        yield folder
+        path = folder
+
+
+def own_folder(kind: str, root: str, folder: str, path: str) -> str | None:
+    """The folder that may be the title's alone, by one file of it: a film's folder, a season's
+    folder; None where that is the library folder itself."""
+    own = os.path.normpath(os.path.join(root, folder) if kind == "movie" else os.path.dirname(path))
+    return own if _under(own, os.path.normpath(root)) else None
 
 
 def _extras(
     conn: sqlite3.Connection, title: Title, files: Sequence[tuple[str, str, str]]
 ) -> list[str]:
     """The videos of no film or episode in the folders that are the title's alone, told by its
-    *files* as (library folder, title folder, path): a film's folder, a season's folder."""
-    folders: dict[str, None] = {}
-    for root, folder, path in files:
-        top = os.path.normpath(root)
-        own = os.path.normpath(
-            os.path.join(root, folder) if title[0] == "movie" else os.path.dirname(path)
-        )
-        if _under(own, top):
-            folders[own] = None
+    *files* as (library folder, title folder, path)."""
     found = []
-    for folder in folders:
+    owners = None
+    for folder in dict.fromkeys(own_folder(title[0], *file) for file in files):
+        if folder is None:
+            continue
         prefix = folder + os.sep
         ours = {
             row[0]
@@ -350,20 +376,11 @@ def _extras(
         }
         new = [path for path in videos_in(folder) if path not in ours]
         # Asked only where there is something to take: it reads the whole library.
-        if new and _is_alone(conn, title, folder):
-            found += new
+        if new:
+            owners = owners or Owners(conn)
+            if owners.alone(title, folder):
+                found += new
     return found
-
-
-def extras_on(conn: sqlite3.Connection, title: Title, disk_id: int) -> list[str]:
-    """The trailers and other extras that would go with the title's files from the disk."""
-    rows = _current(conn, title, disk_id)
-    roots = {row["root"]: _root(conn, row["root"]) for row in rows}
-    return _extras(
-        conn,
-        title,
-        [(root.path, r["folder"], r["path"]) for r in rows if (root := roots[r["root"]])],
-    )
 
 
 def _extra_entries(
@@ -393,11 +410,6 @@ def _extra_entries(
         listed.update(f["from"] for f in beside)
         found += [extra, *beside]
     return found
-
-
-def paths_on(conn: sqlite3.Connection, title: Title, disk_id: int) -> set[str]:
-    """Where the title's present files on the disk are."""
-    return {row["path"] for row in _current(conn, title, disk_id)}
 
 
 def unread_of(conn: sqlite3.Connection, disk_id: int, since: str) -> list[tuple[Title, set[str]]]:
@@ -471,7 +483,7 @@ def why_not(conn: sqlite3.Connection, title: Title, from_disk: int, to_disk: int
         return "nothing of it is on the disk it was to leave"
     spare = _spare(conn, dest.path)
     if spare is None or spare < sum(f["size"] for f in files):
-        return "there is not enough room on that disk"
+        return NO_ROOM
     return None
 
 
@@ -504,6 +516,20 @@ def queue(
             ),
         )
     return made.lastrowid
+
+
+def refuse(
+    conn: sqlite3.Connection, title: Title, from_disk: int, to_disk: int, error: str
+) -> None:
+    """Note a move of the title for an emptying as failed before it began."""
+    now = now_iso()
+    with write_transaction(conn):
+        conn.execute(
+            "INSERT INTO engine_moves (kind, title_id, season, from_disk, to_disk, why, state,"
+            " error, files, asked_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, 'emptying', 'failed', ?, '[]', ?, ?)",
+            (*title, from_disk, to_disk, error, now, now),
+        )
 
 
 def _not_joined(conn: sqlite3.Connection, title: Title) -> bool:
@@ -684,8 +710,7 @@ def run_one(
             return last
         except _Wait as wait:
             _set(conn, move.id, error=wait.why)
-            # One at a time, so only a move that a disk or its title holds up lets another by.
-            if not wait.blocked and wait.why != "no_room":
+            if wait.why in HOLDS_ALL:
                 return last
         except _End as end:
             _finish(conn, move.id, end.state, end.error)
@@ -754,12 +779,12 @@ def _claim(conn: sqlite3.Connection, plex: PlexClient, move: _Move) -> None:
     dest = _target_root(conn, move.title, move.to_disk)
     if dest is None:
         if _disk_state(conn, move.to_disk) == "away":
-            raise _Wait("disk_away", blocked=True)
+            raise _Wait("disk_away")
         raise _End("cancelled", "disk_gone")
     files = _files_of(conn, move.title, move.from_disk, dest)
     if not files:
         if _disk_state(conn, move.from_disk) == "away":
-            raise _Wait("disk_away", blocked=True)
+            raise _Wait("disk_away")
         raise _End("cancelled", "nothing_there")
     for end, disk_id in (("src", move.from_disk), ("root", move.to_disk)):
         root = _root(conn, _videos(files)[0][end])
@@ -767,7 +792,7 @@ def _claim(conn: sqlite3.Connection, plex: PlexClient, move: _Move) -> None:
         if state == "gone":
             raise _End("cancelled", "disk_gone")
         if state == "away":
-            raise _Wait("disk_away", blocked=True)
+            raise _Wait("disk_away")
     roots = configured_delete_roots()
     if not all(path_within_delete_roots(f["from"], roots) for f in files):
         raise _End("failed", "no_leave")
@@ -777,7 +802,7 @@ def _claim(conn: sqlite3.Connection, plex: PlexClient, move: _Move) -> None:
     if not plex.trash_stays():
         raise _Wait("plex_empties_trash")
     if not claims.take_move(conn, move.id):
-        raise _Wait("title_busy", blocked=True)
+        raise _Wait("title_busy")
     _set(conn, move.id, files=files, bytes_total=sum(f["size"] for f in files), bytes_done=0)
 
 
@@ -925,7 +950,9 @@ def _copy_failed(conn: sqlite3.Connection, move: _Move, failed: Failed) -> None:
     }
     if failed.failure in reasons:
         raise _End("failed", reasons[failed.failure])
-    if failed.failure in (Failure.SOURCE_VANISHED, Failure.NOT_A_FILE):
+    if failed.failure is Failure.NOT_A_FILE:
+        raise _End("failed", "not_a_file")
+    if failed.failure is Failure.SOURCE_VANISHED:
         raise _End("cancelled", "file_changed")
     if failed.side == "source" and failed.errno == errno.EIO:
         raise _End("failed", "unread")
@@ -944,7 +971,7 @@ def _must_be_there(conn: sqlite3.Connection, move: _Move, end: str) -> None:
     if state == "gone":
         raise _End("cancelled", "disk_gone")
     if state == "away":
-        raise _Wait("disk_away", blocked=True)
+        raise _Wait("disk_away")
 
 
 # Plex's word, and the switch.
@@ -1354,7 +1381,7 @@ def _delete_originals(
     """Delete what is left of the originals and end the move. Those that are not to go, or cannot
     for a day, are given back to the title."""
     if _ends(conn, move, "src")[0] != "there":
-        raise _Wait("disk_away", blocked=True)
+        raise _Wait("disk_away")
 
     def still_there() -> list[Entry]:
         return [v for v in _videos(move.files) if os.path.lexists(v["from"])]

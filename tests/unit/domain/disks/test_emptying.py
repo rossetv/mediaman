@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import errno
 import json
+import re
+from datetime import timedelta
+from pathlib import Path
 
 import pytest
 
@@ -11,11 +14,12 @@ from mediaman.domain.disks import emptying, moves
 from mediaman.domain.engine import current
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.importing.transfer import Failed, Failure
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import parted, presence, store
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.search.space import Rooms
 from mediaman.domain.eviction import disks as eviction_disks
+from mediaman.domain.library.activity.sources import PlexSession
 from mediaman.domain.mail import disks as mail
 from mediaman.platform import db as database
 from mediaman.shared.time import now_utc
@@ -68,7 +72,7 @@ class Emptied:
         )
         self.sent: list[tuple[str, str]] = []
         #: By *once*, as the mail goes once for each, what it says stays.
-        self.stays: dict[str, list[str]] = {}
+        self.stays: dict[str, list[tuple[list[str], str]]] = {}
 
         def send(conn, key, what, name, *, once, stays=(), **_):
             self.sent.append((what, name))
@@ -86,6 +90,15 @@ class Emptied:
         for _ in range(count):
             self.rig.run()
             emptying.carry_on(self.conn, KEY, now=now_utc())
+
+    def left(self) -> dict[str, list[str]]:
+        """What the page is told stays, by reason."""
+        found = emptying.left(self.conn, self.rig.disks["media"])
+        assert all(why.said.endswith(".") for why in found.stays)
+        return {why.code: why.names for why in found.stays}
+
+    def rest_moved(self) -> bool:
+        return emptying.left(self.conn, self.rig.disks["media"]).rest_moved
 
     def row(self):
         return self.conn.execute(
@@ -252,11 +265,7 @@ def test_one_episode_that_cannot_be_read_holds_no_other_back_and_is_named(emptie
     assert (moved / f"{SHOW} S01E01.mkv").exists()
     assert (season / f"{SHOW} S01E02.mkv").exists()
     assert not (moved / f"{SHOW} S01E02.mkv").exists()
-    assert emptying.left(emptied.conn, emptied.rig.disks["media"]) == (
-        [f"{SHOW}, Season 1"],
-        [],
-        [],
-    )
+    assert emptied.left() == {"unread": [f"{SHOW}, Season 1"]}
     assert emptied.row()["state"] == "emptying"
     # The disk's own error is counted against it.
     assert "EIO" in emptied.row()["errors"]
@@ -273,11 +282,12 @@ def test_a_subtitle_that_cannot_be_read_stays_and_the_film_moves(emptied, monkey
 
     assert not film.exists() and emptied.moved("Night Ferry").exists()
     assert subtitle.read_text() == "words"
-    assert emptying.left(emptied.conn, emptied.rig.disks["media"]) == (["Night Ferry"], [], [])
+    assert emptied.left() == {"unread": ["Night Ferry"]}
     assert emptied.row()["state"] == "emptying"
     # All that can move has, so the disk can go, and the one mail names what stays.
     assert ("unplug", "media") in emptied.sent
-    assert list(emptied.stays.values()) == [["Night Ferry"]]
+    [[(names, said)]] = emptied.stays.values()
+    assert names == ["Night Ferry"] and "can’t be read" in said
 
 
 def test_what_lies_in_a_titles_own_folder_goes_with_it(emptied):
@@ -296,8 +306,7 @@ def test_what_lies_in_a_titles_own_folder_goes_with_it(emptied):
     assert (there / "teaser.mkv").read_bytes() == b"trailer"
     assert (there / "teaser.en.srt").read_text() == "words"
     assert not trailer.parent.exists()
-    left = emptying.left(emptied.conn, emptied.rig.disks["media"])
-    assert left == ([], [], ["films/Garden party.mkv"])
+    assert emptied.left() == {"unknown": ["films/Garden party.mkv"]}
     assert emptied.row()["state"] == "emptying"
 
 
@@ -313,9 +322,7 @@ def test_a_folder_with_another_title_in_it_gives_up_no_extra(emptied):
     emptied.minutes()
 
     assert extra.exists() and emptied.moved("Night Ferry").exists()
-    assert emptying.left(emptied.conn, emptied.rig.disks["media"])[2] == [
-        "films/Night Ferry/extra.mkv"
-    ]
+    assert emptied.left() == {"unknown": ["films/Night Ferry/extra.mkv"]}
 
 
 def test_a_video_left_in_a_library_folder_keeps_the_disk_from_being_empty(emptied):
@@ -351,16 +358,6 @@ def _listed_twice(emptied):
         " '2026-01-01', '2026-01-01')",
         (movie, emptied.rig.disks["media"], emptied.rig.disks["archive"]),
     )
-
-
-def test_a_title_plex_would_list_twice_is_left_and_named(emptied):
-    _listed_twice(emptied)
-    emptied.stop()
-
-    emptied.minutes(2)
-
-    assert emptying.left(emptied.conn, emptied.rig.disks["media"]) == ([], [FILM], [])
-    assert emptied.row()["state"] == "emptying"
 
 
 def test_only_the_titles_leave_was_given_for_are_evicted(emptied):
@@ -406,9 +403,350 @@ def test_nothing_is_said_to_be_movable_off_while_a_title_still_waits(emptied):
     _listed_twice(emptied)
     emptied.film("Night Ferry", 1, day="01-01")
     emptied.stop()
-    emptied.free["archive"] = 0
+    # Somebody watches it, so it may still go.
+    emptied.rig.sessions.append(PlexSession(rating_key=_key(emptied, "m1")))
 
     emptied.minutes(3)
 
-    assert emptying.left(emptied.conn, emptied.rig.disks["media"])[1] == [FILM]
-    assert emptied.sent == []
+    assert emptied.left() == {"other_item": [FILM]}
+    assert not emptied.rest_moved() and emptied.sent == []
+
+
+def _key(emptied, item):
+    return emptied.conn.execute(
+        "SELECT plex_rating_key FROM media_items WHERE id = ?", (item,)
+    ).fetchone()[0]
+
+
+# Each reason something can stay: what makes it so, and what is then named.
+
+
+def _fails(failure):
+    def arrange(emptied, monkeypatch):
+        real = moves.copy_whole
+        monkeypatch.setattr(
+            moves,
+            "copy_whole",
+            lambda source, target, **kwargs: (
+                Failed(failure, "failed", None, "target")
+                if "Night Ferry" in source
+                else real(source, target, **kwargs)
+            ),
+        )
+
+    return arrange
+
+
+def _taken_place(emptied, monkeypatch):
+    there = emptied.moved("Night Ferry")
+    there.parent.mkdir(parents=True)
+    there.write_bytes(b"another film")
+
+
+def _unread(emptied, monkeypatch):
+    _fails_to_read(monkeypatch, "Night Ferry")
+
+
+def _a_link(emptied, monkeypatch):
+    file = emptied.rig.path("media", "films", "Night Ferry", "Night Ferry.mkv")
+    file.rename(emptied.rig.top / "elsewhere.mkv")
+    file.symlink_to(emptied.rig.top / "elsewhere.mkv")
+
+
+def _no_leave(emptied, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(emptied.rig.top / "archive"))
+
+
+def _kept_took_the_room(emptied, monkeypatch):
+    """Leave was given for Orbit Nine, which is kept since, and there is room for one of them."""
+    emptied.keep("m2")
+    emptied.free["archive"] = (
+        emptied.rig.path("media", "films", "Orbit Nine", "Orbit Nine.mkv").stat().st_size
+    )
+
+
+def _no_disk_takes_it(emptied, monkeypatch):
+    emptied.conn.execute(
+        "DELETE FROM engine_root_folders WHERE id = ?", (emptied.rig.roots["archive", "movie"],)
+    )
+    emptied.conn.commit()
+
+
+def _earlier(error, days, from_disk):
+    """Its move failed *days* ago, off *from_disk*."""
+
+    def arrange(emptied, monkeypatch):
+        at = (now_utc() - timedelta(days=days)).isoformat()
+        emptied.conn.execute(
+            "INSERT INTO engine_moves (kind, title_id, from_disk, to_disk, why, state, error,"
+            " files, asked_at, updated_at) SELECT 'movie', id, ?, ?, 'room', 'failed', ?, '[]',"
+            " ?, ? FROM engine_movies WHERE title = 'Night Ferry'",
+            (emptied.rig.disks[from_disk], emptied.rig.disks["archive"], error, at, at),
+        )
+        emptied.conn.commit()
+
+    return arrange
+
+
+def _second_copy(emptied, monkeypatch):
+    file = emptied.conn.execute(
+        "SELECT f.id FROM engine_movie_files f JOIN engine_movies m ON m.file_id = f.id"
+        " WHERE m.title = 'Night Ferry'"
+    ).fetchone()[0]
+    parted.remember_copy(emptied.conn, "movie", file, emptied.rig.roots["archive", "movie"])
+
+
+def _old_copy(emptied, monkeypatch):
+    """The film has another file now, and this one is still there."""
+    emptied.conn.execute("UPDATE engine_movies SET file_id = NULL WHERE title = 'Night Ferry'")
+    emptied.conn.commit()
+
+
+def _closed_folder(emptied, monkeypatch):
+    emptied.rig.path("media", "films", "lost+found").mkdir(mode=0)
+
+
+@pytest.mark.parametrize(
+    ("arrange", "code", "names"),
+    [
+        (_unread, "unread", ["Night Ferry"]),
+        (_earlier("other_item", 30, "archive"), "other_item", ["Night Ferry"]),
+        (_taken_place, "target_exists", ["Night Ferry"]),
+        (_fails(Failure.PERMISSION_DENIED), "permission", ["Night Ferry"]),
+        (_fails(Failure.IO_ERROR), "copy_failed", ["Night Ferry"]),
+        (_a_link, "not_a_file", ["Night Ferry"]),
+        (_no_leave, "no_leave", ["Night Ferry", "Orbit Nine"]),
+        (_kept_took_the_room, "no_room", ["Night Ferry"]),
+        (_no_disk_takes_it, "no_place", ["Night Ferry", "Orbit Nine"]),
+        (_second_copy, "two_copies", ["Night Ferry"]),
+        (_old_copy, "old_copy", ["films/Night Ferry/Night Ferry.mkv"]),
+        (_closed_folder, "folder", ["films/lost+found"]),
+    ],
+)
+def test_all_that_stays_is_named_with_its_reason_and_the_disk_may_then_go(
+    emptied, monkeypatch, arrange, code, names
+):
+    emptied.film("Night Ferry", 1, day="01-01")
+    emptied.film("Orbit Nine", 2, day="02-01")
+    emptied.stop()
+    arrange(emptied, monkeypatch)
+
+    emptied.minutes(8)
+
+    assert emptied.left() == {code: names}
+    assert emptied.rest_moved() and emptied.row()["state"] == "emptying"
+    assert emptied.sent[0] == ("unplug", "media")
+    assert [n for names, _ in next(iter(emptied.stays.values())) for n in names] == names
+    assert emptied.moved("Orbit Nine").exists() is ("Orbit Nine" not in names)
+    closed = emptied.rig.path("media", "films", "lost+found")
+    if closed.exists():
+        closed.chmod(0o700)
+
+
+def test_every_way_a_move_can_fail_has_words_of_its_own():
+    source = Path(moves.__file__).read_text()
+    codes = set(re.findall(r'_End\("failed", "(\w+)"', source))
+    codes |= set(re.findall(r': "(\w+)",$', source[source.index("reasons = {") :][:300], re.M))
+    codes |= set(moves._MAY_STAY) - {"waiting_for_plex"} | {"file_changed"}
+
+    assert {"unread", "target_exists", "delete_failed", "unlisted"} <= codes
+    assert codes <= set(emptying._WHY)
+
+
+def test_a_file_deleted_by_hand_is_not_on_the_disk(emptied):
+    emptied.film("Night Ferry", 1, day="01-01").unlink()
+    emptied.rig.show()
+    emptied.rig.path("media", "tv", SHOW, "Season 1", f"{SHOW} S01E01.mkv").unlink()
+    emptied.stop()
+
+    emptied.minutes()
+
+    assert emptied.row()["state"] == "empty"
+    assert emptied.rig.path("archive", "tv", SHOW, "Season 1", f"{SHOW} S01E02.mkv").exists()
+
+
+@pytest.mark.parametrize("waits", ["watched", "not listed"])
+def test_a_title_that_waits_lets_the_others_by_and_goes_later(emptied, monkeypatch, waits):
+    # The larger one goes first.
+    emptied.film("The Long Night Ferry", 1, day="01-01")
+    emptied.film("Orbit", 2, day="02-01")
+    key = _key(emptied, "m1")
+    real = moves._shows
+    if waits == "watched":
+        emptied.rig.sessions.append(PlexSession(rating_key=key))
+    else:
+        monkeypatch.setattr(moves, "_shows", lambda c, p, k, *a: k != key and real(c, p, k, *a))
+        monkeypatch.setattr(moves, "_second_item", lambda *a: False)
+    emptied.stop()
+
+    emptied.minutes(6)
+    assert emptied.moved("Orbit").exists()
+    assert emptied.rig.path("media", "films", "The Long Night Ferry").exists()
+    assert not emptied.rest_moved() and emptied.sent == []
+
+    emptied.rig.sessions.clear()
+    monkeypatch.setattr(moves, "_shows", real)
+    emptied.minutes(4)
+    assert emptied.row()["state"] == "empty"
+
+
+def _leave_for_one(emptied):
+    """Leave given for Orbit Nine alone, with no room left for it."""
+    film = emptied.film("Orbit Nine", 1, day="01-01")
+    emptied.free["archive"] = 0
+    emptied.stop(evict=True, seen=emptied.would().seen)
+    assert json.loads(emptied.row()["leave"]) == ["m1"]
+    return film
+
+
+def test_nothing_is_evicted_while_another_disk_is_away(emptied):
+    film = _leave_for_one(emptied)
+    garage = emptied.conn.execute(
+        "INSERT INTO engine_disks (name, path, shared, state, added_at, away_since)"
+        " VALUES ('garage', '/disks/garage', 1, 'in_use', 'x', '2026-01-01')"
+    ).lastrowid
+    emptied.conn.commit()
+
+    emptied.minutes(3)
+    assert film.exists() and emptied.sent == []
+    emptied.conn.execute("UPDATE engine_disks SET away_since = NULL WHERE id = ?", (garage,))
+    emptied.minutes(3)
+
+    assert not film.exists()
+
+
+def test_keeping_the_disk_ends_the_leave_to_evict(emptied):
+    film = _leave_for_one(emptied)
+
+    emptying.keep_using(emptied.conn, emptied.rig.disks["media"])
+
+    assert emptied.row()["leave"] is None
+    emptied.minutes(3)
+    assert film.exists()
+
+
+def _download_on_its_way(emptied):
+    emptied.conn.execute(
+        "INSERT INTO engine_grabs (tracking_id, kind, title_id, release_title, origin, state,"
+        " state_since, created_at, updated_at, root_folder_id)"
+        " VALUES ('t', 'movie', 1, 'r', 'asked', 'sending', 'x', 'x', 'x', ?)",
+        (emptied.rig.roots["media", "movie"],),
+    )
+    return "UPDATE engine_grabs SET state = 'imported'"
+
+
+def _move_on_its_way(emptied):
+    emptied.conn.execute(
+        "INSERT INTO engine_moves (kind, title_id, from_disk, to_disk, why, state, error, files,"
+        " asked_at) VALUES ('movie', 99, ?, ?, 'asked', 'copying', 'disk_away', '[]', 'x')",
+        (emptied.rig.disks["archive"], emptied.rig.disks["media"]),
+    )
+    return "UPDATE engine_moves SET state = 'cancelled'"
+
+
+@pytest.mark.parametrize("coming", [_download_on_its_way, _move_on_its_way])
+def test_a_disk_something_is_on_its_way_to_is_not_called_empty(emptied, coming):
+    emptied.stop()
+    over = coming(emptied)
+    emptied.conn.commit()
+
+    emptying.carry_on(emptied.conn, KEY, now=now_utc())
+    assert emptied.row()["state"] == "emptying"
+    emptied.conn.execute(over)
+    emptied.conn.commit()
+    emptying.carry_on(emptied.conn, KEY, now=now_utc())
+
+    assert emptied.row()["state"] == "empty"
+
+
+def test_nothing_is_said_or_queued_while_the_disk_is_away(emptied):
+    emptied.film("Night Ferry", 1, day="01-01")
+    emptied.stop()
+    emptied.conn.execute(
+        "UPDATE engine_disks SET away_since = '2026-01-01' WHERE id = ?",
+        (emptied.rig.disks["media"],),
+    )
+    emptied.conn.commit()
+
+    emptying.carry_on(emptied.conn, KEY, now=now_utc())
+
+    assert emptied.conn.execute("SELECT COUNT(*) FROM engine_moves").fetchone()[0] == 0
+    assert emptied.left() == {} and not emptied.rest_moved()
+
+
+def test_keeping_the_disk_as_a_move_is_queued_ends_that_move(emptied, monkeypatch):
+    emptied.film("Night Ferry", 1, day="01-01")
+    emptied.stop()
+    real = moves.queue
+
+    def kept_meanwhile(conn, *args):
+        emptying.keep_using(conn, emptied.rig.disks["media"])
+        return real(conn, *args)
+
+    monkeypatch.setattr(moves, "queue", kept_meanwhile)
+    emptying.carry_on(emptied.conn, KEY, now=now_utc())
+
+    states = [r["state"] for r in emptied.conn.execute("SELECT state FROM engine_moves")]
+    assert states == ["cancelled"]
+
+
+def test_a_queued_move_that_found_no_room_is_chosen_again(emptied):
+    emptied.film("Night Ferry", 1, day="01-01")
+    emptied.stop()
+    emptying.carry_on(emptied.conn, KEY, now=now_utc())
+    emptied.conn.execute("UPDATE engine_moves SET error = 'no_room'")
+    emptied.conn.commit()
+
+    emptying.carry_on(emptied.conn, KEY, now=now_utc())
+
+    states = [r["state"] for r in emptied.conn.execute("SELECT state FROM engine_moves")]
+    assert states == ["cancelled", "queued"]
+
+
+def test_a_title_too_large_with_its_subtitles_is_named(emptied):
+    film = emptied.film("Night Ferry", 1, day="01-01")
+    film.with_suffix(".en.srt").write_text("words" * 100)
+    emptied.free["archive"] = film.stat().st_size
+    emptied.stop()
+
+    emptied.minutes(3)
+
+    assert emptied.left() == {"no_room": ["Night Ferry"]} and emptied.rest_moved()
+
+
+def test_the_library_and_the_disks_are_read_as_often_for_many_titles_as_for_few(
+    emptied, monkeypatch
+):
+    looks = []
+    real = presence._away
+    monkeypatch.setattr(presence, "_away", lambda *a: looks.append(1) or real(*a))
+
+    def cost(work):
+        asked: list[str] = []
+        looks.clear()
+        emptied.conn.set_trace_callback(asked.append)
+        work()
+        emptied.conn.set_trace_callback(None)
+        return len(asked), len(looks)
+
+    def costs():
+        media = emptied.rig.disks["media"]
+        with_extras = cost(emptied.would)
+        emptied.conn.execute(
+            "UPDATE engine_disks SET state = 'emptying', emptying_at = '2026-01-01' WHERE id = ?",
+            (media,),
+        )
+        found = with_extras, cost(lambda: emptying.left(emptied.conn, media))
+        emptied.conn.execute("UPDATE engine_disks SET state = 'in_use' WHERE id = ?", (media,))
+        return found
+
+    def films(numbers):
+        for number in numbers:
+            film = emptied.film(f"Orbit {number}", number, day="01-01")
+            (film.parent / "trailer.mkv").write_bytes(b"x")
+
+    films(range(1, 3))
+    few = costs()
+    films(range(3, 12))
+
+    assert costs() == few

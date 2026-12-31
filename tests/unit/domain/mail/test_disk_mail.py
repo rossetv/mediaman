@@ -187,8 +187,10 @@ def test_the_unplug_mail(conn, mailer):
 
 
 def test_the_unplug_mail_names_what_stays_and_does_not_call_the_disk_empty(conn, mailer):
-    _send(conn, stays=["Night Ferry", "Dockside, Season 2"])
+    names = [f"Orbit {n}" for n in range(12)]
+    _send(conn, stays=[(["Night Ferry", "Dockside, Season 2"], "don’t fit."), (names, "stay.")])
 
     text = html_to_text(mailer.sent[0]["html"])
-    assert "Still on it: Night Ferry; Dockside, Season 2." in text
+    assert "Night Ferry; Dockside, Season 2 don’t fit." in text
+    assert "Orbit 9; 2 more stay." in text
     assert "empty" not in text

@@ -38,12 +38,12 @@ def send(
     kept: int = 0,
     partly: int = 0,
     others: int = 0,
-    stays: Sequence[str] = (),
+    stays: Sequence[tuple[Sequence[str], str]] = (),
     now: datetime,
 ) -> None:
     """Mail each admin *what* happened to the disk, once for *once*: ``<disk id>:<since when>``,
     the start of the absence or of the emptying. *asked* also needs *on*, when the disk counts as
-    gone; *unplug* names what *stays*, where not all could be moved. A mail the provider did not
+    gone; *unplug* names what *stays*, where not all could be moved, as names and why. A mail the provider did not
     take goes on the next call."""
     mailer = load_mailer(conn, secret_key)
     admins = admin_addresses(conn)
@@ -105,12 +105,15 @@ def _zone(conn: sqlite3.Connection) -> ZoneInfo:
         return ZoneInfo("UTC")
 
 
-def _stays_words(stays: Sequence[str]) -> str:
-    named = [one_line(name) for name in stays[:_NAMED]]
-    if len(stays) > _NAMED:
-        named.append(f"{len(stays) - _NAMED} more")
-    # A season's name has a comma of its own.
-    return f"The rest has moved to your other disks. Still on it: {'; '.join(named)}."
+def _stays_words(stays: Sequence[tuple[Sequence[str], str]]) -> str:
+    said = ["The rest has moved to your other disks."]
+    for names, why in stays:
+        named = [one_line(name) for name in names[:_NAMED]]
+        if len(names) > _NAMED:
+            named.append(f"{len(names) - _NAMED} more")
+        # A season's name has a comma of its own.
+        said.append(f"{'; '.join(named)} {why}")
+    return " ".join(said)
 
 
 def _count(n: int, one: str, many: str) -> str:

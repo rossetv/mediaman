@@ -160,6 +160,31 @@ def test_back_on_one_disk_plexs_trash_is_still_emptied(disks, reached):
     assert reached == ["absence.look", "faults.look", "trash.look"]
 
 
+def test_no_move_for_speed_is_queued_while_a_disk_is_emptied(disks, reached):
+    disks.stop()
+
+    minute(disks)
+
+    assert "moves.plan_for_speed" not in reached and "emptying.carry_on" in reached
+
+
+def test_a_stop_ends_the_tick_after_its_part_and_waits_for_the_move(disks, reached, monkeypatch):
+    began, ended = threading.Event(), []
+
+    def move(*args, stop, **kwargs):
+        began.set()
+        assert tick._stopping.wait(10)
+        ended.append(stop())
+
+    monkeypatch.setattr(moves, "run_one", move)
+    monkeypatch.setattr(emptying, "carry_on", lambda *a, **k: (began.wait(10), tick.stop()))
+
+    tick.run(disks.conn, KEY)
+
+    assert ended == [True]
+    assert "trash.look" not in reached
+
+
 @pytest.mark.parametrize("watching", [True, False])
 def test_a_speed_is_not_measured_while_somebody_watches(disks, monkeypatch, watching):
     asked = []

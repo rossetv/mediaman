@@ -227,15 +227,13 @@ def _emptying(conn: sqlite3.Connection, disk_id: int, since: str | None) -> dict
         (disk_id, since or ""),
     ).fetchone()
     moved, of = gone + under_way, gone + _bytes_on(conn, disk_id)
-    # unknown: videos in its folders that are no title of mediaman's.
-    stays = emptying.left(conn, disk_id)
-    left = zip(("unread", "other_item", "unknown"), stays, strict=True)
+    left = emptying.left(conn, disk_id)
     return {
         "moved": moved,
         "of": of,
         "percent": min(100 * moved // of, 100) if of else 100,
-        "left": {name: list(found) for name, found in left},
-        "rest_moved": emptying.rest_moved(conn, disk_id, stays),
+        "left": [why._asdict() for why in left.stays],
+        "rest_moved": left.rest_moved,
     }
 
 
