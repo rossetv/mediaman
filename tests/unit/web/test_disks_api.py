@@ -190,7 +190,7 @@ def test_each_disk_says_the_weightiest_thing_that_holds(client, conn, tmp_path) 
 def test_the_time_a_disk_counts_as_gone_is_never_named_later_than_it_is(
     client, conn, tmp_path
 ) -> None:
-    looked = now_utc().replace(microsecond=0) - timedelta(seconds=40)
+    looked = now_utc().replace(microsecond=0) - timedelta(seconds=100)
     _disk(conn, tmp_path, "Media")
     _disk(
         conn,
