@@ -927,11 +927,28 @@ _MAY_GO = " the longest untouched titles on your other disks go."
 @pytest.mark.parametrize(
     ("counts", "last"),
     [
-        ({"kept": 1, "partly": 0, "others": 7}, f"If there is no room for it,{_MAY_GO}"),
-        ({"kept": 0, "partly": 2, "others": 0}, f"If there is no room for them,{_MAY_GO}"),
-        ({"kept": 0, "partly": 0, "others": 7}, "Nothing on your other disks changes."),
+        (
+            {"kept": 1, "partly": 0, "others": 7, "evicts": True},
+            f"If there is no room for it,{_MAY_GO}",
+        ),
+        (
+            {"kept": 0, "partly": 2, "others": 0, "evicts": True},
+            f"If there is no room for them,{_MAY_GO}",
+        ),
+        (
+            {"kept": 0, "partly": 0, "others": 7, "evicts": True},
+            "Nothing on your other disks changes.",
+        ),
+        (
+            {"kept": 1, "partly": 0, "others": 7, "evicts": False},
+            "If there is no room for it, it waits until there is.",
+        ),
+        (
+            {"kept": 2, "partly": 0, "others": 7, "evicts": False},
+            "If there is no room for them, they wait until there is.",
+        ),
     ],
-    ids=["a kept title", "seasons partly elsewhere", "nothing downloaded again"],
+    ids=["a kept title", "seasons partly elsewhere", "nothing again", "one, no eviction", "two"],
 )
 def test_gone_for_good_says_what_it_does_to_the_other_disks(counts, last) -> None:
     got = _run(
@@ -946,7 +963,7 @@ def test_gone_for_good_says_what_it_does_to_the_other_disks(counts, last) -> Non
 
 @pytest.mark.parametrize("yes", [False, True])
 def test_gone_for_good_says_what_becomes_of_the_titles_before_it_does_anything(yes: bool) -> None:
-    counts = {"kept": 2, "partly": 0, "others": 7}
+    counts = {"kept": 2, "partly": 0, "others": 7, "evicts": True}
 
     got = _run(
         "answer",

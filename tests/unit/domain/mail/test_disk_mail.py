@@ -174,12 +174,23 @@ ONE = f"If there is no room for it, {_GO}"
     ],
 )
 def test_gone_says_what_happens_and_leaves_out_what_is_zero(conn, mailer, counts, said):
+    insert_settings(conn, eviction_mode="on")
     _send(conn, "gone", **counts)
 
     mail = mailer.sent[0]
     assert mail["subject"] == "Passport counts as gone"
     lines = html_to_text(mail["html"]).splitlines()
     assert f"{said}If it is plugged in again, its titles come back." in lines
+
+
+@pytest.mark.parametrize(
+    ("kept", "said"), [(1, "for it, it waits until there is."), (2, "for them, they wait until")]
+)
+def test_with_eviction_off_gone_says_that_what_finds_no_room_waits(conn, mailer, kept, said):
+    _send(conn, "gone", kept=kept)
+
+    text = " ".join(html_to_text(mailer.sent[0]["html"]).split())
+    assert f"If there is no room {said}" in text and "other disks go" not in text
 
 
 def test_the_unplug_mail(conn, mailer):

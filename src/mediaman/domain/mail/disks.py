@@ -10,6 +10,7 @@ from typing import Literal
 from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.mail.choices import admin_addresses
 from mediaman.domain.mail.email_change import mail_template, send_logged
 from mediaman.domain.mail.links import site_of
@@ -63,7 +64,7 @@ def send(
         )
     elif what == "gone":
         subject = f"{name} counts as gone"
-        said = _gone_words(kept, partly, others)
+        said = _gone_words(kept, partly, others, evicts=read_eviction_config(conn).mode == "on")
     else:
         subject = f"You can unplug {name} now"
         said = _stays_words(stays) if stays else "It is empty. Its titles are on your other disks."
@@ -131,7 +132,7 @@ def _count(n: int, one: str, many: str) -> str:
     return f"{n} {one if n == 1 else many}"
 
 
-def _gone_words(kept: int, partly: int, others: int) -> str:
+def _gone_words(kept: int, partly: int, others: int, *, evicts: bool) -> str:
     again = []
     if kept:
         again.append(_count(kept, "kept title", "kept titles"))
@@ -153,8 +154,11 @@ def _gone_words(kept: int, partly: int, others: int) -> str:
         parts.append(f"{left} left until somebody asks")
     done = f"{'; '.join(parts)}. " if parts else ""
     if again:
-        what = "it" if kept + partly == 1 else "them"
-        done += (
-            f"If there is no room for {what}, the longest untouched titles on your other disks go. "
+        what, waits = ("it", "it waits") if kept + partly == 1 else ("them", "they wait")
+        then = (
+            "the longest untouched titles on your other disks go"
+            if evicts
+            else f"{waits} until there is"
         )
+        done += f"If there is no room for {what}, {then}. "
     return f"{done}If it is plugged in again, its titles come back."

@@ -420,7 +420,10 @@ def test_gone_for_good_is_only_for_a_disk_that_can_go(client, conn, tmp_path, mo
         "kept": 0,
         "partly": 0,
         "others": 0,
+        "evicts": False,
     }
+    insert_settings(conn, eviction_mode="on")
+    assert client.get(f"/api/disks/{passport}/gone").json()["evicts"] is True
     assert client.post(f"/api/disks/{passport}/gone").status_code == 200
     assert counted == ["person"]
 

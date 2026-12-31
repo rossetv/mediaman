@@ -23,6 +23,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from mediaman.domain.auth.middleware import get_current_admin
+from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.platform.db import get_db, open_thread_connection, write_transaction
 from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
 from mediaman.platform.storage import _FORBIDDEN_ROOTS, configured_delete_roots
@@ -658,8 +659,10 @@ def would_be_gone(disk_id: _DiskId) -> JSONResponse:
 
     if not _can_go(disk_id):
         return _cannot_go()
-    kept, partly, others = absence.would_leave(get_db(), disk_id)
-    return respond_ok({"kept": kept, "partly": partly, "others": others})
+    conn = get_db()
+    kept, partly, others = absence.would_leave(conn, disk_id)
+    evicts = read_eviction_config(conn).mode == "on"
+    return respond_ok({"kept": kept, "partly": partly, "others": others, "evicts": evicts})
 
 
 @router.post("/{disk_id}/gone")
