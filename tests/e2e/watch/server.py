@@ -333,17 +333,35 @@ def _install_disks() -> None:
 
     devices: dict[str, int] = {}
 
-    usage = shutil.disk_usage
+    usage, statvfs = shutil.disk_usage, os.statvfs
+
+    def made_up(path: Any) -> tuple[int, int] | None:
+        """The size and free room of the stand-in disk *path* lies on."""
+        asked = os.fspath(path)
+        for disk, sizes in list(world.disk_sizes.items()):
+            if asked == disk or asked.startswith(disk + "/"):
+                return sizes
+        return None
 
     def disk_usage(path: Any) -> Any:
-        asked = os.fspath(path)
-        for disk, (total, free) in list(world.disk_sizes.items()):
-            if asked == disk or asked.startswith(disk + "/"):
-                usage(asked)  # one that is unplugged answers nothing
-                return type(usage("/"))(total, total - free, free)
-        return usage(path)
+        found = made_up(path)
+        if found is None:
+            return usage(path)
+        usage(path)  # one that is unplugged answers nothing
+        total, free = found
+        return type(usage("/"))(total, total - free, free)
+
+    def fake_statvfs(path: Any) -> Any:
+        real = statvfs(path)
+        found = None if isinstance(path, int) else made_up(path)
+        if found is None:
+            return real
+        block = 4096
+        total, free = (size // block for size in found)
+        return os.statvfs_result((block, block, total, free, free, *real[5:10]))
 
     shutil.disk_usage = disk_usage  # type: ignore[assignment]
+    os.statvfs = fake_statvfs  # type: ignore[assignment]
     # How long NZBGet is watched after its restart, which no test waits for.
     nzbget_setup._PAUSE_WATCH_SECONDS = 1
     # On Linux a test's folders are under /tmp, which holds no media disk.
