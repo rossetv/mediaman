@@ -497,6 +497,61 @@ def test_no_more_goes_than_two_downloads_need_where_a_removal_is_refused_and_spa
     assert [bool(world.files(name)) for name in films] == [True, False, False, True]
 
 
+def a_film_on_each_where_space_comes_late(world: World, first: str, second: str) -> None:
+    """ "Glass Hill" goes first, from the disk *first*, which does not give its space back at once."""
+    held_off(world)
+    two_shared(world)
+    for name, disk, days in (("Glass Hill", first, 200), ("Long Road", second, 100)):
+        world.film(name, disk, 12)
+        world.untouched_for(days, name)
+    both_full(world)
+    evict = eviction._Pass.evict
+
+    def evict_late(self, candidate, detail, disk, **given):
+        freed = evict(self, candidate, detail, disk, **given)
+        if f"/{first}/" in disk.disk_key:
+            world.disks[first].other += 12
+        return freed
+
+    world.monkeypatch.setattr(eviction._Pass, "evict", evict_late)
+
+
+TWO = pytest.mark.parametrize(
+    ("first", "second"), [("passport", "archive"), ("archive", "passport")]
+)
+
+
+@TWO
+def test_a_film_waits_for_space_that_comes_late_and_costs_no_title_on_another_disk(
+    world, first, second
+):
+    a_film_on_each_where_space_comes_late(world, first, second)
+
+    world.ask_for_film("Night Ferry")
+    world.run(6)
+    world.disks[first].other -= 12
+    world.run(12)
+    world.arrive()
+
+    assert world.plays("Night Ferry") and world.disks_with("Night Ferry") == [first]
+    assert world.files("Glass Hill") == [] and world.files("Long Road")
+
+
+@TWO
+def test_a_film_gets_its_room_elsewhere_where_the_space_never_comes(world, first, second):
+    a_film_on_each_where_space_comes_late(world, first, second)
+
+    world.ask_for_film("Night Ferry")
+    world.run(6)
+    assert world.files("Glass Hill") == [] and world.files("Long Road")
+    world.run(20)
+    world.arrive()
+
+    assert world.plays("Night Ferry") and world.disks_with("Night Ferry") == [second]
+    [notice] = world.conn.execute("SELECT kind, disk_key FROM eviction_notices").fetchall()
+    assert notice["kind"] == "stopped" and f"/{first}/" in notice["disk_key"]
+
+
 def test_where_only_what_mediaman_may_not_delete_is_left_its_folder_is_named(world, unlocked):
     held_off(world)
     two_shared(world)

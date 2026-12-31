@@ -21,6 +21,7 @@ from mediaman.domain.eviction.disks import LibraryDisk, frees_now, library_disks
 from mediaman.domain.eviction.kept import a_keep_could_reach
 from mediaman.domain.eviction.line import Candidate, leaving, left_today, line_for
 from mediaman.domain.eviction.playing import PlayingNow, playing_now
+from mediaman.domain.eviction.removed import read_watch
 from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.time import now_utc
 
@@ -237,10 +238,14 @@ def pick(
         if lacks is None:
             continue
         short = lacks - on_the_way.get(one.disk_key, 0)
+        stopped = _is_stopped(conn, one.disk_key)
+        # What went from it may not be free yet: until that is given up, nothing more goes for it.
+        if not stopped and (watch := read_watch(conn, one.disk_key)) is not None:
+            short -= max(watch.gone - watch.back, 0)
         if short <= 0:
             return Picked(disk, True)
         chosen = lines.choose(one.disk_key, short)
-        if _is_stopped(conn, one.disk_key):
+        if stopped:
             rank, among = 3, 0.0
         elif not chosen:
             line = lines.of(one.disk_key)
