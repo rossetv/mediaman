@@ -28,6 +28,7 @@ from mediaman.domain.eviction.run import CLIENT_KEY, LimitState, allow_more_toda
 from mediaman.platform.db import open_thread_connection
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
+from mediaman.shared.evicted import GONE_DETAIL
 from mediaman.shared.time import now_utc
 from mediaman.web.routes.dashboard import _data, _lists, _one_read
 from mediaman.web.routes.dashboard import router as dashboard_router
@@ -584,6 +585,21 @@ class TestNotices:
         conn.commit()
         # What was kept free then, not today's setting of 20 GB.
         assert get("/api/dashboard/stats")["last_evicted"]["keep_free_bytes"] == 30 * GB
+
+    def test_a_title_that_left_with_its_disk_was_not_evicted(self, get, conn, world):
+        audit_id = log_audit(conn, "g", "evicted", GONE_DETAIL, space_bytes=20 * GB)
+        record_deleted_media(
+            conn,
+            audit_id,
+            media_type="movie",
+            tmdb_id=2,
+            tvdb_id=None,
+            season_number=None,
+            title="Glasswater",
+        )
+        conn.commit()
+
+        assert get("/api/dashboard/stats")["last_evicted"] is None
 
 
 class TestReclaimable:
