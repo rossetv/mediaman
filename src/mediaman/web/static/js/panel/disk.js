@@ -506,7 +506,11 @@
     });
   }
 
+  // Whose question was last answered "coming back": the focus goes to its card.
+  var answered = null;
+
   function coming(disk, button) {
+    answered = disk.id;
     var done = MM.parts.wait(button, 'Saving…');
     sendDisk('/api/disks/' + disk.id + '/coming', undefined, 'answer for this disk',
       { any: 'Couldn’t save that. Try again.' }).then(done);
@@ -694,7 +698,10 @@
       return MM.parts.note({ title: n.title, text: n.text, action: n.actions });
     }));
     // A question answered by the keyboard goes with its buttons.
-    var next = had && (view.note.querySelector('button') || view.disks.querySelector('a'));
+    var card = Array.prototype.filter.call(view.disks.children, function (c) { return c.getAttribute('data-k') === 'disk ' + answered; })[0];
+    answered = null;
+    // Another question comes first; with none left, the card of the disk answered for.
+    var next = had && (view.note.querySelector('button') || card || view.disks.querySelector('a'));
     if (next) next.focus({ preventScroll: true });
   }
 

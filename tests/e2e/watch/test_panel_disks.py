@@ -129,6 +129,8 @@ def test_coming_back_ends_the_question_and_the_disk_is_waited_for(
 
     expect(_panel(page)).to_contain_text("You said it is coming back, so mediaman waits.")
     expect(_panel(page)).not_to_contain_text("Is Passport coming back?")
+    # The keyboard goes on from the disk that was answered for.
+    expect(_panel(page).locator("a.dk-disk", has_text="Passport")).to_be_focused()
 
 
 @pytest.mark.parametrize("watch_state", ["disks_asked"], indirect=True)

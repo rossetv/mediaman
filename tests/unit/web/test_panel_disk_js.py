@@ -1114,28 +1114,11 @@ def test_an_unplugged_disk_keeps_its_warning_unless_something_else_tells_of_it(
     assert (", without Passport" in got["fig"]) is shared
 
 
-@pytest.mark.parametrize(
-    ("then", "focused"),
-    [
-        pytest.param(
-            [_listed(1, "Media", 12000), _away(2, asked=True), _away(3, "Flash")],
-            "Coming back",
-            id="another-question",
-        ),
-        pytest.param(
-            [_listed(1, "Media", 12000), _away(2, asked=False, answer="coming")],
-            "Media",
-            id="none-left",
-        ),
-    ],
-)
-def test_an_answered_question_passes_the_focus_on(then, focused) -> None:
+def test_an_answered_question_passes_the_focus_on_to_the_next() -> None:
     disks = _on_disks(_listed(1, "Media", 12000), _away())
-    then[1]["away"].update(asked=False, answer="coming")
+    then = [_listed(1, "Media", 12000), _away(2, asked=False, answer="coming"), _away(3, "Flash")]
 
-    got = _run("comingBack", then=_pool(*then), **disks)
-
-    assert got.startswith(focused)
+    assert _run("comingBack", then=_pool(*then), **disks) == "Coming back"
 
 
 @pytest.mark.parametrize("state", ["away", "gone"])
