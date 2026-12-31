@@ -6,6 +6,7 @@ Every route is absent (404) while the engine gate is off.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Sequence
 from typing import Annotated, Any, Literal
 
@@ -101,6 +102,7 @@ def _with_posters(request: Request, titles: list[dict[str, Any]]) -> list[dict[s
 
 
 def _page(request: Request, said: Sequence[str] = ()) -> JSONResponse:
+    from mediaman.domain.disks import moved
     from mediaman.domain.engine import quality_files
     from mediaman.domain.engine.library import presence
 
@@ -109,11 +111,14 @@ def _page(request: Request, said: Sequence[str] = ()) -> JSONResponse:
     on = engine_mode() == "on"
     away = set(presence.disconnected(conn)) if on else set()
     unwritable = set(presence.unwritable(conn)) if on else set()
+    lost = moved.lost(conn) if away else set()
     for root in page["roots"]:
         # mediaman can't write there, as it was chosen or now; what it holds plays all the same.
         root["unmarked"] = root["path"] in unwritable
         # There or not, it is not the library: its disk is away.
         root["away"] = root["path"] in away and not root["unmarked"]
+        # It is the folder that is missing: its disk is there.
+        root["lost"] = root["away"] and root["path"] in lost
     own = _with_posters(request, quality_files.titles(conn))
     return respond_ok({"said": said, "own": own, **page})
 
@@ -156,7 +161,9 @@ def read_title(
 def save_quality_files(
     request: Request, body: _Save, admin: str = Depends(get_current_admin)
 ) -> JSONResponse:
-    from mediaman.domain.engine import quality_files
+    from mediaman.domain.disks import moved
+    from mediaman.domain.engine import config_store, quality_files
+    from mediaman.domain.engine.library import plex_paths
 
     refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
     if refused is not None:
@@ -170,10 +177,28 @@ def save_quality_files(
     from mediaman.web.routes import setup_import
 
     before = setup_import.library_folders(conn)
+    # A first folder, which is the library's for good.
+    first = {
+        lib["plex_library_id"]: lib
+        for lib in libraries
+        if lib.get("new_folder") and lib["plex_library_id"] not in before
+    }
+    listed = (library_folders(request) or plex_paths.locations(conn)) if first else {}
+    kinds = {s["plex_library_id"]: s["kind"] for s in config_store.list_library_settings(conn)}
+    kinds |= {i: lib["kind"] for i, lib in first.items() if lib.get("kind")}
     try:
+        for library_id, lib in first.items():
+            folder = os.path.normpath(lib["new_folder"])
+            why = library_id in kinds and moved.why_not(
+                conn, library_id, kinds[library_id], folder, listed
+            )
+            if why:
+                raise quality_files.Refused("wrong_folder", why, library=library_id)
         quality_files.save(conn, profiles, libraries, names=names, now=now_iso())
     except quality_files.Refused as exc:
         return respond_err(exc.code, status=exc.status, message=exc.message, **exc.extra)
+    for library_id in first.keys() & kinds.keys():
+        moved.forget_typed(conn, library_id, kinds[library_id], listed)
     # Only where a folder is named: any other change says nothing of its disk.
     named = {
         lib["plex_library_id"]
@@ -229,7 +254,12 @@ def say_connected(
     if path in presence.away(conn) and not moved.look_again(
         conn, root_id, library_folders(request)
     ):
-        return respond_err("cannot_use", status=409, message=presence.why_away(conn, path))
+        message = (
+            moved.STILL_MISSING.format(folder=path)
+            if moved.missing([path])
+            else presence.why_away(conn, path)
+        )
+        return respond_err("cannot_use", status=409, message=message)
     if path in presence.unwritable(conn):
         message = presence.READ_ONLY.format(folder=path)
         return respond_err("cannot_use", status=409, message=message)

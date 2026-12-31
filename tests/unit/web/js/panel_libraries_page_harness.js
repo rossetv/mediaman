@@ -60,8 +60,11 @@ function page({ engine = 'on', profiles = [rules(7)], libraries = [entry('1', 7)
         return fail ? fail : save(body);
       }
       if (url === '/api/engine/libraries') {
-        return { plex_available: !plexAway, libraries: [{ plex_library_id: '1', title: 'Films', suggested_kind: 'movie' },
-          { plex_library_id: '2', title: 'TV', suggested_kind: 'tv', guess_kind: 'tv', guess_path: '/media/tv' }] };
+        // As the server offers them: the folder typed for a library before the one Plex has.
+        const typed = (id) => (((stored || {}).disk_thresholds || {})[id] || {}).path;
+        return { plex_available: !plexAway, libraries: [
+          { plex_library_id: '1', title: 'Films', suggested_kind: 'movie', guess_path: typed('1') || '/media/films' },
+          { plex_library_id: '2', title: 'TV', suggested_kind: 'tv', guess_kind: 'tv', guess_path: typed('2') || '/media/tv' }] };
       }
       if (url.startsWith('/api/engine/quality-files/titles')) return { titles: server.own };
       if (url === '/api/engine/turned-down') return { items: missing };
@@ -436,7 +439,7 @@ scenarios.ticked = async ({ made, typed }) => {
     if (url === '/api/engine/libraries') {
       return { plex_available: true, libraries: [{ plex_library_id: '1', title: 'Films', suggested_kind: 'movie' }] };
     }
-    if (method === 'PUT' && url === '/api/settings' && (made || (body.disk_thresholds || {})[1])) {
+    if (method === 'PUT' && url === '/api/settings' && made) {
       server.libraries.push(entry('1', 7));
     }
     return null;
@@ -453,8 +456,27 @@ scenarios.ticked = async ({ made, typed }) => {
   }
   await w.leave();
   return { before, asked: !!asked, lost, after: { quality: !!w.labelled(box, 'Quality'), notes: notes(box) },
-    folders: w.sent('PUT', '/api/settings').map((r) => r[2].disk_thresholds).filter(Boolean),
     saved: w.saved(), puts: w.sent('PUT', '/api/settings').map((r) => r[2].plex_libraries) };
+};
+
+/* Of a library that can be set up in a folder found for it, another is typed: one the server
+   refuses, and then one it takes. */
+scenarios.typedWrong = async ({ refused }) => {
+  const w = page({ libraries: [], answers: (method, url, body) => (method === 'POST' && url.endsWith('/quality-files') &&
+    body.libraries[0].new_folder === '/media' ? { fail: 400, error: 'wrong_folder', message: refused } : null) });
+  const box = await w.library('2');
+  const field = () => w.labelled(box, 'Where mediaman sees it');
+  const type = async (path) => {
+    field().value = path;
+    w.fire(field(), 'input');
+    await w.press(w.labelled(box, 'Save Where mediaman sees it'));
+  };
+  const offered = field().value;
+  await type('/media');
+  const errors = w.toasts.filter((t) => t.error).map((t) => t.text);
+  const left = { field: field().value, notes: notes(box).length };
+  await type('/srv/tv');
+  return { offered, errors, left, sent: w.saved().map((s) => s.libraries[0].new_folder), after: !field() };
 };
 
 /* The page offers a set-up from a guess, and the server makes another as the library is ticked. */

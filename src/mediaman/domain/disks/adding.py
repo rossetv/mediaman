@@ -538,8 +538,8 @@ def library_added(conn: sqlite3.Connection, library_id: str) -> None:
 
 
 def _take_plex_folder(conn: sqlite3.Connection, library_id: str, plex: PlexClient | None) -> None:
-    # Imported where used: quality_files calls this module.
-    from mediaman.domain.engine import quality_files
+    # Imported where used: it takes parts of this module.
+    from mediaman.domain.disks import moved
 
     settings = config_store.get_library_settings(conn, library_id)
     if settings is not None and settings["root_folder_id"] is not None:
@@ -549,14 +549,15 @@ def _take_plex_folder(conn: sqlite3.Connection, library_id: str, plex: PlexClien
     if found is None:
         logger.warning("disks.library_unknown library=%r", library_id)
         return
-    listed = plex_paths.locations(conn).get(library_id, [])
+    listed = plex_paths.locations(conn)
     plex_type = "movie" if found.kind == "movie" else "show"
-    guess = quality_files.guesses(conn, [(library_id, plex_type, found.title, listed)])
-    folder = guess[library_id][1]
+    asked = (library_id, plex_type, found.title, listed.get(library_id, []))
+    folder = moved.offered(conn, [asked], listed)[library_id][1]
     if folder is None:
         logger.warning("disks.library_has_no_folder library=%r", library_id)
         return
     _save_library(conn, library_id, found, folder)
+    moved.forget_typed(conn, library_id, found.kind, listed)
 
 
 def _save_library(

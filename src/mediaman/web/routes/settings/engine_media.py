@@ -127,7 +127,8 @@ def _library_out(
 
 @router.get("/libraries")
 def list_libraries(request: Request) -> JSONResponse:
-    from mediaman.domain.engine import config_store, quality_files
+    from mediaman.domain.disks import moved
+    from mediaman.domain.engine import config_store
 
     conn = get_db()
     plex = _plex_libraries(request)
@@ -138,12 +139,13 @@ def list_libraries(request: Request) -> JSONResponse:
         for lib in plex or []
         if lib.get("type") in _KIND_OF_PLEX_TYPE or str(lib["id"]) in saved
     ]
-    guesses = quality_files.guesses(
+    guesses = moved.offered(
         conn,
         [
             (str(lib["id"]), lib.get("type"), lib.get("title"), lib.get("folders") or [])
             for lib in listed
         ],
+        {str(lib["id"]): lib.get("folders") or [] for lib in plex or []},
     )
     held = library_holdings(conn)
     libraries = [

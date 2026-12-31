@@ -4,7 +4,6 @@
  * a set-up takes the one the library's files are in.
  *
  *   F.libs                the libraries Plex lists and the ones set up, and setting one up
- *   F.folders.typed(text, kind) → {root}, {path} or null
  *   F.folderNotes(id) → {el, sync}
  *   F.newBlock(id) → {content, sync}
  */
@@ -37,42 +36,19 @@
     return out;
   }
 
-  function inside(path, root) { return path === root || path.indexOf(root.replace(/\/?$/, '/')) === 0; }
-
-  /* What the folder *text* stands for as a library of titles *kind*'s own, or null where it can't
-     be one: folders don't nest, and films and shows don't share one. */
-  function typed(text, kind) {
-    var path = text.trim().replace(/(.)\/+$/, '$1');
-    if (path.charAt(0) !== '/' || /\/\.\.(\/|$)/.test(path)) return null;
-    var roots = F.data.roots.map(function (r) { return { path: r.path, kind: r.kind, id: r.id }; }).concat(
-      F.draft.libraries.filter(function (l) { return l.new_folder; }).map(function (l) {
-        return { path: l.new_folder, kind: l.kind, id: null };
-      }));
-    var same = roots.filter(function (r) { return r.path === path; })[0];
-    if (same) {
-      if (rulesKind(same.kind) !== kind) return null;
-      return same.id === null ? { path: path } : { root: same.id };
-    }
-    return roots.some(function (r) { return inside(path, r.path) || inside(r.path, path); }) ? null : { path: path };
-  }
-
+  /* What the library is and the folder the server would give it, null where it finds none. */
   function guess(id) {
     var plex = listed(id) || {};
-    var kind = plex.guess_kind || plex.suggested_kind || 'tv';
-    // The folder stored for its files counts before Plex's guess, where new titles can go there.
-    var own = listed(id) ? places().folderOf(id) : '';
-    var as = own ? typed(own, rulesKind(kind)) : null;
-    if (!as) return { kind: kind, path: plex.guess_path || null };
-    var root = F.data.roots.filter(function (r) { return r.id === as.root; })[0];
-    return { kind: kind, path: root ? root.path : as.path };
+    return { kind: plex.guess_kind || plex.suggested_kind || 'tv', path: plex.guess_path || null };
   }
 
   /* Gives the library rules in the draft where it has none; true when that changed the draft. One
-     that no folder is known for is left to the server, which finds it as it is ticked. */
-  function setUp(id) {
+     that no folder is known for is left to the server, which finds it as it is ticked, or to a
+     person, who says it is at *path*. */
+  function ruleIn(id, path) {
     var entry = F.library(id);
     if (entry && F.profile(entry.profile_id)) return false;
-    var as = entry ? { kind: entry.kind, path: null } : guess(id);
+    var as = entry ? { kind: entry.kind, path: null } : Object.assign(guess(id), path ? { path: path } : null);
     if (!entry && !as.path) return false;
     var kind = rulesKind(as.kind);
     var rules = F.addProfile(Object.assign(F.rules.starting(kind), { kind: kind, for_library: String(id) }));
@@ -86,6 +62,15 @@
       root_folder_id: root ? root.id : null, new_folder: root ? null : as.path
     });
     return true;
+  }
+
+  function setUp(id) { return ruleIn(id, ''); }
+
+  /* Sets the library up in the folder at *path*, which the server refuses where it can't be its own. */
+  function setUpAt(id, path) {
+    ruleIn(id, path);
+    Object.assign(F.library(id), { root_folder_id: null, new_folder: path });
+    return F.save(true);
   }
 
   /* Takes back what setUp did. */
@@ -104,8 +89,8 @@
   }
 
   /* The folders of the library that wait for a person: {root, what}, *what* being 'closed',
-     'missing' or 'empty'. A missing or empty one is told only of a library with one folder: on
-     several disks it may be a disk that is away, which Disk space tells. */
+     'missing' or 'empty'. On several disks one is told only where it is missing from a disk that is
+     there: else it may be a disk that is away, which Disk space tells. */
   function faults(id) {
     var saved = F.savedLibrary(id);
     var served = F.data.libraries.filter(function (l) { return String(l.plex_library_id) === String(id); })[0] || {};
@@ -113,7 +98,8 @@
       return String(r.plex_library_id) === String(id) || (r.libraries || []).indexOf(String(id)) !== -1;
     }).map(function (r) {
       if (r.unmarked) return { root: r, what: 'closed' };
-      if (!r.away || r.exists === null || served.shared || !saved || saved.root_folder_id !== r.id) return null;
+      if (served.shared) return r.lost ? { root: r, what: 'missing' } : null;
+      if (!r.away || r.exists === null || !saved || saved.root_folder_id !== r.id) return null;
       return { root: r, what: r.exists ? 'empty' : 'missing' };
     }).filter(Boolean);
   }
@@ -148,12 +134,12 @@
     ids: ids,
     guess: guess,
     setUp: setUp,
+    setUpAt: setUpAt,
     drop: drop,
     folder: folder,
     trouble: trouble,
     rulesKind: rulesKind
   };
-  F.folders = { typed: typed };
 
   /* ── What a person has to do about a folder ── */
 
@@ -192,7 +178,9 @@
       if (fault.what === 'missing') {
         return MM.parts.note({
           title: title,
-          text: root.path + '. If its disk isn’t connected, wait: nothing is lost, and it goes on by itself. If you moved or renamed the folder, choose the new one in Plex, then look again.',
+          text: root.path + '. ' + (root.lost ? 'Its disk is connected. '
+            : 'If its disk isn’t connected, wait: nothing is lost, and it goes on by itself. ') +
+            'If you moved or renamed the folder, choose the new one in Plex, then look again.',
           action: { label: 'Look again', changes: true, onPress: function () { tryAgain(root); } }
         });
       }

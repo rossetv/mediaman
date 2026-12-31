@@ -241,6 +241,21 @@ def test_a_librarys_only_folder_that_is_missing_is_named_and_looked_for_again() 
     assert got["toasts"] == ["mediaman uses /media/movies now."] and got["after"] == []
 
 
+def test_a_folder_missing_from_one_of_several_disks_that_is_there_is_looked_for_again() -> None:
+    several = {"shared": True, "disks": 2, "on": None}
+    second = {"id": 2, "path": "/disks/b/films", "libraries": [], "plex_library_id": "1"}
+    got = _page(
+        "folderNotes",
+        roots=[{}, {**second, "away": True, "exists": False, "lost": True}],
+        served=several,
+        press="Look again",
+    )
+
+    (note,) = got["said"]
+    assert "/disks/b/films. Its disk is connected." in note
+    assert got["connected"] == ["/api/engine/roots/2/connected"]
+
+
 @pytest.mark.parametrize("exists", [True, False])
 def test_a_library_on_several_disks_leaves_a_disk_that_may_be_away_to_disk_space(exists) -> None:
     several = {"shared": True, "disks": 2, "on": None}
@@ -302,8 +317,18 @@ def test_a_ticked_library_the_server_found_no_folder_for_says_what_to_check() ->
 def test_a_library_whose_folder_is_not_found_is_set_up_once_it_is_said_where_it_is() -> None:
     got = _page("ticked", made=False, typed="/srv/films")
 
-    assert got["folders"] == [{"1": {"path": "/srv/films"}}]
+    (sent,) = got["saved"]
+    assert [lib["new_folder"] for lib in sent["libraries"]] == ["/srv/films"]
     assert got["after"] == {"quality": True, "notes": []}
+
+
+def test_a_folder_that_is_refused_can_be_typed_again_and_is_answered_with_the_reason() -> None:
+    got = _page("typedWrong", refused="/media holds /media/tv.")
+
+    assert got["offered"] == "/media/tv"
+    assert got["errors"] == ["/media holds /media/tv."]
+    assert got["left"] == {"field": "/media", "notes": 1}
+    assert got["sent"] == ["/media", "/srv/tv"] and got["after"]
 
 
 def test_a_set_up_the_server_made_on_the_tick_is_not_written_over_by_the_one_offered() -> None:
@@ -445,14 +470,6 @@ def test_an_imported_size_is_not_rounded_until_another_is_typed() -> None:
     assert got["retyped"] == 341.33333
     assert got["typed"] == pytest.approx(349.8667)
     assert got["cleared"] is None
-
-
-def test_a_typed_folder_may_not_nest_in_another_or_hold_both_films_and_shows() -> None:
-    got = _pure("typedFolder")
-
-    assert got["chosen"] == {"root": 3} and got["fresh"] == {"path": "/media/kids"}
-    assert got["relative"] is None and got["inside"] is None
-    assert got["around"] is None and got["films"] is None
 
 
 def test_a_size_that_is_no_size_keeps_the_limit_there_was_and_says_so() -> None:

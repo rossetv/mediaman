@@ -30,7 +30,8 @@ _said: set[str] = set()
 
 def settle(conn: sqlite3.Connection, plex: PlexClient) -> None:
     """Have each Plex library list the folders its disks' root folders have there, and none of a
-    disk that is gone or emptied. To be called outside a write transaction."""
+    disk that is gone or emptied. One that is missing from a disk that is there is not put back
+    before it is there again. To be called outside a write transaction."""
     # One being added may be given up meanwhile, and its folder must not be added after that:
     # where its lock is held, it is left to the next time.
     new = conn.execute("SELECT id FROM engine_disks WHERE state = 'adding'").fetchall()
@@ -49,7 +50,7 @@ def settle(conn: sqlite3.Connection, plex: PlexClient) -> None:
 
 
 def _settle_all(conn: sqlite3.Connection, plex: PlexClient, busy: set[int]) -> None:
-    wanted: dict[str, list[str]] = defaultdict(list)
+    wanted: dict[str, list[sqlite3.Row]] = defaultdict(list)
     left: dict[str, list[sqlite3.Row]] = defaultdict(list)
     rows = conn.execute(
         "SELECT r.id, r.path, r.plex_path, r.disk_id, d.state,"
@@ -65,7 +66,7 @@ def _settle_all(conn: sqlite3.Connection, plex: PlexClient, busy: set[int]) -> N
         if row["state"] in ("gone", "empty"):
             left[str(row["library"])].append(row)
         elif row["plex_path"]:
-            wanted[str(row["library"])].append(row["plex_path"])
+            wanted[str(row["library"])].append(row)
     for library in sorted({*wanted, *left}):
         try:
             _settle(conn, plex, library, wanted.get(library, []), left.get(library, []))
@@ -85,16 +86,18 @@ def _settle(
     conn: sqlite3.Connection,
     plex: PlexClient,
     library: str,
-    wanted: list[str],
+    wanted: list[sqlite3.Row],
     left: list[sqlite3.Row],
 ) -> None:
     listed = plex.folders(library)
     have = {_plain(folder) for folder in listed}
-    keep = {_plain(folder) for folder in wanted}
-    added = [folder for folder in wanted if _plain(folder) not in have]
+    keep = {_plain(row["plex_path"]) for row in wanted}
+    new = [row for row in wanted if _plain(row["plex_path"]) not in have]
     # Else the folder Plex was told to leave would be put back beside the new one.
-    if added and moved.follow(conn, library, listed):
+    if new and moved.follow(conn, library, listed):
         return
+    lost = moved.lost(conn) if new else set()
+    added = [row["plex_path"] for row in new if row["path"] not in lost]
     mapper = mapper_of(plex_paths.in_force(conn), library) if left else None
     dropped: dict[str, int] = {}
     for folder in listed:
