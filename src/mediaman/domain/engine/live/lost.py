@@ -243,7 +243,7 @@ def stalled(conn: sqlite3.Connection, key: TitleKey) -> dict[int, _Refs]:
         " JOIN engine_root_folders r ON r.id = p.root_folder_id"
         " LEFT JOIN engine_disks d ON d.id = r.disk_id"
         " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
-        f" WHERE g.kind = ? AND g.title_id = ? AND {state.UNPLACED_SQL}",
+        f" WHERE g.kind = ? AND g.title_id = ? AND {state.UNFINISHED_SQL}",
         (key.kind, title),
     ).fetchall()
     folders = set(presence.disconnected(conn)) if rows else set()
@@ -278,7 +278,7 @@ def drop_stalled(conn: sqlite3.Connection, key: TitleKey, refs: _Refs) -> None:
     it is searched for anew. Outside any open transaction."""
     for grab, of in stalled(conn, key).items():
         if of & refs:
-            state.cancel_unplaced(conn, grab, now_iso(), error=_ELSEWHERE)
+            state.cancel_for_missing_disk(conn, grab, now_iso(), error=_ELSEWHERE)
 
 
 def has_other_disk(conn: sqlite3.Connection, key: TitleKey, season: int | None) -> bool:

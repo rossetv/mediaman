@@ -462,11 +462,11 @@ def _cancel_downloads(conn: sqlite3.Connection, disk: places.Disk, *, before: st
     rows = conn.execute(
         "SELECT g.id FROM engine_grabs g JOIN engine_grab_places p ON p.grab_id = g.id"  # nosec B608
         f" WHERE p.root_folder_id IN ({marks}) AND g.created_at <= ?"
-        f" AND {state.UNPLACED_SQL}",
+        f" AND {state.UNFINISHED_SQL}",
         (*roots, before),
     ).fetchall()
     for row in rows:
-        state.cancel_unplaced(conn, row["id"], now_iso(), error=_DISK_GONE)
+        state.cancel_for_missing_disk(conn, row["id"], now_iso(), error=_DISK_GONE)
 
 
 # --- Taking a disk off the list ---

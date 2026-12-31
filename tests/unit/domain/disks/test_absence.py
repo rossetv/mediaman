@@ -700,7 +700,7 @@ def test_a_download_let_go_while_the_importer_plans_it_is_not_placed(world):
     movie = _new_film(world)
 
     def read(_path):
-        assert state.cancel_unplaced(world.conn, grab, NOW.isoformat(), error="away")
+        assert state.cancel_for_missing_disk(world.conn, grab, NOW.isoformat(), error="away")
         return 6000.0
 
     downloads = Downloads(world)
@@ -713,12 +713,12 @@ def test_a_download_let_go_while_the_importer_plans_it_is_not_placed(world):
     assert _files(world) == []
 
 
-def test_a_download_whose_file_is_being_placed_is_not_let_go(world):
+def test_a_download_being_placed_on_a_disk_that_is_there_is_not_let_go(world):
     movie = _new_film(world)
-    said = []
+    presses = []
 
     def move(src, target, **how):
-        said.append(state.cancel_unplaced(world.conn, grab, NOW.isoformat(), error="away"))
+        presses.append(lost.drop_stalled(world.conn, TitleKey("movie", 90), frozenset({None})))
         return transfer(src, target, **how)
 
     downloads = Downloads(world, move=move)
@@ -726,7 +726,7 @@ def test_a_download_whose_file_is_being_placed_is_not_let_go(world):
 
     downloads.rounds()
 
-    assert said == [False] and downloads.state(grab) == "imported"
+    assert presses and downloads.state(grab) == "imported"
 
 
 def _new_film(world: World) -> int:
@@ -764,3 +764,101 @@ def test_a_disk_does_not_count_as_gone_while_the_other_for_its_libraries_is_away
     world.look()
 
     assert world.disk()["state"] == "gone"
+
+
+@pytest.mark.parametrize("how", ["got again", "counted as gone"])
+def test_a_season_whose_disk_goes_part_way_through_its_import_is_let_go(world, how):
+    show, [elsewhere] = world.season(["Media"])
+    episodes = [store.add_episode(world.conn, show, 1, n) for n in (2, 3, 4)]
+    world.conn.commit()
+    placed = []
+
+    def move(src, target, **kw):
+        if placed:
+            world.unplug()
+        placed.append(target)
+        return transfer(src, target, **kw)
+
+    downloads = Downloads(world, move=move)
+    category = "mm-tv-garage"
+    world.conn.execute(
+        "UPDATE engine_root_folders SET category = ? WHERE id = ?",
+        (category, world.roots["Garage", "tv"]),
+    )
+    world.conn.commit()
+    downloads.categories.append(
+        ClientCategory(category, f"/d/Garage/tv/.mediaman-incoming/{category}")
+    )
+    folder = world.folder("Garage", "tv") / ".mediaman-incoming" / category / "Night.Ferry.S01"
+    folder.mkdir(parents=True)
+    for number in (2, 3, 4):
+        (folder / f"Night.Ferry.S01E0{number}.1080p.WEB-DL.mkv").write_bytes(b"episode")
+    grab = state.begin_grab(
+        world.conn,
+        tracking_id="t-season",
+        kind="tv",
+        title_id=show,
+        episode_ids=episodes,
+        release_title="Night.Ferry.S01",
+        origin="press",
+        now=NOW.isoformat(),
+        root_folder_id=world.roots["Garage", "tv"],
+    )
+    state.set_grab_state(world.conn, grab, "downloading", NOW.isoformat())
+    downloads.client.finished.append(
+        DownloadJob(
+            client_id=str(grab),
+            tracking_id="t-season",
+            name="Night.Ferry.S01",
+            status=JobStatus.COMPLETED,
+            category=category,
+            total_bytes=21,
+            remaining_bytes=0,
+            in_history=True,
+            output_path=f"/d/Garage/tv/.mediaman-incoming/{category}/Night.Ferry.S01",
+        )
+    )
+    downloads.rounds()
+    assert downloads.state(grab) == "held"
+    assert _files_of(world, episodes) == [True, False, False]
+
+    if how == "counted as gone":
+        world.missing_for(WEEK)
+    else:
+        key = TitleKey("tv", world.tmdb)
+        world.look()
+        unplayable = lost.away(world.conn, key)
+        assert lost.let_go_away(world.conn, key, unplayable) is None
+        lost.drop_stalled(world.conn, key, unplayable)
+
+    assert downloads.state(grab) == "cancelled"
+    assert _files_of(world, episodes) == [False, False, False]
+    assert _files_of(world, [elsewhere]) == [True]
+    assert world.one("SELECT COUNT(*) FROM engine_blocklist")[0] == 0
+    assert world.one("SELECT COALESCE(SUM(failures), 0) FROM engine_wanted_attempts")[0] == 0
+    state.begin_grab(
+        world.conn,
+        tracking_id="t-anew",
+        kind="tv",
+        title_id=show,
+        episode_ids=episodes,
+        release_title="Night.Ferry.S01.again",
+        origin="press",
+        now=NOW.isoformat(),
+        root_folder_id=world.roots["Media", "tv"],
+    )
+
+    world.plug()
+    downloads.rounds()
+    world.look()
+
+    assert downloads.state(grab) == "cancelled" and not folder.exists()
+    on_garage = sorted(p.name for p in world.folder("Garage", "tv").rglob("*.mkv"))
+    assert len(on_garage) == 1 and "S01E02" in on_garage[0]
+
+
+def _files_of(world: World, episodes: list[int]) -> list[bool]:
+    return [
+        world.one("SELECT file_id FROM engine_episodes WHERE id = ?", e)[0] is not None
+        for e in episodes
+    ]

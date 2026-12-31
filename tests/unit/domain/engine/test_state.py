@@ -341,7 +341,7 @@ _WRITES = {
     "advance_import_step": lambda c: state.advance_import_step(c, 1, "transferring", NOW),
     "wait_import_step": lambda c: state.wait_import_step(c, 1),
     "cancel_waiting_import": lambda c: state.cancel_waiting_import(c, 1, NOW, error="x"),
-    "cancel_unplaced": lambda c: state.cancel_unplaced(c, 1, NOW, error="x"),
+    "cancel_for_missing_disk": lambda c: state.cancel_for_missing_disk(c, 1, NOW, error="x"),
     "doubt_since": lambda c: state.doubt_since(c, 1, NOW),
     "add_blocklist": lambda c: state.add_blocklist(c, "tv", 1, "r", NOW),
     "remove_blocklist": lambda c: state.remove_blocklist(c, [1]),
@@ -600,13 +600,13 @@ def test_a_title_that_is_gone_writes_no_event_and_does_not_fail_the_change(conn,
         ("completed", "importing", "held"),
     ],
 )
-def test_a_grab_with_nothing_placed_is_let_go_from_any_state_it_waits_in(conn, eps, path):
+def test_a_grab_for_a_missing_disk_is_let_go_from_any_state_it_waits_in(conn, eps, path):
     gid = _grab(conn, episodes=eps)
     for new in path:
         state.set_grab_state(conn, gid, new, NOW)
     step = begin_step(conn, gid, "/in/a.mkv", NOW) if "importing" in path else None
 
-    assert state.cancel_unplaced(conn, gid, NOW, error="away")
+    assert state.cancel_for_missing_disk(conn, gid, NOW, error="away")
 
     assert state.get_grab(conn, gid)["state"] == "cancelled"
     assert _active(conn, gid) == [0, 0]
@@ -618,7 +618,7 @@ def test_a_grab_with_nothing_placed_is_let_go_from_any_state_it_waits_in(conn, e
 
 
 @pytest.mark.parametrize("reached", ["transferring", "verified", "done"])
-def test_a_grab_with_a_file_being_placed_is_never_let_go(conn, eps, reached):
+def test_letting_go_part_way_stops_the_open_steps_and_keeps_what_was_placed(conn, eps, reached):
     gid = _grab(conn, episodes=eps)
     for new in ("completed", "importing", "held"):
         state.set_grab_state(conn, gid, new, NOW)
@@ -629,7 +629,9 @@ def test_a_grab_with_a_file_being_placed_is_never_let_go(conn, eps, reached):
         if step == reached:
             break
 
-    assert not state.cancel_unplaced(conn, gid, NOW, error="away")
+    assert state.cancel_for_missing_disk(conn, gid, NOW, error="away")
 
-    assert state.get_grab(conn, gid)["state"] == "held"
-    assert _active(conn, gid) == [1, 1]
+    assert state.get_grab(conn, gid)["state"] == "cancelled"
+    assert _active(conn, gid) == [0, 0]
+    steps = [r[0] for r in conn.execute("SELECT step FROM engine_import_steps ORDER BY id")]
+    assert steps == ["failed", "done" if reached == "done" else "failed"]
