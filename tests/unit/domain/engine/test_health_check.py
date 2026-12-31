@@ -638,3 +638,74 @@ def test_three_titles_that_could_not_be_filed_are_told_of_from_what_is_stored(co
         ("movie",),
         NOON,
     )
+
+
+def _disk(conn, name, *roots, shared=True, state="in_use"):
+    """A disk that holds the root folders *roots*, each with its library and own category."""
+    disk = conn.execute(
+        "INSERT INTO engine_disks (name, path, shared, state, added_at) VALUES (?, ?, ?, ?, ?)",
+        (name, f"/disks/{name}", shared, state, NOW),
+    ).lastrowid
+    for root, library, category in roots:
+        conn.execute(
+            "UPDATE engine_root_folders SET disk_id = ?, plex_library_id = ?, category = ?"
+            " WHERE id = ?",
+            (disk, library, category, root),
+        )
+    conn.commit()
+
+
+@pytest.mark.parametrize("spread", [True, False], ids=["two disks", "one disk"])
+def test_an_away_folder_is_told_only_where_its_library_has_no_other_disk(
+    conn, secret_key, media, spread
+):
+    films, more = media / "movies", media / "elsewhere"
+    first = store.add_root_folder(conn, "movie", str(films), NOW)
+    config_store.set_library_settings(conn, "1", kind="movie", root_folder_id=first)
+    _disk(conn, "media", (first, "1", None), shared=False)
+    if spread:
+        second = store.add_root_folder(conn, "movie", str(more), NOW)
+        _disk(conn, "garage", (second, "1", None))
+    insert_media_item(conn, id="o", file_path=f"{films}/A Title/file.mkv")
+
+    codes = _codes(conn, secret_key)
+
+    assert ("library_away" in codes) is not spread
+    assert "folder_missing" not in codes
+
+
+def test_a_disks_own_category_that_nzbget_lacks_is_told(conn, secret_key, media, nzbget):
+    _nzbget(conn, secret_key)
+    films = store.add_root_folder(conn, "movie", str(media / "movies"), NOW)
+    config_store.set_library_settings(conn, "1", kind="movie", root_folder_id=films)
+    more = store.add_root_folder(conn, "movie", str(media / "elsewhere"), NOW)
+    _disk(conn, "garage", (more, "1", "mm-movies-garage"))
+    nzbget.setattr(
+        NzbgetClient,
+        "settings",
+        lambda self: KEPT._replace(categories=(ClientCategory("mm-movies", str(media)),)),
+    )
+
+    assert _problem(conn, secret_key, "category_missing").kinds == ("movie",)
+
+
+def test_a_check_of_nzbget_asks_of_each_disks_folder_under_its_own_category(
+    conn, secret_key, media, monkeypatch
+):
+    client = _nzbget(conn, secret_key)
+    store.add_root_folder(conn, "movie", str(media / "movies"), NOW)
+    more = store.add_root_folder(conn, "movie", str(media / "elsewhere"), NOW)
+    _disk(conn, "garage", (more, "1", "mm-movies-garage"))
+    asked = []
+    monkeypatch.setattr(
+        health_check.checks, "check_nzbget", lambda _box, wanted, _maps: asked.append(wanted) or []
+    )
+
+    health_check.client_check(conn, health_check.client_row(conn, secret_key), client)()
+
+    assert asked == [
+        {
+            "mm-movies-garage": [str(media / "elsewhere")],
+            "mm-movies": [str(media / "movies")],
+        }
+    ]

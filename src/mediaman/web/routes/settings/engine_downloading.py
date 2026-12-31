@@ -110,6 +110,7 @@ def check(request: Request, body: _Check, admin: str = Depends(get_current_admin
         return refused
     from mediaman.domain.engine import health_check, news_server, nzbget_right, problems
     from mediaman.domain.engine.clients.checks import Level
+    from mediaman.domain.engine.clients.nzbget_setup import disk_categories
 
     conn = get_db()
     secret_key = request.app.state.config.secret_key
@@ -158,6 +159,7 @@ def check(request: Request, body: _Check, admin: str = Depends(get_current_admin
                     kind: "slow"
                     for kind in _KINDS
                     if (client[f"category_{kind}"] or DEFAULT_CATEGORIES[kind]) in copied
+                    or any(r.kind == kind and r.category in copied for r in disk_categories(conn))
                 }
             health_check.keep(conn, key, json.dumps({"ok_at": _iso(now_utc()), "kinds": slow}))
             _nzbget_changed(request)
@@ -323,10 +325,12 @@ def _iso(value: datetime | None) -> str | None:
 def _with_disks_away(conn: sqlite3.Connection, found: Sequence[Problem]) -> list[Problem]:
     """*found*, with each library folder whose disk is away told as that: more than that it is
     missing, and said even where the empty mount point is still there."""
+    from mediaman.domain.engine.health_check import told_elsewhere
     from mediaman.domain.engine.library import asking, presence, store
     from mediaman.domain.engine.problems import Problem
 
-    away = presence.disconnected(conn)
+    elsewhere = told_elsewhere(conn)
+    away = [folder for folder in presence.disconnected(conn) if folder not in elsewhere]
     if not away:
         return list(found)
     roots = store.list_root_folders(conn)
