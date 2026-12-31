@@ -169,8 +169,8 @@ def answering_roots() -> list[str]:
 class LibraryDisk:
     """One disk holding library folders.
 
-    ``disk_key`` is the first of its folders in sorted order, so it holds while the
-    libraries on the disk do. An untrusted disk has a folder of its own, no bytes, and a
+    ``disk_key`` is the oldest of its folders, so it holds while the libraries on the
+    disk do. An untrusted disk has a folder of its own, no bytes, and a
     ``reason``; nothing on it may be removed.
     """
 
@@ -185,6 +185,8 @@ class LibraryDisk:
     label: str = ""
     #: Untrusted at every look, for ``LONG_AWAY`` in all, as ``remember_disks`` tells it.
     long_away: bool = False
+    #: Its ``engine_disks`` row, where its folders have one.
+    disk_id: int | None = None
 
     @property
     def name(self) -> str:
@@ -209,13 +211,19 @@ def _library_kind(conn: sqlite3.Connection, lib: str) -> str | None:
 
 
 def _named(conn: sqlite3.Connection, disks: list[LibraryDisk]) -> list[LibraryDisk]:
-    """*disks*, each called by the kinds its libraries hold; where two would read the same,
-    each also by its first folder's last part, so none is mistaken for another."""
+    """*disks*, each called by the kinds its libraries hold, or with more than one disk in use
+    by the disk's own name; where two would read the same, each also by its first folder's last
+    part, so none is mistaken for another."""
+    from mediaman.domain.engine.library import places
+
+    in_use = places.disks(conn)
+    names = {d.id: d.name for d in in_use} if len(in_use) > 1 else {}
     kinds: dict[str, str | None] = {}
     labels = []
     for disk in disks:
         held = {kinds.setdefault(lib, _library_kind(conn, lib)) for lib in disk.library_ids}
-        labels.append(" & ".join(_KIND_NAMES[k] for k in _KIND_NAMES if k in held))
+        by_kind = " & ".join(_KIND_NAMES[k] for k in _KIND_NAMES if k in held)
+        labels.append(names.get(disk.disk_id or 0) or by_kind)
     out = []
     for disk, label in zip(disks, labels, strict=True):
         if not label or labels.count(label) > 1:
@@ -227,17 +235,23 @@ def _named(conn: sqlite3.Connection, disks: list[LibraryDisk]) -> list[LibraryDi
 
 def _library_folders(conn: sqlite3.Connection) -> dict[str, list[str]]:
     """Each folder of a library ticked in Settings, with the ids of the libraries in it."""
+    from mediaman.domain.engine.library import places
+
     ticked = get_setting(conn, "plex_libraries", default=[])
-    thresholds = get_setting(conn, "disk_thresholds", default={})
-    if not isinstance(ticked, list) or not isinstance(thresholds, dict):
+    if not isinstance(ticked, list):
         return {}
     wanted = {str(lib) for lib in ticked}
     folders: dict[str, list[str]] = {}
-    for lib, cfg in thresholds.items():
-        path = cfg.get("path") if isinstance(cfg, dict) else None
-        if str(lib) in wanted and isinstance(path, str) and path.strip():
-            folders.setdefault(os.path.normpath(path.strip()), []).append(str(lib))
+    for lib, paths in places.folders(conn).items():
+        for path in paths if lib in wanted else ():
+            folders.setdefault(path, []).append(lib)
     return folders
+
+
+def _root_folders(conn: sqlite3.Connection) -> dict[str, tuple[int, int | None]]:
+    """Each root folder's id, the lower the older, and its ``engine_disks`` row."""
+    rows = conn.execute("SELECT id, path, disk_id FROM engine_root_folders")
+    return {os.path.normpath(row["path"]): (row["id"], row["disk_id"]) for row in rows}
 
 
 def _device(folder: str) -> Hashable:
@@ -270,6 +284,9 @@ def _read(folder: str) -> _Reading | str:
     try:
         look = presence.look(folder)
     except OSError:
+        return "the folder cannot be read"
+    # A disk that fails answers as one that is not there.
+    if look.missing:
         return "the folder cannot be read"
     try:
         usage = shutil.disk_usage(folder)
@@ -373,11 +390,18 @@ def library_disks(conn: sqlite3.Connection) -> list[LibraryDisk]:
         if isinstance(found, _Reading) and presence.is_away(conn, folder, found.look):
             readings[folder] = "the folder is empty"
     hanging = hanging_folders()
+    roots = _root_folders(conn)
+
+    def disk_of(members: Sequence[str]) -> int | None:
+        return next((roots[f][1] for f in members if f in roots and roots[f][1] is not None), None)
+
     for folder in sorted(folders):
         reading = NO_ANSWER if folder in hanging else readings[folder] or NO_ANSWER
         _log_trust(folder, reading)
         if isinstance(reading, str):
-            out.append(LibraryDisk(folder, tuple(folders[folder]), (folder,), 0, 0, False, reading))
+            libs = tuple(folders[folder])
+            untrusted = LibraryDisk(folder, libs, (folder,), 0, 0, False, reading)
+            out.append(replace(untrusted, disk_id=disk_of([folder])))
             continue
         for first, members in groups:
             if _one_disk(first, reading, table):
@@ -389,11 +413,10 @@ def library_disks(conn: sqlite3.Connection) -> list[LibraryDisk]:
         libs = tuple(lib for folder in members for lib in folders[folder])
         mount = _mount_of(first.real, table)
         pooled = mount is not None and _pooled(mount[1])
-        out.append(
-            LibraryDisk(
-                members[0], libs, tuple(members), first.total, first.free, True, pooled=pooled
-            )
-        )
+        # The oldest, so that a folder added beside it leaves the disk's key as it was.
+        oldest = min(members, key=lambda f: (roots[f][0] if f in roots else float("inf"), f))
+        trusted = LibraryDisk(oldest, libs, tuple(members), first.total, first.free, True)
+        out.append(replace(trusted, pooled=pooled, disk_id=disk_of(members)))
     return _named(conn, sorted(out, key=lambda disk: disk.disk_key))
 
 
