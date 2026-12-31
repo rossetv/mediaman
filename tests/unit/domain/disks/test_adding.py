@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mediaman.domain.disks import adding, measuring, plex_folders
+from mediaman.domain.disks import adding, emptying, measuring, plex_folders
 from mediaman.domain.engine import adopt_plex, config_store
 from mediaman.domain.engine.clients.nzbget_setup import SetupNotDone, disk_categories
 from mediaman.domain.engine.library import on_disk, parted, places, store, wanted
@@ -434,6 +434,51 @@ def test_a_disk_that_was_mediamans_stays_known_as_that_when_a_library_is_ticked_
     adding.carry_on(conn, plex, None, now=NOW + timedelta(minutes=1))
 
     assert _to_settle(conn) == [(movie, here)]
+
+
+def _stopped_while_measured(conn, disks, garage, plex, monkeypatch):
+    """A disk that is being shared, stopped while its speed is measured; its id."""
+    old = _old_disk(conn, disks, garage)
+    conn.execute(
+        "INSERT INTO engine_disks (name, path, shared, added_at) VALUES ('Media', ?, 1, 'x')",
+        (f"{disks}/Media",),
+    )
+    conn.commit()
+    adding.share(conn, old.id)
+
+    def measure(_conn, _disk, *, stop):
+        emptying.stop_using(conn, old.id)
+        return True
+
+    monkeypatch.setattr(measuring, "run", measure)
+    adding.carry_on(conn, plex, None, now=NOW)
+    monkeypatch.setattr(measuring, "run", lambda conn, disk, *, stop: True)
+    return old.id
+
+
+def test_stopping_a_disk_while_it_is_measured_holds_and_it_empties(
+    conn, disks, garage, plex, monkeypatch
+):
+    disk_id = _stopped_while_measured(conn, disks, garage, plex, monkeypatch)
+    assert places.disk(conn, disk_id).state == "emptying"
+
+    adding.carry_on(conn, plex, None, now=NOW)
+    emptying.carry_on(conn, "k", now=NOW)
+
+    assert places.disk(conn, disk_id).state == "empty"
+
+
+def test_a_disk_kept_after_being_stopped_while_measured_ends_its_setup(
+    conn, disks, garage, plex, monkeypatch
+):
+    disk_id = _stopped_while_measured(conn, disks, garage, plex, monkeypatch)
+
+    emptying.keep_using(conn, disk_id)
+    adding.carry_on(conn, plex, None, now=NOW)
+
+    disk = places.disk(conn, disk_id)
+    assert (disk.state, disk.shared) == ("in_use", True)
+    assert disk_id not in adding.unended(conn)
 
 
 def test_a_library_added_to_a_disk_does_not_wait_for_another_ones_missing_folder(

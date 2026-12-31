@@ -1035,9 +1035,14 @@ def _finish(
         return
     was_ours = _setup(conn, disk_id)["folders"].get("was_ours", False)
     with write_transaction(conn):
-        conn.execute(
-            "UPDATE engine_disks SET state = 'in_use', shared = 1 WHERE id = ?", (disk_id,)
+        # One stopped or counted as gone meanwhile stays so, and is finished once used again.
+        finished = conn.execute(
+            "UPDATE engine_disks SET state = 'in_use', shared = 1"
+            " WHERE id = ? AND state IN ('adding', 'in_use')",
+            (disk_id,),
         )
+        if not finished.rowcount:
+            return
         conn.execute(
             "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)",
             (
