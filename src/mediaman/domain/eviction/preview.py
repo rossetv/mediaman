@@ -35,6 +35,7 @@ from pathlib import Path
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Engine, EngineError, QueueItem, QueueStatus
 from mediaman.domain.engine.gate import engine_mode
+from mediaman.domain.eviction import across
 from mediaman.domain.eviction.config import (
     DAILY_LIMIT_GB_RANGE,
     read_eviction_config,
@@ -493,16 +494,19 @@ def _work_out(
     for disk in (*old, *new):
         if disk.trusted:
             free[disk.disk_key] = min(free.get(disk.disk_key, disk.free_bytes), disk.free_bytes)
+    # Each disk's line is read once, however often it is asked what waits for room.
+    lines = across.Lines(saved, now=now, disks=old)
     try:
         engine: Engine = current.engine()
         queue = [
             *engine.queue(),
             *(
                 QueueItem(one.ref, one.key, one.title, QueueStatus.QUEUED)
-                for one, _ in engine.wishes()
+                for one, _ in engine.wishes(lines)
             ),
         ]
-        by_root, uses, wishes = engine.landing_by_disk(), engine.still_to_write(), engine.wishes()
+        by_root, uses = engine.landing_by_disk(), engine.still_to_write()
+        wishes = engine.wishes(lines)
     except EngineError as exc:
         raise _CannotTell("mediaman can’t read its downloads just now.") from exc
     playing = playing_now(saved, read_sessions)

@@ -11,7 +11,7 @@ import pytest
 
 from mediaman.domain.disks import absence, adding, emptying
 from mediaman.domain.engine.library import store
-from mediaman.domain.eviction import across, line
+from mediaman.domain.eviction import across, line, preview
 from mediaman.domain.eviction import run as eviction
 from tests.helpers.disks import KEEP_FREE, UNIT, World
 
@@ -386,6 +386,30 @@ def test_a_look_reads_each_disk_as_often_for_ten_downloads_that_wait_as_for_one(
     world.run(1)
 
     assert 0 < len(read) == for_one
+
+
+def test_the_preview_of_new_settings_reads_each_disk_once_for_what_waits(world, monkeypatch):
+    held_off(world)
+    two_shared(world)
+    world.film("Orbit Nine", "archive")
+    world.film("Glass Hill", "passport")
+    world.limit(1)
+    both_full(world)
+    for number in range(3):
+        world.ask_for_film(f"Night Ferry {number}")
+    read: list[str] = []
+
+    def line_for(conn, disk, **given):
+        read.append(disk.disk_key)
+        return line.line_for(conn, disk, **given)
+
+    monkeypatch.setattr(across, "line_for", line_for)
+
+    preview.would_go(
+        world.conn, {"daily_limit_gb": 20}, secret_key="x", now=world.now, read_sessions=list
+    )
+
+    assert len(read) == len(set(read)) == 2
 
 
 def a_third_out_and_the_others_full(world: World) -> None:
