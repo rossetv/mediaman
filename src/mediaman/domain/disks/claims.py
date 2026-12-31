@@ -12,6 +12,9 @@ import sqlite3
 from mediaman.platform.db import write_transaction
 from mediaman.shared.time import now_iso
 
+#: What a person is told who would delete or swap a title that is being moved.
+BEING_MOVED = "It’s being moved to another disk. Try again in a few minutes."
+_MOVED = "being moved to another disk"
 #: The states of a move that is being carried out; a queued one holds nothing yet.
 _MOVING = ("copying", "copied", "switched")
 _TABLE = {"movie": "engine_movies", "tv": "engine_series"}
@@ -41,7 +44,7 @@ def held(
         f" AND (? IS NULL OR season IS NULL OR season = ?) AND state IN ({marks})",
         (kind, title_id, season, season, *_MOVING),
     ).fetchone():
-        return "being moved to another disk"
+        return _MOVED
     items = _media_items(conn, kind, title_id, season)
     if _any_of(conn, "delete_intents WHERE completed_at IS NULL", "media_item_id", items) or (
         _any_of(conn, "scheduled_actions WHERE delete_status = 'deleting'", "media_item_id", items)
@@ -62,6 +65,11 @@ def held(
     if _any_of(conn, f"title_swaps WHERE step IN ({steps})", "media_id", items):
         return "getting another copy"
     return None
+
+
+def being_moved(conn: sqlite3.Connection, kind: str, title_id: int, season: int | None) -> bool:
+    """Whether a move of the title is under way; asked inside the caller's write transaction."""
+    return held(conn, kind, title_id, season) == _MOVED
 
 
 def _media_items(

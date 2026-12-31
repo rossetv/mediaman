@@ -33,7 +33,7 @@ from typing import Any, Literal
 
 from plexapi.exceptions import NotFound
 
-from mediaman.domain.disks import moves
+from mediaman.domain.disks import claims
 from mediaman.domain.downloads import requested
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
@@ -415,7 +415,7 @@ def _being_moved(conn: sqlite3.Connection, asked: Pressed) -> bool:
             "SELECT season_number FROM engine_episodes WHERE id = ?", (asked.episode_id,)
         ).fetchone()
         season = None if row is None else row[0]
-    return moves.being_moved(conn, kind, asked.arr_id, season)
+    return claims.being_moved(conn, kind, asked.arr_id, season)
 
 
 def _refused(asked: Pressed) -> Swap:
@@ -433,7 +433,7 @@ def _refused(asked: Pressed) -> Swap:
         dolby_vision=asked.dolby_vision,
         episode_ids=(),
         step="not_in_arr",
-        reason=moves.BEING_MOVED,
+        reason=claims.BEING_MOVED,
         done_count=0,
     )
 

@@ -16,7 +16,7 @@ import pytest
 from plexapi.exceptions import NotFound
 
 from mediaman.domain.auth.password_hash import create_user, delete_user
-from mediaman.domain.disks import moves
+from mediaman.domain.disks import claims
 from mediaman.domain.engine import config_store, current, news_server
 from mediaman.domain.engine import state as engine_state
 from mediaman.domain.engine.api import (
@@ -1357,5 +1357,5 @@ def test_a_title_being_moved_gets_no_other_copy(conn):
     told, started = press(conn, arr_id=movie)
 
     assert not started
-    assert swap.state(told)["reason"] == moves.BEING_MOVED
+    assert swap.state(told)["reason"] == claims.BEING_MOVED
     assert swap.load(conn, "401") is None

@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import pytest
 
-from mediaman.domain.disks import moves
+from mediaman.domain.disks import claims
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     EngineError,
@@ -613,16 +613,24 @@ def test_a_title_being_moved_cannot_be_deleted(conn, root, monkeypatch):
     with pytest.raises(DeleteRefused) as refused:
         _delete(conn, "m1")
 
-    assert refused.value.message == moves.BEING_MOVED
+    assert refused.value.message == claims.BEING_MOVED
     assert all(os.path.exists(p) for p in paths)
     assert _exists(conn, "m1")
 
 
+def _stopped(*args, **kwargs):
+    raise KeyboardInterrupt
+
+
+@pytest.mark.parametrize("cut_short", [False, True])
 @pytest.mark.parametrize("away", [None, "2026-03-09T00:00:00+00:00"])
-def test_a_delete_takes_the_copy_a_title_was_parted_from(conn, root, monkeypatch, away):
+def test_a_delete_takes_the_copy_a_title_was_parted_from(conn, root, monkeypatch, away, cut_short):
+    from mediaman.web.repository.delete_intents import reconcile_pending_delete_intents
+
     engine = _engine(root)
     paths = _film(engine)
     _switch_on(monkeypatch, engine)
+    monkeypatch.setattr(deletion, "plex_sessions", lambda conn, key: [])
     _item(conn, "m1", paths)
     movie, _ = _engine_film(conn, root)
     other = root / "archive"
@@ -643,7 +651,15 @@ def test_a_delete_takes_the_copy_a_title_was_parted_from(conn, root, monkeypatch
     parted.parent.mkdir(parents=True)
     parted.write_bytes(b"old")
 
-    _delete(conn, "m1")
+    if cut_short:
+        with monkeypatch.context() as patch:
+            patch.setattr(deletion, "_run_delete", _stopped)
+            with pytest.raises(KeyboardInterrupt):
+                _delete(conn, "m1")
+        assert parted.exists()
+        reconcile_pending_delete_intents(conn, delete_roots=[str(root)])
+    else:
+        _delete(conn, "m1")
 
     assert parted.exists() == bool(away)
     assert conn.execute("SELECT COUNT(*) FROM engine_parted_files").fetchone()[0] == 0

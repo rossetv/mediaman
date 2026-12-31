@@ -42,6 +42,7 @@ import time
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import timedelta
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -50,7 +51,7 @@ if TYPE_CHECKING:
 
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth._token_hashing import hash_token
-from mediaman.domain.disks import moves
+from mediaman.domain.disks import claims
 from mediaman.domain.downloads import requested
 from mediaman.domain.downloads.titles import forget_built
 from mediaman.domain.engine import current
@@ -61,7 +62,6 @@ from mediaman.domain.engine.api import (
     SeasonState,
     TitleKey,
 )
-from mediaman.domain.engine.library import store
 from mediaman.domain.eviction import aside, removing
 from mediaman.domain.eviction.disks import disk_of_path, library_disks
 from mediaman.domain.eviction.playing import playing_now, plex_sessions
@@ -326,8 +326,8 @@ def _begin(
     with write_transaction(conn):
         _recheck(conn, media_id, even_if_kept)
         for kind, title_id in _engine_ids(conn, snapshot):
-            if moves.being_moved(conn, kind, title_id, snapshot.season_number):
-                raise DeleteRefused(moves.BEING_MOVED, error="being_moved")
+            if claims.being_moved(conn, kind, title_id, snapshot.season_number):
+                raise DeleteRefused(claims.BEING_MOVED, error="being_moved")
         return _record_delete_intent(conn, media_id, target, files), files
 
 
@@ -377,11 +377,17 @@ def _drop_copies(
 ) -> None:
     """Delete the parted *copies* of a deleted title where their disk is there, and forget them
     where it is not: the title would else come back by itself once the disk does."""
+    # Imported here: with the engine off none of its code is loaded, and there are no copies.
+    from mediaman.domain.engine.library import store
+
     for copy in copies:
         if copy.there:
             try:
                 failed = delete_tracked_files(
-                    [{"path": copy.path}], allowed_roots=roots, protected_paths=protected
+                    [{"path": copy.path}],
+                    allowed_roots=roots,
+                    protected_paths=protected,
+                    note=partial(note_removal, conn),
                 ).failed
             except (DeletionRefused, OSError) as exc:
                 failed = [(copy.path, str(exc))]
