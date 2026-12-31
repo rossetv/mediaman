@@ -8,7 +8,8 @@ from types import SimpleNamespace
 import pytest
 
 from mediaman.cli import move_title
-from tests.unit.domain.disks.test_moves import FILM, Rig
+from mediaman.domain.engine.library import store
+from tests.unit.domain.disks.test_moves import FILM, SHOW, Rig
 
 
 @pytest.fixture
@@ -71,3 +72,41 @@ def test_a_disk_that_has_all_of_it_already_is_said(rig, monkeypatch, capsys):
         _call(monkeypatch, "1", "--to", "media")
 
     assert "anywhere but on media" in capsys.readouterr().err
+
+
+def _queued_off_media(rig, title, capsys):
+    to = SimpleNamespace(id=rig.disks["archive"], name="archive")
+    queued = move_title._queue(rig.conn, title, to)
+    return [from_name for _, from_name in queued], capsys.readouterr().out
+
+
+def test_a_disk_with_nothing_of_a_queued_film_is_not_named(rig, capsys):
+    rig.disk("flash", 100)
+    movie = rig.film()
+
+    moved, said = _queued_off_media(rig, ("movie", movie, None), capsys)
+
+    assert moved == ["media"]
+    assert "Not moving from" not in said
+
+
+def test_the_second_disk_of_a_show_on_two_is_said_not_to_move(rig, capsys):
+    rig.disk("flash", 100)
+    series = rig.show()
+    file = rig.path("flash", "tv", SHOW, "Season 1", f"{SHOW} S01E03.mkv")
+    file.parent.mkdir(parents=True)
+    file.write_bytes(b"episode 3")
+    store.add_episode_file(
+        rig.conn,
+        store.add_episode(rig.conn, series, 1, 3),
+        f"Season 1/{file.name}",
+        "x",
+        size_bytes=9,
+        root_folder_id=rig.roots["flash", "tv"],
+        folder=SHOW,
+    )
+
+    moved, said = _queued_off_media(rig, ("tv", series, None), capsys)
+
+    assert moved == ["media"]
+    assert "Not moving from flash: a move of it is queued already." in said
