@@ -70,6 +70,7 @@ from mediaman.shared.time import now_utc, parse_iso_utc
 if TYPE_CHECKING:
     from mediaman.domain.engine.clients.base import DownloadClient
     from mediaman.domain.engine.live.runtime import RuntimeParts
+    from mediaman.domain.eviction.across import Lines
 
 logger = logging.getLogger(__name__)
 
@@ -384,10 +385,12 @@ class LiveEngine:
             and self._folders() is not None
         )
 
-    def wishes(self) -> tuple[tuple[api.Landing, tuple[api.DiskUse, ...]], ...]:
+    def wishes(
+        self, lines: Lines | None = None
+    ) -> tuple[tuple[api.Landing, tuple[api.DiskUse, ...]], ...]:
         grabber = self._parts.grabber
         may_fetch = None if grabber is None else grabber.may_fetch
-        return wishes.claims(self._conn(), self._clock(), may_fetch)
+        return wishes.claims(self._conn(), self._clock(), may_fetch, lines)
 
     def health(self) -> api.Health:
         from mediaman.domain.engine import health_check

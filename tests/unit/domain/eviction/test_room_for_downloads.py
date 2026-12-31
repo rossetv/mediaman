@@ -109,8 +109,8 @@ class _Engine(FakeEngine):
         ).fetchone()
         return self.world.taken_out.get(ref, "not yet" if stopped else "gone")
 
-    def wishes(self):
-        return wishes.claims(self.world.conn, self.world.now, self.world.may_fetch)
+    def wishes(self, lines=None):
+        return wishes.claims(self.world.conn, self.world.now, self.world.may_fetch, lines)
 
 
 class _Client:
@@ -3351,14 +3351,14 @@ def test_copies_are_not_looked_for_at_every_pass_while_another_disk_is_away(
 @pytest.mark.parametrize(("wish", "told"), [(False, True), (True, False)])
 def test_a_download_under_way_that_no_title_may_go_for_is_told_as_waiting(monkeypatch, wish, told):
     monkeypatch.setattr(run, "_spans_disks", lambda *_a: True)
-    monkeypatch.setattr(run, "_goes_for", lambda *_a: False)
+    monkeypatch.setattr(run, "_going_for", lambda *_a: [])
     landing = SimpleNamespace(id="one", wish=wish, passing=False)
     look = SimpleNamespace(
         as_it_is=None,
         incoming=SimpleNamespace(landings=[landing]),
         short=lambda _keep, landings: 5 if list(landings) else 0,
     )
-    a_pass = SimpleNamespace(conn=None, keep_free=1)
+    a_pass = SimpleNamespace(conn=None, keep_free=1, lines=SimpleNamespace(ways={}))
 
     plan, _ = run._plan(a_pass, SimpleNamespace(disk_key="media"), look, None, None)
 

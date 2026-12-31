@@ -1,28 +1,272 @@
-"""Which of several disks gives up titles for a title that none of them has room for."""
+"""What goes, and from which of several disks, for a title that none of them has room for.
+
+The disk whose last title to go has been untouched longest gives, by the place each has in its
+line. A show goes from its end, as on one disk: a season that a later one on another disk makes
+stay goes only where nothing else is enough, and those later ones go with it.
+"""
 
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Sequence
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
-from typing import TYPE_CHECKING
+from functools import cached_property
+from typing import TYPE_CHECKING, NamedTuple
 
+from mediaman.domain.disks import claims
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import EngineUnavailable
+from mediaman.domain.engine.api import EngineUnavailable, QueueItem
 from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
-from mediaman.domain.eviction.config import read_eviction_config
-from mediaman.domain.eviction.disks import library_disks
-from mediaman.domain.eviction.line import left_today, reclaimable_by_disk
-from mediaman.domain.eviction.playing import playing_now
+from mediaman.domain.engine.gate import engine_mode
+from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
+from mediaman.domain.eviction.disks import LibraryDisk, library_disks
+from mediaman.domain.eviction.kept import a_keep_could_reach
+from mediaman.domain.eviction.line import Candidate, leaving, left_today, line_for
+from mediaman.domain.eviction.playing import PlayingNow, playing_now
 from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.time import now_utc
 
 if TYPE_CHECKING:
     from mediaman.domain.engine.library import places
-    from mediaman.domain.engine.search.space import Rooms
+    from mediaman.domain.engine.search.space import Rooms, Ways
 
 
 _GB = 1024**3
+
+
+class Lines:
+    """The disks' lines as one look finds them: each is worked out once, however many downloads
+    wait, and loses what goes meanwhile.
+
+    Read now but for what is given. Without *playing* and the download engine's *queue* read with
+    it, Plex is not asked what plays; *may* is ``line_for``'s.
+
+    ``waiting`` is what waits for room, whose own files are not to go for it, and ``ways`` how
+    downloads get to each library folder.
+    """
+
+    def __init__(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        cfg: EvictionConfig | None = None,
+        now: datetime | None = None,
+        disks: Sequence[LibraryDisk] | None = None,
+        playing: PlayingNow | None = None,
+        queue: Sequence[QueueItem] | None = None,
+        may: Mapping[str, bool] | None = None,
+        ways: Ways | None = None,
+    ) -> None:
+        self.conn = conn
+        self.cfg = cfg or read_eviction_config(conn)
+        self.now = now or now_utc()
+        self.waiting: Sequence[QueueItem] = ()
+        self.ways: Ways = {} if ways is None else ways
+        self._may = may
+        self._gone: set[str] = set()
+        self._found: dict[str, list[Candidate]] = {}
+        # A ``cached_property`` given here is not read.
+        if disks is not None:
+            self.disks = disks
+        if playing is not None:
+            self.playing, self.queue = playing, queue
+
+    @cached_property
+    def disks(self) -> Sequence[LibraryDisk]:
+        return library_disks(self.conn)
+
+    @cached_property
+    def playing(self) -> PlayingNow:
+        return playing_now(self.conn, lambda: ())
+
+    @cached_property
+    def queue(self) -> Sequence[QueueItem] | None:
+        try:
+            return [*current.engine().queue(), *self.waiting]
+        except EngineUnavailable:
+            return None
+
+    @cached_property
+    def _could_reach(self) -> set[str]:
+        return a_keep_could_reach(self.conn)
+
+    def of(self, disk_key: str) -> list[Candidate]:
+        """The line of the disk, but for what went since; none of a disk that is not trusted."""
+        if disk_key not in self._found:
+            disk = next((d for d in self.disks if d.disk_key == disk_key and d.trusted), None)
+            line = disk and line_for(
+                self.conn,
+                disk,
+                playing=self.playing,
+                queue=self.queue,
+                cfg=self.cfg,
+                now=self.now,
+                may=self._may,
+                could_reach=self._could_reach,
+            )
+            self._found[disk_key] = [c for c in line or () if c.media_item_id not in self._gone]
+        return self._found[disk_key]
+
+    def went(self, media_item_id: str) -> None:
+        """Take the title out of the lines: it is gone."""
+        self._gone.add(media_item_id)
+        for line in self._found.values():
+            line[:] = [c for c in line if c.media_item_id != media_item_id]
+
+    def with_later(self, one: Candidate) -> list[Candidate] | None:
+        """*one*, after the later seasons of its show on other disks, which go before it; None
+        where one of those may not go."""
+        found = []
+        for media_item_id in one.later:
+            if media_item_id in self._gone:
+                continue
+            there = (c for d in self.disks for c in self.of(d.disk_key))
+            season = next((c for c in there if c.media_item_id == media_item_id), None)
+            if season is None or not (season.evictable or season.later):
+                return None
+            found.append(season)
+        return [*sorted(found, key=lambda season: -(season.season_number or 0)), one]
+
+    def choose(
+        self,
+        disk_key: str,
+        need: int,
+        *,
+        may: Callable[[Candidate], bool],
+        is_open: Callable[[Candidate], bool] = lambda one: True,
+        size: Callable[[Candidate], int] = lambda one: one.size_bytes,
+    ) -> list[Candidate]:
+        """The titles next in the disk's line that free *need* bytes there, in the order they go,
+        none where they cannot. *may* is asked of each only where those that are open are enough,
+        for it can take long."""
+        line = self.of(disk_key)
+        some = [c for c in line if c.evictable]
+        every = [c for c in line if c.evictable or c.later]
+        for titles in (some, every) if len(every) > len(some) else (some,):
+            if sum(size(c) for c in titles if is_open(c)) < need:
+                continue
+            chosen: list[Candidate] = []
+            total = 0
+            # The shows a season of which stays, and with it every earlier one.
+            stays: set[str | None] = set()
+            for one in titles:
+                goes = None if one.show_rating_key in stays else self.with_later(one)
+                if goes is None or not all(is_open(c) and may(c) for c in goes if c not in chosen):
+                    stays |= {one.show_rating_key} - {None}
+                    continue
+                chosen += [c for c in goes if c not in chosen]
+                total += size(one)
+                if total >= need:
+                    return chosen
+        return []
+
+    def is_stopped(self, disk_key: str) -> bool:
+        """Whether eviction has stopped on the disk."""
+        found = self.conn.execute(
+            "SELECT 1 FROM eviction_notices WHERE disk_key = ? AND kind = 'stopped'", (disk_key,)
+        )
+        return found.fetchone() is not None
+
+    def fits_today(self, going: Mapping[str, int]) -> bool:
+        """Whether each disk may lose today the bytes *going* from it."""
+        for disk_key, size in going.items():
+            left = left_today(self.conn, disk_key, self.cfg, self.now)
+            if self.is_stopped(disk_key) or (left is not None and size > left):
+                return False
+        return True
+
+
+def going(
+    chosen: Sequence[Candidate], size: Callable[[Candidate], int] = lambda one: one.size_bytes
+) -> Counter[str]:
+    """By disk, the bytes that go with *chosen*."""
+    found: Counter[str] = Counter()
+    for one in chosen:
+        found[one.disk_key] += size(one)
+    return found
+
+
+def is_claimed(conn: sqlite3.Connection, media_item_id: str) -> bool:
+    """Whether the title is being worked on, or has two copies until one is left."""
+    item = conn.execute(
+        "SELECT media_type, season_number, tmdb_id FROM media_items WHERE id = ?",
+        (media_item_id,),
+    ).fetchone()
+    if item is None:
+        return False
+    kind = "movie" if item[0] == "movie" else "tv"
+    table = "engine_movies" if kind == "movie" else "engine_series"
+    season = None if kind == "movie" else item[1]
+    ids = conn.execute(f"SELECT id FROM {table} WHERE tmdb_id = ?", (item[2],))  # nosec B608
+    return any(
+        claims.held(conn, kind, title_id, season) or claims.two_copies(conn, kind, title_id, season)
+        for (title_id,) in ids.fetchall()
+    )
+
+
+class Picked(NamedTuple):
+    """The disk room is to be made on."""
+
+    disk: places.Disk
+    #: Whether what may go from it today is enough; else the download waits for it there.
+    covers: bool
+
+
+def pick(
+    conn: sqlite3.Connection,
+    disks: Sequence[places.Disk],
+    size: int,
+    *,
+    kind: str | None = None,
+    rooms: Rooms | None = None,
+    lines: Lines | None = None,
+) -> Picked | None:
+    """The one of *disks* to make room for *size* bytes on: the one whose titles that have to go
+    have been untouched longest, else one that only today's limit holds, else the one that lacks
+    least. None where room made on them would not get it fetched, or none is made at all. The
+    download is of a title of *kind*, into the first folder of each disk; *rooms* holds what is
+    already promised of them.
+
+    An estimate, which the evictor asks again before anything goes.
+    """
+    # Imported here: what this reads through leads back to the search queue.
+    from mediaman.domain.engine.search.space import Rooms
+
+    lines = lines or Lines(conn)
+    cfg = lines.cfg
+    if cfg.mode != "on" or engine_mode() != "on" or library_still_in_arr():
+        return None
+    by_id = {disk.id: disk for disk in disks}
+    mine = [d for d in lines.disks if d.disk_id in by_id and d.trusted and not d.pooled]
+    rooms = rooms or Rooms(conn)
+    keep = max(cfg.keep_free_gb * _GB - MIN_FREE_AFTER_BYTES, 0)
+    on_the_way = leaving(conn, mine, lines.now) if mine else {}
+    found: list[tuple[int, float, int, Picked]] = []
+    for one in mine:
+        disk = by_id[one.disk_id or 0]
+        root = disk.roots[0]
+        lacks = rooms.lacks(root.path, kind or root.kind, size, keep)
+        if lacks is None:
+            continue
+        short = lacks - on_the_way.get(one.disk_key, 0)
+        if short <= 0:
+            return Picked(disk, True)
+        chosen = lines.choose(
+            one.disk_key, short, may=lambda c: not is_claimed(conn, c.media_item_id)
+        )
+        line = lines.of(one.disk_key)
+        if lines.is_stopped(one.disk_key):
+            rank, among = 5, 0.0
+        elif not chosen:
+            rank, among = 4, float(short - sum(c.size_bytes for c in line if c.evictable))
+        else:
+            last = max(c.place for c in chosen if c.disk_key == one.disk_key and c.place)
+            # A first season goes only where nothing else is enough.
+            rank, among = int(any(not c.evictable for c in chosen)), last.timestamp()
+            rank += 0 if lines.fits_today(going(chosen)) else 2
+        found.append((rank, among, disk.id, Picked(disk, rank < 2)))
+    return min(found)[3] if found else None
 
 
 def gives_up(
@@ -33,52 +277,6 @@ def gives_up(
     kind: str | None = None,
     rooms: Rooms | None = None,
 ) -> places.Disk | None:
-    """The one of *disks* to make room for *size* bytes on: the one whose titles that have to go
-    have been untouched longest. None where no disk's line, within its daily limit, covers it.
-    The download is of a title of *kind*, into the first folder of each disk; *rooms* holds what
-    is already promised of them.
-
-    An estimate, which the evictor asks again before anything goes: Plex is not asked what
-    plays on it.
-    """
-    # Imported here: what this reads through leads back to the search queue.
-    from mediaman.domain.engine.search.space import Rooms
-
-    cfg = read_eviction_config(conn)
-    if cfg.mode != "on" or library_still_in_arr():
-        return None
-    by_id = {disk.id: disk for disk in disks}
-    mine = [d for d in library_disks(conn) if d.disk_id in by_id and d.trusted and not d.pooled]
-    if not mine:
-        return None
-    try:
-        queue = current.engine().queue()
-    except EngineUnavailable:
-        queue = None
-    now = now_utc()
-    rooms = rooms or Rooms(conn)
-    keep = max(cfg.keep_free_gb * _GB - MIN_FREE_AFTER_BYTES, 0)
-    found: list[tuple[datetime, int, places.Disk]] = []
-    for figures in reclaimable_by_disk(
-        conn, mine, playing=playing_now(conn, lambda: ()), queue=queue, cfg=cfg, now=now
-    ):
-        disk = by_id[figures.disk.disk_id or 0]
-        root = disk.roots[0]
-        lacks = rooms.lacks(root.path, kind or root.kind, size, keep)
-        if figures.held_by or lacks is None:
-            continue
-        short = lacks - figures.leaving_bytes
-        if short <= 0:
-            return disk
-        total = 0
-        touched: list[datetime] = []
-        for title in figures.line:
-            if total >= short:
-                break
-            if title.evictable and title.untouched_at is not None:
-                total += title.size_bytes
-                touched.append(title.untouched_at)
-        left = left_today(conn, figures.disk.disk_key, cfg, now)
-        if total >= short and (left is None or total <= left):
-            found.append((max(touched), disk.id, disk))
-    return min(found)[2] if found else None
+    """The disk ``pick`` finds, where titles would go from it today; else None."""
+    picked = pick(conn, disks, size, kind=kind, rooms=rooms)
+    return picked.disk if picked is not None and picked.covers else None

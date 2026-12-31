@@ -19,7 +19,7 @@ import uuid
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from mediaman.domain.engine import failures, placing, state
 from mediaman.domain.engine.api import (
@@ -34,6 +34,8 @@ from mediaman.domain.engine.api import (
     Kind,
     Landing,
     LastChoice,
+    QueueItem,
+    QueueStatus,
     Release,
     TitleKey,
 )
@@ -51,6 +53,9 @@ from mediaman.domain.engine.live import unwritten
 from mediaman.domain.engine.search.context import aired_ids
 from mediaman.domain.engine.search.space import Rooms, free_bytes_for, has_room, needed
 from mediaman.shared.audit import log_audit
+
+if TYPE_CHECKING:
+    from mediaman.domain.eviction.across import Lines
 
 #: How long what such a search found is kept, and room is made for it: past the start of the next
 #: day, when the daily eviction limit begins again.
@@ -878,7 +883,10 @@ def _own_files(conn: sqlite3.Connection, episodes: Collection[int]) -> frozenset
 
 
 def claims(
-    conn: sqlite3.Connection, now: datetime, may_fetch: MayFetch | None = None
+    conn: sqlite3.Connection,
+    now: datetime,
+    may_fetch: MayFetch | None = None,
+    lines: Lines | None = None,
 ) -> tuple[tuple[Landing, tuple[DiskUse, ...]], ...]:
     """``Engine.wishes``, of the releases the grabber *may_fetch*. One that a disk outside the
     library has no room for is left out, as room made in the library would not get it fetched, and
@@ -889,14 +897,28 @@ def claims(
         for w in waiting(conn, now, may_fetch)
         if not (w.unsure or w.spared or (w.chosen and w.chosen.by_hand and w.chosen.late))
     ]
-    rooms = Rooms(conn) if found else None
+    if not found:
+        return ()
+    # Imported here: eviction reads through the engine, which leads back here.
+    from mediaman.domain.eviction.across import Lines
+
+    lines = lines or Lines(conn)
+    rooms = Rooms(conn, ways=lines.ways)
+    lines.waiting = [QueueItem(w.ref, w.key, w.title, QueueStatus.QUEUED) for w in found]
     out = []
     for found_wish in found:
-        assert rooms is not None
-        placed = _placed(conn, found_wish, rooms)
-        if placed is None:
+        chosen = placing.place(
+            conn,
+            found_wish.unit,
+            found_wish.slots,
+            found_wish.size,
+            asked=_is_asked(found_wish),
+            rooms=rooms,
+            lines=lines,
+        )
+        if chosen is None:
             continue
-        wish = placed
+        wish = _going_to(found_wish, chosen.root.path)
         # The disk of the library first.
         there = rooms.ways(wish.root, wish.library) or ()
         ways = tuple(sorted(there, key=lambda way: way.passing))
@@ -913,28 +935,26 @@ def claims(
             for way in ways
             if not way.apart
         )
-        shared = placing.shared_roots(conn, wish.unit) is not None
+        shared = placing.is_shared(conn, wish.unit)
         # Among several disks it is fetched only once there is room for it beside the old file.
         if uses and not uses[0].passing and not shared:
             uses = beside_old_files(conn, wish.unit, wish.slots, wish.root, uses)
         out.append((Landing(wish.ref, wish.key, wish.title, wish.folder, wish.size), uses))
-        if shared:
+        # One that no room comes for today takes none from those after it.
+        if shared and chosen.covers:
             rooms.reserve(wish.root, wish.size)
     return tuple(out)
 
 
-def _choose(conn: sqlite3.Connection, wish: Wish, rooms: Rooms) -> placing.Chosen | None:
-    asked = wish.chosen is not None or wish.reason == "press" or wish.requested_by is not None
-    return placing.choose(conn, wish.unit, wish.slots, wish.size, asked=asked, rooms=rooms)
+def _is_asked(wish: Wish) -> bool:
+    """Whether somebody asked for this very search."""
+    return wish.chosen is not None or wish.reason == "press" or wish.requested_by is not None
 
 
-def _placed(conn: sqlite3.Connection, wish: Wish, rooms: Rooms) -> Wish | None:
-    """The wish as going where it would be grabbed to; None where it goes nowhere."""
-    chosen = _choose(conn, wish, rooms)
-    if chosen is None:
-        return None
-    folder = posixpath.join(chosen.root.path, posixpath.relpath(wish.folder, wish.root))
-    return replace(wish, root=chosen.root.path, folder=folder)
+def _going_to(wish: Wish, root: str) -> Wish:
+    """The wish as going to the library folder *root*."""
+    folder = posixpath.join(root, posixpath.relpath(wish.folder, wish.root))
+    return replace(wish, root=root, folder=folder)
 
 
 def beside_old_files(
@@ -1052,8 +1072,7 @@ def search_again(
         if wish.unsure or wish.spared:
             there = wish.size <= (allowance.spare_room(conn, wish.unit) or 0)
         else:
-            chosen = _choose(conn, wish, rooms)
-            there = chosen is not None and not chosen.evicts
+            there = placing.has_room(conn, wish.unit, wish.slots, wish.size, rooms)
         if there:
             ready[key] = wish
     for wish in ready.values():

@@ -71,6 +71,7 @@ class Disks(World):
         self.free = dict.fromkeys(SPEEDS, 500 * GB)
         self.away: set[str] = set()
         self.gives_up: str | None = "archive"
+        self.covers = True
         self.asked_to_give: list[int] = []
         look = presence.look
 
@@ -86,7 +87,8 @@ class Disks(World):
             unwritten, "same_source", lambda one, two: one.split("/")[2] == two.split("/")[2]
         )
         across = types.ModuleType("across")
-        across.gives_up = self._gives_up  # type: ignore[attr-defined]
+        across.pick = self._pick  # type: ignore[attr-defined]
+        across.Lines = lambda _conn: types.SimpleNamespace(ways={})  # type: ignore[attr-defined]
         monkeypatch.setitem(sys.modules, "mediaman.domain.eviction.across", across)
         monkeypatch.setattr(eviction, "across", across, raising=False)
         space._free_reads.reset()
@@ -94,9 +96,10 @@ class Disks(World):
     def free_on(self, folder: str) -> int:
         return self.free[folder.split("/")[2]]
 
-    def _gives_up(self, conn, disks, size, **_promised):  # type: ignore[no-untyped-def]
+    def _pick(self, conn, disks, size, **_promised):  # type: ignore[no-untyped-def]
         self.asked_to_give.append(size)
-        return next((d for d in disks if d.name.lower() == self.gives_up), None)
+        found = next((d for d in disks if d.name.lower() == self.gives_up), None)
+        return found and types.SimpleNamespace(disk=found, covers=self.covers)
 
     def choose(self, unit: Unit, gb: int = 10, *, asked: bool = True):  # type: ignore[no-untyped-def]
         slots = placing.slots_of(self.conn, unit)
@@ -461,17 +464,42 @@ def test_an_upgrade_that_fits_no_disk_to_spare_is_held_back(disks, monkeypatch):
     assert allowance.short_of_room(disks.conn, disks.film(), 10 * GB) == allowance.NO_SPARE_ROOM
 
 
+def test_a_film_that_no_room_comes_for_today_waits_and_takes_none_from_the_next(
+    disks, conn, monkeypatch
+):
+    disks.free = dict.fromkeys(SPEEDS, 55 * GB)
+    disks.covers = False
+    store.set_title_path(conn, "movie", disks.movie, disks.root["flash", "movie"], "Film")
+    waits = [
+        wishes.Wish(
+            disks.film(), 10 * GB, "press", None, name, None, "Example Film",  # type: ignore[arg-type]
+            "/media/flash/movie", "movie", "/media/flash/movie/Film",
+        )
+        for name in ("wish-1", "wish-2")
+    ]  # fmt: skip
+    monkeypatch.setattr(wishes, "waiting", lambda *_args: waits)
+    kept: list[str] = []
+    monkeypatch.setattr(space.Rooms, "reserve", lambda _self, root, _size: kept.append(root))
+
+    folders = [landing.folder for landing, _ in wishes.claims(conn, disks.now)]
+
+    assert folders == ["/media/archive/movie/Film"] * 2 and kept == []
+    assert disks.choose(disks.film()) is None
+
+
 def test_two_films_that_wait_are_not_promised_the_same_room(disks, conn, monkeypatch):
     disks.free = dict.fromkeys(SPEEDS, 55 * GB)
     other = store.add_movie(conn, tmdb_id=13, title="Other Film", now=ISO, plex_library_id="1")
     conn.commit()
     promised: list[int | None] = []
 
-    def gives_up(conn, found, size, *, kind=None, rooms=None):  # type: ignore[no-untyped-def]
-        promised.append(rooms.left_on("/media/archive/movie"))
-        return next(d for d in found if d.name == "Archive")
+    pick = disks._pick
 
-    monkeypatch.setattr(sys.modules["mediaman.domain.eviction.across"], "gives_up", gives_up)
+    def seen(conn, found, size, *, rooms, **given):  # type: ignore[no-untyped-def]
+        promised.append(rooms.left_on("/media/archive/movie"))
+        return pick(conn, found, size, **given)
+
+    monkeypatch.setattr(sys.modules["mediaman.domain.eviction.across"], "pick", seen)
     waits = [
         wishes.Wish(
             Unit("movie", title),

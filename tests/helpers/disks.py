@@ -24,8 +24,9 @@ from types import SimpleNamespace
 from xml.etree.ElementTree import Element, SubElement, tostring
 
 from mediaman.cli import move_title
+from mediaman.domain.auth.password_hash import create_user
 from mediaman.domain.disks import absence, adding, claims, emptying, measuring, moves, rules, tick
-from mediaman.domain.downloads import gone, space
+from mediaman.domain.downloads import gone, requested, space, titles
 from mediaman.domain.engine import config_store, current, health_check, placing
 from mediaman.domain.engine.api import TitleKey
 from mediaman.domain.engine.clients import nzbget_setup
@@ -344,6 +345,7 @@ class World:
             patch(module, name, UNIT)
         patch(eviction_config, "_SLACK", UNIT // 4)
         patch(measuring, "_ROOM", 5 * UNIT)
+        patch(measuring, "_LITTLE", UNIT)
         patch(nzbget_setup, "_ROOM_FOR_TEST", UNIT)
         for module in (transfer, unwritten, watcher):
             patch(module, "ROOM_MARGIN", UNIT // 10)
@@ -705,23 +707,32 @@ class World:
         self.listed("movie")
         return movie
 
-    def show(self, name: str, disk: str, episodes: int = 2, size: int = 10) -> int:
-        """A show's first season in the library, on *disk*; its series id."""
-        self._tmdb += 1
+    def show(
+        self, name: str, disk: str, episodes: int = 2, size: int = 10, *, season: int = 1
+    ) -> int:
+        """A season of a show in the library, on *disk*, its first if not told; its series id."""
         root = self.root(disk, "tv")
-        series = self._series(name, root.id)
+        known = self.conn.execute(
+            "SELECT id FROM engine_series WHERE title = ?", (name,)
+        ).fetchone()
+        if known is None:
+            self._tmdb += 1
+        series = known["id"] if known else self._series(name, root.id)
+        if season != 1:
+            store.add_season(self.conn, series, season)
         files = []
         for number in range(1, episodes + 1):
-            file = Path(root.path) / name / "Season 1" / f"{name} S01E{number:02}.mkv"
+            folder = Path(root.path) / name / f"Season {season}"
+            file = folder / f"{name} S{season:02}E{number:02}.mkv"
             file.parent.mkdir(parents=True, exist_ok=True)
             with open(file, "wb") as handle:
-                handle.write(f"{name} {number}".encode())
+                handle.write(f"{name} {season} {number}".encode())
                 handle.truncate(size * UNIT // episodes)
-            episode = self._episode(series, number)
+            episode = self._episode(series, number, season)
             store.add_episode_file(
                 self.conn,
                 episode,
-                f"Season 1/{file.name}",
+                f"Season {season}/{file.name}",
                 self.now.isoformat(),
                 size_bytes=size * UNIT // episodes,
                 quality_name="WEBDL-1080p",
@@ -729,9 +740,22 @@ class World:
                 folder=name,
             )
             files.append(file)
-        self.release(name, size, season=1, episodes=episodes)
+        self.release(name, size, season=season, episodes=episodes)
         self.listed("show")
         return series
+
+    def untouched_for(self, days: float, name: str, season: int | None = None) -> None:
+        """The film, or the show's *season*, came *days* ago and nobody has watched it since."""
+        at = (self.now - timedelta(days=days)).isoformat()
+        folder = f"%/{name}/%" if season is None else f"%/{name}/Season {season}/%"
+        for table, kind in (("engine_movie_files", "movie"), ("engine_episode_files", "episode")):
+            self.conn.execute(
+                f"UPDATE {table} SET added_at = ? WHERE id IN"
+                " (SELECT file_id FROM engine_file_places WHERE kind = ? AND path LIKE ?)",
+                (at, kind, folder),
+            )
+        self.conn.commit()
+        self.sync()
 
     def _movie(self, name: str, root: int | None) -> int:
         self.plex.guids[name] = self._tmdb
@@ -766,10 +790,9 @@ class World:
         store.add_season(self.conn, series, 1)
         return series
 
-    def _episode(self, series: int, number: int) -> int:
-        return store.add_episode(
-            self.conn, series, 1, number, air_date_utc=(START - timedelta(days=400)).isoformat()
-        )
+    def _episode(self, series: int, number: int, season: int) -> int:
+        aired = (START - timedelta(days=400)).isoformat()
+        return store.add_episode(self.conn, series, season, number, air_date_utc=aired)
 
     def _profile(self, library: str) -> int:
         return config_store.get_library_settings(self.conn, library)["profile_id"]
@@ -787,6 +810,22 @@ class World:
         self.release(name, size)
         unit = Unit("movie", movie)
         self.press(unit)
+        return unit
+
+    def look_for_film(self, name: str, *, user: str | None = None, size: int = 10) -> Unit:
+        """mediaman looks by itself for a film it does not have; with a *user*, one they asked for
+        when no copy of it was to be had."""
+        root = config_store.get_library_settings(self.conn, "1")["root_folder_id"]
+        self._tmdb += 1
+        unit = Unit("movie", self._movie(name, root))
+        if user is not None:
+            create_user(self.conn, user, "pw", enforce_policy=False)
+            requested.record(self.conn, user, "movie", self._tmdb, self.now)
+            self.press(unit)
+            self.run(1)
+        self.release(name, size)
+        search_state.enqueue(self.conn, unit, "backlog", self.now.isoformat())
+        self._searches()
         return unit
 
     def take_another_copy(self, name: str, size: int = 10) -> None:
@@ -959,6 +998,18 @@ class World:
 
     def coming_back(self, name: str) -> None:
         absence.answer(self.conn, self.disk_id(name), "coming")
+
+    def limit(self, gb: int) -> None:
+        """No more than *gb* "GB" may be evicted from each disk in a day."""
+        self.conn.execute("UPDATE settings SET value = ? WHERE key = 'daily_limit_gb'", (str(gb),))
+        self.conn.commit()
+
+    def row_of(self, name: str, *, admin: bool) -> dict:
+        """What the Downloads page shows an admin, or a viewer, of the title."""
+        titles.forget_built()
+        built = titles.built(self.conn, KEY)
+        rows = titles.items(self.conn, built, "viewer", admin=admin)
+        return next(dict(r) for r in rows if name in r["title"])
 
     # --- Nothing stands still ---
 

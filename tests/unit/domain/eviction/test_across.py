@@ -12,10 +12,11 @@ from types import SimpleNamespace
 import pytest
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import TitleKey
+from mediaman.domain.engine.api import QueueItem, QueueStatus, TitleKey
 from mediaman.domain.engine.library import places, store
 from mediaman.domain.eviction import across
 from mediaman.domain.eviction import disks as disks_module
+from mediaman.domain.eviction.playing import PlayingNow
 from tests.helpers.factories import insert_media_item, insert_settings
 
 GB = 1 << 30
@@ -166,3 +167,48 @@ def test_nothing_gives_up_with_eviction_off(conn, library):
     _set(conn, "eviction_mode", "off")
 
     assert across.gives_up(conn, [media], 10 * GB) is None
+
+
+def _plays(*titles):
+    return PlayingNow(frozenset(titles), frozenset(), True)
+
+
+def test_a_disk_whose_title_is_being_watched_leaves_it_to_another(conn, library):
+    flash = library("flash", titles=[("watched", 500, 10)])
+    media = library("media", titles=[("newer", 100, 10)])
+    lines = across.Lines(conn, playing=_plays("watched"), queue=())
+
+    found = across.pick(conn, [flash, media], 10 * GB, lines=lines)
+
+    assert found is not None and (found.disk.name, found.covers) == ("media", True)
+
+
+def test_what_waits_for_room_does_not_give_up_its_own_file(conn, library):
+    flash = library("flash", titles=[("mine", 500, 10)])
+    media = library("media", titles=[("newer", 100, 10)])
+    [tmdb] = conn.execute("SELECT tmdb_id FROM media_items WHERE id = 'mine'").fetchone()
+    lines = across.Lines(conn)
+    lines.waiting = [QueueItem("wish", TitleKey("movie", tmdb), "mine", QueueStatus.QUEUED)]
+
+    found = across.pick(conn, [flash, media], 10 * GB, lines=lines)
+
+    assert found is not None and found.disk.name == "media"
+
+
+def test_what_only_the_limit_of_today_holds_waits_on_that_disk(conn, library):
+    _set(conn, "daily_limit_gb", "10")
+    flash = library("flash", titles=[("small", 500, 4)])
+    media = library("media", titles=[("newer", 100, 12)])
+
+    found = across.pick(conn, [flash, media], 10 * GB)
+
+    assert found is not None and (found.disk.name, found.covers) == ("media", False)
+
+
+def test_where_no_disk_has_enough_that_may_go_it_waits_on_the_one_that_lacks_least(conn, library):
+    flash = library("flash", titles=[("small", 500, 4)])
+    media = library("media", titles=[("smaller", 100, 2)])
+
+    found = across.pick(conn, [flash, media], 10 * GB)
+
+    assert found is not None and (found.disk.name, found.covers) == ("flash", False)

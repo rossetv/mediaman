@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Collection
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from mediaman.domain.disks import rules
 from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
@@ -19,6 +19,9 @@ from mediaman.domain.engine.library import places, presence
 from mediaman.domain.engine.search import space
 from mediaman.domain.eviction.config import read_eviction_config
 
+if TYPE_CHECKING:
+    from mediaman.domain.eviction.across import Lines
+
 _GB = 1024**3
 
 
@@ -26,6 +29,8 @@ class Chosen(NamedTuple):
     root: places.Root
     #: Titles have to go from that disk before the release fits.
     evicts: bool
+    #: What may go from it today is enough.
+    covers: bool = True
 
 
 class _Title(NamedTuple):
@@ -77,6 +82,34 @@ def choose(
 ) -> Chosen | None:
     """Where a release of *size* for *slots* goes; None where it is to wait, or the title has
     no folder to go to."""
+    found = place(conn, unit, slots, size, asked=asked, rooms=rooms)
+    return found if found is not None and found.covers else None
+
+
+def has_room(
+    conn: sqlite3.Connection, unit: Unit, slots: Collection[int], size: int, rooms: space.Rooms
+) -> bool:
+    """Whether a disk a release of *size* for *slots* may go to has room for it as it is."""
+    title = _title(conn, unit)
+    if title is not None and title.shared:
+        there = _there(conn, title, rooms)
+        return _with_room(conn, title, unit, slots, size, there=there, rooms=rooms) is not None
+    found = place(conn, unit, slots, size, asked=False, rooms=rooms)
+    return found is not None and not found.evicts
+
+
+def place(
+    conn: sqlite3.Connection,
+    unit: Unit,
+    slots: Collection[int],
+    size: int,
+    *,
+    asked: bool,
+    rooms: space.Rooms,
+    lines: Lines | None = None,
+) -> Chosen | None:
+    """``choose``, but where too little may go today for it, the disk it waits for that on. *lines*
+    are the disks', read now unless given."""
     title = _title(conn, unit)
     if title is None:
         return None
@@ -86,29 +119,49 @@ def choose(
             return None
         return Chosen(home, not space.has_room(rooms.into(home.path, title.of), size))
 
-    there = _roots(conn, title)[1]
-    keep = 0 if rooms.upgrade else _margin(conn)
-    room = {r.id: rooms.into(r.path, title.of, keep) for r in there}
+    there = _there(conn, title, rooms)
+    root = _with_room(conn, title, unit, slots, size, there=there, rooms=rooms)
+    if root is not None:
+        return Chosen(root, False)
+    if rooms.upgrade:
+        return None  # no title goes for what has to fit the room to spare
+    return _after_removals(
+        conn, title, unit, slots, size, asked=asked, there=there, rooms=rooms, lines=lines
+    )
 
-    def fits(root: places.Root) -> bool:
-        # What a better copy was let through by: the room to spare itself, no margin besides.
-        return size <= room[root.id] if rooms.upgrade else space.has_room(room[root.id], size)
 
+def _with_room(
+    conn: sqlite3.Connection,
+    title: _Title,
+    unit: Unit,
+    slots: Collection[int],
+    size: int,
+    *,
+    there: list[places.Root],
+    rooms: space.Rooms,
+) -> places.Root | None:
+    """The folder of the disk that has room for it as it is, of those *there*."""
     present = _present_disk(conn, unit, slots)
-    for root in there:
-        if root.disk_id == present and present is not None and fits(root):
-            return Chosen(root, False)
     disks = {r.disk_id: places.disk(conn, r.disk_id) for r in there if r.disk_id is not None}
     spots = [
         _Spot(d.speed if r.disk_id and (d := disks.get(r.disk_id)) else None, r) for r in there
     ]
-    for group in rules.by_speed(spots):
-        for spot in sorted(group, key=lambda s: room[s.root.id], reverse=True):
-            if fits(spot.root):
-                return Chosen(spot.root, False)
-    if rooms.upgrade:
-        return None  # no title goes for what has to fit the room to spare
-    return _after_removals(conn, title, unit, slots, size, asked=asked, there=there, rooms=rooms)
+    for keep in (0,) if rooms.upgrade else _margins(conn):
+        room = {r.id: rooms.into(r.path, title.of, keep) for r in there}
+        # What a better copy was let through by: the room to spare itself, no margin besides.
+        fits = {
+            r.id
+            for r in there
+            if (size <= room[r.id] if rooms.upgrade else space.has_room(room[r.id], size))
+        }
+        for root in there:
+            if root.disk_id == present and present is not None and root.id in fits:
+                return root
+        for group in rules.by_speed(spots):
+            for spot in sorted(group, key=lambda s: room[s.root.id], reverse=True):
+                if spot.root.id in fits:
+                    return spot.root
+    return None
 
 
 def _after_removals(
@@ -121,8 +174,9 @@ def _after_removals(
     asked: bool,
     there: list[places.Root],
     rooms: space.Rooms,
+    lines: Lines | None,
 ) -> Chosen | None:
-    """The disk titles are to go from for it; None where none may."""
+    """The disk titles are to go from for it, or it is to wait on; None where none may go."""
     if read_eviction_config(conn).mode != "on":
         return None
     if not asked and (_is_upgrade(conn, unit, slots) or set(title.shared) & _away(conn)):
@@ -136,24 +190,35 @@ def _after_removals(
         for i in dict.fromkeys(r.disk_id for r in there)
         if i and (d := places.disk(conn, i)) is not None
     ]
-    out = across.gives_up(conn, disks, size, kind=title.of, rooms=rooms)
+    out = across.pick(conn, disks, size, kind=title.of, rooms=rooms, lines=lines)
     if out is None:
         return None
-    return next((Chosen(r, True) for r in there if r.disk_id == out.id), None)
+    return next((Chosen(r, True, out.covers) for r in there if r.disk_id == out.disk.id), None)
 
 
 def largest(
-    conn: sqlite3.Connection, unit: Unit, slots: Collection[int], *, asked: bool
+    conn: sqlite3.Connection,
+    unit: Unit,
+    slots: Collection[int],
+    *,
+    asked: bool,
+    rooms: space.Rooms | None = None,
 ) -> int | None:
     """The size of the largest release that fits some disk it may go to with nothing removed;
     None when the title has no library folder. The same whoever *asked*: what a person asks for
     differs only in what may be removed."""
     title = _title(conn, unit)
-    rooms = space.Rooms(conn)
+    rooms = rooms or space.Rooms(conn)
     if title is None or not title.shared:
         return rooms.for_title(unit)
-    keep = _margin(conn)
-    return max((rooms.into(r.path, title.of, keep) for r in _roots(conn, title)[1]), default=0)
+    keep = _margins(conn)[-1]
+    return max((rooms.into(r.path, title.of, keep) for r in _there(conn, title, rooms)), default=0)
+
+
+def is_shared(conn: sqlite3.Connection, unit: Unit) -> bool:
+    """Whether the title is of a library on several disks."""
+    title = _title(conn, unit)
+    return title is not None and bool(title.shared)
 
 
 def shared_roots(conn: sqlite3.Connection, unit: Unit) -> list[places.Root] | None:
@@ -208,6 +273,12 @@ def _roots(conn: sqlite3.Connection, title: _Title) -> tuple[list[places.Root], 
     return ready, [r for r in ready if r.path not in away]
 
 
+def _there(conn: sqlite3.Connection, title: _Title, rooms: space.Rooms) -> list[places.Root]:
+    """The folders on disks that take titles and are there, as *rooms* has read."""
+    ready = places.roots_for(conn, title.library, title.kind)
+    return [r for r in ready if rooms.is_there(r.path)]
+
+
 def _title(conn: sqlite3.Connection, unit: Unit) -> _Title | None:
     table = "engine_movies" if unit.kind == "movie" else "engine_series"
     anime = "0" if unit.kind == "movie" else "t.series_type = 'anime'"
@@ -258,12 +329,11 @@ def _library_of(conn: sqlite3.Connection, root_id: int | None) -> str | None:
     return None if row is None else row[0]
 
 
-def _margin(conn: sqlite3.Connection) -> int:
+def _margins(conn: sqlite3.Connection) -> tuple[int, ...]:
     """What a disk keeps free beyond the margin every release leaves."""
     cfg = read_eviction_config(conn)
-    if cfg.mode != "on":
-        return 0
-    return max(cfg.keep_free_gb * _GB - MIN_FREE_AFTER_BYTES, 0)
+    keep = max(cfg.keep_free_gb * _GB - MIN_FREE_AFTER_BYTES, 0)
+    return (keep,) if cfg.mode == "on" else (0,)
 
 
 def _present_disk(conn: sqlite3.Connection, unit: Unit, slots: Collection[int]) -> int | None:

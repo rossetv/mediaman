@@ -18,7 +18,7 @@ from mediaman.domain.engine.api import EngineError, TitleKey
 from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.live import unwritten
 from mediaman.domain.engine.search import space
-from mediaman.domain.eviction import playing, preview, removed, run
+from mediaman.domain.eviction import across, playing, preview, removed, run
 from mediaman.domain.eviction.config import EvictionConfig
 from mediaman.domain.eviction.copies import CopyResult
 from mediaman.domain.eviction.disks import NO_ANSWER, LibraryDisk, known_disks
@@ -515,7 +515,7 @@ def test_what_is_there_of_a_title_makes_no_room_for_the_rest_of_it(conn, disk, m
     seasons = [_season(conn, disk, "dock", n) for n in (1, 2)]
     film = _movie(conn, disk, "film", days_untouched=100)
     rest = engine_api.Landing("wish", TitleKey("tv", 9004), "dock", f"{disk.root}/dock", 8 * GB)
-    monkeypatch.setattr(disk.engine, "wishes", lambda: ((rest, ()),))
+    monkeypatch.setattr(disk.engine, "wishes", lambda _lines: ((rest, ()),))
     _incoming(monkeypatch, str(disk.root), Landing("dock", 8 * GB, "wish", wish=True))
 
     _pass(conn)
@@ -1637,7 +1637,7 @@ def _no_reads(monkeypatch) -> list[str]:
         read.append("line")
         return []
 
-    monkeypatch.setattr(run, "line_for", line)
+    monkeypatch.setattr(across, "line_for", line)
     return read
 
 
@@ -1861,7 +1861,7 @@ def _on_its_way(disk: FakeDisk, monkeypatch, *, wish: bool) -> None:
     uses = (engine_api.DiskUse(folder, 15 * GB, at_once=15 * GB),)
     monkeypatch.setattr(run, "foresee_engine", foresee_engine)
     if wish:
-        monkeypatch.setattr(disk.engine, "wishes", lambda: ((landing, uses),))
+        monkeypatch.setattr(disk.engine, "wishes", lambda _lines: ((landing, uses),))
     else:
         by_root = {str(disk.root): (landing,)}
         monkeypatch.setattr(disk.engine, "landing_by_disk", lambda: by_root)

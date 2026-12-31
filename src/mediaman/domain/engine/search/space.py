@@ -43,6 +43,10 @@ def room_in(conn: sqlite3.Connection, root: str) -> int | None:
     return Rooms(conn).free_in(root)
 
 
+#: By library folder and kind, what a download writes on its way there.
+type Ways = dict[tuple[str, str], tuple[Way, ...] | None]
+
+
 class Rooms:
     """The room on every disk, read once however many titles are asked about.
 
@@ -50,6 +54,8 @@ class Rooms:
     is given by *kept*, None where nothing may be written, and what waits in the client's queue
     or for its room to be made counts as taken, wherever the client may put it. For what is
     wanted, such an upgrade counts only once it has begun: until then it makes way.
+
+    *ways* keeps how downloads get to each folder, for the next ``Rooms`` of the same look.
     """
 
     def __init__(
@@ -58,6 +64,7 @@ class Rooms:
         *,
         kept: Callable[[str], int | None] = lambda folder: 0,
         upgrade: bool = False,
+        ways: Ways | None = None,
     ) -> None:
         self._conn, self._kept, self._upgrade = conn, kept, upgrade
         #: Whether what must stay free is already held back by *kept*.
@@ -74,6 +81,7 @@ class Rooms:
         except EngineUnavailable:
             self._engine = None
         self._temp = self._engine.temp_room() if self._engine else None
+        self._ways: Ways = {} if ways is None else ways
         self._count_downloads()
         self._count_moves()
 
@@ -115,6 +123,10 @@ class Rooms:
             if row["id"] not in counted and row["path"] in self._disks:
                 counted.add(row["id"])
                 self._count(row["path"], max(row["left"], 0))
+
+    def is_there(self, root: str) -> bool:
+        """Whether the library folder *root* is there and answers."""
+        return root in self._disks
 
     def reserve(self, root: str, size: int) -> None:
         """Count *size* as taken on the disk of the folder *root*."""
@@ -190,7 +202,9 @@ class Rooms:
         are not known, and it is an upgrade."""
         if root not in self._disks:
             return None
-        ways = self._engine.way_in(root, kind) if self._engine else None
+        if (root, kind) not in self._ways:
+            self._ways[root, kind] = self._engine.way_in(root, kind) if self._engine else None
+        ways = self._ways[root, kind]
         if self._upgrade:
             return ways
         # What the client tells nothing of does not hold back what is wanted.

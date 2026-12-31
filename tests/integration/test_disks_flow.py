@@ -11,6 +11,8 @@ import pytest
 
 from mediaman.domain.disks import absence, adding, emptying
 from mediaman.domain.engine.library import store
+from mediaman.domain.eviction import across, line
+from mediaman.domain.eviction import run as eviction
 from tests.helpers.disks import KEEP_FREE, UNIT, World
 
 HOUR = 3600
@@ -166,6 +168,184 @@ def test_another_copy_of_a_film_comes_where_there_is_no_room_for_it_beside_the_o
     assert world.plays("Long Winter")
     world.days(3)
     world.assert_settled()
+
+
+def both_full(world: World) -> None:
+    """Moving held off, and no room on either of the disks filled up to here."""
+    for name in world.disks:
+        world.fill(name)
+
+
+def test_a_show_somebody_is_partway_through_outlasts_an_older_film_on_another_disk(world):
+    held_off(world)
+    two_shared(world)
+    world.show("Orbit Seven", "passport", season=1, size=12)
+    world.show("Orbit Seven", "passport", season=2, size=12)
+    world.film("Glass Hill", "archive", 12)
+    world.untouched_for(1.5, "Orbit Seven", season=1)
+    world.untouched_for(800, "Orbit Seven", season=2)
+    world.untouched_for(300, "Glass Hill")
+    both_full(world)
+
+    world.ask_for_film("Night Ferry")
+    world.run(3)
+    world.arrive()
+
+    assert world.plays("Night Ferry") and world.files("Glass Hill") == []
+    assert len(world.files("Orbit Seven")) == 4
+    world.days(3)
+    world.assert_settled()
+
+
+def a_show_on_two_disks(world: World) -> None:
+    """The first season, the most of it, on "passport" and the second on "archive"."""
+    held_off(world)
+    two_shared(world)
+    world.show("Orbit Seven", "passport", season=1, size=30)
+    world.show("Orbit Seven", "archive", season=2, size=4)
+    world.untouched_for(800, "Orbit Seven")
+
+
+def test_a_first_season_goes_with_the_later_one_where_nothing_else_is_enough(world):
+    a_show_on_two_disks(world)
+    both_full(world)
+
+    world.ask_for_film("Night Ferry")
+    world.run(3)
+    world.arrive()
+
+    assert world.plays("Night Ferry") and world.files("Orbit Seven") == []
+    world.days(3)
+    world.assert_settled()
+
+
+def test_a_first_season_stays_while_something_else_is_enough(world):
+    a_show_on_two_disks(world)
+    world.film("Glass Hill", "passport", 12)
+    world.untouched_for(30, "Glass Hill")
+    both_full(world)
+
+    world.ask_for_film("Night Ferry")
+    world.run(3)
+    world.arrive()
+
+    assert world.plays("Night Ferry") and world.files("Glass Hill") == []
+    assert len(world.files("Orbit Seven")) == 4
+    world.days(3)
+    world.assert_settled()
+
+
+@pytest.mark.parametrize("why", ["kept", "watched", "limit"])
+def test_no_season_goes_where_the_later_one_on_the_other_disk_may_not(world, why):
+    a_show_on_two_disks(world)
+    if why == "kept":
+        world.keep("Orbit Seven/Season 2")
+    elif why == "watched":
+        world.plex.watching = {world.item_of("Orbit Seven S02E01").key}
+    else:
+        world.limit(20)
+    both_full(world)
+
+    world.ask_for_film("Night Ferry")
+    world.run(3)
+
+    assert len(world.files("Orbit Seven")) == 4
+    [notice] = world.conn.execute("SELECT kind, for_title FROM eviction_notices").fetchall()
+    assert tuple(notice) == ("limit" if why == "limit" else "waiting", "Night Ferry")
+
+
+def test_a_later_season_on_a_disk_that_is_away_holds_nothing_back(world):
+    a_show_on_two_disks(world)
+    world.unplug("archive")
+    world.wait_out("archive", HOUR)
+    world.coming_back("archive")
+    world.fill("passport")
+
+    world.ask_for_film("Night Ferry")
+    world.run(3)
+    world.arrive()
+
+    assert world.plays("Night Ferry")
+    world.plug("archive")
+    world.days(3)
+    assert world.disks_with("Orbit Seven") == ["archive"] and world.plays("Orbit Seven")
+    world.assert_settled()
+
+
+def test_what_the_limit_of_the_day_holds_is_told_and_let_go_by_a_press(world):
+    held_off(world)
+    two_shared(world)
+    world.film("Orbit Nine", "archive", 12)
+    world.film("Glass Hill", "passport", 12)
+    world.untouched_for(300, "Orbit Nine")
+    world.untouched_for(200, "Glass Hill")
+    world.limit(10)
+    both_full(world)
+
+    world.look_for_film("Night Ferry", user="viewer")
+    world.run(2)
+
+    [notice] = world.conn.execute("SELECT * FROM eviction_notices").fetchall()
+    assert (notice["kind"], notice["for_title"]) == ("limit", "Night Ferry")
+    assert "/archive/" in notice["disk_key"]
+    assert "archive" in json.dumps(world.row_of("Night Ferry", admin=True))
+    said = json.dumps(world.row_of("Night Ferry", admin=False))
+    assert "archive" not in said and "passport" not in said
+
+    eviction.allow_more_today(world.conn, notice["disk_key"], world.now)
+    world.run(2)
+    world.arrive()
+
+    assert world.files("Orbit Nine") == [] and world.files("Glass Hill")
+    assert world.plays("Night Ferry")
+    world.days(3)
+    world.assert_settled()
+
+
+def test_where_nothing_may_go_from_any_disk_the_wait_is_told(world):
+    held_off(world)
+    two_shared(world)
+    world.film("Orbit Nine", "archive")
+    world.film("Glass Hill", "passport")
+    world.keep("Orbit Nine")
+    world.keep("Glass Hill")
+    both_full(world)
+
+    world.ask_for_film("Night Ferry")
+    world.run(3)
+
+    [notice] = world.conn.execute("SELECT kind, for_title FROM eviction_notices").fetchall()
+    assert tuple(notice) == ("waiting", "Night Ferry")
+    assert world.files("Orbit Nine") and world.files("Glass Hill")
+
+
+def test_a_look_reads_each_disk_as_often_for_ten_downloads_that_wait_as_for_one(world, monkeypatch):
+    held_off(world)
+    two_shared(world)
+    world.film("Orbit Nine", "archive")
+    world.film("Glass Hill", "passport")
+    world.limit(1)
+    both_full(world)
+    read: list[str] = []
+
+    def line_for(conn, disk, **given):
+        read.append(disk.disk_key)
+        return line.line_for(conn, disk, **given)
+
+    monkeypatch.setattr(across, "line_for", line_for)
+
+    world.ask_for_film("Night Ferry 0")
+    world.run(1)
+    read.clear()
+    world.run(1)
+    for_one = len(read)
+    for number in range(1, 10):
+        world.ask_for_film(f"Night Ferry {number}")
+    world.run(1)
+    read.clear()
+    world.run(1)
+
+    assert 0 < len(read) == for_one
 
 
 def test_a_film_moves_off_a_full_fastest_disk_and_keeps_its_history(world):
@@ -1008,3 +1188,24 @@ def test_a_disk_plex_never_finds_is_given_up_and_left_as_it_was(world):
     assert film.read_bytes() == b"mine"
     assert not list(garage.rglob(".mediaman*"))
     assert [c.path for c in adding.candidates(world.conn)] == [str(garage)]
+
+
+def test_a_download_bound_for_a_disk_that_is_pulled_out_says_so_and_goes_on(world):
+    two_shared(world)
+    world.look_for_film("Night Ferry", user="viewer")
+    [disk] = world.headed_for()
+    world.unplug(disk)
+    world.wait_out(disk, HOUR)
+
+    for admin in (True, False):
+        row = world.row_of("Night Ferry", admin=admin)
+        assert (row["state"], row["stuck"], row["wait"]) == ("needs_attention", "disk", "hold")
+        assert "stop" in row["can"] or not admin
+    assert "disk isn’t connected" in world.row_of("Night Ferry", admin=True)["why"]
+    assert "why" not in world.row_of("Night Ferry", admin=False)
+
+    world.plug(disk)
+    world.run(5)
+    assert world.row_of("Night Ferry", admin=True)["state"] == "queued"
+    assert world.arrive() == 1
+    assert world.plays("Night Ferry")

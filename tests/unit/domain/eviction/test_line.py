@@ -1057,3 +1057,10 @@ def test_a_watch_of_a_season_on_another_disk_holds_the_shows_place_back(conn, ro
     one, _ = _show_on_two_disks(conn, root, watched_third=1)
 
     assert [media_id for media_id, *_ in _statuses(conn, one)] == ["film", "show-s1"]
+
+
+def test_a_season_is_not_held_by_a_later_one_on_a_disk_that_is_away(conn, root):
+    one, _ = _show_on_two_disks(conn, root)
+    shutil.rmtree(root / "there")
+
+    assert ("show-s1", "reclaimable", None) in _statuses(conn, one)

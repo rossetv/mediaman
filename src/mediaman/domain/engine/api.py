@@ -43,6 +43,7 @@ from mediaman.shared.format import seconds_to_fetch
 
 if TYPE_CHECKING:
     from mediaman.domain.engine.problems import Problem
+    from mediaman.domain.eviction.across import Lines
 
 Kind = Literal["movie", "tv"]
 
@@ -1013,9 +1014,10 @@ class Engine(Protocol):
         or none is set up."""
         ...
 
-    def wishes(self) -> tuple[tuple[Landing, tuple[DiskUse, ...]], ...]:
+    def wishes(self, lines: Lines | None = None) -> tuple[tuple[Landing, tuple[DiskUse, ...]], ...]:
         """The releases found for what is wanted that wait to be fetched for want of room
-        alone, each with what must be free on each library disk before it is."""
+        alone, each with what must be free on each library disk before it is. The disk of several
+        that room is to be made on goes by *lines*, the disks' own, read now unless given."""
         ...
 
     def search_now(self, key: TitleKey, seasons: frozenset[int] | None = None) -> bool:

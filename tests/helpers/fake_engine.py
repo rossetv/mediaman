@@ -586,7 +586,7 @@ class FakeEngine:
     def client_known(self) -> bool:
         return True
 
-    def wishes(self) -> tuple[tuple[Landing, tuple[DiskUse, ...]], ...]:
+    def wishes(self, lines: object = None) -> tuple[tuple[Landing, tuple[DiskUse, ...]], ...]:
         return ()
 
     def still_to_write(self) -> Mapping[str, tuple[DiskUse, ...] | None]:
