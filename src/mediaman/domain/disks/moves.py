@@ -83,6 +83,8 @@ _MAY_STAY = ("waiting_for_plex", "copy_failed", "delete_failed", "no_leave")
 HOLDS_ALL = ("plex_silent", "plex_empties_trash", "importing")
 #: What ``why_not`` says where the disk is too full.
 NO_ROOM = "there is not enough room on that disk"
+# A move that failed so would only be made in vain again, a whole copy each time.
+_IN_VAIN = "('other_item', 'delete_failed', 'no_leave', 'unlisted', 'target_exists')"
 _AGAIN_AFTER = timedelta(hours=24)
 _TRIES = 3
 _GB = 1024**3
@@ -586,8 +588,8 @@ def _a_move_is_going(conn: sqlite3.Connection) -> bool:
 def _failed_lately(conn: sqlite3.Connection, title: Title) -> bool:
     since = (now_utc() - _AGAIN_AFTER).isoformat()
     found = conn.execute(
-        "SELECT 1 FROM engine_moves WHERE kind = ? AND title_id = ? AND season IS ?"
-        " AND state = 'failed' AND (error = 'other_item' OR updated_at > ?)",
+        "SELECT 1 FROM engine_moves WHERE kind = ? AND title_id = ? AND season IS ?"  # nosec B608
+        f" AND state = 'failed' AND (error IN {_IN_VAIN} OR updated_at > ?)",
         (*title, since),
     )
     return found.fetchone() is not None
@@ -1184,7 +1186,9 @@ def disk_gone(conn: sqlite3.Connection, disk_id: int) -> None:
     """End what moves have to do with a disk that is to count as gone, as part of the caller's
     transaction and before the titles let go of their files there. What was copied from it and
     compared is the title's from now on, and what may still be on the disk is its second copy. A
-    title that had gone over to the disk is given back what is still where it was."""
+    title that had gone over to the disk is given back what is still where it was. What is on
+    another disk that is away counts as there."""
+    away = {d.id for d in places.disks(conn) if _disk_state(conn, d.id) == "away"}
     for row in conn.execute(
         "SELECT * FROM engine_moves WHERE from_disk = ? AND state NOT IN ('queued', 'done')",
         (disk_id,),
@@ -1198,7 +1202,7 @@ def disk_gone(conn: sqlite3.Connection, disk_id: int) -> None:
                 for v in videos
                 if v["done"]
                 and (active or v["made"])
-                and _full(v)
+                and (move.to_disk in away or _full(v))
                 and _lies_at(conn, move, v) == v["from"]
             ]
             if not videos:
@@ -1219,7 +1223,10 @@ def disk_gone(conn: sqlite3.Connection, disk_id: int) -> None:
         "SELECT * FROM engine_moves WHERE to_disk = ? AND state = 'switched'", (disk_id,)
     ).fetchall():
         move = _move(row)
-        if there := [v for v in _videos(move.files) if os.path.lexists(v["from"])]:
+        there = [
+            v for v in _videos(move.files) if move.from_disk in away or os.path.lexists(v["from"])
+        ]
+        if there:
             _give_back(conn, move, there, "copied")
 
 

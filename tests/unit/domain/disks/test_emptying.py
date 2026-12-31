@@ -488,6 +488,19 @@ def _earlier(error, days, from_disk):
     return arrange
 
 
+def _two_days_into_it(error):
+    """The disk has been emptied for a week, and its move failed two days ago."""
+
+    def arrange(emptied, monkeypatch):
+        began = (now_utc() - timedelta(days=7)).isoformat()
+        emptied.conn.execute(
+            "UPDATE engine_disks SET emptying_at = ? WHERE state = 'emptying'", (began,)
+        )
+        _earlier(error, 2, "media")(emptied, monkeypatch)
+
+    return arrange
+
+
 def _second_copy(emptied, monkeypatch):
     file = emptied.conn.execute(
         "SELECT f.id FROM engine_movie_files f JOIN engine_movies m ON m.file_id = f.id"
@@ -511,6 +524,7 @@ def _closed_folder(emptied, monkeypatch):
     [
         (_unread, "unread", ["Night Ferry"]),
         (_earlier("other_item", 30, "archive"), "other_item", ["Night Ferry"]),
+        (_two_days_into_it("delete_failed"), "delete_failed", ["Night Ferry"]),
         (_taken_place, "target_exists", ["Night Ferry"]),
         (_fails(Failure.PERMISSION_DENIED), "permission", ["Night Ferry"]),
         (_fails(Failure.IO_ERROR), "copy_failed", ["Night Ferry"]),
@@ -568,8 +582,11 @@ def test_a_file_deleted_by_hand_is_not_on_the_disk(emptied):
 @pytest.mark.parametrize("waits", ["watched", "not listed"])
 def test_a_title_that_waits_lets_the_others_by_and_goes_later(emptied, monkeypatch, waits):
     # The larger one goes first.
-    emptied.film("The Long Night Ferry", 1, day="01-01")
-    emptied.film("Orbit", 2, day="02-01")
+    films = [
+        emptied.film("The Long Night Ferry", 1, day="01-01"),
+        emptied.film("Orbit", 2, day="02-01"),
+    ]
+    emptied.free["archive"] = sum(film.stat().st_size for film in films)
     key = _key(emptied, "m1")
     real = moves._shows
     if waits == "watched":
@@ -582,6 +599,8 @@ def test_a_title_that_waits_lets_the_others_by_and_goes_later(emptied, monkeypat
     emptied.minutes(6)
     assert emptied.moved("Orbit").exists()
     assert emptied.rig.path("media", "films", "The Long Night Ferry").exists()
+    # Its copy has taken the room, which is no reason for it to stay.
+    assert emptied.left() == {}
     assert not emptied.rest_moved() and emptied.sent == []
 
     emptied.rig.sessions.clear()
@@ -672,6 +691,22 @@ def test_nothing_is_said_or_queued_while_the_disk_is_away(emptied):
 
     assert emptied.conn.execute("SELECT COUNT(*) FROM engine_moves").fetchone()[0] == 0
     assert emptied.left() == {} and not emptied.rest_moved()
+
+
+def test_a_disk_pulled_as_it_is_read_is_not_called_empty(emptied, monkeypatch):
+    emptied.film("Night Ferry", 1, day="01-01")
+    emptied.stop()
+    real = emptying._found
+
+    def pulled(conn, disk):
+        (emptied.rig.top / "media").rename(emptied.rig.top.parent / "pulled")
+        return real(conn, disk)
+
+    monkeypatch.setattr(emptying, "_found", pulled)
+
+    emptying.carry_on(emptied.conn, KEY, now=now_utc())
+
+    assert emptied.row()["state"] == "emptying"
 
 
 def test_keeping_the_disk_as_a_move_is_queued_ends_that_move(emptied, monkeypatch):

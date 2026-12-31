@@ -204,6 +204,8 @@ def test_one_whole_copy_is_left_and_the_move_ends(rig, cut, what):
         rig.monkeypatch = kept
     assert crashed == (cut < _LAST)
 
+    # A changed copy is all there is of a file only once its original has gone.
+    by_hand = what != "the copy is changed" or not rig.episode("media", 1).exists()
     _HAPPENINGS[what](rig)
     rig.tick()
     rig.days_go_by()
@@ -214,7 +216,8 @@ def test_one_whole_copy_is_left_and_the_move_ends(rig, cut, what):
     for number, current in enumerate(rig.current_path("tv"), 1):
         there = [f for d in ("media", "archive") if (f := rig.episode(d, number)).exists()]
         assert [str(f) for f in there] == [current]
-        assert there[0].read_bytes() in (f"episode {number}".encode() * 100, b"put right by hand")
+        whole = [f"episode {number}".encode() * 100, *[b"put right by hand"] * by_hand]
+        assert there[0].read_bytes() in whole
         assert rig.in_plex(there[0]) == [current] and listed[number] == current
     assert Path(rig.current_path("tv")[0]).with_suffix(".en.srt").exists()
     assert rig.conn.execute("SELECT COUNT(*) FROM engine_parted_files").fetchone()[0] == 0
@@ -235,6 +238,75 @@ def _half_deleted(rig, move):
         rig.run()
     assert rig.row(move)["error"] == "delete_failed"
     assert not rig.episode("media", 1).exists() and rig.episode("media", 2).exists()
+
+
+def test_the_original_goes_only_while_its_copy_is_whole(rig):
+    movie = rig.film()
+    move = rig.queue(("movie", movie, None))
+    rig.until("switched", move)
+    whole = rig.original().read_bytes()
+    rig.copy().write_bytes(whole[:50])
+
+    rig.tick()
+
+    assert rig.original().read_bytes() == whole
+    assert rig.current_path() == [str(rig.original())]
+
+
+@pytest.mark.parametrize("state", ["copied", "switched"])
+@pytest.mark.parametrize("lost", ["media", "archive"])
+def test_one_copy_is_left_once_both_disks_are_back_from_being_away_together(rig, state, lost):
+    movie = rig.film()
+    move = rig.queue(("movie", movie, None))
+    rig.until(state, move)
+    rig.unplug("media")
+    rig.unplug("archive")
+
+    rig.gone(lost)
+    rig.plug("archive" if lost == "media" else "media")
+    rig.tick()
+    [current] = rig.current_path()
+    assert Path(current).exists() and lost not in Path(current).relative_to(rig.top).parts
+    rig.plug(lost)
+    rig.tick()
+    rig.days_go_by()
+
+    assert [str(f) for f in (rig.original(), rig.copy()) if f.exists()] == rig.current_path()
+    assert rig.active() == []
+
+
+def test_a_film_whose_original_is_away_outlives_the_target_that_is_taken_off(rig):
+    movie = rig.film()
+    move = rig.queue(("movie", movie, None))
+    rig.until("switched", move)
+    rig.unplug("media")
+    rig.unplug("archive")
+    rig.gone("archive")
+    _taken_off(rig, "archive")
+
+    rig.plug("media")
+    rig.tick()
+
+    assert rig.original().exists() and rig.current_path() == [str(rig.original())]
+
+
+def test_a_target_gone_with_both_away_costs_no_original_that_is_left(rig):
+    _, move = rig.season()
+    _half_deleted(rig, move)
+    rig.unplug("media")
+    rig.unplug("archive")
+
+    rig.gone("archive")
+    rig.plug("media")
+    rig.tick()
+    assert rig.current_path("tv")[1] == str(rig.episode("media", 2))
+
+    rig.plug("archive")
+    rig.tick()
+    rig.days_go_by()
+    for number, current in enumerate(rig.current_path("tv"), 1):
+        there = [f for d in ("media", "archive") if (f := rig.episode(d, number)).exists()]
+        assert [str(f) for f in there] == [current]
 
 
 def test_an_original_changed_after_others_went_is_given_back_alone(rig):
@@ -332,8 +404,9 @@ def test_what_became_the_titles_file_is_not_cleared_away(rig):
 
 
 def _taken_off(rig, disk):
-    rig.fake.set_folders("1", [str(rig.path("archive", "films"))])
-    rig.fake.set_folders("2", [str(rig.path("archive", "tv"))])
+    other = "archive" if disk == "media" else "media"
+    rig.fake.set_folders("1", [str(rig.path(other, "films"))])
+    rig.fake.set_folders("2", [str(rig.path(other, "tv"))])
     absence.take_off(rig.conn, rig.plex, rig.disks[disk])
 
 

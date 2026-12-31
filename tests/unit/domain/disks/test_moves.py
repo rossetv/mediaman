@@ -459,6 +459,27 @@ def test_another_file_where_the_copy_is_to_go_is_left(rig):
     assert rig.original().exists()
 
 
+def test_an_extra_in_a_folder_two_films_share_goes_with_neither(rig):
+    movie = rig.film()
+    rig.original().with_name("extra.mkv").write_bytes(b"x")
+    other = rig.original().with_name("other.mkv")
+    other.write_bytes(b"y")
+    second = store.add_movie(
+        rig.conn,
+        tmdb_id=5,
+        title="Paper Kite",
+        now=NOW,
+        root_folder_id=rig.roots["media", "movie"],
+        path=FILM,
+    )
+    store.add_movie_file(rig.conn, second, other.name, NOW, size_bytes=1)
+
+    move = rig.queue(("movie", movie, None))
+
+    files = [f["from"] for f in json.loads(rig.row(move)["files"])]
+    assert files == [str(rig.original())]
+
+
 def test_a_title_that_is_held_waits(rig):
     movie = rig.film()
     move = rig.queue(("movie", movie, None))
@@ -480,6 +501,30 @@ def _plan(rig, monkeypatch, *, spare_on_media=0):
     )
     monkeypatch.setattr(moves, "_total", lambda folder: 1 << 40)
     return moves.plan_for_speed(rig.conn)
+
+
+@pytest.mark.parametrize(
+    ("error", "again"),
+    [
+        ("other_item", False),
+        ("delete_failed", False),
+        ("no_leave", False),
+        ("unlisted", False),
+        ("target_exists", False),
+        ("copy_failed", True),
+    ],
+)
+def test_a_title_that_would_only_be_copied_in_vain_again_is_not_moved_for_speed(
+    rig, monkeypatch, error, again
+):
+    move = rig.queue(("movie", rig.film(), None))
+    rig.conn.execute(
+        "UPDATE engine_moves SET state = 'failed', error = ?, updated_at = ? WHERE id = ?",
+        (error, NOW, move),
+    )
+    rig.conn.commit()
+
+    assert (_plan(rig, monkeypatch) is not None) is again
 
 
 def test_the_longest_untouched_title_leaves_a_fastest_disk_that_runs_low(rig, monkeypatch):
