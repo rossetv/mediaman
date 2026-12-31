@@ -189,6 +189,7 @@ def _kind_figures(st: Storage, titles: list[_Title], states: dict[str, str]) -> 
 def _disk_figures(d: DiskFigures, state: str) -> dict[str, Any]:
     keep = d.keep_free_bytes
     return {
+        "id": d.disk.disk_id,
         "key": d.disk.disk_key,
         "path": d.disk.name,
         "folders": list(d.disk.folders),

@@ -756,6 +756,7 @@ def _register_routers(app: FastAPI) -> None:
     from mediaman.web.routes.security import router as security_router
     from mediaman.web.routes.seen import router as seen_router
     from mediaman.web.routes.settings import router as settings_router
+    from mediaman.web.routes.settings.disks import router as disks_router
     from mediaman.web.routes.setup import router as setup_router
     from mediaman.web.routes.setup_plex import router as setup_plex_router
     from mediaman.web.routes.taste import router as taste_router
@@ -804,6 +805,7 @@ def _register_routers(app: FastAPI) -> None:
     app.include_router(kept_router)
     app.include_router(scan_router)
     app.include_router(settings_router)
+    app.include_router(disks_router)
     app.include_router(panes_router)
     app.include_router(newsletter_router)
     app.include_router(search_router)
