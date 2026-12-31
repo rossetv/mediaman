@@ -72,6 +72,15 @@ def test_the_copy_to_stay_has_to_be_whole(world):
     assert old.exists() and new.exists()
 
 
+def test_the_copy_to_stay_has_to_be_one_plex_reaches(world, monkeypatch):
+    _, (_, old), (_, new) = _again(world)
+    monkeypatch.setattr(world.client, "files_of", lambda key: [])
+
+    world.look(DAY)
+
+    assert old.exists() and new.exists()
+
+
 def test_a_disk_back_during_the_new_download_waits_for_it_to_end(world):
     movie, old_id, old = world.film("Garage", "Orbit Seven")
     world.unplug()
