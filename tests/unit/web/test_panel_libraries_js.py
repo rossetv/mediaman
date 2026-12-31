@@ -284,7 +284,14 @@ def test_a_ticked_library_the_server_found_no_folder_for_says_what_to_check() ->
     got = _page("ticked", made=False)
 
     (note,) = got["after"]["notes"]
-    assert "mediaman finds no folder for it" in note and got["saved"] == []
+    assert "Plex keeps it in /media/films" in note and got["asked"] and got["saved"] == []
+
+
+def test_a_library_whose_folder_is_not_found_is_set_up_once_it_is_said_where_it_is() -> None:
+    got = _page("ticked", made=False, typed="/srv/films")
+
+    assert got["folders"] == [{"1": {"path": "/srv/films"}}]
+    assert got["after"] == {"quality": True, "notes": []}
 
 
 def test_a_set_up_the_server_made_on_the_tick_is_not_written_over_by_the_one_offered() -> None:

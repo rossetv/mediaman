@@ -500,25 +500,52 @@
     if (words) line.appendChild(el('button', 'gl-link lb-in', words, { type: 'button', 'data-you-go': 'storage/' + PAGES[kind] }));
   }
 
+  /* Asks where mediaman sees a library that Plex knows by another path, and has the server set the
+     library up there. */
+  function whereRow(id) {
+    var field = MM.controls.field({
+      label: 'Where mediaman sees it',
+      value: MM.panel.places.folderOf(id),
+      placeholder: '/media/' + F.libraryName(id).toLowerCase(),
+      onSave: function (path) {
+        MM.panel.places.setFolder(id, path, { control: shown }).then(function (result) {
+          return result.saved ? F.reload().then(function () {
+            if (!F.savedLibrary(id)) MM.parts.say('mediaman can’t find that folder. Check the path, and that it is there on the server.', { error: true });
+          }) : null;
+        });
+      }
+    });
+    var shown = {
+      el: field.el, rest: field.rest,
+      set: function (folders) { field.set((folders[id] || {}).path); }
+    };
+    // Wide enough for a path, and under its label on a phone.
+    MM.dom.q('input', field.el).classList.add('lb-words');
+    return group([row('Where mediaman sees it', 'The whole path of that folder.', field.el)]);
+  }
+
   /* What the page says of a library that is not set up: a button where a folder is known for it,
-     and otherwise, once it is looked after, what to check. */
+     and otherwise, once it is looked after, where Plex has it and a field for the folder. */
   function setupNote(v) {
     var id = v.arg;
     var entry = F.library(id);
     var found = !!(entry && F.libs.folder(entry));
     var state = found ? (F.savedLibrary(id) ? '' : 'offer')
       : MM.panel.places.selected(id) && !v.settingUp ? 'lost' : '';
-    if (state === v.toldSetup) return;
-    v.toldSetup = state;
+    var theirs = (MM.panel.places.lib(id) || {}).folders || [];
+    var told = state && JSON.stringify([state, theirs]);
+    if (told === v.toldSetup) return;
+    v.toldSetup = told;
     var note = state === 'offer' ? {
       title: 'Not set up yet',
       text: 'Nothing is downloaded for it until it is set up.',
       action: { label: 'Set up', changes: true, onPress: function () { F.save(true); } }
     } : state === 'lost' ? {
       title: 'Not set up yet',
-      text: 'mediaman finds no folder for it, so nothing is downloaded. Check that mediaman sees the folder Plex keeps it in, then switch it off and on again.'
+      text: (theirs.length ? 'Plex keeps it in ' + F.join(theirs) + ', and mediaman finds no such folder' : 'mediaman finds no folder for it') +
+        ', so nothing is downloaded. Say where mediaman sees it.'
     } : null;
-    v.setup.replaceChildren.apply(v.setup, note ? [MM.parts.note(note)] : []);
+    v.setup.replaceChildren.apply(v.setup, note ? [MM.parts.note(note), state === 'lost' && whereRow(id)].filter(Boolean) : []);
   }
 
   /* Whether the page has the library's quality to show. */

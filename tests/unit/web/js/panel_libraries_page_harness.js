@@ -425,13 +425,14 @@ scenarios.where = async ({ served, disks }) => {
   return { under, lead: text(lead), link: link && link.getAttribute('data-you-go') };
 };
 
-/* A library that is not set up is ticked; *made*: the server finds it a folder as it saves. */
-scenarios.ticked = async ({ made }) => {
+/* A library that is not set up is ticked; *made*: the server finds it a folder as it saves;
+   *typed*: a person says where it is. */
+scenarios.ticked = async ({ made, typed }) => {
   const w = page({ libraries: [], stored: { plex_libraries: [], disk_thresholds: {} }, answers: (method, url, body, { server }) => {
     if (url === '/api/engine/libraries') {
       return { plex_available: true, libraries: [{ plex_library_id: '1', title: 'Films', suggested_kind: 'movie' }] };
     }
-    if (method === 'PUT' && url === '/api/settings' && made) {
+    if (method === 'PUT' && url === '/api/settings' && (made || (body.disk_thresholds || {})[1])) {
       server.libraries.push(entry('1', 7));
     }
     return null;
@@ -439,8 +440,16 @@ scenarios.ticked = async ({ made }) => {
   const box = await w.library('1');
   const before = { quality: !!w.labelled(box, 'Quality'), notes: notes(box) };
   await w.press(w.labelled(box, 'Look after this library'));
+  const asked = w.labelled(box, 'Where mediaman sees it');
+  const lost = notes(box);
+  if (typed) {
+    asked.value = typed;
+    w.fire(asked, 'input');
+    await w.press(w.labelled(box, 'Save Where mediaman sees it'));
+  }
   await w.leave();
-  return { before, after: { quality: !!w.labelled(box, 'Quality'), notes: notes(box) },
+  return { before, asked: !!asked, lost, after: { quality: !!w.labelled(box, 'Quality'), notes: notes(box) },
+    folders: w.sent('PUT', '/api/settings').map((r) => r[2].disk_thresholds).filter(Boolean),
     saved: w.saved(), puts: w.sent('PUT', '/api/settings').map((r) => r[2].plex_libraries) };
 };
 

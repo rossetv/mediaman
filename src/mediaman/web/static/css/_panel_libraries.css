@@ -47,6 +47,7 @@
 #you .setg-pg .lb-mend .gl-group, #you .setg-pg .lb-missing .gl-group { margin-top: 14px; }
 #you .setg-pg .lb-alerts:not(:empty) { display: grid; gap: 10px; margin-bottom: 14px; }
 #you .setg-pg .lb-alerts .st-note { flex-wrap: wrap; }
+#you .setg-pg .lb-alerts:has(.gl-group) { margin-bottom: 32px; }
 #you .setg-pg .lb-blocks .setg-row:first-child { border-top: 0; }
 
 @media (max-width: 699.98px) {
