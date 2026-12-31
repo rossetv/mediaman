@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 
+import pytest
+
 from mediaman.web.bundles import BUNDLES
 from tests.helpers.assets import loaded_files
 from tests.unit.web._css import CSS_DIR, px, rules, style, text, token
@@ -52,7 +54,31 @@ def test_the_pane_moves_only_by_transform_and_opacity_on_the_app_s_duration_toke
 def test_on_a_phone_the_sheet_is_dragged_by_the_finger_with_no_easing_in_the_way() -> None:
     for sel in (".you__grab", ".you__bar"):
         assert style(sel, "_you.css", PHONE)["touch-action"] == "none", sel
-    assert style(".you__panel.is-dragged", "_you.css", PHONE)["transition"] == "none"
+
+
+@pytest.mark.parametrize(
+    ("sheet", "moved"),
+    [
+        ("_you.css", ".you__panel"),
+        ("_you.css", ".you__veil"),
+        ("_email_prompt.css", ".ep__panel"),
+    ],
+)
+def test_no_rule_that_eases_a_sheet_wins_over_the_drag_that_moves_it(
+    sheet: str, moved: str
+) -> None:
+    def weight(selector: str) -> int:
+        return len(re.findall(r"\.[\w-]+", selector))
+
+    ends = re.compile(re.escape(moved) + r"(\.is-dragged|:has\(.*\.is-dragged\))?$")
+    eased, dragged = [], []
+    for media, selectors, decls in rules(sheet):
+        if "transition" in decls and media in ((), (PHONE,)):
+            for sel in filter(ends.search, selectors):
+                (dragged if "is-dragged" in sel else eased).append((weight(sel), sel))
+                assert "is-dragged" not in sel or decls["transition"] == "none"
+    assert dragged, f"{moved} is eased while a finger moves it"
+    assert max(dragged)[0] > max(eased)[0], (dragged, eased)
 
 
 def test_the_pane_stands_over_the_page_and_under_a_question_or_a_toast() -> None:
