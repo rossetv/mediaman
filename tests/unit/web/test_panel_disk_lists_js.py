@@ -654,6 +654,15 @@ def test_titles_evicted_to_keep_room_say_the_amount_of_that_time(amount, words) 
     assert words in out["text"].replace("\u00a0", " ")
 
 
+def test_titles_that_left_with_their_disk_are_headed_by_why() -> None:
+    evicted = _evicted()
+    evicted["groups"][0].update(for_title=None, reason="Its disk counted as gone")
+
+    out = _run("drawn", place="storage/evicted", evicted=evicted)
+
+    assert "Its disk counted as gone" in out["text"]
+
+
 # -- A show, deleted --
 
 _SHOW = _title("11", "Fable Street", seasons=2, show_rating_key="rk", media_ids=["11", "12"])

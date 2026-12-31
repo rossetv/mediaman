@@ -453,9 +453,10 @@
 
   /* ── Evicted ── */
 
-  function groupKey(g) { return g.day + '|' + (g.for_title || '') + '|' + (g.keep_free_disk || ''); }
+  function groupKey(g) { return g.day + '|' + (g.for_title || '') + '|' + (g.keep_free_disk || '') + '|' + (g.reason || ''); }
 
   function groupWords(g) {
+    if (g.reason) return g.reason;
     if (g.for_title) return 'for ' + joined(g.for_title);
     if (!g.keep_free_disk) return '';
     return 'to keep ' + (g.keep_free_bytes ? size(g.keep_free_bytes) + ' free' : 'space free') + ' on ' + g.keep_free_disk;
