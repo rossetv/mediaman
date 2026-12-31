@@ -1,0 +1,819 @@
+"""Setting up a disk: a folder for each library, then Plex and NZBGet told of them.
+
+``begin``, ``share``, ``retry`` and ``library_added`` say what is to be done; ``carry_on`` does it,
+one step after another, and each step is stored on the disk's row as it goes. A folder is made only
+where mediaman may delete, and nothing that is on a disk already is changed or removed.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import logging
+import os
+import posixpath
+import secrets
+import shutil
+import sqlite3
+from collections.abc import Callable, Collection, Mapping
+from datetime import datetime
+from typing import TYPE_CHECKING, Any, NamedTuple
+
+from mediaman.config import load_config
+from mediaman.domain.disks.rules import slug
+from mediaman.domain.engine import config_store
+from mediaman.domain.engine.clients.nzbget_setup import (
+    SetupNotDone,
+    add_for,
+    incoming_dest,
+    known_names,
+)
+from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.library import places, plex_paths, presence, store
+from mediaman.domain.library.metadata.build import build_plex_from_db
+from mediaman.platform.db import write_transaction
+from mediaman.platform.storage import mounts
+from mediaman.platform.storage._delete_roots import DeletionRefused, _validate_delete_roots
+from mediaman.platform.storage.path_safety import configured_delete_roots
+from mediaman.shared.settings_reader import get_setting
+from mediaman.shared.time import now_iso, now_utc
+
+if TYPE_CHECKING:
+    from mediaman.domain.engine.clients.nzbget import NzbgetClient
+    from mediaman.domain.library.metadata.plex import PlexClient
+
+logger = logging.getLogger(__name__)
+
+_STEPS = ("folders", "plex", "nzbget")
+_FOLDER_NAMES = {"movie": "films", "tv": "tv", "anime": "anime"}
+_FIND_PREFIX = "mediaman-find-"
+_PLEX_SILENT = "Plex isn’t answering. This goes on once it does."
+_NZBGET_BUSY = "NZBGet is downloading. This goes on once it is done."
+
+
+class Refused(Exception):
+    """Why a disk is not taken up. *code* is for the page."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+class NoLeave(Refused):
+    """mediaman may not delete in each of *folders*, the ones it would make."""
+
+    def __init__(self, folders: list[str], disk: str) -> None:
+        super().__init__(
+            "no_leave",
+            f"mediaman may not delete on {disk}. Add its folders to MEDIAMAN_DELETE_ROOTS where"
+            f" mediaman is set up on your server, then restart it: {', '.join(folders)}.",
+        )
+        self.folders = folders
+
+
+class Candidate(NamedTuple):
+    path: str
+    name: str
+    free: int
+    total: int
+    #: ``read_only``, ``one_folder`` or ``accent``; None where it can be picked.
+    why_not: str | None
+    #: The row of a disk in use that serves only the libraries it had, else None.
+    disk_id: int | None = None
+    #: The ids of the libraries that disk has folders for.
+    libraries: tuple[str, ...] = ()
+
+
+class _Library(NamedTuple):
+    kind: str
+    title: str
+
+
+def _plex(conn: sqlite3.Connection) -> PlexClient | None:
+    return build_plex_from_db(conn, load_config().secret_key)
+
+
+def _under(path: str, folder: str) -> bool:
+    return path == folder or path.startswith(folder.rstrip("/") + "/")
+
+
+# === Which disks can be taken ===
+
+
+def _on_mount(path: str, offered: Collection[str]) -> list[str]:
+    """The *offered* mounted folders that *path* is in, on the same mount, the deepest last."""
+    found = []
+    for folder in offered:
+        with contextlib.suppress(OSError):
+            if _under(path, folder) and (path == folder or mounts.same_mount(path, folder)):
+                found.append(folder)
+    return sorted(found, key=len)
+
+
+def _same_disk(path: str, other: str) -> bool:
+    """Whether the two are one folder, or one of them is in the other on the same mount."""
+    return bool(path == other or _on_mount(path, [other]) or _on_mount(other, [path]))
+
+
+def _mounted_twice(path: str, other: str) -> bool:
+    """Whether the two are two mounts of one folder. Not asked of folders that are no mount:
+    those told apart inside one mount share its key."""
+    table = mounts.MountTable()
+    if any(table.point_of(os.path.realpath(p)) != os.path.realpath(p) for p in (path, other)):
+        return False
+    try:
+        return mounts.disk_key(path) == mounts.disk_key(other)
+    except OSError:
+        return False
+
+
+def _library_folders(conn: sqlite3.Connection) -> set[str]:
+    rows = conn.execute("SELECT path FROM engine_root_folders").fetchall()
+    typed = (path for paths in places.folders(conn).values() for path in paths)
+    return {os.path.normpath(path) for path in (*(r["path"] for r in rows), *typed)}
+
+
+def _enabled_client(conn: sqlite3.Connection) -> int | None:
+    row = conn.execute(
+        "SELECT id FROM engine_download_clients WHERE enabled ORDER BY id LIMIT 1"
+    ).fetchone()
+    return None if row is None else int(row["id"])
+
+
+def _nzbget_folders(conn: sqlite3.Connection, client: NzbgetClient | None) -> list[str]:
+    """NZBGet's own folders, as mediaman sees them; none where it cannot say."""
+    client_id = _enabled_client(conn)
+    if client is None or client_id is None:
+        return []
+    try:
+        config = {o["Name"]: o["Value"] for o in client.call("config")}  # type: ignore[attr-defined]  # rationale: the reply is a list of options
+        mapper = PathMapper(known_names(conn, client_id).pairs)
+        main = config.get("MainDir", "")
+        return [
+            os.path.normpath(mapper.map(value.replace("${MainDir}", main)))
+            for name in ("MainDir", "DestDir", "InterDir")
+            if (value := config.get(name, "").strip())
+        ]
+    except Exception:  # rationale: it only narrows a list, and NZBGet may be silent or odd
+        logger.warning("disks.nzbget_folders_unread", exc_info=True)
+        return []
+
+
+def _why_not(conn: sqlite3.Connection, path: str, libraries: set[str]) -> str | None:
+    try:
+        read_only = not os.access(path, os.W_OK | os.X_OK) or bool(
+            os.statvfs(path).f_flag & os.ST_RDONLY
+        )
+    except OSError:
+        read_only = True
+    if read_only:
+        return "read_only"
+    if path in libraries:
+        return "one_folder"
+    client_id = _enabled_client(conn)
+    if client_id is not None:
+        folder = posixpath.join(path, "films")
+        theirs = incoming_dest(folder, "x", known_names(conn, client_id).pairs) or folder
+        if not theirs.isascii():
+            return "accent"
+    return None
+
+
+def _candidate(
+    conn: sqlite3.Connection,
+    path: str,
+    name: str,
+    why_not: str | None,
+    disk_id: int | None = None,
+    libraries: tuple[str, ...] = (),
+) -> Candidate | None:
+    try:
+        usage = shutil.disk_usage(path)
+    except OSError:
+        return None
+    return Candidate(path, name, usage.free, usage.total, why_not, disk_id, libraries)
+
+
+def _serves(conn: sqlite3.Connection, disk: places.Disk) -> tuple[str, ...]:
+    own = {
+        row["root_folder_id"]: row["plex_library_id"]
+        for row in config_store.list_library_settings(conn)
+    }
+    found = {root.library or own.get(root.id) for root in disk.roots}
+    return tuple(sorted(str(library) for library in found if library))
+
+
+def candidates(conn: sqlite3.Connection, client: NzbgetClient | None = None) -> list[Candidate]:
+    """The disks mediaman sees and does not use for every library. *client*, where NZBGet is set
+    up, tells which folders are its own."""
+    offered = mounts.candidates()
+    data = os.path.normpath(os.environ.get("MEDIAMAN_DATA_DIR") or "/data")
+    skipped = [data, *_nzbget_folders(conn, client)]
+    libraries = _library_folders(conn)
+    rows = places.disks(conn, "adding", "in_use", "emptying", "empty", "gone")
+    used = [row.path for row in rows]
+    names = {row.name.casefold() for row in rows}
+
+    found: list[Candidate] = []
+    # Disks that serve only their own libraries come first, at their widest folder.
+    for disk in rows:
+        if disk.shared or disk.state != "in_use" or disk.id in _pending(conn):
+            continue
+        wider = _on_mount(disk.path, offered)
+        above = [f for f in wider if f != disk.path]
+        path = above[-1] if above else disk.path
+        why = _why_not(conn, path, libraries)
+        if why is None and offered and not wider:
+            why = "one_folder"
+        entry = _candidate(conn, path, disk.name, why, disk.id, _serves(conn, disk))
+        if entry is not None:
+            found.append(entry)
+
+    taken = [*used, *(entry.path for entry in found)]
+    new: list[str] = []
+    for path in offered:
+        if any(_under(path, folder) for folder in skipped):
+            continue
+        if any(_same_disk(path, other) for other in taken):
+            continue
+        if any(_mounted_twice(path, other) for other in (*taken, *new)):
+            continue
+        base = name = places.short_name(path, [*used, *offered])
+        number = 1
+        while name.casefold() in names:
+            number += 1
+            name = f"{base} {number}"
+        entry = _candidate(conn, path, name, _why_not(conn, path, libraries))
+        if entry is not None:
+            found.append(entry)
+            new.append(path)
+            names.add(name.casefold())
+    return found
+
+
+# === The libraries and their folders ===
+
+
+def _libraries(conn: sqlite3.Connection, plex: PlexClient | None) -> dict[str, _Library] | None:
+    """Each library there is, by id: those ticked and those set up. None where Plex has to say
+    what one is and does not answer."""
+    settings = {s["plex_library_id"]: s for s in config_store.list_library_settings(conn)}
+    ticked = get_setting(conn, "plex_libraries", default=[])
+    wanted = {str(t) for t in ticked} if isinstance(ticked, list) else set()
+    wanted |= set(settings)
+    listed: dict[str, Any] | None = None
+    if plex is not None:
+        try:
+            listed = {lib["id"]: lib for lib in plex.get_libraries()}
+        except Exception:  # rationale: plexapi raises many kinds, and each means "not now"
+            logger.warning("disks.plex_libraries_unread", exc_info=True)
+    found = {}
+    for library in sorted(wanted, key=lambda i: (len(i), i)):
+        seen = None if listed is None else listed.get(library)
+        if listed is not None and seen is None:
+            continue
+        title = seen["title"] if seen else ""
+        if library in settings:
+            kind = settings[library]["kind"]
+        elif seen is None:
+            return None
+        else:
+            kind = {"movie": "movie", "show": "tv"}.get(seen["type"], "")
+            if kind == "tv" and "anime" in title.casefold():
+                kind = "anime"
+            if not kind:
+                continue
+        found[library] = _Library(kind, title)
+    return found
+
+
+def _missing(
+    conn: sqlite3.Connection, path: str, disk_id: int | None, libraries: Mapping[str, _Library]
+) -> dict[str, str] | None:
+    """The folder to make, by library id, for each that has none on the disk. None where a second
+    library of one kind has no name to be told by."""
+    own = {
+        s["plex_library_id"]: s["root_folder_id"] for s in config_store.list_library_settings(conn)
+    }
+    roots = conn.execute("SELECT * FROM engine_root_folders").fetchall()
+    here = [r for r in roots if r["disk_id"] == disk_id and disk_id is not None]
+    taken = {os.path.normpath(r["path"]): r["plex_library_id"] for r in here}
+    made: dict[str, str] = {}
+    kinds: set[str] = set()
+    for library, found in libraries.items():
+        first = found.kind not in kinds
+        kinds.add(found.kind)
+        if any(r["plex_library_id"] == library or r["id"] == own.get(library) for r in here):
+            continue
+        folder = posixpath.join(path, _FOLDER_NAMES[found.kind])
+        if not first or folder in taken:
+            if not found.title:
+                return None
+            folder = posixpath.join(path, slug(found.title, ()))
+            number = 1
+            while folder in made.values() or taken.get(folder) not in (None, library):
+                number += 1
+                folder = posixpath.join(path, f"{slug(found.title, ())}-{number}")
+        made[library] = folder
+    return made
+
+
+def _without_leave(folders: Collection[str]) -> list[str]:
+    """Those of *folders* that are in no folder mediaman may delete from."""
+    try:
+        roots = [str(r) for r in _validate_delete_roots(configured_delete_roots())]
+    except DeletionRefused:
+        roots = []
+    return [f for f in folders if not any(_under(os.path.realpath(f), r) for r in roots)]
+
+
+def _check_leave(
+    conn: sqlite3.Connection, path: str, disk_id: int | None, name: str, plex: PlexClient | None
+) -> None:
+    libraries = _libraries(conn, plex)
+    if libraries is None:
+        raise Refused("plex_silent", "Plex isn’t answering. Try again once it does.")
+    folders = _missing(conn, path, disk_id, libraries)
+    if folders is None:
+        raise Refused("plex_silent", "Plex isn’t answering. Try again once it does.")
+    if _without_leave(list(folders.values())):
+        raise NoLeave(list(folders.values()), name)
+
+
+# === The row ===
+
+
+def _setup(conn: sqlite3.Connection, disk_id: int) -> dict[str, dict[str, Any]]:
+    row = conn.execute("SELECT setup FROM engine_disks WHERE id = ?", (disk_id,)).fetchone()
+    return json.loads(row["setup"] or "{}") if row else {}
+
+
+def _pending(conn: sqlite3.Connection) -> set[int]:
+    """The disks with a step that is not done."""
+    rows = conn.execute("SELECT id, setup FROM engine_disks WHERE setup IS NOT NULL")
+    return {
+        row["id"]
+        for row in rows.fetchall()
+        if any(s["state"] != "done" for s in json.loads(row["setup"]).values())
+    }
+
+
+def _fresh() -> dict[str, dict[str, Any]]:
+    return {step: {"state": "todo", "code": None, "said": None, "since": None} for step in _STEPS}
+
+
+def _write_setup(conn: sqlite3.Connection, disk_id: int, setup: Mapping[str, Any]) -> None:
+    conn.execute("UPDATE engine_disks SET setup = ? WHERE id = ?", (json.dumps(setup), disk_id))
+
+
+def _set(
+    conn: sqlite3.Connection,
+    disk_id: int,
+    step: str,
+    state: str,
+    code: str | None = None,
+    said: str | None = None,
+    now: datetime | None = None,
+) -> None:
+    with write_transaction(conn):
+        setup = _setup(conn, disk_id)
+        if step not in setup:
+            return
+        # Kept while it waits: downloads are held back for so long and no longer.
+        since = setup[step]["since"] if state == "doing" else None
+        since = since or (now.isoformat() if now else now_iso())
+        setup[step] = {"state": state, "code": code, "said": said, "since": since}
+        _write_setup(conn, disk_id, setup)
+
+
+# === What a person asks for ===
+
+
+def begin(conn: sqlite3.Connection, path: str, name: str) -> int:
+    """Take up the disk at *path*, one ``candidates`` offers; its id. Raises Refused."""
+    path = os.path.normpath(path)
+    found = next((c for c in candidates(conn) if c.path == path and c.disk_id is None), None)
+    if found is None:
+        raise Refused("not_listed", "mediaman doesn’t see that disk.")
+    if found.why_not:
+        raise Refused(found.why_not, "This disk can’t be used.")
+    name = name.strip()
+    if not 0 < len(name) <= 64 or not name.isprintable():
+        raise Refused("bad_name", "Give the disk a name.")
+    taken = {row["name"].casefold() for row in conn.execute("SELECT name FROM engine_disks")}
+    if name.casefold() in taken:
+        raise Refused("name_taken", "Another disk has that name.")
+    _check_leave(conn, path, None, name, _plex(conn))
+    with write_transaction(conn):
+        if conn.execute("SELECT 1 FROM engine_disks WHERE path = ?", (path,)).fetchone():
+            raise Refused("not_listed", "That disk is being added already.")
+        made = conn.execute(
+            "INSERT INTO engine_disks (name, path, state, setup, added_at)"
+            " VALUES (?, ?, 'adding', ?, ?)",
+            (name, path, json.dumps(_fresh()), now_iso()),
+        )
+    assert made.lastrowid is not None
+    return made.lastrowid
+
+
+def share(conn: sqlite3.Connection, disk_id: int) -> None:
+    """Have the disk in use that serves only its own libraries serve every one. Raises Refused."""
+    found = next((c for c in candidates(conn) if c.disk_id == disk_id), None)
+    if found is None:
+        raise Refused("not_listed", "That disk can’t be taken up now.")
+    if found.why_not:
+        raise Refused(found.why_not, "This disk can’t be used.")
+    _check_leave(conn, found.path, disk_id, found.name, _plex(conn))
+    with write_transaction(conn):
+        conn.execute(
+            "UPDATE engine_disks SET path = ? WHERE id = ? AND NOT EXISTS"
+            " (SELECT 1 FROM engine_disks WHERE path = ?)",
+            (found.path, disk_id, found.path),
+        )
+        _write_setup(conn, disk_id, _fresh())
+
+
+def _is_plex_path(path: str) -> bool:
+    absolute = path.startswith(("/", "\\\\")) or path[1:3] in (":\\", ":/")
+    parts = path.replace("\\", "/").split("/")
+    return absolute and len(path) <= 1000 and path.isprintable() and ".." not in parts
+
+
+def retry(conn: sqlite3.Connection, disk_id: int, plex_path: str | None = None) -> None:
+    """Go on from the step that failed. *plex_path* is where a person says Plex sees the disk."""
+    disk = places.disk(conn, disk_id)
+    setup = _setup(conn, disk_id)
+    if disk is None or disk.id not in _pending(conn):
+        raise Refused("not_listed", "There is nothing to try again for that disk.")
+    plex_path = (plex_path or "").strip() or None
+    if plex_path is not None and not _is_plex_path(plex_path):
+        raise Refused("bad_path", "Give the whole path, as Plex has it.")
+    _check_leave(conn, disk.path, disk_id, disk.name, _plex(conn))
+    for step in setup.values():
+        if step["state"] != "done":
+            step.update(state="todo", code=None, said=None, since=None)
+    with write_transaction(conn):
+        _write_setup(conn, disk_id, setup)
+        if plex_path:
+            conn.execute("UPDATE engine_disks SET plex_path = ? WHERE id = ?", (plex_path, disk_id))
+
+
+def library_added(conn: sqlite3.Connection, library_id: str) -> None:
+    """A library was ticked: each disk that serves every library makes it a folder. Where there
+    is no such disk, it takes the folder Plex has it in.
+
+    What goes wrong with a folder stands as a failed step on its disk.
+    """
+    library_id = str(library_id)
+    plex = _plex(conn)
+    pending = _pending(conn)
+    shared = [
+        disk
+        for disk in places.disks(conn, "adding", "in_use")
+        if disk.shared or disk.id in pending or disk.state == "adding"
+    ]
+    if not shared:
+        _take_plex_folder(conn, library_id, plex)
+        return
+    libraries = _libraries(conn, plex)
+    for disk in shared:
+        # A disk that has a folder for it already is left as it is.
+        if libraries is not None and disk.id not in pending:
+            missing = _missing(conn, disk.path, disk.id, libraries)
+            if missing is not None and library_id not in missing:
+                continue
+        with write_transaction(conn):
+            _write_setup(conn, disk.id, _fresh())
+        if libraries is None:
+            _set(conn, disk.id, "folders", "failed", "plex_silent", _PLEX_SILENT)
+        else:
+            _make_folders(conn, disk.id, libraries)
+
+
+def _take_plex_folder(conn: sqlite3.Connection, library_id: str, plex: PlexClient | None) -> None:
+    # Imported where used: quality_files calls this module.
+    from mediaman.domain.engine import quality_files
+
+    settings = config_store.get_library_settings(conn, library_id)
+    if settings is not None and settings["root_folder_id"] is not None:
+        return
+    libraries = _libraries(conn, plex)
+    found = (libraries or {}).get(library_id)
+    if found is None:
+        logger.warning("disks.library_unknown library=%r", library_id)
+        return
+    listed = plex_paths.locations(conn).get(library_id, [])
+    plex_type = "movie" if found.kind == "movie" else "show"
+    guess = quality_files.guesses(conn, [(library_id, plex_type, found.title, listed)])
+    folder = guess[library_id][1]
+    if folder is None:
+        logger.warning("disks.library_has_no_folder library=%r", library_id)
+        return
+    _save_library(conn, library_id, found, folder)
+
+
+def _save_library(
+    conn: sqlite3.Connection, library_id: str, library: _Library, folder: str
+) -> None:
+    """Give the library *folder*, with the rules a save in Settings would give it."""
+    from mediaman.domain.engine import quality_files
+
+    entry = {"plex_library_id": library_id, "kind": library.kind, "new_folder": folder}
+    names = {library_id: library.title} if library.title else {}
+    added = quality_files.save(conn, [], [entry], names=names, now=now_iso())
+    _mark(conn, added)
+
+
+# === The steps ===
+
+
+def _mark(conn: sqlite3.Connection, folders: Collection[str]) -> None:
+    from mediaman.domain.engine.importing.run import mark_root
+
+    presence.choose(conn, mark_root, folders)
+    presence.note_seen(conn, mark_root)
+
+
+def _is_mounted(path: str) -> bool:
+    """Whether the disk at *path* is there, so that nothing is made where only its mount point
+    was left."""
+    if not os.path.isdir(path):
+        return False
+    if mounts.MountTable().point_of(os.path.realpath(path)) is None:
+        return True
+    return bool(_on_mount(path, mounts.candidates()))
+
+
+def _make_folders(
+    conn: sqlite3.Connection, disk_id: int, libraries: Mapping[str, _Library]
+) -> None:
+    disk = places.disk(conn, disk_id)
+    assert disk is not None
+    folders = _missing(conn, disk.path, disk_id, libraries)
+    if folders is None:
+        _set(conn, disk_id, "folders", "doing", "plex_silent", _PLEX_SILENT)
+        return
+    if _without_leave(list(folders.values())):
+        said = str(NoLeave(list(folders.values()), disk.name))
+        _set(conn, disk_id, "folders", "failed", "no_leave", said)
+        return
+    if not _is_mounted(disk.path):
+        said = "mediaman can’t find the disk. Plug it in, then try again."
+        _set(conn, disk_id, "folders", "failed", "folder_failed", said)
+        return
+    try:
+        for library_id, folder in folders.items():
+            _make_folder(conn, disk_id, library_id, libraries[library_id], folder)
+    except (OSError, ValueError) as exc:
+        logger.warning("disks.folder_not_made disk=%s", disk_id, exc_info=True)
+        said = f"mediaman couldn’t make a folder: {getattr(exc, 'strerror', None) or exc}."
+        _set(conn, disk_id, "folders", "failed", "folder_failed", said)
+        return
+    _claim_roots(conn, disk_id)
+    _set(conn, disk_id, "folders", "done")
+
+
+def _make_folder(
+    conn: sqlite3.Connection, disk_id: int, library_id: str, library: _Library, folder: str
+) -> None:
+    with contextlib.suppress(FileExistsError):
+        os.mkdir(folder)
+    if not os.path.isdir(folder):
+        raise ValueError(f"{folder} is not a folder")
+    row = conn.execute("SELECT id FROM engine_root_folders WHERE path = ?", (folder,)).fetchone()
+    root_id = row["id"] if row else store.add_root_folder(conn, library.kind, folder, now_iso())
+    with write_transaction(conn):
+        conn.execute(
+            "UPDATE engine_root_folders SET disk_id = ?, plex_library_id = ? WHERE id = ?",
+            (disk_id, library_id, root_id),
+        )
+    settings = config_store.get_library_settings(conn, library_id)
+    if settings is None or settings["root_folder_id"] is None:
+        _save_library(conn, library_id, library, folder)
+    _mark(conn, [folder])
+
+
+def _claim_roots(conn: sqlite3.Connection, disk_id: int) -> None:
+    """A folder the disk had already stays its library's, and is noted so."""
+    with write_transaction(conn):
+        conn.execute(
+            "UPDATE engine_root_folders SET plex_library_id = (SELECT MIN(l.plex_library_id)"
+            " FROM engine_library_settings l WHERE l.root_folder_id = engine_root_folders.id)"
+            " WHERE disk_id = ? AND plex_library_id IS NULL",
+            (disk_id,),
+        )
+
+
+def _join(base: str, rest: str) -> str:
+    """*rest*, a path with ``/``, below *base*, a folder as Plex names it."""
+    if not rest:
+        return base
+    windows = "\\" in base or base[1:2] == ":"
+    separator = "\\" if windows else "/"
+    return base.rstrip("/\\") + separator + rest.strip("/").replace("/", separator)
+
+
+def _plex_names(conn: sqlite3.Connection, disk: places.Disk, typed: str | None) -> list[str]:
+    """What Plex may call the disk: what was typed, mediaman's own path, and what the names of
+    other folders make of it."""
+    pairs = [
+        (row["path"], row["plex_path"])
+        for row in conn.execute(
+            "SELECT path, plex_path FROM engine_root_folders WHERE plex_path IS NOT NULL"
+        )
+    ]
+    pairs += [
+        (mine, theirs)
+        for found in plex_paths.in_force(conn).values()
+        for theirs, mine in found.rules
+    ]
+    names = [*([typed] if typed else []), disk.path]
+    # Every level of each pair is tried: a wrong name cannot show the folder just made.
+    for mine, theirs in pairs:
+        ours = mine.strip("/").split("/")
+        other = theirs.replace("\\", "/").rstrip("/").split("/")
+        for cut in range(len(ours) + 1):
+            above = "/" + "/".join(ours[: len(ours) - cut])
+            base = "/".join(other[: max(len(other) - cut, 0)])
+            if base and _under(disk.path, above):
+                if "\\" in theirs:
+                    base = base.replace("/", "\\")
+                names.append(_join(base, disk.path[len(above) :].strip("/")))
+    return list(dict.fromkeys(names))
+
+
+def _find(conn: sqlite3.Connection, plex: PlexClient, disk: places.Disk) -> bool:
+    """Ask Plex's folder browser for a folder made on the disk, and note where it sees each of
+    the disk's folders. False where it sees it nowhere."""
+    row = conn.execute("SELECT plex_path FROM engine_disks WHERE id = ?", (disk.id,)).fetchone()
+    home = disk.roots[0].path
+    for left in os.listdir(home):
+        if left.startswith(_FIND_PREFIX):
+            with contextlib.suppress(OSError):
+                os.rmdir(os.path.join(home, left))
+    probe = os.path.join(home, _FIND_PREFIX + secrets.token_hex(6))
+    os.mkdir(probe)
+    try:
+        rest = probe[len(disk.path) :]
+        seen = next(
+            (
+                name
+                for name in _plex_names(conn, disk, row["plex_path"])
+                if plex.finds_folder(_join(name, rest.strip("/")))
+            ),
+            None,
+        )
+    finally:
+        os.rmdir(probe)
+    if seen is None:
+        return False
+    with write_transaction(conn):
+        conn.executemany(
+            "UPDATE engine_root_folders SET plex_path = ? WHERE id = ?",
+            [
+                (_join(seen, root.path[len(disk.path) :].strip("/")), root.id)
+                for root in disk.roots
+                if root.plex_path is None
+            ],
+        )
+    return True
+
+
+def _plex_step(conn: sqlite3.Connection, disk_id: int, plex: PlexClient | None) -> None:
+    disk = places.disk(conn, disk_id)
+    assert disk is not None
+    if not disk.roots:
+        _set(conn, disk_id, "plex", "done")
+        return
+    if plex is None:
+        _set(conn, disk_id, "plex", "doing", "plex_silent", _PLEX_SILENT)
+        return
+    # Imported where used: the engine's Plex code is not loaded with this module.
+    from mediaman.domain.disks import plex_folders
+    from mediaman.domain.engine.importing.plex_scan import PLEX_ERRORS
+
+    if not _is_mounted(disk.path):
+        said = "mediaman can’t find the disk. Plug it in, then try again."
+        _set(conn, disk_id, "plex", "failed", "folder_failed", said)
+        return
+    try:
+        if any(root.plex_path is None for root in disk.roots):
+            if not _find(conn, plex, disk):
+                said = "Plex can’t find the disk. Say where Plex sees it, then try again."
+                _set(conn, disk_id, "plex", "failed", "plex_cannot_find", said)
+                return
+            disk = places.disk(conn, disk_id)
+            assert disk is not None
+        plex_folders.settle(conn, plex)
+        wanted = [
+            (root.library, root.plex_path)
+            for root in disk.roots
+            if root.library is not None and root.plex_path is not None
+        ]
+        for library, path in wanted:
+            listed = {folder.rstrip("/\\") for folder in plex.folders(library)}
+            if path.rstrip("/\\") not in listed:
+                said = "Plex hasn’t taken the folder yet. mediaman tries again."
+                _set(conn, disk_id, "plex", "doing", "plex_waiting", said)
+                return
+        for library, path in wanted:
+            plex.scan(library, path)
+    except PLEX_ERRORS:
+        logger.warning("disks.plex_step_waits disk=%s", disk_id, exc_info=True)
+        _set(conn, disk_id, "plex", "doing", "plex_silent", _PLEX_SILENT)
+        return
+    _set(conn, disk_id, "plex", "done")
+
+
+def _nzbget_step(
+    conn: sqlite3.Connection, disk_id: int, nzbget: NzbgetClient | None, now: datetime
+) -> None:
+    if _enabled_client(conn) is None:
+        _set(conn, disk_id, "nzbget", "done")
+        return
+    disk = places.disk(conn, disk_id)
+    assert disk is not None
+    try:
+        answer = "busy" if nzbget is None else add_for(conn, nzbget, disk.roots)
+    except SetupNotDone as exc:
+        _set(conn, disk_id, "nzbget", "failed", exc.code, str(exc))
+        return
+    if answer == "busy":
+        _set(conn, disk_id, "nzbget", "doing", "nzbget_busy", _NZBGET_BUSY, now)
+    else:
+        _set(conn, disk_id, "nzbget", "done")
+
+
+def _finish(conn: sqlite3.Connection, disk_id: int, stop: Callable[[], bool]) -> None:
+    disk = places.disk(conn, disk_id)
+    assert disk is not None
+    if disk.speed is None:
+        try:
+            from mediaman.domain.disks import measuring
+
+            measuring.run(conn, disk, stop=stop)
+        except Exception:  # rationale: a disk with no figure counts as the slowest
+            logger.warning("disks.not_measured disk=%s", disk_id, exc_info=True)
+    with write_transaction(conn):
+        conn.execute(
+            "UPDATE engine_disks SET state = 'in_use', shared = 1 WHERE id = ?", (disk_id,)
+        )
+
+
+def _carry(
+    conn: sqlite3.Connection,
+    disk_id: int,
+    plex: PlexClient | None,
+    nzbget: NzbgetClient | None,
+    stop: Callable[[], bool],
+    now: datetime,
+) -> None:
+    for step in _STEPS:
+        state = _setup(conn, disk_id)[step]["state"]
+        if state == "failed":
+            return
+        if state != "done":
+            if step == "folders":
+                libraries = _libraries(conn, plex)
+                if libraries is None:
+                    _set(conn, disk_id, step, "doing", "plex_silent", _PLEX_SILENT)
+                else:
+                    _make_folders(conn, disk_id, libraries)
+            elif step == "plex":
+                _plex_step(conn, disk_id, plex)
+            else:
+                _nzbget_step(conn, disk_id, nzbget, now)
+            if _setup(conn, disk_id)[step]["state"] != "done":
+                return
+    disk = places.disk(conn, disk_id)
+    if disk is not None and (disk.state == "adding" or not disk.shared):
+        _finish(conn, disk_id, stop)
+
+
+def carry_on(
+    conn: sqlite3.Connection,
+    plex: PlexClient | None,
+    nzbget: NzbgetClient | None,
+    *,
+    stop: Callable[[], bool] = lambda: False,
+    now: datetime | None = None,
+) -> None:
+    """Take each disk that is being set up as far as it goes now. To be called outside a write
+    transaction."""
+    now = now or now_utc()
+    pending = _pending(conn)
+    begun = {r["id"] for r in conn.execute("SELECT id FROM engine_disks WHERE setup IS NOT NULL")}
+    for disk in places.disks(conn, "adding", "in_use"):
+        # One whose steps are all done but which was not finished is finished here.
+        unfinished = disk.state == "adding" or (disk.id in begun and not disk.shared)
+        if disk.id not in pending and not unfinished:
+            continue
+        try:
+            _carry(conn, disk.id, plex, nzbget, stop, now)
+        except Exception:  # rationale: it has to be told on the row, and one disk holds up none
+            logger.exception("disks.setup_failed disk=%s", disk.id)
+            for step, found in _setup(conn, disk.id).items():
+                if found["state"] != "done":
+                    said = "Something went wrong. Try again."
+                    _set(conn, disk.id, step, "failed", "failed", said)
+                    break
