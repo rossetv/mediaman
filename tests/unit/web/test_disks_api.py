@@ -183,10 +183,29 @@ def test_each_disk_says_the_weightiest_thing_that_holds(client, conn, tmp_path) 
     assert found["Satchel"]["away"]["was"] == "empty"
     away = found["Passport"]["away"]
     assert (away["asked"], away["can_go"], away["restart"]) == (True, True, False)
-    counts_on = datetime.fromisoformat(away["counts_on"])
-    assert (counts_on.minute, counts_on.second) == (0, 0)
-    assert timedelta(days=6, hours=21) < counts_on - now_utc() < timedelta(days=7)
+    assert timedelta(days=6, hours=21) < datetime.fromisoformat(away["counts_on"]) - now_utc()
     assert (found["Media"]["can_stop"], found["Passport"]["can_stop"]) == (True, False)
+
+
+def test_the_time_a_disk_counts_as_gone_is_never_named_later_than_it_is(
+    client, conn, tmp_path
+) -> None:
+    looked = now_utc().replace(microsecond=0) - timedelta(seconds=40)
+    _disk(conn, tmp_path, "Media")
+    _disk(
+        conn,
+        tmp_path,
+        "Passport",
+        away_since=_ago(hours=2),
+        away_seconds=3600,
+        looked_at=looked.isoformat(),
+    )
+
+    away = _listed(client)["Passport"]["away"]
+
+    # The time since the last look counts too, at the next one.
+    earliest = looked + timedelta(days=7, seconds=-3600)
+    assert datetime.fromisoformat(away["counts_on"]) == earliest.replace(second=0)
 
 
 @pytest.mark.parametrize(

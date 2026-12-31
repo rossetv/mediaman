@@ -15,7 +15,6 @@ import os
 import shutil
 import sqlite3
 from collections.abc import Collection, Mapping
-from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request
@@ -112,12 +111,6 @@ def _write(admin: str, what: str) -> JSONResponse | None:
 
 
 # === The list ===
-
-
-def _iso_hour(at: datetime) -> str:
-    """*at* on the next whole hour: the count it comes from creeps by some seconds."""
-    whole = at.replace(minute=0, second=0, microsecond=0)
-    return (whole if whole == at else whole + timedelta(hours=1)).isoformat()
 
 
 def _figures(request: Request, username: str) -> dict[int, dict[str, Any]]:
@@ -257,7 +250,9 @@ def _away(conn: sqlite3.Connection, disk: places.Disk, row: sqlite3.Row) -> dict
     counts_on = None
     if can_go and row["answer"] != "coming":
         counted = clock.Absence(away_seconds=row["away_seconds"] or 0)
-        counts_on = _iso_hour(clock.counts_on(counted, now_utc()))
+        # From the last look, as the time since counts at the next one; never named later.
+        looked = parse_iso_utc(row["looked_at"]) or now_utc()
+        counts_on = clock.counts_on(counted, looked).replace(second=0, microsecond=0).isoformat()
     return {
         "since": since.isoformat(),
         "asked": row["asked_at"] is not None,
