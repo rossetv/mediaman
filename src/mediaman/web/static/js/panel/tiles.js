@@ -46,7 +46,7 @@
     at.setAttribute('data-says', words);
     at.hidden = !words;
     at.textContent = '';
-    if (words) at.append(MM.dom.icon('i-triangle-exclamation'), words);
+    if (words) at.append(MM.dom.icon('i-triangle-exclamation'), el('span', null, words));
   }
 
   function first(title, words) {

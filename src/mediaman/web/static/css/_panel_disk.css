@@ -5,7 +5,7 @@
 #you .space-c--other { --c: var(--other); }
 
 /* ---- the figure and the bar ---- */
-#you .dk-fig { width: fit-content; max-width: 100%; margin: 0 0 20px; font-size: calc(18rem / 17); color: var(--t2); font-variant-numeric: tabular-nums; }
+#you .dk-fig { width: fit-content; max-width: 100%; overflow-wrap: anywhere; margin: 0 0 20px; font-size: calc(18rem / 17); color: var(--t2); font-variant-numeric: tabular-nums; }
 #you .dk-fig b { white-space: nowrap; margin-right: 8px; font: 600 calc(64rem / 17)/1.1 var(--font-display); letter-spacing: -.035em; color: var(--t1); }
 #you .dk-page .space-bar { position: relative; display: flex; align-items: center; height: 22px; }
 #you .dk-page .space-bar__track { flex: 1; min-width: 0; display: flex; gap: 4px; height: 22px; border-radius: 11px; }
@@ -50,7 +50,7 @@
 #you .dk-disk { position: relative; min-width: 0; padding: 18px 22px 20px; border-radius: 22px; background: var(--glass); box-shadow: var(--lift); }
 #you .dk-disk::after { content: ""; position: absolute; inset: 0; padding: 1px; border-radius: inherit; background: linear-gradient(170deg, var(--lit), var(--rim) 38%, var(--rim) 72%, rgb(255 255 255 / .15)); -webkit-mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); pointer-events: none; }
 #you .dk-disk__l { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; font-size: calc(15rem / 17); }
-#you .dk-disk__l b { font-weight: 600; }
+#you .dk-disk__l b { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
 #you .dk-av { font-size: calc(14rem / 17); color: var(--t2); font-variant-numeric: tabular-nums; }
 #you .dk-disk.is-lost .dk-av, #you .dk-disk.is-lost .dk-was { color: var(--amber-text); }
 #you .dk-page .dk-bar { display: flex; height: 10px; margin-top: 12px; border-radius: 6px; overflow: hidden; background: rgb(255 255 255 / .09); }
