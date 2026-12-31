@@ -1,0 +1,100 @@
+"""The folders each Plex library has on the disks: added and left out as disks come and go.
+
+The one place that changes them. A folder of Plex's that is none of a disk's root folders stays
+as it is, and a library is never left without a folder.
+"""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+from collections import defaultdict
+from typing import TYPE_CHECKING
+
+from mediaman.domain.disks import trash
+from mediaman.domain.engine import state
+from mediaman.domain.engine.importing.plex_scan import PLEX_ERRORS
+from mediaman.domain.engine.library import plex_paths
+from mediaman.domain.engine.library.plex_folders import mapper_of
+from mediaman.platform.db import write_transaction
+from mediaman.shared.time import now_iso
+
+if TYPE_CHECKING:
+    from mediaman.domain.library.metadata.plex import PlexClient
+
+logger = logging.getLogger(__name__)
+
+# Libraries whose error is already in the log.
+_said: set[str] = set()
+
+
+def settle(conn: sqlite3.Connection, plex: PlexClient) -> None:
+    """Have each Plex library list the folders its disks' root folders have there, and none of a
+    disk that is gone or emptied. To be called outside a write transaction."""
+    wanted: dict[str, list[str]] = defaultdict(list)
+    left: dict[str, list[sqlite3.Row]] = defaultdict(list)
+    rows = conn.execute(
+        "SELECT r.id, r.path, r.plex_path, d.state,"
+        " COALESCE(r.plex_library_id, l.plex_library_id) AS library FROM engine_root_folders r"
+        " JOIN engine_disks d ON d.id = r.disk_id"
+        " LEFT JOIN engine_library_settings l"
+        " ON l.root_folder_id = r.id AND r.plex_library_id IS NULL"
+        " ORDER BY r.id"
+    ).fetchall()
+    for row in rows:
+        if row["library"] is None:
+            continue
+        if row["state"] in ("gone", "empty"):
+            left[str(row["library"])].append(row)
+        elif row["plex_path"]:
+            wanted[str(row["library"])].append(row["plex_path"])
+    for library in sorted({*wanted, *left}):
+        try:
+            _settle(conn, plex, library, wanted.get(library, []), left.get(library, []))
+        except (*PLEX_ERRORS, ValueError) as exc:
+            if library not in _said:
+                _said.add(library)
+                logger.warning("the folders of Plex library %s not changed: %s", library, exc)
+        else:
+            _said.discard(library)
+
+
+def _plain(folder: str) -> str:
+    return folder.rstrip("/\\") or folder
+
+
+def _settle(
+    conn: sqlite3.Connection,
+    plex: PlexClient,
+    library: str,
+    wanted: list[str],
+    left: list[sqlite3.Row],
+) -> None:
+    listed = plex.folders(library)
+    have = {_plain(folder) for folder in listed}
+    keep = {_plain(folder) for folder in wanted}
+    added = [folder for folder in wanted if _plain(folder) not in have]
+    mapper = mapper_of(plex_paths.in_force(conn), library) if left else None
+    dropped: dict[str, int] = {}
+    for folder in listed:
+        if mapper is None or _plain(folder) in keep:
+            continue
+        there = plex_paths.placed(mapper, _plain(folder))
+        for root in left:
+            # Only the folder itself: one inside it could not be put back by the one name kept.
+            if _plain(folder) == _plain(root["plex_path"] or "") or there == root["path"]:
+                dropped[folder] = root["id"]
+    kept = [folder for folder in listed if folder not in dropped]
+    if not (added or dropped) or not (kept or added):
+        return
+    if dropped:
+        with write_transaction(conn):
+            # How it goes back, should the disk return.
+            conn.executemany(
+                "UPDATE engine_root_folders SET plex_path = ? WHERE id = ? AND plex_path IS NULL",
+                list(dropped.items()),
+            )
+            trash.mark(conn, library)
+    plex.set_folders(library, [*kept, *added])
+    for folder in added:
+        state.plan_scan(conn, library, folder, now_iso())
