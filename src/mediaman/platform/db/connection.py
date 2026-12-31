@@ -91,7 +91,7 @@ def write_transaction(conn: sqlite3.Connection) -> Iterator[None]:
 
 # The version PRAGMA user_version holds. To change a table that exists: raise it, have init_db
 # step a database of the version before up to it, and let _refuse_old_schema pass that one too.
-SCHEMA_VERSION = 41
+SCHEMA_VERSION = 42
 # The oldest version init_db steps up from.
 _STEPS_FROM = 39
 
@@ -188,6 +188,37 @@ def _step_to_41(conn: sqlite3.Connection) -> None:
         conn.execute("PRAGMA user_version = 41")
 
 
+# What version 42 adds to tables there already, each NULL in the rows there are.
+_COLUMNS_42 = (
+    ("engine_root_folders", "disk_id", "INTEGER REFERENCES engine_disks(id) ON DELETE SET NULL"),
+    ("engine_root_folders", "plex_library_id", "TEXT"),
+    ("engine_root_folders", "category", "TEXT"),
+    ("engine_root_folders", "plex_path", "TEXT"),
+    ("engine_movie_files", "root_folder_id", "INTEGER REFERENCES engine_root_folders(id)"),
+    ("engine_movie_files", "folder", "TEXT"),
+    ("engine_episode_files", "root_folder_id", "INTEGER REFERENCES engine_root_folders(id)"),
+    ("engine_episode_files", "folder", "TEXT"),
+    (
+        "engine_grabs",
+        "root_folder_id",
+        "INTEGER REFERENCES engine_root_folders(id) ON DELETE SET NULL",
+    ),
+)
+
+
+def _step_to_42(conn: sqlite3.Connection) -> None:
+    """Add what lets a library's titles lie on several disks."""
+    with write_transaction(conn):
+        if conn.execute("PRAGMA user_version").fetchone()[0] != 41:
+            return
+        for table, column, declared in _COLUMNS_42:
+            there = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+            # A table not there yet is made whole by the schema's script.
+            if there and column not in there:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {declared}")
+        conn.execute("PRAGMA user_version = 42")
+
+
 def init_db(db_path: str) -> sqlite3.Connection:
     """Open the database, creating it if needed.
 
@@ -210,6 +241,8 @@ def init_db(db_path: str) -> sqlite3.Connection:
             _step_to_40(conn)
         if version in (_STEPS_FROM, 40):
             _step_to_41(conn)
+        if version in (_STEPS_FROM, 40, 41):
+            _step_to_42(conn)
         # A new database gets its stamp with its tables: tables without one are refused.
         stamp = f"PRAGMA user_version = {SCHEMA_VERSION};" if version == 0 else ""
         conn.executescript(f"BEGIN IMMEDIATE;{SCHEMA}{ENGINE_SCHEMA}{stamp}COMMIT;")

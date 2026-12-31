@@ -32,13 +32,60 @@ CREATE TABLE IF NOT EXISTS engine_meta (
 
 -- === Titles: where media lives and how it is judged ===
 
+-- A disk in use, being added, emptied, or gone; path is the folder its library folders are made
+-- in. Its state never rewrites its files' rows.
+CREATE TABLE IF NOT EXISTS engine_disks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    path TEXT NOT NULL UNIQUE,
+    -- 0: serves only the libraries it had before disks could be shared.
+    shared INTEGER NOT NULL DEFAULT 0 CHECK (shared IN (0, 1)),
+    -- adding | in_use | emptying | empty | gone
+    state TEXT NOT NULL DEFAULT 'in_use',
+    -- JSON {folders|plex|nzbget: {state: todo|doing|done|failed, code, said, since}}
+    setup TEXT,
+    -- What a person typed as where Plex sees it.
+    plex_path TEXT,
+    -- Bytes a second.
+    speed INTEGER,
+    measured_at TEXT,
+    -- The counted absence.
+    away_since TEXT,
+    away_seconds INTEGER DEFAULT 0,
+    looked_at TEXT,
+    asked_at TEXT,
+    -- coming | NULL
+    answer TEXT,
+    gone_at TEXT,
+    -- JSON {kept, partly, others, by: week|person}
+    gone_said TEXT,
+    emptying_at TEXT,
+    -- JSON list of media item ids: the titles a person gave leave to evict for emptying it.
+    leave TEXT,
+    back_at TEXT,
+    -- While mediaman cannot see it: 1 Plex reads it, 0 it does not, NULL not asked.
+    plex_sees INTEGER,
+    -- JSON [{at, code}]
+    errors TEXT,
+    bad_since TEXT,
+    tested_at TEXT,
+    added_at TEXT NOT NULL
+);
+
 -- A folder the engine may put media in, one per kind of media.
 CREATE TABLE IF NOT EXISTS engine_root_folders (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     kind TEXT NOT NULL CHECK (kind IN ('movie', 'tv', 'anime')),
     path TEXT NOT NULL UNIQUE,
-    added_at TEXT NOT NULL
+    added_at TEXT NOT NULL,
+    -- Kept once given.
+    disk_id INTEGER REFERENCES engine_disks(id) ON DELETE SET NULL,
+    plex_library_id TEXT,
+    -- The download client's category for this folder; NULL takes the client's for the kind.
+    category TEXT,
+    plex_path TEXT
 );
+CREATE INDEX IF NOT EXISTS idx_engine_root_folders_disk_id ON engine_root_folders(disk_id);
 
 -- A named set of quality bounds and language rules. The bounds are ladder names.
 CREATE TABLE IF NOT EXISTS engine_quality_profiles (
@@ -168,8 +215,12 @@ CREATE TABLE IF NOT EXISTS engine_episode_files (
     length_seconds REAL,
     -- The file that took this one's place, which then waits to be deleted; 0 where none is left
     -- that did.
-    replaced_by INTEGER
+    replaced_by INTEGER,
+    -- Where the file lies when that is not the title's own root folder and folder.
+    root_folder_id INTEGER REFERENCES engine_root_folders(id),
+    folder TEXT
 );
+CREATE INDEX IF NOT EXISTS idx_engine_episode_files_root ON engine_episode_files(root_folder_id);
 CREATE INDEX IF NOT EXISTS idx_engine_episode_files_series_id
     ON engine_episode_files(series_id);
 CREATE INDEX IF NOT EXISTS idx_engine_episode_files_grab
@@ -285,8 +336,12 @@ CREATE TABLE IF NOT EXISTS engine_movie_files (
     other_show_state TEXT,
     other_show_why TEXT,
     -- As of an episode's file.
-    replaced_by INTEGER
+    replaced_by INTEGER,
+    -- Where the file lies when that is not the title's own root folder and folder.
+    root_folder_id INTEGER REFERENCES engine_root_folders(id),
+    folder TEXT
 );
+CREATE INDEX IF NOT EXISTS idx_engine_movie_files_root ON engine_movie_files(root_folder_id);
 CREATE INDEX IF NOT EXISTS idx_engine_movie_files_movie_id ON engine_movie_files(movie_id);
 CREATE INDEX IF NOT EXISTS idx_engine_movie_files_grab
     ON engine_movie_files(imported_from_grab_id);
@@ -465,8 +520,11 @@ CREATE TABLE IF NOT EXISTS engine_grabs (
     -- for its room.
     unsure INTEGER NOT NULL DEFAULT 0,
     -- Since when its import waits for someone who may only be watching the file it replaces.
-    doubted_since TEXT
+    doubted_since TEXT,
+    -- Where it is headed when that is not the title's own root folder.
+    root_folder_id INTEGER REFERENCES engine_root_folders(id) ON DELETE SET NULL
 );
+CREATE INDEX IF NOT EXISTS idx_engine_grabs_root_folder_id ON engine_grabs(root_folder_id);
 CREATE INDEX IF NOT EXISTS idx_engine_grabs_state ON engine_grabs(state);
 CREATE INDEX IF NOT EXISTS idx_engine_grabs_title ON engine_grabs(kind, title_id);
 CREATE INDEX IF NOT EXISTS idx_engine_grabs_created_at ON engine_grabs(created_at);
@@ -582,6 +640,71 @@ CREATE TABLE IF NOT EXISTS engine_events (
 );
 CREATE INDEX IF NOT EXISTS idx_engine_events_at ON engine_events(at);
 CREATE INDEX IF NOT EXISTS idx_engine_events_grab_id ON engine_events(grab_id);
+
+-- === Disks: moving files between them ===
+
+-- A film, or a season, to be moved from one disk to another.
+CREATE TABLE IF NOT EXISTS engine_moves (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    title_id INTEGER NOT NULL,
+    season INTEGER,
+    from_disk INTEGER NOT NULL,
+    to_disk INTEGER NOT NULL,
+    -- room | emptying | asked
+    why TEXT NOT NULL,
+    -- queued | copying | copied | switched | done | failed | cancelled
+    state TEXT NOT NULL DEFAULT 'queued',
+    -- JSON [{file_id, from, to, size, made}]; made: this move wrote it.
+    files TEXT NOT NULL DEFAULT '[]',
+    bytes_total INTEGER NOT NULL DEFAULT 0,
+    bytes_done INTEGER NOT NULL DEFAULT 0,
+    asked_at TEXT NOT NULL,
+    started_at TEXT,
+    updated_at TEXT,
+    tries INTEGER NOT NULL DEFAULT 0,
+    error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_engine_moves_state ON engine_moves(state);
+
+-- A film or episode that let go of a file because it was got again elsewhere, or its disk counts
+-- as gone. The file's row stays, and says which disk it is on.
+CREATE TABLE IF NOT EXISTS engine_parted_files (
+    -- 'movie' or 'episode'; slot_id is the film's or the episode's id.
+    kind TEXT NOT NULL,
+    slot_id INTEGER NOT NULL,
+    file_id INTEGER NOT NULL,
+    parted_at TEXT NOT NULL,
+    -- again | gone
+    why TEXT NOT NULL,
+    evicted_at TEXT,
+    PRIMARY KEY (kind, slot_id, file_id)
+);
+CREATE INDEX IF NOT EXISTS idx_engine_parted_files_file ON engine_parted_files(kind, file_id);
+
+-- Where each file is: its own root folder and folder, else its title's.
+CREATE VIEW IF NOT EXISTS engine_file_places AS
+SELECT f.kind, f.file_id, f.title_id, r.id AS root_folder_id, r.path AS root, f.folder,
+    f.relative_path,
+    rtrim(r.path, '/') || '/' || f.folder || '/' || f.relative_path AS path
+FROM (
+    SELECT 'movie' AS kind, x.id AS file_id, x.movie_id AS title_id, x.relative_path,
+        COALESCE(x.root_folder_id, t.root_folder_id) AS root_folder_id,
+        COALESCE(x.folder, t.path) AS folder
+    FROM engine_movie_files x JOIN engine_movies t ON t.id = x.movie_id
+    UNION ALL
+    SELECT 'episode', x.id, x.series_id, x.relative_path,
+        COALESCE(x.root_folder_id, t.root_folder_id), COALESCE(x.folder, t.path)
+    FROM engine_episode_files x JOIN engine_series t ON t.id = x.series_id
+) f JOIN engine_root_folders r ON r.id = f.root_folder_id;
+
+CREATE VIEW IF NOT EXISTS engine_grab_places AS
+SELECT g.id AS grab_id, r.id AS root_folder_id, r.path AS root
+FROM engine_grabs g
+LEFT JOIN engine_movies m ON g.kind = 'movie' AND m.id = g.title_id
+LEFT JOIN engine_series s ON g.kind = 'tv' AND s.id = g.title_id
+JOIN engine_root_folders r
+    ON r.id = COALESCE(g.root_folder_id, m.root_folder_id, s.root_folder_id);
 """
 
 
