@@ -622,9 +622,9 @@ def _stopped(*args, **kwargs):
     raise KeyboardInterrupt
 
 
-@pytest.mark.parametrize("cut_short", [False, True])
+@pytest.mark.parametrize("cut_at", [None, "_run_delete", "_finalise_delete"])
 @pytest.mark.parametrize("away", [None, "2026-03-09T00:00:00+00:00"])
-def test_a_delete_takes_the_copy_a_title_was_parted_from(conn, root, monkeypatch, away, cut_short):
+def test_a_delete_takes_the_copy_a_title_was_parted_from(conn, root, monkeypatch, away, cut_at):
     from mediaman.web.repository.delete_intents import reconcile_pending_delete_intents
 
     engine = _engine(root)
@@ -651,9 +651,9 @@ def test_a_delete_takes_the_copy_a_title_was_parted_from(conn, root, monkeypatch
     parted.parent.mkdir(parents=True)
     parted.write_bytes(b"old")
 
-    if cut_short:
+    if cut_at:
         with monkeypatch.context() as patch:
-            patch.setattr(deletion, "_run_delete", _stopped)
+            patch.setattr(deletion, cut_at, _stopped)
             with pytest.raises(KeyboardInterrupt):
                 _delete(conn, "m1")
         assert parted.exists()
