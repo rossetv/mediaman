@@ -124,13 +124,17 @@ def test_without_leave_to_delete_there_the_disk_cannot_be_added(
 def test_coming_back_ends_the_question_and_the_disk_is_waited_for(
     page: Any, watch_state: WatchApp
 ) -> None:
+    # A phone, where the card is far below the question.
+    page.set_viewport_size({"width": 390, "height": 844})
     page.goto(f"{watch_state.url}/?you=storage")
     _panel(page).get_by_role("button", name="Coming back").press("Enter")
 
     expect(_panel(page)).to_contain_text("You said it is coming back, so mediaman waits.")
     expect(_panel(page)).not_to_contain_text("Is Passport coming back?")
     # The keyboard goes on from the disk that was answered for.
-    expect(_panel(page).locator("a.dk-disk", has_text="Passport")).to_be_focused()
+    card = _panel(page).locator("a.dk-disk", has_text="Passport")
+    expect(card).to_be_focused()
+    expect(card).to_be_in_viewport(ratio=0.9)
 
 
 @pytest.mark.parametrize("watch_state", ["disks_asked"], indirect=True)

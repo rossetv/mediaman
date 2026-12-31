@@ -707,7 +707,8 @@
     answered = null;
     // Another question comes first; with none left, the card of the disk answered for.
     var next = had && (view.note.querySelector('button') || card || view.disks.querySelector('a'));
-    if (next) next.focus({ preventScroll: true });
+    // The card lies far below the question, so it is scrolled to.
+    if (next) next.focus({ preventScroll: next !== card });
   }
 
   function allow(button, n) {
