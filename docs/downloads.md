@@ -26,7 +26,7 @@ NZBGet sees another path? Once connected, give the folder both names on NZBGet's
 
 ![Downloads. On the way: The Hollow Archive in 12 minutes, Paper Lanterns waiting for space, The Tin Lighthouse waiting, Northern Reach still looking. Paper Lanterns is opened: 8 GB more is needed, with Make room in Disk space, Other copies, Open the film and Stop. Under it, Found on lists the indexers.](images/downloads.webp)
 
-"Isn’t connected" means a library folder is empty or gone where it held titles before. Its disk is taken to be away: nothing downloads there, nothing counts as deleted, and it goes on by itself once the disk is back. See [When a disk goes away](storage.md#when-a-disk-goes-away).
+"Isn’t connected" means a library folder is empty or gone where it held titles before. Its disk is taken to be away: nothing downloads there, nothing counts as deleted, and it goes on by itself once the disk is back. Emptied it yourself? Press **Use it as it is** on the library's page. See [When a disk goes away](storage.md#when-a-disk-goes-away).
 
 A download that says it waits for space goes on by itself once there is room. [Disk space](storage.md) says when titles are evicted to make it.
 

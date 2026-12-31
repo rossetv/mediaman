@@ -34,9 +34,11 @@ Films, TV and anime share your disks, and mediaman picks the disk for each film 
 
 ![A new title goes to the fastest disk with room. When that disk fills up it moves to a slower one, and it is evicted only when every disk is full. Give mediaman the folder above your disks, /disks:/disks:rslave, holding media disks and nothing else.](images/disks.svg)
 
-It measures each disk's speed itself. When the fastest one runs low, it moves the titles untouched longest to the next fastest, and from there on down, one at a time, keeping the original until the copy has been checked and nobody is watching it. It does not move them back.
+It measures each disk's speed itself. When the fastest one runs low, it moves the titles untouched longest to the next fastest, and so on down, one speed at a time, keeping the original until the copy has been checked and nobody is watching it. It does not move them back. Once every disk is full, nothing is sorted any more: a new title lands where the longest untouched one went.
 
 A disk you already use for one library keeps to that library until you press **Use it for everything** on its page.
+
+Renamed or moved a library's folder on a disk? [Tell mediaman and Plex](install.md#folders). mediaman follows it on each disk once Plex has the new one; if it can't, the library's page says so.
 
 ### Add a disk
 
@@ -66,13 +68,15 @@ mediaman makes the folders, adds them to your Plex libraries and sets up NZBGet.
 
 ### Take a disk out
 
-Open the disk in Disk space and press **Stop using it**. mediaman moves its titles to the other disks, then says when you can unplug it, and emails admins. What it cannot move, such as a video it does not know, stays and is named. So is an old file that the disk does not let it delete: its title is on another disk by then. **Keep using it** stops the move.
+Open the disk in Disk space and press **Stop using it**. mediaman moves its titles to the other disks, then says when you can unplug it, and emails admins. What it cannot move, such as a video it does not know, stays and is named. **Keep using it** stops the move.
 
-Where the other disks have too little room, it says how much does not fit and about how many titles it would evict, and asks first. Titles that are kept, or have no copy to download again, are never evicted; if they alone do not fit, it does not start. From a disk that lets nothing be deleted, nothing is evicted: what fits moves, and the rest stays.
+Where the other disks have too little room, it says how much does not fit and about how many titles it would evict, and asks first. Titles that are kept, or have no copy to download again, are never evicted; if they alone do not fit, it does not start.
+
+A disk that lets nothing be deleted, such as one that has turned read-only, is emptied of what fits elsewhere; the rest is named, and nothing on it is evicted. You can delete a title that moved off it only once it is unplugged.
 
 On a Mac, Eject can be refused while mediaman runs: `docker compose stop mediaman`, eject, then `docker compose up -d`. If you gave the disk by itself, remove its line from `docker-compose.yml` first.
 
-A disk that gives errors gets no new titles. **Stop using this disk** moves what can still be read, and downloads the rest again to another disk. It names what it finds no copy of.
+A disk that gives errors gets no new titles. **Stop using it** moves what can still be read, and downloads the rest again to another disk. It names what it finds no copy of.
 
 ### When a disk goes away
 
@@ -81,10 +85,12 @@ Its titles can’t be played, and mediaman deletes, moves and downloads nothing 
 | When | What happens |
 |---|---|
 | After an hour | Admins are asked whether it is coming back (in Disk space, and by email). **Coming back** makes mediaman wait, however long |
-| **Gone for good**, or a week with no answer | Kept titles are downloaded again. If there is no room for them, the longest untouched titles on your other disks go, within the daily limit; with automatic eviction off, they wait until there is. The others leave the library until somebody asks for them. **Take it off** removes the disk from the list |
+| **Gone for good**, or no answer for a week after you are asked | Kept titles, and seasons that are partly on another disk, are downloaded again. If there is no room for them, the longest untouched titles on your other disks go, within the daily limit; with automatic eviction off, they wait until there is. The others leave the library until somebody asks for them. **Take it off** removes the disk from the list |
 | You plug it back in | Its titles come back by themselves, even after it counted as gone. Of a title you now have twice, the better copy stays; the other is deleted a day later |
 
-The week counts only while mediaman runs. You are asked only where every library on the disk has another disk too; otherwise mediaman just waits. After **Take it off**, add the disk again to get its titles back. Another disk mounted in its place, also while mediaman was off, is left alone; once the old one counts as gone, add it like any other, and it takes the old one off the list. On Linux, a disk that cannot be read at all counts as away. To see that each disk is there, mediaman reads a small file on it every minute, so disks that share the libraries do not go to sleep.
+The week starts with that question and counts only while mediaman runs. You are asked only where every library on the disk has another disk too; otherwise mediaman just waits. After **Take it off**, add the disk again to get its titles back. On Linux, a disk that cannot be read at all counts as away. To see that each disk is there, mediaman reads a small file on it every minute, so disks that share the libraries do not go to sleep.
+
+mediaman knows a shared disk by the marker it left on it or, if that is lost, by the files it recorded there. Anything else mounted in its place, even while mediaman was off, is another disk and is not touched; once the old one counts as gone, add the new one like any other, and it takes the old one off the list. A library with a single folder of its own takes whatever is mounted there.
 
 ### What you can lose
 
@@ -99,6 +105,8 @@ mediaman is not a backup: it holds one copy of each title. If a disk dies, a tit
 ## Good to know
 
 - Only admins can keep a title, for 7, 30 or 90 days or for good, or delete one. Deleting a kept title in the web app ends its keep, though a show's stays while a season of it is still to come. Nothing else deletes a kept title.
+- Titles are evicted only from the disk that needs the room. There a show's last season on that disk goes first, even if later ones are on another disk.
+- A title mediaman may not delete is passed over. Where a download waits, admins are told which folder mediaman can't write to.
 - A file that changed since Plex last read it stays until Plex has scanned it again.
 - With automatic eviction off, a download that does not fit waits until you delete something.
 - An automatic upgrade never evicts anything. It waits for spare room.
