@@ -48,6 +48,15 @@ _SLOTS = {
         "engine_episode_files",
     ),
 }
+# The ``engine_meta`` key, before the table and this of a row in it, of whether it was wanted when
+# its disk began to count as gone.
+_WANTED = "parted:wanted:"
+_WANTED_BY = {
+    "engine_movies": "id",
+    "engine_episodes": "id",
+    "engine_seasons": "series_id || ':' || season_number",
+}
+_OF_SEASON = "series_id = ? AND season_number = ?"
 _GRAB_COLUMN = {"movie": "movie_id", "episode": "episode_id"}
 
 
@@ -59,15 +68,53 @@ def part(
     *,
     evicted_at: str | None = None,
 ) -> None:
-    """Have each film or episode of *slots* let go of its file, and remember which it was."""
+    """Have each film or episode of *slots* let go of its file, and remember which it was. Of a
+    disk that is *gone*, also whether it was wanted; given *evicted_at*, they are of one season,
+    which leaves whole."""
     table = _SLOTS[kind][0]
     with write_transaction(conn):
+        if why == "gone":
+            for slot in slots:
+                _note_wanted(conn, table, "id = ?", (slot,))
+            if kind == "episode" and evicted_at and (one := _slot(conn, kind, next(iter(slots)))):
+                for of_season in ("engine_seasons", "engine_episodes"):
+                    _note_wanted(conn, of_season, _OF_SEASON, (one["title"], one["season"]))
         for slot in slots:
             row = conn.execute(f"SELECT file_id FROM {table} WHERE id = ?", (slot,)).fetchone()  # nosec B608
             if row is None or row["file_id"] is None:
                 continue
             _remember(conn, kind, slot, row["file_id"], why, evicted_at)
             conn.execute(f"UPDATE {table} SET file_id = NULL WHERE id = ?", (slot,))  # nosec B608
+
+
+def _note_wanted(conn: sqlite3.Connection, table: str, where: str, params: tuple[int, ...]) -> None:
+    conn.execute(
+        "INSERT OR REPLACE INTO engine_meta (key, value)"  # nosec B608
+        f" SELECT '{_WANTED}{table}:' || {_WANTED_BY[table]}, monitored FROM {table} WHERE {where}",
+        params,
+    )
+
+
+def _as_it_left(conn: sqlite3.Connection, table: str, where: str, params: tuple[int, ...]) -> None:
+    """Have what came back be wanted as it was when it left, once; as it is where that is not
+    known."""
+    key = f"'{_WANTED}{table}:' || {_WANTED_BY[table]}"
+    conn.execute(
+        f"UPDATE {table} SET monitored = CAST(COALESCE("  # nosec B608
+        f"(SELECT value FROM engine_meta WHERE key = {key}), monitored) AS INTEGER) WHERE {where}",
+        params,
+    )
+    conn.execute(
+        f"DELETE FROM engine_meta WHERE key IN (SELECT {key} FROM {table} WHERE {where})",  # nosec B608
+        params,
+    )
+
+
+def season_as_it_left(conn: sqlite3.Connection, series_id: int, season: int) -> None:
+    """Have the season and its episodes be wanted as they were when their disk was gone."""
+    with write_transaction(conn):
+        for table in ("engine_seasons", "engine_episodes"):
+            _as_it_left(conn, table, _OF_SEASON, (series_id, season))
 
 
 def remember_copy(conn: sqlite3.Connection, kind: str, file_id: int, root_id: int) -> None:
@@ -160,9 +207,11 @@ def rejoin(conn: sqlite3.Connection, disk_id: int) -> None:
             continue
         if slot["file_id"] is not None:
             # Got again before its disk was back: the title is on record, so it did not leave.
-            if row["evicted_at"] is not None:
-                with write_transaction(conn):
+            with write_transaction(conn):
+                if row["evicted_at"] is not None:
                     _came_back(conn, kind, slot)
+                else:
+                    _as_it_left(conn, _SLOTS[kind][0], "id = ?", (slot_id,))
             continue
         if _downloading(conn, kind, slot_id):
             continue
@@ -179,7 +228,10 @@ def rejoin(conn: sqlite3.Connection, disk_id: int) -> None:
                     f"UPDATE {_SLOTS[kind][0]} SET file_id = ? WHERE id = ?",  # nosec B608
                     (file_id, slot_id),
                 )
-                _unmark(conn, kind, slot, row["evicted_at"])
+                if row["evicted_at"] is None:
+                    _as_it_left(conn, _SLOTS[kind][0], "id = ?", (slot_id,))
+                elif _unmark(conn, kind, slot, row["evicted_at"]) and kind == "episode":
+                    season_as_it_left(conn, slot["title"], slot["season"])
             else:
                 with contextlib.suppress(ValueError):  # an import still names it
                     store.remove_file(conn, kind, file_id)
@@ -198,37 +250,25 @@ def _came_back(conn: sqlite3.Connection, kind: str, slot: sqlite3.Row) -> None:
     )
 
 
-def _unmark(
-    conn: sqlite3.Connection,
-    kind: str,
-    slot: sqlite3.Row,
-    evicted_at: str | None,
-    *,
-    wanted: bool = True,
-) -> None:
-    """Take back what made the title one that left with its disk. A season not *wanted* stays
-    one of which nothing is searched for."""
-    if evicted_at is None:
-        return
+def _unmark(conn: sqlite3.Connection, kind: str, slot: sqlite3.Row, evicted_at: str) -> bool:
+    """Take back what made the title one that left with its disk; whether it still was one. A
+    film is then wanted as it was; of a season nothing is, until ``season_as_it_left``."""
     _came_back(conn, kind, slot)
     title, season = slot["title"], slot["season"]
-    if kind == "movie":
-        conn.execute(
-            "UPDATE engine_movies SET evicted_at = NULL, monitored = 1"
-            " WHERE id = ? AND evicted_at = ?",
+    if kind == "episode":
+        cleared = conn.execute(
+            "UPDATE engine_seasons SET evicted_at = NULL"
+            " WHERE series_id = ? AND season_number = ? AND evicted_at = ?",
+            (title, season, evicted_at),
+        )
+    else:
+        cleared = conn.execute(
+            "UPDATE engine_movies SET evicted_at = NULL WHERE id = ? AND evicted_at = ?",
             (title, evicted_at),
         )
-        return
-    cleared = conn.execute(
-        "UPDATE engine_seasons SET evicted_at = NULL, monitored = ?"
-        " WHERE series_id = ? AND season_number = ? AND evicted_at = ?",
-        (int(wanted), title, season, evicted_at),
-    ).rowcount
-    if cleared and wanted:
-        conn.execute(
-            "UPDATE engine_episodes SET monitored = 1 WHERE series_id = ? AND season_number = ?",
-            (title, season),
-        )
+        if cleared.rowcount:
+            _as_it_left(conn, "engine_movies", "id = ?", (title,))
+    return cleared.rowcount > 0
 
 
 # --- Two copies ---

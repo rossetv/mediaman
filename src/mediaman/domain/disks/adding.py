@@ -974,29 +974,24 @@ def _no_longer_evicted(
             ).fetchone()
         if row is not None and row["evicted_at"] is not None:
             with write_transaction(conn):
-                parted._unmark(conn, kind, row, row["evicted_at"], wanted=kind == "movie")
+                parted._unmark(conn, kind, row, row["evicted_at"])
             if kind == "episode":
                 back.append((row["title"], row["season"]))
     return back
 
 
 def _follow_whole(conn: sqlite3.Connection, seasons: list[tuple[int, int]], now: datetime) -> None:
-    """Want what is still to air of each of *seasons* that has a file for all that has aired."""
+    """Follow each of *seasons* that has a file for all that has aired as it was before."""
+    from mediaman.domain.engine.library import parted
+
     for season in seasons:
-        with write_transaction(conn):
-            followed = conn.execute(
-                "UPDATE engine_seasons SET monitored = 1 WHERE series_id = ?1 AND season_number = ?2"
-                " AND NOT EXISTS (SELECT 1 FROM engine_episodes WHERE series_id = ?1"
-                " AND season_number = ?2 AND file_id IS NULL"
-                " AND (air_date_utc IS NULL OR air_date_utc <= ?3))",
-                (*season, now.isoformat()),
-            ).rowcount
-            if followed:
-                conn.execute(
-                    "UPDATE engine_episodes SET monitored = 1"
-                    " WHERE series_id = ? AND season_number = ? AND file_id IS NULL",
-                    season,
-                )
+        lacking = conn.execute(
+            "SELECT 1 FROM engine_episodes WHERE series_id = ? AND season_number = ?"
+            " AND file_id IS NULL AND (air_date_utc IS NULL OR air_date_utc <= ?)",
+            (*season, now.isoformat()),
+        ).fetchone()
+        if lacking is None:
+            parted.season_as_it_left(conn, *season)
 
 
 def _is_whole(path: str, size: int) -> bool:
@@ -1089,7 +1084,7 @@ def _keep_copy(
             )
         else:
             store.add_episode_file(conn, ids, relative, now_iso(), root_folder_id=root.id, **fields)
-        parted.part(conn, kind, ids, "gone")
+        parted.part(conn, kind, ids)
         conn.executemany(
             f"UPDATE {table} SET file_id = ? WHERE id = ?",  # nosec B608
             [(file_id, slot) for slot, file_id in slots],

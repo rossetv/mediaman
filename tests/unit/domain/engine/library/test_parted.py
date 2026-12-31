@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from mediaman.domain.engine.library import parted
+from mediaman.domain.engine.library import parted, store
 from mediaman.domain.library.activity.sources import PlexSession
 from tests.unit.domain.disks import test_absence as absent
 from tests.unit.domain.disks.test_absence import NOW, World
@@ -130,3 +130,62 @@ def test_a_file_that_is_not_on_the_returned_disk_is_forgotten(world):
     assert _current(world) is None
     assert world.one("SELECT COUNT(*) FROM engine_parted_files")[0] == 0
     assert world.one("SELECT COUNT(*) FROM engine_movie_files")[0] == 0
+
+
+def _gone_and_back(world: World, meanwhile=lambda: None) -> None:
+    world.conn.commit()
+    world.unplug()
+    world.missing_for(absent.WEEK)
+    assert world.disk()["state"] == "gone"
+    meanwhile()
+    world.plug()
+    world.look()
+
+
+def test_films_back_from_a_gone_disk_are_looked_for_as_much_as_before(world):
+    films = {
+        (kept, before): world.film("Garage", f"Film {kept} {before}", kept=kept)[0]
+        for kept in (False, True)
+        for before in (0, 1)
+    }
+    again = world.film("Garage", "Got Again", kept=True)[0]
+    asked = world.film("Garage", "Asked For")[0]
+    for (_, before), movie in films.items():
+        world.conn.execute("UPDATE engine_movies SET monitored = ? WHERE id = ?", (before, movie))
+    world.conn.execute("UPDATE engine_movies SET monitored = 0 WHERE id IN (?, ?)", (again, asked))
+
+    def meanwhile():
+        world.film("Media", "Got Again", movie=again)
+        world.conn.execute(
+            "UPDATE engine_movies SET evicted_at = NULL, monitored = 1 WHERE id = ?", (asked,)
+        )
+        world.conn.commit()
+
+    _gone_and_back(world, meanwhile)
+
+    rows = world.conn.execute("SELECT id, monitored FROM engine_movies WHERE file_id IS NOT NULL")
+    wanted = {row["id"]: row["monitored"] for row in rows}
+    assert wanted == {movie: before for (_, before), movie in films.items()} | {again: 0, asked: 1}
+
+
+def test_a_season_back_from_a_gone_disk_has_the_episodes_wanted_that_were(world):
+    show, (first, second) = world.season(["Garage", "Garage"])
+    missing, unwanted = (store.add_episode(world.conn, show, 1, n) for n in (3, 4))
+    world.conn.execute(
+        "UPDATE engine_episodes SET monitored = 0 WHERE id IN (?, ?)", (first, unwanted)
+    )
+
+    _gone_and_back(world)
+
+    assert world.one("SELECT evicted_at, monitored FROM engine_seasons")[:] == (None, 1)
+    rows = world.conn.execute("SELECT id FROM engine_episodes WHERE monitored = 1")
+    assert {row["id"] for row in rows} == {second, missing}
+
+
+def test_a_season_nobody_followed_is_not_followed_once_its_disk_is_back(world):
+    world.season(["Garage"])
+    world.conn.execute("UPDATE engine_seasons SET monitored = 0")
+
+    _gone_and_back(world)
+
+    assert world.one("SELECT evicted_at, monitored FROM engine_seasons")[:] == (None, 0)
