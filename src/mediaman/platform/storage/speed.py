@@ -36,14 +36,15 @@ def drop_cache(fd: int, offset: int = 0, length: int = 0) -> bool:
     return True
 
 
-def measure(folder: str, *, stop: Callable[[], bool]) -> int:
+def measure(folder: str, *, stop: Callable[[], bool], small: bool = False) -> int:
     """The speed of the disk *folder* is on, in bytes a second: the middle of three rounds,
     each as fast as the slower of writing and reading back. Where what was written cannot be
-    read from the disk again, writing counts alone. Raises the OSError it meets, and Stopped
-    once *stop* says so."""
+    read from the disk again, writing counts alone. *small* takes little of a disk that is
+    nearly full. Raises the OSError it meets, and Stopped once *stop* says so."""
     _clear(folder)
     block = os.urandom(_CHUNK)
-    return sorted(_round(folder, block, stop) for _ in range(_ROUNDS))[_ROUNDS // 2]
+    size = _CLEAN_SIZE if small else _SPEED_SIZE
+    return sorted(_round(folder, block, size, stop) for _ in range(_ROUNDS))[_ROUNDS // 2]
 
 
 def clean_test(folder: str) -> None:
@@ -72,11 +73,11 @@ def _clear(folder: str) -> None:
                 os.unlink(entry.path)
 
 
-def _round(folder: str, block: bytes, stop: Callable[[], bool]) -> int:
+def _round(folder: str, block: bytes, size: int, stop: Callable[[], bool]) -> int:
     with _test_file(folder) as fd:
         started = time.monotonic()
-        _write(fd, block, _SPEED_SIZE, stop)
-        written = _rate(started)
+        _write(fd, block, size, stop)
+        written = _rate(size, started)
         if not drop_cache(fd):
             return written
         os.lseek(fd, 0, os.SEEK_SET)
@@ -84,11 +85,11 @@ def _round(folder: str, block: bytes, stop: Callable[[], bool]) -> int:
         while os.read(fd, _CHUNK):
             if stop():
                 raise Stopped
-        return min(written, _rate(started))
+        return min(written, _rate(size, started))
 
 
-def _rate(started: float) -> int:
-    return int(_SPEED_SIZE / max(time.monotonic() - started, 1e-6))
+def _rate(size: int, started: float) -> int:
+    return int(size / max(time.monotonic() - started, 1e-6))
 
 
 @contextlib.contextmanager

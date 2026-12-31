@@ -20,6 +20,9 @@ logger = logging.getLogger(__name__)
 _GB = 1024**3
 # Free room a test asks for beyond what is to be kept free.
 _ROOM = 5 * _GB
+# What a small test asks for, on a disk that stays full. It takes less of what is kept free than
+# would have a title evicted.
+_LITTLE = _GB
 _DUE = timedelta(days=7)
 # From this age on the night is not waited for.
 _OVERDUE = timedelta(days=10)
@@ -43,7 +46,6 @@ def due(conn: sqlite3.Connection, now: datetime) -> places.Disk | None:
     ).fetchone():
         return None
     night = now.astimezone().hour in _NIGHT
-    keep = read_eviction_config(conn).keep_free_gb * _GB
     rows = conn.execute(
         "SELECT id, measured_at FROM engine_disks WHERE state IN ('in_use', 'emptying')"
         " ORDER BY measured_at"
@@ -57,8 +59,9 @@ def due(conn: sqlite3.Connection, now: datetime) -> places.Disk | None:
         disk = places.disk(conn, row["id"])
         if disk is None or disk.bad or any(presence.root_away(conn, r) for r in disk.roots):
             continue
+        overdue = at is None or now - at > _OVERDUE
         try:
-            if shutil.disk_usage(_folder(disk)).free >= keep + _ROOM:
+            if shutil.disk_usage(_folder(disk)).free >= (_LITTLE if overdue else _roomy(conn)):
                 return disk
         except OSError:
             continue
@@ -72,7 +75,8 @@ def run(conn: sqlite3.Connection, disk: places.Disk, *, stop: Callable[[], bool]
         return False
     folder = _folder(disk)
     try:
-        figure = speed.measure(folder, stop=stop)
+        small = shutil.disk_usage(folder).free < _roomy(conn)
+        figure = speed.measure(folder, stop=stop, small=small)
     except speed.Stopped:
         return False
     except OSError as exc:
@@ -111,6 +115,11 @@ def size(conn: sqlite3.Connection, disk_id: int) -> int:
         "SELECT value FROM engine_meta WHERE key = ?", (_SIZE.format(disk_id),)
     ).fetchone()
     return int(row["value"]) if row else 0
+
+
+def _roomy(conn: sqlite3.Connection) -> int:
+    """The free bytes a test of the usual size asks for."""
+    return read_eviction_config(conn).keep_free_gb * _GB + _ROOM
 
 
 def _folder(disk: places.Disk) -> str:

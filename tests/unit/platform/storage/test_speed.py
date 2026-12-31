@@ -44,6 +44,14 @@ def test_where_the_cache_cannot_be_dropped_the_writing_counts_alone(tmp_path, mo
     assert speed.measure(str(tmp_path), stop=lambda: False) == 2000
 
 
+def test_a_small_test_writes_less(tmp_path, monkeypatch):
+    _cache(monkeypatch, can_drop=False)
+    # Five seconds a round for its 2500 bytes.
+    _clock(monkeypatch, 5, 5, 5)
+
+    assert speed.measure(str(tmp_path), stop=lambda: False, small=True) == 500
+
+
 @pytest.mark.parametrize("run", ["measure", "clean_test"])
 def test_an_error_of_the_disk_is_raised_and_the_file_goes(tmp_path, monkeypatch, run):
     def broken(fd):

@@ -66,14 +66,46 @@ def test_nothing_is_measured_while_something_downloads(conn, disk_id):
     assert measuring.due(conn, NIGHT) is None
 
 
-def test_a_disk_without_room_for_the_test_keeps_its_figure(conn, disk_id, monkeypatch):
+def test_a_disk_without_room_for_the_test_keeps_its_figure_for_some_days(
+    conn, disk_id, monkeypatch
+):
     monkeypatch.setattr(shutil, "disk_usage", lambda path: shutil._ntuple_diskusage(9, 1, 20 * GB))
+    _measured(conn, NIGHT - timedelta(days=8))
+
+    assert measuring.due(conn, NIGHT) is None
+
+
+@pytest.mark.parametrize(
+    ("free_gb", "small"), [(20, True), (100, False)], ids=["full", "with-room"]
+)
+def test_a_disk_that_stays_full_is_measured_with_a_small_file_once_overdue(
+    conn, disk_id, monkeypatch, free_gb, small
+):
+    monkeypatch.setattr(
+        shutil, "disk_usage", lambda path: shutil._ntuple_diskusage(9, 1, free_gb * GB)
+    )
+    _measured(conn, NOON - timedelta(days=11))
+    asked = []
+
+    def measure(folder, *, stop, small):
+        asked.append(small)
+        return 1234
+
+    monkeypatch.setattr(speed, "measure", measure)
+    disk = measuring.due(conn, NOON)
+    assert disk is not None and measuring.run(conn, disk, stop=lambda: False)
+
+    assert asked == [small] and places.disk(conn, disk_id).speed == 1234
+
+
+def test_a_disk_with_next_to_nothing_free_is_not_measured(conn, disk_id, monkeypatch):
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: shutil._ntuple_diskusage(9, 8, GB // 2))
 
     assert measuring.due(conn, NIGHT) is None
 
 
 def test_the_figure_is_stored(conn, disk_id, monkeypatch):
-    monkeypatch.setattr(speed, "measure", lambda folder, *, stop: 1234)
+    monkeypatch.setattr(speed, "measure", lambda folder, **_: 1234)
     disk = places.disk(conn, disk_id)
 
     assert measuring.run(conn, disk, stop=lambda: False) is True
@@ -81,13 +113,13 @@ def test_the_figure_is_stored(conn, disk_id, monkeypatch):
 
 
 def test_no_test_starts_while_somebody_watches(conn, disk_id, monkeypatch):
-    monkeypatch.setattr(speed, "measure", lambda folder, *, stop: pytest.fail("measured"))
+    monkeypatch.setattr(speed, "measure", lambda folder, **_: pytest.fail("measured"))
 
     assert measuring.run(conn, places.disk(conn, disk_id), stop=lambda: True) is False
 
 
 def test_a_test_that_fails_is_not_tried_again_that_day(conn, disk_id, monkeypatch):
-    def fail(folder, *, stop):
+    def fail(folder, **_):
         raise OSError(errno.EIO, "bad")
 
     monkeypatch.setattr(speed, "measure", fail)
