@@ -1096,7 +1096,8 @@ def test_a_film_on_a_disk_that_is_away_is_got_again_once(client, home, disks, pr
     }
     assert "Media" not in answer.text and "Garage" not in answer.text
 
-    assert _again(client, name=who).status_code == 200
+    first = _again(client, name=who).json()
+    assert first["ok"] is True and "joined" not in first
     assert home.film_stands() == (False, True)
     assert _asked_by(home) == {(who, "movie")} and len(pressed) == 1
     grab = home.conn.execute(
@@ -1111,7 +1112,7 @@ def test_a_film_on_a_disk_that_is_away_is_got_again_once(client, home, disks, pr
     home.conn.commit()
     titles.forget_built()
 
-    assert _again(client, name="alex").status_code == 200
+    assert _again(client, name="alex").json()["joined"] is True
     assert len(pressed) == 1
     during = client("mia").get(f"{FILM}/now").json()["plex"]
     assert during == {"note": CANT, "badge": "Can’t be played right now"}

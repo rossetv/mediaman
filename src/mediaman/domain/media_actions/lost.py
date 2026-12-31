@@ -229,6 +229,8 @@ def get_again(
             return _refused("This show has no such episode.", 404)
     unplayable = lost.away(conn, title.key) & (refs or {None})
     if unplayable and lost.has_other_disk(conn, title.key, season):
+        # A film that still has its file is not on its way: this press is what sends it.
+        starts = season is None and not media_requests.on_its_way(engine, title.key)
         if kept := lost.let_go_away(conn, title.key, unplayable):
             return _unchanged(why[kept])
         # What waits for the missing disk brings nothing.
@@ -236,7 +238,7 @@ def get_again(
         forget_built()
         # Asked for again by whoever presses: one on its way already is joined, never doubled.
         if season is None:
-            return _add_film(conn, title, name, user, secret_key)
+            return _add_film(conn, title, name, user, secret_key, starts=starts)
         episodes_away = frozenset(e for e in unplayable if e)
         return _ask_for_episodes(
             conn, engine, title, name, season, episodes_away, user, admin=admin
@@ -286,11 +288,17 @@ def get_again(
 
 
 def _add_film(
-    conn: sqlite3.Connection, title: Title, name: str, user: str, secret_key: str
+    conn: sqlite3.Connection,
+    title: Title,
+    name: str,
+    user: str,
+    secret_key: str,
+    *,
+    starts: bool = False,
 ) -> AddResult:
     return media_requests.add_title(
         conn, kind="movie", tmdb_id=title.key.tmdb_id, seasons=None, user=user, via="web",
-        title=name, secret_key=secret_key, limited=False,
+        title=name, secret_key=secret_key, limited=False, starts=starts,
     )  # fmt: skip
 
 

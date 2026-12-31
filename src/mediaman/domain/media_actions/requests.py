@@ -615,13 +615,16 @@ def _ask_engine(
     role: str,
     via: str,
     mark: Callable[[], None] | None,
+    starts: bool,
 ) -> AddResult:
     try:
         engine = current.engine()
         # A press after a restart comes after what it cut short, so that it is asked for once.
         finish_unread_asks(conn, engine, TitleKey(kind, tmdb_id))
         if kind == "movie":
-            return _engine_movie(conn, engine, title, tmdb_id, notify_email, actor, role, via, mark)
+            return _engine_movie(
+                conn, engine, title, tmdb_id, notify_email, actor, role, via, mark, starts
+            )
         return _engine_show(conn, engine, title, tmdb_id, picks, notify_email, actor, via, mark)
     except EngineUnavailable as exc:
         return _engine_unavailable(conn, role, exc)
@@ -639,6 +642,7 @@ def _engine_movie(
     role: str,
     via: str,
     mark: Callable[[], None] | None,
+    starts: bool,
 ) -> AddResult:
     key = TitleKey("movie", tmdb_id)
     if refused := removed_film_refusal(conn, engine, title, tmdb_id, role):
@@ -652,7 +656,7 @@ def _engine_movie(
     with noted_while_read(conn, engine, "movie", tmdb_id, title, notify_email, actor, None):
         added = engine.add_title(key)
     outcome = added.outcome
-    if outcome is AddOutcome.ALREADY_TRACKED:
+    if outcome is AddOutcome.ALREADY_TRACKED and not starts:
         if not on_its_way(engine, key):
             return _already_there(conn, title, mark)
         tvdb_id = added.title.tvdb_id
@@ -895,6 +899,7 @@ def add_title(
     limited: bool = True,
     mark: Callable[[], None] | None = None,
     ask_held: bool = True,
+    starts: bool = False,
 ) -> AddResult:
     """Ask the engine for a film (a "movie"), a show ("tv") or the seasons *seasons* names of
     one, on behalf of *user*, and record it: the notification, the audit row, who asked and
@@ -904,7 +909,9 @@ def add_title(
     suppresses the same ask sent twice at once; a caller with limits of its own passes False.
     *mark* is called, in the transaction that records an add, to note the ask elsewhere, and
     for a title the service already held. With *ask_held* a title the service already holds
-    is noted as the asker's too; a caller that answers it differently passes False.
+    is noted as the asker's too; a caller that answers it differently passes False. *starts*
+    says that the caller has just set a film the service holds going again, so that this ask is
+    the first one and joins nobody's.
     """
     view = tvdb_id = None
     if kind == "tv":
@@ -939,6 +946,7 @@ def add_title(
             limited=limited,
             mark=mark,
             ask_held=ask_held,
+            starts=starts,
         )
 
     return claim.settle(ask, lambda result: result.ok)
@@ -958,6 +966,7 @@ def _add_title(
     limited: bool,
     mark: Callable[[], None] | None,
     ask_held: bool,
+    starts: bool,
 ) -> AddResult:
     """add_title, once the ask is allowed."""
     token = _seasons_dedup_token(picks.monitored_seasons, picks.search_seasons)
@@ -994,6 +1003,7 @@ def _add_title(
             role=role,
             via=via,
             mark=mark,
+            starts=starts,
         )
         key = TitleKey(kind, tmdb_id)
         if result.outcome == "already_there" and _nearly_there(
