@@ -401,7 +401,7 @@
     if (d.state === 'gone') return [goneWords(d.gone)];
     if (d.state === 'away') {
       if (d.away.was === 'empty') return ['Empty. It leaves the list by itself.'];
-      return [d.away.answer === 'coming' ? 'You said it is coming back, so mediaman waits.'
+      return [d.away.answer === 'coming' ? MM.panel.disks.waits
         : 'Its titles are back once it is. Nothing is deleted.'];
     }
     if (d.state === 'empty') return ['Empty. You can unplug it now.'];

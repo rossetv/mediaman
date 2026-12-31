@@ -218,3 +218,18 @@ def test_an_emptying_that_waits_for_plex_says_so(silent: bool) -> None:
     out = _run("look", _disk(state="emptying", emptying=emptying))
     line = "Plex isn’t answering, so nothing moves just now. It goes on by itself."
     assert (line in out["text"]) is silent
+
+
+@pytest.mark.parametrize(
+    ("over", "said"),
+    [
+        ({"answer": "coming"}, True),
+        ({"answer": None}, False),
+        ({"answer": "coming", "was": "empty"}, False),
+        ({"answer": "coming", "replaced": True}, False),
+    ],
+    ids=["answered", "not answered", "nothing on it", "another in its place"],
+)
+def test_a_disk_said_to_be_coming_back_is_told_as_waited_for(over, said: bool) -> None:
+    out = _run("look", _away(**over))
+    assert ("You said it is coming back, so mediaman waits." in out["text"]) is said

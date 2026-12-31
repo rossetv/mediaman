@@ -20,6 +20,7 @@
    many()      two or more disks are listed there
    listed(id)  the one with that id, or undefined
    unpluggable(d) whether all that can move off that one has
+   waits       what is said of one that is away and an admin said is coming back
    asked(d)    whether an admin is asked about that one, which is away
    without()   the names of the disks left out of the total where several are listed
 
@@ -382,6 +383,7 @@
     many: many,
     listed: listed,
     unpluggable: unpluggable,
+    waits: 'You said it is coming back, so mediaman waits.',
     asked: askedOf,
     without: without,
   };
