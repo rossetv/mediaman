@@ -38,7 +38,7 @@ import sqlite3
 import time
 from collections.abc import Callable, Iterator, Sequence
 from datetime import datetime, timedelta
-from functools import partial
+from functools import cache, partial
 from typing import Any, NamedTuple, Protocol, cast
 
 from mediaman.config import auto_move_enabled
@@ -710,8 +710,8 @@ def plan_for_speed(conn: sqlite3.Connection) -> int | None:
     """Queue the one move that would make room on the fastest disks; None where none is wanted.
     A title goes to the next fastest disks. Where those would have to give up the room they keep
     ready, whichever is untouched longest, it or one of theirs, goes further down, so that the
-    slowest disks get the oldest. Where nothing can make that room, it goes to the disk with the
-    most."""
+    slowest disks get the oldest. Where nothing can make that room, the room they keep ready is
+    used too, in the same order."""
     if not auto_move_enabled():
         return None
     disks = [d for d in places.disks(conn, "in_use") if d.shared and not d.bad and d.roots]
@@ -737,56 +737,80 @@ def plan_for_speed(conn: sqlite3.Connection) -> int | None:
     }
     slower = [group for group in slower if group]
     playing = playing_now(conn, lambda: ())
-    read: dict[int, list[_Untouched]] = {}
+    titles = _untouched(conn, [d.id for group in groups for d in group])
+    on = {
+        group[0].id: [one for one in titles if one.disk_id in {d.id for d in group}]
+        for group in (fastest, *slower)
+    }
 
-    def on(group: list[places.Disk]) -> list[_Untouched]:
-        """The titles on the disks of *group* that may move, but those found unable to."""
-        first = group[0].id
-        if first not in read:
-            read[first] = [
-                one
-                for one in _untouched(conn, [d.id for d in group])
-                if not claims.held(conn, *one.title)
-                and not claims.two_copies(conn, *one.title)
-                and not playing.media_ids & one.items
-                and not _failed_lately(conn, one.title)
-            ]
-        return read[first]
+    @cache
+    def may_move(one: _Untouched) -> bool:
+        return (
+            not playing.media_ids & one.items
+            and not claims.held(conn, *one.title)
+            and not claims.two_copies(conn, *one.title)
+            and not _failed_lately(conn, one.title)
+        )
 
-    def send(one: _Untouched, groups: list[list[places.Disk]]) -> int | None:
-        """Queue the move of *one* to the first of *groups* that has room beyond what it keeps
-        ready, or of an older title there that makes room."""
+    def older(one: _Untouched, group: list[places.Disk], stuck: set[Title]) -> Iterator[_Untouched]:
+        """The titles on the disks of *group* that go before *one*, but for the *stuck* ones."""
+        for other in on[group[0].id]:
+            if other.touched >= one.touched:
+                return
+            if other.title not in stuck:
+                yield other
+
+    def finds_room(
+        one: _Untouched, groups: list[list[places.Disk]], room: dict[int, int], stuck: set[Title]
+    ) -> bool:
+        """Whether a disk of *groups* has room for *one*, or would once the older titles there
+        have moved on. Sizes come first: to ask whether a title may move takes far longer."""
         for number, group in enumerate(groups):
+            below = sum(max(room[d.id], 0) for lower in groups[number + 1 :] for d in lower)
             for disk in group:
-                if beyond[disk.id] >= one.size:
-                    move_id = queue(conn, one.title, one.disk_id, disk.id, "room")
-                    if move_id is not None:
-                        return move_id
-            below = groups[number + 1 :]
-            if not any(beyond[d.id] > 0 for lower in below for d in lower):
+                short = one.size - room[disk.id]
+                if short <= 0:
+                    return True
+                if short > below:
+                    continue
+                for other in older(one, group, stuck):
+                    if other.disk_id == disk.id and other.size <= below and may_move(other):
+                        short -= other.size
+                        if short <= 0:
+                            return True
+        return False
+
+    def send(
+        one: _Untouched, groups: list[list[places.Disk]], room: dict[int, int], stuck: set[Title]
+    ) -> int | None:
+        """Queue the move of *one* to the first of *groups* with *room* for it, or of an older
+        title there that makes the room. *stuck* are the titles found to go nowhere."""
+        if not finds_room(one, groups, room, stuck) or not may_move(one):
+            return None
+        for number, group in enumerate(groups):
+            roomy = [disk for disk in group if room[disk.id] >= one.size]
+            for disk in roomy:
+                move_id = queue(conn, one.title, one.disk_id, disk.id, "room")
+                if move_id is not None:
+                    return move_id
+            if roomy:
                 continue
             takes = {d.id for d in group if _target_root(conn, one.title, d.id) is not None}
-            for other in list(on(group)):
-                if other.touched >= one.touched:
-                    break
-                if other.disk_id not in takes:
-                    continue
-                move_id = send(other, below)
-                if move_id is not None:
-                    return move_id
-                on(group).remove(other)
+            for other in older(one, group, stuck):
+                if other.disk_id in takes:
+                    move_id = send(other, groups[number + 1 :], room, stuck)
+                    if move_id is not None:
+                        return move_id
+                    stuck.add(other.title)
         return None
 
-    by_spare = sorted(spare_on, key=lambda disk_id: spare_on[disk_id], reverse=True)
-    for one in on(fastest):
-        move_id = send(one, slower)
-        if move_id is not None:
-            return move_id
-        for disk_id in by_spare:
-            if spare_on[disk_id] >= one.size:
-                move_id = queue(conn, one.title, one.disk_id, disk_id, "room")
-                if move_id is not None:
-                    return move_id
+    # By the room beyond what the disks keep ready, then by all there is.
+    tries: list[tuple[dict[int, int], set[Title]]] = [(beyond, set()), (spare_on, set())]
+    for one in on[fastest[0].id]:
+        for room, stuck in tries:
+            move_id = send(one, slower, room, stuck)
+            if move_id is not None:
+                return move_id
     return None
 
 
@@ -817,7 +841,7 @@ class _Untouched(NamedTuple):
     title: Title
     disk_id: int
     size: int
-    items: set[str]
+    items: frozenset[str]
 
 
 def _untouched(conn: sqlite3.Connection, disk_ids: list[int]) -> list[_Untouched]:
@@ -839,21 +863,28 @@ def _untouched(conn: sqlite3.Connection, disk_ids: list[int]) -> list[_Untouched
     for row in rows:
         key = ((row["kind"], row["title"], row["season"]), row["disk_id"])
         sizes[key] = sizes.get(key, 0) + row["size_bytes"]
+    listed: dict[Title, list[sqlite3.Row]] = {}
+    for row in conn.execute(
+        "SELECT 'movie' AS kind, t.id AS title, NULL AS season, m.id, m.added_at,"
+        " m.last_watched_at FROM media_items m JOIN engine_movies t ON t.tmdb_id = m.tmdb_id"
+        " WHERE m.media_type = 'movie'"
+        " UNION ALL SELECT 'tv', t.id, m.season_number, m.id, m.added_at, m.last_watched_at"
+        " FROM media_items m JOIN engine_series t ON t.tmdb_id = m.tmdb_id"
+        " WHERE m.media_type != 'movie'"
+    ):
+        listed.setdefault((row["kind"], row["title"], row["season"]), []).append(row)
     found = []
     for (title, disk_id), size in sizes.items():
-        kind, title_id, season = title
-        table = "engine_movies" if kind == "movie" else "engine_series"
-        items = conn.execute(
-            f"SELECT m.id, m.added_at, m.last_watched_at FROM media_items m"  # nosec B608
-            f" JOIN {table} t ON t.tmdb_id = m.tmdb_id WHERE t.id = ?"
-            " AND (m.media_type = 'movie') = ? AND (? IS NULL OR m.season_number = ?)",
-            (title_id, kind == "movie", season, season),
-        ).fetchall()
+        items = listed.get(title, [])
         touched = [
-            at for row in items for raw in row[1:] if raw and (at := parse_iso_utc(raw)) is not None
+            at
+            for item in items
+            for raw in (item["added_at"], item["last_watched_at"])
+            if raw and (at := parse_iso_utc(raw)) is not None
         ]
         if touched:
-            found.append(_Untouched(max(touched), title, disk_id, size, {r["id"] for r in items}))
+            ids = frozenset(item["id"] for item in items)
+            found.append(_Untouched(max(touched), title, disk_id, size, ids))
     return sorted(found, key=lambda one: (one.touched, one.title[1]))
 
 

@@ -41,7 +41,7 @@ from mediaman.domain.engine.decide import search_state, specs
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
-from mediaman.domain.engine.importing import transfer, watcher
+from mediaman.domain.engine.importing import plex_scan, transfer, watcher
 from mediaman.domain.engine.importing.plex_scan import PlexScanner
 from mediaman.domain.engine.importing.run import Importer, mark_root
 from mediaman.domain.engine.importing.watcher import Watcher
@@ -361,6 +361,8 @@ class World:
                 return world.now if tz is not None else world.now.replace(tzinfo=None)
 
         self.monkeypatch.setattr(shared_time, "datetime", Clock)
+        stand_in = SimpleNamespace(time=lambda: world.now.timestamp())
+        self.monkeypatch.setattr(plex_scan, "time", stand_in)
 
     def _disk_of(self, path) -> Disk | None:
         path = os.path.abspath(os.fsdecode(path))

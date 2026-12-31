@@ -550,9 +550,9 @@ def test_the_longest_untouched_title_leaves_a_fastest_disk_that_runs_low(rig, mo
         ({"flash": 300, "garage": 400, "archive": 5000}, "garage"),
         ({"flash": 100, "garage": 100, "passport": 300, "archive": 5000}, "passport"),
         ({"flash": 100, "garage": 100, "passport": 100, "archive": 1}, "archive"),
-        ({"flash": 100, "garage": 150, "passport": 120, "archive": 0}, "garage"),
+        ({"flash": 100, "garage": 120, "passport": 150, "archive": 0}, "garage"),
     ],
-    ids=["the next fastest", "a slower one", "the slowest", "the one with most room"],
+    ids=["the next fastest", "a slower one", "the slowest", "into what the next one keeps ready"],
 )
 def test_a_title_goes_to_the_fastest_slower_disk_that_keeps_room_for_new_ones(
     rig, monkeypatch, spare, target
@@ -667,10 +667,44 @@ def test_no_title_moves_on_for_one_its_disk_does_not_take(rig, monkeypatch):
     assert _moved_first(rig) == (show, "media", "archive")
 
 
-def test_a_title_goes_where_there_is_most_room_once_nothing_can_move_on(rig, monkeypatch):
+def test_a_title_takes_the_room_that_is_kept_ready_once_nothing_can_move_on(rig, monkeypatch):
     film, _ = _on_three_speeds(rig, monkeypatch, flash=100 << 30, archive=0)
 
     assert _moved_first(rig) == (film, "media", "flash")
+
+
+def test_an_older_title_moves_on_into_room_that_is_kept_ready(rig, monkeypatch):
+    _, older = _on_three_speeds(rig, monkeypatch, archive=0)
+    rig.disk("garage", 140)
+    room = {"garage": 60 << 30}
+    monkeypatch.setattr(
+        moves, "_spare", lambda conn, folder, *_: room.get(Path(folder).parent.name, 0)
+    )
+
+    assert _moved_first(rig) == (older, "flash", "garage")
+
+
+def test_no_title_moves_on_for_one_that_cannot_be_moved_itself(rig, monkeypatch):
+    _on_three_speeds(rig, monkeypatch, flash=1 << 40)
+    rig.path("media", "films", FILM, f"{FILM}.mkv").unlink()
+
+    assert moves.plan_for_speed(rig.conn) is None
+
+
+def test_no_title_moves_on_for_one_that_fits_nowhere_even_then(rig, monkeypatch):
+    film, _ = _on_three_speeds(rig, monkeypatch, flash=1000, archive=5000)
+    rig.conn.execute(
+        "UPDATE engine_movie_files SET size_bytes = 20000"
+        " WHERE id = (SELECT file_id FROM engine_movies WHERE id = ?)",
+        (film,),
+    )
+    rig.conn.commit()
+    asked = []
+    monkeypatch.setattr(moves.claims, "held", lambda conn, *title: asked.append(title))
+
+    assert moves.plan_for_speed(rig.conn) is None
+    # With thousands of titles on full disks, asking about each takes many seconds.
+    assert asked == []
 
 
 @pytest.mark.parametrize("why", ["held off", "room left", "one speed"])
