@@ -124,6 +124,8 @@ addopts = "-q --tb=short --strict-markers --strict-config -m 'not e2e and not nz
 # Keep only a failed test's folder, and only of the last run: pytest keeps every folder of three runs, and gigabytes pile up.
 tmp_path_retention_policy = "failed"
 tmp_path_retention_count = 1
+# Say where every thread stands once a test has run for five minutes, far longer than any takes.
+faulthandler_timeout = 300
 filterwarnings = [
     "error",
     # Third-party deprecations we cannot fix upstream:
