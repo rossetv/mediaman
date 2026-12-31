@@ -194,3 +194,25 @@ def test_the_unplug_mail_names_what_stays_and_does_not_call_the_disk_empty(conn,
     assert "Night Ferry; Dockside, Season 2 don’t fit." in text
     assert "Orbit 9; 2 more stay." in text
     assert "empty" not in text
+
+
+def test_what_is_noted_of_a_mail_goes_with_what_it_was_about(conn, mailer):
+    since = ONCE.partition(":")[2]
+    with conn:
+        conn.execute(
+            "INSERT INTO engine_disks (id, name, path, shared, state, added_at, away_since)"
+            " VALUES (3, 'Passport', '/disks/passport', 1, 'in_use', 'x', ?)",
+            (since,),
+        )
+    _send(conn)
+    _send(conn, once="3:2027-01-05T08:00:00+00:00")
+    _send(conn, once="7:2027-01-05T08:00:00+00:00")
+
+    disks.forget(conn)
+    _send(conn)
+    assert len(mailer.sent) == 6
+
+    with conn:
+        conn.execute("UPDATE engine_disks SET away_since = NULL")
+    disks.forget(conn)
+    assert conn.execute("SELECT COUNT(*) FROM engine_meta").fetchone()[0] == 0

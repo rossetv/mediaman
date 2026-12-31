@@ -97,6 +97,17 @@ def send(
             logger.exception("mail.disk_not_taken_back to=%s", mask_email(to))
 
 
+def forget(conn: sqlite3.Connection) -> None:
+    """Drop what is noted of the mails about an absence or an emptying that is over."""
+    with write_transaction(conn):
+        conn.execute(
+            "DELETE FROM engine_meta WHERE key GLOB ? AND NOT EXISTS (SELECT 1 FROM engine_disks d,"
+            " json_each(json_array(d.away_since, d.gone_at, d.emptying_at)) since"
+            " WHERE engine_meta.key LIKE ? || '%:' || d.id || ':' || since.value || ':%')",
+            (f"{_SENT_PREFIX}*", _SENT_PREFIX),
+        )
+
+
 def _zone(conn: sqlite3.Connection) -> ZoneInfo:
     """The time zone of the daily jobs, as Settings has it."""
     try:

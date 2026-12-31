@@ -28,6 +28,7 @@ from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.engine.library import places
 from mediaman.domain.eviction.playing import playing_now, plex_sessions
 from mediaman.domain.library.metadata.build import build_plex_from_db
+from mediaman.domain.mail import disks as mail
 from mediaman.platform.db import close_db, get_db
 from mediaman.shared.time import now_utc
 
@@ -64,6 +65,7 @@ def run(conn: sqlite3.Connection, secret_key: str) -> None:
     quiet = _quiet(conn)
     plex = None if quiet else _plex(conn, secret_key)
     _part(conn, "absence", lambda: absence.look(conn, plex, now, secret_key=secret_key))
+    _part(conn, "mails", lambda: mail.forget(conn))
     if quiet:
         # A failing disk is tested whatever their number; and once mediaman has turned Plex's own
         # emptying off, it goes on emptying.
