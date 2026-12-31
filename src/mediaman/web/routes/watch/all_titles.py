@@ -25,6 +25,7 @@ from mediaman.domain.eviction.playing import playing_now
 from mediaman.domain.library.catalog import DownloadView, EngineView, held_details
 from mediaman.domain.library.following import still_fetched
 from mediaman.domain.media_actions.requests import engine_show_id
+from mediaman.shared.evicted import GONE_DETAIL
 from mediaman.shared.format import format_bytes
 from mediaman.shared.settings_reader import plex_is_configured
 from mediaman.shared.time import now_iso, now_utc, parse_iso_utc
@@ -207,7 +208,11 @@ def evicted_note(
     "Evicted today to make room for X.", of a show "Seasons 1–2 were evicted on 12 December to
     make room."; a disk is named to an *admin* alone. *kept*: the person has a place in it."""
     said: dict[tuple[str, str], list[int | None]] = {}
+    # What left with its disk was not evicted, and no disk is named.
+    gone = [e.season_number for e in evicted if e.detail == GONE_DETAIL]
     for e in evicted:
+        if e.detail == GONE_DETAIL:
+            continue
         why = room_for(e.detail, keep_free_gb, admin=admin) or "To make room"
         key = (_evicted_when(e.evicted_at, now, zone), why[0].lower() + why[1:])
         said.setdefault(key, []).append(e.season_number)
@@ -219,6 +224,15 @@ def evicted_note(
         else:
             verb = "was" if len(numbers) == 1 else "were"
             lines.append(f"{_seasons_said(numbers)} {verb} evicted{when} {why}.")
+    if gone:
+        numbers = [n for n in gone if n is not None]
+        if not numbers:
+            lines.append("Not here any more. You can get it again.")
+        else:
+            is_, them = ("is", "it") if len(numbers) == 1 else ("are", "them")
+            lines.append(
+                f"{_seasons_said(numbers)} {is_} not here any more. You can get {them} again."
+            )
     if not lines:
         return None
     return " ".join(lines + (["Your place is kept."] if kept else []))

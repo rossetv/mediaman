@@ -16,6 +16,7 @@ from mediaman.shared.deleted_media import (
     redownload_tokens,
     was_redownloaded_after,
 )
+from mediaman.shared.evicted import GONE_DETAIL
 from mediaman.shared.format import format_bytes, normalise_media_type
 from mediaman.shared.settings_reader import get_string_setting
 from mediaman.shared.time import now_utc, parse_iso_utc
@@ -29,6 +30,7 @@ from mediaman.web.repository.dashboard import (
     fetch_title_facts,
 )
 from mediaman.web.repository.library_query import title_ref
+from mediaman.web.routes._history_view import _DISK_GONE_WORDS
 from mediaman.web.routes.dashboard._data import (
     disk_states,
     eviction_reason,
@@ -330,6 +332,7 @@ def evicted_list(
                 "day": day,
                 "at": r.created_at,
                 **eviction_reason(r.detail, disks),
+                "reason": _DISK_GONE_WORDS if r.detail == GONE_DETAIL else None,
                 "size_bytes": 0,
                 "keep_free_bytes": None,
                 "items": [],

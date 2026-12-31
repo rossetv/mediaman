@@ -847,6 +847,17 @@ class TestEvicted:
     def _list(self, conn, **kw):
         return _lists.evicted_list(conn, "key", read_eviction_config(conn), "alex", now=NOON, **kw)
 
+    def test_what_left_with_its_disk_stays_to_be_got_again_and_says_why(self, conn, world):
+        _evict(
+            conn, "Windward", at=NOON - timedelta(hours=8), size_gb=20, detail="disk_gone", tmdb=1
+        )
+
+        [group] = self._list(conn)["groups"]
+
+        assert group["reason"] == "Its disk counted as gone"
+        assert (group["for_title"], group["keep_free_disk"]) == (None, None)
+        assert group["items"][0]["redownload"]
+
     def test_the_last_seven_days_are_grouped_by_day_and_by_what_the_room_was_for(self, conn, world):
         _evict(
             conn,

@@ -56,6 +56,13 @@ def _note(found: list[lib.Evicted], *, admin: bool = False, kept: bool = False) 
          "Evicted today to make room for Season 1 of Quiet Engines."),
         ([_evicted("2026-12-15T09:00:00+00:00", "for:Quiet Engines \u00b7 Specials")], False, False,
          "Evicted today to make room for the specials of Quiet Engines."),
+        ([_evicted("2026-12-15T09:00:00+00:00", "disk_gone")], False, True,
+         "Not here any more. You can get it again. Your place is kept."),
+        ([_evicted("2026-12-15T09:00:00+00:00", "disk_gone", 1),
+          _evicted("2026-12-15T09:00:00+00:00", "disk_gone", 2),
+          _evicted("2026-12-14T09:00:00+00:00", "for:Quiet Engines", 3)], False, False,
+         "Season 3 was evicted yesterday to make room for Quiet Engines."
+         " Seasons 1–2 are not here any more. You can get them again."),
     ],
 )  # fmt: skip
 def test_the_line_says_when_and_what_the_room_went_to(found, admin, kept, said) -> None:
