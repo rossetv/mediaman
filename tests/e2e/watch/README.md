@@ -81,6 +81,20 @@ It is always Saturday 12 December 2026.
 | `household_failed` | What came of The Tin Lighthouse cannot be added |
 | `household_near` | Films short of room with eviction off, so switching it on would evict |
 | `household_new` | Set up today: amy alone, and nothing in it |
+| **Several disks** | Media, Archive, Passport and Flash, shared by every library; each a real folder |
+| `disks_four`, `disks_small` | All four in use; `disks_small` has disks of a household's size |
+| `disks_one` | One disk, as before there could be more |
+| `disks_away_moving` | Passport away, and a film moving from Flash |
+| `disks_asked`, `disks_restart` | Passport away for an hour, and asked about; only Plex can read it |
+| `disks_gone` | Passport counted as gone after a week |
+| `disks_emptying`, `disks_empty`, `disks_left` | Passport being emptied; empty; all moved but what cannot be |
+| `disks_full` | Stopping Media would evict |
+| `disks_errors` | Archive is giving errors |
+| `disks_add` | Garage and Shoebox to add, and a disk that cannot be written to |
+| `disks_add_working`, `disks_add_nzbget` | Adding Garage waits for Plex; for NZBGet |
+| `disks_add_plex_fails` | Plex has Garage under `/mnt/Garage` |
+| `disks_add_no_leave` | mediaman may not delete on Garage |
+| `title_away` | As bob: a film and a show on the disk that is away |
 | **Signing in** | |
 | `sign_in_first` | amy has no passkey yet |
 | `sign_in_passkeys` | amy has three passkeys, eight recovery codes and one Claude; bob has none |
@@ -132,4 +146,4 @@ def test_the_meter(browser, watch_state, frames):
 | `WATCH_FRAMES_DIR` | Where frames are saved, if not the test's own folder |
 | `E2E_TRACES_DIR` | Where each page a failed test had open leaves its recording, for `playwright show-trace`. CI keeps them with the run, under Artifacts |
 
-Two things are not real here: disk sizes come from the state, and a path is checked against `MEDIAMAN_DELETE_ROOTS` by name only. `tests/unit/domain/eviction` tests the real check. `server.py` explains every stand-in.
+Two things are not real here: disk sizes come from the state, and, in the states with no folders on disk, a path is checked against `MEDIAMAN_DELETE_ROOTS` by name only. `tests/unit/domain/eviction` tests the real check. `server.py` explains every stand-in.

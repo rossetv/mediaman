@@ -412,6 +412,17 @@ def _one(conn: sqlite3.Connection, world: World) -> None:
     _disks(conn, world, (Spec("Media", 4096, 1126, 1800, 0),), shared=False)
 
 
+def _small(conn: sqlite3.Connection, world: World) -> None:
+    """Four disks as a household has them, so that each title is of a believable size."""
+    disks = (
+        Spec("Media", 1024, 230, 560, 20),
+        Spec("Archive", 700, 160, 400, 30),
+        Spec("Passport", 500, 90, 300, 10),
+        Spec("Flash", 250, 40, 120),
+    )
+    _disks(conn, world, disks)
+
+
 def _away_moving(conn: sqlite3.Connection, world: World) -> None:
     _clock(world, states_admin._utc(0, "21:52"))
     ids = _four(conn, world)
@@ -682,6 +693,7 @@ def _plex_trouble(world: World, how: str) -> None:
 STATES: dict[str, Callable[[sqlite3.Connection, World], object]] = {
     "disks_one": _one,
     "disks_four": _four,
+    "disks_small": _small,  # as disks_four, with disks of a household's size
     "disks_away_moving": _away_moving,
     "disks_asked": _asked,
     "disks_restart": _restart,  # a disk that Plex reads and mediaman does not
