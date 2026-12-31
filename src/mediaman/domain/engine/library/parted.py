@@ -15,6 +15,7 @@ import posixpath
 import sqlite3
 from collections.abc import Collection
 from datetime import datetime
+from functools import partial
 from typing import NamedTuple
 
 from mediaman.domain.disks import claims, clock, trash
@@ -23,6 +24,7 @@ from mediaman.domain.engine.decide.profiles import file_standing
 from mediaman.domain.engine.library import plex_paths, store
 from mediaman.domain.engine.search import context
 from mediaman.domain.eviction.playing import playing_now, plex_sessions
+from mediaman.domain.eviction.removed import note_removal
 from mediaman.domain.library.metadata.plex import PlexClient
 from mediaman.platform.db import write_transaction
 from mediaman.platform.storage._delete_roots import DeletionRefused
@@ -66,6 +68,27 @@ def part(
                 continue
             _remember(conn, kind, slot, row["file_id"], why, evicted_at)
             conn.execute(f"UPDATE {table} SET file_id = NULL WHERE id = ?", (slot,))  # nosec B608
+
+
+def remember_copy(conn: sqlite3.Connection, kind: str, file_id: int, root_id: int) -> None:
+    """Have the films or episodes of the file remember that the same file may also lie in the
+    library folder *root_id*, on a disk that counts as gone."""
+    table, _, files = _SLOTS[kind]
+    with write_transaction(conn):
+        row = conn.execute(f"SELECT * FROM {files} WHERE id = ?", (file_id,)).fetchone()  # nosec B608
+        if row is None:
+            return
+        copy = dict(row) | {"id": None, "root_folder_id": root_id, "imported_from_grab_id": None}
+        copy_id = conn.execute(
+            f"INSERT INTO {files} ({', '.join(copy)}) VALUES ({', '.join('?' * len(copy))})",  # nosec B608
+            tuple(copy.values()),
+        ).lastrowid
+        assert copy_id is not None
+        for slot in conn.execute(
+            f"SELECT id FROM {table} WHERE file_id = ?",  # nosec B608
+            (file_id,),
+        ).fetchall():
+            _remember(conn, kind, slot["id"], copy_id, "gone")
 
 
 def _remember(
@@ -333,7 +356,7 @@ def _settle(
     section, key = shown[0]
     for file_id, loser in losers.items():
         assert loser.path is not None
-        if not _delete(loser.path, keep):
+        if not _delete(conn, loser.path, keep):
             continue
         with write_transaction(conn):
             _forget(conn, kind, file_id)
@@ -342,10 +365,13 @@ def _settle(
         trash.expect(conn, section, key, keep[0])
 
 
-def _delete(path: str, keep: list[str]) -> bool:
+def _delete(conn: sqlite3.Connection, path: str, keep: list[str]) -> bool:
     try:
         result = delete_tracked_files(
-            [{"path": path}], allowed_roots=configured_delete_roots(), protected_paths=keep
+            [{"path": path}],
+            allowed_roots=configured_delete_roots(),
+            protected_paths=keep,
+            note=partial(note_removal, conn),
         )
     except DeletionRefused as exc:
         logger.warning("parted.second_copy_refused error=%s", exc)

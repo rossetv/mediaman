@@ -5,6 +5,11 @@ the next begins, so a restart goes on from where it stood. Until ``switched`` th
 title and the copy is worth nothing; from then on the copy is the title and only the deletion of
 the original is owed.
 
+Each file is judged by itself. A copy is deleted only while its own original is there and whole,
+and an original only while its copy is. A file whose original is lost, or on a disk that counts as
+gone, is the title's in its copy. One that cannot go on is given back to its original as a move of
+its own, so that the others end.
+
 A file that cannot be read stays where it is and holds no other back: it is noted on a move of its
 own that failed as ``unread``.
 
@@ -26,11 +31,13 @@ import shutil
 import sqlite3
 from collections.abc import Callable, Iterator, Sequence
 from datetime import timedelta
+from functools import partial
 from typing import Any, NamedTuple, cast
 
 from mediaman.config import auto_move_enabled
 from mediaman.domain.disks import claims, faults, rules
 from mediaman.domain.engine import placing
+from mediaman.domain.engine import state as engine_state
 from mediaman.domain.engine.api import Kind
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing.plex_scan import PLEX_ERRORS
@@ -42,10 +49,11 @@ from mediaman.domain.engine.importing.transfer import (
     Side,
     copy_whole,
 )
-from mediaman.domain.engine.library import places, plex_paths, presence, store
+from mediaman.domain.engine.library import parted, places, plex_paths, presence, store
 from mediaman.domain.engine.search.space import Rooms
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.playing import playing_now
+from mediaman.domain.eviction.removed import note_removal
 from mediaman.domain.library.activity.sources import PlexSession
 from mediaman.domain.library.metadata.plex import PlexClient
 from mediaman.domain.library.scanner.repository.scheduled_actions import fetch_others_paths
@@ -67,10 +75,10 @@ from mediaman.shared.time import now_iso, now_utc, parse_iso_utc
 
 logger = logging.getLogger(__name__)
 
-#: What a person is told who would delete or swap a title that is being moved.
-BEING_MOVED = "It’s being moved to another disk. Try again in a few minutes."
-#: Plex has this long to list a copy before the move is given up.
+#: Plex has this long to list a copy, and an original to be deleted, before the move is given up.
 LISTED_WITHIN = timedelta(hours=24)
+# What holds up the deletion of an original and may never pass by itself.
+_MAY_STAY = ("waiting_for_plex", "copy_failed", "delete_failed", "no_leave")
 _AGAIN_AFTER = timedelta(hours=24)
 _TRIES = 3
 _GB = 1024**3
@@ -97,7 +105,7 @@ class _Wait(Exception):
 
 
 class _End(Exception):
-    """The move is over before the switch: ``failed`` or ``cancelled``."""
+    """What is not switched yet, or not deleted, is given up: ``failed`` or ``cancelled``."""
 
     def __init__(self, state: str, error: str) -> None:
         super().__init__(error)
@@ -148,6 +156,17 @@ def _videos(files: Sequence[Entry]) -> list[Entry]:
     return [f for f in files if f["file_id"] is not None]
 
 
+def _with_theirs(files: Sequence[Entry], videos: Sequence[Entry]) -> list[Entry]:
+    """The *videos* of *files*, each with its subtitles and what else belongs to it."""
+    stems = tuple(os.path.splitext(video["from"])[0] + "." for video in videos)
+    return [
+        f
+        for f in files
+        if f in videos
+        or (f["file_id"] is None and not f.get("extra") and f["from"].startswith(stems))
+    ]
+
+
 def _set(conn: sqlite3.Connection, move_id: int, **values: Any) -> None:
     if "files" in values:
         values["files"] = json.dumps(values["files"])
@@ -168,11 +187,6 @@ def _step(conn: sqlite3.Connection, move_id: int, was: str, state: str) -> bool:
             (state, now_iso(), move_id, was),
         )
     return done.rowcount == 1
-
-
-def being_moved(conn: sqlite3.Connection, kind: str, title_id: int, season: int | None) -> bool:
-    """Whether a move of the title is under way; asked inside the caller's write transaction."""
-    return claims.held(conn, kind, title_id, season) == "being moved to another disk"
 
 
 def cancel(conn: sqlite3.Connection, move_id: int) -> bool:
@@ -665,6 +679,8 @@ def run_one(
         last = move.id
         try:
             _carry(conn, plex, move.id, stop, read_sessions)
+            if plex is not None:
+                _clear_ended(conn, plex)
             return last
         except _Wait as wait:
             _set(conn, move.id, error=wait.why)
@@ -777,7 +793,8 @@ def _copy(conn: sqlite3.Connection, move: _Move, stop: Callable[[], bool]) -> No
     _take_in_new(conn, move)
     total = sum(f["size"] for f in files)
     _set(conn, move.id, files=files, bytes_total=total)
-    for entry in list(files):
+    # Videos last: one that is copied when its disk is lost then has its subtitles too.
+    for entry in sorted(files, key=lambda f: f["file_id"] is not None):
         if entry["done"] or entry not in files:
             continue
         if stopped():
@@ -822,30 +839,39 @@ def _leave(conn: sqlite3.Connection, move: _Move, unread: Entry) -> bool:
         folder = os.path.dirname(unread["from"])
         with contextlib.suppress(OSError):
             belonging = {os.path.join(folder, name) for name in _sidecars(unread["from"])}
-    left = [f for f in move.files if f is unread or (not f["done"] and f["from"] in belonging)]
-    stays = [f for f in move.files if f not in left]
-    if not _videos(stays):
+    left = [f for f in move.files if f is unread or f["from"] in belonging]
+    if not _videos([f for f in move.files if f not in left]):
         return False
+    _split(conn, move, left, "failed", "unread")
+    return True
+
+
+def _split(
+    conn: sqlite3.Connection, move: _Move, files: list[Entry], state: str, error: str | None
+) -> None:
+    """Take *files* out of the move, as a move of their own that stands at *state*."""
     now = now_iso()
+    stays = [f for f in move.files if f not in files]
     with write_transaction(conn):
         conn.execute(
             "INSERT INTO engine_moves (kind, title_id, season, from_disk, to_disk, why, state,"
             " error, files, bytes_total, asked_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, 'failed', 'unread', ?, ?, ?, ?)",
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 *move.title,
                 move.from_disk,
                 move.to_disk,
                 move.why,
-                json.dumps(left),
-                sum(f["size"] for f in left),
+                state,
+                error,
+                json.dumps(files),
+                sum(f["size"] for f in files),
                 now,
                 now,
             ),
         )
-        move.files[:] = stays
         _set(conn, move.id, files=stays, bytes_total=sum(f["size"] for f in stays))
-    return True
+    move.files[:] = stays
 
 
 def _copy_one(
@@ -873,7 +899,13 @@ def _copy_one(
         return _not_begun(exc, "target")
     outcome = copy_whole(entry["from"], entry["to"], progress=progress, stop=stopped)
     if not isinstance(outcome, Failed):
-        entry.update(made=entry["made"] or outcome.how == "copied", done=True, stamp=stamp)
+        try:
+            # It may have grown since it was listed.
+            size = os.lstat(entry["to"]).st_size
+        except OSError as exc:
+            return _not_begun(exc, "target")
+        made = entry["made"] or outcome.how == "copied"
+        entry.update(made=made, done=True, stamp=stamp, size=size)
     return outcome
 
 
@@ -952,38 +984,72 @@ def _keys_of(conn: sqlite3.Connection, video: Entry) -> list[str]:
     return list(keys)
 
 
-def _listed_both(plex: PlexClient, conn: sqlite3.Connection, key: str, video: Entry) -> bool:
+def _shows(
+    conn: sqlite3.Connection, plex: PlexClient, key: str, video: Entry, ends: Sequence[str]
+) -> bool:
+    """Whether Plex's item *key* has the file at each of the video's *ends* and reaches it."""
     there = {f.path for f in plex.files_of(key) if f.there}
-    return {_to_plex(conn, video["from"]), _to_plex(conn, video["to"])} <= there
+    return {_to_plex(conn, video[end]) for end in ends} <= there
 
 
 def _second_item(
-    plex: PlexClient, conn: sqlite3.Connection, move: _Move, key: str, video: Entry
+    conn: sqlite3.Connection,
+    plex: PlexClient,
+    move: _Move,
+    key: str,
+    video: Entry,
+    ends: Sequence[str],
 ) -> bool:
-    """Where Plex has the copy as a title of its own, join it to *key*. True once *key* has both
-    files; raises where the two cannot be joined."""
+    """Where Plex has the copy as a title of its own, join it to *key*. True once *key* has the
+    files at *ends*; raises where the two cannot be joined."""
     section = _section(conn, video)
     assert section is not None
-    found = plex.items_of_file(section, _to_plex(conn, video["to"]), shows=move.kind == "tv")
-    others = [other for other, _ in found if other != key]
+    copy = _to_plex(conn, video["to"])
+    # A file of two episodes is listed by both, and each is an item of its own.
+    known = {key, *(k for v in _videos(move.files) for k in v["keys"])}
+    others = [
+        other
+        for other, _ in plex.items_of_file(section, copy, shows=move.kind == "tv")
+        if other not in known and {f.path for f in plex.files_of(other)} == {copy}
+    ]
     if not others or plex.scanning(section):
         return False
-    for other in others:
+    if len(others) == 1:
         try:
-            plex.join(key, other)
+            plex.join(key, others[0])
         except PLEX_ERRORS as exc:
             logger.warning("moves.join_failed move=%s error=%s", move.id, type(exc).__name__)
-    if _listed_both(plex, conn, key, video):
-        return True
+        if _shows(conn, plex, key, video, ends):
+            return True
     raise _End("failed", "other_item")
 
 
-def _plex_has_the_copy(conn: sqlite3.Connection, plex: PlexClient, move: _Move) -> bool:
-    """Whether every original's own item in Plex has both files; asks for a scan where not."""
-    videos = _videos(move.files)
+def _read_keys(
+    conn: sqlite3.Connection, plex: PlexClient, move: _Move, video: Entry, end: str
+) -> list[str]:
+    """Plex's keys for what is in the video. Where Plex has none of those on record any more, as
+    after it read a library anew, those of the file at its *end*."""
+    keys: list[str] = video["keys"] or _keys_of(conn, video)
+    section = _section(conn, video)
+    if section is None or not keys or any(plex.files_of(key) for key in keys):
+        return keys
+    found = plex.items_of_file(section, _to_plex(conn, video[end]), shows=move.kind == "tv")
+    return [key for key, _ in found] or keys
+
+
+def _plex_has_the_copy(
+    conn: sqlite3.Connection,
+    plex: PlexClient,
+    move: _Move,
+    videos: Sequence[Entry],
+    ends: Sequence[str],
+) -> bool:
+    """Whether every one of the *videos*' own items in Plex has the files at *ends*; asks for a
+    scan of the copies' folders where not."""
     changed = False
     for video in videos:
-        if not video["keys"] and (keys := _keys_of(conn, video)):
+        keys = _read_keys(conn, plex, move, video, ends[0])
+        if keys != video["keys"]:
             video["keys"] = keys
             changed = True
     if changed:
@@ -995,7 +1061,8 @@ def _plex_has_the_copy(conn: sqlite3.Connection, plex: PlexClient, move: _Move) 
             for video in videos
             if not video["keys"]
             or not all(
-                _listed_both(plex, conn, key, video) or _second_item(plex, conn, move, key, video)
+                _shows(conn, plex, key, video, ends)
+                or _second_item(conn, plex, move, key, video, ends)
                 for key in video["keys"]
             )
         ]
@@ -1044,9 +1111,11 @@ def _await_plex(
 ) -> None:
     for end in ("src", "root"):
         _must_be_there(conn, move, end)
-    if not _plex_has_the_copy(conn, plex, move):
-        since = parse_iso_utc(move.updated_at)
-        if since and now_utc() - since > LISTED_WITHIN:
+    videos = _videos(move.files)
+    if not all(os.path.lexists(v["from"]) and _full(v) for v in videos):
+        raise _End("cancelled", "file_changed")
+    if not _plex_has_the_copy(conn, plex, move, videos, ("from", "to")):
+        if _overdue(move):
             raise _End("failed", "unlisted")
         raise _Wait("waiting_for_plex")
     if _watched(conn, move, read_sessions):
@@ -1054,26 +1123,105 @@ def _await_plex(
     switch(conn, move.id)
 
 
+def _overdue(move: _Move) -> bool:
+    since = parse_iso_utc(move.updated_at)
+    return since is not None and now_utc() - since > LISTED_WITHIN
+
+
 def switch(conn: sqlite3.Connection, move_id: int) -> bool:
-    """Make the copy the title, where the move stands at ``copied``: the engine's file rows,
-    Plex's items as stored and, where all of the title is there, its home. Reads no disk and asks
-    nobody, so it may be called inside a write transaction. False where the move is not there."""
+    """Make the copy the title, where the move stands at ``copied``. False where it does not."""
     with write_transaction(conn):
         move = _load(conn, move_id)
         if move is None or move.state != "copied":
             return False
-        videos = _videos(move.files)
-        table = _FILES[move.kind]
-        for video in videos:
-            conn.execute(
-                f"UPDATE {table} SET root_folder_id = ?, folder = ? WHERE id = ?",  # nosec B608
-                (video["root"], video["folder"], video["file_id"]),
-            )
-        _move_home(conn, move)
-        _repoint(conn, move.files, "from", "to")
+        _take(conn, move, _videos(move.files))
         _step(conn, move.id, "copied", "switched")
         _set(conn, move.id, files=move.files)
     return True
+
+
+def _take(conn: sqlite3.Connection, move: _Move, videos: Sequence[Entry]) -> None:
+    """Make the copies of *videos* the title's files, as part of the caller's transaction: the
+    engine's file rows, Plex's items as stored and, where all of the title is there, its home."""
+    for video in videos:
+        conn.execute(
+            f"UPDATE {_FILES[move.kind]} SET root_folder_id = ?, folder = ? WHERE id = ?",  # nosec B608
+            (video["root"], video["folder"], video["file_id"]),
+        )
+    _move_home(conn, move)
+    extras = [f for f in move.files if f.get("extra") and f["done"]]
+    _repoint(conn, [*_with_theirs(move.files, videos), *extras], "from", "to")
+
+
+def disk_gone(conn: sqlite3.Connection, disk_id: int) -> None:
+    """End what moves have to do with a disk that is to count as gone, as part of the caller's
+    transaction and before the titles let go of their files there. What was copied from it and
+    compared is the title's from now on, and what may still be on the disk is its second copy. A
+    title that had gone over to the disk is given back what is still where it was."""
+    for row in conn.execute(
+        "SELECT * FROM engine_moves WHERE from_disk = ? AND state NOT IN ('queued', 'done')",
+        (disk_id,),
+    ).fetchall():
+        move = _move(row)
+        active = move.state in _ACTIVE
+        videos = _videos(move.files)
+        if move.state != "switched":
+            videos = [
+                v
+                for v in videos
+                if v["done"]
+                and (active or v["made"])
+                and _full(v)
+                and _lies_at(conn, move, v) == v["from"]
+            ]
+            if not videos:
+                continue
+            _take(conn, move, videos)
+        for video in videos:
+            parted.remember_copy(conn, _FILE_KIND[move.kind], video["file_id"], video["src"])
+        _tell_plex_later(conn, videos)
+        if active:
+            _done(conn, move)
+            continue
+        theirs = _with_theirs(move.files, videos)
+        for entry in move.files:
+            if entry in theirs or entry.get("extra"):
+                entry["made"] = False
+        _set(conn, move.id, files=move.files)
+    for row in conn.execute(
+        "SELECT * FROM engine_moves WHERE to_disk = ? AND state = 'switched'", (disk_id,)
+    ).fetchall():
+        move = _move(row)
+        if there := [v for v in _videos(move.files) if os.path.lexists(v["from"])]:
+            _give_back(conn, move, there, "copied")
+
+
+def _tell_plex_later(conn: sqlite3.Connection, videos: Sequence[Entry]) -> None:
+    """Have Plex asked to look at the copies, and its trash wait until it shows them."""
+    from mediaman.domain.disks import trash
+
+    for video in videos:
+        section = _section(conn, video)
+        if section is None:
+            continue
+        folder = _to_plex(conn, os.path.dirname(video["to"]))
+        engine_state.add_scan(conn, section, folder, now_iso())
+        for key in video["keys"] or _keys_of(conn, video):
+            trash.expect(conn, section, key, video["to"])
+
+
+def _lies_at(conn: sqlite3.Connection, move: _Move, video: Entry) -> str | None:
+    """Where the engine has the file, while a film or episode has it, or let go of it and has no
+    other; None where nothing needs it any more."""
+    slots = "engine_movies" if move.kind == "movie" else "engine_episodes"
+    row = conn.execute(
+        "SELECT path FROM engine_file_places f WHERE f.kind = ? AND f.file_id = ? AND ("  # nosec B608
+        f"EXISTS (SELECT 1 FROM {slots} s WHERE s.file_id = f.file_id) OR EXISTS (SELECT 1"
+        f" FROM engine_parted_files p JOIN {slots} s ON s.id = p.slot_id"
+        " WHERE p.kind = f.kind AND p.file_id = f.file_id AND s.file_id IS NULL))",
+        (_FILE_KIND[move.kind], video["file_id"]),
+    ).fetchone()
+    return None if row is None else row["path"]
 
 
 def _move_home(conn: sqlite3.Connection, move: _Move) -> None:
@@ -1143,17 +1291,36 @@ def _folder_after(folder: str, moved: dict[str, str], tracked: list[str]) -> str
     return folder
 
 
-def _switch_back(conn: sqlite3.Connection, move: _Move, state: str) -> None:
-    """Make the originals the title again, the move standing at *state*."""
+def _give_back(
+    conn: sqlite3.Connection,
+    move: _Move,
+    videos: list[Entry],
+    state: str,
+    error: str | None = None,
+) -> None:
+    """Make the originals of *videos* the title's files again, with the move standing at *state*:
+    this one where it has no other video, else a new one of theirs alone."""
     with write_transaction(conn):
-        if not _step(conn, move.id, "switched", state):
-            return
-        videos = _videos(move.files)
+        whole = len(videos) == len(_videos(move.files))
+        if whole:
+            if not _step(conn, move.id, "switched", state):
+                return
+            conn.execute(
+                "UPDATE engine_moves SET error = ?, tries = tries + (? = 'failed') WHERE id = ?",
+                (error, state, move.id),
+            )
+            theirs = move.files
+        else:
+            theirs = _with_theirs(move.files, videos)
+            _split(conn, move, theirs, state, error)
         for video in videos:
             conn.execute(
                 f"UPDATE {_FILES[move.kind]} SET root_folder_id = ? WHERE id = ?",  # nosec B608
                 (video["src"], video["file_id"]),
             )
+        _repoint(conn, theirs, "to", "from")
+        if not whole:
+            return
         if "home" in videos[0]:
             table = "engine_movies" if move.kind == "movie" else "engine_series"
             (path,) = conn.execute(
@@ -1163,16 +1330,16 @@ def _switch_back(conn: sqlite3.Connection, move: _Move, state: str) -> None:
             store.set_title_path(
                 conn, _STORE_KIND[move.kind], move.title_id, videos[0].pop("home"), path
             )
-        _repoint(conn, move.files, "to", "from")
         _set(conn, move.id, files=move.files)
 
 
 # The originals.
 
 
-def _full(entry: Entry, end: str) -> bool:
+def _full(entry: Entry) -> bool:
+    """Whether the copy is there at its full size."""
     try:
-        return bool(os.lstat(entry[end]).st_size == entry["size"])
+        return bool(os.lstat(entry["to"]).st_size == entry["size"])
     except OSError:
         return False
 
@@ -1184,73 +1351,104 @@ def _delete_originals(
     stop: Callable[[], bool],
     read_sessions: ReadSessions,
 ) -> None:
-    source, _ = _ends(conn, move, "src")
-    if source != "there":
-        # The deletion stays owed; a disk taken off the list takes it with it.
-        if (
-            _disk_state(conn, move.from_disk) == "gone"
-            and not conn.execute(
-                "SELECT 1 FROM engine_disks WHERE id = ?", (move.from_disk,)
-            ).fetchone()
-        ):
-            _done(conn, move)
+    """Delete what is left of the originals and end the move. Those that are not to go, or cannot
+    for a day, are given back to the title."""
+    if _ends(conn, move, "src")[0] != "there":
+        raise _Wait("disk_away", blocked=True)
+
+    def still_there() -> list[Entry]:
+        return [v for v in _videos(move.files) if os.path.lexists(v["from"])]
+
+    left = still_there()
+    target_there = _ends(conn, move, "root")[0] == "there"
+    if left and not target_there:
+        _give_back(conn, move, left, "copied")
+        return
+    if target_there:
+        try:
+            changed = _delete_whole(conn, plex, move, left, stop, read_sessions)
+        except _End as end:
+            _give_back(conn, move, left, end.state, end.error)
             return
-        raise _Wait("disk_away", blocked=True)
-    videos = _videos(move.files)
-    present = [v for v in videos if os.path.lexists(v["from"])]
-    extras = [f for f in move.files if f.get("extra") and os.path.lexists(f["from"])]
-    target, _ = _ends(conn, move, "root")
-    if target != "there" or not all(_full(f, "to") for f in move.files):
-        if present and len(present) == len(videos):
-            for entry in move.files:
-                if target == "there" and not _full(entry, "to"):
-                    entry.update(done=False, made=False)
-            _switch_back(conn, move, "copied" if target != "there" else "copying")
-        raise _Wait("disk_away", blocked=True)
-    if present or extras:
-        if not plex.trash_stays():
-            raise _Wait("plex_empties_trash")
-        _copy_new_sidecars(conn, move, stop)
-        for video in present:
-            copy = _to_plex(conn, video["to"])
-            for key in video["keys"]:
-                if not any(
-                    f.path == copy and f.there and f.size == video["size"]
-                    for f in plex.files_of(key)
-                ):
-                    raise _Wait("waiting_for_plex")
-        extras = [f for f in move.files if f.get("extra") and os.path.lexists(f["from"])]
-        _check_unchanged(conn, move, [*present, *extras], stop)
-        if _watched(conn, move, read_sessions):
-            raise _Wait("watching")
-        _delete(conn, move, [*present, *extras])
+        except _Wait as wait:
+            if wait.why not in _MAY_STAY or not _overdue(move):
+                raise
+            if left := still_there():
+                error = "unlisted" if wait.why == "waiting_for_plex" else wait.why
+                _give_back(conn, move, left, "failed", error)
+                return
+        else:
+            if changed:
+                _give_back(conn, move, changed, "failed", "file_changed")
+                return
     _tidy_and_scan(conn, plex, move)
     _done(conn, move)
 
 
+def _delete_whole(
+    conn: sqlite3.Connection,
+    plex: PlexClient,
+    move: _Move,
+    left: list[Entry],
+    stop: Callable[[], bool],
+    read_sessions: ReadSessions,
+) -> list[Entry]:
+    """Delete the originals *left*, and the extras whose copies are whole; or none of them, where
+    some and their copies are no longer the same: those are returned."""
+    if changed := [v for v in left if not _full(v)]:
+        return changed
+    if left:
+        _copy_new_sidecars(conn, move, stop)
+    extras = [
+        f
+        for f in move.files
+        if f.get("extra") and f["done"] and os.path.lexists(f["from"]) and _full(f)
+    ]
+    if not left and not extras:
+        return []
+    if not plex.trash_stays():
+        raise _Wait("plex_empties_trash")
+    if not _plex_has_the_copy(conn, plex, move, left, ("to",)):
+        raise _Wait("waiting_for_plex")
+    changed = _changed(conn, move, [*left, *extras], stop)
+    if videos := _videos(changed):
+        return videos
+    if _watched(conn, move, read_sessions):
+        raise _Wait("watching")
+    _delete(conn, move, [*left, *(f for f in extras if f not in changed)])
+    return []
+
+
 def _copy_new_sidecars(conn: sqlite3.Connection, move: _Move, stop: Callable[[], bool]) -> None:
-    """Copy what came beside an original since it was copied: it would go with it."""
+    """Copy what came beside an original since it was copied: it would go with it. One whose place
+    is taken, by a file that is the title's by now, stays where it is."""
     for entry in _take_in_new(conn, move):
-        if isinstance(_copy_one(conn, move, entry, 0, stop), Failed):
+        outcome = _copy_one(conn, move, entry, 0, stop)
+        if isinstance(outcome, Failed) and outcome.failure not in (
+            Failure.TARGET_EXISTS,
+            Failure.SOURCE_VANISHED,
+        ):
             raise _Wait("copy_failed")
     _set(conn, move.id, files=move.files)
 
 
-def _check_unchanged(
+def _changed(
     conn: sqlite3.Connection, move: _Move, videos: list[Entry], stop: Callable[[], bool]
-) -> None:
-    """Compare again each original that is not as it was when copied."""
+) -> list[Entry]:
+    """Those whose original is not what was copied: each not as it was is compared again."""
+    found = []
     for video in videos:
         if same_file(file_stamp(video["from"]), video.get("stamp")):
             continue
         outcome = copy_whole(video["from"], video["to"], progress=lambda a, b: None, stop=stop)
-        if isinstance(outcome, Failed):
-            if outcome.failure is Failure.TARGET_EXISTS:
-                _switch_back(conn, move, "copied")
-                raise _End("failed", "file_changed")
+        if not isinstance(outcome, Failed):
+            video["stamp"] = file_stamp(video["from"])
+            _set(conn, move.id, files=move.files)
+        elif outcome.failure is Failure.TARGET_EXISTS:
+            found.append(video)
+        else:
             raise _Wait("copy_failed")
-        video["stamp"] = file_stamp(video["from"])
-        _set(conn, move.id, files=move.files)
+    return found
 
 
 def _delete(conn: sqlite3.Connection, move: _Move, videos: list[Entry]) -> None:
@@ -1266,12 +1464,13 @@ def _delete(conn: sqlite3.Connection, move: _Move, videos: list[Entry]) -> None:
         }
     ]
     protected = {f["to"] for f in move.files} | fetch_others_paths(conn, froms, ours)
-    protected |= _left_behind(conn, move)
+    protected |= _left_behind(conn, move) | {f["from"] for f in move.files if not f["done"]}
     try:
         result = delete_tracked_files(
             [{"path": path} for path in froms],
             allowed_roots=configured_delete_roots(),
             protected_paths=protected,
+            note=partial(note_removal, conn),
             stamps={v["from"]: v.get("stamp") for v in videos},
         )
     except DeletionRefused as exc:
@@ -1324,7 +1523,7 @@ def _done(conn: sqlite3.Connection, move: _Move) -> None:
     for entry in move.files:
         entry["made"] = False
     with write_transaction(conn):
-        _step(conn, move.id, "switched", "done")
+        _step(conn, move.id, move.state, "done")
         _set(conn, move.id, files=move.files, bytes_done=sum(f["size"] for f in move.files))
 
 
@@ -1332,30 +1531,79 @@ def _done(conn: sqlite3.Connection, move: _Move) -> None:
 
 
 def _clear_ended(conn: sqlite3.Connection, plex: PlexClient) -> None:
-    """Remove the copies that moves which failed or were cancelled made, where their disk is
-    there. One on a disk that is away waits for it."""
+    """Settle the copies made by moves that failed or were cancelled, once neither disk is
+    away."""
     rows = conn.execute(
         "SELECT * FROM engine_moves WHERE state IN ('failed', 'cancelled') AND files LIKE ?",
         ('%"made": true%',),
     ).fetchall()
     for move in map(_move, rows):
         try:
-            if _ends(conn, move, "root")[0] == "there" and plex.trash_stays():
+            if (
+                _ends(conn, move, "root")[0] == "there"
+                and _ends(conn, move, "src")[0] != "away"
+                and plex.trash_stays()
+            ):
                 _clear(conn, plex, move)
         except (OSError, *PLEX_ERRORS) as exc:
             logger.warning("moves.not_cleared move=%s error=%s", move.id, type(exc).__name__)
 
 
+def _whole(conn: sqlite3.Connection, move: _Move, entry: Entry) -> bool:
+    """Whether the original is there; one cut down to nothing, or that the disk cannot tell of,
+    is not."""
+    if _disk_state(conn, move.from_disk) == "gone":
+        return False
+    size = _size(entry["from"])
+    return size is not None and (size > 0 or entry["size"] == 0)
+
+
 def _clear(conn: sqlite3.Connection, plex: PlexClient, move: _Move) -> None:
-    present = {
-        row[0]
-        for row in conn.execute(
-            "SELECT p.path FROM engine_file_places p WHERE p.file_id IN"
-            " (SELECT file_id FROM engine_movies WHERE p.kind = 'movie'"
-            "  UNION SELECT file_id FROM engine_episodes WHERE p.kind = 'episode')"
-        )
-    }
-    made = {f["to"] for f in move.files if f["made"] and f["to"] not in present}
+    """Delete each copy whose original is there and whole, or that nothing needs any more; one
+    whose original is lost becomes the title's."""
+    titles = {row[0] for row in conn.execute("SELECT path FROM engine_file_places")}
+    videos = _videos(move.files)
+    lies = {v["to"]: _lies_at(conn, move, v) for v in videos}
+    lost = [
+        v
+        for v in videos
+        if v["made"]
+        and v["to"] not in titles
+        and lies[v["to"]] == v["from"]
+        and not _whole(conn, move, v)
+    ]
+    taken = [v for v in lost if _full(v)]
+    if taken:
+        with write_transaction(conn):
+            if claims.held(conn, *move.title):
+                return
+            _take(conn, move, taken)
+    stay = [*lost, *(v for v in videos if v["to"] in titles)]
+    if any(lies.values()):
+        stay += [f for f in move.files if f.get("extra") and not _whole(conn, move, f)]
+    kept = _with_theirs(move.files, stay)
+    made = {f["to"] for f in move.files if f["made"] and f not in kept}
+    if made and not _delete_copies(conn, move, made):
+        return
+    for entry in move.files:
+        entry["made"] = False
+    _set(conn, move.id, files=move.files)
+    _tidy(sorted(made), _root_paths(conn))
+    from mediaman.domain.disks import trash
+
+    for video in videos:
+        section = _section(conn, video)
+        if section is None or (video["to"] not in made and video not in taken):
+            continue
+        plex.scan(section, _to_plex(conn, os.path.dirname(video["to"])))
+        if video["to"] in made:
+            for key in video["keys"]:
+                trash.expect(conn, section, key, video["from"])
+    if taken:
+        _tidy_and_scan(conn, plex, move._replace(files=_with_theirs(move.files, taken)))
+
+
+def _delete_copies(conn: sqlite3.Connection, move: _Move, made: set[str]) -> bool:
     # Only what this move wrote goes: whatever else lies beside it stays.
     others = set()
     for folder in {os.path.dirname(path) for path in made}:
@@ -1366,22 +1614,9 @@ def _clear(conn: sqlite3.Connection, plex: PlexClient, move: _Move) -> None:
             [{"path": path} for path in sorted(made)],
             allowed_roots=configured_delete_roots(),
             protected_paths=others - made,
+            note=partial(note_removal, conn),
         )
     except DeletionRefused as exc:
         logger.warning("moves.not_cleared move=%s: %s", move.id, exc)
-        return
-    if any(os.path.lexists(path) for path in made):
-        return
-    for entry in move.files:
-        entry["made"] = False
-    _set(conn, move.id, files=move.files)
-    _tidy(sorted(made), _root_paths(conn))
-    from mediaman.domain.disks import trash
-
-    for video in _videos(move.files):
-        section = _section(conn, video)
-        if section is None or video["to"] not in made:
-            continue
-        plex.scan(section, _to_plex(conn, os.path.dirname(video["to"])))
-        for key in video["keys"]:
-            trash.expect(conn, section, key, video["from"])
+        return False
+    return not any(os.path.lexists(path) for path in made)

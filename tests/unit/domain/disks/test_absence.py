@@ -3,15 +3,12 @@
 from __future__ import annotations
 
 import os
-import sys
-import types
 from concurrent.futures import Future
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
-import mediaman.domain.disks as disks_package
 from mediaman.domain.disks import absence
 from mediaman.domain.engine import config_store, placing, state
 from mediaman.domain.engine.api import TitleKey
@@ -215,24 +212,7 @@ class World:
 
 
 @pytest.fixture
-def moves(monkeypatch):
-    """A stand-in for the mover: ``switch`` notes what it was asked to switch."""
-    switched: list[int] = []
-
-    def switch(conn, move_id):
-        switched.append(move_id)
-        conn.execute("UPDATE engine_moves SET state = 'switched' WHERE id = ?", (move_id,))
-
-    fake = types.ModuleType("mediaman.domain.disks.moves")
-    fake.switch = switch
-    fake.switched = switched
-    monkeypatch.setitem(sys.modules, fake.__name__, fake)
-    monkeypatch.setattr(disks_package, "moves", fake, raising=False)
-    return fake
-
-
-@pytest.fixture
-def world(conn, tmp_path, monkeypatch, moves) -> World:
+def world(conn, tmp_path, monkeypatch) -> World:
     plex = FakeMediaPlex().install(monkeypatch)
     plex.auto_empty = False
     monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path / "disks"))
@@ -479,28 +459,6 @@ def test_a_disk_that_is_there_cannot_be_counted_as_gone(world):
 
     with pytest.raises(absence.Refused):
         absence.count_as_gone(world.conn, world.disks["Garage"], by="person")
-
-
-def test_gone_switches_a_whole_copy_first_and_ends_the_other_moves(world, moves):
-    world.unplug()
-    world.look()
-    for state_, source, target in (
-        ("copied", "Garage", "Media"),
-        ("copying", "Media", "Garage"),
-        ("switched", "Garage", "Media"),
-    ):
-        world.conn.execute(
-            "INSERT INTO engine_moves (kind, title_id, from_disk, to_disk, why, state, asked_at)"
-            " VALUES ('movie', 1, ?, ?, 'room', ?, ?)",
-            (world.disks[source], world.disks[target], state_, NOW.isoformat()),
-        )
-    world.conn.commit()
-
-    absence.count_as_gone(world.conn, world.disks["Garage"], by="person")
-
-    assert moves.switched == [1]
-    states = [r[0] for r in world.conn.execute("SELECT state FROM engine_moves ORDER BY id")]
-    assert states == ["switched", "cancelled", "switched"]
 
 
 def test_a_download_on_its_way_to_a_gone_disk_is_cancelled(world):

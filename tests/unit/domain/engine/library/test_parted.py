@@ -10,7 +10,7 @@ from tests.unit.domain.disks import test_absence as absent
 from tests.unit.domain.disks.test_absence import NOW, World
 
 # The two disks and the Plex over them, as the tests of a disk's absence have them.
-world, moves = absent.world, absent.moves
+world = absent.world
 DAY = timedelta(days=1, minutes=1)
 
 

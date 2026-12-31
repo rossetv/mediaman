@@ -329,11 +329,7 @@ def count_as_gone(conn: sqlite3.Connection, disk_id: int, by: str = "week") -> N
             or not _replaceable(conn, disk)
         ):
             raise Refused("This disk can’t be counted as gone now.")
-        # A copy that is whole is the title from now on.
-        for move in conn.execute(
-            "SELECT id FROM engine_moves WHERE from_disk = ? AND state = 'copied'", (disk_id,)
-        ).fetchall():
-            moves.switch(conn, move["id"])
+        moves.disk_gone(conn, disk_id)
         now = now_iso()
         conn.execute(
             "UPDATE engine_moves SET state = 'cancelled', updated_at = ?"
