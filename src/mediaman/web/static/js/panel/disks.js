@@ -13,9 +13,16 @@
    fits(disk)  the sentence of how much more fits
    bar(disk)   a .dk-bar of each kind's stays and reclaimable, then Other
    size(bytes) "1.17 TB"
+   joined(names) "Media, Archive and Flash"
+   pool()      the last answer of /api/disks, or null; read along with the stats
+   many()      two or more disks are listed there
+   listed(id)  the one with that id, or undefined
+   asked(d)    whether an admin is asked about that one, which is away
+   without()   the names of the disks left out of the total where several are listed
 
    `mm:disks-read` on document, detail {data, failed}, follows each answer and each failure;
-   data.outdated says that the figures lack what was done last.
+   data.outdated says that the figures lack what was done last. `mm:pool-read` follows each
+   answer of /api/disks.
 
    Needs core/api.js and core/dom.js. */
 (function () {
@@ -42,6 +49,7 @@
   };
 
   var shown = null;
+  var pooled = null;
   var asked = 0;
   var timer = null;
   var waiting = 0; // the ask that came due while nobody was looking
@@ -238,6 +246,37 @@
     return folder ? read[folder] : null;
   }
 
+  /* ── The disks as listed ── */
+
+  function joined(names) {
+    return names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
+  }
+
+  function many() { return !!pooled && pooled.disks.length > 1; }
+
+  function listed(id) { return pooled && pooled.disks.filter(function (d) { return d.id === id; })[0]; }
+
+  function askedOf(d) {
+    var away = d.state === 'away' && d.away;
+    return !!away && away.asked && away.answer !== 'coming' && !away.restart;
+  }
+
+  function without() {
+    if (!many()) return [];
+    return pooled.disks.filter(function (d) {
+      var read = all().filter(function (s) { return s.id === d.id; })[0];
+      return d.state === 'away' || (d.state !== 'gone' && !!read && read.readable === false);
+    }).map(function (d) { return d.name; });
+  }
+
+  function askPool(mine) {
+    MM.api.get('/api/disks').then(function (answer) {
+      if (mine !== asked || !answer || !Array.isArray(answer.disks)) return;
+      pooled = answer;
+      D.dispatchEvent(new CustomEvent('mm:pool-read', { detail: null }));
+    }, function () { /* the page stands as the figures alone draw it */ });
+  }
+
   /* ── Reading ── */
 
   function looking() { return !D.hidden && D.documentElement.classList.contains('has-you'); }
@@ -251,6 +290,8 @@
     var mine = ++asked;
     clearTimeout(timer);
     waiting = 0;
+
+    askPool(mine);
 
     function later() {
       timer = setTimeout(MM.api.poll(function () {
@@ -305,5 +346,11 @@
     fits: fits,
     bar: bar,
     size: size,
+    joined: joined,
+    pool: function () { return pooled; },
+    many: many,
+    listed: listed,
+    asked: askedOf,
+    without: without,
   };
 })();

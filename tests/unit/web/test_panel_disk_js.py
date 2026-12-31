@@ -665,3 +665,237 @@ def test_copy_puts_the_permission_line_on_the_clipboard() -> None:
     got = _run("permit", permission={"state": "none", "line": _ROOTS}, copy=True)
 
     assert got["copied"] == [_ROOTS]
+
+
+# -- Several disks --
+
+
+def _listed(number: int, name: str, total: int = 4000, state: str = "ok", **over: Any) -> dict:
+    disk = {
+        "id": number,
+        "name": name,
+        "path": f"/disks/{name.lower()}",
+        "total": total * G,
+        "free": 500 * G,
+        "by_kind": {"movie": {"bytes": 3000 * G, "may_go": 1000 * G}},
+        "shared": True,
+        "can_stop": True,
+        "state": state,
+        "moving": None,
+        "emptying": None,
+        "away": None,
+        "gone": None,
+    }
+    return {**disk, **over}
+
+
+def _pool(*disks: dict[str, Any], shared: bool = True) -> dict[str, Any]:
+    return {"shared": shared, "disks": list(disks)}
+
+
+_SINCE = "2020-12-12T20:46:00"
+
+
+def _away(number: int = 2, name: str = "Passport", **over: Any) -> dict[str, Any]:
+    away = {
+        "since": _SINCE,
+        "asked": True,
+        "answer": None,
+        "counts_on": "2020-12-19T20:46:00",
+        "can_go": True,
+        "restart": False,
+        **over,
+    }
+    return _listed(number, name, 3000, "away", away=away)
+
+
+def _on_disks(*listed: dict[str, Any], **more: Any) -> dict[str, Any]:
+    """A page over *listed*, the readings carrying the ids of those that are there."""
+    there = [_disk(d["name"].lower(), id=d["id"]) for d in listed if d["state"] != "away"]
+    return {"pool": _pool(*listed), "stats": [_stats(*there, **more)]}
+
+
+def test_several_disks_are_cards_that_open_each_disks_page_the_largest_first() -> None:
+    last = {"title": "Windward", "at": _SINCE, "for_title": None, "keep_free_disk": "Media"}
+
+    got = _run(
+        "pooled",
+        **_on_disks(
+            _listed(1, "Flash", 1500),
+            _listed(2, "Media", 12000),
+            last_evicted={**last, "keep_free_bytes": 20 * G},
+        ),
+    )
+
+    assert [(c["name"], c["href"]) for c in got["cards"]] == [
+        ("Media", "/?you=storage/disk/2"),
+        ("Flash", "/?you=storage/disk/1"),
+    ]
+    assert got["add"]
+    assert got["say"].startswith("The dimmer part goes only when no disk has room.")
+    assert got["sub"] == "Deletes the longest untouched titles when no disk has room."
+    assert got["last"].endswith("Windward, to keep 20 GB free")
+
+
+def test_with_one_disk_every_sentence_and_the_card_stay_and_a_disk_can_be_added() -> None:
+    got = _run("pooled", **_on_disks(_listed(1, "Films")))
+
+    assert got["add"]
+    assert got["cards"][0]["href"] is None
+    assert "when a disk needs room" in got["say"]
+    assert got["sub"] == "Deletes the longest untouched titles when a disk runs short."
+
+
+@pytest.mark.parametrize(
+    ("over", "av", "line"),
+    [
+        pytest.param(
+            {"state": "moving", "moving": {"title": "Dockside", "season": 2, "to": "Media"}},
+            "available of",
+            "Moving Dockside, Season 2 to Media",
+            id="moving",
+        ),
+        pytest.param(
+            {"state": "emptying", "emptying": {"percent": 34}},
+            "available of",
+            "Moving its titles to the other disks, 34%",
+            id="emptying",
+        ),
+        pytest.param(
+            {"state": "empty"}, "available of", "Empty. You can unplug it now.", id="empty"
+        ),
+        pytest.param(
+            {"state": "errors"},
+            "available of",
+            "Giving errors, so no new titles go there",
+            id="errors",
+        ),
+        pytest.param(
+            {
+                "state": "gone",
+                "gone": {"at": _SINCE, "by": "week", "kept": 2, "partly": 1, "others": 7},
+            },
+            "Counted as gone",
+            "On 12 December, after a week away. 2 kept titles and 1 season that is partly on other"
+            " disks were downloaded again; 7 others left until somebody asks.",
+            id="gone",
+        ),
+    ],
+)
+def test_a_card_says_the_one_thing_that_holds_of_its_disk(over, av, line) -> None:
+    got = _run("pooled", **_on_disks(_listed(1, "Media", 12000), _listed(2, "Passport", **over)))
+
+    card = got["cards"][1]
+    assert av in card["av"]
+    assert card["line"] == line
+
+
+@pytest.mark.parametrize(
+    ("away", "line", "asked"),
+    [
+        ({}, "Its titles are back once it is. Nothing is deleted.", True),
+        ({"asked": False}, "Its titles are back once it is. Nothing is deleted.", False),
+        ({"answer": "coming"}, "You said it is coming back, so mediaman waits.", False),
+        (
+            {"restart": True},
+            "Passport is back, but mediaman can’t see it yetRestart mediaman and it is there again.",
+            False,
+        ),
+    ],
+)
+def test_a_disk_that_is_away_is_asked_about_only_until_answered(away, line, asked) -> None:
+    got = _run("pooled", **_on_disks(_listed(1, "Media", 12000), _away(**away)))
+
+    card = got["cards"][1]
+    assert card["line"] == line and card["bar"] == "Away"
+    assert ("Is Passport coming back?" in got["note"]) is asked
+    assert got["fig"].endswith(", without Passport")
+
+
+def test_the_question_gives_the_day_it_counts_as_gone_and_coming_back_is_sent() -> None:
+    disks = _on_disks(_listed(1, "Media", 12000), _away())
+
+    got = _run("pooled", **disks)
+    sent = _run("answer", press="Coming back", **disks)
+
+    assert "counts it as gone on Saturday 19 December at 20:46." in got["note"]
+    assert got["buttons"] == ["Coming back", "Gone for good"]
+    assert sent["posts"] == [["/api/disks/2/coming"]]
+
+
+@pytest.mark.parametrize("yes", [False, True])
+def test_gone_for_good_says_what_becomes_of_the_titles_before_it_does_anything(yes: bool) -> None:
+    counts = {"kept": 2, "partly": 0, "others": 7}
+
+    got = _run(
+        "answer",
+        press="Gone for good",
+        yes=yes,
+        routes={"GET /api/disks/2/gone": counts},
+        **_on_disks(_listed(1, "Media", 12000), _away()),
+    )
+
+    assert got["sheet"]["danger"] and got["sheet"]["text"] == (
+        "2 kept titles are downloaded again by themselves. The other 7 leave the library until"
+        " somebody asks for them. Nothing on your other disks changes."
+    )
+    assert got["posts"] == ([["/api/disks/2/gone"]] if yes else [])
+
+
+@pytest.mark.parametrize(
+    ("would", "title", "posts"),
+    [
+        pytest.param(
+            {"fits": True},
+            None,
+            [["/api/disks/2/stop", {"evict": False, "seen": "s1"}]],
+            id="fits",
+        ),
+        pytest.param(
+            {"fits": False, "kept_fit": True, "short": 2000 * G, "evicts": 30},
+            "The other disks have too little room",
+            [["/api/disks/2/stop", {"evict": True, "seen": "s1"}]],
+            id="too-little-room",
+        ),
+        pytest.param(
+            {"fits": False, "kept_fit": False},
+            "The kept titles on Archive don’t fit on the other disks",
+            [],
+            id="kept-too-large",
+        ),
+    ],
+)
+def test_stopping_a_disk_with_errors_evicts_only_once_said_yes(would, title, posts) -> None:
+    got = _run(
+        "answer",
+        press="Stop using this disk",
+        yes=title is not None and bool(posts),
+        routes={"GET /api/disks/2/stop": {**would, "seen": "s1"}},
+        **_on_disks(_listed(1, "Media", 12000), _listed(2, "Archive", state="errors")),
+    )
+
+    assert (got["sheet"] or {}).get("title") == title
+    assert got["posts"] == posts
+
+
+def test_a_disk_being_emptied_or_the_only_one_that_can_serve_has_no_stop_button() -> None:
+    emptying = _listed(2, "Archive", state="errors", emptying={"percent": 3})
+    only = _listed(2, "Archive", state="errors", can_stop=False)
+
+    for disk in (emptying, only):
+        got = _run("pooled", **_on_disks(_listed(1, "Media", 12000), disk))
+
+        assert "Archive is giving errors" in got["note"]
+        assert got["buttons"] == []
+
+
+@pytest.mark.parametrize(
+    ("shared", "said"), [(True, True), (False, False)], ids=["shared", "a folder each"]
+)
+def test_leave_to_delete_is_said_on_the_page_where_health_says_nothing(shared, said) -> None:
+    listed = (_listed(1, "Media"), _listed(2, "Archive"))
+    disks = {**_on_disks(*listed), "pool": _pool(*listed, shared=shared)}
+
+    got = _run("pooled", permission={"state": "none", "line": _ROOTS}, **disks)
+
+    assert ("may not delete" in got["lines"]) is said

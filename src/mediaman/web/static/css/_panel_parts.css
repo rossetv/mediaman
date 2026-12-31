@@ -138,6 +138,8 @@ html.has-you .st-note__t :is(b, h3) { display: block; margin: 0; font: 600 calc(
 #you .st-note__t :is(small, p) { display: block; margin: 2px 0 0; font-size: calc(14rem / 17); line-height: 1.4; color: rgb(255 255 255 / .84); }
 #you .st-note .gl-btn { flex: none; text-decoration: none; }
 #you .st-note .ad-two { display: flex; flex: none; gap: 10px; }
+#you .bd-tile--lead .bd-fig.is-long { white-space: normal; }
+#you .bd-tile--lead .bd-fig.is-long b { white-space: nowrap; }
 /* two buttons take a row of their own on a phone, half of it each */
 @media (max-width: 699.98px) {
   #you .st-note:has(.ad-two) { flex-wrap: wrap; }

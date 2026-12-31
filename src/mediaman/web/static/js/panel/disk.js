@@ -19,6 +19,7 @@
   var IDLE_MS = 15000; // and otherwise, while the page is looked at
   var SHOWN = 5; // titles in the row of what goes next
   var DAY = 86400000;
+  var WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September',
     'October', 'November', 'December'];
   var KINDS = [
@@ -42,7 +43,7 @@
     last: part('last'), disks: part('disks'), lines: part('lines'), form: part('keep'),
     field: part('field'), save: part('save'), would: part('would'), keepRow: part('keep-row'),
     onlyOn: part('only-on'), limitRow: part('limit-row'), enough: part('enough'), perm: part('perm'),
-    more: part('more'),
+    more: part('more'), add: part('add-disk'),
   };
 
   var values = null; // the settings as saved
@@ -93,9 +94,14 @@
     return months < 24 ? months + ' months ago' : Math.floor(days / 365.25) + ' years ago';
   }
 
-  function joined(names) {
-    return names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
-  }
+  function joined(names) { return MM.panel.disks.joined(names); }
+  function many() { return MM.panel.disks.many(); }
+  // Libraries share several disks, so one full disk holds nothing up by itself.
+  function shared() { return many() && MM.panel.disks.pool().shared; }
+  function count(n, one, several) { return n + ' ' + (n === 1 ? one : several); }
+
+  // "20:46", "yesterday at 20:46", "8 December".
+  function since(iso) { return at(iso).replace(/^(on |today at )/, ''); }
 
   function disks() { return (stats && stats.storage.disks) || []; }
   function diskOf(key) { return disks().filter(function (d) { return d.key === key; })[0] || null; }
@@ -128,7 +134,10 @@
   function drawFigure() {
     var s = stats.storage;
     var words = ' available of ' + size(s.total_bytes);
-    if (unread().length) {
+    var left = MM.panel.disks.without();
+    if (many()) {
+      if (left.length) words += ', without ' + joined(left);
+    } else if (unread().length) {
       words += ' on ' + joined(disks().filter(function (d) { return d.readable !== false; })
         .map(function (d) { return d.path; }));
     }
@@ -176,8 +185,8 @@
     var off = stats.mode !== 'on' && !on();
     var server = (stats.notices || []).some(function (n) { return n.kind === 'downloads_off'; });
     set(view.say, server ? 'Downloads are switched off on this server, so nothing is evicted.'
-      : off ? 'Nothing is evicted. Downloads wait when their disk is full.'
-        : 'The dimmer part goes only when a disk needs room. Kept titles always stay.');
+      : off ? 'Nothing is evicted. Downloads wait when ' + (shared() ? 'no disk has room.' : 'their disk is full.')
+        : 'The dimmer part goes only when ' + (shared() ? 'no disk has' : 'a disk needs') + ' room. Kept titles always stay.');
   }
 
   /* ── What goes next ── */
@@ -300,7 +309,8 @@
     view.last.hidden = !last;
     if (!last) return;
     var why = last.for_title ? ', to make room for ' + last.for_title
-      : last.keep_free_disk ? ', to keep ' + (last.keep_free_bytes ? size(last.keep_free_bytes) + ' free on ' : 'room free on ') + last.keep_free_disk
+      : last.keep_free_disk ? ', to keep ' + (last.keep_free_bytes ? size(last.keep_free_bytes) + ' free' : 'room free') +
+        (shared() ? '' : ' on ' + last.keep_free_disk)
         : '';
     view.last.replaceChildren(link('gl-link dk-in', 'storage/evicted', 'Last evicted ' + at(last.at) + ': ' + last.title + why));
   }
@@ -327,12 +337,212 @@
     ]);
   }
 
-  function drawDisks() {
-    var rank = function (d) { var k = MM.panel.disks.kinds(d); return k.length ? ['movie', 'tv', 'anime'].indexOf(k[0]) : 3; };
-    var sorted = disks().slice().sort(function (a, b) { return rank(a) - rank(b); });
-    view.disks.replaceChildren.apply(view.disks, sorted.map(diskCard));
-    page.querySelector('[data-dk="making"]').hidden = !disks().length;
+  /* ── The disks as listed, where there are several ── */
+
+  function readingOf(id) { return disks().filter(function (d) { return d.id === id; })[0]; }
+
+  // What the list alone says of a disk, in the shape of a reading, for one with no figures.
+  function listedReading(d) {
+    var mayGo = 0;
+    var kinds = {};
+    Object.keys(d.by_kind || {}).forEach(function (k) {
+      var one = d.by_kind[k];
+      mayGo += one.may_go || 0;
+      kinds[k] = { size_bytes: one.bytes, reclaimable_bytes: one.may_go };
+    });
+    return { total_bytes: d.total, free_bytes: d.free, available_bytes: d.free + mayGo, kinds: kinds };
   }
+
+  function goneWords(gone) {
+    var again = [];
+    if (gone.kept) again.push(count(gone.kept, 'kept title', 'kept titles'));
+    if (gone.partly) again.push(count(gone.partly, 'season that is partly on other disks', 'seasons that are partly on other disks'));
+    var parts = [];
+    if (again.length) parts.push(joined(again) + (gone.kept + (gone.partly || 0) === 1 ? ' was' : ' were') + ' downloaded again');
+    if (gone.others) {
+      parts.push((again.length ? count(gone.others, 'other', 'others') : count(gone.others, 'title', 'titles')) + ' left until somebody asks');
+    }
+    return 'On ' + dayOf(new Date(gone.at)) + (gone.by === 'week' ? ', after a week away' : '') + '.' +
+      (parts.length ? ' ' + parts.join('; ') + '.' : '');
+  }
+
+  function spin(words) { return [el('i', 'gl-spin', null, { 'aria-hidden': 'true' }), words]; }
+
+  // A full disk is told on its card, but where the libraries share only once no disk can take more.
+  function fullWords(d, reading) {
+    var short = function (one) {
+      var t = one && one.readable !== false && MM.panel.disks.trouble(one);
+      return !!t && (t.case === 'full' || t.case === 'off') && t.text;
+    };
+    var text = reading && short(reading);
+    if (text && d.shared && !disks().every(short)) return '';
+    return text;
+  }
+
+  // The one line under a card's bar, the weightiest that holds.
+  function cardLine(d, reading) {
+    var lost = d.state === 'gone' ? d.gone : d.state === 'away' ? d.away : null;
+    if (lost && lost.restart) {
+      return [el('span', 'gl-amber', d.name + ' is back, but mediaman can’t see it yet'), el('br'),
+        'Restart mediaman and it is there again.'];
+    }
+    if (d.state === 'gone') return [goneWords(d.gone)];
+    if (d.state === 'away') {
+      return [d.away.answer === 'coming' ? 'You said it is coming back, so mediaman waits.'
+        : 'Its titles are back once it is. Nothing is deleted.'];
+    }
+    if (d.state === 'empty') return ['Empty. You can unplug it now.'];
+    if (d.emptying) return spin('Moving its titles to the other disks, ' + d.emptying.percent + '%');
+    if (d.state === 'errors') return ['Giving errors, so no new titles go there'];
+    var m = d.moving;
+    if (m) {
+      var season = m.season === null || m.season === undefined ? '' : m.season ? ', Season ' + m.season : ', Specials';
+      return spin('Moving ' + m.title + season + ' to ' + m.to);
+    }
+    var full = fullWords(d, reading);
+    return full ? [full] : null;
+  }
+
+  function listedCard(d) {
+    var reading = readingOf(d.id);
+    var away = d.state === 'away' || d.state === 'gone';
+    var unreadable = !away && !!reading && reading.readable === false;
+    var figures = reading && reading.readable !== false ? reading : listedReading(d);
+    var av = d.state === 'gone' ? 'Counted as gone'
+      : away ? (d.away.restart ? '' : 'Away since ' + since(d.away.since))
+        : unreadable ? 'Can’t be read'
+          : size(figures.available_bytes) + ' available of ' + size(figures.total_bytes);
+    var line = cardLine(d, reading);
+    var bar = away || unreadable ? el('span', 'dk-bar is-lost', null,
+      { role: 'img', 'aria-label': d.state === 'gone' ? 'Counted as gone' : away ? 'Away' : 'Can’t be read' })
+      : MM.panel.disks.bar(figures);
+    var bad = d.state === 'errors' && !d.emptying;
+    return link('dk-disk' + (away || unreadable ? ' is-lost' : '') + (bad ? ' is-bad' : ''), 'storage/disk/' + d.id, [
+      el('span', 'dk-disk__l', [el('b', null, d.name), el('span', 'dk-av', [av, icon('i-chevron-right')])]),
+      bar,
+      line && el('p', 'dk-was', line),
+    ]);
+  }
+
+  var disksMark = '';
+
+  function drawDisks() {
+    var pool = MM.panel.disks.pool();
+    view.add.hidden = !pool;
+    var cards;
+    var mark = JSON.stringify([many() && pool, disks(), on(), new Date().toDateString()]);
+    if (mark === disksMark) return;
+    disksMark = mark;
+    if (many()) {
+      // Largest first.
+      cards = pool.disks.slice().sort(function (a, b) { return b.total - a.total || a.name.localeCompare(b.name); })
+        .map(listedCard);
+    } else {
+      var rank = function (d) { var k = MM.panel.disks.kinds(d); return k.length ? ['movie', 'tv', 'anime'].indexOf(k[0]) : 3; };
+      cards = disks().slice().sort(function (a, b) { return rank(a) - rank(b); }).map(diskCard);
+    }
+    var focused = view.disks.contains(D.activeElement) && D.activeElement.getAttribute('href');
+    view.disks.replaceChildren.apply(view.disks, cards);
+    if (focused) {
+      var back = view.disks.querySelector('a[href="' + focused + '"]');
+      if (back) back.focus({ preventScroll: true });
+    }
+    page.querySelector('[data-dk="making"]').hidden = !cards.length;
+  }
+
+  /* ── Stopping the use of a disk, and counting one as gone ── */
+
+  function sayFailed(err, words) { MM.parts.say(MM.api.messageOf(err, words), { error: true }); }
+
+  // Resolves true once the server took it, false where the password was given up.
+  function sendDisk(path, body, what, failed) {
+    return MM.reauth.run(function () { return MM.api.post(path, body); }, { what: what }).then(function () {
+      MM.panel.disks.again();
+      return true;
+    }, function (err) {
+      if (err && err.error === 'reauth_cancelled') return false;
+      MM.panel.disks.again();
+      sayFailed(err, (err && failed[err.error]) || failed.any);
+      return true;
+    });
+  }
+
+  function coming(disk, button) {
+    var done = MM.parts.wait(button, 'Saving…');
+    sendDisk('/api/disks/' + disk.id + '/coming', undefined, 'answer for this disk',
+      { any: 'Couldn’t save that. Try again.' }).then(done);
+  }
+
+  function goneAsk(counts) {
+    var again = [];
+    if (counts.kept) again.push(count(counts.kept, 'kept title', 'kept titles'));
+    if (counts.partly) again.push(count(counts.partly, 'season that is partly on other disks', 'seasons that are partly on other disks'));
+    var one = (counts.kept || 0) + (counts.partly || 0) === 1;
+    var said = again.length ? [joined(again) + (one ? ' is' : ' are') + ' downloaded again by ' + (one ? 'itself.' : 'themselves.')] : [];
+    var n = counts.others;
+    if (n) {
+      said.push((again.length ? (n === 1 ? 'The other one leaves' : 'The other ' + n + ' leave')
+        : count(n, 'title leaves', 'titles leave')) + ' the library until somebody asks for ' + (n === 1 ? 'it.' : 'them.'));
+    }
+    said.push('Nothing on your other disks changes.');
+    return said.join(' ');
+  }
+
+  function gone(disk, button) {
+    var done = MM.parts.wait(button, 'Looking…');
+    MM.api.get('/api/disks/' + disk.id + '/gone').then(function (counts) {
+      done();
+      MM.parts.sheet({
+        title: 'Is ' + disk.name + ' gone for good?', text: goneAsk(counts), ok: 'Gone for good', danger: true,
+        waiting: 'Saving…',
+      }, function () {
+        return sendDisk('/api/disks/' + disk.id + '/gone', undefined, 'count a disk as gone',
+          { any: 'Couldn’t count ' + disk.name + ' as gone. Try again.' });
+      });
+    }, function (err) {
+      done();
+      MM.panel.disks.again();
+      sayFailed(err, 'Couldn’t ask about ' + disk.name + '. Try again.');
+    });
+  }
+
+  function stop(disk, button) {
+    var done = MM.parts.wait(button, 'Looking…');
+    var failed = {
+      changed: 'What is on the disks has changed. Try again.',
+      last: disk.name + ' is the only disk in use.',
+      away: disk.name + ' is away.',
+      kept_too_large: 'The kept titles on ' + disk.name + ' don’t fit on the other disks.',
+      any: 'Couldn’t stop using ' + disk.name + '. Try again.',
+    };
+    function send(evict, seen) {
+      return sendDisk('/api/disks/' + disk.id + '/stop', { evict: evict, seen: seen }, 'stop using a disk', failed);
+    }
+    MM.api.get('/api/disks/' + disk.id + '/stop').then(function (would) {
+      if (would.fits) return send(false, would.seen).then(done);
+      done();
+      if (!would.kept_fit) {
+        return MM.parts.sheet({
+          title: 'The kept titles on ' + disk.name + ' don’t fit on the other disks',
+          text: 'Add a disk first, or stop keeping some.', ok: null, no: 'Close',
+        });
+      }
+      MM.parts.sheet({
+        title: 'The other disks have too little room',
+        text: size(would.short) + ' of what is on ' + disk.name + ' doesn’t fit. mediaman would evict about ' +
+          count(would.evicts, 'title', 'titles') + ', the longest untouched first, and move the rest. Kept titles ' +
+          'always stay. You can also add a disk first.',
+        ok: 'Evict ' + would.evicts + ' and move the rest', danger: true, waiting: 'Saving…',
+      }, function () { return send(true, would.seen); });
+    }, function (err) {
+      done();
+      MM.panel.disks.again();
+      sayFailed(err, failed[err && err.error] || failed.any);
+    });
+  }
+
+  // A disk's own page asks the same questions.
+  MM.panel.diskActions = { stop: stop, gone: gone };
 
   /* ── What is wrong ── */
 
@@ -366,29 +576,62 @@
 
   var noteMark = '';
 
-  function note(title, text, label, press) {
-    return MM.parts.note({ title: title, text: text, action: label && { label: label, onPress: press } });
+  // The question of each disk that is away, then each that gives errors.
+  function listedNotes() {
+    var pool = MM.panel.disks.pool();
+    var notes = [];
+    ((pool && pool.disks) || []).forEach(function (d) {
+      if (!MM.panel.disks.asked(d)) return;
+      var text = 'It has been away since ' + since(d.away.since) + '.';
+      if (d.away.counts_on) {
+        var on = new Date(d.away.counts_on);
+        text += ' Without an answer, mediaman counts it as gone on ' + WEEKDAYS[on.getDay()] + ' ' + dayOf(on) +
+          ' at ' + clock(on) + '.';
+      }
+      notes.push({ title: 'Is ' + d.name + ' coming back?', text: text, actions: [
+        { label: 'Coming back', changes: true, onPress: function (b) { coming(d, b); } },
+        { label: 'Gone for good', changes: true, onPress: function (b) { gone(d, b); } },
+      ] });
+    });
+    ((pool && pool.disks) || []).forEach(function (d) {
+      if (d.state !== 'errors') return;
+      var can = d.can_stop || d.emptying;
+      notes.push({
+        title: d.name + ' is giving errors',
+        text: 'It may be failing.' + (can ? ' Stop using it, and mediaman moves what it can still read to the other disks.' : ''),
+        actions: d.can_stop && !d.emptying
+          ? [{ label: 'Stop using this disk', changes: true, onPress: function (b) { stop(d, b); } }] : [],
+      });
+    });
+    return notes;
+  }
+
+  function plainNote(title, text, label, place) {
+    return { title: title, text: text, actions: [{ label: label, onPress: place ? function () { MM.you.go(place); } : lookAgain }] };
   }
 
   function drawNote() {
-    var notes = [];
+    var notes = listedNotes();
     var s = stats && stats.storage;
-    if (!stats && failed) notes.push(['Couldn’t load storage', '', 'Try again']);
+    if (!stats && failed) notes.push(plainNote('Couldn’t load storage', '', 'Try again'));
     if (s && !s.total_bytes && !unread().length) {
-      if (s.configured) notes.push(['Can’t read the disks right now', '', 'Look again']);
-      else if (stats.show_storage) notes.push(['No library paths are set', 'Set a folder in Libraries to see the room on its disk.', 'Open Libraries', 'settings/libraries']);
-      else notes.push(['Connect Plex to get started', '', 'Open Connections', 'settings/connections']);
+      if (s.configured) notes.push(plainNote('Can’t read the disks right now', '', 'Look again'));
+      else if (stats.show_storage) notes.push(plainNote('No library paths are set', 'Set a folder in Libraries to see the room on its disk.', 'Open Libraries', 'settings/libraries'));
+      else notes.push(plainNote('Connect Plex to get started', '', 'Open Connections', 'settings/connections'));
     }
     unread().forEach(function (d) {
+      var here = many() && MM.panel.disks.listed(d.id);
+      // Its card and its question tell of a disk that is away.
+      if (here && (here.state === 'away' || here.state === 'gone')) return;
       var text = unreadWords(d);
       if (lookedAt) text = 'Still can’t be read. Looked at ' + lookedAt + '. ' + text;
-      notes.push(['The ' + d.path + ' disk can’t be read', text, 'Look again']);
+      notes.push(plainNote('The ' + d.path + ' disk can’t be read', text, 'Look again'));
     });
     var mark = JSON.stringify(notes);
     if (mark === noteMark || looking) return;
     noteMark = mark;
     view.note.replaceChildren.apply(view.note, notes.map(function (n) {
-      return note(n[0], n[1], n[2], n[3] ? function () { MM.you.go(n[3]); } : lookAgain);
+      return MM.parts.note({ title: n.title, text: n.text, action: n.actions });
     }));
   }
 
@@ -438,6 +681,17 @@
       input.focus({ preventScroll: true });
       input.select();
     }, calm ? 0 : 260);
+  }
+
+  function showHow() {
+    MM.parts.more(view.more).set(true);
+    var show = view.perm.querySelector('[aria-controls="dk-how"]');
+    if (!show) return;
+    if (show.getAttribute('aria-expanded') !== 'true') show.click();
+    setTimeout(function () {
+      show.scrollIntoView({ block: 'center' });
+      show.focus({ preventScroll: true });
+    }, window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 260);
   }
 
   function limitWords(n) {
@@ -514,6 +768,10 @@
           break;
       }
     });
+    // Health says nothing of leave to delete for libraries that share disks.
+    if (shared() && permission && permission.state !== 'ok' && (permission.line || permission.state === 'cannot')) {
+      out.push({ words: mayDelete(), acts: permission.line ? [['Show how', showHow]] : [] });
+    }
     disks().forEach(function (d) {
       if (d.held_by === 'not_moved_in' && on()) {
         out.push({ quiet: true, words: 'A library is being brought in, so nothing is evicted on the ' + d.path + ' disk.' });
@@ -622,7 +880,7 @@
     if (!saving.evict_only_recoverable) onlyAgain.set(only);
     if (!saving.daily_limit_on) limited.set(cap);
     if (!saving.daily_limit_gb && !limit.el.contains(D.activeElement)) limit.set(Number(values.daily_limit_gb));
-    set(part('sub-evict'), isOn ? 'Deletes the longest untouched titles when a disk runs short.' : 'Nothing is deleted.');
+    set(part('sub-evict'), isOn ? 'Deletes the longest untouched titles when ' + (shared() ? 'no disk has room.' : 'a disk runs short.') : 'Nothing is deleted.');
     set(part('sub-again'), only ? 'If no other copy is found, the title stays.' : 'An evicted title may be gone for good.');
     set(part('sub-limit'), cap ? 'A download that needs more waits.' : 'A disk evicts as much as it needs.');
     view.keepRow.hidden = !isOn;
@@ -772,7 +1030,8 @@
     if (permission.state === 'some') return 'mediaman may not delete in every library’s folder yet.';
     if (line) return 'mediaman may not delete in your libraries’ folders yet.';
     var named = folders();
-    if (permission.state === 'ok') return named.length ? 'In ' + joined(named) : 'mediaman may delete in your libraries’ folders.';
+    // With several disks the folders typed are only some of those deleted in.
+    if (permission.state === 'ok') return named.length && !many() ? 'In ' + joined(named) : 'mediaman may delete in your libraries’ folders.';
     return 'Once a library has a folder, the line to add shows here.';
   }
 
@@ -811,6 +1070,7 @@
     MM.api.get('/api/setup/state').then(function (data) {
       permission = data.delete || null;
       drawPermission();
+      if (stats) drawLines();
     }, function () {});
   }
 
@@ -879,6 +1139,12 @@
     failed = e.detail.failed;
     if (e.detail.data) read(e.detail.data);
     else draw();
+  });
+  D.addEventListener('mm:pool-read', function () {
+    if (!stats) return draw();
+    paint();
+    draw();
+    drawPermission();
   });
   D.addEventListener('mm:you-shown', function (e) {
     if (e.detail.group !== 'disk' || e.detail.path !== 'storage') return;

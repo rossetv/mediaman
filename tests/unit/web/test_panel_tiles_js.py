@@ -85,3 +85,14 @@ def test_the_disk_tile_counts_the_disks_it_can_read_and_names_the_one_it_cannot(
 
 def test_a_disk_tile_without_figures_says_why() -> None:
     assert _seen()["noDisks"] == ["Can’t load the disks", "Not set up", "The disks can’t be read"]
+
+
+def test_the_disk_tile_asks_first_then_tells_of_errors_and_names_what_it_leaves_out() -> None:
+    seen = _seen()["pooled"]
+    assert seen["asked"] == {
+        "mark": "Is Passport coming back?",
+        "figure": "12 TB available of 16 TB, without Passport",
+    }
+    assert seen["errors"]["mark"] == "Archive is giving errors"
+    assert seen["empty"]["mark"] == "You can unplug Passport"
+    assert seen["quiet"]["mark"] == ""
