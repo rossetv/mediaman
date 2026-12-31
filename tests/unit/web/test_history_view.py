@@ -609,3 +609,19 @@ def test_an_event_about_another_person_names_them(event):
     )
 
     assert view.summary == "bob"
+
+
+def test_a_title_evicted_to_empty_a_disk_says_so():
+    view = _describe(
+        action="evicted",
+        action_label="Evicted",
+        detail="emptying:Archive",
+        actor="",
+        is_security=False,
+        title="Orbit Seven",
+        media_item_id="55",
+        space_impact="4.0 GB",
+    )
+
+    assert view.summary == "To empty Archive\u00a0·\u00a04\u00a0GB freed"
+    assert _by_label(view)["To empty"] == "Archive"

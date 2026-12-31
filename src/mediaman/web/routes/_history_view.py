@@ -286,6 +286,8 @@ def _room_for(detail: str, keep_free_gb: int | None) -> tuple[str, str]:
         return "", ""
     if kind == "for":
         return f"To make room for {name}", name
+    if kind == "emptying":
+        return f"To empty {name}", name
     if kind == "keep_free":
         words = f"To keep {keep_free_gb} GB free on" if keep_free_gb else "To keep space free on"
         return f"{words} {name}", _kept_free(keep_free_gb, name)
@@ -410,6 +412,8 @@ def _eviction_fields(
         if facts and facts.disk and detail.startswith("for:"):
             value += f", {facts.need} on {facts.disk}" if facts.need else f" on {facts.disk}"
         label = "Kept free" if detail.startswith("keep_free:") else "Room for"
+        if detail.startswith("emptying:"):
+            label = "To empty"
         if action == "evicted" and label == "Room for":
             label = "Room was for"
         if detail != GONE_DETAIL:

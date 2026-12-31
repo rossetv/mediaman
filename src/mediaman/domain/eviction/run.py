@@ -1810,7 +1810,8 @@ def evict_named(
     """Evict those of the titles *ids* that may go from the disk *disk_id*, for an emptying a
     person gave leave for; returns those that went.
 
-    It is beyond the daily limit and counts nothing against it. Else a title goes as in a pass:
+    The leave holds with automatic eviction off, and is beyond the daily limit, against which it
+    counts nothing. Else a title goes as in a pass:
     not one that is kept, played or worked on, or of which no copy is found. Nothing goes, and
     the list is empty, while a pass runs.
     """
@@ -1838,7 +1839,7 @@ def _evict_named(
     read_libraries: Callable[[], Mapping[str, str]],
 ) -> list[str]:
     cfg = read_eviction_config(conn)
-    if cfg.mode == "off" or engine_mode() != "on" or library_still_in_arr():
+    if engine_mode() != "on" or library_still_in_arr():
         return []
     with patiently():
         disks = library_disks(conn)
@@ -1872,7 +1873,7 @@ def _evict_named(
             if not room.open(candidate):
                 continue
             try:
-                detail = f"emptying:{disk.disk_key}"
+                detail = f"emptying:{disk.name}"
                 freed = run.evict(candidate, detail, disk, limited=False)
             except DiskHangs:
                 break

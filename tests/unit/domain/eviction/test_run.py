@@ -2152,7 +2152,11 @@ def _named(conn, disk, shared, ids, **kwargs):
     )
 
 
-def test_an_emptying_evicts_the_named_titles_whatever_the_daily_limit_says(conn, disk, shared):
+@pytest.mark.parametrize("switch", ["on", "off"])
+def test_an_emptying_evicts_what_was_named_whatever_the_switch_and_the_limit_say(
+    conn, disk, shared, switch
+):
+    _mode(conn, switch)
     insert_settings(conn, daily_limit_gb="10")
     first = _movie(conn, disk, "first", days_untouched=300)
     second = _movie(conn, disk, "second", days_untouched=200)
