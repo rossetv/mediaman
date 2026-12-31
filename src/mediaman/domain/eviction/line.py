@@ -1,7 +1,8 @@
 """Each disk's line of titles, in the order they would be evicted, and what that frees.
 
 A title with files on several disks, as a season can have, is in the line of each with what it
-has there, and goes whole: only while all of those disks are there.
+has there, and goes whole: only while all of those disks are there. A show's seasons can lie on
+different disks: its place goes by all of them, and a season stays while a later one is elsewhere.
 
 A title's place is when it was last touched: its latest watch by anyone, or its arrival when
 that is later. A show takes one place, by its latest-touched season, and its seasons leave
@@ -342,10 +343,11 @@ class _Split(NamedTuple):
 
 def _rows_on(
     conn: sqlite3.Connection, disk: LibraryDisk
-) -> tuple[list[sqlite3.Row], dict[str, _Split]]:
-    """The titles with files on *disk*, and by id those that have some elsewhere too."""
+) -> tuple[list[sqlite3.Row], dict[str, _Split], list[sqlite3.Row]]:
+    """The titles with files on *disk*, by id those that have some elsewhere too, and the
+    seasons that are on other disks only."""
     if not disk.library_ids:
-        return [], {}
+        return [], {}, []
     # Imported where used: with downloads off the app loads no engine code as it starts.
     from mediaman.domain.engine.library import places
 
@@ -359,7 +361,7 @@ def _rows_on(
         f" AND mi.unlisted = 0 AND {not_evicted('mi')}",
         disk.library_ids,
     ).fetchall()
-    rows, split = [], {}
+    rows, split, elsewhere = [], {}, []
     for row in found:
         here: dict[str, int] = {}
         there: dict[str, str] = {}
@@ -370,13 +372,15 @@ def _rows_on(
             elif folder is not None:
                 there[path] = folder
         if not (here or (not there and _on_disk(row, disk.folders))):
+            if there and row["show_rating_key"]:
+                elsewhere.append(row)
             continue
         rows.append(row)
         if there:
             home = row["file_path"]
             own = (home,) if isinstance(home, str) and _under(home, disk.folders) else ()
             split[row["id"]] = _Split((*own, *here), sum(here.values()), frozenset(there.values()))
-    return rows, split
+    return rows, split, elsewhere
 
 
 def _tracked(row: sqlite3.Row) -> list[tuple[str, int]]:
@@ -409,7 +413,7 @@ def _gone_elsewhere(conn: sqlite3.Connection, split: Mapping[str, _Split]) -> se
 
 def paths_on(conn: sqlite3.Connection, disk: LibraryDisk) -> list[str]:
     """Every path ``line_for`` looks at on *disk*, and beside it: not on a disk that is away."""
-    rows, split = _rows_on(conn, disk)
+    rows, split, _ = _rows_on(conn, disk)
     away = _gone_elsewhere(conn, split)
     return [
         path
@@ -464,8 +468,9 @@ def _title(row: sqlite3.Row, unread: set[tuple[object, object]]) -> _Title:
     return _Title(row, added, watched, readable)
 
 
-def _ordered(titles: list[_Title]) -> list[tuple[_Title, bool]]:
-    """*titles* in line order, each with whether its place could be read."""
+def _ordered(titles: list[_Title], elsewhere: list[_Title]) -> list[tuple[_Title, bool]]:
+    """*titles* in line order, each with whether its place could be read. A show's seasons
+    *elsewhere* count for its place."""
     groups: dict[str, list[_Title]] = {}
     for t in titles:
         key = t.row["show_rating_key"] if t.row["show_rating_key"] else f"id:{t.row['id']}"
@@ -473,6 +478,7 @@ def _ordered(titles: list[_Title]) -> list[tuple[_Title, bool]]:
     placed = []
     for key, members in groups.items():
         touches = [m.touched for m in members]
+        touches += [o.touched for o in elsewhere if o.row["show_rating_key"] == key]
         place = None if None in touches else max(t for t in touches if t is not None)
         members.sort(key=lambda m: -(m.row["season_number"] or 0))
         placed.append(
@@ -505,11 +511,17 @@ def line_for(
     """
     cfg = cfg or read_eviction_config(conn)
     now = now or now_utc()
-    rows, split = _rows_on(conn, disk)
+    rows, split, elsewhere = _rows_on(conn, disk)
     if not rows:
         return []
     unread = read_history_unread(conn)
     titles = [_title(r, unread) for r in rows]
+    others = [_title(r, unread) for r in elsewhere]
+    # The last season of each show that is on another disk.
+    last_elsewhere: dict[str, int] = {}
+    for r in elsewhere:
+        show = r["show_rating_key"]
+        last_elsewhere[show] = max(last_elsewhere.get(show, 0), r["season_number"] or 0)
     ids = [r["id"] for r in rows]
     now_text = now.isoformat()
     kept = fetch_protected_media_ids(conn, ids, now_text)
@@ -620,11 +632,12 @@ def line_for(
     line = []
     # Seasons come last first, so once one must stay every earlier one stays with it.
     stays: set[str] = set()
-    for t, place_readable in _ordered(titles):
+    for t, place_readable in _ordered(titles, others):
         r = t.row
         state, reason = status(t, place_readable)
         show = r["show_rating_key"]
-        if show and state in EVICTABLE and show in stays:
+        later_is_elsewhere = (r["season_number"] or 0) < last_elsewhere.get(show, 0)
+        if show and state in EVICTABLE and (show in stays or later_is_elsewhere):
             state, reason = "not_reclaimable", "later_season_stays"
         elif show and state not in EVICTABLE:
             stays.add(show)

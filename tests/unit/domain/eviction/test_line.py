@@ -974,3 +974,66 @@ def test_a_season_with_a_file_on_a_disk_that_is_away_stays(conn, root):
     [title] = line_for(conn, one, playing=NOBODY, cfg=ON, now=NOW)
 
     assert title.status == "unreadable"
+
+
+def _show_on_two_disks(conn, root, *, watched_third=None):
+    """Season 1 of a show in one disk's library folder, season 3 in another's, and a film
+    beside season 1."""
+    disks = []
+    for name in ("here", "there"):
+        folder = root / name
+        folder.mkdir()
+        (folder / "x").write_bytes(b"x")
+        store.add_root_folder(conn, "tv", str(folder), "2026-01-01T00:00:00+00:00")
+        disks.append(LibraryDisk(str(folder), ("1",), (str(folder),), 1000 * GB, 100 * GB, True))
+    conn.execute("UPDATE engine_root_folders SET plex_library_id = '1'")
+    insert_settings(
+        conn,
+        plex_libraries=json.dumps(["1"]),
+        disk_thresholds=json.dumps({"1": {"path": str(root / "here")}}),
+    )
+    conn.execute(
+        "INSERT INTO engine_disks (name, path, shared, added_at) VALUES ('Garage', ?, 1, 'x')",
+        (str(root / "there"),),
+    )
+    conn.execute(
+        "UPDATE engine_root_folders SET disk_id = (SELECT id FROM engine_disks) WHERE path = ?",
+        (str(root / "there"),),
+    )
+    _season(conn, root / "here", "show", 1, added=500)
+    _season(conn, root / "there", "show", 3, added=400, watched=watched_third)
+    _movie(conn, root / "here", "film", added=200)
+    conn.execute(
+        "UPDATE media_items SET tracked_files = json_array(json_object("
+        "'path', file_path || '/a.mkv', 'size', file_size_bytes))"
+    )
+    conn.commit()
+    return disks
+
+
+def _statuses(conn, disk):
+    line = line_for(conn, disk, playing=NOBODY, cfg=ON, now=NOW)
+    return [(c.media_item_id, c.status, c.reason) for c in line]
+
+
+def test_a_season_stays_while_a_later_one_is_on_another_disk(conn, root):
+    one, other = _show_on_two_disks(conn, root)
+
+    assert _statuses(conn, one) == [
+        ("show-s1", "not_reclaimable", "later_season_stays"),
+        ("film", "reclaimable", None),
+    ]
+    assert _statuses(conn, other) == [("show-s3", "reclaimable", None)]
+
+
+def test_a_season_is_free_to_go_once_the_later_one_has_gone(conn, root):
+    one, _ = _show_on_two_disks(conn, root)
+    conn.execute("DELETE FROM media_items WHERE id = 'show-s3'")
+
+    assert _statuses(conn, one)[0] == ("show-s1", "reclaimable", None)
+
+
+def test_a_watch_of_a_season_on_another_disk_holds_the_shows_place_back(conn, root):
+    one, _ = _show_on_two_disks(conn, root, watched_third=1)
+
+    assert [media_id for media_id, *_ in _statuses(conn, one)] == ["film", "show-s1"]
