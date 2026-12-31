@@ -237,13 +237,13 @@ def stalled(conn: sqlite3.Connection, key: TitleKey) -> dict[int, _Refs]:
     film (None) or the episodes each is for."""
     title = _title_id(conn, key)
     rows = conn.execute(
-        "SELECT g.id, e.season_number, e.episode_number, p.root, d.plex_sees FROM engine_grabs g"
+        "SELECT g.id, e.season_number, e.episode_number, p.root, d.plex_sees FROM engine_grabs g"  # nosec B608
         " JOIN engine_grab_items i ON i.grab_id = g.id AND i.active = 1"
         " JOIN engine_grab_places p ON p.grab_id = g.id"
         " JOIN engine_root_folders r ON r.id = p.root_folder_id"
         " LEFT JOIN engine_disks d ON d.id = r.disk_id"
         " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
-        " WHERE g.kind = ? AND g.title_id = ? AND g.state IN ('sending', 'queued', 'downloading')",
+        f" WHERE g.kind = ? AND g.title_id = ? AND {state.UNPLACED_SQL}",
         (key.kind, title),
     ).fetchall()
     folders = set(presence.disconnected(conn)) if rows else set()
@@ -278,7 +278,7 @@ def drop_stalled(conn: sqlite3.Connection, key: TitleKey, refs: _Refs) -> None:
     it is searched for anew. Outside any open transaction."""
     for grab, of in stalled(conn, key).items():
         if of & refs:
-            state.cancel_grab(conn, grab, now_iso(), error=_ELSEWHERE)
+            state.cancel_unplaced(conn, grab, now_iso(), error=_ELSEWHERE)
 
 
 def has_other_disk(conn: sqlite3.Connection, key: TitleKey, season: int | None) -> bool:

@@ -1217,3 +1217,19 @@ def test_a_file_deleted_from_a_second_disk_is_found_gone(client, home, disks, aw
     assert sorted(ref.number for ref in seen) == ([2] if away else [2, 4])
     assert _again(client, SHOW, season=1, episodes=[2]).status_code == 200
     assert home.held() == [1, 3, 4, 5]
+
+
+@pytest.mark.parametrize("waits", ["completed", "held"])
+def test_a_finished_download_that_waits_for_the_missing_disk_does_not_swallow_the_press(
+    client, home, disks, pressed, waits
+):
+    _listed_film(home)
+    _better_copy_under_way(home, disks, "Media")
+    home.conn.execute("UPDATE engine_grabs SET state = ?", (waits,))
+    home.conn.commit()
+    disks.unplug()
+
+    assert _again(client).status_code == 200
+
+    assert home.conn.execute("SELECT state FROM engine_grabs").fetchone()[0] == "cancelled"
+    assert len(pressed) == 1

@@ -341,6 +341,7 @@ _WRITES = {
     "advance_import_step": lambda c: state.advance_import_step(c, 1, "transferring", NOW),
     "wait_import_step": lambda c: state.wait_import_step(c, 1),
     "cancel_waiting_import": lambda c: state.cancel_waiting_import(c, 1, NOW, error="x"),
+    "cancel_unplaced": lambda c: state.cancel_unplaced(c, 1, NOW, error="x"),
     "doubt_since": lambda c: state.doubt_since(c, 1, NOW),
     "add_blocklist": lambda c: state.add_blocklist(c, "tv", 1, "r", NOW),
     "remove_blocklist": lambda c: state.remove_blocklist(c, [1]),
@@ -585,3 +586,50 @@ def test_a_title_that_is_gone_writes_no_event_and_does_not_fail_the_change(conn,
     state.set_grab_state(conn, gid, "failed", LATER, error="x")
     assert state.get_grab(conn, gid)["state"] == "failed"
     assert _events(conn) == []
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        (),
+        ("queued",),
+        ("downloading",),
+        ("completed",),
+        ("completed", "importing"),
+        ("completed", "held"),
+        ("completed", "importing", "held"),
+    ],
+)
+def test_a_grab_with_nothing_placed_is_let_go_from_any_state_it_waits_in(conn, eps, path):
+    gid = _grab(conn, episodes=eps)
+    for new in path:
+        state.set_grab_state(conn, gid, new, NOW)
+    step = begin_step(conn, gid, "/in/a.mkv", NOW) if "importing" in path else None
+
+    assert state.cancel_unplaced(conn, gid, NOW, error="away")
+
+    assert state.get_grab(conn, gid)["state"] == "cancelled"
+    assert _active(conn, gid) == [0, 0]
+    assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
+    if step is not None:
+        # An import that holds the step finds it stopped.
+        with pytest.raises(ValueError, match="cannot go from failed"):
+            state.advance_import_step(conn, step, "transferring", NOW)
+
+
+@pytest.mark.parametrize("reached", ["transferring", "verified", "done"])
+def test_a_grab_with_a_file_being_placed_is_never_let_go(conn, eps, reached):
+    gid = _grab(conn, episodes=eps)
+    for new in ("completed", "importing", "held"):
+        state.set_grab_state(conn, gid, new, NOW)
+    begin_step(conn, gid, "/in/a.mkv", NOW)
+    second = begin_step(conn, gid, "/in/b.mkv", NOW)
+    for step in ("transferring", "verified", "done"):
+        state.advance_import_step(conn, second, step, NOW)
+        if step == reached:
+            break
+
+    assert not state.cancel_unplaced(conn, gid, NOW, error="away")
+
+    assert state.get_grab(conn, gid)["state"] == "held"
+    assert _active(conn, gid) == [1, 1]

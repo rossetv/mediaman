@@ -854,12 +854,17 @@ def grab_units(conn: sqlite3.Connection, grab_id: int) -> list[tuple[str, int, i
 # === Imports ===
 
 
-#: Whether the import of a row of ``engine_grabs`` named g only waits, with a file still to go
-#: in and none put in place: until then it can be stopped.
+_NONE_PLACING_SQL = (
+    "NOT EXISTS (SELECT 1 FROM engine_import_steps s"
+    " WHERE s.grab_id = g.id AND s.step NOT IN ('planned', 'failed'))"
+)
+#: Whether a row of ``engine_grabs`` named g is not over and no file of it has begun to be placed.
+UNPLACED_SQL = f"(g.state NOT IN ('imported', 'failed', 'cancelled') AND {_NONE_PLACING_SQL})"
+#: Whether the import of such a row only waits, with a file still to go in and none put in place:
+#: until then it can be stopped.
 IMPORT_WAITS_SQL = (
     "(g.state = 'importing' AND EXISTS (SELECT 1 FROM engine_import_steps s"
-    " WHERE s.grab_id = g.id AND s.step = 'planned') AND NOT EXISTS (SELECT 1"
-    " FROM engine_import_steps s WHERE s.grab_id = g.id AND s.step NOT IN ('planned', 'failed')))"
+    f" WHERE s.grab_id = g.id AND s.step = 'planned') AND {_NONE_PLACING_SQL})"
 )
 
 
@@ -877,20 +882,37 @@ def cancel_waiting_import(conn: sqlite3.Connection, grab_id: int, now: str, *, e
     with own_transaction(conn):
         if not import_waits(conn, grab_id):
             return False
-        conn.execute(
-            "UPDATE engine_import_steps SET step = ?, error = ?, updated_at = ?"
-            " WHERE grab_id = ? AND step = 'planned'",
-            (IMPORT_FAILED, error, now, grab_id),
-        )
-        conn.execute(
-            "UPDATE engine_grabs SET state = 'cancelled', state_since = ?, updated_at = ?,"
-            " last_error = ? WHERE id = ?",
-            (now, now, error, grab_id),
-        )
-        conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
-        _grab_event(conn, "cancelled", grab_id, now)
-        _await_its_files(conn, grab_id)
+        _cancel_before_placing(conn, grab_id, now, error)
     return True
+
+
+def cancel_unplaced(conn: sqlite3.Connection, grab_id: int, now: str, *, error: str) -> bool:
+    """Cancel a grab in any state before a file of it has begun to be placed, as cancel_grab does:
+    for one whose disk is away, which would else wait for it. An import of it under way stops.
+    False, with nothing written, once a file is being placed or the grab is over."""
+    _measure_its_files(conn, grab_id)
+    with own_transaction(conn):
+        if not _one(conn, f"SELECT 1 FROM engine_grabs g WHERE id = ? AND {UNPLACED_SQL}", grab_id):
+            return False
+        _cancel_before_placing(conn, grab_id, now, error)
+    return True
+
+
+def _cancel_before_placing(conn: sqlite3.Connection, grab_id: int, now: str, error: str) -> None:
+    """Fail the files still to go in and cancel the grab, inside the caller's transaction."""
+    conn.execute(
+        "UPDATE engine_import_steps SET step = ?, error = ?, updated_at = ?"
+        " WHERE grab_id = ? AND step = 'planned'",
+        (IMPORT_FAILED, error, now, grab_id),
+    )
+    conn.execute(
+        "UPDATE engine_grabs SET state = 'cancelled', state_since = ?, updated_at = ?,"
+        " last_error = ? WHERE id = ?",
+        (now, now, error, grab_id),
+    )
+    conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
+    _grab_event(conn, "cancelled", grab_id, now)
+    _await_its_files(conn, grab_id)
 
 
 def doubted_since(conn: sqlite3.Connection, grab_id: int) -> str | None:

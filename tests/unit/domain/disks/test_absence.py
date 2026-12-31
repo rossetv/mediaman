@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sys
 import types
+from concurrent.futures import Future
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -12,15 +13,25 @@ import pytest
 
 import mediaman.domain.disks as disks_package
 from mediaman.domain.disks import absence
-from mediaman.domain.engine import config_store
+from mediaman.domain.engine import config_store, placing, state
+from mediaman.domain.engine.api import TitleKey
+from mediaman.domain.engine.clients.base import ClientCategory, DownloadJob, JobStatus
+from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide.profiles import quality_named
-from mediaman.domain.engine.library import parted, store, wanted
+from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.importing import watcher
+from mediaman.domain.engine.importing.run import Importer, ImportResult, mark_root
+from mediaman.domain.engine.importing.transfer import transfer
+from mediaman.domain.engine.importing.watcher import Watcher
+from mediaman.domain.engine.library import parted, presence, store, wanted
+from mediaman.domain.engine.live import lost
 from mediaman.domain.engine.release import quality
 from mediaman.domain.library.metadata.plex import PlexClient
 from mediaman.shared.evicted import NOT_EVICTED, says_files_there, still_evicted
 from mediaman.web.repository import watch_library
 from tests.helpers.factories import insert_media_item, insert_scheduled_action
 from tests.helpers.fake_plex import SERVER, TOKEN, FakeMediaPlex
+from tests.unit.domain.engine.importing.test_watcher import _Client
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 MINUTE = timedelta(minutes=1)
@@ -562,3 +573,172 @@ def test_an_empty_disk_that_is_unplugged_leaves_the_list_without_a_question(worl
     world.look()
 
     assert world.disk() is None and world.letters == []
+
+
+class Downloads:
+    """The world with a download client, followed by the real watcher and importer."""
+
+    def __init__(self, world: World, **importer) -> None:
+        self.world, self.client = world, _Client()
+        conn = world.conn
+        self.categories = []
+        for disk in world.disks:
+            category = f"mm-{disk.lower()}"
+            conn.execute(
+                "UPDATE engine_root_folders SET category = ? WHERE id = ?",
+                (category, world.roots[disk, "movie"]),
+            )
+            self.categories.append(
+                ClientCategory(category, f"/d/{disk}/films/.mediaman-incoming/{category}")
+            )
+        conn.commit()
+        presence.note_seen(conn, mark_root)
+        self.client.categories = lambda: self.categories
+        self.client.remove = self.client.finished.remove
+        self.importer = Importer(
+            lambda: conn, read=lambda _p: 6000.0, next_release=lambda *_: None, **importer
+        )
+        self.clock = [NOW.timestamp()]
+        self.watcher = Watcher(
+            lambda: conn,
+            lambda: self.client,
+            PathMapper([("/d", str(world.base / "disks"))]),
+            self.hand_over,
+            clock=lambda: self.clock[0],
+        )
+
+    def hand_over(self, job, local_path):
+        future: Future[ImportResult] = Future()
+        future.set_result(self.importer.import_job(job, local_path))
+        return future
+
+    def finished(self, disk: str, movie: int, title: str) -> tuple[int, Path]:
+        """A download of *movie* that the client has finished in the incoming folder of *disk*."""
+        world, tracking = self.world, f"t-{disk}"
+        category = f"mm-{disk.lower()}"
+        folder = world.folder(disk) / ".mediaman-incoming" / category / f"{title} {disk}"
+        folder.mkdir(parents=True)
+        (folder / f"{title}.mkv").write_bytes(b"the new copy")
+        grab = state.begin_grab(
+            world.conn,
+            tracking_id=tracking,
+            kind="movie",
+            title_id=movie,
+            movie_id=movie,
+            release_title=f"{title} {disk}",
+            origin="press",
+            now=NOW.isoformat(),
+            root_folder_id=world.roots[disk, "movie"],
+        )
+        state.set_grab_state(world.conn, grab, "downloading", NOW.isoformat())
+        self.client.finished.append(
+            DownloadJob(
+                client_id=str(grab),
+                tracking_id=tracking,
+                name=f"{title} {disk}",
+                status=JobStatus.COMPLETED,
+                category=category,
+                total_bytes=12,
+                remaining_bytes=0,
+                in_history=True,
+                output_path=f"/d/{disk}/films/.mediaman-incoming/{category}/{folder.name}",
+            )
+        )
+        return grab, folder
+
+    def rounds(self, count: int = 2) -> None:
+        for _ in range(count):
+            self.clock[0] += watcher.HISTORY_SECONDS
+            self.watcher.poll()
+
+    def state(self, grab: int) -> str:
+        return state.get_grab(self.world.conn, grab)["state"]
+
+
+@pytest.mark.parametrize("how", ["got again", "counted as gone"])
+def test_a_download_that_waits_for_a_missing_disk_is_let_go_and_never_placed(world, how):
+    movie = world.film("Garage", "Orbit Seven", kept=True)[0]
+    downloads = Downloads(world)
+    waiting, folder = downloads.finished("Garage", movie, "Orbit Seven")
+    world.unplug()
+    downloads.rounds()
+    assert downloads.state(waiting) == "held"
+
+    if how == "counted as gone":
+        world.missing_for(WEEK)
+    else:
+        key = TitleKey("movie", 1)
+        world.look()
+        assert lost.only_stalled(world.conn, key)
+        assert lost.let_go_away(world.conn, key, lost.away(world.conn, key)) is None
+        lost.drop_stalled(world.conn, key, frozenset({None}))
+
+    assert downloads.state(waiting) == "cancelled"
+    assert world.one("SELECT COUNT(*) FROM engine_blocklist")[0] == 0
+    assert world.one("SELECT COALESCE(SUM(failures), 0) FROM engine_wanted_attempts")[0] == 0
+    [root] = placing.shared_roots(world.conn, Unit("movie", movie))
+    assert root.id == world.roots["Media", "movie"]
+    anew, _ = downloads.finished("Media", movie, "Orbit Seven")
+    downloads.rounds()
+    assert downloads.state(anew) == "imported"
+
+    world.plug()
+    downloads.rounds()
+    world.look()
+
+    assert downloads.state(waiting) == "cancelled" and not folder.exists()
+    assert downloads.client.finished == []
+    assert _files(world) == [
+        "disks/Garage/films/Orbit Seven/Orbit Seven.mkv",
+        "disks/Media/films/Orbit Seven/Orbit Seven.mkv",
+    ]
+    # The copy that came back is the second one, which goes as any second copy does.
+    assert world.one("SELECT COUNT(*) FROM engine_parted_files")[0] == 1
+
+
+def test_a_download_let_go_while_the_importer_plans_it_is_not_placed(world):
+    movie = _new_film(world)
+
+    def read(_path):
+        assert state.cancel_unplaced(world.conn, grab, NOW.isoformat(), error="away")
+        return 6000.0
+
+    downloads = Downloads(world)
+    downloads.importer._read = read
+    grab, _folder = downloads.finished("Garage", movie, "Low Water")
+
+    downloads.rounds()
+
+    assert downloads.state(grab) == "cancelled"
+    assert _files(world) == []
+
+
+def test_a_download_whose_file_is_being_placed_is_not_let_go(world):
+    movie = _new_film(world)
+    said = []
+
+    def move(src, target, **how):
+        said.append(state.cancel_unplaced(world.conn, grab, NOW.isoformat(), error="away"))
+        return transfer(src, target, **how)
+
+    downloads = Downloads(world, move=move)
+    grab, _folder = downloads.finished("Garage", movie, "Low Water")
+
+    downloads.rounds()
+
+    assert said == [False] and downloads.state(grab) == "imported"
+
+
+def _new_film(world: World) -> int:
+    movie = store.add_movie(
+        world.conn,
+        tmdb_id=90,
+        title="Low Water",
+        year=2020,
+        now=NOW.isoformat(),
+        plex_library_id="1",
+        root_folder_id=world.roots["Garage", "movie"],
+        path="Low Water",
+    )
+    world.conn.commit()
+    return movie
