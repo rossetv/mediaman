@@ -779,9 +779,6 @@ def _queue_one(conn: sqlite3.Connection, disk_id: int, account: _Account) -> boo
             if state["state"] != "emptying":
                 moves.cancel(conn, move_id)
             return True
-        # With its subtitles it is larger than what is on record.
-        if moves.why_not(conn, one.title, disk_id, fitting[0]) == moves.NO_ROOM:
-            moves.refuse(conn, one.title, disk_id, fitting[0], "no_room")
     return False
 
 

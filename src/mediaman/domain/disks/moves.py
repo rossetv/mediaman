@@ -29,10 +29,11 @@ import logging
 import os
 import shutil
 import sqlite3
+import time
 from collections.abc import Callable, Iterator, Sequence
 from datetime import timedelta
 from functools import partial
-from typing import Any, NamedTuple, cast
+from typing import Any, NamedTuple, Protocol, cast
 
 from mediaman.config import auto_move_enabled
 from mediaman.domain.disks import claims, faults, rules
@@ -40,6 +41,7 @@ from mediaman.domain.engine import placing
 from mediaman.domain.engine import state as engine_state
 from mediaman.domain.engine.api import Kind
 from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.importing.cleanup import INCOMING, MIN_TEMP_AGE, sweep_temp
 from mediaman.domain.engine.importing.plex_scan import PLEX_ERRORS
 from mediaman.domain.engine.importing.select import VIDEO_EXTENSIONS
 from mediaman.domain.engine.importing.transfer import (
@@ -71,6 +73,7 @@ from mediaman.platform.storage.deletion import (
     _extension,
     _is_sidecar,
 )
+from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.shared.time import now_iso, now_utc, parse_iso_utc
 
 logger = logging.getLogger(__name__)
@@ -81,10 +84,9 @@ LISTED_WITHIN = timedelta(hours=24)
 _MAY_STAY = ("waiting_for_plex", "copy_failed", "delete_failed", "no_leave")
 #: What no move can go on for; any other wait is of one title, and the others pass it by.
 HOLDS_ALL = ("plex_silent", "plex_empties_trash", "importing")
-#: What ``why_not`` says where the disk is too full.
-NO_ROOM = "there is not enough room on that disk"
+_NO_ROOM = "there is not enough room on that disk"
 # A move that failed so would only be made in vain again, a whole copy each time.
-_IN_VAIN = "('other_item', 'delete_failed', 'no_leave', 'unlisted', 'target_exists')"
+_IN_VAIN = "('other_item', 'delete_failed', 'unlisted', 'target_exists', 'unread')"
 _AGAIN_AFTER = timedelta(hours=24)
 _TRIES = 3
 _DROPPED_AFTER = timedelta(days=90)
@@ -100,6 +102,35 @@ _STORE_KIND = {"movie": "movie", "tv": "series"}
 Title = tuple[str, int, int | None]
 ReadSessions = Callable[[], Sequence[PlexSession]]
 Entry = dict[str, Any]
+
+
+class _Reader(Protocol):
+    """How a disk is read: by a look, whose answer it returns."""
+
+    def __call__[T](self, look: Callable[[], T]) -> T: ...
+
+
+def _straight[T](look: Callable[[], T]) -> T:
+    return look()
+
+
+# For the minute's job, which a mount that hangs without an error must not stop: a disk that does
+# is waited for once, whatever the number of its titles.
+_looks: DiskReads[Any] = DiskReads(1, lambda key: key.partition(":")[0], keeps=False)
+
+
+class _Silent(Exception):
+    """The disk does not answer."""
+
+
+def _in_time(disk_id: int, title: Title) -> _Reader:
+    def read[T](look: Callable[[], T]) -> T:
+        found: T | None = _looks.read(f"{disk_id}:{title}", lambda _: look())
+        if found is None:
+            raise _Silent
+        return found
+
+    return read
 
 
 class _Wait(Exception):
@@ -286,11 +317,17 @@ def _size(path: str) -> int | None:
 
 
 def videos_in(folder: str, onerror: Callable[[OSError], None] | None = None) -> Iterator[str]:
-    """Each video anywhere in *folder* that is not hidden."""
-    for at, _, names in os.walk(folder, onerror=onerror):
+    """Each video anywhere in *folder* that is not hidden, nor a download that is not filed yet."""
+    for at, folders, names in os.walk(folder, onerror=onerror):
+        if INCOMING in folders:
+            folders.remove(INCOMING)
         for name in names:
             if not name.startswith(".") and os.path.splitext(name)[1].lower() in VIDEO_EXTENSIONS:
                 yield os.path.join(at, name)
+
+
+def _all_videos_in(folder: str) -> list[str]:
+    return list(videos_in(folder))
 
 
 def _under(path: str, folder: str) -> bool:
@@ -360,7 +397,7 @@ def own_folder(kind: str, root: str, folder: str, path: str) -> str | None:
 
 
 def _extras(
-    conn: sqlite3.Connection, title: Title, files: Sequence[tuple[str, str, str]]
+    conn: sqlite3.Connection, title: Title, files: Sequence[tuple[str, str, str]], read: _Reader
 ) -> list[str]:
     """The videos of no film or episode in the folders that are the title's alone, told by its
     *files* as (library folder, title folder, path)."""
@@ -377,7 +414,7 @@ def _extras(
                 (len(prefix), prefix),
             )
         }
-        new = [path for path in videos_in(folder) if path not in ours]
+        new = [path for path in read(partial(_all_videos_in, folder)) if path not in ours]
         # Asked only where there is something to take: it reads the whole library.
         if new:
             owners = owners or Owners(conn)
@@ -392,6 +429,7 @@ def _extra_entries(
     videos: Sequence[Entry],
     dest: str,
     listed: set[str],
+    read: _Reader = _straight,
 ) -> list[Entry]:
     """The extras of the title that are not listed yet, each with what belongs to it, for the
     library folder *dest*. *listed* gains them."""
@@ -401,18 +439,23 @@ def _extra_entries(
         for video in videos
         if (root := roots[video["src"]])
     ]
-    found: list[Entry] = []
-    for path in _extras(conn, title, files):
-        if path in listed or (size := _size(path)) is None:
-            continue
-        top = next(root for root, _, _ in files if _under(path, os.path.normpath(root)))
-        extra = _entry(path, os.path.join(dest, os.path.relpath(path, top)), size)
-        extra["extra"] = True
-        listed.add(path)
-        beside = _beside(extra, listed)
-        listed.update(f["from"] for f in beside)
-        found += [extra, *beside]
-    return found
+    extras = _extras(conn, title, files, read)
+
+    def look() -> list[Entry]:
+        found: list[Entry] = []
+        for path in extras:
+            if path in listed or (size := _size(path)) is None:
+                continue
+            top = next(root for root, _, _ in files if _under(path, os.path.normpath(root)))
+            extra = _entry(path, os.path.join(dest, os.path.relpath(path, top)), size)
+            extra["extra"] = True
+            listed.add(path)
+            beside = _beside(extra, listed)
+            listed.update(f["from"] for f in beside)
+            found += [extra, *beside]
+        return found
+
+    return read(look) if extras else []
 
 
 def unread_of(conn: sqlite3.Connection, disk_id: int, since: str) -> list[tuple[Title, set[str]]]:
@@ -436,29 +479,41 @@ def _left_behind(conn: sqlite3.Connection, move: _Move) -> set[str]:
 
 
 def _files_of(
-    conn: sqlite3.Connection, title: Title, from_disk: int, dest: places.Root
+    conn: sqlite3.Connection,
+    title: Title,
+    from_disk: int,
+    dest: places.Root,
+    read: _Reader = _straight,
 ) -> list[Entry]:
-    files: list[Entry] = []
-    for row in _current(conn, title, from_disk):
-        source, folder, relative = row["path"], row["folder"], row["relative_path"]
-        size = _size(source)
-        if size is None:
-            continue
-        target = os.path.join(dest.path, folder, relative)
-        video = _entry(source, target, size, row["file_id"])
-        video.update(root=dest.id, src=row["root"], folder=folder, keys=[])
-        files.append(video)
-        files += _beside(video, {f["from"] for f in files})
+    rows = _current(conn, title, from_disk)
+
+    def look() -> list[Entry]:
+        files: list[Entry] = []
+        for row in rows:
+            source, folder, relative = row["path"], row["folder"], row["relative_path"]
+            size = _size(source)
+            if size is None:
+                continue
+            target = os.path.join(dest.path, folder, relative)
+            video = _entry(source, target, size, row["file_id"])
+            video.update(root=dest.id, src=row["root"], folder=folder, keys=[])
+            files.append(video)
+            files += _beside(video, {f["from"] for f in files})
+        return files
+
+    files = read(look)
     listed = {f["from"] for f in files}
-    return files + _extra_entries(conn, title, _videos(files), dest.path, listed)
+    return files + _extra_entries(conn, title, _videos(files), dest.path, listed, read)
 
 
 # Queueing.
 
 
-def _spare(conn: sqlite3.Connection, folder: str) -> int | None:
-    """What the disk of *folder* has free beyond what is promised and its keep-free amount."""
-    rooms = Rooms(conn)
+def _spare(conn: sqlite3.Connection, folder: str, why: str = "asked") -> int | None:
+    """What the disk of *folder* has free beyond what is promised and its keep-free amount. For a
+    move that only makes room on a fast disk, what waits for its room to be made is promised it:
+    more would be evicted for it otherwise."""
+    rooms = Rooms(conn, upgrade=why == "room")
     spare = rooms.left_on(folder)
     return None if spare is None else spare - read_eviction_config(conn).keep_free_gb * _GB
 
@@ -469,49 +524,75 @@ def _total(folder: str) -> int:
 
 def why_not(conn: sqlite3.Connection, title: Title, from_disk: int, to_disk: int) -> str | None:
     """Why no move of the title can be queued now; None where one can."""
+    return _looked_at(conn, title, from_disk, to_disk, "asked")[0]
+
+
+def _looked_at(
+    conn: sqlite3.Connection, title: Title, from_disk: int, to_disk: int, why: str
+) -> tuple[str | None, list[Entry]]:
+    """``why_not`` for a move made for *why*, and the files of the title."""
     kind, title_id, season = title
     if conn.execute(
         f"SELECT 1 FROM engine_moves WHERE kind = ? AND title_id = ? AND state IN {_ACTIVE}"  # nosec B608
         " AND (season IS NULL OR ? IS NULL OR season = ?)",
         (kind, title_id, season, season),
     ).fetchone():
-        return "a move of it is queued already"
+        return "a move of it is queued already", []
     if claims.two_copies(conn, *title):
-        return "it has two copies; try again once one is gone"
+        return "it has two copies; try again once one is gone", []
     dest = _target_root(conn, title, to_disk)
     if dest is None or from_disk == to_disk:
-        return "that disk does not take titles of its library"
-    files = _files_of(conn, title, from_disk, dest)
+        return "that disk does not take titles of its library", []
+    try:
+        files = _files_of(conn, title, from_disk, dest, _in_time(from_disk, title))
+    except _Silent:
+        return "the disk it is on does not answer; try again later", []
     if not files:
-        return "nothing of it is on the disk it was to leave"
-    spare = _spare(conn, dest.path)
+        return "nothing of it is on the disk it was to leave", []
+    spare = _spare(conn, dest.path, why)
     if spare is None or spare < sum(f["size"] for f in files):
-        return NO_ROOM
-    return None
+        return _NO_ROOM, files
+    return None, files
 
 
 def queue(
     conn: sqlite3.Connection, title: Title, from_disk: int, to_disk: int, why: str
 ) -> int | None:
     """Queue the move and return its id; None where ``why_not`` says no, or where, unless a
-    person asks, the title could not be joined in Plex before."""
+    person asks, the title could not be joined in Plex before. Where an emptying finds too little
+    room, that is noted as a failed move, which tells the size of all that belongs to the title."""
     if why != "asked" and _not_joined(conn, title):
         return None
-    if why_not(conn, title, from_disk, to_disk) is not None:
+    refused, files = _looked_at(conn, title, from_disk, to_disk, why)
+    if refused == _NO_ROOM and why == "emptying":
+        _insert(conn, (title, from_disk, to_disk, why), files, "failed", "no_room")
+    if refused is not None:
         return None
-    dest = _target_root(conn, title, to_disk)
-    assert dest is not None
-    files = _files_of(conn, title, from_disk, dest)
+    return _insert(conn, (title, from_disk, to_disk, why), files, "queued", None)
+
+
+def _insert(
+    conn: sqlite3.Connection,
+    of: tuple[Title, int, int, str],
+    files: list[Entry],
+    state: str,
+    error: str | None,
+) -> int | None:
+    """Add a move *of* a title, from a disk to a disk, for a reason; its id."""
+    title, from_disk, to_disk, why = of
     now = now_iso()
     with write_transaction(conn):
         made = conn.execute(
-            "INSERT INTO engine_moves (kind, title_id, season, from_disk, to_disk, why, files,"
-            " bytes_total, asked_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO engine_moves (kind, title_id, season, from_disk, to_disk, why, state,"
+            " error, files, bytes_total, asked_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 *title,
                 from_disk,
                 to_disk,
                 why,
+                state,
+                error,
                 json.dumps(files),
                 sum(f["size"] for f in files),
                 now,
@@ -519,20 +600,6 @@ def queue(
             ),
         )
     return made.lastrowid
-
-
-def refuse(
-    conn: sqlite3.Connection, title: Title, from_disk: int, to_disk: int, error: str
-) -> None:
-    """Note a move of the title for an emptying as failed before it began."""
-    now = now_iso()
-    with write_transaction(conn):
-        conn.execute(
-            "INSERT INTO engine_moves (kind, title_id, season, from_disk, to_disk, why, state,"
-            " error, files, asked_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, 'emptying', 'failed', ?, '[]', ?, ?)",
-            (*title, from_disk, to_disk, error, now, now),
-        )
 
 
 def _not_joined(conn: sqlite3.Connection, title: Title) -> bool:
@@ -552,7 +619,8 @@ def plan_for_speed(conn: sqlite3.Connection) -> int | None:
     if not auto_move_enabled():
         return None
     disks = [d for d in places.disks(conn, "in_use") if d.shared and not d.bad and d.roots]
-    disks = [d for d in disks if _disk_is(conn, d.id, d.roots[0]) == "there"]
+    away, closed = presence.away(conn), presence.unwritable(conn)
+    disks = [d for d in disks if _disk_state(conn, d.id) == "there" and d.roots[0].path not in away]
     groups = rules.by_speed(disks)
     if len(groups) < 2 or _a_move_is_going(conn):
         return None
@@ -561,7 +629,9 @@ def plan_for_speed(conn: sqlite3.Connection) -> int | None:
         spare = _spare(conn, disk.roots[0].path)
         if spare is None or spare >= rules.ready_room(_total(disk.path)):
             return None
-    spare_on = {d.id: _spare(conn, d.roots[0].path) for d in others}
+    # Each title would fail anew every day on a disk mediaman may not write to.
+    others = [d for d in others if not any(root.path in closed for root in d.roots)]
+    spare_on = {d.id: _spare(conn, d.roots[0].path, "room") for d in others}
     playing = playing_now(conn, lambda: ())
     by_spare = sorted(others, key=lambda d: spare_on[d.id] or 0, reverse=True)
     for title, from_disk, size, items in _untouched(conn, [d.id for d in fastest]):
@@ -692,12 +762,11 @@ def run_one(
     stop: Callable[[], bool],
     read_sessions: ReadSessions,
 ) -> int | None:
-    """Carry one move on as far as it goes now, after clearing away what ended moves left and
-    queueing again those to be tried again. *read_sessions* tells what Plex plays; where it
-    raises, somebody counts as watching. The id of the move looked at last, None with none."""
+    """Carry one move on as far as it goes now, after clearing away what ended moves left.
+    *read_sessions* tells what Plex plays; where it raises, somebody counts as watching. The id of
+    the move looked at last, None with none."""
     if plex is not None:
         _clear_ended(conn, plex)
-    _queue_again(conn)
     _drop_ended(conn)
     rows = conn.execute(
         f"SELECT * FROM engine_moves WHERE state IN {_ACTIVE}"  # nosec B608
@@ -713,10 +782,13 @@ def run_one(
                 _clear_ended(conn, plex)
             return last
         except _Wait as wait:
+            _set(conn, move.id, error=wait.why)
             # The day Plex has to list a copy does not run while it cannot.
-            again = wait.why in ("disk_away", "plex_silent")
-            since = {"updated_at": now_utc().isoformat()} if again else {}
-            _set(conn, move.id, error=wait.why, **since)
+            if wait.why in ("plex_silent", "plex_empties_trash"):
+                for one in rows:
+                    _set(conn, one["id"], updated_at=now_utc().isoformat())
+            elif wait.why == "disk_away":
+                _set(conn, move.id, updated_at=now_utc().isoformat())
             if wait.why in HOLDS_ALL:
                 return last
         except _End as end:
@@ -758,37 +830,20 @@ def _finish(conn: sqlite3.Connection, move_id: int, state: str, error: str) -> N
     logger.warning("moves.%s move=%s error=%s", state, move_id, error)
     with write_transaction(conn):
         conn.execute(
-            "UPDATE engine_moves SET state = ?, error = ?, updated_at = ?,"
-            " tries = tries + (? = 'failed') WHERE id = ? AND state IN ('queued', 'copying', 'copied')",
-            (state, error, now_iso(), state, move_id),
+            "UPDATE engine_moves SET state = ?, error = ?, updated_at = ?"
+            " WHERE id = ? AND state IN ('queued', 'copying', 'copied')",
+            (state, error, now_iso(), move_id),
         )
 
 
-def _queue_again(conn: sqlite3.Connection) -> None:
-    """Queue once more, a day later and three times over, a move whose copy Plex never listed.
-    One of an emptying only while that emptying goes on."""
-    before = (now_utc() - _AGAIN_AFTER).isoformat()
-    rows = conn.execute(
-        "SELECT * FROM engine_moves m WHERE state = 'failed' AND error = 'unlisted'"
-        " AND tries <= ? AND updated_at < ? AND (why != 'emptying' OR EXISTS (SELECT 1"
-        " FROM engine_disks d WHERE d.id = m.from_disk AND d.state = 'emptying'"
-        " AND d.emptying_at <= m.updated_at))",
-        (_TRIES, before),
-    ).fetchall()
-    for move in map(_move, rows):
-        if any(f["made"] for f in move.files):
-            continue
-        for f in move.files:
-            f["done"] = False
-        _set(conn, move.id, state="queued", error=None, files=move.files, bytes_done=0)
-
-
 def _drop_ended(conn: sqlite3.Connection) -> None:
-    """Drop the moves long over that owe nothing: each round reads every row."""
+    """Drop the moves long over that owe nothing: each round reads every row. A title Plex would
+    list as another one stays noted, as it would be so again."""
     before = (now_utc() - _DROPPED_AFTER).isoformat()
     with write_transaction(conn):
         conn.execute(
-            "DELETE FROM engine_moves WHERE state IN ('done', 'cancelled') AND updated_at < ?"
+            "DELETE FROM engine_moves WHERE (state IN ('done', 'cancelled')"
+            " OR (state = 'failed' AND error != 'other_item')) AND updated_at < ?"
             " AND NOT EXISTS (SELECT 1 FROM json_each(engine_moves.files)"
             " WHERE json_extract(value, '$.made'))",
             (before,),
@@ -818,8 +873,11 @@ def _claim(conn: sqlite3.Connection, plex: PlexClient, move: _Move) -> None:
     roots = configured_delete_roots()
     if not all(path_within_delete_roots(f["from"], roots) for f in files):
         raise _End("failed", "no_leave")
-    spare = _spare(conn, dest.path)
+    spare = _spare(conn, dest.path, move.why)
     if spare is None or spare < sum(f["size"] for f in files):
+        if move.why != "asked":
+            # It is chosen again where there is room, perhaps on another disk.
+            raise _End("cancelled", "no_room")
         raise _Wait("no_room")
     if not plex.trash_stays():
         raise _Wait("plex_empties_trash")
@@ -837,6 +895,7 @@ def _copy(conn: sqlite3.Connection, move: _Move, stop: Callable[[], bool]) -> No
         return stop() or now is None or now.state != "copying"
 
     files = move.files
+    _sweep(conn, files)
     _take_in_new(conn, move)
     total = sum(f["size"] for f in files)
     # A wait noted before the copy began is over.
@@ -861,6 +920,17 @@ def _copy(conn: sqlite3.Connection, move: _Move, stop: Callable[[], bool]) -> No
             _copy_failed(conn, move, outcome)
         _set(conn, move.id, files=files, bytes_done=before + entry["size"])
     _step(conn, move.id, "copying", "copied")
+
+
+def _sweep(conn: sqlite3.Connection, files: Sequence[Entry]) -> None:
+    """Remove what a copy that was cut off left where *files* go, nearly as large as its file.
+    While something is imported, a young one may be the import's."""
+    imports = conn.execute("SELECT 1 FROM engine_grabs WHERE state = 'importing'").fetchone()
+    for folder in {os.path.dirname(f["to"]) for f in files}:
+        with contextlib.suppress(OSError):
+            sweep_temp(
+                folder, time.time(), MIN_TEMP_AGE if imports else None, partial(note_removal, conn)
+            )
 
 
 def _take_in_new(conn: sqlite3.Connection, move: _Move) -> list[Entry]:
@@ -898,26 +968,9 @@ def _split(
     conn: sqlite3.Connection, move: _Move, files: list[Entry], state: str, error: str | None
 ) -> None:
     """Take *files* out of the move, as a move of their own that stands at *state*."""
-    now = now_iso()
     stays = [f for f in move.files if f not in files]
     with write_transaction(conn):
-        conn.execute(
-            "INSERT INTO engine_moves (kind, title_id, season, from_disk, to_disk, why, state,"
-            " error, files, bytes_total, asked_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                *move.title,
-                move.from_disk,
-                move.to_disk,
-                move.why,
-                state,
-                error,
-                json.dumps(files),
-                sum(f["size"] for f in files),
-                now,
-                now,
-            ),
-        )
+        _insert(conn, (move.title, move.from_disk, move.to_disk, move.why), files, state, error)
         _set(conn, move.id, files=stays, bytes_total=sum(f["size"] for f in stays))
     move.files[:] = stays
 
@@ -1361,8 +1414,8 @@ def _give_back(
             if not _step(conn, move.id, "switched", state):
                 return
             conn.execute(
-                "UPDATE engine_moves SET error = ?, tries = tries + (? = 'failed') WHERE id = ?",
-                (error, state, move.id),
+                "UPDATE engine_moves SET error = ? WHERE id = ?",
+                (error, move.id),
             )
             theirs = move.files
         else:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import json
+import threading
 from datetime import timedelta
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from mediaman.domain.engine.library import places, store
 from mediaman.domain.library.activity.sources import PlexSession
 from mediaman.domain.library.metadata.plex import PlexClient
 from mediaman.platform.db import write_transaction
+from mediaman.platform.storage import disk_reads
 from mediaman.shared.time import now_utc
 from tests.helpers.factories import insert_media_item
 from tests.helpers.fake_plex import SERVER, TOKEN, FakeMediaPlex
@@ -31,7 +33,7 @@ class Rig:
         self.conn = conn
         self.top = tmp_path / "disks"
         monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(self.top))
-        monkeypatch.setattr(moves, "_spare", lambda conn, folder: 1 << 40)
+        monkeypatch.setattr(moves, "_spare", lambda conn, folder, *_: 1 << 40)
         self.fake = FakeMediaPlex().install(monkeypatch)
         self.plex = PlexClient(SERVER, TOKEN)
         self.sessions: list[PlexSession] = []
@@ -411,7 +413,7 @@ def test_an_original_that_was_replaced_since_it_was_copied_stays(rig, monkeypatc
     assert not rig.copy().exists()
 
 
-def test_a_copy_plex_never_lists_goes_and_is_tried_again_a_day_later(rig, monkeypatch):
+def test_a_copy_plex_never_lists_goes_and_is_not_made_again(rig, monkeypatch):
     movie = rig.film()
     move = rig.queue(("movie", movie, None))
     with monkeypatch.context() as patch:
@@ -425,7 +427,7 @@ def test_a_copy_plex_never_lists_goes_and_is_tried_again_a_day_later(rig, monkey
 
     _later(monkeypatch, 50)
     rig.run()
-    assert rig.row(move)["state"] == "done"
+    assert rig.row(move)["state"] == "failed" and not rig.copy().exists()
 
 
 def test_cancelling_removes_only_what_the_move_wrote(rig, monkeypatch):
@@ -498,7 +500,7 @@ def test_a_title_that_is_held_waits(rig):
 
 def _plan(rig, monkeypatch, *, spare_on_media=0):
     monkeypatch.setattr(
-        moves, "_spare", lambda conn, folder: spare_on_media if "/media/" in folder else 1 << 40
+        moves, "_spare", lambda conn, folder, *_: spare_on_media if "/media/" in folder else 1 << 40
     )
     monkeypatch.setattr(moves, "_total", lambda folder: 1 << 40)
     return moves.plan_for_speed(rig.conn)
@@ -509,7 +511,8 @@ def _plan(rig, monkeypatch, *, spare_on_media=0):
     [
         ("other_item", False),
         ("delete_failed", False),
-        ("no_leave", False),
+        ("no_leave", True),
+        ("unread", False),
         ("unlisted", False),
         ("target_exists", False),
         ("copy_failed", True),
@@ -584,10 +587,11 @@ def test_a_file_the_disk_cannot_say_anything_of_is_the_sources_fault(rig, monkey
 
 
 def test_the_day_plex_has_to_list_a_copy_begins_once_it_answers_again(rig, monkeypatch):
-    movie = rig.film()
-    move = rig.queue(("movie", movie, None))
+    films = [rig.film(), rig.film(name="Paper Kite (1999)", tmdb=2, item="m2")]
+    waiting = [rig.queue(("movie", film, None)) for film in films]
     monkeypatch.setattr(FakeMediaPlex, "scan", lambda self, key, path=None: None)
     rig.run()
+    assert [rig.row(move)["state"] for move in waiting] == ["copied", "copied"]
 
     def silent(*args):
         raise requests.ConnectionError("no answer")
@@ -599,49 +603,84 @@ def test_the_day_plex_has_to_list_a_copy_begins_once_it_answers_again(rig, monke
     _later(monkeypatch, 26)
     rig.run()
 
-    assert (rig.row(move)["state"], rig.row(move)["error"]) == ("copied", "waiting_for_plex")
-
-
-@pytest.mark.parametrize(("disk_state", "again"), [("emptying", "done"), ("in_use", "failed")])
-def test_a_move_of_an_emptying_is_tried_again_only_while_it_goes_on(
-    rig, monkeypatch, disk_state, again
-):
-    move = rig.queue(("movie", rig.film(), None), why="emptying")
-    rig.conn.execute(
-        "UPDATE engine_moves SET state = 'failed', error = 'unlisted', updated_at = ? WHERE id = ?",
-        (NOW, move),
-    )
-    rig.conn.execute(
-        "UPDATE engine_disks SET state = ?, emptying_at = ? WHERE id = ?",
-        (disk_state, NOW if disk_state == "emptying" else None, rig.disks["media"]),
-    )
-    rig.conn.commit()
-    _later(monkeypatch, 25)
-
-    rig.run()
-
-    assert rig.row(move)["state"] == again
+    for move in waiting:
+        assert (rig.row(move)["state"], rig.row(move)["error"]) == ("copied", "waiting_for_plex")
 
 
 def test_moves_that_ended_months_ago_are_dropped_unless_they_still_owe_something(rig):
     movie = rig.film()
     ids = []
-    for state, made, when in (
-        ("done", False, "2020-01-01"),
-        ("cancelled", False, "2020-01-01"),
-        ("cancelled", True, "2020-01-01"),
-        ("failed", False, "2020-01-01"),
-        ("done", False, now_utc().isoformat()),
+    for state, error, made, when in (
+        ("done", None, False, "2020-01-01"),
+        ("cancelled", None, False, "2020-01-01"),
+        ("cancelled", None, True, "2020-01-01"),
+        ("failed", "permission", False, "2020-01-01"),
+        ("failed", "permission", True, "2020-01-01"),
+        ("failed", "other_item", False, "2020-01-01"),
+        ("done", None, False, now_utc().isoformat()),
     ):
         move = rig.queue(("movie", movie, None))
         rig.conn.execute(
-            "UPDATE engine_moves SET state = ?, updated_at = ?,"
+            "UPDATE engine_moves SET state = ?, error = ?, updated_at = ?,"
             " files = json_set(files, '$[0].made', json(?)) WHERE id = ?",
-            (state, when, "true" if made else "false", move),
+            (state, error, when, "true" if made else "false", move),
         )
         ids.append(move)
     rig.conn.commit()
 
     moves.run_one(rig.conn, None, stop=lambda: False, read_sessions=list)
 
-    assert [rig.row(move) is not None for move in ids] == [False, False, True, True, True]
+    assert [rig.row(move) is not None for move in ids] == [
+        False, False, True, False, True, True, True,
+    ]  # fmt: skip
+
+
+def test_no_title_is_tried_on_a_disk_mediaman_may_not_write_to(rig, monkeypatch):
+    rig.film()
+    films = rig.path("archive", "films")
+    films.chmod(0o555)
+    try:
+        assert _plan(rig, monkeypatch) is None
+    finally:
+        films.chmod(0o755)
+    assert _plan(rig, monkeypatch) is not None
+
+
+def test_a_disk_that_hangs_as_a_move_is_planned_holds_nothing_up(rig, monkeypatch):
+    rig.film()
+    release = threading.Event()
+    waited: list[bool] = []
+    monkeypatch.setattr(moves, "_sidecars", lambda video: [waited.append(release.wait(20))][1:])
+    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.5)
+
+    try:
+        assert _plan(rig, monkeypatch) is None
+        # It came back without the disk's answer.
+        assert waited == []
+    finally:
+        release.set()
+
+
+@pytest.mark.parametrize("importing", [False, True])
+def test_what_a_copy_that_was_cut_off_left_goes_as_the_move_goes_on(rig, monkeypatch, importing):
+    move = rig.queue(("movie", rig.film(), None))
+    with monkeypatch.context() as patch:
+        patch.setattr(moves, "_copy", lambda *args: None)
+        rig.run()
+    assert rig.row(move)["state"] == "copying"
+    part = rig.copy().parent / ".mediaman-part-abcd1234"
+    part.parent.mkdir()
+    part.write_bytes(b"half of it")
+    if importing:
+        # It may be the copy that is being written for the import.
+        rig.conn.execute(
+            "INSERT INTO engine_grabs (tracking_id, kind, title_id, release_title, origin, state,"
+            " state_since, created_at, updated_at) VALUES ('t', 'movie', 99, 'r', 'press',"
+            " 'importing', 'x', 'x', 'x')"
+        )
+        rig.conn.commit()
+
+    rig.run()
+
+    assert rig.row(move)["state"] == "done"
+    assert part.exists() is importing
