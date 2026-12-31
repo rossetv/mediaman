@@ -56,7 +56,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
-from mediaman.domain.disks import trash
+from mediaman.domain.disks import faults, trash
 from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.clients.base import (
     DownloadClientError,
@@ -1450,6 +1450,7 @@ class Importer:
             if isinstance(outcome, Failed):
                 if outcome.failure is Failure.IN_USE:
                     raise _Watched
+                faults.note(conn, src if outcome.side == "source" else target, outcome)
                 # A rename a crash cut short of its step: the file is at the target already.
                 vanished = outcome.failure is Failure.SOURCE_VANISHED
                 if not (vanished and _plain_file(target) and not _old_file_at(target, aside)):

@@ -25,7 +25,7 @@ from datetime import timedelta
 from typing import Any, NamedTuple, cast
 
 from mediaman.config import auto_move_enabled
-from mediaman.domain.disks import claims, rules
+from mediaman.domain.disks import claims, faults, rules
 from mediaman.domain.engine import placing
 from mediaman.domain.engine.api import Kind
 from mediaman.domain.engine.decide.types import Unit
@@ -266,7 +266,7 @@ def _files_of(
 def _spare(conn: sqlite3.Connection, folder: str) -> int | None:
     """What the disk of *folder* has free beyond what is promised and its keep-free amount."""
     rooms = Rooms(conn)
-    spare = rooms._spare(rooms._disk(folder))
+    spare = rooms.left_on(folder)
     return None if spare is None else spare - read_eviction_config(conn).keep_free_gb * _GB
 
 
@@ -627,6 +627,7 @@ def _copy(conn: sqlite3.Connection, move: _Move, stop: Callable[[], bool]) -> No
         if isinstance(outcome, Failed):
             if outcome.failure is Failure.STOPPED:
                 return
+            faults.note(conn, entry["from" if outcome.side == "source" else "to"], outcome)
             _copy_failed(conn, move, outcome)
         _set(conn, move.id, files=files, bytes_done=before + entry["size"])
     _step(conn, move.id, "copying", "copied")

@@ -32,7 +32,7 @@ _HEALED_AFTER = timedelta(days=3)
 _looks: DiskReads[presence.Look] = DiskReads(2, keeps=False)
 
 
-def note(conn: sqlite3.Connection, path: str, exc: BaseException) -> None:
+def note(conn: sqlite3.Connection, path: str, exc: object) -> None:
     """Count *exc*, met at *path*, against the disk that holds it, where it is one a failing
     disk gives. Takes anything with an ``errno``."""
     code = getattr(exc, "errno", None)
