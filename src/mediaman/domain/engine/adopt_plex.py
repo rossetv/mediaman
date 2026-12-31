@@ -214,13 +214,15 @@ def adopt_from_plex(
     now: str,
     from_plex: PathMapper | None = None,
     names: Mapping[str, str] | None = None,
+    whole: bool = True,
 ) -> AdoptSummary:
     """Adopt the titles of every Plex library whose settings name a root folder.
 
     *tmdb* is needed for shows (their episodes come from TMDB, and a show Plex knows only by
     its TVDB id is found there); without it every show is skipped. *from_plex* maps a path as
     Plex sees it to the same path as mediaman does, when the two differ. *names* is every
-    library Plex lists now, by id, with its name.
+    library Plex lists now, by id, with its name. Where *plex* does not list the *whole* of each
+    library, what is known of the last reading that did stays as it is.
     """
     summary = AdoptSummary()
     owed_before, missing_before = _kept(conn, _OWED_KEY), _kept(conn, _MISSING_KEY)
@@ -265,6 +267,8 @@ def adopt_from_plex(
             continue
         missing_now[plex_id] = _say_missing(lib) + lib.put_off
         owed_now[plex_id] = lib.still_owed
+    if not whole:
+        return summary
     with write_transaction(conn):
         for key, kept in ((_OWED_KEY, owed_now), (_MISSING_KEY, missing_now)):
             conn.execute(

@@ -12,6 +12,8 @@ from mediaman.domain.disks import adding, measuring, plex_folders
 from mediaman.domain.engine import config_store
 from mediaman.domain.engine.clients.nzbget_setup import SetupNotDone, disk_categories
 from mediaman.domain.engine.library import places, store
+from mediaman.domain.engine.metadata.tmdb import TmdbError
+from mediaman.domain.engine.migrate import service
 from mediaman.platform.storage import mounts
 
 NOW = datetime(2026, 3, 1, 12, tzinfo=UTC)
@@ -29,6 +31,7 @@ class _Plex:
         self.listed: dict[str, list[str]] = {}
         self.scans: list[tuple[str, str]] = []
         self.movies: list[dict] = []
+        self.seasons: list[dict] = []
         self.busy = False
 
     def scanning(self, library):
@@ -38,7 +41,7 @@ class _Plex:
         return self.movies
 
     def get_show_seasons(self, library, *, specials=False):
-        return []
+        return self.seasons
 
     def get_libraries(self):
         return self.libraries
@@ -408,19 +411,28 @@ def test_a_step_that_failed_holds_back_the_new_folders_alone_and_for_good(
     assert places.roots_for(conn, "3", "movie") == []
 
 
-def _film(conn, plex, path, tmdb_id, *, lists):
-    """Put a film's file at *path* and have Plex list it."""
+def _write(path):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as file:
         file.write(b"film")
-    title = os.path.basename(os.path.dirname(path))
+
+
+def _listed(versions):
+    return [[{"path": path, "size": 4} for path in version] for version in versions]
+
+
+def _film(plex, tmdb_id, *versions):
+    """Have Plex list a film with *versions*, each the paths of its files, which are written."""
+    for path in (path for version in versions for path in version):
+        _write(path)
     plex.movies.append(
         {
-            "title": title,
+            "title": os.path.basename(os.path.dirname(versions[0][0])),
             "tmdb_id": tmdb_id,
             "year": 2019,
             "added_at": NOW,
-            "tracked_files": [{"path": file_path, "size": 4} for file_path in (*lists, path)],
+            "tracked_files": [file for version in _listed(versions) for file in version],
+            "versions": _listed(versions),
         }
     )
 
@@ -428,8 +440,8 @@ def _film(conn, plex, path, tmdb_id, *, lists):
 def test_films_a_disk_has_already_are_recorded_once_plex_has_read_it(conn, garage, plex):
     disk_id = adding.begin(conn, garage, "Garage")
     adding.carry_on(conn, plex, None, now=NOW)
-    _film(conn, plex, f"{garage}/films/Old Harbour/Old Harbour.mkv", 7, lists=())
-    _film(conn, plex, f"{garage}/films/Home Video/Home Video.mkv", None, lists=())
+    _film(plex, 7, [f"{garage}/films/Old Harbour/Old Harbour.mkv"])
+    _film(plex, None, [f"{garage}/films/Home Video/Home Video.mkv"])
 
     plex.busy = True
     adding.carry_on(conn, plex, None, now=NOW + timedelta(minutes=1))
@@ -447,10 +459,15 @@ def test_films_a_disk_has_already_are_recorded_once_plex_has_read_it(conn, garag
     assert not conn.execute("SELECT 1 FROM engine_meta WHERE key LIKE 'disks:record:%'").fetchone()
 
 
-def test_a_second_copy_on_an_added_disk_is_kept_beside_the_one_on_record(conn, disks, garage, plex):
-    adding.begin(conn, garage, "Garage")
-    adding.carry_on(conn, plex, None, now=NOW)
-    elsewhere = f"{disks}/Media/films/Old Harbour/Old Harbour.mkv"
+def _was_mediamans(garage):
+    """The disk has a library folder of mediaman's from before."""
+    os.makedirs(f"{garage}/films")
+    with open(f"{garage}/films/.mediaman-root", "w") as file:
+        file.write("0123456789abcdef")
+
+
+def _on_record(conn, disks):
+    """A film with its file on another disk: its id, its file's and that one's path."""
     root = store.add_root_folder(conn, "movie", f"{disks}/Media/films", NOW.isoformat())
     movie = store.add_movie(
         conn,
@@ -461,15 +478,223 @@ def test_a_second_copy_on_an_added_disk_is_kept_beside_the_one_on_record(conn, d
         root_folder_id=root,
         path="Old Harbour",
     )
-    current = store.add_movie_file(conn, movie, "Old Harbour.mkv", NOW.isoformat(), size_bytes=4)
+    file = store.add_movie_file(conn, movie, "Old Harbour.mkv", NOW.isoformat(), size_bytes=4)
     conn.commit()
-    _film(conn, plex, f"{garage}/films/Old Harbour/Old Harbour.mkv", 7, lists=[elsewhere])
+    return movie, file, f"{disks}/Media/films/Old Harbour/Old Harbour.mkv"
+
+
+def _to_settle(conn):
+    return [
+        tuple(row)
+        for row in conn.execute(
+            "SELECT p.slot_id, f.path FROM engine_parted_files p"
+            " JOIN engine_file_places f ON f.kind = p.kind AND f.file_id = p.file_id"
+        )
+    ]
+
+
+@pytest.mark.parametrize("before", [True, False], ids=["mediamans-before", "new-to-mediaman"])
+def test_a_second_copy_is_settled_only_on_a_disk_that_was_mediamans(
+    conn, disks, garage, plex, before
+):
+    if before:
+        _was_mediamans(garage)
+    adding.begin(conn, garage, "Garage")
+    adding.carry_on(conn, plex, None, now=NOW)
+    movie, current, elsewhere = _on_record(conn, disks)
+    here = f"{garage}/films/Old Harbour/Old Harbour.mkv"
+    _film(plex, 7, [elsewhere], [here])
 
     adding.carry_on(conn, plex, None, now=NOW + timedelta(minutes=1))
 
     assert conn.execute("SELECT file_id FROM engine_movies").fetchone()[0] == current
-    parted = conn.execute(
-        "SELECT p.slot_id, f.path FROM engine_parted_files p"
-        " JOIN engine_file_places f ON f.kind = p.kind AND f.file_id = p.file_id"
-    ).fetchall()
-    assert [tuple(r) for r in parted] == [(movie, f"{garage}/films/Old Harbour/Old Harbour.mkv")]
+    assert _to_settle(conn) == ([(movie, here)] if before else [])
+
+
+def test_a_disk_whose_setup_failed_half_way_is_not_taken_for_one_that_was_mediamans(
+    conn, disks, garage, plex, monkeypatch
+):
+    made = adding._make_folder
+
+    def fails_at_tv(conn, disk_id, library_id, library, folder):
+        if library_id == "2":
+            raise OSError("broken")
+        made(conn, disk_id, library_id, library, folder)
+
+    disk_id = adding.begin(conn, garage, "Garage")
+    monkeypatch.setattr(adding, "_make_folder", fails_at_tv)
+    adding.carry_on(conn, plex, None, now=NOW)
+    assert os.path.isfile(f"{garage}/films/.mediaman-root")
+    monkeypatch.setattr(adding, "_make_folder", made)
+    adding.retry(conn, disk_id)
+    adding.carry_on(conn, plex, None, now=NOW)
+    _, _, elsewhere = _on_record(conn, disks)
+    _film(plex, 7, [elsewhere], [f"{garage}/films/Old Harbour/Old Harbour.mkv"])
+
+    adding.carry_on(conn, plex, None, now=NOW + timedelta(minutes=1))
+
+    assert places.disk(conn, disk_id).state == "in_use"
+    assert _to_settle(conn) == []
+
+
+@pytest.mark.parametrize(
+    "versions",
+    [[["cd1", "cd2"]], [["2160p"], ["1080p"]]],
+    ids=["one-version-in-parts", "two-versions"],
+)
+def test_only_a_version_that_is_one_file_and_the_only_one_there_is_a_second_copy(
+    conn, disks, garage, plex, versions
+):
+    _was_mediamans(garage)
+    adding.begin(conn, garage, "Garage")
+    adding.carry_on(conn, plex, None, now=NOW)
+    _, current, elsewhere = _on_record(conn, disks)
+    folder = f"{garage}/films/Old Harbour"
+    here = [[f"{folder}/Old Harbour - {name}.mkv" for name in names] for names in versions]
+    _film(plex, 7, [elsewhere], *here)
+
+    adding.carry_on(conn, plex, None, now=NOW + timedelta(minutes=1))
+
+    assert conn.execute("SELECT file_id FROM engine_movies").fetchone()[0] == current
+    assert _to_settle(conn) == []
+
+
+def _season(plex, *episodes):
+    """Have Plex list a season whose episodes have these versions, and write their files."""
+    for path in {path for versions in episodes for version in versions for path in version}:
+        _write(path)
+    files = {f["path"]: f for versions in episodes for v in _listed(versions) for f in v}
+    plex.seasons.append(
+        {
+            "show_title": "Orbit Seven",
+            "show_rating_key": "90",
+            "season_number": 1,
+            "tmdb_id": 9,
+            "tvdb_id": None,
+            "year": 2019,
+            "added_at": NOW,
+            "tracked_files": list(files.values()),
+            "episodes": [
+                {
+                    "key": f"9{number}",
+                    "number": number,
+                    "path": min(path for version in versions for path in version),
+                    "versions": _listed(versions),
+                }
+                for number, versions in enumerate(episodes, 1)
+            ],
+        }
+    )
+
+
+def _show(conn, folder, episodes):
+    root = store.add_root_folder(conn, "tv", folder, NOW.isoformat())
+    series = store.add_series(
+        conn,
+        tmdb_id=9,
+        title="Orbit Seven",
+        now=NOW.isoformat(),
+        plex_library_id="2",
+        root_folder_id=root,
+        path="Orbit Seven",
+    )
+    store.add_season(conn, series, 1)
+    aired = (NOW - timedelta(days=400)).isoformat()
+    return series, [
+        store.add_episode(conn, series, 1, number, air_date_utc=aired)
+        for number in range(1, episodes + 1)
+    ]
+
+
+def test_of_episodes_only_whole_files_plex_lists_beside_the_one_on_record_are_copies(
+    conn, disks, garage, plex
+):
+    _was_mediamans(garage)
+    adding.begin(conn, garage, "Garage")
+    adding.carry_on(conn, plex, None, now=NOW)
+    _, slots = _show(conn, f"{disks}/Media/tv", 5)
+    names = [f"Season 1/Orbit Seven S01E0{number}.mkv" for number in range(1, 6)]
+    for slot, name in zip(slots, names, strict=True):
+        store.add_episode_file(conn, slot, name, NOW.isoformat(), size_bytes=4)
+    conn.commit()
+    there = [[f"{disks}/Media/tv/Orbit Seven/{name}"] for name in names]
+    here = f"{garage}/tv/Orbit Seven/Season 1/Orbit Seven"
+    two = f"{here} S01E03E04.mkv"
+    _season(
+        plex,
+        [there[0], [f"{here} S01E01 - pt1.mkv", f"{here} S01E01 - pt2.mkv"]],
+        [there[1], [f"{here} S01E02 720p.mkv"], [f"{here} S01E02 1080p.mkv"]],
+        [there[2], [two]],
+        [there[3], [two]],
+        [[f"{here} S01E05.mkv"]],
+    )
+
+    adding.carry_on(conn, plex, None, now=NOW + timedelta(minutes=1))
+
+    assert sorted(_to_settle(conn)) == [(slots[2], two), (slots[3], two)]
+
+
+class _Tmdb:
+    """Answers once *fails* is off; how often it was asked."""
+
+    fails, asked = True, 0
+
+    def movie(self, tmdb_id):
+        self.asked += 1
+        if self.fails:
+            raise TmdbError("no answer")
+        return None
+
+
+@pytest.fixture
+def tmdb(monkeypatch):
+    fake = _Tmdb()
+    monkeypatch.setattr(service, "tmdb_client", lambda _conn, _key: fake)
+    return fake
+
+
+def test_a_film_tmdb_could_not_be_read_for_is_recorded_once_it_can(conn, garage, plex, tmdb):
+    adding.begin(conn, garage, "Garage")
+    adding.carry_on(conn, plex, None, now=NOW)
+    _film(plex, 7, [f"{garage}/films/Old Harbour/Old Harbour.mkv"])
+
+    adding.carry_on(conn, plex, None, now=NOW + timedelta(minutes=1))
+    assert tmdb.asked == 1
+    tmdb.fails = False
+    for minute in range(2, 5):
+        adding.carry_on(conn, plex, None, now=NOW + timedelta(minutes=minute))
+
+    assert conn.execute("SELECT tmdb_id FROM engine_movies").fetchone()[0] == 7
+
+
+def test_what_cannot_be_read_for_a_week_is_tried_ever_more_rarely_and_then_no_more(
+    conn, garage, plex, tmdb
+):
+    adding.begin(conn, garage, "Garage")
+    adding.carry_on(conn, plex, None, now=NOW)
+    _film(plex, 7, [f"{garage}/films/Old Harbour/Old Harbour.mkv"])
+
+    for hour in range(1, 8 * 24):
+        adding.carry_on(conn, plex, None, now=NOW + timedelta(hours=hour))
+    tried = tmdb.asked
+    adding.carry_on(conn, plex, None, now=NOW + timedelta(days=30))
+
+    assert 5 < tried < 15
+    assert tmdb.asked == tried
+
+
+def test_what_the_reading_at_setup_left_for_another_stays_known(conn, garage, plex):
+    kept = {
+        "plex_reading_missing": '{"1": 3, "8": 2}',
+        "plex_reading_owed": '{"8": {"/disks/Media/films": "2026-02-27T12:00:00+00:00"}}',
+    }
+    conn.executemany("INSERT INTO engine_meta (key, value) VALUES (?, ?)", kept.items())
+    adding.begin(conn, garage, "Garage")
+    adding.carry_on(conn, plex, None, now=NOW)
+    _film(plex, 7, [f"{garage}/films/Old Harbour/Old Harbour.mkv"])
+
+    adding.carry_on(conn, plex, None, now=NOW + timedelta(minutes=1))
+
+    assert conn.execute("SELECT 1 FROM engine_movies WHERE file_id").fetchone()
+    rows = conn.execute("SELECT key, value FROM engine_meta WHERE key LIKE 'plex_reading_%'")
+    assert {row["key"]: row["value"] for row in rows} == kept

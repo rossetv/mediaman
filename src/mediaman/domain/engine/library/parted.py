@@ -198,8 +198,16 @@ def _came_back(conn: sqlite3.Connection, kind: str, slot: sqlite3.Row) -> None:
     )
 
 
-def _unmark(conn: sqlite3.Connection, kind: str, slot: sqlite3.Row, evicted_at: str | None) -> None:
-    """Take back what made the title one that left with its disk."""
+def _unmark(
+    conn: sqlite3.Connection,
+    kind: str,
+    slot: sqlite3.Row,
+    evicted_at: str | None,
+    *,
+    wanted: bool = True,
+) -> None:
+    """Take back what made the title one that left with its disk. A season not *wanted* stays
+    one of which nothing is searched for."""
     if evicted_at is None:
         return
     _came_back(conn, kind, slot)
@@ -212,11 +220,11 @@ def _unmark(conn: sqlite3.Connection, kind: str, slot: sqlite3.Row, evicted_at: 
         )
         return
     cleared = conn.execute(
-        "UPDATE engine_seasons SET evicted_at = NULL, monitored = 1"
+        "UPDATE engine_seasons SET evicted_at = NULL, monitored = ?"
         " WHERE series_id = ? AND season_number = ? AND evicted_at = ?",
-        (title, season, evicted_at),
+        (int(wanted), title, season, evicted_at),
     ).rowcount
-    if cleared:
+    if cleared and wanted:
         conn.execute(
             "UPDATE engine_episodes SET monitored = 1 WHERE series_id = ? AND season_number = ?",
             (title, season),

@@ -53,7 +53,7 @@ A disk you already use for one library keeps to that library until you press **U
 3. Run `docker compose up -d`.
 4. Open Settings → Disk space → **Add a disk**, pick it and press **Add this disk**.
 
-mediaman makes the folders, adds them to your Plex libraries and sets up NZBGet. Films and episodes already in those folders are taken over once Plex has scanned them; of one you then have twice, the better copy stays and the other is deleted a day later. Other files stay as they are.
+mediaman makes the folders, adds them to your Plex libraries and sets up NZBGet. What is on the disk already stays as it is, and its films and episodes are in your library once Plex has scanned them. Only a disk mediaman used before is tidied: where a film or episode on it was downloaded again meanwhile, the better copy stays and the other is deleted a day later. One in parts, or in several versions on that disk, is left alone.
 
 - User 1000 must be able to write to the disk.
 - NZBGet is set up only while nothing is downloading. Until then mediaman starts no download of its own, for up to six hours. It needs NZBGet 25.4 or newer.

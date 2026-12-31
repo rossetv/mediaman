@@ -3,8 +3,8 @@
 ``begin``, ``share``, ``retry`` and ``library_added`` say what is to be done; ``carry_on`` does it,
 one step after another, and each step is stored on the disk's row as it goes. A folder is made only
 where mediaman may delete, and nothing that is on a disk already is changed or removed. Once
-the disk is in use and Plex has read it, the files on it that are of mediaman's titles are
-recorded.
+the disk is in use and Plex has read it, each title with no file elsewhere has the one on it
+recorded. Only on a disk that was mediaman's before is a second copy taken up to be settled.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ import secrets
 import shutil
 import sqlite3
 from collections.abc import Callable, Collection, Iterator, Mapping
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from mediaman.config import load_config
@@ -51,8 +51,10 @@ _FOLDER_NAMES = {"movie": "films", "tv": "tv", "anime": "anime"}
 _FIND_PREFIX = "mediaman-find-"
 _PLEX_SILENT = "Plex isn’t answering. This goes on once it does."
 _NZBGET_BUSY = "NZBGet is downloading. This goes on once it is done."
-# The ``engine_meta`` key, with the disk's id, of when a disk whose files are to be read was done.
+# The ``engine_meta`` key, with the disk's id, of a disk whose files are to be recorded, as JSON:
+# ``after``, when it may next be tried, ``since``, when it was first, and ``was_ours``.
 _TO_RECORD = "disks:record:"
+_RECORD_FOR = timedelta(days=7)
 
 
 class Refused(Exception):
@@ -589,13 +591,15 @@ def _make_folders(
 def _make_folder(
     conn: sqlite3.Connection, disk_id: int, library_id: str, library: _Library, folder: str
 ) -> None:
+    # Read before mediaman leaves its marker here now.
+    was_ours = bool(presence.look(folder).mark)
     with contextlib.suppress(FileExistsError):
         os.mkdir(folder)
     if not os.path.isdir(folder):
         raise ValueError(f"{folder} is not a folder")
     row = conn.execute("SELECT id FROM engine_root_folders WHERE path = ?", (folder,)).fetchone()
-    root_id = row["id"] if row else store.add_root_folder(conn, library.kind, folder, now_iso())
     with write_transaction(conn):
+        root_id = row["id"] if row else store.add_root_folder(conn, library.kind, folder, now_iso())
         conn.execute(
             "UPDATE engine_root_folders SET disk_id = ?, plex_library_id = ? WHERE id = ?",
             (disk_id, library_id, root_id),
@@ -603,6 +607,7 @@ def _make_folder(
         # Named so that places holds this folder back, and no other, until every step is done.
         setup = _setup(conn, disk_id)
         setup["folders"].setdefault("roots", []).append(root_id)
+        setup["folders"]["was_ours"] = was_ours or setup["folders"].get("was_ours", False)
         _write_setup(conn, disk_id, setup)
     settings = config_store.get_library_settings(conn, library_id)
     if settings is None or settings["root_folder_id"] is None:
@@ -795,13 +800,17 @@ def _finish(
             measuring.run(conn, disk, stop=stop)
         except Exception:  # rationale: a disk with no figure counts as the slowest
             logger.warning("disks.not_measured disk=%s", disk_id, exc_info=True)
+    was_ours = _setup(conn, disk_id)["folders"].get("was_ours", False)
     with write_transaction(conn):
         conn.execute(
             "UPDATE engine_disks SET state = 'in_use', shared = 1 WHERE id = ?", (disk_id,)
         )
         conn.execute(
             "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)",
-            (f"{_TO_RECORD}{disk_id}", now.isoformat()),
+            (
+                f"{_TO_RECORD}{disk_id}",
+                json.dumps({"after": now.isoformat(), "was_ours": was_ours}),
+            ),
         )
 
 
@@ -842,12 +851,12 @@ class _OnDisk:
     """Plex, listing only the films and shows that have a file on one disk."""
 
     def __init__(self, plex: PlexClient, mapper: PathMapper, disk: places.Disk) -> None:
-        self._plex, self._mapper = plex, mapper
+        self._plex, self.mapper = plex, mapper
         self._folders = [root.path for root in disk.roots]
 
     def here(self, path: str) -> str:
         """*path*, as Plex names it, as mediaman does where it is on the disk; else empty."""
-        mine = plex_paths.as_mediaman_sees(self._mapper, path)
+        mine = plex_paths.as_mediaman_sees(self.mapper, path)
         return mine if any(_under(mine, folder) for folder in self._folders) else ""
 
     def get_movie_items(self, library: str) -> list[Any]:
@@ -868,31 +877,46 @@ class _OnDisk:
 
 
 def _record_found(conn: sqlite3.Connection, plex: PlexClient, now: datetime) -> None:
-    """Record the files of each disk that was set up, once Plex has read its folders."""
+    """Record the files of each disk that was set up, once Plex has read its folders. What cannot
+    be read yet is tried again for a week, each wait as long as all the time gone by so far."""
     rows = conn.execute(
         "SELECT key, value FROM engine_meta WHERE key LIKE ?", (f"{_TO_RECORD}%",)
     ).fetchall()
     for row in rows:
-        disk = places.disk(conn, int(row["key"].removeprefix(_TO_RECORD)))
+        disk, note = places.disk(conn, int(row["key"].removeprefix(_TO_RECORD))), None
         if disk is not None and disk.state == "in_use":
+            note = json.loads(row["value"])
             # Not in the minute it was done: Plex may not have begun its scan yet.
-            if row["value"] >= now.isoformat():
+            if note["after"] >= now.isoformat():
                 continue
             try:
                 if any(plex.scanning(root.library) for root in disk.roots if root.library):
                     continue
-                _record(conn, plex, disk)
+                owed = _record(conn, plex, disk, note["was_ours"], now)
             except Exception:  # rationale: plexapi raises many kinds; the next minute tries again
                 logger.warning("disks.files_not_recorded disk=%s", disk.id, exc_info=True)
                 continue
+            since = datetime.fromisoformat(note.get("since") or now.isoformat())
+            if owed and now - since < _RECORD_FOR:
+                after = min(now + (now - since), since + _RECORD_FOR)
+                note |= {"after": after.isoformat(), "since": since.isoformat()}
+            else:
+                note = None
         with write_transaction(conn):
-            conn.execute("DELETE FROM engine_meta WHERE key = ?", (row["key"],))
+            if note is None:
+                conn.execute("DELETE FROM engine_meta WHERE key = ?", (row["key"],))
+            else:
+                conn.execute(
+                    "UPDATE engine_meta SET value = ? WHERE key = ?", (json.dumps(note), row["key"])
+                )
 
 
-def _record(conn: sqlite3.Connection, plex: PlexClient, disk: places.Disk) -> None:
-    """Have the files on *disk* that are of mediaman's titles on record: a title with no file
-    takes the one here, and a second copy is kept beside it for ``parted.settle_copies``. What
-    cannot be told to be a title's is left as it is."""
+def _record(
+    conn: sqlite3.Connection, plex: PlexClient, disk: places.Disk, was_ours: bool, now: datetime
+) -> bool:
+    """Have each title with no file take the one on *disk*; whether some could not be read and
+    may be at another time. Where the disk *was_ours*, the second copy of a title is recorded
+    beside its file for ``parted.settle_copies``. All else is left as it is."""
     # Imported where used: the engine's reading of Plex is not loaded with this module.
     from mediaman.domain.engine.adopt_plex import adopt_from_plex
     from mediaman.domain.engine.migrate.service import tmdb_client
@@ -907,27 +931,33 @@ def _record(conn: sqlite3.Connection, plex: PlexClient, disk: places.Disk) -> No
             movies += found.get_movie_items(library)
         else:
             seasons += found.get_show_seasons(library, specials=True)
-    _no_longer_evicted(conn, found, movies, seasons)
-    adopt_from_plex(
+    back = _no_longer_evicted(conn, found, movies, seasons)
+    adopted = adopt_from_plex(
         conn,
         found,  # type: ignore[arg-type]  # it has the two listings that are read
         tmdb_client(conn, load_config().secret_key),
         now=now_iso(),
         from_plex=mapper,
+        whole=False,
     )
-    _record_copies(conn, found, disk, movies, seasons)
+    _follow_whole(conn, back, now)
+    if was_ours:
+        _record_copies(conn, found, disk, movies, seasons)
+    return bool(adopted.owed)
 
 
 def _no_longer_evicted(
     conn: sqlite3.Connection, found: _OnDisk, movies: list[Any], seasons: list[Any]
-) -> None:
-    """A film or season that left the library and has a file here has not left it after all."""
+) -> list[tuple[int, int]]:
+    """A film or season that left the library and has a file here has not left it after all.
+    Returns the seasons, as (series id, number): nothing of those is wanted yet."""
     from mediaman.domain.engine.library import parted
 
     held = [("movie", item["tmdb_id"], None, item) for item in movies]
     held += [("episode", s["tmdb_id"], s["season_number"], s) for s in seasons]
+    back = []
     for kind, tmdb_id, season, item in held:
-        if not any(os.path.isfile(found.here(f["path"])) for f in item["tracked_files"]):
+        if not any(_is_whole(found.here(f["path"]), f["size"]) for f in item["tracked_files"]):
             continue
         if kind == "movie":
             row = conn.execute(
@@ -944,7 +974,36 @@ def _no_longer_evicted(
             ).fetchone()
         if row is not None and row["evicted_at"] is not None:
             with write_transaction(conn):
-                parted._unmark(conn, kind, row, row["evicted_at"])
+                parted._unmark(conn, kind, row, row["evicted_at"], wanted=kind == "movie")
+            if kind == "episode":
+                back.append((row["title"], row["season"]))
+    return back
+
+
+def _follow_whole(conn: sqlite3.Connection, seasons: list[tuple[int, int]], now: datetime) -> None:
+    """Want what is still to air of each of *seasons* that has a file for all that has aired."""
+    for season in seasons:
+        with write_transaction(conn):
+            followed = conn.execute(
+                "UPDATE engine_seasons SET monitored = 1 WHERE series_id = ?1 AND season_number = ?2"
+                " AND NOT EXISTS (SELECT 1 FROM engine_episodes WHERE series_id = ?1"
+                " AND season_number = ?2 AND file_id IS NULL"
+                " AND (air_date_utc IS NULL OR air_date_utc <= ?3))",
+                (*season, now.isoformat()),
+            ).rowcount
+            if followed:
+                conn.execute(
+                    "UPDATE engine_episodes SET monitored = 1"
+                    " WHERE series_id = ? AND season_number = ? AND file_id IS NULL",
+                    season,
+                )
+
+
+def _is_whole(path: str, size: int) -> bool:
+    try:
+        return bool(path) and os.stat(path).st_size == size
+    except OSError:
+        return False
 
 
 def _record_copies(
@@ -954,64 +1013,59 @@ def _record_copies(
     movies: list[Any],
     seasons: list[Any],
 ) -> None:
-    """Record each file here of a film or episode that has another file on record."""
+    """Record the file here of each film or episode whose file on record is on another disk,
+    where Plex lists both for it and this one is all of the only version here."""
     from mediaman.domain.engine import adopt_plex
+
+    # Every version of a title together, though Plex may list them as several items.
+    listed: dict[tuple[Any, ...], list[Any]] = {}
+    for item in movies:
+        listed.setdefault(("movie", item["tmdb_id"]), []).extend(item["versions"])
+    for season in seasons:
+        for episode in season["episodes"]:
+            key = ("episode", season["tmdb_id"], season["season_number"], episode["number"])
+            listed.setdefault(key, []).extend(episode["versions"])
+
+    copies: dict[str, list[sqlite3.Row]] = {}
+    sizes: dict[str, int] = {}
+    # A file of several episodes is a copy only where it is one of each.
+    not_copies: set[str] = set()
+    for (kind, *title), versions in listed.items():
+        paths = {plex_paths.as_mediaman_sees(found.mapper, f["path"]) for v in versions for f in v}
+        here = {tuple(found.here(f["path"]) for f in version) for version in versions}
+        here = {version for version in here if any(version)}
+        sizes |= {found.here(f["path"]): f["size"] for v in versions for f in v}
+        slot = conn.execute(_WITH_FILE[kind], title).fetchone()
+        alone = len(here) == 1 and all(len(version) == 1 for version in here)
+        if alone and slot is not None and slot["path"] in paths and not found.here(slot["path"]):
+            for (path,) in here:
+                copies.setdefault(path, []).append(slot)
+        else:
+            not_copies.update(path for version in here for path in version)
 
     known = {r["path"] for r in conn.execute("SELECT path FROM engine_file_places")}
     known |= adopt_plex._moving(conn)
-
-    def new_file(path: str, size: int, title: str) -> tuple[places.Root, str] | None:
-        """The root folder *path* is in and where below the title's folder, *title*, it is;
-        None for one on record already or not wholly there."""
-        if not path or path in known:
-            return None
-        try:
-            if os.stat(path).st_size != size:
-                return None
-        except OSError:
-            return None
+    for path in copies.keys() - not_copies - known:
+        slots = copies[path]
         root = next(root for root in disk.roots if _under(path, root.path))
-        folder = posixpath.join(root.path, title)
-        return (root, path[len(folder) + 1 :]) if _under(path, folder) else None
+        folder = posixpath.join(root.path, slots[0]["folder"])
+        if _under(path, folder) and _is_whole(path, sizes[path]):
+            kind = "movie" if root.kind == "movie" else "episode"
+            fields = adopt_plex._file_fields(path, sizes[path], root.kind)
+            held = [(slot["id"], slot["file_id"]) for slot in slots]
+            _keep_copy(conn, kind, held, (root, path[len(folder) + 1 :]), fields)
 
-    for item in movies:
-        movie = conn.execute(
-            "SELECT id, path, file_id FROM engine_movies WHERE tmdb_id = ?", (item["tmdb_id"],)
-        ).fetchone()
-        if movie is None or movie["file_id"] is None:
-            continue
-        for file in item["tracked_files"]:
-            path = found.here(file["path"])
-            where = new_file(path, file["size"], movie["path"])
-            if where is not None:
-                fields = adopt_plex._file_fields(path, file["size"], "movie")
-                _keep_copy(conn, "movie", [(movie["id"], movie["file_id"])], where, fields)
-                known.add(path)
 
-    episodes: dict[str, tuple[int, str, list[tuple[int, int]]]] = {}
-    for season in seasons:
-        sizes = {f["path"]: f["size"] for f in season["tracked_files"]}
-        for episode in season["episodes"]:
-            row = conn.execute(
-                "SELECT e.id, e.file_id, s.path FROM engine_episodes e"
-                " JOIN engine_series s ON s.id = e.series_id WHERE s.tmdb_id = ?"
-                " AND e.season_number = ? AND e.episode_number = ? AND e.file_id IS NOT NULL",
-                (season["tmdb_id"], season["season_number"], episode["number"]),
-            ).fetchone()
-            if row is None:
-                continue
-            versions = episode.get("versions") or []
-            listed = {f["path"] for version in versions for f in version} or {episode["path"]}
-            for theirs in listed:
-                path = found.here(theirs) if theirs else ""
-                if path:
-                    held = episodes.setdefault(path, (sizes.get(theirs, 0), row["path"], []))
-                    held[2].append((row["id"], row["file_id"]))
-    for path, (size, title, slots) in episodes.items():
-        where = new_file(path, size, title)
-        if where is not None:
-            fields = adopt_plex._file_fields(path, size, "tv")
-            _keep_copy(conn, "episode", slots, where, fields)
+# The film or episode with its file on record, by what Plex tells it by.
+_WITH_FILE = {
+    "movie": "SELECT t.id, t.file_id, t.path AS folder, p.path FROM engine_movies t"
+    " JOIN engine_file_places p ON p.kind = 'movie' AND p.file_id = t.file_id"
+    " WHERE t.tmdb_id = ?",
+    "episode": "SELECT e.id, e.file_id, s.path AS folder, p.path FROM engine_episodes e"
+    " JOIN engine_series s ON s.id = e.series_id"
+    " JOIN engine_file_places p ON p.kind = 'episode' AND p.file_id = e.file_id"
+    " WHERE s.tmdb_id = ? AND e.season_number = ? AND e.episode_number = ?",
+}
 
 
 def _keep_copy(
