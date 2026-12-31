@@ -106,7 +106,9 @@ def test_gone_for_good_is_asked_twice_and_for_the_password(
     reauth.locator("input[type=password]").fill(watch_state.people["amy"]["password"])
     reauth.get_by_role("button", name="Confirm").press("Enter")
 
-    expect(_panel(page)).to_contain_text("Counted as gone")
+    cards = _panel(page).locator(".dk-disk")
+    expect(cards.filter(has_text="Passport")).to_have_count(0)
+    expect(cards).to_have_count(3)
     assert _disks(watch_state)["Passport"] == "gone"
 
 

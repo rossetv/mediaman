@@ -430,6 +430,9 @@
     ], { 'data-k': 'disk ' + d.id });
   }
 
+  // Who said that a disk is gone need not be told of it, until something can read it again.
+  function hasCard(d) { return d.state !== 'gone' || d.gone.by !== 'person' || d.gone.restart; }
+
   var SETUP = {
     working: 'Setting it up',
     waiting: 'Waiting for NZBGet to finish downloading',
@@ -461,7 +464,7 @@
     disksMark = mark;
     if (many()) {
       // Largest first.
-      cards = pool.disks.filter(idle).sort(function (a, b) { return (b.size || b.total) - (a.size || a.total) || a.name.localeCompare(b.name); })
+      cards = pool.disks.filter(idle).filter(hasCard).sort(function (a, b) { return (b.size || b.total) - (a.size || a.total) || a.name.localeCompare(b.name); })
         .map(listedCard);
     } else {
       var rank = function (d) { var k = MM.panel.disks.kinds(d); return k.length ? ['movie', 'tv', 'anime'].indexOf(k[0]) : 3; };

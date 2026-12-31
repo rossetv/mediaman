@@ -827,6 +827,21 @@ def test_a_card_says_the_one_thing_that_holds_of_its_disk(over, av, line) -> Non
 
 
 @pytest.mark.parametrize(
+    ("by", "restart", "shown"),
+    [("week", False, True), ("person", False, False), ("person", True, True)],
+    ids=["by itself", "somebody said so", "said so, and Plex reads it again"],
+)
+def test_the_card_of_a_disk_somebody_counted_as_gone_goes(by, restart, shown) -> None:
+    gone = {"at": _SINCE, "by": by, "kept": 0, "partly": 0, "others": 7, "restart": restart}
+    passport = _listed(2, "Passport", state="gone", gone=gone)
+
+    got = _run("pooled", **_on_disks(_listed(1, "Media", 12000), passport))
+
+    assert ("Passport" in [c["name"] for c in got["cards"]]) is shown
+    assert "Passport" not in got["note"] and "Passport" not in got["fig"]
+
+
+@pytest.mark.parametrize(
     ("away", "line", "asked"),
     [
         ({}, "Its titles are back once it is. Nothing is deleted.", True),
