@@ -274,3 +274,14 @@ def test_the_tracks_of_an_item_just_read_come_without_asking_plex_again(monkeypa
 
     assert [t["language"] for t in audio] == ["de"]
     assert reads == ["7", "8"]
+
+
+def test_the_tracks_are_those_of_the_version_whose_file_is_there() -> None:
+    node = ET.fromstring(
+        f'<Video><Media><Part exists="0">{_audio("1", "fre")}</Part></Media>'
+        f"<Media><Part>{_audio('2', 'ger')}</Part></Media></Video>"
+    )
+
+    audio, _ = tracks_of(node)
+
+    assert [t["id"] for t in audio] == ["2"]

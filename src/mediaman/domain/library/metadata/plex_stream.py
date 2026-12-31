@@ -49,7 +49,7 @@ from urllib3 import HTTPConnectionPool, HTTPResponse, HTTPSConnectionPool
 from urllib3.connection import HTTPConnection, HTTPSConnection
 
 from mediaman import __version__
-from mediaman.domain.library.metadata import held_selections, ts_audio
+from mediaman.domain.library.metadata import held_selections, plex_files, ts_audio
 from mediaman.domain.library.metadata.plex_level import Leveller, tail_of
 from mediaman.domain.library.metadata.plex_quality import (
     LEVELLED_SEGMENT_MAX_BYTES,
@@ -63,6 +63,7 @@ from mediaman.domain.library.metadata.plex_watch import (
     PlexNotConfigured,
     PlexUnavailable,
 )
+from mediaman.domain.tv.cast.tracks import part_of
 from mediaman.platform.http import ensure_hook_installed, pin, resolve_safe_outbound_url
 from mediaman.platform.http.streaming import (
     _ContentTypeMismatch,
@@ -389,8 +390,22 @@ class Seen:
 
 def seen_in(node: Element, mark: int) -> Seen | None:
     """The selection an item's metadata *node* shows, read at *mark*; None without a part."""
-    found = _part_selection(node.find("Media/Part"))
+    found = _part_selection(part_of(node))
     return None if found is None else Seen(*found, mark)
+
+
+# rating key -> the index of the version that plays, where it is not the first. Plex plays the
+# first one asked or not, though its file be gone.
+_versions: dict[str, int] = {}
+
+
+def note_version(rating_key: str, node: Element) -> None:
+    """Have the item's streams play the version whose file *node*, read just now, says is there."""
+    found = plex_files.there(node)
+    if found is not None and found[0]:
+        _versions[rating_key] = found[0]
+    else:
+        _versions.pop(rating_key, None)
 
 
 @dataclass(frozen=True)
@@ -2068,7 +2083,7 @@ class StreamManager:
     def _selection(
         self, base: str, token: str, rating_key: str, chosen: Tracks | None, deadline: float
     ) -> tuple[str, str, str] | None:
-        """``(part id, audio id, subtitle id or "0")`` selected on Plex for the item's first part,
+        """``(part id, audio id, subtitle id or "0")`` selected on Plex for the part that plays,
         which a session plays; None when Plex names no such part. What *chosen* saw serves
         where no selection was written since."""
         seen = chosen.seen if chosen is not None else None
@@ -2076,18 +2091,34 @@ class StreamManager:
             fresh = seen is not None and seen.mark == self._writes
         if seen is not None and fresh:
             return seen.part, seen.audio, seen.subtitle
-        body = self._get(
-            base,
-            token,
-            f"/library/metadata/{rating_key}",
-            op="metadata",
-            max_bytes=_PLAYLIST_MAX_BYTES,
-            deadline=deadline,
-        )
-        try:
-            return _part_selection(ET.fromstring(body).find("./*/Media/Part"))
-        except (ParseError, ValueError, LookupError):
-            return None
+        return _part_selection(self._playing_part(base, token, rating_key, deadline))
+
+    def _playing_part(
+        self, base: str, token: str, rating_key: str, deadline: float
+    ) -> Element | None:
+        """The part of the version that plays, as Plex has it now; None when it names none."""
+
+        def item(params: Mapping[str, str] | None = None) -> Element | None:
+            body = self._get(
+                base,
+                token,
+                f"/library/metadata/{rating_key}",
+                op="metadata",
+                params=params,
+                max_bytes=_PLAYLIST_MAX_BYTES,
+                deadline=deadline,
+            )
+            try:
+                root: Element = ET.fromstring(body)
+                return root.find("./*")
+            except (ParseError, ValueError, LookupError):
+                return None
+
+        node = item()
+        # Plex says which files are there only when asked, which one version needs not.
+        if node is not None and len(node.findall("Media")) > 1:
+            node = item({"checkFiles": "1"})
+        return None if node is None else part_of(node)
 
     def _hold(
         self, rating_key: str, part: str, original: dict[str, str], *states: dict[str, str]
@@ -2282,20 +2313,9 @@ class StreamManager:
     def _part_subtitles(
         self, base: str, token: str, rating_key: str, deadline: float
     ) -> tuple[tuple[str, str, str], set[str]] | None:
-        """The item's first part's selection, as ``_selection`` gives it, and the ids of its
+        """The selection of the part that plays, as ``_selection`` gives it, and the ids of its
         subtitle tracks; None when Plex names no such part."""
-        body = self._get(
-            base,
-            token,
-            f"/library/metadata/{rating_key}",
-            op="metadata",
-            max_bytes=_PLAYLIST_MAX_BYTES,
-            deadline=deadline,
-        )
-        try:
-            part = ET.fromstring(body).find("./*/Media/Part")
-        except (ParseError, ValueError, LookupError):
-            return None
+        part = self._playing_part(base, token, rating_key, deadline)
         selection = _part_selection(part)
         if part is None or selection is None:
             return None
@@ -2620,7 +2640,7 @@ def _session_params(
         "directPlay": "0",
         "directStream": "1",
         "fastSeek": "1",
-        "mediaIndex": "0",
+        "mediaIndex": str(_versions.get(rating_key, 0)),
         "partIndex": "0",
         "offset": "0",
         "subtitles": "burn" if burn_subtitles else "none",

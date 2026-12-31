@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 
 import anyio
 import anyio.to_thread
+import defusedxml.ElementTree as ET
 import pytest
 import requests
 from cryptography import x509
@@ -4016,3 +4017,46 @@ def test_stop_all_gives_up_waiting_on_a_hung_report(manager, plex, clock):
     release.set()
 
     assert still_held
+
+
+class TwoVersions(FakePlex):
+    """A title with two files of which the first is gone, which Plex says only when asked."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.checked = False
+
+    def metadata(self) -> bytes:
+        one = super().metadata().decode()
+        gone = ' exists="0" accessible="0"' if self.checked else ""
+        first = f'<Media><Part id="54"{gone}><Stream id="3" streamType="2" selected="1"/></Part></Media>'
+        return one.replace("<Media>", first + "<Media>", 1).encode()
+
+    def request(self, method, url, **kwargs):
+        self.checked = (kwargs.get("params") or {}).get("checkFiles") == "1"
+        return super().request(method, url, **kwargs)
+
+
+def test_the_version_whose_file_is_there_is_played_and_has_its_tracks_selected(monkeypatch, clock):
+    monkeypatch.setattr(plex_stream, "_versions", {})
+    plex = TwoVersions()
+    plex.decides_by_selection = True
+    manager = StreamManager(lambda: (PLEX_URL, TOKEN), session=plex, clock=clock)
+    plex.checked = True
+    plex_stream.note_version("123", ET.fromstring(plex.metadata())[0])
+
+    _start(manager, tracks=plex_stream.Tracks(audio="7"))
+
+    sent = {c["params"]["mediaIndex"] for c in plex.calls if "mediaIndex" in c["params"]}
+    assert sent == {"1"}
+    assert plex.selections == [("7", "0"), ("6", "0")]
+
+
+def test_a_version_noted_is_forgotten_once_the_first_file_is_back(monkeypatch):
+    monkeypatch.setattr(plex_stream, "_versions", {})
+    away = '<Video><Media><Part exists="0"/></Media><Media><Part/></Media></Video>'
+
+    plex_stream.note_version("123", ET.fromstring(away))
+    plex_stream.note_version("123", ET.fromstring(away.replace('exists="0"', 'exists="1"')))
+
+    assert plex_stream._session_params("s", "123", "best", False)["mediaIndex"] == "0"

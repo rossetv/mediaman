@@ -29,7 +29,7 @@ from typing import NoReturn
 from xml.etree.ElementTree import Element
 
 from mediaman.domain.library.metadata.webvtt import to_webvtt
-from mediaman.domain.tv.cast.tracks import Track, is_text
+from mediaman.domain.tv.cast.tracks import Track, is_text, part_of
 from mediaman.platform.storage import disk_cache
 
 logger = logging.getLogger(__name__)
@@ -110,9 +110,9 @@ def sources(node: Element, subtitles: list[Track]) -> dict[str, dict[str, object
     One beside the video (``{"external": ext}``) is Plex's to give; one inside it
     (``{"file": path, "index": n}``) is read here, where the file can be seen.
     """
-    part = node.find("Media[1]/Part[1]")
+    part = part_of(node)
     file = part.get("file", "") if part is not None else ""
-    streams = {s.get("id"): s for s in node.findall("Media[1]/Part[1]/Stream")}
+    streams = {s.get("id"): s for s in ([] if part is None else part.findall("Stream"))}
     found: dict[str, dict[str, object]] = {}
     for track in subtitles:
         stream = streams.get(track["id"])
