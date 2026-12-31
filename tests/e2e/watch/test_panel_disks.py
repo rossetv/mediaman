@@ -270,3 +270,19 @@ def test_a_long_line_to_copy_stays_on_the_screen(
     box = line.bounding_box()
     assert box["x"] + box["width"] <= int(width)
     capture.close(page)
+
+
+@pytest.mark.parametrize("width", [320, 390])
+@pytest.mark.parametrize("watch_state", ["disks_asked"], indirect=True)
+def test_both_answers_stay_within_the_question_on_a_narrow_screen(
+    page: Any, watch_state: WatchApp, width: int
+) -> None:
+    page.set_viewport_size({"width": width, "height": 800})
+    page.goto(f"{watch_state.url}/?you=storage")
+    note = _panel(page).locator(".st-note", has_text="coming back")
+    expect(note).to_be_visible()
+
+    around = note.bounding_box()
+    first, last = [button.bounding_box() for button in note.locator(".gl-btn").all()]
+    right = around["x"] + around["width"] - last["x"] - last["width"]
+    assert first["x"] - around["x"] >= 16 and right >= 16
