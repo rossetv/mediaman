@@ -321,6 +321,8 @@ class Row:
     arrived_at: datetime | None = None
     #: What plays, by rating key: a film's (as episode 0), or each ready episode of a show's.
     plays: tuple[tuple[int, str], ...] = ()
+    #: Those of them whose file cannot be read now.
+    away: frozenset[int] = frozenset()
     #: Of a show, what has landed that its progress counts.
     landed: tuple[Event, ...] = ()
     year: int | None = None
@@ -1089,6 +1091,18 @@ def _dress(
                 item["ready"], item["of"] = len(ready), len(listed)
             if len(listed) > 1:
                 item["episodes"] = listed
+        away: set[int] = set()
+        if plays:
+            # Imported where used, as above.
+            from mediaman.domain.media_actions import lost
+
+            # The reading the title's own page goes by. A film plays as episode 0.
+            season = _season_of(row)
+            away = {
+                e.number if e else 0
+                for e in lost.away(conn, media)
+                if e is None or e.season == season
+            }
         if row.is_arrival and not plays:
             item["state"], item["group"], item["arriving"] = "almost_ready", "way", True
             if wrong := misfiled.get((media.kind, media.tmdb_id)):
@@ -1098,6 +1112,7 @@ def _dress(
             row,
             item=item,
             plays=tuple(plays),
+            away=frozenset(away),
             year=year if isinstance(year, int) and year > 0 else None,
             listed=states,
             keys={season: found for (show, season), found in keys.items() if show == own},
@@ -1643,9 +1658,10 @@ def _tell(
     """*row* as *username* is told it."""
     mine = username in names
     item = row.item
-    play = next((key for _, key in row.plays if key not in watched), None)
-    if row.media is not None and row.media.kind == "movie" and row.plays:
-        play = row.plays[0][1]
+    readable = [(n, key) for n, key in row.plays if n not in row.away]
+    play = next((key for _, key in readable if key not in watched), None)
+    if row.media is not None and row.media.kind == "movie" and readable:
+        play = readable[0][1]
     if play:
         from mediaman.web.routes.watch.pages import play_href
 

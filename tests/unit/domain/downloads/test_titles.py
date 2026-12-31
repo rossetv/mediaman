@@ -28,6 +28,7 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.engine.problems import Problem
 from mediaman.domain.library.catalog import clear_library_index
+from mediaman.domain.media_actions import lost
 from mediaman.shared.title_states import TELLING_ORDER
 from tests.helpers.factories import insert_media_item, insert_settings
 from tests.helpers.fake_engine import FakeEngine
@@ -603,6 +604,19 @@ def test_what_arrived_is_ready_to_play_until_its_asker_begins_it(conn, people, f
     conn.commit()
 
     assert _listed(conn, "mia", admin=False) == []
+
+
+@pytest.mark.parametrize(("away", "play"), [(set(), "/watch/play/9001?resume=1"), ({None}, None)])
+def test_what_arrived_is_not_offered_to_play_while_its_disk_is_away(
+    conn, people, fake, monkeypatch, away, play
+):
+    _arrived(conn, fake)
+    _film_in_plex(conn)
+    monkeypatch.setattr(lost, "away", lambda conn, key: frozenset(away))
+
+    item = _one(conn, "mia", admin=False)
+
+    assert (item["state"], item["play"]) == ("ready", play)
 
 
 def test_what_arrived_that_plex_does_not_list_yet_is_almost_ready(conn, people, fake):
