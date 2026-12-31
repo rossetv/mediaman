@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from mediaman.platform.storage import disk_reads
-from mediaman.platform.storage.disk_reads import DiskReads
+from mediaman.platform.storage.disk_reads import DiskReads, patiently
 
 
 @pytest.fixture
@@ -235,3 +235,36 @@ def test_a_new_read_that_fails_ends_the_answer_the_late_one_gave(release, clock)
 
     clock[0] += 3.1
     assert reads.read("a", lambda _: 5) == 5
+
+
+@pytest.mark.parametrize("keeps", [True, False])
+def test_only_a_patient_caller_takes_an_answer_that_needed_seconds(clock, keeps):
+    def wake(_):
+        clock[0] += 7
+        return 5
+
+    assert DiskReads(1, keeps=keeps).read("a", wake) is None
+    with patiently():
+        assert DiskReads(1, keeps=keeps).read("a", wake) == 5
+
+
+def test_a_page_keeps_its_short_wait_on_a_read_that_patient_work_began(release, short):
+    reads, started = DiskReads(1), threading.Event()
+
+    def hang(_):
+        started.set()
+        release.wait(30)
+        return 1
+
+    def patient():
+        with patiently():
+            reads.read("a", hang)
+
+    worker = threading.Thread(target=patient, daemon=True)
+    worker.start()
+    assert started.wait(5)
+
+    assert reads.read("a", hang) is None
+    assert worker.is_alive()
+    release.set()
+    worker.join(5)

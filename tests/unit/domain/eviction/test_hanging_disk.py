@@ -12,6 +12,7 @@ import time
 from collections import namedtuple
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -317,6 +318,7 @@ def test_a_restart_while_the_disk_hangs_waits_for_it_and_books_the_title_once_it
     # The process ends, and with it all it knew; the next finds the disk still silent.
     removing._running.clear()
     monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.1)
+    monkeypatch.setattr(disk_reads, "_PATIENT_SECONDS", 0.1)
     answers, lstat = threading.Event(), os.lstat
 
     def silent(path, **kw):
@@ -494,6 +496,7 @@ def test_a_delete_folder_on_no_known_disk_that_does_not_answer_stops_no_disk(
 
     monkeypatch.setattr(aside, "set_aside", hangs)
     monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.1)
+    monkeypatch.setattr(disk_reads, "_PATIENT_SECONDS", 0.1)
     world.film("one", "first", days=300)
     world.film("two", "other", days=300)
 
@@ -515,6 +518,7 @@ def test_the_disk_whose_files_put_aside_cannot_be_told_waits_and_another_goes_on
 
     monkeypatch.setattr(aside, "set_aside", hangs)
     monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.1)
+    monkeypatch.setattr(disk_reads, "_PATIENT_SECONDS", 0.1)
     world.film("one", "first", days=300)
     world.film("two", "other", days=300)
 
@@ -609,6 +613,7 @@ def silent(monkeypatch):
         return lstat(path, **kw)
 
     monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.1)
+    monkeypatch.setattr(disk_reads, "_PATIENT_SECONDS", 0.1)
     monkeypatch.setattr(os, "lstat", look)
     yield files, waited
     answers.set()
@@ -804,3 +809,93 @@ def test_a_title_someone_starts_as_another_is_finished_keeps_what_is_left_of_it(
 
     assert not any(map(os.path.exists, first))
     assert [os.path.exists(path) for path in other] == [False, True, True]
+
+
+def _on_disk_one(world, monkeypatch, answer) -> None:
+    """Have disk one run *answer* before it says what is free on it."""
+    free = shutil.disk_usage
+
+    def usage(path):
+        if world.disk_of(path) == "one":
+            answer()
+        return free(path)
+
+    monkeypatch.setattr(shutil, "disk_usage", usage)
+    monkeypatch.setattr(disks_module, "_logged", {})
+
+
+def _parked_disk_one(world, monkeypatch, meanwhile=lambda: None) -> list[bool]:
+    """Have the next read of disk one take 7 s, as of a drive that wakes; returns the switch
+    that parks it again."""
+    clock, parked = [1000.0], [True]
+    monkeypatch.setattr(disk_reads, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+
+    def wake() -> None:
+        if parked[0]:
+            parked[0] = False
+            clock[0] += 7
+            meanwhile()
+
+    _on_disk_one(world, monkeypatch, wake)
+    return parked
+
+
+def test_a_drive_that_takes_seconds_to_wake_is_cleaned_up_though_a_page_gives_up(
+    world, monkeypatch
+):
+    world.film("one", "first", days=300)
+    parked = _parked_disk_one(world, monkeypatch)
+
+    page = {disk.disk_key: disk.reason for disk in disks_module.library_disks(world.conn)}
+    disks_module._reads.reset()
+    parked[0] = True
+    world.run_pass()
+
+    assert page[world.folder("one")] == NO_ANSWER
+    assert [title for title, _ in world.evicted()] == ["first"]
+
+
+def test_a_title_started_while_the_drive_wakes_is_not_deleted(world, monkeypatch):
+    [first] = world.film("one", "first", days=300)
+    world.film("one", "second", days=200)
+    _parked_disk_one(world, monkeypatch, lambda: world.playing.add("first"))
+
+    world.run_pass()
+
+    assert os.path.exists(first)
+    assert [title for title, _ in world.evicted()] == ["second"]
+
+
+def test_eviction_switched_off_while_the_drive_wakes_deletes_nothing(world, monkeypatch, db_path):
+    [first] = world.film("one", "first", days=300)
+
+    def switch_off() -> None:
+        with contextlib.closing(open_thread_connection(db_path)) as other, other:
+            other.execute("UPDATE settings SET value = 'off' WHERE key = 'eviction_mode'")
+
+    _parked_disk_one(world, monkeypatch, switch_off)
+
+    world.run_pass()
+
+    assert os.path.exists(first)
+    assert world.evicted() == []
+
+
+def test_a_drive_that_never_answers_loses_nothing_is_logged_once_and_blocks_no_other(
+    world, monkeypatch, caplog
+):
+    [first] = world.film("one", "first", days=300)
+    world.film("two", "other", days=300)
+    gone = threading.Event()
+    monkeypatch.setattr(disk_reads, "_PATIENT_SECONDS", 0.5)
+    _on_disk_one(world, monkeypatch, lambda: gone.wait(10))
+
+    with caplog.at_level("INFO", logger=disks_module.logger.name):
+        world.run_pass()
+        world.run_pass()
+    gone.set()
+
+    assert os.path.exists(first)
+    assert [title for title, _ in world.evicted()] == ["other"]
+    assert world.notice("one") == ("untrusted", NO_ANSWER)
+    assert caplog.text.count(NO_ANSWER) == 1

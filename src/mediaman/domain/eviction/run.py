@@ -126,7 +126,7 @@ from mediaman.domain.library.scanner.repository.scheduled_actions import (
 from mediaman.domain.setup import plex_server
 from mediaman.platform.db import write_transaction
 from mediaman.platform.storage.deletion import paths_deletable
-from mediaman.platform.storage.disk_reads import DiskReads
+from mediaman.platform.storage.disk_reads import DiskReads, patiently
 from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.audit import log_audit
 from mediaman.shared.settings_reader import get_setting, get_string_setting
@@ -1525,7 +1525,12 @@ def _one_pass(
             save_there(conn, None)  # not followed meanwhile
         recover_stuck_deletions(conn, book=False)
         return
-    disks = library_disks(conn)
+    # Wakes a parked drive before anything is decided. Only here: after what plays is asked, a
+    # longer wait would let a title that has since started still go.
+    with patiently():
+        disks = library_disks(conn)
+    if read_eviction_config(conn) != cfg:
+        return  # changed meanwhile, perhaps to off: the next pass goes by it
     silent: list[str] = []
     # After the disks: one whose removal ended since is left alone until the next pass.
     recover_stuck_deletions(conn, book=False, silent=silent)
