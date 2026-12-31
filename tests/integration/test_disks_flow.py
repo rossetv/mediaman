@@ -540,6 +540,8 @@ def test_a_download_headed_for_a_disk_that_goes_away_arrives_somewhere_in_the_en
 
     assert world.plays("Night Ferry"), world.grabs()
     assert world.disks_with("Night Ferry") == (["archive"] if back else ["passport"])
+    # One that came back was waited for, not downloaded again.
+    assert len(world.downloads.sent) == (1 if back else 2)
     assert not world.unplayable(unit.title_id)
     world.assert_settled()
 
