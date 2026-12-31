@@ -170,7 +170,9 @@ def _shown(
         names = {path, to_plex.map(path)}
         if not files or any(f.path in names and f.there for f in files):
             continue
-        if _second_title(conn, plex, section, key, to_plex.map(path), names):
+        # The keys that wait for this file are all its own: the other episodes it holds.
+        own = {other for other, its in due["items"].items() if its == path}
+        if _second_title(conn, plex, section, key, own, to_plex.map(path), names):
             continue
         shown = False
         asked = _asked.get((section, key))
@@ -189,6 +191,7 @@ def _second_title(
     plex: PlexClient,
     section: str,
     key: str,
+    own: set[str],
     path: str,
     names: set[str],
 ) -> bool:
@@ -199,7 +202,7 @@ def _second_title(
         "SELECT 1 FROM media_items WHERE media_type = 'movie' AND plex_rating_key = ?", (key,)
     ).fetchone()
     found = plex.items_of_file(section, path, shows=movie is None)
-    others = [other for other, _ in found if other != key]
+    others = [other for other, _ in found if other not in own]
     if not others:
         return False
     # Two episodes of one file are two titles, and a title with other files is not this one.

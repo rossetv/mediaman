@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -234,6 +235,23 @@ def test_a_second_title_is_joined_to_the_one_with_the_history(conn, client, plex
     assert _emptied(plex) == 1 and list(plex.items) == [key]
     assert plex.items[key].view_offset == 99
     assert [m.file for m in plex.items[key].media] == [str(films[1] / FILM / f"{FILM}.mkv")]
+
+
+def test_two_episodes_of_one_new_file_are_not_joined_into_one(conn, tmp_path):
+    new = _film(tmp_path)
+    joined = []
+    # Plex lists the file of both episodes under the second alone.
+    plex = SimpleNamespace(
+        items_of_file=lambda *_a, **_k: [("2", None)],
+        files_of=lambda key: [
+            SimpleNamespace(path=str(new) if key == "2" else "/old.mkv", there=True)
+        ],
+        join=lambda *keys: joined.append(keys),
+    )
+
+    trash._shown(conn, plex, "2", {"items": {"1": str(new), "2": str(new)}})
+
+    assert joined == []
 
 
 def test_trash_is_not_held_back_where_plex_will_not_join(conn, client, plex, films, monkeypatch):
