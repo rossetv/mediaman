@@ -69,7 +69,7 @@ def app(app_factory, conn, db_path):
 
 @pytest.fixture
 def client(app, authed_client, conn):
-    return authed_client(app, conn)
+    return authed_client(app, conn, with_reauth=True)
 
 
 def _disk(conn, tmp_path, name: str, **columns) -> int:
@@ -418,3 +418,39 @@ def test_only_a_disk_that_counts_as_gone_is_taken_off(client, conn, tmp_path, mo
     assert done.status_code == 200
     assert taken == [gone]
     assert client.delete("/api/disks/99").status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("press", "sent"),
+    [("stop", {"evict": True, "seen": "s1"}), ("gone", None)],
+    ids=["stop and evict", "gone for good"],
+)
+def test_a_press_that_takes_titles_away_asks_for_the_password_first(
+    app, authed_client, conn, tmp_path, monkeypatch, press, sent
+) -> None:
+    _disk(conn, tmp_path, "Media")
+    passport = _disk(conn, tmp_path, "Passport", away_since=_ago(minutes=3))
+    done = []
+    monkeypatch.setattr(emptying, "stop_using", lambda *a, **k: done.append("stop"))
+    monkeypatch.setattr(absence, "count_as_gone", lambda *a, **k: done.append("gone"))
+    client = authed_client(app, conn)
+
+    answer = client.post(f"/api/disks/{passport}/{press}", json=sent)
+
+    assert (answer.status_code, answer.json()["error"]) == (403, "reauth_required")
+    assert done == []
+
+
+def test_stopping_a_disk_that_evicts_nothing_asks_for_no_password(
+    app, authed_client, conn, tmp_path, monkeypatch
+) -> None:
+    media = _disk(conn, tmp_path, "Media")
+    done = []
+    monkeypatch.setattr(emptying, "stop_using", lambda *a, **k: done.append(k["evict"]))
+
+    answer = authed_client(app, conn).post(
+        f"/api/disks/{media}/stop", json={"evict": False, "seen": "s1"}
+    )
+
+    assert answer.status_code == 200
+    assert done == [False]

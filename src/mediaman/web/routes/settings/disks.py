@@ -28,10 +28,11 @@ from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
 from mediaman.platform.storage import _FORBIDDEN_ROOTS, configured_delete_roots
 from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.shared.time import now_utc, parse_iso_utc
+from mediaman.web.cookies import read_session_token
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes.dashboard import kept_reading
 from mediaman.web.routes.dashboard._data import DISKS_SILENT
-from mediaman.web.routes.settings.engine_common import require_engine, throttled
+from mediaman.web.routes.settings.engine_common import reauth_refusal, require_engine, throttled
 
 # The engine's code is imported where it is used: with downloads off the app loads none of it.
 if TYPE_CHECKING:
@@ -520,12 +521,19 @@ def would_stop(disk_id: _DiskId) -> JSONResponse:
 
 @router.post("/{disk_id}/stop")
 def stop_disk(
-    disk_id: _DiskId, body: _Stop, admin: str = Depends(get_current_admin)
+    disk_id: _DiskId,
+    body: _Stop,
+    admin: str = Depends(get_current_admin),
+    session_token: str | None = Depends(read_session_token),
 ) -> JSONResponse:
     from mediaman.domain.disks import emptying
 
     _found(disk_id)
-    if refused := _write(admin, "stop"):
+    refused = _write(admin, "stop")
+    # Leave to evict takes titles away, as the settings that say what may be evicted do.
+    if refused is None and body.evict:
+        refused = reauth_refusal(get_db(), session_token, admin)
+    if refused is not None:
         return refused
     try:
         emptying.stop_using(get_db(), disk_id, evict=body.evict, seen=body.seen)
@@ -598,11 +606,16 @@ def would_be_gone(disk_id: _DiskId) -> JSONResponse:
 
 
 @router.post("/{disk_id}/gone")
-def count_disk_as_gone(disk_id: _DiskId, admin: str = Depends(get_current_admin)) -> JSONResponse:
+def count_disk_as_gone(
+    disk_id: _DiskId,
+    admin: str = Depends(get_current_admin),
+    session_token: str | None = Depends(read_session_token),
+) -> JSONResponse:
     from mediaman.domain.disks import absence
 
     can_go = _can_go(disk_id)
-    if refused := _write(admin, "gone"):
+    refused = _write(admin, "gone") or reauth_refusal(get_db(), session_token, admin)
+    if refused is not None:
         return refused
     if not can_go:
         return _cannot_go()
