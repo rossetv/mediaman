@@ -258,6 +258,9 @@ class _Plan:
     landings: list[Landing] = field(default_factory=list)
     waiting: list[Landing] = field(default_factory=list)
     held: list[Landing] = field(default_factory=list)
+    #: Those that today's limit of another disk alone holds, each with that disk and the bytes
+    #: that would go from it.
+    held_there: list[tuple[str, Landing, int]] = field(default_factory=list)
     #: Whether a library of the disk is on others too: then nothing goes for it to keep free.
     shared: bool = False
 
@@ -281,6 +284,9 @@ class _Plan:
         gone = sum(o.written for o in self.landings if o.id not in now and not o.passing)
         for kept in (self.landings, self.waiting, self.held):
             kept[:] = [now[one.id] for one in kept if one.id in now]
+        self.held_there[:] = [
+            (key, now[one.id], size) for key, one, size in self.held_there if one.id in now
+        ]
         return gone
 
     @property
@@ -575,6 +581,10 @@ class _Pass:
     own: set[str] = field(default_factory=set)
     #: The downloads and releases it could make no room for.
     left_waiting: list[Landing] = field(default_factory=list)
+    #: ``_Plan.held_there`` of every disk.
+    held_there: list[tuple[str, Landing, int]] = field(default_factory=list)
+    #: The disks with nothing of their own to tell, each with its notice before the pass.
+    quiet: dict[str, tuple[str, str | None] | None] = field(default_factory=dict)
     #: Why each file a download replaces is not counted on to go, by its path.
     uncounted: dict[str, str] = field(default_factory=dict)
     #: The disks a removal of its own hung on, left alone until the next pass though they answer.
@@ -1130,11 +1140,23 @@ class _Room:
         """The bytes *chosen* free on the disk."""
         return sum(self.size(c) for c in chosen if c.disk_key == self.disk.disk_key)
 
-    def over_limit(self, chosen: Sequence[Candidate], left: int | None) -> bool:
-        """Whether *chosen* are more than may go today: from the disk the bytes *left*."""
+    def left_out(
+        self, plan: _Plan, landing: Landing, chosen: Sequence[Candidate], left: int | None
+    ) -> bool:
+        """Note in *plan* that *landing* has to do without its room, where *chosen* are none, or
+        more than may go today: from the disk the bytes *left*. Whether it has."""
         going = across.going(chosen, self.size)
-        here = going.pop(self.disk.disk_key, 0)
-        return (left is not None and here > left) or not self.run.lines.fits_today(going)
+        here, lines = going.pop(self.disk.disk_key, 0), self.run.lines
+        over = next((key for key, size in going.items() if not lines.fits_today({key: size})), None)
+        if not chosen or (over is not None and lines.is_stopped(over)):
+            plan.waiting.append(landing)
+        elif left is not None and here > left:
+            plan.held.append(landing)
+        elif over is not None:
+            plan.held_there.append((over, landing, going[over]))
+        else:
+            return False
+        return True
 
     def may_go(self, chosen: list[Candidate]) -> bool | None:
         """Whether every one of *chosen* may go this moment and frees what was counted on; one
@@ -1183,11 +1205,8 @@ def _plan(
             continue  # the disk has room for it as it is
         need = plan.short_for(landing, look)
         chosen = room.choose(need, whole=True) if need else []
-        if need and not chosen:
-            plan.waiting.append(landing)
-        elif room.over_limit(chosen, left):
-            plan.held.append(landing)
-            over = over or room.frees(chosen)
+        if need and room.left_out(plan, landing, chosen, left):
+            over = over or (room.frees(chosen) if plan.held else 0)
         else:
             plan.landings.append(landing)
     return plan, over
@@ -1351,14 +1370,14 @@ def _make_room(run: _Pass, disk: LibraryDisk, missed_before: Collection[str]) ->
     # By the start as well: while the space of what went is late, only that tells of it.
     while need := max(min(plan.short(start) - back, plan.short(now)), 0):
         chosen = room.choose(need, whole=bool(plan.landings))
-        over = room.over_limit(chosen, left)
-        if plan.landings and (not chosen or over):
-            (plan.held if chosen else plan.waiting).append(plan.landings.pop())
-            over_limit = over_limit or room.frees(chosen)
-            continue
-        if not chosen:
+        if plan.landings:
+            if room.left_out(plan, plan.landings[-1], chosen, left):
+                plan.landings.pop()
+                over_limit = over_limit or (room.frees(chosen) if plan.held else 0)
+                continue
+        elif not chosen:
             break
-        if over:
+        elif left is not None and room.frees(chosen) > left:
             by_limit, over_limit = True, room.frees(chosen)
             break
         # Finding copies can take minutes, in which any of them may have begun to play.
@@ -1408,7 +1427,8 @@ def _make_room(run: _Pass, disk: LibraryDisk, missed_before: Collection[str]) ->
             return True
         now = after
         back += plan.look_again(now)
-    run.left_waiting += plan.waiting + plan.held
+    run.left_waiting += plan.waiting + plan.held + [one for _, one, _ in plan.held_there]
+    run.held_there += plan.held_there
     _tell(run, plan, now, room, before, need, by_limit, over_limit)
     return False
 
@@ -1438,7 +1458,7 @@ def _tell(
         if plan.short(look.unanswered):
             detail = CLIENT_SILENT if look.incoming.unsure else FILES_STAY
     else:
-        _clear_notice(conn, key)
+        run.quiet[key] = before
         return
     for_title = named.title if named else None
     too_much = kind == "limit" and over_limit > run.cfg.daily_limit_gb * GB
@@ -1474,6 +1494,65 @@ def _tell(
             need=need,
             for_title=for_title,
             keep_free=plan.keep_free,
+        )
+
+
+def _tell_held_there(run: _Pass) -> None:
+    """Tell of each download that the limit of another disk holds on that disk, where allowing
+    more lets it go on, and clear the notices of the disks with nothing to tell."""
+    conn = run.conn
+    held: dict[str, list[tuple[Landing, int]]] = {}
+    for key, landing, size in run.held_there:
+        held.setdefault(key, []).append((landing, size))
+    for key in run.quiet.keys() - held.keys():
+        _clear_notice(conn, key)
+    for key, those in held.items():
+        with write_transaction(conn):
+            own = None if key in run.quiet else _notice(conn, key)
+            if _allowed(conn).get(key) != run.allowed.get(key):
+                if own is None:
+                    _clear_notice(conn, key)
+                continue
+            listed = [
+                {"title": one.title, "key": one.key, "kind": "limit", "need": size}
+                for one, size in those[own is None :]
+            ]
+            if own is not None:
+                (raw,) = conn.execute(
+                    "SELECT held FROM eviction_notices WHERE disk_key = ?", (key,)
+                ).fetchone()
+                # One the pass did not write anew lists them already.
+                others = [h for h in json.loads(raw or "[]") if h not in listed]
+                conn.execute(
+                    "UPDATE eviction_notices SET held = ? WHERE disk_key = ?",
+                    (json.dumps([*others, *listed]), key),
+                )
+                continue
+            first, size = those[0]
+            detail = f"for:{first.title}"
+            _set_notice(
+                conn,
+                key,
+                "limit",
+                detail,
+                need=size,
+                for_title=first.title,
+                for_key=first.key,
+                reclaimable=sum(c.size_bytes for c in run.lines.of(key) if c.evictable),
+                held=json.dumps(listed) if listed else None,
+                next_bytes=size if size > run.cfg.daily_limit_gb * GB else None,
+            )
+        _audit_change(
+            conn,
+            key,
+            run.quiet.get(key),
+            "limit",
+            detail,
+            "eviction_limit",
+            detail,
+            need=size,
+            for_title=first.title,
+            keep_free=run.keep_free,
         )
 
 
@@ -1787,6 +1866,7 @@ def _one_pass(
                     _go_on(conn, each, "untrusted", "trusted")
         elif disk.reason != _BUSY and _hold(conn, disk, _unanswered):
             missed.add(disk.disk_key)
+    _tell_held_there(run)
     _unanswered.clear()
     _unanswered.update(missed)
     keys = [CANNOT_TELL_KEY, *(d.disk_key for d in disks)]

@@ -7,6 +7,7 @@ import os
 import threading
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -1627,6 +1628,23 @@ LATER = NOW + timedelta(minutes=1)
 def _just_passed(monkeypatch) -> None:
     """Make the evictor have made a full pass a minute before LATER."""
     monkeypatch.setattr(run, "_last_in_full", NOW)
+
+
+def test_what_another_disks_limit_holds_is_listed_once_beside_what_that_disk_tells_itself(conn):
+    run._set_notice(conn, "/disks/archive", "waiting", "for:Dune", need=GB, for_title="Dune")
+    landing = Landing("Night Ferry", 10 * GB, "d", key="movie:4")
+    a_pass = SimpleNamespace(
+        conn=conn, held_there=[("/disks/archive", landing, 4 * GB)], quiet={}, allowed={}
+    )
+
+    run._tell_held_there(a_pass)
+    run._tell_held_there(a_pass)
+
+    [notice] = conn.execute("SELECT kind, for_title, held FROM eviction_notices").fetchall()
+    assert (notice["kind"], notice["for_title"]) == ("waiting", "Dune")
+    assert json.loads(notice["held"]) == [
+        {"title": "Night Ferry", "key": "movie:4", "kind": "limit", "need": 4 * GB}
+    ]
 
 
 def _no_reads(monkeypatch) -> list[str]:

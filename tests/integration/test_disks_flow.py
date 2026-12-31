@@ -208,7 +208,8 @@ def a_show_on_two_disks(world: World) -> None:
     two_shared(world)
     world.show("Orbit Seven", "passport", season=1, size=30)
     world.show("Orbit Seven", "archive", season=2, size=4)
-    world.untouched_for(800, "Orbit Seven")
+    world.untouched_for(801, "Orbit Seven", season=1)
+    world.untouched_for(800, "Orbit Seven", season=2)
 
 
 def test_a_first_season_goes_with_the_later_one_where_nothing_else_is_enough(world):
@@ -257,6 +258,40 @@ def test_no_season_goes_where_the_later_one_on_the_other_disk_may_not(world, why
     assert len(world.files("Orbit Seven")) == 4
     [notice] = world.conn.execute("SELECT kind, for_title FROM eviction_notices").fetchall()
     assert tuple(notice) == ("limit" if why == "limit" else "waiting", "Night Ferry")
+
+
+def test_the_limit_of_the_later_seasons_disk_is_told_there_where_a_press_lets_both_go(world):
+    held_off(world)
+    two_shared(world)
+    world.show("Orbit Seven", "passport", season=1, size=12)
+    world.show("Orbit Seven", "archive", season=2, size=4)
+    world.film("Long Winter", "archive", 12)
+    world.untouched_for(801, "Orbit Seven", season=1)
+    world.untouched_for(800, "Orbit Seven", season=2)
+    world.untouched_for(900, "Long Winter")
+    world.limit(15)
+    both_full(world)
+    world.ask_for_film("Old Harbour")
+    world.run(3)
+    world.arrive()
+    assert world.files("Long Winter") == [] and world.plays("Old Harbour")
+    both_full(world)
+
+    world.ask_for_film("Night Ferry")
+    world.run(3)
+
+    assert len(world.files("Orbit Seven")) == 4
+    [notice] = world.conn.execute("SELECT * FROM eviction_notices").fetchall()
+    assert (notice["kind"], notice["for_title"]) == ("limit", "Night Ferry")
+    assert "/archive/" in notice["disk_key"]
+
+    eviction.allow_more_today(world.conn, notice["disk_key"], world.now)
+    world.run(3)
+    world.arrive()
+
+    assert world.files("Orbit Seven") == [] and world.plays("Night Ferry")
+    world.days(3)
+    world.assert_settled()
 
 
 def test_a_later_season_on_a_disk_that_is_away_holds_nothing_back(world):
@@ -430,6 +465,27 @@ def test_a_film_moves_off_a_full_fastest_disk_and_keeps_its_history(world):
     assert (item.key, item.added_at, item.view_count, item.view_offset) == (key, added, 2, 1234)
     assert world.plays("Old Harbour")
     world.days(3)
+    world.assert_settled()
+
+
+def test_older_films_go_to_the_second_disk_first_and_then_to_the_slow_one(world):
+    three(world)
+    films = ("Old Harbour", "Glass Hill", "Orbit Nine", "Long Winter")
+    for age, name in zip((900, 800, 700, 600), films, strict=True):
+        world.film(name, "passport")
+        world.untouched_for(age, name)
+    # Of 200, 50 are kept ready for new titles: there is room for two of the films.
+    world.fill("flash", leaving=75)
+    world.fill("passport")
+
+    world.run(20)
+    world.days(3)
+
+    assert [world.disks_with(name) for name in films] == [
+        ["flash"], ["flash"], ["archive"], ["archive"],
+    ]  # fmt: skip
+    assert len(world.moves()) == 4
+    assert all(world.plays(name) for name in films)
     world.assert_settled()
 
 
