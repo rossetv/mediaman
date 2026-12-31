@@ -354,17 +354,22 @@
     return { total_bytes: d.total, free_bytes: d.free, available_bytes: d.free + mayGo, kinds: kinds };
   }
 
+  // Its counts are those of the day it counted as gone, so these words hold before and after they are back.
   function goneWords(gone) {
     var again = [];
     if (gone.kept) again.push(count(gone.kept, 'kept title', 'kept titles'));
     if (gone.partly) again.push(count(gone.partly, 'season that is partly on other disks', 'seasons that are partly on other disks'));
-    var parts = [];
-    if (again.length) parts.push(joined(again) + (gone.kept + (gone.partly || 0) === 1 ? ' is' : ' are') + ' to be downloaded again');
-    if (gone.others) {
-      parts.push((again.length ? count(gone.others, 'other', 'others') : count(gone.others, 'title', 'titles')) + ' left until somebody asks');
+    var n = gone.others;
+    var asked = ' when somebody asks for ' + (n === 1 ? 'it' : 'them');
+    var said = '';
+    if (again.length) {
+      said = joined(again) + (gone.kept + (gone.partly || 0) === 1 ? ' comes back by itself' : ' come back by themselves') +
+        (n ? ', the other ' + (n === 1 ? 'one' : n) + asked : '');
+    } else if (n) {
+      said = count(n, 'title comes back', 'titles come back') + asked;
     }
     return 'On ' + dayOf(new Date(gone.at)) + (gone.by === 'week' ? ', after a week away' : '') + '.' +
-      (parts.length ? ' ' + parts.join('; ') + '.' : '');
+      (said ? ' ' + said + '.' : '');
   }
 
   function spin(words) { return [el('i', 'gl-spin', null, { 'aria-hidden': 'true' }), words]; }

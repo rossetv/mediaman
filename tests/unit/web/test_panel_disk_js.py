@@ -818,7 +818,7 @@ def test_with_one_disk_every_sentence_and_the_card_stay_and_a_disk_can_be_added(
             },
             "Counted as gone",
             "On 12 December, after a week away. 2 kept titles and 1 season that is partly on other"
-            " disks are to be downloaded again; 7 others left until somebody asks.",
+            " disks come back by themselves, the other 7 when somebody asks for them.",
             id="gone",
         ),
     ],
@@ -873,6 +873,26 @@ def test_a_finished_page_is_left_out_of_the_way_back() -> None:
 
 
 @pytest.mark.parametrize(
+    ("kept", "others", "said"),
+    [
+        (1, 1, " 1 kept title comes back by itself, the other one when somebody asks for it."),
+        (2, 0, " 2 kept titles come back by themselves."),
+        (0, 7, " 7 titles come back when somebody asks for them."),
+        (0, 1, " 1 title comes back when somebody asks for it."),
+        (0, 0, ""),
+    ],
+    ids=["one of each", "kept alone", "none kept", "one, not kept", "nothing"],
+)
+def test_the_gone_card_says_what_comes_back_and_when(kept: int, others: int, said: str) -> None:
+    gone = {"at": _SINCE, "by": "week", "kept": kept, "partly": 0, "others": others}
+    passport = _listed(2, "Passport", state="gone", gone=gone)
+
+    got = _run("pooled", **_on_disks(_listed(1, "Media", 12000), passport))
+
+    assert got["cards"][1]["line"] == "On 12 December, after a week away." + said
+
+
+@pytest.mark.parametrize(
     ("by", "restart", "shown"),
     [("week", False, True), ("person", False, False), ("person", True, True)],
     ids=["by itself", "somebody said so", "said so, and Plex reads it again"],
@@ -894,6 +914,11 @@ def test_the_card_of_a_disk_somebody_counted_as_gone_goes(by, restart, shown) ->
         ({"asked": False}, "Its titles are back once it is. Nothing is deleted.", False),
         ({"answer": "coming"}, "You said it is coming back, so mediaman waits.", False),
         ({"was": "empty", "asked": False}, "Empty. It leaves the list by itself.", False),
+        (
+            {"replaced": True, "answer": "coming"},
+            "Another disk is mounted in its place, and can be added once this one is gone for good.",
+            False,
+        ),
         (
             {"restart": True},
             "Passport is back, but mediaman can’t see it yetRestart mediaman and it is there again.",
