@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 
 from mediaman.domain.disks import absence, adding, emptying
+from mediaman.domain.engine.library import store
 from tests.helpers.disks import KEEP_FREE, UNIT, World
 
 HOUR = 3600
@@ -315,6 +317,110 @@ def test_too_little_room_is_said_first_and_a_cancel_changes_nothing(world):
     assert world.disks_with("Orbit Nine") == ["passport"] == world.disks_with("Long Winter")
     world.days(3)
     world.assert_settled()
+
+
+def seasons(world: World, name: str, disk: str, sizes: tuple[int, ...]) -> None:
+    """A show on *disk* with a season of one episode for each of *sizes*."""
+    world._tmdb += 1
+    root = world.root(disk, "tv")
+    series = world._series(name, root.id)
+    for number, size in enumerate(sizes, 1):
+        file = Path(root.path) / name / f"Season {number}" / f"{name} S{number:02}E01.mkv"
+        file.parent.mkdir(parents=True)
+        with open(file, "wb") as handle:
+            handle.write(f"{name} {number}".encode())
+            handle.truncate(size * UNIT)
+        if number > 1:
+            store.add_season(world.conn, series, number)
+        episode = store.add_episode(
+            world.conn, series, number, 1, air_date_utc="2020-01-01T00:00:00+00:00"
+        )
+        store.add_episode_file(
+            world.conn,
+            episode,
+            f"Season {number}/{file.name}",
+            world.now.isoformat(),
+            size_bytes=size * UNIT,
+            quality_name="WEBDL-1080p",
+            root_folder_id=root.id,
+            folder=name,
+        )
+    world.listed("show")
+
+
+def test_seasons_with_leave_go_in_their_order_and_the_disk_is_emptied(world):
+    two_shared(world)
+    seasons(world, "Orbit Seven", "archive", (10, 10, 4))
+    # Room for the first season and the last, and leave for the last two.
+    world.fill("passport", leaving=15)
+    archive = world.disk_id("archive")
+    found = emptying.would(world.conn, archive)
+    assert (found.fits, found.evicts) == (False, 2)
+
+    emptying.stop_using(world.conn, archive, evict=True, seen=found.seen)
+    world.run(20)
+
+    assert world.files("Orbit Seven") == ["passport/tv/Orbit Seven/Season 1/Orbit Seven S01E01.mkv"]
+    assert world.row("archive")["state"] == "empty"
+
+
+def test_a_season_with_leave_can_still_go_where_the_room_runs_out_half_way(world):
+    two_shared(world)
+    seasons(world, "Orbit Seven", "archive", (10, 10, 10))
+    world.fill("passport")
+    archive = world.disk_id("archive")
+    emptying.stop_using(
+        world.conn, archive, evict=True, seen=emptying.would(world.conn, archive).seen
+    )
+    world.fill("passport", leaving=40)
+    world.run(2)
+    assert [m["state"] for m in world.moves()][:1] == ["done"]
+    world.fill("passport")
+
+    world.run(20)
+
+    assert world.disks_with("Orbit Seven") == ["passport"]
+    assert world.row("archive")["state"] == "empty"
+
+
+def test_a_move_leaves_the_room_that_is_made_for_a_download_to_it(world):
+    two_shared(world)
+    world.film("Orbit Nine", "archive")
+    world.film("Long Winter", "archive")
+    world.days(1)
+    world.film("Old Harbour", "passport")
+    world.film("Glass Hill", "passport")
+    world.fill("passport")
+    # A download takes its size twice, so one of the films has to go.
+    world.fill("archive", leaving=10)
+
+    world.ask_for_film("Night Ferry")
+    world.run(4)
+    assert world.arrive() == 1
+
+    assert world.plays("Night Ferry")
+    films = ("Orbit Nine", "Long Winter", "Old Harbour", "Glass Hill")
+    gone = [name for name in films if not world.files(name)]
+    assert gone == ["Orbit Nine"]
+
+
+def test_an_emptying_lets_a_download_go_first_but_waits_a_day_at_most(world):
+    two_shared(world)
+    world.film("Old Harbour", "archive", size=4)
+    world.film("Long Winter", "passport")
+    world.fill("passport", leaving=5)
+    # The one film that could go for it is being watched all the while.
+    world.plex.watching = {world.item_of("Long Winter").key}
+    emptying.stop_using(world.conn, world.disk_id("archive"))
+    world.ask_for_film("Night Ferry")
+
+    world.run(5)
+    assert world.disks_with("Old Harbour") == ["archive"]
+    assert world.letters == []
+    world.days(2)
+
+    assert world.disks_with("Old Harbour") == ["passport"]
+    assert world.row("archive")["state"] == "empty"
 
 
 def test_a_disk_unplugged_for_days_is_asked_about_and_nothing_is_done_to_its_films(world):
