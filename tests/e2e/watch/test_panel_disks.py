@@ -146,6 +146,7 @@ def test_gone_for_good_is_asked_twice_and_for_the_password(
     question = page.get_by_role("alertdialog", name="Is Passport gone for good?")
     expect(question).to_contain_text("2 kept titles are downloaded again by themselves.")
     assert _disks(watch_state)["Passport"] == "away"
+    capture.wait_for_keyboard(question)
     question.get_by_role("button", name="Gone for good").press("Enter")
 
     reauth = page.locator(".reauth-sheet")

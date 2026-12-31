@@ -325,6 +325,7 @@ def test_while_mediaman_does_not_answer_nothing_in_the_page_changes_anything(
         page.evaluate("() => { MM.parts.confirm({ title: 'Delete?', ok: 'Delete' }); }")
         yes = page.locator(".ui-confirm-actions button").last
         page.wait_for_selector(".ui-confirm-actions button[data-changes][aria-disabled='true']")
+        capture.wait_for_keyboard(page.locator(".ui-confirm-overlay"))
         yes.press("Enter")
         yes.click(force=True)
         assert page.locator(".ui-confirm-overlay:not(.is-leaving)").count() == 1
