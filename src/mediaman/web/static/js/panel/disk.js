@@ -52,6 +52,7 @@
   var lineMark = null; // the reading its titles go with
   var lineAsked = 0;
   var permission = null; // what mediaman may delete
+  var downloads = null; // 'off' where this server has no downloads
   var held = {}; // by disk: the smallest limit that lets its download start, or null
   var heldMark = null;
   var answer = null; // {v, a} of the space to keep free as typed
@@ -616,7 +617,9 @@
     if (!stats && failed) notes.push(plainNote('Couldn’t load storage', '', 'Try again'));
     if (s && !s.total_bytes && !unread().length) {
       if (s.configured) notes.push(plainNote('Can’t read the disks right now', '', 'Look again'));
-      else if (stats.show_storage) notes.push(plainNote('No library paths are set', 'Set a folder in Libraries to see the room on its disk.', 'Open Libraries', 'settings/libraries'));
+      // Only with downloads off is a library's folder set by hand.
+      else if (stats.show_storage) notes.push(plainNote('No library paths are set', (downloads === 'off' ? 'Set a folder' : 'Look after a library') +
+        ' in Libraries to see the room on its disk.', 'Open Libraries', 'settings/libraries'));
       else notes.push(plainNote('Connect Plex to get started', '', 'Open Connections', 'settings/connections'));
     }
     unread().forEach(function (d) {
@@ -681,17 +684,6 @@
       input.focus({ preventScroll: true });
       input.select();
     }, calm ? 0 : 260);
-  }
-
-  function showHow() {
-    MM.parts.more(view.more).set(true);
-    var show = view.perm.querySelector('[aria-controls="dk-how"]');
-    if (!show) return;
-    if (show.getAttribute('aria-expanded') !== 'true') show.click();
-    setTimeout(function () {
-      show.scrollIntoView({ block: 'center' });
-      show.focus({ preventScroll: true });
-    }, window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 260);
   }
 
   function limitWords(n) {
@@ -769,8 +761,10 @@
       }
     });
     // Health says nothing of leave to delete for libraries that share disks.
-    if (shared() && permission && permission.state !== 'ok' && (permission.line || permission.state === 'cannot')) {
-      out.push({ words: mayDelete(), acts: permission.line ? [['Show how', showHow]] : [] });
+    var closed = noLeave();
+    if (closed.length) {
+      out.push({ words: 'mediaman may not delete in ' + joined(closed) + '. Add ' + (closed.length === 1 ? 'it' : 'them') +
+        ' to MEDIAMAN_DELETE_ROOTS where mediaman is set up on your server, then run docker compose up -d.' });
     }
     disks().forEach(function (d) {
       if (d.held_by === 'not_moved_in' && on()) {
@@ -1023,9 +1017,16 @@
     return found;
   }
 
+  // The folders on shared disks mediaman may not delete in; setup knows one for each library.
+  function noLeave() {
+    if (!shared()) return [];
+    return [].concat.apply([], MM.panel.disks.pool().disks.map(function (d) { return d.no_leave || []; }));
+  }
+
   function mayDelete() {
     var line = permission && permission.line;
     if (!permission) return '';
+    if (permission.state === 'ok' && noLeave().length) return 'mediaman may not delete in every library’s folder yet.';
     if (permission.state === 'cannot') return 'A library’s folder is one mediaman may not delete from. Put its files in a folder of their own.';
     if (permission.state === 'some') return 'mediaman may not delete in every library’s folder yet.';
     if (line) return 'mediaman may not delete in your libraries’ folders yet.';
@@ -1069,8 +1070,12 @@
   function loadPermission() {
     MM.api.get('/api/setup/state').then(function (data) {
       permission = data.delete || null;
+      downloads = data.mode;
       drawPermission();
-      if (stats) drawLines();
+      if (stats) {
+        drawNote();
+        drawLines();
+      }
     }, function () {});
   }
 

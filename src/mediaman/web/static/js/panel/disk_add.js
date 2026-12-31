@@ -63,7 +63,7 @@
 
   function settingUp() { var pool = MM.panel.disks.pool(); return (pool && pool.adding) || []; }
 
-  function record(d) { return { adding: d.id, name: d.name, total: d.total, free: d.free }; }
+  function record(d) { return { adding: d.id, name: d.name, path: d.path, total: d.total, free: d.free }; }
 
   /* ── Words ── */
 

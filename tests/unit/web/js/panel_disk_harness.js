@@ -26,7 +26,7 @@ async function page(given) {
         return given.would[v] || given.would.any;
       }
       if (url.indexOf('/api/dashboard/reclaimable') === 0) return given.line;
-      if (url === '/api/setup/state') return { delete: given.permission || null };
+      if (url === '/api/setup/state') return { delete: given.permission || null, mode: given.downloads };
       return (given.routes || {})[method + ' ' + url] || null;
     },
   });

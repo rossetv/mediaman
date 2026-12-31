@@ -504,6 +504,22 @@ def test_with_no_figures_the_page_says_why_and_offers_the_way_on(
     assert got["again"] == (0 if place else 1)
 
 
+@pytest.mark.parametrize(
+    ("downloads", "said"),
+    [
+        ("on", "Look after a library in Libraries to see the room on its disk."),
+        ("off", "Set a folder in Libraries to see the room on its disk."),
+    ],
+)
+def test_with_no_library_folder_the_way_to_one_is_what_this_server_offers(downloads, said) -> None:
+    empty = _stats(show_storage=True)
+    empty["storage"].update(configured=False, disks=[], total_bytes=0)
+
+    got = _run("drawn", stats=[empty], downloads=downloads)
+
+    assert said in got["note"]
+
+
 def test_downloads_switched_off_on_the_server_is_why_nothing_is_evicted() -> None:
     got = _run("drawn", stats=[_stats(notices=[{"kind": "downloads_off"}])])
 
@@ -892,10 +908,11 @@ def test_a_disk_being_emptied_or_the_only_one_that_can_serve_has_no_stop_button(
 @pytest.mark.parametrize(
     ("shared", "said"), [(True, True), (False, False)], ids=["shared", "a folder each"]
 )
-def test_leave_to_delete_is_said_on_the_page_where_health_says_nothing(shared, said) -> None:
-    listed = (_listed(1, "Media"), _listed(2, "Archive"))
+def test_leave_to_delete_is_said_by_the_folders_the_server_names(shared, said) -> None:
+    listed = (_listed(1, "Media", no_leave=[]), _listed(2, "Archive", no_leave=["/disks/a/films"]))
     disks = {**_on_disks(*listed), "pool": _pool(*listed, shared=shared)}
 
-    got = _run("pooled", permission={"state": "none", "line": _ROOTS}, **disks)
+    # Setup finds nothing wrong: it knows one folder for each library.
+    got = _run("pooled", permission={"state": "ok", "line": None}, **disks)
 
-    assert ("may not delete" in got["lines"]) is said
+    assert ("may not delete in /disks/a/films" in got["lines"]) is said

@@ -82,7 +82,7 @@ def test_without_leave_to_delete_the_folders_are_named_and_nothing_offers_to_add
     assert (out["again"], out["posts"]) == (1, [])
 
 
-ADDING = [{"id": 9, "name": "Garage", "total": 8 * T, "free": 7 * T}]
+ADDING = [{"id": 9, "name": "Garage", "path": "/disks/garage", "total": 8 * T, "free": 7 * T}]
 
 
 def test_a_disk_the_server_is_setting_up_is_listed_in_any_browser() -> None:
@@ -94,6 +94,11 @@ def test_a_browser_that_did_not_start_it_shows_how_far_the_disk_has_got() -> Non
     out = _run("reload", adding=ADDING, setup=_setup("done", "doing", "plex_waiting"))
     assert "Plex hasn’t taken the folder yet" in out["text"]
     assert out["went"] == [] and out["posts"] == []
+
+
+def test_a_browser_that_did_not_start_it_names_the_folder_plex_cannot_find() -> None:
+    out = _run("reload", adding=ADDING, setup=_setup("done", "failed", "plex_cannot_find"))
+    assert "Plex has no folder /disks/garage." in out["text"]
 
 
 def test_a_disk_in_use_is_taken_up_for_every_library_by_its_own_route() -> None:
