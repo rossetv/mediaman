@@ -121,6 +121,50 @@ def test_with_no_room_anywhere_just_enough_goes_and_a_kept_film_stays(world, mov
     world.assert_settled()
 
 
+@pytest.mark.parametrize(
+    ("leaving", "stay"),
+    [(4.9, {"Orbit Nine", "Glass Hill"}), (0.9, {"Glass Hill"})],
+    ids=["from-the-start", "once-a-film-went"],
+)
+def test_a_film_is_downloaded_where_only_a_little_room_is_lacking(world, leaving, stay):
+    held_off(world)
+    two_shared(world)
+    world.film("Orbit Nine", "archive", 4)
+    world.film("Glass Hill", "archive", 4)
+    world.fill("passport")
+    world.fill("archive", leaving=leaving)
+
+    world.ask_for_film("Night Ferry", 5)
+    world.run(3)
+    world.arrive()
+
+    assert world.plays("Night Ferry")
+    assert {name for name in ("Orbit Nine", "Glass Hill") if world.files(name)} == stay
+    world.days(3)
+    world.assert_settled()
+
+
+def test_another_copy_of_a_film_comes_where_there_is_no_room_for_it_beside_the_old_one(world):
+    held_off(world)
+    two_shared(world)
+    world.film("Long Winter", "archive", 5)
+    world.film("Orbit Nine", "archive", 5)
+    # Really written, so that the disk gets something back for it.
+    (world.disks["archive"].path / "films/Long Winter/Long Winter.mkv").write_bytes(b"x" * 5 * UNIT)
+    # Enough once the old copy is gone, and not with both there.
+    world.fill("passport")
+    world.fill("archive", leaving=3)
+
+    world.take_another_copy("Long Winter", 5)
+    world.run(3)
+    world.arrive()
+
+    assert world.grabs() == [("Long.Winter.2019.1080p.WEB-DL.x264-NEW", "imported")]
+    assert world.plays("Long Winter")
+    world.days(3)
+    world.assert_settled()
+
+
 def test_a_film_moves_off_a_full_fastest_disk_and_keeps_its_history(world):
     two_shared(world)
     world.film("Old Harbour", "passport")
