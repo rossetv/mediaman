@@ -113,6 +113,16 @@ class Lines:
         for line in self._found.values():
             line[:] = [c for c in line if c.media_item_id != media_item_id]
 
+    def stays(self, disk_key: str, one: Candidate) -> None:
+        """Take *one* out of the disk's line, with the earlier seasons of its show: it cannot go."""
+        line = self._found.get(disk_key, [])
+        show = one.show_rating_key
+        line[:] = [
+            c
+            for c in line
+            if c.media_item_id != one.media_item_id and (not show or c.show_rating_key != show)
+        ]
+
     def choose(self, disk_key: str, need: int) -> list[Candidate]:
         """The titles next in the disk's line that free *need* bytes there; none where they
         cannot."""

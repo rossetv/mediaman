@@ -427,6 +427,42 @@ def test_a_film_whose_old_copy_cannot_be_deleted_holds_up_no_download(world, unl
     assert world.plays("Old Harbour") and "archive" not in world.disks_with("Orbit Nine")
 
 
+@pytest.mark.parametrize(("first", "second"), [("passport", "archive"), ("archive", "passport")])
+def test_where_a_removal_is_refused_and_the_rest_there_is_not_enough_another_disk_gives(
+    world, first, second
+):
+    held_off(world)
+    two_shared(world)
+    for name, disk, size, days in (
+        ("Orbit Nine", first, 12, 300),
+        ("Long Winter", first, 4, 290),
+        ("Glass Hill", second, 12, 200),
+        ("Long Road", second, 12, 100),
+    ):
+        world.film(name, disk, size)
+        world.untouched_for(days, name)
+    both_full(world)
+    refused, evict = world.media_id("Orbit Nine"), eviction._Pass.evict
+
+    def refusing(self, candidate, *args, **given):
+        named = candidate.media_item_id == refused
+        return None if named else evict(self, candidate, *args, **given)
+
+    world.monkeypatch.setattr(eviction._Pass, "evict", refusing)
+
+    world.ask_for_film("Night Ferry")
+    world.run(3)
+
+    assert world.files("Glass Hill") == [] and world.headed_for() == [second]
+    assert world.conn.execute("SELECT * FROM eviction_notices").fetchall() == []
+    world.arrive()
+    world.run(15)
+
+    assert world.plays("Night Ferry") and world.disks_with("Night Ferry") == [second]
+    assert all(world.files(name) for name in ("Orbit Nine", "Long Winter", "Long Road"))
+    world.assert_settled()
+
+
 def test_where_only_what_mediaman_may_not_delete_is_left_its_folder_is_named(world, unlocked):
     held_off(world)
     two_shared(world)

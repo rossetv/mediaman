@@ -576,6 +576,8 @@ class _Pass:
     own: set[str] = field(default_factory=set)
     #: The downloads and releases it could make no room for.
     left_waiting: list[Landing] = field(default_factory=list)
+    #: Whether a title that was counted on turned out to stay.
+    stayed: bool = False
     #: Why each file a download replaces is not counted on to go, by its path.
     uncounted: dict[str, str] = field(default_factory=dict)
     #: The disks a removal of its own hung on, left alone until the next pass though they answer.
@@ -1097,6 +1099,8 @@ class _Room:
         self.done.add(candidate.media_item_id)
         if candidate.show_rating_key is not None:
             self.done.add(f"show:{candidate.show_rating_key}")
+        self.run.lines.stays(self.disk.disk_key, candidate)
+        self.run.stayed = True
 
     def _comes_back(self, candidate: Candidate) -> bool:
         """Whether a copy of *candidate* could be found, asked afresh, once a pass, as a stored
@@ -1752,16 +1756,22 @@ def _one_pass(
 
     _note_cannot_tell(conn, report.cannot_tell)
     missed = set()
-    for disk in disks:
-        if disk.trusted:
-            told = _untrusted_keys(conn, disk)
-            if _make_room(run, disk, _unanswered):
+    again = True
+    while again:
+        run.stayed, run.left_waiting = False, []
+        for disk in disks:
+            if disk.trusted:
+                told = _untrusted_keys(conn, disk)
+                if _make_room(run, disk, _unanswered):
+                    missed.add(disk.disk_key)
+                else:
+                    for each in told:
+                        _go_on(conn, each, "untrusted", "trusted")
+            elif disk.reason != _BUSY and _hold(conn, disk, _unanswered):
                 missed.add(disk.disk_key)
-            else:
-                for each in told:
-                    _go_on(conn, each, "untrusted", "trusted")
-        elif disk.reason != _BUSY and _hold(conn, disk, _unanswered):
-            missed.add(disk.disk_key)
+        # Without what stayed, another disk may be the one to make room for what is not fetched yet.
+        waits = any(landing.wish for landing in run.left_waiting)
+        again = run.stayed and waits and len(disks) > 1
     _unanswered.clear()
     _unanswered.update(missed)
     keys = [CANNOT_TELL_KEY, *(d.disk_key for d in disks)]
