@@ -219,6 +219,11 @@ def _engine_rows(
         )  # fmt: skip
         for n in s.seasons:
             key = states.season_key(j, n)
+            # As a scan writes it: a season has its show's ids.
+            conn.execute(
+                "UPDATE media_items SET tmdb_id = ? WHERE id = ?",
+                (states.show_tmdb(7000 + j), key),
+            )
             set_path(key, f"{folder}/{s.title}/Season {n:02d}")
             store.add_season(conn, series, n)
             count = s.episodes_here(n)
@@ -321,9 +326,7 @@ def _last_evicted(conn: sqlite3.Connection, world: World, folder: str) -> None:
     from tests.e2e.watch import states
 
     states_household._clear_history(conn)
-    gone = replace(
-        lib.EVICTIONS[0], at=states_admin._utc(1, "03:10"), detail=f"keep_free:{folder}"
-    )
+    gone = replace(lib.EVICTIONS[0], at=states_admin._utc(1, "03:10"), detail=f"keep_free:{folder}")
     states._evict(conn, world, gone, states.evicted_key(0))
 
 
@@ -493,16 +496,14 @@ def _empty(conn: sqlite3.Connection, world: World) -> None:
 
 
 def _full(conn: sqlite3.Connection, world: World) -> None:
-    _disks(
-        conn,
-        world,
-        (
-            MEDIA,
-            Spec("Archive", 8192, 160, 7360, 240),
-            Spec("Passport", 3072, 300, 2400, 150),
-            Spec("Flash", 1536, 150, 1050),
-        ),
+    """Media holds more than the others have room for, and little of it must stay."""
+    disks = (
+        Spec("Media", 12288, 2571, 9429, 20),
+        Spec("Archive", 8192, 1600, 5120, 240),
+        Spec("Passport", 3072, 900, 1650, 150),
+        Spec("Flash", 1536, 450, 750),
     )
+    _disks(conn, world, disks)
 
 
 def _errors(conn: sqlite3.Connection, world: World) -> None:
@@ -515,6 +516,19 @@ def _title_away(conn: sqlite3.Connection, world: World) -> None:
     _clock(world, states_admin._utc(0, "21:52"))
     ids = _four(conn, world)
     _away(conn, world, ids["Passport"], since=states_admin._utc(0, "21:40"), seconds=720)
+    _let_engine_ask(world)
+
+
+def _let_engine_ask(world: World) -> None:
+    """The stand-in engine keeps its own word of what it holds, which a press that lets go of a
+    file does not reach: without this it answers that the title is there already."""
+    from tests.e2e.watch import states
+
+    world.engine.forget_files(states._engine_key(AWAY_FILM)[0])
+    show = states._engine_key(f"{AWAY_SHOW} · Season 1")[0]
+    world.engine.forget_files(show)
+    # Its episodes are asked for one by one, which the engine refuses of an evicted season.
+    world.engine.set_wanted(show, True, search=False)
 
 
 def _add(*, leave: bool = True, plex: str = "") -> Callable[[sqlite3.Connection, World], None]:
