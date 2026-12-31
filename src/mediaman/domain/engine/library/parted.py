@@ -51,9 +51,7 @@ _SLOTS = {
         "engine_episode_files",
     ),
 }
-# The ``engine_meta`` key, before the table and this of a row in it, of whether it was wanted when
-# its disk began to count as gone.
-_WANTED = "parted:wanted:"
+# What names a row of each table after ``store.WAS_WANTED``.
 _WANTED_BY = {
     "engine_movies": "id",
     "engine_episodes": "id",
@@ -114,7 +112,7 @@ def _note_wanted(
     """Note whether each was wanted; where that is *known* already, only of those not noted."""
     conn.execute(
         f"INSERT OR {'IGNORE' if known else 'REPLACE'} INTO engine_meta (key, value)"  # nosec B608
-        f" SELECT '{_WANTED}{table}:' || {_WANTED_BY[table]}, monitored FROM {table} WHERE {where}",
+        f" SELECT '{store.WAS_WANTED}{table}:' || {_WANTED_BY[table]}, monitored FROM {table} WHERE {where}",
         params,
     )
 
@@ -122,7 +120,7 @@ def _note_wanted(
 def _as_it_left(conn: sqlite3.Connection, table: str, where: str, params: tuple[int, ...]) -> None:
     """Have what came back be wanted as it was when it left, once; as it is where that is not
     known."""
-    key = f"'{_WANTED}{table}:' || {_WANTED_BY[table]}"
+    key = f"'{store.WAS_WANTED}{table}:' || {_WANTED_BY[table]}"
     conn.execute(
         f"UPDATE {table} SET monitored = CAST(COALESCE("  # nosec B608
         f"(SELECT value FROM engine_meta WHERE key = {key}), monitored) AS INTEGER) WHERE {where}",

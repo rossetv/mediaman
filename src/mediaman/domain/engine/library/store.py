@@ -420,6 +420,9 @@ def show_evicted(conn: sqlite3.Connection, series_id: int) -> bool:
 #: In engine_meta, each season of which some episodes alone were wanted while it was off: the
 #: prefix, the series' id and the season's number. None listed later is wanted for that.
 ALONE = "episodes_alone:"
+#: In ``engine_meta``, before the table and this of a row in it: whether it was wanted when it let
+#: go of its file, as it is again once that is back.
+WAS_WANTED = "parted:wanted:"
 # In engine_meta, each episode no longer wanted only because somebody deleted its file from the
 # disk: the prefix and the episode's id. It says nothing of the rest of its season.
 _DELETED = "episode_file_deleted:"
