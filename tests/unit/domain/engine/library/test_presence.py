@@ -571,3 +571,70 @@ def test_choosing_a_mended_folder_again_once_is_enough(conn, library):
     presence.choose(conn, mark_root, [str(library)], [str(library)])
 
     assert presence.away(conn) == presence.unwritable(conn) == []
+
+
+@pytest.fixture
+def disk(conn, tmp_path):
+    """A shared disk with a folder for films and one for shows, a file recorded in each."""
+    at = tmp_path / "disks" / "Archive"
+    for name, kind in (("films", "movie"), ("shows", "tv")):
+        (at / name).mkdir(parents=True)
+        store.add_root_folder(conn, kind, str(at / name), ISO)
+    conn.execute(
+        "INSERT INTO engine_disks (name, path, shared, added_at) VALUES ('Archive', ?, 1, ?)",
+        (str(at), ISO),
+    )
+    conn.execute("UPDATE engine_root_folders SET disk_id = (SELECT id FROM engine_disks)")
+    roots = {r["path"]: r["id"] for r in store.list_root_folders(conn)}
+    film = store.add_movie(
+        conn, tmdb_id=2, title="Film", now=ISO, root_folder_id=roots[str(at / "films")]
+    )
+    store.add_movie_file(conn, film, "f.mkv", ISO)
+    series = store.add_series(
+        conn, tmdb_id=1, title="Show", now=ISO, root_folder_id=roots[str(at / "shows")]
+    )
+    episode = store.add_episode(conn, series, 1, 1)
+    store.add_episode_file(conn, episode, "e.mkv", ISO)
+    for name in ("films", "shows"):
+        (at / name / "Title").mkdir()
+    presence.note_seen(conn, mark_root)
+    return at
+
+
+@pytest.mark.parametrize("marker", ["kept", "deleted"])
+def test_a_folder_emptied_on_a_shared_disk_is_used_as_it_is(conn, disk, marker):
+    (disk / "films" / "Title").rmdir()
+    if marker == "deleted":
+        (disk / "films" / presence.MARKER).unlink()
+    assert presence.away(conn) == [str(disk / "films")]
+
+    presence.note_seen(conn, mark_root)
+
+    assert presence.away(conn) == []
+    assert (disk / "films" / presence.MARKER).is_file()
+
+
+def test_a_shared_disk_that_is_pulled_is_away_with_every_folder(conn, disk):
+    disk.rename(disk.with_name("unplugged"))
+    for name in ("films", "shows"):
+        (disk / name / ".mediaman-incoming").mkdir(parents=True)
+
+    presence.note_seen(conn, mark_root)
+
+    assert presence.away(conn) == [str(disk / "films"), str(disk / "shows")]
+    assert not (disk / "films" / presence.MARKER).exists()
+
+
+def test_an_emptied_folder_of_a_disk_that_is_not_shared_waits_for_a_person(conn, disk):
+    conn.execute("UPDATE engine_disks SET shared = 0")
+    (disk / "films" / "Title").rmdir()
+
+    presence.note_seen(conn, mark_root)
+
+    assert presence.away(conn) == [str(disk / "films")]
+
+
+def test_a_person_is_not_sent_to_say_so_about_a_folder_of_a_shared_disk(conn, disk):
+    said = presence.why_away(conn, str(disk / "films"))
+
+    assert "disk is back" in said and "Settings" not in said

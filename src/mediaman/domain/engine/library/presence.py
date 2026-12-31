@@ -12,6 +12,9 @@ leaves that marker behind when it goes again. Each marker written has a word of 
 once a folder was seen holding something, or was chosen again, another marker than the one it had
 then counts for nothing. One a person really emptied is there once they choose it again, until it
 next holds something.
+
+On a shared disk, a folder for each library, the disk tells by itself: where another of its folders
+is there with its marker, an empty one was emptied, and is marked and used as it is.
 """
 
 from __future__ import annotations
@@ -33,11 +36,15 @@ if TYPE_CHECKING:
 
 #: The file importing.run's ``mark_root`` leaves in a library folder.
 MARKER = ".mediaman-root"
-#: What a person is told of one, of ``{folder}``.
-AWAY = (
+#: What a person is told of one on a shared disk, of ``{folder}``.
+AWAY_SHARED = (
     "The library folder {folder} isn’t connected, so nothing is downloaded for it. Check its"
-    " disk. It goes on by itself once the disk is back; if you emptied the folder yourself, or"
-    " put an empty disk in its place, say so in Settings, Libraries."
+    " disk. It goes on by itself once the disk is back."
+)
+#: What a person is told of any other, which only they can say was emptied.
+AWAY = (
+    AWAY_SHARED.removesuffix(".") + "; if you emptied the folder yourself, or put an empty disk in"
+    " its place, say so in Settings, Libraries."
 )
 #: What a person is told of one whose disk has not answered yet.
 WAKING = (
@@ -52,8 +59,7 @@ UNMARKED = (
 #: What a person is told of one mediaman may not look into.
 CLOSED = (
     "mediaman may not open the library folder {folder}, so nothing is downloaded for it. Check the"
-    " folder’s permissions. It goes on by itself after that; for an empty folder, say in Settings,"
-    " Libraries to use it as it is."
+    " folder’s permissions. It goes on by itself after that."
 )
 #: What a person is told of one that holds something and takes no writing.
 READ_ONLY = (
@@ -295,8 +301,10 @@ def why_away(conn: sqlite3.Connection, folder: str) -> str:
     found = _looks.read(folder, _look)
     if found and found.closed:
         words = CLOSED
+    elif _still_unmarked(conn, folder, found):
+        words = UNMARKED
     else:
-        words = UNMARKED if _still_unmarked(conn, folder, found) else AWAY
+        words = AWAY_SHARED if folder in _shared_folders(conn) else AWAY
     return words.format(folder=folder)
 
 
@@ -403,10 +411,43 @@ def fill_marks(conn: sqlite3.Connection, looks: Mapping[str, Look]) -> None:
                 _note(conn, folder, f"{_WAS_SEEN}:{done[1]}")
 
 
+def _shared_folders(conn: sqlite3.Connection) -> dict[str, int]:
+    """The library folders on shared disks, each with its disk."""
+    rows = conn.execute(
+        "SELECT r.path, r.disk_id FROM engine_root_folders r"
+        " JOIN engine_disks d ON d.id = r.disk_id WHERE d.shared = 1"
+    )
+    return {row["path"]: row["disk_id"] for row in rows}
+
+
+def _has_its_marker(conn: sqlite3.Connection, folder: str, seen: Look | None) -> bool:
+    """Whether *folder* holds the marker it was last seen with, not one a mount point kept."""
+    if seen is None or not seen.marked:
+        return False
+    return seen.mark in ("", _noted(conn, folder)[1] or seen.mark)
+
+
+def _emptied(conn: sqlite3.Connection, looks: Mapping[str, Look | None]) -> list[str]:
+    """The empty folders of *looks* taken for away although their disk is plugged in: a shared
+    one with another folder there."""
+    shared = _shared_folders(conn)
+    # Each look read the marker past the page cache, so a pulled disk does not answer from it.
+    plugged = [f for f in shared if _has_its_marker(conn, f, looks.get(f))]
+    return [
+        folder
+        for folder, found in looks.items()
+        if found is not None
+        and _is_empty(found)
+        and any(other != folder and shared[other] == shared.get(folder) for other in plugged)
+        and is_away(conn, folder, found)
+    ]
+
+
 def note_seen(conn: sqlite3.Connection, mark: Callable[[str], bool]) -> None:
     """Have *mark* leave the marker in each library folder that holds something, and note it as
-    seen. An empty one is noted and never marked here: it may be what a disk left behind, see
-    ``choose``. A folder no longer a library is forgotten."""
+    seen. An empty one is noted and not marked here: it may be what a disk left behind, see
+    ``choose``. One emptied on a shared disk that is plugged in is marked and taken as it is. A
+    folder no longer a library is forgotten."""
     folders = _folders(conn)
     looks = _looks.read_all(folders, _look)
     for folder, found in looks.items():
@@ -414,14 +455,21 @@ def note_seen(conn: sqlite3.Connection, mark: Callable[[str], bool]) -> None:
             _silent.pop(folder, None)
     there = [f for f, found in looks.items() if found and found.holds]
     empty = [f for f, found in looks.items() if _is_empty(found)]
-    new = [f for f in there if (found := looks[f]) and found.writable and not found.marked]
+    emptied = _emptied(conn, looks)
+    taken = [*there, *emptied]
+    new = [f for f in taken if (found := looks[f]) and found.writable and not found.marked]
     written = _written.read_all(new, _writes(mark))
     with conn:
-        for folder in there:
+        for folder in taken:
             found, (done, says) = looks[folder], written.get(folder) or (False, "")
+            if folder in written:
+                _looks.forget(folder)
             if found and found.marked:
                 done, says = True, found.mark
-            _note(conn, folder, f"{_WAS_SEEN}:{says}" if done else _WAS_SEEN)
+            if folder in there:
+                _note(conn, folder, f"{_WAS_SEEN}:{says}" if done else _WAS_SEEN)
+            elif done:
+                _note(conn, folder, f"{_CHOSEN_AGAIN}:{says}")
         # What is noted already stands: what was seen is not forgotten while its disk is away.
         conn.executemany(
             "INSERT INTO engine_meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING",
