@@ -102,7 +102,7 @@ class FakePlex:
 
 
 _VIDEO_SUFFIXES = (".mkv", ".mp4", ".avi", ".m4v")
-_EPISODE_RE = re.compile(r"[Ss](\d+)[Ee](\d+)")
+_EPISODE_RE = re.compile(r"[Ss](\d+)((?:-?[Ee]\d+)+)")
 _TYPES = {"1": "movie", "2": "show", "3": "season", "4": "episode"}
 
 
@@ -163,7 +163,7 @@ class FakeMediaPlex(FakePlex):
     """Plex with libraries over folders of this machine, which it reads when asked to scan.
 
     A film is told by the folder it is in, or its file's name; an episode by its show's folder and
-    ``S01E02`` in the name. Automatic emptying is on, as Plex has it, until a test or a client
+    ``S01E02`` in the name, of which ``S01E01-E02`` is two that share the file. Automatic emptying is on, as Plex has it, until a test or a client
     turns it off.
     """
 
@@ -260,7 +260,8 @@ class FakeMediaPlex(FakePlex):
                         media.deleted = True
 
     def join(self, original: str, new: str) -> None:
-        self.items[original].media += self.items.pop(new).media
+        kept = self.items[original]
+        kept.media = self.items.pop(new).media + kept.media
 
     def _videos(self, folder: str) -> list[str]:
         found = []
@@ -274,28 +275,39 @@ class FakeMediaPlex(FakePlex):
         return sorted(found)
 
     def _found(self, section: Section, folder: str, file: str) -> None:
-        if any(
-            i.section == section.key and any(m.file == file for m in i.media)
+        have = [
+            i
             for i in self.items.values()
-        ):
-            return
+            if i.section == section.key and any(m.file == file for m in i.media)
+        ]
         parts = os.path.relpath(file, folder).split(os.sep)
         stem = os.path.splitext(parts[-1])[0]
         name = parts[0] if len(parts) > 1 else stem
         dated = re.fullmatch(r"(.*) \((\d{4})\)", name)
         title, year = (dated[1], int(dated[2])) if dated else (name, None)
-        identity: tuple = (name,)
+        found: list[tuple[tuple, str, int | None]] = [((name,), title, year)]
         if section.type == "show":
             numbered = _EPISODE_RE.search(stem)
             if numbered is None:
                 return
-            identity = (name, int(numbered[1]), int(numbered[2]))
-            title, year = f"Episode {identity[2]}", None
-            for group in (identity[:1], identity[:2]):
+            season = int(numbered[1])
+            numbers = [int(n) for n in re.findall(r"\d+", numbered[2])]
+            found = [((name, season, n), f"Episode {n}", None) for n in numbers]
+        if len(have) >= len(found):
+            return
+        if section.type == "show":
+            for group in ((name,), (name, season)):
                 self.groups.setdefault(
                     (section.key, group),
                     Group(str(next(self._keys)), section.key, group, next(self._clock)),
                 )
+        for identity, title, year in found:
+            if not any(i.identity == identity for i in have):
+                self._add(section, identity, title, year, file)
+
+    def _add(
+        self, section: Section, identity: tuple, title: str, year: int | None, file: str
+    ) -> None:
         item = next(
             (
                 i
