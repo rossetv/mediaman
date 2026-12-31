@@ -572,9 +572,29 @@ def _full(conn: sqlite3.Connection, world: World) -> None:
 
 
 def _errors(conn: sqlite3.Connection, world: World) -> None:
-    ids = _four(conn, world)
+    _four(conn, world)
+    _fail(conn, world, "Archive")
+
+
+def _fail(conn: sqlite3.Connection, world: World, disk: str) -> None:
     now = world.now().isoformat()
-    _set(conn, ids["Archive"], bad_since=now, errors=json.dumps([{"at": now, "code": "EIO"}] * 2))
+    conn.execute(
+        "UPDATE engine_disks SET bad_since = ?, errors = ? WHERE name = ?",
+        (now, json.dumps([{"at": now, "code": "EIO"}] * 2), disk),
+    )
+    conn.commit()
+
+
+def _failing(
+    state: Callable[[sqlite3.Connection, World], None],
+) -> Callable[[sqlite3.Connection, World], None]:
+    """*state*, with Passport giving errors as well."""
+
+    def failing(conn: sqlite3.Connection, world: World) -> None:
+        state(conn, world)
+        _fail(conn, world, "Passport")
+
+    return failing
 
 
 def _title_away(conn: sqlite3.Connection, world: World) -> None:
@@ -703,6 +723,8 @@ STATES: dict[str, Callable[[sqlite3.Connection, World], object]] = {
     "disks_left": _left,
     "disks_full": _full,
     "disks_errors": _errors,
+    "disks_errors_emptying": _failing(_emptying),
+    "disks_errors_empty": _failing(_empty),
     "disks_add": _add(),
     "disks_add_working": _add(plex="waits"),
     "disks_add_nzbget": _add(busy=True),  # added, and waiting for NZBGet to be idle

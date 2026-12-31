@@ -90,6 +90,7 @@ It is always Saturday 12 December 2026.
 | `disks_emptying`, `disks_empty`, `disks_left` | Passport being emptied; empty; all moved but what cannot be |
 | `disks_full` | Stopping Media would evict |
 | `disks_errors` | Archive is giving errors |
+| `disks_errors_emptying`, `disks_errors_empty` | Passport giving errors while it is being emptied; once it is empty |
 | `disks_add` | Garage and Shoebox to add, and a disk that cannot be written to |
 | `disks_add_working`, `disks_add_nzbget` | Adding Garage waits for Plex; for NZBGet |
 | `disks_add_plex_fails` | Plex has Garage under `/mnt/Garage` |

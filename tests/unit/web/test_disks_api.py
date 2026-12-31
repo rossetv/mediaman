@@ -126,6 +126,9 @@ def test_a_change_sent_from_another_site_is_refused(
 def test_each_disk_says_the_weightiest_thing_that_holds(client, conn, tmp_path) -> None:
     media = _disk(conn, tmp_path, "Media")
     _disk(conn, tmp_path, "Garage", bad_since="x")
+    _disk(conn, tmp_path, "Satchel", state="empty", away_since=_ago(minutes=2))
+    _disk(conn, tmp_path, "Crate", state="empty", bad_since="x")
+    _disk(conn, tmp_path, "Trunk", state="emptying", emptying_at="2026-01-01", bad_since="x")
     _disk(conn, tmp_path, "Flash", state="empty")
     _disk(
         conn,
@@ -158,11 +161,16 @@ def test_each_disk_says_the_weightiest_thing_that_holds(client, conn, tmp_path) 
     assert {name: d["state"] for name, d in found.items()} == {
         "Media": "moving",
         "Archive": "ok",
-        "Garage": "errors",
+        "Garage": "ok",
+        "Satchel": "away",
+        "Crate": "empty",
+        "Trunk": "emptying",
         "Flash": "empty",
         "Passport": "away",
         "Shoebox": "gone",
     }
+    # Errors never stand in for the state, nor the state for the errors.
+    assert {name for name, d in found.items() if d["errors"]} == {"Garage", "Crate", "Trunk"}
     assert found["Media"]["moving"] == {"title": "Night Ferry", "season": None, "to": "Archive"}
     assert found["Shoebox"]["gone"] == {
         "at": "2026-12-01T10:00:00+00:00",
@@ -172,6 +180,7 @@ def test_each_disk_says_the_weightiest_thing_that_holds(client, conn, tmp_path) 
         "others": 7,
         "restart": False,
     }
+    assert found["Satchel"]["away"]["was"] == "empty"
     away = found["Passport"]["away"]
     assert (away["asked"], away["can_go"], away["restart"]) == (True, True, False)
     counts_on = datetime.fromisoformat(away["counts_on"])

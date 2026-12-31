@@ -697,6 +697,7 @@ def _listed(number: int, name: str, total: int = 4000, state: str = "ok", **over
         "shared": True,
         "can_stop": True,
         "state": state,
+        "errors": False,
         "moving": None,
         "emptying": None,
         "away": None,
@@ -720,6 +721,7 @@ def _away(number: int = 2, name: str = "Passport", **over: Any) -> dict[str, Any
         "counts_on": "2020-12-19T20:46:00",
         "can_go": True,
         "restart": False,
+        "was": "in_use",
         **over,
     }
     return _listed(number, name, 3000, "away", away=away)
@@ -781,10 +783,28 @@ def test_with_one_disk_every_sentence_and_the_card_stay_and_a_disk_can_be_added(
             {"state": "empty"}, "available of", "Empty. You can unplug it now.", id="empty"
         ),
         pytest.param(
-            {"state": "errors"},
+            {"errors": True},
             "available of",
             "Giving errors, so no new titles go there",
             id="errors",
+        ),
+        pytest.param(
+            {"errors": True, "state": "moving", "moving": {"title": "Dockside", "to": "Media"}},
+            "available of",
+            "Giving errors, so no new titles go there",
+            id="errors while a title moves",
+        ),
+        pytest.param(
+            {"errors": True, "state": "empty"},
+            "available of",
+            "Empty. You can unplug it now.",
+            id="errors and empty",
+        ),
+        pytest.param(
+            {"errors": True, "state": "emptying", "emptying": {"percent": 34}},
+            "available of",
+            "Moving its titles to the other disks, 34%",
+            id="errors and emptying",
         ),
         pytest.param(
             {
@@ -812,6 +832,7 @@ def test_a_card_says_the_one_thing_that_holds_of_its_disk(over, av, line) -> Non
         ({}, "Its titles are back once it is. Nothing is deleted.", True),
         ({"asked": False}, "Its titles are back once it is. Nothing is deleted.", False),
         ({"answer": "coming"}, "You said it is coming back, so mediaman waits.", False),
+        ({"was": "empty", "asked": False}, "Empty. It leaves the list by itself.", False),
         (
             {"restart": True},
             "Passport is back, but mediaman can’t see it yetRestart mediaman and it is there again.",
@@ -893,22 +914,37 @@ def test_stopping_a_disk_with_errors_evicts_only_once_said_yes(would, title, pos
         press="Stop using this disk",
         yes=title is not None and bool(posts),
         routes={"GET /api/disks/2/stop": {**would, "seen": "s1"}},
-        **_on_disks(_listed(1, "Media", 12000), _listed(2, "Archive", state="errors")),
+        **_on_disks(_listed(1, "Media", 12000), _listed(2, "Archive", errors=True)),
     )
 
     assert (got["sheet"] or {}).get("title") == title
     assert got["posts"] == posts
 
 
-def test_a_disk_being_emptied_or_the_only_one_that_can_serve_has_no_stop_button() -> None:
-    emptying = _listed(2, "Archive", state="errors", emptying={"percent": 3})
-    only = _listed(2, "Archive", state="errors", can_stop=False)
+@pytest.mark.parametrize(
+    ("over", "said"),
+    [
+        ({}, "It may be failing."),
+        (
+            {"state": "emptying", "emptying": {"percent": 3}},
+            "It may be failing. mediaman is moving what it can still read to the other disks.",
+        ),
+        (
+            {"state": "emptying", "emptying": {"percent": 99, "rest_moved": True}},
+            "It may be failing. You can unplug it now.",
+        ),
+        ({"state": "empty"}, "It may be failing. You can unplug it now."),
+    ],
+    ids=["the only one that can serve", "emptying", "the rest has moved", "empty"],
+)
+def test_a_disk_with_errors_that_cannot_be_stopped_says_how_it_stands(over, said) -> None:
+    disk = _listed(2, "Archive", errors=True, can_stop=False, **over)
 
-    for disk in (emptying, only):
-        got = _run("pooled", **_on_disks(_listed(1, "Media", 12000), disk))
+    got = _run("pooled", **_on_disks(_listed(1, "Media", 12000), disk))
 
-        assert "Archive is giving errors" in got["note"]
-        assert got["buttons"] == []
+    assert "Archive is giving errors" in got["note"] and said in got["note"]
+    assert "Stop using it" not in got["note"]
+    assert got["buttons"] == []
 
 
 @pytest.mark.parametrize(

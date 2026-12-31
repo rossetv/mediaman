@@ -181,9 +181,11 @@
     return found.total_bytes ? MM.panel.disks.bar(found) : null;
   }
 
-  function head(d, found) {
-    var top = figuresLead(d, found);
-    if (d.state === 'errors') top.appendChild(el('p', 'gl-amber', 'Giving errors, so no new titles go there'));
+  function head(d, found) { return withErrors(d, figuresLead(d, found)); }
+
+  // Whatever else holds of the disk, its page says that it gives errors.
+  function withErrors(d, top) {
+    if (d.errors) top.appendChild(el('p', 'gl-amber', 'Giving errors, so no new titles go there'));
     return top;
   }
 
@@ -218,7 +220,7 @@
       if (NO_TITLES.indexOf(why.code) === -1) titles += why.names.length;
     });
     return [
-      lead('You can unplug ' + d.name + ' now', 'The rest has moved to your other disks. What is named below stays on it.'),
+      withErrors(d, lead('You can unplug ' + d.name + ' now', 'The rest has moved to your other disks. What is named below stays on it.')),
     ].concat(leftLines(d), titles && el('p', 'gl-note',
       'Once it is unplugged, mediaman asks whether it is coming back. “Gone for good” then lets people get ' +
       (titles === 1 ? 'that title' : 'those titles') + ' again.'), refusedLine(), el('div', 'ad-foot', [keepUsing(), done()]));
@@ -240,7 +242,7 @@
 
   function empty(d) {
     return [
-      lead('You can unplug ' + d.name + ' now', 'It is empty, and leaves the list once it is unplugged.'),
+      withErrors(d, lead('You can unplug ' + d.name + ' now', 'It is empty, and leaves the list once it is unplugged.')),
       refusedLine(),
       el('div', 'ad-foot', [press('Use it again', 'use', function (b) { act('/use', 'use a disk again', b, 'Saving…'); }), done()]),
     ];
@@ -252,9 +254,11 @@
 
   function away(d) {
     if (d.away.restart) return [restartLead(d), lostBar('Away')];
+    var was = { emptying: 'mediaman goes on emptying it once it is back.', empty: 'It is empty, and leaves the list by itself.' }[d.away.was];
     return [
       lead(d.name, 'Away since ' + since(d.away.since), true),
       lostBar('Away'),
+      was && el('p', 'gl-note', was),
       d.away.can_go && group([row('This disk is gone for good', 'If it broke or will never be plugged in again.',
         press('Gone for good', 'gone', function (b) { MM.panel.diskActions.gone(d, b); }))]),
       refusedLine(),

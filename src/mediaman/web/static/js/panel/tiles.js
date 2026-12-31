@@ -134,16 +134,16 @@
     mark('disk', diskSays(s));
   }
 
-  /* The weightiest: a question, then errors, then a disk that can be unplugged. */
+  /* The weightiest: a question, then errors, then a disk that can be unplugged, its errors or not. */
   function diskSays(s) {
     var disks = MM.panel.disks;
     var pool = disks.pool();
     var of = function (test) { return ((pool && pool.disks) || []).filter(test)[0]; };
     var asked = of(disks.asked);
     if (asked) return 'Is ' + asked.name + ' coming back?';
-    var bad = of(function (d) { return d.state === 'errors'; });
+    var bad = of(function (d) { return d.errors && !disks.unpluggable(d); });
     if (bad) return bad.name + ' is giving errors';
-    var empty = of(function (d) { return d.state === 'empty' || !!d.emptying && d.emptying.rest_moved; });
+    var empty = of(disks.unpluggable);
     if (empty) return 'You can unplug ' + empty.name;
     var trouble = disks.troubles().filter(function (t) {
       if (t.case !== 'unread') return false;

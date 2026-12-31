@@ -26,6 +26,7 @@ def _disk(**over: Any) -> dict[str, Any]:
         "can_share": False,
         "can_stop": True,
         "state": "ok",
+        "errors": False,
         "emptying": None,
         "away": None,
         "gone": None,
@@ -34,7 +35,7 @@ def _disk(**over: Any) -> dict[str, Any]:
 
 
 def _away(**over: Any) -> dict[str, Any]:
-    away = {"since": "2026-12-29T20:46:00+00:00", "can_go": True, "restart": False}
+    away = {"since": "2026-12-29T20:46:00+00:00", "can_go": True, "restart": False, "was": "in_use"}
     return _disk(state="away", away={**away, **over})
 
 
@@ -140,9 +141,44 @@ def test_a_disk_with_no_total_known_gets_no_made_up_figure(
     assert ("Can’t be read right now" in out["text"]) is failed
 
 
-def test_a_disk_giving_errors_says_so_on_its_page() -> None:
-    out = _run("look", _disk(state="errors"))
+_MOVED = {"moved": G, "of": 2 * G, "percent": 50, "left": [], "rest_moved": True}
+
+
+@pytest.mark.parametrize(
+    ("over", "title", "offered"),
+    [
+        ({}, "Passport", ["Stop using it"]),
+        (
+            {"state": "emptying", "emptying": {**_MOVED, "rest_moved": False}},
+            "Moving its titles to the other disks",
+            ["Keep using it"],
+        ),
+        (
+            {"state": "emptying", "emptying": _MOVED},
+            "You can unplug Passport now",
+            ["Keep using it", "Done"],
+        ),
+        ({"state": "empty"}, "You can unplug Passport now", ["Use it again", "Done"]),
+    ],
+    ids=["in use", "emptying", "the rest has moved", "empty"],
+)
+def test_a_disk_giving_errors_says_so_and_offers_what_its_state_does(over, title, offered) -> None:
+    out = _run("look", _disk(errors=True, **over))
     assert "Giving errors, so no new titles go there" in out["text"]
+    assert title in out["text"] and out["buttons"] == offered
+
+
+@pytest.mark.parametrize(
+    ("state", "emptying", "said"),
+    [
+        ("emptying", _MOVED, "mediaman goes on emptying it once it is back."),
+        ("empty", None, "It is empty, and leaves the list by itself."),
+    ],
+    ids=["being emptied", "empty"],
+)
+def test_a_disk_that_is_away_still_says_that_it_was_being_emptied(state, emptying, said) -> None:
+    out = _run("look", {**_away(can_go=False, was=state), "emptying": emptying})
+    assert "Away since" in out["text"] and said in out["text"]
 
 
 def test_a_name_that_differs_only_by_spaces_is_not_left_to_be_saved() -> None:

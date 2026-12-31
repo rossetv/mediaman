@@ -264,6 +264,7 @@ def _away(conn: sqlite3.Connection, disk: places.Disk, row: sqlite3.Row) -> dict
         "counts_on": counts_on,
         "can_go": can_go,
         "restart": restart,
+        "was": disk.state,
     }
 
 
@@ -307,8 +308,6 @@ def _disk(
         state = "gone"
     elif is_away:
         state = "away"
-    elif disk.bad:
-        state = "errors"
     elif disk.state in ("empty", "emptying"):
         state = disk.state
     else:
@@ -329,6 +328,8 @@ def _disk(
         ),
         "can_stop": in_use and any(d.state == "in_use" and d.id != disk.id for d in listed),
         "state": state,
+        # Beside the state, which it changes nothing of; of a disk that is out it says nothing.
+        "errors": disk.bad and not is_away and disk.state != "gone",
         "moving": moving,
         "emptying": emptying,
         "away": _away(conn, disk, row) if is_away and disk.state != "gone" else None,

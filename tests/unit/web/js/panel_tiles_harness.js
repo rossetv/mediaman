@@ -215,8 +215,11 @@ async function pooled() {
     },
   };
   const states = {
-    asked: [away(), listed(3, 'Archive', 'errors')],
-    errors: [listed(3, 'Archive', 'errors'), listed(2, 'Passport', 'empty')],
+    asked: [away(), listed(3, 'Archive', 'ok', { errors: true })],
+    errors: [listed(3, 'Archive', 'ok', { errors: true }), listed(2, 'Passport', 'empty')],
+    failing_empty: [listed(2, 'Passport', 'empty', { errors: true })],
+    failing_moved: [listed(2, 'Passport', 'emptying', { errors: true, emptying: { rest_moved: true } })],
+    failing_moving: [listed(2, 'Passport', 'emptying', { errors: true, emptying: { rest_moved: false } })],
     empty: [listed(2, 'Passport', 'empty')],
     quiet: [away({ answer: 'coming' })],
     moved: [listed(2, 'Passport', 'emptying', { emptying: { rest_moved: true } })],

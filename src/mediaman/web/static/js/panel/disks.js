@@ -19,6 +19,7 @@
    pool()      the last answer of /api/disks, or null; read along with the stats
    many()      two or more disks are listed there
    listed(id)  the one with that id, or undefined
+   unpluggable(d) whether all that can move off that one has
    asked(d)    whether an admin is asked about that one, which is away
    without()   the names of the disks left out of the total where several are listed
 
@@ -258,6 +259,8 @@
 
   function listed(id) { return pooled && pooled.disks.filter(function (d) { return d.id === id; })[0]; }
 
+  function unpluggable(d) { return d.state === 'empty' || (d.state === 'emptying' && !!d.emptying.rest_moved); }
+
   function askedOf(d) {
     var away = d.state === 'away' && d.away;
     return !!away && away.asked && away.answer !== 'coming' && !away.restart;
@@ -378,6 +381,7 @@
     pool: function () { return pooled; },
     many: many,
     listed: listed,
+    unpluggable: unpluggable,
     asked: askedOf,
     without: without,
   };

@@ -389,6 +389,7 @@
     }
     if (d.state === 'gone') return [goneWords(d.gone)];
     if (d.state === 'away') {
+      if (d.away.was === 'empty') return ['Empty. It leaves the list by itself.'];
       return [d.away.answer === 'coming' ? 'You said it is coming back, so mediaman waits.'
         : 'Its titles are back once it is. Nothing is deleted.'];
     }
@@ -397,7 +398,7 @@
       return d.emptying.rest_moved ? ['The rest has moved. You can unplug it now.']
         : spin('Moving its titles to the other disks, ' + d.emptying.percent + '%');
     }
-    if (d.state === 'errors') return ['Giving errors, so no new titles go there'];
+    if (d.errors) return ['Giving errors, so no new titles go there'];
     var m = d.moving;
     if (m) {
       var season = m.season === null || m.season === undefined ? '' : m.season ? ', Season ' + m.season : ', Specials';
@@ -421,7 +422,7 @@
     var bar = away || unreadable ? el('span', 'dk-bar is-lost', null,
       { role: 'img', 'aria-label': d.state === 'gone' ? 'Counted as gone' : away ? 'Away' : 'Can’t be read' })
       : figures.total_bytes ? MM.panel.disks.bar(figures) : null;
-    var bad = d.state === 'errors' && !d.emptying;
+    var bad = d.errors && !d.emptying && d.state !== 'empty';
     return link('dk-disk' + (away || unreadable ? ' is-lost' : '') + (bad ? ' is-bad' : ''), 'storage/disk/' + d.id, [
       el('span', 'dk-disk__l', [el('b', null, d.name), el('span', 'dk-av', [av, icon('i-chevron-right')])]),
       bar,
@@ -623,12 +624,14 @@
       ] });
     });
     ((pool && pool.disks) || []).forEach(function (d) {
-      if (d.state !== 'errors') return;
-      var can = d.can_stop || d.emptying;
+      if (!d.errors) return;
+      var next = MM.panel.disks.unpluggable(d) ? ' You can unplug it now.'
+        : d.emptying ? ' mediaman is moving what it can still read to the other disks.'
+          : d.can_stop ? ' Stop using it, and mediaman moves what it can still read to the other disks.' : '';
       notes.push({
         title: d.name + ' is giving errors',
-        text: 'It may be failing.' + (can ? ' Stop using it, and mediaman moves what it can still read to the other disks.' : ''),
-        actions: d.can_stop && !d.emptying
+        text: 'It may be failing.' + next,
+        actions: d.can_stop
           ? [{ label: 'Stop using this disk', changes: true, onPress: function (b) { stop(d, b); } }] : [],
       });
     });
