@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 
 import pytest
@@ -74,3 +75,70 @@ def test_a_symlinked_root_names_the_variable_that_sets_the_roots(tmp_path):
         _remove(str(tmp_path / "link" / "film"), [str(tmp_path / "link")])
     assert "MEDIAMAN_DELETE_ROOTS" in str(refused.value)
     assert "setting" not in str(refused.value)
+
+
+def _dead(monkeypatch, root, *calls):
+    """Every one of *calls* at or under *root* answers as a disk that is gone does."""
+
+    def failing(real):
+        def call(path, *args, **kwargs):
+            if str(path) == str(root) or str(path).startswith(f"{root}{os.sep}"):
+                raise OSError(errno.EIO, "Input/output error")
+            return real(path, *args, **kwargs)
+
+        return call
+
+    for name in calls:
+        monkeypatch.setattr(os, name, failing(getattr(os, name)))
+
+
+@pytest.fixture
+def two_disks(tmp_path):
+    films = [tmp_path / disk / "film.mkv" for disk in ("Garage", "Shoebox")]
+    for film in films:
+        film.parent.mkdir()
+        film.write_text("x")
+    return films
+
+
+# A pulled disk may still answer from memory what it can no longer open.
+@pytest.mark.parametrize("calls", [("lstat", "stat", "open"), ("open",), ("lstat",)])
+def test_a_disk_that_cannot_be_read_grants_nothing_and_stops_no_other(
+    two_disks, monkeypatch, calls
+):
+    dead, alive = two_disks
+    roots = [str(dead.parent), str(alive.parent)]
+    _dead(monkeypatch, dead.parent, *calls)
+
+    _remove(alive, roots)
+    with pytest.raises(DeletionRefused):
+        _remove(dead, roots)
+
+    monkeypatch.undo()
+    assert not alive.exists() and dead.exists()
+
+
+def test_with_no_root_that_can_be_read_nothing_is_deleted(two_disks, monkeypatch):
+    dead, _ = two_disks
+    _dead(monkeypatch, dead.parent, "lstat")
+
+    with pytest.raises(DeletionRefused, match="MEDIAMAN_DELETE_ROOTS"):
+        _remove(dead, [str(dead.parent)])
+
+    monkeypatch.undo()
+    assert dead.exists()
+
+
+@pytest.mark.parametrize("other", ["/", "media/movies", "link", "a file"])
+def test_a_refused_entry_beside_a_dead_disk_still_refuses_all(
+    two_disks, tmp_path, monkeypatch, other
+):
+    dead, alive = two_disks
+    (tmp_path / "link").symlink_to(alive.parent)
+    bad = {"link": str(tmp_path / "link"), "a file": str(alive)}.get(other, other)
+    _dead(monkeypatch, dead.parent, "lstat", "open")
+
+    with pytest.raises(DeletionRefused):
+        _remove(alive, [str(dead.parent), str(alive.parent), bad])
+
+    assert alive.exists()
