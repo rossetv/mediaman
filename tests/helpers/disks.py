@@ -10,6 +10,7 @@ a file of 640 KiB and can be copied and compared for real.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import shutil
@@ -232,6 +233,8 @@ class Plex(FakeMediaPlex):
         super().__init__()
         #: The rating keys somebody is playing.
         self.watching: set[str] = set()
+        #: Folders Plex's folder browser does not find, and what is below them.
+        self.hidden: set[str] = set()
         #: Changes to a library's folders are answered and not made.
         self.refuses_folders = False
 
@@ -241,6 +244,10 @@ class Plex(FakeMediaPlex):
 
     def _read(self, path, first):
         root = Element("MediaContainer")
+        if path.startswith("/services/browse/") and self.hidden:
+            above = base64.b64decode(path.rsplit("/", 1)[1]).decode()
+            if any(above == f or above.startswith(f + "/") for f in self.hidden):
+                return 200, tostring(root)
         if path.endswith("/onDeck"):
             return 200, tostring(root)
         if path != "/status/sessions" or not self.watching:
@@ -275,7 +282,7 @@ class World:
         self._clock()
         monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
         monkeypatch.setenv("MEDIAMAN_SECRET_KEY", KEY)
-        monkeypatch.setenv("MEDIAMAN_DATA_DIR", str(tmp_path))
+        monkeypatch.setenv("MEDIAMAN_DATA_DIR", str(tmp_path / "data"))
         database.set_connection(conn)
         self._volumes()
         self._outside(fake_http, fake_response)
@@ -551,6 +558,49 @@ class World:
         disk = self.disks[name]
         disk.other = 0
         disk.other = max(disk.size - disk.used() // UNIT - KEEP_FREE - leaving, 0)
+
+    def unplug_at_first_block(self, name: str) -> None:
+        """The disk is pulled out as the next move's first bytes reach it."""
+        real = moves.copy_whole
+        pulled: list[bool] = []
+
+        def copy_whole(src, dest, *, progress, stop):
+            def pull(done, total):
+                if not pulled:
+                    pulled.append(True)
+                    self.unplug(name)
+                progress(done, total)
+
+            return real(src, dest, progress=pull, stop=stop)
+
+        self.monkeypatch.setattr(moves, "copy_whole", copy_whole)
+
+    def stop_the_move_after(self, step: str) -> None:
+        """mediaman stops, once, as soon as the mover's *step* is over."""
+        real = getattr(moves, step)
+        self.stopped = False
+
+        def stopping(*args, **kwargs):
+            result = real(*args, **kwargs)
+            if not self.stopped and result is not False:
+                self.stopped = True
+                raise KeyError("mediaman stopped")
+            return result
+
+        self.monkeypatch.setattr(moves, step, stopping)
+
+    def alias_for_plex(self, name: str) -> Path:
+        """Plex sees the disk only as another folder: the one returned."""
+        theirs = self.tmp.resolve() / "plex-sees" / name
+        theirs.parent.mkdir(exist_ok=True)
+        mine = self.disks[name].path
+        theirs.symlink_to(mine)
+        self.plex.hidden.add(str(mine))
+        return theirs
+
+    def item_of(self, name: str):
+        """Plex's item of the film."""
+        return next(i for i in self.plex.items.values() if any(name in m.file for m in i.media))
 
     # --- The titles ---
 
