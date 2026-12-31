@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import threading
 
@@ -347,6 +348,41 @@ def test_a_library_that_cannot_be_read_is_away(conn, library, monkeypatch):
     monkeypatch.setattr(presence.os, "scandir", broken)
 
     assert presence.away(conn) == [str(library)]
+
+
+@pytest.mark.parametrize("code", [errno.EIO, errno.EBADF])
+def test_a_library_whose_marker_cannot_be_read_from_its_disk_is_away(
+    conn, library, monkeypatch, code
+):
+    (library / "Show").mkdir()
+    mark_root(str(library))
+
+    def pulled(*args):
+        raise OSError(code, os.strerror(code))
+
+    monkeypatch.setattr(presence.os, "posix_fadvise", pulled, raising=False)
+
+    assert presence.away(conn) == [str(library)]
+    assert presence.disconnected(conn) == [str(library)]
+
+
+def test_an_empty_folder_of_another_disk_with_a_recorded_file_is_away(conn, library, tmp_path):
+    other = tmp_path / "garage"
+    other.mkdir()
+    mark_root(str(other))
+    there = store.add_root_folder(conn, "tv", str(other), ISO)
+    home = store.list_root_folders(conn)[0]["id"]
+    (library / "Show").mkdir()
+    series = store.add_series(
+        conn, tmdb_id=1, title="Show", now=ISO, root_folder_id=home, path="Show"
+    )
+    episode = store.add_episode(conn, series, 1, 1)
+    store.add_episode_file(conn, episode, "e.mkv", ISO, root_folder_id=there)
+
+    assert presence.away(conn) == [str(other)]
+    assert presence.files_away(conn) == {("episode", episode)}
+    assert presence.titles_away(conn) == {("tv", series)}
+    assert presence.library_away(conn, "tv", series) is None
 
 
 def test_a_folder_that_is_always_slow_to_list_is_there_at_the_next_look(conn, library, monkeypatch):

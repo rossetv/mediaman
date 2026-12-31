@@ -16,15 +16,20 @@ next holds something.
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import os
+import secrets
 import sqlite3
 import time
-from collections.abc import Callable, Iterable
-from typing import NamedTuple
+from collections.abc import Callable, Collection, Iterable, Mapping
+from typing import TYPE_CHECKING, NamedTuple
 
 from mediaman.domain.engine.library import plex_paths
 from mediaman.platform.storage.disk_reads import DiskReads
+
+if TYPE_CHECKING:
+    from mediaman.domain.engine.library import places
 
 #: The file importing.run's ``mark_root`` leaves in a library folder.
 MARKER = ".mediaman-root"
@@ -94,14 +99,17 @@ class Look(NamedTuple):
 
 
 def look(folder: str) -> Look:
-    """What *folder* holds; a missing one holds nothing. Raises OSError where it cannot be read."""
+    """What *folder* holds; one that is missing, or whose disk fails, is missing and holds
+    nothing. Raises PermissionError where mediaman may not look into it."""
     real = os.path.realpath(folder)
     try:
         with os.scandir(folder) as entries:
             holds = any(not entry.name.startswith(".") for entry in entries)
-    except (FileNotFoundError, NotADirectoryError):
+        mark = _read_mark(folder)
+    except PermissionError:
+        raise
+    except OSError:
         return Look(real, False, False, missing=True)
-    mark = _read_mark(folder)
     writable = os.access(folder, os.W_OK | os.X_OK)
     return Look(real, holds, mark is not None, mark=mark or "", writable=writable)
 
@@ -119,6 +127,10 @@ def _read_mark(folder: str) -> str | None:
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
     try:
         with os.fdopen(os.open(os.path.join(folder, MARKER), flags), errors="replace") as file:
+            # A pulled disk on Linux still lists its folders from memory: ask the disk itself.
+            fadvise = getattr(os, "posix_fadvise", None)
+            if fadvise is not None:
+                fadvise(file.fileno(), 0, 0, getattr(os, "POSIX_FADV_DONTNEED", 4))
             return file.read(64).strip()
     except FileNotFoundError:
         return None
@@ -196,17 +208,30 @@ def unmarked(conn: sqlite3.Connection) -> list[str]:
     return [folder for folder in _folders(conn) if is_unmarked(conn, folder)]
 
 
+# The films and episodes with their present files, where each of those lies.
+_PRESENT = (
+    "SELECT 'movie' AS kind, t.id AS slot, t.id AS title, p.root FROM engine_movies t"
+    " JOIN engine_file_places p ON p.kind = 'movie' AND p.file_id = t.file_id"
+    " UNION ALL SELECT 'episode', e.id, e.series_id, p.root FROM engine_episodes e"
+    " JOIN engine_file_places p ON p.kind = 'episode' AND p.file_id = e.file_id"
+)
+
+
 def _has_files(conn: sqlite3.Connection, folder: str) -> bool:
     """Whether the engine records a file of any title in the library folder."""
     found = conn.execute(
-        "SELECT 1 FROM engine_movies t JOIN engine_root_folders r ON r.id = t.root_folder_id"
-        " WHERE r.path = :folder AND t.file_id IS NOT NULL"
-        " UNION ALL SELECT 1 FROM engine_episodes e JOIN engine_series t ON t.id = e.series_id"
-        " JOIN engine_root_folders r ON r.id = t.root_folder_id"
-        " WHERE r.path = :folder AND e.file_id IS NOT NULL LIMIT 1",
-        {"folder": folder},
+        f"SELECT 1 FROM ({_PRESENT}) WHERE root = ? LIMIT 1",  # nosec B608
+        (folder,),
     ).fetchone()
     return found is not None
+
+
+def _present_in(conn: sqlite3.Connection, folders: Collection[str]) -> list[sqlite3.Row]:
+    marks = ", ".join("?" * len(folders))
+    return conn.execute(
+        f"SELECT * FROM ({_PRESENT}) WHERE root IN ({marks})",  # nosec B608
+        list(folders),
+    ).fetchall()
 
 
 def _away(conn: sqlite3.Connection, folders: Iterable[str]) -> list[str]:
@@ -224,10 +249,26 @@ def away(conn: sqlite3.Connection) -> list[str]:
     return _away(conn, _folders(conn))
 
 
+def root_away(conn: sqlite3.Connection, root: places.Root) -> bool:
+    """Whether the disk of *root*, where something is to go, is away."""
+    return bool(_away(conn, [root.path]))
+
+
+def files_away(conn: sqlite3.Connection) -> set[tuple[str, int]]:
+    """The films and episodes, as (``movie`` or ``episode``, id), whose file is on a disk that
+    is away."""
+    return {(row["kind"], row["slot"]) for row in _present_in(conn, away(conn))}
+
+
 def titles_away(conn: sqlite3.Connection) -> set[tuple[str, int]]:
-    """The titles, as (``movie`` or ``tv``, id), whose library's disk is away."""
-    found = set()
-    for folder in away(conn):
+    """The titles, as (``movie`` or ``tv``, id), whose own folder's disk is away, or that have a
+    file on one that is."""
+    folders = away(conn)
+    found = {
+        ("movie" if row["kind"] == "movie" else "tv", row["title"])
+        for row in _present_in(conn, folders)
+    }
+    for folder in folders:
         for kind, table in _TITLES.items():
             rows = conn.execute(
                 f"SELECT t.id FROM {table} t JOIN engine_root_folders r"  # nosec B608
@@ -340,6 +381,26 @@ def _note(conn: sqlite3.Connection, folder: str, value: str) -> None:
         " ON CONFLICT (key) DO UPDATE SET value = excluded.value WHERE value != excluded.value",
         (_SEEN + folder, value),
     )
+
+
+def _write_word(folder: str) -> str:
+    """Write a word of its own into the empty marker of *folder*; what was written."""
+    word = secrets.token_hex(8)
+    fd = os.open(os.path.join(folder, MARKER), os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "w") as file:
+        file.write(word)
+    return word
+
+
+def fill_marks(conn: sqlite3.Connection, looks: Mapping[str, Look]) -> None:
+    """Fill the marker an earlier version left empty in each of the folders in *looks*, which
+    reads from no disk, and note its word. A folder that takes no writing keeps it empty."""
+    written = _written.read_all(looks, lambda folder: (True, _write_word(folder)))
+    with contextlib.suppress(sqlite3.Error), conn:
+        for folder, done in written.items():
+            _looks.forget(folder)
+            if done is not None:
+                _note(conn, folder, f"{_WAS_SEEN}:{done[1]}")
 
 
 def note_seen(conn: sqlite3.Connection, mark: Callable[[str], bool]) -> None:
