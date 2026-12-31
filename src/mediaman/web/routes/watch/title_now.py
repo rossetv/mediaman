@@ -219,6 +219,9 @@ def build(
     if title.kind == "movie" and library_ref is None:
         evicted = _evicted_film(conn, username, title.tmdb_id, admin=admin)
         airs, at_home, out_since = _airs(conn, title.tracked, held)
+    # A download that waits for the missing disk is no answer: the press stands in its place.
+    if title.kind == "movie" and title.tracked and away:
+        item = None if lost.waits_for_away(conn, title.tracked.key) else item
     plex = _plex(conn, title, library_ref, away=bool(away), arriving=item is not None, admin=admin)
     if (
         plex
@@ -389,6 +392,8 @@ def _mark_away(
             continue
         season["away"] = episodes
         assert title.tracked is not None
+        if lost.waits_for_away(conn, title.tracked.key, number):
+            season["part"] = None
         if lost.may_get_away(conn, title.tracked, title.name, number, episodes, user=username):
             again = _again_request(title.tracked.key, season=number, episodes=episodes)
             season["again"] = again

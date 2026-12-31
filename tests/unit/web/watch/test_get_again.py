@@ -13,10 +13,13 @@ from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.downloads import titles
-from mediaman.domain.engine import current, state
+from mediaman.domain.engine import current, placing, state
+from mediaman.domain.engine.api import EpisodeRef, TitleKey
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing.run import mark_root
 from mediaman.domain.engine.library import on_disk, presence, store, wanted
+from mediaman.domain.engine.live import lost as engine_lost
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.library import catalog
@@ -1085,9 +1088,9 @@ def test_a_film_on_a_disk_that_is_away_is_got_again_once(client, home, disks, pr
     assert _asked_by(home) == {(who, "movie")} and len(pressed) == 1
     grab = home.conn.execute(
         "INSERT INTO engine_grabs (kind, title_id, release_title, state, created_at, updated_at,"
-        " state_since, origin, tracking_id) VALUES ('movie', 1, 'Quarry', 'downloading', ?, ?, ?,"
-        " 'request', 't1')",
-        (STAMP,) * 3,
+        " state_since, origin, tracking_id, root_folder_id) VALUES ('movie', 1, 'Quarry',"
+        " 'downloading', ?, ?, ?, 'request', 't1', ?)",
+        (STAMP, STAMP, STAMP, disks.roots["Garage", "movie"]),
     ).lastrowid
     home.conn.execute(
         "INSERT INTO engine_grab_items (grab_id, movie_id, active) VALUES (?, 1, 1)", (grab,)
@@ -1099,6 +1102,47 @@ def test_a_film_on_a_disk_that_is_away_is_got_again_once(client, home, disks, pr
     assert len(pressed) == 1
     during = client("mia").get(f"{FILM}/now").json()["plex"]
     assert during == {"note": CANT, "badge": "Can’t be played right now"}
+
+
+def _better_copy_under_way(home, disks, disk: str) -> None:
+    grab = home.conn.execute(
+        "INSERT INTO engine_grabs (kind, title_id, release_title, state, created_at, updated_at,"
+        " state_since, origin, tracking_id, root_folder_id) VALUES ('movie', 1, 'Quarry',"
+        " 'downloading', ?, ?, ?, 'upgrade', 't1', ?)",
+        (STAMP, STAMP, STAMP, disks.roots[disk, "movie"]),
+    ).lastrowid
+    home.conn.execute(
+        "INSERT INTO engine_grab_items (grab_id, movie_id, active) VALUES (?, 1, 1)", (grab,)
+    )
+    home.conn.commit()
+    titles.forget_built()
+
+
+@pytest.mark.parametrize(("disk", "stands"), [("Media", "cancelled"), ("Garage", "downloading")])
+def test_a_download_bound_for_the_missing_disk_is_no_answer_to_the_press(
+    client, home, disks, pressed, disk, stands
+):
+    _listed_film(home)
+    _better_copy_under_way(home, disks, disk)
+    disks.unplug()
+
+    assert "request" in client().get(f"{FILM}/now").json()["plex"]
+    assert _again(client).status_code == 200
+    assert home.conn.execute("SELECT state FROM engine_grabs").fetchone()[0] == stands
+    assert len(pressed) == (disk == "Media")
+    [root] = placing.shared_roots(home.conn, pressed[0] if pressed else Unit("movie", 1))
+    assert root.id == disks.roots["Garage", "movie"]
+
+
+@pytest.mark.parametrize("away", [True, False])
+def test_the_card_of_a_film_plex_lists_says_when_it_cannot_be_played(client, home, disks, away):
+    _listed_film(home)
+    if away:
+        disks.unplug()
+
+    said = catalog.download_view().says("movie", 501, listed=True)
+
+    assert (said and said["text"]) == ("Can’t be played right now" if away else None)
 
 
 def test_a_disk_back_while_its_film_is_downloaded_again_says_nothing(client, home, disks):
@@ -1169,5 +1213,7 @@ def test_a_file_deleted_from_a_second_disk_is_found_gone(client, home, disks, aw
     missing = client().get(f"{SHOW}/season/1").json()["missing"]
 
     assert [e["number"] for e in missing if e.get("again")] == ([2] if away else [2, 4])
+    seen = engine_lost.gone(home.conn, TitleKey("tv", 601), [EpisodeRef(1, 2), EpisodeRef(1, 4)])
+    assert sorted(ref.number for ref in seen) == ([2] if away else [2, 4])
     assert _again(client, SHOW, season=1, episodes=[2]).status_code == 200
     assert home.held() == [1, 3, 4, 5]

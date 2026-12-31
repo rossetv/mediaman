@@ -701,12 +701,14 @@ def test_what_is_kept_free_is_never_offered_as_room(
     assert (size["spare"], size["evicts"]) == (told[0] * GIB, told[1])
 
 
+@pytest.mark.parametrize("tracked", [True, False])
 def test_room_on_another_disk_of_the_library_is_the_films_to_go_to(
-    admin, library, engine, held, monkeypatch, tmp_path
+    admin, library, engine, held, monkeypatch, tmp_path, tracked
 ):
     held[("movie", 88)] = {"runtime_min": 100}
     engine.know_movie(88, "The Glasshouse", year=2024)
-    engine.add_title(TitleKey("movie", 88))
+    if tracked:
+        engine.add_title(TitleKey("movie", 88))
     roots = {}
     for name in ("Media", "Garage"):
         folder = tmp_path / name
@@ -721,10 +723,15 @@ def test_room_on_another_disk_of_the_library_is_the_films_to_go_to(
             "UPDATE engine_root_folders SET disk_id = ?, plex_library_id = '7' WHERE id = ?",
             (disk, roots[name]),
         )
-    store.add_movie(
-        library, tmdb_id=88, title="The Glasshouse", now=NOW.isoformat(),
-        plex_library_id="7", root_folder_id=roots["Media"], path="The Glasshouse",
-    )  # fmt: skip
+    if tracked:
+        store.add_movie(
+            library, tmdb_id=88, title="The Glasshouse", now=NOW.isoformat(),
+            plex_library_id="7", root_folder_id=roots["Media"], path="The Glasshouse",
+        )  # fmt: skip
+    library.execute(
+        "UPDATE engine_library_settings SET root_folder_id = ? WHERE plex_library_id = '7'",
+        (roots["Media"],),
+    )
     library.commit()
     monkeypatch.setattr(
         space.Rooms, "into", lambda _rooms, root, *_: 0 if root.endswith("Media") else 90 * GIB

@@ -213,6 +213,8 @@ class EngineView(DownloadView):
     _wrong: list[set[tuple[str, int]]] = field(default_factory=list)
     # The time each look at a disk for a card took: a page's cards share ``_CARD_SECONDS``.
     _looked: list[float] = field(default_factory=list)
+    # The titles nothing of which can be played as their disk is away, read once.
+    _away: list[set[tuple[str, int]]] = field(default_factory=list)
 
     def answers_for(self, kind: str) -> bool:
         """Whether the engine answered for titles of *kind*. Before anything was read, it is
@@ -291,6 +293,13 @@ class EngineView(DownloadView):
             self._said.append(card_words.of_titles(get_db()))
         key = _key(kind, tmdb_id)
         said = self._said[0].get(f"{key.kind}-{key.tmdb_id}")
+        # Plex lists it all the same, and pressing Play there leads nowhere.
+        if listed and (said is None or said.get("arriving")) and self._is_away(key):
+            return {
+                "text": unplayed_words("away", key.kind),
+                "icon": "i-circle-exclamation",
+                "arriving": False,
+            }
         if found.status not in (TitleStatus.IN_LIBRARY, TitleStatus.PARTIAL):
             return said
         # ``arriving`` keeps both off the card of a title the library lists.
@@ -306,6 +315,14 @@ class EngineView(DownloadView):
                 "arriving": True,
             }
         return said
+
+    def _is_away(self, key: TitleKey) -> bool:
+        if not self._away:
+            # Imported where used: an app that starts with downloads off loads no engine code.
+            from mediaman.domain.engine.live import lost
+
+            self._away.append(lost.away_titles(get_db()))
+        return (key.kind, key.tmdb_id) in self._away[0]
 
     def _why_unplayed(self, key: TitleKey) -> str | None:
         """``why_title_unplayed`` of the title's files; None where the engine names none."""

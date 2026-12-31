@@ -125,6 +125,13 @@ def away(conn: sqlite3.Connection, key: TitleKey) -> frozenset[EpisodeRef | None
     return lost.away(conn, key)
 
 
+def waits_for_away(conn: sqlite3.Connection, key: TitleKey, season: int | None = None) -> bool:
+    """Whether all that is under way for the film or the season goes to a disk that is away."""
+    from mediaman.domain.engine.live import lost
+
+    return lost.only_stalled(conn, key, season)
+
+
 def may_get_away(
     conn: sqlite3.Connection,
     title: Title,
@@ -189,6 +196,8 @@ def get_again(
     if unplayable and lost.has_other_disk(conn, title.key, season):
         if kept := lost.let_go_away(conn, title.key, unplayable):
             return _unchanged(_WHY[kept])
+        # What waits for the missing disk brings nothing.
+        lost.drop_stalled(conn, title.key, unplayable)
         forget_built()
         # Asked for again by whoever presses: one on its way already is joined, never doubled.
         if season is None:

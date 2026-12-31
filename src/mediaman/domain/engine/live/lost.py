@@ -17,7 +17,7 @@ from enum import Enum, StrEnum, auto
 from typing import NamedTuple
 
 from mediaman.domain.disks import claims
-from mediaman.domain.engine import placing
+from mediaman.domain.engine import placing, state
 from mediaman.domain.engine.api import EpisodeRef, MediaFile, TitleKey
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing.select import VIDEO_EXTENSIONS
@@ -25,6 +25,7 @@ from mediaman.domain.engine.library import on_disk, parted, presence, store, wan
 from mediaman.domain.engine.live import reads
 from mediaman.domain.library.scanner.repository import fetch_unbooked_media_ids
 from mediaman.platform.db import write_transaction
+from mediaman.shared.time import now_iso
 
 
 class Kept(StrEnum):
@@ -39,6 +40,8 @@ class Kept(StrEnum):
     #: It was forbidden while the disk was looked at.
     FORBIDDEN = "forbidden"
 
+
+_ELSEWHERE = "Its disk isn’t connected, so it is downloaded to another one."
 
 #: Episodes; None stands for a film.
 _Refs = frozenset[EpisodeRef | None]
@@ -175,14 +178,14 @@ def _find(
 
 # The films and episodes whose file, the present one or else one let go of, has a place.
 _PLACED = (
-    "SELECT {numbers}, p.root, d.plex_sees, d.state FROM {tables}"
+    "SELECT {numbers}, {title}.tmdb_id AS tmdb, p.root, d.plex_sees, d.state FROM {tables}"
     " LEFT JOIN engine_parted_files x ON s.file_id IS NULL AND x.kind = '{kind}'"
     " AND x.slot_id = s.id"
     " JOIN engine_file_places p ON p.kind = '{kind}' AND p.file_id = COALESCE(s.file_id, x.file_id)"
     " JOIN engine_root_folders r ON r.id = p.root_folder_id"
-    " LEFT JOIN engine_disks d ON d.id = r.disk_id WHERE {title}.tmdb_id = ?"
+    " LEFT JOIN engine_disks d ON d.id = r.disk_id"
 )
-_AWAY = {
+_ALL_PLACED = {
     "movie": _PLACED.format(
         numbers="NULL AS season, NULL AS number",
         tables="engine_movies s",
@@ -195,6 +198,10 @@ _AWAY = {
         kind="episode",
         title="t",
     ),
+}
+_AWAY = {
+    "movie": _ALL_PLACED["movie"] + " WHERE s.tmdb_id = ?",
+    "tv": _ALL_PLACED["tv"] + " WHERE t.tmdb_id = ?",
 }
 
 
@@ -210,6 +217,68 @@ def away(conn: sqlite3.Connection, key: TitleKey) -> _Refs:
         for r in rows
         if r["root"] in folders
     )
+
+
+def away_titles(conn: sqlite3.Connection) -> set[tuple[str, int]]:
+    """The titles, as (``movie`` or ``tv``, TMDB id), of which nothing can be played as their
+    disk is away. Reads each library folder once, however many titles there are."""
+    rows = [(kind, r) for kind, sql in _ALL_PLACED.items() for r in conn.execute(sql)]
+    folders = set(presence.disconnected(conn)) if rows else set()
+    found: dict[tuple[str, int], bool] = {}
+    for kind, row in rows:
+        if row["state"] != "gone":
+            gone = row["plex_sees"] != 1 and row["root"] in folders
+            found[kind, row["tmdb"]] = gone and found.get((kind, row["tmdb"]), True)
+    return {key for key, every in found.items() if every}
+
+
+def stalled(conn: sqlite3.Connection, key: TitleKey) -> dict[int, _Refs]:
+    """The downloads not yet in that are on their way to a disk that is away, by id, with the
+    film (None) or the episodes each is for."""
+    title = _title_id(conn, key)
+    rows = conn.execute(
+        "SELECT g.id, e.season_number, e.episode_number, p.root, d.plex_sees FROM engine_grabs g"
+        " JOIN engine_grab_items i ON i.grab_id = g.id AND i.active = 1"
+        " JOIN engine_grab_places p ON p.grab_id = g.id"
+        " JOIN engine_root_folders r ON r.id = p.root_folder_id"
+        " LEFT JOIN engine_disks d ON d.id = r.disk_id"
+        " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
+        " WHERE g.kind = ? AND g.title_id = ? AND g.state IN ('sending', 'queued', 'downloading')",
+        (key.kind, title),
+    ).fetchall()
+    folders = set(presence.disconnected(conn)) if rows else set()
+    found: dict[int, set[EpisodeRef | None]] = {}
+    for r in rows:
+        if r["plex_sees"] != 1 and r["root"] in folders:
+            episode = r["season_number"]
+            ref = None if episode is None else EpisodeRef(episode, r["episode_number"])
+            found.setdefault(r["id"], set()).add(ref)
+    return {grab: frozenset(refs) for grab, refs in found.items()}
+
+
+def only_stalled(conn: sqlite3.Connection, key: TitleKey, season: int | None = None) -> bool:
+    """Whether the film, or the season, has downloads under way and each is on its way to a disk
+    that is away."""
+    title = _title_id(conn, key)
+    under_way = {
+        row[0]
+        for row in conn.execute(
+            "SELECT g.id FROM engine_grabs g"
+            " JOIN engine_grab_items i ON i.grab_id = g.id AND i.active = 1"
+            " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
+            " WHERE g.kind = ? AND g.title_id = ? AND (? IS NULL OR e.season_number = ?)",
+            (key.kind, title, season, season),
+        )
+    }
+    return bool(under_way) and under_way <= stalled(conn, key).keys()
+
+
+def drop_stalled(conn: sqlite3.Connection, key: TitleKey, refs: _Refs) -> None:
+    """Cancel each download of any of *refs* that is on its way to a disk that is away, so that
+    it is searched for anew. Outside any open transaction."""
+    for grab, of in stalled(conn, key).items():
+        if of & refs:
+            state.cancel_grab(conn, grab, now_iso(), error=_ELSEWHERE)
 
 
 def has_other_disk(conn: sqlite3.Connection, key: TitleKey, season: int | None) -> bool:

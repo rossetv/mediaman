@@ -24,6 +24,7 @@ from mediaman.domain.engine.api import (
     Title,
     UnknownTitle,
 )
+from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
 from mediaman.domain.eviction.copies import is_fresh
@@ -595,8 +596,39 @@ def _evicts(conn: sqlite3.Connection, folder: str, lacks: int, cfg: EvictionConf
     return figures.reclaimable_bytes >= lacks and (today is None or today >= lacks)
 
 
+def _room_for_new(
+    conn: sqlite3.Connection, settings: dict[str, Any], keep: int, high: int | None
+) -> tuple[int, bool] | None:
+    """``_across_disks`` for a title the engine does not have, by its library's settings."""
+    # Imported here, so that a start with downloads off loads no engine.
+    from mediaman.domain.engine.library import places, presence
+    from mediaman.domain.engine.search import space
+    from mediaman.domain.eviction import across
+
+    kind = settings["kind"]
+    ready = places.roots_for(conn, settings["plex_library_id"], kind)
+    if len({root.disk_id or -root.id for root in ready}) < 2:
+        return None
+    away = set(presence.away(conn))
+    there = [root for root in ready if root.path not in away]
+    rooms = space.Rooms(conn)
+    keep = max(keep - MIN_FREE_AFTER_BYTES, 0)
+    free = {root.path: rooms.into(root.path, kind, keep) for root in there}
+    spare = max(free.values(), default=0)
+    if not high or any(space.has_room(room, high) for room in free.values()):
+        return max(spare, 0), False
+    by_disk = {root.disk_id: root for root in reversed(there) if root.disk_id}
+    disks = [
+        disk._replace(roots=(root,))
+        for i, root in by_disk.items()
+        if (disk := places.disk(conn, i)) is not None
+    ]
+    out = across.gives_up(conn, disks, high, kind=kind, rooms=rooms)
+    return max(spare, 0), out is not None
+
+
 def _across_disks(
-    conn: sqlite3.Connection, engine: Engine, title: Title, high: int | None
+    conn: sqlite3.Connection, title: Title, high: int | None
 ) -> tuple[int, bool] | None:
     """What is spare for a title of a library on several disks, and whether titles would be
     removed for a download of *high* bytes; None for any other title."""
@@ -651,8 +683,11 @@ def api_watch_admin_title_size(
     keeps = cfg.keep_free_gb * GB if cfg.mode == "on" and engine is not None else 0
     spare = None if free is None else max(free - keeps, 0)
     across = None
+    high = usual[1] if usual else None
     if engine is not None and title is not None:
-        across = _across_disks(conn, engine, title, usual[1] if usual else None)
+        across = _across_disks(conn, title, high)
+    elif engine is not None and settings:
+        across = _room_for_new(conn, settings, keeps, high)
     if across is not None:
         spare, evicts = across
     else:
