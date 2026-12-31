@@ -24,7 +24,6 @@ from mediaman.domain.engine.api import (
     Title,
     UnknownTitle,
 )
-from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
 from mediaman.domain.eviction.copies import is_fresh
@@ -601,6 +600,7 @@ def _room_for_new(
 ) -> tuple[int, bool] | None:
     """``_across_disks`` for a title the engine does not have, by its library's settings."""
     # Imported here, so that a start with downloads off loads no engine.
+    from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
     from mediaman.domain.engine.library import places, presence
     from mediaman.domain.engine.search import space
     from mediaman.domain.eviction import across
