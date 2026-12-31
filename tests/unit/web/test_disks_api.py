@@ -611,3 +611,16 @@ def test_a_disk_that_is_in_use_is_not_given_up(client, conn, tmp_path, monkeypat
     assert refused.status_code == 409
     assert list(_listed(client)) == ["Flash"]
     assert client.get(f"/api/disks/{ready}/setup").json()["can_cancel"] is False
+
+
+def test_a_disk_whose_sharing_has_not_ended_is_still_being_set_up(client, conn, tmp_path) -> None:
+    """Every step is done and the disk's speed is still being measured."""
+    _disk(conn, tmp_path, "Media")
+    done = json.dumps({step: {"state": "done", "code": None} for step in ("folders", "plex")})
+    garage = _disk(conn, tmp_path, "Garage", shared=0, setup=done)
+
+    assert _listed(client)["Garage"]["can_share"] is False
+    [adding_now] = client.get("/api/disks").json()["adding"]
+    assert (adding_now["id"], adding_now["state"]) == (garage, "working")
+    offered = client.get("/api/disks/candidates").json()["disks"]
+    assert garage not in [d["disk_id"] for d in offered]

@@ -313,7 +313,7 @@ def _disk(
             in_use
             and not disk.shared
             and not disk.bad
-            and disk.id not in adding._pending(conn)
+            and disk.id not in adding.unended(conn)
             and adding.can_serve_more(conn, disk)
         ),
         "can_stop": in_use and any(d.state == "in_use" and d.id != disk.id for d in listed),
@@ -345,10 +345,10 @@ def _being_set_up(conn: sqlite3.Connection) -> list[dict[str, Any]]:
             return "waiting"
         return "working"
 
-    pending = adding._pending(conn)
+    unended = adding.unended(conn)
     found = []
     for disk in places.disks(conn, "adding", "in_use"):
-        if disk.state == "adding" or disk.id in pending:
+        if disk.id in unended:
             total, free = _room_reads.read(disk.path, room) or (0, 0)
             found.append(
                 {

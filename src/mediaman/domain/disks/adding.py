@@ -283,7 +283,7 @@ def candidates(conn: sqlite3.Connection, client: NzbgetClient | None = None) -> 
     found: list[Candidate] = []
     # Disks that serve only their own libraries come first, at their widest folder.
     for disk in rows:
-        if disk.shared or disk.state != "in_use" or disk.id in _pending(conn):
+        if disk.shared or disk.state != "in_use" or disk.id in unended(conn):
             continue
         if not can_serve_more(conn, disk):
             continue
@@ -428,6 +428,17 @@ def _pending(conn: sqlite3.Connection) -> set[int]:
         row["id"]
         for row in rows.fetchall()
         if any(s["state"] != "done" for s in json.loads(row["setup"]).values())
+    }
+
+
+def unended(conn: sqlite3.Connection) -> set[int]:
+    """The disks whose setup has not ended: a step is not done, or the disk is not yet in use for
+    everything, as while its speed is measured."""
+    begun = {r["id"] for r in conn.execute("SELECT id FROM engine_disks WHERE setup IS NOT NULL")}
+    return _pending(conn) | {
+        disk.id
+        for disk in places.disks(conn, "adding", "in_use")
+        if disk.state == "adding" or (disk.id in begun and not disk.shared)
     }
 
 
@@ -1338,12 +1349,10 @@ def carry_on(
     """Take each disk that is being set up as far as it goes now, and record what one that is
     set up already has on it. To be called outside a write transaction."""
     now = now or now_utc()
-    pending = _pending(conn)
-    begun = {r["id"] for r in conn.execute("SELECT id FROM engine_disks WHERE setup IS NOT NULL")}
+    waiting = unended(conn)
+    # One whose steps are all done but which was not finished is finished here.
     for disk in places.disks(conn, "adding", "in_use"):
-        # One whose steps are all done but which was not finished is finished here.
-        unfinished = disk.state == "adding" or (disk.id in begun and not disk.shared)
-        if disk.id not in pending and not unfinished:
+        if disk.id not in waiting:
             continue
         with disk_locks[disk.id]:
             # Given up since it was listed.
