@@ -92,9 +92,9 @@ def _resize(disk: Path, size: int) -> None:
     subprocess.run(["sudo", "mount", "-o", f"remount,size={size}", str(disk)], check=True)
 
 
-def _mount(disk: Path) -> None:
+def _mount(disk: Path, source: str = "tmpfs") -> None:
     options = f"size={DISK_BYTES},uid={os.getuid()},gid={os.getgid()},mode=755"
-    subprocess.run(["sudo", "mount", "-t", "tmpfs", "-o", options, "tmpfs", disk], check=True)
+    subprocess.run(["sudo", "mount", "-t", "tmpfs", "-o", options, source, disk], check=True)
 
 
 def _free_port() -> int:
@@ -365,7 +365,9 @@ class Rig:
         self.disks = [self.films, folder / "downloads", self.tv, self.tv / ".mediaman-incoming"]
         for disk in self.disks:
             disk.mkdir(exist_ok=True)
-            _mount(disk)
+            # Of one source, two that are as empty count as one disk, and what NZBGet fetches for any
+            # other disk would need room on the films' too.
+            _mount(disk, "downloads" if disk.name == "downloads" else "tmpfs")
         #: Every library folder, in whose incoming folders a download may be left.
         self.library_folders = [self.films, self.tv]
         self.usenet = Usenet()
