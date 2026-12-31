@@ -95,6 +95,18 @@ _HISTORY_PAGE_SIZE = 500
 _HISTORY_MAX_PAGES = 1000
 
 _LISTING_PAGE_SIZE = 500
+# Everything Plex lets a listing leave out of an episode but its key and its season's: a
+# twelfth of the bytes. One it adds later is only sent along.
+_KEYS_ONLY = {
+    "excludeElements": "Collection,Country,Director,Genre,Guid,Image,Label,Media,Producer,"
+    "Rating,Role,UltraBlurColors,Writer",
+    "excludeFields": "addedAt,alt,art,audienceRating,audienceRatingImage,chapterSource,"
+    "contentRating,duration,grandparentArt,grandparentGuid,grandparentKey,"
+    "grandparentRatingKey,grandparentSlug,grandparentTheme,grandparentThumb,grandparentTitle,"
+    "guid,index,key,lastViewedAt,loudnessAnalysisVersion,mediaCount,mediaCountOptimized,"
+    "originalTitle,originallyAvailableAt,parentGuid,parentIndex,parentKey,parentThumb,"
+    "parentTitle,summary,thumb,title,titleSort,type,updatedAt,url,viewCount,viewOffset,year",
+}
 _LISTING_MAX_PAGES = 1000
 # Full records asked for in one request.
 _FULL_PAGE_SIZE = 50
@@ -489,7 +501,7 @@ class PlexClient:
 
     def list_episode_keys(self, library_id: str) -> Iterator[tuple[str, str]]:
         """Yield the key of each episode of a TV library with the key of its season."""
-        for element in self._listing(library_id, {"type": 4}):
+        for element in self._listing(library_id, {"type": 4, **_KEYS_ONLY}):
             key, season = element.get("ratingKey"), element.get("parentRatingKey")
             if key and season:
                 yield key, season

@@ -146,7 +146,12 @@ def test_the_episodes_of_a_library_are_listed_page_by_page_each_with_its_season(
     listed = list(_client(server).list_episode_keys("2"))
 
     assert listed == [("101", "12"), ("102", "12"), ("201", "13")]
-    assert "type=4" in asked[0]
+    query = parse_qs(urlsplit(asked[0]).query)
+    assert query["type"] == ["4"]
+    assert {"Media", "Image"} <= set(query["excludeElements"][0].split(","))
+    left_out = set(query["excludeFields"][0].split(","))
+    assert "summary" in left_out
+    assert not {"ratingKey", "parentRatingKey"} & left_out
 
 
 def test_the_files_of_a_library_are_read_from_its_listing_no_further_than_asked(monkeypatch):
