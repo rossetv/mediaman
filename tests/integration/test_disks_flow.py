@@ -985,3 +985,26 @@ def test_a_film_of_two_files_on_an_added_disk_keeps_both(world, names, elsewhere
     assert there == sorted(f"garage/films/{name}/{name} - {part}.mkv" for part in names)
     assert world.plays(name) and world.in_library(name)
     assert ("passport" in world.disks_with(name)) == elsewhere
+
+
+def test_a_disk_plex_never_finds_is_given_up_and_left_as_it_was(world):
+    two_shared(world)
+    garage = world.mount("garage", 200, 900).path
+    film = garage / "films" / "Old Harbour" / "Old Harbour.mkv"
+    film.parent.mkdir(parents=True)
+    film.write_bytes(b"mine")
+    theirs = world.alias_for_plex("garage")
+    adding.begin(world.conn, str(garage), "garage")
+    world.run(4)
+    assert json.loads(world.row("garage")["setup"])["plex"]["code"] == "plex_cannot_find"
+    before = {key: list(section.folders) for key, section in world.plex.sections.items()}
+
+    adding.give_up(world.conn, adding._plex(world.conn), world.disk_id("garage"))
+    world.run(2)
+
+    assert world.row("garage") is None
+    assert {key: list(section.folders) for key, section in world.plex.sections.items()} == before
+    assert str(theirs / "films") not in before["1"]
+    assert film.read_bytes() == b"mine"
+    assert not list(garage.rglob(".mediaman*"))
+    assert [c.path for c in adding.candidates(world.conn)] == [str(garage)]
