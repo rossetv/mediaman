@@ -813,7 +813,7 @@ def test_with_one_disk_every_sentence_and_the_card_stay_and_a_disk_can_be_added(
             },
             "Counted as gone",
             "On 12 December, after a week away. 2 kept titles and 1 season that is partly on other"
-            " disks were downloaded again; 7 others left until somebody asks.",
+            " disks are downloaded again; 7 others left until somebody asks.",
             id="gone",
         ),
     ],
@@ -824,6 +824,55 @@ def test_a_card_says_the_one_thing_that_holds_of_its_disk(over, av, line) -> Non
     card = got["cards"][1]
     assert av in card["av"]
     assert card["line"] == line
+
+
+_OPEN = " here. Open it to use it for everything."
+
+
+@pytest.mark.parametrize(
+    ("over", "line"),
+    [
+        ({"holds": ["movie"]}, "Only films go" + _OPEN),
+        ({"holds": ["anime", "movie"]}, "Only films and anime go" + _OPEN),
+        ({"holds": ["tv"]}, "Only TV goes" + _OPEN),
+        ({"holds": ["movie"], "can_share": False}, ""),
+        ({"holds": ["movie"], "shared": True}, ""),
+        (
+            {"holds": ["movie"], "state": "moving", "moving": {"title": "Dockside", "to": "Media"}},
+            "Moving Dockside to Media",
+        ),
+        ({"holds": ["movie"], "errors": True}, "Giving errors, so no new titles go there"),
+    ],
+    ids=["films", "two kinds", "one kind", "cannot be", "shared", "moving", "errors"],
+)
+def test_a_card_says_that_its_disk_holds_only_some_kinds_where_that_can_change(over, line) -> None:
+    disk = _listed(2, "Passport", **{"shared": False, "can_share": True, **over})
+
+    got = _run("pooled", **_on_disks(_listed(1, "Media", 12000), disk))
+
+    assert got["cards"][1]["line"] == line
+
+
+def test_one_disk_alone_is_not_said_to_hold_only_some_kinds() -> None:
+    disk = _listed(1, "Films", shared=False, can_share=True, holds=["movie"])
+
+    got = _run("pooled", **_on_disks(disk))
+
+    assert "Only" not in got["cards"][0]["line"]
+
+
+@pytest.mark.parametrize(
+    ("given", "steps", "went"),
+    [
+        ({"at": 3}, [-2], []),
+        ({"at": 3, "closed": True}, [], [["storage", {"replace": True}]]),
+    ],
+    ids=["reached from Disk space", "reached by its address"],
+)
+def test_a_finished_page_is_left_out_of_the_way_back(given, steps, went) -> None:
+    got = _run("done", **_on_disks(_listed(1, "Media")), **given)
+
+    assert got == {"steps": steps, "went": went}
 
 
 @pytest.mark.parametrize(

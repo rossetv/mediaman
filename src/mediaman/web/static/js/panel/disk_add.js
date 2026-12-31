@@ -185,7 +185,8 @@
     var text = said || 'Something went wrong. Try again.';
     if (code === 'plex_cannot_find') {
       title = 'Plex can’t find ' + disk.name;
-      text = (disk.path ? 'Plex has no folder ' + disk.path : 'Plex can’t see its folder') +
+      // The server names the path it tried, which may be one somebody typed.
+      text = said || (disk.path ? 'Plex has no folder ' + disk.path : 'Plex can’t see its folder') +
         '. It may know the disk by another path.';
     } else if (code === 'plex_silent') {
       title = 'Plex isn’t answering';
@@ -302,7 +303,8 @@
     if (where) where.addEventListener('input', function () { typed = where.value; });
     var button;
     if (done) {
-      button = el('button', 'gl-btn gl-btn--main', 'Done', { type: 'button', 'data-k': 'done', 'data-you-go': 'storage' });
+      button = press('Done', 'done', true, function () { MM.panel.diskActions.toSpace(); });
+      button.removeAttribute('data-changes');
     } else if (fail) {
       button = press('Try again', 'retry', true, function (b) { retry(adding, b); });
       if (where) {
@@ -488,7 +490,7 @@
         leave();
       }
       MM.panel.disks.again();
-      if (!stay) MM.you.go('storage');
+      if (!stay) MM.panel.diskActions.toSpace();
     }, function (err) {
       sending = false;
       done();

@@ -359,7 +359,7 @@
     if (gone.kept) again.push(count(gone.kept, 'kept title', 'kept titles'));
     if (gone.partly) again.push(count(gone.partly, 'season that is partly on other disks', 'seasons that are partly on other disks'));
     var parts = [];
-    if (again.length) parts.push(joined(again) + (gone.kept + (gone.partly || 0) === 1 ? ' was' : ' were') + ' downloaded again');
+    if (again.length) parts.push(joined(again) + (gone.kept + (gone.partly || 0) === 1 ? ' is' : ' are') + ' downloaded again');
     if (gone.others) {
       parts.push((again.length ? count(gone.others, 'other', 'others') : count(gone.others, 'title', 'titles')) + ' left until somebody asks');
     }
@@ -378,6 +378,17 @@
     var text = reading && short(reading);
     if (text && d.shared && !disks().every(short)) return '';
     return text;
+  }
+
+  var KIND_WORDS = { movie: 'films', tv: 'TV', anime: 'anime' };
+
+  // Each disk of before the sharing keeps its own libraries until somebody says so on its page.
+  function unsharedWords(d) {
+    var kinds = ['movie', 'tv', 'anime'].filter(function (k) { return (d.holds || []).indexOf(k) !== -1; });
+    if (d.shared !== false || !d.can_share || !kinds.length) return null;
+    var verb = kinds.length === 1 && kinds[0] !== 'movie' ? 'goes' : 'go';
+    return ['Only ' + joined(kinds.map(function (k) { return KIND_WORDS[k]; })) + ' ' + verb +
+      ' here. Open it to use it for everything.'];
   }
 
   // The one line under a card's bar, the weightiest that holds.
@@ -405,7 +416,8 @@
       return spin('Moving ' + m.title + season + ' to ' + m.to);
     }
     var full = fullWords(d, reading);
-    return full ? [full] : null;
+    if (full) return [full];
+    return reading && reading.readable === false ? null : unsharedWords(d);
   }
 
   function listedCard(d) {
@@ -574,8 +586,23 @@
     });
   }
 
+  // Where Disk space lies in the history, for as long as the pane is on the disks.
+  var spaceAt = null;
+
+  function entryAt() {
+    var mm = (window.history.state || {}).mm;
+    return mm ? mm.at : null;
+  }
+
+  // A finished page is no step on the way back: go back past it, or let Disk space take its place.
+  function toSpace() {
+    var at = entryAt();
+    if (spaceAt !== null && at !== null && spaceAt < at) return window.history.go(spaceAt - at);
+    MM.you.go('storage', { replace: true });
+  }
+
   // A disk's own page asks the same questions.
-  MM.panel.diskActions = { stop: stop, gone: gone };
+  MM.panel.diskActions = { stop: stop, gone: gone, question: question, toSpace: toSpace };
 
   /* ── What is wrong ── */
 
@@ -609,22 +636,26 @@
 
   var noteMark = '';
 
+  // What is asked of a disk that has been away for a while.
+  function question(d) {
+    var text = 'It has been away since ' + since(d.away.since) + '.';
+    if (d.away.counts_on) {
+      var on = new Date(d.away.counts_on);
+      text += ' Without an answer, mediaman counts it as gone on ' + WEEKDAYS[on.getDay()] + ' ' + dayOf(on) +
+        ' at ' + clock(on) + '.';
+    }
+    return { title: 'Is ' + d.name + ' coming back?', text: text, actions: [
+      { label: 'Coming back', changes: true, onPress: function (b) { coming(d, b); } },
+      { label: 'Gone for good', changes: true, onPress: function (b) { gone(d, b); } },
+    ] };
+  }
+
   // The question of each disk that is away, then each that gives errors.
   function listedNotes() {
     var pool = MM.panel.disks.pool();
     var notes = [];
     ((pool && pool.disks) || []).forEach(function (d) {
-      if (!MM.panel.disks.asked(d)) return;
-      var text = 'It has been away since ' + since(d.away.since) + '.';
-      if (d.away.counts_on) {
-        var on = new Date(d.away.counts_on);
-        text += ' Without an answer, mediaman counts it as gone on ' + WEEKDAYS[on.getDay()] + ' ' + dayOf(on) +
-          ' at ' + clock(on) + '.';
-      }
-      notes.push({ title: 'Is ' + d.name + ' coming back?', text: text, actions: [
-        { label: 'Coming back', changes: true, onPress: function (b) { coming(d, b); } },
-        { label: 'Gone for good', changes: true, onPress: function (b) { gone(d, b); } },
-      ] });
+      if (MM.panel.disks.asked(d)) notes.push(question(d));
     });
     ((pool && pool.disks) || []).forEach(function (d) {
       if (!d.errors) return;
@@ -1188,11 +1219,13 @@
   });
   D.addEventListener('mm:you-shown', function (e) {
     if (e.detail.group !== 'disk' || e.detail.path !== 'storage') return;
+    spaceAt = entryAt();
     if (e.detail.again) lineMark = null;
     shown();
   });
   D.addEventListener('mm:you-hidden', function (e) {
     if (e.detail.group !== 'disk') return;
+    spaceAt = null;
     clearTimeout(pollTimer);
     lookedAt = null;
     // An amount left without Save is not kept for the next visit.

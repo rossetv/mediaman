@@ -824,7 +824,9 @@ def _plex_step(conn: sqlite3.Connection, disk_id: int, plex: PlexClient | None) 
     try:
         if any(root.plex_path is None for root in disk.roots):
             if not _find(conn, plex, disk):
-                said = "Plex can’t find the disk. Say where Plex sees it, then try again."
+                row = conn.execute("SELECT plex_path FROM engine_disks WHERE id = ?", (disk_id,))
+                tried = row.fetchone()["plex_path"] or disk.path
+                said = f"Plex has no folder {tried}. It may know the disk by another path."
                 _set(conn, disk_id, "plex", "failed", "plex_cannot_find", said)
                 return
             disk = places.disk(conn, disk_id)

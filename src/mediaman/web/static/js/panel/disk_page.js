@@ -90,7 +90,7 @@
   /* ── Sending ── */
 
   function toStorage() {
-    MM.you.go('storage');
+    MM.panel.diskActions.toSpace();
   }
 
   var WORDS = {
@@ -210,7 +210,9 @@
   }
 
   function done() {
-    return el('button', 'gl-btn gl-btn--main', 'Done', { type: 'button', 'data-k': 'done', 'data-you-go': 'storage' });
+    var b = el('button', 'gl-btn gl-btn--main', 'Done', { type: 'button', 'data-k': 'done' });
+    b.addEventListener('click', toStorage);
+    return b;
   }
 
   // What stays cannot be moved, so the disk may go; the question that follows frees those titles.
@@ -255,11 +257,13 @@
   function away(d) {
     if (d.away.restart) return [restartLead(d), lostBar('Away')];
     var was = { emptying: 'mediaman goes on emptying it once it is back.', empty: 'It is empty, and leaves the list by itself.' }[d.away.was];
+    var ask = MM.panel.disks.asked(d) && MM.panel.diskActions.question(d);
     return [
+      ask && MM.parts.note({ title: ask.title, text: ask.text, action: ask.actions }),
       lead(d.name, 'Away since ' + since(d.away.since), true),
       lostBar('Away'),
       was && el('p', 'gl-note', was),
-      d.away.can_go && group([row('This disk is gone for good', 'If it broke or will never be plugged in again.',
+      !ask && d.away.can_go && group([row('This disk is gone for good', 'If it broke or will never be plugged in again.',
         press('Gone for good', 'gone', function (b) { MM.panel.diskActions.gone(d, b); }))]),
       refusedLine(),
     ];
@@ -302,7 +306,7 @@
       }
       if (!read) return [el('p', 'gl-note ad-wait', [el('i', 'gl-spin', null, { 'aria-hidden': 'true' }), 'Looking…'], { role: 'status' })];
       return [lead('This disk is no longer listed', 'It may have been unplugged or taken off the list.'),
-        el('div', 'ad-foot', [el('button', 'gl-btn gl-btn--main', 'Done', { type: 'button', 'data-k': 'done', 'data-you-go': 'storage' })])];
+        el('div', 'ad-foot', [done()])];
     }
     if (d.state === 'gone') return gone(d);
     if (d.state === 'away') return away(d);

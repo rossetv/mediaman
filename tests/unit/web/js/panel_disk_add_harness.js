@@ -35,6 +35,8 @@ async function page(given) {
   };
   w.went = [];
   w.ctx.MM.you = { shown: () => true, go: (place) => w.went.push(place) };
+  w.toSpace = 0;
+  w.ctx.MM.panel.diskActions = { toSpace: () => { w.toSpace += 1; } };
   w.ctx.MM.parts.note = (o) => w.build(['div', { class: 'st-note' }, ['span', { class: 'st-note__t' }, o.title + ' ' + o.text]]);
   w.build(['div', { 'data-you-group': 'disk' }, ['div', { 'data-dk': 'add' }]]);
   vm.runInContext(fs.readFileSync(path.join(JS, 'panel/disk_add.js'), 'utf8'), w.ctx);
@@ -47,7 +49,7 @@ async function page(given) {
   w.press = async (node) => { w.click(node); await w.advance(); };
   w.seen = () => ({
     text: plain(w.root), buttons: w.root.querySelectorAll('button').map(plain),
-    went: w.went, posts: w.requests.filter((r) => r[0] === 'POST').map((r) => [r[1], r[2]]),
+    went: w.went, toSpace: w.toSpace, posts: w.requests.filter((r) => r[0] === 'POST').map((r) => [r[1], r[2]]),
   });
   return w;
 }
@@ -102,6 +104,14 @@ const scenarios = {
     const read = reads();
     await w.press(w.button('Look again'));
     return { before, again: reads() - read, ...w.seen() };
+  },
+
+  // Done on the ready page.
+  async done(given) {
+    const w = await page(given);
+    await w.show('storage/add/ready');
+    await w.press(w.button('Done'));
+    return w.seen();
   },
 
   // A page loaded again while a disk is being set up.

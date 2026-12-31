@@ -27,7 +27,18 @@ async function page(given) {
   w.ctx.MM.you = { shown: () => true, go: (place) => w.went.push(place), frame() {}, retitle() {} };
   w.ctx.MM.api.delete = (url) => { w.requests.push(['DELETE', url]); return Promise.resolve({ ok: true }); };
   w.ctx.MM.panel.diskAdd = { share: (id) => w.shared.push(id) };
-  w.ctx.MM.panel.diskActions = { stop() {}, gone() {} };
+  w.toSpace = 0;
+  w.asked = [];
+  w.ctx.MM.panel.diskActions = {
+    stop() {}, gone() {},
+    toSpace: () => { w.toSpace += 1; },
+    question: (d) => ({
+      title: 'Is ' + d.name + ' coming back?', text: 'It has been away.',
+      actions: ['Coming back', 'Gone for good'].map((label) => ({ label, onPress: () => w.asked.push(label) })),
+    }),
+  };
+  w.ctx.MM.parts.note = (o) => w.build(['div', { class: 'st-note' }, ['span', {}, o.title + ' ' + o.text]].concat(
+    o.action.map((a) => ['button', {}, a.label])));
   w.build(['div', { 'data-you-group': 'disk' }, ['div', { 'data-dk': 'disk' }]]);
   vm.runInContext(fs.readFileSync(path.join(JS, 'panel/disk_page.js'), 'utf8'), w.ctx);
   w.emit('mm:you-shown', { group: 'disk', path: 'storage/disk/' + given.disk.id });
@@ -37,7 +48,7 @@ async function page(given) {
   w.press = async (node) => { w.click(node); await w.advance(); };
   w.seen = () => ({
     text: plain(w.root), buttons: w.root.querySelectorAll('button').filter((b) => !b.hidden).map(plain),
-    went: w.went, shared: w.shared,
+    went: w.went, shared: w.shared, toSpace: w.toSpace, asked: w.asked,
     writes: w.requests.filter((r) => r[0] !== 'GET').map((r) => [r[0], r[1], r[2]]),
   });
   return w;

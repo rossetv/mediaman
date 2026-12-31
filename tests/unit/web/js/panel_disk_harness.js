@@ -52,6 +52,9 @@ async function page(given) {
   w.went = [];
   w.copied = [];
   ctx.MM.you = { shown: () => true, go: (place) => w.went.push(place) };
+  // Where the pane's entries are in the history: Disk space is the second.
+  w.steps = [];
+  ctx.history = { state: { mm: { at: 1 } }, go: (n) => w.steps.push(n) };
   ctx.MM.dom.copyText = (text) => { w.copied.push(text); return Promise.resolve(); };
   ctx.MM.api.postForm = (url, body) => ctx.MM.api.post(url, body);
   ctx.matchMedia = () => ({ matches: true });
@@ -261,6 +264,17 @@ const scenarios = {
       last: plain(w.q('last')), add: !w.q('add-disk').hidden, note: plain(w.q('note')),
       buttons: w.q('note').querySelectorAll('button').map(plain), lines: plain(w.q('lines')),
     };
+  },
+
+  // A finished page above Disk space is done with.
+  async done({ at, closed, ...given }) {
+    const w = await page(given);
+    if (closed) w.emit('mm:you-hidden', { group: 'disk' });
+    w.ctx.history.state.mm.at = at;
+    const went = [];
+    w.ctx.MM.you.go = (place, opts) => went.push([place, opts]);
+    w.ctx.MM.panel.diskActions.toSpace();
+    return { steps: w.steps, went };
   },
 
   // A question answered by the keyboard goes: what has the focus then.

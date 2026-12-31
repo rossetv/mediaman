@@ -184,6 +184,18 @@ def test_a_disk_plex_knows_by_another_path_goes_on_from_what_a_person_types(conn
     assert places.disk(conn, disk_id).roots[1].plex_path == "/mnt/pool/Garage/tv"
 
 
+def test_a_path_plex_does_not_have_is_the_one_named(conn, garage, plex):
+    plex.prefix = "/mnt/pool"
+    disk_id = adding.begin(conn, garage, "Garage")
+    adding.carry_on(conn, plex, None, now=NOW)
+
+    adding.retry(conn, disk_id, "/mnt/other/Garage")
+    adding.carry_on(conn, plex, None, now=NOW)
+
+    row = conn.execute("SELECT setup FROM engine_disks WHERE id = ?", (disk_id,)).fetchone()
+    assert "Plex has no folder /mnt/other/Garage." in json.loads(row["setup"])["plex"]["said"]
+
+
 def test_a_disk_that_fails_under_the_test_folder_is_not_told_as_plex_being_silent(
     conn, garage, plex, monkeypatch
 ):

@@ -81,7 +81,27 @@ def test_a_disk_counted_as_gone_is_taken_off_the_list() -> None:
     gone = {"at": "2026-12-19T10:00:00+00:00", "restart": False}
     out = _run("act", _disk(state="gone", gone=gone), press="Take it off")
     assert out["writes"] == [["DELETE", "/api/disks/3", None]]
-    assert out["went"] == ["storage"]
+    assert out["toSpace"] == 1 and out["went"] == []
+
+
+@pytest.mark.parametrize("state", ["empty", "emptying"])
+def test_done_goes_to_disk_space_as_the_way_back_has_it(state: str) -> None:
+    emptying = _MOVED if state == "emptying" else None
+    out = _run("act", _disk(state=state, emptying=emptying), press="Done")
+    assert out["toSpace"] == 1 and out["went"] == []
+
+
+@pytest.mark.parametrize(
+    ("over", "offered"),
+    [
+        ({"asked": True, "answer": None}, ["Coming back", "Gone for good"]),
+        ({"asked": False, "answer": None}, ["Gone for good"]),
+        ({"asked": True, "answer": "coming"}, ["Gone for good"]),
+    ],
+    ids=["the question is open", "not asked yet", "answered"],
+)
+def test_an_away_disk_offers_both_answers_while_the_question_is_open(over, offered) -> None:
+    assert _run("look", _away(**over))["buttons"] == offered
 
 
 def test_a_new_name_is_saved_and_a_taken_one_is_said() -> None:

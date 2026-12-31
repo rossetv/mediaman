@@ -113,6 +113,20 @@ def test_a_browser_that_did_not_start_it_names_the_folder_plex_cannot_find() -> 
     assert "Plex has no folder /disks/garage." in out["text"]
 
 
+def test_the_path_that_was_tried_is_the_one_named() -> None:
+    failed = _setup("done", "failed", "plex_cannot_find")
+    failed["steps"]["plex"]["said"] = "Plex has no folder /Volumes/Garage."
+    out = _run("reload", adding=ADDING, setup=failed)
+    assert "Plex has no folder /Volumes/Garage." in out["text"]
+    assert "/disks/garage." not in out["text"]
+
+
+def test_done_on_the_ready_page_goes_to_disk_space_as_the_way_back_has_it() -> None:
+    done = {"adding": 9, "name": "Garage", "path": "/disks/garage", "total": 8 * T, "done": True}
+    out = _run("done", session={"mm-disk-pick": json.dumps(done)})
+    assert out["toSpace"] == 1 and out["went"] == []
+
+
 def test_a_disk_in_use_is_taken_up_for_every_library_by_its_own_route() -> None:
     shared = _candidate("Archive", disk_id=3, holds=["movie"])
     out = _run("share", candidates={**CANDIDATES, "disks": [shared]})
@@ -141,7 +155,7 @@ def test_a_disk_being_added_can_be_given_up_while_it_works_and_where_it_failed(p
     assert out["before"]["buttons"][-1] == "Don’t add it"
     assert out["deleted"] == ["/api/disks/9"]
     assert out["said"] == ["Garage was not added"]
-    assert out["went"] == ["storage"]
+    assert out["toSpace"] == 1 and out["went"] == []
 
 
 def test_a_disk_in_use_that_is_being_set_up_is_not_offered_to_be_given_up() -> None:

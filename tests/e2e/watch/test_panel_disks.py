@@ -55,6 +55,36 @@ def test_a_disk_is_added_to_ready_and_listed(page: Any, watch_state: WatchApp) -
     assert _disks(watch_state)[NEW_DISK] == "ok"
 
 
+def _finish_adding(page: Any) -> None:
+    _panel(page).get_by_role("button", name="Add this disk").press("Enter")
+    _panel(page).get_by_role("button", name="Done").press("Enter", timeout=30_000)
+    expect(_panel(page).locator(".dk-disk", has_text=NEW_DISK)).to_be_visible()
+
+
+@pytest.mark.parametrize("watch_state", ["disks_add"], indirect=True)
+def test_done_leaves_the_finished_page_out_of_the_way_back(
+    page: Any, watch_state: WatchApp
+) -> None:
+    back = _panel(page).locator("[data-you-back]")
+    page.goto(f"{watch_state.url}/?you=storage")
+    _panel(page).get_by_role("link", name="Add a disk").press("Enter")
+    _panel(page).locator("button.gl-row", has_text=NEW_DISK).press("Enter")
+    _finish_adding(page)
+
+    expect(back).to_have_text("Settings")
+    back.press("Enter")
+    expect(page).to_have_url(f"{watch_state.url}/settings")
+
+
+@pytest.mark.parametrize("watch_state", ["disks_add"], indirect=True)
+def test_done_reached_by_address_leads_back_to_settings(page: Any, watch_state: WatchApp) -> None:
+    _pick(page, watch_state)
+    page.goto(f"{watch_state.url}/?you=storage/add/what")
+    _finish_adding(page)
+
+    expect(_panel(page).locator("[data-you-back]")).to_have_text("Settings")
+
+
 @pytest.mark.parametrize("watch_state", ["disks_add_plex_fails"], indirect=True)
 def test_where_plex_cannot_find_it_a_typed_path_sets_the_disk_up(
     page: Any, watch_state: WatchApp
