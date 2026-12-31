@@ -1,0 +1,519 @@
+/* Adding a disk: which one, what mediaman sets up, and how far it has got. The disk picked and the
+   one being set up are remembered in the browser, so a reload or a step away shows them again;
+   the server goes on setting up by itself.
+
+   MM.panel.diskAdd.share(id) takes a disk in use to step 2, to be used for every library.
+
+   Needs core/api.js, core/dom.js, core/reauth.js, panel/parts.js and panel/disks.js. */
+(function () {
+  'use strict';
+
+  var MM = window.MM;
+  var D = document;
+  var el = MM.dom.el;
+  var icon = MM.dom.icon;
+  var root = D.querySelector('[data-you-group="disk"] [data-dk="add"]');
+  if (!root) return;
+
+  var POLL_MS = 2000;
+  var PICK = 'mm-disk-pick';
+  var ADDING = 'mm-disk-adding';
+  var STEPS = ['folders', 'plex', 'nzbget'];
+  var KIND_WORDS = { movie: 'films', tv: 'TV', anime: 'anime' };
+  var NOT_HERE = 'Not here? Give mediaman the folder above your media disks in docker-compose.yml, then run ' +
+    'docker compose up -d. That folder should hold media disks only.';
+  var BUSY_WORDS = {
+    nzbget_busy: 'NZBGet is downloading. This goes on once it is done.',
+    plex_silent: 'Plex isn’t answering. This goes on once it does.',
+    plex_waiting: 'Plex hasn’t taken the folder yet. mediaman tries again.',
+  };
+  var REFUSED = {
+    name_taken: 'Another disk has that name.',
+    bad_name: 'Give the disk a name.',
+    bad_path: 'Give the whole path, as Plex has it.',
+    not_listed: 'mediaman doesn’t see that disk any more.',
+    read_only: 'mediaman can’t write to it. Check the permissions of the disk.',
+    one_folder: 'mediaman sees only one folder of it. Give mediaman the folder above your media disks.',
+    accent: 'Its path has a special character, which NZBGet’s settings can’t take. Rename the folder.',
+    plex_silent: 'Plex isn’t answering. Try again once it does.',
+  };
+
+  var at = null; // the address on show, one of ours
+  var found = null; // the last answer of the candidates
+  var lost = false; // that answer did not come
+  var setup = null; // the last answer of the disk's setup
+  var timer = null;
+  var turn = 0; // counts each show, so an answer for an earlier one is dropped
+  var refused = null; // {code, folders, words} of the last press
+  var typed = ''; // where Plex sees it, as typed
+  var sending = false;
+  var mark = '';
+
+  /* ── What is remembered ── */
+
+  function store(name) { return name === PICK ? window.sessionStorage : window.localStorage; }
+
+  function recall(name) {
+    try { return JSON.parse(store(name).getItem(name)); } catch (e) { return null; }
+  }
+
+  function remember(name, value) {
+    try {
+      if (value === null) store(name).removeItem(name);
+      else store(name).setItem(name, JSON.stringify(value));
+    } catch (e) { /* only a reload loses it */ }
+  }
+
+  /* ── Words ── */
+
+  function size(n) { return MM.panel.disks.size(n).replace(/ /g, '\u00a0'); }
+  function joined(names) { return MM.panel.disks.joined(names); }
+
+  function kindWords(kinds) {
+    return ['movie', 'tv', 'anime'].filter(function (k) { return kinds.indexOf(k) !== -1; })
+      .map(function (k) { return KIND_WORDS[k]; });
+  }
+
+  function roomWords(d) { return size(d.free) + ' free of ' + size(d.total); }
+
+  function whyWords(d) {
+    if (d.why_not === 'read_only') return 'mediaman can’t write to it. Check the permissions of ' + d.path + '.';
+    if (d.why_not === 'accent') return REFUSED.accent;
+    var held = kindWords(d.holds || []);
+    return 'mediaman sees only ' + (held.length === 1 ? 'its ' + held[0] + ' folder' : 'one folder of it') +
+      '. Give mediaman the folder above your media disks in docker-compose.yml, then run docker compose up -d.';
+  }
+
+  /* ── Parts ── */
+
+  function lead(title, words) {
+    return el('div', 'gl-lead', [el('h3', null, title), words && el('p', null, words)]);
+  }
+
+  function spin(words) {
+    return el('p', 'gl-note ad-wait', [el('i', 'gl-spin', null, { 'aria-hidden': 'true' }), words], { role: 'status' });
+  }
+
+  function row(label, sub, control) {
+    return el('div', 'setg-row', [
+      el('div', null, [el('div', 'setg-row-lbl', label), sub && el('div', 'setg-row-sub', sub)]),
+      el('div', null, control || null),
+    ]);
+  }
+
+  function press(label, key, main, then) {
+    var b = el('button', 'gl-btn' + (main ? ' gl-btn--main' : ''), label, { type: 'button', 'data-k': key, 'data-changes': '' });
+    b.addEventListener('click', function () { if (b.getAttribute('aria-disabled') !== 'true') then(b); });
+    return b;
+  }
+
+  function foot(kids) { return el('div', 'ad-foot', kids); }
+
+  function field(label, value, key, extra) {
+    return el('input', 'inp ad-name', null, Object.assign(
+      { type: 'text', 'aria-label': label, value: value, 'data-k': key, autocomplete: 'off', spellcheck: 'false' }, extra || {}));
+  }
+
+  var SIGNS = { done: ['i-check', 'Done', ' is-ok'], failed: ['i-triangle-exclamation', 'Failed', ' gl-amber'] };
+
+  function sign(state) {
+    if (!state) return null;
+    if (state === 'doing') return el('span', 'ad-st', el('i', 'gl-spin', null, { 'aria-hidden': 'true' }), { role: 'img', 'aria-label': 'Working' });
+    var s = SIGNS[state];
+    return el('span', 'ad-st' + s[2], icon(s[0]), { role: 'img', 'aria-label': s[1] });
+  }
+
+  // The three rows, each with its sign and, where a step waits, what it waits for.
+  function stepRows(disk, states) {
+    var libraries = disk.libraries || [];
+    var words = kindWords(libraries.map(function (l) { return l.kind; }));
+    var titles = libraries.map(function (l) { return l.name; });
+    var rows = {
+      folders: ['Folders for ' + (joined(words) || 'your libraries'), 'What is on the disk already stays as it is.'],
+      plex: ['Plex', 'Adds the folders to ' + (joined(titles) || 'your libraries') + '.'],
+      nzbget: ['NZBGet', 'Downloads for this disk finish on it.'],
+    };
+    return el('div', 'gl-group', STEPS.map(function (step) {
+      var s = states[step] || {};
+      return row(rows[step][0], (s.sign === 'doing' && BUSY_WORDS[s.code]) || rows[step][1], sign(s.sign));
+    }));
+  }
+
+  // The first step that is not done spins or says it failed; those after it wait their turn.
+  function signs() {
+    var out = {};
+    var running = true;
+    STEPS.forEach(function (name) {
+      var step = (setup && setup.steps && setup.steps[name]) || { state: 'todo' };
+      var shown = step.state === 'done' || (setup && setup.ready) ? 'done'
+        : running ? (step.state === 'failed' ? 'failed' : 'doing') : null;
+      if (shown !== 'done') running = false;
+      out[name] = { sign: shown, code: step.code };
+    });
+    return out;
+  }
+
+  function failedStep() {
+    var steps = (setup && setup.steps) || {};
+    var name = STEPS.filter(function (s) { return steps[s] && steps[s].state === 'failed'; })[0];
+    return name ? steps[name] : null;
+  }
+
+  function noLeaveNote(disk, folders, said) {
+    var text = folders && folders.length
+      ? 'Add its folders to MEDIAMAN_DELETE_ROOTS where mediaman is set up on your server, then run docker compose up -d: ' +
+        folders.join(', ') + '.'
+      : said;
+    return MM.parts.note({ title: 'mediaman may not delete on ' + disk.name, text: text });
+  }
+
+  function failNote(disk, step) {
+    var code = step.code;
+    var said = step.said;
+    if (code === 'no_leave') return noLeaveNote(disk, step.folders, said);
+    var title = 'mediaman couldn’t set up ' + disk.name;
+    var text = said || 'Something went wrong. Try again.';
+    if (code === 'plex_cannot_find') {
+      title = 'Plex can’t find ' + disk.name;
+      text = 'Plex has no folder ' + disk.path + '. It may know the disk by another path.';
+    } else if (code === 'plex_silent') {
+      title = 'Plex isn’t answering';
+      text = 'Try again once it does.';
+    } else if (String(code).indexOf('nzbget_') === 0) {
+      title = code === 'nzbget_cannot_find' ? 'NZBGet can’t find ' + disk.name : 'NZBGet couldn’t be set up';
+      text = code === 'nzbget_busy' ? BUSY_WORDS.nzbget_busy : said || 'Check NZBGet, then try again.';
+    }
+    return MM.parts.note({ title: title, text: text });
+  }
+
+  function alertLine(words) { return words ? el('p', 'gl-note gl-amber ad-refused', words, { role: 'alert' }) : null; }
+
+  /* ── Drawing ── */
+
+  function draw(key, nodes) {
+    if (key === mark) return;
+    mark = key;
+    var held = D.activeElement && root.contains(D.activeElement) && D.activeElement.getAttribute('data-k');
+    root.replaceChildren.apply(root, nodes.filter(Boolean));
+    if (!held) return;
+    var back = root.querySelector('[data-k="' + held + '"]');
+    if (back) back.focus({ preventScroll: true });
+  }
+
+  function diskRow(d) {
+    var held = d.disk_id !== null && d.disk_id !== undefined;
+    var sub = d.why_not ? whyWords(d)
+      : held ? 'Holds only ' + (joined(kindWords(d.holds || [])) || 'its own libraries') + ' now' : d.path;
+    var words = el('span', 'gl-row__t', [d.name, el('small', d.why_not ? 'gl-amber' : null, sub)]);
+    var value = el('span', 'gl-row__v', d.why_not ? size(d.total) : roomWords(d));
+    if (d.why_not) return el('div', 'gl-row is-not', [words, value]);
+    var b = el('button', 'gl-row', [words, value, icon('i-chevron-right')],
+      { type: 'button', 'data-k': 'disk ' + d.path, 'data-you-go': 'storage/add/what' });
+    b.addEventListener('click', function () {
+      remember(PICK, { path: d.path, disk_id: held ? d.disk_id : null });
+    });
+    return b;
+  }
+
+  // The disk being set up is not among the candidates, so it keeps a row of its own.
+  function pendingRow(adding) {
+    var b = el('button', 'gl-row', [
+      el('span', 'gl-row__t', [adding.name, el('small', null, 'Being set up')]), icon('i-chevron-right'),
+    ], { type: 'button', 'data-k': 'adding', 'data-you-go': 'storage/add/what' });
+    b.addEventListener('click', function () { remember(PICK, null); });
+    return b;
+  }
+
+  function drawList() {
+    var head = lead('Which disk?', 'These are the ones mediaman can see and does not use yet.');
+    if (!found) {
+      return draw('list wait ' + lost, lost
+        ? [head, alertLine('Couldn’t look for disks.'), foot([press('Try again', 'retry', true, function () { lost = false; drawList(); look(); })])]
+        : [head, spin('Looking for disks…')]);
+    }
+    var adding = recall(ADDING);
+    var rows = (adding && !adding.done ? [pendingRow(adding)] : []).concat(found.disks.map(diskRow));
+    draw(JSON.stringify(['list', found, adding && !adding.done && adding.id]), [
+      head,
+      rows.length ? el('div', 'gl-group', rows) : el('p', 'gl-note', 'mediaman sees no disk it does not use.'),
+      el('p', 'gl-note', NOT_HERE),
+    ]);
+  }
+
+  function candidate(pick) {
+    var shared = pick.disk_id !== null && pick.disk_id !== undefined;
+    return found && found.disks.filter(function (d) {
+      return shared ? d.disk_id === pick.disk_id : d.path === pick.path && (d.disk_id === null || d.disk_id === undefined);
+    })[0];
+  }
+
+  function drawWhat(pick, d) {
+    var share = d.disk_id !== null && d.disk_id !== undefined;
+    var leave = refused && refused.code === 'no_leave' ? refused : null;
+    var name = pick.name !== undefined ? pick.name : d.name;
+    var shown = { name: name || d.name, path: d.path, libraries: found.libraries };
+    var input = !share && field('Name', name, 'name', { maxlength: '64' });
+    if (input) {
+      input.addEventListener('input', function () {
+        pick.name = input.value;
+        remember(PICK, pick);
+      });
+    }
+    var label = share ? 'Use it for everything' : 'Add this disk';
+    var button = leave
+      ? press('Look again', 'add', false, function (b) { send(pick, d, b, 'Looking…'); })
+      : press(label, 'add', true, function (b) { send(pick, d, b, 'Adding…'); });
+    if (input) {
+      input.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') { e.preventDefault(); button.click(); }
+      });
+    }
+    draw(JSON.stringify(['what', d, found.libraries, refused]), [
+      leave && noLeaveNote(shown, leave.folders, leave.words),
+      lead(d.name, roomWords(d)),
+      input && el('div', 'gl-group', row('Name', null, input)),
+      el('h3', 'gl-title', 'What mediaman sets up'),
+      stepRows(shown, leave ? { folders: { sign: 'failed' } } : {}),
+      refused && !leave ? alertLine(refused.words) : null,
+      foot([button]),
+    ]);
+  }
+
+  function drawProgress(adding) {
+    var done = at === 'storage/add/ready';
+    var fail = !done && failedStep();
+    var cannotFind = fail && fail.code === 'plex_cannot_find';
+    var where = cannotFind && field('Where Plex sees it', typed, 'where');
+    if (where) where.addEventListener('input', function () { typed = where.value; });
+    var button;
+    if (done) {
+      button = el('button', 'gl-btn gl-btn--main', 'Done', { type: 'button', 'data-k': 'done', 'data-you-go': 'storage' });
+    } else if (fail) {
+      button = press(fail.code === 'no_leave' ? 'Look again' : 'Try again', 'retry', fail.code !== 'no_leave',
+        function (b) { retry(adding, b); });
+      if (where) {
+        where.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter') { e.preventDefault(); button.click(); }
+        });
+      }
+    } else {
+      button = el('button', 'gl-btn gl-btn--main', null, { type: 'button', 'data-k': 'busy' });
+      MM.parts.wait(button, 'Adding…');
+    }
+    draw(JSON.stringify(['progress', at, adding.id, setup, refused]), [
+      fail && failNote(adding, fail),
+      done ? lead(adding.name + ' is ready', 'New titles can go there from now on. There is nothing else to do.')
+        : lead(adding.name, adding.free === undefined ? '' : roomWords(adding)),
+      where && el('div', 'gl-group', row('Where Plex sees it', 'As you would type it in Plex.', where)),
+      el('h3', 'gl-title', done ? 'Set up' : 'Setting up'),
+      stepRows(adding, done ? { folders: { sign: 'done' }, plex: { sign: 'done' }, nzbget: { sign: 'done' } } : signs()),
+      refused ? alertLine(refused.words) : null,
+      foot([button]),
+    ]);
+  }
+
+  /* ── Asking ── */
+
+  function onShow() { return at !== null && MM.you.shown('disk'); }
+
+  function go(place) {
+    var mine = turn;
+    setTimeout(function () { if (mine === turn && onShow()) MM.you.go(place, { replace: true }); }, 0);
+  }
+
+  function look() {
+    var mine = turn;
+    MM.api.get('/api/disks/candidates').then(function (data) {
+      if (mine !== turn) return;
+      found = data;
+      lost = false;
+      show();
+    }, function () {
+      if (mine !== turn) return;
+      found = null;
+      lost = true;
+      show();
+    });
+  }
+
+  function poll() {
+    clearTimeout(timer);
+    var mine = turn;
+    var adding = recall(ADDING);
+    if (!adding || adding.done) return;
+    MM.api.get('/api/disks/' + adding.id + '/setup').then(function (data) {
+      if (mine !== turn) return;
+      setup = data;
+      if (data.ready) {
+        adding.done = true;
+        remember(ADDING, adding);
+        MM.panel.disks.again();
+        if (at === 'storage/add/what') return go('storage/add/ready');
+        return show();
+      }
+      show();
+      if (at === 'storage/add/what' && !failedStep()) later();
+    }, function (err) {
+      if (mine !== turn) return;
+      if (err && err.status === 404) {
+        remember(ADDING, null);
+        return go('storage/add');
+      }
+      later();
+    });
+  }
+
+  function later() {
+    clearTimeout(timer);
+    var mine = turn;
+    timer = setTimeout(MM.api.poll(function () {
+      if (mine !== turn || !onShow()) return;
+      if (D.hidden) return later();
+      poll();
+    }), POLL_MS);
+  }
+
+  function refusal(err, fallback) {
+    var code = err && err.error;
+    var data = (err && err.data) || {};
+    return {
+      code: code,
+      folders: data.folders,
+      words: REFUSED[code] || (code === 'network_error' ? err.message : fallback),
+    };
+  }
+
+  function post(path, body, what) {
+    return MM.reauth.run(function () { return MM.api.post(path, body); }, { what: what });
+  }
+
+  function send(pick, d, button, words) {
+    if (sending) return;
+    var share = d.disk_id !== null && d.disk_id !== undefined;
+    var name = (share ? d.name : pick.name !== undefined ? pick.name : d.name).trim();
+    if (!name) {
+      refused = refusal({ error: 'bad_name' });
+      return show();
+    }
+    sending = true;
+    var done = MM.parts.wait(button, words);
+    var mine = turn;
+    var libraries = found.libraries;
+    var sent = share ? post('/api/disks/' + d.disk_id + '/share', undefined, 'use this disk for everything')
+      : post('/api/disks', { path: d.path, name: name }, 'add a disk');
+    sent.then(function (data) {
+      sending = false;
+      done();
+      remember(ADDING, {
+        id: share ? d.disk_id : data.id, name: name, path: d.path, total: d.total, free: d.free, libraries: libraries,
+      });
+      remember(PICK, null);
+      MM.panel.disks.again();
+      if (mine !== turn) return;
+      refused = null;
+      setup = null;
+      typed = '';
+      show();
+      poll();
+    }, function (err) {
+      sending = false;
+      done();
+      if (mine !== turn || (err && err.error === 'reauth_cancelled')) return;
+      refused = refusal(err, 'Couldn’t add the disk. Try again.');
+      show();
+    });
+  }
+
+  function retry(adding, button) {
+    if (sending) return;
+    sending = true;
+    var done = MM.parts.wait(button, 'Trying…');
+    var mine = turn;
+    var path = typed.trim();
+    post('/api/disks/' + adding.id + '/setup', path ? { plex_path: path } : {}, 'try setting up the disk again').then(function () {
+      sending = false;
+      done();
+      if (mine !== turn) return;
+      refused = null;
+      setup = null;
+      show();
+      poll();
+    }, function (err) {
+      sending = false;
+      done();
+      if (mine !== turn || (err && err.error === 'reauth_cancelled')) return;
+      refused = refusal(err, 'Couldn’t try again. Try again.');
+      // Still no leave: the note is told as the step's own is.
+      if (refused.code === 'no_leave' && failedStep()) {
+        failedStep().folders = refused.folders;
+        failedStep().code = 'no_leave';
+        refused = null;
+      }
+      show();
+    });
+  }
+
+  /* ── The page ── */
+
+  function show() {
+    if (at === 'storage/add') return drawList();
+    var adding = recall(ADDING);
+    if (at === 'storage/add/ready') {
+      if (adding && adding.done) return drawProgress(adding);
+      return go(adding ? 'storage/add/what' : 'storage/add');
+    }
+    var pick = recall(PICK);
+    if (pick) {
+      if (!found) return draw('what wait ' + lost, lost
+        ? [alertLine('Couldn’t look for the disk.'), foot([press('Try again', 'retry', true, function () { lost = false; show(); look(); })])]
+        : [spin('Looking…')]);
+      var d = candidate(pick);
+      if (d && !d.why_not) return drawWhat(pick, d);
+      remember(PICK, null);
+      return go('storage/add');
+    }
+    if (adding && !adding.done) return drawProgress(adding);
+    go(adding ? 'storage/add/ready' : 'storage/add');
+  }
+
+  function leave() {
+    at = null;
+    turn += 1;
+    clearTimeout(timer);
+  }
+
+  D.addEventListener('mm:you-shown', function (e) {
+    if (e.detail.group !== 'disk') return;
+    var path = e.detail.path;
+    if (path !== 'storage/add' && path !== 'storage/add/what' && path !== 'storage/add/ready') return leave();
+    at = path;
+    turn += 1;
+    clearTimeout(timer);
+    refused = null;
+    sending = false;
+    typed = '';
+    setup = null;
+    var adding = recall(ADDING);
+    var pick = recall(PICK);
+    if (path === 'storage/add' || (path === 'storage/add/what' && pick)) {
+      // What was drawn stands until the newer answer is in.
+      if (lost) found = null;
+      lost = false;
+      show();
+      look();
+      if (path === 'storage/add' && adding && !adding.done) poll();
+      return;
+    }
+    mark = '';
+    show();
+    if (path === 'storage/add/what') poll();
+  });
+  D.addEventListener('mm:you-hidden', function (e) { if (e.detail.group === 'disk') leave(); });
+
+  MM.panel.diskAdd = {
+    share: function (id) {
+      remember(PICK, { disk_id: id });
+      MM.you.go('storage/add/what');
+    },
+  };
+})();
