@@ -625,3 +625,18 @@ def test_the_sweep_job_drops_expired_download_links_and_keeps_live_ones(
 
     assert not download_token_claimed(conn, "expired")
     assert download_token_claimed(conn, "live")
+
+
+def test_the_disks_are_looked_after_each_minute_on_a_thread_of_their_own():
+    from datetime import timedelta
+
+    def look_after() -> None:
+        return None
+
+    scheduler = start_scheduler(scan_fn=lambda: None, secret_key="test", disks_fn=look_after)
+
+    job = scheduler.get_job("disks")
+    assert job.func is look_after
+    assert job.trigger.interval == timedelta(minutes=1)
+    assert job.max_instances == 1 and job.coalesce is True
+    assert [j.id for j in scheduler.get_jobs() if j.executor == job.executor] == ["disks"]

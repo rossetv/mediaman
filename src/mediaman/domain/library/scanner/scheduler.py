@@ -49,6 +49,7 @@ _DEFAULT_MISFIRE_GRACE_SECONDS = 3600
 # The minute-by-minute jobs start apart, so they do not all wake in the same second.
 _EVICTION_OFFSET = timedelta(seconds=20)
 _TITLE_FILL_OFFSET = timedelta(seconds=40)
+_DISKS_OFFSET = timedelta(seconds=50)
 # How soon after a start the jobs not worth an interval's wait first run.
 _SOON_AFTER_A_START = timedelta(minutes=2)
 # How soon after a start the daily look at swaps first runs.
@@ -240,6 +241,7 @@ def _catch_up_weekly_run(scan_fn: Callable[[], None], not_before: datetime) -> N
 
 #: The executor of the jobs that run every minute; see ``start_scheduler``.
 _FAST_EXECUTOR = "fast"
+_DISKS_EXECUTOR = "disks"
 
 
 def _job_executor(workers: int, name: str) -> BaseExecutor:
@@ -270,6 +272,20 @@ def _add_eviction_job(scheduler: BackgroundScheduler, evict_fn: Callable[[], Non
         max_instances=1,
         coalesce=True,
         # A pass that comes late is of no use: the next one is due within the minute.
+        misfire_grace_time=60,
+    )
+
+
+def _add_disks_job(scheduler: BackgroundScheduler, disks_fn: Callable[[], None]) -> None:
+    scheduler.add_job(
+        disks_fn,
+        trigger=_minutely_from(_DISKS_OFFSET),
+        id="disks",
+        # A thread of its own: a disk that sleeps or is measured holds up no other job.
+        executor=_DISKS_EXECUTOR,
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
         misfire_grace_time=60,
     )
 
@@ -610,6 +626,7 @@ def start_scheduler(
     secret_key: str,
     ratings_fn: RatingsFn | None = None,
     evict_fn: Callable[[], None] | None = None,
+    disks_fn: Callable[[], None] | None = None,
 ) -> BackgroundScheduler:
     """Start a background scheduler with weekly scan and optional library sync.
 
@@ -626,6 +643,7 @@ def start_scheduler(
         ratings_fn: Optional job run every 10 minutes with a job DB connection and
             whether the scheduler has stopped; it fills the ratings cache.
         evict_fn: Optional zero-argument callable run every minute: the evictor's pass.
+        disks_fn: Optional zero-argument callable run every minute: what the disks need.
 
     Returns:
         The running BackgroundScheduler instance.
@@ -655,6 +673,7 @@ def start_scheduler(
             executors={
                 "default": _job_executor(4, "scheduler"),
                 _FAST_EXECUTOR: _job_executor(2, "scheduler-fast"),
+                _DISKS_EXECUTOR: _job_executor(1, "scheduler-disks"),
             }
         )
         _scheduler.add_listener(
@@ -678,6 +697,8 @@ def start_scheduler(
         )
         if evict_fn is not None:
             _add_eviction_job(_scheduler, evict_fn)
+        if disks_fn is not None:
+            _add_disks_job(_scheduler, disks_fn)
         _scheduler.start()
         return _scheduler
 
