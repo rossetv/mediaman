@@ -1158,6 +1158,9 @@ def _plan(
     over, here = 0, look.as_it_is
     for landing in look.incoming.landings:
         if not _goes_for(run.conn, disk, landing):
+            # One under way can go nowhere else: that it waits has to be told.
+            if not landing.wish and plan.short_for(landing, look):
+                plan.waiting.append(landing)
             continue
         if landing.passing and plan.short_for(landing, here) == plan.lacks(here):
             continue  # the disk has room for it as it is
