@@ -29,7 +29,7 @@ mediaman moves titles between [disks](storage.md#several-disks) by itself. To ha
 docker compose exec mediaman mediaman-move-title "Orbit Seven" --season 2 --to "Garage"
 ```
 
-Give a name or TMDB id, `--season` for a show, and the disk's name from Disk space. The running app does the move, and the command prints how it goes.
+Give a name or TMDB id and the disk's name from Disk space; `--season` moves one season of a show. The running app does the move, and the command prints how it goes.
 
 ## Environment
 

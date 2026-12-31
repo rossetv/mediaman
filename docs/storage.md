@@ -40,11 +40,12 @@ A disk you already use for one library keeps to that library until you press **U
 
 ### Add a disk
 
-1. Keep your media disks in one folder, one that holds nothing else, and give mediaman that folder with `rslave`, at the same path on both sides:
+1. Keep your new media disks in one folder, one that holds nothing else, and give mediaman that folder with `rslave`, at the same path on both sides. Keep the lines already under `volumes`: without them mediaman no longer finds what is in your libraries.
 
    ```yaml
        volumes:
-         - /disks:/disks:rslave
+         - /mnt/films:/mnt/films    # the lines you have stay
+         - /disks:/disks:rslave     # add this one
    ```
 
    Give Plex and NZBGet the disk too, at the same path if you can.
@@ -64,9 +65,9 @@ mediaman makes the folders, adds them to your Plex libraries and sets up NZBGet.
 
 ### Take a disk out
 
-Open the disk in Disk space and press **Stop using it**. mediaman moves its titles to the other disks, then says when you can unplug it, and emails admins. **Keep using it** stops the move.
+Open the disk in Disk space and press **Stop using it**. mediaman moves its titles to the other disks, then says when you can unplug it, and emails admins. What it cannot move, such as a video it does not know, stays and is named. **Keep using it** stops the move.
 
-Where the other disks have too little room, it says how much does not fit and about how many titles it would evict, and asks first. Kept titles always move; if they alone do not fit, it does not start.
+Where the other disks have too little room, it says how much does not fit and about how many titles it would evict, and asks first. Titles that are kept, or have no copy to download again, are never evicted; if they alone do not fit, it does not start.
 
 On a Mac, Eject can be refused while mediaman runs: `docker compose stop mediaman`, eject, then `docker compose up -d`. If you gave the disk by itself, remove its line from `docker-compose.yml` first.
 
@@ -74,7 +75,7 @@ A disk that gives errors gets no new titles. **Stop using this disk** moves what
 
 ### When a disk goes away
 
-Its titles show as unavailable, and mediaman deletes, moves and downloads nothing because of it. With another disk to take it, anyone can press **Get it again** on a film or season to download a new copy there.
+Its titles can’t be played, and mediaman deletes, moves and downloads nothing because of it. With another disk to take it, anyone can press **Get it again** on a film or season to download a new copy there.
 
 | When | What happens |
 |---|---|
