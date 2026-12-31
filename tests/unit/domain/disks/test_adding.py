@@ -10,7 +10,7 @@ import pytest
 
 from mediaman.domain.disks import adding, measuring, plex_folders
 from mediaman.domain.engine import config_store
-from mediaman.domain.engine.clients.nzbget_setup import SetupNotDone
+from mediaman.domain.engine.clients.nzbget_setup import SetupNotDone, disk_categories
 from mediaman.domain.engine.library import places, store
 from mediaman.platform.storage import mounts
 
@@ -324,6 +324,20 @@ def test_a_folder_a_later_library_may_not_have_stands_on_the_disks_row(
 
     assert _steps(conn, disk_id)["folders"] == ("failed", "no_leave")
     assert not os.path.exists(f"{garage}/kids-films")
+
+
+def test_the_categories_a_disk_had_go_on_being_looked_at_while_more_are_waited_for(
+    conn, disks, garage, plex, monkeypatch
+):
+    old = _old_disk(conn, disks, garage)
+    _nzbget(conn)
+    monkeypatch.setattr(adding, "add_for", lambda *_: "busy")
+    adding.share(conn, old.id)
+    adding.carry_on(conn, plex, object(), now=NOW)
+    conn.execute("UPDATE engine_root_folders SET category = 'Cat-' || id")
+    conn.commit()
+
+    assert [r.id for r in disk_categories(conn)] == [old.roots[0].id]
 
 
 def test_with_no_shared_disk_a_library_takes_the_folder_plex_has_it_in(conn, garage, plex):

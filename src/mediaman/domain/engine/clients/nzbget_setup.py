@@ -295,13 +295,17 @@ def ask_folder(
 
 
 def disk_categories(conn: sqlite3.Connection) -> list[places.Root]:
-    """The root folders with a category of their own, on disks that NZBGet is set up for."""
+    """The root folders with a category of their own that NZBGet is set up for: of a disk whose
+    NZBGet step waits, those it had before."""
     found = []
     for disk in places.disks(conn):
         row = conn.execute("SELECT setup FROM engine_disks WHERE id = ?", (disk.id,)).fetchone()
-        step = json.loads(row["setup"] or "{}").get("nzbget") or {}
-        if step.get("state", "done") == "done":
-            found += [root for root in disk.roots if root.category]
+        setup = json.loads(row["setup"] or "{}")
+        done = (setup.get("nzbget") or {}).get("state", "done") == "done"
+        new = () if done else (setup.get("folders") or {}).get("roots", ())
+        # A disk still being added had none before.
+        if done or disk.state != "adding":
+            found += [root for root in disk.roots if root.category and root.id not in new]
     return found
 
 
