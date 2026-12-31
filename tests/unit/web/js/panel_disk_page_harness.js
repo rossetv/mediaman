@@ -63,6 +63,16 @@ const scenarios = {
     return w.seen();
   },
 
+  // The keyboard is on *press* when a newer reading has the page drawn again.
+  async focused({ press, ...given }) {
+    const w = await page(given);
+    w.button(press).focus();
+    given.disk.away.since = '2026-12-28T20:46:00+00:00';
+    w.ctx.MM.panel.disks.again();
+    await w.advance();
+    return w.doc.activeElement === w.button(press);
+  },
+
   // A newer reading comes while the name is being typed.
   async typing({ name, at, ...given }) {
     const w = await page(given);

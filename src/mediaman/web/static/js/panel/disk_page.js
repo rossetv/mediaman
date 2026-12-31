@@ -258,8 +258,13 @@
     if (d.away.restart) return [restartLead(d), lostBar('Away')];
     var was = { emptying: 'mediaman goes on emptying it once it is back.', empty: 'It is empty, and leaves the list by itself.' }[d.away.was];
     var ask = MM.panel.disks.asked(d) && MM.panel.diskActions.question(d);
+    var note = ask && MM.parts.note({ title: ask.title, text: ask.text, action: ask.actions });
+    // By its key a redraw gives the focus back.
+    if (note) {
+      Array.prototype.forEach.call(note.querySelectorAll('button'), function (b, i) { b.setAttribute('data-k', 'answer-' + i); });
+    }
     return [
-      ask && MM.parts.note({ title: ask.title, text: ask.text, action: ask.actions }),
+      note,
       lead(d.name, 'Away since ' + since(d.away.since), true),
       lostBar('Away'),
       was && el('p', 'gl-note', was),

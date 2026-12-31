@@ -104,6 +104,11 @@ def test_an_away_disk_offers_both_answers_while_the_question_is_open(over, offer
     assert _run("look", _away(**over))["buttons"] == offered
 
 
+@pytest.mark.parametrize("press", ["Coming back", "Gone for good"])
+def test_an_answer_the_keyboard_is_on_keeps_the_focus_when_the_page_redraws(press: str) -> None:
+    assert _run("focused", _away(asked=True, answer=None), press=press) is True
+
+
 def test_a_new_name_is_saved_and_a_taken_one_is_said() -> None:
     taken = {"PUT /api/disks/3": {"fail": 409, "error": "name_taken"}}
     out = _run("rename", _disk(), name="Media", routes=taken)
