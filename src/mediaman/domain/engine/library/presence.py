@@ -16,8 +16,9 @@ next holds something.
 On a shared disk, a folder for each library, the disk tells by itself: where another of its folders
 is there with its marker, an empty one was emptied, and is marked and used as it is.
 
-A shared disk that is noted as away, or any that counts as gone, is back only where one of its
-folders has the word last noted for it. Another disk in its place is away, whatever it holds.
+A shared disk, or any that counts as gone, is itself where one of its folders has the word last
+noted for it, or a few files recorded on it are there. Another disk in its place is away, whatever
+it holds.
 """
 
 from __future__ import annotations
@@ -80,6 +81,10 @@ _WAS_SEEN, _WAS_EMPTY, _CHOSEN, _CHOSEN_AGAIN = "1", "empty", "chosen", "again"
 _NOT_MARKED = "unmarked"
 #: What a first choice may still follow.
 _NEW = ("", _WAS_EMPTY, _NOT_MARKED)
+# How many of a folder's files are looked for, to tell its disk by them.
+_LOOKED_FOR = 5
+#: The ``engine_meta`` key, before it, of each word a marker of this mediaman's folders had.
+_WORD = "library_word:"
 _TITLES = {"movie": "engine_movies", "tv": "engine_series"}
 
 #: A disk that gives no answer is waking, or slow, until it has given none for this long.
@@ -90,6 +95,8 @@ SILENT_S = 60.0
 _looks: DiskReads[Look] = DiskReads(16, late_ttl=150.0)
 # Since when each folder has given no answer.
 _silent: dict[str, float] = {}
+# Of a disk that lost its words, by the first of the files looked for.
+_file_reads: DiskReads[bool] = DiskReads(16, late_ttl=150.0)
 _written: DiskReads[tuple[bool, str]] = DiskReads(16, keeps=False)
 # Whether a look asks the disk itself, past the page cache, which keeps a disk from sleeping: not
 # once it is known that no disks share the libraries.
@@ -174,49 +181,78 @@ def is_away(conn: sqlite3.Connection, folder: str, seen: Look) -> bool:
     return bool(here or might) or _has_files(conn, folder)
 
 
-# A disk whose return has to be proved. One that keeps its own library may be put back from a backup.
-_OUT = "(state = 'gone' OR (shared = 1 AND away_since IS NOT NULL))"
+def _words(conn: sqlite3.Connection, where: str, value: str | int) -> dict[str, str]:
+    """The library folders of a disk, each with the word last noted for it, "" for none. None of
+    one being added, nor of one that keeps its own library, which may be put back from a backup,
+    unless it counts as gone."""
+    rows = conn.execute(
+        "SELECT r.path FROM engine_root_folders r JOIN engine_disks d ON d.id = r.disk_id"
+        " WHERE (d.state = 'gone' OR (d.shared = 1 AND d.state != 'adding'))"
+        f" AND d.id = {where}",  # nosec B608
+        (value,),
+    ).fetchall()
+    return {row["path"]: mark_of(conn, row["path"]) for row in rows}
 
 
 def _is_anothers(conn: sqlite3.Connection, folder: str, seen: Look) -> bool:
     """Whether *seen*, what a look at *folder* found, is of another disk than the one noted there,
-    which is out. A folder of it that does not answer may not be of that disk either."""
-    rows = conn.execute(
-        "SELECT path FROM engine_root_folders WHERE disk_id = (SELECT r.disk_id"
-        " FROM engine_root_folders r JOIN engine_disks d ON d.id = r.disk_id"
-        f" WHERE r.path = ? AND {_OUT})",  # nosec B608
-        (folder,),
-    ).fetchall()
-    if not rows:
+    or may be: one of its folders, or its files, may not have answered."""
+    words = _words(conn, "(SELECT disk_id FROM engine_root_folders WHERE path = ?)", folder)
+    if not words or _is_marked(seen, words[folder]):
         return False
-    others = [row["path"] for row in rows if row["path"] != folder]
-    return not _may_be_back(conn, {**_looks.read_all(others, _look), folder: seen})
-
-
-def _may_be_back(conn: sqlite3.Connection, looks: Mapping[str, Look | None]) -> bool:
-    """Whether one of the folders in *looks*, all those of a disk that is out, has the word last
-    noted for it, or the words cannot tell: none is known, or a marker cannot be read."""
-    words = {folder: mark_of(conn, folder) for folder in looks}
-    return not any(words.values()) or any(
-        seen is not None and (seen.closed or (seen.marked and seen.mark in ("", words[folder])))
-        for folder, seen in looks.items()
-    )
+    others = _looks.read_all([f for f in words if f != folder], _look)
+    found = _differs(conn, words, {**others, folder: seen})
+    if found is None:
+        # Not to be noted as away while its files are waited for.
+        _silent.setdefault(folder, time.monotonic())
+    return found is not False
 
 
 def is_replaced(conn: sqlite3.Connection, disk_id: int) -> bool:
     """Whether another disk, with something in its library folders, is surely mounted where the
-    disk that is out was."""
+    disk was."""
+    words = _words(conn, "?", disk_id)
+    looks = _looks.read_all(words, _look)
+    holds = any(seen is not None and seen.holds for seen in looks.values())
+    return holds and None not in looks.values() and _differs(conn, words, looks) is True
+
+
+def _is_marked(seen: Look | None, word: str) -> bool:
+    """Whether the folder has its *word*, or a marker that cannot be read and so tells nothing."""
+    return seen is not None and (seen.closed or (seen.marked and seen.mark in ("", word)))
+
+
+def _differs(
+    conn: sqlite3.Connection, words: Mapping[str, str], looks: Mapping[str, Look | None]
+) -> bool | None:
+    """Whether *looks*, at every folder of a disk, are of another disk: none has its word, and
+    none of the files recorded on it is there. None where that cannot be told yet."""
+    if any(_is_marked(seen, words[folder]) for folder, seen in looks.items()):
+        return False
+    files = [file for folder in looks for file in _newest_files(conn, folder)]
+    if not files:
+        return any(words.values())
+    found = _file_reads.read(files[0][0], lambda _: any(_is_whole(*file) for file in files))
+    return None if found is None else not found
+
+
+def _newest_files(conn: sqlite3.Connection, folder: str) -> list[tuple[str, int]]:
+    """The path and size of a few files recorded in the library folder, the last that came."""
     rows = conn.execute(
-        "SELECT r.path FROM engine_root_folders r JOIN engine_disks d ON d.id = r.disk_id"
-        f" WHERE d.id = ? AND {_OUT}",  # nosec B608
-        (disk_id,),
-    ).fetchall()
-    looks = _looks.read_all([row["path"] for row in rows], _look)
-    return (
-        None not in looks.values()
-        and any(seen is not None and seen.holds for seen in looks.values())
-        and not _may_be_back(conn, looks)
+        "SELECT p.path, COALESCE(m.size_bytes, e.size_bytes) AS size FROM engine_file_places p"
+        " LEFT JOIN engine_movie_files m ON p.kind = 'movie' AND m.id = p.file_id"
+        " LEFT JOIN engine_episode_files e ON p.kind = 'episode' AND e.id = p.file_id"
+        " WHERE p.root = ? AND p.path IS NOT NULL AND size > 0 ORDER BY p.file_id DESC LIMIT ?",
+        (folder, _LOOKED_FOR),
     )
+    return [(row["path"], row["size"]) for row in rows]
+
+
+def _is_whole(path: str, size: int) -> bool:
+    try:
+        return os.stat(path).st_size == size
+    except (FileNotFoundError, NotADirectoryError):
+        return False
 
 
 def _noted(conn: sqlite3.Connection, folder: str) -> tuple[str, str | None]:
@@ -467,6 +503,16 @@ def _note(conn: sqlite3.Connection, folder: str, value: str) -> None:
         " ON CONFLICT (key) DO UPDATE SET value = excluded.value WHERE value != excluded.value",
         (_SEEN + folder, value),
     )
+    if word := value.partition(":")[2]:
+        conn.execute(
+            "INSERT OR IGNORE INTO engine_meta (key, value) VALUES (?, '')", (_WORD + word,)
+        )
+
+
+def is_known(conn: sqlite3.Connection, word: str) -> bool:
+    """Whether a marker in one of the library folders, now or before, said *word*."""
+    row = conn.execute("SELECT 1 FROM engine_meta WHERE key = ?", (_WORD + word,)).fetchone()
+    return row is not None
 
 
 def _write_word(folder: str) -> str:

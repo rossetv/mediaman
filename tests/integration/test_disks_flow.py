@@ -1954,6 +1954,8 @@ def test_a_film_of_two_files_on_an_added_disk_keeps_both(world, names, elsewhere
     films = world.mount("garage", 200, 50).path / "films"
     (films / name).mkdir(parents=True)
     (films / ".mediaman-root").write_text("0123456789abcdef")
+    world.conn.execute("INSERT INTO engine_meta VALUES ('library_word:0123456789abcdef', '')")
+    world.conn.commit()
     for part in names:
         (films / name / f"{name} - {part}.mkv").write_bytes(part.encode() * UNIT)
 
@@ -2076,7 +2078,12 @@ def swapped(world: World, *, gone: bool, word: str | None) -> Path:
         world.arrive()
     world.days(1)
     assert "passport" in world.disks_with("Old Harbour")
+    return a_used_disk(world, word)
 
+
+def a_used_disk(world: World, word: str | None) -> Path:
+    """The films folder of a disk mounted as "archive" that something else filled: it has a film,
+    another cut of "Old Harbour" where that was, and a marker with *word*, if any."""
     films = world.mount("archive", 60, 300).path / "films"
     for name, size in (("Old Harbour", 14), ("Long Winter", 20)):
         world.plex.guids.setdefault(name, 900 + size)
@@ -2138,6 +2145,71 @@ def test_one_word_that_is_known_is_enough_to_offer_another_disk(world):
     assert offered(world) == ["archive"]
 
 
+@ANOTHER
+def test_a_disk_swapped_for_a_used_one_while_mediaman_is_off_is_missed(world, word):
+    two_shared(world)
+    world.film("Old Harbour", "archive")
+    world.film("Glass Hill", "archive")
+    world.keep("Old Harbour")
+    world.unplug("archive")
+    films = a_used_disk(world, word)
+    theirs = on_disk(films.parent)
+    world.fill("passport")
+    world.fill("archive")
+
+    world.ask_for_film("Night Ferry")
+    world.run(3)
+    world.wait_out("archive", HOUR)
+    world.days(3)
+
+    assert on_disk(films.parent) == theirs
+    assert world.row("archive")["away_since"] and offered(world) == []
+    assert ("asked", "archive") in world.letters
+    absence.count_as_gone(world.conn, world.disk_id("archive"), by="person")
+    assert offered(world) == ["archive"]
+
+
+@pytest.mark.parametrize("how", ["markers deleted", "backup", "backup, away", "backup, gone"])
+def test_a_disk_that_lost_its_markers_is_told_by_its_files(world, how):
+    """The backup has everything but the hidden files."""
+    two_shared(world)
+    world.film("Old Harbour", "archive")
+    world.show("Orbit Seven", "archive")
+    if how == "markers deleted":
+        for marker in world.disks["archive"].path.rglob(".mediaman-root"):
+            marker.unlink()
+    else:
+        world.unplug("archive")
+        if how != "backup":
+            world.run(3)
+        if how == "backup, gone":
+            absence.count_as_gone(world.conn, world.disk_id("archive"), by="person")
+        disk = world.disks["archive"]
+        shutil.copytree(disk.shelf, disk.path, ignore=shutil.ignore_patterns(".*"))
+
+    world.run(3)
+
+    row = world.row("archive")
+    assert (row["state"], row["away_since"]) == ("in_use", None)
+    assert len(list(world.disks["archive"].path.rglob(".mediaman-root"))) == 2
+    assert world.plays("Old Harbour") and world.plays("Orbit Seven")
+
+
+def test_a_disk_of_another_mediaman_that_is_added_keeps_every_film(world):
+    two_shared(world)
+    world.film("Old Harbour", "passport")
+    garage = world.mount("garage", 200, 50).path
+    film = garage / "films" / "Old Harbour" / "Old Harbour.mkv"
+    film.parent.mkdir(parents=True)
+    film.write_bytes(b"theirs" * UNIT)
+    (garage / "films" / ".mediaman-root").write_text("0123456789abcdef")
+
+    world.add("garage")
+    world.days(4)
+
+    assert world.disks_with("Old Harbour") == ["garage", "passport"]
+
+
 @GONE
 def test_the_old_disk_is_back_by_itself_after_another_was_in_its_place(world, gone):
     films = swapped(world, gone=gone, word="0123456789abcdef")
@@ -2178,6 +2250,7 @@ def test_giving_a_disk_up_leaves_what_was_there_before_in_plex_and_on_the_disk(w
     if not noted:
         setup = json.loads(world.row("garage")["setup"])
         del setup["plex"]["listed"], setup["folders"]["ours"]
+        setup["folders"]["was_ours"] = True
         world.conn.execute(
             "UPDATE engine_disks SET setup = ? WHERE name = 'garage'", (json.dumps(setup),)
         )

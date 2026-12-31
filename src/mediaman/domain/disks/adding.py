@@ -246,7 +246,6 @@ def _is_another(conn: sqlite3.Connection, disk: places.Disk) -> bool:
 
     if absence._there(conn, disk, set(presence.away(conn))) is not False:
         return False
-    known = {root.path: presence.mark_of(conn, root.path) for root in disk.roots}
     for root in disk.roots:
         if presence._looks.read(root.path, presence._look) is None:
             return False
@@ -254,7 +253,7 @@ def _is_another(conn: sqlite3.Connection, disk: places.Disk) -> bool:
             mark = presence._read_mark(root.path)
         except OSError:  # the disk itself, failing
             return False
-        if mark is not None and (mark in ("", known[root.path]) or not any(known.values())):
+        if mark is not None and mark in ("", presence.mark_of(conn, root.path)):
             return False
     return True
 
@@ -512,10 +511,6 @@ def begin(conn: sqlite3.Connection, path: str, name: str) -> int:
         except absence.Refused as exc:
             said = f"{old.name}, which was there before, is still on the list. {exc}"
             raise Refused("old_disk", said) from exc
-    setup = _fresh()
-    if replaced:
-        # A marker on it is another mediaman's, and no title there a second copy to delete.
-        setup["folders"]["was_ours"] = False
     with write_transaction(conn):
         for old in replaced:
             absence._forget_disk(conn, old)
@@ -524,7 +519,7 @@ def begin(conn: sqlite3.Connection, path: str, name: str) -> int:
         made = conn.execute(
             "INSERT INTO engine_disks (name, path, state, setup, added_at)"
             " VALUES (?, ?, 'adding', ?, ?)",
-            (name, path, json.dumps(setup), now_iso()),
+            (name, path, json.dumps(_fresh()), now_iso()),
         )
     assert made.lastrowid is not None
     return made.lastrowid
@@ -787,7 +782,7 @@ def _make_folder(
     conn: sqlite3.Connection, disk_id: int, library_id: str, library: _Library, folder: str
 ) -> None:
     # Read before mediaman leaves its marker here now.
-    was_ours = bool(presence.look(folder).mark)
+    mark = presence.look(folder).mark
     with contextlib.suppress(FileExistsError):
         os.mkdir(folder)
     if not os.path.isdir(folder):
@@ -803,9 +798,11 @@ def _make_folder(
         setup = _setup(conn, disk_id)
         setup["folders"].setdefault("roots", []).append(root_id)
         ours = setup["folders"].setdefault("ours", [])
-        if was_ours:
-            setup["folders"].setdefault("was_ours", True)
+        if mark:
             ours.append(root_id)
+        # Only on such a disk is a second copy of a title one to delete.
+        if mark and presence.is_known(conn, mark):
+            setup["folders"]["was_ours"] = True
         _write_setup(conn, disk_id, setup)
     settings = config_store.get_library_settings(conn, library_id)
     if settings is None or settings["root_folder_id"] is None:

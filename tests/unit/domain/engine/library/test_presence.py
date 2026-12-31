@@ -658,6 +658,9 @@ def test_a_person_is_not_sent_to_say_so_about_a_folder_of_a_shared_disk(conn, di
     assert "disk is back" in said and "Settings" not in said
 
 
+STATES = pytest.mark.parametrize(
+    "state", ["away_since = NULL", "away_since = 'then'", "state = 'gone', shared = 0"]
+)
 _THERE, _AWAY = [], ["films", "shows"]
 
 
@@ -672,13 +675,11 @@ _THERE, _AWAY = [], ["films", "shows"]
         ("unreadable", "other", _THERE),
     ],
 )
-@pytest.mark.parametrize("out", ["state = 'gone', shared = 0", "away_since = 'then'"])
-def test_a_disk_that_was_out_is_back_only_with_a_word_of_its_own(
-    conn, disk, films, shows, away, out
-):
+@STATES
+def test_a_disk_is_told_by_the_words_of_its_folders(conn, disk, films, shows, away, state):
     noted = "SELECT * FROM engine_meta WHERE key LIKE 'library_seen:%' ORDER BY key"
     before = [tuple(row) for row in conn.execute(noted)]
-    conn.execute(f"UPDATE engine_disks SET {out}")
+    conn.execute(f"UPDATE engine_disks SET {state}")
     for name, word in (("films", films), ("shows", shows)):
         marker = disk / name / presence.MARKER
         if word is None:
@@ -699,6 +700,40 @@ def test_a_disk_that_was_out_is_back_only_with_a_word_of_its_own(
         assert {f: f.read_bytes() for f in disk.rglob(presence.MARKER)} == left
 
 
+@pytest.mark.parametrize("answer", ["there", "another size", "none", "no answer"])
+@STATES
+def test_a_disk_without_its_words_is_told_by_its_files(conn, disk, monkeypatch, answer, state):
+    conn.execute(f"UPDATE engine_disks SET {state}")
+    file = disk / "shows" / "e.mkv"
+    conn.execute("UPDATE engine_series SET path = '.'")
+    conn.execute("UPDATE engine_episode_files SET size_bytes = 4")
+    file.write_bytes(b"four" if answer != "another size" else b"longer")
+    if answer == "none":
+        file.unlink()
+    for name in ("films", "shows"):
+        (disk / name / presence.MARKER).write_text("another")
+    if answer == "no answer":
+        monkeypatch.setattr(presence._file_reads, "read", lambda *_: None)
+    folders = [str(disk / "films"), str(disk / "shows")]
+    [(disk_id,)] = conn.execute("SELECT id FROM engine_disks")
+    word = presence.mark_of(conn, folders[0])
+
+    assert presence.away(conn) == ([] if answer == "there" else folders)
+    assert presence.disconnected(conn) == (folders if answer in ("another size", "none") else [])
+    assert presence.is_replaced(conn, disk_id) is (answer in ("another size", "none"))
+    presence.note_seen(conn, mark_root)
+
+    assert presence.mark_of(conn, folders[0]) == ("another" if answer == "there" else word)
+
+
+def test_the_files_of_a_disk_with_its_words_are_not_looked_for(conn, disk, monkeypatch):
+    conn.execute("UPDATE engine_episode_files SET size_bytes = 4")
+    (disk / "films" / presence.MARKER).unlink()
+    monkeypatch.setattr(presence, "_newest_files", lambda *_: pytest.fail("looked for files"))
+
+    assert presence.away(conn) == []
+
+
 def test_naming_an_empty_folder_of_another_disk_does_not_have_the_old_one_back(conn, disk):
     shows = disk / "shows"
     (disk / "films" / presence.MARKER).write_text("another")
@@ -714,15 +749,14 @@ def test_naming_an_empty_folder_of_another_disk_does_not_have_the_old_one_back(c
 
 
 @pytest.mark.parametrize(
-    "why", ["never out", "keeps its own library", "no word known", "one that does not answer"]
+    "why", ["keeps its own library", "no word known", "one that does not answer"]
 )
 def test_a_disk_without_its_words_is_there_where_nothing_says_it_is_another(
     conn, disk, monkeypatch, why
 ):
     for name in ("films", "shows"):
         (disk / name / presence.MARKER).unlink()
-    if why != "never out":
-        conn.execute("UPDATE engine_disks SET away_since = 'then'")
+    conn.execute("UPDATE engine_disks SET away_since = 'then'")
     if why == "keeps its own library":
         conn.execute("UPDATE engine_disks SET shared = 0")
     if why == "no word known":

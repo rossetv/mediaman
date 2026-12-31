@@ -546,11 +546,14 @@ def test_films_a_disk_has_already_are_recorded_once_plex_has_read_it(conn, garag
     assert not conn.execute("SELECT 1 FROM engine_meta WHERE key LIKE 'disks:record:%'").fetchone()
 
 
-def _was_mediamans(garage):
-    """The disk has a library folder of mediaman's from before."""
+def _was_mediamans(conn, garage, *, another=False):
+    """The disk has a library folder of this mediaman's from before, or of *another*."""
     os.makedirs(f"{garage}/films")
     with open(f"{garage}/films/.mediaman-root", "w") as file:
         file.write("0123456789abcdef")
+    if not another:
+        conn.execute("INSERT INTO engine_meta VALUES ('library_word:0123456789abcdef', '')")
+        conn.commit()
 
 
 def _on_record(conn, disks):
@@ -580,12 +583,12 @@ def _to_settle(conn):
     ]
 
 
-@pytest.mark.parametrize("before", [True, False], ids=["mediamans-before", "new-to-mediaman"])
+@pytest.mark.parametrize("before", ["this mediaman's", "another's", ""])
 def test_a_second_copy_is_settled_only_on_a_disk_that_was_mediamans(
     conn, disks, garage, plex, before
 ):
     if before:
-        _was_mediamans(garage)
+        _was_mediamans(conn, garage, another=before == "another's")
     adding.begin(conn, garage, "Garage")
     adding.carry_on(conn, plex, None, now=NOW)
     movie, current, elsewhere = _on_record(conn, disks)
@@ -595,7 +598,7 @@ def test_a_second_copy_is_settled_only_on_a_disk_that_was_mediamans(
     adding.carry_on(conn, plex, None, now=NOW + timedelta(minutes=1))
 
     assert conn.execute("SELECT file_id FROM engine_movies").fetchone()[0] == current
-    assert _to_settle(conn) == ([(movie, here)] if before else [])
+    assert _to_settle(conn) == ([(movie, here)] if before == "this mediaman's" else [])
 
 
 def test_a_disk_whose_setup_failed_half_way_is_not_taken_for_one_that_was_mediamans(
@@ -632,7 +635,7 @@ def test_a_disk_whose_setup_failed_half_way_is_not_taken_for_one_that_was_mediam
 def test_only_a_version_that_is_one_file_and_the_only_one_there_is_a_second_copy(
     conn, disks, garage, plex, versions
 ):
-    _was_mediamans(garage)
+    _was_mediamans(conn, garage)
     adding.begin(conn, garage, "Garage")
     adding.carry_on(conn, plex, None, now=NOW)
     _, current, elsewhere = _on_record(conn, disks)
@@ -696,7 +699,7 @@ def _show(conn, folder, episodes):
 def test_of_episodes_only_whole_files_plex_lists_beside_the_one_on_record_are_copies(
     conn, disks, garage, plex
 ):
-    _was_mediamans(garage)
+    _was_mediamans(conn, garage)
     adding.begin(conn, garage, "Garage")
     adding.carry_on(conn, plex, None, now=NOW)
     _, slots = _show(conn, f"{disks}/Media/tv", 5)
@@ -724,7 +727,7 @@ def test_of_episodes_only_whole_files_plex_lists_beside_the_one_on_record_are_co
 def _came_back_with(conn, disks, garage, plex, *, files, followed=True):
     """A season of two aired episodes and one to come left with its disk, and Plex lists the first
     *files* of them on the disk that is being added."""
-    _was_mediamans(garage)
+    _was_mediamans(conn, garage)
     adding.begin(conn, garage, "Garage")
     adding.carry_on(conn, plex, None, now=NOW)
     series, slots = _show(conn, f"{disks}/Media/tv", 2)
