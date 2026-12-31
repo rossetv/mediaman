@@ -372,8 +372,8 @@ def _files(
 def _look(
     root: str, folder: str, files: Mapping[str, MediaFile], known: Collection[str]
 ) -> tuple[presence.Look, dict[str, _At]]:
-    """Where *files*, by path, of the title in *folder* are, which records those *known*. Raises
-    OSError for a disk that fails."""
+    """Where *files*, by path, of the title in *folder* are, which records those *known*. A disk
+    that fails reads as away; OSError where a renamed file cannot be looked for."""
     found = {path: _at(path, root, folder) for path in files}
     if _At.GONE in found.values():
         strays = _unrecorded(folder, known)

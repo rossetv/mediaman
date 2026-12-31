@@ -627,18 +627,13 @@ def files_of(
     Raises UnknownTitle when it is not tracked, and ValueError for a season given for a
     movie or one the show does not have.
     """
-    away = presence.files_away(conn)
-    return tuple(sorted(files_by_id(conn, key, season, away).values(), key=lambda m: m.path))
+    return tuple(sorted(files_by_id(conn, key, season).values(), key=lambda m: m.path))
 
 
 def files_by_id(
-    conn: sqlite3.Connection,
-    key: TitleKey,
-    season: int | None = None,
-    away: Collection[tuple[str, int]] = (),
+    conn: sqlite3.Connection, key: TitleKey, season: int | None = None
 ) -> dict[int, MediaFile]:
-    """The files ``files_of`` gives, by their row's id. Those of the films and episodes *away*,
-    as ``presence.files_away`` gives them, are marked so; no disk is read here."""
+    """The files ``files_of`` gives, by their row's id."""
     title_id = _title_id(conn, key)
     paths = {
         r["file_id"]: r["path"]
@@ -648,8 +643,8 @@ def files_by_id(
         )
     }
 
-    def made(row: sqlite3.Row, episodes: tuple[EpisodeRef, ...], is_away: bool) -> MediaFile:
-        return _file(paths.get(row["id"]) or row["relative_path"], row, episodes, is_away)
+    def made(row: sqlite3.Row, episodes: tuple[EpisodeRef, ...]) -> MediaFile:
+        return _file(paths.get(row["id"]) or row["relative_path"], row, episodes)
 
     if key.kind == "movie":
         if season is not None:
@@ -659,7 +654,7 @@ def files_by_id(
             f" JOIN engine_movie_files f ON f.id = m.file_id{_FETCHED_FROM} WHERE m.id = ?",
             (title_id,),
         ).fetchall()
-        return {f["id"]: made(f, (), ("movie", title_id) in away) for f in found}
+        return {f["id"]: made(f, ()) for f in found}
     if (
         season is not None
         and conn.execute(
@@ -681,13 +676,10 @@ def files_by_id(
     for r in rows:
         files[r["id"]] = r
         episodes[r["id"]].append(EpisodeRef(r["season_number"], r["episode_number"]))
-    return {
-        i: made(f, tuple(sorted(episodes[i])), ("episode", f["slot"]) in away)
-        for i, f in files.items()
-    }
+    return {i: made(f, tuple(sorted(episodes[i]))) for i, f in files.items()}
 
 
-def _file(path: str, row: sqlite3.Row, episodes: tuple[EpisodeRef, ...], away: bool) -> MediaFile:
+def _file(path: str, row: sqlite3.Row, episodes: tuple[EpisodeRef, ...]) -> MediaFile:
     return MediaFile(
         path=path,
         size_bytes=row["size_bytes"],
@@ -697,7 +689,6 @@ def _file(path: str, row: sqlite3.Row, episodes: tuple[EpisodeRef, ...], away: b
         release_name=row["release_title"] or "",
         grabbed=bool(row["grabbed"]),
         indexer=row["indexer"] or "",
-        away=away,
     )
 
 

@@ -841,8 +841,6 @@ class MediaFile:
     grabbed: bool = False
     #: The indexer it was downloaded from; "" when it was not, or the indexer is gone.
     indexer: str = ""
-    #: Its disk is away.
-    away: bool = False
 
 
 @dataclass(frozen=True)

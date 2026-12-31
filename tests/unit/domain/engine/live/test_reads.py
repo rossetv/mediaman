@@ -516,5 +516,6 @@ def test_what_is_on_a_disk_that_is_away_is_told_and_the_disks_are_read_once(
     assert len(calls) == 1
     assert [s.away for s in got[SHOW].seasons] == [0, 1]
     assert got[SHOW].away and not got[FILM].away
-    assert [f.away for f in reads.files_of(conn, SHOW)] == [True, False]
-    assert not reads.files_of(conn, FILM)[0].away
+    # Listing files says nothing of what is away, so it reads no disk however many titles ask.
+    assert len(reads.files_of(conn, SHOW)) == 2 and reads.files_of(conn, FILM)
+    assert len(calls) == 1
