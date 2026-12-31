@@ -454,3 +454,28 @@ def test_stopping_a_disk_that_evicts_nothing_asks_for_no_password(
 
     assert answer.status_code == 200
     assert done == [False]
+
+
+def test_with_downloads_off_there_are_no_disks_to_ask_about(client, monkeypatch) -> None:
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
+
+    answers = {(m, p): client.request(m, p, json={}).status_code for m, p in ROUTES}
+
+    assert answers == dict.fromkeys(ROUTES, 404)
+
+
+def test_a_stop_without_leave_to_evict_evicts_nothing_whatever_was_seen(
+    client, conn, tmp_path, monkeypatch
+) -> None:
+    media = _disk(conn, tmp_path, "Media")
+    _disk(conn, tmp_path, "Archive")
+    over = emptying.Would(False, 100 * G, 1, True, "s1")
+    monkeypatch.setattr(emptying, "_plan", lambda _conn, _disk_id: (over, ["7"]))
+
+    answer = client.post(f"/api/disks/{media}/stop", json={"evict": False, "seen": "s1"})
+
+    assert (answer.status_code, answer.json()["error"]) == (409, "changed")
+    assert (
+        conn.execute("SELECT state FROM engine_disks WHERE id = ?", (media,)).fetchone()[0]
+        == "in_use"
+    )
