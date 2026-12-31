@@ -669,12 +669,17 @@ def test_only_the_rows_the_switches_call_for_are_shown(values, evict, hidden) ->
 
 
 _ROOTS = "MEDIAMAN_DELETE_ROOTS: /media/films"
+# The compose file may have the key already, and two of it do not load.
+_PUT_LINE = (
+    "Where mediaman runs, add this line, in place of the one of that name if there is one,"
+    " and restart it."
+)
 
 
 def test_the_line_to_add_for_permission_is_folded_away_behind_show_how() -> None:
     got = _run("permit", permission={"state": "none", "line": _ROOTS})
 
-    assert got == {"folded": True, "open": True, "line": _ROOTS, "copied": []}
+    assert got == {"folded": True, "open": True, "line": _ROOTS, "copied": [], "how": _PUT_LINE}
 
 
 def test_copy_puts_the_permission_line_on_the_clipboard() -> None:
@@ -1014,6 +1019,17 @@ def test_leave_to_delete_is_said_by_the_folders_the_server_names(shared, said) -
     got = _run("pooled", permission={"state": "ok", "line": None}, **disks)
 
     assert ("may not delete in /disks/a/films" in got["lines"]) is said
+
+
+def test_the_note_of_shared_disks_says_to_put_the_line_in_place_of_the_old() -> None:
+    listed = (_listed(1, "Media", no_leave=[]), _listed(2, "Archive", no_leave=["/disks/a/films"]))
+    pool = {**_pool(*listed), "delete_line": _ROOTS}
+
+    got = _run(
+        "pooled", permission={"state": "ok", "line": None}, **{**_on_disks(*listed), "pool": pool}
+    )
+
+    assert _PUT_LINE in got["lines"]
 
 
 def test_a_disk_just_added_shows_no_made_up_figure() -> None:

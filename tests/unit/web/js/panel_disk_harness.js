@@ -230,7 +230,7 @@ const scenarios = {
     await w.press(w.button('Show how'));
     const open = !how().hidden;
     if (given.copy) await w.press(w.button('Copy'));
-    return { folded, open, line: plain(how().querySelector('code')), copied: w.copied };
+    return { folded, open, line: plain(how().querySelector('code')), copied: w.copied, how: plain(how().querySelector('p')) };
   },
 
   async keep(given) {

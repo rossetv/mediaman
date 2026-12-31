@@ -143,7 +143,9 @@ def test_the_line_that_gives_leave_to_delete_is_there_to_copy() -> None:
     line = "MEDIAMAN_DELETE_ROOTS: /media:/disks/garage/films"
     closed = _candidate("Garage", no_leave=["/disks/garage/films"], delete_line=line)
     out = _run("refused", candidates={**CANDIDATES, "disks": [closed]})
-    assert "Where mediaman runs, add this line and restart it." in out["before"]["text"]
+    assert (
+        "add this line, in place of the one of that name if there is one," in out["before"]["text"]
+    )
     assert line in out["before"]["text"] and "Copy" in out["before"]["buttons"]
     assert "docker" not in out["before"]["text"]
 

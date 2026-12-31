@@ -131,7 +131,7 @@
       show: function (body) {
         var d = body.ctx.state.delete;
         var lead = d.state === 'cannot' ? 'A library’s folder is one mediaman may not delete from. Put its files in a folder of their own.'
-          : d.line ? 'Where mediaman runs, add this line and restart it.'
+          : d.line ? 'Where mediaman runs, add this line, in place of the one of that name if there is one, and restart it.'
             : 'Once a library has a folder, the line to add shows here.';
         return {
           lead: lead,

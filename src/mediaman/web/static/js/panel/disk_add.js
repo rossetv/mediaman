@@ -169,7 +169,7 @@
      cannot stand in it. */
   function noLeaveNote(disk, closed) {
     var folders = closed.folders || [];
-    var text = closed.line ? 'Where mediaman runs, add this line and restart it.'
+    var text = closed.line ? 'Where mediaman runs, add this line, in place of the one of that name if there is one, and restart it.'
       : folders.length ? 'Where mediaman runs, add its folders to MEDIAMAN_DELETE_ROOTS and restart it: ' + folders.join(', ') + '.'
         : closed.words;
     var note = MM.parts.note({ title: 'mediaman may not delete on ' + disk.name, text: text });

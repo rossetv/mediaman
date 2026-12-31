@@ -822,7 +822,7 @@
     if (closed.length) {
       var toAdd = MM.panel.disks.pool().delete_line;
       out.push({ line: toAdd, words: 'mediaman may not delete in ' + joined(closed) + '. ' + (toAdd
-        ? 'Where mediaman runs, add this line and restart it.'
+        ? 'Where mediaman runs, add this line, in place of the one of that name if there is one, and restart it.'
         : 'Where mediaman runs, add ' + (closed.length === 1 ? 'it' : 'them') + ' to MEDIAMAN_DELETE_ROOTS and restart it.') });
     }
     disks().forEach(function (d) {
@@ -1111,7 +1111,7 @@
     }
     var how = MM.panel.disks.line(permission.line);
     how.id = 'dk-how';
-    how.insertBefore(el('p', null, 'Where mediaman runs, add this line and restart it.'), how.firstChild);
+    how.insertBefore(el('p', null, 'Where mediaman runs, add this line, in place of the one of that name if there is one, and restart it.'), how.firstChild);
     how.hidden = true;
     var show = el('button', 'gl-btn', 'Show how', { type: 'button', 'aria-expanded': 'false', 'aria-controls': 'dk-how' });
     show.addEventListener('click', function () {
