@@ -24,8 +24,8 @@ running yet, nothing is evicted.
 Where a library is on several disks, a disk of it gives up titles only for a download that has
 started, which stays on that disk, or for a release not fetched yet for which none of them has
 room; being short of its keep-free amount alone costs no title, and neither does what nobody
-asked for while one of them is away. The titles that go for one download can be on two of them:
-the first season of a show goes, where nothing else is enough, together with its later ones.
+asked for while one of them is away. The titles that go for one download can be on several of
+them: a season goes together with the later ones of its show, wherever they are.
 
 With eviction switched off nothing goes.
 """
@@ -44,7 +44,6 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
 from functools import cache, cached_property
-from itertools import islice
 from typing import TYPE_CHECKING, NamedTuple
 
 from mediaman.domain.engine import current
@@ -1085,7 +1084,7 @@ class _Room:
     and the copy checks asked."""
 
     def __init__(self, run: _Pass, disk: LibraryDisk, line: list[Candidate]) -> None:
-        self.run, self.disk = run, disk
+        self.run, self.disk, self.lines = run, disk, run.lines
         self.line = [candidate for candidate in line if candidate.evictable]
         #: The titles that went or stay, and the shows a season of which stays.
         self.done: set[str] = set()
@@ -1123,18 +1122,12 @@ class _Room:
         return sum(self.size(c) for c in self.line if self.open(c))
 
     def choose(self, need: int, *, whole: bool) -> list[Candidate]:
-        """The titles next in line that free *need* bytes: with *whole* all of them or none, with
-        those on other disks that go before one of them, else the first of them."""
+        """The titles next in line that free *need* bytes, with those on other disks that go
+        before one of them: with *whole* all of them or none, else the first of them."""
+        key, may, is_open, size = self.disk.disk_key, self._comes_back, self.open, self.size
         if whole:
-            return self.run.lines.choose(
-                self.disk.disk_key,
-                need,
-                may=self._comes_back,
-                is_open=self.open,
-                size=self.size,
-            )
-        first = (c for c in self.line if self.open(c) and self._comes_back(c))
-        return list(islice(first, 1))
+            return self.lines.choose(key, need, may=may, is_open=is_open, size=size)
+        return next(self.lines.steps(key, may=may, is_open=is_open, size=size), [])
 
     def frees(self, chosen: Iterable[Candidate]) -> int:
         """The bytes *chosen* free on the disk."""
@@ -1146,7 +1139,7 @@ class _Room:
         """Note in *plan* that *landing* has to do without its room, where *chosen* are none, or
         more than may go today: from the disk the bytes *left*. Whether it has."""
         going = across.going(chosen, self.size)
-        here, lines = going.pop(self.disk.disk_key, 0), self.run.lines
+        here, lines = going.pop(self.disk.disk_key, 0), self.lines
         over = next((key for key, size in going.items() if not lines.fits_today({key: size})), None)
         if not chosen or (over is not None and lines.is_stopped(over)):
             plan.waiting.append(landing)

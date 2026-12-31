@@ -2,8 +2,9 @@
 
 A title with files on several disks, as a season can have, is in the line of each with what it
 has there, and goes whole: only while all of those disks are there. A show's seasons can lie on
-different disks: its place goes by all of them, and a season stays while a later one is on another
-disk that is there. Such a one tells which, for who may have them go together (``across``).
+different disks: its place goes by all of them. A season with later ones on other disks that are
+there goes only together with those, so by its own disk's line alone it stays; ``joined``, which
+knows the other lines, tells whether it may go.
 
 A title's place is when it was last touched: its latest watch by anyone, or its arrival when
 that is later. A show takes one place, by its latest-touched season, and its seasons leave
@@ -20,8 +21,8 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Literal, NamedTuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -87,7 +88,8 @@ class Candidate:
     (none_found, hand_picked, not_tracked, error) for not_reclaimable, hardlinked
     for a title whose files have other links (removing it frees no space), shared_file for one whose
     every file another item tracks (none would be removed), or later_season_stays for a
-    season whose show has a later season that cannot go; queue_unreadable when what
+    season whose show has a later season that cannot go, or that is on another disk whose line is
+    not known; queue_unreadable when what
     downloads could not be read; cannot_delete for a title unreadable because a file in the delete
     folders by name is still refused; dates_unread for a title unreadable only in its watch history
     or added date; else None.
@@ -109,13 +111,30 @@ class Candidate:
     watched_at: datetime | None = None
     #: When its show, or itself, was last touched: what the line is ordered by.
     place: datetime | None = None
-    #: The later seasons of its show on other disks, where they alone make it stay.
+    #: The later seasons of its show on other disks, which have to go with it, where nothing on
+    #: its own disk makes it stay; and its status once they may.
     later: tuple[str, ...] = ()
+    with_later: str = ""
     disk_key: str = ""
 
     @property
     def evictable(self) -> bool:
         return self.status in EVICTABLE
+
+
+def joined(line: Iterable[Candidate], find: Callable[[str], Candidate | None]) -> list[Candidate]:
+    """*line*, each season with later ones on other disks free to go where all of those are, as
+    *find* has them in the lines of their disks."""
+
+    def may_go(media_item_id: str) -> bool:
+        # What a later one needs to go with it is later than *line*'s season as well.
+        there = find(media_item_id)
+        return there is not None and (there.evictable or bool(there.later))
+
+    return [
+        replace(c, status=c.with_later, reason=None) if c.later and all(map(may_go, c.later)) else c
+        for c in line
+    ]
 
 
 @dataclass(frozen=True)
@@ -652,14 +671,15 @@ def line_for(
         r = t.row
         state, reason = status(t, place is not None)
         show = r["show_rating_key"]
-        later = ()
+        later, with_later = (), ""
         if show and state in EVICTABLE:
             number = r["season_number"] or 0
-            later = tuple(key for season, key in on_others.get(show, ()) if season > number)
-            if show in stays or later:
+            if show not in stays:
+                later = tuple(key for season, key in on_others.get(show, ()) if season > number)
+            if later:
+                with_later = state
+            if later or show in stays:
                 state, reason = "not_reclaimable", "later_season_stays"
-            if show in stays:
-                later = ()
         elif show and r["id"] not in elsewhere_away:
             stays.add(show)
         line.append(
@@ -680,6 +700,7 @@ def line_for(
                 watched_at=t.watched,
                 place=place,
                 later=later,
+                with_later=with_later,
                 disk_key=disk.disk_key,
             )
         )
@@ -773,29 +794,39 @@ def reclaimable_by_disk(
     cfg: EvictionConfig | None = None,
     now: datetime | None = None,
 ) -> list[DiskFigures]:
-    """Each disk's figures and line, as line_for orders it."""
+    """Each disk's figures and line, as line_for orders it, the lines of *disks* joined."""
     cfg = cfg or read_eviction_config(conn)
     now = now or now_utc()
     could_reach = a_keep_could_reach(conn)
     on_the_way = leaving(conn, disks, now)
+    lines = [
+        line_for(
+            conn,
+            disk,
+            playing=playing,
+            queue=queue,
+            cfg=cfg,
+            now=now,
+            could_reach=could_reach,
+        )
+        for disk in disks
+    ]
+    on_trusted = {
+        c.media_item_id: c
+        for disk, line in zip(disks, lines, strict=True)
+        if disk.trusted
+        for c in line
+    }
     return [
         _figures(
             conn,
             disk,
-            line_for(
-                conn,
-                disk,
-                playing=playing,
-                queue=queue,
-                cfg=cfg,
-                now=now,
-                could_reach=could_reach,
-            ),
+            joined(line, on_trusted.get),
             cfg,
             now,
             on_the_way.get(disk.disk_key, 0),
         )
-        for disk in disks
+        for disk, line in zip(disks, lines, strict=True)
     ]
 
 

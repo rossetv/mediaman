@@ -1,17 +1,18 @@
 """What goes, and from which of several disks, for a title that none of them has room for.
 
 The disk whose last title to go has been untouched longest gives, by the place each has in its
-line. A show goes from its end, as on one disk: a season that a later one on another disk makes
-stay goes only where nothing else is enough, and those later ones go with it.
+line. A show goes from its end, as on one disk: a season goes at its place in its own disk's line,
+together with the later ones on other disks, and is passed over where one of those may not go.
 """
 
 from __future__ import annotations
 
 import sqlite3
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from copy import copy
 from datetime import datetime
-from functools import cached_property
+from functools import cached_property, partial
 from typing import TYPE_CHECKING, NamedTuple
 
 from mediaman.domain.disks import claims
@@ -21,7 +22,7 @@ from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
 from mediaman.domain.eviction.disks import LibraryDisk, library_disks
 from mediaman.domain.eviction.kept import a_keep_could_reach
-from mediaman.domain.eviction.line import Candidate, leaving, left_today, line_for
+from mediaman.domain.eviction.line import Candidate, joined, leaving, left_today, line_for
 from mediaman.domain.eviction.playing import PlayingNow, playing_now
 from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.time import now_utc
@@ -64,7 +65,9 @@ class Lines:
         self.ways: Ways = {} if ways is None else ways
         self._may = may
         self._gone: set[str] = set()
-        self._found: dict[str, list[Candidate]] = {}
+        # By disk, its titles by their id in line order: each by its own line alone, and joined.
+        self._read: dict[str, dict[str, Candidate]] = {}
+        self._joined: dict[str, dict[str, Candidate]] = {}
         # A ``cached_property`` given here is not read.
         if disks is not None:
             self.disks = disks
@@ -90,9 +93,8 @@ class Lines:
     def _could_reach(self) -> set[str]:
         return a_keep_could_reach(self.conn)
 
-    def of(self, disk_key: str) -> list[Candidate]:
-        """The line of the disk, but for what went since; none of a disk that is not trusted."""
-        if disk_key not in self._found:
+    def _alone(self, disk_key: str) -> dict[str, Candidate]:
+        if disk_key not in self._read:
             disk = next((d for d in self.disks if d.disk_key == disk_key and d.trusted), None)
             line = disk and line_for(
                 self.conn,
@@ -104,28 +106,65 @@ class Lines:
                 may=self._may,
                 could_reach=self._could_reach,
             )
-            self._found[disk_key] = [c for c in line or () if c.media_item_id not in self._gone]
-        return self._found[disk_key]
+            self._read[disk_key] = {c.media_item_id: c for c in line or ()}
+        return self._read[disk_key]
+
+    def _whole(self, disk_key: str) -> dict[str, Candidate]:
+        if disk_key not in self._joined:
+            line = joined(self._alone(disk_key).values(), partial(self._find, self._alone))
+            self._joined[disk_key] = {c.media_item_id: c for c in line}
+        return self._joined[disk_key]
+
+    def _find(
+        self, line: Callable[[str], Mapping[str, Candidate]], media_item_id: str
+    ) -> Candidate | None:
+        lines = (line(disk.disk_key) for disk in self.disks)
+        return next((found[media_item_id] for found in lines if media_item_id in found), None)
+
+    def of(self, disk_key: str) -> list[Candidate]:
+        """The line of the disk, but for what went since; none of a disk that is not trusted."""
+        return [c for key, c in self._whole(disk_key).items() if key not in self._gone]
 
     def went(self, media_item_id: str) -> None:
         """Take the title out of the lines: it is gone."""
         self._gone.add(media_item_id)
-        for line in self._found.values():
-            line[:] = [c for c in line if c.media_item_id != media_item_id]
 
-    def with_later(self, one: Candidate) -> list[Candidate] | None:
-        """*one*, after the later seasons of its show on other disks, which go before it; None
-        where one of those may not go."""
-        found = []
-        for media_item_id in one.later:
-            if media_item_id in self._gone:
+    def with_none_gone(self) -> Lines:
+        """The same lines, which lose nothing by what goes from these, nor these by them."""
+        fresh = copy(self)
+        fresh._gone = set()
+        return fresh
+
+    def steps(
+        self,
+        disk_key: str,
+        *,
+        may: Callable[[Candidate], bool],
+        is_open: Callable[[Candidate], bool] = lambda one: True,
+        size: Callable[[Candidate], int] = lambda one: one.size_bytes,
+        over_limit: bool = False,
+    ) -> Iterator[list[Candidate]]:
+        """The titles of the disk's line in the order they go, each after the later seasons of its
+        show on other disks that go with it. One of which any may not go is passed over, as is,
+        but with *over_limit*, one that takes more from another disk than may go there today."""
+        went: list[Candidate] = []
+        # The shows a season of which stays, and with it every earlier one.
+        stays: set[str | None] = set()
+        for one in self.of(disk_key):
+            if not one.evictable or one.show_rating_key in stays:
                 continue
-            there = (c for d in self.disks for c in self.of(d.disk_key))
-            season = next((c for c in there if c.media_item_id == media_item_id), None)
-            if season is None or not (season.evictable or season.later):
-                return None
-            found.append(season)
-        return [*sorted(found, key=lambda season: -(season.season_number or 0)), one]
+            found = (self._find(self._whole, key) for key in one.later if key not in self._gone)
+            later = [c for c in found if c is not None and c not in went]
+            goes = [*sorted(later, key=lambda season: -(season.season_number or 0)), one]
+            elsewhere = going([*went, *later], size) if later else Counter()
+            del elsewhere[disk_key]
+            if not (over_limit or self.fits_today(elsewhere)) or not all(
+                is_open(c) and may(c) for c in goes
+            ):
+                stays |= {one.show_rating_key} - {None}
+                continue
+            went += goes
+            yield goes
 
     def choose(
         self,
@@ -138,24 +177,18 @@ class Lines:
     ) -> list[Candidate]:
         """The titles next in the disk's line that free *need* bytes there, in the order they go,
         none where they cannot. *may* is asked of each only where those that are open are enough,
-        for it can take long."""
-        line = self.of(disk_key)
-        some = [c for c in line if c.evictable]
-        every = [c for c in line if c.evictable or c.later]
-        for titles in (some, every) if len(every) > len(some) else (some,):
-            if sum(size(c) for c in titles if is_open(c)) < need:
-                continue
+        for it can take long. Where only today's limit of another disk stands in the way, they are
+        told all the same: more can be allowed there."""
+        if sum(size(c) for c in self.of(disk_key) if c.evictable and is_open(c)) < need:
+            return []
+        for over_limit in (False, True):
             chosen: list[Candidate] = []
             total = 0
-            # The shows a season of which stays, and with it every earlier one.
-            stays: set[str | None] = set()
-            for one in titles:
-                goes = None if one.show_rating_key in stays else self.with_later(one)
-                if goes is None or not all(is_open(c) and may(c) for c in goes if c not in chosen):
-                    stays |= {one.show_rating_key} - {None}
-                    continue
-                chosen += [c for c in goes if c not in chosen]
-                total += size(one)
+            for goes in self.steps(
+                disk_key, may=may, is_open=is_open, size=size, over_limit=over_limit
+            ):
+                chosen += goes
+                total += size(goes[-1])
                 if total >= need:
                     return chosen
         return []
@@ -222,10 +255,10 @@ def pick(
     lines: Lines | None = None,
 ) -> Picked | None:
     """The one of *disks* to make room for *size* bytes on: the one whose titles that have to go
-    have been untouched longest, else one that only today's limit holds, else the one that lacks
-    least. None where room made on them would not get it fetched, or none is made at all. The
-    download is of a title of *kind*, into the first folder of each disk; *rooms* holds what is
-    already promised of them.
+    have been untouched longest, of equal ones the one that takes fewest, else one that only
+    today's limit holds, else the one that lacks least. None where room made on them would not get
+    it fetched, or none is made at all. The download is of a title of *kind*, into the first folder
+    of each disk; *rooms* holds what is already promised of them.
 
     An estimate, which the evictor asks again before anything goes.
     """
@@ -243,7 +276,7 @@ def pick(
     rooms = rooms or Rooms(conn)
     keep = max(cfg.keep_free_gb * _GB - MIN_FREE_AFTER_BYTES, 0)
     on_the_way = leaving(conn, mine, lines.now) if mine else {}
-    found: list[tuple[int, float, int, Picked]] = []
+    found: list[tuple[int, float, int, int, Picked]] = []
     for one in mine:
         disk = by_id[one.disk_id or 0]
         root = disk.roots[0]
@@ -258,16 +291,14 @@ def pick(
         )
         line = lines.of(one.disk_key)
         if lines.is_stopped(one.disk_key):
-            rank, among = 5, 0.0
+            rank, among = 3, 0.0
         elif not chosen:
-            rank, among = 4, float(short - sum(c.size_bytes for c in line if c.evictable))
+            rank, among = 2, float(short - sum(c.size_bytes for c in line if c.evictable))
         else:
-            last = max(c.place for c in chosen if c.disk_key == one.disk_key and c.place)
-            # A first season goes only where nothing else is enough.
-            rank, among = int(any(not c.evictable for c in chosen)), last.timestamp()
-            rank += 0 if lines.fits_today(going(chosen)) else 2
-        found.append((rank, among, disk.id, Picked(disk, rank < 2)))
-    return min(found)[3] if found else None
+            rank = 0 if lines.fits_today(going(chosen)) else 1
+            among = max(c.place for c in chosen if c.place).timestamp()
+        found.append((rank, among, len(chosen), disk.id, Picked(disk, rank == 0)))
+    return min(found)[4] if found else None
 
 
 def gives_up(

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Collection
+from collections.abc import Collection, Iterable, Mapping
 from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -82,19 +82,27 @@ def _row(
     }
 
 
+def _titles(line: Iterable[Candidate]) -> set[str]:
+    return {c.show_rating_key or c.media_item_id for c in line}
+
+
 def _disk_line(
-    d: DiskFigures, state: str, evictable: list[Candidate], shown: int, facts: dict[str, TitleFacts]
+    d: DiskFigures,
+    state: str,
+    evictable: list[Candidate],
+    shown: int,
+    facts: dict[str, TitleFacts],
+    seasons: Mapping[str | None, Collection[int]],
 ) -> dict[str, Any]:
-    """One disk's line: the first *shown* titles in order, and how many more titles follow."""
-    after: dict[str, int | None] = {}
-    rows = []
-    for c in evictable:
-        key = c.show_rating_key
-        rows.append((c, after.get(key) if key else None))
-        if key:
-            after[key] = c.season_number
-    titles = {c.show_rating_key or c.media_item_id for c in evictable}
-    on_show = {c.show_rating_key or c.media_item_id for c, _ in rows[:shown]}
+    """One disk's line: the first *shown* titles in order, and how many more titles follow.
+    *seasons* are those that may go of each show, whichever disk they are on."""
+
+    def after(c: Candidate) -> int | None:
+        later = (n for n in seasons.get(c.show_rating_key, ()) if n > (c.season_number or 0))
+        return min(later, default=None)
+
+    titles = _titles(evictable)
+    on_show = _titles(evictable[:shown])
     return {
         "key": d.disk.disk_key,
         "path": d.disk.name,
@@ -105,8 +113,8 @@ def _disk_line(
         "titles": len(titles),
         "more": len(titles - on_show),
         "items": [
-            {**_row(c, facts.get(c.media_item_id), after_season=a), "next": i == 0}
-            for i, (c, a) in enumerate(rows[:shown])
+            {**_row(c, facts.get(c.media_item_id), after_season=after(c)), "next": i == 0}
+            for i, c in enumerate(evictable[:shown])
         ],
     }
 
@@ -133,19 +141,23 @@ def reclaimable_lines(
         [c.media_item_id for line in evictable.values() for c in line[:shown]]
         + [c.media_item_id for c in skipped],
     )
+    seasons: dict[str | None, set[int]] = {}
+    for line in evictable.values():
+        for c in line:
+            if c.show_rating_key:
+                seasons.setdefault(c.show_rating_key, set()).add(c.season_number or 0)
     lines = [
-        _disk_line(d, states[d.disk.disk_key], evictable[d.disk.disk_key], shown, facts)
+        _disk_line(d, states[d.disk.disk_key], evictable[d.disk.disk_key], shown, facts, seasons)
         for d in disks
     ]
     # What the meter counts: a held, untrusted or stopped disk, or one at its limit, counts none.
-    by_key = {line["key"]: line for line in lines}
-    counted = [(d, by_key[d.disk.disk_key]) for d in disks if d.reclaimable_bytes]
-    reclaimable = sum(d.reclaimable_bytes for d, _ in counted)
+    counted = [d for d in disks if d.reclaimable_bytes]
+    reclaimable = sum(d.reclaimable_bytes for d in counted)
     return {
         "mode": cfg.mode,
         "would_be": st.would_be,
         "summary": {
-            "titles": sum(line["titles"] for _, line in counted),
+            "titles": len(_titles(c for d in counted for c in evictable[d.disk.disk_key])),
             "bytes": reclaimable,
             "size": format_bytes(reclaimable),
         },

@@ -12,7 +12,7 @@ import pytest
 
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineUnavailable, OldFile, TitleKey
-from mediaman.domain.eviction import disks, preview, removed, run
+from mediaman.domain.eviction import across, disks, preview, removed, run
 from mediaman.domain.eviction.copies import CopyResult
 from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.domain.eviction.incoming import Incoming, IncomingReport, Landing
@@ -895,7 +895,7 @@ def test_a_write_is_refused_and_the_answer_is_that_it_cannot_tell(make_home, mon
             conn.execute(write)
         return []
 
-    monkeypatch.setattr(preview, "line_for", line_that_writes)
+    monkeypatch.setattr(across, "line_for", line_that_writes)
 
     found = ask(home, {"eviction_mode": "on", "keep_free_gb": 45})
 

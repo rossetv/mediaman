@@ -55,7 +55,7 @@ from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.search import space as search_space
 from mediaman.domain.engine.search import wishes
 from mediaman.domain.engine.search.runner import SearchRunner
-from mediaman.domain.eviction import across, line
+from mediaman.domain.eviction import across, line, preview
 from mediaman.domain.eviction import config as eviction_config
 from mediaman.domain.eviction import run as eviction
 from mediaman.domain.eviction.playing import playing_now, plex_sessions
@@ -340,7 +340,7 @@ class World:
         for module, name in (
             (rules, "_GB"), (moves, "_GB"), (measuring, "_GB"), (emptying, "_GB"),
             (placing, "_GB"), (across, "_GB"), (allowance, "GB"), (line, "GB"), (eviction, "GB"),
-            (space, "GB"),
+            (space, "GB"), (preview, "GB"),
         ):  # fmt: skip
             patch(module, name, UNIT)
         patch(eviction_config, "_SLACK", UNIT // 4)
