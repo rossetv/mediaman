@@ -16,10 +16,10 @@ from tests.e2e.watch.app import WatchApp
 # Each test starts in the usual state, whatever the one before it left.
 pytestmark = [pytest.mark.e2e, pytest.mark.usefixtures("watch_state")]
 
-# Titles not out yet: one this year, one in a later year.
-_DATES = ("2026-12-28", "2027-09-28")
+# Titles not out yet, one said without its year and one with it, in the month that is widest.
+_DATES = ("2027-05-28", "2028-05-28")
 # What the server says of each, the longest words it has for a day.
-_COMES = ("In cinemas from 28\xa0Dec", "In cinemas from 28\xa0Sep\xa02027")
+_COMES = ("In cinemas from 28\xa0May", "In cinemas from 28\xa0May\xa02028")
 # What the card of each says.
 _LINES = '.asked-row [data-asked-state="coming"] .asked-state__text'
 
@@ -35,7 +35,7 @@ def _coming(route: Any) -> None:
             "kind": "movie",
             "tmdb_id": 9900 + n,
             "title": f"Northern Light {n}",
-            "year": 2027,
+            "year": int(date[:4]),
             "poster_url": None,
             "state": "coming",
             "release_date": date,
