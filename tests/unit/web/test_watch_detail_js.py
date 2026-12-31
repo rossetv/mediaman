@@ -29,6 +29,8 @@ def test_play_on_a_tv_stands_beside_play_only_where_there_is_something_to_play_a
     assert out["noTvs"]["hidden"] is True
     assert out["notHeld"] is None
     assert out["without"] is None
+    # Away: none as it opens, taken off while open, and back with the disk.
+    assert out["away"] == [None, False, False, True, True]
 
 
 def test_a_card_that_plays_opens_its_title_only_for_a_finger() -> None:

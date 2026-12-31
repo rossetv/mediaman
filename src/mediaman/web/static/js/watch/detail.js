@@ -2095,14 +2095,23 @@
     if (trailer) actions.appendChild(trailer);
     var mark = titleMark(d);
     if (mark) actions.appendChild(mark);
-    if (d.in_library && d.play && window.MM.playOn) {
-      var tv = actions.appendChild(window.MM.playOn.button(d.play.href, 'btn btn--lg watch-btn--grey ttl__play-on'));
-      tv.setAttribute('data-ttl-act', 'play-on');
-      actions.classList.add('has-play-on');
-    }
     var like = likeButton(d);
     if (like) actions.appendChild(like);
     actions.appendChild(cur.go.more);
+    playOn(actions, like || cur.go.more);
+  }
+
+  /* Play on a TV stands, before *next*, only while there is something to play. */
+  function playOn(actions, next) {
+    var d = cur.data;
+    var has = actions.querySelector('[data-ttl-act="play-on"]');
+    var fits = Boolean(window.MM.playOn && d.in_library && d.play && window.MM.title.words.stand(d, d.now, isAdmin).mode === 'play');
+    actions.classList.toggle('has-play-on', fits);
+    if (fits === Boolean(has)) return;
+    if (has) { has.remove(); return; }
+    var tv = window.MM.playOn.button(d.play.href, 'btn btn--lg watch-btn--grey ttl__play-on');
+    tv.setAttribute('data-ttl-act', 'play-on');
+    actions.insertBefore(tv, next);
   }
 
   /* Titles like it, where there is an AI to find them. */
@@ -2274,6 +2283,13 @@
     if (!cur || !cur.data || !cur.go || root.hidden) return;
     var had = focused();
     cur.go.draw();
+    var actions = part('actions');
+    var more = cur.go.more;
+    // The draft of a title has its row yet to come.
+    if (actions && more.parentNode === actions) {
+      var before = more.previousElementSibling;
+      playOn(actions, before && before.getAttribute('data-ttl-act') === 'like' ? before : more);
+    }
     if (cur.seasons && cur.seasons.parentNode === body && !cur.data.draft) window.MM.title.seasons.draw(cur.seasons);
     drawAdmin(cur);
     window.MM.title.sheet.render();

@@ -51,5 +51,3 @@
   /* A bar under the words: the patch the browser puts behind them would cover a fill. */
   .ttl-go__fill { forced-color-adjust: none; top: auto; height: 5px; background: Highlight; }
 }
-/* Nothing to play, nothing to send to a TV. */
-.ttl__actions > .ttl-go:is([hidden], :not(.is-play)) ~ .ttl__play-on { display: none; }
