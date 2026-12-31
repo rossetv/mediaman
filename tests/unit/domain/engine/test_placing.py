@@ -179,12 +179,28 @@ def test_titles_go_from_one_disk_only_when_no_disk_has_room(disks):
     assert disks.choose(disks.film()) is None
 
 
+def ask(conn, kind: str, title_id: int, seasons: str = "NULL") -> None:
+    """Somebody's open request for the title, of a show for *seasons*."""
+    conn.execute(
+        "INSERT INTO admin_users (id, username, password_hash, created_at)"
+        " VALUES (7, 'ann', 'x', 'x')"
+    )
+    table = "engine_movies" if kind == "movie" else "engine_series"
+    conn.execute(
+        "INSERT INTO user_download_requests"
+        " (user_id, media_type, tmdb_id, requested_at, asked_seasons)"
+        f" SELECT 7, '{kind}', tmdb_id, '{ISO}', {seasons} FROM {table} WHERE id = ?",
+        (title_id,),
+    )
+
+
 def test_nothing_goes_for_an_upgrade_nobody_asked_for_or_with_eviction_off(disks, conn):
     disks.free = dict.fromkeys(SPEEDS, 8 * GB)
     conn.execute("UPDATE settings SET value = 'off' WHERE key = 'eviction_mode'")
     assert disks.choose(disks.film()) is None
     conn.execute("UPDATE settings SET value = 'on' WHERE key = 'eviction_mode'")
     disks.file_on("flash")
+    ask(conn, "movie", disks.movie)  # the film, which is there, not a better copy of it
 
     assert disks.choose(disks.film(), asked=False) is None
     assert disks.asked_to_give == []
@@ -197,6 +213,19 @@ def test_with_eviction_off_a_disk_fills_past_what_it_keeps_free_only_when_all_do
 
     disks.free = dict.fromkeys(SPEEDS, 55 * GB)
     assert disks.choose(disks.film()) == ("flash", False)
+
+
+@pytest.mark.parametrize(
+    ("seasons", "asked_for"),
+    [("NULL", {1, 2}), ("'[-1]'", {1, 2}), ("'[2]'", {2}), ("'[]'", set())],
+)
+def test_a_season_is_asked_for_by_an_open_request_that_covers_it(disks, conn, seasons, asked_for):
+    ask(conn, "tv", disks.series, seasons)
+    units = {season: Unit("tv", disks.series, season) for season in (1, 2)}
+
+    assert {s for s, u in units.items() if placing.is_asked_for(conn, u)} == asked_for
+    conn.execute("UPDATE user_download_requests SET done_at = ?", (ISO,))
+    assert not any(placing.is_asked_for(conn, unit) for unit in units.values())
 
 
 def test_a_disk_that_is_away_takes_nothing_and_only_an_asked_title_has_others_go(disks):

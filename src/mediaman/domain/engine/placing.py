@@ -98,6 +98,22 @@ def has_room(
     return found is not None and not found.evicts
 
 
+def is_asked_for(conn: sqlite3.Connection, unit: Unit) -> bool:
+    """Whether somebody's open request is for the unit, whoever searches for it now: the searches
+    after a first one that brought nothing are mediaman's own. One for a whole show is for each
+    of its seasons."""
+    table = "engine_movies" if unit.kind == "movie" else "engine_series"
+    found = conn.execute(
+        "SELECT 1 FROM user_download_requests r WHERE r.media_type = :kind AND r.done_at IS NULL"
+        f" AND r.tmdb_id = (SELECT tmdb_id FROM {table} WHERE id = :title)"  # nosec B608
+        " AND (:kind = 'movie' OR r.asked_seasons IS NULL OR EXISTS (SELECT 1"
+        "  FROM json_each(r.asked_seasons) s WHERE :season IS NULL OR s.value IN (-1, :season)))"
+        " LIMIT 1",
+        {"kind": unit.kind, "title": unit.title_id, "season": unit.season},
+    )
+    return found.fetchone() is not None
+
+
 def place(
     conn: sqlite3.Connection,
     unit: Unit,
@@ -179,7 +195,11 @@ def _after_removals(
     """The disk titles are to go from for it, or it is to wait on; None where none may go."""
     if read_eviction_config(conn).mode != "on":
         return None
-    if not asked and (_is_upgrade(conn, unit, slots) or set(title.shared) & _away(conn)):
+    # A disk that counts as gone is waited for no longer: its folders are none of the library's.
+    own = set(title.shared).intersection(places.folders(conn).get(title.library, ()))
+    if not asked and (
+        _is_upgrade(conn, unit, slots) or (own & _away(conn) and not is_asked_for(conn, unit))
+    ):
         return None
     # Imported here: eviction reads through the engine, which leads back here.
     from mediaman.domain.eviction import across

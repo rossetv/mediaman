@@ -1059,9 +1059,16 @@ def search_again(
     conn: sqlite3.Connection, now: datetime, fetch: Callable[[Wish], object] = lambda _wish: None
 ) -> int:
     """Queue again, as it was asked for, each search whose release there is room for by now, and
-    have *fetch* take each such copy a person chose; returns how many."""
+    have *fetch* take each such copy a person chose; returns how many. Among several disks what
+    somebody asked for comes first: the room may have been made for it."""
     tidy(conn, now)
-    found = waiting(conn, now)
+    found = sorted(
+        waiting(conn, now),
+        key=lambda w: (
+            placing.is_shared(conn, w.unit)
+            and not (_is_asked(w) or placing.is_asked_for(conn, w.unit))
+        ),
+    )
     rooms = Rooms(conn) if found else None
     ready: dict[Unit | str, Wish] = {}
     for wish in found:

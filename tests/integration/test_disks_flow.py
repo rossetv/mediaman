@@ -348,6 +348,68 @@ def test_a_look_reads_each_disk_as_often_for_ten_downloads_that_wait_as_for_one(
     assert 0 < len(read) == for_one
 
 
+def a_third_out_and_the_others_full(world: World) -> None:
+    held_off(world)
+    three(world)
+    world.film("Orbit Nine", "archive", 12)
+    world.film("Glass Hill", "passport", 12)
+    world.untouched_for(300, "Orbit Nine")
+    world.untouched_for(200, "Glass Hill")
+    world.unplug("flash")
+    world.fill("passport")
+    world.fill("archive")
+
+
+def test_a_film_asked_for_before_any_copy_was_there_makes_room_while_a_disk_is_away(world):
+    a_third_out_and_the_others_full(world)
+    world.wait_out("flash", HOUR)
+
+    world.look_for_film("Long Winter")
+    world.run(3)
+    # Nobody asked for it, and the disk may bring room with it.
+    assert world.files("Orbit Nine") and world.files("Glass Hill")
+
+    world.look_for_film("Night Ferry", user="viewer")
+    world.run(3)
+    world.arrive()
+
+    assert world.plays("Night Ferry") and world.files("Orbit Nine") == []
+    assert world.files("Glass Hill") and world.files("Long Winter") == []
+
+
+def test_a_download_of_a_film_asked_for_is_made_room_for_again_while_a_disk_is_away(world):
+    a_third_out_and_the_others_full(world)
+    world.wait_out("flash", HOUR)
+    world.film("Long Road", "archive", 12)
+    world.untouched_for(100, "Long Road")
+    world.fill("archive")
+    world.look_for_film("Night Ferry", user="viewer")
+    world.run(3)
+    assert world.headed_for() == ["archive"] and world.files("Long Road")
+    # The room made is no longer taken for space that is only late.
+    world.run(15)
+
+    world.fill("archive")
+    world.run(3)
+    world.arrive()
+
+    assert world.plays("Night Ferry") and world.files("Long Road") == []
+    assert world.files("Glass Hill")
+
+
+def test_what_mediaman_looks_for_makes_room_again_once_a_disk_counts_as_gone(world):
+    a_third_out_and_the_others_full(world)
+    a_week_without_an_answer(world, "flash")
+    assert world.row("flash")["state"] == "gone"
+
+    world.look_for_film("Night Ferry")
+    world.run(3)
+    world.arrive()
+
+    assert world.plays("Night Ferry") and world.files("Orbit Nine") == []
+    assert world.files("Glass Hill")
+
+
 def test_a_film_moves_off_a_full_fastest_disk_and_keeps_its_history(world):
     two_shared(world)
     world.film("Old Harbour", "passport")

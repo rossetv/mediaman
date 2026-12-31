@@ -1009,9 +1009,17 @@ def _goes_for(
         largest = placing.largest(conn, unit, (), asked=True, rooms=rooms())
         return largest is None or not space.has_room(largest, landing.bytes)
     grab = conn.execute(
-        "SELECT asked OR picked FROM engine_grabs WHERE tracking_id = ?", (landing.download_id,)
+        "SELECT asked OR picked, id FROM engine_grabs WHERE tracking_id = ?",
+        (landing.download_id,),
     ).fetchone()
     if grab is None or grab[0]:
+        return True
+    seasons = conn.execute(
+        "SELECT DISTINCT e.season_number FROM engine_grab_items i"
+        " LEFT JOIN engine_episodes e ON e.id = i.episode_id WHERE i.grab_id = ?",
+        (grab[1],),
+    ).fetchall()
+    if any(placing.is_asked_for(conn, replace(unit, season=season)) for (season,) in seasons):
         return True
     folders = places.folders(conn)
     libraries = (str(row[1]),) if row[1] else disk.library_ids
