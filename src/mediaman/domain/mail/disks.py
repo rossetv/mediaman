@@ -154,11 +154,10 @@ def _gone_words(kept: int, partly: int, others: int, *, evicts: bool) -> str:
         parts.append(f"{left} left until somebody asks")
     done = f"{'; '.join(parts)}. " if parts else ""
     if again:
-        what, waits = ("it", "it waits") if kept + partly == 1 else ("them", "they wait")
         then = (
             "the longest untouched titles on your other disks go"
             if evicts
-            else f"{waits} until there is"
+            else "it waits until there is"
         )
-        done += f"If there is no room for {what}, {then}. "
+        done += f"If there is no room for what is downloaded again, {then}. "
     return f"{done}If it is plugged in again, its titles come back."

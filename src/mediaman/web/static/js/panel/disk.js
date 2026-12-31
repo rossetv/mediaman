@@ -359,7 +359,7 @@
     if (gone.kept) again.push(count(gone.kept, 'kept title', 'kept titles'));
     if (gone.partly) again.push(count(gone.partly, 'season that is partly on other disks', 'seasons that are partly on other disks'));
     var parts = [];
-    if (again.length) parts.push(joined(again) + (gone.kept + (gone.partly || 0) === 1 ? ' is' : ' are') + ' downloaded again');
+    if (again.length) parts.push(joined(again) + (gone.kept + (gone.partly || 0) === 1 ? ' is' : ' are') + ' to be downloaded again');
     if (gone.others) {
       parts.push((again.length ? count(gone.others, 'other', 'others') : count(gone.others, 'title', 'titles')) + ' left until somebody asks');
     }
@@ -523,10 +523,10 @@
       said.push((again.length ? (n === 1 ? 'The other one leaves' : 'The other ' + n + ' leave')
         : count(n, 'title leaves', 'titles leave')) + ' the library until somebody asks for ' + (n === 1 ? 'it.' : 'them.'));
     }
-    var short = 'If there is no room for ' + (one ? 'it' : 'them') + ', ';
+    var short = 'If there is no room for what is downloaded again, ';
     said.push(!again.length ? 'Nothing on your other disks changes.'
       : counts.evicts ? short + 'the longest untouched titles on your other disks go.'
-        : short + (one ? 'it waits' : 'they wait') + ' until there is.');
+        : short + 'it waits until there is.');
     return said.join(' ');
   }
 

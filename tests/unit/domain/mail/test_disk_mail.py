@@ -142,8 +142,8 @@ def test_with_no_web_address_the_question_says_where_to_answer(conn, mailer):
 
 
 _GO = "the longest untouched titles on your other disks go. "
-MANY = f"If there is no room for them, {_GO}"
-ONE = f"If there is no room for it, {_GO}"
+MANY = f"If there is no room for what is downloaded again, {_GO}"
+ONE = MANY
 
 
 @pytest.mark.parametrize(
@@ -183,14 +183,13 @@ def test_gone_says_what_happens_and_leaves_out_what_is_zero(conn, mailer, counts
     assert f"{said}If it is plugged in again, its titles come back." in lines
 
 
-@pytest.mark.parametrize(
-    ("kept", "said"), [(1, "for it, it waits until there is."), (2, "for them, they wait until")]
-)
-def test_with_eviction_off_gone_says_that_what_finds_no_room_waits(conn, mailer, kept, said):
+@pytest.mark.parametrize("kept", [1, 2])
+def test_with_eviction_off_gone_says_that_what_finds_no_room_waits(conn, mailer, kept):
     _send(conn, "gone", kept=kept)
 
     text = " ".join(html_to_text(mailer.sent[0]["html"]).split())
-    assert f"If there is no room {said}" in text and "other disks go" not in text
+    waits = "If there is no room for what is downloaded again, it waits until there is."
+    assert waits in text and "other disks go" not in text
 
 
 def test_the_unplug_mail(conn, mailer):

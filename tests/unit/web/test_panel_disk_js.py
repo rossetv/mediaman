@@ -818,7 +818,7 @@ def test_with_one_disk_every_sentence_and_the_card_stay_and_a_disk_can_be_added(
             },
             "Counted as gone",
             "On 12 December, after a week away. 2 kept titles and 1 season that is partly on other"
-            " disks are downloaded again; 7 others left until somebody asks.",
+            " disks are to be downloaded again; 7 others left until somebody asks.",
             id="gone",
         ),
     ],
@@ -922,6 +922,8 @@ def test_the_question_gives_the_day_it_counts_as_gone_and_coming_back_is_sent() 
 
 
 _MAY_GO = " the longest untouched titles on your other disks go."
+# "them" would read as the titles that leave, named just before.
+_SHORT = "If there is no room for what is downloaded again,"
 
 
 @pytest.mark.parametrize(
@@ -929,11 +931,11 @@ _MAY_GO = " the longest untouched titles on your other disks go."
     [
         (
             {"kept": 1, "partly": 0, "others": 7, "evicts": True},
-            f"If there is no room for it,{_MAY_GO}",
+            f"{_SHORT}{_MAY_GO}",
         ),
         (
             {"kept": 0, "partly": 2, "others": 0, "evicts": True},
-            f"If there is no room for them,{_MAY_GO}",
+            f"{_SHORT}{_MAY_GO}",
         ),
         (
             {"kept": 0, "partly": 0, "others": 7, "evicts": True},
@@ -941,11 +943,11 @@ _MAY_GO = " the longest untouched titles on your other disks go."
         ),
         (
             {"kept": 1, "partly": 0, "others": 7, "evicts": False},
-            "If there is no room for it, it waits until there is.",
+            f"{_SHORT} it waits until there is.",
         ),
         (
             {"kept": 2, "partly": 0, "others": 7, "evicts": False},
-            "If there is no room for them, they wait until there is.",
+            f"{_SHORT} it waits until there is.",
         ),
     ],
     ids=["a kept title", "seasons partly elsewhere", "nothing again", "one, no eviction", "two"],
@@ -975,7 +977,7 @@ def test_gone_for_good_says_what_becomes_of_the_titles_before_it_does_anything(y
 
     assert got["sheet"]["danger"] and got["sheet"]["text"] == (
         "2 kept titles are downloaded again by themselves. The other 7 leave the library until"
-        f" somebody asks for them. If there is no room for them,{_MAY_GO}"
+        f" somebody asks for them. {_SHORT}{_MAY_GO}"
     )
     assert got["posts"] == ([["/api/disks/2/gone"]] if yes else [])
 
