@@ -292,6 +292,8 @@
     // A step to the same place with other filters comes from where that one did, one entry further.
     if (was === p) note({ mmWas: before.mmWas, mmName: before.mmName, mmSteps: (before.mmSteps || 1) + 1, mmFrom: before.mmFrom });
     else note({ mmWas: was, mmName: was ? titleOf(was) : null, mmFrom: from || undefined });
+    // Every place under this entry, lowest first, for a step past some of them.
+    note({ mmUnder: was ? (before.mmUnder || []).concat(was) : [] });
   }
 
   /* The entry takes another place: what its view wanted back was the old one's. */
@@ -888,6 +890,8 @@
     return v && (v.querySelector('.stx__body') || v);
   }
 
+  /* opts.past: what is above *p* is done with, so step back to it where it lies under this entry
+     (use with opts.replace, for where it does not). */
   function go(p, opts) {
     opts = opts || {};
     p = clean(p);
@@ -907,7 +911,10 @@
     }
     then(ask(p), function () {
       var from = path;
+      var under = entry().mmUnder || [];
+      var past = opts.past ? under.lastIndexOf(p) : -1;
       keep();
+      if (past !== -1) { window.history.go(past - under.length); return; }
       if (!opts.replace) pushTo(p, from, opts.from, h);
       // Where the entry before is that place already, a second of it would make Back go nowhere.
       else if (entry().mmWas === p && !h) { window.history.go(-(entry().mmSteps || 1)); return; }

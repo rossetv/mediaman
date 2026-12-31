@@ -861,18 +861,10 @@ def test_one_disk_alone_is_not_said_to_hold_only_some_kinds() -> None:
     assert "Only" not in got["cards"][0]["line"]
 
 
-@pytest.mark.parametrize(
-    ("given", "steps", "went"),
-    [
-        ({"at": 3}, [-2], []),
-        ({"at": 3, "closed": True}, [], [["storage", {"replace": True}]]),
-    ],
-    ids=["reached from Disk space", "reached by its address"],
-)
-def test_a_finished_page_is_left_out_of_the_way_back(given, steps, went) -> None:
-    got = _run("done", **_on_disks(_listed(1, "Media")), **given)
+def test_a_finished_page_is_left_out_of_the_way_back() -> None:
+    got = _run("done", **_on_disks(_listed(1, "Media")))
 
-    assert got == {"steps": steps, "went": went}
+    assert got == [["storage", {"replace": True, "past": True}]]
 
 
 @pytest.mark.parametrize(

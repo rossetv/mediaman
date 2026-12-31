@@ -586,20 +586,8 @@
     });
   }
 
-  // Where Disk space lies in the history, for as long as the pane is on the disks.
-  var spaceAt = null;
-
-  function entryAt() {
-    var mm = (window.history.state || {}).mm;
-    return mm ? mm.at : null;
-  }
-
-  // A finished page is no step on the way back: go back past it, or let Disk space take its place.
-  function toSpace() {
-    var at = entryAt();
-    if (spaceAt !== null && at !== null && spaceAt < at) return window.history.go(spaceAt - at);
-    MM.you.go('storage', { replace: true });
-  }
+  // A finished page is no step on the way back.
+  function toSpace() { MM.you.go('storage', { replace: true, past: true }); }
 
   // A disk's own page asks the same questions.
   MM.panel.diskActions = { stop: stop, gone: gone, question: question, toSpace: toSpace };
@@ -1219,13 +1207,11 @@
   });
   D.addEventListener('mm:you-shown', function (e) {
     if (e.detail.group !== 'disk' || e.detail.path !== 'storage') return;
-    spaceAt = entryAt();
     if (e.detail.again) lineMark = null;
     shown();
   });
   D.addEventListener('mm:you-hidden', function (e) {
     if (e.detail.group !== 'disk') return;
-    spaceAt = null;
     clearTimeout(pollTimer);
     lookedAt = null;
     // An amount left without Save is not kept for the next visit.

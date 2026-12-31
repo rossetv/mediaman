@@ -556,6 +556,12 @@ def test_loaded_again_two_pages_deep_back_keeps_its_name_and_close_leaves_from_a
     assert out["closed"] == ["/", 0, False]
 
 
+def test_a_step_past_what_is_done_with_leaves_it_out_of_the_way_back() -> None:
+    out = _run("pastWhatIsDone")
+    assert out["reloaded"] == ["/storage", "Settings", 2]
+    assert out["byAddress"] == ["/storage", "Settings", 1]
+
+
 def test_a_view_is_found_by_its_name_or_its_pattern_and_titled_by_its_frame() -> None:
     assert _run("framesAndViews") == [
         ["settings/users", "People", "Settings"],

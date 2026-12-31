@@ -975,6 +975,23 @@ const scenarios = {
     return { loaded, back, closed: [q.at(), q.tab.index, q.you.shown('storage')] };
   },
 
+  // A step past what is done with, after a reload three deep, and on a page reached by its address.
+  async pastWhatIsDone() {
+    const p = open('/');
+    for (const to of ['settings', 'storage', 'storage/add', 'storage/disk/1']) {
+      p.you.go(to);
+      await p.settle();
+    }
+    const past = async (url, tab) => {
+      const q = open(url, { tab });
+      await q.settle();
+      q.you.go('storage', { replace: true, past: true });
+      await q.settle();
+      return [q.at(), q.label(), q.tab.index];
+    };
+    return { reloaded: await past(null, p.tab), byAddress: await past('/?you=storage/disk/1') };
+  },
+
   async framesAndViews() {
     const p = open('/');
     p.you.frame('settings/users', { title: (at) => (at === 'settings/users/3' ? 'amy' : '') });
