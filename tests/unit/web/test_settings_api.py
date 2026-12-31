@@ -2052,20 +2052,3 @@ def test_a_library_ticked_in_settings_is_given_its_folders(
 
     assert resp.status_code == 200, resp.text
     assert added == ["2"]
-
-
-def test_a_library_no_folder_was_found_for_is_set_up_once_its_folder_is_typed(
-    app_factory, authed_client, conn, monkeypatch, tmp_path
-):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    added = _adding(monkeypatch)
-    insert_settings(conn, plex_libraries='["1", "2"]')
-    root = store.add_root_folder(conn, "movie", str(tmp_path / "films"), "2026-01-01")
-    config_store.set_library_settings(conn, "1", kind="movie", root_folder_id=root)
-    client = _client(app_factory, authed_client, conn)
-
-    folders = {library: {"path": str(tmp_path)} for library in ("1", "2", "3")}
-    resp = client.put("/api/settings", json={"disk_thresholds": folders})
-
-    assert resp.status_code == 200, resp.text
-    assert added == ["2"]

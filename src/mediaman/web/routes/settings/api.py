@@ -320,14 +320,6 @@ def _merge_disk_thresholds(
     return merged if merged or isinstance(stored, dict) else None
 
 
-def _with_folder(conn: sqlite3.Connection) -> set[str]:
-    """The libraries that have a folder new titles go to."""
-    rows = conn.execute(
-        "SELECT plex_library_id FROM engine_library_settings WHERE root_folder_id IS NOT NULL"
-    )
-    return {row[0] for row in rows}
-
-
 def _unreadable_paths(sent: dict[str, object]) -> list[dict[str, object]]:
     """Return a refusal of each folder in *sent* that this server finds it cannot read.
 
@@ -460,11 +452,7 @@ def api_update_settings(
             else:
                 body_dict["disk_thresholds"] = thresholds
         saved = _persist_settings(request, conn, body_dict, config.secret_key, admin, now_iso())
-        now = _ticked(conn)
-        added = now - ticked
-        if body.disk_thresholds:
-            # One without a folder of its own may be found in the folder a person just named.
-            added |= now & set(map(str, body.disk_thresholds)) - _with_folder(conn)
+        added = _ticked(conn) - ticked
     if added:
         from mediaman.domain.engine import quality_files
 
