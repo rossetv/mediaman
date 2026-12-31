@@ -492,7 +492,7 @@ def share_disk(
 def read_setup(disk_id: _DiskId) -> JSONResponse:
     from mediaman.domain.disks import adding
 
-    disk = _found(disk_id)
+    disk = _found(disk_id, "adding", "in_use")
     conn = get_db()
     stored = adding._setup(conn, disk_id)
     steps = {

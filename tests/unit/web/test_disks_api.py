@@ -625,3 +625,10 @@ def test_a_disk_whose_sharing_has_not_ended_is_still_being_set_up(client, conn, 
     assert (adding_now["id"], adding_now["state"]) == (garage, "working")
     offered = client.get("/api/disks/candidates").json()["disks"]
     assert garage not in [d["disk_id"] for d in offered]
+
+
+def test_a_disk_stopped_meanwhile_is_no_longer_being_set_up(client, conn, tmp_path) -> None:
+    done = json.dumps({"folders": {"state": "done", "code": None}})
+    garage = _disk(conn, tmp_path, "Garage", shared=0, setup=done, state="emptying")
+
+    assert client.get(f"/api/disks/{garage}/setup").status_code == 404
