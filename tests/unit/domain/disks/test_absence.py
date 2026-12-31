@@ -80,6 +80,10 @@ class World:
             folder = self.folder(name, kind)
             folder.mkdir(parents=True, exist_ok=True)
             (folder / ".mediaman-root").write_text("x")
+            self.conn.execute(
+                "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, '1:x')",
+                (f"library_seen:{folder}",),
+            )
             root = store.add_root_folder(self.conn, kind, str(folder), NOW.isoformat())
             self.conn.execute(
                 "UPDATE engine_root_folders SET disk_id = ?, plex_library_id = ? WHERE id = ?",
