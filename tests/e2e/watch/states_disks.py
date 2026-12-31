@@ -282,6 +282,8 @@ def _disks(
             world.disks[path] = world.disk_sizes[base]
             world.devices[path] = base
 
+    # As adding a disk leaves them: each folder chosen, and so marked, while it is empty.
+    presence.choose(conn, mark_root, [path for _, path in roots.values()])
     anime = states._rules(conn, "Anime", "tv", preferred_language="ja")
     for kind, profile in (
         ("movie", states._profile_id(conn, "1080p films")),
@@ -464,14 +466,17 @@ def _emptying(conn: sqlite3.Connection, world: World) -> None:
         )  # fmt: skip
 
 
-def _empty(conn: sqlite3.Connection, world: World) -> None:
-    ids = _four(conn, world)
+def _moved_to_media(
+    conn: sqlite3.Connection, world: World, ids: dict[str, int], stays: str = ""
+) -> None:
+    """Have all that was on Passport, but the film *stays*, be on Media now, as far as the
+    library and the engine go."""
     base = _folder(world, "Passport")
+    kept = f"{base}/films/{stays} ("
     for folder in (f"{base}/{sub}" for sub in _KINDS.values()):
         for entry in os.scandir(folder):
-            if not entry.name.startswith("."):
+            if not entry.name.startswith(".") and not entry.path.startswith(kept):
                 shutil.rmtree(entry.path)
-    # What was on it is on Media now, as far as the library and the engine go.
     rows = conn.execute(
         "SELECT p.id AS passport, m.id AS media FROM engine_root_folders p"
         " JOIN engine_root_folders m ON m.kind = p.kind AND m.disk_id = ?"
@@ -481,18 +486,67 @@ def _empty(conn: sqlite3.Connection, world: World) -> None:
     for row in rows:
         for table in ("engine_movies", "engine_series"):
             conn.execute(
-                f"UPDATE {table} SET root_folder_id = ? WHERE root_folder_id = ?",
-                (row["media"], row["passport"]),
+                f"UPDATE {table} SET root_folder_id = ? WHERE root_folder_id = ? AND title != ?",
+                (row["media"], row["passport"], stays),
             )
     conn.execute(
-        "UPDATE media_items SET file_path = replace(file_path, ?, ?)",
-        (base + "/", _folder(world, "Media") + "/"),
+        "UPDATE media_items SET file_path = replace(file_path, ?, ?) WHERE title != ?",
+        (base + "/", _folder(world, "Media") + "/", stays),
     )
-    size = (PASSPORT.total * GB, (PASSPORT.total - 1) * GB)
-    world.disk_sizes[base] = size
+    conn.commit()
+
+
+def _resize_disk(world: World, disk: str, total: int, free: int) -> None:
+    base = _folder(world, disk)
+    world.disk_sizes[base] = (total * GB, free * GB)
     for sub in _KINDS.values():
-        world.disks[f"{base}/{sub}"] = size
+        world.disks[f"{base}/{sub}"] = world.disk_sizes[base]
+
+
+def _empty(conn: sqlite3.Connection, world: World) -> None:
+    ids = _four(conn, world)
+    _moved_to_media(conn, world, ids)
+    _resize_disk(world, "Passport", PASSPORT.total, PASSPORT.total - 1)
     _set(conn, ids["Passport"], state="empty")
+
+
+def _left(conn: sqlite3.Connection, world: World) -> None:
+    """All that can be moved off Passport has been: a film that cannot be read stays, and a
+    video that is no title's."""
+    ids = _four(conn, world)
+    _moved_to_media(conn, world, ids, AWAY_FILM)
+    base = _folder(world, "Passport")
+    _put(f"{base}/films/Holiday 2019/Holiday 2019.mkv")
+    now = world.now().isoformat()
+    _set(conn, ids["Passport"], state="emptying", emptying_at=now)
+    movie, file_id, size = conn.execute(
+        "SELECT m.id, f.id, f.size_bytes FROM engine_movies m JOIN engine_movie_files f"
+        " ON f.id = m.file_id WHERE m.title = ?",
+        (AWAY_FILM,),
+    ).fetchone()
+    path = conn.execute(
+        "SELECT path FROM engine_file_places WHERE kind = 'movie' AND file_id = ?", (file_id,)
+    ).fetchone()[0]
+    _move(
+        conn, world, ids["Passport"], ids["Media"], title=AWAY_FILM, state="done",
+        total=1800 * GB, done=1800 * GB, why="emptying",
+    )  # fmt: skip
+    conn.execute(
+        "INSERT INTO engine_moves (kind, title_id, from_disk, to_disk, why, state, files,"
+        " bytes_total, asked_at, updated_at, error) VALUES ('movie', ?, ?, ?, 'emptying',"
+        " 'failed', ?, ?, ?, ?, 'unread')",
+        (
+            movie,
+            ids["Passport"],
+            ids["Media"],
+            json.dumps([{"file_id": file_id, "from": path, "size": size}]),
+            size,
+            now,
+            now,
+        ),
+    )
+    conn.commit()
+    _resize_disk(world, "Passport", PASSPORT.total, PASSPORT.total - size // GB - 1)
 
 
 def _full(conn: sqlite3.Connection, world: World) -> None:
@@ -531,7 +585,9 @@ def _let_engine_ask(world: World) -> None:
     world.engine.set_wanted(show, True, search=False)
 
 
-def _add(*, leave: bool = True, plex: str = "") -> Callable[[sqlite3.Connection, World], None]:
+def _add(
+    *, leave: bool = True, plex: str = "", busy: bool = False
+) -> Callable[[sqlite3.Connection, World], None]:
     def state(conn: sqlite3.Connection, world: World) -> None:
         from tests.unit.domain.engine.clients.test_nzbget_setup import StandInNzbget
 
@@ -546,11 +602,26 @@ def _add(*, leave: bool = True, plex: str = "") -> Callable[[sqlite3.Connection,
             # Leave to delete on the disks in use, and none on a new one.
             _may_delete(world, [d.name for d in FOUR])
         world.nzbget_disks = _Nzbget(StandInNzbget)
-        world.ticking = True
         if plex:
             _plex_trouble(world, plex)
+        if busy:
+            world.nzbget_disks.nzbget.queue = [{"NZBID": 1, "Status": "DOWNLOADING"}]
+            _begin(conn, _folder(world, NEW_DISK))
+        world.ticking = True
 
     return state
+
+
+def _begin(conn: sqlite3.Connection, path: str) -> None:
+    """Add the disk at *path*, and take its setup as far as it goes."""
+    from mediaman.domain.disks import adding
+    from mediaman.domain.engine.live.config import build_download_setup
+
+    conn.commit()
+    adding.begin(conn, path, NEW_DISK)
+    setup = build_download_setup(conn, os.environ["MEDIAMAN_SECRET_KEY"])
+    assert setup is not None
+    adding.carry_on(conn, adding._plex(conn), setup.client)
 
 
 class _Nzbget:
@@ -558,7 +629,7 @@ class _Nzbget:
 
     def __init__(self, stand_in: Callable[..., Any]) -> None:
         self.answer: Callable[..., requests.Response]
-        stand_in(self, _response)
+        self.nzbget = stand_in(self, _response)
 
     def handler(self, answer: Callable[..., requests.Response]) -> None:
         self.answer = answer
@@ -616,10 +687,12 @@ STATES: dict[str, Callable[[sqlite3.Connection, World], object]] = {
     "disks_gone": _gone,
     "disks_emptying": _emptying,
     "disks_empty": _empty,
+    "disks_left": _left,
     "disks_full": _full,
     "disks_errors": _errors,
     "disks_add": _add(),
     "disks_add_working": _add(plex="waits"),
+    "disks_add_nzbget": _add(busy=True),  # added, and waiting for NZBGet to be idle
     "disks_add_plex_fails": _add(plex="alias"),
     "disks_add_no_leave": _add(leave=False),
     "title_away": _title_away,
