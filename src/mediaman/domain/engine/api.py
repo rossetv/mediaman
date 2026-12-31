@@ -989,7 +989,7 @@ class Engine(Protocol):
 
     def way_in(self, root: str, kind: str) -> tuple[Way, ...] | None:
         """Each disk a new download for the library folder *root* goes through, that of *root*
-        first, but the one ``temp_room`` tells of; *kind* is its library's: movie, tv or anime.
+        first, but the one ``temp_room`` tells of; *kind* is the title's: movie, tv or anime.
         None where it cannot be told."""
         ...
 
