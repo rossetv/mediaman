@@ -868,11 +868,13 @@
     if (focus) focus.focus({ preventScroll: true });
     if (was) tell('mm:you-hidden', was, false);
     clearTimeout(hideTimer);
-    hideTimer = setTimeout(function () {
+    function away() {
       if (openNow) return;
       root.hidden = true;
       Array.prototype.forEach.call(views.querySelectorAll('.you-view.is-on'), leave);
-    }, calm.matches ? 0 : HIDE_MS);
+    }
+    // Not in a timeout of 0: a frame may be drawn before it runs.
+    if (calm.matches) away(); else hideTimer = setTimeout(away, HIDE_MS);
   }
 
   /* The view on show is told of again, for what it holds to be read anew; one whose pane did not

@@ -503,7 +503,7 @@ const scenarios = {
       await p.settle();
       p.you.close();
       await settle();
-      return p.timers.filter((t) => t.on && t.ms > 0).map((t) => t.ms);
+      return { waits: p.timers.filter((t) => t.on && t.ms > 0).map((t) => t.ms), hidden: p.$('you').hidden };
     };
     return { full: await ms(false), calm: await ms(true) };
   },

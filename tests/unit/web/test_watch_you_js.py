@@ -284,9 +284,10 @@ def test_a_script_that_does_not_come_keeps_the_address_and_try_again_runs_the_re
 
 def test_with_reduced_motion_the_pane_is_put_away_at_once() -> None:
     out = _run("hideTimer")
-    assert 260 in out["full"]
-    # a zero wait is not a timer worth listing; neither fade length is left
-    assert 260 not in out["calm"] and 160 not in out["calm"]
+    assert 260 in out["full"]["waits"] and not out["full"]["hidden"]
+    # Gone as it shuts, with no timer run: a wait of nothing still lets a frame be drawn first.
+    assert out["calm"]["hidden"]
+    assert 260 not in out["calm"]["waits"] and 160 not in out["calm"]["waits"]
 
 
 def test_a_form_no_script_took_is_kept_from_posting_to_watch() -> None:
