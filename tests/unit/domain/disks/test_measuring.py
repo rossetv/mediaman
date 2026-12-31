@@ -10,7 +10,8 @@ import pytest
 
 from mediaman.domain.disks import measuring
 from mediaman.domain.engine import state
-from mediaman.domain.engine.library import places, store
+from mediaman.domain.engine.importing.run import mark_root
+from mediaman.domain.engine.library import places, presence, store
 from mediaman.platform.storage import speed
 
 # Local time, as the night is.
@@ -93,3 +94,18 @@ def test_a_test_that_fails_is_not_tried_again_that_day(conn, disk_id, monkeypatc
 
     assert measuring.run(conn, places.disk(conn, disk_id), stop=lambda: False) is False
     assert measuring.due(conn, NIGHT) is None
+
+
+def test_a_disks_size_is_noted_while_it_is_there_and_kept_once_it_is_not(
+    conn, disk_id, tmp_path, monkeypatch
+):
+    measuring.note_sizes(conn)
+    assert measuring.size(conn, disk_id) == 9
+
+    # An unplugged disk leaves the folder it was at, which is on another disk.
+    presence.note_seen(conn, mark_root)
+    (tmp_path / "Flash" / "films" / ".mediaman-root").unlink()
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: shutil._ntuple_diskusage(4, 1, 3))
+    measuring.note_sizes(conn)
+
+    assert measuring.size(conn, disk_id) == 9

@@ -16,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.app import create_app
-from mediaman.domain.disks import absence, adding, emptying
+from mediaman.domain.disks import absence, adding, emptying, measuring
 from mediaman.domain.engine import config_store
 from mediaman.domain.engine.library import store
 from mediaman.platform.storage import mounts
@@ -514,6 +514,8 @@ def test_a_disk_that_cannot_be_read_keeps_the_size_it_last_had(
     figures = {media: {"total_bytes": 5 * G, "free_bytes": G, "kinds": {}}}
     monkeypatch.setattr(disks, "_figures", lambda *a: figures)
     assert _listed(client)["Media"]["size"] == 5 * G
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: shutil._ntuple_diskusage(5 * G, 0, 0))
+    measuring.note_sizes(conn)
 
     figures.clear()
     found = _listed(client)["Media"]

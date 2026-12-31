@@ -246,6 +246,7 @@ def _disks(
     candidates: bool = False,
 ) -> dict[str, int]:
     """*disks* holding the whole library, each with a folder for each kind; their ids by name."""
+    from mediaman.domain.disks import measuring
     from mediaman.domain.engine import config_store
     from mediaman.domain.engine.importing.run import mark_root
     from mediaman.domain.engine.library import presence, store
@@ -307,6 +308,7 @@ def _disks(
     _engine_rows(conn, roots, films, shows)
     conn.commit()
     presence.note_seen(conn, mark_root)
+    measuring.note_sizes(conn)
     _last_evicted(conn, world, roots[disks[0].name, "movie"][1])
 
     plex = FakeMediaPlex()

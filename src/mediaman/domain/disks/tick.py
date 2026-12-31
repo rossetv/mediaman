@@ -82,6 +82,7 @@ def run(conn: sqlite3.Connection, secret_key: str) -> None:
             conn, plex, _nzbget(conn, secret_key), stop=_stopping.is_set, now=now
         ),
     )
+    _part(conn, "sizes", lambda: measuring.note_sizes(conn))
     _part(conn, "measuring", lambda: _measure(conn, secret_key))
     _part(conn, "planning", lambda: _plan(conn))
     _part(conn, "moves", lambda: _move(secret_key))

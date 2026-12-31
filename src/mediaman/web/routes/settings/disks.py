@@ -278,27 +278,13 @@ def _gone(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-def _size(conn: sqlite3.Connection, disk_id: int, figures: Mapping[str, Any] | None) -> int:
-    """The bytes the disk holds, as last read: a card keeps its place while its disk is out."""
-    key = f"disks:size:{disk_id}"
-    row = conn.execute("SELECT value FROM engine_meta WHERE key = ?", (key,)).fetchone()
-    known = int(row["value"]) if row else 0
-    total = figures["total_bytes"] if figures else 0
-    if total and total != known:
-        with write_transaction(conn):
-            conn.execute(
-                "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)", (key, str(total))
-            )
-    return total or known
-
-
 def _disk(
     conn: sqlite3.Connection,
     disk: places.Disk,
     listed: list[places.Disk],
     figures: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
-    from mediaman.domain.disks import adding
+    from mediaman.domain.disks import adding, measuring
 
     row = conn.execute("SELECT * FROM engine_disks WHERE id = ?", (disk.id,)).fetchone()
     is_away = row["away_since"] is not None
@@ -318,7 +304,8 @@ def _disk(
         "name": disk.name,
         "path": disk.path,
         "total": figures["total_bytes"] if figures else 0,
-        "size": _size(conn, disk.id, figures),
+        # Kept while the disk is out, so that its card keeps its place.
+        "size": (figures["total_bytes"] if figures else 0) or measuring.size(conn, disk.id),
         "free": figures["free_bytes"] if figures else 0,
         "by_kind": _by_kind(figures),
         "holds": _kinds_held(conn, disk),

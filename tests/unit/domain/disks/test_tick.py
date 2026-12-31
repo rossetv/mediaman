@@ -26,6 +26,7 @@ _PARTS = (
     (absence, "look"),
     (plex_folders, "settle"),
     (adding, "carry_on"),
+    (measuring, "note_sizes"),
     (measuring, "due"),
     (moves, "plan_for_speed"),
     (moves, "run_one"),

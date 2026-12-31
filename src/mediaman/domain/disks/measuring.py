@@ -26,6 +26,9 @@ _OVERDUE = timedelta(days=10)
 _NIGHT = range(2, 6)
 _RETRY = timedelta(days=1)
 
+# The ``engine_meta`` key of a disk's size.
+_SIZE = "disks:size:{}"
+
 # Disks whose last test failed, and when.
 _failed: dict[int, datetime] = {}
 
@@ -83,6 +86,31 @@ def run(conn: sqlite3.Connection, disk: places.Disk, *, stop: Callable[[], bool]
             (figure, now_utc().isoformat(), disk.id),
         )
     return True
+
+
+def note_sizes(conn: sqlite3.Connection) -> None:
+    """Note how many bytes each disk that is there holds, for while it is not."""
+    for disk in places.disks(conn):
+        if not disk.roots or any(presence.root_away(conn, r) for r in disk.roots):
+            continue
+        try:
+            total = shutil.disk_usage(_folder(disk)).total
+        except OSError:
+            continue
+        if total and total != size(conn, disk.id):
+            with write_transaction(conn):
+                conn.execute(
+                    "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)",
+                    (_SIZE.format(disk.id), str(total)),
+                )
+
+
+def size(conn: sqlite3.Connection, disk_id: int) -> int:
+    """The bytes the disk held when it was last there; 0 where nobody has looked."""
+    row = conn.execute(
+        "SELECT value FROM engine_meta WHERE key = ?", (_SIZE.format(disk_id),)
+    ).fetchone()
+    return int(row["value"]) if row else 0
 
 
 def _folder(disk: places.Disk) -> str:
