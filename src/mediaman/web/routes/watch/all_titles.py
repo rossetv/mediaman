@@ -75,7 +75,7 @@ _NONE = {
     "kept": "Nothing is kept",
 }
 _FACTS = {
-    "evicted": "Evicted to make room. Anyone can download one again, and gets an email when it is"
+    "evicted": "Not here any more. Anyone can download one again, and gets an email when it is"
     " ready.",
     "kept": "Kept titles are never evicted. Only an admin deletes one, by hand.",
     "next": "Longest untouched first. Each disk has its own line, and nothing is evicted until its"
