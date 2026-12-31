@@ -23,7 +23,7 @@ import stat
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Literal
@@ -50,6 +50,7 @@ ASKS = 6
 
 Progress = Callable[[int, int], None]
 Note = Callable[[str, int], object]
+Side = Literal["source", "target"]
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +87,10 @@ class Placed:
 class Failed:
     failure: Failure
     detail: str = ""
+    #: The code of the OSError behind the failure, where there was one.
+    errno: int | None = None
+    #: Which of the two files that error was met on, None where that cannot be told.
+    side: Side | None = None
 
 
 Outcome = Placed | Failed
@@ -157,7 +162,8 @@ def copy_whole(src: str, dest: str, *, progress: Progress, stop: Callable[[], bo
         if not stat.S_ISREG(source.st_mode):
             return Failed(Failure.NOT_A_FILE, src)
         try:
-            there = os.lstat(dest)
+            with _on("target"):
+                there = os.lstat(dest)
         except FileNotFoundError:
             return _copy(
                 src,
@@ -176,7 +182,8 @@ def copy_whole(src: str, dest: str, *, progress: Progress, stop: Callable[[], bo
         ):
             return Failed(Failure.TARGET_EXISTS, dest)
         # Whoever wrote it may not have: the cache can only be passed for bytes on the disk.
-        sync_placed(dest)
+        with _on("target"):
+            sync_placed(dest)
         if not _same_whole(src, dest, stop):
             return Failed(Failure.TARGET_EXISTS, dest)
         return Placed("already")
@@ -188,7 +195,10 @@ def copy_whole(src: str, dest: str, *, progress: Progress, stop: Callable[[], bo
 
 def _same_whole(src: str, copy: str, stop: Callable[[], bool]) -> bool:
     """Whether all the bytes of the two files are the same, *copy*'s read from its disk."""
-    return _whole_hash(src, stop) == _whole_hash(copy, stop)
+    with _on("source"):
+        whole = _whole_hash(src, stop)
+    with _on("target"):
+        return _whole_hash(copy, stop) == whole
 
 
 def _whole_hash(path: str, stop: Callable[[], bool]) -> bytes:
@@ -239,18 +249,33 @@ def rename_new(src: str, dest: str) -> None:
 
 def outcome_of_error(exc: OSError, src: str) -> Failed:
     """The typed failure for an error met while moving *src*."""
-    code = exc.errno
+    # A call by path names its file by itself; a rename names two, and could be either's.
+    by_path: Side | None = "source" if exc.filename == src and exc.filename2 is None else None
+    return Failed(_failure_of(exc.errno, src), str(exc), exc.errno, vars(exc).get("side", by_path))
+
+
+def _failure_of(code: int | None, src: str) -> Failure:
     if code in (errno.ENOSPC, errno.EDQUOT):
-        return Failed(Failure.NO_ROOM, str(exc))
+        return Failure.NO_ROOM
     if code in (errno.EACCES, errno.EPERM, errno.EROFS):
-        return Failed(Failure.PERMISSION_DENIED, str(exc))
+        return Failure.PERMISSION_DENIED
     if code == errno.EEXIST:
-        return Failed(Failure.TARGET_EXISTS, str(exc))
+        return Failure.TARGET_EXISTS
     if code == errno.ENOENT:
         if not os.path.lexists(src):
-            return Failed(Failure.SOURCE_VANISHED, str(exc))
-        return Failed(Failure.TARGET_FOLDER_MISSING, str(exc))
-    return Failed(Failure.IO_ERROR, str(exc))
+            return Failure.SOURCE_VANISHED
+        return Failure.TARGET_FOLDER_MISSING
+    return Failure.IO_ERROR
+
+
+@contextlib.contextmanager
+def _on(side: Side) -> Iterator[None]:
+    """Mark an OSError raised inside as met on *side*'s file."""
+    try:
+        yield
+    except OSError as exc:
+        vars(exc).setdefault("side", side)
+        raise
 
 
 def sync_placed(path: str) -> None:
@@ -274,8 +299,15 @@ def sync_placed(path: str) -> None:
 
 def same_content(a: str, b: str) -> bool:
     """Whether two files have the same size and the same bytes at each end."""
-    size = os.stat(a).st_size
-    return os.stat(b).st_size == size and _ends_hash(a, size) == _ends_hash(b, size)
+    with _on("source"):
+        size = os.stat(a).st_size
+    with _on("target"):
+        if os.stat(b).st_size != size:
+            return False
+    with _on("source"):
+        ends = _ends_hash(a, size)
+    with _on("target"):
+        return _ends_hash(b, size) == ends
 
 
 def _copy_instead(exc: OSError, keep_source: bool) -> bool:
@@ -340,13 +372,15 @@ def _copy(
     same: Callable[[str, str], bool] | None = None,
 ) -> Outcome:
     folder = os.path.dirname(dest)
-    room = os.statvfs(folder)
+    with _on("target"):
+        room = os.statvfs(folder)
     free = room.f_bavail * room.f_frsize
     needed = source.st_size + ROOM_MARGIN
     if free < needed:
         return Failed(Failure.NO_ROOM, f"{needed} bytes needed, {free} free")
     with open(src, "rb", buffering=0) as reader:
-        fd, temp = tempfile.mkstemp(prefix=TEMP_PREFIX, dir=folder)
+        with _on("target"):
+            fd, temp = tempfile.mkstemp(prefix=TEMP_PREFIX, dir=folder)
         placed = False
         try:
             try:
@@ -355,7 +389,8 @@ def _copy(
                 with contextlib.suppress(OSError):
                     os.fchmod(fd, source.st_mode & 0o777)
                 _copy_bytes(reader.fileno(), fd, source.st_size, progress)
-                os.fsync(fd)
+                with _on("target"):
+                    os.fsync(fd)
                 if sys.platform == "linux":
                     # So the check below reads the copy back from the disk, not from memory.
                     with contextlib.suppress(OSError):
@@ -400,16 +435,22 @@ def _copy(
 
 def _copy_bytes(reader: int, writer: int, total: int, progress: Progress | None) -> None:
     done = flushed = 0
-    while chunk := os.read(reader, _CHUNK):
+    while True:
+        with _on("source"):
+            chunk = os.read(reader, _CHUNK)
+        if not chunk:
+            return
         view = memoryview(chunk)
-        while view:
-            written = os.write(writer, view)
-            if written <= 0:
-                raise OSError(errno.EIO, "the disk took no bytes")
-            view = view[written:]
+        with _on("target"):
+            while view:
+                written = os.write(writer, view)
+                if written <= 0:
+                    raise OSError(errno.EIO, "the disk took no bytes")
+                view = view[written:]
         done += len(chunk)
         if done - flushed >= _FLUSH:
-            _flush(reader, writer, flushed, done - flushed)
+            with _on("target"):
+                _flush(reader, writer, flushed, done - flushed)
             flushed = done
         if progress is not None:
             progress(done, total)

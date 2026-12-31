@@ -549,3 +549,61 @@ def test_a_stop_during_the_copy_or_the_comparing_places_nothing(paths, block):
 
     assert outcome == Failed(Failure.STOPPED, str(src))
     assert os.listdir(dest.parent) == [] and src.read_bytes() == data
+
+
+def _copy_by(how, src, dest):
+    if how == "whole":
+        return _whole(src, dest)
+    return transfer(str(src), str(dest))
+
+
+@pytest.mark.parametrize("how", ["whole", "import"])
+@pytest.mark.parametrize(
+    ("call", "code", "side"),
+    [("read", errno.EIO, "source"), ("write", errno.EROFS, "target")],
+)
+def test_a_disk_error_in_a_copy_says_its_code_and_its_side(
+    paths, other_disk, monkeypatch, how, call, code, side
+):
+    src, dest = paths
+
+    def broken(*_args):
+        raise OSError(code, os.strerror(code))
+
+    monkeypatch.setattr(os, call, broken)
+    outcome = _copy_by(how, src, dest)
+    monkeypatch.undo()
+
+    assert (outcome.errno, outcome.side) == (code, side)
+    assert os.listdir(dest.parent) == [] and src.exists()
+
+
+@pytest.mark.parametrize("side", ["source", "target"])
+def test_a_read_error_while_comparing_says_which_file_it_was(paths, monkeypatch, side):
+    src, dest = paths
+    dest.write_bytes(src.read_bytes())
+    failing = os.stat(src if side == "source" else dest).st_ino
+    real_open = open
+
+    class Broken:
+        def __init__(self, handle):
+            self.fileno, self.close = handle.fileno, handle.close
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            self.close()
+
+        def read(self, _size):
+            raise OSError(errno.EIO, "Input/output error")
+
+    def opening(path, *args, **kwargs):
+        handle = real_open(path, *args, **kwargs)
+        return Broken(handle) if os.fstat(handle.fileno()).st_ino == failing else handle
+
+    monkeypatch.setattr("builtins.open", opening)
+    outcome = _whole(src, dest)
+    monkeypatch.undo()
+
+    assert (outcome.errno, outcome.side) == (errno.EIO, side)
