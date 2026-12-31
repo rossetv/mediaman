@@ -249,3 +249,62 @@ def test_a_folder_of_the_clients_that_is_not_seen_holds_back_no_download_but_a_f
         assert unwritten.temp_room(folders, {}) == room
     finally:
         unwritten._inter_reads.reset()
+
+
+def _on_another_disk(film, name: str) -> Path:
+    """The film's library folder on a second disk, made."""
+    folder = film.library.parent / name
+    folder.mkdir()
+    store.add_root_folder(film.conn, "movie", str(folder), NOW)
+    return folder
+
+
+def _root_id(conn, path: Path) -> int:
+    return conn.execute(
+        "SELECT id FROM engine_root_folders WHERE path = ?", (str(path),)
+    ).fetchone()[0]
+
+
+def test_a_download_that_lands_on_another_disk_is_counted_there(film):
+    other = _on_another_disk(film, "garage")
+    film.conn.execute("UPDATE engine_grabs SET root_folder_id = ?", (_root_id(film.conn, other),))
+    film.dest = other / ".mediaman-incoming" / "mm-movies"
+
+    assert [u.folder for u in film.uses("downloading", None)] == [str(other)]
+
+
+@pytest.mark.parametrize("away", [False, True])
+def test_an_old_file_on_another_disk_is_told_where_it_is(film, monkeypatch, away):
+    other = _on_another_disk(film, "garage")
+    old = other / "Glass Harbour" / "old.mkv"
+    _write(old, 4)
+    movie = film.conn.execute("SELECT id FROM engine_movies").fetchone()[0]
+    store.add_movie_file(film.conn, movie, "old.mkv", NOW)
+    film.conn.execute(
+        "UPDATE engine_movie_files SET root_folder_id = ?", (_root_id(film.conn, other),)
+    )
+    if away:
+        monkeypatch.setattr(unwritten.presence, "away", lambda conn: [str(other)])
+
+    found = film.uses("downloading", None)[0].replaces
+
+    # A disk that is away is not asked.
+    assert [f.path for f in found] == ([] if away else [str(old)])
+
+
+def test_folders_of_one_disk_are_listed_once_however_free_space_reads(conn, tmp_path, monkeypatch):
+    folders = [tmp_path / "films", tmp_path / "tv"]
+    for folder in folders:
+        folder.mkdir()
+        (folder / "something").write_text("x")
+        store.add_root_folder(conn, "movie", str(folder), NOW)
+    made = conn.execute(
+        "INSERT INTO engine_disks (name, path, added_at) VALUES ('Media', ?, ?)",
+        (str(tmp_path), NOW),
+    )
+    conn.execute("UPDATE engine_root_folders SET disk_id = ?", (made.lastrowid,))
+    free = iter(range(0, 10**15, 10**12))
+    # Something is being written meanwhile.
+    monkeypatch.setattr(unwritten, "_usage", lambda folder: (10**15, next(free)))
+
+    assert set(unwritten.library_disks(conn).values()) == {str(folders[0])}

@@ -15,7 +15,7 @@ from mediaman.domain.engine.api import (
     UnknownTitle,
 )
 from mediaman.domain.engine.decide import planner
-from mediaman.domain.engine.library import store, wanted
+from mediaman.domain.engine.library import presence, store, wanted
 from mediaman.domain.engine.live import reads
 from mediaman.domain.library import catalog
 
@@ -444,3 +444,77 @@ def test_specials_count_towards_ready_only_where_they_are_what_was_asked_for(
 
     assert catalog.ready_note(got, None) == ""
     assert catalog.ready_note(got, 0) == of_the_specials
+
+
+def _season_elsewhere(conn, show, root_path):
+    """A second season whose one file is on another library folder."""
+    other = store.add_root_folder(conn, "tv", root_path, STAMP)
+    episode = store.add_episode(conn, show, 2, 1, air_date_utc="2026-03-01")
+    file_id = store.add_episode_file(conn, episode, "S02E01.mkv", STAMP, size_bytes=5)
+    conn.execute(
+        "UPDATE engine_episode_files SET root_folder_id = ? WHERE id = ?", (other, file_id)
+    )
+    conn.commit()
+    return other
+
+
+def test_a_file_on_another_disk_is_told_by_its_own_place(conn, show):
+    _season_elsewhere(conn, show, "/disks/garage/tv")
+    moved = "/disks/garage/tv/Example Show/S02E01.mkv"
+
+    assert [f.path for f in reads.files_of(conn, SHOW, 2)] == [moved]
+    assert moved in reads.imported_at(conn)
+
+
+def test_a_title_is_found_by_any_folder_it_has_files_in(conn, show):
+    _season_elsewhere(conn, show, "/disks/garage/tv")
+    path = "/disks/garage/tv/Example Show/S02E01.mkv"
+
+    one = reads.title_for(conn, "tv", path=path)
+    many = reads.titles_for(conn, [("tv", None, None, path)])[0]
+
+    assert one == many
+    assert one.folder == "/media/tv/Example Show"
+    assert one.folders == ("/media/tv/Example Show", "/disks/garage/tv/Example Show")
+
+
+def test_a_download_is_told_under_the_disk_it_lands_on(conn, show):
+    other = _season_elsewhere(conn, show, "/disks/garage/tv")
+    eps = [r["id"] for r in store.list_episodes(conn, show) if r["episode_number"] == 2]
+    _grab(conn, "tv", show, "t1", "downloading", episode_ids=eps)
+    conn.execute("UPDATE engine_grabs SET root_folder_id = ?", (other,))
+
+    landed = reads.landing_by_disk(conn)
+
+    assert [(root, items[0].folder) for root, items in landed.items()] == [
+        ("/disks/garage/tv", "/disks/garage/tv/Example Show")
+    ]
+
+
+def test_what_is_on_a_disk_that_is_away_is_told_and_the_disks_are_read_once(
+    conn, tmp_path, monkeypatch
+):
+    here, gone = tmp_path / "media", tmp_path / "garage"
+    (here / "Example Show").mkdir(parents=True)
+    home = store.add_root_folder(conn, "tv", str(here), STAMP)
+    sid = store.add_series(conn, tmdb_id=11, title="Example Show", now=STAMP)
+    store.set_title_path(conn, "series", sid, home, "Example Show")
+    first = store.add_episode(conn, sid, 1, 1, air_date_utc="2026-03-01")
+    store.add_episode_file(conn, first, "S01E01.mkv", STAMP)
+    _season_elsewhere(conn, sid, str(gone))
+    film = store.add_movie(conn, tmdb_id=21, title="Glass Harbour", now=STAMP)
+    films = store.add_root_folder(conn, "movie", str(tmp_path / "films"), STAMP)
+    (tmp_path / "films" / "Glass Harbour").mkdir(parents=True)
+    store.set_title_path(conn, "movie", film, films, "Glass Harbour")
+    store.add_movie_file(conn, film, "film.mkv", STAMP)
+    calls = []
+    real = presence.files_away
+    monkeypatch.setattr(presence, "files_away", lambda c: calls.append(1) or real(c))
+
+    got = reads.states(conn, [SHOW, FILM], NOW)
+
+    assert len(calls) == 1
+    assert [s.away for s in got[SHOW].seasons] == [0, 1]
+    assert got[SHOW].away and not got[FILM].away
+    assert [f.away for f in reads.files_of(conn, SHOW)] == [True, False]
+    assert not reads.files_of(conn, FILM)[0].away

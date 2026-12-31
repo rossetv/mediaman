@@ -219,7 +219,7 @@ class Title:
     year: int | None
     tvdb_id: int | None
     anime: bool
-    #: The title's own folder, where its files are imported.
+    #: The title's own folder, where its files are imported unless they are sent elsewhere.
     folder: str
     overrides: Overrides = Overrides()
     #: Of a movie, the day it can be had at home (the cinema date when no other is known);
@@ -227,6 +227,13 @@ class Title:
     release_date: date | None = None
     #: The Plex library it is in; None when that is not known.
     library_id: str | None = None
+    #: The other folders that have files of it, on other disks.
+    elsewhere: tuple[str, ...] = ()
+
+    @property
+    def folders(self) -> tuple[str, ...]:
+        """Every folder that has files of it, its own first."""
+        return tuple(folder for folder in (self.folder, *self.elsewhere) if folder)
 
 
 class TitleStatus(StrEnum):
@@ -285,6 +292,8 @@ class SeasonState:
     unlisted: int = 0
     #: Those of them that are searched for all the same.
     sought: int = 0
+    #: Of ``with_file``: those whose file is on a disk that is away.
+    away: int = 0
 
 
 @dataclass(frozen=True)
@@ -299,6 +308,8 @@ class TitleState:
     seasons: tuple[SeasonState, ...] = ()
     #: The title's year, None where its source gives none.
     year: int | None = None
+    #: A file of it, the movie's or an episode's, is on a disk that is away.
+    away: bool = False
 
 
 class QueueStatus(StrEnum):
@@ -830,6 +841,8 @@ class MediaFile:
     grabbed: bool = False
     #: The indexer it was downloaded from; "" when it was not, or the indexer is gone.
     indexer: str = ""
+    #: Its disk is away.
+    away: bool = False
 
 
 @dataclass(frozen=True)

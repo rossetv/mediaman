@@ -462,3 +462,19 @@ def test_specials_make_a_complete_show_partly_here_only_where_somebody_asked_for
     requested.record(conn, "amy", "tv", SHOW.tmdb_id, NOW, asked_for=asked)
 
     assert catalog.download_view().state("tv", SHOW.tmdb_id) == (told, None)
+
+
+def test_a_file_of_a_disk_that_is_away_is_told_as_away_whatever_the_titles_own_folder(
+    conn, tmp_path
+):
+    insert_settings(conn, plex_url="http://plex.example:32400", plex_token="token")
+    home = tmp_path / "media"
+    home.mkdir()
+    (home / "something").write_text("x")
+    root = store.add_root_folder(conn, "movie", str(home), "2026-03-01")
+    store.add_root_folder(conn, "movie", str(tmp_path / "garage"), "2026-03-01")
+    film = store.add_movie(conn, tmdb_id=1, title="Glass Harbour", now="2026-03-01")
+    store.set_title_path(conn, "movie", film, root, "Glass Harbour")
+    path = str(tmp_path / "garage" / "Glass Harbour" / "film.mkv")
+
+    assert _engine_view.why_unplayed(conn, "movie", 1, [path]) == {path: "away"}

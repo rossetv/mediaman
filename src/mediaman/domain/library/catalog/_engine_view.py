@@ -148,26 +148,36 @@ def why_unplayed(
         " ON r.id = t.root_folder_id WHERE t.tmdb_id = ?",
         (tmdb_id,),
     ).fetchone()
-    root = None if row is None else row["path"]
+    home = None if row is None else row["path"]
+    roots = [r["path"] for r in conn.execute("SELECT path FROM engine_root_folders")]
+    # By the library folder each file is in, which need not be the title's own.
+    held: dict[str | None, list[str]] = {}
+    for path in files:
+        above = (r for r in roots if path.startswith(r.rstrip("/") + "/"))
+        held.setdefault(max(above, key=len, default=home), []).append(path)
+    asked = {os.path.dirname(paths[0]): (root, paths) for root, paths in held.items()}
 
-    def read(_folder: str) -> tuple[set[str], presence.Look | None]:
+    def read(folder: str) -> tuple[set[str], presence.Look | None]:
         # The library folder is looked at in the same read, so that both take one wait.
-        there = _files_there(files)
-        if root is None or len(there) == len(files):
+        root, paths = asked[folder]
+        there = _files_there(paths)
+        if root is None or len(there) == len(paths):
             return there, None
         return there, presence.look(root)
 
-    folder = os.path.dirname(files[0])
-    got = None
-    if seconds > 0:
-        got = on_disk.look_at_all([folder], read, seconds=seconds).get(folder)
-    if got is None:
-        return dict.fromkeys(files, "unknown")
-    seen, library = got
-    unseen = "lost"
-    if root is not None and library is not None and presence.is_away(conn, root, library):
-        unseen = "away"
-    return {path: "unlisted" if path in seen else unseen for path in files}
+    got = on_disk.look_at_all(list(asked), read, seconds=seconds) if seconds > 0 else {}
+    why: dict[str, str] = {}
+    for folder, (root, paths) in asked.items():
+        answer = got.get(folder)
+        if answer is None:
+            why |= dict.fromkeys(paths, "unknown")
+            continue
+        seen, library = answer
+        unseen = "lost"
+        if root is not None and library is not None and presence.is_away(conn, root, library):
+            unseen = "away"
+        why |= {path: "unlisted" if path in seen else unseen for path in paths}
+    return why
 
 
 def why_title_unplayed(
@@ -180,7 +190,7 @@ def why_title_unplayed(
 ) -> str:
     """``why_unplayed`` of the title as a whole: ``unlisted`` where any file of it is seen."""
     found = set(why_unplayed(conn, kind, tmdb_id, files, seconds=seconds).values())
-    return "unlisted" if "unlisted" in found else found.pop()
+    return next(why for why in ("unlisted", "away", "unknown", "lost", "unset") if why in found)
 
 
 def _key(kind: str, tmdb_id: int) -> TitleKey:

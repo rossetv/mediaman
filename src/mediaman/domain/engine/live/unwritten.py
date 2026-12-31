@@ -274,8 +274,8 @@ def still_to_write(
             root = grab["root"]
             job = jobs.get(ref) or _to_unpack_again(grab, steps)
             old = [] if _stays(grab) or _long_paused(grab, job, now) else olds[grab["id"]]
-            if root in unseen:
-                old = []
+            # Nor is a disk that is away asked about an old file that lies on it.
+            old = [] if root in unseen else [one for one in old if not _in_any(one[0], unseen)]
             uses = (
                 partial(_import_uses, grab, steps, parts, libraries, unseen)
                 if steps
@@ -295,8 +295,12 @@ def still_to_write(
 def _none_on(unseen: Collection[str], folder: str) -> None:
     """Raise OSError where *folder* is in one of the library folders not seen now: what is there
     cannot be told, and a disk that hangs is not to be asked."""
-    if any(f"{folder}/".startswith(f"{root.rstrip('/')}/") for root in unseen):
+    if _in_any(folder, unseen):
         raise OSError("it is on a disk that is away")
+
+
+def _in_any(path: str, folders: Collection[str]) -> bool:
+    return any(f"{path}/".startswith(f"{folder.rstrip('/')}/") for folder in folders)
 
 
 def _to_unpack_again(grab: sqlite3.Row, steps: Sequence[sqlite3.Row]) -> DownloadJob | None:
@@ -327,12 +331,12 @@ def _old_files(conn: sqlite3.Connection) -> dict[int, list[tuple[str, bool]]]:
     it holds an episode the grab does not bring; and of each file it replaced that is still to go."""
     found: dict[int, list[tuple[str, bool]]] = defaultdict(list)
     for grab, path, shared in conn.execute(
-        "SELECT g.id, r.path || '/' || t.path || '/' || f.relative_path, 0 FROM engine_grabs g"
+        "SELECT g.id, p.path, 0 FROM engine_grabs g"
         " JOIN engine_movies t ON g.kind = 'movie' AND t.id = g.title_id"
         " JOIN engine_movie_files f ON f.id = t.file_id"
-        " JOIN engine_root_folders r ON r.id = t.root_folder_id"
+        " JOIN engine_file_places p ON p.kind = 'movie' AND p.file_id = f.id"
         f" WHERE g.state IN ({_ACTIVE_MARKS}) AND f.imported_from_grab_id IS NOT g.id"
-        " UNION SELECT g.id, r.path || '/' || t.path || '/' || f.relative_path,"
+        " UNION SELECT g.id, p.path,"
         "  EXISTS (SELECT 1 FROM engine_episodes o WHERE o.file_id = f.id AND o.id NOT IN"
         "   (SELECT episode_id FROM engine_grab_items WHERE grab_id = g.id AND active = 1"
         "    AND episode_id IS NOT NULL))"
@@ -341,20 +345,20 @@ def _old_files(conn: sqlite3.Connection) -> dict[int, list[tuple[str, bool]]]:
         " JOIN engine_grab_items i ON i.grab_id = g.id AND i.active = 1"
         " JOIN engine_episodes e ON e.id = i.episode_id"
         " JOIN engine_episode_files f ON f.id = e.file_id"
-        " JOIN engine_root_folders r ON r.id = t.root_folder_id"
+        " JOIN engine_file_places p ON p.kind = 'episode' AND p.file_id = f.id"
         f" WHERE g.state IN ({_ACTIVE_MARKS}) AND f.imported_from_grab_id IS NOT g.id"
-        " UNION SELECT g.id, r.path || '/' || t.path || '/' || f.relative_path, 0"
+        " UNION SELECT g.id, p.path, 0"
         " FROM engine_grabs g JOIN engine_movies t ON g.kind = 'movie' AND t.id = g.title_id"
         " JOIN engine_movie_files n ON n.imported_from_grab_id = g.id"
         " JOIN engine_movie_files f ON f.movie_id = t.id AND f.replaced_by = n.id"
         "  AND f.id IS NOT t.file_id"
-        " JOIN engine_root_folders r ON r.id = t.root_folder_id"
+        " JOIN engine_file_places p ON p.kind = 'movie' AND p.file_id = f.id"
         f" WHERE g.state IN ({_ACTIVE_MARKS})"
-        " UNION SELECT g.id, r.path || '/' || t.path || '/' || f.relative_path, 0"
+        " UNION SELECT g.id, p.path, 0"
         " FROM engine_grabs g JOIN engine_series t ON g.kind = 'tv' AND t.id = g.title_id"
         " JOIN engine_episode_files n ON n.imported_from_grab_id = g.id"
         " JOIN engine_episode_files f ON f.series_id = t.id AND f.replaced_by = n.id"
-        " JOIN engine_root_folders r ON r.id = t.root_folder_id"
+        " JOIN engine_file_places p ON p.kind = 'episode' AND p.file_id = f.id"
         f" WHERE g.state IN ({_ACTIVE_MARKS})"
         " AND NOT EXISTS (SELECT 1 FROM engine_episodes o WHERE o.file_id = f.id)",
         _ACTIVE * 4,
@@ -408,19 +412,26 @@ def library_disks(conn: sqlite3.Connection) -> dict[str, str]:
     """Each library root that is there and can be read, with the first of those on its disk,
     which stands for the disk."""
     found: dict[str, str] = {}
+    of_disk: dict[int, str] = {}
     away = presence.away(conn)
-    for (root,) in conn.execute("SELECT path FROM engine_root_folders ORDER BY id"):
+    for root, disk_id in conn.execute("SELECT path, disk_id FROM engine_root_folders ORDER BY id"):
         if root in away:
             continue
-        before = dict(found)
-        disk = _root_reads.read(root, lambda folder, before=before: _disk_of(folder, before))  # type: ignore[misc]
+        read = partial(_disk_of, libraries=dict(found), sibling=of_disk.get(disk_id))
+        disk = _root_reads.read(root, read)
         if disk is not None:
             found[root] = disk
+            if disk_id is not None:
+                of_disk.setdefault(disk_id, disk)
     return found
 
 
-def _disk_of(root: str, libraries: Mapping[str, str]) -> str:
+def _disk_of(root: str, libraries: Mapping[str, str], sibling: str | None) -> str:
     _usage(root)
+    # Two reads of one disk's free space differ while it is written to: what is recorded as one
+    # disk is taken as one, where the mount table allows it.
+    if sibling is not None and same_source(root, sibling):
+        return sibling
     return _library_on(root, libraries) or root
 
 
@@ -432,10 +443,8 @@ def _library_on(folder: str, libraries: Mapping[str, str]) -> str | None:
 def _looks(conn: sqlite3.Connection) -> dict[str, _Look]:
     grabs = conn.execute(
         "SELECT g.id, g.tracking_id, g.kind, g.state, g.state_since, g.client_job_id,"
-        " g.release_title, g.size_bytes, g.last_error, r.path AS root FROM engine_grabs g"
-        " LEFT JOIN engine_movies m ON g.kind = 'movie' AND m.id = g.title_id"
-        " LEFT JOIN engine_series t ON g.kind = 'tv' AND t.id = g.title_id"
-        " JOIN engine_root_folders r ON r.id = COALESCE(m.root_folder_id, t.root_folder_id)"
+        " g.release_title, g.size_bytes, g.last_error, p.root FROM engine_grabs g"
+        " JOIN engine_grab_places p ON p.grab_id = g.id"
         f" WHERE g.state IN ({_ACTIVE_MARKS}) ORDER BY g.id",
         _ACTIVE,
     ).fetchall()
