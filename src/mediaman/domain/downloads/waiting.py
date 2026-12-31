@@ -175,7 +175,7 @@ _TELLS: tuple[WaitState, ...] = (
 # How a search ends with copies on offer, none of which is taken.
 _NONE_FITS = frozenset({"none_taken", "unnamed_packs", "anothers"})
 # Found, and not yet sent to be downloaded.
-_BEING_SENT = frozenset({"client_busy", "news_server"})
+_BEING_SENT = frozenset({"client_busy", "news_server", "disk_setup"})
 # What these say of their bytes counts for the time left.
 _MOVES: frozenset[WaitState] = frozenset({"downloading", "waiting"})
 

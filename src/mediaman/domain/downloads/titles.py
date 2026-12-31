@@ -141,6 +141,8 @@ _TOLD = {
 # is why: it goes on by itself once the server answers.
 _NOT_SENT = "client_busy"
 _HELD_UP = "news_server"
+# The same while NZBGet is still to be told of a new disk.
+_SETTING_UP = "disk_setup"
 #: Found, and waits while as many of its title download as may at once: the engine's word, and
 #: what is told of it.
 IN_LINE = "in_line"
@@ -415,7 +417,7 @@ def _search_part(
     q: QueueItem,
     room: Mapping[str, tuple[bool, dict[str, object]]],
     *,
-    server_down: bool,
+    unsent: str,
     costs_none: bool = False,
     replaces: bool = False,
     there: Collection[EpisodeRef] = (),
@@ -427,7 +429,7 @@ def _search_part(
     state: State = (
         "given_up" if q.gave_up else "stuck" if q.searches >= STUCK_AFTER_SEARCHES else "searching"
     )
-    told = _HELD_UP if server_down and q.outcome == _NOT_SENT else _TOLD.get(q.outcome, "")
+    told = unsent if unsent and q.outcome == _NOT_SENT else _TOLD.get(q.outcome, "")
     part = Part(
         state=state,
         episodes=q.episodes,
@@ -814,6 +816,7 @@ def gather(
     costs_none: Collection[str] = (),
     replacing: Collection[str] = (),
     server_down: bool = False,
+    setting_up: bool = False,
     there: Mapping[TitleKey, Collection[EpisodeRef]] | None = None,
     landed: Sequence[Event] | None = None,
     betters: Collection[str] = (),
@@ -826,7 +829,7 @@ def gather(
     *arrived*, in the list's order. *room* says, by ref, of each download or search short of room
     whether room is on its way, and what it needs, and *costs_none* which of the searches no title
     goes for, *replacing* the searches short of room for what is there already. *server_down*: NZBGet gets
-    nothing from its news server. *there* holds the episodes that are there of the shows that
+    nothing from its news server; *setting_up*: it is still to be told of a new disk. *there* holds the episodes that are there of the shows that
     download, and *landed* what came of them, longer ago too: without it, what *arrived*. *betters*
     are the refs of those among these that were better copies nobody asked for. *wanted* says, by
     ref, since when a download or search has been looked for, and *marked* by show which of its
@@ -836,6 +839,8 @@ def gather(
     room, there, wanted, marked = room or {}, there or {}, wanted or {}, marked or {}
     not_out = not_out or {}
     goes_on = goes_on_at(response.get("stops", ()))
+    # What a find that could not be sent waits for, where that is known.
+    unsent = _HELD_UP if server_down else _SETTING_UP if setting_up else ""
     main: defaultdict[TitleKey, list[Part]] = defaultdict(list)
     better: defaultdict[TitleKey, list[Part]] = defaultdict(list)
     names: dict[TitleKey, str] = {}
@@ -851,7 +856,7 @@ def gather(
                 part = _search_part(
                     q,
                     room,
-                    server_down=server_down,
+                    unsent=unsent,
                     costs_none=q.ref in costs_none,
                     replaces=q.ref in replacing,
                     there=marked.get(q.key, ()),
@@ -880,8 +885,8 @@ def gather(
             continue
         if said == "looking":
             main[media].append(Part(state="searching", another=True, told="another", looking=True))
-        elif server_down and said == _NOT_SENT:
-            main[media].append(Part(state="searching", another=True, told=_HELD_UP))
+        elif unsent and said == _NOT_SENT:
+            main[media].append(Part(state="searching", another=True, told=unsent))
 
     came: defaultdict[TitleKey, list[Event]] = defaultdict(list)
     for event in arrived:
@@ -1443,6 +1448,7 @@ def _gathered(conn: sqlite3.Connection) -> Built:
         return Built(response, outage=outage)
     now = now_utc()
     from mediaman.domain.engine import news_server
+    from mediaman.domain.engine.library import places
 
     try:
         engine = current.engine()
@@ -1458,6 +1464,7 @@ def _gathered(conn: sqlite3.Connection) -> Built:
             costs_none=_costs_none(engine, short),
             replacing=_replacing(engine, short),
             server_down=bool(news_server.problems(conn)),
+            setting_up=places.nzbget_waits(conn, now),
             there=_there(engine, response),
             landed=landed,
             betters=_unasked(conn, now - _LANDED_FOR),
@@ -1679,7 +1686,7 @@ def _held_by(found: Built, row: Row, parts: Sequence[Part]) -> Held | None:
     # What is being put in its place has left NZBGet.
     fetching = any(
         p.download and p.download.status is not QueueStatus.IMPORTING for p in parts
-    ) or any(p.told in (_NOT_SENT, _HELD_UP) for p in parts)
+    ) or any(p.told in (_NOT_SENT, _HELD_UP, _SETTING_UP) for p in parts)
     down = any(s == "no_nzbget" or s.startswith("nzbget_") for s in stops)
     return "nzbget" if fetching and (down or any(p.told == _HELD_UP for p in parts)) else None
 

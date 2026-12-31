@@ -14,7 +14,7 @@ from mediaman.domain.downloads import coming_up, requested, strip, titles
 from mediaman.domain.downloads.queue import _reset_previous_queue
 from mediaman.domain.engine import current, news_server, state
 from mediaman.domain.engine.api import Asks, QueueStatus, Release, TitleKey
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import places, store
 from mediaman.domain.library.catalog import clear_library_index
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.downloads import router as downloads_router
@@ -185,6 +185,17 @@ def test_a_find_the_librarys_absent_disk_holds_up_is_told_as_such(fake, admin):
     (row,) = _rows(admin)
 
     assert row["told"] == "library_away"
+
+
+def test_a_find_that_waits_for_a_disk_being_set_up_is_told_as_such(fake, admin, monkeypatch):
+    monkeypatch.setattr(places, "nzbget_waits", lambda *_args: True)
+    fake.know_movie(FILM.tmdb_id, "Ember Coast", year=2025)
+    fake.add_title(FILM)
+    fake.searched(FILM, outcome="client_busy")
+
+    (row,) = _rows(admin)
+
+    assert row["told"] == "disk_setup"
 
 
 @pytest.mark.parametrize("held", [True, False], ids=["another-copy", "nothing-there"])

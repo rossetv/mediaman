@@ -158,7 +158,7 @@ const scenarios = {
       const item = { ...find(who, 'movie-503'), told, sought, looking: false, next_look: '2026-03-05T23:30:00+00:00' };
       return { pill: D.pill(item).text, facts: D.facts(item) };
     };
-    const each = (who) => Object.fromEntries(['turn', 'daily_limit', 'unavailable', 'client_busy', 'unheard', 'not_fetched'].map((told) => [told, as(who, told, false)]));
+    const each = (who) => Object.fromEntries(['turn', 'daily_limit', 'unavailable', 'client_busy', 'disk_setup', 'unheard', 'not_fetched'].map((told) => [told, as(who, told, false)]));
     return { admin: each('admin'), viewer: each('viewer'), before: as('viewer', 'daily_limit', true).pill };
   },
   grouped: () => {

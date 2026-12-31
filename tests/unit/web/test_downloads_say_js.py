@@ -351,8 +351,10 @@ def test_a_title_no_search_of_which_has_ended_is_still_looked_for() -> None:
             assert said["pill"] == "Still looking", (who, told)
             assert said["facts"].endswith("Looks again at 23:30."), (who, told)
             assert "good copy" not in said["facts"], (who, told)
-    assert not any(w in str(out["viewer"]) for w in ("ndexer", "earches", "NZBGet"))
+    seen = str(list(out["viewer"].values()))
+    assert not any(w in seen for w in ("ndexer", "earches", "NZBGet", "disk"))
     assert out["admin"]["client_busy"]["facts"].startswith("NZBGet isn’t ready for it yet.")
+    assert out["admin"]["disk_setup"]["facts"].startswith("mediaman is setting up a disk.")
     # It was searched for once, and only waits for more searches.
     assert out["before"] == "Still looking"
 

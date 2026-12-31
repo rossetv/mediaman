@@ -65,6 +65,7 @@
     daily_limit: 'Its searches are used up for now. It goes on by itself.',
     unavailable: 'No indexer answered.',
     client_busy: 'NZBGet isn’t ready for it yet. It goes on by itself once it is.',
+    disk_setup: 'mediaman is setting up a disk. This goes on once it is done.',
     library_away: DISK_AWAY,
     unheard: 'The place that had a copy didn’t answer. mediaman asks it again by itself.',
     not_fetched: 'A copy was found but couldn’t be fetched. It tries again by itself.',
@@ -81,6 +82,7 @@
     unavailable: LATER,
     unheard: LATER,
     client_busy: LATER,
+    disk_setup: LATER,
     not_fetched: LATER,
     library_away: 'An admin has to look at the library first. This one then goes on by itself.',
     news_server: 'An admin has to look at the downloads first. This one then goes on by itself.'
