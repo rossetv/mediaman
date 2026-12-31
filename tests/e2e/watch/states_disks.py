@@ -603,7 +603,21 @@ def _title_away(conn: sqlite3.Connection, world: World) -> None:
     _clock(world, states_admin._utc(0, "21:52"))
     ids = _four(conn, world)
     _away(conn, world, ids["Passport"], since=states_admin._utc(0, "21:40"), seconds=720)
+    _begun_before(conn)
     _let_engine_ask(world)
+
+
+def _begun_before(conn: sqlite3.Connection) -> None:
+    """Both people left the film and an episode of the show halfway, earlier that evening."""
+    from tests.e2e.watch import states
+
+    keys = states.keys()
+    season = keys[f"{AWAY_SHOW} · Season 1"]
+    for who in ("amy", "bob"):
+        states._progress(conn, keys[AWAY_FILM], None, "2026-12-12T20:00:00", done=0.4, who=who)
+        states._progress(
+            conn, f"{season}02", keys[AWAY_SHOW], "2026-12-12T19:00:00", done=0.5, who=who
+        )
 
 
 def _let_engine_ask(world: World) -> None:
