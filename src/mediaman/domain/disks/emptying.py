@@ -1,8 +1,8 @@
 """Stop using a disk: its titles move to the other disks, and then it can be unplugged.
 
 ``stop_using`` says first what does not fit and takes the person's leave to evict for it. From then
-on ``carry_on``, each minute, queues one move at a time and evicts a title leave was given for only
-where nothing more fits.
+on ``carry_on``, each minute, queues one move at a time. While not all that is left fits, the titles
+leave was given for are evicted, in the order of the disk's line; once it does, all of it moves.
 
 One account, ``_account``, says what becomes of all that is on the disk: it is still to go, or it
 stays and why. Once nothing is still to go the admins are told that the disk can be unplugged, and
@@ -17,8 +17,8 @@ import logging
 import os
 import sqlite3
 from bisect import bisect_left
-from collections.abc import Sequence
-from datetime import datetime
+from collections.abc import Collection, Sequence
+from datetime import datetime, timedelta
 from typing import NamedTuple, cast
 
 from mediaman.domain.disks import absence, claims, moves
@@ -38,14 +38,17 @@ from mediaman.domain.mail import disks as mail
 from mediaman.platform.db import write_transaction
 from mediaman.platform.storage.disk_reads import DiskReads, patiently
 from mediaman.shared.arr_move import library_still_in_arr
-from mediaman.shared.time import now_iso, parse_iso_utc
+from mediaman.shared.time import now_iso, now_utc, parse_iso_utc
 
 logger = logging.getLogger(__name__)
 
 _GB = 1024**3
-# A mount that hangs without an error must not stop the minute's job. Nothing is kept: a disk
-# is called empty only by what is on it now.
-_walks: DiskReads[tuple[set[str], list[str]]] = DiskReads(16, keeps=False)
+# A mount that hangs without an error must not stop the minute's job. A large library on a share
+# takes longer to walk than anybody waits: what was found counts for some minutes.
+_walks: DiskReads[tuple[set[str], list[str]]] = DiskReads(16, late_ttl=300.0)
+_sizes: DiskReads[dict[str, int]] = DiskReads(16, keeps=False)
+# So long an emptying leaves the room to the downloads that wait for it.
+_AFTER_DOWNLOADS = timedelta(days=1)
 _ACTIVE = "('queued', 'copying', 'copied', 'switched')"
 # What the line says of a title that is not to be evicted, whatever leave was given.
 _NOT_EVICTED = ("kept", "not_reclaimable", "unreadable", "outside_folders")
@@ -99,6 +102,10 @@ _WHY = {
     "no_place": (
         "can’t be moved: no other disk takes titles of its library.",
         "can’t be moved: no other disk takes titles of their libraries.",
+    ),
+    "download": (
+        "is a download that waits on {disk}. See to it in Downloads.",
+        "are downloads that wait on {disk}. See to them in Downloads.",
     ),
     "old_copy": (
         "is a copy mediaman no longer uses, so it stays on {disk}.",
@@ -162,8 +169,6 @@ class _Title(NamedTuple):
     size: int
     #: What the library lists it as.
     items: frozenset[str]
-    #: Its latest watch or its arrival.
-    touched: datetime | None
     paths: frozenset[str]
     #: Titles of one library go to the same folders.
     library: tuple[object, ...]
@@ -184,9 +189,10 @@ class _Account(NamedTuple):
     pending: list[_Title]
     takes: dict[moves.Title, list[int]]
     spare: dict[int, int]
-    #: The disk's line where a title that does not fit may be evicted for it, and which those are.
+    #: The titles to be evicted, the next one first.
     line: list[Candidate]
-    leave: frozenset[str]
+    #: What leave was given for, the last to be evicted first.
+    given: list[str]
     #: Whether something is still to go from the disk, or on its way to it.
     going: bool
     stays: list[Stays]
@@ -233,37 +239,35 @@ def _found(conn: sqlite3.Connection, disk: places.Disk) -> _Found | None:
     if walked is None:
         return None
     seen, closed = walked
+    recorded = conn.execute(_ON_DISK, {"disk": disk.id}).fetchall()
+    # What the walk and the records do not both have may have come or gone since the walk.
+    sizes = _sizes_of(disk, seen ^ {row["path"] for row in recorded})
+    if sizes is None:
+        return None
     rows: dict[moves.Title, list[sqlite3.Row]] = {}
-    for row in conn.execute(_ON_DISK, {"disk": disk.id}):
-        if row["path"] in seen or _there(row["path"]):
+    for row in recorded:
+        if row["path"] in seen or row["path"] in sizes:
             rows.setdefault((row["kind"], row["id"], row["season"]), []).append(row)
     paths = {row["path"] for files in rows.values() for row in files}
-    extras, old, unknown = _others(conn, seen - paths, rows)
-    items: dict[tuple[bool, int, int | None], list[sqlite3.Row]] = {}
+    extras, old, unknown = _others(conn, sizes.keys() - paths, rows)
+    items: dict[tuple[bool, int, int | None], list[str]] = {}
     for item in conn.execute(
-        "SELECT id, media_type, tmdb_id, season_number, added_at, last_watched_at FROM media_items"
-        " WHERE tmdb_id IS NOT NULL"
+        "SELECT id, media_type, tmdb_id, season_number FROM media_items WHERE tmdb_id IS NOT NULL"
     ):
         film = item["media_type"] == "movie"
         key = (film, item["tmdb_id"], None if film else item["season_number"])
-        items.setdefault(key, []).append(item)
+        items.setdefault(key, []).append(item["id"])
     titles = []
     for title, files in rows.items():
         first = files[0]
         listed = items.get((title[0] == "movie", first["tmdb_id"], title[2]), [])
-        touched = [
-            at
-            for item in listed
-            for raw in (item["added_at"], item["last_watched_at"])
-            if raw and (at := parse_iso_utc(raw)) is not None
-        ]
         titles.append(
             _Title(
                 title,
                 _named(first["name"], title[2]),
-                sum(row["size"] or 0 for row in files) + sum(map(_size, extras.get(title, ()))),
-                frozenset(item["id"] for item in listed),
-                max(touched, default=None),
+                sum(row["size"] or 0 for row in files)
+                + sum(sizes[path] for path in extras.get(title, ())),
+                frozenset(listed),
                 frozenset(row["path"] for row in files),
                 (title[0], first["plex_library_id"], first["home"], first["series_type"]),
             )
@@ -301,22 +305,17 @@ def _others(
     return extras, old, unknown
 
 
-def _size(path: str) -> int:
-    try:
-        return os.lstat(path).st_size
-    except OSError:
-        return 0
+def _sizes_of(disk: places.Disk, paths: Collection[str]) -> dict[str, int] | None:
+    """The size of each of *paths* that is on the disk now, or of which it cannot say; None where
+    it does not answer."""
+    if not paths:
+        return {}
 
+    def look(_: str) -> dict[str, int]:
+        return {path: size for path in paths if (size := moves._size(path)) is not None}
 
-def _there(path: str) -> bool:
-    """Whether something is at *path*, or the disk cannot say."""
-    try:
-        os.lstat(path)
-    except FileNotFoundError:
-        return False
-    except OSError:
-        pass
-    return True
+    # One look for the same files: another is not to be answered with these.
+    return _sizes.read("\0".join([disk.path, *sorted(paths)]), look)
 
 
 def _named(name: str, season: int | None) -> str:
@@ -329,16 +328,43 @@ def _name(conn: sqlite3.Connection, title: moves.Title) -> str:
     return _named(row["title"] if row else "", title[2])
 
 
+def _episodes(conn: sqlite3.Connection, one: _Title) -> list[str]:
+    """What cannot be read of a title: of a season, those of its episodes that are still there."""
+    kind, title_id, season = one.title
+    if kind == "movie":
+        return [one.name]
+    rows = conn.execute(
+        "SELECT e.episode_number, p.path FROM engine_episodes e JOIN engine_file_places p"
+        " ON p.kind = 'episode' AND p.file_id = e.file_id"
+        " WHERE e.series_id = ? AND e.season_number = ? ORDER BY e.episode_number",
+        (title_id, season),
+    )
+    return [f"{one.name}, Episode {row[0]}" for row in rows if row[1] in one.paths]
+
+
 def _failed(conn: sqlite3.Connection, disk_id: int, since: str | None) -> dict[moves.Title, str]:
     """The titles not to be moved from the disk, with why: what failed in this emptying, but for
-    what could not be read, and those Plex would list as another title, whenever that was."""
+    what could not be read or found no room, and those Plex would list as another title, whenever
+    that was."""
     rows = conn.execute(
         "SELECT kind, title_id, season, error FROM engine_moves WHERE state = 'failed'"
-        " AND (error = 'other_item' OR (from_disk = ? AND updated_at >= ? AND error != 'unread'))"
+        " AND (error = 'other_item' OR (from_disk = ? AND updated_at >= ?"
+        " AND error NOT IN ('unread', 'no_room')))"
         " ORDER BY error = 'other_item', id",
         (disk_id, since or "9999"),
     )
     return {(r["kind"], r["title_id"], r["season"]): r["error"] for r in rows}
+
+
+def _too_large(conn: sqlite3.Connection, disk_id: int, since: str | None) -> dict[moves.Title, int]:
+    """The bytes of the titles there was no room for in this emptying, with all that belongs to
+    them: more than is on record."""
+    rows = conn.execute(
+        "SELECT kind, title_id, season, bytes_total FROM engine_moves WHERE state = 'failed'"
+        " AND error = 'no_room' AND from_disk = ? AND updated_at >= ? ORDER BY id",
+        (disk_id, since or "9999"),
+    )
+    return {(r["kind"], r["title_id"], r["season"]): r["bytes_total"] for r in rows}
 
 
 def _two_copies(conn: sqlite3.Connection) -> set[moves.Title]:
@@ -371,36 +397,49 @@ def _account(conn: sqlite3.Connection, disk: places.Disk) -> _Account | None:
             f"SELECT kind, title_id, season FROM engine_moves WHERE state IN {_ACTIVE}"  # nosec B608
         )
     }
-    takes, spare = _rooms(conn, disk.id, found.titles)
-    pending: list[_Title] = []
-    unfit: list[_Title] = []
+    # Room that is made for a download is not filled first, or more would be evicted for it. Only
+    # for a day: one that never gets its room holds up no emptying for good.
+    began = parse_iso_utc(row["emptying_at"])
+    after = began is not None and now_utc() - began < _AFTER_DOWNLOADS and _downloads_wait()
+    larger = _too_large(conn, disk.id, row["emptying_at"])
+    titles = [t._replace(size=max(t.size, larger.get(t.title, 0))) for t in found.titles]
+    takes, spare = _rooms(conn, disk.id, titles, after=after)
+    still: list[_Title] = []
     held: set[moves.Title] = set()
     why: dict[str, list[str]] = {}
-    for one in found.titles:
+    for one in titles:
         if one.title in moving or (*one.title[:2], None) in moving:
             held.add(one.title)
         elif one.title in failed:
             why.setdefault(failed[one.title], []).append(one.name)
         elif one.paths <= unread.get(one.title, set()):
-            why.setdefault("unread", []).append(one.name)
+            why.setdefault("unread", []).extend(_episodes(conn, one))
         elif one.title in twice:
             why.setdefault("two_copies", []).append(one.name)
+        else:
+            still.append(one)
+
+    leave = frozenset(json.loads(row["leave"] or "[]"))
+    line: list[Candidate] | None = []
+    if any(one.items & leave for one in still):
+        line = _line(conn, disk.id) if _may_evict() else []
+        if line is not None:
+            # One that is kept by now, or of which no copy is found, is moved like the rest.
+            leave &= {c.media_item_id for c in line if c.status not in _NOT_EVICTED}
+    fits = not _unplaced([t for t in still if takes[t.title] or t.items & leave], takes, spare)
+    # Nothing is evicted, or given up, for room that may be back soon.
+    settled = not after and not any(
+        _out(conn, d, away) for d in places.disks(conn, "in_use") if d.id != disk.id
+    )
+    pending: list[_Title] = []
+    waits: list[_Title] = []
+    for one in still:
+        # Without a reading of the disk that can be trusted the line cannot be told.
+        if one.items & leave and (line is None or not fits):
+            waits.append(one)
         elif any(spare[d] >= one.size for d in takes[one.title]):
             pending.append(one)
-        else:
-            unfit.append(one)
-
-    line: list[Candidate] = []
-    leave = frozenset(json.loads(row["leave"] or "[]"))
-    if any(one.items & leave for one in (*pending, *unfit)):
-        line = _line(conn, disk.id) if _may_evict() else []
-        # One that is kept by now, or of which no copy is found, is moved like the rest.
-        leave &= {c.media_item_id for c in line if c.status not in _NOT_EVICTED}
-    # Nothing is evicted, or given up, for room that may be back soon.
-    there = not any(_out(conn, d, away) for d in places.disks(conn, "in_use") if d.id != disk.id)
-    waits: list[_Title] = []
-    for one in unfit:
-        if one.items & leave or not there:
+        elif not settled:
             waits.append(one)
         else:
             code = "no_room" if takes[one.title] else "no_place"
@@ -409,8 +448,10 @@ def _account(conn: sqlite3.Connection, disk: places.Disk) -> _Account | None:
     # Only what lies beside a title may be left: its subtitle, or an extra.
     known = {one.title for one in found.titles}
     for title, paths in unread.items():
-        if title not in known and title not in moving and any(map(_there, paths)):
+        if title not in known and title not in moving and _sizes_of(disk, paths) != {}:
             why.setdefault("unread", []).append(_name(conn, title))
+    if waiting := _held_downloads(conn, disk.id):
+        why["download"] = waiting
     going = bool(pending or waits or held) or _busy(conn, disk.id)
     if not going:
         # Until then some of these may only be on their way out.
@@ -426,8 +467,8 @@ def _account(conn: sqlite3.Connection, disk: places.Disk) -> _Account | None:
         pending,
         takes,
         spare,
-        line if there and any(one.items & leave for one in waits) else [],
-        leave,
+        [c for c in line or () if c.media_item_id in leave] if settled and not fits else [],
+        [c.media_item_id for c in reversed(line or ()) if c.media_item_id in leave],
         going,
         [
             Stays(code, sorted(why[code]), _said(code, len(why[code]), disk.name))
@@ -482,15 +523,37 @@ def _busy(conn: sqlite3.Connection, disk_id: int) -> bool:
     )
 
 
+def _held_downloads(conn: sqlite3.Connection, disk_id: int) -> list[str]:
+    """The titles of the downloads headed for the disk that wait for something to be put right."""
+    rows = conn.execute(
+        "SELECT DISTINCT COALESCE(m.title, s.title, g.release_title) FROM engine_grabs g"
+        " JOIN engine_grab_places p ON p.grab_id = g.id"
+        " JOIN engine_root_folders r ON r.id = p.root_folder_id"
+        " LEFT JOIN engine_movies m ON g.kind = 'movie' AND m.id = g.title_id"
+        " LEFT JOIN engine_series s ON g.kind = 'tv' AND s.id = g.title_id"
+        " WHERE r.disk_id = ? AND g.state = 'held'",
+        (disk_id,),
+    )
+    return [name for (name,) in rows]
+
+
+def _downloads_wait() -> bool:
+    """Whether a download waits for its room to be made."""
+    try:
+        return bool(current.engine().wishes())
+    except EngineUnavailable:
+        return False
+
+
 # What the other disks take.
 
 
 def _rooms(
-    conn: sqlite3.Connection, disk_id: int, titles: Sequence[_Title]
+    conn: sqlite3.Connection, disk_id: int, titles: Sequence[_Title], *, after: bool = False
 ) -> tuple[dict[moves.Title, list[int]], dict[int, int]]:
     """For each title the other disks that may take it, and what each disk has free beyond its
-    keep-free amount."""
-    rooms = Rooms(conn)
+    keep-free amount; *after* the downloads that wait for their room to be made."""
+    rooms = Rooms(conn, upgrade=after)
     keep = read_eviction_config(conn).keep_free_gb * _GB
     spare: dict[int, int] = {}
     of_library: dict[tuple[object, ...], list[int]] = {}
@@ -561,16 +624,19 @@ def _take_off_others(conn: sqlite3.Connection, disk_id: int, spare: dict[int, in
         spare.update({d: free[d] for d in spare})
 
 
-def _line(conn: sqlite3.Connection, disk_id: int) -> list[Candidate]:
-    """The disk's line of titles, the next to be evicted first; Plex is not asked."""
+def _line(conn: sqlite3.Connection, disk_id: int) -> list[Candidate] | None:
+    """The disk's line of titles, the next to be evicted first; Plex is not asked. None without a
+    reading of the disk that can be trusted."""
     try:
         queue = current.engine().queue()
     except EngineUnavailable:
         queue = None
+    read = [disk for disk in library_disks(conn) if disk.disk_id == disk_id]
+    if not all(disk.trusted for disk in read):
+        return None
     return [
         candidate
-        for disk in library_disks(conn)
-        if disk.disk_id == disk_id and disk.trusted
+        for disk in read
         for candidate in line_for(conn, disk, playing=playing_now(conn, lambda: ()), queue=queue)
     ]
 
@@ -583,11 +649,12 @@ def _plan(conn: sqlite3.Connection, disk: places.Disk) -> tuple[Would, list[str]
     """What stopping would take, and the titles it would evict, as the library lists them."""
     disk_id = disk.id
     stays = _failed(conn, disk_id, None)
+    silent = Refused("silent", f"{disk.name} doesn’t answer just now. Try again later.")
     # A person waits for this answer: a sleeping disk may take its time.
     with patiently():
         found = _found(conn, disk)
         if found is None:
-            raise Refused("silent", f"{disk.name} doesn’t answer just now. Try again later.")
+            raise silent
         titles = [t for t in found.titles if t.title not in stays]
         takes, spare = _rooms(conn, disk_id, titles)
         _take_off_others(conn, disk_id, spare)
@@ -597,6 +664,8 @@ def _plan(conn: sqlite3.Connection, disk: places.Disk) -> tuple[Would, list[str]
     if over:
         by_item = {item: t for t in titles for item in t.items}
         line = _line(conn, disk_id) if _may_evict() else []
+        if line is None:
+            raise silent
         going = dict.fromkeys(
             by_item[c.media_item_id] for c in line if c.evictable and c.media_item_id in by_item
         )
@@ -703,13 +772,6 @@ def carry_on(conn: sqlite3.Connection, secret_key: str, *, now: datetime) -> Non
 
 def _carry_on(conn: sqlite3.Connection, secret_key: str, now: datetime) -> None:
     for disk in places.disks(conn, "emptying"):
-        # A move that found no room after all is chosen again, perhaps to another disk.
-        for row in conn.execute(
-            "SELECT id FROM engine_moves WHERE from_disk = ? AND why = 'emptying'"
-            " AND error = 'no_room' AND state = 'queued'",
-            (disk.id,),
-        ).fetchall():
-            moves.cancel(conn, row["id"])
         account = _account(conn, disk)
         if account is None:
             continue
@@ -753,18 +815,20 @@ def _step(conn: sqlite3.Connection, disk: places.Disk, account: _Account, secret
     ).fetchone():
         return
     if not _queue_one(conn, disk.id, account) and account.line:
-        _evict_one(conn, disk.id, account.line, account.leave, secret_key)
+        _evict_one(conn, disk.id, account.line, secret_key)
 
 
 def _queue_one(conn: sqlite3.Connection, disk_id: int, account: _Account) -> bool:
     """Queue the move of one title that fits: one leave was not given for, the largest first,
-    else the latest touched of those it was given for."""
-    leave, spare = account.leave, account.spare
-    others = sorted((t for t in account.pending if not t.items & leave), key=lambda t: -t.size)
+    else the one of the others that would be evicted last, so that those left still can be."""
+    spare = account.spare
+    order = {item: at for at, item in enumerate(account.given)}
+    others = sorted(
+        (t for t in account.pending if not t.items & order.keys()), key=lambda t: -t.size
+    )
     given = sorted(
-        (t for t in account.pending if t.items & leave),
-        key=lambda t: t.touched.timestamp() if t.touched else 0,
-        reverse=True,
+        (t for t in account.pending if t.items & order.keys()),
+        key=lambda t: min(order[item] for item in t.items & order.keys()),
     )
     for one in (*others, *given):
         fitting = [d for d in account.takes[one.title] if spare[d] >= one.size]
@@ -786,10 +850,9 @@ def _evict_one(
     conn: sqlite3.Connection,
     disk_id: int,
     line: list[Candidate],
-    leave: frozenset[str],
     secret_key: str,
 ) -> None:
-    """Evict the longest untouched of the titles leave was given for."""
+    """Evict the first of the *line* that can go."""
     silent = False
 
     def sessions() -> list[PlexSession]:
@@ -803,16 +866,12 @@ def _evict_one(
     for candidate in line:
         if silent:
             return
-        if (
-            candidate.media_item_id in leave
-            and candidate.evictable
-            and evict_named(
-                conn,
-                [candidate.media_item_id],
-                disk_id=disk_id,
-                secret_key=secret_key,
-                read_sessions=sessions,
-            )
+        if candidate.evictable and evict_named(
+            conn,
+            [candidate.media_item_id],
+            disk_id=disk_id,
+            secret_key=secret_key,
+            read_sessions=sessions,
         ):
             return
 

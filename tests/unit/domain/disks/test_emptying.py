@@ -7,6 +7,7 @@ import json
 import re
 import threading
 import time
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 
@@ -268,7 +269,7 @@ def test_one_episode_that_cannot_be_read_holds_no_other_back_and_is_named(emptie
     assert (moved / f"{SHOW} S01E01.mkv").exists()
     assert (season / f"{SHOW} S01E02.mkv").exists()
     assert not (moved / f"{SHOW} S01E02.mkv").exists()
-    assert emptied.left() == {"unread": [f"{SHOW}, Season 1"]}
+    assert emptied.left() == {"unread": [f"{SHOW}, Season 1, Episode 2"]}
     assert emptied.row()["state"] == "emptying"
     # The disk's own error is counted against it.
     assert "EIO" in emptied.row()["errors"]
@@ -732,8 +733,9 @@ def test_a_queued_move_that_found_no_room_is_chosen_again(emptied):
     emptied.film("Night Ferry", 1, day="01-01")
     emptied.stop()
     emptying.carry_on(emptied.conn, KEY, now=now_utc())
-    emptied.conn.execute("UPDATE engine_moves SET error = 'no_room'")
-    emptied.conn.commit()
+    room, emptied.free["archive"] = emptied.free["archive"], 0
+    emptied.rig.run()
+    emptied.free["archive"] = room
 
     emptying.carry_on(emptied.conn, KEY, now=now_utc())
 
@@ -741,15 +743,19 @@ def test_a_queued_move_that_found_no_room_is_chosen_again(emptied):
     assert states == ["cancelled", "queued"]
 
 
-def test_a_title_too_large_with_its_subtitles_is_named(emptied):
+def test_a_title_too_large_with_its_subtitles_is_named_and_goes_once_there_is_room(emptied):
     film = emptied.film("Night Ferry", 1, day="01-01")
     film.with_suffix(".en.srt").write_text("words" * 100)
     emptied.free["archive"] = film.stat().st_size
     emptied.stop()
 
     emptied.minutes(3)
-
     assert emptied.left() == {"no_room": ["Night Ferry"]} and emptied.rest_moved()
+    assert emptied.conn.execute("SELECT COUNT(*) FROM engine_moves").fetchone()[0] == 1
+    emptied.free["archive"] = 1 << 40
+    emptied.minutes(3)
+
+    assert emptied.moved("Night Ferry").exists() and emptied.row()["state"] == "empty"
 
 
 def test_the_library_and_the_disks_are_read_as_often_for_many_titles_as_for_few(
@@ -860,3 +866,126 @@ def test_a_disk_that_hangs_as_it_is_read_holds_nothing_up(emptied, monkeypatch):
 
     assert took < 5
     assert (emptied.row()["state"], emptied.sent) == ("emptying", [])
+
+
+def _slow_walk(monkeypatch):
+    """Have the disk take longer to read than anybody waits; what ends that reading."""
+    release = threading.Event()
+    real = moves.videos_in
+
+    def slow(*args):
+        release.wait(20)
+        yield from real(*args)
+
+    monkeypatch.setattr(moves, "videos_in", slow)
+
+    def end():
+        monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.0)
+        release.set()
+        while emptying._walks._running:
+            time.sleep(0.001)
+        monkeypatch.undo()
+
+    return end
+
+
+def test_a_disk_that_is_always_slow_to_read_is_emptied_by_what_a_late_answer_told(
+    emptied, monkeypatch
+):
+    emptied.film("Night Ferry", 1, day="01-01")
+    emptied.stop()
+    with monkeypatch.context() as patch:
+        patch.setattr(disk_reads, "_PATIENT_SECONDS", 0.05)
+        end = _slow_walk(patch)
+        emptying.carry_on(emptied.conn, KEY, now=now_utc())
+        assert emptied.conn.execute("SELECT COUNT(*) FROM engine_moves").fetchone()[0] == 0
+        end()
+
+    # It answers no sooner than before.
+    monkeypatch.setattr(emptying._walks, "_run", lambda *args: None)
+    emptying.carry_on(emptied.conn, KEY, now=now_utc())
+
+    assert emptied.conn.execute("SELECT COUNT(*) FROM engine_moves").fetchone()[0] == 1
+
+
+def test_what_has_moved_since_a_late_answer_is_not_named_as_staying(emptied, monkeypatch):
+    film = emptied.film("Night Ferry", 1, day="01-01")
+    emptied.stop()
+    monkeypatch.setattr(emptying, "_videos", lambda disk: ({str(film)}, []))
+
+    emptied.minutes()
+
+    assert not film.exists() and emptied.row()["state"] == "empty"
+
+
+def test_titles_with_leave_wait_while_the_disk_has_no_reading_to_trust(emptied, monkeypatch):
+    film = _leave_for_one(emptied)
+    real = emptying.library_disks
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            emptying, "library_disks", lambda c: [replace(d, trusted=False) for d in real(c)]
+        )
+        emptied.minutes(2)
+        assert film.exists() and emptied.sent == [] and emptied.left() == {}
+
+    emptied.minutes(2)
+
+    assert not film.exists() and emptied.row()["state"] == "empty"
+
+
+def test_a_title_with_leave_is_moved_once_all_that_is_left_fits(emptied):
+    film = _leave_for_one(emptied)
+    emptied.free["archive"] = 1 << 40
+
+    emptied.minutes()
+
+    assert not film.exists() and emptied.moved("Orbit Nine").exists()
+
+
+def test_a_copy_plex_never_listed_stays_until_the_person_asks_again(emptied, monkeypatch):
+    film = emptied.film("Night Ferry", 1, day="01-01")
+    emptied.stop()
+    clock = {"on": timedelta(0)}
+    monkeypatch.setattr(moves, "now_utc", lambda: now_utc() + clock["on"])
+    with monkeypatch.context() as patch:
+        patch.setattr(type(emptied.rig.fake), "scan", lambda self, key, path=None: None)
+        emptied.minutes(2)
+        clock["on"] = timedelta(hours=25)
+        emptied.minutes(2)
+    assert emptied.left() == {"unlisted": ["Night Ferry"]} and emptied.rest_moved()
+
+    clock["on"] = timedelta(hours=75)
+    emptied.minutes(3)
+    assert film.exists() and not emptied.moved("Night Ferry").exists()
+
+    emptying.keep_using(emptied.conn, emptied.rig.disks["media"])
+    emptied.stop()
+    clock["on"] = timedelta(0)
+    emptied.minutes()
+    assert emptied.moved("Night Ferry").exists()
+
+
+def test_a_download_not_filed_yet_is_nothing_of_the_persons_that_stays(emptied):
+    video = emptied.rig.path("media", "films", ".mediaman-incoming", "movies", "x", "x.mkv")
+    video.parent.mkdir(parents=True)
+    video.write_bytes(b"x")
+    emptied.stop()
+
+    emptied.minutes(2)
+
+    assert emptied.row()["state"] == "empty"
+
+
+def test_a_download_held_on_the_disk_is_named_and_the_disk_is_not_empty(emptied):
+    emptied.film("Night Ferry", 1, day="01-01")
+    emptied.stop()
+    _download_on_its_way(emptied)
+    emptied.conn.execute("UPDATE engine_grabs SET state = 'held'")
+    emptied.conn.commit()
+
+    emptied.minutes()
+
+    assert emptied.moved("Night Ferry").exists()
+    assert emptied.left() == {"download": ["Night Ferry"]}
+    assert not emptied.rest_moved() and emptied.sent == []
+    assert emptied.row()["state"] == "emptying"
