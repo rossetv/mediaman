@@ -128,7 +128,7 @@ def test_with_no_room_anywhere_just_enough_goes_and_a_kept_film_stays(world, mov
     assert world.files("Long Winter") and world.files("Glass Hill")
     assert world.plays("Night Ferry")
     world.days(3)
-    assert_settled(world, moving)
+    world.assert_settled()
 
 
 @pytest.mark.parametrize(
