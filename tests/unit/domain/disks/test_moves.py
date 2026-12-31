@@ -8,6 +8,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
+import requests
 
 from mediaman.domain.disks import moves, trash
 from mediaman.domain.engine.library import places, store
@@ -580,3 +581,67 @@ def test_a_file_the_disk_cannot_say_anything_of_is_the_sources_fault(rig, monkey
 
     assert (rig.row(move)["state"], rig.row(move)["error"]) == ("failed", "unread")
     assert rig.original().exists()
+
+
+def test_the_day_plex_has_to_list_a_copy_begins_once_it_answers_again(rig, monkeypatch):
+    movie = rig.film()
+    move = rig.queue(("movie", movie, None))
+    monkeypatch.setattr(FakeMediaPlex, "scan", lambda self, key, path=None: None)
+    rig.run()
+
+    def silent(*args):
+        raise requests.ConnectionError("no answer")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(moves, "_plex_has_the_copy", silent)
+        _later(patch, 25)
+        rig.run()
+    _later(monkeypatch, 26)
+    rig.run()
+
+    assert (rig.row(move)["state"], rig.row(move)["error"]) == ("copied", "waiting_for_plex")
+
+
+@pytest.mark.parametrize(("disk_state", "again"), [("emptying", "done"), ("in_use", "failed")])
+def test_a_move_of_an_emptying_is_tried_again_only_while_it_goes_on(
+    rig, monkeypatch, disk_state, again
+):
+    move = rig.queue(("movie", rig.film(), None), why="emptying")
+    rig.conn.execute(
+        "UPDATE engine_moves SET state = 'failed', error = 'unlisted', updated_at = ? WHERE id = ?",
+        (NOW, move),
+    )
+    rig.conn.execute(
+        "UPDATE engine_disks SET state = ?, emptying_at = ? WHERE id = ?",
+        (disk_state, NOW if disk_state == "emptying" else None, rig.disks["media"]),
+    )
+    rig.conn.commit()
+    _later(monkeypatch, 25)
+
+    rig.run()
+
+    assert rig.row(move)["state"] == again
+
+
+def test_moves_that_ended_months_ago_are_dropped_unless_they_still_owe_something(rig):
+    movie = rig.film()
+    ids = []
+    for state, made, when in (
+        ("done", False, "2020-01-01"),
+        ("cancelled", False, "2020-01-01"),
+        ("cancelled", True, "2020-01-01"),
+        ("failed", False, "2020-01-01"),
+        ("done", False, now_utc().isoformat()),
+    ):
+        move = rig.queue(("movie", movie, None))
+        rig.conn.execute(
+            "UPDATE engine_moves SET state = ?, updated_at = ?,"
+            " files = json_set(files, '$[0].made', json(?)) WHERE id = ?",
+            (state, when, "true" if made else "false", move),
+        )
+        ids.append(move)
+    rig.conn.commit()
+
+    moves.run_one(rig.conn, None, stop=lambda: False, read_sessions=list)
+
+    assert [rig.row(move) is not None for move in ids] == [False, False, True, True, True]

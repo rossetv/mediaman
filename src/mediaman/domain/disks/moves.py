@@ -87,6 +87,7 @@ NO_ROOM = "there is not enough room on that disk"
 _IN_VAIN = "('other_item', 'delete_failed', 'no_leave', 'unlisted', 'target_exists')"
 _AGAIN_AFTER = timedelta(hours=24)
 _TRIES = 3
+_DROPPED_AFTER = timedelta(days=90)
 _GB = 1024**3
 # How much is copied between two notes of how far a move is.
 _NOTE_EVERY = 64 << 20
@@ -697,6 +698,7 @@ def run_one(
     if plex is not None:
         _clear_ended(conn, plex)
     _queue_again(conn)
+    _drop_ended(conn)
     rows = conn.execute(
         f"SELECT * FROM engine_moves WHERE state IN {_ACTIVE}"  # nosec B608
         " ORDER BY state = 'queued', id"
@@ -711,7 +713,10 @@ def run_one(
                 _clear_ended(conn, plex)
             return last
         except _Wait as wait:
-            _set(conn, move.id, error=wait.why)
+            # The day Plex has to list a copy does not run while it cannot.
+            again = wait.why in ("disk_away", "plex_silent")
+            since = {"updated_at": now_utc().isoformat()} if again else {}
+            _set(conn, move.id, error=wait.why, **since)
             if wait.why in HOLDS_ALL:
                 return last
         except _End as end:
@@ -760,11 +765,14 @@ def _finish(conn: sqlite3.Connection, move_id: int, state: str, error: str) -> N
 
 
 def _queue_again(conn: sqlite3.Connection) -> None:
-    """Queue once more, a day later and three times over, a move whose copy Plex never listed."""
+    """Queue once more, a day later and three times over, a move whose copy Plex never listed.
+    One of an emptying only while that emptying goes on."""
     before = (now_utc() - _AGAIN_AFTER).isoformat()
     rows = conn.execute(
-        "SELECT * FROM engine_moves WHERE state = 'failed' AND error = 'unlisted'"
-        " AND tries <= ? AND updated_at < ?",
+        "SELECT * FROM engine_moves m WHERE state = 'failed' AND error = 'unlisted'"
+        " AND tries <= ? AND updated_at < ? AND (why != 'emptying' OR EXISTS (SELECT 1"
+        " FROM engine_disks d WHERE d.id = m.from_disk AND d.state = 'emptying'"
+        " AND d.emptying_at <= m.updated_at))",
         (_TRIES, before),
     ).fetchall()
     for move in map(_move, rows):
@@ -773,6 +781,18 @@ def _queue_again(conn: sqlite3.Connection) -> None:
         for f in move.files:
             f["done"] = False
         _set(conn, move.id, state="queued", error=None, files=move.files, bytes_done=0)
+
+
+def _drop_ended(conn: sqlite3.Connection) -> None:
+    """Drop the moves long over that owe nothing: each round reads every row."""
+    before = (now_utc() - _DROPPED_AFTER).isoformat()
+    with write_transaction(conn):
+        conn.execute(
+            "DELETE FROM engine_moves WHERE state IN ('done', 'cancelled') AND updated_at < ?"
+            " AND NOT EXISTS (SELECT 1 FROM json_each(engine_moves.files)"
+            " WHERE json_extract(value, '$.made'))",
+            (before,),
+        )
 
 
 def _claim(conn: sqlite3.Connection, plex: PlexClient, move: _Move) -> None:
