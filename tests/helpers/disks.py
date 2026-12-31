@@ -349,7 +349,7 @@ class World:
         patch(nzbget_setup, "_ROOM_FOR_TEST", UNIT)
         for module in (transfer, unwritten, watcher):
             patch(module, "ROOM_MARGIN", UNIT // 10)
-        for module in (specs, search_space, placing, across, allowance, health_check):
+        for module in (specs, search_space, placing, allowance, health_check):
             patch(module, "MIN_FREE_AFTER_BYTES", UNIT // 10)
 
     def _clock(self) -> None:

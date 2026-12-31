@@ -17,7 +17,6 @@ from typing import TYPE_CHECKING, NamedTuple
 from mediaman.domain.disks import claims
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineUnavailable, QueueItem
-from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
 from mediaman.domain.eviction.disks import LibraryDisk, library_disks
@@ -230,7 +229,9 @@ def pick(
 
     An estimate, which the evictor asks again before anything goes.
     """
-    # Imported here: what this reads through leads back to the search queue.
+    # Imported here, so that a start with downloads off loads no engine, and as what is read
+    # through leads back to the search queue.
+    from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
     from mediaman.domain.engine.search.space import Rooms
 
     lines = lines or Lines(conn)
