@@ -460,7 +460,7 @@
     disksMark = mark;
     if (many()) {
       // Largest first.
-      cards = pool.disks.filter(idle).sort(function (a, b) { return b.total - a.total || a.name.localeCompare(b.name); })
+      cards = pool.disks.filter(idle).sort(function (a, b) { return (b.size || b.total) - (a.size || a.total) || a.name.localeCompare(b.name); })
         .map(listedCard);
     } else {
       var rank = function (d) { var k = MM.panel.disks.kinds(d); return k.length ? ['movie', 'tv', 'anime'].indexOf(k[0]) : 3; };

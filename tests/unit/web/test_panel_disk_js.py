@@ -986,3 +986,15 @@ def test_an_answered_question_passes_the_focus_on(then, focused) -> None:
     got = _run("comingBack", then=_pool(*then), **disks)
 
     assert got.startswith(focused)
+
+
+@pytest.mark.parametrize("state", ["away", "gone"])
+def test_a_disk_that_does_not_answer_keeps_its_place_among_the_cards(state: str) -> None:
+    passport = {**_away(3), "state": state, "total": 0, "size": 3000 * G}
+    passport["gone"] = {"at": _SINCE, "restart": False, "by": "week"} if state == "gone" else None
+
+    got = _run(
+        "pooled", **_on_disks(_listed(1, "Flash", 1500), _listed(2, "Media", 12000), passport)
+    )
+
+    assert [c["name"] for c in got["cards"]] == ["Media", "Passport", "Flash"]

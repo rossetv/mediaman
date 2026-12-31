@@ -496,3 +496,17 @@ def test_an_emptying_that_waits_for_plex_says_so(client, conn, tmp_path) -> None
     conn.commit()
 
     assert _listed(client)["Media"]["emptying"]["silent"] is True
+
+
+def test_a_disk_that_cannot_be_read_keeps_the_size_it_last_had(
+    client, conn, tmp_path, monkeypatch
+) -> None:
+    media = _disk(conn, tmp_path, "Media")
+    figures = {media: {"total_bytes": 5 * G, "free_bytes": G, "kinds": {}}}
+    monkeypatch.setattr(disks, "_figures", lambda *a: figures)
+    assert _listed(client)["Media"]["size"] == 5 * G
+
+    figures.clear()
+    found = _listed(client)["Media"]
+
+    assert (found["total"], found["size"]) == (0, 5 * G)
