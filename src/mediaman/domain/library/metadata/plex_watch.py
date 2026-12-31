@@ -626,6 +626,17 @@ class PlexWatch:
     def episode_parts(self, season_key: str) -> dict[str, str]:
         """The file (part id) in Plex of each episode of the season, by the episode's key."""
         _, nodes = self._children(_check_key(season_key))
+        out = {}
+        for node in self._saying_which_files_are_there(nodes):
+            found = plex_files.there(node)
+            part = found[1].find("Part") if found else None
+            part_id = part.get("id", "") if part is not None else ""
+            if node.get("ratingKey") and _RATING_KEY_RE.fullmatch(part_id):
+                out[node.get("ratingKey", "")] = part_id
+        return out
+
+    def _saying_which_files_are_there(self, nodes: list[Element]) -> list[Element]:
+        """*nodes*, with each of several versions read again so that Plex says which are there."""
         several = [
             key
             for n in nodes
@@ -637,14 +648,7 @@ class PlexWatch:
             keys = ",".join(several[at : at + SEASON_BATCH])
             container = self._xml(f"/library/metadata/{keys}?checkFiles=1")
             checked |= {n.get("ratingKey", ""): n for n in container}
-        out = {}
-        for node in nodes:
-            found = plex_files.there(checked.get(node.get("ratingKey", ""), node))
-            part = found[1].find("Part") if found else None
-            part_id = part.get("id", "") if part is not None else ""
-            if node.get("ratingKey") and _RATING_KEY_RE.fullmatch(part_id):
-                out[node.get("ratingKey", "")] = part_id
-        return out
+        return [checked.get(n.get("ratingKey", ""), n) for n in nodes]
 
     def season_nodes(self, season_key: str) -> tuple[list[Element], int]:
         """The metadata node of each episode of the season, with its tracks, and how many it has.
@@ -656,7 +660,7 @@ class PlexWatch:
             batch = keys[at : min(at + SEASON_BATCH, SEASON_MOST)]
             container = self._xml(f"/library/metadata/{','.join(batch)}")
             nodes += [n for n in container if n.get("type") == "episode"]
-        return nodes, len(keys)
+        return self._saying_which_files_are_there(nodes), len(keys)
 
     def search_subtitles(self, rating_key: str, language: str) -> list[SubtitleFound]:
         """The subtitles in *language* (ISO 639-1) Plex finds for the item, best first."""

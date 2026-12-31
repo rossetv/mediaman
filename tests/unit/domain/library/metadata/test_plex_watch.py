@@ -7,7 +7,7 @@ import dataclasses
 import pytest
 import requests
 
-from mediaman.domain.library.metadata import plex_watch
+from mediaman.domain.library.metadata import plex_files, plex_watch
 from mediaman.domain.library.metadata.plex_watch import (
     PlexItem,
     PlexItemNotFound,
@@ -637,6 +637,23 @@ def test_the_episodes_of_a_season_are_read_many_to_a_request_and_no_more_than_th
 
 def _version(part: str, extra: str = "") -> str:
     return f'<Media><Part id="{part}" {extra}/></Media>'
+
+
+def test_a_seasons_episodes_with_two_files_are_read_saying_which_is_there() -> None:
+    two = _episode_xml("101", 1, extra=_version("61") + _version("62"))
+    one = _episode_xml("102", 2, extra=_version("63"))
+    there = _episode_xml("101", 1, extra=FIRST_GONE)
+    watch, _ = _watch(
+        {
+            "/library/metadata/11/children": _container(two + one),
+            "/library/metadata/101,102": _container(two + one),
+            "/library/metadata/101?checkFiles=1": _container(there),
+        }
+    )
+
+    nodes, _total = watch.season_nodes("11")
+
+    assert [plex_files.there(n)[0] for n in nodes] == [1, 0]
 
 
 FIRST_GONE = _version("61", 'exists="0" accessible="0"') + _version(
