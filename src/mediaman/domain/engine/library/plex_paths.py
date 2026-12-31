@@ -1,7 +1,7 @@
 """Where what Plex lists is for mediaman: Plex may see a library folder at a path of its own.
 
-Plex's folders of a library, as it last listed them, are mapped onto the root folder chosen for
-it, as a scan found its files (``plex_folders``), and what a scan stores is mapped already. A
+Plex's folders of a library, as it last listed them, are mapped onto the root folders mediaman
+has it in, as a scan found its files (``plex_folders``), and what a scan stores is mapped already. A
 title's path that no such folder and no folder of mediaman's holds cannot be placed: it may be in
 the folder of its own library, and a disk is protected as if it were.
 """
@@ -15,7 +15,7 @@ from collections.abc import Callable
 
 from mediaman.domain.engine import config_store
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.library import on_disk, plex_folders
+from mediaman.domain.engine.library import on_disk, places, plex_folders
 from mediaman.domain.engine.library.plex_folders import Decisions, Library, posix
 from mediaman.domain.engine.library.plex_folders import under as _under
 from mediaman.shared.evicted import NOT_EVICTED, has_titles
@@ -49,17 +49,34 @@ def libraries(conn: sqlite3.Connection) -> dict[str, Library]:
     the root. A Windows folder is not mapped, so its files are skipped with the reason.
     """
     listed = locations(conn)
-    paths = dict(conn.execute("SELECT id, path FROM engine_root_folders"))
+    rows = conn.execute("SELECT id, path, plex_path FROM engine_root_folders").fetchall()
+    paths = {row["id"]: row["path"] for row in rows}
     roots = {
         lib["plex_library_id"]: os.path.normpath(root)
         for lib in config_store.list_library_settings(conn)
         if (root := paths.get(lib["root_folder_id"])) is not None
     }
     typed = _typed_folders(conn)
-    return {
-        lib: Library(tuple(posix(listed.get(lib, []))), roots.get(lib), typed.get(lib))
-        for lib in sorted({*listed, *roots})
+    folders = places.folders(conn)
+    told = {
+        os.path.normpath(row["path"]): theirs[0]
+        for row in rows
+        if (theirs := posix([row["plex_path"] or ""]))
     }
+    made = {os.path.normpath(path) for path in paths.values()}
+    found = {}
+    for lib in sorted({*listed, *roots}):
+        root = roots.get(lib)
+        more = tuple(f for f in folders.get(lib, []) if f in made and f != root)
+        mine = (*((root,) if root else ()), *more)
+        found[lib] = Library(
+            tuple(posix(listed.get(lib, []))),
+            root,
+            typed.get(lib),
+            more,
+            tuple((told[m], m) for m in mine if m in told and told[m] != m),
+        )
+    return found
 
 
 def decided(conn: sqlite3.Connection) -> Decisions:
@@ -186,16 +203,8 @@ def as_mediaman_sees(mapper: PathMapper, path: str) -> str:
 
 
 def library_folders(conn: sqlite3.Connection) -> dict[str, set[str]]:
-    """The folders mediaman has each library in: its root folder, and the one set for its disk."""
-    found: dict[str, set[str]] = {}
-    for row in conn.execute(
-        "SELECT l.plex_library_id, r.path FROM engine_library_settings l"
-        " JOIN engine_root_folders r ON r.id = l.root_folder_id"
-    ):
-        found.setdefault(str(row[0]), set()).add(os.path.normpath(row[1]))
-    for lib, path in _typed_folders(conn).items():
-        found.setdefault(lib, set()).add(path)
-    return found
+    """The folders mediaman has each library in: ``places.folders``, as sets."""
+    return {lib: set(folders) for lib, folders in places.folders(conn).items()}
 
 
 def _typed_folders(conn: sqlite3.Connection) -> dict[str, str]:

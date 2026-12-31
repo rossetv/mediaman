@@ -22,11 +22,23 @@ type Rule = tuple[str, str]
 @dataclass(frozen=True)
 class Library:
     """A library's folders: Plex's own, the root folder mediaman has it in, and the one typed for
-    it under Libraries."""
+    it under Libraries. One on several disks has *more* folders of mediaman's besides, and *told*
+    are Plex's names for folders that were set, which need no finding."""
 
     plex: tuple[str, ...] = ()
     root: str | None = None
     typed: str | None = None
+    more: tuple[str, ...] = ()
+    told: tuple[Rule, ...] = ()
+
+    @property
+    def several(self) -> bool:
+        """Whether each folder of Plex's is mapped by itself."""
+        return bool(self.more or self.told)
+
+    @property
+    def roots(self) -> tuple[str, ...]:
+        return (*((self.root,) if self.root else ()), *self.more)
 
     @property
     def overlaps(self) -> bool:
@@ -51,6 +63,11 @@ class Decision:
     @property
     def settled(self) -> bool:
         lib = self.library
+        if lib.plex and lib.several:
+            mapped = {mine for _, mine in self.rules}
+            return not self.lost and all(
+                root in mapped or any(overlap(f, root) for f in lib.plex) for root in lib.roots
+            )
         return not lib.plex or (
             not self.lost
             and (
@@ -103,23 +120,23 @@ def overlap(one: str, other: str) -> bool:
 
 def in_force(libraries: Mapping[str, Library], before: Decisions) -> Decisions:
     """What still holds of *before*: a mapping does while Plex keeps the library in its folder,
-    or names none, and keeps nothing of it where that folder is mapped onto."""
+    or names none, and keeps nothing of it where that folder is mapped onto. A rule that was told
+    holds while it is told."""
     now: Decisions = {}
     for key, lib in libraries.items():
-        was = before.get(key, Decision(lib))
-        now[key] = (
-            was
-            if was.library == lib
-            else Decision(
-                lib,
-                tuple(
-                    (theirs, mine)
-                    for theirs, mine in was.rules
-                    if (not lib.plex or theirs in lib.plex)
-                    and not any(overlap(f, mine) for f in lib.plex)
-                ),
-            )
+        was = before.get(key)
+        if was is not None and was.library == lib:
+            now[key] = was
+            continue
+        found = tuple(
+            (theirs, mine)
+            for theirs, mine in (was.rules if was else ())
+            if (not lib.plex or theirs in lib.plex)
+            and not any(overlap(f, mine) for f in lib.plex)
+            and not any(_clash((theirs, mine), rule) for rule in lib.told)
+            and (was is None or (theirs, mine) not in was.library.told)
         )
+        now[key] = Decision(lib, tuple(sorted({*lib.told, *found})))
     return now
 
 
@@ -141,6 +158,10 @@ def decide(
     new: dict[str, Rule] = {}
     for key, found in look(asked).items() if asked else ():
         was, lib = asked[key], asked[key].library
+        if lib.several:
+            if found.held:
+                now[key] = _each(was, found, now, key)
+            continue
         in_root = [f for f, held in found.held.items() if lib.root in held]
         if found.there and not was.rules:
             now[key] = Decision(lib, alike=True)
@@ -162,6 +183,27 @@ def decide(
             now[k] = replace(d, rules=tuple(r for r in d.rules if not _clash(rule, r)))
         now[key] = Decision(libraries[key], tuple(sorted({*now[key].rules, rule})))
     return now
+
+
+def _each(was: Decision, found: Found, now: Decisions, key: str) -> Decision:
+    """The library *key* on several disks: each folder of Plex's onto the one of mediaman's whose
+    files it lists, where no other says the same of either. What was mapped before stays."""
+    lib = was.library
+    held = [folder for folder in (*lib.roots, lib.typed) if folder]
+    pairs = {
+        (theirs, mine)
+        for theirs, mines in found.held.items()
+        for mine in mines
+        if mine in lib.roots
+        and not any(overlap(theirs, folder) for folder in held)
+        and not any(overlap(f, mine) for f in lib.plex)
+    }
+    taken = [*lib.told, *(r for k, d in now.items() if k != key for r in d.rules)]
+    fresh = {p for p in pairs if not any(_clash(p, other) for other in (*pairs, *taken))}
+    kept = {rule for rule in was.rules if not any(_clash(rule, new) for new in fresh)}
+    rules = tuple(sorted(fresh | kept))
+    holds = any(mine in found.held.get(theirs, ()) for theirs, mine in rules)
+    return Decision(lib, rules, alike=found.there, lost=not (found.there or holds or lib.told))
 
 
 def _clash(one: Rule, other: Rule) -> bool:
@@ -239,7 +281,9 @@ def mover(before: Decisions, now: Decisions) -> Callable[[str | None, str], str]
         if was is None or not under(path, [mine for _, mine in was.rules]):
             return None
         there = dict(now[library].rules) if library in now else {}
-        only = next(iter(there.values())) if len(there) == 1 else None
+        # On several disks a folder Plex lists no more is a disk that left, not a folder moved.
+        several = was.library.several or (library in now and now[library].library.several)
+        only = next(iter(there.values())) if len(there) == 1 and not several else None
         gone_to = [(mine, there.get(theirs) or only or mine) for theirs, mine in was.rules]
         return PathMapper(gone_to).map(path)
 
@@ -260,7 +304,13 @@ def read(kept: Mapping[str, object]) -> Decisions:
         try:
             lib = one["library"]  # type: ignore[index]
             found[key] = Decision(
-                Library(tuple(map(str, lib["plex"])), lib["root"], lib["typed"]),
+                Library(
+                    tuple(map(str, lib["plex"])),
+                    lib["root"],
+                    lib["typed"],
+                    tuple(map(str, lib.get("more", ()))),
+                    tuple((str(theirs), str(mine)) for theirs, mine in lib.get("told", ())),
+                ),
                 tuple((str(theirs), str(mine)) for theirs, mine in one["rules"]),  # type: ignore[index]
                 bool(one["alike"]),  # type: ignore[index]
                 bool(one["lost"]),  # type: ignore[index]

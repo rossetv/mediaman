@@ -12,7 +12,7 @@ import json
 import logging
 import os
 import sqlite3
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 from xml.etree.ElementTree import ParseError
 
@@ -66,9 +66,67 @@ def placed_item[Item: (PlexMovieItem, PlexSeasonItem)](mapper: PathMapper, item:
     placed stays Plex's own."""
     out: dict[str, Any] = dict(item)
     out["file_path"] = plex_paths.placed(mapper, out.get("file_path") or "")
+
+    def moved(entries: list[Any]) -> list[Any]:
+        return [{**f, "path": plex_paths.placed(mapper, f["path"])} for f in entries]
+
     for files in ("tracked_files", "episodes"):
         if out.get(files):
-            out[files] = [{**f, "path": plex_paths.placed(mapper, f["path"])} for f in out[files]]
+            out[files] = moved(out[files])
+    if out.get("versions"):
+        out["versions"] = [moved(version) for version in out["versions"]]
+    for episode in out.get("episodes") or ():
+        if episode.get("versions"):
+            episode["versions"] = [moved(version) for version in episode["versions"]]
+    return cast(Item, out)
+
+
+def listed_by_one[Item: (PlexMovieItem, PlexSeasonItem)](
+    item: Item, folders: Collection[str], away: Collection[str], current: Collection[str]
+) -> Item:
+    """*item*, its paths placed, listed by one version where its versions are in several of the
+    library's *folders*: one whose folder is not *away*, the engine's *current* file first. What
+    is in a folder that is away is left out while another version is there."""
+
+    def folder(path: str) -> str | None:
+        return max((f for f in folders if plex_folders.under(path, [f])), key=len, default=None)
+
+    def is_away(version: list[Any]) -> bool:
+        return any(folder(f["path"]) in away for f in version)
+
+    def rank(version: list[Any]) -> tuple[bool, bool]:
+        return is_away(version), not any(f["path"] in current for f in version)
+
+    dropped: set[str] = set()
+
+    def chosen(versions: list[Any]) -> list[Any] | None:
+        if len({folder(f["path"]) for version in versions for f in version}) < 2:
+            return None
+        best: list[Any] = min(versions, key=rank)
+        if not is_away(best):
+            dropped.update(f["path"] for v in versions if is_away(v) for f in v)
+        return best
+
+    out: dict[str, Any] = dict(item)
+    if best := chosen(out.get("versions") or []):
+        out["file_path"] = best[0]["path"]
+        out["file_size_bytes"] = sum(f["size"] for f in best)
+    else:
+        episodes = out.get("episodes") or []
+        picked = [chosen(episode.get("versions") or []) for episode in episodes]
+        if not any(picked):
+            return item
+        listed = [
+            best or (episode.get("versions") or [[]])[0]
+            for episode, best in zip(episodes, picked, strict=True)
+        ]
+        out["episodes"] = [
+            {**episode, "path": min(f["path"] for f in best)} if best else episode
+            for episode, best in zip(episodes, picked, strict=True)
+        ]
+        out["file_path"] = next((v[0]["path"].rsplit("/", 1)[0] for v in listed if v), "")
+        out["file_size_bytes"] = sum(f["size"] for version in listed for f in version)
+    out["tracked_files"] = [f for f in out["tracked_files"] if f["path"] not in dropped]
     return cast(Item, out)
 
 
@@ -201,10 +259,7 @@ def _look(
             samples[key] = _listed(plex, key, types[key] == "show", was.library.plex)
         except _UNANSWERED as exc:
             logger.warning("scanner.placing.no_answer library=%s: %s", key, type(exc).__name__)
-    mine = {
-        key: {f for f in (asked[key].library.root, *(m for _, m in asked[key].rules)) if f}
-        for key in samples
-    }
+    mine = {key: {*asked[key].library.roots, *(m for _, m in asked[key].rules)} for key in samples}
     wanted: dict[str, set[str]] = {}
     for key, sample in samples.items():
         for theirs, files in sample.items():
