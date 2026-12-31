@@ -13,7 +13,8 @@ from fastapi.testclient import TestClient
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.downloads import requested
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import TitleKey
+from mediaman.domain.engine.api import EpisodeRef, TitleKey
+from mediaman.domain.engine.live import lost as engine_lost
 from mediaman.domain.library import catalog as catalog
 from mediaman.domain.library.catalog import _library
 from mediaman.domain.library.metadata.tmdb import TmdbClient
@@ -1093,6 +1094,20 @@ class TestPlayOnTheRow:
 
         assert {i["title"]: i["play"] for i in _body(aoife)["items"]} == {
             "Glass House": "/watch/play/101?resume=1",
+            "Far Shore": None,
+        }
+
+    def test_what_is_on_a_disk_that_is_away_is_not_offered_to_play(self, aoife, conn, monkeypatch):
+        _film(conn, "101", "Glass House", 11)
+        _season(conn, "s1", "show", 1, "Far Shore", 7700)
+        conn.execute("UPDATE media_items SET tmdb_id = 22 WHERE id = 's1'")
+        _ask(conn, "Glass House", 11)
+        _ask(conn, "Far Shore", tvdb_id=7700)
+        away = {"movie": frozenset({None}), "tv": frozenset({EpisodeRef(1, 1)})}
+        monkeypatch.setattr(engine_lost, "away", lambda _c, key: away[key.kind])
+
+        assert {i["title"]: i["play"] for i in _body(aoife)["items"]} == {
+            "Glass House": None,
             "Far Shore": None,
         }
 

@@ -162,3 +162,25 @@ def test_a_kept_number_that_is_none_is_taken_as_nothing_kept(conn, number):
     assert removed.removals(conn) == []
     assert removed.read_there(conn) is None
     assert removed.read_watch(conn, "/media") is None
+
+
+@pytest.mark.parametrize(
+    ("folders", "where", "whose"),
+    [
+        (["/films/A"], "/films/A", "its"),
+        (["/films/A: B", "/films/C"], "/films/A: B and one other folder", "their"),
+        (["/films/A", "/films/B", "/films/C"], "/films/A and 2 other folders", "their"),
+    ],
+)
+def test_the_folders_mediaman_may_not_write_to_are_told_from_what_is_kept_of_them(
+    folders, where, whose
+):
+    assert removed.shut_words(removed.with_shut("for:Paper Lanterns", folders)) == (
+        f"mediaman can\u2019t write to {where}, so nothing there can be evicted."
+        f" Check {whose} permissions."
+    )
+
+
+def test_a_wait_with_every_folder_open_tells_of_none():
+    assert removed.with_shut("for:Paper Lanterns", []) == "for:Paper Lanterns"
+    assert removed.shut_words("for:Paper Lanterns") == removed.shut_words(None) == ""

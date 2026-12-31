@@ -110,6 +110,9 @@ _SEARCHED: frozenset[State] = frozenset({"searching", "stuck", "given_up"})
 # Which of a title's stuck parts speaks for it: what only a person can put right first.
 _STUCK: tuple[Stuck, ...] = ("other", "room", "disk")
 
+# Not begun, or not going on: so it stays while its library disk is away.
+_STANDS = frozenset({QueueStatus.QUEUED, QueueStatus.PAUSED})
+_NO_DISK = "The library’s disk isn’t connected. It goes on once the disk is back."
 _STATUS_STATES: Mapping[QueueStatus, State] = {
     QueueStatus.DOWNLOADING: "downloading",
     QueueStatus.QUEUED: "queued",
@@ -141,6 +144,8 @@ _TOLD = {
 # is why: it goes on by itself once the server answers.
 _NOT_SENT = "client_busy"
 _HELD_UP = "news_server"
+# The same while NZBGet is still to be told of a new disk.
+_SETTING_UP = "disk_setup"
 #: Found, and waits while as many of its title download as may at once: the engine's word, and
 #: what is told of it.
 IN_LINE = "in_line"
@@ -319,6 +324,8 @@ class Row:
     arrived_at: datetime | None = None
     #: What plays, by rating key: a film's (as episode 0), or each ready episode of a show's.
     plays: tuple[tuple[int, str], ...] = ()
+    #: Those of them whose file cannot be read now.
+    away: frozenset[int] = frozenset()
     #: Of a show, what has landed that its progress counts.
     landed: tuple[Event, ...] = ()
     year: int | None = None
@@ -415,7 +422,7 @@ def _search_part(
     q: QueueItem,
     room: Mapping[str, tuple[bool, dict[str, object]]],
     *,
-    server_down: bool,
+    unsent: str,
     costs_none: bool = False,
     replaces: bool = False,
     there: Collection[EpisodeRef] = (),
@@ -427,7 +434,7 @@ def _search_part(
     state: State = (
         "given_up" if q.gave_up else "stuck" if q.searches >= STUCK_AFTER_SEARCHES else "searching"
     )
-    told = _HELD_UP if server_down and q.outcome == _NOT_SENT else _TOLD.get(q.outcome, "")
+    told = unsent if unsent and q.outcome == _NOT_SENT else _TOLD.get(q.outcome, "")
     part = Part(
         state=state,
         episodes=q.episodes,
@@ -814,28 +821,33 @@ def gather(
     costs_none: Collection[str] = (),
     replacing: Collection[str] = (),
     server_down: bool = False,
+    setting_up: bool = False,
     there: Mapping[TitleKey, Collection[EpisodeRef]] | None = None,
     landed: Sequence[Event] | None = None,
     betters: Collection[str] = (),
     wanted: Mapping[str, float] | None = None,
     marked: Mapping[TitleKey, Collection[EpisodeRef]] | None = None,
     not_out: Mapping[TitleKey, date | None] | None = None,
+    stalled: Collection[str] = (),
 ) -> list[Row]:
     """A row a title of *response*, the queue's cards, of the *tried*
     replacements (title, name and how the try stands) and of what
     *arrived*, in the list's order. *room* says, by ref, of each download or search short of room
     whether room is on its way, and what it needs, and *costs_none* which of the searches no title
     goes for, *replacing* the searches short of room for what is there already. *server_down*: NZBGet gets
-    nothing from its news server. *there* holds the episodes that are there of the shows that
+    nothing from its news server; *setting_up*: it is still to be told of a new disk. *there* holds the episodes that are there of the shows that
     download, and *landed* what came of them, longer ago too: without it, what *arrived*. *betters*
     are the refs of those among these that were better copies nobody asked for. *wanted* says, by
     ref, since when a download or search has been looked for, and *marked* by show which of its
     episodes are looked for though they are there, as their files are being replaced.
     *not_out* holds the films searched for that cannot be watched at home yet, with the day they
-    can where that is known: such a film comes, and is not looked for."""
+    can where that is known: such a film comes, and is not looked for. *stalled* are the refs of
+    the downloads whose library disk is away."""
     room, there, wanted, marked = room or {}, there or {}, wanted or {}, marked or {}
     not_out = not_out or {}
     goes_on = goes_on_at(response.get("stops", ()))
+    # What a find that could not be sent waits for, where that is known.
+    unsent = _HELD_UP if server_down else _SETTING_UP if setting_up else ""
     main: defaultdict[TitleKey, list[Part]] = defaultdict(list)
     better: defaultdict[TitleKey, list[Part]] = defaultdict(list)
     names: dict[TitleKey, str] = {}
@@ -851,7 +863,7 @@ def gather(
                 part = _search_part(
                     q,
                     room,
-                    server_down=server_down,
+                    unsent=unsent,
                     costs_none=q.ref in costs_none,
                     replaces=q.ref in replacing,
                     there=marked.get(q.key, ()),
@@ -864,6 +876,14 @@ def gather(
             else:
                 # A better copy nobody asked for is no news of the title: it has its own row.
                 unasked = q.replaces_existing and not q.asked
+                # One that still downloads goes on without the disk.
+                if q.ref in stalled and q.status in _STANDS:
+                    q = replace(
+                        q,
+                        status=QueueStatus.NEEDS_ATTENTION,
+                        attention=_NO_DISK,
+                        disk_away=True,
+                    )
                 part = _download_part(
                     q, room, outage, server_down=server_down, there=there.get(q.key, ())
                 )
@@ -880,8 +900,8 @@ def gather(
             continue
         if said == "looking":
             main[media].append(Part(state="searching", another=True, told="another", looking=True))
-        elif server_down and said == _NOT_SENT:
-            main[media].append(Part(state="searching", another=True, told=_HELD_UP))
+        elif unsent and said == _NOT_SENT:
+            main[media].append(Part(state="searching", another=True, told=unsent))
 
     came: defaultdict[TitleKey, list[Event]] = defaultdict(list)
     for event in arrived:
@@ -1084,6 +1104,18 @@ def _dress(
                 item["ready"], item["of"] = len(ready), len(listed)
             if len(listed) > 1:
                 item["episodes"] = listed
+        away: set[int] = set()
+        if plays:
+            # Imported where used, as above.
+            from mediaman.domain.media_actions import lost
+
+            # The reading the title's own page goes by. A film plays as episode 0.
+            season = _season_of(row)
+            away = {
+                e.number if e else 0
+                for e in lost.away(conn, media)
+                if e is None or e.season == season
+            }
         if row.is_arrival and not plays:
             item["state"], item["group"], item["arriving"] = "almost_ready", "way", True
             if wrong := misfiled.get((media.kind, media.tmdb_id)):
@@ -1093,6 +1125,7 @@ def _dress(
             row,
             item=item,
             plays=tuple(plays),
+            away=frozenset(away),
             year=year if isinstance(year, int) and year > 0 else None,
             listed=states,
             keys={season: found for (show, season), found in keys.items() if show == own},
@@ -1434,6 +1467,21 @@ def _limited(conn: sqlite3.Connection, engine: Engine, rows: Sequence[Row]) -> f
     return frozenset(found)
 
 
+def _stalled(conn: sqlite3.Connection, response: DownloadsResponse) -> set[str]:
+    # Imported here, as that module reads this one.
+    from mediaman.domain.media_actions import lost
+
+    hero = response["hero"]
+    cards = [*([hero] if hero else []), *response["queue"]]
+    waiting = {
+        q.key
+        for card in cards
+        for q in cast("tuple[QueueItem, ...]", card.get("q", ()))
+        if q.status in _STANDS
+    }
+    return lost.stalled_downloads(conn, waiting)
+
+
 def _gathered(conn: sqlite3.Connection) -> Built:
     """The list before what only draws it is read: its rows have no address or poster, and one
     that arrived is not told from one Plex lists."""
@@ -1443,6 +1491,7 @@ def _gathered(conn: sqlite3.Connection) -> Built:
         return Built(response, outage=outage)
     now = now_utc()
     from mediaman.domain.engine import news_server
+    from mediaman.domain.engine.library import places
 
     try:
         engine = current.engine()
@@ -1458,12 +1507,14 @@ def _gathered(conn: sqlite3.Connection) -> Built:
             costs_none=_costs_none(engine, short),
             replacing=_replacing(engine, short),
             server_down=bool(news_server.problems(conn)),
+            setting_up=places.nzbget_waits(conn, now),
             there=_there(engine, response),
             landed=landed,
             betters=_unasked(conn, now - _LANDED_FOR),
             wanted=_wanted(conn, response, landed),
             marked=_marked(conn),
             not_out=_not_out(engine, response, now.date()),
+            stalled=_stalled(conn, response),
         )
         _date(conn, rows)
         limited = _limited(conn, engine, rows)
@@ -1636,9 +1687,10 @@ def _tell(
     """*row* as *username* is told it."""
     mine = username in names
     item = row.item
-    play = next((key for _, key in row.plays if key not in watched), None)
-    if row.media is not None and row.media.kind == "movie" and row.plays:
-        play = row.plays[0][1]
+    readable = [(n, key) for n, key in row.plays if n not in row.away]
+    play = next((key for _, key in readable if key not in watched), None)
+    if row.media is not None and row.media.kind == "movie" and readable:
+        play = readable[0][1]
     if play:
         from mediaman.web.routes.watch.pages import play_href
 
@@ -1679,7 +1731,7 @@ def _held_by(found: Built, row: Row, parts: Sequence[Part]) -> Held | None:
     # What is being put in its place has left NZBGet.
     fetching = any(
         p.download and p.download.status is not QueueStatus.IMPORTING for p in parts
-    ) or any(p.told in (_NOT_SENT, _HELD_UP) for p in parts)
+    ) or any(p.told in (_NOT_SENT, _HELD_UP, _SETTING_UP) for p in parts)
     down = any(s == "no_nzbget" or s.startswith("nzbget_") for s in stops)
     return "nzbget" if fetching and (down or any(p.told == _HELD_UP for p in parts)) else None
 

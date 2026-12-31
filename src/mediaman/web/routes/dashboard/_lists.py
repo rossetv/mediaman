@@ -16,6 +16,7 @@ from mediaman.shared.deleted_media import (
     redownload_tokens,
     was_redownloaded_after,
 )
+from mediaman.shared.evicted import GONE_DETAIL
 from mediaman.shared.format import format_bytes, normalise_media_type
 from mediaman.shared.settings_reader import get_string_setting
 from mediaman.shared.time import now_utc, parse_iso_utc
@@ -29,6 +30,7 @@ from mediaman.web.repository.dashboard import (
     fetch_title_facts,
 )
 from mediaman.web.repository.library_query import title_ref
+from mediaman.web.routes._history_view import _DISK_GONE_WORDS
 from mediaman.web.routes.dashboard._data import (
     disk_states,
     eviction_reason,
@@ -124,7 +126,12 @@ def reclaimable_lines(
         st.disks, key=lambda d: (states[d.disk.disk_key] != "making_room", d.disk.disk_key)
     )
     evictable = {d.disk.disk_key: [c for c in d.line if c.evictable] for d in disks}
-    skipped = [c for d in disks for c in d.line if c.status == "not_reclaimable"]
+    skipped = [
+        c
+        for d in disks
+        for c in d.line
+        if c.status == "not_reclaimable" or c.reason == "cannot_delete"
+    ]
     skipped = skipped[:_NOT_RECLAIMABLE_MAX]
     facts = fetch_title_facts(
         conn,
@@ -136,14 +143,14 @@ def reclaimable_lines(
         for d in disks
     ]
     # What the meter counts: a held, untrusted or stopped disk, or one at its limit, counts none.
-    by_key = {line["key"]: line for line in lines}
-    counted = [(d, by_key[d.disk.disk_key]) for d in disks if d.reclaimable_bytes]
-    reclaimable = sum(d.reclaimable_bytes for d, _ in counted)
+    counted = [d for d in disks if d.reclaimable_bytes]
+    reclaimable = sum(d.reclaimable_bytes for d in counted)
+    can_go = [c for d in counted for c in evictable[d.disk.disk_key]]
     return {
         "mode": cfg.mode,
         "would_be": st.would_be,
         "summary": {
-            "titles": sum(line["titles"] for _, line in counted),
+            "titles": len({c.show_rating_key or c.media_item_id for c in can_go}),
             "bytes": reclaimable,
             "size": format_bytes(reclaimable),
         },
@@ -330,6 +337,7 @@ def evicted_list(
                 "day": day,
                 "at": r.created_at,
                 **eviction_reason(r.detail, disks),
+                "reason": _DISK_GONE_WORDS if r.detail == GONE_DETAIL else None,
                 "size_bytes": 0,
                 "keep_free_bytes": None,
                 "items": [],

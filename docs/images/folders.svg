@@ -1,76 +1,115 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="830" height="464" viewBox="0 0 830 464" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="796" viewBox="0 0 600 796" role="img" aria-labelledby="t d">
 <title id="t">Where a download lands</title>
-<desc id="d">NZBGet unpacks a film into /media/films/.mediaman-incoming/mm-movies, the DestDir of its category. mediaman then renames it into /media/films/Paper Lanterns (2019) {tmdb-6014}, tells Plex and empties the incoming folder. The categories are mm-movies for films, mm-tv for TV and mm-anime for anime.</desc>
+<desc id="d">Each disk, /disks/Flash, /disks/Archive and /disks/Garage, has a folder for each library: films, tv and anime. mediaman picked Flash for a film. NZBGet unpacks it into /disks/Flash/films/.mediaman-incoming/mm-movies-flash, the DestDir of its category. mediaman then renames it into /disks/Flash/films/Paper Lanterns (2019) {tmdb-6014}, on the same disk, so nothing is copied from one disk to another; it tells Plex and empties the incoming folder. Each folder has its own category in NZBGet: on Flash they are mm-movies-flash, mm-tv-flash and mm-anime-flash.</desc>
 <style>
-svg{--bg:#ffffff;--card:#f7f8fa;--line:#d9dee4;--ink:#1d1d1f;--soft:#5b6470;--arrow:#8b95a1;--blue:#0071e3;--tint:#e9f3ff;--bluet:#0058b0;--green:#1f9d4d;--gtint:#e8f7ed;--greent:#17753a;--amber:#d98200;--atint:#fff5e2;--ambert:#8f5600;--red:#d93a30;--rtint:#fdecea;--redt:#b42a21;--rail:#e3e7ec;--white:#ffffff}
-@media (prefers-color-scheme:dark){svg{--bg:#0d1117;--card:#161b22;--line:#30363d;--ink:#f0f3f6;--soft:#a3adb8;--arrow:#768390;--blue:#409cff;--tint:#12253d;--bluet:#79b8ff;--green:#3fcf6e;--gtint:#10291a;--greent:#5fdd8a;--amber:#ffb340;--atint:#2e2310;--ambert:#ffc766;--red:#ff6961;--rtint:#331614;--redt:#ff9a94;--rail:#2b323a;--white:#0d1117}}
-.h{font:700 20px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
-.sub{font:400 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
-.n{font:600 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
-.s{font:400 13.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
-.l{font:500 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
-.b{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
-.m{font:500 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;fill:var(--ink)}
-.mb{font:600 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;fill:var(--ink)}
-.big{font:700 30px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
-.num{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
-.x{font:500 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
-.s,.x,.l{fill:var(--soft)}.q{fill:var(--soft)}.ink{fill:var(--ink)}.bt{fill:var(--bluet)}.gt{fill:var(--greent)}.at{fill:var(--ambert)}.rt{fill:var(--redt)}.on{fill:#fff}
-.bg{fill:var(--bg);stroke:var(--line)}.card{fill:var(--card);stroke:var(--line)}.plain{fill:var(--bg);stroke:var(--line)}.some{fill:var(--bg);stroke:var(--arrow);stroke-dasharray:5 4}.core{fill:var(--tint);stroke:var(--blue);stroke-width:1.5}.good{fill:var(--gtint);stroke:var(--green)}.warn{fill:var(--atint);stroke:var(--amber)}.bad{fill:var(--rtint);stroke:var(--red)}.house{fill:none;stroke:var(--line);stroke-width:1.5}
-.tag{fill:var(--bg);stroke:var(--line)}.tagt{fill:var(--soft)}.tagb{fill:var(--tint);stroke:var(--blue)}.tagbt{fill:var(--bluet)}.tagg{fill:var(--gtint);stroke:var(--green)}.taggt{fill:var(--greent)}.taga{fill:var(--atint);stroke:var(--amber)}.tagat{fill:var(--ambert)}.tagr{fill:var(--rtint);stroke:var(--red)}.tagrt{fill:var(--redt)}.btn{fill:#0071e3}.btnt{fill:#fff}
-.line{fill:none;stroke:var(--arrow);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}.dash{stroke-dasharray:5 5}
-.ic,.bdgi,.bdgbi,.bdggi,.bdgai,.icb,.icg,.ics,.icr{fill:none;stroke:var(--soft);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.bdg{fill:var(--bg);stroke:var(--line)}.bdgb{fill:var(--tint);stroke:var(--blue)}.bdgbi,.icb{stroke:var(--blue)}.bdgg{fill:var(--gtint);stroke:var(--green)}.bdggi,.icg{stroke:var(--green)}.bdga{fill:var(--atint);stroke:var(--amber)}.bdgai{stroke:var(--amber)}.icr{stroke:var(--red)}.ics{stroke:#fff}
-.rail{fill:var(--rail)}.fblue{fill:var(--blue)}.fgreen{fill:var(--green)}.famber{fill:var(--amber)}.screen{fill:#10131a;stroke:var(--line)}
-.dot{fill:var(--blue);opacity:0}.ring{fill:none;stroke:var(--blue);stroke-width:2;opacity:0}
-@keyframes d0{0%,29.90%{opacity:0;transform:translate(613px,236px)}30.00%{opacity:1;transform:translate(613px,236px)}38.00%{opacity:1;transform:translate(613px,256px)}39.50%,100%{opacity:0;transform:translate(613px,256px)}}.d0{animation:d0 10s linear infinite}
-@keyframes g1{0%,5.00%{opacity:0}8.50%,28.50%{opacity:1}32.00%,100%{opacity:0}}.g1{animation:g1 10s ease-in-out infinite}
-@keyframes g2{0%,37.00%{opacity:0}40.50%,76.50%{opacity:1}80.00%,100%{opacity:0}}.g2{animation:g2 10s ease-in-out infinite}
+svg{--bg:#ffffff;--card:#f7f8fa;--line:#d9dee4;--ink:#1d1d1f;--soft:#5b6470;--arrow:#8b95a1;--blue:#0071e3;--tint:#e9f3ff;--bluet:#0058b0;--green:#1f9d4d;--gtint:#e8f7ed;--greent:#17753a;--amber:#d98200;--atint:#fff5e2;--ambert:#8f5600;--red:#d93a30;--rtint:#fdecea;--redt:#b42a21;--rail:#e3e7ec}
+@media (prefers-color-scheme:dark){svg{--bg:#0d1117;--card:#161b22;--line:#30363d;--ink:#f0f3f6;--soft:#a3adb8;--arrow:#768390;--blue:#409cff;--tint:#12253d;--bluet:#79b8ff;--green:#3fcf6e;--gtint:#10291a;--greent:#5fdd8a;--amber:#ffb340;--atint:#2e2310;--ambert:#ffc766;--red:#ff6961;--rtint:#331614;--redt:#ff9a94;--rail:#2b323a}}
+.h{font:700 23px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.sub{font:400 15.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.n{font:600 17px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.s{font:400 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.b{font:600 14.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.x{font:500 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.m{font:500 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;fill:var(--ink)}
+.mb{font:600 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;fill:var(--ink)}
+.s,.x,.q{fill:var(--soft)}.ink{fill:var(--ink)}.bt{fill:var(--bluet)}.gt{fill:var(--greent)}.at{fill:var(--ambert)}.rt{fill:var(--redt)}
+.bg,.plain,.tag,.bdg{fill:var(--bg);stroke:var(--line)}.card{fill:var(--card);stroke:var(--line)}.some{fill:var(--bg);stroke:var(--arrow);stroke-dasharray:5 4}.core{fill:var(--tint);stroke:var(--blue);stroke-width:1.5}.good{fill:var(--gtint);stroke:var(--green)}.warn{fill:var(--atint);stroke:var(--amber)}.bad{fill:var(--rtint);stroke:var(--red)}
+.tagt{fill:var(--soft)}.tagb,.bdgb{fill:var(--tint);stroke:var(--blue)}.tagbt{fill:var(--bluet)}.tagg,.bdgg{fill:var(--gtint);stroke:var(--green)}.taggt{fill:var(--greent)}.taga,.bdga{fill:var(--atint);stroke:var(--amber)}.tagat{fill:var(--ambert)}.tagr,.bdgr{fill:var(--rtint);stroke:var(--red)}.tagrt{fill:var(--redt)}
+.line,.ic,.bdgi,.bdgbi,.bdggi,.bdgai,.bdgri,.icb,.icg,.ica,.icr{fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.line{stroke:var(--arrow)}.dash{stroke-dasharray:5 5}.ic,.bdgi{stroke:var(--soft)}.bdgbi,.icb{stroke:var(--blue)}.bdggi,.icg{stroke:var(--green)}.bdgai,.ica{stroke:var(--amber)}.bdgri,.icr{stroke:var(--red)}
+.rail{fill:var(--rail)}.fsoft{fill:var(--arrow)}.fblue{fill:var(--blue)}.fred{fill:var(--red)}.slot{fill:none;stroke:var(--arrow);stroke-dasharray:3 3}.lit{fill:none;stroke:var(--blue);stroke-width:2.5}.litr{fill:none;stroke:var(--red);stroke-width:2.5}
+.dot{fill:var(--blue);opacity:0}.ring{fill:none;stroke:var(--blue);stroke-width:2.5;opacity:0}.ring.g{stroke:var(--green)}.ring.r{stroke:var(--red)}
+@keyframes g0{0%,3.75%{opacity:0}6.88%,20.63%{opacity:1}23.75%,100%{opacity:0}}.g0{animation:g0 8s ease-in-out infinite}
+@keyframes g1{0%,21.25%{opacity:0;transform:translate(112px,290px)}21.5%{opacity:1;transform:translate(112px,290px)}27.75%{opacity:1;transform:translate(112px,322px)}30%,100%{opacity:0;transform:translate(112px,322px)}}.g1{animation:g1 8s linear infinite}
+@keyframes g2{0%,28.75%{opacity:0}31.87%,49.38%{opacity:1}52.5%,100%{opacity:0}}.g2{animation:g2 8s ease-in-out infinite}
+@keyframes g3{0%,51.25%{opacity:0;transform:translate(298px,425px)}51.5%{opacity:1;transform:translate(298px,425px)}60.54%{opacity:1;transform:translate(400px,425px)}62.75%{opacity:1;transform:translate(400px,450px)}65%,100%{opacity:0;transform:translate(400px,450px)}}.g3{animation:g3 8s linear infinite}
+@keyframes g4{0%,62.5%{opacity:0}65.63%,91.88%{opacity:1}95%,100%{opacity:0}}.g4{animation:g4 8s ease-in-out infinite}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}}
 </style>
-<rect class="bg" x=".5" y=".5" width="829" height="463" rx="16"/>
-<text class="h " x="32" y="44" textLength="229.5" lengthAdjust="spacingAndGlyphs">Where a download lands</text>
-<text class="sub q" x="32" y="68" textLength="644.5" lengthAdjust="spacingAndGlyphs">NZBGet and mediaman see the same folder under the same path, so filing it is a rename, not a copy.</text>
-<rect class="plain" x="32" y="96" width="766" height="268" rx="12"/>
-<path class="ic" transform="translate(56 116) scale(0.875)" d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4l2 2.5h8A1.5 1.5 0 0 1 20.500 9.500v8A1.500 1.500 0 0 1 19 19H5a1.500 1.500 0 0 1-1.500-1.500z"/>
-<text class="mb " x="86" y="132" textLength="93.9" lengthAdjust="spacingAndGlyphs">/media/films</text>
-<path class="line" d="M66 140 V279"/>
-<path class="line" d="M66 167 H80"/>
-<path class="ic" transform="translate(86 156) scale(0.875)" d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4l2 2.5h8A1.5 1.5 0 0 1 20.500 9.500v8A1.500 1.500 0 0 1 19 19H5a1.500 1.500 0 0 1-1.500-1.500z"/>
-<text class="mb " x="116" y="172" textLength="140.9" lengthAdjust="spacingAndGlyphs">.mediaman-incoming</text>
-<path class="line" d="M96 205 H110"/>
-<path class="line" d="M96 180 V205"/>
-<path class="icb" transform="translate(116 194) scale(0.875)" d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4l2 2.5h8A1.5 1.5 0 0 1 20.500 9.500v8A1.500 1.500 0 0 1 19 19H5a1.500 1.500 0 0 1-1.500-1.500z"/>
-<text class="mb " x="146" y="210" textLength="70.4" lengthAdjust="spacingAndGlyphs">mm-movies</text>
-<path class="line" d="M66 279 H80"/>
-<path class="icg" transform="translate(86 268) scale(0.875)" d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4l2 2.5h8A1.5 1.5 0 0 1 20.500 9.500v8A1.500 1.500 0 0 1 19 19H5a1.500 1.500 0 0 1-1.500-1.500z"/>
-<text class="mb " x="116" y="284" textLength="258.3" lengthAdjust="spacingAndGlyphs">Paper Lanterns (2019) {tmdb-6014}</text>
-<path class="line" d="M96 292 V319"/>
-<path class="line" d="M96 319 H110"/>
-<path class="ic" transform="translate(116 308) scale(0.875)" d="M6.500 3.500h7l4 4v13h-11zM13.500 3.500v4h4"/>
-<text class="m " x="146" y="324" textLength="173.1" lengthAdjust="spacingAndGlyphs">Paper Lanterns 2019.mkv</text>
-<rect class="core" x="452" y="180" width="322" height="56" rx="12"/>
-<text class="n " x="472" y="204" textLength="156.3" lengthAdjust="spacingAndGlyphs">NZBGet unpacks here</text>
-<text class="s " x="472" y="224" textLength="164.7" lengthAdjust="spacingAndGlyphs">the DestDir of its category</text>
-<rect class="good" x="452" y="256" width="322" height="82" rx="12"/>
-<text class="n " x="472" y="284" textLength="157.7" lengthAdjust="spacingAndGlyphs">mediaman files it here</text>
-<text class="s " x="472" y="304" textLength="161.9" lengthAdjust="spacingAndGlyphs">renamed, then Plex is told</text>
-<text class="s " x="472" y="323" textLength="216.8" lengthAdjust="spacingAndGlyphs">and the incoming folder is emptied</text>
-<path class="line  " d="M452,205 L264,205"/>
-<path class="line " d="M269.4,209.5 L264,205 L269.4,200.5"/>
-<path class="line  " d="M452,280 L400,280"/>
-<path class="line " d="M405.4,284.5 L400,280 L405.4,275.5"/>
-<circle class="dot d0" r="5"/>
-<path class="line  " d="M613,236 L613,256"/>
-<path class="line " d="M617.5,250.6 L613,256 L608.5,250.6"/>
-<rect class="ring g1" x="452" y="180" width="322" height="56" rx="12"/>
-<rect class="ring g2" x="452" y="256" width="322" height="82" rx="12"/>
-<rect class="card" x="32" y="384" width="246" height="48" rx="12"/>
-<text class="n " x="50" y="413" textLength="37.9" lengthAdjust="spacingAndGlyphs">Films</text>
-<text class="m ink" x="260" y="413" text-anchor="end" textLength="67.7" lengthAdjust="spacingAndGlyphs">mm-movies</text>
-<rect class="card" x="292" y="384" width="246" height="48" rx="12"/>
-<text class="n " x="310" y="413" textLength="19.9" lengthAdjust="spacingAndGlyphs">TV</text>
-<text class="m ink" x="520" y="413" text-anchor="end" textLength="37.6" lengthAdjust="spacingAndGlyphs">mm-tv</text>
-<rect class="card" x="552" y="384" width="246" height="48" rx="12"/>
-<text class="n " x="570" y="413" textLength="45.4" lengthAdjust="spacingAndGlyphs">Anime</text>
-<text class="m ink" x="780" y="413" text-anchor="end" textLength="60.2" lengthAdjust="spacingAndGlyphs">mm-anime</text>
+<rect class="bg" x=".5" y=".5" width="599" height="795" rx="16"/>
+<text class="h " x="24" y="44" textLength="261.75" lengthAdjust="spacingAndGlyphs">Where a download lands</text>
+<text class="sub q" x="24" y="70" textLength="317.36" lengthAdjust="spacingAndGlyphs">On the disk mediaman picked, from the start.</text>
+<text class="sub q" x="24" y="91" textLength="383.37" lengthAdjust="spacingAndGlyphs">Filing it is a rename there, not a copy from disk to disk.</text>
+<text class="n " x="24" y="134" textLength="297.28" lengthAdjust="spacingAndGlyphs">Each disk has a folder for each library</text>
+<rect class="core" x="24" y="158" width="176" height="132" rx="12"/>
+<path class="icb" transform="translate(38 171) scale(0.83)" d="M4 7.5C4 5.6 7.6 4 12 4s8 1.6 8 3.5S16.4 11 12 11 4 9.4 4 7.5zM4 7.5v9C4 18.4 7.6 20 12 20s8-1.6 8-3.5v-9M4 12c0 1.9 3.6 3.5 8 3.5s8-1.6 8-3.5"/>
+<text class="mb " x="66" y="187" textLength="101.14" lengthAdjust="spacingAndGlyphs">/disks/Flash</text>
+<path class="line" d="M48 196 V268 M48 212 H58 M48 240 H58 M48 268 H58"/>
+<path class="icb" transform="translate(64 202) scale(0.83)" d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/>
+<text class="mb " x="90" y="217" textLength="42.14" lengthAdjust="spacingAndGlyphs">films</text>
+<path class="ic" transform="translate(64 230) scale(0.83)" d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/>
+<text class="m " x="90" y="245" textLength="16.86" lengthAdjust="spacingAndGlyphs">tv</text>
+<path class="ic" transform="translate(64 258) scale(0.83)" d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/>
+<text class="m " x="90" y="273" textLength="42.14" lengthAdjust="spacingAndGlyphs">anime</text>
+<rect class="card" x="212" y="158" width="176" height="132" rx="12"/>
+<path class="ic" transform="translate(226 171) scale(0.83)" d="M4 7.5C4 5.6 7.6 4 12 4s8 1.6 8 3.5S16.4 11 12 11 4 9.4 4 7.5zM4 7.5v9C4 18.4 7.6 20 12 20s8-1.6 8-3.5v-9M4 12c0 1.9 3.6 3.5 8 3.5s8-1.6 8-3.5"/>
+<text class="mb " x="254" y="187" textLength="118" lengthAdjust="spacingAndGlyphs">/disks/Archive</text>
+<path class="line" d="M236 196 V268 M236 212 H246 M236 240 H246 M236 268 H246"/>
+<path class="ic" transform="translate(252 202) scale(0.83)" d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/>
+<text class="m " x="278" y="217" textLength="42.14" lengthAdjust="spacingAndGlyphs">films</text>
+<path class="ic" transform="translate(252 230) scale(0.83)" d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/>
+<text class="m " x="278" y="245" textLength="16.86" lengthAdjust="spacingAndGlyphs">tv</text>
+<path class="ic" transform="translate(252 258) scale(0.83)" d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/>
+<text class="m " x="278" y="273" textLength="42.14" lengthAdjust="spacingAndGlyphs">anime</text>
+<rect class="card" x="400" y="158" width="176" height="132" rx="12"/>
+<path class="ic" transform="translate(414 171) scale(0.83)" d="M4 7.5C4 5.6 7.6 4 12 4s8 1.6 8 3.5S16.4 11 12 11 4 9.4 4 7.5zM4 7.5v9C4 18.4 7.6 20 12 20s8-1.6 8-3.5v-9M4 12c0 1.9 3.6 3.5 8 3.5s8-1.6 8-3.5"/>
+<text class="mb " x="442" y="187" textLength="109.57" lengthAdjust="spacingAndGlyphs">/disks/Garage</text>
+<path class="line" d="M424 196 V268 M424 212 H434 M424 240 H434 M424 268 H434"/>
+<path class="ic" transform="translate(440 202) scale(0.83)" d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/>
+<text class="m " x="466" y="217" textLength="42.14" lengthAdjust="spacingAndGlyphs">films</text>
+<path class="ic" transform="translate(440 230) scale(0.83)" d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/>
+<text class="m " x="466" y="245" textLength="16.86" lengthAdjust="spacingAndGlyphs">tv</text>
+<path class="ic" transform="translate(440 258) scale(0.83)" d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/>
+<text class="m " x="466" y="273" textLength="42.14" lengthAdjust="spacingAndGlyphs">anime</text>
+<rect class="tagb" x="122.09" y="146" width="63.83" height="24" rx="12"/>
+<text class="x tagbt" x="154" y="163" text-anchor="middle" textLength="43.83" lengthAdjust="spacingAndGlyphs">picked</text>
+<path class="line" d="M112 290 L112 322"/>
+<path class="line" d="M107.5 316.6 L112 322 L116.5 316.6"/>
+<rect class="plain" x="24" y="322" width="552" height="206" rx="12"/>
+<path class="ic" transform="translate(40 342) scale(0.92)" d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/>
+<text class="mb " x="70" y="358" textLength="151.72" lengthAdjust="spacingAndGlyphs">/disks/Flash/films</text>
+<path class="line" d="M51 366 V465 M51 389 H64"/><path class="line" d="M81 402 V425 H94 M51 465 H64 M81 478 V501 H94"/>
+<path class="ic" transform="translate(70 378) scale(0.92)" d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/>
+<text class="mb " x="100" y="394" textLength="151.72" lengthAdjust="spacingAndGlyphs">.mediaman-incoming</text>
+<path class="icb" transform="translate(100 414) scale(0.92)" d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/>
+<text class="mb " x="130" y="430" textLength="126.43" lengthAdjust="spacingAndGlyphs">mm-movies-flash</text>
+<path class="icg" transform="translate(70 454) scale(0.92)" d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/>
+<text class="mb " x="100" y="470" textLength="278.15" lengthAdjust="spacingAndGlyphs">Paper Lanterns (2019) {tmdb-6014}</text>
+<path class="ic" transform="translate(100 490) scale(0.92)" d="M6.5 3.5h7l4 4v13h-11zM13.5 3.5v4h4"/>
+<text class="m " x="130" y="506" textLength="193.86" lengthAdjust="spacingAndGlyphs">Paper Lanterns 2019.mkv</text>
+<circle class="bdgb" cx="278" cy="425" r="12"/>
+<text class="b tagbt" x="278" y="430" text-anchor="middle" textLength="7" lengthAdjust="spacingAndGlyphs">1</text>
+<circle class="bdgg" cx="400" cy="465" r="12"/>
+<text class="b taggt" x="400" y="470" text-anchor="middle" textLength="8.94" lengthAdjust="spacingAndGlyphs">2</text>
+<path class="line" d="M298 425 L400 425 L400 450"/>
+<path class="line" d="M395.5 444.6 L400 450 L404.5 444.6"/>
+<text class="x gt" x="416" y="430" textLength="136.11" lengthAdjust="spacingAndGlyphs">renamed, not copied</text>
+<rect class="core" x="24" y="548" width="268" height="104" rx="12"/>
+<circle class="bdgb" cx="50" cy="577" r="12"/>
+<text class="b tagbt" x="50" y="582" text-anchor="middle" textLength="7" lengthAdjust="spacingAndGlyphs">1</text>
+<text class="n " x="72" y="583" textLength="173.99" lengthAdjust="spacingAndGlyphs">NZBGet unpacks here</text>
+<text class="s " x="72" y="608" textLength="115.44" lengthAdjust="spacingAndGlyphs">the DestDir of its</text>
+<text class="s " x="72" y="628" textLength="60.64" lengthAdjust="spacingAndGlyphs">category</text>
+<rect class="good" x="308" y="548" width="268" height="104" rx="12"/>
+<circle class="bdgg" cx="334" cy="577" r="12"/>
+<text class="b taggt" x="334" y="582" text-anchor="middle" textLength="8.94" lengthAdjust="spacingAndGlyphs">2</text>
+<text class="n " x="356" y="583" textLength="175.03" lengthAdjust="spacingAndGlyphs">mediaman files it here</text>
+<text class="s " x="356" y="608" textLength="164.15" lengthAdjust="spacingAndGlyphs">then Plex is told and the</text>
+<text class="s " x="356" y="628" textLength="166.38" lengthAdjust="spacingAndGlyphs">incoming folder emptied</text>
+<path class="line" d="M292 600 L308 600"/>
+<path class="line" d="M302.6 595.5 L308 600 L302.6 604.5"/>
+<text class="n " x="24" y="692" textLength="343.44" lengthAdjust="spacingAndGlyphs">Each folder has its own category in NZBGet</text>
+<rect class="card" x="24" y="706" width="176" height="66" rx="12"/>
+<text class="b " x="40" y="732" textLength="98.51" lengthAdjust="spacingAndGlyphs">Films on Flash</text>
+<text class="m " x="40" y="755" textLength="126.43" lengthAdjust="spacingAndGlyphs">mm-movies-flash</text>
+<rect class="card" x="212" y="706" width="176" height="66" rx="12"/>
+<text class="b " x="228" y="732" textLength="80.95" lengthAdjust="spacingAndGlyphs">TV on Flash</text>
+<text class="m " x="228" y="755" textLength="92.72" lengthAdjust="spacingAndGlyphs">mm-tv-flash</text>
+<rect class="card" x="400" y="706" width="176" height="66" rx="12"/>
+<text class="b " x="416" y="732" textLength="105.68" lengthAdjust="spacingAndGlyphs">Anime on Flash</text>
+<text class="m " x="416" y="755" textLength="118" lengthAdjust="spacingAndGlyphs">mm-anime-flash</text>
+<rect class="ring  g0" x="24" y="158" width="176" height="132" rx="12"/>
+<circle class="dot g1" r="5"/>
+<rect class="ring  g2" x="24" y="548" width="268" height="104" rx="12"/>
+<circle class="dot g3" r="5"/>
+<rect class="ring g g4" x="308" y="548" width="268" height="104" rx="12"/>
 </svg>

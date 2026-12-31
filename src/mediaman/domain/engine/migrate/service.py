@@ -25,7 +25,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from mediaman.domain.engine.library import on_disk
+from mediaman.domain.engine.library import on_disk, places
 from mediaman.domain.engine.metadata.tmdb import TmdbMetadataClient
 from mediaman.domain.engine.migrate import id_map
 from mediaman.domain.engine.migrate.adopt_titles import (
@@ -412,6 +412,7 @@ def run_adopters(
     except BaseException:
         conn.rollback()
         raise
+    places.ensure_disks(conn)
     if lines := _missing_files(conn, disk):
         raise FilesMissing(lines)
     return profiles

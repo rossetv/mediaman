@@ -22,7 +22,7 @@ from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
 from mediaman.domain.eviction.disks import LibraryDisk, disk_name, known_disks, library_disks
 from mediaman.domain.eviction.incoming import _by_path, notice_key, room_is_made_on
 from mediaman.domain.eviction.line import GB
-from mediaman.domain.eviction.removed import WAITS_FOR
+from mediaman.domain.eviction.removed import WAITS_FOR, shut_words
 from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.format import format_bytes
 
@@ -47,7 +47,7 @@ _NOTICES = frozenset({"waiting", "limit", "making_room"})
 _ON_ITS_WAY = frozenset({"queued", "almost_ready"})
 
 #: What is said of a download held for want of room that nothing makes room for.
-NO_ROOM_WORDS = "There’s no room on the disk for it"
+NO_ROOM_WORDS = "There’s no room for it"
 IMPORTS_ITSELF = "It’s added by itself once there is room"
 
 
@@ -185,12 +185,8 @@ class Space:
 
     def may_remove(self, key: TitleKey) -> bool:
         """Whether older titles may be removed to make room for a copy of the title *key*."""
-        disk = self._disk_of(key)
-        return (
-            self._room_is_made
-            and disk is not None
-            and disk.disk_key not in self._stopped
-            and not disk.pooled
+        return self._room_is_made and any(
+            disk.disk_key not in self._stopped and not disk.pooled for disk in self._disks_of(key)
         )
 
     def _makes_room_for(self, ref: str) -> bool:
@@ -209,7 +205,8 @@ class Space:
     def room(self, key: TitleKey, ref: str, size: int = 0) -> dict[str, object]:
         """What the download or search *ref* of the title *key* needs of which disk, as far as
         the evictor's notice tells: the disk's name, the bytes it needs and, while room is made
-        for it, those still to go; each None when not known. *size* is that of a copy that is
+        for it, those still to go; each None when not known. Where titles there stay as mediaman may
+        not write to their folders, "shut" says so. *size* is that of a copy that is
         fetched only once there is room for it: with no notice of it, that tells what it needs."""
         notice = self._notice_for(key)
         disk = notice.disk if notice else None
@@ -217,10 +214,11 @@ class Space:
             found = _by_path(folder, self._disks)
             disk = found.disk_key if found else None
         need = notice.need if notice else None
-        if notice is None and size and (found := self._disk_of(key)):
+        if notice is None and size and (there := self._disks_of(key)):
             # Imported where used: with downloads off no engine code is loaded.
             from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
 
+            found = max(there, key=lambda one: one.free_bytes)
             disk = found.disk_key
             keep = self._config.keep_free_gb * GB if self._config.mode == "on" else 0
             need = max(size + max(keep, MIN_FREE_AFTER_BYTES) - found.free_bytes, 0) or None
@@ -229,16 +227,17 @@ class Space:
             "disk": disk_name(disk, self._disks) if disk else None,
             "need": need,
             "togo": need if making else None,
+            "shut": shut_words(notice.detail if notice else None),
         }
 
-    def _disk_of(self, key: TitleKey) -> LibraryDisk | None:
-        """The disk of the title's library, where it can be read."""
+    def _disks_of(self, key: TitleKey) -> list[LibraryDisk]:
+        """The disks the title's folders are on, those that can be read."""
         try:
             title = self._engine.title_for(key.kind, tmdb_id=key.tmdb_id)
         except EngineError:
-            return None
-        disk = _by_path(title.folder, self._disks) if title and title.folder else None
-        return disk if disk is not None and disk.trusted else None
+            return []
+        found = [_by_path(folder, self._disks) for folder in title.folders] if title else []
+        return [disk for disk in found if disk is not None and disk.trusted]
 
     def waits(self, key: TitleKey, ref: str) -> bool:
         """Whether the download *ref*, held for want of room, waits for room that is on its way."""
@@ -309,4 +308,4 @@ class Space:
         if notice.reclaimable:
             there = format_bytes(notice.reclaimable).replace(".0 ", " ")
             return f"{needs} on {disk}; {there} there is reclaimable."
-        return f"{needs} on {disk}. Nothing there is reclaimable."
+        return f"{needs} on {disk}. {shut_words(notice.detail) or 'Nothing there is reclaimable.'}"

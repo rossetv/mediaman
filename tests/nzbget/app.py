@@ -68,6 +68,21 @@ def _hurry() -> None:
     scheduler._SYNC_AHEAD_EVERY = timedelta(seconds=4)
     swap._DOWNLOAD_EVERY_S = swap._PLEX_EVERY_S = 2.0
     runtime.show_what_was_asked_for = lambda *_: scheduler.bring_library_sync_forward()
+    if os.environ.get("MEDIAMAN_TEST_QUICK_DISKS"):
+        _look_after_disks_often()
+
+
+def _look_after_disks_often() -> None:
+    """Not for every test: it measures each disk, writing to it, once there are two or more."""
+    from mediaman.domain.library.scanner import scheduler
+
+    add = scheduler._add_disks_job
+
+    def often(jobs, disks_fn) -> None:
+        add(jobs, disks_fn)
+        jobs.reschedule_job("disks", trigger="interval", seconds=2)
+
+    scheduler._add_disks_job = often
 
 
 def _die_before_clearing(others: list[int]) -> None:

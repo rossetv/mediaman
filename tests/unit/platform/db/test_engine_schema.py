@@ -36,6 +36,9 @@ ENGINE_TABLES = {
     "engine_plex_credits",
     "engine_events",
     "engine_meta",
+    "engine_disks",
+    "engine_moves",
+    "engine_parted_files",
 }
 
 NOW = "2026-01-01T12:00:00+00:00"

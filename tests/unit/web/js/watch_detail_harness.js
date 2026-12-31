@@ -1673,7 +1673,21 @@ const scenarios = {
     shown.p.doc.dispatchEvent({ type: 'mm:title-changed', detail: { ref: film.ref, download_state: null, download_pct: null } });
     await settle();
     const now = shown.p.q('[data-ttl-act="play-on"]');
+    // Its disk away: as it is opened, and gone and back while it is open.
+    const plex = { note: 'n', badge: 'Can’t be played right now' };
+    const away = { ...film, now: { ...film.now, plex } };
+    const opened = await open(away, { playOn: true });
+    const open_ = await open(film, { playOn: true });
+    const page = open_.p.ctx.MM.title.page;
+    const has = () => Boolean(open_.p.q('[data-ttl-act="play-on"]'));
+    const stands = page.now().plex;
+    page.now().plex = plex;
+    page.changed();
+    const left = has();
+    page.now().plex = stands;
+    page.changed();
     return {
+      away: [opened.says || null, opened.wide, left, has(), open_.p.q('.ttl__actions').classList.contains('has-play-on')],
       shown: shown.says,
       redrawn: shown.p.doc.activeElement === now,
       wide: [shown.wide, shown.p.q('.ttl__actions').classList.contains('has-play-on'), (await open(film, {})).wide],

@@ -19,13 +19,14 @@ async function page(given) {
     scripts: ['panel/save.js', 'panel/controls.js', 'panel/disks.js'],
     routes: (method, url, body) => {
       if (url === '/api/dashboard/stats') return given.stats[Math.min(reads++, given.stats.length - 1)];
+      if (url === '/api/disks') return given.pool || null;
       if (url === '/api/dashboard/would-go') {
         const v = body.values.keep_free_gb;
         if (given.slow !== undefined && given.slow === v) return { hang: true, then: given.would[v] };
         return given.would[v] || given.would.any;
       }
       if (url.indexOf('/api/dashboard/reclaimable') === 0) return given.line;
-      if (url === '/api/setup/state') return { delete: given.permission || null };
+      if (url === '/api/setup/state') return { delete: given.permission || null, mode: given.downloads };
       return (given.routes || {})[method + ' ' + url] || null;
     },
   });
@@ -38,13 +39,15 @@ async function page(given) {
     say: (text, o) => { if (o && o.error) w.errors.push(text); else { w.said.push(text); w.undo = (o && o.undo) || null; } },
     note: (o) => {
       const node = w.build(['div', { class: 'st-note' }, o.title + ' ' + (o.text || '')]);
-      if (o.action) {
-        const press = w.build(['button', {}, o.action.label]);
-        press.addEventListener('click', () => o.action.onPress(press));
+      [].concat(o.action || []).forEach((action) => {
+        const press = w.build(['button', {}, action.label]);
+        press.addEventListener('click', () => action.onPress(press));
         node.appendChild(press);
-      }
+      });
       return node;
     },
+    // The question is kept, and answered by *w.confirms*.
+    sheet: (o, then) => { w.sheet = { ...o, yes: () => then() }; },
   });
   w.went = [];
   w.copied = [];
@@ -227,7 +230,7 @@ const scenarios = {
     await w.press(w.button('Show how'));
     const open = !how().hidden;
     if (given.copy) await w.press(w.button('Copy'));
-    return { folded, open, line: plain(how().querySelector('code')), copied: w.copied };
+    return { folded, open, line: plain(how().querySelector('code')), copied: w.copied, how: plain(how().querySelector('p')) };
   },
 
   async keep(given) {
@@ -242,6 +245,53 @@ const scenarios = {
     await w.advance();
     return { after: w.said, items: items.map((i) => [i.value, !!i.changes]), said, errors: w.errors,
       posts: w.requests.filter((r) => r[0] === 'POST').map((r) => [r[1], r[2]]) };
+  },
+
+  // What a page with several disks says, with the cards, the notes and the lines.
+  async pooled(given) {
+    const w = await page(given);
+    const cards = w.q('disks').children.map((c) => ({
+      href: c.getAttribute('href'), cls: c.getAttribute('class'),
+      name: plain(c.querySelector('b')), av: plain(c.querySelector('.dk-av')),
+      line: plain(c.querySelector('.dk-was')),
+      bar: c.querySelector('.dk-bar') && c.querySelector('.dk-bar').getAttribute('aria-label'),
+    }));
+    return {
+      cards, fig: plain(w.q('fig')), say: plain(w.q('say')), sub: plain(w.q('sub-evict')),
+      last: plain(w.q('last')), add: !w.q('add-disk').hidden, note: plain(w.q('note')),
+      buttons: w.q('note').querySelectorAll('button').map(plain), lines: plain(w.q('lines')),
+    };
+  },
+
+  // A finished page above Disk space is done with.
+  async done(given) {
+    const w = await page(given);
+    const went = [];
+    w.ctx.MM.you.go = (place, opts) => went.push([place, opts]);
+    w.ctx.MM.panel.diskActions.toSpace();
+    return went;
+  },
+
+  // A question answered by the keyboard goes: what has the focus then.
+  async comingBack({ then, ...given }) {
+    const w = await page(given);
+    const press = w.button('Coming back');
+    press.focus();
+    given.pool = then;
+    await w.press(press);
+    await w.advance(1000);
+    const at = w.doc.activeElement;
+    return at !== w.doc.body && w.doc.body.contains(at) ? plain(at) : 'body';
+  },
+
+  // A press on the question or the note, and what the server was sent.
+  async answer({ press, yes, ...given }) {
+    const w = await page(given);
+    await w.press(w.button(press));
+    const sheet = !w.sheet ? null : { title: w.sheet.title, text: w.sheet.text.replace(/\u00a0/g, ' '), ok: w.sheet.ok, danger: !!w.sheet.danger };
+    if (yes) await w.sheet.yes();
+    await w.advance();
+    return { sheet, errors: w.errors, posts: w.requests.filter((r) => r[0] === 'POST').map((r) => r.slice(1)) };
   },
 
   async changes(given) {

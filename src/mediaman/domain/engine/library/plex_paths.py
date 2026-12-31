@@ -1,7 +1,7 @@
 """Where what Plex lists is for mediaman: Plex may see a library folder at a path of its own.
 
-Plex's folders of a library, as it last listed them, are mapped onto the root folder chosen for
-it, as a scan found its files (``plex_folders``), and what a scan stores is mapped already. A
+Plex's folders of a library, as it last listed them, are mapped onto the root folders mediaman
+has it in, as a scan found its files (``plex_folders``), and what a scan stores is mapped already. A
 title's path that no such folder and no folder of mediaman's holds cannot be placed: it may be in
 the folder of its own library, and a disk is protected as if it were.
 """
@@ -12,10 +12,11 @@ import os
 import posixpath
 import sqlite3
 from collections.abc import Callable
+from functools import cache
 
 from mediaman.domain.engine import config_store
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.library import on_disk, plex_folders
+from mediaman.domain.engine.library import on_disk, places, plex_folders
 from mediaman.domain.engine.library.plex_folders import Decisions, Library, posix
 from mediaman.domain.engine.library.plex_folders import under as _under
 from mediaman.shared.evicted import NOT_EVICTED, has_titles
@@ -49,17 +50,34 @@ def libraries(conn: sqlite3.Connection) -> dict[str, Library]:
     the root. A Windows folder is not mapped, so its files are skipped with the reason.
     """
     listed = locations(conn)
-    paths = dict(conn.execute("SELECT id, path FROM engine_root_folders"))
+    rows = conn.execute("SELECT id, path, plex_path FROM engine_root_folders").fetchall()
+    paths = {row["id"]: row["path"] for row in rows}
     roots = {
         lib["plex_library_id"]: os.path.normpath(root)
         for lib in config_store.list_library_settings(conn)
         if (root := paths.get(lib["root_folder_id"])) is not None
     }
     typed = _typed_folders(conn)
-    return {
-        lib: Library(tuple(posix(listed.get(lib, []))), roots.get(lib), typed.get(lib))
-        for lib in sorted({*listed, *roots})
+    folders = places.folders(conn)
+    told = {
+        os.path.normpath(row["path"]): theirs[0]
+        for row in rows
+        if (theirs := posix([row["plex_path"] or ""]))
     }
+    made = {os.path.normpath(path) for path in paths.values()}
+    found = {}
+    for lib in sorted({*listed, *roots}):
+        root = roots.get(lib)
+        more = tuple(f for f in folders.get(lib, []) if f in made and f != root)
+        mine = (*((root,) if root else ()), *more)
+        found[lib] = Library(
+            tuple(posix(listed.get(lib, []))),
+            root,
+            typed.get(lib),
+            more,
+            tuple((told[m], m) for m in mine if m in told and told[m] != m),
+        )
+    return found
 
 
 def decided(conn: sqlite3.Connection) -> Decisions:
@@ -152,8 +170,10 @@ def placed(mapper: PathMapper, path: str) -> str:
 def stored_mapper(conn: sqlite3.Connection) -> Callable[[str, str], str]:
     """Maps a path stored of a library, the first, to where mediaman looks for the file; one
     mapped already is left."""
-    before, now = decided(conn), _as_they_read(conn)
+    return _mapped(decided(conn), _as_they_read(conn))
 
+
+def _mapped(before: Decisions, now: Decisions) -> Callable[[str, str], str]:
     def mapped(library: str, path: str) -> str:
         mine = [folder for _, folder in before[library].rules] if library in before else []
         if _under(os.path.normpath(path), mine):
@@ -186,16 +206,8 @@ def as_mediaman_sees(mapper: PathMapper, path: str) -> str:
 
 
 def library_folders(conn: sqlite3.Connection) -> dict[str, set[str]]:
-    """The folders mediaman has each library in: its root folder, and the one set for its disk."""
-    found: dict[str, set[str]] = {}
-    for row in conn.execute(
-        "SELECT l.plex_library_id, r.path FROM engine_library_settings l"
-        " JOIN engine_root_folders r ON r.id = l.root_folder_id"
-    ):
-        found.setdefault(str(row[0]), set()).add(os.path.normpath(row[1]))
-    for lib, path in _typed_folders(conn).items():
-        found.setdefault(lib, set()).add(path)
-    return found
+    """The folders mediaman has each library in: ``places.folders``, as sets."""
+    return {lib: set(folders) for lib, folders in places.folders(conn).items()}
 
 
 def _typed_folders(conn: sqlite3.Connection) -> dict[str, str]:
@@ -214,18 +226,37 @@ def recorded(conn: sqlite3.Connection, *folders: str) -> tuple[int, int]:
     besides may be in them: of a library in one of them, at a path that cannot be placed. A
     folder no library is in may hold those of a library that has none."""
     asked = {os.path.normpath(f) for f in folders}
-    mapped = stored_mapper(conn)
+    before, now = decided(conn), _as_they_read(conn)
+    mapped = _mapped(before, now)
     libraries = library_folders(conn)
     known = {row[0] for row in conn.execute("SELECT path FROM engine_root_folders")}
     known = {os.path.normpath(f) for f in known.union(*libraries.values())}
     ours = {lib for lib, own in libraries.items() if own & asked}
     here: set[str] = set()
     maybe: set[str] = set()
-    for row in conn.execute(
+
+    @cache
+    def others(listed_in: object) -> tuple[str, ...]:
+        """Where the library's titles are surely not in those asked about: what each other known
+        folder starts with, but for one that a path in it may be mapped out of."""
+        library = str(listed_in)
+        mine = [folder for _, folder in before[library].rules] if library in before else []
+        moved = [t for t, m in now[library].rules if t != m] if library in now else []
+        return tuple(
+            os.path.join(f, "")
+            for f in known
+            if not any(plex_folders.overlap(f, a) for a in asked)
+            and (_under(f, mine) or not any(plex_folders.overlap(f, t) for t in moved))
+        )
+
+    for name, listed_in, named in conn.execute(
         "SELECT COALESCE(show_rating_key, show_title, id), plex_library_id, file_path"
         f" FROM media_items WHERE file_path != '' AND {NOT_EVICTED}"
     ):
-        title, library, path = str(row[0]), str(row[1]), os.path.normpath(row[2])
+        path = os.path.normpath(named)
+        if path.startswith(others(listed_in)):
+            continue
+        title, library = str(name), str(listed_in)
         there = os.path.normpath(mapped(library, path))
         if _under(path, asked) or _under(there, asked):
             here.add(title)

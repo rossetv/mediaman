@@ -59,7 +59,7 @@ from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from typing import NamedTuple
 
-from mediaman.domain.engine import failures, state
+from mediaman.domain.engine import failures, placing, state
 from mediaman.domain.engine.api import (
     HOME_RULES,
     NOTHING_NEW,
@@ -1041,7 +1041,10 @@ class SearchRunner:
                     continue
                 grabbed += 1
                 covered.update(slots)
-                if free is not None:
+                if placing.shared_roots(self._connect(), ctx.unit) is not None:
+                    # The next may go to another disk: its grab is counted where it went.
+                    free = free_bytes_for(self._connect(), ctx.unit)
+                elif free is not None:
                     free -= pick.size_bytes
         unsent = bool(owed) and owed.isdisjoint(covered)
         if grabbed:

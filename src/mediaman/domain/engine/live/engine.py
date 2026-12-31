@@ -70,6 +70,7 @@ from mediaman.shared.time import now_utc, parse_iso_utc
 if TYPE_CHECKING:
     from mediaman.domain.engine.clients.base import DownloadClient
     from mediaman.domain.engine.live.runtime import RuntimeParts
+    from mediaman.domain.eviction.across import Lines
 
 logger = logging.getLogger(__name__)
 
@@ -351,8 +352,15 @@ class LiveEngine:
         )
 
     def way_in(self, root: str, kind: str) -> tuple[api.Way, ...] | None:
-        category = self._parts.categories[config_store.download_kind(self._conn(), kind)]
-        return unwritten.way_in(self._conn(), self._folders(), self._parts.mapper, root, category)
+        conn = self._conn()
+        # A folder on a disk of several has a category of its own, which downloads there get.
+        own = conn.execute(
+            "SELECT category FROM engine_root_folders WHERE path = ?", (root,)
+        ).fetchone()
+        category = (own and own[0]) or self._parts.categories[
+            config_store.download_kind(conn, kind)
+        ]
+        return unwritten.way_in(conn, self._folders(), self._parts.mapper, root, category)
 
     def temp_room(self) -> int | None:
         return unwritten.temp_room(self._folders(), self._jobs())
@@ -377,10 +385,12 @@ class LiveEngine:
             and self._folders() is not None
         )
 
-    def wishes(self) -> tuple[tuple[api.Landing, tuple[api.DiskUse, ...]], ...]:
+    def wishes(
+        self, lines: Lines | None = None
+    ) -> tuple[tuple[api.Landing, tuple[api.DiskUse, ...]], ...]:
         grabber = self._parts.grabber
         may_fetch = None if grabber is None else grabber.may_fetch
-        return wishes.claims(self._conn(), self._clock(), may_fetch)
+        return wishes.claims(self._conn(), self._clock(), may_fetch, lines)
 
     def health(self) -> api.Health:
         from mediaman.domain.engine import health_check

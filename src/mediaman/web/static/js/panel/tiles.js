@@ -46,7 +46,7 @@
     at.setAttribute('data-says', words);
     at.hidden = !words;
     at.textContent = '';
-    if (words) at.append(MM.dom.icon('i-triangle-exclamation'), words);
+    if (words) at.append(MM.dom.icon('i-triangle-exclamation'), el('span', null, words));
   }
 
   function first(title, words) {
@@ -98,13 +98,17 @@
     }
     var lost = (s.disks || []).filter(function (d) { return d.readable === false; });
     var on = [];
-    if (lost.length) {
+    if (lost.length && !disks.many()) {
       KINDS.forEach(function (k) {
         var there = s.disks.some(function (d) { return d.readable !== false && disks.kinds(d).indexOf(k[0]) !== -1; });
         if (there) on.push(k[1]);
       });
     }
-    figure(disks.size(s.available_bytes), 'available of ' + disks.size(s.total_bytes) + (on.length ? ' on ' + on.join(' & ') : ''));
+    var left = disks.without();
+    // Named disks make the line too long for one on a phone.
+    disk.fig.classList.toggle('is-long', !!(left.length || on.length));
+    figure(disks.size(s.available_bytes), 'available of ' + disks.size(s.total_bytes) +
+      (left.length ? ', without ' + disks.joined(left) : on.length ? ' on ' + on.join(' & ') : ''));
 
     var said = [];
     var shown = [];
@@ -127,8 +131,28 @@
       disk.segs[k].classList.toggle('space-seg--last', disk.segs[k] === shown[shown.length - 1]);
     });
     disk.bar.setAttribute('aria-label', said.join(', '));
-    var trouble = disks.troubles().filter(function (t) { return t.case === 'unread'; })[0];
-    mark('disk', trouble ? trouble.title : '');
+    mark('disk', diskSays(s));
+  }
+
+  /* The weightiest: a question, then errors, then a disk that can be unplugged, its errors or not. */
+  function diskSays(s) {
+    var disks = MM.panel.disks;
+    var pool = disks.pool();
+    var of = function (test) { return ((pool && pool.disks) || []).filter(test)[0]; };
+    var asked = of(disks.asked);
+    if (asked) return 'Is ' + asked.name + ' coming back?';
+    var bad = of(function (d) { return d.errors && !disks.unpluggable(d); });
+    if (bad) return bad.name + ' is giving errors';
+    var empty = of(disks.unpluggable);
+    if (empty) return 'You can unplug ' + empty.name;
+    var trouble = disks.troubles().filter(function (t) {
+      if (t.case !== 'unread') return false;
+      // Where there are several, one that is away is a question, or nothing yet.
+      var read = s.disks.filter(function (d) { return d.key === t.disk; })[0];
+      var here = disks.many() && read && disks.listed(read.id);
+      return !(here && (here.state === 'away' || here.state === 'gone'));
+    })[0];
+    return trouble ? trouble.title : '';
   }
 
   /* ── The downloads ── */
@@ -328,6 +352,7 @@
     check();
   });
   D.addEventListener('mm:disks-read', function (e) { drawDisks(e.detail.data); });
+  D.addEventListener('mm:pool-read', function () { if (MM.panel.disks.data()) drawDisks(MM.panel.disks.data()); });
   MM.reach.watch(function () { connections(MM.downloading.last()); });
 
   keepParts(board);

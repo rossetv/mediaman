@@ -67,7 +67,8 @@ function page(opts) {
   load('core/dom.js');
   world.posted = [];
   MM.api = {
-    get: (url) => Promise.resolve(url === '/api/panel/tiles/due' ? { due: opts.due || [] } : world.stats),
+    get: (url) => Promise.resolve(url === '/api/panel/tiles/due' ? { due: opts.due || [] }
+      : url === '/api/disks' ? opts.pool : world.stats),
     post: (url) => { world.posted.push(url); return Promise.resolve({ ok: true }); },
     poll: (fn) => fn,
   };
@@ -200,6 +201,39 @@ async function disks() {
   };
 }
 
+// What several disks have the tile say, one state after another.
+async function pooled() {
+  const TB = 1024 ** 4;
+  const listed = (id, name, state, extra) => Object.assign({ id, name, state, away: null, emptying: null }, extra);
+  const away = (more) => listed(2, 'Passport', 'away', { away: Object.assign({ asked: true, answer: null, restart: false }, more) });
+  const stats = {
+    mode: 'on',
+    notices: [],
+    storage: {
+      readable: true, configured: true, would_be: false, total_bytes: 16 * TB, free_bytes: 4 * TB, available_bytes: 12 * TB,
+      kinds: {}, disks: [{ key: '/a', id: 1, path: 'Media', readable: true, folders: [], total_bytes: 16 * TB, free_bytes: 4 * TB }],
+    },
+  };
+  const states = {
+    asked: [away(), listed(3, 'Archive', 'ok', { errors: true })],
+    errors: [listed(3, 'Archive', 'ok', { errors: true }), listed(2, 'Passport', 'empty')],
+    failing_empty: [listed(2, 'Passport', 'empty', { errors: true })],
+    failing_moved: [listed(2, 'Passport', 'emptying', { errors: true, emptying: { rest_moved: true } })],
+    failing_moving: [listed(2, 'Passport', 'emptying', { errors: true, emptying: { rest_moved: false } })],
+    empty: [listed(2, 'Passport', 'empty')],
+    quiet: [away({ answer: 'coming' })],
+    moved: [listed(2, 'Passport', 'emptying', { emptying: { rest_moved: true } })],
+  };
+  const out = {};
+  for (const [name, more] of Object.entries(states)) {
+    const p = page({ stats, pool: { shared: true, disks: [listed(1, 'Media', 'ok'), ...more] } });
+    p.shown();
+    await settle();
+    out[name] = { mark: p.mark('disk'), figure: p.tile('disk').querySelector('[data-v="disk-fig"]').textContent };
+  }
+  return out;
+}
+
 // The disk tile where there are no figures: none read, no disk set up, none that can be read.
 async function noDisks() {
   const none = { configured: false, readable: false, disks: [], kinds: {} };
@@ -216,6 +250,7 @@ async function noDisks() {
 (async () => {
   const out = {
     noDisks: await noDisks(),
+    pooled: await pooled(),
     downloads: await downloads(),
     setup: await setupLine(),
     reread: await reread(),

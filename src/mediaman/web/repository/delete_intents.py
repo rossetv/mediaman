@@ -39,7 +39,7 @@ from mediaman.platform.storage import (
 )
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_utc
-from mediaman.web.repository.library_api import _parse_tracked_files
+from mediaman.web.repository.library_api import MediaDeleteSnapshot, _parse_tracked_files
 
 logger = logging.getLogger(__name__)
 
@@ -324,7 +324,8 @@ def _reconcile_one_intent(
     last_error = intent["last_error"]
     item = conn.execute(
         "SELECT title, media_type, tmdb_id, tvdb_id, season_number, file_size_bytes, "
-        "file_path, tracked_files, show_rating_key FROM media_items WHERE id = ?",
+        "file_path, tracked_files, plex_rating_key, show_rating_key "
+        "FROM media_items WHERE id = ?",
         (media_item_id,),
     ).fetchone()
     if item is None:
@@ -366,6 +367,11 @@ def _reconcile_one_intent(
             conn, media_item_id, delete_roots or [], intent_files(intent) or ()
         )
         if gone and not on_disk:
+            from mediaman.domain.media_actions.deletion import drop_parted_copies
+
+            # Before the booking, which nothing comes back to; and before the engine may
+            # forget the title with its files.
+            drop_parted_copies(conn, media_item_id, MediaDeleteSnapshot(**item), delete_roots or [])
             _engine_forgets(conn, item, media_item_id, intent_files(intent))
         if on_disk and not confirmed:
             _fail_delete_intent(

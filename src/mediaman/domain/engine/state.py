@@ -21,6 +21,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, S
 from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 
+from mediaman.domain.disks import claims
 from mediaman.domain.eviction.removed import await_stopped
 from mediaman.platform.db import write_transaction
 from mediaman.shared.time import parse_iso_utc
@@ -108,12 +109,17 @@ _GRAB_COLUMNS = frozenset(
         "guid", "indexer_id", "client_id", "client_job_id", "size_bytes", "quality_source",
         "quality_resolution", "quality_modifier", "quality_name", "revision_version",
         "revision_real", "priority", "requested_by", "asked", "picked", "unsure",
+        "root_folder_id",
     }
 )  # fmt: skip
 
 
 class GrabRefused(Exception):
     """An episode or movie of the grab already has an active grab."""
+
+
+class Held(GrabRefused):
+    """The title is being moved or deleted."""
 
 
 class OpenTransactionError(RuntimeError):
@@ -233,8 +239,10 @@ def begin_grab(
 ) -> int:
     """Write a grab in state ``sending`` with its active items, before it is sent.
 
-    Raises GrabRefused when any episode or the movie already has an active grab;
-    nothing is written then, nor when *first*, called under the same write lock, raises.
+    Raises GrabRefused when any episode or the movie already has an active grab, and Held
+    while the title is being moved or deleted; nothing is written then, nor when *first*,
+    called under the same write lock, raises. A title with no file and no download takes the
+    ``root_folder_id`` given as its home.
     """
     _check(kind, _KINDS, "kind")
     _check(origin, GRAB_ORIGINS, "grab origin")
@@ -254,6 +262,11 @@ def begin_grab(
         with own_transaction(conn):
             if first is not None:
                 first()
+            for season in _seasons_of(conn, kind, episodes):
+                if why := claims.held(conn, kind, title_id, season, grabbing=True):
+                    raise Held(f"it is {why}")
+            if columns.get("root_folder_id") is not None:
+                _give_home(conn, kind, title_id, columns["root_folder_id"])
             grab_id = int(
                 conn.execute(
                     f"INSERT INTO engine_grabs ({', '.join(names)}) VALUES ({marks})", values
@@ -274,6 +287,50 @@ def begin_grab(
             raise GrabRefused("an item of this grab already has an active grab") from exc
         raise
     return grab_id
+
+
+def _seasons_of(conn: sqlite3.Connection, kind: str, episodes: list[int]) -> list[int | None]:
+    if kind == "movie":
+        return [None]
+    marks = ", ".join("?" * len(episodes))
+    rows = conn.execute(
+        f"SELECT DISTINCT season_number FROM engine_episodes WHERE id IN ({marks})",  # nosec B608
+        episodes,
+    )
+    return [row[0] for row in rows]
+
+
+def _give_home(conn: sqlite3.Connection, kind: str, title_id: int, root_folder_id: int) -> None:
+    """Make the folder the home of a title that has no file and no download anywhere else."""
+    # Imported here: both import this module.
+    from mediaman.domain.engine.importing import naming
+    from mediaman.domain.engine.library import store
+
+    table, has_file = (
+        ("engine_movies", "t.file_id IS NOT NULL")
+        if kind == "movie"
+        else (
+            "engine_series",
+            "EXISTS (SELECT 1 FROM engine_episodes e WHERE e.series_id = t.id"
+            " AND e.file_id IS NOT NULL)",
+        )
+    )
+    row = conn.execute(
+        f"SELECT t.root_folder_id, t.path, t.title, t.year, t.tmdb_id, {has_file} AS has_file"  # nosec B608
+        f" FROM {table} t WHERE t.id = ?",
+        (title_id,),
+    ).fetchone()
+    if row is None or row["has_file"] or row["root_folder_id"] == root_folder_id:
+        return
+    if conn.execute(
+        "SELECT 1 FROM engine_grab_items i JOIN engine_grabs g ON g.id = i.grab_id"
+        " WHERE i.active = 1 AND g.kind = ? AND g.title_id = ?",
+        (kind, title_id),
+    ).fetchone():
+        return
+    path = row["path"] or naming.title_folder(row["title"], row["year"], row["tmdb_id"])
+    owner = "movie" if kind == "movie" else "series"
+    store.set_title_path(conn, owner, title_id, root_folder_id, path)
 
 
 def get_grab(conn: sqlite3.Connection, grab_id: int) -> sqlite3.Row | None:
@@ -797,6 +854,8 @@ def grab_units(conn: sqlite3.Connection, grab_id: int) -> list[tuple[str, int, i
 # === Imports ===
 
 
+#: Whether a row of ``engine_grabs`` named g is not over.
+UNFINISHED_SQL = "g.state NOT IN ('imported', 'failed', 'cancelled')"
 #: Whether the import of a row of ``engine_grabs`` named g only waits, with a file still to go
 #: in and none put in place: until then it can be stopped.
 IMPORT_WAITS_SQL = (
@@ -820,20 +879,47 @@ def cancel_waiting_import(conn: sqlite3.Connection, grab_id: int, now: str, *, e
     with own_transaction(conn):
         if not import_waits(conn, grab_id):
             return False
-        conn.execute(
-            "UPDATE engine_import_steps SET step = ?, error = ?, updated_at = ?"
-            " WHERE grab_id = ? AND step = 'planned'",
-            (IMPORT_FAILED, error, now, grab_id),
-        )
-        conn.execute(
-            "UPDATE engine_grabs SET state = 'cancelled', state_since = ?, updated_at = ?,"
-            " last_error = ? WHERE id = ?",
-            (now, now, error, grab_id),
-        )
-        conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
-        _grab_event(conn, "cancelled", grab_id, now)
-        _await_its_files(conn, grab_id)
+        _cancel_and_stop_import(conn, grab_id, now, error)
     return True
+
+
+#: Why ``cancel_for_missing_disk`` let a download go: a person had it got again elsewhere, or
+#: its disk counts as gone.
+ELSEWHERE = "Its disk isn’t connected, so it is downloaded to another one."
+DISK_GONE = "its disk is gone"
+
+
+def cancel_for_missing_disk(
+    conn: sqlite3.Connection, grab_id: int, now: str, *, error: str
+) -> bool:
+    """Cancel a grab in any state, as cancel_grab does: only for one whose disk is seen to be
+    away or counts as gone, which would else wait for it. A file part way in goes on by itself,
+    and is recorded or taken back. False, with nothing written, once the grab is over."""
+    _measure_its_files(conn, grab_id)
+    with own_transaction(conn):
+        if not _one(
+            conn, f"SELECT 1 FROM engine_grabs g WHERE id = ? AND {UNFINISHED_SQL}", grab_id
+        ):
+            return False
+        _cancel_and_stop_import(conn, grab_id, now, error)
+    return True
+
+
+def _cancel_and_stop_import(conn: sqlite3.Connection, grab_id: int, now: str, error: str) -> None:
+    """Fail the steps not begun and cancel the grab, inside the caller's transaction."""
+    conn.execute(
+        "UPDATE engine_import_steps SET step = ?, error = ?, updated_at = ?"
+        " WHERE grab_id = ? AND step = 'planned'",
+        (IMPORT_FAILED, error, now, grab_id),
+    )
+    conn.execute(
+        "UPDATE engine_grabs SET state = 'cancelled', state_since = ?, updated_at = ?,"
+        " last_error = ? WHERE id = ?",
+        (now, now, error, grab_id),
+    )
+    conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
+    _grab_event(conn, "cancelled", grab_id, now)
+    _await_its_files(conn, grab_id)
 
 
 def doubted_since(conn: sqlite3.Connection, grab_id: int) -> str | None:

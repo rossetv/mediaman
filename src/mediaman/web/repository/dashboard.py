@@ -16,7 +16,7 @@ from datetime import timedelta
 from typing import NamedTuple
 
 from mediaman.domain.eviction.line import ARRIVED_TODAY_FOR
-from mediaman.shared.evicted import not_evicted
+from mediaman.shared.evicted import GONE_DETAIL, not_evicted
 from mediaman.shared.time import now_utc, parse_iso_utc
 from mediaman.web.repository.kept import KeepRow, fetch_keep, fetch_show_kept_status
 from mediaman.web.repository.watch_progress import set_aside_film_watches
@@ -109,10 +109,13 @@ def fetch_redownload_audit_rows(conn: sqlite3.Connection) -> list[RedownloadAudi
     ]
 
 
-def fetch_evicted(conn: sqlite3.Connection, since: str, *, limit: int = -1) -> list[EvictedRow]:
+def fetch_evicted(
+    conn: sqlite3.Connection, since: str, *, limit: int = -1, leave_out: str = ""
+) -> list[EvictedRow]:
     """Return the titles evicted since *since* (an ISO timestamp), newest first, up to *limit*.
 
-    A title an admin deleted is a ``deleted`` row and is not among them.
+    A title an admin deleted is a ``deleted`` row and is not among them, nor is a row whose
+    detail is *leave_out*.
     """
     rows = conn.execute(
         """
@@ -120,11 +123,11 @@ def fetch_evicted(conn: sqlite3.Connection, since: str, *, limit: int = -1) -> l
                dm.title, dm.media_type, dm.tmdb_id, dm.tvdb_id, dm.season_number
         FROM audit_log al
         JOIN deleted_media dm ON dm.audit_id = al.id
-        WHERE al.action = 'evicted' AND al.created_at >= ?
+        WHERE al.action = 'evicted' AND al.created_at >= ? AND al.detail IS NOT ?
         ORDER BY al.created_at DESC, al.id DESC
         LIMIT ?
         """,
-        (since, limit),
+        (since, leave_out, limit),
     ).fetchall()
     return [
         EvictedRow(
@@ -145,7 +148,7 @@ def fetch_evicted(conn: sqlite3.Connection, since: str, *, limit: int = -1) -> l
 
 def fetch_last_evicted(conn: sqlite3.Connection) -> EvictedRow | None:
     """Return the latest eviction, or None when there has been none."""
-    found = fetch_evicted(conn, "", limit=1)
+    found = fetch_evicted(conn, "", limit=1, leave_out=GONE_DETAIL)
     return found[0] if found else None
 
 

@@ -930,6 +930,31 @@ def test_a_folder_that_takes_no_writing_is_told_with_its_librarys_page(api, work
     )
 
 
+def test_nothing_is_said_of_an_away_disk_whose_library_has_another(
+    api, working, conn, folders, monkeypatch
+):
+    films, more = folders / "films", folders / "garage"
+    second = store.add_root_folder(conn, "movie", str(more), NOW)
+    first, library = conn.execute(
+        "SELECT r.id, s.plex_library_id FROM engine_root_folders r JOIN engine_library_settings s"
+        " ON s.root_folder_id = r.id WHERE r.path = ?",
+        (str(films),),
+    ).fetchone()
+    with conn:
+        for name, root, shared in (("media", first, 0), ("garage", second, 1)):
+            disk = conn.execute(
+                "INSERT INTO engine_disks (name, path, shared, added_at) VALUES (?, ?, ?, ?)",
+                (name, f"/disks/{name}", shared, NOW),
+            ).lastrowid
+            conn.execute(
+                "UPDATE engine_root_folders SET disk_id = ?, plex_library_id = ? WHERE id = ?",
+                (disk, library, root),
+            )
+    monkeypatch.setattr(presence, "SILENT_S", 0)
+
+    assert not [p for p in _read(api)["problems"] if p.get("path") == str(more)]
+
+
 # --- saved only once it works ---
 
 

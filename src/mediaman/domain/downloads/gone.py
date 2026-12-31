@@ -143,15 +143,15 @@ def let_go_lost(conn: sqlite3.Connection) -> None:
 
 
 def _folder_there(engine: Engine, key: TitleKey) -> bool:
-    """Whether the title's own folder is there; False too while its disk does not say."""
+    """Whether any folder of the title is there; False too while no disk says so."""
     # Imported here, so that a start with downloads off loads no engine.
     from mediaman.domain.engine.library import on_disk
 
     title = engine.title_for(key.kind, tmdb_id=key.tmdb_id)
-    if title is None or not title.folder:
+    if title is None or not title.folders:
         return False
-    answer = on_disk.look_at_all([title.folder], os.path.isdir, _FOLDER_WAIT_S)
-    return bool(answer.get(title.folder))
+    answer = on_disk.look_at_all(list(title.folders), os.path.isdir, _FOLDER_WAIT_S)
+    return any(answer.values())
 
 
 def _look(

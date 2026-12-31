@@ -724,3 +724,22 @@ def test_an_nzbget_restarting_for_it_is_not_told_as_gone(conn, nzbget, monkeypat
     assert nzbget_right.told([down], "on") == [down]
     [[told]] = seen
     assert (told.code, told.level, told.what) == ("category_missing", "wait", "setting")
+
+
+def test_a_category_of_a_folder_on_another_disk_is_given_back(conn, nzbget, tmp_path):
+    (tmp_path / "garage").mkdir()
+    root = store.add_root_folder(conn, "tv", str(tmp_path / "garage"), now=NOW)
+    disk = conn.execute(
+        "INSERT INTO engine_disks (name, path, shared, added_at) VALUES ('garage', ?, 1, ?)",
+        (str(tmp_path / "garage"), NOW),
+    ).lastrowid
+    conn.execute(
+        "UPDATE engine_root_folders SET disk_id = ?, category = 'mm-tv-garage' WHERE id = ?",
+        (disk, root),
+    )
+    conn.commit()
+
+    _look()
+
+    assert b"=mm-tv-garage\n" in nzbget.file
+    assert f"={tmp_path}/garage/.mediaman-incoming/mm-tv-garage\n".encode() in nzbget.file

@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 from tests.e2e.watch import library as lib
 from tests.e2e.watch import (
     states_admin,
+    states_disks,
     states_household,
     states_setup,
     states_sign_in,
@@ -77,6 +78,7 @@ STATES = (
     *states_sign_in.STATES,
     *states_admin.STATES,
     *states_household.STATES,
+    *states_disks.STATES,
 )
 #: The states with amy's taste portrait.
 TASTE = ("taste", "taste_updating", "taste_held", "taste_moved", "taste_old")
@@ -142,7 +144,10 @@ _TABLES = (
     "engine_movie_files",
     "engine_movies",
     "engine_library_settings",
+    "engine_parted_files",
+    "engine_moves",
     "engine_root_folders",
+    "engine_disks",
     "engine_remote_path_mappings",
     # What signing in and connecting a Claude leave behind.
     "mcp_confirmations",
@@ -202,6 +207,22 @@ class World:
     tvs_on: set[str] = field(default_factory=set)
     #: the rows of somebody a state took out, by table, for the next one to put back
     removed: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+    #: where the server keeps the folders that stand for disks, in the states with several
+    disk_base: str | None = None
+    #: MEDIAMAN_DELETE_ROOTS as the server started with it
+    delete_roots: str = ""
+    #: the mount table the app reads in every other state
+    mountinfo: str = ""
+    #: folder -> the disk it is on, where two folders are one disk
+    devices: dict[str, str] = field(default_factory=dict)
+    #: the ``(total, free)`` bytes of each disk's folder, and of all that is in it
+    disk_sizes: dict[str, tuple[int, int]] = field(default_factory=dict)
+    #: the Plex that has its libraries in those folders, and the NZBGet beside it
+    plex_disks: Any = None
+    nzbget_disks: Any = None
+    #: whether the disks' setup is run, as the app's own tick would; and what Plex waits on
+    ticking: bool = False
+    release: threading.Event = field(default_factory=threading.Event)
     _base: datetime = field(default_factory=lambda: _at(lib.NOW))
     _started: datetime = field(default_factory=lambda: datetime.now(UTC))
     _pinned: threading.local = field(default_factory=threading.local)
@@ -2095,6 +2116,7 @@ _ADDS.update(
             *states_sign_in.STATES,
             *states_admin.STATES,
             *states_household.STATES,
+            *states_disks.STATES,
         )
     }
 )
@@ -2117,6 +2139,9 @@ def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) ->
     _stand_in_folders(world)
     states_viewer_screens.prepare(world, name)
     os.environ["MEDIAMAN_ENGINE"] = "on"
+    # What a state with several disks allowed is not the next one's.
+    if world.disk_base is not None:
+        os.environ["MEDIAMAN_DELETE_ROOTS"] = world.delete_roots
     # An install with no account has no library yet.
     world.engine = FakeEngine(now=world.now()) if name in FRESH else _library_engine(world)
     current.publish(world.engine)
@@ -2147,6 +2172,7 @@ def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) ->
         conn.commit()
         return
     states_admin.restore(conn)
+    states_disks.restore(conn, world)
     # Before the sign-in states', which would make bob anew with another id.
     states_household.restore(conn, world)
     states_sign_in.restore(conn)
@@ -2163,6 +2189,8 @@ def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) ->
         states_admin.STATES[name](conn, world, secret_key)
     if name in states_household.STATES:
         states_household.STATES[name](conn, world, secret_key)
+    if name in states_disks.STATES:
+        states_disks.STATES[name](conn, world)
     if name in ("ai_anthropic", "search_many", *TASTE):
         _ai_anthropic(conn, secret_key)
     if name == "ai_budget_near":

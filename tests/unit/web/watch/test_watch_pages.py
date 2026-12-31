@@ -23,6 +23,7 @@ from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.downloads import requested, strip
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
+from mediaman.domain.engine.live import lost as engine_lost
 from mediaman.domain.library import catalog as catalog
 from mediaman.domain.library.metadata.plex_watch import (
     PlexEpisode,
@@ -1990,6 +1991,18 @@ def test_no_place_is_held_for_what_stands_in_continue_watching(
     assert "asked-skel" not in html
 
 
+def test_no_place_is_held_for_a_film_asked_for_that_stands_in_up_next_as_just_arrived(
+    app_factory, conn, library, plex, monkeypatch
+):
+    _asked(conn, "aoife")
+    html = _page(app_factory, conn, monkeypatch, "/", "aoife").text
+
+    page_data = json.loads(re.search(r'id="watch-page-data">(.*?)</script>', html, re.S)[1])
+    assert "movie-101" in page_data["up_next"]
+    assert 'id="watch-asked"' in html
+    assert "asked-skel" not in html
+
+
 def test_the_row_of_what_was_asked_for_opens_as_a_grid(get):
     ctx = get("/?all=asked").json()
 
@@ -2328,3 +2341,100 @@ def test_the_asked_row_s_place_is_as_tall_as_its_cards_with_or_without_scores(
 
     assert ('class="asked-skel is-scored"' in html) is marked
     assert 'class="asked-skel' in html
+
+
+class TestDiskAddresses:
+    @pytest.fixture
+    def disk_id(self, conn):
+        with conn:
+            made = conn.execute(
+                "INSERT INTO engine_disks (name, path, state, added_at)"
+                " VALUES ('Garage', '/disks/garage', 'in_use', '2026-12-01T00:00:00+00:00')"
+            )
+        return made.lastrowid
+
+    def test_each_opens_its_page_when_loaded_anew(self, get, disk_id):
+        paths = ["/storage/add", "/storage/add/what", "/storage/add/ready"]
+        for path in [*paths, f"/storage/disk/{disk_id}"]:
+            assert get(path).status_code == 200, path
+
+    @pytest.mark.parametrize(
+        "path", ["/storage/add/other", "/storage/disk/999", "/storage/disk/abc"]
+    )
+    def test_a_disk_or_a_step_that_does_not_exist_is_not_found(self, get, path):
+        assert get(path).status_code == 404
+
+
+class TestHomeWhileADiskIsAway:
+    """What can't be read now leads to its title's page, which says so, and never to the player."""
+
+    SAID = "This can’t be played right now."
+
+    @pytest.fixture
+    def unplugged(self, conn, library, monkeypatch):
+        """Call with the films and the episodes, as (season, number), that are away."""
+        conn.execute("UPDATE media_items SET tmdb_id = 11 WHERE id IN ('100', '101')")
+        conn.execute("UPDATE media_items SET tmdb_id = 22 WHERE show_rating_key = '500'")
+        conn.commit()
+
+        def _unplug(films=(), episodes=()):
+            def away(_conn, key):
+                if key.kind == "movie":
+                    return frozenset({None} if key.tmdb_id in films else ())
+                gone = episodes if key.tmdb_id == 22 else ()
+                return frozenset(EpisodeRef(*e) for e in gone)
+
+            monkeypatch.setattr(engine_lost, "away", away)
+            monkeypatch.setattr(
+                engine_lost, "away_titles", lambda _c: {("movie", i) for i in films}
+            )
+
+        return _unplug
+
+    def test_a_film_half_watched_opens_its_page_instead_of_playing(self, get, conn, unplugged):
+        _play(conn, "aoife", "100", position=1200, duration=6000, item="100")
+        unplugged(films={11})
+
+        ctx = get("/").json()
+
+        banner, [card] = ctx["banner"], _rows(ctx)["Up next"]
+        assert banner["primary"] == {
+            "label": "Details",
+            "href": "/movie/brightwater-2024-100",
+            "away": True,
+        }
+        assert (banner["line"], banner["line_short"]) == (self.SAID, self.SAID)
+        assert card["href"] == "/movie/brightwater-2024-100"
+        assert "/watch/play/" not in json.dumps([banner, card])
+
+    @pytest.mark.parametrize("position", [3000, 1200], ids=["finished", "half watched"])
+    def test_of_a_show_the_episode_itself_decides(self, get, conn, unplugged, position):
+        key, item = ("512", "501") if position == 3000 else ("521", "502")
+        _play(conn, "aoife", key, position=position, duration=3000, item=item, show="500")
+
+        unplugged(episodes={(1, 1), (1, 2)})
+        assert "/watch/play/521" in get("/").json()["banner"]["primary"]["href"]
+
+        unplugged(episodes={(2, 1)})
+        banner = get("/").json()["banner"]
+        assert banner["primary"] == {
+            "label": "Details",
+            "href": "/show/the-long-coast-500/season-2",
+            "away": True,
+        }
+        assert banner["line"] == f"S2 · E1 · {self.SAID}"
+
+    def test_a_film_just_added_is_not_offered_to_play(self, get, unplugged):
+        unplugged(films={11})
+
+        ctx = get("/").json()
+
+        assert ctx["banner"]["primary"]["away"] is True
+        assert "/watch/play/" not in json.dumps(ctx["banner"])
+
+    def test_the_next_episode_of_a_play_is_not_offered(self, get, unplugged):
+        unplugged(episodes={(2, 1)})
+
+        ctx = get("/watch/play/512").json()
+
+        assert (ctx["next_state"], ctx["next"]) == ("unknown", None)

@@ -558,19 +558,3 @@ def test_kinds_sharing_a_category_have_every_one_of_their_folders_checked(
     )
 
     assert sorted(r.rsplit("/", 1)[-1] for r in seen["shared"]) == ["lib-anime", "lib-tv"]
-
-
-@pytest.mark.parametrize(("mode", "marked"), [("on", True), ("off", False)])
-def test_a_saved_root_is_marked_only_while_the_engine_is_on(
-    app_factory, authed_client, conn, monkeypatch, tmp_path, mode, marked
-):
-    from mediaman.domain.engine.importing import run
-    from mediaman.web.routes.settings import engine_media
-
-    monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
-    seen = []
-    monkeypatch.setattr(run, "mark_root", lambda root: seen.append(root) or True)
-    api = authed_client(app_factory(engine_media.router, conn=conn), conn, with_reauth=True)
-    resp = api.post("/api/engine/roots", json={"kind": "tv", "path": str(tmp_path)})
-    assert resp.status_code == (201 if mode != "off" else 404)
-    assert seen == ([str(tmp_path)] if marked else [])

@@ -425,3 +425,8 @@ def load_config() -> Config:
         trusted_proxies=trusted_proxies,
         secret_key_previous=secret_key_previous,
     )
+
+
+def auto_move_enabled() -> bool:
+    """Whether mediaman moves titles by itself: not with ``MEDIAMAN_AUTO_MOVE=off``."""
+    return os.environ.get("MEDIAMAN_AUTO_MOVE", "").strip().lower() != "off"

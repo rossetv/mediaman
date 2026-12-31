@@ -1062,3 +1062,14 @@ def test_a_root_not_on_disk_that_holds_no_title_does_not_stop_the_move(tmp_path,
     summary = _apply(_database(tmp_path), radarr=RADARR)
 
     assert summary["movies"] == 1
+
+
+def test_the_folders_a_move_adds_are_put_on_a_disk(tmp_path, monkeypatch):
+    tv, movies = _roots(tmp_path, "tv", "movies")
+    _apps(monkeypatch, FakeSonarr(tv, 1), FakeRadarr(movies, 1, with_files=1))
+    db = _database(tmp_path)
+
+    _apply(db, SONARR, RADARR)
+
+    assert _query(db, "SELECT COUNT(*) FROM engine_root_folders WHERE disk_id IS NULL") == [(0,)]
+    assert _query(db, "SELECT COUNT(*) FROM engine_root_folders") == [(2,)]

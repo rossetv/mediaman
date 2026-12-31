@@ -496,6 +496,15 @@ def test_what_was_evicted_is_grouped_and_says_where_a_person_was():
     assert out["named"] == ["Re-download Marble Arcade"]
 
 
+def test_what_left_with_its_disk_is_not_counted_as_evicted():
+    evicted = _evicted()
+    evicted["groups"].append({**evicted["groups"][0], "day": "c", "reason": "its disk is gone"})
+
+    out = _run("drawn", place="storage/evicted", evicted=evicted)
+
+    assert out["head"] == "2 titles not here any more, 192 GB"
+
+
 def test_re_download_goes_queued_ready_play_and_the_row_leaves():
     out = _run(
         "again",
@@ -626,7 +635,7 @@ def test_with_no_title_that_can_go_the_head_says_nothing_can_go_now() -> None:
         (
             {},
             ["films"],
-            "Nothing here can go: what is left is kept, being watched or arrived today.",
+            "Nothing here can go: what is left is kept, being watched, arrived today or can’t be deleted.",
         ),
     ],
 )
@@ -652,6 +661,15 @@ def test_titles_evicted_to_keep_room_say_the_amount_of_that_time(amount, words) 
     out = _run("drawn", place="storage/evicted", evicted=evicted)
 
     assert words in out["text"].replace("\u00a0", " ")
+
+
+def test_titles_that_left_with_their_disk_are_headed_by_why() -> None:
+    evicted = _evicted()
+    evicted["groups"][0].update(for_title=None, reason="Its disk counted as gone")
+
+    out = _run("drawn", place="storage/evicted", evicted=evicted)
+
+    assert "Its disk counted as gone" in out["text"]
 
 
 # -- A show, deleted --

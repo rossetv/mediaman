@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
 import requests as _requests
 from fastapi import APIRouter, Depends, Request
@@ -23,7 +23,6 @@ from mediaman.platform.db import get_db
 from mediaman.platform.http import SafeHTTPError, SSRFRefused
 from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
 from mediaman.shared.settings_reader import ConfigDecryptError
-from mediaman.shared.time import now_iso
 from mediaman.web.cookies import read_session_token
 from mediaman.web.repository.watch_library import library_holdings
 from mediaman.web.responses import respond_err, respond_ok
@@ -42,11 +41,6 @@ _Path = Annotated[str, StringConstraints(min_length=1, max_length=4096)]
 # === Root folders ===
 
 
-class _RootNew(BaseModel):
-    kind: Literal["movie", "tv", "anime"]
-    path: _Path
-
-
 def _root_out(row: Any) -> dict[str, Any]:
     return {**dict(row), "exists": os.path.isdir(row["path"])}
 
@@ -56,45 +50,6 @@ def list_roots() -> JSONResponse:
     from mediaman.domain.engine.library import store
 
     return respond_ok({"roots": [_root_out(r) for r in store.list_root_folders(get_db())]})
-
-
-@router.post("/roots")
-def add_root(body: _RootNew, admin: str = Depends(get_current_admin)) -> JSONResponse:
-    from mediaman.domain.engine.library import store
-
-    refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
-    if refused is not None:
-        return refused
-    if not body.path.startswith("/"):
-        return respond_err("not_absolute", message="Give the full path, starting with /.")
-    if not os.path.isdir(body.path):
-        return respond_err("not_a_folder", message="That folder does not exist.")
-    conn = get_db()
-    try:
-        root_id = store.add_root_folder(conn, body.kind, body.path, now_iso())
-    except ValueError as exc:
-        return respond_err("invalid_root", message=str(exc))
-    from mediaman.web.routes import setup_import
-
-    root = next(r for r in store.list_root_folders(conn) if r["id"] == root_id)
-    setup_import.mark_roots(conn, [root["path"]])
-    return respond_ok({"root": _root_out(root)}, status=201)
-
-
-@router.delete("/roots/{root_id}")
-def remove_root(root_id: int, admin: str = Depends(get_current_admin)) -> JSONResponse:
-    from mediaman.domain.engine.library import store
-
-    refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
-    if refused is not None:
-        return refused
-    try:
-        store.remove_root_folder(get_db(), root_id)
-    except LookupError:
-        return respond_err("not_found", status=404, message="No such folder.")
-    except store.RootFolderInUse as exc:
-        return respond_err("in_use", status=409, message=str(exc))
-    return respond_ok()
 
 
 # === Libraries ===
@@ -127,6 +82,12 @@ def library_names(request: Request) -> dict[str, str]:
     """Each library's name in Plex, by id; empty while Plex cannot say."""
     plex = _plex_libraries(request) or []
     return {str(lib["id"]): lib["title"] for lib in plex if lib.get("title")}
+
+
+def library_folders(request: Request) -> dict[str, list[str]]:
+    """The folders Plex has each library in, by id; empty while Plex cannot say."""
+    plex = _plex_libraries(request) or []
+    return {str(lib["id"]): lib.get("folders") or [] for lib in plex}
 
 
 _SETTINGS_FIELDS = (
@@ -166,7 +127,8 @@ def _library_out(
 
 @router.get("/libraries")
 def list_libraries(request: Request) -> JSONResponse:
-    from mediaman.domain.engine import config_store, quality_files
+    from mediaman.domain.disks import moved
+    from mediaman.domain.engine import config_store
 
     conn = get_db()
     plex = _plex_libraries(request)
@@ -177,12 +139,13 @@ def list_libraries(request: Request) -> JSONResponse:
         for lib in plex or []
         if lib.get("type") in _KIND_OF_PLEX_TYPE or str(lib["id"]) in saved
     ]
-    guesses = quality_files.guesses(
+    guesses = moved.offered(
         conn,
         [
             (str(lib["id"]), lib.get("type"), lib.get("title"), lib.get("folders") or [])
             for lib in listed
         ],
+        {str(lib["id"]): lib.get("folders") or [] for lib in plex or []},
     )
     held = library_holdings(conn)
     libraries = [

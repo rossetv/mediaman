@@ -202,7 +202,9 @@
   /* What a request that was taken is told: where somebody else's ask has the title on its way,
      the server's sentence and whether an email comes; else that it is queued. */
   function takenLine(reply, title, mail) {
-    return reply && reply.joined ? (reply.message + ' ' + mailLine(mail)).trim() : title + ' is queued.';
+    if (!(reply && reply.joined)) return title + ' is queued.';
+    var said = /[.!?…]$/.test(reply.message) ? reply.message : reply.message + '.';
+    return (said + ' ' + mailLine(mail)).trim();
   }
 
   /* The toast's options: where to change it when no email will come. */

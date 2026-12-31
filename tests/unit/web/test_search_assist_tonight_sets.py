@@ -5,6 +5,7 @@ all that fits, and no title from outside the library that is already on its way 
 
 from __future__ import annotations
 
+from mediaman.domain.engine.live import lost as engine_lost
 from mediaman.domain.library import catalog as catalog
 from mediaman.web.routes.search import assist
 from tests.helpers.factories import insert_media_item
@@ -76,3 +77,9 @@ def test_a_title_downloaded_and_on_its_way_to_the_library_is_not_offered_from_el
 
     resp = amy.get(f"{BASE}/tonight/elsewhere", params={"minutes": 120})
     assert [i["title"] for i in resp.json()["items"]] == ["Alibi"]
+
+
+def test_a_film_whose_disk_is_away_is_not_offered_for_tonight(amy, conn, tmdb, monkeypatch):
+    _films(conn, tmdb, 2)
+    monkeypatch.setattr(engine_lost, "away_titles", lambda _c: {("movie", 500)})
+    assert [i["title"] for i in _known(amy)["items"]] == ["Film 1"]

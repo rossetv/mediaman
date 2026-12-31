@@ -66,6 +66,8 @@ _FILE_FIELDS = (
     "revision_version",
     "revision_real",
     "quality_known",
+    "root_folder_id",
+    "folder",
     "dolby_vision",
     "hdr",
     "languages",
@@ -192,11 +194,25 @@ def remove_root_folder(conn: sqlite3.Connection, root_folder_id: int) -> None:
     with write_transaction(conn):
         if _one(conn, "SELECT id FROM engine_root_folders WHERE id = ?", root_folder_id) is None:
             raise LookupError(f"no root folder {root_folder_id}")
-        for table in ("engine_library_settings", "engine_series", "engine_movies"):
+        for table in (
+            "engine_library_settings",
+            "engine_series",
+            "engine_movies",
+            "engine_episode_files",
+            "engine_movie_files",
+        ):
             # rationale: the table name is one of the constants above, never a caller value.
             used = _one(conn, f"SELECT 1 FROM {table} WHERE root_folder_id = ?", root_folder_id)
             if used is not None:
                 raise RootFolderInUse("A library or a title still uses this folder.")
+        headed = _one(
+            conn,
+            "SELECT 1 FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
+            " WHERE g.root_folder_id = ? AND i.active = 1",
+            root_folder_id,
+        )
+        if headed is not None:
+            raise RootFolderInUse("A download is still headed for this folder.")
         conn.execute("DELETE FROM engine_root_folders WHERE id = ?", (root_folder_id,))
 
 
@@ -222,17 +238,44 @@ def _check_location(conn: sqlite3.Connection, kind: str, values: dict[str, Any])
 def set_title_path(
     conn: sqlite3.Connection, kind: str, title_id: int, root_folder_id: int, relative: str
 ) -> None:
-    """Store the title's root folder and its path inside it, once, relative."""
+    """Store the title's root folder and its path inside it, once, relative. Where either
+    changes, the title's files and downloads under way that took the old one keep it."""
     table = _table(kind)
     clean = clean_relative_path(relative)
     with write_transaction(conn):
         _check_root(conn, kind, root_folder_id)
+        _keep_places(conn, kind, title_id, root_folder_id, clean)
         cur = conn.execute(
             f"UPDATE {table} SET root_folder_id = ?, path = ? WHERE id = ?",
             (root_folder_id, clean, title_id),
         )
         if cur.rowcount == 0:
             raise LookupError(f"no {kind} {title_id}")
+
+
+def _keep_places(
+    conn: sqlite3.Connection, kind: str, title_id: int, root_folder_id: int, relative: str
+) -> None:
+    """Write the title's present root folder and path, where they are about to change, into its
+    file rows and active downloads that have none: those would else point at the new place."""
+    was = _one(conn, f"SELECT root_folder_id, path FROM {_table(kind)} WHERE id = ?", title_id)
+    if was is None or (was["root_folder_id"], was["path"]) == (root_folder_id, relative):
+        return
+    files, owner = (
+        ("engine_movie_files", "movie_id")
+        if kind == "movie"
+        else ("engine_episode_files", "series_id")
+    )
+    conn.execute(
+        f"UPDATE {files} SET root_folder_id = COALESCE(root_folder_id, ?),"
+        f" folder = COALESCE(folder, ?) WHERE {owner} = ?",
+        (was["root_folder_id"], was["path"], title_id),
+    )
+    conn.execute(
+        "UPDATE engine_grabs SET root_folder_id = ? WHERE root_folder_id IS NULL AND kind = ?"
+        " AND title_id = ? AND id IN (SELECT grab_id FROM engine_grab_items WHERE active = 1)",
+        (was["root_folder_id"], "movie" if kind == "movie" else "tv", title_id),
+    )
 
 
 def _letters(folder: str) -> str:
@@ -253,7 +296,8 @@ def free_folder(
     """*folder*, which a new title is to get, with the title's year and then its id where another
     title, tracked or only in the library, has that folder already: two shows of one name would
     share their files' names too, and one's could take the place of the other's. A title the
-    library has in a folder of its name, however its marks are written, stays in it."""
+    library has in a folder of its name, however its marks are written, stays in it. A folder
+    is free only where it is so on every disk of the library."""
     taken = [
         posixpath.join(row["root"], row["rel"])
         for table in ("engine_series", "engine_movies")
@@ -261,6 +305,11 @@ def free_folder(
             f"SELECT r.path AS root, t.path AS rel FROM {table} t"
             " JOIN engine_root_folders r ON r.id = t.root_folder_id WHERE t.path IS NOT NULL"
         )
+    ]
+    # A file may lie elsewhere than its title does.
+    taken += [
+        row["path"]
+        for row in conn.execute("SELECT path FROM engine_file_places WHERE path IS NOT NULL")
     ]
     mine: list[str] = []
     mapped = plex_paths.stored_mapper(conn)
@@ -275,26 +324,42 @@ def free_folder(
             (mine if own else taken).append(mapped(row["library"], row["file_path"]))
     # A disk may tell neither letter cases nor accents' spellings apart.
     held = [folded(posixpath.normpath(path)) + "/" for path in taken]
-    root = conn.execute(
-        "SELECT path FROM engine_root_folders WHERE id = ?", (root_folder_id,)
-    ).fetchone()["path"]
+    roots = _library_roots(conn, root_folder_id)
     # Room for what is added, in a name a disk takes.
     base = folder.encode()[:200].decode(errors="ignore").rstrip(" .")
     dated = [f"{base} ({year})"] if year and not folder.endswith(f"({year})") else []
     named = folder.removesuffix(f" {{tmdb-{tmdb_id}}}")
     names = {_letters(named), _letters(named.removesuffix(f" ({year})"))} - {""}
-    above = posixpath.normpath(root) + "/"
-    has = (
-        posixpath.normpath(p).removeprefix(above).split("/") for p in mine if p.startswith(above)
-    )
+    has = [
+        posixpath.normpath(p).removeprefix(above).split("/")
+        for above in (posixpath.normpath(root) + "/" for root in roots)
+        for p in mine
+        if p.startswith(above)
+    ]
     # What a film lies in, or what a show's episodes do, which may be the show's own folder.
     least = 2 if kind == "movie" else 1
     before = sorted({path[0] for path in has if len(path) >= least and _letters(path[0]) in names})
     for choice in (*before, folder, *dated):
-        at = folded(posixpath.normpath(posixpath.join(root, choice))) + "/"
-        if not any(path.startswith(at) for path in held):
+        spots = [folded(posixpath.normpath(posixpath.join(r, choice))) + "/" for r in roots]
+        if not any(path.startswith(at) for at in spots for path in held):
             return choice
     return f"{base} {{tmdb-{tmdb_id}}}"
+
+
+def _library_roots(conn: sqlite3.Connection, root_folder_id: int) -> list[str]:
+    """The root folder, and every other one of the libraries it is one of."""
+    rows = conn.execute(
+        "WITH libraries(id) AS ("
+        "  SELECT plex_library_id FROM engine_library_settings WHERE root_folder_id = :root"
+        "  UNION SELECT plex_library_id FROM engine_root_folders"
+        "  WHERE id = :root AND plex_library_id IS NOT NULL)"
+        " SELECT path FROM engine_root_folders WHERE id = :root OR id IN"
+        "  (SELECT root_folder_id FROM engine_library_settings WHERE plex_library_id IN libraries)"
+        " OR (plex_library_id IN libraries"
+        "  AND disk_id IN (SELECT id FROM engine_disks WHERE shared = 1))",
+        {"root": root_folder_id},
+    )
+    return [row["path"] for row in rows]
 
 
 def get_title_path(conn: sqlite3.Connection, kind: str, title_id: int) -> str | None:
@@ -355,6 +420,9 @@ def show_evicted(conn: sqlite3.Connection, series_id: int) -> bool:
 #: In engine_meta, each season of which some episodes alone were wanted while it was off: the
 #: prefix, the series' id and the season's number. None listed later is wanted for that.
 ALONE = "episodes_alone:"
+#: In ``engine_meta``, before the table and this of a row in it: whether it was wanted when it let
+#: go of its file, as it is again once that is back.
+WAS_WANTED = "parted:wanted:"
 # In engine_meta, each episode no longer wanted only because somebody deleted its file from the
 # disk: the prefix and the episode's id. It says nothing of the rest of its season.
 _DELETED = "episode_file_deleted:"
@@ -559,6 +627,8 @@ def _file_values(relative_path: str, now: str, fields: Mapping[str, Any]) -> dic
         "added_at": now,
         **fields,
     }
+    if values.get("folder") is not None:
+        values["folder"] = clean_relative_path(values["folder"])
     # A file given no quality at all is of unknown quality.
     if "quality_known" not in values and not any(
         values.get(f) is not None for f in ("quality_source", "quality_resolution", "quality_name")
@@ -765,7 +835,8 @@ def get_movie_file(conn: sqlite3.Connection, file_id: int) -> sqlite3.Row | None
 
 
 def remove_file(conn: sqlite3.Connection, kind: str, file_id: int) -> None:
-    """Delete a file row (kind ``"episode"`` or ``"movie"``) once it is no longer current.
+    """Delete a file row (kind ``"episode"`` or ``"movie"``) once it is no longer current; one
+    a film or episode was parted from stays.
 
     A replaced file's row stays until the file is deleted on disk; this is the call that
     then drops the row. A file still linked as current is refused, and so is one an import
@@ -780,6 +851,9 @@ def remove_file(conn: sqlite3.Connection, kind: str, file_id: int) -> None:
             raise ValueError(f"file {file_id} is still the current file")
         if (step := _step_naming(conn, kind, file_id)) is not None:
             raise ValueError(f"file {file_id} is still named by import step {step}")
+        parted = "SELECT 1 FROM engine_parted_files WHERE kind = ? AND file_id = ?"
+        if conn.execute(parted, (kind, file_id)).fetchone():
+            return
         conn.execute(
             f"UPDATE {files} SET replaced_by = COALESCE("
             f"(SELECT replaced_by FROM {files} WHERE id = ?1), 0) WHERE replaced_by = ?1",

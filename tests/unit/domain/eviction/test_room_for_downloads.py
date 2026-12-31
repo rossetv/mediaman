@@ -48,6 +48,7 @@ from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.search import space, wishes
 from mediaman.domain.engine.search.runner import SearchRunner
+from mediaman.domain.eviction import config as eviction_config
 from mediaman.domain.eviction import removed, run
 from mediaman.domain.eviction.config import EvictionConfig
 from mediaman.domain.eviction.copies import CopyResult
@@ -108,8 +109,8 @@ class _Engine(FakeEngine):
         ).fetchone()
         return self.world.taken_out.get(ref, "not yet" if stopped else "gone")
 
-    def wishes(self):
-        return wishes.claims(self.world.conn, self.world.now, self.world.may_fetch)
+    def wishes(self, lines=None):
+        return wishes.claims(self.world.conn, self.world.now, self.world.may_fetch, lines)
 
 
 class _Client:
@@ -446,7 +447,7 @@ def world(conn, tmp_path, monkeypatch):
     monkeypatch.setattr(run, "GB", UNIT)
     monkeypatch.setattr(allowance, "GB", UNIT)
     monkeypatch.setattr(allowance, "library_disks", lambda conn: run.library_disks(conn))
-    monkeypatch.setattr(run, "_SLACK", 0)
+    monkeypatch.setattr(eviction_config, "_SLACK", 0)
     monkeypatch.setattr(run, "_free_now", found.free)
     monkeypatch.setattr(unwritten, "ROOM_MARGIN", UNIT)
     monkeypatch.setattr(unwritten, "_usage", found.usage)
@@ -1461,9 +1462,10 @@ def test_nothing_goes_for_a_film_whose_room_cannot_all_be_made_and_its_title_say
     assert all(path.exists() for path in paths)
     assert _asked_again(world) == 0
     kind, detail, need = world.notice(str(world.library))
+    shut = f"\nshut:0:{paths[-1].parent}" if why == "cannot be deleted" else ""
     assert (kind, detail) == (
         "limit" if why == "over the limit" else "waiting",
-        "for:Glass Harbour",
+        f"for:Glass Harbour{shut}",
     )
     # No person waits for a search of it.
     runner = SimpleNamespace(waited_for=frozenset)
@@ -1473,7 +1475,7 @@ def test_nothing_goes_for_a_film_whose_room_cannot_all_be_made_and_its_title_say
     )  # fmt: skip
     items, *_ = engine_queue(LiveEngine(parts, clock=lambda: NOW), NOW)
     [card] = [item for item in items if item["title"] == "Glass Harbour"]
-    assert card["search_hint"].startswith("No room on the disk")
+    assert card["search_hint"].startswith("No room for the copy")
 
 
 @pytest.mark.parametrize("units", [6, KEEP + 9])
@@ -1643,7 +1645,7 @@ def test_no_title_goes_while_a_better_copy_nobody_asked_for_can_give_up_its_room
     # It is not sent again into the room it gave up.
     film = store.add_movie(world.conn, tmdb_id=555, title="Other", now=ISO)
     store.set_title_path(world.conn, "movie", film, world.root[world.library], "Other")
-    assert allowance._rooms(world.conn).for_title(Unit("movie", film)) < 8 * UNIT
+    assert allowance.spare_rooms(world.conn).for_title(Unit("movie", film)) < 8 * UNIT
 
 
 class _Episodes:
@@ -3345,3 +3347,20 @@ def test_copies_are_not_looked_for_at_every_pass_while_another_disk_is_away(
     _second(world, monkeypatch, None)
     passes(1)
     assert world.notice(str(world.second)) is None
+
+
+@pytest.mark.parametrize(("wish", "told"), [(False, True), (True, False)])
+def test_a_download_under_way_that_no_title_may_go_for_is_told_as_waiting(monkeypatch, wish, told):
+    monkeypatch.setattr(run, "_spans_disks", lambda *_a: True)
+    monkeypatch.setattr(run, "_going_for", lambda *_a: [])
+    landing = SimpleNamespace(id="one", wish=wish, passing=False)
+    look = SimpleNamespace(
+        as_it_is=None,
+        incoming=SimpleNamespace(landings=[landing]),
+        short=lambda _keep, landings: 5 if list(landings) else 0,
+    )
+    a_pass = SimpleNamespace(conn=None, keep_free=1, lines=SimpleNamespace(ways={}))
+
+    plan, _ = run._plan(a_pass, SimpleNamespace(disk_key="media"), look, None, None)
+
+    assert plan.waiting == ([landing] if told else [])

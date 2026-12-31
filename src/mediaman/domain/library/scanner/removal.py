@@ -200,7 +200,7 @@ def _engine_files(
         )
         if title is None or not title.folder:
             continue
-        if not any(_is_in(path, title.folder) for path in item.paths):
+        if not any(_is_in(path, folder) for folder in title.folders for path in item.paths):
             continue
         recorded = whole.setdefault(title.key, engine.files_of(title.key))
         if not _is_title(item, title, recorded):
@@ -276,6 +276,28 @@ def _held_as_plex_names(conn: sqlite3.Connection, items: Sequence[RemovalItem]) 
             if other not in own and plex_paths.found_back(conn, other)(name) == name:
                 held.add(_file(names[name]))
     return held
+
+
+def _left_behind(conn: sqlite3.Connection, item: RemovalItem) -> dict[_File, str]:
+    """The files of the title itself that could not be deleted from a disk that was emptied, and
+    the disk's name."""
+    slots = (
+        "SELECT id FROM engine_movies WHERE tmdb_id = ? AND ? IS NULL"
+        if item.movie
+        else "SELECT e.id FROM engine_episodes e JOIN engine_series s ON s.id = e.series_id"
+        " WHERE s.tmdb_id = ? AND e.season_number = ?"
+    )
+    return {
+        _file(path): name
+        for path, name in conn.execute(
+            "SELECT f.path, d.name FROM engine_parted_files p"  # nosec B608
+            " JOIN engine_file_places f ON f.kind = p.kind AND f.file_id = p.file_id"
+            " JOIN engine_root_folders r ON r.id = f.root_folder_id"
+            " JOIN engine_disks d ON d.id = r.disk_id"
+            f" WHERE p.why = 'left' AND p.kind = ? AND p.slot_id IN ({slots})",
+            ("movie" if item.movie else "episode", item.tmdb_id, item.season),
+        )
+    }
 
 
 def _other_than_plexs(
@@ -382,10 +404,18 @@ def plan_removal(
                 "Plex and mediaman take it for two different titles; correct its match in Plex "
                 "and scan the library again, and it can be deleted",
             )
-        if theirs := [path for real, path in mine.items() if real in taken - shared]:
+        if theirs := {real: path for real, path in mine.items() if real in taken - shared}:
+            first, left = next(iter(theirs)), _left_behind(conn, item)
+            if theirs.keys() <= left.keys():
+                disk = left[first]
+                raise RemovalRefused(
+                    item.media_id,
+                    f"an old copy of it is still on {disk} and can’t be deleted from there; "
+                    f"unplug {disk}, and it can be deleted",
+                )
             raise RemovalRefused(
                 item.media_id,
-                f"the download engine has {os.path.basename(theirs[0])} on record for another "
+                f"the download engine has {os.path.basename(theirs[first])} on record for another "
                 "title, or is replacing it just now",
             )
         is_another = _other_than_plexs(conn, item, held.get(item.media_id))

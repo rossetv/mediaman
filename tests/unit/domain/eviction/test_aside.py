@@ -31,3 +31,18 @@ def test_a_file_counts_as_waiting_until_its_removal_ends(conn, tmp_path, monkeyp
 
     assert seen == [{str(path): 100}]
     assert aside.waiting(str(tmp_path)) == {}
+
+
+def test_every_folder_a_library_has_is_looked_in(conn, monkeypatch):
+    monkeypatch.delenv("MEDIAMAN_DELETE_ROOTS", raising=False)
+    root = conn.execute(
+        "INSERT INTO engine_root_folders (kind, path, added_at, plex_library_id)"
+        " VALUES ('movie', '/disks/garage/films', 'x', '1')"
+    ).lastrowid
+    disk = conn.execute(
+        "INSERT INTO engine_disks (name, path, shared, added_at)"
+        " VALUES ('Garage', '/disks/garage', 1, 'x')"
+    ).lastrowid
+    conn.execute("UPDATE engine_root_folders SET disk_id = ? WHERE id = ?", (disk, root))
+
+    assert "/disks/garage/films" in aside.folders(conn)

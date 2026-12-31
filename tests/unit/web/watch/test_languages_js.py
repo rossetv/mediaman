@@ -45,7 +45,7 @@ def test_a_copy_that_waits_for_room_says_making_room_only_while_titles_are_going
 
 def test_on_a_titles_page_a_copy_there_is_no_room_for_says_so_before_and_after() -> None:
     out = _run("pageWaits")
-    first = "Waits for room on the disk first"
+    first = "Waits for room first"
     assert first not in out["fits"] and first in out["waits"]
     assert "titles may be removed" in out["waits"]
     # On a line of its own, where nothing cuts it off.

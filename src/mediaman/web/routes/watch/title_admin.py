@@ -431,7 +431,8 @@ def _catch_up(conn: sqlite3.Connection, engine: Engine, title: Title, ref: str) 
     a copy that took the place of another is read only at the next sync, and a delete is asked
     about by this size."""
     try:
-        files, folder = engine.files_of(title.key), title.folder.rstrip("/") + "/"
+        files = engine.files_of(title.key)
+        folders = tuple(folder.rstrip("/") + "/" for folder in title.folders)
         rows = conn.execute(
             "SELECT id, season_number, file_path, file_size_bytes, last_scanned_at"
             " FROM media_items WHERE id = ? OR show_rating_key = ?",
@@ -452,7 +453,7 @@ def _catch_up(conn: sqlite3.Connection, engine: Engine, title: Title, ref: str) 
                 or max(f.imported_at for f in here) <= read
                 or size == row["file_size_bytes"]
                 # Another edition of the film, which the engine has no file of.
-                or (row["season_number"] is None and not str(row["file_path"]).startswith(folder))
+                or (row["season_number"] is None and not str(row["file_path"]).startswith(folders))
             ):
                 continue
             with conn:
@@ -594,12 +595,68 @@ def _evicts(conn: sqlite3.Connection, folder: str, lacks: int, cfg: EvictionConf
     return figures.reclaimable_bytes >= lacks and (today is None or today >= lacks)
 
 
+def _room_for_new(
+    conn: sqlite3.Connection, settings: dict[str, Any], keep: int, high: int | None
+) -> tuple[int, bool] | None:
+    """``_across_disks`` for a title the engine does not have, by its library's settings."""
+    # Imported here, so that a start with downloads off loads no engine.
+    from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
+    from mediaman.domain.engine.library import places, presence
+    from mediaman.domain.engine.search import space
+    from mediaman.domain.eviction import across
+
+    kind = settings["kind"]
+    ready = places.roots_for(conn, settings["plex_library_id"], kind)
+    if len({root.disk_id or -root.id for root in ready}) < 2:
+        return None
+    away = set(presence.away(conn))
+    there = [root for root in ready if root.path not in away]
+    rooms = space.Rooms(conn)
+    keep = max(keep - MIN_FREE_AFTER_BYTES, 0)
+    free = {root.path: rooms.into(root.path, kind, keep) for root in there}
+    spare = max(free.values(), default=0)
+    if not high or any(space.has_room(room, high) for room in free.values()):
+        return max(spare, 0), False
+    by_disk = {root.disk_id: root for root in reversed(there) if root.disk_id}
+    disks = [
+        disk._replace(roots=(root,))
+        for i, root in by_disk.items()
+        if (disk := places.disk(conn, i)) is not None
+    ]
+    out = across.gives_up(conn, disks, high, kind=kind, rooms=rooms)
+    return max(spare, 0), out is not None
+
+
+def _across_disks(
+    conn: sqlite3.Connection, title: Title, high: int | None
+) -> tuple[int, bool] | None:
+    """What is spare for a title of a library on several disks, and whether titles would be
+    removed for a download of *high* bytes; None for any other title."""
+    # Imported here, so that a start with downloads off loads no engine.
+    from mediaman.domain.engine import placing
+    from mediaman.domain.engine.search import context, space
+
+    try:
+        unit = context.unit_for(conn, title.key)
+        if placing.shared_roots(conn, unit) is None:
+            return None
+        slots = placing.slots_of(conn, unit)
+        spare = max(placing.largest(conn, unit, slots, asked=True) or 0, 0)
+        chosen = None
+        if high:
+            chosen = placing.choose(conn, unit, slots, high, asked=True, rooms=space.Rooms(conn))
+    except (EngineError, sqlite3.Error):
+        logger.warning("watch.admin_title_room_unread title=%s", title.key, exc_info=True)
+        return None
+    return spare, bool(chosen and chosen.evicts)
+
+
 @router.get("/api/watch/admin/title/{ref}/size")
 def api_watch_admin_title_size(
     ref: str, seasons: str = "", admin: str = Depends(get_current_admin)
 ) -> JSONResponse:
     """What a download of the film, or of *seasons* of the show, usually takes, from ``low`` to
-    ``high``, and what is ``spare`` for it on its library's disk, beside what is always kept free;
+    ``high``, and what is ``spare`` for it on its library's disks, beside what is always kept free;
     each None when not known. ``evicts``: older titles would be removed where that is not enough."""
     if not REF_RE.fullmatch(ref) or ref.startswith(("rec-", "pick-")):
         return not_found()
@@ -625,13 +682,23 @@ def api_watch_admin_title_size(
     cfg = read_eviction_config(conn)
     keeps = cfg.keep_free_gb * GB if cfg.mode == "on" and engine is not None else 0
     spare = None if free is None else max(free - keeps, 0)
-    lacks = usual[1] - (free or 0) + keeps if usual and spare is not None else 0
+    across = None
+    high = usual[1] if usual else None
+    if engine is not None and title is not None:
+        across = _across_disks(conn, title, high)
+    elif engine is not None and settings:
+        across = _room_for_new(conn, settings, keeps, high)
+    if across is not None:
+        spare, evicts = across
+    else:
+        lacks = usual[1] - (free or 0) + keeps if usual and spare is not None else 0
+        evicts = bool(lacks > 0 and keeps and folder and _evicts(conn, folder, lacks, cfg))
     return respond_ok(
         {
             "low": usual[0] if usual else None,
             "high": usual[1] if usual else None,
             "spare": spare,
-            "evicts": bool(lacks > 0 and keeps and folder and _evicts(conn, folder, lacks, cfg)),
+            "evicts": evicts,
         }
     )
 

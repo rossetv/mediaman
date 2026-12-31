@@ -63,19 +63,6 @@ function change(was, now, rows, more) {
 }
 
 
-// The page's state after a read: two libraries Plex lists, none set up yet.
-function unset() {
-  const data = { qualities: { tv: TV, movie: MOVIE }, profiles: [rules(7, { name: '1080p TV', refused_terms: ['hardsub'] })],
-    libraries: [], roots: [{ id: 3, kind: 'tv', path: '/media/tv' }], found: [], stock: [] };
-  F.data = data;
-  F.plex = { plex_available: true, libraries: [
-    { plex_library_id: '1', title: 'Shows', guess_kind: 'tv', guess_path: '/media/tv' },
-    { plex_library_id: '2', title: 'Cartoons', guess_kind: 'anime', guess_path: '/media/cartoons' },
-  ] };
-  F.saved = { profiles: JSON.parse(JSON.stringify(data.profiles)), libraries: [] };
-  F.draft = JSON.parse(JSON.stringify(F.saved));
-}
-
 const scenarios = {
   // 2,600 episodes of about 2.1 GiB, good enough at 720p, then the goal is raised.
   raisedGoal: () => {
@@ -136,14 +123,6 @@ const scenarios = {
       typed: F.rules.typedMb('41', 'movie', imported),
       episode: F.rules.typedMb('1,5', 'tv', null),
       cleared: F.rules.typedMb('', 'tv', imported),
-    };
-  },
-  typedFolder: () => {
-    unset();
-    const typed = (text, kind) => F.folders.typed(text, kind || 'tv');
-    return {
-      relative: typed('media/tv'), chosen: typed('/media/tv/'), fresh: typed('/media/kids'),
-      inside: typed('/media/tv/kids'), around: typed('/media'), films: typed('/media/tv', 'movie'),
     };
   },
 };

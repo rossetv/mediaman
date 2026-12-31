@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import pytest
 
+from mediaman.domain.disks import claims
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     EngineError,
@@ -21,6 +22,7 @@ from mediaman.domain.engine.api import (
     Release,
     TitleKey,
 )
+from mediaman.domain.engine.library import parted, store
 from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.media_actions import deletion
 from mediaman.domain.media_actions.deletion import (
@@ -579,3 +581,127 @@ def test_nothing_is_forgotten_or_booked_while_the_library_folder_is_unmounted(
     assert not engine.states([FILM])[FILM].evicted
     assert _exists(conn, "m1")
     assert _intent(conn) is None
+
+
+def _engine_film(conn, root) -> tuple[int, int]:
+    """The film as the engine's tables have it, on a disk at *root*; its id and its folder's."""
+    folder = store.add_root_folder(conn, "movie", str(root / "films"), "2026-01-01T00:00:00+00:00")
+    movie = store.add_movie(
+        conn,
+        tmdb_id=FILM.tmdb_id,
+        title="Glass Harbour",
+        now="2026-01-01T00:00:00+00:00",
+        root_folder_id=folder,
+        path="Glass Harbour",
+    )
+    return movie, folder
+
+
+def test_a_title_being_moved_cannot_be_deleted(conn, root, monkeypatch):
+    engine = _engine(root)
+    paths = _film(engine)
+    _switch_on(monkeypatch, engine)
+    _item(conn, "m1", paths)
+    movie, _ = _engine_film(conn, root)
+    conn.execute(
+        "INSERT INTO engine_moves (kind, title_id, from_disk, to_disk, why, state, asked_at)"
+        " VALUES ('movie', ?, 1, 2, 'room', 'copying', '2026-01-01')",
+        (movie,),
+    )
+    conn.commit()
+
+    with pytest.raises(DeleteRefused) as refused:
+        _delete(conn, "m1")
+
+    assert refused.value.message == claims.BEING_MOVED
+    assert all(os.path.exists(p) for p in paths)
+    assert _exists(conn, "m1")
+
+
+def _stopped(*args, **kwargs):
+    raise KeyboardInterrupt
+
+
+def _with_a_parted_copy(conn, root, monkeypatch, away=None):
+    """The film, and an older file it was parted from on a second disk: that disk, the file's id
+    and where it is."""
+    engine = _engine(root)
+    paths = _film(engine)
+    _switch_on(monkeypatch, engine)
+    monkeypatch.setattr(deletion, "plex_sessions", lambda conn, key: [])
+    _item(conn, "m1", paths)
+    movie, _ = _engine_film(conn, root)
+    other = root / "archive"
+    folder = store.add_root_folder(conn, "movie", str(other), "2026-01-01T00:00:00+00:00")
+    disk = conn.execute(
+        "INSERT INTO engine_disks (name, path, away_since, added_at) VALUES ('Archive', ?, ?, '')",
+        (str(other), away),
+    ).lastrowid
+    conn.execute("UPDATE engine_root_folders SET disk_id = ? WHERE id = ?", (disk, folder))
+    old = store.add_movie_file(conn, movie, "old.mkv", "2026-01-01T00:00:00+00:00")
+    conn.execute("UPDATE engine_movie_files SET root_folder_id = ? WHERE id = ?", (folder, old))
+    conn.execute("UPDATE engine_movies SET file_id = NULL WHERE id = ?", (movie,))
+    conn.execute(
+        "INSERT INTO engine_parted_files VALUES ('movie', ?, ?, '', 'again', NULL)", (movie, old)
+    )
+    conn.commit()
+    copy = other / "Glass Harbour" / "old.mkv"
+    copy.parent.mkdir(parents=True)
+    copy.write_bytes(b"old")
+    return disk, old, copy
+
+
+@pytest.mark.parametrize(
+    "cuts",
+    [
+        (),
+        ("_run_delete",),
+        ("_finalise_delete",),
+        ("_drop_copies",),
+        ("_run_delete", "_drop_copies"),
+        ("_finalise_delete", "_drop_copies"),
+    ],
+    ids=" then ".join,
+)
+@pytest.mark.parametrize("away", [None, "2026-03-09T00:00:00+00:00"])
+def test_a_delete_takes_the_copy_a_title_was_parted_from(conn, root, monkeypatch, away, cuts):
+    from mediaman.web.repository.delete_intents import reconcile_pending_delete_intents
+
+    _, old, copy = _with_a_parted_copy(conn, root, monkeypatch, away)
+
+    def finish() -> None:
+        reconcile_pending_delete_intents(conn, delete_roots=[str(root)])
+
+    steps = [lambda: _delete(conn, "m1"), finish]
+    for step, cut in zip(steps, cuts, strict=False):
+        with monkeypatch.context() as patch:
+            patch.setattr(deletion, cut, _stopped)
+            with pytest.raises(KeyboardInterrupt):
+                step()
+        # Not booked yet: a booked delete is never looked at again.
+        assert _exists(conn, "m1")
+    if cuts:
+        finish()
+    else:
+        _delete(conn, "m1")
+
+    assert copy.exists() == bool(away)
+    assert conn.execute("SELECT COUNT(*) FROM engine_parted_files").fetchone()[0] == 0
+    assert store.get_movie_file(conn, old) is None
+
+
+def test_a_second_copy_that_cannot_be_deleted_does_not_bring_a_deleted_title_back(
+    conn, root, monkeypatch, caplog
+):
+    disk, old, copy = _with_a_parted_copy(conn, root, monkeypatch)
+    copy.parent.chmod(0o555)
+    try:
+        _delete(conn, "m1")
+    finally:
+        copy.parent.chmod(0o755)
+
+    parted.rejoin(conn, disk)
+
+    assert copy.exists() and str(copy) in caplog.text
+    assert conn.execute("SELECT file_id FROM engine_movies").fetchall()[0][0] is None
+    assert store.get_movie_file(conn, old) is None

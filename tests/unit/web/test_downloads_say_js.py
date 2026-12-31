@@ -116,6 +116,13 @@ def test_a_row_with_play_still_says_how_it_stands() -> None:
     assert busy["held"][1].endswith("on hold")
 
 
+def test_a_wait_for_room_names_the_folder_mediaman_can_not_delete_from() -> None:
+    assert _run("shut") == (
+        "The copy found needs 11 GB more on Films. mediaman can’t write to /films/A. "
+        "It goes on by itself once there is room."
+    )
+
+
 def test_a_stuck_title_gives_an_admin_the_reason_with_the_disk_and_what_stayed() -> None:
     whys = {key: told["why"] for key, told in _run("admin").items() if told["why"]}
     assert whys == {
@@ -139,7 +146,12 @@ def test_a_viewer_is_told_nothing_of_an_admin_s() -> None:
         "soft": True,
     }
     assert told["movie-501"]["say"]["sub"] == "It carries on by itself."
-    assert "disk isn’t connected" in _run("made")["viewersDisk"]["sub"]
+    made = _run("made")
+    assert made["viewersDisk"]["sub"] == "It goes on by itself once it can."
+    assert "disk isn’t connected" in made["adminsDisk"]["sub"]
+    assert made["viewersLibrary"].startswith(
+        "Part of the library isn’t connected right now. This goes on by itself once it is."
+    )
     assert told["movie-501"]["facts"] == ""
     assert told["movie-501"]["pill"]["text"] == "Getting it"
     words = json.dumps(told)
@@ -348,8 +360,10 @@ def test_a_title_no_search_of_which_has_ended_is_still_looked_for() -> None:
             assert said["pill"] == "Still looking", (who, told)
             assert said["facts"].endswith("Looks again at 23:30."), (who, told)
             assert "good copy" not in said["facts"], (who, told)
-    assert not any(w in str(out["viewer"]) for w in ("ndexer", "earches", "NZBGet"))
+    seen = str(list(out["viewer"].values()))
+    assert not any(w in seen for w in ("ndexer", "earches", "NZBGet", "disk"))
     assert out["admin"]["client_busy"]["facts"].startswith("NZBGet isn’t ready for it yet.")
+    assert out["admin"]["disk_setup"]["facts"].startswith("mediaman is setting up a disk.")
     # It was searched for once, and only waits for more searches.
     assert out["before"] == "Still looking"
 
@@ -601,11 +615,15 @@ def test_each_state_is_one_sentence_and_a_viewer_is_told_no_reason() -> None:
         "The last copy failed. mediaman looks for another.",
         "The copy you chose couldn’t be fetched. mediaman keeps looking.",
     ]
-    held, gone = _calls(
+    held, away, gone = _calls(
         ["saying", _row("hold"), _MOVING, False, False],
+        ["saying", _row("hold", held_by="disk"), _MOVING, False, False],
         ["saying", _row("looking", none="rules", failed=True), _MOVING, False, False],
     )
     assert held == "An admin has to look at the library first. This then goes on by itself."
+    assert away == (
+        "Part of the library isn’t connected right now. This goes on by itself once it is."
+    )
     assert gone == "mediaman keeps looking by itself."
     stopped = {**_MOVING, "stopped": True}
     assert _calls(["saying", _row("downloading", percent=37), stopped, True, False]) == [

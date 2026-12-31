@@ -12,23 +12,28 @@ services:
         required: false
     environment:
       # Optional: without it, mediaman makes /data/secret.key on first start.
-      - MEDIAMAN_SECRET_KEY=${MEDIAMAN_SECRET_KEY:-}
-      - MEDIAMAN_PORT=${MEDIAMAN_PORT:-8282}
-      - MEDIAMAN_DATA_DIR=${MEDIAMAN_DATA_DIR:-/data}
-      - MEDIAMAN_BIND_HOST=${MEDIAMAN_BIND_HOST:-0.0.0.0}
-      - MEDIAMAN_TRUSTED_PROXIES=${MEDIAMAN_TRUSTED_PROXIES:-}
-      - MEDIAMAN_FORCE_SECURE_COOKIES=${MEDIAMAN_FORCE_SECURE_COOKIES:-}
+      MEDIAMAN_SECRET_KEY: ${MEDIAMAN_SECRET_KEY:-}
+      MEDIAMAN_PORT: ${MEDIAMAN_PORT:-8282}
+      MEDIAMAN_DATA_DIR: ${MEDIAMAN_DATA_DIR:-/data}
+      MEDIAMAN_BIND_HOST: ${MEDIAMAN_BIND_HOST:-0.0.0.0}
+      MEDIAMAN_TRUSTED_PROXIES: ${MEDIAMAN_TRUSTED_PROXIES:-}
+      MEDIAMAN_FORCE_SECURE_COOKIES: ${MEDIAMAN_FORCE_SECURE_COOKIES:-}
       # Colon-separated list of filesystem roots inside which mediaman may
       # delete files. Required to upgrade, delete and evict; fails closed if unset.
-      # Example: MEDIAMAN_DELETE_ROOTS=/media/movies:/media/tv
-      - MEDIAMAN_DELETE_ROOTS=${MEDIAMAN_DELETE_ROOTS:-}
-      - TZ=${TZ:-UTC}
+      # Example: MEDIAMAN_DELETE_ROOTS: /media/movies:/media/tv
+      MEDIAMAN_DELETE_ROOTS: ${MEDIAMAN_DELETE_ROOTS:-}
+      TZ: ${TZ:-UTC}
     volumes:
       - ./data:/data
       # Replace /path/to/your/media with the actual path on your host. mediaman
       # and NZBGet must both see it at the same path, and uid 1000 write to it.
       # Add :ro only if mediaman should neither download nor delete.
       - /path/to/your/media:/media
+      # Several disks: keep the line above and add one for the folder above your new
+      # disks, one that holds media disks only, at the same path on both sides and
+      # with rslave, so that a disk plugged back in is seen. Name its new folders in
+      # MEDIAMAN_DELETE_ROOTS.
+      # - /disks:/disks:rslave
     ports:
       - "${MEDIAMAN_PORT:-8282}:${MEDIAMAN_PORT:-8282}"
     restart: unless-stopped

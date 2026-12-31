@@ -138,15 +138,6 @@ def test_a_library_not_set_up_is_set_up_only_on_asking_and_has_no_undo() -> None
     assert sent["profiles"][0]["for_library"] == "2"
 
 
-def test_a_folder_waits_for_its_save_and_takes_a_whole_path_only() -> None:
-    saved = _page("folder", value="/media/other")
-    refused = _page("folder", value="films")
-
-    assert saved["unsent"] == 0
-    assert saved["puts"] == [{"disk_thresholds": {"1": {"path": "/media/other"}}}]
-    assert refused["puts"] == [] and refused["open"] is True
-
-
 def test_everything_that_changes_something_on_a_library_s_page_is_marked() -> None:
     assert _page("offline") == []
 
@@ -182,25 +173,173 @@ def test_a_sync_that_could_not_read_a_library_names_it() -> None:
     assert "Plex no longer lists 1 of the libraries you ticked." in message
 
 
-def test_a_folder_nothing_uses_can_be_forgotten_and_undo_adds_it_back() -> None:
-    got = _page("forget")
+def test_a_folder_that_takes_no_writing_can_be_tried_again_on_any_of_the_librarys_disks() -> None:
+    got = _page(
+        "folderNotes",
+        roots=[
+            {},
+            {
+                "id": 2,
+                "path": "/disks/b/films",
+                "libraries": [],
+                "plex_library_id": "1",
+                "unmarked": True,
+            },
+        ],
+        press="Try again",
+        refused="It can’t be written to.",
+    )
 
-    assert got["deleted"] == ["/api/engine/roots/2"]
-    assert got["added"] == [{"kind": "movie", "path": "/media/old"}]
+    assert got["said"] == [
+        "mediaman can’t write to its films folder Check the permissions of /disks/b/films, then try again.Try again"
+    ]
+    assert got["connected"] == ["/api/engine/roots/2/connected"]
+    assert got["saved"] == [] and got["errors"] == ["It can’t be written to."]
 
 
-def test_a_folder_that_takes_no_writing_can_be_tried_again() -> None:
-    got = _page("folderAgain", more={"unmarked": True}, press="Try again")
+def test_an_emptied_folder_is_used_as_it_is_by_naming_it_once_more() -> None:
+    got = _page("folderNotes", roots=[{"away": True}], press="Use it as it is")
 
-    assert got["connected"] == 1 and got["saved"] == []
-
-
-def test_a_folder_that_is_away_can_be_chosen_again_and_nothing_else_is_sent() -> None:
-    got = _page("folderAgain", more={"away": True}, press="Choose it again")
-
+    assert got["said"][0].startswith("Its films folder is empty If its disk isn’t connected, wait")
     assert got["saved"] == [
         {"profiles": [], "libraries": [{"plex_library_id": "1", "root_folder_id": 1}]}
     ]
+
+
+@pytest.mark.parametrize(
+    "roots",
+    [
+        # Another disk's folder is one the save can't name.
+        [
+            {},
+            {
+                "id": 2,
+                "path": "/disks/b/films",
+                "libraries": [],
+                "plex_library_id": "1",
+                "away": True,
+            },
+        ],
+        [{"free_bytes": 0, "deletable": "no"}],
+    ],
+)
+def test_nothing_else_about_a_folder_is_noted_on_a_librarys_page(roots) -> None:
+    assert _page("folderNotes", roots=roots)["said"] == []
+
+
+def test_a_librarys_only_folder_that_is_missing_is_named_and_looked_for_again() -> None:
+    got = _page(
+        "folderNotes",
+        roots=[{"away": True, "exists": False}],
+        press="Look again",
+        moved="/media/movies",
+    )
+
+    (note,) = got["said"]
+    assert note.startswith("Its films folder can’t be found /media/films.") and "in Plex" in note
+    assert got["connected"] == ["/api/engine/roots/1/connected"]
+    assert got["toasts"] == ["mediaman uses /media/movies now."] and got["after"] == []
+
+
+def test_a_folder_missing_from_one_of_several_disks_that_is_there_is_looked_for_again() -> None:
+    several = {"shared": True, "disks": 2, "on": None}
+    second = {"id": 2, "path": "/disks/b/films", "libraries": [], "plex_library_id": "1"}
+    got = _page(
+        "folderNotes",
+        roots=[{}, {**second, "away": True, "exists": False, "lost": True}],
+        served=several,
+        press="Look again",
+    )
+
+    (note,) = got["said"]
+    assert "/disks/b/films. Its disk is connected." in note
+    assert got["connected"] == ["/api/engine/roots/2/connected"]
+
+
+@pytest.mark.parametrize("exists", [True, False])
+def test_a_library_on_several_disks_leaves_a_disk_that_may_be_away_to_disk_space(exists) -> None:
+    several = {"shared": True, "disks": 2, "on": None}
+    got = _page("folderNotes", roots=[{"away": True, "exists": exists}], served=several)
+
+    assert got["said"] == []
+
+
+@pytest.mark.parametrize(
+    ("served", "disks", "lead", "link", "picks"),
+    [
+        (
+            {"shared": True, "disks": 4, "on": None, "bytes": 8 * 2**40},
+            4,
+            "8 TB across 4 disks. mediaman picks the disk for each film. See them",
+            "See them",
+            True,
+        ),
+        (
+            {"shared": False, "disks": 1, "on": "Media", "bytes": 8 * 2**40},
+            2,
+            "8 TB on Media. See it",
+            "See it",
+            False,
+        ),
+        (
+            {"shared": False, "disks": 1, "on": "Media", "bytes": 8 * 2**40},
+            1,
+            "1 TB on a 4 TB disk. See what is on it",
+            "See what is on it",
+            False,
+        ),
+    ],
+)
+def test_a_library_says_where_its_files_are_by_how_many_disks_there_are(
+    served, disks, lead, link, picks
+) -> None:
+    got = _page("where", served=served, disks=disks)
+
+    assert got["lead"] == lead and got["link"] == "storage/films"
+    assert got["under"].startswith("mediaman picks the disk for each title.") is picks
+
+
+def test_ticking_a_library_with_no_known_folder_leaves_its_set_up_to_the_server() -> None:
+    got = _page("ticked", made=True)
+
+    assert got["before"] == {"quality": False, "notes": []}
+    assert got["after"] == {"quality": True, "notes": []}
+    assert got["puts"] == [["1"]] and got["saved"] == []
+
+
+def test_a_ticked_library_the_server_found_no_folder_for_says_what_to_check() -> None:
+    got = _page("ticked", made=False)
+
+    (note,) = got["after"]["notes"]
+    assert "Plex keeps it in /media/films" in note and got["asked"] and got["saved"] == []
+    # The folder may well be there, and refused.
+    assert "mediaman finds no folder it can use for it" in note
+
+
+def test_a_library_whose_folder_is_not_found_is_set_up_once_it_is_said_where_it_is() -> None:
+    got = _page("ticked", made=False, typed="/srv/films")
+
+    (sent,) = got["saved"]
+    assert [lib["new_folder"] for lib in sent["libraries"]] == ["/srv/films"]
+    assert got["after"] == {"quality": True, "notes": []}
+
+
+def test_a_folder_that_is_refused_can_be_typed_again_and_is_answered_with_the_reason() -> None:
+    got = _page("typedWrong", refused="/media holds /media/tv.")
+
+    assert got["offered"] == "/media/tv"
+    assert got["errors"] == ["/media holds /media/tv."]
+    assert got["left"] == {"field": "/media", "notes": 1}
+    assert got["sent"] == ["/media", "/srv/tv"] and got["after"]
+
+
+def test_a_set_up_the_server_made_on_the_tick_is_not_written_over_by_the_one_offered() -> None:
+    got = _page("tickedOverOffer")
+
+    assert got["notes"] == []
+    (sent,) = got["saved"]
+    assert sent["libraries"] == []
+    assert sent["profiles"] == [{"key": "7", "preferred_language": "fr"}]
 
 
 def test_every_pair_of_folder_names_can_be_changed_removed_and_one_added() -> None:
@@ -335,55 +474,6 @@ def test_an_imported_size_is_not_rounded_until_another_is_typed() -> None:
     assert got["cleared"] is None
 
 
-def test_a_typed_folder_may_not_nest_in_another_or_hold_both_films_and_shows() -> None:
-    got = _pure("typedFolder")
-
-    assert got["chosen"] == {"root": 3} and got["fresh"] == {"path": "/media/kids"}
-    assert "error" in got["relative"] and "error" in got["inside"]
-    assert "error" in got["around"] and "error" in got["films"]
-
-
-def _library(sent: list[dict[str, Any]]) -> list[tuple[Any, Any]]:
-    return [(entry["root_folder_id"], entry["new_folder"]) for entry in sent]
-
-
-def test_new_titles_go_to_the_files_folder_only_where_that_folder_can_hold_them() -> None:
-    got = _page("sameFolder")
-
-    assert got["other"]["before"] is False and got["other"]["on"] is True
-    assert _library(got["other"]["sent"]) == [(None, "/media/films2")]
-    assert got["slash"] is True
-    for kept in (got["nested"], got["unknown"]):
-        assert (kept["on"], kept["sent"]) == (False, [])
-    assert "inside /media/films" in got["nested"]["note"][0]
-    assert got["unknown"]["note"] == ["Fill in where its files are first."]
-
-
-def test_new_titles_that_go_with_the_files_follow_when_the_files_folder_changes() -> None:
-    got = _page("followed")
-
-    assert got["on"] is True
-    assert _library(got["sent"]) == [(None, "/media/films-b")]
-
-
-@pytest.mark.parametrize(
-    ("value", "found", "said", "sent"),
-    [
-        ("/media/new", True, None, [(None, "/media/new")]),
-        ("/media/new", False, "can’t find that folder", []),
-        ("/media/new", None, "didn’t answer", []),
-        ("/media/films/../new", True, "“..”", []),
-    ],
-)
-def test_a_typed_folder_for_new_titles_is_taken_only_once_the_server_finds_it(
-    value, found, said, sent
-) -> None:
-    got = _page("typedNewFolder", value=value, found=found)
-
-    assert _library(got["sent"]) == sent
-    assert not got["note"] if said is None else said in got["note"][0]
-
-
 def test_a_size_that_is_no_size_keeps_the_limit_there_was_and_says_so() -> None:
     got = _page("typedSize")
 
@@ -393,58 +483,15 @@ def test_a_size_that_is_no_size_keeps_the_limit_there_was_and_says_so() -> None:
     assert got["cleared"] == {"limit": None, "note": []}
 
 
-def test_each_library_s_row_says_what_is_wrong_with_its_folder() -> None:
+def test_each_library_s_row_says_only_what_a_person_has_to_do_about_its_folder() -> None:
     assert _page("troubles") == [
         "Your own",
-        "/media/f2 can’t be found",
-        "mediaman can’t write to /media/f3. Check its permissions.",
-        "/media/f4 isn’t connected",
-        "The disk is full",
-        "Old copies can’t be deleted",
+        "Its films folder can’t be found",
+        "mediaman can’t write to its films folder",
+        "Its films folder is empty",
+        "Your own",
+        "Your own",
     ]
-
-
-@pytest.mark.parametrize(
-    ("more", "press", "refused", "offered", "errors"),
-    [
-        (
-            {"exists": False},
-            "Check again",
-            None,
-            ["Check again"],
-            ["/media/films still can’t be found"],
-        ),
-        (
-            {"away": True},
-            "Check again",
-            None,
-            ["Check again", "Choose it again"],
-            ["/media/films still isn’t connected"],
-        ),
-        (
-            {"unmarked": True},
-            "Try again",
-            "It can’t be written to.",
-            ["Try again", "Choose it again"],
-            ["It can’t be written to."],
-        ),
-    ],
-)
-def test_a_folder_still_at_fault_is_said_to_be_and_only_a_sound_disk_s_is_offered_again(
-    more, press, refused, offered, errors
-) -> None:
-    got = _page("folderFault", more=more, press=press, refused=refused)
-
-    assert got == {"offered": offered, "errors": errors}
-
-
-def test_forgetting_a_folder_that_is_gone_offers_no_undo_and_one_already_forgotten_is_quiet() -> (
-    None
-):
-    (told,) = _page("forgetGone", answered=None)["toasts"]
-
-    assert "/media/old forgotten" in told["text"] and told["undo"] is False
-    assert _page("forgetGone", answered=404)["toasts"] == []
 
 
 def test_a_title_s_own_changes_go_into_its_new_rules_and_are_no_longer_laid_over_them() -> None:
@@ -501,7 +548,6 @@ def test_a_library_of_another_type_can_be_looked_after_and_has_no_quality() -> N
 
     assert got == {
         "quality": False,
-        "same": False,
         "puts": [{"plex_libraries": ["1", "5"], "plex_libraries_base": ["1"]}],
         "saved": [],
     }

@@ -23,6 +23,7 @@ from mediaman.domain.auth import tv_viewer
 from mediaman.domain.downloads import requested, strip
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Release, TitleKey
+from mediaman.domain.engine.live import lost as engine_lost
 from mediaman.domain.library.metadata.plex_watch import PlexWatch
 from mediaman.domain.media_actions import requests as media_requests
 from mediaman.domain.media_actions import seasons as _seasons
@@ -53,6 +54,7 @@ _ROUTES = [
     ("get", "app/title/show-300/season/1", None),
     ("get", "app/person/31", None),
     ("post", "app/request", {"media_type": "movie", "tmdb_id": 5, "title": "Dune"}),
+    ("post", "app/title/tmdb-movie-5/again", {}),
 ]
 
 
@@ -171,7 +173,7 @@ def test_reads_from_one_tv_are_limited(tv, home, monkeypatch):
 
 @pytest.mark.parametrize(
     ("method", "path", "body"),
-    [r for r in _ROUTES if r[1].split("/")[1] not in ("keep", "unkeep", "request")],
+    [r for r in _ROUTES if r[1].split("/")[-1] not in ("keep", "unkeep", "request", "again")],
 )
 def test_every_read_route_is_held_to_the_read_limit(tv, home, monkeypatch, method, path, body):
     monkeypatch.setattr(
@@ -895,3 +897,15 @@ def test_a_download_waiting_for_room_says_so_on_the_tv(tv, home, conn, engine):
 
     assert [c["state"] for c in rows["downloads"]["items"]] == ["waiting_for_space"]
     assert tv.post("app/request", _DUNE).json()["outcome"] == "already_downloading"
+
+
+def test_a_continue_card_whose_disk_is_away_has_nothing_for_the_play_key(
+    tv, home, library, conn, monkeypatch
+):
+    conn.execute("UPDATE media_items SET tmdb_id = 11 WHERE id = '102'")
+    _watched_part(conn, "amy", "102")
+    monkeypatch.setattr(engine_lost, "away", lambda _c, _key: frozenset({None}))
+
+    [card] = _row(tv.get("app/home").json(), "continue")
+
+    assert (card["ref"], card["rating_key"], card["away"]) == ("movie-102", None, True)

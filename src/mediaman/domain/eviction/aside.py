@@ -27,7 +27,6 @@ from mediaman.platform.db import close_db, get_db
 from mediaman.platform.storage import configured_delete_roots, remove_set_aside, set_aside
 from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.platform.storage.mounts import disk_key
-from mediaman.shared.settings_reader import get_setting
 
 logger = logging.getLogger(__name__)
 
@@ -48,13 +47,12 @@ _unread: set[str] = set()
 def folders(conn: sqlite3.Connection) -> set[str]:
     """Every folder files may have been put aside in: each library's, ticked or not, and those
     mediaman may delete from."""
-    thresholds = get_setting(conn, "disk_thresholds", default={})
-    paths = [
-        cfg.get("path") if isinstance(cfg, dict) else None
-        for cfg in (thresholds.values() if isinstance(thresholds, dict) else ())
-    ]
+    # Imported where used: with downloads off the app loads no engine code as it starts.
+    from mediaman.domain.engine.library import places
+
+    paths = [path for own in places.folders(conn).values() for path in own]
     paths += configured_delete_roots()
-    return {os.path.normpath(p.strip()) for p in paths if isinstance(p, str) and p.strip()}
+    return {os.path.normpath(p.strip()) for p in paths if p.strip()}
 
 
 def _look(folder: str) -> dict[str, int] | None:

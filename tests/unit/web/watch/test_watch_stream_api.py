@@ -1879,3 +1879,37 @@ def test_a_start_reads_the_title_from_plex_once(alice, plex, monkeypatch):
 
     assert _start(alice).status_code == 200
     assert read == ["101"]
+
+
+TWO_FILES = (
+    '<Video type="movie" ratingKey="101" librarySectionID="1" title="Film">'
+    '<Media><Part id="1" exists="0" accessible="0">'
+    '<Stream id="11" streamType="2" selected="1" language="French"/></Part></Media>'
+    '<Media><Part id="2" exists="1" accessible="1">'
+    '<Stream id="22" streamType="2" selected="1" language="German"/></Part></Media></Video>'
+)
+
+
+def test_a_title_whose_first_file_is_gone_plays_the_second_with_its_tracks(
+    alice, plex, monkeypatch
+):
+    monkeypatch.setattr(plex_stream, "_versions", {})
+    container = ET.fromstring("<MediaContainer librarySectionID='1'/>")
+    monkeypatch.setattr(PlexWatch, "get_item", _real_get_item)
+    monkeypatch.setattr(
+        PlexWatch, "_metadata", lambda self, key, query="": (container, ET.fromstring(TWO_FILES))
+    )
+
+    resp = _start(alice)
+
+    assert [t["id"] for t in resp.json()["audio_tracks"]] == ["22"]
+    sent = {c["params"]["mediaIndex"] for c in plex.calls if "mediaIndex" in c["params"]}
+    assert sent == {"1"}
+
+
+def test_a_hover_of_a_title_whose_first_file_is_gone_plays_the_second(conn, monkeypatch):
+    monkeypatch.setattr(plex_stream, "_versions", {})
+
+    stream_api.refuse_another_title(conn, "101", _item("101"), ET.fromstring(TWO_FILES))
+
+    assert plex_stream._session_params("s", "101", "best", False)["mediaIndex"] == "1"

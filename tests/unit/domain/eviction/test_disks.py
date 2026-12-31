@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from mediaman.domain.engine.library import store
 from mediaman.domain.eviction import disks as disks_module
 from mediaman.domain.eviction.disks import (
     LibraryDisk,
@@ -23,6 +24,7 @@ from mediaman.domain.eviction.disks import (
 )
 from mediaman.domain.eviction.line import line_for
 from mediaman.domain.eviction.playing import PlayingNow
+from mediaman.domain.eviction.removed import begin_watch, save_watch
 from mediaman.platform.storage import disk_reads
 from mediaman.shared.audit import log_audit
 from tests.helpers.factories import insert_media_item
@@ -287,8 +289,9 @@ def mounts(tmp_path, monkeypatch):
                 for source, point, kind in lines
             )
         )
+        # Here and not at setup: ``container_mounts`` in a test's body makes a table too.
+        monkeypatch.setattr(disks_module, "MOUNTS", str(table))
 
-    monkeypatch.setattr(disks_module, "MOUNTS", str(table))
     return write
 
 
@@ -662,3 +665,89 @@ def test_that_anothers_files_cannot_be_read_says_nothing_of_ones_own(tmp_path, m
     assert frees_now("d", [str(ours)]) == 1
     other.join()
     assert found == [None], "the linked one still may not go"
+
+
+def _root(conn, path, disk=None):
+    root = store.add_root_folder(conn, "movie", path, "2026-01-01T00:00:00+00:00")
+    if disk:
+        disk_id = conn.execute(
+            "INSERT INTO engine_disks (name, path, shared, added_at) VALUES (?, ?, 1, 'x')",
+            (disk, path),
+        ).lastrowid
+        conn.execute(
+            "UPDATE engine_root_folders SET disk_id = ?, plex_library_id = '1' WHERE id = ?",
+            (disk_id, root),
+        )
+    conn.commit()
+    return root
+
+
+def test_with_more_than_one_disk_each_is_called_by_its_name(conn, folders):
+    media, garage = folders("media", 4000, 900), folders("garage", 2000, 100)
+    _libraries(conn, ["1"], {"1": media})
+    _root(conn, media, "Media")
+    _root(conn, garage, "Garage")
+
+    assert sorted(d.name for d in library_disks(conn)) == ["Garage", "Media"]
+
+
+def test_a_disk_is_keyed_by_its_oldest_folder(conn, folders):
+    newer, older = folders("a-films", 4000, 900), folders("tv", 4000, 900)
+    _root(conn, older)
+    _libraries(conn, ["1", "2"], {"2": older, "1": newer})
+
+    [disk] = library_disks(conn)
+
+    assert disk.disk_key == older
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        "INSERT INTO eviction_notices (disk_key, kind) VALUES (?, 'stopped')",
+        None,
+        "INSERT INTO eviction_days (disk_key, day, evicted_bytes) VALUES (?, '2026-01-01', 1)",
+    ],
+    ids=["stop", "watch", "day"],
+)
+def test_a_disk_keeps_the_key_eviction_has_stored_something_under(conn, folders, stored):
+    films, anime = folders("films", 4000, 900), folders("anime", 4000, 900)
+    _root(conn, films)
+    _libraries(conn, ["1", "2"], {"1": films, "2": anime})
+    if stored:
+        conn.execute(stored, (anime,))
+    else:
+        save_watch(conn, anime, begin_watch())
+
+    [disk] = library_disks(conn)
+
+    assert disk.disk_key == anime
+
+
+def test_a_stop_outranks_a_days_count_under_another_folder(conn, folders):
+    films, anime = folders("films", 4000, 900), folders("anime", 4000, 900)
+    _root(conn, films)
+    _libraries(conn, ["1", "2"], {"1": films, "2": anime})
+    conn.execute("INSERT INTO eviction_days (disk_key, day) VALUES (?, '2026-01-01')", (films,))
+    conn.execute("INSERT INTO eviction_notices (disk_key, kind) VALUES (?, 'stopped')", (anime,))
+
+    [disk] = library_disks(conn)
+
+    assert disk.disk_key == anime
+
+
+def test_a_folder_whose_disk_fails_is_one_that_cannot_be_read(conn, folders, monkeypatch):
+    films = folders("films", 4000, 900)
+    _libraries(conn, ["1"], {"1": films})
+    real = os.scandir
+
+    def failing(path="."):
+        if str(path) == films:
+            raise OSError(errno.EIO, "I/O error")
+        return real(path)
+
+    monkeypatch.setattr(os, "scandir", failing)
+
+    [disk] = library_disks(conn)
+
+    assert disk.reason == "the folder cannot be read"

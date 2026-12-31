@@ -174,6 +174,15 @@ class PlexScanner:
             return None
         return state.plan_scan(self._connect(), _UNKNOWN_SECTION, folder, _iso(self._clock()))
 
+    def trash_stays(self) -> bool:
+        """``PlexClient.trash_stays`` of the Plex set up; True with none, which drops nothing."""
+        try:
+            plex = self._plex_for(self._connect())
+            return plex is None or plex.trash_stays()
+        except PLEX_ERRORS as exc:
+            logger.warning("plex not asked about its trash: %s", type(exc).__name__)
+            return False
+
     def send_due(self) -> bool:
         """Send the oldest scan that is due, if the gap since the last one allows and its
         section is not refreshing. True when one was sent."""

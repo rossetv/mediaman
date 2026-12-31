@@ -28,6 +28,7 @@ from mediaman.domain.eviction.run import CLIENT_KEY, LimitState, allow_more_toda
 from mediaman.platform.db import open_thread_connection
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
+from mediaman.shared.evicted import GONE_DETAIL
 from mediaman.shared.time import now_utc
 from mediaman.web.routes.dashboard import _data, _lists, _one_read
 from mediaman.web.routes.dashboard import router as dashboard_router
@@ -585,6 +586,21 @@ class TestNotices:
         # What was kept free then, not today's setting of 20 GB.
         assert get("/api/dashboard/stats")["last_evicted"]["keep_free_bytes"] == 30 * GB
 
+    def test_a_title_that_left_with_its_disk_was_not_evicted(self, get, conn, world):
+        audit_id = log_audit(conn, "g", "evicted", GONE_DETAIL, space_bytes=20 * GB)
+        record_deleted_media(
+            conn,
+            audit_id,
+            media_type="movie",
+            tmdb_id=2,
+            tvdb_id=None,
+            season_number=None,
+            title="Glasswater",
+        )
+        conn.commit()
+
+        assert get("/api/dashboard/stats")["last_evicted"] is None
+
 
 class TestReclaimable:
     def test_each_disk_lists_its_titles_longest_untouched_first_and_marks_the_first_next(
@@ -830,6 +846,17 @@ NOON = datetime(2026, 12, 12, 12, 0, tzinfo=UTC)
 class TestEvicted:
     def _list(self, conn, **kw):
         return _lists.evicted_list(conn, "key", read_eviction_config(conn), "alex", now=NOON, **kw)
+
+    def test_what_left_with_its_disk_stays_to_be_got_again_and_says_why(self, conn, world):
+        _evict(
+            conn, "Windward", at=NOON - timedelta(hours=8), size_gb=20, detail="disk_gone", tmdb=1
+        )
+
+        [group] = self._list(conn)["groups"]
+
+        assert group["reason"] == "Its disk counted as gone"
+        assert (group["for_title"], group["keep_free_disk"]) == (None, None)
+        assert group["items"][0]["redownload"]
 
     def test_the_last_seven_days_are_grouped_by_day_and_by_what_the_room_was_for(self, conn, world):
         _evict(

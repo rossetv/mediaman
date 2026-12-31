@@ -135,6 +135,9 @@ async function door() {
   answer = { fail: { error: 'closed', status: 403, data: { error: 'closed' } } };
   await type('BBBBBBBB');
   out.refused = [doc.querySelector('.err-title').textContent, doc.querySelector('.fs-card').classList.contains('err-card')];
+  MM.setup.refused('cookie');
+  await page.tick();
+  out.cookie = [...doc.querySelectorAll('.err-msg')].map((n) => n.textContent).pop();
   return out;
 }
 

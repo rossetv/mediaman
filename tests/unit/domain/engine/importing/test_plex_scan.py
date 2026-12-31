@@ -300,3 +300,7 @@ def test_a_folder_plex_names_its_own_way_is_scanned_by_plexs_path(conn, server, 
     scanner.send_due()
 
     assert server.refreshes() == [("1", "/media/tv/Show A")]
+
+
+def test_with_no_plex_set_up_nothing_can_drop_a_title(conn):
+    assert PlexScanner(lambda: conn, lambda _conn: None).trash_stays() is True

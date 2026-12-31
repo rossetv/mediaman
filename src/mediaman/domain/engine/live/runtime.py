@@ -253,6 +253,7 @@ class Runtime:
                 None if (client := client_for()) is None else client.renamed_alike(job)
             ),
             playing=self._playing,
+            trash_stays=scanner.trash_stays,
         )
         workers = ImportWorkers(importer)
         watcher = Watcher(

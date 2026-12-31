@@ -53,6 +53,8 @@
   var NO_ROOM = 'There’s no room for it yet. It goes on once there is.';
   var UNFILED = 'Can’t be filed yet';
   var DISK_AWAY = 'The library’s disk isn’t connected. It goes on once the disk is back.';
+  // For a viewer, who is told of no disk.
+  var ON_AGAIN = 'It goes on by itself once it can.';
   var LATER = 'It’s looked for again by itself.';
   var TOLD = {
     none_found: 'No good copy is out there yet. mediaman keeps looking by itself.',
@@ -63,6 +65,7 @@
     daily_limit: 'Its searches are used up for now. It goes on by itself.',
     unavailable: 'No indexer answered.',
     client_busy: 'NZBGet isn’t ready for it yet. It goes on by itself once it is.',
+    disk_setup: 'mediaman is setting up a disk. This goes on once it is done.',
     library_away: DISK_AWAY,
     unheard: 'The place that had a copy didn’t answer. mediaman asks it again by itself.',
     not_fetched: 'A copy was found but couldn’t be fetched. It tries again by itself.',
@@ -71,6 +74,7 @@
     turn: 'It’s looked for by itself when its turn comes.',
     news_server: 'NZBGet gets nothing from its news server. This goes on by itself once the server answers.'
   };
+  var AWAY_VIEWERS = 'Part of the library isn’t connected right now. This goes on by itself once it is.';
   // Where a viewer is told other words than an admin.
   var VIEWERS = {
     none_taken: 'No good copy is out there yet.',
@@ -79,8 +83,9 @@
     unavailable: LATER,
     unheard: LATER,
     client_busy: LATER,
+    disk_setup: LATER,
     not_fetched: LATER,
-    library_away: 'An admin has to look at the library’s disk first. This one then goes on by itself.',
+    library_away: AWAY_VIEWERS,
     news_server: 'An admin has to look at the downloads first. This one then goes on by itself.'
   };
 
@@ -231,7 +236,7 @@
     if (isStuck(item)) {
       if (misfiled(item)) return said('Can’t play yet', misfiled(item), { pct: null });
       if (item.stuck === 'room') return said(D.space(item), NO_ROOM, { pct: share(item) });
-      if (item.stuck === 'disk') return said('On hold', waitsFor(item) || DISK_AWAY, { pct: share(item) });
+      if (item.stuck === 'disk') return said('On hold', waitsFor(item) || (isAdmins(item) ? DISK_AWAY : ON_AGAIN), { pct: share(item) });
       // Held for a reason of its own, it is tried again, and then another copy is taken.
       return said(D.word('getting'), 'It carries on by itself.', { pct: null });
     }
@@ -506,7 +511,11 @@
         // Only an admin is told what holds it.
         return row.held === 'limit' ? 'There’s no room for it, and today’s limit on evicting is reached.' : NO_ROOM;
       case 'hold':
-        if (!admin) return 'An admin has to look at the library first. This then goes on by itself.';
+        // A viewer is told of no disk.
+        if (!admin) {
+          return row.held_by === 'disk' ? AWAY_VIEWERS
+            : 'An admin has to look at the library first. This then goes on by itself.';
+        }
         if (row.asks) return waitsFor(row);
         return row.held_by === 'disk' ? DISK_AWAY : 'It goes on by itself.' + part;
       case 'downloading': {
@@ -632,7 +641,7 @@
     var disk = room.disk || 'the disk';
     var text = item.told === 'no_space' ? 'The copy found needs ' + D.gb(room.need) + ' more on ' + disk + '.'
       : (room.disk || 'The disk') + ' is full. This one needs ' + D.gb(room.need) + ' more.';
-    return text + ' It goes on by itself once there is room.';
+    return text + (room.shut ? ' ' + room.shut : '') + ' It goes on by itself once there is room.';
   };
 
   function whyHeld(item) {

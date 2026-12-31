@@ -9,7 +9,9 @@
 | Sign-in brings the sign-in page back | You are on plain http: set `MEDIAMAN_FORCE_SECURE_COOKIES: "false"`, or use [https](https.md) |
 | Every request is refused | Add the name you use to `MEDIAMAN_ALLOWED_HOSTS` |
 | Nothing downloads | Settings → Downloads says what is missing; each library must be set up in [Libraries](downloads.md#2-tell-mediaman) |
-| Nothing is evicted | Check the three steps in [Disk space](storage.md#turn-it-on); the log names a refused folder |
+| Nothing is evicted | Check the two steps in [Disk space](storage.md#turn-it-on); the log names a refused folder |
+| A disk is not under **Add a disk** | Give mediaman the folder above your media disks: [Add a disk](storage.md#add-a-disk) |
+| A disk you plugged back in is still away | You gave it by itself: `docker compose restart mediaman` |
 | Video stalls behind a proxy | [The proxy buffers it](https.md#set-it-up) |
 | Someone is locked out | `docker compose exec mediaman mediaman-unlock-user <name>`. Five wrong passwords or codes lock a name for 15 minutes, ten for an hour, fifteen for a day. A passkey still signs them in |
 | A passkey or authenticator app is lost | Sign in with the password and a recovery code (a viewer without two-step needs the password alone). No codes left either: `docker compose exec mediaman mediaman-reset-sign-in <name>` removes their passkeys, two-step sign-in, codes, sign-ins and locks. Password, TVs and Claude stay |
@@ -19,12 +21,23 @@
 
 `/healthz` answers 200 while mediaman runs.
 
+## Move one title
+
+mediaman moves titles between [disks](storage.md#several-disks) by itself. To have one moved:
+
+```bash
+docker compose exec mediaman mediaman-move-title "Orbit Seven" --season 2 --to "Garage"
+```
+
+Give a name or TMDB id and the disk's name from Disk space; `--season` moves one season of a show. The running app does the move, and the command prints how it goes.
+
 ## Environment
 
 | Variable | Default | What it does |
 |---|---|---|
 | `MEDIAMAN_DELETE_ROOTS` | none | Folders it may delete from, `:` between them |
 | `MEDIAMAN_ENGINE` | `on` | `off` stops downloads, and then nothing is deleted |
+| `MEDIAMAN_AUTO_MOVE` | `on` | `off` stops titles moving off the fastest disk by themselves. **Stop using it** still moves them |
 | `MEDIAMAN_FORCE_SECURE_COOKIES` | on | `false` allows sign-in over plain http |
 | `MEDIAMAN_TRUSTED_PROXIES` | none | Your reverse proxy's address; commas between several |
 | `MEDIAMAN_ALLOWED_HOSTS` | any | Names mediaman answers to |
@@ -41,4 +54,5 @@
 - Quality is Automatic, or a step from 1080p down to 480p.
 - It runs as one process.
 - Give its container no CPU limit (`cpus`) on a Mac: there a slow disk uses the limit up and the whole app freezes. `cpu_shares` is fine.
-- A very fast download can fill a shared disk before room is made. NZBGet then pauses, and mediaman resumes it once there is room.
+- A very fast download can fill a disk before room is made. NZBGet then pauses, and mediaman resumes it once there is room.
+- After a title moves to another disk, Plex may detect its intros and credits again.

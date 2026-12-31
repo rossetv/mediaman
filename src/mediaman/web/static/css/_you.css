@@ -230,7 +230,8 @@
   }
   .you__views { border-radius: 0; }
   .you.is-open .you__panel { transform: none; transition: transform var(--dur-slow) var(--ease-push); }
-  .you__panel.is-dragged { transition: none; }
+  .you.is-open .you__panel.is-dragged,
+  .you__veil:has(+ .you__panel.is-dragged) { transition: none; }
   .you__grab { display: none; touch-action: none; }
   .you__bar { min-height: 56px; padding: calc(6px + env(safe-area-inset-top, 0px)) 8px 6px; touch-action: none; }
   .you__title { font-size: calc(18rem / 17); }

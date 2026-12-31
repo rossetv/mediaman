@@ -208,7 +208,7 @@ const scenarios = {
   },
 
   async joined() {
-    const p = load({ mail: 'on', reply: { joined: true, message: 'It is already on its way.' } });
+    const p = load({ mail: 'on', reply: { joined: true, message: 'It is already on its way' } });
     const get = p.box.querySelector('.rec-spot__get');
     get.wake();
     await settle();

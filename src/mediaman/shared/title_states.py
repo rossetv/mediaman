@@ -22,7 +22,7 @@ ACTION_WAITING_FOR_SPACE: Final = "waiting_for_space"
 UNPLAYED: Final = {
     "unlisted": "Not listed yet",
     "unset": "Plex isn’t set up",
-    "away": "Disk isn’t connected",
+    "away": "Can’t be played right now",
     "lost": "File can’t be found",
     "misfiled": "Filed as another show",
     # The disk has not answered, so nothing is said of the file.

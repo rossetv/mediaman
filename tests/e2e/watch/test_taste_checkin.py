@@ -716,16 +716,15 @@ def test_a_portrait_newer_than_the_one_walked_through_is_left_unseen(
     # Played too little for the moved strip, which reads the portrait too: only the check-in does.
     with taste_data.db(watch_state) as conn:
         conn.execute("DELETE FROM played_titles WHERE username = 'amy'")
-    reads = {"n": 0}
+    landed = {"now": False}
 
     def portrait(route: Any) -> None:
         data = route.fetch().json()
-        reads["n"] += 1
-        # The first read has posters still being looked up, so it is read again; by then a
-        # rewrite has landed.
-        if reads["n"] == 1:
-            data["filling"] = True
-        else:
+        # Read again while posters are being looked up, which ends as the rewrite lands.
+        data["filling"] = not landed["now"]
+        data["left"] = 7
+        if landed["now"]:
+            data["left"] = 3
             data["portrait"]["made_at"] = "2099-01-01T00:00:00+00:00"
         route.fulfill(json=data)
 
@@ -735,13 +734,12 @@ def test_a_portrait_newer_than_the_one_walked_through_is_left_unseen(
     try:
         page.goto(f"{watch_state.url}/profile/taste")
         dialog = page.locator(_DIALOG)
-        dialog.get_by_role("button", name="Refresh taste").click()
+        # Off the overview before it lands: drawn there, the new one would have been seen.
+        _to(page, "Anything else mediaman should know?")
+        expect(dialog.locator(".ck-tell__line")).to_contain_text("7 answers left")
+        landed["now"] = True
         page.clock.run_for(5000)
-        page.wait_for_function("() => true")
-        for _ in range(30):
-            if reads["n"] >= 2:
-                break
-            page.wait_for_timeout(100)
+        expect(dialog.locator(".ck-tell__line")).to_contain_text("3 answers left", timeout=8000)
         page.keyboard.press("Escape")
         expect(page.locator(_DIALOG)).to_have_count(0)
         page.wait_for_timeout(300)

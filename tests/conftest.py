@@ -98,6 +98,7 @@ class _Shard:
 # What a file costs is told by its size, but for these: about how many seconds of one processor
 # each takes on a CI machine, and how many bytes of any other file take a second.
 _SLOW_FILES = {
+    "integration/test_disks_flow.py": 1000,
     "unit/test_imports_alone.py": 190,
     "unit/domain/engine/search/test_few.py": 80,
     "unit/domain/engine/search/test_further.py": 70,

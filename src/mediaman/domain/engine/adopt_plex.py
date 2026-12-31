@@ -3,8 +3,10 @@
 A fresh install with no Sonarr or Radarr has nothing in ``engine_`` tables yet, so the engine
 would fetch what Plex already holds. This reads each Plex library whose engine settings name a
 root folder and records its titles and files, so the engine owns them and never grabs them
-again. What is wanted of the rest follows the library's ``monitor_new``: a movie is monitored
-only under ``all``, and an episode as ``refresh_episodes`` monitors a new one.
+again. A library on several disks is read in each of its root folders, and a file elsewhere than
+its title says its own place. What is wanted of the rest follows the library's ``monitor_new``:
+a movie is monitored only under ``all``, and an episode as ``refresh_episodes`` monitors a new
+one.
 A show Plex's record has as anime is taken as anime, whatever its library's series type.
 
 It is safe to run again: a title the engine already tracks, by TMDB id, is left as it is, but
@@ -49,7 +51,8 @@ from typing import TYPE_CHECKING, Any, cast
 from mediaman.domain.engine import state
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.config_store import list_library_settings
-from mediaman.domain.engine.library import on_disk, store
+from mediaman.domain.engine.library import on_disk, presence, store
+from mediaman.domain.engine.library import places as disks
 from mediaman.domain.engine.metadata.numbering import plan_refresh
 from mediaman.domain.engine.metadata.tmdb import (
     TmdbAuthError,
@@ -102,6 +105,12 @@ class _Library:
     mapper: PathMapper
     now: str
     summary: AdoptSummary
+    #: Every root folder the library has titles in, ``root`` first: the others are on other disks.
+    roots: list[sqlite3.Row] = field(default_factory=list)
+    #: Those of *roots* whose disk is away, and the paths a move has under way or has yet to
+    #: clear: no file there is taken.
+    away: set[str] = field(default_factory=set)
+    moving: set[str] = field(default_factory=set)
     #: How many files of each of the library's shows every folder below the root holds.
     whose: dict[str, Counter[str]] = field(default_factory=dict)
     #: The shows Plex knows that have a folder named after them somewhere inside each folder.
@@ -120,7 +129,7 @@ class _Library:
     #: When each thing an earlier reading left owed was first found so; and what this one does.
     owed_since: Mapping[str, str] = field(default_factory=dict)
     still_owed: dict[str, str] = field(default_factory=dict)
-    #: Folders outside the root whose disk did not answer.
+    #: Folders whose disk did not answer.
     silent: set[str] = field(default_factory=set)
 
     def is_overdue(self, what: str) -> bool:
@@ -205,19 +214,24 @@ def adopt_from_plex(
     now: str,
     from_plex: PathMapper | None = None,
     names: Mapping[str, str] | None = None,
+    whole: bool = True,
 ) -> AdoptSummary:
     """Adopt the titles of every Plex library whose settings name a root folder.
 
     *tmdb* is needed for shows (their episodes come from TMDB, and a show Plex knows only by
     its TVDB id is found there); without it every show is skipped. *from_plex* maps a path as
     Plex sees it to the same path as mediaman does, when the two differ. *names* is every
-    library Plex lists now, by id, with its name.
+    library Plex lists now, by id, with its name. Where *plex* does not list the *whole* of each
+    library, what is known of the last reading that did stays as it is.
     """
     summary = AdoptSummary()
     owed_before, missing_before = _kept(conn, _OWED_KEY), _kept(conn, _MISSING_KEY)
     missing_now: dict[str, int] = {}
     owed_now: dict[str, Mapping[str, str]] = {}
     asked: Any = _Tmdb(tmdb) if tmdb is not None else None
+    folders, moving = disks.folders(conn), _moving(conn)
+    rows = conn.execute("SELECT id, path FROM engine_root_folders ORDER BY id").fetchall()
+    away = set(presence.away(conn)) if any(len(f) > 1 for f in folders.values()) else set()
     for settings in list_library_settings(conn):
         plex_id = settings["plex_library_id"]
         name = (names or {}).get(plex_id) or f"library {plex_id}"
@@ -235,6 +249,9 @@ def adopt_from_plex(
         lib = _Library(
             settings, name, root, from_plex or PathMapper([]), now, summary, owed_since=before
         )
+        mine = folders.get(plex_id, [])
+        lib.roots = [root, *(r for r in rows if r["path"] in mine and r["id"] != root["id"])]
+        lib.away, lib.moving = away, moving
         try:
             if settings["kind"] == "movie":
                 for item in _listed(plex.get_movie_items, plex_id):
@@ -250,6 +267,8 @@ def adopt_from_plex(
             continue
         missing_now[plex_id] = _say_missing(lib) + lib.put_off
         owed_now[plex_id] = lib.still_owed
+    if not whole:
+        return summary
     with write_transaction(conn):
         for key, kept in ((_OWED_KEY, owed_now), (_MISSING_KEY, missing_now)):
             conn.execute(
@@ -262,6 +281,19 @@ def adopt_from_plex(
 def _kept(conn: sqlite3.Connection, key: str) -> dict[str, Any]:
     row = conn.execute("SELECT value FROM engine_meta WHERE key = ?", (key,)).fetchone()
     return {} if row is None else cast("dict[str, Any]", json.loads(row[0]))
+
+
+def _moving(conn: sqlite3.Connection) -> set[str]:
+    """The paths that belong to a move: both ends of one under way, and the copy one that ended
+    has yet to clear away."""
+    paths: set[str] = set()
+    for state_, files in conn.execute("SELECT state, files FROM engine_moves"):
+        for one in json.loads(files):
+            if state_ in ("queued", "copying", "copied", "switched"):
+                paths.update((one["from"], one["to"]))
+            elif one.get("made"):
+                paths.add(one["from"] if state_ == "done" else one["to"])
+    return paths
 
 
 def files_not_found(conn: sqlite3.Connection) -> int:
@@ -361,17 +393,23 @@ def _as_mediaman_sees(lib: _Library, path: str) -> str:
         return ""
 
 
+def _root_of(lib: _Library, path: str) -> sqlite3.Row | None:
+    """The library's root folder that *path*, as mediaman sees it, is in; the innermost."""
+    holding = [r for r in lib.roots if path.startswith(r["path"].rstrip("/") + "/")]
+    return max(holding, key=lambda r: len(r["path"]), default=None)
+
+
 def _below_root(lib: _Library, path: str) -> tuple[str, list[str]] | str:
-    """*path*, as Plex sees it, where mediaman does, with its parts below the root folder; or
+    """*path*, as Plex sees it, where mediaman does, with its parts below its root folder; or
     why the file cannot be used. Looks at no disk."""
     mine = _as_mediaman_sees(lib, path)
     if mine and not mine.startswith("/"):
         return _WINDOWS
-    below = lib.root["path"].rstrip("/") + "/"
-    if not mine.startswith(below):
+    root = _root_of(lib, mine)
+    if root is None:
         return _OUTSIDE
     try:
-        parts = store.clean_relative_path(mine[len(below) :]).split("/")
+        parts = store.clean_relative_path(mine[len(root["path"].rstrip("/")) + 1 :]).split("/")
     except ValueError:
         return "has a name mediaman cannot use, such as one with a backslash"
     return (mine, parts) if len(parts) > 1 else _LOOSE
@@ -389,7 +427,21 @@ def _unusable(root: str, sizes: Mapping[str, int]) -> dict[str, str]:
 def _not_to_take(lib: _Library, sizes: Mapping[str, int]) -> dict[str, str]:
     """Which of a title's files, by their path here with the size Plex gives, must not be taken
     for it, and why. Every file of a film or a show recorded for it has passed here."""
-    wrong = _unusable(lib.root["path"], sizes)
+    wrong: dict[str, str] = {}
+    for root in lib.roots:
+        held = {p: size for p, size in sizes.items() if _root_of(lib, p) is root}
+        if not held:
+            continue
+        try:
+            if root["path"] in lib.silent:
+                raise on_disk.DiskSilent(root["path"])
+            wrong |= _unusable(root["path"], held)
+        except on_disk.DiskSilent:
+            # A disk that does not answer holds up its own files alone.
+            if len(lib.roots) == 1:
+                raise
+            lib.silent.add(root["path"])
+            wrong |= {p: f"is on a disk that does not answer, at {p}" for p in held}
     if wrong and not lib.missing:
         lib.first_missing = next(iter(wrong.values()))
     lib.there += len(sizes) - len(wrong)
@@ -886,13 +938,8 @@ def _want_no_more(
 
 def _movie_file(conn: sqlite3.Connection, movie_id: int) -> str | None:
     """Where the tracked movie's file is recorded to be."""
-    row = conn.execute(
-        "SELECT f.relative_path FROM engine_movies m JOIN engine_movie_files f ON f.id = m.file_id"
-        " WHERE m.id = ?",
-        (movie_id,),
-    ).fetchone()
-    folder = store.get_title_path(conn, "movie", movie_id)
-    return None if row is None or folder is None else posixpath.join(folder, row[0])
+    row = conn.execute("SELECT file_id FROM engine_movies WHERE id = ?", (movie_id,)).fetchone()
+    return None if row is None else disks.file_path(conn, "movie", row[0])
 
 
 def _owe(lib: _Library, title: str) -> None:
@@ -904,7 +951,12 @@ def _owe(lib: _Library, title: str) -> None:
 
 
 def _fill_movie(
-    conn: sqlite3.Connection, lib: _Library, row: sqlite3.Row, item: Any, found: _Found
+    conn: sqlite3.Connection,
+    lib: _Library,
+    row: sqlite3.Row,
+    item: Any,
+    found: _Found,
+    root_id: int,
 ) -> str | None:
     """Give the tracked movie, which has no file, the one Plex has."""
     path, size, parts = found
@@ -923,7 +975,7 @@ def _fill_movie(
                     lib.put_off += 1
                     return ALREADY
                 continue  # a download has started since they were stopped
-            _place(conn, "engine_movies", row, lib, _folders(parts[:-1]))
+            _place(conn, "engine_movies", row, lib, root_id, _folders(parts[:-1]))
             if lib.settings["monitor_new"] != "all":
                 conn.execute("UPDATE engine_movies SET monitored = 0 WHERE id = ?", (row["id"],))
             store.add_movie_file(
@@ -940,16 +992,78 @@ def _fill_movie(
 
 
 def _place(
-    conn: sqlite3.Connection, table: str, row: sqlite3.Row, lib: _Library, folder: str
+    conn: sqlite3.Connection,
+    table: str,
+    row: sqlite3.Row,
+    lib: _Library,
+    root_id: int,
+    folder: str,
 ) -> None:
-    """Put a tracked title with no file in the folder its files are in. Under another root
-    folder than it was to go in, it is of the library there."""
-    library, root_id = lib.settings["plex_library_id"], lib.root["id"]
+    """Put a tracked title with no file in the folder its files are in. Under a root folder of
+    another library than it was to go in, it is of the library there."""
+    library = lib.settings["plex_library_id"]
+    same = any(r["id"] == row["root_folder_id"] for r in lib.roots)
+    kind = "movie" if table == "engine_movies" else "series"
+    store.set_title_path(conn, kind, row["id"], root_id, folder)
     conn.execute(
-        f"UPDATE {table} SET plex_library_id = CASE WHEN root_folder_id IS ?"
-        " THEN COALESCE(plex_library_id, ?) ELSE ? END, root_folder_id = ?, path = ? WHERE id = ?",
-        (root_id, library, library, root_id, store.clean_relative_path(folder), row["id"]),
+        f"UPDATE {table} SET plex_library_id = CASE WHEN ? THEN COALESCE(plex_library_id, ?)"
+        " ELSE ? END WHERE id = ?",
+        (same, library, library, row["id"]),
     )
+
+
+def _root_id(lib: _Library, path: str) -> int:
+    """The id of the root folder a held file, at *path* as Plex sees it, is in."""
+    root = _root_of(lib, _as_mediaman_sees(lib, path))
+    assert root is not None  # only a file below a root folder is held
+    return int(root["id"])
+
+
+def _show_folders(
+    lib: _Library, show: str, held: Mapping[str, _Held], titles: Sequence[str]
+) -> dict[int, list[str]]:
+    """The show's own folder on each disk that has files of it and tells which it is, by root
+    folder id."""
+    on: dict[int, dict[str, _Held]] = {}
+    for path, one in held.items():
+        on.setdefault(_root_id(lib, path), {})[path] = one
+    found = {root: _show_folder(lib, show, some, titles) for root, some in on.items()}
+    return {root: folder for root, folder in found.items() if folder is not None}
+
+
+def _home_of(lib: _Library, held: Mapping[str, _Held], folders: Mapping[int, list[str]]) -> int:
+    """The root folder that holds most of the show's files in its folder there; the library's own
+    where two hold as many."""
+    count = Counter(
+        root
+        for path, (_, parts, _) in held.items()
+        if (folder := folders.get(root := _root_id(lib, path))) and parts[: len(folder)] == folder
+    )
+    return max(folders, key=lambda root: (count[root], root == lib.root["id"]))
+
+
+def _own_folder(parts: list[str], home: list[str], there: list[str] | None) -> list[str] | None:
+    """The show's folder that a file at *parts* is in: of the home's name, else the one its disk
+    has."""
+    return next((f for f in (home, there) if f and parts[: len(f)] == f), None)
+
+
+def _set_place(
+    conn: sqlite3.Connection,
+    table: str,
+    file_id: int,
+    root_id: int,
+    folder: list[str],
+    home_id: int,
+    home: list[str],
+) -> None:
+    """Have a file on another disk than its title's say its own root folder, and its folder
+    where that differs from the title's."""
+    if root_id != home_id:
+        conn.execute(
+            f"UPDATE {table} SET root_folder_id = ?, folder = ? WHERE id = ?",
+            (root_id, None if folder == home else _folders(folder), file_id),
+        )
 
 
 def _fill_series(
@@ -958,36 +1072,46 @@ def _fill_series(
     row: sqlite3.Row,
     held: dict[str, _Held],
     outside: list[tuple[int, list[_Place]]],
-    home: list[str] | None,
+    folders: Mapping[int, list[str]],
     added: dict[int, str],
 ) -> str | None:
     """Give the tracked series' episodes that have no file the ones Plex has, where they are
-    in the series' own folder; one with no file at all is put in *home*, theirs. Episodes seen
-    elsewhere, *outside* the root folder too, each with its size, are not wanted: the copy there
-    is enough. Nothing is changed of one being downloaded whose file Plex gives no size of."""
+    in the series' own folder; one with no file at all is put in theirs, of *folders*. Episodes
+    seen elsewhere, *outside* the root folders too, each with its size, are not wanted: the copy
+    there is enough. Nothing is changed of one being downloaded whose file Plex gives no size
+    of."""
     series_id, now = row["id"], lib.now
     rows = store.list_episodes(conn, series_id)
     numbered = {(e["season_number"], e["episode_number"]): e["id"] for e in rows}
     dated = {e["id"]: d for e in rows if (d := air_day(e["air_date_utc"])) is not None}
     empty = all(e["file_id"] is None for e in rows)
+    home, home_id = None, 0
     if not empty:
-        same_root = row["root_folder_id"] == lib.root["id"] and row["path"]
-        home = row["path"].split("/") if same_root else None
+        home_id = row["root_folder_id"]
+        if row["path"] and any(r["id"] == home_id for r in lib.roots):
+            home = row["path"].split("/")
+    elif folders:
+        home_id = _home_of(lib, held, folders)
+        home = folders[home_id]
     lacking = episodes_lacking_files(conn, series_id, idle=False)
     downloading = lacking - episodes_lacking_files(conn, series_id)
     fits: dict[str, list[int]] = {}
     elsewhere: set[int] = set()
     put_off = 0
+    at: dict[str, tuple[int, list[str]]] = {}
     for path, (size, parts, places) in held.items():
         ids = _episodes_at(numbered, dated, places) & lacking
         if not size and ids & downloading:
             lacking -= ids & downloading
             ids -= downloading
             put_off += 1
-        if home is None or parts[: len(home)] != home:
+        root_id = _root_id(lib, path)
+        there = folders.get(root_id) if root_id != home_id else None
+        if home is None or (folder := _own_folder(parts, home, there)) is None:
             elsewhere |= ids
         elif ids:
             fits[path] = sorted(ids)
+            at[path] = root_id, folder
             lacking -= ids
     for size, places in outside:
         ids = _episodes_at(numbered, dated, places)
@@ -1023,17 +1147,20 @@ def _fill_series(
             if not still:
                 return None if owed else ALREADY
             if empty:
-                _place(conn, "engine_series", row, lib, _folders(home))
+                _place(conn, "engine_series", row, lib, home_id, _folders(home))
             for path, still_lacking in still.items():
                 size, parts, places = held[path]
-                record_file(
+                root_id, folder = at[path]
+                file_id = record_file(
                     conn,
                     series_id,
                     still_lacking,
-                    _folders(parts[len(home) :]),
+                    _folders(parts[len(folder) :]),
                     min((added[s] for s, _, _ in places), default=now),
+                    root_id=root_id,
                     **_file_fields(path, size, "tv"),
                 )
+                _set_place(conn, "engine_episode_files", file_id, root_id, folder, home_id, home)
             if lib.settings["monitor_new"] != "all":
                 kept_ids = [i for ids in still.values() for i in ids]
                 store.set_episodes_monitored(conn, kept_ids, False)
@@ -1047,14 +1174,19 @@ def record_file(
     episode_ids: list[int],
     relative_path: str,
     now: str,
+    *,
+    root_id: int | None = None,
     **fields: Any,
 ) -> int:
     """Record the file for its episodes; one recorded already, for another episode it holds, is
-    linked to these too. Joins the caller's transaction."""
+    linked to these too. With *root_id*, only one in that root folder is the same file. Joins the
+    caller's transaction."""
     row = conn.execute(
-        "SELECT id FROM engine_episode_files WHERE series_id = ? AND relative_path = ?"
-        " AND id IN (SELECT file_id FROM engine_episodes WHERE series_id = ?)",
-        (series_id, store.clean_relative_path(relative_path), series_id),
+        "SELECT id FROM engine_episode_files WHERE series_id = ?1 AND relative_path = ?2"
+        " AND id IN (SELECT file_id FROM engine_episodes WHERE series_id = ?1)"
+        " AND (?3 IS NULL OR id IN (SELECT file_id FROM engine_file_places"
+        " WHERE kind = 'episode' AND root_folder_id = ?3))",
+        (series_id, store.clean_relative_path(relative_path), root_id),
     ).fetchone()
     if row is None:
         return store.add_episode_file(conn, episode_ids, relative_path, now, **fields)
@@ -1085,7 +1217,7 @@ def _movie(
         if isinstance(where, str):
             dropped.append(f"file {where}")
             lib.not_looked_for[where] += 1
-        else:
+        elif where[0] not in lib.moving:
             places[where[0]] = (path, size, where[1])
     if row is not None and not movie_lacks_file(conn, row["id"], idle=False):
         if _movie_file(conn, row["id"]) in places:
@@ -1093,13 +1225,16 @@ def _movie(
         return ALREADY
     wrong = _not_to_take(lib, {mine: size for mine, (_, size, _) in places.items()})
     dropped.extend(f"file {why}" for why in wrong.values())
-    found = [f for mine, f in places.items() if mine not in wrong]
+    found = [(mine, f) for mine, f in places.items() if mine not in wrong]
     if not found:
         reason = _first_reason(dropped, "no file in a folder of its own under the root folder")
         return _Lost(reason) if wrong else reason
-    path, size, parts = max(found, key=lambda f: f[1])
+    # The largest; of two copies, the one on the library's own disk.
+    best, (path, size, parts) = max(found, key=lambda f: (f[1][1], _root_of(lib, f[0]) is lib.root))
+    root = _root_of(lib, best)
+    assert root is not None
     if row is not None:
-        return _fill_movie(conn, lib, row, item, (path, size, parts))
+        return _fill_movie(conn, lib, row, item, (path, size, parts), root["id"])
     info = None
     if tmdb is not None:
         # Without its details, adopted all the same, the next reading would call it tracked for
@@ -1116,7 +1251,7 @@ def _movie(
             imdb_id=info.imdb_id if info else None,
             original_language=info.original_language if info else None,
             plex_library_id=lib.settings["plex_library_id"],
-            root_folder_id=lib.root["id"],
+            root_folder_id=root["id"],
             # The folder the file is in: under a library sorted into subfolders, such as
             # Action/Film (2020), the subfolder is not the film's own.
             path=_folders(parts[:-1]),
@@ -1132,11 +1267,27 @@ def _movie(
     return None
 
 
+def _episode_path(lib: _Library, episode: Any) -> str:
+    """The episode's file, as Plex sees it: of versions on several disks, one whose disk is
+    there, the library's own first."""
+    versions = episode.get("versions") or []
+    if len(lib.roots) < 2 or len(versions) < 2:
+        return str(episode["path"])
+
+    def rank(path: str) -> tuple[bool, bool, bool, str]:
+        mine = _as_mediaman_sees(lib, path)
+        root = _root_of(lib, mine)
+        away = mine in lib.moving or root is None or root["path"] in lib.away
+        return away, root is not lib.root, root is None, path
+
+    return min((str(f["path"]) for version in versions for f in version), key=rank)
+
+
 def _held_files(
     lib: _Library, seasons: list[PlexSeasonItem]
 ) -> tuple[dict[str, _Held], dict[str, tuple[str, list[_Place]]], bool]:
     """Each file of the show once, with the (season, episode, air date) it holds and its parts
-    below the root; those that cannot be attached at all, with why; and whether any was looked
+    below its root; those that cannot be attached at all, with why; and whether any was looked
     for on disk in vain."""
     held: dict[str, _Held] = {}
     loose: dict[str, tuple[str, list[_Place]]] = {}
@@ -1144,7 +1295,7 @@ def _held_files(
     for season in seasons:
         sizes = {f["path"]: f["size"] for f in season["tracked_files"]}
         for episode in season["episodes"]:
-            path = episode["path"]
+            path = _episode_path(lib, episode)
             if not path:  # Plex lists the episode but holds no file for it
                 continue
             place = (
@@ -1158,6 +1309,8 @@ def _held_files(
                 if path not in loose:
                     lib.not_looked_for[why] += 1
                 loose.setdefault(path, (why, []))[1].append(place)
+                continue
+            if where[0] in lib.moving:
                 continue
             mine[where[0]] = path
             held.setdefault(path, (sizes.get(path, 0), where[1], []))[2].append(place)
@@ -1195,7 +1348,7 @@ def _series(
     if not held and lost:
         return _Lost(_first_reason(unattached, ""))
     if row is not None:
-        home = _show_folder(lib, show, held, [*titles, row["title"]])
+        folders = _show_folders(lib, show, held, [*titles, row["title"]])
         there = {
             path: mine
             for path, (why, _) in loose.items()
@@ -1208,14 +1361,17 @@ def _series(
             for path, (_, places) in loose.items()
             if there.get(path) in seen
         ]
-        return _fill_series(conn, lib, row, held, outside, home, added)
+        return _fill_series(conn, lib, row, held, outside, folders, added)
     if not held:
         return _first_reason(unattached, "no file in a folder of its own under the root folder")
     assert tmdb is not None  # without it only a tracked series comes this far
     info = tmdb.series(tmdb_id)
-    home = _show_folder(lib, show, held, [*titles, info.title, *(a.title for a in info.alt_titles)])
-    if home is None:
+    named = [*titles, info.title, *(a.title for a in info.alt_titles)]
+    folders = _show_folders(lib, show, held, named)
+    if not folders:
         return "mediaman cannot tell which folder is the show's own, so it is left as it is"
+    home_id = _home_of(lib, held, folders)
+    home = folders[home_id]
     series_type = library_type(lib.settings)
     plan = plan_refresh(info, "tmdb", series_type=series_type)
     attached = 0
@@ -1234,7 +1390,7 @@ def _series(
             status=info.status,
             runtime_minutes=plan.runtime_minutes,
             plex_library_id=lib.settings["plex_library_id"],
-            root_folder_id=lib.root["id"],
+            root_folder_id=home_id,
             path=_folders(home),
         )
         for alt in info.alt_titles:
@@ -1258,15 +1414,16 @@ def _series(
             blocked = {b for _, b in matches if b}
             ids = [i for i in matched if i not in taken]
             aside.update(blocked)
-            own = parts[: len(home)] == home
-            if not own or not ids:
+            root_id = _root_id(lib, path)
+            folder = _own_folder(parts, home, folders.get(root_id) if root_id != home_id else None)
+            if folder is None or not ids:
                 if not matched and all(season == 0 for season, _, _ in places):
                     continue  # nothing shows which of TMDB's specials it is: no reason to give
                 if not matched and blocked:
                     why = "has air dates that disagree with the episodes TMDB lists"
                 elif not matched:
                     why = "matches no episode TMDB lists"
-                elif not own:
+                elif folder is None:
                     why = "is in a second folder of the show"
                     aside.update(matched)
                 else:
@@ -1274,9 +1431,10 @@ def _series(
                 dropped.append(f"file {why}")
                 continue
             taken.update(ids)
-            store.add_episode_file(
-                conn, ids, _folders(parts[len(home) :]), when, **_file_fields(path, size, "tv")
+            file_id = store.add_episode_file(
+                conn, ids, _folders(parts[len(folder) :]), when, **_file_fields(path, size, "tv")
             )
+            _set_place(conn, "engine_episode_files", file_id, root_id, folder, home_id, home)
             attached += 1
         if not attached:
             raise _Unadoptable(
@@ -1296,5 +1454,8 @@ def _whole_series_kept(
     folder = store.get_title_path(conn, "series", row["id"])
     paths = [e["path"] for s in seasons for e in s["episodes"] if e["path"]]
     here = [w[0] for path in paths if not isinstance(w := _below_root(lib, path), str)]
-    lib.there += sum(folder is not None and mine.startswith(folder + "/") for mine in here)
+    folders = [folder] if folder else []
+    if folder and any(r["id"] == row["root_folder_id"] for r in lib.roots):
+        folders = [posixpath.join(r["path"], row["path"]) for r in lib.roots]
+    lib.there += sum(any(mine.startswith(f + "/") for f in folders) for mine in here)
     return ALREADY

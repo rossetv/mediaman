@@ -68,7 +68,7 @@ def test_you_loading_bars_show_again_for_a_slow_group_after_the_fade(
         # Activity never comes, prefetched or asked for, so the panel has to wait for it.
         page.route("**/pane/activity*", lambda route: None)
         assert page.evaluate(_AFTER_FADE) is not None, "the loading bars never faded"
-        page.locator('.you-view.is-on [data-you-go="history"]:visible').first.click()
+        page.locator('.you-view.is-on [data-you-from="history"]').click()
         page.wait_for_selector(".you.is-loading .you__wait", state="visible", timeout=3000)
         page.wait_for_function(
             "() => Number(getComputedStyle(document.querySelector('.you__wait')).opacity) === 1",

@@ -180,7 +180,7 @@ def test_what_was_asked_for_still_stands_with_a_word_on_it_while_it_cannot_be_re
 
 def test_a_full_disk_is_said_once_over_the_list_only_where_nothing_moves() -> None:
     assert _run("away", "full") == [
-        "There is no room on the disk. These carry on by themselves once there is.",
+        "There is no room for these. They carry on by themselves once there is.",
         "# On the way",
         "Post [Waiting for space]",
     ]

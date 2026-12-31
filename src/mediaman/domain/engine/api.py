@@ -43,6 +43,7 @@ from mediaman.shared.format import seconds_to_fetch
 
 if TYPE_CHECKING:
     from mediaman.domain.engine.problems import Problem
+    from mediaman.domain.eviction.across import Lines
 
 Kind = Literal["movie", "tv"]
 
@@ -219,7 +220,7 @@ class Title:
     year: int | None
     tvdb_id: int | None
     anime: bool
-    #: The title's own folder, where its files are imported.
+    #: The title's own folder, where its files are imported unless they are sent elsewhere.
     folder: str
     overrides: Overrides = Overrides()
     #: Of a movie, the day it can be had at home (the cinema date when no other is known);
@@ -227,6 +228,13 @@ class Title:
     release_date: date | None = None
     #: The Plex library it is in; None when that is not known.
     library_id: str | None = None
+    #: The other folders that have files of it, on other disks.
+    elsewhere: tuple[str, ...] = ()
+
+    @property
+    def folders(self) -> tuple[str, ...]:
+        """Every folder that has files of it, its own first."""
+        return tuple(folder for folder in (self.folder, *self.elsewhere) if folder)
 
 
 class TitleStatus(StrEnum):
@@ -285,6 +293,8 @@ class SeasonState:
     unlisted: int = 0
     #: Those of them that are searched for all the same.
     sought: int = 0
+    #: Of ``with_file``: those whose file is on a disk that is away.
+    away: int = 0
 
 
 @dataclass(frozen=True)
@@ -299,6 +309,8 @@ class TitleState:
     seasons: tuple[SeasonState, ...] = ()
     #: The title's year, None where its source gives none.
     year: int | None = None
+    #: A file of it, the movie's or an episode's, is on a disk that is away.
+    away: bool = False
 
 
 class QueueStatus(StrEnum):
@@ -978,7 +990,7 @@ class Engine(Protocol):
 
     def way_in(self, root: str, kind: str) -> tuple[Way, ...] | None:
         """Each disk a new download for the library folder *root* goes through, that of *root*
-        first, but the one ``temp_room`` tells of; *kind* is its library's: movie, tv or anime.
+        first, but the one ``temp_room`` tells of; *kind* is the title's: movie, tv or anime.
         None where it cannot be told."""
         ...
 
@@ -1002,9 +1014,10 @@ class Engine(Protocol):
         or none is set up."""
         ...
 
-    def wishes(self) -> tuple[tuple[Landing, tuple[DiskUse, ...]], ...]:
+    def wishes(self, lines: Lines | None = None) -> tuple[tuple[Landing, tuple[DiskUse, ...]], ...]:
         """The releases found for what is wanted that wait to be fetched for want of room
-        alone, each with what must be free on each library disk before it is."""
+        alone, each with what must be free on each library disk before it is. The disk of several
+        that room is to be made on goes by *lines*, the disks' own, read now unless given."""
         ...
 
     def search_now(self, key: TitleKey, seasons: frozenset[int] | None = None) -> bool:

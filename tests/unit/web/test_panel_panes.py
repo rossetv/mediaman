@@ -206,10 +206,16 @@ def test_with_downloads_off_libraries_has_no_views_of_quality(signed_in, monkeyp
 def test_the_disk_pane_names_its_files(signed_in):
     html = signed_in("admin").get("/pane/disk").text
 
-    assert _named(html, "styles") == ["css/_panel_disk.css", "css/_panel_disk_lists.css"]
+    assert _named(html, "styles") == [
+        "css/_panel_disk.css",
+        "css/_panel_disk_lists.css",
+        "css/_panel_disk_page.css",
+    ]
     assert _named(html, "scripts") == [
         "js/panel/disks.js",
         "js/panel/disk.js",
+        "js/panel/disk_page.js",
+        "js/panel/disk_add.js",
         "js/panel/disk_lists.js",
     ]
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import threading
 import time
 from dataclasses import replace
@@ -914,3 +915,138 @@ def test_the_limit_has_stopped_eviction_once_todays_is_used_up(conn, evicted_gb,
     )
 
     assert line_module.limit_stopped(conn, "/d", limited, NOW) is stopped
+
+
+def _split_season(conn, root):
+    """A season with 4 GB in the library folder here and 6 GB in another disk's."""
+    here, there = root / "here", root / "there"
+    for folder, name in ((here, "e1.mkv"), (there, "e2.mkv")):
+        (folder / "Show" / "Season 1").mkdir(parents=True)
+        (folder / "Show" / "Season 1" / name).write_bytes(b"x")
+        store.add_root_folder(conn, "tv", str(folder), "2026-01-01T00:00:00+00:00")
+    conn.execute("UPDATE engine_root_folders SET plex_library_id = '1'")
+    insert_settings(
+        conn,
+        plex_libraries=json.dumps(["1"]),
+        disk_thresholds=json.dumps({"1": {"path": str(here)}}),
+    )
+    conn.execute(
+        "INSERT INTO engine_disks (name, path, shared, added_at) VALUES ('Garage', ?, 1, 'x')",
+        (str(there),),
+    )
+    conn.execute(
+        "UPDATE engine_root_folders SET disk_id = (SELECT id FROM engine_disks) WHERE path = ?",
+        (str(there),),
+    )
+    _season(conn, here, "show", 1, size=10 * GB)
+    files = [
+        {"path": f"{here}/Show/Season 1/e1.mkv", "size": 4 * GB},
+        {"path": f"{there}/Show/Season 1/e2.mkv", "size": 6 * GB},
+    ]
+    conn.execute(
+        "UPDATE media_items SET file_path = ?, tracked_files = ?",
+        (f"{here}/Show/Season 1", json.dumps(files)),
+    )
+    conn.commit()
+    return (
+        LibraryDisk(str(here), ("1",), (str(here),), 1000 * GB, 100 * GB, True),
+        LibraryDisk(str(there), ("1",), (str(there),), 1000 * GB, 100 * GB, True),
+        there,
+    )
+
+
+def test_a_season_on_two_disks_counts_on_each_with_what_it_has_there(conn, root):
+    one, other, _ = _split_season(conn, root)
+
+    found = [line_for(conn, disk, playing=NOBODY, cfg=ON, now=NOW) for disk in (one, other)]
+
+    assert [[(c.size_bytes, c.status) for c in line] for line in found] == [
+        [(4 * GB, "reclaimable")],
+        [(6 * GB, "reclaimable")],
+    ]
+    assert all(path.startswith(one.disk_key) for path in found[0][0].paths)
+
+
+def test_a_season_with_a_file_on_a_disk_that_is_away_stays(conn, root):
+    one, _, there = _split_season(conn, root)
+    shutil.rmtree(there)
+
+    [title] = line_for(conn, one, playing=NOBODY, cfg=ON, now=NOW)
+
+    assert title.status == "unreadable"
+
+
+def _show_on_two_disks(conn, root, *, watched_third=None):
+    """Season 1 of a show in one disk's library folder, season 3 in another's, and a film
+    beside season 1."""
+    disks = []
+    for name in ("here", "there"):
+        folder = root / name
+        folder.mkdir()
+        (folder / "x").write_bytes(b"x")
+        store.add_root_folder(conn, "tv", str(folder), "2026-01-01T00:00:00+00:00")
+        disks.append(LibraryDisk(str(folder), ("1",), (str(folder),), 1000 * GB, 100 * GB, True))
+    conn.execute("UPDATE engine_root_folders SET plex_library_id = '1'")
+    insert_settings(
+        conn,
+        plex_libraries=json.dumps(["1"]),
+        disk_thresholds=json.dumps({"1": {"path": str(root / "here")}}),
+    )
+    conn.execute(
+        "INSERT INTO engine_disks (name, path, shared, added_at) VALUES ('Garage', ?, 1, 'x')",
+        (str(root / "there"),),
+    )
+    conn.execute(
+        "UPDATE engine_root_folders SET disk_id = (SELECT id FROM engine_disks) WHERE path = ?",
+        (str(root / "there"),),
+    )
+    _season(conn, root / "here", "show", 1, added=500)
+    _season(conn, root / "there", "show", 3, added=400, watched=watched_third)
+    _movie(conn, root / "here", "film", added=200)
+    conn.execute(
+        "UPDATE media_items SET tracked_files = json_array(json_object("
+        "'path', file_path || '/a.mkv', 'size', file_size_bytes))"
+    )
+    conn.commit()
+    return disks
+
+
+def _statuses(conn, disk):
+    line = line_for(conn, disk, playing=NOBODY, cfg=ON, now=NOW)
+    return [(c.media_item_id, c.status, c.reason) for c in line]
+
+
+def test_a_folder_of_a_library_not_ticked_inside_a_ticked_one_takes_nothing_out_of_line(conn, root):
+    kids = root / "kids"
+    kids.mkdir()
+    insert_settings(
+        conn,
+        plex_libraries=json.dumps(["1"]),
+        disk_thresholds=json.dumps({"1": {"path": str(root)}, "2": {"path": str(kids)}}),
+    )
+    _season(conn, root, "show", 1)
+    _season(conn, kids, "show", 2)
+    conn.execute(
+        "UPDATE media_items SET tracked_files = json_array(json_object("
+        "'path', file_path || '/a.mkv', 'size', file_size_bytes))"
+    )
+    conn.commit()
+
+    assert [c.media_item_id for c in _line(conn)] == ["show-s2", "show-s1"]
+    assert _status(conn)["show-s1"] == ("reclaimable", None)
+
+
+def test_a_later_season_on_another_disk_holds_no_season_back(conn, root):
+    one, other = _show_on_two_disks(conn, root)
+
+    assert _statuses(conn, one) == [
+        ("show-s1", "reclaimable", None),
+        ("film", "reclaimable", None),
+    ]
+    assert _statuses(conn, other) == [("show-s3", "reclaimable", None)]
+
+
+def test_a_watch_of_a_season_on_another_disk_holds_the_shows_place_back(conn, root):
+    one, _ = _show_on_two_disks(conn, root, watched_third=1)
+
+    assert [media_id for media_id, *_ in _statuses(conn, one)] == ["film", "show-s1"]

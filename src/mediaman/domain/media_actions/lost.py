@@ -1,15 +1,17 @@
-"""A person asks again for what the library holds whose file is gone from its disk."""
+"""A person asks again for what the library holds whose file is gone from its disk, or is on a
+disk that is away."""
 
 from __future__ import annotations
 
 import logging
 import sqlite3
 from collections.abc import Callable, Collection
+from typing import Literal
 
 from mediaman.domain.auth.password_hash import get_user_email, get_user_role
 from mediaman.domain.downloads import requested
 from mediaman.domain.downloads.titles import forget_built
-from mediaman.domain.engine.api import Engine, EngineError, EpisodeRef, Title
+from mediaman.domain.engine.api import Engine, EngineError, EpisodeRef, Title, TitleKey
 from mediaman.domain.media_actions import requests as media_requests
 from mediaman.domain.media_actions import swap
 from mediaman.domain.media_actions.requests import AddResult
@@ -36,6 +38,11 @@ _WHY = {
     "silent": "Its disk can’t be read just now, so nothing was changed. Try again in a minute.",
     "busy": "Something of it is being put in place or deleted, so nothing was changed."
     " Try again once that’s done.",
+}
+# A viewer is told of no disk.
+_TO_A_VIEWER = {
+    "away": "This title can’t be played right now, so nothing was changed. Try again later.",
+    "silent": "This title can’t be played right now, so nothing was changed. Try again in a minute.",
 }
 
 
@@ -117,6 +124,81 @@ def offered(
     return {n for n in may if EpisodeRef(season, n) in truly}
 
 
+def away(conn: sqlite3.Connection, key: TitleKey) -> frozenset[EpisodeRef | None]:
+    """The film (None) or the episodes that cannot be played while their disk is away."""
+    from mediaman.domain.engine.live import lost
+
+    return lost.away(conn, key)
+
+
+def titles_away(conn: sqlite3.Connection) -> set[tuple[str, int]]:
+    """The titles, as (kind, TMDB id), of which nothing can be played as their disk is away."""
+    from mediaman.domain.engine.live import lost
+
+    return lost.away_titles(conn)
+
+
+def cannot_play(
+    conn: sqlite3.Connection,
+    kind: Literal["movie", "tv"],
+    tmdb_id: int | None,
+    season: int | None = None,
+    number: int | None = None,
+) -> bool:
+    """Whether the disk it is on being away keeps the film, or the episode, from being played;
+    of a show without an episode, whether it keeps all of it."""
+    from mediaman.domain.engine.live import lost
+
+    if not tmdb_id:
+        return False
+    if kind == "tv" and season is None:
+        return (kind, tmdb_id) in titles_away(conn)
+    if season is not None and number is None:
+        return False
+    episode = EpisodeRef(season, number) if season is not None and number is not None else None
+    return episode in lost.away(conn, TitleKey(kind, tmdb_id))
+
+
+def waits_for_away(conn: sqlite3.Connection, key: TitleKey, season: int | None = None) -> bool:
+    """Whether all that is under way for the film or the season goes to a disk that is away."""
+    from mediaman.domain.engine.live import lost
+
+    return lost.only_stalled(conn, key, season)
+
+
+def stalled_downloads(conn: sqlite3.Connection, keys: Collection[TitleKey]) -> set[str]:
+    """The downloads of *keys*, by their client's name for them, whose library disk is away."""
+    from mediaman.domain.engine.live import lost
+
+    grabs = [grab for key in keys for grab in lost.stalled(conn, key)]
+    if not grabs:
+        return set()
+    marks = ",".join("?" * len(grabs))
+    rows = conn.execute(f"SELECT tracking_id FROM engine_grabs WHERE id IN ({marks})", grabs)  # nosec B608
+    return {row[0] for row in rows}
+
+
+def may_get_away(
+    conn: sqlite3.Connection,
+    title: Title,
+    name: str,
+    season: int | None,
+    episodes: Collection[int],
+    *,
+    user: str,
+) -> bool:
+    """Whether this person may get again the film, or *episodes* of *season*, that cannot be
+    played while their disk is away: another disk is there to take the copy."""
+    from mediaman.domain.engine.live import lost
+
+    if media_requests.may_ask(conn, user) is None:
+        return False
+    admin = get_user_role(conn, user) == "admin"
+    if refusal(conn, title, name, season, episodes, admin=admin):
+        return False
+    return lost.has_other_disk(conn, title.key, season)
+
+
 def get_again(
     conn: sqlite3.Connection,
     engine: Engine,
@@ -131,7 +213,8 @@ def get_again(
     client_ip: str | None,
 ) -> AddResult:
     """Let go of the film's file, or of those of *episodes* of *season*, where they are truly
-    gone, and fetch those alone as any ask of *user*'s. Anything else changes nothing. *played*
+    gone, or on a disk that is away while another is there, and fetch those alone as any ask of
+    *user*'s. Anything else changes nothing. *played*
     asks Plex which episodes of the season it plays now, whatever their files are called, and
     raises Unsure where it does not say."""
     # Imported here, so that a start with downloads off loads no engine.
@@ -143,6 +226,7 @@ def get_again(
     if (over := media_requests.check_limits(user, client_ip)) is not None:
         return over
     admin = get_user_role(conn, user) == "admin"
+    why = _WHY if admin else _WHY | _TO_A_VIEWER
 
     def refused() -> AddResult | None:
         return refusal(conn, title, name, season, episodes, admin=admin)
@@ -155,6 +239,26 @@ def get_again(
         refs = frozenset(EpisodeRef(season, n) for n in episodes)
         if not lost.has_any(conn, title.key, refs):
             return _refused("This show has no such episode.", 404)
+    unplayable = lost.away(conn, title.key) & (refs or {None})
+    if unplayable and lost.has_other_disk(conn, title.key, season):
+        # A film that still has its file is not on its way: this press is what sends it.
+        first = season is None and not media_requests.on_its_way(engine, title.key)
+        if kept := lost.let_go_away(conn, title.key, unplayable):
+            return _unchanged(why[kept])
+        # What waits for the missing disk brings nothing.
+        lost.drop_stalled(conn, title.key, unplayable)
+        forget_built()
+        # Asked for again by whoever presses: one on its way already is joined, never doubled.
+        if season is None:
+            # One wanted still once it has let go of its file was wanted before this press,
+            # and stays so where the request is taken back.
+            starts = not media_requests.on_its_way(engine, title.key) if first else None
+            return _add_film(conn, title, name, user, secret_key, starts=starts)
+        episodes_away = frozenset(e for e in unplayable if e)
+        return _ask_for_episodes(
+            conn, engine, title, name, season, episodes_away, user, admin=admin
+        )
+    if season is not None:
         try:
             plays = frozenset(EpisodeRef(season, n) for n in played())
         except Unsure as exc:
@@ -164,7 +268,7 @@ def get_again(
     if looked is lost.Kept.FORBIDDEN:
         return refused() or _unchanged(_WHY["busy"])
     if isinstance(looked, lost.Kept):
-        return _unchanged(_WHY[looked])
+        return _unchanged(why[looked])
     # Another press may have let it go, and an admin stopped or deleted it since.
     if not looked.gone and (said_no := refused()):
         return said_no
@@ -189,16 +293,28 @@ def get_again(
     if season is None:
         if not looked.gone:
             return _join_film(conn, title, name, user)
-        return media_requests.add_title(
-            conn, kind="movie", tmdb_id=title.key.tmdb_id, seasons=None, user=user, via="web",
-            title=name, secret_key=secret_key, limited=False,
-        )  # fmt: skip
+        return _add_film(conn, title, name, user, secret_key)
     gone = frozenset(e for e in looked.gone if e)
     result = _ask_for_episodes(conn, engine, title, name, season, gone, user, admin=admin)
     if not result.ok or not (there or renamed):
         return result
     said = _each(len(gone), len(there), len(renamed), admin=admin)
     return AddResult("added", said, ok=True, extra={"back": True})
+
+
+def _add_film(
+    conn: sqlite3.Connection,
+    title: Title,
+    name: str,
+    user: str,
+    secret_key: str,
+    *,
+    starts: bool | None = None,
+) -> AddResult:
+    return media_requests.add_title(
+        conn, kind="movie", tmdb_id=title.key.tmdb_id, seasons=None, user=user, via="web",
+        title=name, secret_key=secret_key, limited=False, starts=starts,
+    )  # fmt: skip
 
 
 def _unchanged(said: str) -> AddResult:

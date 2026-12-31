@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from typing import TypedDict
 from xml.etree.ElementTree import Element
 
+from mediaman.domain.library.metadata import plex_files
+
 _ID_RE = re.compile(r"[0-9]{1,18}")
 _LABEL_MAX = 120
 _NAME_MAX = 60
@@ -200,11 +202,18 @@ def _track(stream: Element, number: int) -> Track:
     }
 
 
+def part_of(node: Element) -> Element | None:
+    """The first ``Part`` of the version of an item's metadata *node* that plays."""
+    found = plex_files.there(node)
+    return None if found is None else found[1].find("Part")
+
+
 def tracks_of(node: Element) -> tuple[list[Track], list[Track]]:
     """Return ``(audio, subtitles)`` of an item's metadata node."""
     audio: list[Track] = []
     subtitles: list[Track] = []
-    for stream in node.findall("Media[1]/Part[1]/Stream"):
+    part = part_of(node)
+    for stream in [] if part is None else part.findall("Stream"):
         tracks = {"2": audio, "3": subtitles}.get(stream.get("streamType", ""))
         if tracks is None or not _ID_RE.fullmatch(stream.get("id", "")):
             continue

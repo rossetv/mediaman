@@ -46,9 +46,13 @@
   {% if lead.primary.opens %}
   <a class="btn btn--lg watch-btn--play" href="{{ lead.primary.href }}" data-title-ref="{{ lead.ref }}" data-pick-ref="{{ lead.ref }}" data-kind="{{ lead.kind }}" data-title="{{ lead.title }}"{% if lead.line %} data-ai-why="{{ lead.line }}"{% endif %}>{{ icon("i-circle-info") }}{{ lead.primary.label }}</a>
   {% else %}
+  {% if lead.primary.away %}
+  <a class="btn btn--lg watch-btn--play" href="{{ lead.primary.href }}" data-title-ref="{{ lead.ref }}" data-title="{{ lead.title }}">{{ icon("i-circle-info") }}{{ lead.primary.label }}</a>
+  {% else %}
   <a class="btn btn--lg watch-btn--play" href="{{ lead.primary.href }}">{{ icon("i-play") }}{{ lead.primary.label }}</a>
+  {% endif %}
   {% if lead.episodes_href %}<a class="btn btn--lg watch-btn--grey" href="{{ lead.episodes_href }}" data-title-ref="{{ lead.ref }}" data-title="{{ lead.title }}" data-title-at="episodes">Episodes</a>{% endif %}
-  <a class="btn btn--lg watch-btn--grey" href="{{ lead.href }}" data-title-ref="{{ lead.ref }}" data-title="{{ lead.title }}">Details</a>
+  {% if not lead.primary.away %}<a class="btn btn--lg watch-btn--grey" href="{{ lead.href }}" data-title-ref="{{ lead.ref }}" data-title="{{ lead.title }}">Details</a>{% endif %}
   {% endif %}
   {% if dismissing(lead) %}<button type="button" class="btn btn--lg watch-btn--grey watch-banner__dismiss" data-watch-dismiss="{{ lead.dismiss_ref }}" data-mark-name="{{ lead.title }}" aria-label="Dismiss {{ lead.title }} from Up next">{{ icon("i-xmark") }}<span>Dismiss</span></button>{% endif %}
 </div>
@@ -58,7 +62,7 @@
    plays an Up next one (watch/lead.js). Its picture is the title's backdrop at the narrowest
    width the route serves. #}
 {% macro dock_item(item, i, current, behind, up_next=false) -%}
-{% set play = item.primary.href if up_next and not item.primary.opens else '' %}
+{% set play = item.primary.href if up_next and not item.primary.opens and not item.primary.away else '' %}
 {% set dismiss = dismissing(item) if up_next else '' %}
 <article class="watch-card watch-lead__th"{% if dismiss %} data-lead-dismiss="{{ dismiss }}"{% endif %}>
   <a class="watch-lead__go" href="{{ play or item.href }}"{% if play %} data-play="{{ play }}"{% endif %} data-lead="{{ i }}" data-title-ref="{{ item.ref }}" data-title="{{ item.title }}"{% if item.kind %} data-kind="{{ item.kind }}"{% endif %}{% if current %} aria-current="true"{% endif %}{% set said = item.title ~ (', ' ~ item.dock_line if item.dock_line else '') %} data-said="{{ said }}" aria-label="{% if play %}{{ item.primary.label }} {% endif %}{{ said }}">

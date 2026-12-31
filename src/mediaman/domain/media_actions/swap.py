@@ -33,6 +33,7 @@ from typing import Any, Literal
 
 from plexapi.exceptions import NotFound
 
+from mediaman.domain.disks import claims
 from mediaman.domain.downloads import requested
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
@@ -99,7 +100,7 @@ _sleep = time.sleep
 _SAYS: dict[str, str] = {
     "looking": "Looking for a copy that plays.",
     "downloading": "Downloading a copy that plays. The old copy stays until it is in.",
-    "waits": "A copy that plays was found. It’s downloaded once there is room for it on the disk."
+    "waits": "A copy that plays was found. It’s downloaded once there is room for it."
     " The old copy stays until it is in.",
     "replacing": "Putting the new copy in place of the old one.",
     "done": "The new copy is in.",
@@ -406,6 +407,37 @@ def copies_stopped(conn: sqlite3.Connection, kind: Kind, title: int, episodes: s
     return wanted.copies_stopped(conn, kind, title, episodes)
 
 
+def _being_moved(conn: sqlite3.Connection, asked: Pressed) -> bool:
+    kind = "movie" if asked.service == "radarr" else "tv"
+    season = None
+    if asked.episode_id:
+        row = conn.execute(
+            "SELECT season_number FROM engine_episodes WHERE id = ?", (asked.episode_id,)
+        ).fetchone()
+        season = None if row is None else row[0]
+    return claims.being_moved(conn, kind, asked.arr_id, season)
+
+
+def _refused(asked: Pressed) -> Swap:
+    """What a press is told of a title that is being moved; nothing is stored."""
+    return Swap(
+        rating_key=asked.rating_key,
+        username=asked.username,
+        name=asked.name,
+        media_id=asked.media_id,
+        section_id=asked.section_id,
+        service=asked.service,
+        arr_id=asked.arr_id,
+        episode_id=asked.episode_id,
+        height=asked.height,
+        dolby_vision=asked.dolby_vision,
+        episode_ids=(),
+        step="not_in_arr",
+        reason=claims.BEING_MOVED,
+        done_count=0,
+    )
+
+
 def press(conn: sqlite3.Connection, asked: Pressed) -> tuple[Swap, bool]:
     """Start the swap the press asks for: the swap to tell of then, and whether it was started.
     None is started while a swap of the film, or of a file holding the episode, is not over: the
@@ -425,6 +457,8 @@ def press(conn: sqlite3.Connection, asked: Pressed) -> tuple[Swap, bool]:
         others = [s for s in sharing if s is not mine]
         if mine is not None and mine.step in UNDER_WAY:
             return _ahead(mine, others) or mine, False
+        if _being_moved(conn, asked):
+            return _refused(asked), False
         ahead = min((s for s in others if s.step in _NOT_OVER), key=_order, default=None)
         kept = mine is not None and mine.step in AGAIN and mine.download_id is not None
         step: Step = "downloading" if kept else "looking"
@@ -805,8 +839,8 @@ def _wait_for_plex(conn: sqlite3.Connection, secret_key: str, swap: Swap, file: 
 
 
 _NO_SEARCH = "mediaman couldn’t search for a copy just now."
-_DISK_AWAY = "The disk this title is on isn’t connected. Ask again once it’s back."
-_DISK_WAKING = "The disk this title is on isn’t answering yet. Try again in a minute."
+# Kept with the swap, so a viewer reads it, who is told of no disk.
+_CANT_PLAY = "This title can’t be played right now, so nothing was changed."
 _LIMIT_USED = "Every indexer has used up its daily limit."
 _COPIES_GONE = "Several copies were tried and couldn’t be fetched."
 _STOPPED = "The download was stopped."
@@ -1076,12 +1110,12 @@ def _why_not_grabbed(exc: EngineError) -> str:
     from mediaman.domain.engine.library import asking
 
     if isinstance(exc, LibraryWaking):
-        return _DISK_WAKING
+        return _CANT_PLAY
     if isinstance(exc, LibraryShut):
         # Kept with the swap, so whoever opens the title reads it.
         return asking.TO_A_MEMBER
     if isinstance(exc, LibraryAway):
-        return _DISK_AWAY
+        return _CANT_PLAY
     if isinstance(exc, TooManyGone):
         return _COPIES_GONE
     if isinstance(exc, PickNotServed):

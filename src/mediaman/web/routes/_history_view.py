@@ -17,6 +17,7 @@ from datetime import UTC, datetime, timedelta, tzinfo
 
 from mediaman.domain.eviction.line import GB
 from mediaman.shared.audit import UNSIGNED_ACTIONS
+from mediaman.shared.evicted import GONE_DETAIL
 from mediaman.shared.format import format_bytes
 from mediaman.shared.time import parse_iso_utc
 from mediaman.web.history_text import (
@@ -53,6 +54,8 @@ _VALUE_MAX = 20_000
 _WRITER_STRIPPED = str.maketrans("", "", "\r\n\0")
 
 _SPACE_LABELS = {"evicted": "Freed", "evicted_trial": "Would free"}
+# No disk is named: whoever sees the line need not know which holds what.
+_DISK_GONE_WORDS = "Its disk counted as gone"
 _DROPPED_KEYS = frozenset({"ua_hash"})
 _LEGACY_BODY_RE = re.compile(r"^actor=(.+?) ip=(\S+)(?: (.*))?$", re.S)
 _KEPT_RE = re.compile(r"Kept (?:for [\w ]+?|forever)(?= by| \(|;|$)")
@@ -283,6 +286,8 @@ def _room_for(detail: str, keep_free_gb: int | None) -> tuple[str, str]:
         return "", ""
     if kind == "for":
         return f"To make room for {name}", name
+    if kind == "emptying":
+        return f"To empty {name}", name
     if kind == "keep_free":
         words = f"To keep {keep_free_gb} GB free on" if keep_free_gb else "To keep space free on"
         return f"{words} {name}", _kept_free(keep_free_gb, name)
@@ -320,6 +325,8 @@ def _eviction_summary(
     """The line under an eviction's own: what the room was for, or why a disk stopped or waits."""
     why, _ = _room_for(detail, keep_free_gb)
     why = why.replace(" · ", _DOT).replace(" GB ", "\u00a0GB ")
+    if action == "evicted" and detail == GONE_DETAIL:
+        return _DISK_GONE_WORDS
     if action in EVICTED_ACTIONS:
         size = space_impact.replace(".0 ", " ").replace(" ", "\u00a0")
         freed = f"{size} {'freed' if action == 'evicted' else 'would be freed'}"
@@ -377,6 +384,8 @@ _EVENT_WORDS = {
 
 def _event_words(action: str, detail: str, action_label: str) -> str:
     """The Event line of an eviction event, as the details say it."""
+    if action == "evicted" and detail == GONE_DETAIL:
+        return _DISK_GONE_WORDS
     if action in EVICTED_ACTIONS:
         lead = "Evicted" if action == "evicted" else "Would be evicted"
         return f"{lead} to make room" if detail.startswith("for:") else f"{lead} to keep space free"
@@ -403,9 +412,12 @@ def _eviction_fields(
         if facts and facts.disk and detail.startswith("for:"):
             value += f", {facts.need} on {facts.disk}" if facts.need else f" on {facts.disk}"
         label = "Kept free" if detail.startswith("keep_free:") else "Room for"
+        if detail.startswith("emptying:"):
+            label = "To empty"
         if action == "evicted" and label == "Room for":
             label = "Room was for"
-        fields.append(_field("room", label, value))
+        if detail != GONE_DETAIL:
+            fields.append(_field("room", label, value))
         if facts and facts.need and action not in EVICTED_ACTIONS:
             fields.append(_field("need", "Needs", f"{facts.need} on {_disk_of(media_item_id)}"))
         if facts and facts.last_watched:

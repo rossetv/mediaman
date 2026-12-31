@@ -48,7 +48,7 @@ RECENT = timedelta(days=7)
 #: What a download that needs a person says an admin can do about it.
 TRY_ANOTHER = "Waits for you to try another copy"
 #: What is said of a title still looked for whose copy found the disk has no room for.
-_NO_ROOM_YET = "No room on the disk for the copy found"
+_NO_ROOM_YET = "No room for the copy found"
 
 _STATES = {
     QueueStatus.SEARCHING: "searching",

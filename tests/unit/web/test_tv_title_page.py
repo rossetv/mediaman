@@ -484,3 +484,33 @@ def test_after_a_stop_the_episodes_no_longer_looked_for_say_so() -> None:
     assert out["said"][1] == ["Not asked for"]
     assert out["reads"] == 1
     assert out["same"] and out["row"][0] == out["row"][1] and out["errors"] == []
+
+
+def test_a_film_whose_disk_is_away_is_got_again_at_the_tv() -> None:
+    out = _run("awayFilm")
+    assert (out["before"]["button"], out["at"][0]) == ("Get it again", "main")
+    assert (out["sent"], out["other"], out["errors"]) == ([{}], 0, [])
+    assert out["after"]["button"] != "Get it again"
+
+
+def test_get_a_season_again_asks_for_that_season_alone() -> None:
+    out = _run("awayShow", "button")
+    assert out["button"] == "Get Season 1 again"
+    assert out["sent"] == [{"season": 1, "episodes": [2, 3]}]
+    assert (out["asked"], out["errors"]) == (0, [])
+
+
+def test_an_episode_whose_disk_is_away_is_marked_and_never_played() -> None:
+    out = _run("awayShow", "episodes")
+    assert out["away"] == [False, True, True]
+    assert (out["next"], out["played"], out["errors"]) == (0, 0, [])
+    assert out["toast"] == "This can’t be played right now."
+
+
+def test_a_tile_says_in_words_it_has_room_for_that_its_season_cannot_be_played() -> None:
+    assert dict(_run("awayShow", "button")["tiles"])["Season 1"] == "2 can’t play now"
+
+
+def test_no_full_stop_is_put_after_an_ellipsis() -> None:
+    out = _run("finding")
+    assert "…" in out["said"] and "…." not in out["said"]

@@ -10,11 +10,15 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from mediaman.domain.disks import claims
 from mediaman.domain.downloads.space import Space
 from mediaman.domain.engine import api as engine_api
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineError, TitleKey
-from mediaman.domain.eviction import playing, removed, run
+from mediaman.domain.engine.library import presence, store
+from mediaman.domain.engine.live import unwritten
+from mediaman.domain.engine.search import space
+from mediaman.domain.eviction import across, playing, preview, removed, run
 from mediaman.domain.eviction.config import EvictionConfig
 from mediaman.domain.eviction.copies import CopyResult
 from mediaman.domain.eviction.disks import NO_ANSWER, LibraryDisk, known_disks
@@ -511,7 +515,7 @@ def test_what_is_there_of_a_title_makes_no_room_for_the_rest_of_it(conn, disk, m
     seasons = [_season(conn, disk, "dock", n) for n in (1, 2)]
     film = _movie(conn, disk, "film", days_untouched=100)
     rest = engine_api.Landing("wish", TitleKey("tv", 9004), "dock", f"{disk.root}/dock", 8 * GB)
-    monkeypatch.setattr(disk.engine, "wishes", lambda: ((rest, ()),))
+    monkeypatch.setattr(disk.engine, "wishes", lambda _lines: ((rest, ()),))
     _incoming(monkeypatch, str(disk.root), Landing("dock", 8 * GB, "wish", wish=True))
 
     _pass(conn)
@@ -973,6 +977,23 @@ def test_a_title_with_no_copy_to_be_found_stays_and_the_next_goes(conn, disk, mo
     assert asked == ["lost", "found"]
     assert os.path.exists(lost)
     assert not os.path.exists(found)
+
+
+def test_a_title_whose_removal_is_refused_stays_and_the_next_goes(conn, disk, monkeypatch):
+    refused = _movie(conn, disk, "refused", days_untouched=300)
+    film = _movie(conn, disk, "next", days_untouched=200)
+    evict = run._Pass.evict
+
+    def refusing(self, candidate, *args, **given):
+        named = candidate.media_item_id == "refused"
+        return None if named else evict(self, candidate, *args, **given)
+
+    monkeypatch.setattr(run._Pass, "evict", refusing)
+
+    _pass(conn)
+
+    assert os.path.exists(refused)
+    assert not os.path.exists(film)
 
 
 def test_downloads_whose_disk_cannot_be_told_are_noticed(conn, disk, monkeypatch):
@@ -1633,7 +1654,7 @@ def _no_reads(monkeypatch) -> list[str]:
         read.append("line")
         return []
 
-    monkeypatch.setattr(run, "line_for", line)
+    monkeypatch.setattr(across, "line_for", line)
     return read
 
 
@@ -1857,7 +1878,7 @@ def _on_its_way(disk: FakeDisk, monkeypatch, *, wish: bool) -> None:
     uses = (engine_api.DiskUse(folder, 15 * GB, at_once=15 * GB),)
     monkeypatch.setattr(run, "foresee_engine", foresee_engine)
     if wish:
-        monkeypatch.setattr(disk.engine, "wishes", lambda: ((landing, uses),))
+        monkeypatch.setattr(disk.engine, "wishes", lambda _lines: ((landing, uses),))
     else:
         by_root = {str(disk.root): (landing,)}
         monkeypatch.setattr(disk.engine, "landing_by_disk", lambda: by_root)
@@ -1954,3 +1975,318 @@ def test_a_pass_removes_and_records_exactly_this(conn, disk, monkeypatch, case, 
     _pass(conn, sessions=lambda: [_playing("playing")], now=AFTER)
 
     assert _everything(conn, disk) == expected
+
+
+class _Shared:
+    """Films on two disks, Media and Archive, where 20 GB is kept free on each."""
+
+    def __init__(self, conn, media: FakeDisk, archive, monkeypatch) -> None:
+        self.conn, self.media, self.archive = conn, media, archive
+        archive.mkdir()
+        self.archive_free = 500 * GB
+        self.away = False
+        self.ids = {}
+        for name, root in (("Media", media.root), ("Archive", archive)):
+            self.ids[name] = conn.execute(
+                "INSERT INTO engine_disks (name, path, shared, added_at) VALUES (?, ?, 1, 'x')",
+                (name, str(root)),
+            ).lastrowid
+            root_id = store.add_root_folder(conn, "movie", str(root), "2026-01-01T00:00:00+00:00")
+            conn.execute(
+                "UPDATE engine_root_folders SET disk_id = ?, plex_library_id = '1' WHERE id = ?",
+                (self.ids[name], root_id),
+            )
+        self.wanted = self.engine_movie(99, "Wanted")
+
+        def disks(conn):
+            there = LibraryDisk(str(archive), ("1",), (str(archive),), 1000 * GB, 0, not self.away)
+            return [
+                replace(media.library(), disk_id=self.ids["Media"]),
+                replace(there, free_bytes=self.archive_free, disk_id=self.ids["Archive"]),
+            ]
+
+        def free(folder):
+            return self.archive_free if folder.startswith(str(archive)) else media.free(folder)
+
+        monkeypatch.setattr(run, "library_disks", disks)
+        monkeypatch.setattr(run, "_free_now", free)
+        monkeypatch.setattr(unwritten, "free_on", free)
+        monkeypatch.setattr(unwritten, "_usage", lambda path: (10**15, free(path)))
+        monkeypatch.setattr(
+            unwritten,
+            "same_source",
+            lambda one, two: one.startswith(str(archive)) == two.startswith(str(archive)),
+        )
+        monkeypatch.setattr(presence, "away", lambda conn: [str(archive)] if self.away else [])
+        space._free_reads.reset()
+
+    def engine_movie(self, tmdb_id: int, title: str) -> int:
+        movie = store.add_movie(self.conn, tmdb_id=tmdb_id, title=title, now="2026-01-01T00:00:00")
+        self.conn.execute("UPDATE engine_movies SET plex_library_id = '1' WHERE id = ?", (movie,))
+        self.conn.commit()
+        return movie
+
+    def lands(self, monkeypatch, *, gb: int = 10, ref: str = "dl0", wish: bool = False) -> None:
+        landing = Landing("Wanted", gb * GB, ref, "movie:99", wish=wish)
+        _incoming(monkeypatch, str(self.media.root), landing)
+
+    def grab(self, *, asked: bool) -> None:
+        self.conn.execute(
+            "INSERT INTO engine_grabs (tracking_id, kind, title_id, release_title, origin, asked,"
+            " state_since, created_at, updated_at) VALUES ('dl0', 'movie', ?, 'Wanted', 'rss', ?,"
+            " 'x', 'x', 'x')",
+            (self.wanted, asked),
+        )
+        self.conn.commit()
+
+
+@pytest.fixture
+def shared(conn, disk, tmp_path, monkeypatch) -> _Shared:
+    return _Shared(conn, disk, tmp_path / "archive", monkeypatch)
+
+
+@pytest.mark.parametrize("archive_gb", [500, 0], ids=["room_elsewhere", "no_room_anywhere"])
+def test_a_shared_disk_loses_no_title_only_to_keep_space_free(conn, disk, shared, archive_gb):
+    disk.base = 5 * GB
+    shared.archive_free = archive_gb * GB
+    film = _movie(conn, disk, "film", days_untouched=300)
+
+    _pass(conn)
+    reads: list[int] = []
+    _pass(conn, sessions=lambda: reads.append(1) or [], now=NOW + timedelta(minutes=1))
+
+    assert os.path.exists(film)
+    assert _notice(conn, str(disk.root)) is None
+    # Nor is being short of it a reason to read every title again each minute.
+    assert reads == []
+
+
+def test_the_preview_of_more_to_keep_free_takes_nothing_from_a_shared_disk(
+    conn, disk, shared, monkeypatch
+):
+    monkeypatch.setattr(preview, "library_disks", run.library_disks)
+    disk.base = 20 * GB
+    _movie(conn, disk, "film", days_untouched=300)
+
+    found = preview.would_go(
+        conn, {"keep_free_gb": 30}, secret_key="secret", now=NOW, read_sessions=lambda: []
+    )
+
+    assert (found.known, found.count) == (True, 0)
+
+
+@pytest.mark.parametrize(
+    ("archive_gb", "stays"),
+    [(31, True), (29, False)],
+    ids=["room_elsewhere", "no_room_elsewhere"],
+)
+def test_titles_go_for_a_release_not_fetched_only_when_no_disk_has_room_for_it(
+    conn, disk, shared, monkeypatch, archive_gb, stays
+):
+    disk.base = 20 * GB
+    shared.archive_free = archive_gb * GB
+    shared.lands(monkeypatch, wish=True)
+    film = _movie(conn, disk, "film", days_untouched=300)
+
+    _pass(conn)
+
+    assert os.path.exists(film) is stays
+
+
+@pytest.mark.parametrize("kept", [False, True], ids=["title_goes", "told"])
+def test_a_started_download_has_room_made_on_its_own_disk_though_another_has_room(
+    conn, disk, shared, monkeypatch, kept
+):
+    disk.base = 20 * GB
+    shared.grab(asked=False)
+    shared.lands(monkeypatch)
+    film = _movie(conn, disk, "film", days_untouched=300)
+    if kept:
+        conn.execute(
+            "INSERT INTO scheduled_actions (media_item_id, action, scheduled_at, execute_at)"
+            " VALUES ('film', 'snoozed', 'x', ?)",
+            ((NOW + timedelta(days=3)).isoformat(),),
+        )
+        conn.commit()
+
+    _pass(conn)
+
+    assert os.path.exists(film) is kept
+    if kept:
+        assert _notice(conn, str(disk.root))["kind"] == "waiting"
+
+
+def test_room_freed_on_another_disk_after_the_plan_stops_the_eviction(
+    conn, disk, shared, monkeypatch
+):
+    disk.base = 20 * GB
+    shared.archive_free = 0
+    shared.lands(monkeypatch, wish=True)
+    film = _movie(conn, disk, "film", days_untouched=300)
+    reads = []
+
+    def another_disk_is_freed_as_the_titles_are_looked_at():
+        reads.append(1)
+        if len(reads) > 1:
+            shared.archive_free = 500 * GB
+            space._free_reads.reset()
+        return []
+
+    _pass(conn, sessions=another_disk_is_freed_as_the_titles_are_looked_at)
+
+    assert os.path.exists(film)
+
+
+@pytest.mark.parametrize(("asked", "stays"), [(False, True), (True, False)])
+def test_only_what_somebody_asked_for_evicts_while_a_disk_is_away(
+    conn, disk, shared, monkeypatch, asked, stays
+):
+    disk.base = 20 * GB
+    shared.away = True
+    shared.grab(asked=asked)
+    shared.lands(monkeypatch)
+    film = _movie(conn, disk, "film", days_untouched=300)
+
+    _pass(conn)
+
+    assert os.path.exists(film) is stays
+
+
+def _moving(conn, title_id: int) -> None:
+    conn.execute(
+        "INSERT INTO engine_moves (kind, title_id, from_disk, to_disk, why, state, files,"
+        " bytes_total, bytes_done, asked_at, updated_at, tries)"
+        " VALUES ('movie', ?, 1, 2, 'room', 'copying', '[]', 0, 0, 'x', 'x', 0)",
+        (title_id,),
+    )
+    conn.commit()
+
+
+@pytest.mark.parametrize("why", ["moving", "two_copies"])
+def test_a_title_worked_on_or_with_two_copies_does_not_go(conn, disk, monkeypatch, why):
+    disk.base = 15 * GB
+    oldest = _movie(conn, disk, "oldest", days_untouched=300)
+    newer = _movie(conn, disk, "newer", days_untouched=100)
+    tmdb_id = conn.execute("SELECT tmdb_id FROM media_items WHERE id = 'oldest'").fetchone()[0]
+    title = store.add_movie(conn, tmdb_id=tmdb_id, title="Oldest", now="2026-01-01T00:00:00")
+    if why == "moving":
+        _moving(conn, title)
+    else:
+        monkeypatch.setattr(claims, "two_copies", lambda conn, kind, title_id, s: title_id == title)
+
+    _pass(conn)
+
+    assert os.path.exists(oldest) and not os.path.exists(newer)
+
+
+def _named(conn, disk, shared, ids, **kwargs):
+    _clock[0] = NOW
+    return run.evict_named(
+        conn,
+        ids,
+        disk_id=shared.ids["Media"],
+        secret_key="secret",
+        now=NOW,
+        read_libraries=lambda: {"1": "movie"},
+        **{"read_sessions": lambda: [], **kwargs},
+    )
+
+
+@pytest.mark.parametrize("switch", ["on", "off"])
+def test_an_emptying_evicts_what_was_named_whatever_the_switch_and_the_limit_say(
+    conn, disk, shared, switch
+):
+    _mode(conn, switch)
+    insert_settings(conn, daily_limit_gb="10")
+    first = _movie(conn, disk, "first", days_untouched=300)
+    second = _movie(conn, disk, "second", days_untouched=200)
+    unnamed = _movie(conn, disk, "unnamed", days_untouched=100)
+
+    assert _named(conn, disk, shared, ["first", "second"]) == ["first", "second"]
+
+    assert not os.path.exists(first) and not os.path.exists(second)
+    assert os.path.exists(unnamed)
+    assert conn.execute("SELECT COUNT(*) FROM eviction_days").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("why", ["kept", "playing", "no_copy", "moving"])
+def test_an_emptying_leaves_what_may_not_be_evicted(conn, disk, shared, monkeypatch, why):
+    film = _movie(conn, disk, "film", days_untouched=300)
+    sessions = []
+    if why == "kept":
+        conn.execute(
+            "INSERT INTO scheduled_actions (media_item_id, action, scheduled_at, token_used)"
+            " VALUES ('film', 'protected_forever', 'x', 1)"
+        )
+    elif why == "playing":
+        sessions = [_playing("film")]
+    elif why == "no_copy":
+        conn.execute("UPDATE settings SET value = 'true' WHERE key = 'evict_only_recoverable'")
+        monkeypatch.setattr(run, "check_now", lambda conn, key: CopyResult(False, "none_found"))
+    else:
+        tmdb_id = conn.execute("SELECT tmdb_id FROM media_items WHERE id = 'film'").fetchone()[0]
+        _moving(conn, shared.engine_movie(tmdb_id, "Film"))
+    conn.commit()
+
+    assert _named(conn, disk, shared, ["film"], read_sessions=lambda: sessions) == []
+
+    assert os.path.exists(film)
+
+
+def test_an_emptying_evicts_nothing_while_a_pass_runs(conn, disk, shared):
+    film = _movie(conn, disk, "film", days_untouched=300)
+
+    with run.PASS_LOCK:
+        assert _named(conn, disk, shared, ["film"]) == []
+
+    assert os.path.exists(film)
+
+
+def _season_on_both(conn, disk, shared, monkeypatch) -> None:
+    """A season of 6 GB on Media and 20 GB on Archive."""
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", f"{disk.root}:{shared.archive}")
+    (shared.archive / "keep.txt").write_text("x")
+    files = []
+    for root, number, gb in ((disk.root, 1, 6), (shared.archive, 2, 20)):
+        season = root / "show" / "Season 1"
+        season.mkdir(parents=True)
+        path = season / f"show.s01e0{number}.mkv"
+        with open(path, "wb") as f:
+            f.truncate(gb * GB)
+        files.append({"path": str(path), "size": gb * GB})
+    disk.files[files[0]["path"]] = 6 * GB
+    insert_media_item(
+        conn,
+        id="season",
+        plex_rating_key="season",
+        title="Show",
+        media_type="tv_season",
+        show_rating_key="show",
+        season_number=1,
+        added_at=(NOW - timedelta(days=300)).isoformat(),
+        file_path=str(disk.root / "show" / "Season 1"),
+        file_size_bytes=26 * GB,
+    )
+    disk.engine.know_show(500, "Show", tvdb_id=501, year=2020, seasons={1: [None, None]})
+    disk.engine.add_title(TitleKey("tv", 500))
+    conn.execute(
+        "UPDATE media_items SET tmdb_id = 500, tracked_files = ? WHERE id = 'season'",
+        (json.dumps(files),),
+    )
+    conn.commit()
+
+
+def test_a_season_on_two_disks_counts_on_each_for_what_it_had_there(
+    conn, disk, shared, monkeypatch
+):
+    disk.base = 20 * GB
+    shared.archive_free = 0
+    shared.lands(monkeypatch, gb=6)
+    _season_on_both(conn, disk, shared, monkeypatch)
+
+    _pass(conn, libraries=lambda: {"1": "show"})
+    _pass(conn, libraries=lambda: {"1": "show"}, now=AFTER)
+
+    days = dict(conn.execute("SELECT disk_key, evicted_bytes FROM eviction_days"))
+    assert days == {str(disk.root): 6 * GB, str(shared.archive): 20 * GB}
+    assert _notice(conn, str(disk.root)) is None

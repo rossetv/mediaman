@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
-from mediaman.domain.downloads import coming_up, space, strip
+from mediaman.domain.downloads import coming_up, gone, space, strip
 from mediaman.domain.downloads import queue as dl_queue
 from mediaman.domain.downloads.notifications import check_download_notifications
 from mediaman.domain.downloads.queue import ENGINE_DOWN, build_downloads_response
@@ -22,10 +23,11 @@ from mediaman.domain.engine.api import (
     Health,
     QueueStatus,
     Release,
+    Title,
     TitleKey,
 )
 from mediaman.domain.engine.problems import Problem
-from mediaman.domain.eviction.disks import LibraryDisk
+from mediaman.domain.eviction.disks import LibraryDisk, disk_name
 from mediaman.domain.media_actions import jobs
 from mediaman.shared import arr_move
 from tests.helpers.factories import (
@@ -375,7 +377,7 @@ def test_a_held_download_waits_for_space_only_where_eviction_makes_room_for_it(
 
     assert (card["state"], card.get("space")) == (state, space)
     if reason == NO_ROOM and not space:
-        assert card["attention"] == "There’s no room on the disk for it"
+        assert card["attention"] == "There’s no room for it"
         assert card["stopped"] == "It’s added by itself once there is room"
 
 
@@ -757,3 +759,38 @@ def test_a_show_that_arrived_and_lacks_only_a_special_is_ready_not_partly(conn, 
     (done,) = build_downloads_response(conn)["recent"]
 
     assert done["readiness"] == "ready"
+
+
+def test_a_title_with_files_on_two_disks_may_have_room_made_on_either(conn, monkeypatch):
+    disks = [
+        LibraryDisk("/disks/media", ("1",), ("/disks/media",), 100, 1, True, pooled=True),
+        LibraryDisk("/disks/garage", ("1",), ("/disks/garage",), 100, 50, True),
+    ]
+    title = Title(
+        TitleKey("movie", 1), "Glass Harbour", 2020, None, False, "/disks/media/Glass Harbour",
+        elsewhere=("/disks/garage/Glass Harbour",),
+    )  # fmt: skip
+    engine = SimpleNamespace(title_for=lambda kind, **_: title, landing_by_disk=dict)
+    monkeypatch.setattr(space, "library_still_in_arr", lambda: False)
+    monkeypatch.setattr(
+        space, "read_eviction_config", lambda _: SimpleNamespace(mode="on", keep_free_gb=0)
+    )
+    monkeypatch.setattr(space, "library_disks", lambda _: disks)
+    told = space.Space(conn, engine)
+
+    assert told.may_remove(title.key)
+    assert told.room(title.key, "ref", size=10**12)["disk"] == disk_name("/disks/garage", disks)
+
+
+@pytest.mark.parametrize("there", [True, False])
+def test_a_folder_on_any_disk_counts_as_the_titles_folder_being_there(tmp_path, there):
+    folder = tmp_path / "Glass Harbour"
+    if there:
+        folder.mkdir()
+    title = Title(
+        TitleKey("movie", 1), "Glass Harbour", 2020, None, False, str(tmp_path / "gone"),
+        elsewhere=(str(folder),),
+    )  # fmt: skip
+    engine = SimpleNamespace(title_for=lambda kind, **_: title)
+
+    assert gone._folder_there(engine, title.key) is there

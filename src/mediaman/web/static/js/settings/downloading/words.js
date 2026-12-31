@@ -212,9 +212,9 @@
           'mediaman files films and shows into the folders of your Plex libraries, and Plex isn’t connected yet.',
           { acts: [go('settings/connections/plex', 'Connect Plex')], to: 'settings/connections/plex' });
       }
-      return alone('Choose where films and shows go',
-        'mediaman needs a library folder to file them into. TV and anime can share one.',
-        { acts: [go('settings/libraries', 'Choose folders')], to: 'settings/libraries' });
+      return alone('Say which libraries to look after',
+        'mediaman files films and shows into your libraries, and none of them is set up yet.',
+        { acts: [go('settings/libraries', 'Open Libraries')], to: 'settings/libraries' });
     },
     no_tmdb: function () {
       return alone('New titles can’t be asked for yet',
@@ -492,8 +492,8 @@
         return folder(p, 'A library folder isn’t connected', p.text, { acts: [check('all', 'Check again')] });
       }
       return folder(p, 'A library folder is missing', 'mediaman can’t find ' + (p.path || 'it') + '.', {
-        todo: 'Check that the disk is there, or choose another folder.',
-        acts: [check('all', 'Check again'), go('settings/libraries', 'Choose folders', 'ghost')]
+        todo: 'Check that the disk is there.',
+        acts: [check('all', 'Check again')]
       });
     },
     library_away: function (p) {
@@ -502,7 +502,7 @@
       var other = p.what === 'other';
       return folder(p, 'mediaman can’t reach ' + (other ? 'another ' : 'the ') + (kindsOf(p) || 'library') + ' folder', p.text, {
         todo: other ? 'What is new still goes to the main folder.' : p.level === 'warn' ? 'Your other libraries carry on.' : '',
-        acts: [check('all', 'Check again'), go('settings/libraries', 'Choose folders', 'ghost')]
+        acts: [check('all', 'Check again'), go('settings/libraries', 'Open Libraries', 'ghost')]
       });
     },
     may_not_delete: function (p) {
@@ -654,7 +654,7 @@
   function libraryLine(library, data) {
     var state = library.state;
     var where = (library.folder || '') + (library.more ? ' and ' + library.more + ' more' : '');
-    if (state === 'no_folder') return ['off', 'No folder chosen yet'];
+    if (state === 'no_folder') return ['off', 'Not set up yet'];
     if (state === 'with_tv') return ['off', 'Goes with TV'];
     if (diskFull(library)) return ['bad', 'The disk is full'];
     if (state === 'unknown') return ['', where];

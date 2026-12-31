@@ -67,6 +67,9 @@
     ['storage/tv', 'TV', 'disk'],
     ['storage/anime', 'Anime', 'disk'],
     ['storage/other', 'Other', 'disk'],
+    ['storage/add', 'Add a disk', 'disk'],
+    [/^storage\/add\/(what|ready)$/, 'Add a disk', 'disk'],
+    [/^storage\/disk\/\d{1,18}$/, 'Disk', 'disk'],
     ['downloads', 'Downloads', 'downloads', true],
     [/^downloads\/copies\/(movie|tv)-[1-9]\d{0,9}(:better)?$/, 'Other copies', 'downloads'],
     [/^downloads\/indexer-\d{1,18}$/, 'Indexer', 'downloads'],
@@ -200,6 +203,7 @@
     if (p === HOME) return null;
     var up = p.split('/').slice(0, -1).join('/');
     if (up === 'downloads/copies') return 'downloads';
+    if (up === 'storage/disk') return 'storage';
     if (!up || up === 'settings/connections' || up === 'settings/setup') return HOME;
     return up;
   }
@@ -288,6 +292,8 @@
     // A step to the same place with other filters comes from where that one did, one entry further.
     if (was === p) note({ mmWas: before.mmWas, mmName: before.mmName, mmSteps: (before.mmSteps || 1) + 1, mmFrom: before.mmFrom });
     else note({ mmWas: was, mmName: was ? titleOf(was) : null, mmFrom: from || undefined });
+    // Every place under this entry, lowest first, for a step past some of them.
+    note({ mmUnder: was ? (before.mmUnder || []).concat(was) : [] });
   }
 
   /* The entry takes another place: what its view wanted back was the old one's. */
@@ -862,11 +868,13 @@
     if (focus) focus.focus({ preventScroll: true });
     if (was) tell('mm:you-hidden', was, false);
     clearTimeout(hideTimer);
-    hideTimer = setTimeout(function () {
+    function away() {
       if (openNow) return;
       root.hidden = true;
       Array.prototype.forEach.call(views.querySelectorAll('.you-view.is-on'), leave);
-    }, calm.matches ? 0 : HIDE_MS);
+    }
+    // Not in a timeout of 0: a frame may be drawn before it runs.
+    if (calm.matches) away(); else hideTimer = setTimeout(away, HIDE_MS);
   }
 
   /* The view on show is told of again, for what it holds to be read anew; one whose pane did not
@@ -884,6 +892,8 @@
     return v && (v.querySelector('.stx__body') || v);
   }
 
+  /* opts.past: what is above *p* is done with, so step back to it where it lies under this entry,
+     else put it below the pages above it (use with opts.replace, for where there are none). */
   function go(p, opts) {
     opts = opts || {};
     p = clean(p);
@@ -903,7 +913,19 @@
     }
     then(ask(p), function () {
       var from = path;
+      var under = entry().mmUnder || [];
+      var past = opts.past ? under.lastIndexOf(p) : -1;
       keep();
+      if (past !== -1) { window.history.go(past - under.length); return; }
+      // Never under it: *p* then takes the entry of the lowest of its own pages.
+      var own = under.length;
+      while (opts.past && own && under[own - 1].indexOf(p + '/') === 0) own -= 1;
+      if (own < under.length) {
+        // After address.js's own listener, which has shown that page by then.
+        window.addEventListener('popstate', function () { replaceWith(p, h); show(p, 'replace'); }, { once: true });
+        window.history.go(own - under.length);
+        return;
+      }
       if (!opts.replace) pushTo(p, from, opts.from, h);
       // Where the entry before is that place already, a second of it would make Back go nowhere.
       else if (entry().mmWas === p && !h) { window.history.go(-(entry().mmSteps || 1)); return; }

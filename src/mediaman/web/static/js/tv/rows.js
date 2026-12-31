@@ -4,11 +4,12 @@
  * TV.rows.make(row, opts) builds one: a heading over a track of cards that moves sideways by
  * transform alone, keeping the focused card in the second slot. `row` is app/home's
  * {id, title, items: [card], after}, a card {ref, rating_key, title, year, kind, poster, progress,
- * state: downloading, importing, queued, needs_attention, searching, stuck, wanted or null}. opts:
+ * state: downloading, importing, queued, needs_attention, searching, stuck, wanted or null, away:
+ * whether its disk being away keeps it from playing}. opts:
  * {wide: true} for 16:9 cards, chip (words beside the heading), open(card) as a card is pressed,
  * onFocus(card, button, how) as one takes the focus. A row with `after` fetches more from
  * app/row/{id} as the focus nears its end. TV.rows.coming(card) is what a card on its way is doing,
- * in words, and TV.rows.doing(item, outage, setup) the same of a row of Downloads, for Find.
+ * or that one can't be played, in words, and TV.rows.doing(item, outage, setup) the same of a row of Downloads, for Find.
  *
  * Only the cards within LIVE of the row's focus, or of what a pointer paged to, hold their picture,
  * so a long row costs a weak TV little; TV.rows.wake(section, false) empties a whole row far from
@@ -67,7 +68,7 @@
 
   /* What a card on its way says it is doing, with how far it has got; '' of one that is not. */
   function coming(card) {
-    if (!card.state) return '';
+    if (!card.state) return card.away ? 'Can’t be played right now' : '';
     if (!card.download) return card.outage && card.outage !== 'filing' ? 'On hold' : 'On its way';
     var now = doing(card.download, card.outage, card.setup);
     return now.pct === null || now.text.indexOf('%') >= 0 ? now.text : Math.floor(now.pct) + '% · ' + now.text;
@@ -163,6 +164,7 @@
     button.mmCard = data;
     button.setAttribute('aria-label', String(data.title || '') + (data.together && data.together.label ? ', ' + String(data.together.label).replace(/^W/, 'w') : ''));
     if (data.state) button.classList.add('tvc-dl'); else button.classList.remove('tvc-dl');
+    if (data.away && !data.state) button.classList.add('is-away'); else button.classList.remove('is-away');
   }
 
   /* The card's picture, words and marks, as it comes near the focus. */
@@ -184,7 +186,8 @@
       img.src = String(data.poster);
       pic.appendChild(img);
     }
-    if (data.state) pic.appendChild(element('span', 'tvc-st', coming(data)));
+    // The words for one that can't be played are too long for a card.
+    if (data.state || data.away) pic.appendChild(element('span', 'tvc-st', data.state ? coming(data) : 'Can’t play now'));
     if (typeof data.progress === 'number' && data.progress > 0) {
       var bar = pic.appendChild(element('span', 'tvc-bar'));
       bar.appendChild(element('i')).style.width = Math.round(Math.min(1, data.progress) * 100) + '%';

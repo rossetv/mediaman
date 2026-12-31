@@ -10,10 +10,19 @@ Full cycle:
 
 from __future__ import annotations
 
+import json
 from unittest.mock import MagicMock, patch
 
+from mediaman.domain.engine import config_store
+from mediaman.domain.engine.adopt_plex import adopt_from_plex
+from mediaman.domain.engine.library import store
+from mediaman.domain.library.metadata.plex import PlexClient
 from mediaman.domain.library.scanner.engine import ScanEngine
 from mediaman.web.routes.downloads import router as downloads_router
+from tests.helpers.factories import insert_settings
+from tests.helpers.fake_plex import SERVER, TOKEN, FakeMediaPlex
+
+_NOW = "2026-03-01T12:00:00+00:00"
 
 
 def _fake_plex(items: list[dict]) -> MagicMock:
@@ -113,3 +122,99 @@ class TestScanToQueueFlow:
             "SELECT COUNT(*) FROM media_items WHERE plex_rating_key='202'"
         ).fetchone()[0]
         assert count == 1
+
+
+class TestALibraryOnTwoDisks:
+    """Films on two disks, one of which goes, is counted gone and comes back."""
+
+    def test_a_film_leaves_only_with_its_disk_and_returns_as_it_was_kept(
+        self, conn, tmp_path, secret_key, monkeypatch
+    ):
+        media, flash = tmp_path / "media" / "films", tmp_path / "flash" / "films"
+        for folder, film in ((media, "Dune (2021)"), (flash, "Arrival (2016)")):
+            (folder / film).mkdir(parents=True)
+            (folder / film / f"{film}.mkv").write_bytes(b"x" * 100)
+            (folder / ".mediaman-root").write_text("")
+        home = store.add_root_folder(conn, "movie", str(media), _NOW)
+        other = store.add_root_folder(conn, "movie", str(flash), _NOW)
+        config_store.set_library_settings(conn, "1", kind="movie", root_folder_id=home)
+        for disk, root in ((1, home), (2, other)):
+            conn.execute(
+                "INSERT INTO engine_disks (id, name, path, shared, added_at)"
+                " VALUES (?, ?, ?, 1, ?)",
+                (disk, f"disk {disk}", str(tmp_path / ("media", "flash")[disk - 1]), _NOW),
+            )
+            conn.execute(
+                "UPDATE engine_root_folders SET disk_id = ?, plex_library_id = '1' WHERE id = ?",
+                (disk, root),
+            )
+        insert_settings(conn, setup_plex_locations=json.dumps({"1": [str(media), str(flash)]}))
+        fake = FakeMediaPlex().install(monkeypatch)
+        fake.add_section("1", "movie", [media, flash])
+        fake.auto_empty = False
+        on_deck = ("GET", f"{SERVER}/library/sections/1/onDeck")
+        fake.answers[on_deck] = (200, "<MediaContainer/>")
+        fake.scan("1")
+        for number, item in enumerate(sorted(fake.items.values(), key=lambda i: i.title)):
+            item.ids = [f"tmdb://{number + 1}"]
+        client = PlexClient(SERVER, TOKEN)
+
+        adopt_from_plex(conn, client, None, now=_NOW)
+
+        adopted = conn.execute(
+            "SELECT title, root_folder_id, path FROM engine_movies ORDER BY title"
+        ).fetchall()
+        assert [tuple(row) for row in adopted] == [
+            ("Arrival", other, "Arrival (2016)"),
+            ("Dune", home, "Dune (2021)"),
+        ]
+
+        def sync():
+            ScanEngine(
+                conn=conn,
+                plex_client=client,
+                library_ids=["1"],
+                library_types={"1": "movie"},
+                secret_key=secret_key,
+            ).sync_library(full=True)
+
+        def listed():
+            rows = conn.execute("SELECT id, title FROM media_items ORDER BY title")
+            return {row["title"]: row["id"] for row in rows}
+
+        sync()
+        key = listed()["Arrival"]
+        conn.execute(
+            "INSERT INTO scheduled_actions (media_item_id, action, scheduled_at, token)"
+            " VALUES (?, 'protected_forever', ?, 't')",
+            (key, _NOW),
+        )
+        conn.commit()
+
+        flash.rename(tmp_path / "unplugged")
+        fake.scan("1")
+        sync()
+        assert set(listed()) == {"Arrival", "Dune"}
+
+        conn.execute("UPDATE engine_disks SET state = 'gone' WHERE id = 2")
+        conn.commit()
+        fake.set_folders("1", [str(media)])
+        fake.empty_trash("1")
+        sync()
+        assert set(listed()) == {"Dune"}
+
+        (tmp_path / "unplugged").rename(flash)
+        conn.execute("UPDATE engine_disks SET state = 'in_use' WHERE id = 2")
+        conn.commit()
+        fake.set_folders("1", [str(media), str(flash)])
+        fake.scan("1")
+        returned = next(i for i in fake.items.values() if i.title == "Arrival")
+        returned.ids = ["tmdb://1"]
+        sync()
+
+        new_key = listed()["Arrival"]
+        assert new_key != key
+        kept = conn.execute(
+            "SELECT action FROM scheduled_actions WHERE media_item_id = ?", (new_key,)
+        ).fetchall()
+        assert [row["action"] for row in kept] == ["protected_forever"]

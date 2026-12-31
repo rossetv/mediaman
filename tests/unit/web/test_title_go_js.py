@@ -215,3 +215,13 @@ def test_a_refused_cancel_says_why_and_can_be_pressed_again() -> None:
 
 def test_looking_again_in_an_outage_does_not_pile_up_reads() -> None:
     assert _run("shownInAnOutage") == {"held": 1, "afterStop": 0}
+
+
+def test_a_film_that_cannot_be_played_just_now_is_got_again_at_the_address_it_is_given() -> None:
+    out = _run("getAgain")
+    url = "/api/watch/title/tmdb-movie-501/again"
+    # Its "..." stands, without the line of its languages, which are read from the file.
+    assert out["before"] == {"button": "Get it again", "more": False, "languages": False}
+    assert out["sent"] == [[url, {}], [url, {}]] and out["asked"] == 0
+    assert "No room." in out["refused"]
+    assert out["toasts"] == ["Already on its way."] and out["refreshed"] == 2

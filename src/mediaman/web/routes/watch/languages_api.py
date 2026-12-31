@@ -596,6 +596,8 @@ def _copy_title(
 _ENGINE_UNREACHABLE = (
     "The download engine couldn’t search just now. Nothing was asked for; try again in a moment."
 )
+#: Said to a viewer, who is told of no disk.
+_CANT = "This title can’t be played right now"
 
 
 def _why_not_asked(request: Request, exc: EngineError) -> str:
@@ -609,15 +611,15 @@ def _why_not_asked(request: Request, exc: EngineError) -> str:
         said = asking.words(exc.asks) if is_admin(request) else asking.TO_A_MEMBER
         return f"{said} Nothing was asked for."
     if isinstance(exc, LibraryWaking):
-        return (
-            "The disk this title is on isn’t answering yet. Nothing was asked for; try again in"
-            " a minute."
-        )
+        why = "The disk this title is on isn’t answering yet" if is_admin(request) else _CANT
+        return f"{why}. Nothing was asked for; try again in a minute."
     if isinstance(exc, LibraryAway):
-        return (
-            "The disk this title is on isn’t connected. Nothing was asked for; ask again once"
-            " it’s back."
-        )
+        if is_admin(request):
+            return (
+                "The disk this title is on isn’t connected. Nothing was asked for; ask again once"
+                " it’s back."
+            )
+        return f"{_CANT}. Nothing was asked for; it may come back by itself."
     if str(exc) != news_server.PROBLEM:
         return _ENGINE_UNREACHABLE
     if is_admin(request):

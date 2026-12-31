@@ -131,7 +131,7 @@
       show: function (body) {
         var d = body.ctx.state.delete;
         var lead = d.state === 'cannot' ? 'A library’s folder is one mediaman may not delete from. Put its files in a folder of their own.'
-          : d.line ? 'Where mediaman runs, add this line and restart it.'
+          : d.line ? 'Where mediaman runs, add this line, in place of the one of that name if there is one, and restart it.'
             : 'Once a library has a folder, the line to add shows here.';
         return {
           lead: lead,
@@ -331,14 +331,11 @@
       }
     }
 
-    /* The library folders and automatic eviction, where they are not on yet. */
+    /* Automatic eviction, where it is not on yet. */
     function paintExtras() {
       return MM.save.values().then(function (values) {
-        var paths = values.disk_thresholds || {};
-        var folders = Object.keys(paths).some(function (id) { return paths[id] && String(paths[id].path || '').trim(); });
         var evicting = String(values.eviction_mode).replace(/"/g, '').trim().toLowerCase() === 'on';
         var want = [
-          !folders && ['i-folder-tree', 'Library folders', 'Lets mediaman see how full each disk is.', 'settings/libraries', 'Add'],
           !evicting && ['i-trash-can', 'Automatic eviction', 'Makes room on a full disk by evicting what nobody watches.', 'storage', 'Turn on'],
         ].filter(Boolean);
         extras.textContent = '';

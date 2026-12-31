@@ -60,8 +60,11 @@ function page({ engine = 'on', profiles = [rules(7)], libraries = [entry('1', 7)
         return fail ? fail : save(body);
       }
       if (url === '/api/engine/libraries') {
-        return { plex_available: !plexAway, libraries: [{ plex_library_id: '1', title: 'Films', suggested_kind: 'movie' },
-          { plex_library_id: '2', title: 'TV', suggested_kind: 'tv', guess_kind: 'tv', guess_path: '/media/tv' }] };
+        // As the server offers them: the folder typed for a library before the one Plex has.
+        const typed = (id) => (((stored || {}).disk_thresholds || {})[id] || {}).path;
+        return { plex_available: !plexAway, libraries: [
+          { plex_library_id: '1', title: 'Films', suggested_kind: 'movie', guess_path: typed('1') || '/media/films' },
+          { plex_library_id: '2', title: 'TV', suggested_kind: 'tv', guess_kind: 'tv', guess_path: typed('2') || '/media/tv' }] };
       }
       if (url.startsWith('/api/engine/quality-files/titles')) return { titles: server.own };
       if (url === '/api/engine/turned-down') return { items: missing };
@@ -208,18 +211,6 @@ const scenarios = {
     return { refused, sent: w.saved() };
   },
 
-  // A folder nothing uses is forgotten, then added back.
-  async forget() {
-    const w = page({ roots: [root(), root({ id: 2, path: '/media/old', libraries: [], titles: 0 })] });
-    const box = await w.library('1');
-    await w.press(w.labelled(box, 'Put new ones in the same folder'));
-    await w.press(w.labelled(box, 'Forget /media/old'));
-    const deleted = w.requests.filter((r) => r[0] === 'DELETE').map((r) => r[1]);
-    w.toasts.find((t) => t.undo).undo();
-    await w.advance(1000);
-    return { deleted, added: posts(w, '/api/engine/roots') };
-  },
-
   async folderAgain({ more, press }) {
     const w = page({ roots: [root(more)] });
     const box = await w.library('1');
@@ -328,25 +319,12 @@ const scenarios = {
     return { before, sent: w.saved(), undo: w.toasts.some((t) => t.undo) };
   },
 
-  async folder({ value }) {
-    const w = page();
-    const box = await w.library('1');
-    await w.press(box.querySelectorAll('button').find((b) => text(b).startsWith('Folder/')));
-    const sheet = w.sheets[0];
-    sheet.input.value = value;
-    const unsent = w.sent('PUT', '/api/settings').length;
-    await sheet.submit();
-    await w.advance(2000);
-    return { unsent, open: sheet.open, puts: w.sent('PUT', '/api/settings').map((r) => r[2]) };
-  },
-
   // What on a library's page changes something and is not put out of use when mediaman is away.
   async offline() {
     const w = page({ roots: [root({ away: true })] });
     const box = await w.library('1');
     const missed = box.querySelectorAll('button, input, select').filter((n) => !n.classList.contains('gl-more') &&
-      !n.hasAttribute('data-changes') && !n.closest('[data-changes]') && !/^(Folder|Check again)/.test(text(n)) &&
-      !n.hasAttribute('data-you-go') && !n.hasAttribute('data-path'));
+      !n.hasAttribute('data-changes') && !n.closest('[data-changes]') && !n.hasAttribute('data-you-go') && !n.hasAttribute('data-path'));
     return missed.map((n) => n.tagName + ' ' + (n.getAttribute('aria-label') || text(n)));
   },
 
@@ -390,50 +368,9 @@ const scenarios = {
   },
 };
 
-/* ── Folders for new titles ── */
-
-const SAME = 'Put new ones in the same folder';
-const apart = (path) => ({ plex_libraries: ['1'], disk_thresholds: { 1: { path } } });
 const note = (box) => box.querySelectorAll('.gl-amber').filter((n) => n.getAttribute('role') === 'alert' && !n.hidden).map(text);
 const on = (node) => node.getAttribute('aria-checked') === 'true';
-
-/* The library's files are at *files*; the switch is pressed, and what was saved is given. */
-async function sameFolder(files) {
-  const w = page({ stored: apart(files) });
-  const box = await w.library('1');
-  const before = on(w.labelled(box, SAME));
-  await w.press(w.labelled(box, SAME));
-  return { before, on: on(w.labelled(box, SAME)), note: note(box), sent: w.saved().flatMap((s) => s.libraries) };
-}
-
-scenarios.sameFolder = async () => ({
-  other: await sameFolder('/media/films2'),
-  slash: (await sameFolder('/media/films/')).before,
-  nested: await sameFolder('/media/films/inner'),
-  unknown: await sameFolder(''),
-});
-
-// New titles go where the files are, and the files' folder is then changed.
-scenarios.followed = async () => {
-  const w = page();
-  const box = await w.library('1');
-  await w.press(box.querySelectorAll('button').find((b) => text(b).startsWith('Folder/')));
-  w.sheets[0].input.value = '/media/films-b';
-  await w.sheets[0].submit();
-  await w.advance(2000);
-  return { on: on(w.labelled(box, SAME)), sent: w.saved().flatMap((s) => s.libraries) };
-};
-
-scenarios.typedNewFolder = async ({ value, found }) => {
-  const w = page({ answers: (method, url) => (url.startsWith('/api/engine/folder?') ? { found } : null) });
-  const box = await w.library('1');
-  await w.press(w.labelled(box, SAME));
-  const field = w.labelled(box, 'Folder for new ones');
-  field.value = value;
-  w.fire(field, 'input');
-  await w.press(w.labelled(box, 'Save Folder for new ones'));
-  return { note: note(box), sent: w.saved().flatMap((s) => s.libraries) };
-};
+const notes = (box) => box.querySelectorAll('.st-note').map(text);
 
 /* ── Sizes ── */
 
@@ -452,10 +389,10 @@ scenarios.typedSize = async () => {
   return out;
 };
 
-/* ── What the list says of a folder ── */
+/* ── What the list and the page say of a folder ── */
 
 scenarios.troubles = async () => {
-  const faults = [{}, { exists: false }, { unmarked: true }, { away: true }, { free_bytes: 0 }, { deletable: 'no' }];
+  const faults = [{}, { exists: false, away: true }, { unmarked: true }, { away: true }, { free_bytes: 0 }, { deletable: 'no' }];
   const roots = faults.map((more, i) => root({ id: i + 1, path: '/media/f' + (i + 1), libraries: [String(i + 1)], ...more }));
   const w = page({ roots, libraries: faults.map((_, i) => entry(String(i + 1), 7, { root_folder_id: i + 1 })),
     stored: { plex_libraries: faults.map((_, i) => String(i + 1)), disk_thresholds: {} } });
@@ -463,24 +400,95 @@ scenarios.troubles = async () => {
   return box.querySelectorAll('.lb-libs .gl-row').map((row) => text(row.querySelectorAll('small')[1]));
 };
 
-/* A fault of the folder in use; *press* is the button pressed, and *refused* what a try is answered. */
-scenarios.folderFault = async ({ more, press, refused }) => {
-  const w = page({ roots: [root(more)],
-    answers: (method, url) => (refused && url.endsWith('/connected') ? { fail: 409, error: 'no', message: refused } : null) });
+/* The notes of a library whose folders are *roots*; *press* is a button pressed on them. */
+/* *served* is what the server says of the library's disks; *moved*, the folder it is found in once pressed. */
+scenarios.folderNotes = async ({ roots, press, refused, served, moved }) => {
+  const w = page({ roots: roots.map((more) => root(more)), libraries: [entry('1', 7, served)],
+    answers: (method, url, body, { server }) => {
+      if (!url.endsWith('/connected')) return null;
+      if (moved) Object.assign(server.roots[0], { path: moved, exists: true, away: false });
+      return refused ? { fail: 409, error: 'no', message: refused } : null;
+    } });
   const box = await w.library('1');
-  const offered = ['Check again', 'Try again', 'Choose it again'].filter((words) => button(box, words));
-  await w.press(button(box, press));
-  return { offered, errors: w.toasts.filter((t) => t.error).map((t) => t.text) };
+  const said = notes(box);
+  if (press) await w.press(button(box, press));
+  return { said, connected: w.requests.filter((r) => r[0] === 'POST' && r[1].endsWith('/connected')).map((r) => r[1]),
+    saved: w.saved(), errors: w.toasts.filter((t) => t.error).map((t) => t.text), toasts: w.toasts.map((t) => t.text), after: notes(box) };
 };
 
-scenarios.forgetGone = async ({ answered }) => {
-  const w = page({ roots: [root(), root({ id: 2, path: '/media/old', libraries: [], titles: 0, exists: false })],
-    answers: () => null });
-  if (answered) w.ctx.MM.api['delete'] = () => Promise.reject(Object.assign(new Error('gone'), { status: answered }));
+/* What the lead of a library and the line under the list say: the server's figures of the library
+   and the number of disks in use. */
+scenarios.where = async ({ served, disks }) => {
+  const w = page({ libraries: [entry('1', 7, served)], answers: (method, url) => (url === '/api/engine/libraries'
+    ? { plex_available: true, libraries: [{ plex_library_id: '1', title: 'Films', suggested_kind: 'movie', titles: 2, size_bytes: 2 ** 40 }] }
+    : url === '/api/dashboard/stats' ? { mode: 'on', notices: [], storage: { kinds: {}, disks: Array.from({ length: disks }, (_, i) =>
+      ({ key: 'd' + i, path: '/disks/d' + i, folders: i ? [] : ['/media/films'], total_bytes: 4 * 2 ** 40, free_bytes: 2 ** 40, kinds: null })) } }
+      : null) });
+  const home = await w.open('settings/libraries');
+  const under = text(home.querySelector('.gl-note'));
   const box = await w.library('1');
-  await w.press(w.labelled(box, SAME));
-  await w.press(w.labelled(box, 'Forget /media/old'));
-  return { toasts: w.toasts.map((t) => ({ text: t.text, undo: !!t.undo, error: t.error })) };
+  const lead = box.querySelector('.gl-lead p');
+  const link = lead.querySelector('[data-you-go]');
+  return { under, lead: text(lead), link: link && link.getAttribute('data-you-go') };
+};
+
+/* A library that is not set up is ticked; *made*: the server finds it a folder as it saves;
+   *typed*: a person says where it is. */
+scenarios.ticked = async ({ made, typed }) => {
+  const w = page({ libraries: [], stored: { plex_libraries: [], disk_thresholds: {} }, answers: (method, url, body, { server }) => {
+    if (url === '/api/engine/libraries') {
+      return { plex_available: true, libraries: [{ plex_library_id: '1', title: 'Films', suggested_kind: 'movie' }] };
+    }
+    if (method === 'PUT' && url === '/api/settings' && made) {
+      server.libraries.push(entry('1', 7));
+    }
+    return null;
+  } });
+  const box = await w.library('1');
+  const before = { quality: !!w.labelled(box, 'Quality'), notes: notes(box) };
+  await w.press(w.labelled(box, 'Look after this library'));
+  const asked = w.labelled(box, 'Where mediaman sees it');
+  const lost = notes(box);
+  if (typed) {
+    asked.value = typed;
+    w.fire(asked, 'input');
+    await w.press(w.labelled(box, 'Save Where mediaman sees it'));
+  }
+  await w.leave();
+  return { before, asked: !!asked, lost, after: { quality: !!w.labelled(box, 'Quality'), notes: notes(box) },
+    saved: w.saved(), puts: w.sent('PUT', '/api/settings').map((r) => r[2].plex_libraries) };
+};
+
+/* Of a library that can be set up in a folder found for it, another is typed: one the server
+   refuses, and then one it takes. */
+scenarios.typedWrong = async ({ refused }) => {
+  const w = page({ libraries: [], answers: (method, url, body) => (method === 'POST' && url.endsWith('/quality-files') &&
+    body.libraries[0].new_folder === '/media' ? { fail: 400, error: 'wrong_folder', message: refused } : null) });
+  const box = await w.library('2');
+  const field = () => w.labelled(box, 'Where mediaman sees it');
+  const type = async (path) => {
+    field().value = path;
+    w.fire(field(), 'input');
+    await w.press(w.labelled(box, 'Save Where mediaman sees it'));
+  };
+  const offered = field().value;
+  await type('/media');
+  const errors = w.toasts.filter((t) => t.error).map((t) => t.text);
+  const left = { field: field().value, notes: notes(box).length };
+  await type('/srv/tv');
+  return { offered, errors, left, sent: w.saved().map((s) => s.libraries[0].new_folder), after: !field() };
+};
+
+/* The page offers a set-up from a guess, and the server makes another as the library is ticked. */
+scenarios.tickedOverOffer = async () => {
+  const w = page({ libraries: [], stored: { plex_libraries: [], disk_thresholds: {} }, answers: (method, url, body, { server }) => {
+    if (method === 'PUT' && url === '/api/settings') server.libraries.push(entry('2', 7, { kind: 'tv' }));
+    return null;
+  } });
+  const box = await w.library('2');
+  await w.press(w.labelled(box, 'Look after this library'));
+  await w.choose(w.labelled(box, 'Language'), 'fr');
+  return { saved: w.saved(), notes: notes(box) };
 };
 
 /* ── Titles with a quality of their own ── */
@@ -559,7 +567,7 @@ scenarios.otherType = async () => {
   const w = page({ otherLibraries: [{ id: '5', title: 'Music', folders: ['/media/music'] }], stored: { plex_libraries: ['1'], disk_thresholds: {} } });
   await w.open('settings/libraries');
   const box = await w.library('5');
-  const offered = { quality: !!w.labelled(box, 'Quality'), same: !!w.labelled(box, SAME) };
+  const offered = { quality: !!w.labelled(box, 'Quality') };
   await w.press(w.labelled(box, 'Look after this library'));
   return { ...offered, puts: w.sent('PUT', '/api/settings').map((r) => r[2]), saved: w.saved() };
 };

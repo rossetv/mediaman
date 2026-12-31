@@ -2,21 +2,27 @@
 
 from __future__ import annotations
 
+import errno
+import json
 import os
 from pathlib import Path
 
 import pytest
+import requests
 
 from mediaman.domain.engine import adopt_plex, state
 from mediaman.domain.engine.api import TitleKey
 from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.importing import run
+from mediaman.domain.engine.importing.plex_scan import PlexScanner
 from mediaman.domain.engine.importing.run import Importer, Result
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live import actions
 from mediaman.domain.eviction.playing import PlayingNow
+from mediaman.domain.library.metadata.plex import PlexClient
 from mediaman.shared.time import parse_iso_utc
 from tests.helpers.factories import insert_media_item
+from tests.helpers.fake_plex import SERVER, TOKEN, FakeMediaPlex
 from tests.helpers.import_steps import begin_step
 
 NOW = "2026-01-01T12:00:00+00:00"
@@ -261,3 +267,129 @@ def test_a_copy_of_the_same_name_comes_in_while_the_one_before_still_waits(
     film.tidy()
 
     assert [p.read_bytes() for p in film.folder.iterdir()] == [b"copy 3"]
+
+
+# --- the old file on one disk, the new one on another ----------------------------
+
+
+@pytest.fixture
+def plex(monkeypatch) -> FakeMediaPlex:
+    return FakeMediaPlex().install(monkeypatch)
+
+
+def _on_another_disk(film, tmp_path):
+    """The new copy moved to a folder of a second disk, as an import there records it."""
+    archive = tmp_path / "Archive" / "films"
+    other = store.add_root_folder(film.conn, "movie", str(archive), NOW)
+    for name, root in (("Media", film.root_id), ("Archive", other)):
+        disk = film.conn.execute(
+            "INSERT INTO engine_disks (name, path, added_at) VALUES (?, ?, ?)",
+            (name, str(tmp_path / name), NOW),
+        ).lastrowid
+        film.conn.execute("UPDATE engine_root_folders SET disk_id = ? WHERE id = ?", (disk, root))
+    new = archive / film.folder.name / film.new.name
+    new.parent.mkdir(parents=True)
+    film.new.rename(new)
+    film.new = new
+    # The title's home moves with the new copy, so the old file says its own disk.
+    for file_id, root in ((film.old_id, film.root_id), (film.new_id, other)):
+        film.conn.execute(
+            "UPDATE engine_movie_files SET root_folder_id = ? WHERE id = ?", (root, file_id)
+        )
+    film.conn.execute("UPDATE engine_movies SET root_folder_id = ?", (other,))
+    film.conn.commit()
+
+
+def _trash_stays(film):
+    client = PlexClient(SERVER, TOKEN)
+    return PlexScanner(lambda: film.conn, lambda _conn: client).trash_stays
+
+
+def test_plex_keeps_its_trash_before_a_file_of_another_disk_goes(film, plex, tmp_path):
+    _on_another_disk(film, tmp_path)
+    assert plex.auto_empty
+    scans = []
+
+    film.tidy(trash_stays=_trash_stays(film), request_scan=scans.append)
+
+    assert plex.auto_empty is False
+    assert not film.old.exists() and film.row() is None
+    assert film.new.read_bytes() == b"the new film"
+    assert scans == [str(film.folder)]
+
+
+def test_a_file_of_another_disk_stays_while_plex_is_silent(film, plex, tmp_path):
+    _on_another_disk(film, tmp_path)
+    plex.answers["GET", f"{SERVER}/:/prefs"] = requests.ConnectionError("down")
+
+    film.tidy(trash_stays=_trash_stays(film))
+
+    assert film.old.read_bytes() == b"old film" and film.row()["replaced_by"] == film.new_id
+
+
+def test_a_file_on_a_disk_that_is_away_stays_on_record(film, tmp_path):
+    _on_another_disk(film, tmp_path)
+    away = tmp_path / "unplugged"
+    film.root.rename(away)
+    film.root.mkdir()
+    # An empty mount point can hold a hidden file of the system's.
+    (film.root / ".DS_Store").write_bytes(b"x")
+
+    film.tidy(trash_stays=lambda: True)
+
+    assert film.row()["replaced_by"] == film.new_id
+    assert (away / film.folder.name / "old.mkv").exists()
+
+
+def test_subtitles_follow_a_film_to_another_disk(film, tmp_path, monkeypatch):
+    (film.folder / "old.en.srt").write_text("words")
+    _on_another_disk(film, tmp_path)
+    real = os.rename
+
+    def rename(src, dst):
+        if str(dst).startswith(str(tmp_path / "Archive")):
+            raise OSError(errno.EXDEV, "across disks")
+        real(src, dst)
+
+    monkeypatch.setattr(os, "rename", rename)
+
+    film.tidy(trash_stays=lambda: True)
+
+    assert (film.new.parent / "new.en.srt").read_text() == "words"
+    assert not film.old.exists() and not (film.folder / "old.en.srt").exists()
+
+
+def test_a_file_its_title_was_parted_from_is_not_swept(film):
+    film.conn.execute(
+        "INSERT INTO engine_parted_files (kind, slot_id, file_id, parted_at, why)"
+        " VALUES ('movie', ?, ?, ?, 'gone')",
+        (film.id, film.old_id, NOW),
+    )
+    film.conn.commit()
+
+    film.tidy()
+
+    assert film.old.read_bytes() == b"old film"
+
+
+@pytest.mark.parametrize("listed", ["a film", "an episode"])
+def test_plexs_trash_waits_for_the_new_file_after_a_file_of_another_disk_goes(
+    film, tmp_path, listed
+):
+    _on_another_disk(film, tmp_path)
+    at = film.old if listed == "a film" else film.folder
+    insert_media_item(
+        film.conn, id="f1", plex_library_id=3, plex_rating_key="f1", file_path=str(at)
+    )
+    if listed == "an episode":
+        episodes = json.dumps([{"key": "e1", "number": 1, "path": str(film.old)}])
+        film.conn.execute(
+            "UPDATE media_items SET media_type = 'tv_season', episode_keys = ?", (episodes,)
+        )
+        film.conn.commit()
+
+    film.tidy(trash_stays=lambda: True)
+
+    due = film.conn.execute("SELECT value FROM engine_meta WHERE key = 'disks:trash:3'").fetchone()
+    key = "f1" if listed == "a film" else "e1"
+    assert json.loads(due[0])["items"] == {key: str(film.new)}

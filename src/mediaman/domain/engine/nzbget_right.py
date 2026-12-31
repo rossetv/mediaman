@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import logging
 import math
-import shutil
 import sqlite3
 import threading
 import time
@@ -100,8 +99,6 @@ _wait: tuple[float, float] = (0.0, 0.0)
 _vain: tuple[object, int] = (None, 0)
 #: What NZBGet said of each folder it was to be given, until when that counts, and the pause.
 _seen: dict[str, tuple[str, float, float]] = {}
-#: The room a disk needs for NZBGet's test of it, which writes as much as it can in a second.
-_ROOM_FOR_TEST = 5 * 1024**3
 #: What was last done, and when.
 _done: tuple[str, float] = ("", 0.0)
 
@@ -215,20 +212,15 @@ def _tell(conn: sqlite3.Connection, stand: _Stand) -> None:
 def _asks(
     conn: sqlite3.Connection, client: NzbgetClient, folder: str, category: str, named: str
 ) -> str:
-    """What NZBGet says of the folder of *category* in the library *folder*, which it calls
-    *named*; "" when the disk does not answer. "unknown" where it is not asked: mediaman has to
-    make the folder first, and the disk needs room for the test. What it cannot use it is asked
-    again ever more seldom."""
+    """``nzbget_setup.ask_folder``, kept: what NZBGet cannot use it is asked again ever more
+    seldom."""
     now = time.monotonic()
     said, until, pause = _seen.get(named, ("", 0.0, 0.0))
     if said and now < until:
         return said
-    here = nzbget_setup.incoming_dest(folder, category, []) or ""
-    there, made = nzbget_setup.make_incoming(conn, here)
-    if there is None:
+    said = nzbget_setup.ask_folder(conn, client, folder, category, named)
+    if not said:
         return ""
-    room = made and shutil.disk_usage(here).free > _ROOM_FOR_TEST
-    said = nzbget_setup.sees(client, named) if room else "unknown"
     pause = min(max(pause * 2, _AGAIN_S), _LONGEST_ASK_S)
     _seen[named] = (said, now + pause if said in ("no", "shut") else math.inf, pause)
     return said
@@ -238,6 +230,7 @@ def _look(conn: sqlite3.Connection, secret_key: str, asked: bool) -> bool:
     """Whether NZBGet was changed."""
     global _stale, _stand, _key, _wait, _vain, _done
     from mediaman.domain.engine import health_check
+    from mediaman.domain.engine.library import presence
 
     stale, _stale = _stale, False
 
@@ -252,13 +245,22 @@ def _look(conn: sqlite3.Connection, secret_key: str, asked: bool) -> bool:
     names = nzbget_setup.known_names(conn, row["id"])
     if not names.whole:
         return False  # a disk does not answer, and nothing is written on a guess
+    # Each category with its kind and folder: the libraries', and those of the folders on disks.
+    every: list[tuple[str, str, str]] = [
+        (x.category, x.fact.kind, x.fact.folder) for x in found.libraries if x.fact.folder
+    ]
+    own = nzbget_setup.disk_categories(conn)
+    if own:
+        # Nothing is said here of a disk that is away, where a library is on others too.
+        away = set(presence.disconnected(conn))
+        spread = away & health_check.told_elsewhere(conn)
+        every = [x for x in every if x[2] not in spread]
+        every += [(r.category or "", r.kind, r.path) for r in own if r.path not in away]
     # Two libraries may share a category: the first counts.
     folders: dict[str, str] = {}
-    for library in found.libraries:
-        if library.fact.folder is not None and not any(
-            same_category(library.category, name) for name in folders
-        ):
-            folders[library.category] = library.fact.folder
+    for category, _, path in every:
+        if not any(same_category(category, name) for name in folders):
+            folders[category] = path
     wanted = {
         category: nzbget_setup.incoming_dest(folder, category, names.pairs)
         for category, folder in folders.items()
@@ -283,9 +285,11 @@ def _look(conn: sqlite3.Connection, secret_key: str, asked: bool) -> bool:
     new = bool(wanted) and len(runs.missing) == len(wanted)
     change = (*lacks.missing, *lacks.moved)
     kinds = tuple(
-        x.fact.kind
-        for x in found.libraries
-        if x.fact.folder and any(same_category(x.category, name) for name in change)
+        dict.fromkeys(
+            kind
+            for category, kind, _ in every
+            if any(same_category(category, name) for name in change)
+        )
     )
 
     def tell(

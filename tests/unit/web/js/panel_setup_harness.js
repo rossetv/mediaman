@@ -130,6 +130,7 @@ const scenarios = {
     const t = await open({ delete: { state: 'some', line: 'MEDIAMAN_DELETE_ROOTS: /media/films' } });
     await t.press(t.row('delete'));
     const line = t.q('#fs-row-delete code').textContent;
+    const lead = t.q('#fs-row-delete').textContent;
     await t.press(t.q('#fs-row-delete [data-hide]'));
     await t.tick();
     await t.wait();
@@ -137,7 +138,7 @@ const scenarios = {
     const said = t.toasts.map((x) => x.text);
     await t.toasts[0].undo();
     await t.wait();
-    return { line, gone, said, back: t.group('more'), puts: t.puts() };
+    return { line, lead, gone, said, back: t.group('more'), puts: t.puts() };
   },
   // How many rows stand as still to do in *given*, the state and downloading as served.
   async count() {

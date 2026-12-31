@@ -12,6 +12,7 @@ import threading
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -1078,6 +1079,23 @@ def test_a_file_an_import_put_in_the_library_is_asked_of_plex_in_a_later_round(
     world.runtime._clock = lambda: NOW + timedelta(minutes=3)
     ask()
     assert len(world.plex_asked) == 1
+
+
+def test_the_running_engines_importer_asks_plex_about_its_trash(
+    conn, monkeypatch, tmp_path, stopped
+):
+    importers = []
+    real = runtime.ImportWorkers
+    monkeypatch.setattr(
+        runtime, "ImportWorkers", lambda importer: (importers.append(importer), real(importer))[1]
+    )
+    world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
+    world.runtime.start()
+    plex = SimpleNamespace(trash_stays=lambda: True)
+    monkeypatch.setattr(runtime, "build_plex_from_db", lambda _conn, _key: plex)
+
+    assert importers[0]._trash_stays() is True
 
 
 def test_refusals_are_lifted_before_the_searches_are_queued(conn, monkeypatch, tmp_path, stopped):

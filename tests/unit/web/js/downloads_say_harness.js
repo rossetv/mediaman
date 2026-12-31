@@ -114,6 +114,7 @@ const scenarios = {
     return { sub: D.say(film).sub, facts: D.facts(film), viewers: D.say(theirs).sub };
   },
   // One whose title plays, so that Play stands where the list says its state.
+  shut: () => D.waitsWhy({ told: 'no_space', room: { disk: 'Films', need: 11 * 1024 ** 3, shut: 'mediaman can’t write to /films/A.' } }),
   playsAndWaits: () => [false, true].map((making) => D.say({ ...find('admin', 'movie-513'), making, copy: 'another', play: '/play', room: {} }).sub),
   // A show of several seasons, many episodes of which come one after another.
   busy: () => {
@@ -158,7 +159,7 @@ const scenarios = {
       const item = { ...find(who, 'movie-503'), told, sought, looking: false, next_look: '2026-03-05T23:30:00+00:00' };
       return { pill: D.pill(item).text, facts: D.facts(item) };
     };
-    const each = (who) => Object.fromEntries(['turn', 'daily_limit', 'unavailable', 'client_busy', 'unheard', 'not_fetched'].map((told) => [told, as(who, told, false)]));
+    const each = (who) => Object.fromEntries(['turn', 'daily_limit', 'unavailable', 'client_busy', 'disk_setup', 'unheard', 'not_fetched'].map((told) => [told, as(who, told, false)]));
     return { admin: each('admin'), viewer: each('viewer'), before: as('viewer', 'daily_limit', true).pill };
   },
   grouped: () => {
@@ -207,6 +208,8 @@ const scenarios = {
         return { say: D.say(item), facts: D.facts(item), viewers: D.facts({ ...item, can: [] }) };
       })(),
       viewersDisk: D.say({ ...find('viewer', 'movie-502'), stuck: 'disk' }),
+      adminsDisk: D.say({ ...find('admin', 'movie-502'), stuck: 'disk' }),
+      viewersLibrary: D.facts({ ...find('viewer', 'movie-503'), told: 'library_away' }),
       viewerNoneTaken: D.facts({ ...find('viewer', 'movie-503'), told: 'none_taken' }),
       unsureRoom: D.facts({ ...searching, told: 'unsure_no_space', next_look: null }),
       nothing: D.pill(null),

@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -495,3 +497,21 @@ def test_reading_the_libraries_is_kept_as_a_test_of_plex(
     assert answer.json()["error"] == "plex_refused"
     assert (kept["ok"], kept["error"]) == (False, "auth_failed")
     assert "made-up-token" not in json.dumps(kept) + answer.text
+
+
+def _adding(monkeypatch):
+    """Stand in for the module that gives a ticked library its folders; the list holds the ids."""
+    added: list[str] = []
+    stand_in = SimpleNamespace(library_added=lambda _conn, library_id: added.append(library_id))
+    monkeypatch.setitem(sys.modules, "mediaman.domain.disks.adding", stand_in)
+    return added
+
+
+def test_only_a_library_ticked_just_now_is_given_its_folders(client, scans, folders, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    added = _adding(monkeypatch)
+
+    _save(client, ("1", "movie", folders["films"]))
+    _save(client, ("1", "movie", folders["films"]), ("2", "tv", folders["telly"]))
+
+    assert added == ["1", "2"]

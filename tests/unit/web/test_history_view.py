@@ -47,6 +47,22 @@ def _all_values(view) -> str:
     return " ".join(str(f["value"]) for f in view.fields)
 
 
+def test_a_title_that_left_with_its_disk_is_said_to_have_not_made_room():
+    view = _describe(
+        action="evicted",
+        action_label="Evicted",
+        detail="disk_gone",
+        actor="",
+        is_security=False,
+        title="Orbit Seven",
+        media_item_id="55",
+    )
+
+    fields = _by_label(view)
+    assert fields["Event"] == view.summary == "Its disk counted as gone"
+    assert "Room was for" not in fields
+
+
 @pytest.mark.parametrize("service", ["Radarr", "Sonarr"])
 def test_an_added_line_reads_added_to_downloads_old_rows_too(service):
     view = _describe(
@@ -593,3 +609,19 @@ def test_an_event_about_another_person_names_them(event):
     )
 
     assert view.summary == "bob"
+
+
+def test_a_title_evicted_to_empty_a_disk_says_so():
+    view = _describe(
+        action="evicted",
+        action_label="Evicted",
+        detail="emptying:Archive",
+        actor="",
+        is_security=False,
+        title="Orbit Seven",
+        media_item_id="55",
+        space_impact="4.0 GB",
+    )
+
+    assert view.summary == "To empty Archive\u00a0·\u00a04\u00a0GB freed"
+    assert _by_label(view)["To empty"] == "Archive"

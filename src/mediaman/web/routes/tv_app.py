@@ -17,7 +17,7 @@ import threading
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from concurrent.futures import Future, wait
 from functools import cache
-from typing import Annotated, Any, cast
+from typing import Annotated, Any, Literal, cast
 from urllib.parse import parse_qs
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -30,8 +30,9 @@ from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.auth.tv_viewer import Viewer, device_viewer
 from mediaman.domain.downloads import card_words, strip, titles
 from mediaman.domain.downloads.queue import DownloadsResponse
+from mediaman.domain.engine.api import EpisodeRef, TitleKey
 from mediaman.domain.library import catalog
-from mediaman.domain.media_actions import jobs, withdraw
+from mediaman.domain.media_actions import jobs, lost, withdraw
 from mediaman.domain.setup.progress import setup_note
 from mediaman.platform.db import get_db
 from mediaman.platform.idle_pool import IdlePool
@@ -71,7 +72,7 @@ from mediaman.web.routes.watch.library_row_api import api_watch_library_row
 from mediaman.web.routes.watch.next_api import api_watch_next
 from mediaman.web.routes.watch.recommended_api import api_watch_recommended
 from mediaman.web.routes.watch.stream_api import _StreamRoute
-from mediaman.web.routes.watch.title_now import api_watch_title_now
+from mediaman.web.routes.watch.title_now import _Again, api_watch_title_again, api_watch_title_now
 
 logger = logging.getLogger(__name__)
 
@@ -358,6 +359,8 @@ def _card(
     rating_key = played.group(1) if played else None
     if rating_key is None and ref.startswith("movie-"):
         rating_key = ref.removeprefix("movie-")
+    if raw.get("away"):
+        rating_key = None
     show = raw.get("kind") in ("show", "tv") or ref.startswith(("show-", "tmdb-tv-"))
     pct = raw.get("progress_pct")
     refs = (raw.get("tmdb_ref"), raw.get("ref"), ref)
@@ -385,6 +388,7 @@ def _card(
         ),
         "progress": pct / 100 if isinstance(pct, int | float) and pct else None,
         "state": _coming(state, done),
+        "away": bool(raw.get("away")),
         "together": _watched_with(here, raw.get("together")),
     }
 
@@ -1076,6 +1080,30 @@ def app_redownload(
     answer = api_media_redownload(body, username=viewer.username)
     if answer.status_code == 200 and _body(answer).get("ok") is not False:
         tv_viewer.audit(request, viewer, "redownload", title=body.title, tmdb_id=body.tmdb_id)
+    return _relay(request, viewer, answer)
+
+
+@router.post("/api/tv/device/app/title/{ref}/again")
+def app_again(
+    request: Request,
+    ref: str,
+    viewer: _RequestsViewer,
+    body: Annotated[_Again, Depends(_read(_Again))],
+) -> Response:
+    """Get again what can't be played while its disk is away, as the person may on Watch. A
+    file lost from a disk that is there is got again from Watch alone."""
+    if isinstance(viewer, Response):
+        return viewer
+    named = _TMDB_REF.fullmatch(ref)
+    if named is None:
+        return respond_err("not_found", status=404)
+    kind, tmdb_id = cast(Literal["movie", "tv"], named[1]), int(named[2])
+    pressed = {None} if body.season is None else {EpisodeRef(body.season, n) for n in body.episodes}
+    if not pressed & lost.away(get_db(), TitleKey(kind, tmdb_id)):
+        return respond_err("refused", status=409, message=lost.PLAYS)
+    answer = api_watch_title_again(ref, body, request, username=viewer.username)
+    if answer.status_code == 200:
+        tv_viewer.audit(request, viewer, "again", ref=ref, season=body.season)
     return _relay(request, viewer, answer)
 
 

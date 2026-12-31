@@ -5,11 +5,14 @@ from __future__ import annotations
 import json
 import shutil
 from datetime import timedelta
+from unittest.mock import MagicMock
 
 import pytest
 import requests
 
 from mediaman.domain.engine import current
+from mediaman.domain.engine.api import Title, TitleKey
+from mediaman.domain.library.scanner.removal import RemovalItem, _engine_files
 from mediaman.domain.media_actions.deletion import DeletePlan, delete_confirm
 from mediaman.platform.db import init_db
 from mediaman.shared.audit import log_audit
@@ -300,3 +303,24 @@ def test_films_in_plex_s_trash_do_not_have_all_of_it_listed_each_minute(home):
     home.sync()
 
     assert home.plex.listed_films == before
+
+
+def test_a_file_on_another_disk_than_the_titles_folder_is_still_its_own(tmp_path):
+    film = tmp_path / "flash" / "Film" / "Film.mkv"
+    title = Title(
+        TitleKey("movie", 5),
+        "Film",
+        2020,
+        None,
+        False,
+        str(tmp_path / "media" / "Film"),
+        elsewhere=(str(film.parent),),
+    )
+    engine = MagicMock()
+    engine.title_for.return_value = title
+    engine.files_of.return_value = ()
+    item = RemovalItem("1", True, 5, None, None, [str(film)])
+
+    held, _, _ = _engine_files(engine, [item])
+
+    assert held == {"1": (title, ())}

@@ -788,8 +788,10 @@ def files_of(conn: sqlite3.Connection, series_id: int, *, only: int | None = Non
     read = _reader(conn, series)
     held: dict[int, tuple[sqlite3.Row, set[Place]]] = {}
     for row in conn.execute(
-        "SELECT f.*, e.season_number, e.episode_number, COALESCE(g.picked, 0) AS picked"
+        "SELECT f.*, e.season_number, e.episode_number, COALESCE(g.picked, 0) AS picked,"
+        " p.path AS place"
         " FROM engine_episodes e JOIN engine_episode_files f ON f.id = e.file_id"
+        " LEFT JOIN engine_file_places p ON p.kind = 'episode' AND p.file_id = f.id"
         " LEFT JOIN engine_grabs g ON g.id = f.imported_from_grab_id WHERE e.series_id = ?"
         " AND f.id = COALESCE(?, f.id)",
         (series_id, only),
@@ -821,7 +823,7 @@ def files_of(conn: sqlite3.Connection, series_id: int, *, only: int | None = Non
         named = said.torn or (said.other if said.says is Says.OTHER else None)
         proved = said.says is Says.OURS
         leans = said.other if named is None else None
-        path = Path(folder, row["relative_path"])
+        path = Path(row["place"] or posixpath.join(folder, row["relative_path"]))
         names = tuple(name for name in (release, own) if name is not None)
         torn = said.torn is not None
         found.append(

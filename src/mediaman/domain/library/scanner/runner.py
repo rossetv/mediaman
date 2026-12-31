@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, NamedTuple, TypedDict, cast
 import requests
 from plexapi.exceptions import Unauthorized
 
+from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library.metadata.build import build_plex_from_db as _build_plex
 from mediaman.domain.library.scanner import repository
 from mediaman.domain.setup import plex_server
@@ -328,7 +329,7 @@ def _build_plex_client(conn: sqlite3.Connection, secret_key: str) -> PlexClientB
 
 def _remember_folders(conn: sqlite3.Connection, folders: Mapping[str, list[str]]) -> None:
     """Keep the *folders* Plex lists now, by which its paths are mapped; a library it names none
-    for keeps those it had."""
+    for keeps those it had. One whose folder a person moved is taken to where Plex has it."""
     # Imported where used: an app that starts with downloads off loads no engine code.
     from mediaman.domain.engine.library import plex_paths
 
@@ -336,6 +337,15 @@ def _remember_folders(conn: sqlite3.Connection, folders: Mapping[str, list[str]]
     if known != (now := {**known, **folders}):
         with write_transaction(conn):
             plex_server.store_setting(conn, plex_paths.LOCATIONS_KEY, json.dumps(now))
+    if engine_mode() != "on":
+        return
+    from mediaman.domain.disks import moved
+
+    for library, listed in folders.items():
+        try:
+            moved.follow(conn, library, listed)
+        except Exception:  # rationale: it reads disks, and the titles are still to be synced
+            logger.warning("disks.moved_folder_not_followed library=%r", library, exc_info=True)
 
 
 def run_scan_from_db(conn: sqlite3.Connection, secret_key: str) -> ScanSummary:

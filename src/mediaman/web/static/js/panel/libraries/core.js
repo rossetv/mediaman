@@ -280,6 +280,12 @@
 
   function take(data) {
     var next = picked(data);
+    // A set-up the page only offered gives way to the one the server has made meanwhile.
+    offered().forEach(function (id) {
+      if (!libraryIn(next.libraries, id)) return;
+      F.draft.libraries = F.draft.libraries.filter(function (l) { return String(l.plex_library_id) !== id; });
+      delete F.marks[id];
+    });
     F.draft = F.saved ? stillThere(rebase(F.saved, F.draft, next), next, data.roots) : clone(next);
     F.saved = next;
     F.data = data;
@@ -473,6 +479,9 @@
     return reading;
   }
 
+  /* Reads anew: a read already on its way may be older than what was just saved. */
+  function reload() { return reading ? reading.then(load) : load(); }
+
   /* ── The page ── */
 
   function pathOf(path) {
@@ -591,6 +600,7 @@
     register: function (name, view) { views[name] = view; },
     renderAll: renderAll,
     load: load,
+    reload: reload,
     changed: changed,
     save: save,
     changes: changes,

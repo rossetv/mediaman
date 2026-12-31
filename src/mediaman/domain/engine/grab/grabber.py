@@ -16,9 +16,9 @@ unless the client is known to have it, or nothing is sent for its news server's 
 cancelled while it is sent or waits is not sent again, and a send of it that landed is taken
 back out of the client.
 
-That limit counts only while the client answers and the library's disk is there: until then a
-grab keeps its NZB for up to ``KEPT_FOR``, so its release is not fetched again and again. Nothing
-is taken or sent for a library whose disk is away.
+That limit counts only while the client answers and the disk the grab goes to is there: until
+then a grab keeps its NZB for up to ``KEPT_FOR``, so its release is not fetched again and again.
+Nothing is sent to a disk that is away, and nothing is taken for a library with no other.
 
 The waiting grabs live in memory only: after a restart, a grab still in ``sending`` must be
 looked for by its tracking id in the client, and failed as ours when the client lacks it.
@@ -36,7 +36,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Protocol
 
-from mediaman.domain.engine import failures, state
+from mediaman.domain.engine import failures, placing, state
 from mediaman.domain.engine.api import (
     HOME_RULES,
     Asks,
@@ -71,7 +71,8 @@ from mediaman.domain.engine.grab.nzb_fetch import (
 from mediaman.domain.engine.grab.nzb_names import names_no_episode
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService
-from mediaman.domain.engine.library import asking, presence
+from mediaman.domain.engine.library import asking, places, presence
+from mediaman.domain.engine.search import space
 from mediaman.platform.db import get_db
 from mediaman.shared.time import now_utc
 
@@ -119,6 +120,10 @@ BROKEN_HOLD = timedelta(hours=1)
 #: The blocklist's reason for what such an indexer said is gone: off again once it serves an
 #: NZB, else after GONE_FOR like the rest.
 SUSPECT = "the release is gone, as the indexer's others are"
+
+
+#: Why nothing is downloaded while NZBGet is still to be told of a new disk.
+SETTING_UP = "mediaman is setting up a disk. This goes on once it is done."
 
 
 class WaitingFull(EngineUnavailable):
@@ -219,7 +224,8 @@ class Grabber:
         #: served an NZB.
         self._gone_in_a_row: dict[int, dict[str, tuple[tuple[str, int], datetime]]] = {}
         self._lock = threading.Lock()
-        #: Held from the look at whether an upgrade may be sent until its grab is written.
+        #: Held from the look at the room, or at whether an upgrade may be sent, until the grab
+        #: is written.
         self._record_lock = threading.Lock()
         self._stopping = threading.Event()
         self._thread: threading.Thread | None = None
@@ -341,7 +347,16 @@ class Grabber:
             full = full or sum(len(w.nzb) for w in self._waiting.values()) >= WAITING_BYTES
         if full:
             raise WaitingFull(f"{candidate.name}: too many grabs wait for the download client")
-        if folder := presence.library_away(conn, unit.kind, unit.title_id):
+        if places.nzbget_waits(conn, self._clock()):
+            raise WaitingFull(SETTING_UP)
+        if placing.shared_roots(conn, unit) is None:
+            folder = presence.library_away(conn, unit.kind, unit.title_id)
+        else:
+            folder = placing.away_folder(conn, unit)
+            file = "movie" if unit.kind == "movie" else "episode"
+            if not presence.files_away(conn).isdisjoint((file, slot) for slot in slots):
+                raise GrabRefused(f"{candidate.name}: a file it would replace can’t be read now")
+        if folder:
             if presence.waking(folder):
                 raise LibraryWaking(presence.WAKING.format(folder=folder))
             if asks := asking.pages(conn).get(folder):
@@ -368,6 +383,7 @@ class Grabber:
             short = GrabRefused if doubted else LacksRoom
             raise short(f"{candidate.name}: {refused[0].text}")
         tracking_id = ref or uuid.uuid4().hex
+        shared = placing.shared_roots(conn, unit) is not None
 
         def look_again() -> None:
             if still_wanted is not None and not still_wanted(conn):
@@ -375,8 +391,10 @@ class Grabber:
 
         quality, revision = candidate.quality, candidate.revision
         try:
-            # Only these take turns: a person's grab never waits on a disk that hangs.
-            with self._record_lock if limited or doubted else contextlib.nullcontext():
+            # One at a time, from reading the room to the grab that reserves it. A library on
+            # one disk reads none here, and a person's grab never waits on a disk that hangs.
+            one_at_a_time = shared or limited or doubted
+            with self._record_lock if one_at_a_time else contextlib.nullcontext():
                 if limited:
                     size = candidate.size_bytes
                     alone = only_way and fills and not still_there
@@ -393,6 +411,17 @@ class Grabber:
                 spare = allowance.spare_room(conn, unit) if doubted else None
                 if spare is not None and candidate.size_bytes > spare:
                     raise HeldBack(f"{candidate.name}: no title goes for it, and it does not fit")
+                root = _place(
+                    conn,
+                    unit,
+                    slots,
+                    candidate,
+                    asked=asked,
+                    doubted=doubted,
+                    # Placed by the same room it was let through by.
+                    spare_only=doubted
+                    or (limited and not (only_way and fills and not still_there)),
+                )
                 grab_id = state.begin_grab(
                     conn,
                     tracking_id=tracking_id,
@@ -418,8 +447,11 @@ class Grabber:
                     picked=int(picked),
                     unsure=int(doubted),
                     client_id=target.client_id,
+                    root_folder_id=None if root is None else root.id,
                     first=look_again,
                 )
+        except state.Held as exc:
+            raise GrabRefused(f"{candidate.name}: {exc}") from exc
         except state.GrabRefused as exc:
             raise GrabRefused(f"{candidate.name}: a download already covers it") from exc
         if not (limited or doubted):
@@ -464,11 +496,14 @@ class Grabber:
         if _is_pack(candidate) and names_no_episode(fetched.nzb):
             self._leave_out(conn, grab_id, unit, candidate, failures.UNNAMED)
             raise NamesNoEpisode(failures.UNNAMED)
+        kind = download_kind(conn, _kind(ctx))
         waiting = _Waiting(
             grab_id,
             tracking_id,
             served.name,
-            target.categories[download_kind(conn, _kind(ctx))],
+            target.categories[kind]
+            if root is None
+            else places.category_for(root, kind, target.categories),
             priority,
             self._clock(),
             fetched.nzb,
@@ -512,7 +547,10 @@ class Grabber:
         if now - w.since >= WAITING_LIMIT and self._kept_back():
             self._untried[w.grab_id] = now
             return  # nor is the client read for it at each round, however long that lasts
-        away = presence.library_away(conn, row["kind"], row["title_id"]) is not None
+        root = places.root_of_grab(conn, w.grab_id)
+        away = places.nzbget_waits(conn, now) or (
+            root is not None and presence.root_away(conn, root)
+        )
         if not (away or self._silent):  # one client that gives no answer is asked once a round
             self._hand_over(conn, w)
         with self._lock:
@@ -811,6 +849,28 @@ class Grabber:
                 self.resend_waiting()
             except Exception:
                 logger.exception("sending waiting grabs again failed")
+
+
+def _place(
+    conn: sqlite3.Connection,
+    unit: Unit,
+    slots: Collection[int],
+    candidate: Candidate,
+    *,
+    asked: bool,
+    doubted: bool,
+    spare_only: bool,
+) -> places.Root | None:
+    """The folder the download goes to, None where the title has none. For a library on several
+    disks it raises where there is no room; on one, room was judged with the release."""
+    if placing.shared_roots(conn, unit) is None:
+        return placing.home(conn, unit)
+    rooms = allowance.spare_rooms(conn) if spare_only else space.Rooms(conn)
+    chosen = placing.choose(conn, unit, slots, candidate.size_bytes, asked=asked, rooms=rooms)
+    if chosen is None or chosen.evicts:
+        short = GrabRefused if doubted else LacksRoom
+        raise short(f"{candidate.name}: there is no room for it")
+    return chosen.root
 
 
 def _priority(origin: str, *, replace_existing: bool, asked: bool) -> int:

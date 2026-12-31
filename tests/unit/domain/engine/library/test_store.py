@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from mediaman.domain.engine import config_store, state
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import places, store
 from tests.helpers.factories import insert_media_item, insert_settings
 from tests.helpers.import_steps import begin_step
 
@@ -20,6 +20,73 @@ def _ep(tmdb: int, season: int, number: int, **extra):
 @pytest.fixture
 def series(conn):
     return store.add_series(conn, tmdb_id=1, title="Example Show", now=NOW)
+
+
+def _film_at_home(conn):
+    home = store.add_root_folder(conn, "movie", "/disks/media/films", NOW)
+    other = store.add_root_folder(conn, "movie", "/disks/garage/films", NOW)
+    movie = store.add_movie(
+        conn, tmdb_id=9, title="Film", now=NOW, root_folder_id=home, path="Film (2000)"
+    )
+    return home, other, movie
+
+
+def test_a_title_whose_home_changes_keeps_the_places_of_its_files_and_download(conn):
+    home, other, movie = _film_at_home(conn)
+    file = store.record_movie_file(conn, movie, "Film.mkv", NOW)
+    conn.execute(
+        "INSERT INTO engine_grabs (id, tracking_id, kind, title_id, release_title, origin,"
+        " state_since, created_at, updated_at) VALUES (1, 't', 'movie', ?, 'r', 'press', ?, ?, ?)",
+        (movie, NOW, NOW, NOW),
+    )
+    conn.execute("INSERT INTO engine_grab_items (grab_id, movie_id) VALUES (1, ?)", (movie,))
+    conn.commit()
+
+    store.set_title_path(conn, "movie", movie, other, "Film")
+
+    assert places.file_path(conn, "movie", file) == "/disks/media/films/Film (2000)/Film.mkv"
+    assert places.root_of_grab(conn, 1).id == home
+    assert store.get_title_path(conn, "movie", movie) == "/disks/garage/films/Film"
+
+
+def test_a_folder_a_file_lies_in_is_not_removed(conn):
+    _home, other, movie = _film_at_home(conn)
+    store.add_movie_file(conn, movie, "Film.mkv", NOW, root_folder_id=other)
+
+    with pytest.raises(store.RootFolderInUse):
+        store.remove_root_folder(conn, other)
+
+
+def test_the_row_of_a_parted_file_stays_when_a_replaced_file_is_dropped(conn):
+    _home, _other, movie = _film_at_home(conn)
+    file = store.add_movie_file(conn, movie, "Film.mkv", NOW)
+    conn.execute("UPDATE engine_movies SET file_id = NULL")
+    conn.execute(
+        "INSERT INTO engine_parted_files (kind, slot_id, file_id, parted_at, why)"
+        " VALUES ('movie', ?, ?, ?, 'gone')",
+        (movie, file, NOW),
+    )
+    conn.commit()
+
+    store.remove_file(conn, "movie", file)
+
+    assert store.get_movie_file(conn, file) is not None
+
+
+def test_a_folder_taken_on_another_disk_of_the_library_is_not_free(conn):
+    home, other, movie = _film_at_home(conn)
+    store.set_title_path(conn, "movie", movie, other, "Heist")
+    conn.execute(
+        "INSERT INTO engine_disks (id, name, path, shared, added_at)"
+        " VALUES (1, 'garage', '/disks/garage', 1, ?)",
+        (NOW,),
+    )
+    conn.execute(
+        "UPDATE engine_root_folders SET disk_id = 1, plex_library_id = '1' WHERE id = ?", (other,)
+    )
+    config_store.set_library_settings(conn, "1", kind="movie", root_folder_id=home)
+
+    assert store.free_folder(conn, "movie", home, "Heist", year=2001, tmdb_id=2) == "Heist (2001)"
 
 
 def test_a_file_without_quality_is_unknown_and_counts_as_at_cutoff(conn, series):

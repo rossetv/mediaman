@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="830" height="704" viewBox="0 0 830 704" role="img" aria-labelledby="t d">
 <title id="t">From “I want to see that” to watching it</title>
-<desc id="d">You press Download on Brightwater, Season 2. mediaman picks the best copy from your own indexers by your quality rules: the 1080p one of 38 GB. If the disk is full, and only then, it makes room by removing what nobody has touched for longest. NZBGet downloads it, mediaman files it and tells Plex, and you watch it in the browser or on the TV.</desc>
+<desc id="d">You press Download on Brightwater, Season 2. mediaman picks the best copy from your own indexers by your quality rules: the 1080p one of 38 GB. If no disk has room, and only then, it makes some by removing what nobody has touched for longest. NZBGet downloads it, mediaman files it and tells Plex, and you watch it in the browser or on the TV.</desc>
 <style>
 svg{--bg:#ffffff;--card:#f7f8fa;--line:#d9dee4;--ink:#1d1d1f;--soft:#5b6470;--arrow:#8b95a1;--blue:#0071e3;--tint:#e9f3ff;--bluet:#0058b0;--green:#1f9d4d;--gtint:#e8f7ed;--greent:#17753a;--amber:#d98200;--atint:#fff5e2;--ambert:#8f5600;--red:#d93a30;--rtint:#fdecea;--redt:#b42a21;--rail:#e3e7ec;--white:#ffffff}
 @media (prefers-color-scheme:dark){svg{--bg:#0d1117;--card:#161b22;--line:#30363d;--ink:#f0f3f6;--soft:#a3adb8;--arrow:#768390;--blue:#409cff;--tint:#12253d;--bluet:#79b8ff;--green:#3fcf6e;--gtint:#10291a;--greent:#5fdd8a;--amber:#ffb340;--atint:#2e2310;--ambert:#ffc766;--red:#ff6961;--rtint:#331614;--redt:#ff9a94;--rail:#2b323a;--white:#0d1117}}
@@ -22,17 +22,15 @@ svg{--bg:#ffffff;--card:#f7f8fa;--line:#d9dee4;--ink:#1d1d1f;--soft:#5b6470;--ar
 .ic,.bdgi,.bdgbi,.bdggi,.bdgai,.icb,.icg,.ics,.icr{fill:none;stroke:var(--soft);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.bdg{fill:var(--bg);stroke:var(--line)}.bdgb{fill:var(--tint);stroke:var(--blue)}.bdgbi,.icb{stroke:var(--blue)}.bdgg{fill:var(--gtint);stroke:var(--green)}.bdggi,.icg{stroke:var(--green)}.bdga{fill:var(--atint);stroke:var(--amber)}.bdgai{stroke:var(--amber)}.icr{stroke:var(--red)}.ics{stroke:#fff}
 .rail{fill:var(--rail)}.fblue{fill:var(--blue)}.fgreen{fill:var(--green)}.famber{fill:var(--amber)}.screen{fill:#10131a;stroke:var(--line)}
 .dot{fill:var(--blue);opacity:0}.ring{fill:none;stroke:var(--blue);stroke-width:2;opacity:0}
-@keyframes g0{0%,0.00%{opacity:0}2.33%,15.00%{opacity:1}17.33%,100%{opacity:0}}.g0{animation:g0 15s ease-in-out infinite}
-@keyframes g1{0%,20.00%{opacity:0}22.33%,35.00%{opacity:1}37.33%,100%{opacity:0}}.g1{animation:g1 15s ease-in-out infinite}
-@keyframes g2{0%,40.00%{opacity:0}42.33%,55.00%{opacity:1}57.33%,100%{opacity:0}}.g2{animation:g2 15s ease-in-out infinite}
-@keyframes g3{0%,60.00%{opacity:0}62.33%,75.00%{opacity:1}77.33%,100%{opacity:0}}.g3{animation:g3 15s ease-in-out infinite}
-@keyframes g4{0%,80.00%{opacity:0}82.33%,95.00%{opacity:1}97.33%,100%{opacity:0}}.g4{animation:g4 15s ease-in-out infinite}
-@keyframes ev{0%,45.33%{opacity:1}54.67%,93.33%{opacity:.12}99.33%,100%{opacity:1}}.ev{animation:ev 15s ease-in-out infinite}
-@keyframes f6{0%,60.00%{transform:scaleX(1)}62.00%{transform:scaleX(0)}76.00%,100%{transform:scaleX(1)}}.f6{transform-box:fill-box;transform-origin:left;animation:f6 15s ease-in-out infinite}
-@keyframes d7{0%,15.93%{opacity:0;transform:translate(415px,184px)}16.00%{opacity:1;transform:translate(415px,184px)}20.67%{opacity:1;transform:translate(415px,214px)}21.67%,100%{opacity:0;transform:translate(415px,214px)}}.d7{animation:d7 15s linear infinite}
-@keyframes d8{0%,35.93%{opacity:0;transform:translate(415px,306px)}36.00%{opacity:1;transform:translate(415px,306px)}40.67%{opacity:1;transform:translate(415px,336px)}41.67%,100%{opacity:0;transform:translate(415px,336px)}}.d8{animation:d8 15s linear infinite}
-@keyframes d9{0%,55.93%{opacity:0;transform:translate(415px,428px)}56.00%{opacity:1;transform:translate(415px,428px)}60.67%{opacity:1;transform:translate(415px,458px)}61.67%,100%{opacity:0;transform:translate(415px,458px)}}.d9{animation:d9 15s linear infinite}
-@keyframes d10{0%,75.93%{opacity:0;transform:translate(415px,550px)}76.00%{opacity:1;transform:translate(415px,550px)}80.67%{opacity:1;transform:translate(415px,580px)}81.67%,100%{opacity:0;transform:translate(415px,580px)}}.d10{animation:d10 15s linear infinite}
+@keyframes g0{0%,0.00%{opacity:0}2.33%,15.00%{opacity:1}17.33%,100%{opacity:0}}.g0{animation:g0 9s ease-in-out infinite}
+@keyframes g1{0%,20.00%{opacity:0}22.33%,35.00%{opacity:1}37.33%,100%{opacity:0}}.g1{animation:g1 9s ease-in-out infinite}
+@keyframes g2{0%,40.00%{opacity:0}42.33%,55.00%{opacity:1}57.33%,100%{opacity:0}}.g2{animation:g2 9s ease-in-out infinite}
+@keyframes g3{0%,60.00%{opacity:0}62.33%,75.00%{opacity:1}77.33%,100%{opacity:0}}.g3{animation:g3 9s ease-in-out infinite}
+@keyframes g4{0%,80.00%{opacity:0}82.33%,95.00%{opacity:1}97.33%,100%{opacity:0}}.g4{animation:g4 9s ease-in-out infinite}
+@keyframes d7{0%,15.93%{opacity:0;transform:translate(415px,184px)}16.00%{opacity:1;transform:translate(415px,184px)}20.67%{opacity:1;transform:translate(415px,214px)}21.67%,100%{opacity:0;transform:translate(415px,214px)}}.d7{animation:d7 9s linear infinite}
+@keyframes d8{0%,35.93%{opacity:0;transform:translate(415px,306px)}36.00%{opacity:1;transform:translate(415px,306px)}40.67%{opacity:1;transform:translate(415px,336px)}41.67%,100%{opacity:0;transform:translate(415px,336px)}}.d8{animation:d8 9s linear infinite}
+@keyframes d9{0%,55.93%{opacity:0;transform:translate(415px,428px)}56.00%{opacity:1;transform:translate(415px,428px)}60.67%{opacity:1;transform:translate(415px,458px)}61.67%,100%{opacity:0;transform:translate(415px,458px)}}.d9{animation:d9 9s linear infinite}
+@keyframes d10{0%,75.93%{opacity:0;transform:translate(415px,550px)}76.00%{opacity:1;transform:translate(415px,550px)}80.67%{opacity:1;transform:translate(415px,580px)}81.67%,100%{opacity:0;transform:translate(415px,580px)}}.d10{animation:d10 9s linear infinite}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}}
 </style>
 <rect class="bg" x=".5" y=".5" width="829" height="703" rx="16"/>
@@ -54,7 +52,7 @@ svg{--bg:#ffffff;--card:#f7f8fa;--line:#d9dee4;--ink:#1d1d1f;--soft:#5b6470;--ar
 <rect class="ring g2" x="32" y="336" width="766" height="92" rx="12"/>
 <circle class="bdga" cx="72" cy="382" r="20"/>
 <path class="bdgai" transform="translate(61 371) scale(0.9166666666666666)" d="M4 7.5C4 5.6 7.6 4 12 4s8 1.6 8 3.5S16.4 11 12 11 4 9.4 4 7.5zM4 7.5v9C4 18.4 7.6 20 12 20s8-1.6 8-3.5v-9M4 12c0 1.9 3.6 3.5 8 3.5s8-1.6 8-3.5"/>
-<text class="n " x="110" y="378" textLength="221.8" lengthAdjust="spacingAndGlyphs">It makes room, if the disk is full</text>
+<text class="n " x="110" y="378" textLength="246.4" lengthAdjust="spacingAndGlyphs">If no disk has room, it makes some</text>
 <text class="s " x="110" y="400" textLength="302.0" lengthAdjust="spacingAndGlyphs">What nobody has touched for longest goes first.</text>
 <rect class="card" x="32" y="458" width="766" height="92" rx="12"/>
 <rect class="ring g3" x="32" y="458" width="766" height="92" rx="12"/>
@@ -89,13 +87,13 @@ svg{--bg:#ffffff;--card:#f7f8fa;--line:#d9dee4;--ink:#1d1d1f;--soft:#5b6470;--ar
 <text class="x tagt" x="747" y="290" text-anchor="middle" textLength="41.9" lengthAdjust="spacingAndGlyphs">too low</text>
 <rect class="rail" x="510" y="370" width="268" height="18" rx="9"/>
 <rect class="fblue" x="510" y="370" width="150" height="18" rx="9"/><rect class="fblue" x="630" y="370" width="30" height="18"/>
-<rect class="famber ev" x="662" y="370" width="58" height="18" rx="3"/>
+<rect class="famber" x="662" y="370" width="58" height="18" rx="3"/>
 <text class="s " x="510" y="410" textLength="32.7" lengthAdjust="spacingAndGlyphs">stays</text>
 <text class="s at" x="662" y="410" textLength="42.2" lengthAdjust="spacingAndGlyphs">can go</text>
 <text class="s " x="778" y="410" text-anchor="end" textLength="24.8" lengthAdjust="spacingAndGlyphs">free</text>
 <text class="b " x="510" y="492" textLength="139.1" lengthAdjust="spacingAndGlyphs">Brightwater, Season 2</text>
 <rect class="rail" x="510" y="504" width="268" height="8" rx="4"/>
-<rect class="fblue f6" x="510" y="504" width="193" height="8" rx="4"/>
+<rect class="fblue" x="510" y="504" width="193" height="8" rx="4"/>
 <text class="s " x="510" y="532" textLength="28.0" lengthAdjust="spacingAndGlyphs">72%</text>
 <text class="s " x="778" y="532" text-anchor="end" textLength="64.6" lengthAdjust="spacingAndGlyphs">12 min left</text>
 <rect class="screen" x="600" y="594" width="112" height="58" rx="6"/>

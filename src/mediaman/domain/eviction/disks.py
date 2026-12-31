@@ -15,6 +15,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from mediaman.domain.eviction.removed import read_watch
 from mediaman.domain.eviction.removing import hanging_folders
 from mediaman.platform.storage import configured_delete_roots
 from mediaman.platform.storage.disk_reads import DiskReads, is_patient
@@ -58,6 +59,7 @@ _UNLINKED_HOLD_S = 3600
 _link_reads: DiskReads[bool] = DiskReads(4)
 # With each, the paths it is of: another caller may be given the read under way.
 _now_reads: DiskReads[tuple[tuple[str, ...], int | None]] = DiskReads(16, keeps=False)
+_shut_reads: DiskReads[tuple[tuple[str, ...], list[str] | None]] = DiskReads(16, keeps=False)
 #: How many reads of a disk's files are waited for before one's own are not read in time.
 _TURNS = 5
 _root_reads: DiskReads[bool] = DiskReads(16, keeps=False)
@@ -156,6 +158,17 @@ def frees_now(disk_key: str, paths: Sequence[str]) -> int | None:
     return _read_of(_now_reads, disk_key, paths, read)
 
 
+def shut_folders(disk_key: str, paths: Sequence[str]) -> list[str]:
+    """The folders of the files at *paths* in which mediaman may not write, each once, in their
+    order; none where that is not read in time."""
+
+    def read(paths: Sequence[str]) -> list[str]:
+        folders = dict.fromkeys(os.path.dirname(path) for path in paths if os.path.isfile(path))
+        return [folder for folder in folders if not os.access(folder, os.W_OK | os.X_OK)]
+
+    return _read_of(_shut_reads, disk_key, paths, read) or [] if paths else []
+
+
 def answering_roots() -> list[str]:
     """The folders mediaman may delete from but those that hang: every one of them is looked at
     before a file goes from any, so that one would hold up the evictor on all the disks."""
@@ -169,9 +182,10 @@ def answering_roots() -> list[str]:
 class LibraryDisk:
     """One disk holding library folders.
 
-    ``disk_key`` is the first of its folders in sorted order, so it holds while the
-    libraries on the disk do. An untrusted disk has a folder of its own, no bytes, and a
-    ``reason``; nothing on it may be removed.
+    ``disk_key`` is one of its folders: the one eviction has stored a stop, a watch or a
+    day's count under, else the oldest, so a folder added beside it changes nothing. An
+    untrusted disk has a folder of its own, no bytes, and a ``reason``; nothing on it may be
+    removed.
     """
 
     disk_key: str
@@ -185,6 +199,8 @@ class LibraryDisk:
     label: str = ""
     #: Untrusted at every look, for ``LONG_AWAY`` in all, as ``remember_disks`` tells it.
     long_away: bool = False
+    #: Its ``engine_disks`` row, where its folders have one.
+    disk_id: int | None = None
 
     @property
     def name(self) -> str:
@@ -209,13 +225,19 @@ def _library_kind(conn: sqlite3.Connection, lib: str) -> str | None:
 
 
 def _named(conn: sqlite3.Connection, disks: list[LibraryDisk]) -> list[LibraryDisk]:
-    """*disks*, each called by the kinds its libraries hold; where two would read the same,
-    each also by its first folder's last part, so none is mistaken for another."""
+    """*disks*, each called by the kinds its libraries hold, or with more than one disk in use
+    by the disk's own name; where two would read the same, each also by its first folder's last
+    part, so none is mistaken for another."""
+    from mediaman.domain.engine.library import places
+
+    in_use = places.disks(conn)
+    names = {d.id: d.name for d in in_use} if len(in_use) > 1 else {}
     kinds: dict[str, str | None] = {}
     labels = []
     for disk in disks:
         held = {kinds.setdefault(lib, _library_kind(conn, lib)) for lib in disk.library_ids}
-        labels.append(" & ".join(_KIND_NAMES[k] for k in _KIND_NAMES if k in held))
+        by_kind = " & ".join(_KIND_NAMES[k] for k in _KIND_NAMES if k in held)
+        labels.append(names.get(disk.disk_id or 0) or by_kind)
     out = []
     for disk, label in zip(disks, labels, strict=True):
         if not label or labels.count(label) > 1:
@@ -227,17 +249,42 @@ def _named(conn: sqlite3.Connection, disks: list[LibraryDisk]) -> list[LibraryDi
 
 def _library_folders(conn: sqlite3.Connection) -> dict[str, list[str]]:
     """Each folder of a library ticked in Settings, with the ids of the libraries in it."""
+    from mediaman.domain.engine.library import places
+
     ticked = get_setting(conn, "plex_libraries", default=[])
-    thresholds = get_setting(conn, "disk_thresholds", default={})
-    if not isinstance(ticked, list) or not isinstance(thresholds, dict):
+    if not isinstance(ticked, list):
         return {}
     wanted = {str(lib) for lib in ticked}
     folders: dict[str, list[str]] = {}
-    for lib, cfg in thresholds.items():
-        path = cfg.get("path") if isinstance(cfg, dict) else None
-        if str(lib) in wanted and isinstance(path, str) and path.strip():
-            folders.setdefault(os.path.normpath(path.strip()), []).append(str(lib))
+    for lib, paths in places.folders(conn).items():
+        for path in paths if lib in wanted else ():
+            folders.setdefault(path, []).append(lib)
     return folders
+
+
+def _root_folders(conn: sqlite3.Connection) -> dict[str, tuple[int, int | None]]:
+    """Each root folder's id, the lower the older, and its ``engine_disks`` row."""
+    rows = conn.execute("SELECT id, path, disk_id FROM engine_root_folders")
+    return {os.path.normpath(row["path"]): (row["id"], row["disk_id"]) for row in rows}
+
+
+def _key_of(
+    conn: sqlite3.Connection, members: Sequence[str], roots: Mapping[str, tuple[int, int | None]]
+) -> str:
+    """The folder a disk of *members* is stored under. A stop, a watch and a day's count must
+    not be lost with the key; with none of them, the oldest folder."""
+
+    def stored(folder: str) -> tuple[bool, bool, str]:
+        stopped = conn.execute(
+            "SELECT 1 FROM eviction_notices WHERE disk_key = ? AND kind = 'stopped'", (folder,)
+        ).fetchone()
+        day = conn.execute(
+            "SELECT MAX(day) FROM eviction_days WHERE disk_key = ?", (folder,)
+        ).fetchone()[0]
+        return stopped is not None, read_watch(conn, folder) is not None, day or ""
+
+    oldest_first = sorted(members, key=lambda f: (roots[f][0] if f in roots else float("inf"), f))
+    return max(oldest_first, key=stored)  # the first of equals
 
 
 def _device(folder: str) -> Hashable:
@@ -270,6 +317,9 @@ def _read(folder: str) -> _Reading | str:
     try:
         look = presence.look(folder)
     except OSError:
+        return "the folder cannot be read"
+    # A disk that fails answers as one that is not there.
+    if look.missing:
         return "the folder cannot be read"
     try:
         usage = shutil.disk_usage(folder)
@@ -373,11 +423,18 @@ def library_disks(conn: sqlite3.Connection) -> list[LibraryDisk]:
         if isinstance(found, _Reading) and presence.is_away(conn, folder, found.look):
             readings[folder] = "the folder is empty"
     hanging = hanging_folders()
+    roots = _root_folders(conn)
+
+    def disk_of(members: Sequence[str]) -> int | None:
+        return next((roots[f][1] for f in members if f in roots and roots[f][1] is not None), None)
+
     for folder in sorted(folders):
         reading = NO_ANSWER if folder in hanging else readings[folder] or NO_ANSWER
         _log_trust(folder, reading)
         if isinstance(reading, str):
-            out.append(LibraryDisk(folder, tuple(folders[folder]), (folder,), 0, 0, False, reading))
+            libs = tuple(folders[folder])
+            untrusted = LibraryDisk(folder, libs, (folder,), 0, 0, False, reading)
+            out.append(replace(untrusted, disk_id=disk_of([folder])))
             continue
         for first, members in groups:
             if _one_disk(first, reading, table):
@@ -389,11 +446,9 @@ def library_disks(conn: sqlite3.Connection) -> list[LibraryDisk]:
         libs = tuple(lib for folder in members for lib in folders[folder])
         mount = _mount_of(first.real, table)
         pooled = mount is not None and _pooled(mount[1])
-        out.append(
-            LibraryDisk(
-                members[0], libs, tuple(members), first.total, first.free, True, pooled=pooled
-            )
-        )
+        key = _key_of(conn, members, roots)
+        trusted = LibraryDisk(key, libs, tuple(members), first.total, first.free, True)
+        out.append(replace(trusted, pooled=pooled, disk_id=disk_of(members)))
     return _named(conn, sorted(out, key=lambda disk: disk.disk_key))
 
 

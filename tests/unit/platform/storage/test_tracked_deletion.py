@@ -662,6 +662,13 @@ def test_the_answers_for_the_files_of_one_folder(tmp_path, monkeypatch, mode):
     if mode == 0o444:  # nothing in it can be looked at, so each counts as gone already
         expected |= dict.fromkeys((f"{show}/{n}.mkv" for n in ("in", "out", "bound", "loop")), True)
         expected |= {f"{base}/tv/alias/e01.mkv": True, f"{show}/.": True, f"{show}/..": False}
+    elif mode == 0o111:  # nothing in it can be deleted
+        within = [f"{show}/e01.mkv", f"{show}/Caf\u00e9.mkv", f"{base}/tv/alias/e01.mkv"]
+        # A disk that keeps the two spellings apart has no file by the other one, which
+        # counts as gone already.
+        if os.path.lexists(f"{show}/Cafe\u0301.mkv"):
+            within.append(f"{show}/Cafe\u0301.mkv")
+        expected |= dict.fromkeys(within, False)
     known = {f"{show}/e02.mkv": False}
     show.chmod(mode)
     try:

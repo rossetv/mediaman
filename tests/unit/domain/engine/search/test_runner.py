@@ -353,6 +353,19 @@ def test_picks_for_one_title_are_not_all_checked_against_the_same_free_space(wor
     assert [c.name for c, _, _ in grabber.calls] == [E01]
 
 
+def test_on_several_disks_the_room_is_read_again_after_each_pick(world, monkeypatch):
+    # Each disk has room for one episode; the second goes to another.
+    room = 3 * 1024**3 + 100 * 1024**2
+    monkeypatch.setattr(runner_module, "free_bytes_for", lambda conn, unit: room)
+    monkeypatch.setattr(runner_module.placing, "shared_roots", lambda conn, unit: [])
+    grabber = _Grabber()
+    runner = world.runner(world.slots(_Indexer(E01, E02)), grabber, **FAST)
+    world.queue()
+
+    assert runner.run_next() == "grabbed"
+    assert [c.name for c, _, _ in grabber.calls] == [E01, E02]
+
+
 def test_a_started_runner_is_not_started_twice(world):
     runner = world.runner(world.slots(_Indexer(E01)), _Grabber(), **FAST)
     pool = runner._pool

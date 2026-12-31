@@ -134,6 +134,25 @@ def _run_eviction_job(secret_key: str) -> None:
             _rollback_quietly(db_conn)
 
 
+def _run_disks_job(secret_key: str) -> None:
+    from mediaman.domain.engine.gate import engine_mode
+
+    if engine_mode() != "on":
+        return
+    # Imported where used: an app that starts with downloads off loads no engine code.
+    from mediaman.domain.disks import tick
+    from mediaman.platform.db import get_db
+
+    db_conn = None
+    try:
+        db_conn = get_db()
+        tick.run(db_conn, secret_key)
+    except Exception:  # rationale: the scheduler must survive a minute that fails
+        logger.exception("Looking after the disks failed")
+        if db_conn is not None:
+            _rollback_quietly(db_conn)
+
+
 def _let_go_of_lost(conn: sqlite3.Connection) -> None:
     """What landed lately and is gone again is let go: looked at with each minute's pass."""
     from mediaman.domain.downloads import gone
@@ -292,11 +311,16 @@ def bootstrap_scheduling(app: FastAPI, config: Config) -> bool:
         # Captured now: the scheduler's worker threads have no ``app`` in scope.
         secret_key = config.secret_key
         scan_callback, sync_callback = _build_scheduler_callbacks(secret_key)
+        from mediaman.domain.engine.gate import engine_mode
         from mediaman.web.routes.watch.ratings_warm import warm
 
         def warm_ratings(conn: sqlite3.Connection, stopped: Callable[[], bool]) -> None:
             warm(conn, secret_key, stopped=stopped)
 
+        if engine_mode() == "on":
+            from mediaman.domain.disks import tick
+
+            tick.start()
         start_scheduler(
             scan_fn=scan_callback,
             day_of_week=sched_config.scan_day,
@@ -308,6 +332,7 @@ def bootstrap_scheduling(app: FastAPI, config: Config) -> bool:
             secret_key=secret_key,
             ratings_fn=warm_ratings,
             evict_fn=lambda: _run_eviction_job(secret_key),
+            disks_fn=lambda: _run_disks_job(secret_key),
         )
         app.state.scheduler_healthy = True
         logger.info(
@@ -340,8 +365,13 @@ def shutdown_scheduling() -> None:
 
     Safe to call even when the scheduler was never started.
     """
+    from mediaman.domain.engine.gate import engine_mode
     from mediaman.domain.library.scanner.scheduler import stop_scheduler
 
+    if engine_mode() == "on":
+        from mediaman.domain.disks import tick
+
+        tick.stop()
     done = threading.Event()
 
     def _drain() -> None:

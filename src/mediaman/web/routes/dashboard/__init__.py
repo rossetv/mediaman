@@ -62,7 +62,7 @@ def _storage_mark(conn: sqlite3.Connection) -> StorageMark:
     return storage_mark(conn, engine_mode(), read_eviction_config(conn), day)
 
 
-def _kept_reading(
+def kept_reading(
     request: Request, username: str, plays: Plays | None = None
 ) -> tuple[Reading, bool, bool]:
     """The one reading of the disks the figures and lists answer from (``KeptRead``). For show
@@ -109,14 +109,14 @@ def api_dashboard_stats(
     ``reading`` says that newer ones are on their way, ``outdated`` that these do not show what
     the asker did last; only then, and with none kept, does the ask wait, for a moment.
     """
-    found, reading, outdated = _kept_reading(request, username)
+    found, reading, outdated = kept_reading(request, username)
     return JSONResponse({**found.stats, "reading": reading, "outdated": outdated})
 
 
 def _lines(request: Request, username: str) -> tuple[Storage, bool]:
     """The disks' lines for a list, and whether newer ones are on their way."""
     plays = what_plays(get_db(), request.app.state.config.secret_key)
-    found, reading, _ = _kept_reading(request, username, plays)
+    found, reading, _ = kept_reading(request, username, plays)
     assert found.lines is not None  # only a reading with its lines shows what plays
     return found.lines, reading
 

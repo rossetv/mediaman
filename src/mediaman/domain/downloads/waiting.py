@@ -119,7 +119,7 @@ class WaitRow(TypedDict):
     step: NotRequired[str]
     step_percent: NotRequired[int]
     #: An admin's, each there only where it holds: a search of it runs now, when it was last
-    #: looked for, the last copy failed, why it is held, and the folder mediaman could not write.
+    #: looked for, the last copy failed, why it is held (a viewer is told where it is a disk), and the folder mediaman could not write.
     now: NotRequired[bool]
     last_look: NotRequired[str]
     failed: NotRequired[bool]
@@ -175,7 +175,7 @@ _TELLS: tuple[WaitState, ...] = (
 # How a search ends with copies on offer, none of which is taken.
 _NONE_FITS = frozenset({"none_taken", "unnamed_packs", "anothers"})
 # Found, and not yet sent to be downloaded.
-_BEING_SENT = frozenset({"client_busy", "news_server"})
+_BEING_SENT = frozenset({"client_busy", "news_server", "disk_setup"})
 # What these say of their bytes counts for the time left.
 _MOVES: frozenset[WaitState] = frozenset({"downloading", "waiting"})
 
@@ -390,6 +390,16 @@ def _tell_step(made: WaitRow, parts: Sequence[Part], states: Sequence[WaitState]
             made["step_percent"] = first.step_percent
 
 
+def _held_by(
+    parts: Sequence[Part], states: Sequence[WaitState]
+) -> Literal["disk", "folder"] | None:
+    """What holds those of *parts* that are held."""
+    held = [p for p, its in zip(parts, states, strict=True) if its == "hold"]
+    if any(p.asks for p in held):
+        return "folder"
+    return "disk" if any(p.stuck == "disk" or p.told == "library_away" for p in held) else None
+
+
 def _tell_admin(
     made: WaitRow,
     item: Item,
@@ -405,12 +415,6 @@ def _tell_admin(
             made["now"] = True
         if any(p.told == "failed" for p in looked):
             made["failed"] = True
-    if made["state"] == "hold":
-        held = [p for p, its in zip(parts, states, strict=True) if its == "hold"]
-        if any(p.asks for p in held):
-            made["held_by"] = "folder"
-        elif any(p.stuck == "disk" or p.told == "library_away" for p in held):
-            made["held_by"] = "disk"
     if "asks" in item:
         made["asks"] = item["asks"]
 
@@ -496,6 +500,9 @@ def _row(
         _tell_step(made, parts, states)
     if admin:
         _tell_admin(made, item, parts, states, looked)
+    # A viewer is told that part of the library is away, and of nothing else that holds it.
+    if state == "hold" and (by := _held_by(parts, states)) and (admin or by == "disk"):
+        made["held_by"] = by
     if state == "room" and any(is_making(p.room or {}) for p in parts):
         made["making"] = True
     # Only a download on its way has a time.

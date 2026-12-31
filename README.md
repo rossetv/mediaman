@@ -2,7 +2,7 @@
 
 A home for your Plex library. Watch in the browser or on the TV, find what to watch next, and ask for what is missing.
 
-![You press Download on a show. mediaman picks the best copy from your own indexers, makes room if the disk is full, NZBGet downloads it, mediaman files it and tells Plex, and you watch.](docs/images/how-it-works.svg)
+![You press Download on a show. mediaman picks the best copy from your own indexers, makes room if no disk has room, NZBGet downloads it, mediaman files it and tells Plex, and you watch.](docs/images/how-it-works.svg)
 
 ![The home page: a film to go on with over its own picture, with Resume and Details, and under it the titles you are in the middle of.](docs/images/watch.webp)
 
@@ -11,7 +11,7 @@ A home for your Plex library. Watch in the browser or on the TV, find what to wa
 | ![An answer to “something quiet for a rainy evening”: a top pick with its reason, and rows of titles by style.](docs/images/search.webp) | ![The TV’s home page, with a row of titles to go on with.](docs/images/tv.webp) |
 | **Ask in your own words.** What you own comes first. | **Watch on the TV.** Your phone is the remote. |
 | ![Downloads: posters of titles on the way, one opened to say that it waits for space, with its buttons, and under it the indexers.](docs/images/downloads.webp) | ![Disk space: the room available, what each kind of title takes, the titles next to go, each with Keep, and the room on each disk.](docs/images/storage.webp) |
-| **See what is coming.** Press a poster for more. | **Make room on a full disk.** Off until you turn it on. |
+| **See what is coming.** Press a poster for more. | **Share your disks.** Films, TV and anime use all of them. |
 
 ## Run it
 
@@ -47,13 +47,15 @@ docker logs mediaman     # shows your setup code
 
 Open `http://<host>:8282` from your home network within 30 minutes and type the code. The page walks you through the rest.
 
+More than one disk, or might have one day? Give mediaman the folder above them: [Several disks](docs/storage.md#several-disks).
+
 ## Where next
 
 | I want to | Read |
 |---|---|
 | Finish setting up, add people | [Install](docs/install.md) |
 | Download films and shows, or bring your library from another app | [Downloads](docs/downloads.md) |
-| Make room on a full disk | [Disk space](docs/storage.md) |
+| Add or take out a disk, or make room | [Disk space](docs/storage.md) |
 | Watch on a TV | [TVs](docs/tv.md) |
 | Open it from outside, over https | [Https](docs/https.md) |
 | Back up, update, go back | [Backup](docs/backup.md) |

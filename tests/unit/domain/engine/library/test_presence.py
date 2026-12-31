@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import errno
+import json
 import os
 import threading
 
@@ -9,7 +11,7 @@ import pytest
 
 from mediaman.domain.engine import config_store
 from mediaman.domain.engine.importing.run import mark_root
-from mediaman.domain.engine.library import presence, store
+from mediaman.domain.engine.library import places, plex_paths, presence, store
 from mediaman.platform.storage import disk_reads
 from tests.helpers.factories import insert_media_item, insert_settings
 
@@ -349,6 +351,58 @@ def test_a_library_that_cannot_be_read_is_away(conn, library, monkeypatch):
     assert presence.away(conn) == [str(library)]
 
 
+@pytest.mark.parametrize("code", [errno.EIO, errno.EBADF])
+def test_a_library_whose_marker_cannot_be_read_from_its_disk_is_away(
+    conn, library, monkeypatch, code
+):
+    (library / "Show").mkdir()
+    mark_root(str(library))
+
+    def pulled(*args):
+        raise OSError(code, os.strerror(code))
+
+    monkeypatch.setattr(places, "is_shared", lambda conn: True)
+    monkeypatch.setattr(presence.os, "posix_fadvise", pulled, raising=False)
+
+    assert presence.away(conn) == [str(library)]
+    assert presence.disconnected(conn) == [str(library)]
+
+
+def test_only_disks_that_share_the_libraries_are_read_past_the_cache(conn, disk, monkeypatch):
+    asked = []
+    monkeypatch.setattr(presence.os, "posix_fadvise", lambda *how: asked.append(how), raising=False)
+
+    presence.away(conn)
+    presence.note_seen(conn, mark_root)
+    assert asked == []  # one disk, left to sleep
+
+    conn.execute(
+        "INSERT INTO engine_disks (name, path, shared, added_at) VALUES ('Flash', '/f', 1, ?)",
+        (ISO,),
+    )
+    presence.away(conn)
+    assert len(asked) == 2  # its two folders
+
+
+def test_an_empty_folder_of_another_disk_with_a_recorded_file_is_away(conn, library, tmp_path):
+    other = tmp_path / "garage"
+    other.mkdir()
+    mark_root(str(other))
+    there = store.add_root_folder(conn, "tv", str(other), ISO)
+    home = store.list_root_folders(conn)[0]["id"]
+    (library / "Show").mkdir()
+    series = store.add_series(
+        conn, tmdb_id=1, title="Show", now=ISO, root_folder_id=home, path="Show"
+    )
+    episode = store.add_episode(conn, series, 1, 1)
+    store.add_episode_file(conn, episode, "e.mkv", ISO, root_folder_id=there)
+
+    assert presence.away(conn) == [str(other)]
+    assert presence.files_away(conn) == {("episode", episode)}
+    assert presence.titles_away(conn) == {("tv", series)}
+    assert presence.library_away(conn, "tv", series) is None
+
+
 def test_a_folder_that_is_always_slow_to_list_is_there_at_the_next_look(conn, library, monkeypatch):
     (library / "Show").mkdir()
     clock = [100.0]
@@ -535,3 +589,220 @@ def test_choosing_a_mended_folder_again_once_is_enough(conn, library):
     presence.choose(conn, mark_root, [str(library)], [str(library)])
 
     assert presence.away(conn) == presence.unwritable(conn) == []
+
+
+@pytest.fixture
+def disk(conn, tmp_path):
+    """A shared disk with a folder for films and one for shows, a file recorded in each."""
+    at = tmp_path / "disks" / "Archive"
+    for name, kind in (("films", "movie"), ("shows", "tv")):
+        (at / name).mkdir(parents=True)
+        store.add_root_folder(conn, kind, str(at / name), ISO)
+    conn.execute(
+        "INSERT INTO engine_disks (name, path, shared, added_at) VALUES ('Archive', ?, 1, ?)",
+        (str(at), ISO),
+    )
+    conn.execute("UPDATE engine_root_folders SET disk_id = (SELECT id FROM engine_disks)")
+    roots = {r["path"]: r["id"] for r in store.list_root_folders(conn)}
+    film = store.add_movie(
+        conn, tmdb_id=2, title="Film", now=ISO, root_folder_id=roots[str(at / "films")]
+    )
+    store.add_movie_file(conn, film, "f.mkv", ISO)
+    series = store.add_series(
+        conn, tmdb_id=1, title="Show", now=ISO, root_folder_id=roots[str(at / "shows")]
+    )
+    episode = store.add_episode(conn, series, 1, 1)
+    store.add_episode_file(conn, episode, "e.mkv", ISO)
+    for name in ("films", "shows"):
+        (at / name / "Title").mkdir()
+    presence.note_seen(conn, mark_root)
+    return at
+
+
+@pytest.mark.parametrize("marker", ["kept", "deleted"])
+def test_a_folder_emptied_on_a_shared_disk_is_used_as_it_is(conn, disk, marker):
+    (disk / "films" / "Title").rmdir()
+    if marker == "deleted":
+        (disk / "films" / presence.MARKER).unlink()
+    assert presence.away(conn) == [str(disk / "films")]
+
+    presence.note_seen(conn, mark_root)
+
+    assert presence.away(conn) == []
+    assert (disk / "films" / presence.MARKER).is_file()
+
+
+def test_a_shared_disk_that_is_pulled_is_away_with_every_folder(conn, disk):
+    disk.rename(disk.with_name("unplugged"))
+    for name in ("films", "shows"):
+        (disk / name / ".mediaman-incoming").mkdir(parents=True)
+
+    presence.note_seen(conn, mark_root)
+
+    assert presence.away(conn) == [str(disk / "films"), str(disk / "shows")]
+    assert not (disk / "films" / presence.MARKER).exists()
+
+
+def test_an_emptied_folder_of_a_disk_that_is_not_shared_waits_for_a_person(conn, disk):
+    conn.execute("UPDATE engine_disks SET shared = 0")
+    (disk / "films" / "Title").rmdir()
+
+    presence.note_seen(conn, mark_root)
+
+    assert presence.away(conn) == [str(disk / "films")]
+
+
+def test_a_person_is_not_sent_to_say_so_about_a_folder_of_a_shared_disk(conn, disk):
+    said = presence.why_away(conn, str(disk / "films"))
+
+    assert "disk is back" in said and "Settings" not in said
+
+
+STATES = pytest.mark.parametrize(
+    "state", ["away_since = NULL", "away_since = 'then'", "state = 'gone', shared = 0"]
+)
+_THERE, _AWAY = [], ["films", "shows"]
+
+
+@pytest.mark.parametrize(
+    ("films", "shows", "away"),
+    [
+        ("own", "own", _THERE),
+        ("own", None, _THERE),
+        (None, "other", _AWAY),
+        (None, None, _AWAY),
+        ("other", "other", _AWAY),
+        ("unreadable", "other", _THERE),
+    ],
+)
+@STATES
+def test_a_disk_is_told_by_the_words_of_its_folders(conn, disk, films, shows, away, state):
+    noted = "SELECT * FROM engine_meta WHERE key LIKE 'library_seen:%' ORDER BY key"
+    before = [tuple(row) for row in conn.execute(noted)]
+    conn.execute(f"UPDATE engine_disks SET {state}")
+    for name, word in (("films", films), ("shows", shows)):
+        marker = disk / name / presence.MARKER
+        if word is None:
+            marker.unlink()
+        elif word == "unreadable":
+            marker.write_text("")
+        elif word == "other":
+            marker.write_text(f"another {name}")
+    left = {f: f.read_bytes() for f in disk.rglob(presence.MARKER)}
+
+    assert presence.away(conn) == [str(disk / name) for name in away]
+    [(disk_id,)] = conn.execute("SELECT id FROM engine_disks")
+    assert presence.is_replaced(conn, disk_id) is bool(away)
+    presence.note_seen(conn, mark_root)
+
+    if away:
+        assert [tuple(row) for row in conn.execute(noted)] == before
+        assert {f: f.read_bytes() for f in disk.rglob(presence.MARKER)} == left
+
+
+@pytest.mark.parametrize("answer", ["there", "another size", "none", "no answer"])
+@STATES
+def test_a_disk_without_its_words_is_told_by_its_files(conn, disk, monkeypatch, answer, state):
+    conn.execute(f"UPDATE engine_disks SET {state}")
+    file = disk / "shows" / "e.mkv"
+    conn.execute("UPDATE engine_series SET path = '.'")
+    conn.execute("UPDATE engine_episode_files SET size_bytes = 4")
+    file.write_bytes(b"four" if answer != "another size" else b"longer")
+    if answer == "none":
+        file.unlink()
+    for name in ("films", "shows"):
+        (disk / name / presence.MARKER).write_text("another")
+    if answer == "no answer":
+        monkeypatch.setattr(presence._file_reads, "read", lambda *_: None)
+    folders = [str(disk / "films"), str(disk / "shows")]
+    [(disk_id,)] = conn.execute("SELECT id FROM engine_disks")
+    word = presence.mark_of(conn, folders[0])
+
+    assert presence.away(conn) == ([] if answer == "there" else folders)
+    assert presence.disconnected(conn) == (folders if answer in ("another size", "none") else [])
+    assert presence.is_replaced(conn, disk_id) is (answer in ("another size", "none"))
+    presence.note_seen(conn, mark_root)
+
+    assert presence.mark_of(conn, folders[0]) == ("another" if answer == "there" else word)
+
+
+def test_the_files_of_a_disk_with_its_words_are_not_looked_for(conn, disk, monkeypatch):
+    conn.execute("UPDATE engine_episode_files SET size_bytes = 4")
+    (disk / "films" / presence.MARKER).unlink()
+    monkeypatch.setattr(presence, "_newest_files", lambda *_: pytest.fail("looked for files"))
+
+    assert presence.away(conn) == []
+
+
+def test_a_forgotten_folder_takes_its_word_along_unless_another_folder_has_it(conn, disk):
+    films, shows = str(disk / "films"), str(disk / "shows")
+    own = presence.mark_of(conn, films)
+    presence.forget(conn, [films])
+    assert not presence.is_known(conn, own)
+
+    shared = presence.mark_of(conn, shows)
+    (disk / "films" / presence.MARKER).write_text(shared)
+    presence.note_seen(conn, mark_root)
+    presence.forget(conn, [films])
+    assert presence.is_known(conn, shared)
+
+
+def test_naming_an_empty_folder_of_another_disk_does_not_have_the_old_one_back(conn, disk):
+    shows = disk / "shows"
+    (disk / "films" / presence.MARKER).write_text("another")
+    (shows / presence.MARKER).unlink()
+    (shows / "Title").rmdir()
+    conn.execute("UPDATE engine_disks SET away_since = 'then'")
+    conn.execute("UPDATE engine_meta SET value = 'empty' WHERE key = ?", (f"library_seen:{shows}",))
+
+    presence.choose(conn, mark_root, [str(shows)])
+
+    assert not (shows / presence.MARKER).exists()
+    assert presence.away(conn) == [str(disk / "films"), str(shows)]
+
+
+@pytest.mark.parametrize(
+    "why", ["keeps its own library", "no word known", "one that does not answer"]
+)
+def test_a_disk_without_its_words_is_there_where_nothing_says_it_is_another(
+    conn, disk, monkeypatch, why
+):
+    for name in ("films", "shows"):
+        (disk / name / presence.MARKER).unlink()
+    conn.execute("UPDATE engine_disks SET away_since = 'then'")
+    if why == "keeps its own library":
+        conn.execute("UPDATE engine_disks SET shared = 0")
+    if why == "no word known":
+        conn.execute("UPDATE engine_meta SET value = '1' WHERE key LIKE 'library_seen:%'")
+    if why == "one that does not answer":
+        monkeypatch.setattr(
+            presence._looks, "read_all", lambda folders, _read: dict.fromkeys(folders)
+        )
+        assert presence.away(conn) and not presence.is_replaced(conn, 1)
+        return
+
+    assert presence.away(conn) == []
+    presence.note_seen(conn, mark_root)
+    assert (disk / "films" / presence.MARKER).is_file()
+
+
+def test_a_title_plex_names_in_another_known_folder_is_still_recorded_where_it_is_mapped(
+    conn, tmp_path
+):
+    flash, media = tmp_path / "flash" / "films", tmp_path / "media" / "films"
+    for library, folder in (("1", flash), ("2", media)):
+        folder.mkdir(parents=True)
+        root = store.add_root_folder(conn, "movie", str(folder), ISO)
+        config_store.set_library_settings(conn, library, kind="movie", root_folder_id=root)
+    insert_settings(conn, setup_plex_locations=json.dumps({"1": [str(media)], "2": [str(media)]}))
+    for library in ("1", "2"):
+        insert_media_item(
+            conn,
+            id=library,
+            title=f"Film {library}",
+            plex_library_id=int(library),
+            file_path=f"{media}/Film {library}",
+        )
+
+    assert plex_paths.recorded(conn, str(flash)) == (1, 0)
+    assert plex_paths.recorded(conn, str(media)) == (2, 0)

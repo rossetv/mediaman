@@ -87,15 +87,16 @@ def mismatches(conn: sqlite3.Connection) -> Iterator[Mismatch]:
             # As it stands in the JSON of tracked_files, whose letters may be escaped: where
             # mediaman has it, or as Plex names it where no scan has mapped it yet.
             folders = [
-                json.dumps(f"{folder}/")[1:-1]
-                for folder in (title["folder"], to_plex.map(title["folder"]))
+                json.dumps(f"{name}/")[1:-1]
+                for folder in _folders_of(conn, kind, title)
+                for name in (folder, to_plex.map(folder))
             ]
-            for item in conn.execute(
+            held = " OR ".join("instr(tracked_files, ?) > 0" for _ in folders)
+            for item in conn.execute(  # nosec B608
                 "SELECT id, COALESCE(show_rating_key, id) AS item,"
                 " COALESCE(show_title, title) AS title, year, tmdb_id, tvdb_id,"
                 " tracked_files, CAST(plex_library_id AS TEXT) AS library FROM media_items WHERE unlisted = 0"
-                " AND (media_type = 'movie') = ?"
-                " AND (instr(tracked_files, ?) > 0 OR instr(tracked_files, ?) > 0)",
+                f" AND (media_type = 'movie') = ? AND ({held})",
                 (kind == "movie", *folders),
             ).fetchall():
                 if not _contradicts(kind, title, item):
@@ -127,6 +128,16 @@ def mismatches(conn: sqlite3.Connection) -> Iterator[Mismatch]:
                         (found.note,),
                     ).fetchone()
                     yield replace(found, is_mended=False) if waits else found
+
+
+def _folders_of(conn: sqlite3.Connection, kind: str, title: sqlite3.Row) -> list[str]:
+    """The title's own folder, and every other one that has a file of it, on other disks."""
+    others = conn.execute(
+        "SELECT DISTINCT rtrim(root, '/') || '/' || folder FROM engine_file_places"
+        " WHERE kind = ? AND title_id = ?",
+        ("movie" if kind == "movie" else "episode", title["id"]),
+    )
+    return list(dict.fromkeys([title["folder"], *(row[0] for row in others if row[0])]))
 
 
 def _contradicts(kind: str, title: sqlite3.Row, item: sqlite3.Row) -> bool:
@@ -176,11 +187,11 @@ def files_of(
     return {
         posixpath.join(row["root"], row["folder"], row["relative_path"]): bool(row["says"])
         for row in conn.execute(
-            "SELECT r.path AS root, t.path AS folder, f.relative_path,"
+            "SELECT p.root, p.folder, f.relative_path,"
             f" {says} AS says FROM {file} f"
             f" JOIN {title} t ON t.id = f.{link}"
-            " JOIN engine_root_folders r ON r.id = t.root_folder_id"
-            f" WHERE t.path IS NOT NULL AND {OWN_SQL} AND {where}",
-            (value,),
+            " JOIN engine_file_places p ON p.kind = ? AND p.file_id = f.id"
+            f" WHERE p.folder IS NOT NULL AND {OWN_SQL} AND {where}",
+            ("movie" if kind == "movie" else "episode", value),
         )
     }

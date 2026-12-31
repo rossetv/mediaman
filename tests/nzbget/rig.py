@@ -92,9 +92,9 @@ def _resize(disk: Path, size: int) -> None:
     subprocess.run(["sudo", "mount", "-o", f"remount,size={size}", str(disk)], check=True)
 
 
-def _mount(disk: Path) -> None:
+def _mount(disk: Path, source: str = "tmpfs") -> None:
     options = f"size={DISK_BYTES},uid={os.getuid()},gid={os.getgid()},mode=755"
-    subprocess.run(["sudo", "mount", "-t", "tmpfs", "-o", options, "tmpfs", disk], check=True)
+    subprocess.run(["sudo", "mount", "-t", "tmpfs", "-o", options, source, disk], check=True)
 
 
 def _free_port() -> int:
@@ -128,7 +128,8 @@ def _ask(
 class Nzbget:
     """The container, and what it says over its own API."""
 
-    def __init__(self, folder: Path, news_port: int) -> None:
+    def __init__(self, folder: Path, news_port: int, *also: Path) -> None:
+        """*also* are folders outside *folder* that it sees too."""
         self.folder, self.port = folder, _free_port()
         self.name = f"mediaman-test-nzbget-{self.port}"
         self.config = folder / "config"
@@ -160,10 +161,11 @@ class Nzbget:
         kept = [n for n in sample.splitlines() if n.partition("=")[0] not in settings]
         lines = [*kept, *(f"{name}={value}" for name, value in settings.items())]
         (self.config / "nzbget.conf").write_text("\n".join(lines) + "\n")
+        seen = [arg for at in (folder, *also) for arg in ("-v", f"{at}:{at}:rslave")]
         _docker(
             "run", "-d", "--name", self.name, "--network", "host",
             "-e", f"PUID={os.getuid()}", "-e", f"PGID={os.getgid()}",
-            "-v", f"{self.config}:/config", "-v", f"{folder}:{folder}:rslave", IMAGE,
+            "-v", f"{self.config}:/config", *seen, IMAGE,
         )  # fmt: skip
         self.wait()
 
@@ -225,7 +227,7 @@ class Nzbget:
 class Mediaman:
     """The app's process, and one admin's presses on it."""
 
-    def __init__(self, folder: Path, usenet: Usenet, plex: Plex) -> None:
+    def __init__(self, folder: Path, usenet: Usenet, plex: Plex, **environment: str) -> None:
         self.folder, self.usenet, self.plex, self.port = folder, usenet, plex, _free_port()
         self.data = folder / "data"
         self.data.mkdir()
@@ -241,6 +243,7 @@ class Mediaman:
             "MEDIAMAN_REAUTH_WINDOW_SECONDS": "3600",
             "MEDIAMAN_FORCE_SECURE_COOKIES": "false",
             "MEDIAMAN_DELETE_ROOTS": f"{folder}/films:{folder}/tv",
+            **environment,
         }
         self.sessions = self._first_people()
         self.start()
@@ -335,7 +338,7 @@ class Mediaman:
     def get(self, path: str, who: str = "amy") -> tuple[int, dict[str, Any]]:
         return self._ask("GET", path, None, who)
 
-    def post(self, path: str, who: str = "amy", **body: object) -> tuple[int, dict[str, Any]]:
+    def post(self, path: str, who: str = "amy", /, **body: object) -> tuple[int, dict[str, Any]]:
         return self._ask("POST", path, body, who)
 
     def delete(self, path: str) -> tuple[int, dict[str, Any]]:
@@ -350,7 +353,8 @@ class Mediaman:
 class Rig:
     """The whole of it, with a library of films and one of shows on disk."""
 
-    def __init__(self, folder: Path) -> None:
+    def __init__(self, folder: Path, *also: Path, **environment: str) -> None:
+        """NZBGet sees the folders of *also*, and mediaman is started with *environment*."""
         self.folder = folder
         self.films, self.tv = folder / "films", folder / "tv"
         for made in (self.films, self.tv, folder / "downloads"):
@@ -361,11 +365,15 @@ class Rig:
         self.disks = [self.films, folder / "downloads", self.tv, self.tv / ".mediaman-incoming"]
         for disk in self.disks:
             disk.mkdir(exist_ok=True)
-            _mount(disk)
+            # Of one source, two that are as empty count as one disk, and what NZBGet fetches for any
+            # other disk would need room on the films' too.
+            _mount(disk, "downloads" if disk.name == "downloads" else "tmpfs")
+        #: Every library folder, in whose incoming folders a download may be left.
+        self.library_folders = [self.films, self.tv]
         self.usenet = Usenet()
-        self.nzbget = Nzbget(folder, self.usenet.news_port)
+        self.nzbget = Nzbget(folder, self.usenet.news_port, *also)
         self.plex = Plex(self.films, self.tv, self.usenet)
-        self.app = Mediaman(folder, self.usenet, self.plex)
+        self.app = Mediaman(folder, self.usenet, self.plex, **environment)
 
     def close(self) -> None:
         # One run some other way may be hanging on purpose, and would not stop.
@@ -408,7 +416,7 @@ class Rig:
     @staticmethod
     def ok(answer: tuple[int, dict[str, Any]]) -> dict[str, Any]:
         status, body = answer
-        assert status in (200, 201), f"{status}: {body}"
+        assert status in (200, 201, 202), f"{status}: {body}"
         return body
 
     # --- what a person asks and sees ---
@@ -539,11 +547,14 @@ class Rig:
     def left_behind(self, name: str) -> list[str]:
         """What the download *name* still has in NZBGet and on disk."""
         kept = [
-            *self.films.glob(".mediaman-incoming/*/*"),
-            *self.tv.glob(".mediaman-incoming/*/*"),
+            *(
+                at
+                for library in self.library_folders
+                for at in library.glob(".mediaman-incoming/*/*")
+            ),
             *self.folder.glob("downloads/intermediate/*"),
         ]
-        left = sorted(str(p.relative_to(self.folder)) for p in kept if p.name.startswith(name))
+        left = sorted(str(p) for p in kept if p.name.startswith(name))
         return [*left, *(["in NZBGet"] if self.nzbget.has(name) else [])]
 
     def nothing_left(self, name: str, seconds: float = 60) -> None:
@@ -557,3 +568,57 @@ class Rig:
             wait_until(f"nothing to be left of {name}", gone, seconds)
         except AssertionError as exc:
             raise AssertionError(f"{exc}; there is {last}") from None
+
+
+def _sudo(*command: object, check: bool = True) -> None:
+    subprocess.run(["sudo", *map(str, command)], check=check)
+
+
+class SpareDiskRig(Rig):
+    """A rig with one more disk than its libraries are on, to be added, pulled out and put back.
+
+    mediaman offers no disk that is memory or is under /tmp, so this one is a filesystem in a
+    file, mounted under /srv. Pulled out, it leaves an empty mount point that only root may write
+    in, and keeps what is on it.
+    """
+
+    def __init__(self, folder: Path) -> None:
+        self.image = folder / "garage.img"
+        with self.image.open("wb") as image:
+            image.truncate(DISK_BYTES)
+        owner = f"root_owner={os.getuid()}:{os.getgid()}"
+        subprocess.run(["mkfs.ext4", "-q", "-F", "-m", "0", "-E", owner, self.image], check=True)
+        self.shelf = Path(f"/srv/mediaman-test-{os.getpid()}")
+        self.garage = self.shelf / "garage"
+        _sudo("mkdir", "-p", self.garage)
+        self._plug_in()
+        super().__init__(
+            folder,
+            self.shelf,
+            MEDIAMAN_DELETE_ROOTS=f"{folder}/films:{folder}/tv:{self.garage}",
+            MEDIAMAN_TEST_QUICK_DISKS="1",
+        )
+        self.library_folders += [self.garage / "films", self.garage / "tv"]
+
+    def _plug_in(self) -> None:
+        _sudo("mount", "-o", "loop", self.image, self.garage)
+
+    @contextlib.contextmanager
+    def unplugged(self) -> Iterator[None]:
+        _sudo("umount", "-l", self.garage)
+        try:
+            yield
+        finally:
+            self._plug_in()
+
+    def close(self) -> None:
+        super().close()
+        _sudo("umount", "-l", self.garage, check=False)
+        _sudo("rmdir", self.garage, self.shelf, check=False)
+        self.image.unlink()
+
+    def all_measured(self) -> bool:
+        """Whether every disk's speed is measured, so that no test file is written on one."""
+        with contextlib.closing(sqlite3.connect(self.app.data / "mediaman.db", timeout=30)) as conn:
+            found = conn.execute("SELECT COUNT(*) FROM engine_disks WHERE measured_at IS NULL")
+            return bool(found.fetchone()[0] == 0)

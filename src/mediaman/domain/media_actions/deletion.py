@@ -42,6 +42,7 @@ import time
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import timedelta
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -50,6 +51,7 @@ if TYPE_CHECKING:
 
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth._token_hashing import hash_token
+from mediaman.domain.disks import claims
 from mediaman.domain.downloads import requested
 from mediaman.domain.downloads.titles import forget_built
 from mediaman.domain.engine import current
@@ -75,7 +77,10 @@ from mediaman.domain.library.scanner.removal import (
     forget_gone,
     plan_removal,
 )
-from mediaman.domain.library.scanner.repository.scheduled_actions import is_latest_audit
+from mediaman.domain.library.scanner.repository.scheduled_actions import (
+    fetch_others_paths,
+    is_latest_audit,
+)
 from mediaman.platform.db import write_transaction
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.storage import (
@@ -323,7 +328,91 @@ def _begin(
     # One transaction, so a deletion pass cannot claim the item in between.
     with write_transaction(conn):
         _recheck(conn, media_id, even_if_kept)
+        for kind, title_id in _engine_ids(conn, snapshot):
+            if claims.being_moved(conn, kind, title_id, snapshot.season_number):
+                raise DeleteRefused(claims.BEING_MOVED, error="being_moved")
         return _record_delete_intent(conn, media_id, target, files), files
+
+
+def _engine_ids(conn: sqlite3.Connection, snapshot: MediaDeleteSnapshot) -> list[tuple[str, int]]:
+    """The kind and id of each of the engine's titles with the item's TMDB id."""
+    movie = snapshot.media_type == "movie"
+    table = "engine_movies" if movie else "engine_series"
+    rows = conn.execute(f"SELECT id FROM {table} WHERE tmdb_id = ?", (snapshot.tmdb_id,))  # nosec B608
+    return [("movie" if movie else "tv", row[0]) for row in rows]
+
+
+class _Copy(NamedTuple):
+    """A file the title let go of while its disk was not to be had."""
+
+    kind: str
+    file_id: int
+    path: str
+    there: bool
+
+
+def _parted_copies(conn: sqlite3.Connection, snapshot: MediaDeleteSnapshot) -> list[_Copy]:
+    found = []
+    for kind, title_id in _engine_ids(conn, snapshot):
+        files = "movie" if kind == "movie" else "episode"
+        slots = (
+            "p.slot_id = ?"
+            if kind == "movie"
+            else "p.slot_id IN (SELECT id FROM engine_episodes WHERE series_id = ?"
+            " AND season_number IS ?)"
+        )
+        values = (title_id,) if kind == "movie" else (title_id, snapshot.season_number)
+        for row in conn.execute(
+            "SELECT DISTINCT p.file_id, f.path, d.state, d.away_since FROM engine_parted_files p"  # nosec B608
+            " JOIN engine_file_places f ON f.kind = p.kind AND f.file_id = p.file_id"
+            " JOIN engine_root_folders r ON r.id = f.root_folder_id"
+            " LEFT JOIN engine_disks d ON d.id = r.disk_id"
+            f" WHERE p.kind = ? AND {slots}",
+            (files, *values),
+        ):
+            there = row["state"] != "gone" and row["away_since"] is None
+            found.append(_Copy(files, row["file_id"], row["path"], there))
+    return found
+
+
+def _drop_copies(
+    conn: sqlite3.Connection, copies: list[_Copy], roots: list[str], protected: Collection[str]
+) -> None:
+    """Delete the parted *copies* of a deleted title where their disk is there, and forget every
+    one, its file gone or not: the title would else come back by itself with it."""
+    # Imported here: with the engine off none of its code is loaded, and there are no copies.
+    from mediaman.domain.engine.library import store
+
+    for copy in copies:
+        if copy.there:
+            try:
+                failed = delete_tracked_files(
+                    [{"path": copy.path}],
+                    allowed_roots=roots,
+                    protected_paths=protected,
+                    note=partial(note_removal, conn),
+                ).failed
+            except (DeletionRefused, OSError) as exc:
+                failed = [(copy.path, str(exc))]
+            if failed:
+                logger.warning("media.delete_copy_left path=%r %r", copy.path, failed)
+        with write_transaction(conn):
+            conn.execute(
+                "DELETE FROM engine_parted_files WHERE kind = ? AND file_id = ?",
+                (copy.kind, copy.file_id),
+            )
+            # The engine may have dropped the whole title, its file rows with it.
+            with contextlib.suppress(ValueError):
+                store.remove_file(conn, copy.kind, copy.file_id)
+
+
+def drop_parted_copies(
+    conn: sqlite3.Connection, media_id: str, snapshot: MediaDeleteSnapshot, roots: list[str]
+) -> None:
+    """Drop the parted copies of a title whose delete is about to be booked as confirmed."""
+    copies = _parted_copies(conn, snapshot)
+    others = fetch_others_paths(conn, [copy.path for copy in copies], [media_id])
+    _drop_copies(conn, copies, roots, others)
 
 
 def _look(paths: Iterable[str]) -> dict[str, os.stat_result]:
@@ -651,6 +740,7 @@ def finish_delete(conn: sqlite3.Connection, intent: sqlite3.Row, secret_key: str
             if files.keys() - gone and (why := _why_wait(conn, secret_key, *found[0])):
                 raise _unconfirmed(why)
             freed = 0
+            copies = _parted_copies(conn, found[0][1])
             if files:
                 freed = _run_delete(
                     conn,
@@ -690,6 +780,8 @@ def finish_delete(conn: sqlite3.Connection, intent: sqlite3.Row, secret_key: str
             detail = f"Not deleted: {found[0][1].title} — {said}"
             _fail_delete_intent(conn, intent_id, media_id, detail, said, space_bytes=freed or None)
             return True
+        # Before the booking: a delete cut short between the two is still to be finished.
+        _drop_copies(conn, copies, roots, plan.protected)
         _finalise_delete(
             found[0][1],
             conn=conn,
@@ -1557,6 +1649,8 @@ def _delete_all(
                 _recheck(conn, each, even_if_kept)
                 intent_id, files = begun.pop(each)
                 sent.append(each)
+                # Read first: the engine may forget the title with its files.
+                copies = _parted_copies(conn, snapshot)
                 done = _run_delete(
                     conn,
                     engine,
@@ -1569,6 +1663,7 @@ def _delete_all(
                     roots=roots,
                     username=username,
                 )
+                _drop_copies(conn, copies, roots, removal.protected)
                 _finalise_delete(
                     snapshot,
                     conn=conn,

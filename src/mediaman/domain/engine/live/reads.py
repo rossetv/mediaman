@@ -10,8 +10,8 @@ from __future__ import annotations
 import json
 import posixpath
 import sqlite3
-from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections import Counter, defaultdict
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
@@ -31,7 +31,7 @@ from mediaman.domain.engine.api import (
     TitleStatus,
     UnknownTitle,
 )
-from mediaman.domain.engine.library import namesakes
+from mediaman.domain.engine.library import namesakes, presence
 from mediaman.domain.engine.library.wanted import LOOKED_FOR
 from mediaman.domain.engine.state import GRAB_STATES
 
@@ -131,7 +131,32 @@ _TITLE_SQL = (
 )
 
 
-def _title(kind: Kind, row: sqlite3.Row) -> Title:
+def _away_from_home(kind: Kind) -> str:
+    """The files of *kind*, as f, that have a place of their own, with their title, as t."""
+    column = "series_id" if kind == "tv" else "movie_id"
+    return (
+        f"{_FILES[kind]} f JOIN {_TABLE[kind]} t ON t.id = f.{column}"
+        " AND (f.root_folder_id IS NOT NULL OR f.folder IS NOT NULL)"
+    )
+
+
+def _elsewhere(
+    conn: sqlite3.Connection, kind: Kind, title_id: int | None = None
+) -> list[sqlite3.Row]:
+    """The folders, by title id and root folder id, that have files of a title and are not its
+    own."""
+    return conn.execute(
+        "SELECT DISTINCT t.id AS title_id, r.id AS root_folder_id, r.path AS root,"
+        f" COALESCE(f.folder, t.path) AS rel FROM {_away_from_home(kind)}"
+        " JOIN engine_root_folders r ON r.id = COALESCE(f.root_folder_id, t.root_folder_id)"
+        " WHERE (r.id IS NOT t.root_folder_id OR COALESCE(f.folder, t.path) IS NOT t.path)"
+        + ("" if title_id is None else " AND t.id = ?")
+        + " ORDER BY r.id, rel",
+        () if title_id is None else (title_id,),
+    ).fetchall()
+
+
+def _title(kind: Kind, row: sqlite3.Row, others: Sequence[sqlite3.Row] = ()) -> Title:
     tv = kind == "tv"
     return Title(
         key=TitleKey(kind, row["tmdb_id"]),
@@ -143,6 +168,7 @@ def _title(kind: Kind, row: sqlite3.Row) -> Title:
         overrides=_overrides(row["profile_id"], row["profile_overrides"]),
         release_date=None if tv else _day(row["release_date"]),
         library_id=row["plex_library_id"],
+        elsewhere=tuple(_folder(o["root"], o["rel"]) for o in others),
     )
 
 
@@ -171,7 +197,7 @@ def title_for(
         return rows[0] if rows else None
 
     row = _pick(kind, held, tmdb_id, tvdb_id, first_with)
-    return None if row is None else _title(kind, row)
+    return None if row is None else _title(kind, row, _elsewhere(conn, kind, row["id"]))
 
 
 def titles_for(
@@ -181,6 +207,14 @@ def titles_for(
     each table once."""
     roots = _roots(conn)
     indexes = {kind: _index(conn, kind) for kind in {ask[0] for ask in asks}}
+    elsewhere: dict[Kind, dict[int, list[sqlite3.Row]]] = {}
+    for kind, (by_folder, by_id) in indexes.items():
+        elsewhere[kind] = defaultdict(list)
+        rows = {row["id"]: row for (column, _), row in by_id.items() if column == "tmdb_id"}
+        for other in _elsewhere(conn, kind):
+            elsewhere[kind][other["title_id"]].append(other)
+            if other["rel"] is not None and other["title_id"] in rows:
+                by_folder[other["root_folder_id"], other["rel"]].append(rows[other["title_id"]])
     found: list[Title | None] = []
     for kind, tmdb_id, tvdb_id, path in asks:
         by_folder, by_id = indexes[kind]
@@ -191,7 +225,7 @@ def titles_for(
                     held += by_folder.get((root_id, relative), ())
         first_with = lambda column, value, ids=by_id: ids.get((column, value))  # noqa: E731
         row = _pick(kind, _deepest_first(held), tmdb_id, tvdb_id, first_with)
-        found.append(None if row is None else _title(kind, row))
+        found.append(None if row is None else _title(kind, row, elsewhere[kind][row["id"]]))
     return tuple(found)
 
 
@@ -247,7 +281,7 @@ def _under(roots: Sequence[sqlite3.Row], path: str) -> Iterator[tuple[int, list[
 
 
 def _deepest_first(held: list[sqlite3.Row]) -> list[sqlite3.Row]:
-    return sorted(held, key=lambda row: len(row["rel"]), reverse=True)
+    return sorted(held, key=lambda row: len(row["rel"] or ""), reverse=True)
 
 
 def _by_path(conn: sqlite3.Connection, kind: Kind, path: str) -> list[sqlite3.Row]:
@@ -257,6 +291,14 @@ def _by_path(conn: sqlite3.Connection, kind: Kind, path: str) -> list[sqlite3.Ro
         marks = ", ".join("?" for _ in relatives)
         held += _rows(
             conn, kind, f"t.root_folder_id = ? AND t.path IN ({marks})", (root_id, *relatives)
+        )
+        held += _rows(
+            conn,
+            kind,
+            f"t.id IN (SELECT t.id FROM {_away_from_home(kind)}"
+            " WHERE COALESCE(f.root_folder_id, t.root_folder_id) = ?"
+            f" AND COALESCE(f.folder, t.path) IN ({marks}))",
+            (root_id, *relatives),
         )
     return _deepest_first(held)
 
@@ -280,6 +322,9 @@ def states(
     for key in dict.fromkeys(keys):
         ids[key.kind].append(key.tmdb_id)
     found: dict[TitleKey, TitleState] = {}
+    # Once, however many titles: it reads the disks.
+    away = presence.files_away(conn) if any(ids.values()) else set()
+    seasons_away = _seasons_away(conn, away)
     for kind in ("tv", "movie"):
         for chunk in chunks(ids[kind]):
             marks = ", ".join("?" for _ in chunk)
@@ -295,12 +340,32 @@ def states(
             for title_id, row in by_id.items():
                 key = TitleKey(kind, row["tmdb_id"])
                 if kind == "tv":
-                    shown = _show_state(
-                        key, bool(row["monitored"]), seasons[title_id], grabs[title_id]
-                    )
+                    own = [
+                        (replace(s, away=seasons_away[title_id, s.number]), wanted)
+                        for s, wanted in seasons[title_id]
+                    ]
+                    shown = _show_state(key, bool(row["monitored"]), own, grabs[title_id])
                 else:
                     shown = _movie_state(key, row, grabs[title_id])
+                    shown = replace(shown, away=("movie", title_id) in away)
                 found[key] = replace(shown, year=row["year"])
+    return found
+
+
+def _seasons_away(
+    conn: sqlite3.Connection, away: Collection[tuple[str, int]]
+) -> Counter[tuple[int, int]]:
+    """By series id and season, the episodes among those *away*."""
+    found: Counter[tuple[int, int]] = Counter()
+    for chunk in chunks([slot for kind, slot in away if kind == "episode"]):
+        marks = ", ".join("?" for _ in chunk)
+        found.update(
+            (row["series_id"], row["season_number"])
+            for row in conn.execute(
+                f"SELECT series_id, season_number FROM engine_episodes WHERE id IN ({marks})",
+                tuple(chunk),
+            )
+        )
     return found
 
 
@@ -434,7 +499,14 @@ def _show_state(
         grabs,
         show=True,
     )
-    return TitleState(key, status, any(s.evicted for s in shown), _progress(grabs), shown)
+    return TitleState(
+        key,
+        status,
+        any(s.evicted for s in shown),
+        _progress(grabs),
+        shown,
+        away=any(s.away for s in shown),
+    )
 
 
 def _movie_state(key: TitleKey, row: sqlite3.Row, grabs: list[tuple[str, int, int]]) -> TitleState:
@@ -525,8 +597,8 @@ def landing_by_disk(conn: sqlite3.Connection) -> dict[str, tuple[Landing, ...]]:
     for kind in ("tv", "movie"):
         rows = conn.execute(
             "SELECT g.tracking_id, g.title_id, g.size_bytes, t.tmdb_id, t.title, "
-            f"r.path AS root, t.path AS rel FROM engine_grabs g JOIN {_TABLE[kind]} t "
-            "ON t.id = g.title_id JOIN engine_root_folders r ON r.id = t.root_folder_id "
+            f"p.root, t.path AS rel FROM engine_grabs g JOIN {_TABLE[kind]} t "
+            "ON t.id = g.title_id JOIN engine_grab_places p ON p.grab_id = g.id "
             f"WHERE g.kind = ? AND {LIVE_SQL} ORDER BY g.id",
             (kind, *_ACTIVE),
         ).fetchall()
@@ -562,50 +634,54 @@ def files_by_id(
     conn: sqlite3.Connection, key: TitleKey, season: int | None = None
 ) -> dict[int, MediaFile]:
     """The files ``files_of`` gives, by their row's id."""
-    row = conn.execute(
-        "SELECT t.id, r.path AS root, t.path AS rel FROM "
-        f"{_TABLE[key.kind]} t LEFT JOIN engine_root_folders r ON r.id = t.root_folder_id "
-        "WHERE t.tmdb_id = ?",
-        (key.tmdb_id,),
-    ).fetchone()
-    if row is None:
-        raise UnknownTitle(f"no title {key}")
-    folder = _folder(row["root"], row["rel"])
+    title_id = _title_id(conn, key)
+    paths = {
+        r["file_id"]: r["path"]
+        for r in conn.execute(
+            "SELECT file_id, path FROM engine_file_places WHERE kind = ? AND title_id = ?",
+            ("movie" if key.kind == "movie" else "episode", title_id),
+        )
+    }
+
+    def made(row: sqlite3.Row, episodes: tuple[EpisodeRef, ...]) -> MediaFile:
+        return _file(paths.get(row["id"]) or row["relative_path"], row, episodes)
+
     if key.kind == "movie":
         if season is not None:
             raise ValueError("a movie has no seasons")
         found = conn.execute(
             f"SELECT f.*, {_FETCHED} FROM engine_movies m"
             f" JOIN engine_movie_files f ON f.id = m.file_id{_FETCHED_FROM} WHERE m.id = ?",
-            (row["id"],),
+            (title_id,),
         ).fetchall()
-        return {f["id"]: _file(folder, f, ()) for f in found}
+        return {f["id"]: made(f, ()) for f in found}
     if (
         season is not None
         and conn.execute(
             "SELECT 1 FROM engine_seasons WHERE series_id = ? AND season_number = ?",
-            (row["id"], season),
+            (title_id, season),
         ).fetchone()
         is None
     ):
         raise ValueError(f"no season {season} of {key}")
     rows = conn.execute(
-        f"SELECT f.*, e.season_number, e.episode_number, {_FETCHED} FROM engine_episodes e"
+        f"SELECT f.*, e.id AS slot, e.season_number, e.episode_number, {_FETCHED}"
+        " FROM engine_episodes e"
         f" JOIN engine_episode_files f ON f.id = e.file_id{_FETCHED_FROM} WHERE e.series_id = ?"
         + ("" if season is None else " AND e.season_number = ?"),
-        (row["id"],) if season is None else (row["id"], season),
+        (title_id,) if season is None else (title_id, season),
     ).fetchall()
     episodes: dict[int, list[EpisodeRef]] = defaultdict(list)
     files: dict[int, sqlite3.Row] = {}
     for r in rows:
         files[r["id"]] = r
         episodes[r["id"]].append(EpisodeRef(r["season_number"], r["episode_number"]))
-    return {i: _file(folder, f, tuple(sorted(episodes[i]))) for i, f in files.items()}
+    return {i: made(f, tuple(sorted(episodes[i]))) for i, f in files.items()}
 
 
-def _file(folder: str, row: sqlite3.Row, episodes: tuple[EpisodeRef, ...]) -> MediaFile:
+def _file(path: str, row: sqlite3.Row, episodes: tuple[EpisodeRef, ...]) -> MediaFile:
     return MediaFile(
-        path=posixpath.join(folder, row["relative_path"]) if folder else row["relative_path"],
+        path=path,
         size_bytes=row["size_bytes"],
         quality=row["quality_name"] or "",
         imported_at=_when(row["added_at"]),
@@ -620,15 +696,15 @@ def imported_at(conn: sqlite3.Connection) -> dict[str, datetime]:
     """When each file the engine tracks was imported, by path; a file whose title has no
     folder yet is left out."""
     found: dict[str, datetime] = {}
-    for kind in ("tv", "movie"):
-        id_column = "series_id" if kind == "tv" else "movie_id"
+    places: tuple[tuple[Kind, str], ...] = (("tv", "episode"), ("movie", "movie"))
+    for kind, place in places:
         cursor = conn.execute(
-            "SELECT r.path AS root, t.path AS rel, f.relative_path, f.added_at "
-            f"FROM {_FILES[kind]} f JOIN {_TABLE[kind]} t ON t.id = f.{id_column} "
-            "JOIN engine_root_folders r ON r.id = t.root_folder_id WHERE t.path IS NOT NULL"
+            f"SELECT p.path, f.added_at FROM {_FILES[kind]} f JOIN engine_file_places p"
+            " ON p.kind = ? AND p.file_id = f.id WHERE p.path IS NOT NULL",
+            (place,),
         )
         for r in cursor:
-            found[posixpath.join(r["root"], r["rel"], r["relative_path"])] = _when(r["added_at"])
+            found[r["path"]] = _when(r["added_at"])
     return found
 
 

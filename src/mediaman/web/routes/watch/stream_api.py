@@ -60,6 +60,7 @@ from mediaman.domain.library.metadata.plex_stream import (
     TrackUnavailable,
     get_stream_manager,
     loud_available,
+    note_version,
     seen_in,
 )
 from mediaman.domain.library.metadata.plex_watch import (
@@ -73,7 +74,7 @@ from mediaman.domain.library.metadata.plex_watch import (
 )
 from mediaman.domain.library.metadata.webvtt import to_webvtt
 from mediaman.domain.tv.cast.tickets import Recipe, Ticket, get_ticket_store
-from mediaman.domain.tv.cast.tracks import Pick, Track, is_text, resolve, tracks_of
+from mediaman.domain.tv.cast.tracks import Pick, Track, is_text, part_of, resolve, tracks_of
 from mediaman.platform.db import get_db, write_transaction
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.shared.time import now_utc, parse_iso_strict_utc
@@ -224,7 +225,9 @@ def refuse_another_title(
     conn: sqlite3.Connection, rating_key: str, item: PlexItem, node: Element
 ) -> None:
     """Raise ``OfAnotherTitle`` where *node*'s file is one mediaman fetched for another title."""
-    part = node.find("Media/Part")
+    # A hover reads the title for this alone, and it too has to play the file that is there.
+    note_version(rating_key, node)
+    part = part_of(node)
     path = part.get("file") if part is not None else None
     if path:
         # Imported where used: an app that starts with downloads off loads no engine code.
@@ -461,6 +464,7 @@ def title_tracks(
     """The item's metadata node, as ``get_item`` read it, with its audio and subtitle tracks,
     whose languages are noted as the library's."""
     node = plex.item_node(rating_key)
+    note_version(rating_key, node)
     audio, subtitles = tracks_of(node)
     track_choices.note_languages(conn, audio + subtitles)
     return node, audio, subtitles

@@ -42,7 +42,7 @@ from mediaman.domain.engine.clients.base import (
     category_folder,
 )
 from mediaman.domain.engine.clients.checks import CheckResult, Level
-from mediaman.domain.engine.clients.nzbget_setup import known_names
+from mediaman.domain.engine.clients.nzbget_setup import disk_categories, known_names
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
 from mediaman.domain.engine.importing import run, watcher
@@ -502,6 +502,32 @@ def _within(path: str, folders: Iterable[str]) -> bool:
     )
 
 
+def told_elsewhere(conn: sqlite3.Connection) -> set[str]:
+    """The folders health says nothing of, as Disk space tells of them: those of a library on
+    more than one disk, and those on a disk that is being added or is gone."""
+    of: dict[str, dict[str, int]] = {}
+    for row in conn.execute(
+        "SELECT r.plex_library_id AS library, r.path, d.id AS disk FROM engine_root_folders r"
+        " JOIN engine_disks d ON d.id = r.disk_id"
+        " WHERE d.shared = 1 AND r.plex_library_id IS NOT NULL"
+        " AND d.state IN ('in_use', 'emptying', 'empty')"
+        " UNION SELECT s.plex_library_id, r.path, d.id FROM engine_library_settings s"
+        " JOIN engine_root_folders r ON r.id = s.root_folder_id"
+        " JOIN engine_disks d ON d.id = r.disk_id"
+        " WHERE d.state IN ('in_use', 'emptying', 'empty')"
+    ):
+        of.setdefault(row["library"], {})[row["path"]] = row["disk"]
+    elsewhere = {path for own in of.values() if len(set(own.values())) > 1 for path in own}
+    elsewhere.update(
+        row["path"]
+        for row in conn.execute(
+            "SELECT r.path FROM engine_root_folders r JOIN engine_disks d ON d.id = r.disk_id"
+            " WHERE d.state IN ('adding', 'gone')"
+        )
+    )
+    return elsewhere
+
+
 def _libraries(
     conn: sqlite3.Connection,
     client: dict[str, Any] | None,
@@ -544,6 +570,8 @@ def _libraries(
                 ours[kind] = mapper.map(remote)
 
     every = [r["path"] for r in roots]
+    elsewhere = told_elsewhere(conn)
+    on_disks = [r for r in disk_categories(conn) if r.path not in away]
     paths = [*every, *ours.values()]
     looks = (
         _looks(paths, delete_roots) if probe else dict.fromkeys(paths, (True, True, True, False))
@@ -570,28 +598,42 @@ def _libraries(
         dest = ours.get(kind)
         why, other = "", False
         if own:
+            told = [p for p in own if p not in elsewhere]
             # What an unplugged disk leaves behind may look like any folder.
-            unplugged = [p for p in own if p in away]
-            near = [p for p in own if p not in away]
+            unplugged = [p for p in told if p in away]
+            near = [p for p in told if p not in away]
+            # NZBGet's folder on a disk that is away, which is not told of here.
+            hidden = dest is not None and any(_within(dest, [p]) for p in away if p in elsewhere)
+            lacks_category = theirs[kind] is None or any(
+                category_folder(categories, r.category or "") is None
+                for r in on_disks
+                if r.kind == kind
+            )
             # New files go to the first of them (``actions.add_title``).
-            if own[0] in away:
+            if own[0] in unplugged:
                 trouble, path = "library_away", own[0]
             elif missing := [p for p in near if gone(p)]:
                 trouble, path = "folder_missing", missing[0]
-            elif answered and theirs[kind] is None:
+            elif answered and lacks_category:
                 trouble = "category_missing"
             # NZBGet makes a category's folder only when a download lands, so one that is not
             # there yet is fine inside a library folder.
-            elif answered and (
-                dest is None
-                or (gone(dest) and not _within(dest, [p for p in every if not gone(p)]))
+            elif (
+                answered
+                and not hidden
+                and (
+                    dest is None
+                    or (gone(dest) and not _within(dest, [p for p in every if not gone(p)]))
+                )
             ):
                 trouble, path = "folder_unseen", theirs[kind]
             elif shut := [p for p in near if shut_to_us(p)]:
                 trouble, path = "not_writable", shut[0]
-            elif dest is not None and there(dest) and shut_to_us(dest):
+            elif dest is not None and not hidden and there(dest) and shut_to_us(dest):
                 trouble, path = "not_writable", dest
-            elif silent := [p for p in (*near, dest) if p is not None and looks[p] is None]:
+            elif silent := [
+                p for p in (*near, None if hidden else dest) if p is not None and looks[p] is None
+            ]:
                 # The one that has gone unanswered longest decides.
                 now = time.monotonic()
                 path = min(silent, key=lambda p: _unanswering.get(p, now))
@@ -604,12 +646,12 @@ def _libraries(
         fact = problems.LibraryFacts(kind, own[0] if own else None, trouble, path, why, other)
         typed = bool(client and client[f"category_{kind}"])
         first = looks[own[0]] if own else None
-        full = first is not None and first[3]
+        full = first is not None and first[3] and own[0] not in elsewhere
         libraries.append(Library(own, names[kind], typed, fact, full))
     may_not_delete = [
         (r["kind"], r["path"])
         for r in roots
-        if (look := looks.get(r["path"])) is not None and not look[2]
+        if r["path"] not in elsewhere and (look := looks.get(r["path"])) is not None and not look[2]
     ]
     return libraries, may_not_delete
 
@@ -625,9 +667,18 @@ def client_check(
     folder, and tries a rename from each into its library folder."""
     categories: dict[str, list[str]] = {}
     results: list[CheckResult] = []
+    away = set(presence.disconnected(conn))
+    unsaid = away & told_elsewhere(conn)
+    own = {r["path"] for r in list_root_folders(conn) if r["category"]}
+    for root in disk_categories(conn):
+        if root.path not in away:
+            categories.setdefault(root.category or "", []).append(root.path)
     for kind, label in _KIND_WORDS.items():
         category = row[f"category_{kind}"]
-        roots = _import_folders(conn, kind)
+        every = _import_folders(conn, kind)
+        roots = [r for r in every if r not in own and r not in unsaid]
+        if every and not roots:
+            continue  # each has a category of its own, or is not told of here
         if not category:
             # The default is used, which only matters where there is a library of the kind.
             if not roots:
@@ -638,7 +689,7 @@ def client_check(
                 CheckResult(
                     Level.PROBLEM,
                     f"No library folder is set for {label}, so category '{category}' "
-                    "cannot be checked. Add one in Settings, under Libraries.",
+                    "cannot be checked. Set up a library in Settings, under Libraries.",
                 )
             )
         else:
@@ -648,7 +699,7 @@ def client_check(
         results.append(
             CheckResult(
                 Level.PROBLEM,
-                "No library folder is set, so no category can be checked. Add one in "
+                "No library folder is set, so no category can be checked. Set up a library in "
                 "Settings, under Libraries.",
             )
         )

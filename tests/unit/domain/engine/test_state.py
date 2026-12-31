@@ -6,7 +6,7 @@ import sqlite3
 
 import pytest
 
-from mediaman.domain.engine import state
+from mediaman.domain.engine import restart, state
 from mediaman.domain.engine.library import store
 from tests.helpers.failed_downloads import fail_a_download
 from tests.helpers.import_steps import begin_step
@@ -341,6 +341,7 @@ _WRITES = {
     "advance_import_step": lambda c: state.advance_import_step(c, 1, "transferring", NOW),
     "wait_import_step": lambda c: state.wait_import_step(c, 1),
     "cancel_waiting_import": lambda c: state.cancel_waiting_import(c, 1, NOW, error="x"),
+    "cancel_for_missing_disk": lambda c: state.cancel_for_missing_disk(c, 1, NOW, error="x"),
     "doubt_since": lambda c: state.doubt_since(c, 1, NOW),
     "add_blocklist": lambda c: state.add_blocklist(c, "tv", 1, "r", NOW),
     "remove_blocklist": lambda c: state.remove_blocklist(c, [1]),
@@ -439,6 +440,14 @@ def test_a_grab_not_yet_importing_can_be_cancelled_and_frees_its_items(conn, eps
         state.set_grab_state(conn, gid, step, NOW)
     state.set_grab_state(conn, gid, "cancelled", LATER)
     assert _active(conn, gid) == [0, 0]
+
+
+def test_what_was_let_go_of_for_its_disk_is_looked_for_however_long_the_disk_was_away(conn, eps):
+    for ref, episode, error in (("let-go", eps[0], state.ELSEWHERE), ("stopped", eps[1], "x")):
+        gid = _grab(conn, tracking_id=ref, episodes=[episode])
+        state.cancel_for_missing_disk(conn, gid, NOW, error=error)
+
+    assert [row["tracking_id"] for row in restart.stray(conn, since=LATER)] == ["let-go"]
 
 
 # === Events ===
@@ -585,3 +594,52 @@ def test_a_title_that_is_gone_writes_no_event_and_does_not_fail_the_change(conn,
     state.set_grab_state(conn, gid, "failed", LATER, error="x")
     assert state.get_grab(conn, gid)["state"] == "failed"
     assert _events(conn) == []
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        (),
+        ("queued",),
+        ("downloading",),
+        ("completed",),
+        ("completed", "importing"),
+        ("completed", "held"),
+        ("completed", "importing", "held"),
+    ],
+)
+def test_a_grab_for_a_missing_disk_is_let_go_from_any_state_it_waits_in(conn, eps, path):
+    gid = _grab(conn, episodes=eps)
+    for new in path:
+        state.set_grab_state(conn, gid, new, NOW)
+    step = begin_step(conn, gid, "/in/a.mkv", NOW) if "importing" in path else None
+
+    assert state.cancel_for_missing_disk(conn, gid, NOW, error="away")
+
+    assert state.get_grab(conn, gid)["state"] == "cancelled"
+    assert _active(conn, gid) == [0, 0]
+    assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
+    if step is not None:
+        # An import that holds the step finds it stopped.
+        with pytest.raises(ValueError, match="cannot go from failed"):
+            state.advance_import_step(conn, step, "transferring", NOW)
+
+
+@pytest.mark.parametrize("reached", ["transferring", "verified", "done"])
+def test_letting_go_part_way_stops_only_what_was_not_begun(conn, eps, reached):
+    gid = _grab(conn, episodes=eps)
+    for new in ("completed", "importing", "held"):
+        state.set_grab_state(conn, gid, new, NOW)
+    begin_step(conn, gid, "/in/a.mkv", NOW)
+    second = begin_step(conn, gid, "/in/b.mkv", NOW)
+    for step in ("transferring", "verified", "done"):
+        state.advance_import_step(conn, second, step, NOW)
+        if step == reached:
+            break
+
+    assert state.cancel_for_missing_disk(conn, gid, NOW, error="away")
+
+    assert state.get_grab(conn, gid)["state"] == "cancelled"
+    assert _active(conn, gid) == [0, 0]
+    steps = [r[0] for r in conn.execute("SELECT step FROM engine_import_steps ORDER BY id")]
+    assert steps == ["failed", reached]

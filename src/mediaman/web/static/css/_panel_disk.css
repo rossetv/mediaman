@@ -5,7 +5,7 @@
 #you .space-c--other { --c: var(--other); }
 
 /* ---- the figure and the bar ---- */
-#you .dk-fig { width: fit-content; max-width: 100%; margin: 0 0 20px; font-size: calc(18rem / 17); color: var(--t2); font-variant-numeric: tabular-nums; }
+#you .dk-fig { width: fit-content; max-width: 100%; overflow-wrap: anywhere; margin: 0 0 20px; font-size: calc(18rem / 17); color: var(--t2); font-variant-numeric: tabular-nums; }
 #you .dk-fig b { white-space: nowrap; margin-right: 8px; font: 600 calc(64rem / 17)/1.1 var(--font-display); letter-spacing: -.035em; color: var(--t1); }
 #you .dk-page .space-bar { position: relative; display: flex; align-items: center; height: 22px; }
 #you .dk-page .space-bar__track { flex: 1; min-width: 0; display: flex; gap: 4px; height: 22px; border-radius: 11px; }
@@ -50,12 +50,19 @@
 #you .dk-disk { position: relative; min-width: 0; padding: 18px 22px 20px; border-radius: 22px; background: var(--glass); box-shadow: var(--lift); }
 #you .dk-disk::after { content: ""; position: absolute; inset: 0; padding: 1px; border-radius: inherit; background: linear-gradient(170deg, var(--lit), var(--rim) 38%, var(--rim) 72%, rgb(255 255 255 / .15)); -webkit-mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); pointer-events: none; }
 #you .dk-disk__l { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; font-size: calc(15rem / 17); }
-#you .dk-disk__l b { font-weight: 600; }
+#you .dk-disk__l b { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
 #you .dk-av { font-size: calc(14rem / 17); color: var(--t2); font-variant-numeric: tabular-nums; }
 #you .dk-disk.is-lost .dk-av, #you .dk-disk.is-lost .dk-was { color: var(--amber-text); }
 #you .dk-page .dk-bar { display: flex; height: 10px; margin-top: 12px; border-radius: 6px; overflow: hidden; background: rgb(255 255 255 / .09); }
 #you .dk-page .dk-bar > i:not(.space-hatch) { background: var(--c); }
 #you .dk-was { margin: 12px 0 0; font-size: calc(13rem / 17); line-height: 1.4; color: var(--soft); }
+#you .dk-disk .dk-was .gl-spin { display: inline-block; margin-right: 8px; vertical-align: -2px; }
+/* where there are several disks, each card opens its disk's page */
+#you .setg-pg a.dk-disk { display: block; color: inherit; text-decoration: none; transition: background-color var(--dur-fast) var(--ease-out); }
+#you a.dk-disk:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
+#you a.dk-disk .dk-av .ico { margin-left: 8px; font-size: calc(11rem / 17); vertical-align: -.05em; color: rgb(255 255 255 / .5); }
+#you a.dk-disk.is-lost .dk-was { color: var(--soft); }
+#you a.dk-disk.is-bad .dk-was { color: var(--amber-text); }
 
 /* ---- what is wrong, only when it is ---- */
 #you .dk-lines { margin: 0 0 14px; }
@@ -76,9 +83,16 @@
 #you .dk-how { padding: 0 0 12px; font-size: calc(13rem / 17); line-height: 1.45; color: var(--soft); }
 #you .dk-how[hidden] { display: none; }
 #you .dk-how p { margin: 0 0 8px; }
+#you .dk-lines .dk-how { padding: 4px 22px 8px; }
+/* a line to copy takes the note's whole width, under the sign and the words */
+#you .st-note:has(> .dk-how) { flex-wrap: wrap; align-items: flex-start; row-gap: 0; }
+#you .st-note > .dk-how { flex: 1 0 100%; min-width: 0; padding: 12px 0 0; }
 #you .dk-how code { display: block; margin-bottom: 4px; padding: 10px 12px; border-radius: 10px; background: rgb(0 0 0 / .25); color: var(--t1); overflow-wrap: anywhere; user-select: all; }
+/* a note has the width for one row, which scrolls; elsewhere the row would widen the page */
+#you .st-note .dk-how code { white-space: nowrap; overflow-x: auto; scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / .3) transparent; }
 
 @media (hover: hover) {
+  #you a.dk-disk:hover { background: rgb(255 255 255 / .13); }
   #you .dk-key__i:hover { background: rgb(255 255 255 / .09); }
   #you .dk-page a.space-seg:hover::before { filter: brightness(1.15); }
   #you .dk-last .dk-in:hover { color: var(--t1); }
@@ -102,7 +116,7 @@
   #you .dk-fig b { font-size: calc(50rem / 17); }
 }
 @media (prefers-reduced-motion: reduce) {
-  #you .dk-row li, #you .dk-page .space-seg, #you .dk-page .space-seg::before, #you .dk-page .space-seg__room { transition: none; }
+  #you .dk-row li, #you .setg-pg a.dk-disk, #you .dk-page .space-seg, #you .dk-page .space-seg::before, #you .dk-page .space-seg__room { transition: none; }
 }
 @media (forced-colors: active) {
   #you .dk-page .space-seg::before, #you .dk-page :is(.space-hatch, .space-dot, .dk-bar > i) { forced-color-adjust: none; }

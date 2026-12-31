@@ -294,6 +294,11 @@ def _merge_libraries(conn: sqlite3.Connection, sent: list[str], base: list[str])
     return kept + [v for v in sent if v not in base and v not in kept]
 
 
+def _ticked(conn: sqlite3.Connection) -> set[str]:
+    stored = get_setting(conn, "plex_libraries", default=[])
+    return {str(v) for v in stored} if isinstance(stored, list) else set()
+
+
 def _merge_disk_thresholds(
     conn: sqlite3.Connection, sent: dict[str, object]
 ) -> dict[str, object] | None:
@@ -427,6 +432,7 @@ def api_update_settings(
 
     config = request.app.state.config
     with _LIBRARY_MERGE_LOCK:
+        ticked = _ticked(conn)
         if body.plex_libraries is not None and body.plex_libraries_base is not None:
             body_dict["plex_libraries"] = _merge_libraries(
                 conn, body.plex_libraries, body.plex_libraries_base
@@ -445,7 +451,13 @@ def api_update_settings(
                 del body_dict["disk_thresholds"]
             else:
                 body_dict["disk_thresholds"] = thresholds
-        return _persist_settings(request, conn, body_dict, config.secret_key, admin, now_iso())
+        saved = _persist_settings(request, conn, body_dict, config.secret_key, admin, now_iso())
+        added = _ticked(conn) - ticked
+    if added:
+        from mediaman.domain.engine import quality_files
+
+        quality_files.libraries_added(conn, added)
+    return saved
 
 
 def _resolve_tester_dispatch(

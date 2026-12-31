@@ -31,13 +31,8 @@
 #you .setg-pg .lb-seg { width: 330px; max-width: 100%; }
 #you .setg-pg .lb-seg .aio-seg-b { flex: 1 1 0; min-width: 0; padding-inline: 0; }
 #you .lb-seg .aio-seg-thumb { width: calc((100% - 2px) / 4); }
-#you .setg-pg .setg-row .lb-words, #you .setg-pg .lb-folder { width: 240px; max-width: 100%; }
-#you .setg-pg .lb-folder .inp { min-width: 0; }
-#you .setg-pg .lb-choices { display: block; }
-#you .setg-pg .lb-choice { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--line); }
-#you .setg-pg .lb-choice > .gl-row { flex: 1; min-width: 0; }
-#you .setg-pg .lb-choice > .gl-row > .gl-row__t { flex: 1; min-width: 0; }
-#you .setg-pg .lb-choice > .gl-row > .ico:last-child { transform: none; }
+#you .setg-pg .setg-row .lb-words { width: 240px; max-width: 100%; }
+#you .setg-pg .gl-group > .setg-row[hidden] + .setg-row { border-top: 0; }
 #you .setg-pg .lb-pair + .lb-pair { margin-top: 24px; }
 #you .setg-pg .lb-pairs:not(:empty) { margin: 14px 0; }
 #you .setg-pg .lb-pairs:empty + .gl-btn { margin-top: 14px; }
@@ -52,6 +47,7 @@
 #you .setg-pg .lb-mend .gl-group, #you .setg-pg .lb-missing .gl-group { margin-top: 14px; }
 #you .setg-pg .lb-alerts:not(:empty) { display: grid; gap: 10px; margin-bottom: 14px; }
 #you .setg-pg .lb-alerts .st-note { flex-wrap: wrap; }
+#you .setg-pg .lb-alerts:has(.gl-group) { margin-bottom: 32px; }
 #you .setg-pg .lb-blocks .setg-row:first-child { border-top: 0; }
 
 @media (max-width: 699.98px) {

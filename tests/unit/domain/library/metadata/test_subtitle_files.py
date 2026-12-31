@@ -439,3 +439,15 @@ def test_a_file_that_does_not_start_at_zero_has_each_cue_in_one_window(tmp_path)
     windows = [_told(subtitle_files.window(str(path), 0, start)) for start in (0, 300, 600)]
 
     assert windows == [["Cue 12", "Cue 298"], ["Cue 301", "Cue 306", "Cue 598"], ["Cue 603"]]
+
+
+def test_a_subtitle_is_read_from_the_version_whose_file_is_there(tmp_path, monkeypatch, video):
+    _fake(tmp_path, monkeypatch)
+    stream = '<Stream id="31" streamType="3" index="2" codec="srt"/>'
+    node = ET.fromstring(
+        f'<Video><Media><Part file="/disks/Passport/film.mkv" exists="0">{stream}</Part></Media>'
+        f'<Media><Part file="{video}">{stream}</Part></Media></Video>'
+    )
+    _, subtitles = tracks_of(node)
+
+    assert subtitle_files.sources(node, subtitles) == {"31": {"file": str(video), "index": 2}}

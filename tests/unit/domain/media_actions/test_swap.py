@@ -16,6 +16,7 @@ import pytest
 from plexapi.exceptions import NotFound
 
 from mediaman.domain.auth.password_hash import create_user, delete_user
+from mediaman.domain.disks import claims
 from mediaman.domain.engine import config_store, current, news_server
 from mediaman.domain.engine import state as engine_state
 from mediaman.domain.engine.api import (
@@ -1311,8 +1312,14 @@ def test_a_press_is_not_stopped_by_an_indexer_that_is_resting(monkeypatch, conn,
     [
         (EngineUnavailable(news_server.PROBLEM), "An admin has to look at the downloads first."),
         # A viewer may read it, so it names no folder.
-        (LibraryAway("/media/films is not there"), "The disk this title is on isn’t connected."),
-        (LibraryWaking("/media/films is slow"), "The disk this title is on isn’t answering yet."),
+        (
+            LibraryAway("/media/films is not there"),
+            "This title can’t be played right now, so nothing was changed.",
+        ),
+        (
+            LibraryWaking("/media/films is slow"),
+            "This title can’t be played right now, so nothing was changed.",
+        ),
         (
             LibraryShut("/media/anime takes no writing", Asks("anime", "settings")),
             "An admin has to look at the library first.",
@@ -1339,3 +1346,22 @@ def test_a_grab_that_could_not_be_made_says_why_and_is_tried_again(
 
     assert after.step == "retry" and said in after.reason
     assert "mediaman tries again every day" in after.reason
+
+
+def test_a_title_being_moved_gets_no_other_copy(conn):
+    folder = store.add_root_folder(conn, "movie", "/disks/media/films", NOW.isoformat())
+    movie = store.add_movie(
+        conn, tmdb_id=603, title="Film", now=NOW.isoformat(), root_folder_id=folder, path="Film"
+    )
+    conn.execute(
+        "INSERT INTO engine_moves (kind, title_id, from_disk, to_disk, why, state, asked_at)"
+        " VALUES ('movie', ?, 1, 2, 'room', 'copied', '')",
+        (movie,),
+    )
+    conn.commit()
+
+    told, started = press(conn, arr_id=movie)
+
+    assert not started
+    assert swap.state(told)["reason"] == claims.BEING_MOVED
+    assert swap.load(conn, "401") is None

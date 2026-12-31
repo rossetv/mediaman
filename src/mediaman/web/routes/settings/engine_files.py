@@ -6,12 +6,13 @@ Every route is absent (404) while the engine gate is off.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Sequence
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.engine.gate import engine_mode
@@ -20,7 +21,7 @@ from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
 from mediaman.shared.time import now_iso
 from mediaman.web.responses import not_found, respond_err, respond_ok
 from mediaman.web.routes.settings.engine_common import require_engine, throttled
-from mediaman.web.routes.settings.engine_media import library_names
+from mediaman.web.routes.settings.engine_media import library_folders, library_names
 
 router = APIRouter(
     prefix="/api/engine", dependencies=[Depends(require_engine), Depends(get_current_admin)]
@@ -38,6 +39,8 @@ class _Profile(BaseModel):
 
     New rules ``for_library`` start as a copy of that library's present ones.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     key: _Key
     for_library: _LibraryId | None = None
@@ -60,6 +63,8 @@ class _Profile(BaseModel):
 class _Library(BaseModel):
     """A library's rules and folder; what is not sent stays as it is."""
 
+    model_config = ConfigDict(extra="forbid")
+
     plex_library_id: _LibraryId
     kind: Literal["movie", "tv", "anime"] | None = None
     profile: _Key | None = None
@@ -70,6 +75,8 @@ class _Library(BaseModel):
 
 
 class _Save(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     profiles: Annotated[list[_Profile], Field(max_length=200)] = []
     libraries: Annotated[list[_Library], Field(max_length=100)] = []
 
@@ -95,6 +102,7 @@ def _with_posters(request: Request, titles: list[dict[str, Any]]) -> list[dict[s
 
 
 def _page(request: Request, said: Sequence[str] = ()) -> JSONResponse:
+    from mediaman.domain.disks import moved
     from mediaman.domain.engine import quality_files
     from mediaman.domain.engine.library import presence
 
@@ -103,11 +111,14 @@ def _page(request: Request, said: Sequence[str] = ()) -> JSONResponse:
     on = engine_mode() == "on"
     away = set(presence.disconnected(conn)) if on else set()
     unwritable = set(presence.unwritable(conn)) if on else set()
+    lost = moved.lost(conn) if away else set()
     for root in page["roots"]:
         # mediaman can't write there, as it was chosen or now; what it holds plays all the same.
         root["unmarked"] = root["path"] in unwritable
         # There or not, it is not the library: its disk is away.
         root["away"] = root["path"] in away and not root["unmarked"]
+        # It is the folder that is missing: its disk is there.
+        root["lost"] = root["away"] and root["path"] in lost
     own = _with_posters(request, quality_files.titles(conn))
     return respond_ok({"said": said, "own": own, **page})
 
@@ -146,20 +157,13 @@ def read_title(
     return respond_ok({"title": found[0]}) if found else not_found()
 
 
-@router.get("/folder")
-def look_for_folder(path: Annotated[str, Query(min_length=1, max_length=4096)]) -> JSONResponse:
-    """Whether a typed folder is there, before the page takes it: ``found`` is null when its
-    disk does not answer."""
-    from mediaman.domain.engine import quality_files
-
-    return respond_ok({"found": quality_files.typed_folder(get_db(), path)})
-
-
 @router.post("/quality-files")
 def save_quality_files(
     request: Request, body: _Save, admin: str = Depends(get_current_admin)
 ) -> JSONResponse:
-    from mediaman.domain.engine import quality_files
+    from mediaman.domain.disks import moved
+    from mediaman.domain.engine import config_store, quality_files
+    from mediaman.domain.engine.library import plex_paths
 
     refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
     if refused is not None:
@@ -173,10 +177,28 @@ def save_quality_files(
     from mediaman.web.routes import setup_import
 
     before = setup_import.library_folders(conn)
+    # A first folder, which is the library's for good.
+    first = {
+        lib["plex_library_id"]: lib
+        for lib in libraries
+        if lib.get("new_folder") and lib["plex_library_id"] not in before
+    }
+    listed = (library_folders(request) or plex_paths.locations(conn)) if first else {}
+    kinds = {s["plex_library_id"]: s["kind"] for s in config_store.list_library_settings(conn)}
+    kinds |= {i: lib["kind"] for i, lib in first.items() if lib.get("kind")}
     try:
+        for library_id, lib in first.items():
+            folder = os.path.normpath(lib["new_folder"])
+            why = library_id in kinds and moved.why_not(
+                conn, library_id, kinds[library_id], folder, listed
+            )
+            if why:
+                raise quality_files.Refused("wrong_folder", why, library=library_id)
         quality_files.save(conn, profiles, libraries, names=names, now=now_iso())
     except quality_files.Refused as exc:
         return respond_err(exc.code, status=exc.status, message=exc.message, **exc.extra)
+    for library_id in first.keys() & kinds.keys():
+        moved.forget_typed(conn, library_id, kinds[library_id], listed)
     # Only where a folder is named: any other change says nothing of its disk.
     named = {
         lib["plex_library_id"]
@@ -184,6 +206,7 @@ def save_quality_files(
         if lib.get("new_folder") is not None or lib.get("root_folder_id") is not None
     }
     now = setup_import.library_folders(conn)
+    quality_files.libraries_added(conn, now.keys() - before.keys())
     chosen = {lib: path for lib, path in now.items() if lib in named}
     if not chosen:
         return _page(request)
@@ -210,8 +233,12 @@ def delete_title_rules(
 
 
 @router.post("/roots/{root_id}/connected")
-def say_connected(root_id: int, admin: str = Depends(get_current_admin)) -> JSONResponse:
-    """Try once more to write to a library folder that took no writing when it was chosen."""
+def say_connected(
+    request: Request, root_id: int, admin: str = Depends(get_current_admin)
+) -> JSONResponse:
+    """Try once more to write to a library folder that took no writing when it was chosen, and to
+    find one that is missing where Plex has it now."""
+    from mediaman.domain.disks import moved
     from mediaman.domain.engine.library import presence, store
     from mediaman.web.routes import setup_import
 
@@ -224,8 +251,15 @@ def say_connected(root_id: int, admin: str = Depends(get_current_admin)) -> JSON
         return respond_err("not_found", status=404, message="This folder is gone.")
     if presence.may_try_again(conn, path):
         setup_import.mark_roots(conn, [path])
-    if path in presence.away(conn):
-        return respond_err("cannot_use", status=409, message=presence.why_away(conn, path))
+    if path in presence.away(conn) and not moved.look_again(
+        conn, root_id, library_folders(request)
+    ):
+        message = (
+            moved.STILL_MISSING.format(folder=path)
+            if moved.missing([path])
+            else presence.why_away(conn, path)
+        )
+        return respond_err("cannot_use", status=409, message=message)
     if path in presence.unwritable(conn):
         message = presence.READ_ONLY.format(folder=path)
         return respond_err("cannot_use", status=409, message=message)

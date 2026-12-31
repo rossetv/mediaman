@@ -12,11 +12,15 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.auth.tv_viewer import Viewer, device_viewer
 from mediaman.domain.downloads import titles
-from mediaman.domain.engine import current, state
+from mediaman.domain.engine import current, placing, state
+from mediaman.domain.engine.api import EpisodeRef, TitleKey
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing.run import mark_root
 from mediaman.domain.engine.library import on_disk, presence, store, wanted
+from mediaman.domain.engine.live import lost as engine_lost
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.library import catalog
@@ -30,9 +34,12 @@ from mediaman.domain.library.metadata.plex_watch import (
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.media_actions import lost as asks
 from mediaman.domain.media_actions import requests as media_requests
+from mediaman.domain.media_actions import withdraw
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
+from mediaman.web.repository import tv as tv_repo
+from mediaman.web.routes import tv_app
 from mediaman.web.routes.watch import catalog_api, pages, title_now
 from tests.helpers.factories import (
     insert_admin_user,
@@ -168,6 +175,9 @@ def client(app_factory, conn, home, pressed, monkeypatch):
     titles.forget_built()
 
 
+_NOT_NOW = "This title can’t be played right now, so nothing was changed. Try again in a minute."
+
+
 def _again(client, url=FILM, name="mia", **body):
     return client(name).post(f"{url}/again", json=body)
 
@@ -196,8 +206,8 @@ def test_only_the_lost_episodes_of_a_season_are_offered_again(client, home):
 @pytest.mark.parametrize(
     ("why", "badge"),
     [
-        ("unplugged", "Disk isn’t connected"),
-        ("unplugged, its mount point left", "Disk isn’t connected"),
+        ("unplugged", "Can’t be played right now"),
+        ("unplugged, its mount point left", "Can’t be played right now"),
         ("silent", "Can’t play yet"),
         ("failing", "Can’t play yet"),
         ("a disk inside the library unplugged", "File can’t be found"),
@@ -817,8 +827,15 @@ def test_a_film_plex_lists_under_another_name_is_not_fetched(client, home, press
     assert _nothing_changed(home, pressed)
 
 
+@pytest.mark.parametrize(
+    ("name", "said"),
+    [
+        ("mia", "This title can’t be played right now, so nothing was changed. Try again later."),
+        ("alex", "The disk it’s on isn’t connected, so nothing was changed."),
+    ],
+)
 @pytest.mark.parametrize("left", ["nothing", "an empty folder", "a marker"])
-def test_a_disk_that_is_away_is_said_and_changes_nothing(client, home, pressed, left):
+def test_a_disk_that_is_away_is_said_and_changes_nothing(client, home, pressed, left, name, said):
     insert_media_item(
         home.conn, id="b", title="Low Water", file_path=str(home.films / "Low Water" / "film.mkv")
     )
@@ -829,10 +846,10 @@ def test_a_disk_that_is_away_is_said_and_changes_nothing(client, home, pressed, 
     if left == "a marker":
         (home.films / presence.MARKER).touch()
 
-    answer = _again(client)
+    answer = _again(client, name=name)
 
     assert answer.status_code == 409
-    assert answer.json()["message"] == "The disk it’s on isn’t connected, so nothing was changed."
+    assert answer.json()["message"] == said
     assert _nothing_changed(home, pressed)
 
 
@@ -873,7 +890,7 @@ def test_an_empty_mount_point_inside_the_library_is_no_deletion(
     answer = _again(client)
 
     assert answer.status_code == 409
-    assert "can’t be read just now" in answer.json()["message"]
+    assert answer.json()["message"] == _NOT_NOW
     assert _nothing_changed(home, pressed)
 
 
@@ -948,7 +965,7 @@ def test_a_disk_that_cannot_be_read_changes_nothing(
         answers.set()
 
     assert answer.status_code == 409
-    assert "can’t be read just now" in answer.json()["message"]
+    assert answer.json()["message"] == _NOT_NOW
     assert _nothing_changed(home, pressed)
 
 
@@ -985,3 +1002,332 @@ def test_another_episode_downloading_does_not_hold_up_a_lost_one_but_an_import_d
     state.set_grab_state(home.conn, grab, "completed", STAMP)
     assert _again(client, SHOW, season=1, episodes=[2]).status_code == 409
     assert home.held() == [2, 3, 4, 5]
+
+
+# --- A disk that is away -------------------------------------------------
+
+
+CANT = "This can’t be played right now. It may come back by itself."
+
+
+class Disks:
+    """Home's folders as the disk Media, shared with a second disk, Garage."""
+
+    def __init__(self, home: Home, tmp_path) -> None:
+        self.home, self.conn = home, home.conn
+        self.garage = tmp_path / "garage"
+        self.roots: dict[tuple[str, str], int] = {}
+        self.media = self._disk("Media", {"movie": home.films, "tv": home.tv})
+        self._disk("Garage", {kind: self.garage / kind for kind in ("movie", "tv")})
+        self.conn.execute("UPDATE engine_movies SET plex_library_id = '1'")
+        self.conn.execute("UPDATE engine_series SET plex_library_id = '2'")
+        self.conn.commit()
+        presence.note_seen(self.conn, mark_root)
+
+    def _disk(self, name: str, folders) -> int:
+        disk = self.conn.execute(
+            "INSERT INTO engine_disks (name, path, shared, added_at) VALUES (?, ?, 1, ?)",
+            (name, f"/disks/{name.lower()}", STAMP),
+        ).lastrowid
+        for kind, folder in folders.items():
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "kept").touch()
+            row = self.conn.execute(
+                "SELECT id FROM engine_root_folders WHERE path = ?", (str(folder),)
+            ).fetchone()
+            root = row["id"] if row else store.add_root_folder(self.conn, kind, str(folder), STAMP)
+            self.conn.execute(
+                "UPDATE engine_root_folders SET disk_id = ?, plex_library_id = ? WHERE id = ?",
+                (disk, "1" if kind == "movie" else "2", root),
+            )
+            self.roots[name, kind] = root
+        return disk
+
+    def on_garage(self, *numbers: int) -> list:
+        """Move the files of these episodes over to Garage; where they are now."""
+        moved = []
+        for n in numbers:
+            path = self.garage / "tv" / "Harbour Lights" / "Season 1" / f"S01E{n:02}.mkv"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self.home.episode(n).rename(path)
+            self.conn.execute(
+                "UPDATE engine_episode_files SET root_folder_id = ? WHERE relative_path = ?",
+                (self.roots["Garage", "tv"], f"Season 1/{path.name}"),
+            )
+            moved.append(path)
+        self.conn.commit()
+        return moved
+
+    def unplug(self) -> None:
+        for folder in (self.home.films, self.home.tv):
+            folder.rename(folder.with_name(f"{folder.name} unplugged"))
+
+    def plug(self) -> None:
+        for folder in (self.home.films, self.home.tv):
+            folder.with_name(f"{folder.name} unplugged").rename(folder)
+
+
+@pytest.fixture
+def disks(home, tmp_path, monkeypatch):
+    monkeypatch.setattr(presence, "_silent", {})
+    return Disks(home, tmp_path)
+
+
+def _listed_film(home) -> None:
+    insert_media_item(
+        home.conn, id="a", title="Quarry", file_path=str(home.film), plex_library_id=1
+    )
+    home.conn.execute("UPDATE media_items SET tmdb_id = 501 WHERE id = 'a'")
+    home.conn.commit()
+
+
+@pytest.mark.parametrize("who", ["mia", "alex"])
+def test_a_film_on_a_disk_that_is_away_is_got_again_once(client, home, disks, pressed, who):
+    _listed_film(home)
+    disks.unplug()
+
+    answer = client(who).get(f"{FILM}/now")
+    now = answer.json()
+
+    assert now["library_ref"] == "movie-a"
+    assert now["plex"] == {
+        "note": f"{CANT[:-1]}, or you can get it again.",
+        "badge": "Can’t be played right now",
+        "request": {"url": f"{FILM}/again", "body": {}},
+    }
+    assert "Media" not in answer.text and "Garage" not in answer.text
+
+    first = _again(client, name=who).json()
+    assert first["ok"] is True and "joined" not in first
+    assert home.film_stands() == (False, True)
+    assert _asked_by(home) == {(who, "movie")} and len(pressed) == 1
+    grab = home.conn.execute(
+        "INSERT INTO engine_grabs (kind, title_id, release_title, state, created_at, updated_at,"
+        " state_since, origin, tracking_id, root_folder_id) VALUES ('movie', 1, 'Quarry',"
+        " 'downloading', ?, ?, ?, 'request', 't1', ?)",
+        (STAMP, STAMP, STAMP, disks.roots["Garage", "movie"]),
+    ).lastrowid
+    home.conn.execute(
+        "INSERT INTO engine_grab_items (grab_id, movie_id, active) VALUES (?, 1, 1)", (grab,)
+    )
+    home.conn.commit()
+    titles.forget_built()
+
+    assert _again(client, name="alex").json()["joined"] is True
+    assert len(pressed) == 1
+    during = client("mia").get(f"{FILM}/now").json()["plex"]
+    assert during == {"note": CANT, "badge": "Can’t be played right now"}
+
+
+def _better_copy_under_way(home, disks, disk: str) -> None:
+    grab = home.conn.execute(
+        "INSERT INTO engine_grabs (kind, title_id, release_title, state, created_at, updated_at,"
+        " state_since, origin, tracking_id, root_folder_id) VALUES ('movie', 1, 'Quarry',"
+        " 'downloading', ?, ?, ?, 'upgrade', 't1', ?)",
+        (STAMP, STAMP, STAMP, disks.roots[disk, "movie"]),
+    ).lastrowid
+    home.conn.execute(
+        "INSERT INTO engine_grab_items (grab_id, movie_id, active) VALUES (?, 1, 1)", (grab,)
+    )
+    home.conn.commit()
+    titles.forget_built()
+
+
+@pytest.mark.parametrize(("disk", "stands"), [("Media", "cancelled"), ("Garage", "downloading")])
+def test_a_download_bound_for_the_missing_disk_is_no_answer_to_the_press(
+    client, home, disks, pressed, disk, stands
+):
+    _listed_film(home)
+    _better_copy_under_way(home, disks, disk)
+    disks.unplug()
+
+    assert "request" in client().get(f"{FILM}/now").json()["plex"]
+    assert _again(client).status_code == 200
+    assert home.conn.execute("SELECT state FROM engine_grabs").fetchone()[0] == stands
+    assert len(pressed) == (disk == "Media")
+    [root] = placing.shared_roots(home.conn, pressed[0] if pressed else Unit("movie", 1))
+    assert root.id == disks.roots["Garage", "movie"]
+
+
+@pytest.mark.parametrize("away", [True, False])
+def test_the_card_of_a_film_plex_lists_says_when_it_cannot_be_played(client, home, disks, away):
+    _listed_film(home)
+    if away:
+        disks.unplug()
+
+    said = catalog.download_view().says("movie", 501, listed=True)
+
+    assert (said and said["text"]) == ("Can’t be played right now" if away else None)
+
+
+def test_a_disk_back_while_its_film_is_downloaded_again_says_nothing(client, home, disks):
+    _listed_film(home)
+    disks.unplug()
+    assert _again(client).status_code == 200
+
+    disks.plug()
+
+    assert client().get(f"{FILM}/now").json()["plex"] is None
+
+
+@pytest.mark.parametrize("why", ["no other disk", "the other is away too", "may not ask"])
+def test_where_no_new_copy_can_be_had_nothing_is_offered(client, home, disks, pressed, why):
+    _listed_film(home)
+    disks.unplug()
+    if why == "no other disk":
+        home.conn.execute("UPDATE engine_disks SET state = 'adding' WHERE name = 'Garage'")
+    elif why == "the other is away too":
+        disks.garage.rename(disks.garage.with_name("garage unplugged"))
+    else:
+        home.conn.execute("UPDATE admin_users SET may_ask = 0 WHERE username = 'mia'")
+    home.conn.commit()
+
+    plex = client().get(f"{FILM}/now").json()["plex"]
+
+    assert plex == {"note": CANT, "badge": "Can’t be played right now"}
+    assert _again(client).status_code in (403, 409)
+    assert home.film_stands() == (True, False) and pressed == []
+
+
+def test_a_film_plex_still_reads_plays_as_ever(client, home, disks, pressed):
+    _listed_film(home)
+    disks.unplug()
+    home.conn.execute("UPDATE engine_disks SET plex_sees = 1 WHERE id = ?", (disks.media,))
+    home.conn.commit()
+
+    assert client().get(f"{FILM}/now").json()["plex"] is None
+    assert _again(client).json()["message"] == "It can be played already, so nothing was fetched."
+    assert home.film_stands() == (True, False) and pressed == []
+
+
+def test_of_a_season_partly_away_only_the_missing_episodes_are_got(client, home, disks):
+    disks.on_garage(1, 2)
+    disks.unplug()
+
+    [season] = client().get(f"{SHOW}/now").json()["seasons"]
+
+    assert season["away"] == [3, 4, 5]
+    assert season["again"] == {
+        "url": f"{SHOW}/again",
+        "body": {"season": 1, "episodes": [3, 4, 5]},
+    }
+    assert client().post(season["again"]["url"], json=season["again"]["body"]).status_code == 200
+    assert home.held() == [1, 2] and home.sought() == [3, 4, 5]
+    [after] = client().get(f"{SHOW}/now").json()["seasons"]
+    assert after["away"] == [3, 4, 5]
+
+
+@pytest.mark.parametrize("away", [False, True])
+def test_a_file_deleted_from_a_second_disk_is_found_gone(client, home, disks, away):
+    gone, _ = disks.on_garage(4, 5)
+    gone.unlink()
+    home.episode(2).unlink()
+    if away:
+        disks.garage.rename(disks.garage.with_name("garage unplugged"))
+
+    missing = client().get(f"{SHOW}/season/1").json()["missing"]
+
+    assert [e["number"] for e in missing if e.get("again")] == ([2] if away else [2, 4])
+    seen = engine_lost.gone(home.conn, TitleKey("tv", 601), [EpisodeRef(1, 2), EpisodeRef(1, 4)])
+    assert sorted(ref.number for ref in seen) == ([2] if away else [2, 4])
+    assert _again(client, SHOW, season=1, episodes=[2]).status_code == 200
+    assert home.held() == [1, 3, 4, 5]
+
+
+@pytest.mark.parametrize("waits", ["completed", "held"])
+def test_a_finished_download_that_waits_for_the_missing_disk_does_not_swallow_the_press(
+    client, home, disks, pressed, waits
+):
+    _listed_film(home)
+    _better_copy_under_way(home, disks, "Media")
+    home.conn.execute("UPDATE engine_grabs SET state = ?", (waits,))
+    home.conn.commit()
+    disks.unplug()
+
+    assert _again(client).status_code == 200
+
+    assert home.conn.execute("SELECT state FROM engine_grabs").fetchone()[0] == "cancelled"
+    assert len(pressed) == 1
+
+
+# --- From the TV ----------------------------------------------------------
+
+
+@pytest.fixture
+def tv(app_factory, conn, client):
+    """The TV app's routes, on a TV where mia, a viewer, is chosen."""
+    held = tv_repo.Tv(1, "browser", "Lounge", "mia", None, "t" * 43, STAMP, None)
+    web = app_factory(tv_app.router, conn=conn)
+    web.dependency_overrides[device_viewer] = lambda: Viewer(held, "mia", 0)
+
+    def press(ref: str, **body):
+        return TestClient(web).post(f"/api/tv/device/app/title/{ref}/again", json=body)
+
+    return press
+
+
+def test_a_viewer_gets_again_from_the_tv_what_is_on_a_disk_that_is_away(tv, home, disks, pressed):
+    _listed_film(home)
+    disks.unplug()
+
+    assert tv("tmdb-movie-501").status_code == 200
+
+    assert home.film_stands() == (False, True)
+    assert _asked_by(home) == {("mia", "movie")} and len(pressed) == 1
+
+
+@pytest.mark.parametrize(
+    ("ref", "body"),
+    [("tmdb-movie-501", {}), ("tmdb-tv-601", {"season": 1, "episodes": [2]})],
+    ids=["a film", "a season"],
+)
+def test_the_tv_gets_nothing_again_of_a_title_whose_disk_is_there(tv, home, pressed, ref, body):
+    home.film.unlink()
+    home.episode(2).unlink()
+
+    answer = tv(ref, **body)
+
+    assert (answer.status_code, answer.json()["error"]) == (409, "refused")
+    assert home.film_stands()[0] and 2 in home.held() and pressed == []
+
+
+def _take_back(home, name: str, user: str) -> None:
+    built = titles.built(home.conn, "k" * 64)
+    [key] = [r.item["key"] for r in built.rows if r.item["title"] == name]
+    withdraw.withdraw(home.conn, "k" * 64, user, key)
+
+
+@pytest.mark.parametrize("how", ["away", "lost"])
+@pytest.mark.parametrize("followed", [True, False], ids=["followed", "not followed"])
+def test_taking_back_a_get_again_leaves_the_season_followed_as_it_was(
+    client, home, disks, how, followed
+):
+    if not followed:
+        home.conn.execute("UPDATE engine_seasons SET monitored = 0")
+        home.conn.commit()
+    if how == "away":
+        disks.unplug()
+    else:
+        home.episode(2).unlink()
+    assert _again(client, SHOW, "mia", season=1, episodes=[2]).status_code == 200
+
+    _take_back(home, "Harbour Lights", "mia")
+
+    [state] = current.engine().states([TitleKey("tv", 601)]).values()
+    assert [s.wanted for s in state.seasons if s.number == 1] == [followed]
+
+
+@pytest.mark.parametrize("followed", [True, False], ids=["followed", "not followed"])
+def test_taking_back_a_get_again_leaves_the_film_wanted_as_it_was(client, home, disks, followed):
+    _listed_film(home)
+    if not followed:
+        home.conn.execute("UPDATE engine_movies SET monitored = 0")
+        home.conn.commit()
+    disks.unplug()
+    answer = _again(client).json()
+    assert answer["ok"] is True and "joined" not in answer
+    assert home.film_stands() == (False, True)
+
+    _take_back(home, "Quarry", "mia")
+
+    assert home.film_stands() == (False, followed)

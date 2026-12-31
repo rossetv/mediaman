@@ -7,7 +7,9 @@ most. A save is one transaction: a refusal stores nothing.
 
 from __future__ import annotations
 
+import importlib
 import json
+import logging
 import os
 import shutil
 import sqlite3
@@ -15,7 +17,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from mediaman.domain.engine import config_store
-from mediaman.domain.engine.library import store, wanted
+from mediaman.domain.engine.gate import engine_mode
+from mediaman.domain.engine.library import places, store, wanted
 from mediaman.domain.engine.live.config import media_roots
 from mediaman.domain.engine.release import quality as q
 from mediaman.domain.setup.progress import PENDING, SOURCE_KEY, read_progress
@@ -25,6 +28,8 @@ from mediaman.platform.storage import configured_delete_roots, delete_state
 from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.platform.storage.mounts import MountTable
 from mediaman.shared.settings_reader import get_setting
+
+logger = logging.getLogger(__name__)
 
 
 def _disk_of(key: str) -> str | None:
@@ -293,6 +298,37 @@ def _stock(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
+def _on_disks(
+    conn: sqlite3.Connection, settings: list[dict[str, Any]]
+) -> dict[str, dict[str, Any]]:
+    """For each library, by id: how many disks it has a folder on and the bytes of its files."""
+    held = places.disks(conn)
+    sizes: dict[str, int] = {}
+    for library, size in conn.execute(
+        "SELECT m.plex_library_id, f.size_bytes FROM engine_movies m"
+        " JOIN engine_movie_files f ON f.id = m.file_id"
+        " UNION ALL SELECT s.plex_library_id, f.size_bytes FROM engine_series s"
+        " JOIN engine_episode_files f ON f.series_id = s.id"
+        " WHERE f.id IN (SELECT file_id FROM engine_episodes)"
+    ):
+        sizes[library] = sizes.get(library, 0) + (size or 0)
+    out = {}
+    for s in settings:
+        library = s["plex_library_id"]
+        on = [
+            d.name
+            for d in held
+            if any(r.id == s["root_folder_id"] or r.library == library for r in d.roots)
+        ]
+        out[library] = {
+            "disks": len(on),
+            "shared": len(on) > 1,
+            "on": on[0] if len(on) == 1 else None,
+            "bytes": sizes.get(library, 0),
+        }
+    return out
+
+
 def _follows_only_new(conn: sqlite3.Connection) -> bool:
     """Whether a library newly set up follows only what is new: once setup has read Plex into
     the library, and while it still is to. An install that finished before that keeps fetching
@@ -309,10 +345,7 @@ def read(conn: sqlite3.Connection) -> dict[str, Any]:
     settings = config_store.list_library_settings(conn)
     roots = store.list_root_folders(conn)
     mappings = config_store.list_path_mappings(conn)
-    known, listings = _media_folders(conn)
-    facts = _look(
-        [*(r["path"] for r in roots), *(m["local_prefix"] for m in mappings), *known, *listings],
-    )
+    facts = _look([*(r["path"] for r in roots), *(m["local_prefix"] for m in mappings)])
     unread = dict.fromkeys(("exists", "total_bytes", "free_bytes", "deletable"))
 
     titles_in: dict[int, int] = dict(
@@ -330,13 +363,19 @@ def read(conn: sqlite3.Connection) -> dict[str, Any]:
     for s in settings:
         if s["root_folder_id"] is not None:
             first.setdefault(s["kind"], s["plex_library_id"])
+    on_disks = _on_disks(conn, settings)
     return {
         # What a library nobody chose for will follow once saved.
         "follow_new": _follows_only_new(conn),
         "qualities": {kind: qualities(kind) for kind in ("tv", "movie")},
         "profiles": _profiles(conn, settings),
         "libraries": [
-            {**s, "takes_requests": first.get(s["kind"]) == s["plex_library_id"]} for s in settings
+            {
+                **s,
+                **on_disks[s["plex_library_id"]],
+                "takes_requests": first.get(s["kind"]) == s["plex_library_id"],
+            }
+            for s in settings
         ],
         "roots": [
             {
@@ -349,7 +388,6 @@ def read(conn: sqlite3.Connection) -> dict[str, Any]:
             }
             for r in roots
         ],
-        "found": _found(facts, known, listings, [r["path"] for r in roots]),
         "stock": _stock(conn),
         "mappings": [
             {
@@ -634,7 +672,12 @@ class _Save:
             )
         # A library saved before without a folder may still be changed without one.
         if root_id is None and (not current or current["root_folder_id"] is not None):
-            raise Refused("no_folder", "Choose a folder for this library.", library=library_id)
+            raise Refused(
+                "no_folder",
+                "mediaman doesn’t know where this library’s files are. Check that it sees the"
+                " same folders as Plex, then try again.",
+                library=library_id,
+            )
 
         same_kind = current.get("kind") == kind
         config_store.set_library_settings(
@@ -658,6 +701,29 @@ class _Save:
             profile = config_store.get_profile(self.conn, left)
             if profile and profile["page_made"] and not config_store.profile_used(self.conn, left):
                 config_store.delete_profile(self.conn, left)
+
+    def keeps_folder(self, entry: dict[str, Any]) -> None:
+        """Refuse a folder other than its own for a library that is set up."""
+        library_id = entry["plex_library_id"]
+        own = (self.before.get(library_id) or {}).get("root_folder_id")
+        if own is None:
+            return
+        new = entry.get("new_folder")
+        if new is None:
+            kept = entry.get("root_folder_id", own) == own
+        else:
+            kept = entry.get("root_folder_id") in (None, own) and any(
+                r["id"] == own and os.path.normpath(r["path"]) == os.path.normpath(new)
+                for r in store.list_root_folders(self.conn)
+            )
+        if not kept:
+            raise Refused(
+                "folder_fixed",
+                "mediaman picks the disk now, so this library’s folder can’t be changed here."
+                " See Disk space.",
+                status=422,
+                library=library_id,
+            )
 
     def _root(self, entry: dict[str, Any]) -> int | None:
         """The root folder the entry names; the library's own when it names none."""
@@ -740,6 +806,7 @@ def save(
         for sent in profiles:
             run.profile(sent)
         for entry in libraries:
+            run.keeps_folder(entry)
             root_id = None
             if entry.get("new_folder") is not None:
                 root_id, new = run.new_folder(entry, now)
@@ -747,4 +814,28 @@ def save(
                     added.append(os.path.normpath(entry["new_folder"]))
             run.library(entry, root_id)
         run.delete_left_rules()
+    if added:
+        places.ensure_disks(conn)
     return added
+
+
+def libraries_added(conn: sqlite3.Connection, library_ids: Iterable[str]) -> None:
+    """Have the shared disks, or the folder Plex has it in, take each library ticked just now.
+
+    Never raises: what was saved stays saved.
+    """
+    if engine_mode() != "on" or not (ids := sorted(library_ids)):
+        return
+    name = "mediaman.domain.disks.adding"
+    try:
+        adding = importlib.import_module(name)
+    except ModuleNotFoundError as exc:
+        if exc.name != name:
+            raise
+        return
+    for library_id in ids:
+        try:
+            adding.library_added(conn, library_id)
+        # rationale: it reads and writes disks, after a save that already went through.
+        except Exception:
+            logger.warning("disks.library_added_failed library=%r", library_id, exc_info=True)

@@ -26,7 +26,7 @@ from mediaman.domain.engine.api import (
     Release,
     TitleKey,
 )
-from mediaman.domain.engine.library import on_disk, store
+from mediaman.domain.engine.library import on_disk, presence, store
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.plex_watch import PlexError
 from mediaman.domain.library.metadata.tmdb import TmdbClient
@@ -116,6 +116,8 @@ def fake(monkeypatch):
     monkeypatch.setattr(current, "_published", [engine])
     monkeypatch.setattr(catalog, "held_details", lambda kind, i: HELD.get((kind, i)))
     monkeypatch.setattr(TmdbClient, "from_db", lambda *_a, **_k: None)
+    # The made-up library folders here stand for disks that are there.
+    monkeypatch.setattr(presence, "disconnected", lambda conn: [])
 
     def no_plex(*_a, **_k):
         raise AssertionError("Plex was asked")
@@ -1022,7 +1024,7 @@ def _episode_states(client) -> list[str]:
     ("why", "state", "words"),
     [
         ("plex", "unset", "Plex isn’t set up"),
-        ("disk", "away", "Disk isn’t connected"),
+        ("disk", "away", "Can’t be played right now"),
         ("file", "lost", "File can’t be found"),
         ("listing", "unlisted", "Not listed yet"),
         ("new", "landed", None),
@@ -1253,7 +1255,7 @@ def test_a_file_plex_has_still_not_listed_a_day_on_is_waited_for(client, fake, c
     ("why", "said", "short"),
     [
         ("plex", "Plex isn’t set up", "Plex isn’t set up"),
-        ("disk", "disk this title is on isn’t connected", "Disk isn’t connected"),
+        ("disk", "may come back by itself", "Can’t be played right now"),
         ("file", "file can’t be found", "File can’t be found"),
     ],
 )
@@ -1333,6 +1335,6 @@ def test_a_disk_that_gives_no_answer_is_not_said_to_have_lost_the_file(
     viewer = _film(client, "mia")
 
     assert viewer["plex"] == {
-        "note": "It’s here, but its disk hasn’t answered yet, so it can’t be played just now.",
+        "note": "It’s here, but it can’t be played right now. Try again in a moment.",
         "badge": "Can’t play yet",
     }

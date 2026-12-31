@@ -160,7 +160,9 @@ def _check_symlink_via_nofollow(raw: str, candidate: Path) -> None:
     follow-based check would otherwise skip it and let a dangling
     ``/media -> /nonexistent`` slip through the symlink-rejection invariant.
     """
-    if not os.path.lexists(str(candidate)):
+    try:
+        os.lstat(str(candidate))
+    except (FileNotFoundError, NotADirectoryError):
         return
     try:
         fd = os.open(
@@ -191,10 +193,11 @@ def _check_symlink_via_nofollow(raw: str, candidate: Path) -> None:
             raise DeletionRefused(
                 f"Refusing to delete: allowed root '{raw}' is not a directory."
             ) from None
-        # Anything else (EACCES, etc.) — operator config error.
-        raise DeletionRefused(
-            f"Refusing to delete: allowed root '{raw}' cannot be opened: {exc}"
-        ) from exc
+        if exc.errno in (_errno.EACCES, _errno.EPERM):  # operator config error
+            raise DeletionRefused(
+                f"Refusing to delete: allowed root '{raw}' cannot be opened: {exc}"
+            ) from exc
+        raise  # the disk's error
     else:
         os.close(fd)
 
@@ -204,7 +207,8 @@ def _validate_single_root(raw: str) -> Path:
 
     Returns the resolved ``Path``, or raises ``DeletionRefused``
     if the entry is empty / not a string, relative, a forbidden
-    system-root path, or a symlink.
+    system-root path, or a symlink. Raises ``OSError`` where its disk
+    gives an error.
     """
     if not raw or not isinstance(raw, str):
         raise DeletionRefused(
@@ -231,6 +235,9 @@ def _validate_delete_roots(roots: list[str]) -> list[Path]:
     Returns the list of resolved root paths, or raises ``DeletionRefused``
     if any root is empty, relative, a symlink, or matches one of the
     well-known top-level system directories in ``_FORBIDDEN_ROOTS``.
+    A root whose disk gives an error is left out, so it grants nothing and
+    one dead disk does not stop deletion on the others; with no root left,
+    the deletion is refused.
 
     The resolved-path check runs against the **resolved** form so an
     attacker who manages to set ``MEDIAMAN_DELETE_ROOTS=/data/..``
@@ -250,4 +257,16 @@ def _validate_delete_roots(roots: list[str]) -> list[Path]:
             "Set the MEDIAMAN_DELETE_ROOTS env var "
             "(colon-separated)."
         )
-    return [_validate_single_root(raw) for raw in roots]
+    usable: list[Path] = []
+    unread = ""
+    for raw in roots:
+        try:
+            usable.append(_validate_single_root(raw))
+        except OSError as exc:
+            unread = f"'{raw}': {exc}"
+    if not usable:
+        raise DeletionRefused(
+            f"Refusing to delete: no allowed root can be read ({unread}). "
+            "Check the disks named in MEDIAMAN_DELETE_ROOTS."
+        )
+    return usable

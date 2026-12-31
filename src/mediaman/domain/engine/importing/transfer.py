@@ -23,10 +23,12 @@ import stat
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Literal
+
+from mediaman.platform.storage.speed import drop_cache
 
 #: Every temp file a copy makes starts with this, so one a crash left behind can be found.
 TEMP_PREFIX = ".mediaman-part-"
@@ -48,6 +50,7 @@ ASKS = 6
 
 Progress = Callable[[int, int], None]
 Note = Callable[[str, int], object]
+Side = Literal["source", "target"]
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +71,8 @@ class Failure(StrEnum):
     IN_USE = "in_use"
     #: The two are on different disks and the caller asked for no copy: nothing was moved.
     NEEDS_COPY = "needs_copy"
+    #: The caller said to stop: nothing was placed.
+    STOPPED = "stopped"
 
 
 @dataclass(frozen=True)
@@ -82,6 +87,10 @@ class Placed:
 class Failed:
     failure: Failure
     detail: str = ""
+    #: The code of the OSError behind the failure, where there was one.
+    errno: int | None = None
+    #: Which of the two files that error was met on, None where that cannot be told.
+    side: Side | None = None
 
 
 Outcome = Placed | Failed
@@ -133,6 +142,79 @@ def transfer(
         return outcome_of_error(exc, src)
 
 
+class _Stop(Exception):
+    pass
+
+
+def copy_whole(src: str, dest: str, *, progress: Progress, stop: Callable[[], bool]) -> Outcome:
+    """Copy *src* to *dest*, never linking it, and compare the whole of both files before the
+    copy takes the name. "copied" means this call made *dest*; "already" that *dest* held the
+    same bytes before it, and was left as it was. Any other file at *dest* stays, and *src*
+    is never changed. *stop* is asked between blocks, of the copy and of the comparing."""
+
+    def step(done: int, total: int) -> None:
+        if stop():
+            raise _Stop
+        progress(done, total)
+
+    try:
+        source = os.lstat(src)
+        if not stat.S_ISREG(source.st_mode):
+            return Failed(Failure.NOT_A_FILE, src)
+        try:
+            with _on("target"):
+                there = os.lstat(dest)
+        except FileNotFoundError:
+            return _copy(
+                src,
+                source,
+                dest,
+                step,
+                aside=None,
+                note=None,
+                in_use=None,
+                same=lambda a, b: _same_whole(a, b, stop),
+            )
+        if (
+            not stat.S_ISREG(there.st_mode)
+            or os.path.samestat(source, there)
+            or there.st_size != source.st_size
+        ):
+            return Failed(Failure.TARGET_EXISTS, dest)
+        # Whoever wrote it may not have: the cache can only be passed for bytes on the disk.
+        with _on("target"):
+            sync_placed(dest)
+        if not _same_whole(src, dest, stop):
+            return Failed(Failure.TARGET_EXISTS, dest)
+        return Placed("already")
+    except _Stop:
+        return Failed(Failure.STOPPED, src)
+    except OSError as exc:
+        return outcome_of_error(exc, src)
+
+
+def _same_whole(src: str, copy: str, stop: Callable[[], bool]) -> bool:
+    """Whether all the bytes of the two files are the same, *copy*'s read from its disk."""
+    with _on("source"):
+        whole = _whole_hash(src, stop)
+    with _on("target"):
+        return _whole_hash(copy, stop) == whole
+
+
+def _whole_hash(path: str, stop: Callable[[], bool]) -> bytes:
+    digest = hashlib.sha256()
+    with open(path, "rb", buffering=0) as handle:
+        drop_cache(handle.fileno())
+        done = 0
+        while chunk := handle.read(_CHUNK):
+            if stop():
+                raise _Stop
+            digest.update(chunk)
+            drop_cache(handle.fileno(), done, len(chunk))
+            done += len(chunk)
+    return digest.digest()
+
+
 def _refusing_rename() -> Callable[[bytes, bytes], int] | None:
     """The system's rename that fails where the target exists; None where it has none."""
     libc = ctypes.CDLL(None, use_errno=True)
@@ -167,18 +249,33 @@ def rename_new(src: str, dest: str) -> None:
 
 def outcome_of_error(exc: OSError, src: str) -> Failed:
     """The typed failure for an error met while moving *src*."""
-    code = exc.errno
+    # A call by path names its file by itself; a rename names two, and could be either's.
+    by_path: Side | None = "source" if exc.filename == src and exc.filename2 is None else None
+    return Failed(_failure_of(exc.errno, src), str(exc), exc.errno, vars(exc).get("side", by_path))
+
+
+def _failure_of(code: int | None, src: str) -> Failure:
     if code in (errno.ENOSPC, errno.EDQUOT):
-        return Failed(Failure.NO_ROOM, str(exc))
+        return Failure.NO_ROOM
     if code in (errno.EACCES, errno.EPERM, errno.EROFS):
-        return Failed(Failure.PERMISSION_DENIED, str(exc))
+        return Failure.PERMISSION_DENIED
     if code == errno.EEXIST:
-        return Failed(Failure.TARGET_EXISTS, str(exc))
+        return Failure.TARGET_EXISTS
     if code == errno.ENOENT:
         if not os.path.lexists(src):
-            return Failed(Failure.SOURCE_VANISHED, str(exc))
-        return Failed(Failure.TARGET_FOLDER_MISSING, str(exc))
-    return Failed(Failure.IO_ERROR, str(exc))
+            return Failure.SOURCE_VANISHED
+        return Failure.TARGET_FOLDER_MISSING
+    return Failure.IO_ERROR
+
+
+@contextlib.contextmanager
+def _on(side: Side) -> Iterator[None]:
+    """Mark an OSError raised inside as met on *side*'s file."""
+    try:
+        yield
+    except OSError as exc:
+        vars(exc).setdefault("side", side)
+        raise
 
 
 def sync_placed(path: str) -> None:
@@ -202,8 +299,15 @@ def sync_placed(path: str) -> None:
 
 def same_content(a: str, b: str) -> bool:
     """Whether two files have the same size and the same bytes at each end."""
-    size = os.stat(a).st_size
-    return os.stat(b).st_size == size and _ends_hash(a, size) == _ends_hash(b, size)
+    with _on("source"):
+        size = os.stat(a).st_size
+    with _on("target"):
+        if os.stat(b).st_size != size:
+            return False
+    with _on("source"):
+        ends = _ends_hash(a, size)
+    with _on("target"):
+        return _ends_hash(b, size) == ends
 
 
 def _copy_instead(exc: OSError, keep_source: bool) -> bool:
@@ -265,15 +369,18 @@ def _copy(
     aside: str | None,
     note: Note | None,
     in_use: Callable[[str], bool | None] | None,
+    same: Callable[[str, str], bool] | None = None,
 ) -> Outcome:
     folder = os.path.dirname(dest)
-    room = os.statvfs(folder)
+    with _on("target"):
+        room = os.statvfs(folder)
     free = room.f_bavail * room.f_frsize
     needed = source.st_size + ROOM_MARGIN
     if free < needed:
         return Failed(Failure.NO_ROOM, f"{needed} bytes needed, {free} free")
     with open(src, "rb", buffering=0) as reader:
-        fd, temp = tempfile.mkstemp(prefix=TEMP_PREFIX, dir=folder)
+        with _on("target"):
+            fd, temp = tempfile.mkstemp(prefix=TEMP_PREFIX, dir=folder)
         placed = False
         try:
             try:
@@ -282,7 +389,8 @@ def _copy(
                 with contextlib.suppress(OSError):
                     os.fchmod(fd, source.st_mode & 0o777)
                 _copy_bytes(reader.fileno(), fd, source.st_size, progress)
-                os.fsync(fd)
+                with _on("target"):
+                    os.fsync(fd)
                 if sys.platform == "linux":
                     # So the check below reads the copy back from the disk, not from memory.
                     with contextlib.suppress(OSError):
@@ -292,7 +400,7 @@ def _copy(
             now = os.stat(src)
             if (now.st_size, now.st_mtime_ns) != (source.st_size, source.st_mtime_ns):
                 return Failed(Failure.VERIFY_FAILED, "the source changed during the copy")
-            if not same_content(src, temp):
+            if not (same or same_content)(src, temp):
                 return Failed(Failure.VERIFY_FAILED, "the copy does not match the source")
             if in_use is not None and os.path.lexists(dest):
                 for _ in range(ASKS):
@@ -327,16 +435,22 @@ def _copy(
 
 def _copy_bytes(reader: int, writer: int, total: int, progress: Progress | None) -> None:
     done = flushed = 0
-    while chunk := os.read(reader, _CHUNK):
+    while True:
+        with _on("source"):
+            chunk = os.read(reader, _CHUNK)
+        if not chunk:
+            return
         view = memoryview(chunk)
-        while view:
-            written = os.write(writer, view)
-            if written <= 0:
-                raise OSError(errno.EIO, "the disk took no bytes")
-            view = view[written:]
+        with _on("target"):
+            while view:
+                written = os.write(writer, view)
+                if written <= 0:
+                    raise OSError(errno.EIO, "the disk took no bytes")
+                view = view[written:]
         done += len(chunk)
         if done - flushed >= _FLUSH:
-            _flush(reader, writer, flushed, done - flushed)
+            with _on("target"):
+                _flush(reader, writer, flushed, done - flushed)
             flushed = done
         if progress is not None:
             progress(done, total)

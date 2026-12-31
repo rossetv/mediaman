@@ -5,8 +5,9 @@ from __future__ import annotations
 
 import json
 import subprocess
-import threading
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -20,7 +21,6 @@ from mediaman.domain.engine.live import lost
 from mediaman.domain.engine.migrate import config as migrate_config
 from mediaman.platform.db.engine_schema import DEFAULT_PROFILE_NAMES
 from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
-from mediaman.platform.storage import disk_reads
 from mediaman.web.routes.settings import router
 from tests.helpers.factories import insert_media_item
 
@@ -401,25 +401,6 @@ def test_the_default_rules_stay_when_the_last_library_leaves_them(api, conn, sha
     assert shared["both"] in _rules(conn)
 
 
-def test_a_typed_folder_is_looked_for_before_it_is_saved(api, conn, tmp_path, monkeypatch):
-    def found(path):
-        return api.get("/api/engine/folder", params={"path": path}).json()["found"]
-
-    assert found(str(tmp_path)) is True
-    assert found(str(tmp_path / "nowhere")) is False
-    assert found(f"{tmp_path}/sub/..") is False  # a save refuses it
-
-    release = threading.Event()
-    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.05)
-    monkeypatch.setattr(quality_files, "_read_folder", lambda *_: release.wait(5))
-    try:
-        # A disk that does not answer is said to be that, not a folder that is missing.
-        assert found(str(tmp_path / "asleep")) is None
-    finally:
-        release.set()
-        quality_files._disk_reads.reset()
-
-
 def test_one_save_counts_as_one_change_and_the_limit_says_how_long_to_wait(api, conn):
     SETTINGS_WRITE_LIMITER.reset()
     body = {"profiles": [{"key": str(_default(conn, k)), "upgrades_allowed": False}
@@ -571,6 +552,48 @@ def test_a_press_left_over_on_an_old_page_takes_no_bare_mount_point_for_the_libr
     _film_is_kept(conn, movie)
 
 
+def test_a_press_finds_a_library_folder_that_was_renamed_where_plex_has_it_now(
+    api, conn, tmp_path, plex
+):
+    films, saved = _empty_library(api, tmp_path)
+    root = saved["roots"][0]["id"]
+    films.rename(tmp_path / "movies")
+    url = f"/api/engine/roots/{root}/connected"
+    library = {"id": "1", "type": "movie", "title": "Films", "folders": [str(films)]}
+    plex.get_libraries.return_value = [library]
+    refused = api.post(url)
+    assert refused.status_code == 409
+    assert "in Plex, then look again" in refused.json()["message"]
+    assert "say so in Settings" not in refused.json()["message"]
+
+    library["folders"] = [str(tmp_path / "movies")]
+    assert api.post(url).status_code == 200
+
+    [now] = api.get(URL).json()["roots"]
+    assert (now["id"], now["path"], now["away"]) == (root, str(tmp_path / "movies"), False)
+
+
+def test_a_folder_that_is_not_the_librarys_is_refused_with_the_reason_and_nothing_is_stored(
+    api, conn, tmp_path, plex
+):
+    for name in ("films", "tv"):
+        (tmp_path / name).mkdir()
+    plex.get_libraries.return_value = [
+        {"id": "1", "type": "movie", "title": "Films", "folders": ["/srv/films"]},
+        {"id": "2", "type": "show", "title": "TV Shows", "folders": ["/srv/tv"]},
+    ]
+    before = _stored(conn)
+
+    for folder in (tmp_path, tmp_path / "films"):
+        refused = api.post(URL, json={"libraries": [_setup("2", "tv", folder)]})
+        assert refused.status_code == 400
+        assert str(folder) in refused.json()["message"]
+    assert _stored(conn) == before
+
+    saved = api.post(URL, json={"libraries": [_setup("2", "tv", tmp_path / "tv")]})
+    assert saved.status_code == 200, saved.text
+
+
 @pytest.mark.parametrize("mode", [0o555, 0], ids=["read only", "closed"])
 def test_a_library_that_takes_no_writing_is_told_as_that_by_the_page_and_a_press(
     api, conn, tmp_path, mode
@@ -618,7 +641,7 @@ def test_the_page_says_what_each_folder_lacks_from_what_the_server_sends(
     assert drawn.returncode == 0, drawn.stderr
     notes = json.loads(drawn.stdout)
     assert "can’t write to" in notes["1"]
-    assert "isn’t connected" in notes["2"]
+    assert notes["2"] == "Its TV folder is empty"
     assert notes["3"] == "", json.loads(sent)["roots"]
 
 
@@ -730,3 +753,57 @@ def test_only_rules_made_for_titles_that_nothing_uses_can_be_deleted(api, conn):
     cs.set_library_settings(conn, "1", kind="movie", profile_id=default, root_folder_id=None)
     assert api.delete(f"{URL}/rules/{made}").status_code == 200
     assert made not in _rules(conn) and default in _rules(conn)
+
+
+def _adding(monkeypatch):
+    """Stand in for the module that gives a ticked library its folders; the list holds the ids."""
+    added: list[str] = []
+    stand_in = SimpleNamespace(library_added=lambda _conn, library_id: added.append(library_id))
+    monkeypatch.setitem(sys.modules, "mediaman.domain.disks.adding", stand_in)
+    return added
+
+
+@pytest.mark.parametrize("sent", ["new_folder", "root_folder_id", "nothing"])
+def test_a_set_up_library_s_folder_is_not_changed_by_a_save(api, conn, tmp_path, sent):
+    _empty_library(api, tmp_path)
+    (tmp_path / "other").mkdir()
+    other = {
+        "new_folder": str(tmp_path / "other"),
+        "root_folder_id": store.add_root_folder(conn, "movie", str(tmp_path / "set"), NOW),
+        "nothing": None,
+    }[sent]
+    conn.commit()
+    before = _stored(conn)
+    field = "root_folder_id" if sent == "nothing" else sent
+
+    resp = api.post(
+        URL,
+        json={
+            "libraries": [{"plex_library_id": "1", "monitor_new": "all", field: other}],
+        },
+    )
+
+    assert (resp.status_code, resp.json()["error"]) == (422, "folder_fixed")
+    assert resp.json()["at"] == {"library": "1"}
+    assert _stored(conn) == before
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"libraries": [{"plex_library_id": "1", "folder": "/x"}]},
+        {"profiles": [{"key": "1", "folder": "/x"}]},
+        {"folder": "/x"},
+    ],
+)
+def test_a_save_holding_a_field_it_does_not_know_is_refused(api, body):
+    assert api.post(URL, json=body).status_code == 422
+
+
+def test_a_library_set_up_by_a_save_is_given_its_folders(api, tmp_path, monkeypatch):
+    added = _adding(monkeypatch)
+    _empty_library(api, tmp_path)
+
+    api.post(URL, json={"libraries": [{"plex_library_id": "1", "monitor_new": "all"}]})
+
+    assert added == ["1"]

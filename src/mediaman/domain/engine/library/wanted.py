@@ -20,6 +20,7 @@ from mediaman.domain.engine.library.namesakes import (
 )
 from mediaman.domain.engine.library.store import (
     ALONE,
+    WAS_WANTED,
     _table,
     show_evicted,
     unknown_quality_at_cutoff,
@@ -402,6 +403,29 @@ def file_vanished(conn: sqlite3.Connection, kind: str, file_id: int) -> int:
     return cur.rowcount
 
 
+def _chosen_now(
+    conn: sqlite3.Connection, series_id: int, seasons: Collection[int], *, wanted_now: bool
+) -> None:
+    """Have what a person chose now of these seasons stand once a file the show let go of is back,
+    when it would else be wanted as it was before."""
+    show = f"{WAS_WANTED}engine_series:{series_id}"
+    if wanted_now:
+        # The show stays wanted: no season comes back on that was only on under one that was not.
+        conn.execute(
+            "UPDATE engine_meta SET value = '0' WHERE key GLOB ? AND EXISTS"
+            " (SELECT 1 FROM engine_meta WHERE key = ? AND value = '0')",
+            (f"{WAS_WANTED}engine_seasons:{series_id}:*", show),
+        )
+        conn.execute(_FORGET, (show,))
+    for season in seasons:
+        conn.execute(_FORGET, (f"{WAS_WANTED}engine_seasons:{series_id}:{season}",))
+        conn.execute(
+            f"DELETE FROM engine_meta WHERE key IN (SELECT '{WAS_WANTED}engine_episodes:' || id"
+            " FROM engine_episodes WHERE series_id = ? AND season_number = ?)",
+            (series_id, season),
+        )
+
+
 def redownload(
     conn: sqlite3.Connection, kind: str, title_id: int, season: int | None = None, *, now: str
 ) -> None:
@@ -423,6 +447,7 @@ def redownload(
             )
             if cur.rowcount == 0:
                 raise LookupError(f"no movie {title_id}")
+            conn.execute(_FORGET, (f"{WAS_WANTED}engine_movies:{title_id}",))
             conn.execute(RESET_ATTEMPTS_SQL, ("movie", title_id, -1, now))
             conn.execute(_MOVIE_FILES, (0, title_id))
             return
@@ -437,12 +462,12 @@ _ONLY_WHAT_IS_ASKED = (
 )
 
 
-_NOT_ALONE = "DELETE FROM engine_meta WHERE key = ?"
+_FORGET = "DELETE FROM engine_meta WHERE key = ?"
 
 
 def _redownload_season(conn: sqlite3.Connection, series_id: int, season: int, now: str) -> None:
     conn.execute(_ONLY_WHAT_IS_ASKED, (series_id,))
-    conn.execute(_NOT_ALONE, (f"{ALONE}{series_id}:{season}",))
+    conn.execute(_FORGET, (f"{ALONE}{series_id}:{season}",))
     cur = conn.execute(
         "UPDATE engine_seasons SET evicted_at = NULL, monitored = 1"
         " WHERE series_id = ? AND season_number = ?",
@@ -450,6 +475,7 @@ def _redownload_season(conn: sqlite3.Connection, series_id: int, season: int, no
     )
     if cur.rowcount == 0:
         raise LookupError(f"no season {season} of series {series_id}")
+    _chosen_now(conn, series_id, [season], wanted_now=True)
     conn.execute("UPDATE engine_series SET monitored = 1 WHERE id = ?", (series_id,))
     conn.execute(
         "UPDATE engine_episodes AS e SET monitored = 1"
@@ -514,6 +540,7 @@ def unmonitor(
             cur = conn.execute("UPDATE engine_movies SET monitored = 0 WHERE id = ?", (title_id,))
             if cur.rowcount == 0:
                 raise LookupError(f"no movie {title_id}")
+            conn.execute(_FORGET, (f"{WAS_WANTED}engine_movies:{title_id}",))
             conn.execute(RESET_ATTEMPTS_SQL, ("movie", title_id, -1, now))
             conn.execute(_MOVIE_FILES, (1, title_id))
             return _movie_grabs(conn, title_id)
@@ -521,6 +548,7 @@ def unmonitor(
         targets = have if seasons is None else sorted(seasons)
         if missing := set(targets) - set(have):
             raise LookupError(f"no season {sorted(missing)} of series {title_id}")
+        _chosen_now(conn, title_id, targets, wanted_now=False)
         for season in targets:
             conn.execute(
                 "UPDATE engine_seasons SET monitored = 0 WHERE series_id = ? AND season_number = ?",
@@ -565,6 +593,8 @@ def want(
                 ).fetchone()
             ):
                 raise LookupError(f"no movie {title_id}")
+            if cur.rowcount:
+                conn.execute(_FORGET, (f"{WAS_WANTED}engine_movies:{title_id}",))
             conn.execute(_MOVIE_FILES, (0, title_id))
             return
         if conn.execute("SELECT 1 FROM engine_series WHERE id = ?", (title_id,)).fetchone() is None:
@@ -582,7 +612,8 @@ def want(
                 (title_id, season),
             )
             if cur.rowcount:
-                conn.execute(_NOT_ALONE, (f"{ALONE}{title_id}:{season}",))
+                _chosen_now(conn, title_id, [season], wanted_now=True)
+                conn.execute(_FORGET, (f"{ALONE}{title_id}:{season}",))
                 conn.execute(
                     "UPDATE engine_episodes AS e SET monitored = 1"
                     f" WHERE series_id = ? AND season_number = ? AND {_ASKABLE}",
@@ -668,6 +699,8 @@ def set_episodes_wanted(
         marks = ", ".join("?" for _ in chosen)
         if not wanted_now:
             conn.execute(f"UPDATE engine_episodes SET monitored = 0 WHERE id IN ({marks})", chosen)
+            before = [(f"{WAS_WANTED}engine_episodes:{episode}",) for episode in chosen]
+            conn.executemany(_FORGET, before)
             conn.executemany(_EPISODE_FILES + "id = ?)", [(1, episode) for episode in chosen])
             rows = conn.execute(
                 f"SELECT DISTINCT i.grab_id FROM {_ITEMS}"
@@ -681,13 +714,14 @@ def set_episodes_wanted(
             return [r[0] for r in rows]
         if any(s in seasons and seasons[s]["evicted_at"] is not None for s in touched):
             raise SeasonEvicted(f"a season of series {series_id} asked for is evicted")
+        _chosen_now(conn, series_id, touched, wanted_now=True)
         show_wanted = bool(show["monitored"])
         conn.execute(_ONLY_WHAT_IS_ASKED, (series_id,))
         for season in touched:
             row = seasons.get(season)
             alone = f"{ALONE}{series_id}:{season}"
             if for_season:
-                conn.execute(_NOT_ALONE, (alone,))
+                conn.execute(_FORGET, (alone,))
             if not (show_wanted and row is not None and row["monitored"]):
                 if not for_season:
                     conn.execute(

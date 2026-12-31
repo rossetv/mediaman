@@ -4,6 +4,10 @@ The one write allowed is selecting the audio and subtitle tracks of a part, whic
 does for the moment Plex decides and then puts back. A stream also tells Plex whether it plays,
 is paused or has stopped, always at place 0, of which Plex keeps nothing on the account. The match of an item Plex has under another title
 is changed by the library sync's mending alone, which none of these does.
+
+Where disks are shared mediaman also names a library's folders, asks for a scan, empties a
+library's trash, joins two titles into one and turns Plex's automatic emptying off. It never asks
+Plex to delete a title or a file.
 """
 
 from __future__ import annotations
@@ -50,6 +54,10 @@ _READS = [
         r"/photo/:/transcode",
         r"/status/sessions/history/all",
         r"/transcode/sessions",
+        r"/:/prefs",
+        r"/library/sections/\d+/refresh",
+        r"/library/parts/\d+/\d+/file\.\w+",
+        r"/services/browse/[A-Za-z0-9+/=]*",
         re.escape(TRANSCODE) + r"/(decision|start\.m3u8|ping|stop)",
         re.escape(TRANSCODE) + r"/session/[\w-]+/base/[\w.-]+",
     )
@@ -87,6 +95,7 @@ class _Plex:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str, dict[str, str], bool]] = []
         self.selection = {"audioStreamID": "6", "subtitleStreamID": "0"}
+        self.auto_empty = "1"
 
     def _body(self, method: str, path: str, params: dict[str, str]) -> tuple[int, str, str]:
         xml = "text/xml"
@@ -100,10 +109,16 @@ class _Plex:
         if path == "/library/sections":
             return (
                 200,
-                '<MediaContainer><Directory key="1" type="movie" title="Films"/>'
+                '<MediaContainer><Directory key="1" type="movie" title="Films" agent="a">'
+                '<Location path="/media/movies"/></Directory>'
                 '<Directory key="2" type="show" title="Shows"/></MediaContainer>',
                 xml,
             )
+        if path == "/:/prefs":
+            setting = f'<Setting id="autoEmptyTrash" value="{self.auto_empty}"/>'
+            if method == "PUT":
+                self.auto_empty = params["autoEmptyTrash"]
+            return 200, f"<MediaContainer>{setting}</MediaContainer>", xml
         if path == "/library/sections/1/all":
             return 200, f'<MediaContainer librarySectionID="1">{_MOVIE}</MediaContainer>', xml
         if path == "/library/sections/2/all":
@@ -225,6 +240,18 @@ def _reports_no_place(path: str, params: dict[str, str]) -> bool:
     )
 
 
+def _changes_the_library(method: str, path: str, params: dict[str, str]) -> bool:
+    if method != "PUT":
+        return False
+    if path == "/:/prefs":
+        return params == {"autoEmptyTrash": "0"}
+    if re.fullmatch(r"/library/sections/\d+", path):
+        return set(params) == {"agent", "location"} and params["location"] != ""
+    if re.fullmatch(r"/library/sections/\d+/emptyTrash", path):
+        return not params
+    return re.fullmatch(r"/library/metadata/\d+/merge", path) is not None and set(params) == {"ids"}
+
+
 def _writes_outside_track_selection(calls) -> list[tuple[str, str, dict[str, str]]]:
     wrong = []
     for method, path, params, has_body in calls:
@@ -240,7 +267,7 @@ def _writes_outside_track_selection(calls) -> list[tuple[str, str, dict[str, str
             and params
             and set(params) <= _TRACK_PARAMS
         )
-        if not (read or selects):
+        if not (read or selects or (not has_body and _changes_the_library(method, path, params))):
             wrong.append((method, path, params))
     return wrong
 
@@ -303,6 +330,38 @@ def test_reaping_shutdown_put_back_and_given_up_starts_send_no_place_and_no_othe
     assert {"/library/parts/55", f"{TRANSCODE}/ping", f"{TRANSCODE}/stop"} <= asked
     states = [params["state"] for _, path, params, _ in plex.calls if path == TIMELINE]
     assert states == ["playing", "stopped"]
+
+
+def test_shared_disks_send_plex_only_the_changes_they_are_known_to_need(plex):
+    client = PlexClient(PLEX_URL, TOKEN)
+
+    client.set_folders("1", ["/media/movies"])
+    client.finds_folder("/media/movies")
+    client.scan("1", "/media/movies/Film (2020)")
+    client.scanning("1")
+    client.empty_trash("1")
+    client.join("123", "124")
+    assert client.trash_stays()
+    client.files_of("123")
+    client.reads("123", "/media/movies/Film (2020)/Film.mkv")
+
+    assert _writes_outside_track_selection(plex.calls) == []
+    assert {m for m, *_ in plex.calls} == {"GET", "PUT"}
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "params"),
+    [
+        ("DELETE", "/library/metadata/123", {}),
+        ("DELETE", "/library/metadata/123/media/1", {}),
+        ("PUT", "/:/prefs", {"autoEmptyTrash": "1"}),
+        ("PUT", "/:/prefs", {"allowMediaDeletion": "1"}),
+        ("PUT", "/library/sections/1", {"agent": "a"}),
+        ("PUT", "/library/sections/1", {"agent": "a", "location": ""}),
+    ],
+)
+def test_the_check_refuses_every_other_change_to_the_library(method, path, params):
+    assert _writes_outside_track_selection([(method, path, params, False)]) != []
 
 
 @pytest.mark.parametrize(

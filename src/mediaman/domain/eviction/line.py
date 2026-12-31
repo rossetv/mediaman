@@ -1,9 +1,13 @@
 """Each disk's line of titles, in the order they would be evicted, and what that frees.
 
+A title with files on several disks, as a season can have, is in the line of each with what it
+has there, and goes whole: only while all of those disks are there. A show's seasons can lie on
+different disks: its place goes by all of them, and each disk's line has only the seasons there.
+
 A title's place is when it was last touched: its latest watch by anyone, or its arrival when
 that is later. A show takes one place, by its latest-touched season, and its seasons leave
-last season first, so what stays is always the start of a show. Every title stays in the line with a status; only a reclaimable or an
-unchecked one may be evicted.
+last season first, so what stays on the disk is always the start of what it had there. Every title
+stays in the line with a status; only a reclaimable or an unchecked one may be evicted.
 
 What downloads, and whether a title could come back at all, is read from the download engine:
 a title it does not track is not reclaimable while only titles that can come back are
@@ -18,7 +22,7 @@ import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, tzinfo
-from typing import Literal
+from typing import Literal, NamedTuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from mediaman.domain.engine import current
@@ -35,6 +39,7 @@ from mediaman.domain.eviction.copies import (
 )
 from mediaman.domain.eviction.disks import (
     LibraryDisk,
+    _library_folders,
     answering_roots,
     disk_of_path,
     library_disks,
@@ -43,6 +48,7 @@ from mediaman.domain.eviction.disks import (
 from mediaman.domain.eviction.kept import a_keep_could_reach, kept_under_another_key
 from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.eviction.removed import removals
+from mediaman.domain.eviction.removing import hanging_folders
 from mediaman.domain.library.scanner.repository._protection import (
     fetch_kept_show_keys,
     fetch_protected_media_ids,
@@ -80,7 +86,7 @@ class Candidate:
     (none_found, hand_picked, not_tracked, error) for not_reclaimable, hardlinked
     for a title whose files have other links (removing it frees no space), shared_file for one whose
     every file another item tracks (none would be removed), or later_season_stays for a
-    season whose show has a later season that cannot go; queue_unreadable when what
+    season whose show has a later season on the disk that cannot go; queue_unreadable when what
     downloads could not be read; cannot_delete for a title unreadable because a file in the delete
     folders by name is still refused; dates_unread for a title unreadable only in its watch history
     or added date; else None.
@@ -100,6 +106,8 @@ class Candidate:
     paths: tuple[str, ...] = ()
     #: Its latest watch by anyone, None when nobody is known to have watched it.
     watched_at: datetime | None = None
+    #: When its show, or itself, was last touched: what the line is ordered by.
+    place: datetime | None = None
 
     @property
     def evictable(self) -> bool:
@@ -327,25 +335,93 @@ def _lost(conn: sqlite3.Connection, rows: Sequence[sqlite3.Row]) -> set[str]:
     }
 
 
-def _rows_on(conn: sqlite3.Connection, disk: LibraryDisk) -> list[sqlite3.Row]:
-    """The titles stored on *disk*."""
+class _Split(NamedTuple):
+    """A title with files on this disk and on others."""
+
+    here: tuple[str, ...]
+    size_here: int
+    #: The library folders of the others.
+    folders: frozenset[str]
+
+
+def _rows_on(
+    conn: sqlite3.Connection, disk: LibraryDisk
+) -> tuple[list[sqlite3.Row], dict[str, _Split], list[sqlite3.Row]]:
+    """The titles with files on *disk*, by id those that have some elsewhere too, and the
+    seasons that are on other disks only."""
     if not disk.library_ids:
-        return []
+        return [], {}, []
+    # A folder of a library that is not ticked says nothing of where a file is.
+    every = {*_library_folders(conn), *disk.folders} - {""}
+    deepest = [
+        (f, os.path.join(os.path.normpath(f), "")) for f in sorted(every, key=len, reverse=True)
+    ]
     marks = ",".join("?" * len(disk.library_ids))
     # rationale: only "?" placeholders are interpolated; every value is bound
-    rows = conn.execute(
+    found = conn.execute(
         "SELECT mi.*, (SELECT MAX(wp.credited_at) FROM watch_progress wp"  # nosec B608
         "  WHERE wp.media_item_id = mi.id) AS credited_at"
         f" FROM media_items mi WHERE CAST(mi.plex_library_id AS TEXT) IN ({marks})"
         f" AND mi.unlisted = 0 AND {not_evicted('mi')}",
         disk.library_ids,
     ).fetchall()
-    return [r for r in rows if _on_disk(r, disk.folders)]
+    rows: list[sqlite3.Row] = []
+    split: dict[str, _Split] = {}
+    elsewhere: list[sqlite3.Row] = []
+    for row in found:
+        here: dict[str, int] = {}
+        there: dict[str, str] = {}
+        for path, size in _tracked(row):
+            plain = os.path.normpath(path)
+            folder = next((f for f, within in deepest if plain.startswith(within)), None)
+            if folder in disk.folders:
+                here[path] = size
+            elif folder is not None:
+                there[path] = folder
+        if not (here or (not there and _on_disk(row, disk.folders))):
+            if there and row["show_rating_key"]:
+                elsewhere.append(row)
+            continue
+        rows.append(row)
+        if there:
+            home = row["file_path"]
+            own = (home,) if isinstance(home, str) and _under(home, disk.folders) else ()
+            split[row["id"]] = _Split((*own, *here), sum(here.values()), frozenset(there.values()))
+    return rows, split, elsewhere
+
+
+def _tracked(row: sqlite3.Row) -> list[tuple[str, int]]:
+    """Each file the title tracks, with its size; none where they cannot be read."""
+    try:
+        tracked = json.loads(row["tracked_files"] or "[]")
+    except (TypeError, ValueError):
+        return []
+    return [
+        (t["path"], max(_int(t.get("size")) or 0, 0))
+        for t in (tracked if isinstance(tracked, list) else ())
+        if isinstance(t, dict) and isinstance(t.get("path"), str)
+    ]
+
+
+def _gone_elsewhere(conn: sqlite3.Connection, split: Mapping[str, _Split]) -> set[str]:
+    """The ids of the *split* titles with a file on a disk that is away, or hangs."""
+    if not split:
+        return set()
+    from mediaman.domain.engine.library import presence
+
+    away = {os.path.normpath(f) for f in presence.away(conn)} | hanging_folders()
+    return {key for key, one in split.items() if one.folders & away}
 
 
 def paths_on(conn: sqlite3.Connection, disk: LibraryDisk) -> list[str]:
-    """Every path ``line_for`` looks at on *disk*."""
-    return [path for row in _rows_on(conn, disk) for path in _files(row)]
+    """Every path ``line_for`` looks at on *disk*, and beside it: not on a disk that is away."""
+    rows, split, _ = _rows_on(conn, disk)
+    away = _gone_elsewhere(conn, split)
+    return [
+        path
+        for row in rows
+        for path in (split[row["id"]].here if row["id"] in away else _files(row))
+    ]
 
 
 def _on_disk(row: sqlite3.Row, folders: Sequence[str]) -> bool:
@@ -394,15 +470,19 @@ def _title(row: sqlite3.Row, unread: set[tuple[object, object]]) -> _Title:
     return _Title(row, added, watched, readable)
 
 
-def _ordered(titles: list[_Title]) -> list[tuple[_Title, bool]]:
-    """*titles* in line order, each with whether its place could be read."""
+def _ordered(titles: list[_Title], elsewhere: list[_Title]) -> list[tuple[_Title, datetime | None]]:
+    """*titles* in line order, each with its place, None where that could not be read. A show's
+    seasons *elsewhere* count for its place."""
+    touched_elsewhere: dict[str, list[datetime | None]] = {}
+    for o in elsewhere:
+        touched_elsewhere.setdefault(o.row["show_rating_key"], []).append(o.touched)
     groups: dict[str, list[_Title]] = {}
     for t in titles:
         key = t.row["show_rating_key"] if t.row["show_rating_key"] else f"id:{t.row['id']}"
         groups.setdefault(key, []).append(t)
     placed = []
     for key, members in groups.items():
-        touches = [m.touched for m in members]
+        touches = [m.touched for m in members] + touched_elsewhere.get(key, [])
         place = None if None in touches else max(t for t in touches if t is not None)
         members.sort(key=lambda m: -(m.row["season_number"] or 0))
         placed.append(
@@ -410,7 +490,7 @@ def _ordered(titles: list[_Title]) -> list[tuple[_Title, bool]]:
         )
     far = datetime.max.replace(tzinfo=UTC)
     placed.sort(key=lambda p: (p[0] or far, p[1] or "", p[2]))
-    return [(m, place is not None) for place, _, _, members in placed for m in members]
+    return [(m, place) for place, _, _, members in placed for m in members]
 
 
 def line_for(
@@ -435,11 +515,13 @@ def line_for(
     """
     cfg = cfg or read_eviction_config(conn)
     now = now or now_utc()
-    rows = _rows_on(conn, disk)
+    rows, split, elsewhere = _rows_on(conn, disk)
     if not rows:
         return []
     unread = read_history_unread(conn)
     titles = [_title(r, unread) for r in rows]
+    others = [_title(r, unread) for r in elsewhere]
+    elsewhere_away = _gone_elsewhere(conn, split)
     ids = [r["id"] for r in rows]
     now_text = now.isoformat()
     kept = fetch_protected_media_ids(conn, ids, now_text)
@@ -461,7 +543,9 @@ def line_for(
                 queue = None
     replacing = _replacing(conn)
     if may is None:
-        may = paths_deletable((p for r in rows for p in _files(r)), answering_roots())
+        may = paths_deletable(
+            (p for r in rows if r["id"] not in elsewhere_away for p in _files(r)), answering_roots()
+        )
     within = _within_roots(rows, may)
     lost = _lost(conn, rows)
     roots = configured_delete_roots()
@@ -469,7 +553,11 @@ def line_for(
     linked = (
         linked_titles(
             disk.disk_key,
-            {r["id"]: (_files(r), r["file_size_bytes"]) for r in rows},
+            {
+                r["id"]: (_files(r), r["file_size_bytes"])
+                for r in rows
+                if r["id"] not in elsewhere_away
+            },
         )
         if disk.trusted
         else {}
@@ -507,6 +595,8 @@ def line_for(
             return "downloading", None
         if t.added is not None and now - t.added < ARRIVED_TODAY_FOR:
             return "arrived_today", None
+        if r["id"] in elsewhere_away:
+            return "unreadable", None
         if r["id"] in lost:
             return "unreadable", None
         if r["id"] not in within:
@@ -541,13 +631,13 @@ def line_for(
     line = []
     # Seasons come last first, so once one must stay every earlier one stays with it.
     stays: set[str] = set()
-    for t, place_readable in _ordered(titles):
+    for t, place in _ordered(titles, others):
         r = t.row
-        state, reason = status(t, place_readable)
+        state, reason = status(t, place is not None)
         show = r["show_rating_key"]
-        if show and state in EVICTABLE and show in stays:
+        if show and show in stays and state in EVICTABLE:
             state, reason = "not_reclaimable", "later_season_stays"
-        elif show and state not in EVICTABLE:
+        elif show and state not in EVICTABLE and r["id"] not in elsewhere_away:
             stays.add(show)
         line.append(
             Candidate(
@@ -557,12 +647,15 @@ def line_for(
                 season_number=r["season_number"],
                 show_rating_key=r["show_rating_key"],
                 kind=normalise_media_type(r["media_type"]),
-                size_bytes=max(r["file_size_bytes"] or 0, 0),
+                size_bytes=split[r["id"]].size_here
+                if r["id"] in split
+                else max(r["file_size_bytes"] or 0, 0),
                 untouched_at=t.touched,
                 status=state,
                 reason=reason,
-                paths=_files(r),
+                paths=split[r["id"]].here if r["id"] in split else _files(r),
                 watched_at=t.watched,
+                place=place,
             )
         )
     return line
@@ -624,7 +717,7 @@ def _figures(
 _leaving_reads: DiskReads[tuple[str, dict[str, int]] | None] = DiskReads(16, keeps=False)
 
 
-def _leaving(
+def leaving(
     conn: sqlite3.Connection, disks: Sequence[LibraryDisk], now: datetime
 ) -> dict[str, int]:
     """By disk, the bytes of the deleted files a slow disk has yet to give back."""
@@ -659,7 +752,7 @@ def reclaimable_by_disk(
     cfg = cfg or read_eviction_config(conn)
     now = now or now_utc()
     could_reach = a_keep_could_reach(conn)
-    leaving = _leaving(conn, disks, now)
+    on_the_way = leaving(conn, disks, now)
     return [
         _figures(
             conn,
@@ -675,7 +768,7 @@ def reclaimable_by_disk(
             ),
             cfg,
             now,
-            leaving.get(disk.disk_key, 0),
+            on_the_way.get(disk.disk_key, 0),
         )
         for disk in disks
     ]

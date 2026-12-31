@@ -19,6 +19,14 @@
 .sa-line { display: none; gap: 4px 12px; margin: 2px 0 8px; }
 .sh__acts { display: flex; flex: none; align-items: center; gap: 4px; margin: 0 -8px 0 auto; }
 .sh .mk-season { min-height: 36px; margin: 0; }
+.sh .sa-anew[aria-busy="true"] > .mk-season__ico { display: none; }
+.sa-anew .btn-spinner { margin: 0; }
+/* An episode that can't be played just now leads nowhere, and nothing of it says it would. */
+.ttl .sl .watch-eprow:has(> .watch-ep--away) { background: none; box-shadow: none; transform: none; }
+@media (hover: hover) { .ttl .sl .watch-eprow:has(> .watch-ep--away):hover { background: none; box-shadow: none; transform: none; } }
+.watch-ep--away, .watch-ep--away:active { cursor: default; background: none; transform: none; }
+.ttl .sl .watch-ep--away .watch-ep__play { display: none; }
+.ttl .sl .watch-eprow .watch-ep--away .watch-ep__thumb > img { filter: none; transform: none; }
 .sh__about { display: grid; max-width: 68ch; margin: 2px 0 12px; font-size: calc(15rem / 17); line-height: 1.45; color: var(--t2); overflow-wrap: anywhere; }
 .kept { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 10px; border-radius: var(--r-pill); background: var(--s3); color: var(--t1); font-size: calc(12rem / 17); font-weight: 600; }
 .kept::after { content: ""; position: absolute; inset: -9px 0; }

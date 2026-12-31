@@ -53,12 +53,13 @@ from mediaman.domain.ai.picks.taste_portrait import (
     refresh_portraits as _refresh_portraits,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.library import places, plex_folders, presence
 from mediaman.domain.engine.library.plex_folders import Decisions
 from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.library.metadata._plex_types import PlexMovieItem, PlexSeasonItem
 from mediaman.domain.library.plex_link.sync import read_plays as _read_plays
 from mediaman.domain.library.scanner import repository
-from mediaman.domain.library.scanner._placing import placed_item, settle
+from mediaman.domain.library.scanner._placing import listed_by_one, placed_item, settle
 from mediaman.domain.library.scanner._scan_library import (
     begin_write,
     item_savepoint,
@@ -201,6 +202,11 @@ class ScanEngine:
 
         # How the paths Plex gives in each library are mapped in the current run.
         self._decisions: Decisions = {}
+        # The folders of each library that is in several, those that are away, and the engine's
+        # current files, as the current run found them.
+        self._folders: dict[str, list[str]] = {}
+        self._away: set[str] = set()
+        self._current: set[str] = set()
 
         self._fetcher = PlexFetcher(
             plex_client=plex_client,
@@ -265,6 +271,7 @@ class ScanEngine:
         types = {key: self._library_types.get(key, "") for key in self._library_ids}
         settled = settle(self._conn, begin_write, self._plex, types)
         self._decisions = settled.decisions
+        self._note_disks()
         if settled.changed:
             begin_write(self._conn)
             write_marks(self._conn, {})
@@ -273,9 +280,27 @@ class ScanEngine:
     def placed[Item: (PlexMovieItem, PlexSeasonItem)](self, library_id: str, item: Item) -> Item:
         """*item*, as Plex lists it in the library, with its paths where mediaman has the files."""
         decision = self._decisions.get(library_id)
-        if decision is None or not decision.rules:
-            return item
-        return placed_item(PathMapper(decision.rules), item)
+        if decision is not None and decision.rules:
+            item = placed_item(PathMapper(decision.rules), item)
+        if folders := self._folders.get(library_id):
+            item = listed_by_one(item, folders, self._away, self._current)
+        return item
+
+    def _note_disks(self) -> None:
+        found = places.folders(self._conn)
+        self._folders = {lib: folders for lib, folders in found.items() if len(folders) > 1}
+        self._away, self._current = set(), set()
+        if not self._folders:
+            return
+        self._away = set(presence.away(self._conn))
+        self._current = {
+            row[0]
+            for row in self._conn.execute(
+                "SELECT path FROM engine_file_places WHERE"
+                " (kind = 'movie' AND file_id IN (SELECT file_id FROM engine_movies))"
+                " OR (kind = 'episode' AND file_id IN (SELECT file_id FROM engine_episodes))"
+            )
+        }
 
     def _roll_back_failed_run(self) -> None:
         """Drop the half-written library a failed sync phase leaves open on the connection.
@@ -417,13 +442,21 @@ class ScanEngine:
 
     def _all_gone(self, files: Collection[str], library_id: str) -> bool:
         """Whether none of *files*, of a title of the library, is on its disk, which answers."""
-        folders = _get_setting(self._conn, "disk_thresholds", default={})
-        config = folders.get(library_id) if isinstance(folders, dict) else None
-        folder = config.get("path") if isinstance(config, dict) else None
-        if not files or not isinstance(folder, str) or not folder.strip():
+        thresholds = _get_setting(self._conn, "disk_thresholds", default={})
+        config = thresholds.get(library_id) if isinstance(thresholds, dict) else None
+        typed = config.get("path") if isinstance(config, dict) else None
+        typed = os.path.normpath(typed.strip()) if isinstance(typed, str) else None
+        folders = places.folders(self._conn).get(library_id, [])
+
+        def folder_of(path: str) -> str | None:
+            if typed in folders and plex_folders.under(path, [typed]):
+                return typed
+            return max((f for f in folders if plex_folders.under(path, [f])), key=len, default=None)
+
+        held = {path: folder for path in files if (folder := folder_of(path))}
+        if not files or len(held) < len(files):
             return False
-        library = os.path.normpath(folder.strip())
-        return all(_gone_reads.read_all(files, lambda path: _is_gone(path, library)).values())
+        return all(_gone_reads.read_all(held, lambda path: _is_gone(path, held[path])).values())
 
     def run_scan(self) -> ScanSummary:
         """Execute a full scan and return a summary dict.

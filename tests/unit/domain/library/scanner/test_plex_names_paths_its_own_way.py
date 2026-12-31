@@ -16,7 +16,7 @@ import pytest
 from mediaman.domain.engine import config_store, current
 from mediaman.domain.engine.adopt_plex import adopt_from_plex
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.library import on_disk, plex_match, plex_paths, store
+from mediaman.domain.engine.library import on_disk, places, plex_match, plex_paths, store
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.eviction.config import EvictionConfig
@@ -283,7 +283,11 @@ def _goes_as_plex_names_it(house: House, key: str, file: Path, folder: Path) -> 
 
 
 def _line(house: House, folder: Path, library="1"):
-    disk = LibraryDisk(str(folder), (library,), (str(folder),), 1000, 1, True)
+    # A disk holds every library folder that is on it.
+    within = {
+        f for own in places.folders(house.conn).values() for f in own if f.startswith(f"{folder}/")
+    }
+    disk = LibraryDisk(str(folder), (library,), (str(folder), *within), 1000, 1, True)
     return line_for(
         house.conn, disk, playing=NOBODY, cfg=EvictionConfig("on", 20, 250, True, False),
         now=ADDED + timedelta(days=400),
@@ -1180,3 +1184,106 @@ def test_a_link_out_of_the_folder_is_refused(house, tmp_path):
 
     assert house.row("a")["file_path"] == f"{house.films}/Alpha/a.mkv"
     _stays(house, "a", outside)
+
+
+# --- A library on several disks ----------------------------------------------
+
+
+def _second_disk(house: House, *, plex_path: str | None = None) -> Path:
+    """Give library 1 a films folder on a second disk, as Plex keeps it too."""
+    folder = house.media.parent / "flash" / "films"
+    folder.mkdir(parents=True)
+    (folder / "keep.txt").write_text("x")
+    root = store.add_root_folder(house.conn, "movie", str(folder), STAMP)
+    house.conn.execute(
+        "INSERT INTO engine_disks (id, name, path, shared, added_at) VALUES (7, 'Flash', ?, 1, ?)",
+        (str(folder.parent), STAMP),
+    )
+    house.conn.execute(
+        "UPDATE engine_root_folders SET disk_id = 7, plex_library_id = '1', plex_path = ?"
+        " WHERE id = ?",
+        (plex_path, root),
+    )
+    house.conn.commit()
+    house.plex_folders(**{"1": [f"{THEIRS}/films", "/elsewhere/films"]})
+    return folder
+
+
+@pytest.mark.parametrize("told", [None, "/elsewhere/films"])
+def test_each_disk_folder_is_mapped_by_itself(house, told):
+    flash = _second_disk(house, plex_path=told)
+    house.on_disk("films/One/One.mkv")
+    house.write(flash / "Two" / "Two.mkv")
+    house.listed["1"] = [
+        film("one", f"{THEIRS}/films/One/One.mkv"),
+        film("two", "/elsewhere/films/Two/Two.mkv"),
+    ]
+
+    house.run()
+
+    assert house.row("one")["file_path"] == str(house.films / "One" / "One.mkv")
+    assert house.row("two")["file_path"] == str(flash / "Two" / "Two.mkv")
+
+    # A disk that leaves takes its own folder with it, and nothing is moved onto another.
+    house.plex_folders(**{"1": [f"{THEIRS}/films"]})
+    house.run_without_plex()
+    assert house.row("two")["file_path"] == str(flash / "Two" / "Two.mkv")
+
+
+def _two_versions(house: House, flash: Path) -> tuple[Path, Path]:
+    here, there = house.films / "One" / "One.mkv", flash / "One" / "One.mkv"
+    house.write(here)
+    house.write(there, size=200)
+    item = film("one", str(here))
+    item["tracked_files"].append({"path": str(there), "size": 200})
+    item["versions"] = [[{"path": str(here), "size": 100}], [{"path": str(there), "size": 200}]]
+    house.listed["1"] = [item]
+    house.plex_folders(**{"1": [str(house.films), str(flash)]})
+    return here, there
+
+
+def test_a_title_is_listed_by_the_copy_on_the_disk_that_is_there(house):
+    flash = _second_disk(house)
+    here, there = _two_versions(house, flash)
+    house.run()
+    assert house.row("one")["file_path"] == str(here)
+
+    house.films.rename(house.media / "unplugged")
+    house.run("run_scan")
+
+    row = house.row("one")
+    assert (row["file_path"], row["file_size_bytes"]) == (str(there), 200)
+    assert json.loads(row["tracked_files"]) == [{"path": str(there), "size": 200}]
+
+
+def test_a_title_with_two_copies_is_listed_by_the_engines_current_file(house):
+    flash = _second_disk(house)
+    here, there = _two_versions(house, flash)
+    [root] = house.conn.execute(
+        "SELECT id FROM engine_root_folders WHERE path = ?", (str(flash),)
+    ).fetchone()
+    movie = store.add_movie(
+        house.conn, tmdb_id=5, title="One", now=STAMP, year=2020,
+        root_folder_id=root, path="One",
+    )  # fmt: skip
+    store.add_movie_file(house.conn, movie, "One.mkv", STAMP)
+
+    house.run()
+
+    row = house.row("one")
+    assert row["file_path"] == str(there)
+    assert {f["path"] for f in json.loads(row["tracked_files"])} == {str(here), str(there)}
+
+
+def test_a_deleted_film_on_a_second_disk_is_not_listed_again(house):
+    flash = _second_disk(house)
+    (house.films / "One").mkdir()
+    gone = str(flash / "Two" / "Two.mkv")
+    log_audit(house.conn, "old", "deleted", "Deleted", actor="admin")
+    house.conn.commit()
+    house.listed["1"] = [film("old", gone, added=ADDED)]
+    house.plex_folders(**{"1": [str(house.films), str(flash)]})
+
+    house.run()
+
+    assert not house.conn.execute("SELECT 1 FROM media_items WHERE id = 'old'").fetchone()

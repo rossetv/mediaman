@@ -459,85 +459,89 @@
     return (listed && listed.suggested_kind) || 'tv';
   }
 
-  /* The folder where this library's files are, typed in a dialog and saved by its Save. */
-  function askFolder(id) {
-    var places = MM.panel.places;
-    var input = el('input', 'gl-field', null, { type: 'text', 'aria-label': 'Folder', autocomplete: 'off', spellcheck: 'false' });
-    input.value = places.folderOf(id);
-    MM.parts.sheet({
-      title: 'Folder of ' + F.libraryName(id),
-      text: 'As mediaman sees it. Plex may see it at another path. Leave it empty and nothing in this library is evicted.',
-      body: [input]
-    }, function () {
-      var path = input.value.trim();
-      if (path && path.charAt(0) !== '/') {
-        input.classList.add('is-wrong');
-        return false;
-      }
-      var was = places.folderOf(id);
-      if (path === was) return true;
-      var followed = F.libs.matches(id);
-      places.setFolder(id, path, { said: path ? F.libraryName(id) + ' is in ' + path : 'Folder cleared' }).then(function (result) {
-        // New titles went where the files are, so they go on doing so.
-        if (result.saved && followed) F.libs.follow(id);
-      });
-      return true;
-    });
-  }
-
-  function folderRow(v) {
-    var value = el('span', 'gl-row__v');
-    var button = el('button', 'gl-row', [el('span', 'gl-row__t', 'Folder'), value], { type: 'button' });
-    button.appendChild(MM.dom.icon('i-chevron-right'));
-    button.addEventListener('click', function () { askFolder(v.arg); });
-    return { el: button, value: value };
-  }
-
-  var checks = {}; // by library and path: what mediaman says of the folder
-
-  /* Whether the note on top already says this folder is away or gone. */
-  function told(id, path) {
-    var entry = F.engine && F.library(id);
+  /* The folder the library's files are in: its own, else the one stored for them. */
+  function folderAt(id) {
+    var entry = F.library(id);
     var at = entry && F.libs.folder(entry);
-    return !!(at && at.root && at.path === path && (at.root.away || at.root.exists !== true));
+    return (at && at.path) || MM.panel.places.folderOf(id);
   }
 
-  function paintWarnings(v) {
-    var places = MM.panel.places;
-    var path = places.folderOf(v.arg);
-    var key = v.arg + '\n' + path;
-    if (!checks[key]) {
-      checks[key] = places.check(v.arg, path).then(function (got) {
-        return { note: got.note.text, rest: [got.warning, got.deletes].filter(Boolean) };
-      });
-      // Told again when the page is come to anew, as a disk may be back.
-      checks[key].then(function () { setTimeout(function () { delete checks[key]; }, 30000); });
-    }
-    checks[key].then(function (got) {
-      var texts = (told(v.arg, path) ? [] : [got.note]).concat(got.rest).filter(Boolean);
-      v.warnings.replaceChildren.apply(v.warnings, texts.map(function (t) { return el('p', 'gl-note gl-amber', t); }));
-    });
-  }
-
+  /* How many disks the library's files are on and which, and the way to them. */
   function lead(v) {
     var disks = MM.panel.disks;
     var kind = kindOf(v);
     var bytes = held(v.arg).size_bytes;
+    var served = F.data.libraries.filter(function (l) { return String(l.plex_library_id) === v.arg; })[0] || {};
     var head = v.lead.querySelector('h3');
     var line = v.lead.querySelector('p');
     head.textContent = counted(v.arg, kind) || F.libraryName(v.arg);
-    var disk = MM.panel.places.folderOf(v.arg) ? disks.of(MM.panel.places.folderOf(v.arg)) : null;
     var text = '';
-    if (disk && bytes !== undefined) {
-      var mates = MM.panel.places.lookedAfter().filter(function (id) {
-        return id !== v.arg && MM.panel.places.folderOf(id) && disks.of(MM.panel.places.folderOf(id)) === disk;
-      }).map(F.libraryName);
-      text = disks.size(bytes) + ' on a ' + disks.size(disk.total_bytes) + ' disk' +
-        (mates.length ? ', shared with ' + F.join(mates) : '') + '. ';
+    var words = '';
+    if (served.shared) {
+      text = (served.bytes ? disks.size(served.bytes) + ' across ' : 'On ') + served.disks +
+        ' disks. mediaman picks the disk for each ' + (kind === 'movie' ? 'film' : 'season') + '. ';
+      words = 'See them';
+    } else if (served.on && disks.list().length > 1) {
+      text = (served.bytes ? disks.size(served.bytes) + ' on ' : 'On ') + served.on + '. ';
+      words = 'See it';
+    } else {
+      var path = folderAt(v.arg);
+      var disk = path ? disks.of(path) : null;
+      if (disk && bytes !== undefined) {
+        var mates = MM.panel.places.lookedAfter().filter(function (id) {
+          return id !== v.arg && folderAt(id) && disks.of(folderAt(id)) === disk;
+        }).map(F.libraryName);
+        text = disks.size(bytes) + ' on a ' + disks.size(disk.total_bytes) + ' disk' +
+          (mates.length ? ', shared with ' + F.join(mates) : '') + '. ';
+      }
+      if (disk) words = 'See what is on it';
     }
     line.textContent = text;
-    var go = el('button', 'gl-link lb-in', 'See what is on it', { type: 'button', 'data-you-go': 'storage/' + PAGES[kind] });
-    if (disk) line.appendChild(go);
+    if (words) line.appendChild(el('button', 'gl-link lb-in', words, { type: 'button', 'data-you-go': 'storage/' + PAGES[kind] }));
+  }
+
+  /* Asks where mediaman sees a library that is not set up, and has the server set it up there. */
+  function whereRow(id) {
+    var field = MM.controls.field({
+      label: 'Where mediaman sees it',
+      value: folderAt(id),
+      placeholder: '/media/' + F.libraryName(id).toLowerCase(),
+      onSave: function (path) { F.libs.setUpAt(id, path.trim()); }
+    });
+    // Wide enough for a path, and under its label on a phone.
+    MM.dom.q('input', field.el).classList.add('lb-words');
+    return group([row('Where mediaman sees it', 'The whole path of its folder.', field.el)]);
+  }
+
+  /* What the page says of a library that is not set up: a button where a folder is known for it,
+     and otherwise, once it is looked after, where Plex has it. Either way with a field for the
+     folder. */
+  function setupNote(v) {
+    var id = v.arg;
+    var entry = F.library(id);
+    var found = !!(entry && F.libs.folder(entry));
+    var state = found ? (F.savedLibrary(id) ? '' : 'offer')
+      : MM.panel.places.selected(id) && !v.settingUp ? 'lost' : '';
+    var theirs = (MM.panel.places.lib(id) || {}).folders || [];
+    var told = state && JSON.stringify([state, theirs]);
+    if (told === v.toldSetup) return;
+    v.toldSetup = told;
+    var note = state === 'offer' ? {
+      title: 'Not set up yet',
+      text: 'Nothing is downloaded for it until it is set up.',
+      action: { label: 'Set up', changes: true, onPress: function () { F.save(true); } }
+    } : state === 'lost' ? {
+      title: 'Not set up yet',
+      text: (theirs.length ? 'Plex keeps it in ' + F.join(theirs) + ', and mediaman finds no folder it can use for it' : 'mediaman finds no folder for it') +
+        ', so nothing is downloaded. Say where mediaman sees it.'
+    } : null;
+    v.setup.replaceChildren.apply(v.setup, note ? [MM.parts.note(note), whereRow(id)] : []);
+  }
+
+  /* Whether the page has the library's quality to show. */
+  function ruled(id) {
+    var entry = F.library(id);
+    return !!(entry && F.profile(entry.profile_id));
   }
 
   F.paintStrip = paintStrip;
@@ -548,33 +552,40 @@
     exists: function (v) { return F.libs.has(v.arg); },
     build: function (v) {
       var id = v.arg;
-      // One Plex does not list and that is not set up has no quality and nowhere for new titles.
+      // One Plex does not list and that is not set up has no quality.
       v.extra = !F.libs.listed(id) && !F.library(id);
       if (!v.extra && F.libs.setUp(id)) F.marks[id] = F.marked(F.library(id));
-      v.form = v.extra ? null : rulesForm({ pid: function () { var e = F.library(id); return e && e.profile_id; }, library: id });
+      v.ruled = !v.extra && ruled(id);
+      v.form = v.ruled ? rulesForm({ pid: function () { var e = F.library(id); return e && e.profile_id; }, library: id }) : null;
       v.lead = el('div', 'gl-lead', [el('h3'), el('p')]);
       v.strip = el('div', 'lb-strip', null, { 'aria-hidden': 'true' });
       v.setup = el('div', 'lb-alerts');
-      v.folders = v.extra ? null : F.folderBlock(id);
+      v.faults = v.extra ? null : F.folderNotes(id);
+      v.newer = v.ruled ? F.newBlock(id) : null;
       var tick = MM.controls.toggle({
         label: 'Look after this library',
         onChange: function (on) {
-          MM.panel.places.look(id, on, { control: { el: tick.el, rest: tick.rest, set: function (ids) { tick.set(ids.map(String).indexOf(id) !== -1); } } });
+          v.settingUp = on;
+          MM.panel.places.look(id, on, { control: { el: tick.el, rest: tick.rest, set: function (ids) { tick.set(ids.map(String).indexOf(id) !== -1); } } })
+            // The server sets a library up as it is ticked, so the page reads what it made.
+            .then(function (result) { return result.saved && on ? F.reload() : null; })
+            .then(done, done);
         }
       });
+      function done() {
+        v.settingUp = false;
+        F.renderAll();
+      }
       v.tick = tick;
-      v.folder = folderRow(v);
-      v.warnings = el('div', 'lb-warnings', null, { role: 'status' });
       var rows = [row('Look after this library', 'Off, nothing in it is ever evicted.', tick.el)];
       if (v.form) rows.push(v.form.quality, v.form.language);
-      rows.push(v.folder.el);
       var parts = [v.setup];
       if (v.form) parts.push(v.form.alerts);
-      if (v.folders) parts.push(v.folders.alerts);
-      parts.push(v.lead, v.strip, group(rows), v.warnings);
+      if (v.faults) parts.push(v.faults.el);
+      parts.push(v.lead, v.strip, group(rows));
       if (v.form) {
         parts.push(el('p', 'gl-note', 'Nothing you have is deleted for a better copy until that copy is in place.'));
-        parts = parts.concat(more(v.form.more.concat(v.folders.content)));
+        parts = parts.concat(more(v.form.more.concat(v.newer.content)));
       }
       v.body.textContent = '';
       parts.forEach(function (p) { v.body.appendChild(p); });
@@ -583,46 +594,31 @@
     },
     sync: function (v) {
       var id = v.arg;
+      // Discarded, gone at a read, or found a folder since: it is set up anew.
+      if (!v.extra && F.libs.setUp(id)) F.marks[id] = F.marked(F.library(id));
+      if (!v.extra && ruled(id) !== v.ruled) {
+        var focused = v.body.contains(document.activeElement) && document.activeElement.getAttribute('aria-label');
+        this.build(v);
+        var back = focused && v.body.querySelector('[aria-label="' + focused + '"]');
+        if (back) back.focus({ preventScroll: true });
+      }
       var on = MM.panel.places.selected(id);
       v.tick.set(on);
       v.strip.classList.toggle('is-off', !on);
       lead(v);
-      v.folder.value.textContent = MM.panel.places.folderOf(id) || 'Not set';
-      paintWarnings(v);
       if (v.extra) return;
-      var entry = F.library(id);
-      if (!entry || !F.profile(entry.profile_id)) {
-        // Discarded, or gone at a read: it is set up anew.
-        v.built = false;
-        F.libs.setUp(id);
-        entry = F.library(id);
-        if (!entry) return;
-        F.marks[id] = F.marked(entry);
-        this.build(v);
-        v.built = true;
-        this.sync(v);
-        return;
-      }
-      var unset = !F.savedLibrary(id);
-      if (unset !== v.toldSetup) {
-        v.toldSetup = unset;
-        v.setup.replaceChildren.apply(v.setup, unset ? [MM.parts.note({
-          title: 'Not set up yet',
-          text: 'Nothing is downloaded for it until it is set up.',
-          action: { label: 'Set up', changes: true, onPress: function () { F.save(true); } }
-        })] : []);
-      }
+      setupNote(v);
+      v.faults.sync();
+      if (!v.ruled) return;
       v.form.sync();
-      v.folders.sync();
+      v.newer.sync();
     },
     leave: function (v) {
       var id = v.arg;
       var entry = !v.extra && F.draft && F.library(id);
       if (F.draft) F.rules.mendSizes();
-      if (!entry || F.savedLibrary(id)) return;
-      // A set-up nobody changed, or one that has no folder to be stored with, is not kept.
-      var lost = !entry.root_folder_id && !entry.new_folder;
-      if (!lost && F.marked(entry) !== F.marks[id]) return;
+      // A set-up nobody changed is not kept.
+      if (!entry || F.savedLibrary(id) || F.marked(entry) !== F.marks[id]) return;
       F.libs.drop(id);
       delete F.marks[id];
       v.built = false;

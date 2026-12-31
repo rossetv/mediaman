@@ -504,6 +504,22 @@ def test_with_no_figures_the_page_says_why_and_offers_the_way_on(
     assert got["again"] == (0 if place else 1)
 
 
+@pytest.mark.parametrize(
+    ("downloads", "said"),
+    [
+        ("on", "Look after a library in Libraries to see the room on its disk."),
+        ("off", "Set a folder in Libraries to see the room on its disk."),
+    ],
+)
+def test_with_no_library_folder_the_way_to_one_is_what_this_server_offers(downloads, said) -> None:
+    empty = _stats(show_storage=True)
+    empty["storage"].update(configured=False, disks=[], total_bytes=0)
+
+    got = _run("drawn", stats=[empty], downloads=downloads)
+
+    assert said in got["note"]
+
+
 def test_downloads_switched_off_on_the_server_is_why_nothing_is_evicted() -> None:
     got = _run("drawn", stats=[_stats(notices=[{"kind": "downloads_off"}])])
 
@@ -653,15 +669,509 @@ def test_only_the_rows_the_switches_call_for_are_shown(values, evict, hidden) ->
 
 
 _ROOTS = "MEDIAMAN_DELETE_ROOTS: /media/films"
+# The compose file may have the key already, and two of it do not load.
+_PUT_LINE = (
+    "Where mediaman runs, add this line, in place of the one of that name if there is one,"
+    " and restart it."
+)
 
 
 def test_the_line_to_add_for_permission_is_folded_away_behind_show_how() -> None:
     got = _run("permit", permission={"state": "none", "line": _ROOTS})
 
-    assert got == {"folded": True, "open": True, "line": _ROOTS, "copied": []}
+    assert got == {"folded": True, "open": True, "line": _ROOTS, "copied": [], "how": _PUT_LINE}
 
 
 def test_copy_puts_the_permission_line_on_the_clipboard() -> None:
     got = _run("permit", permission={"state": "none", "line": _ROOTS}, copy=True)
 
     assert got["copied"] == [_ROOTS]
+
+
+# -- Several disks --
+
+
+def _listed(number: int, name: str, total: int = 4000, state: str = "ok", **over: Any) -> dict:
+    disk = {
+        "id": number,
+        "name": name,
+        "path": f"/disks/{name.lower()}",
+        "total": total * G,
+        "free": 500 * G,
+        "by_kind": {"movie": {"bytes": 3000 * G, "may_go": 1000 * G}},
+        "shared": True,
+        "can_stop": True,
+        "state": state,
+        "errors": False,
+        "moving": None,
+        "emptying": None,
+        "away": None,
+        "gone": None,
+    }
+    return {**disk, **over}
+
+
+def _pool(*disks: dict[str, Any], shared: bool = True) -> dict[str, Any]:
+    return {"shared": shared, "disks": list(disks)}
+
+
+_SINCE = "2020-12-12T20:46:00"
+
+
+def _away(number: int = 2, name: str = "Passport", **over: Any) -> dict[str, Any]:
+    away = {
+        "since": _SINCE,
+        "asked": True,
+        "answer": None,
+        "counts_on": "2020-12-19T20:46:00",
+        "can_go": True,
+        "restart": False,
+        "was": "in_use",
+        **over,
+    }
+    return _listed(number, name, 3000, "away", away=away)
+
+
+def _on_disks(*listed: dict[str, Any], **more: Any) -> dict[str, Any]:
+    """A page over *listed*, the readings carrying the ids of those that are there."""
+    there = [_disk(d["name"].lower(), id=d["id"]) for d in listed if d["state"] != "away"]
+    return {"pool": _pool(*listed), "stats": [_stats(*there, **more)]}
+
+
+def test_several_disks_are_cards_that_open_each_disks_page_the_largest_first() -> None:
+    last = {"title": "Windward", "at": _SINCE, "for_title": None, "keep_free_disk": "Media"}
+
+    got = _run(
+        "pooled",
+        **_on_disks(
+            _listed(1, "Flash", 1500),
+            _listed(2, "Media", 12000),
+            last_evicted={**last, "keep_free_bytes": 20 * G},
+        ),
+    )
+
+    assert [(c["name"], c["href"]) for c in got["cards"]] == [
+        ("Media", "/?you=storage/disk/2"),
+        ("Flash", "/?you=storage/disk/1"),
+    ]
+    assert got["add"]
+    assert got["say"].startswith("The dimmer part goes only when no disk has room.")
+    assert got["sub"] == "Deletes the longest untouched titles when no disk has room."
+    assert got["last"].endswith("Windward, to keep 20 GB free")
+
+
+def test_with_one_disk_every_sentence_and_the_card_stay_and_a_disk_can_be_added() -> None:
+    got = _run("pooled", **_on_disks(_listed(1, "Films")))
+
+    assert got["add"]
+    assert got["cards"][0]["href"] is None
+    assert "when a disk needs room" in got["say"]
+    assert got["sub"] == "Deletes the longest untouched titles when a disk runs short."
+
+
+@pytest.mark.parametrize(
+    ("over", "av", "line"),
+    [
+        pytest.param(
+            {"state": "moving", "moving": {"title": "Dockside", "season": 2, "to": "Media"}},
+            "available of",
+            "Moving Dockside, Season 2 to Media",
+            id="moving",
+        ),
+        pytest.param(
+            {"state": "emptying", "emptying": {"percent": 34}},
+            "available of",
+            "Moving its titles to the other disks, 34%",
+            id="emptying",
+        ),
+        pytest.param(
+            {"state": "empty"}, "available of", "Empty. You can unplug it now.", id="empty"
+        ),
+        pytest.param(
+            {"errors": True},
+            "available of",
+            "Giving errors, so no new titles go there",
+            id="errors",
+        ),
+        pytest.param(
+            {"errors": True, "state": "moving", "moving": {"title": "Dockside", "to": "Media"}},
+            "available of",
+            "Giving errors, so no new titles go there",
+            id="errors while a title moves",
+        ),
+        pytest.param(
+            {"errors": True, "state": "empty"},
+            "available of",
+            "Empty. You can unplug it now.",
+            id="errors and empty",
+        ),
+        pytest.param(
+            {"errors": True, "state": "emptying", "emptying": {"percent": 34}},
+            "available of",
+            "Moving its titles to the other disks, 34%",
+            id="errors and emptying",
+        ),
+        pytest.param(
+            {
+                "state": "gone",
+                "gone": {"at": _SINCE, "by": "week", "kept": 2, "partly": 1, "others": 7},
+            },
+            "Counted as gone",
+            "On 12 December, after a week away. 2 kept titles and 1 season that is partly on other"
+            " disks come back by themselves, the other 7 when somebody asks for them.",
+            id="gone",
+        ),
+    ],
+)
+def test_a_card_says_the_one_thing_that_holds_of_its_disk(over, av, line) -> None:
+    got = _run("pooled", **_on_disks(_listed(1, "Media", 12000), _listed(2, "Passport", **over)))
+
+    card = got["cards"][1]
+    assert av in card["av"]
+    assert card["line"] == line
+
+
+_OPEN = " here. Open it to use it for everything."
+
+
+@pytest.mark.parametrize(
+    ("over", "line"),
+    [
+        ({"holds": ["movie"]}, "Only films go" + _OPEN),
+        ({"holds": ["anime", "movie"]}, "Only films and anime go" + _OPEN),
+        ({"holds": ["tv"]}, "Only TV goes" + _OPEN),
+        ({"holds": ["movie"], "can_share": False}, ""),
+        ({"holds": ["movie"], "shared": True}, ""),
+        (
+            {"holds": ["movie"], "state": "moving", "moving": {"title": "Dockside", "to": "Media"}},
+            "Moving Dockside to Media",
+        ),
+        ({"holds": ["movie"], "errors": True}, "Giving errors, so no new titles go there"),
+    ],
+    ids=["films", "two kinds", "one kind", "cannot be", "shared", "moving", "errors"],
+)
+def test_a_card_says_that_its_disk_holds_only_some_kinds_where_that_can_change(over, line) -> None:
+    disk = _listed(2, "Passport", **{"shared": False, "can_share": True, **over})
+
+    got = _run("pooled", **_on_disks(_listed(1, "Media", 12000), disk))
+
+    assert got["cards"][1]["line"] == line
+
+
+def test_one_disk_alone_is_not_said_to_hold_only_some_kinds() -> None:
+    disk = _listed(1, "Films", shared=False, can_share=True, holds=["movie"])
+
+    got = _run("pooled", **_on_disks(disk))
+
+    assert "Only" not in got["cards"][0]["line"]
+
+
+def test_a_finished_page_is_left_out_of_the_way_back() -> None:
+    got = _run("done", **_on_disks(_listed(1, "Media")))
+
+    assert got == [["storage", {"replace": True, "past": True}]]
+
+
+@pytest.mark.parametrize(
+    ("kept", "others", "said"),
+    [
+        (1, 1, " 1 kept title comes back by itself, the other one when somebody asks for it."),
+        (2, 0, " 2 kept titles come back by themselves."),
+        (0, 7, " 7 titles come back when somebody asks for them."),
+        (0, 1, " 1 title comes back when somebody asks for it."),
+        (0, 0, ""),
+    ],
+    ids=["one of each", "kept alone", "none kept", "one, not kept", "nothing"],
+)
+def test_the_gone_card_says_what_comes_back_and_when(kept: int, others: int, said: str) -> None:
+    gone = {"at": _SINCE, "by": "week", "kept": kept, "partly": 0, "others": others}
+    passport = _listed(2, "Passport", state="gone", gone=gone)
+
+    got = _run("pooled", **_on_disks(_listed(1, "Media", 12000), passport))
+
+    assert got["cards"][1]["line"] == "On 12 December, after a week away." + said
+
+
+@pytest.mark.parametrize(
+    ("by", "restart", "shown"),
+    [("week", False, True), ("person", False, False), ("person", True, True)],
+    ids=["by itself", "somebody said so", "said so, and Plex reads it again"],
+)
+def test_the_card_of_a_disk_somebody_counted_as_gone_goes(by, restart, shown) -> None:
+    gone = {"at": _SINCE, "by": by, "kept": 0, "partly": 0, "others": 7, "restart": restart}
+    passport = _listed(2, "Passport", state="gone", gone=gone)
+
+    got = _run("pooled", **_on_disks(_listed(1, "Media", 12000), passport))
+
+    assert ("Passport" in [c["name"] for c in got["cards"]]) is shown
+    assert "Passport" not in got["note"] and "Passport" not in got["fig"]
+
+
+@pytest.mark.parametrize(
+    ("away", "line", "asked"),
+    [
+        ({}, "Its titles are back once it is. Nothing is deleted.", True),
+        ({"asked": False}, "Its titles are back once it is. Nothing is deleted.", False),
+        ({"answer": "coming"}, "You said it is coming back, so mediaman waits.", False),
+        ({"was": "empty", "asked": False}, "Empty. It leaves the list by itself.", False),
+        (
+            {"replaced": True, "answer": "coming"},
+            "Another disk is mounted in its place, and can be added once this one is gone for good.",
+            False,
+        ),
+        (
+            {"restart": True},
+            "Passport is back, but mediaman can’t see it yetRestart mediaman and it is there again.",
+            False,
+        ),
+    ],
+)
+def test_a_disk_that_is_away_is_asked_about_only_until_answered(away, line, asked) -> None:
+    got = _run("pooled", **_on_disks(_listed(1, "Media", 12000), _away(**away)))
+
+    card = got["cards"][1]
+    assert card["line"] == line and card["bar"] == "Away"
+    assert ("Is Passport coming back?" in got["note"]) is asked
+    assert got["fig"].endswith(", without Passport")
+
+
+def test_the_question_gives_the_day_it_counts_as_gone_and_coming_back_is_sent() -> None:
+    disks = _on_disks(_listed(1, "Media", 12000), _away())
+
+    got = _run("pooled", **disks)
+    sent = _run("answer", press="Coming back", **disks)
+
+    assert "counts it as gone on Saturday 19 December at 20:46." in got["note"]
+    assert got["buttons"] == ["Coming back", "Gone for good"]
+    assert sent["posts"] == [["/api/disks/2/coming"]]
+
+
+_MAY_GO = " the longest untouched titles on your other disks go."
+# "them" would read as the titles that leave, named just before.
+_SHORT = "If there is no room for what is downloaded again,"
+
+
+@pytest.mark.parametrize(
+    ("counts", "last"),
+    [
+        (
+            {"kept": 1, "partly": 0, "others": 7, "evicts": True},
+            f"{_SHORT}{_MAY_GO}",
+        ),
+        (
+            {"kept": 0, "partly": 2, "others": 0, "evicts": True},
+            f"{_SHORT}{_MAY_GO}",
+        ),
+        (
+            {"kept": 0, "partly": 0, "others": 7, "evicts": True},
+            "Nothing on your other disks changes.",
+        ),
+        (
+            {"kept": 1, "partly": 0, "others": 7, "evicts": False},
+            f"{_SHORT} it waits until there is.",
+        ),
+        (
+            {"kept": 2, "partly": 0, "others": 7, "evicts": False},
+            f"{_SHORT} it waits until there is.",
+        ),
+    ],
+    ids=["a kept title", "seasons partly elsewhere", "nothing again", "one, no eviction", "two"],
+)
+def test_gone_for_good_says_what_it_does_to_the_other_disks(counts, last) -> None:
+    got = _run(
+        "answer",
+        press="Gone for good",
+        routes={"GET /api/disks/2/gone": counts},
+        **_on_disks(_listed(1, "Media", 12000), _away()),
+    )
+
+    assert got["sheet"]["text"].endswith(f". {last}")
+
+
+@pytest.mark.parametrize("yes", [False, True])
+def test_gone_for_good_says_what_becomes_of_the_titles_before_it_does_anything(yes: bool) -> None:
+    counts = {"kept": 2, "partly": 0, "others": 7, "evicts": True}
+
+    got = _run(
+        "answer",
+        press="Gone for good",
+        yes=yes,
+        routes={"GET /api/disks/2/gone": counts},
+        **_on_disks(_listed(1, "Media", 12000), _away()),
+    )
+
+    assert got["sheet"]["danger"] and got["sheet"]["text"] == (
+        "2 kept titles are downloaded again by themselves. The other 7 leave the library until"
+        f" somebody asks for them. {_SHORT}{_MAY_GO}"
+    )
+    assert got["posts"] == ([["/api/disks/2/gone"]] if yes else [])
+
+
+@pytest.mark.parametrize(
+    ("would", "title", "posts"),
+    [
+        pytest.param(
+            {"fits": True},
+            None,
+            [["/api/disks/2/stop", {"evict": False, "seen": "s1"}]],
+            id="fits",
+        ),
+        pytest.param(
+            {"fits": False, "kept_fit": True, "short": 2000 * G, "evicts": 30},
+            "The other disks have too little room",
+            [["/api/disks/2/stop", {"evict": True, "seen": "s1"}]],
+            id="too-little-room",
+        ),
+        pytest.param(
+            {"fits": False, "kept_fit": True, "short": 2000 * G, "evicts": 0, "stays": 3},
+            "The other disks have too little room",
+            [["/api/disks/2/stop", {"evict": True, "seen": "s1"}]],
+            id="nothing-can-be-deleted",
+        ),
+        pytest.param(
+            {"fits": False, "kept_fit": False, "may_evict": True},
+            "What has to stay on Archive doesn’t fit on the other disks",
+            [],
+            id="kept-too-large",
+        ),
+        pytest.param(
+            {"fits": False, "kept_fit": False, "may_evict": True, "stays": 3},
+            "The other disks have too little room",
+            [],
+            id="nothing-can-be-deleted-and-none-fits",
+        ),
+        pytest.param(
+            {"fits": False, "kept_fit": False, "may_evict": False, "short": 2000 * G},
+            "The other disks have too little room",
+            [],
+            id="nothing-to-evict",
+        ),
+    ],
+)
+def test_stopping_a_disk_with_errors_evicts_only_once_said_yes(would, title, posts) -> None:
+    got = _run(
+        "answer",
+        press="Stop using this disk",
+        yes=title is not None and bool(posts),
+        routes={"GET /api/disks/2/stop": {**would, "seen": "s1"}},
+        **_on_disks(_listed(1, "Media", 12000), _listed(2, "Archive", errors=True)),
+    )
+
+    assert (got["sheet"] or {}).get("title") == title
+    assert got["posts"] == posts
+    if stays := would.get("stays"):
+        said = (
+            f"nothing is evicted: about {stays} titles stay"
+            if posts
+            else "No title on Archive fits on them, and nothing can be deleted from Archive"
+        )
+        assert said in got["sheet"]["text"]
+
+
+@pytest.mark.parametrize(
+    ("over", "said"),
+    [
+        ({}, "It may be failing."),
+        (
+            {"state": "emptying", "emptying": {"percent": 3}},
+            "It may be failing. mediaman is moving what it can still read to the other disks.",
+        ),
+        (
+            {"state": "emptying", "emptying": {"percent": 99, "rest_moved": True}},
+            "It may be failing. You can unplug it now.",
+        ),
+        ({"state": "empty"}, "It may be failing. You can unplug it now."),
+    ],
+    ids=["the only one that can serve", "emptying", "the rest has moved", "empty"],
+)
+def test_a_disk_with_errors_that_cannot_be_stopped_says_how_it_stands(over, said) -> None:
+    disk = _listed(2, "Archive", errors=True, can_stop=False, **over)
+
+    got = _run("pooled", **_on_disks(_listed(1, "Media", 12000), disk))
+
+    assert "Archive is giving errors" in got["note"] and said in got["note"]
+    assert "Stop using it" not in got["note"]
+    assert got["buttons"] == []
+
+
+@pytest.mark.parametrize(
+    ("shared", "said"), [(True, True), (False, False)], ids=["shared", "a folder each"]
+)
+def test_leave_to_delete_is_said_by_the_folders_the_server_names(shared, said) -> None:
+    listed = (_listed(1, "Media", no_leave=[]), _listed(2, "Archive", no_leave=["/disks/a/films"]))
+    disks = {**_on_disks(*listed), "pool": _pool(*listed, shared=shared)}
+
+    # Setup finds nothing wrong: it knows one folder for each library.
+    got = _run("pooled", permission={"state": "ok", "line": None}, **disks)
+
+    assert ("may not delete in /disks/a/films" in got["lines"]) is said
+
+
+def test_the_note_of_shared_disks_says_to_put_the_line_in_place_of_the_old() -> None:
+    listed = (_listed(1, "Media", no_leave=[]), _listed(2, "Archive", no_leave=["/disks/a/films"]))
+    pool = {**_pool(*listed), "delete_line": _ROOTS}
+
+    got = _run(
+        "pooled", permission={"state": "ok", "line": None}, **{**_on_disks(*listed), "pool": pool}
+    )
+
+    assert _PUT_LINE in got["lines"]
+
+
+def test_a_disk_just_added_shows_no_made_up_figure() -> None:
+    listed = (_listed(1, "Media", 12000), _listed(2, "Garage", total=0, free=0))
+    disks = {"pool": _pool(*listed), "stats": [_stats(_disk("media", id=1))]}
+
+    card = _run("pooled", **disks)["cards"][1]
+
+    assert (card["name"], card["av"], card["bar"]) == ("Garage", "", None)
+
+
+@pytest.mark.parametrize(
+    ("state", "line"),
+    [
+        ("working", "Setting it up"),
+        ("waiting", "Waiting for NZBGet to finish downloading"),
+        ("needs_you", "It needs you. Open it to see why."),
+    ],
+)
+def test_a_disk_being_set_up_has_a_card_that_leads_to_its_steps(state: str, line: str) -> None:
+    disks = _on_disks(_listed(1, "Media", 12000))
+    disks["pool"]["adding"] = [{"id": 9, "name": "Garage", "state": state}]
+
+    card = _run("pooled", **disks)["cards"][-1]
+
+    assert (card["name"], card["line"], card["href"]) == ("Garage", line, "/?you=storage/add/what")
+
+
+@pytest.mark.parametrize("shared", [False, True], ids=["a folder each", "shared"])
+def test_an_unplugged_disk_keeps_its_warning_unless_something_else_tells_of_it(
+    shared: bool,
+) -> None:
+    away = _away(asked=False)
+    listed = (_listed(1, "Media", 12000, shared=shared), {**away, "shared": shared})
+    readings = (_disk("media", id=1), _disk("passport", id=2, readable=False))
+
+    got = _run("pooled", pool=_pool(*listed, shared=shared), stats=[_stats(*readings)])
+
+    assert ("The Passport disk can’t be read" in got["note"]) is not shared
+    assert (", without Passport" in got["fig"]) is shared
+
+
+def test_an_answered_question_passes_the_focus_on_to_the_next() -> None:
+    disks = _on_disks(_listed(1, "Media", 12000), _away())
+    then = [_listed(1, "Media", 12000), _away(2, asked=False, answer="coming"), _away(3, "Flash")]
+
+    assert _run("comingBack", then=_pool(*then), **disks) == "Coming back"
+
+
+@pytest.mark.parametrize("state", ["away", "gone"])
+def test_a_disk_that_does_not_answer_keeps_its_place_among_the_cards(state: str) -> None:
+    passport = {**_away(3), "state": state, "total": 0, "size": 3000 * G}
+    passport["gone"] = {"at": _SINCE, "restart": False, "by": "week"} if state == "gone" else None
+
+    got = _run(
+        "pooled", **_on_disks(_listed(1, "Flash", 1500), _listed(2, "Media", 12000), passport)
+    )
+
+    assert [c["name"] for c in got["cards"]] == ["Media", "Passport", "Flash"]

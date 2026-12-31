@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import sqlite3
 import stat
 import threading
@@ -25,10 +26,13 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Literal, NamedTuple
 
+from mediaman.domain.disks.rules import slug
 from mediaman.domain.engine import config_store
 from mediaman.domain.engine.importing.cleanup import INCOMING
+from mediaman.domain.engine.library import places
 from mediaman.domain.engine.library.store import list_root_folders
 from mediaman.platform.db import get_db, write_transaction
+from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.storage.disk_reads import DiskReads
 
@@ -63,6 +67,8 @@ _COME_BACK_SECONDS = 30
 #: How long a restarted NZBGet is watched for a pause: it replays its scheduled tasks only once it
 #: has loaded its queue.
 _PAUSE_WATCH_SECONDS = 20
+#: The room a disk needs for NZBGet's test of it, which writes as much as it can in a second.
+_ROOM_FOR_TEST = 5 * 1024**3
 #: How long the file is read again while NZBGet does not answer after a save.
 _READ_SECONDS = 5
 #: Before this version NZBGet misreads two escaped characters in a row: a value ending in two
@@ -272,6 +278,140 @@ def sees(client: NzbgetClient, folder: str) -> Literal["yes", "no", "shut", "unk
         shut = ("Permission denied", "Read-only file system")
         return "shut" if any(why in str(exc) for why in shut) else "unknown"
     return "yes"
+
+
+def ask_folder(
+    conn: sqlite3.Connection, client: NzbgetClient, folder: str, category: str, named: str
+) -> str:
+    """What NZBGet says (``sees``) of the folder of *category* in the library *folder*, which it
+    calls *named*; "" when the disk does not answer. "unknown" where it is not asked: mediaman
+    has to make the folder first, and the disk needs room for the test."""
+    here = incoming_dest(folder, category, []) or ""
+    there, made = make_incoming(conn, here)
+    if there is None:
+        return ""
+    room = made and shutil.disk_usage(here).free > _ROOM_FOR_TEST
+    return sees(client, named) if room else "unknown"
+
+
+def disk_categories(conn: sqlite3.Connection) -> list[places.Root]:
+    """The root folders with a category of their own that NZBGet is set up for: of a disk whose
+    NZBGet step waits, those it had before."""
+    found = []
+    for disk in places.disks(conn):
+        row = conn.execute("SELECT setup FROM engine_disks WHERE id = ?", (disk.id,)).fetchone()
+        setup = json.loads(row["setup"] or "{}")
+        done = (setup.get("nzbget") or {}).get("state", "done") == "done"
+        new = () if done else (setup.get("folders") or {}).get("roots", ())
+        # A disk still being added had none before.
+        if done or disk.state != "adding":
+            found += [root for root in disk.roots if root.category and root.id not in new]
+    return found
+
+
+def add_for(
+    conn: sqlite3.Connection, client: NzbgetClient, roots: Sequence[places.Root]
+) -> Literal["done", "busy"]:
+    """Give NZBGet a category for each of *roots*, the folders of one disk, in one save and one
+    restart. A folder gets a category of its own, which is noted with it; one that the client's
+    category for its kind already leads to keeps that. No category that is there is changed.
+
+    "busy" is to be tried again later. Raises SetupNotDone for what a person has to see to.
+    """
+    row = conn.execute(
+        "SELECT * FROM engine_download_clients WHERE enabled ORDER BY id LIMIT 1"
+    ).fetchone()
+    names = known_names(conn, row["id"])
+    if not names.whole:
+        return "busy"  # a disk does not answer, and nothing is written on a guess
+    try:
+        there = [_load(client), _options(client, "config")]
+        wanted = _disk_wanted(conn, row, roots, there, names.pairs)
+        for name, (root, named) in wanted.items():
+            if all(_number(_categories(options)[0], name) for options in there):
+                continue
+            answer = ask_folder(conn, client, root.path, name, named)
+            if not answer:
+                return "busy"
+            if answer == "no":
+                raise _cannot_find()
+            if answer == "shut":
+                raise SetupNotDone(
+                    "nzbget_shut", f"NZBGet may not write in {named}. Give it the right to."
+                )
+        set_right(
+            client,
+            {name: named for name, (_, named) in wanted.items()},
+            whose=f"{row['id']} {row['url']}",
+        )
+    except SetupNotDone as exc:
+        if exc.code in ("nzbget_busy", "nzbget_restart"):
+            return "busy"
+        if exc.code != "nzbget_left_paused":  # the change is made, and health tells of the pause
+            raise
+    except DownloadClientError as exc:
+        if isinstance(exc, DownloadLoginError):
+            raise _login() from None
+        raise _refused(
+            "mediaman could not read NZBGet's settings, so nothing was changed."
+        ) from None
+    return "done"
+
+
+def _cannot_find() -> SetupNotDone:
+    return SetupNotDone(
+        "nzbget_cannot_find",
+        "Say what NZBGet calls it on NZBGet’s page, under Folders with two names, then try again.",
+    )
+
+
+def _disk_wanted(
+    conn: sqlite3.Connection,
+    client: sqlite3.Row,
+    roots: Sequence[places.Root],
+    there: list[list[Option]],
+    pairs: Sequence[tuple[str, str]],
+) -> dict[str, tuple[places.Root, str]]:
+    """The category each of *roots* is to have, with its folder as NZBGet names it: the one noted
+    with the root, else one made from the kind's and the disk's name, numbered where taken."""
+    folders: dict[str, set[str]] = {}
+    for options in there:
+        values = {name.lower(): value for name, value in options}
+        for name, number in _categories(options)[0]:
+            said = values.get(f"category{number}.destdir", "")
+            said = said.replace("${MainDir}", values.get("maindir", "")).rstrip("/\\")
+            folders.setdefault(name.casefold(), set()).add(said)
+    others = {
+        r["category"].casefold()
+        for r in list_root_folders(conn)
+        if r["category"] and r["id"] not in {root.id for root in roots}
+    }
+    wanted: dict[str, tuple[places.Root, str]] = {}
+    for root in roots:
+        kinds = client[f"category_{root.kind}"] or DEFAULT_CATEGORIES[root.kind]
+        dest = incoming_dest(root.path, kinds, pairs)
+        if dest is None:
+            raise _cannot_find()
+        if not root.category and folders.get(kinds.casefold()) == {dest.rstrip("/\\")}:
+            continue
+        disk = places.disk(conn, root.disk_id) if root.disk_id else None
+        base = f"{kinds}-{slug(disk.name if disk else '', ())}"
+        name, number = str(root.category or base), 1
+        while True:
+            dest = incoming_dest(root.path, name, pairs) or ""
+            key = name.casefold()
+            taken = key in others or key in (n.casefold() for n in wanted)
+            if not taken and folders.get(key, set()) <= {dest.rstrip("/\\")}:
+                break
+            number += 1
+            name = f"{base}-{number}"
+        if name != root.category:
+            with write_transaction(conn):
+                conn.execute(
+                    "UPDATE engine_root_folders SET category = ? WHERE id = ?", (name, root.id)
+                )
+        wanted[name] = root, dest
+    return wanted
 
 
 class Needs(NamedTuple):

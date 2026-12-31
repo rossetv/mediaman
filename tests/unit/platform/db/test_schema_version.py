@@ -65,7 +65,7 @@ def test_an_empty_file_bootstraps(db_path):
 
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"admin_users", "settings", "media_items"} <= tables
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 41
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 42
 
 
 def test_a_first_start_cut_short_after_the_tables_opens_at_the_next(db_path, monkeypatch):
@@ -247,7 +247,7 @@ def test_the_upgrade_ends_browser_sign_ins_and_leaves_tvs_and_claude(db_path):
 
     conn = connection.init_db(str(db_path))
 
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 41
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 42
     assert _counts(conn, _ENDED) == [0, 0]
     assert _counts(conn, _KEPT) == [1, 1, 1, 1, 1]
     assert [r[0] for r in conn.execute("SELECT may_ask FROM admin_users")] == [1]
@@ -297,7 +297,7 @@ def test_the_step_changes_nothing_on_a_database_another_start_has_stepped(db_pat
     connection._step_to_41(conn)
 
     assert _counts(conn, ("admin_sessions",)) == [1]
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 41
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 42
 
 
 def _v40_database(db_path) -> None:
@@ -322,9 +322,49 @@ def test_a_version_40_database_keeps_every_sign_in_and_everyone_may_ask(db_path)
 
     conn = connection.init_db(str(db_path))
 
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 41
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 42
     assert _counts(conn, _ENDED) == [1, 1]
     assert [r[0] for r in conn.execute("SELECT may_ask FROM admin_users")] == [1]
+
+
+def _v41_database(db_path) -> None:
+    """A version 41 database with a film, its file and its download."""
+    conn = connection.init_db(str(db_path))
+    conn.executescript("DROP VIEW engine_file_places; DROP VIEW engine_grab_places;")
+    for table in ("engine_disks", "engine_moves", "engine_parted_files"):
+        conn.execute(f"DROP TABLE {table}")
+    for table, column, _declared in connection._COLUMNS_42:
+        for index in conn.execute(f"PRAGMA index_list({table})").fetchall():
+            if column in [r["name"] for r in conn.execute(f"PRAGMA index_info({index['name']})")]:
+                conn.execute(f"DROP INDEX {index['name']}")
+        conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+    conn.executescript(
+        "PRAGMA user_version = 41;"
+        "INSERT INTO engine_root_folders (id, kind, path, added_at)"
+        " VALUES (1, 'movie', '/disks/media/films', 'then');"
+        "INSERT INTO engine_movies (id, tmdb_id, title, root_folder_id, path, added_at)"
+        " VALUES (1, 1, 'Film', 1, 'Film (2000)', 'then');"
+        "INSERT INTO engine_movie_files (id, movie_id, relative_path, added_at)"
+        " VALUES (1, 1, 'Film.mkv', 'then');"
+        "INSERT INTO engine_grabs (id, tracking_id, kind, title_id, release_title, origin,"
+        " state_since, created_at, updated_at)"
+        " VALUES (1, 't', 'movie', 1, 'Film', 'press', 'then', 'then', 'then');"
+    )
+    conn.close()
+
+
+def test_a_version_41_database_is_stepped_and_its_files_lie_where_they_did(db_path):
+    _v41_database(db_path)
+
+    conn = connection.init_db(str(db_path))
+
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 42
+    path = conn.execute("SELECT path FROM engine_file_places").fetchone()[0]
+    assert path == "/disks/media/films/Film (2000)/Film.mkv"
+    root = conn.execute("SELECT root FROM engine_grab_places").fetchone()[0]
+    assert root == "/disks/media/films"
+    assert conn.execute("SELECT disk_id FROM engine_root_folders").fetchone()[0] is None
+    conn.close()
 
 
 def test_the_stepped_database_still_takes_what_the_image_before_writes(db_path):

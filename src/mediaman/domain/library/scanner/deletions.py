@@ -939,6 +939,7 @@ class DeletionExecutor:
             or is_kept_deletion(self._conn, row.id, now_iso)
             or self._obstacle(row, now_iso)
             or self._held_with(row, now_iso)
+            or self._worked_on(row, now_iso)
             or not claim_due_deletion(self._conn, row.id, now_iso)
         ):
             return None
@@ -1178,8 +1179,21 @@ class DeletionExecutor:
         """Claim *row* and return it as it is now, its transaction left open.
 
         None, committed, when it is no longer due, or was cancelled: its item is
-        kept, or its library is not ticked.
+        kept, or its library is not ticked. None too while its title is worked on: it stays
+        due, for the next pass.
         """
+        # The lock comes first, so nothing starts on the title between the asking and the claim.
+        if not self._conn.in_transaction:
+            self._conn.execute("BEGIN IMMEDIATE")
+        if busy := self._worked_on(row, now_iso):
+            self._conn.commit()
+            logger.info(
+                "engine.delete.busy id=%s media_id=%s — it is %s; leaving the row pending",
+                row.id,
+                row.media_item_id,
+                busy,
+            )
+            return None
         if not claim_due_deletion(self._conn, row.id, now_iso):
             self._conn.commit()
             logger.info(
@@ -1198,6 +1212,33 @@ class DeletionExecutor:
             self._conn.commit()
             return None
         return row
+
+    def _worked_on(self, row: DeletionRow, now_iso: str) -> str | None:
+        """What holds the title of *row*, or of a due row under its path, as ``claims.held``
+        says it; None when nothing does."""
+        # Imported where used: with downloads off the app loads no engine code as it starts.
+        from mediaman.domain.disks import claims
+
+        path = row.file_path or ""
+        under = (
+            fetch_due_deletions_under(self._conn, row.media_item_id, path, now_iso)
+            if path.strip()
+            else []
+        )
+        for one in (row, *under):
+            movie = one.media_type == "movie"
+            found = self._conn.execute(
+                "SELECT id FROM engine_movies WHERE tmdb_id = ?"
+                if movie
+                else "SELECT id FROM engine_series WHERE tmdb_id = ? OR tvdb_id = ?",
+                (one.tmdb_id,) if movie else (one.tmdb_id, one.tvdb_id),
+            ).fetchone()
+            season = None if movie else one.season_number
+            if found and (
+                why := claims.held(self._conn, "movie" if movie else "tv", found[0], season)
+            ):
+                return why
+        return None
 
     def _delete_one(
         self,
@@ -1495,7 +1536,7 @@ class DeletionExecutor:
         if any(done.media_type != "movie" and done.season_number is None for done in closing):
             raise _MayNotGo("its season number is not known", waits=True)
         try:
-            return plan_removal(
+            plan = plan_removal(
                 self._conn,
                 self._engine,
                 [_item(done) for done in closing],
@@ -1509,6 +1550,29 @@ class DeletionExecutor:
             if exc.changed:
                 self.changed.add(exc.media_id)
             raise _MayNotGo(str(exc)) from None
+        if folder := self._away_folder(closing, plan):
+            raise _MayNotGo(f"{folder} isn’t connected, and it has a file there", waits=True)
+        return plan
+
+    def _away_folder(self, closing: Sequence[DeletionRow], plan: RemovalPlan) -> str | None:
+        """A library folder whose disk is away and that has a file of the *closing* rows,
+        by Plex's list or the engine's; None when there is none. A title can have files on
+        several disks, and none of them goes while one cannot be."""
+        from mediaman.domain.engine.library import presence
+
+        paths = {str(Path(p)) for done in closing for p in tracked_paths(done) or []}
+        paths.update(file.path for file in plan.files)
+        paths.update(path for lost in plan.missing.values() for path in lost)
+        paths.update(path for target in plan.targets for path in target.absent)
+        paths.difference_update(*(done.removed_paths for done in closing))
+        return next(
+            (
+                folder
+                for folder in presence.away(self._conn)
+                if any(path.startswith(os.path.join(folder, "")) for path in paths)
+            ),
+            None,
+        )
 
     def _forget_booked(self, rows: Sequence[DeletionRow]) -> None:
         """Have the engine forget the titles of *rows*, booked as deleted with no removal of

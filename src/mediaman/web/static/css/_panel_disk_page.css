@@ -1,0 +1,30 @@
+/* A disk's own page and adding one. */
+#you .dk-page .gl-lead p.gl-amber { color: var(--amber-text); }
+#you .dk-page .gl-lead + .dk-bar { margin-top: 20px; }
+#you .dk-page .dk-bar + .gl-group { margin-top: 24px; }
+#you .setg-pg .dk-page .gl-lead + .gl-group, #you .dk-page [data-dk="add"] .gl-group + .gl-group { margin-top: 20px; }
+#you .ad-st { display: grid; place-items: center; width: 22px; height: 22px; color: var(--soft); }
+#you .ad-st .ico { font-size: calc(15rem / 17); }
+#you .ad-st.is-ok { color: var(--green-text); }
+#you .ad-st.gl-amber, #you .setg-pg .gl-row__t small.gl-amber { color: var(--amber-text); }
+#you .ad-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+#you .ad-wait .gl-spin { display: inline-block; margin-right: 8px; vertical-align: -2px; }
+#you .setg-pg .gl-row.is-not { cursor: default; }
+#you .dk-page :is([data-dk="add"], [data-dk="disk"]) :is(.gl-row__t, .gl-lead h3, .gl-lead p, .setg-row-sub) { overflow-wrap: anywhere; }
+#you .setg-pg .ad-name { width: 240px; max-width: 100%; }
+#you .dk-go-bar { padding: 0 0 16px; }
+#you .dk-page [data-dk="add"] .gl-note + .dk-how { padding-top: 8px; }
+#you .dk-page [data-dk="disk"] > .gl-note:first-child { margin: 0 0 22px; }
+
+@media (max-width: 699.98px) {
+  /* A field takes its own line under its name; the free space sits under the path. */
+  #you .dk-page .setg-row:has(.ad-name) { flex-direction: column; align-items: stretch; gap: 8px; }
+  #you .dk-page .setg-row:has(.ad-name) > * { flex: none; }
+  #you .dk-page .setg-row:has(.ad-name) .dk-num { flex-direction: row-reverse; }
+  #you .dk-page .setg-row .ad-name { flex: 1; width: auto; min-width: 0; min-height: 44px; }
+  #you .setg-pg [data-dk="add"] :is(button.gl-row, .gl-row.is-not) { display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: 2px; }
+  #you [data-dk="add"] .gl-row__v { grid-area: 2 / 1; }
+  #you [data-dk="add"] .gl-row > .ico:last-child { grid-area: 1 / 2 / 3 / 3; }
+  #you .dk-page .setg-row.dk-wide { flex-direction: column; align-items: flex-start; gap: 10px; }
+  #you .dk-page .setg-row.dk-wide > * { flex: none; }
+}

@@ -46,7 +46,7 @@ const FRAGMENTS = {
   '/pane/connections': pane('connections', '/static/js/panel/connections.js?v=1', [view('settings/connections', 'Connections', [['button', { id: 'field' }]])], PASSWORD_CSS),
   '/pane/ai': pane('ai', '', [view('settings/ai', 'AI', [['div', { class: 'stx__body', id: 'ai-body' }]])]),
   '/pane/libraries': pane('libraries', '', [view('settings/libraries', 'Libraries', []), view('settings/libraries/*', 'One library', [])]),
-  '/pane/disk': pane('disk', '', ['storage', 'storage/reclaimable', 'storage/evicted'].map((n) => view(n, { storage: 'Disk space', 'storage/reclaimable': 'Next to go', 'storage/evicted': 'Evicted' }[n], []))),
+  '/pane/disk': pane('disk', '', ['storage', 'storage/reclaimable', 'storage/evicted', 'storage/add', 'storage/disk/*'].map((n) => view(n, { storage: 'Disk space', 'storage/reclaimable': 'Next to go', 'storage/evicted': 'Evicted', 'storage/add': 'Add a disk', 'storage/disk/*': 'Disk' }[n], []))),
   '/pane/downloads': pane('downloads', '', [view('downloads', 'Downloads', [['button', { id: 'to-order', 'data-you-go': 'downloads/order' }]]),
     view('downloads/indexer-*', 'Indexer', []), view('downloads/indexer-new', 'Add an indexer', []), view('downloads/copies/*', 'Other copies', []), view('downloads/order', 'Who goes first', [])]),
   '/pane/people': pane('people', '', [view('settings/users', 'People', []), view('settings/users/*', 'People', [])]),
@@ -399,6 +399,25 @@ const scenarios = {
   },
 
   // Where each old address leads: as a page, as the pane's own address and as a hash.
+  // Where the app's Back leads from a disk's page and from each step of adding one, loaded anew.
+  async diskPlaces() {
+    const out = {};
+    for (const [name, url, steps] of [['disk', '/?you=storage/disk/3', 1], ['step', '/?you=storage/add/what', 2]]) {
+      const p = open(url);
+      await p.settle();
+      const went = [[p.title(), p.label()]];
+      for (let i = 0; i < steps; i++) {
+        await p.click('up');
+        went.push([p.title(), p.at()]);
+      }
+      out[name] = went;
+    }
+    const v = open('/?you=storage/add', { viewer: true });
+    await v.settle();
+    out.viewer = v.at();
+    return out;
+  },
+
   async movedAddresses(urls) {
     const out = {};
     for (const u of urls) {
@@ -484,7 +503,7 @@ const scenarios = {
       await p.settle();
       p.you.close();
       await settle();
-      return p.timers.filter((t) => t.on && t.ms > 0).map((t) => t.ms);
+      return { waits: p.timers.filter((t) => t.on && t.ms > 0).map((t) => t.ms), hidden: p.$('you').hidden };
     };
     return { full: await ms(false), calm: await ms(true) };
   },
@@ -954,6 +973,32 @@ const scenarios = {
     await q.settle();
     await q.click('x');
     return { loaded, back, closed: [q.at(), q.tab.index, q.you.shown('storage')] };
+  },
+
+  // A step past what is done with, after a reload three deep, and on a page reached by its address.
+  async pastWhatIsDone() {
+    const p = open('/');
+    for (const to of ['settings', 'storage', 'storage/add', 'storage/disk/1']) {
+      p.you.go(to);
+      await p.settle();
+    }
+    const past = async (url, tab, then = []) => {
+      const q = open(url, { tab });
+      await q.settle();
+      for (const to of then) {
+        q.you.go(to);
+        await q.settle();
+      }
+      q.you.go('storage', { replace: true, past: true });
+      await q.settle();
+      return [q.at(), q.label(), q.tab.index];
+    };
+    return {
+      reloaded: await past(null, p.tab),
+      byAddress: await past('/?you=storage/disk/1'),
+      // Opened by its address at a page above, which the step is past as well.
+      fromAbove: await past('/?you=storage/add', undefined, ['storage/disk/1']),
+    };
   },
 
   async framesAndViews() {

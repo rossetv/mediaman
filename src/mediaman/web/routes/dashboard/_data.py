@@ -32,7 +32,7 @@ from mediaman.domain.eviction.line import (
     left_today,
 )
 from mediaman.domain.eviction.playing import PlayingNow, playing_now, plex_sessions
-from mediaman.domain.eviction.removed import WAITS_FOR
+from mediaman.domain.eviction.removed import WAITS_FOR, shut_words
 from mediaman.domain.eviction.run import LimitState, limit_states
 from mediaman.domain.library.activity.sources import PlexSession
 from mediaman.domain.library.metadata.plex_watch import PlexError, PlexNotConfigured
@@ -189,6 +189,7 @@ def _kind_figures(st: Storage, titles: list[_Title], states: dict[str, str]) -> 
 def _disk_figures(d: DiskFigures, state: str) -> dict[str, Any]:
     keep = d.keep_free_bytes
     return {
+        "id": d.disk.disk_id,
         "key": d.disk.disk_key,
         "path": d.disk.name,
         "folders": list(d.disk.folders),
@@ -449,6 +450,8 @@ def _notices(
         out = _disk_notices(conn, st, cfg, rows, limits) if st else []
         if st and cfg.mode != "off" and (libraries := libraries_without_folder(conn)):
             out.append(_notice_dict("no_folder", libraries=libraries))
+        waits = [shut_words(n.detail) for n in rows if n.kind == "waiting"]
+        out += [_notice_dict("waits", say=words) for words in waits if words]
         # One is enough: a client that is silent removes nothing either.
         if said := [words for wait, words in WAITS_FOR.items() if wait in {n.detail for n in rows}]:
             out.append(_notice_dict("waits", say=said[0]))

@@ -284,9 +284,10 @@ def test_a_script_that_does_not_come_keeps_the_address_and_try_again_runs_the_re
 
 def test_with_reduced_motion_the_pane_is_put_away_at_once() -> None:
     out = _run("hideTimer")
-    assert 260 in out["full"]
-    # a zero wait is not a timer worth listing; neither fade length is left
-    assert 260 not in out["calm"] and 160 not in out["calm"]
+    assert 260 in out["full"]["waits"] and not out["full"]["hidden"]
+    # Gone as it shuts, with no timer run: a wait of nothing still lets a frame be drawn first.
+    assert out["calm"]["hidden"]
+    assert 260 not in out["calm"]["waits"] and 160 not in out["calm"]["waits"]
 
 
 def test_a_form_no_script_took_is_kept_from_posting_to_watch() -> None:
@@ -556,6 +557,13 @@ def test_loaded_again_two_pages_deep_back_keeps_its_name_and_close_leaves_from_a
     assert out["closed"] == ["/", 0, False]
 
 
+def test_a_step_past_what_is_done_with_leaves_it_out_of_the_way_back() -> None:
+    out = _run("pastWhatIsDone")
+    assert out["reloaded"] == ["/storage", "Settings", 2]
+    assert out["byAddress"] == ["/storage", "Settings", 1]
+    assert out["fromAbove"] == ["/storage", "Settings", 1]
+
+
 def test_a_view_is_found_by_its_name_or_its_pattern_and_titled_by_its_frame() -> None:
     assert _run("framesAndViews") == [
         ["settings/users", "People", "Settings"],
@@ -660,3 +668,14 @@ def test_forward_to_the_pane_loads_the_page_anew_once_where_the_cast_script_has_
 def test_the_pane_opens_in_place_while_google_s_cast_script_is_not_on_the_page() -> None:
     out = _run("castNotAdded")
     assert (out["open"], out["reloads"], out["fetched"][0]) == (True, [], "/pane/profile")
+
+
+def test_a_disks_addresses_open_after_a_reload_and_back_leads_up_to_disk_space() -> None:
+    out = _run("diskPlaces")
+    assert out["disk"] == [["Disk", "Disk space"], ["Disk space", "/storage"]]
+    assert out["step"] == [
+        ["Add a disk", "Add a disk"],
+        ["Add a disk", "/storage/add"],
+        ["Disk space", "/storage"],
+    ]
+    assert out["viewer"] == "/"

@@ -87,6 +87,7 @@ def _run(app: FastAPI, config: Config, publishing: _Publishing) -> None:
 
     wait = RETRY_SECONDS
     try:
+        _find_disks()
         while not _started(app, config, publishing):
             if publishing.ended.wait(wait):
                 return
@@ -98,6 +99,19 @@ def _run(app: FastAPI, config: Config, publishing: _Publishing) -> None:
                 publishing.runtime = runtime
     finally:
         close_db()
+
+
+def _find_disks() -> None:
+    """Give the library folders their disks; a failure holds up nothing, and the next start
+    tries again."""
+    try:
+        from mediaman.domain.engine.library import places
+        from mediaman.platform.db import get_db
+
+        places.ensure_disks(get_db())
+    # rationale: the engine starts without them, and reads its folders as before.
+    except Exception:
+        logger.exception("the disks of the library folders could not be told")
 
 
 def _started(app: FastAPI, config: Config, publishing: _Publishing) -> bool:

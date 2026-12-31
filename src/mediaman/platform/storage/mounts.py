@@ -4,6 +4,7 @@ where one mount ends and the next begins."""
 
 from __future__ import annotations
 
+import contextlib
 import os
 import posixpath
 import re
@@ -12,6 +13,17 @@ from dataclasses import dataclass
 
 _MOUNTINFO = "/proc/self/mountinfo"
 _ESCAPED = re.compile(r"\\([0-7]{3})")
+#: The system's own folders: no media disk is mounted in them.
+_SYSTEM = ("/proc", "/sys", "/dev", "/etc", "/run", "/tmp")  # nosec B108
+#: Filesystems that are no disk: the kernel's own, memory, and a container's layers.
+_NOT_DISKS = frozenset(
+    {
+        *("autofs", "bpf", "binfmt_misc", "cgroup", "cgroup2", "configfs", "debugfs"),
+        *("devpts", "devtmpfs", "fusectl", "hugetlbfs", "mqueue", "nsfs", "overlay", "proc"),
+        *("pstore", "ramfs", "rpc_pipefs", "securityfs", "selinuxfs", "squashfs", "sysfs"),
+        *("tmpfs", "tracefs"),
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -21,6 +33,8 @@ class _Mount:
     source: str
     #: The folder of its filesystem that the mount shows: a bind mount's host-side folder.
     root: str
+    #: The filesystem's type, such as ext4 or virtiofs.
+    kind: str
 
 
 def _mounts() -> list[_Mount] | None:
@@ -37,9 +51,8 @@ def _mounts() -> list[_Mount] | None:
         fields, after = head.split(), tail.split()
         if not sep or len(fields) < 5 or len(after) < 2:
             continue
-        mounts.append(
-            _Mount(_unescape(fields[4]), fields[2], _unescape(after[1]), _unescape(fields[3]))
-        )
+        point, root, source = (_unescape(f) for f in (fields[4], fields[3], after[1]))
+        mounts.append(_Mount(point, fields[2], source, root, after[0]))
     return mounts
 
 
@@ -108,6 +121,78 @@ class MountTable:
             above = [p for p in self._points if f"{folder}/".startswith(p.rstrip("/") + "/")]
             self._over[folder] = max(above, key=len, default=None)
         return self._over[folder]
+
+
+def candidates() -> list[str]:
+    """The mounted folders a person may have meant for media. Of a folder that holds disks, each
+    disk is offered in its place: a folder in it that is mounted by itself, or that shows another
+    size, as each disk does through the one folder a Mac shares. None where there is no mount
+    table."""
+    # A later mount on the same point hides the earlier one.
+    table = {mount.point: mount for mount in _mounts() or ()}
+    offered = {
+        point
+        for point, mount in table.items()
+        if point != "/"
+        and mount.kind not in _NOT_DISKS
+        # Linux desktops mount a person's disks under /run/media.
+        and (point.startswith("/run/media/") or not _is_under(point, _SYSTEM))
+        and os.path.isdir(point)
+    }
+    found: set[str] = set()
+    for point in offered:
+        disks = _disks_in(point, table)
+        found.update(disks or [point])
+        if disks and _has_own_content(point, disks):
+            found.add(point)
+    return sorted(found)
+
+
+def _disks_in(folder: str, table: dict[str, _Mount]) -> list[str]:
+    """The folders directly in *folder* that are disks of their own. One that cannot be read
+    is left out."""
+    disks = []
+    try:
+        size = _size(folder)
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                with contextlib.suppress(OSError):
+                    if not entry.is_dir(follow_symlinks=False):
+                        continue
+                    mount = table.get(entry.path)
+                    if mount.kind not in _NOT_DISKS if mount else _size(entry.path) != size:
+                        disks.append(entry.path)
+    except OSError:
+        pass
+    return disks
+
+
+def _is_under(path: str, tops: Iterable[str]) -> bool:
+    return any(path == top or path.startswith(f"{top}/") for top in tops)
+
+
+def _has_own_content(folder: str, disks: list[str]) -> bool:
+    """Whether *folder* holds files of its own beside the *disks* in it, so that it is a disk
+    too and not only where they are mounted."""
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                with contextlib.suppress(OSError):
+                    if entry.name.startswith(".") or entry.is_symlink() or entry.path in disks:
+                        continue
+                    if not entry.is_dir():
+                        return True
+                    with os.scandir(entry.path) as inside:
+                        if any(not child.name.startswith(".") for child in inside):
+                            return True
+    except OSError:
+        pass
+    return False
+
+
+def _size(folder: str) -> int:
+    found = os.statvfs(folder)
+    return found.f_blocks * found.f_frsize
 
 
 def disk_key(folder: str) -> Hashable:

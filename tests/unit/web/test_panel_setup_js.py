@@ -42,7 +42,7 @@ def test_each_row_stands_in_the_group_of_how_it_stands() -> None:
 def test_the_folders_and_eviction_are_asked_about_only_until_they_are_on() -> None:
     out = _run("groups")
 
-    assert out["bare"]["extras"] == ["/?you=settings/libraries", "/?you=storage"]
+    assert out["bare"]["extras"] == ["/?you=storage"]
     assert out["done"]["extras"] == []
 
 
@@ -64,6 +64,7 @@ def test_a_row_the_admin_does_not_need_goes_and_undo_brings_it_back() -> None:
     out = _run("putOff")
 
     assert out["line"] == "MEDIAMAN_DELETE_ROOTS: /media/films"
+    assert "add this line, in place of the one of that name if there is one," in out["lead"]
     assert "delete" not in out["gone"] and "delete" in out["back"]
     assert out["said"][0] == "Taken off the list"
     assert out["puts"] == [{"overview_hidden": ["delete"]}, {"overview_hidden": []}]

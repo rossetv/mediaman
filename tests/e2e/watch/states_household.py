@@ -54,7 +54,8 @@ def as_admin(state: str) -> str:
 
 
 def restore(conn: sqlite3.Connection, world: World) -> None:
-    """Take out what these states add that the next one would keep, and put back bob."""
+    """Take out what these states add that the next one would keep, and every TV, however it
+    was paired; and put back bob."""
     from mediaman.domain.engine.on_fire import SILENT_KEY
     from mediaman.domain.tv.players import get_players
     from tests.e2e.watch import tmdb
@@ -63,9 +64,10 @@ def restore(conn: sqlite3.Connection, world: World) -> None:
         tmdb._titles().pop(title, None)
     _known.clear()
     playing, world.tvs_on = world.tvs_on, set()
-    for token in playing:
+    paired = {token for (token,) in conn.execute("SELECT token_hash FROM tvs") if token}
+    for token in playing | paired:
         get_players().forget(token, "unpaired")
-    conn.execute("DELETE FROM tvs WHERE token_hash LIKE ?", (f"{_TV_MARK}%",))
+    conn.execute("DELETE FROM tvs")
     conn.execute(
         "DELETE FROM admin_users WHERE username IN (SELECT value FROM json_each(?))",
         (json.dumps(list(_PEOPLE)),),

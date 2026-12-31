@@ -16,14 +16,16 @@ It is simplest when Plex, NZBGet and mediaman see your media under the **same pa
       - /mnt/films:/mnt/films
 ```
 
-**Plex sees another path?** One installed on the host often does. Choose each library's folder, as mediaman sees it, in setup or in Settings → Libraries. The next library sync looks for some of Plex's files there and matches the two. A library stays unmatched, so Delete refuses its titles and none is evicted, when:
+If you have several disks, or may add one later, give mediaman the folder above them instead: see [Several disks](storage.md#several-disks).
+
+**Renamed or moved a library's folder?** Put the new path in `docker-compose.yml` too, in `MEDIAMAN_DELETE_ROOTS` (and `volumes`, if the mounted folder changed), and run `docker compose up -d`. If NZBGet sees the same paths as mediaman, change the `DestDir` of that library's categories to match. Then choose the new folder in Plex. mediaman goes along at its next library sync, on each disk; if it can't, the library's page says so.
+
+**Plex sees another path?** One installed on the host often does. Choose each library's folder, as mediaman sees it, in setup. For a library added later whose folder it does not find, its page asks under **Where mediaman sees it**, until the library is set up. Give the folder of that library alone: it refuses another library's folder, or a whole disk that holds them. The next library sync looks for some of Plex's files there and matches the two. A library stays unmatched, so Delete refuses its titles and none is evicted, when:
 
 - it has no folder for new titles, only **Where its files are**;
 - fewer than half of those files are in the folder, at the same place and of the same size;
 - one of the two paths is inside the other, or you typed Plex's path as **Where its files are**;
 - two of Plex's folders would be one folder of yours.
-
-After that sync, the library's page, under Settings → Libraries, warns of it beside the folder.
 
 ## First sign-in
 

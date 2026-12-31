@@ -10,7 +10,7 @@ import pytest
 
 from mediaman.domain.auth.password_hash import create_user
 from mediaman.domain.engine import config_store, quality_files
-from mediaman.domain.engine.library import store, wanted
+from mediaman.domain.engine.library import places, store, wanted
 from mediaman.domain.engine.release import quality as q
 from mediaman.platform.storage import disk_reads, mounts
 
@@ -65,28 +65,17 @@ def test_the_files_are_summed_by_library_own_rules_and_quality(conn):
     )
 
 
-def test_folders_tell_their_space_and_the_media_folders_not_yet_used_are_found(
-    conn, tmp_path, monkeypatch
-):
-    media = tmp_path / "media"
-    for name in ("tv", "films", "cartoons", ".trash", "tv/Show"):
-        (media / name).mkdir(parents=True)
-    store.add_root_folder(conn, "tv", str(media / "tv"), NOW)
+def test_folders_tell_their_space(conn, tmp_path, monkeypatch):
+    (tmp_path / "tv").mkdir()
+    store.add_root_folder(conn, "tv", str(tmp_path / "tv"), NOW)
     store.add_root_folder(conn, "movie", str(tmp_path / "away"), NOW)
     monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", "")
-    conn.execute(
-        "INSERT INTO settings (key, value, encrypted, updated_at)"
-        " VALUES ('disk_thresholds', ?, 0, ?)",
-        (json.dumps({"1": {"path": str(media / "films")}}), NOW),
-    )
 
-    page = quality_files.read(conn)
+    tv, away = quality_files.read(conn)["roots"]
 
-    tv, away = page["roots"]
     assert tv["exists"] and tv["total_bytes"] >= tv["free_bytes"] > 0
     assert tv["deletable"] == "no"
     assert (away["exists"], away["free_bytes"], away["deletable"]) == (False, None, None)
-    assert page["found"] == [str(media / "cartoons"), str(media / "films")]
 
 
 def test_a_disk_that_hangs_leaves_its_folder_unread_and_the_page_read(conn, tmp_path, monkeypatch):
@@ -177,7 +166,9 @@ def test_a_dead_disk_stops_no_other_disk_being_seen(conn, tmp_path, monkeypatch)
     dead = [str(tmp_path / "dead" / str(n)) for n in range(4)]
     alive = tmp_path / "alive"
     alive.mkdir()
-    mounted = [mounts._Mount(point, "0:1", "disk", "/") for point in ("/", str(tmp_path / "dead"))]
+    mounted = [
+        mounts._Mount(point, "0:1", "disk", "/", "ext4") for point in ("/", str(tmp_path / "dead"))
+    ]
     monkeypatch.setattr(mounts, "_mounts", lambda: mounted)
     monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.1)
     release = threading.Event()
@@ -217,7 +208,7 @@ def test_links_to_a_dead_disk_take_none_of_the_slots_of_the_disk_they_are_on(
     links = [real_root / f"link{n}" for n in range(4)]
     for n, link in enumerate(links):
         link.symlink_to(dead / str(n))
-    mounted = [mounts._Mount(point, "0:1", "disk", "/") for point in ("/", str(dead))]
+    mounted = [mounts._Mount(point, "0:1", "disk", "/", "ext4") for point in ("/", str(dead))]
     monkeypatch.setattr(mounts, "_mounts", lambda: mounted)
     monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.1)
     release = threading.Event()
@@ -266,3 +257,50 @@ def test_a_new_library_nobody_chose_for_follows_only_new_episodes_once_setup_rea
 
     assert config_store.get_library_settings(conn, "1")["monitor_new"] == follows
     assert quality_files.read(conn)["follow_new"] is (follows == "future" or sent == "all")
+
+
+def test_a_folder_a_save_adds_is_put_on_a_disk_once_the_save_is_through(
+    conn, tmp_path, monkeypatch
+):
+    ensure = places.ensure_disks
+    inside: list[bool] = []
+
+    def noting(connection):
+        inside.append(connection.in_transaction)
+        ensure(connection)
+
+    monkeypatch.setattr(places, "ensure_disks", noting)
+    entry = {"plex_library_id": "1", "kind": "movie", "new_folder": str(tmp_path)}
+
+    quality_files.save(conn, [], [entry], names={}, now=NOW)
+
+    assert inside == [False]
+    assert places.disks(conn)[0].roots[0].path == str(tmp_path)
+
+
+def _two_disks(conn, tmp_path):
+    for n, name in enumerate(("films", "spare"), start=1):
+        root = store.add_root_folder(conn, "movie", str(tmp_path / name), NOW)
+        conn.execute(
+            "INSERT INTO engine_disks (id, name, path, added_at) VALUES (?, ?, ?, ?)",
+            (n, name.title(), str(tmp_path / name), NOW),
+        )
+        conn.execute("UPDATE engine_root_folders SET disk_id = ? WHERE id = ?", (n, root))
+    config_store.set_library_settings(conn, "1", kind="movie", root_folder_id=1)
+    movie = store.add_movie(
+        conn, tmdb_id=7, title="Film", now=NOW, root_folder_id=1, path="F", plex_library_id="1"
+    )
+    store.add_movie_file(conn, movie, "film.mkv", NOW, size_bytes=500)
+    conn.commit()
+
+
+def test_each_library_is_told_with_its_disks_and_the_bytes_it_holds(conn, tmp_path):
+    _two_disks(conn, tmp_path)
+
+    [one] = quality_files.read(conn)["libraries"]
+    conn.execute("UPDATE engine_root_folders SET plex_library_id = '1' WHERE disk_id = 2")
+    [two] = quality_files.read(conn)["libraries"]
+
+    told = ("disks", "shared", "on", "bytes")
+    assert [one[k] for k in told] == [1, False, "Films", 500]
+    assert [two[k] for k in told] == [2, True, None, 500]

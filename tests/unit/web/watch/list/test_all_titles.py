@@ -466,6 +466,8 @@ def test_anyone_finds_what_was_evicted_as_ordinary_cards_that_open_its_title(tit
     assert said == [("Northern Line", "TV · 2 seasons"), ("Windward", "Movie")]
     assert (got["total"], got["counts"]["evicted"]) == (2, 2)
     assert "Anyone can download one again" in got["fact"]
+    # Some of what is listed may have left with a disk, not been evicted.
+    assert "Evicted" not in got["fact"]
     show, film = got["items"]
     # Nothing marks a card evicted: it is drawn as any title not on disk is.
     assert "evicted" not in film and "evicted" not in show

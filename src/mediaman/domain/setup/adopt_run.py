@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 from mediaman.domain.engine import config_store, quality_files
 from mediaman.domain.engine.adopt_plex import ALREADY, AdoptSummary, adopt_from_plex
-from mediaman.domain.engine.library import on_disk, plex_folders, plex_paths, store
+from mediaman.domain.engine.library import on_disk, places, plex_folders, plex_paths, store
 from mediaman.domain.engine.migrate.report import common_cause
 from mediaman.domain.setup import plex_server
 from mediaman.domain.setup.plex_server import store_setting
@@ -270,6 +270,7 @@ def prepare(conn: sqlite3.Connection, choices: Iterable[dict[str, Any]]) -> None
     checked = _checked(conn, choices)
     with write_transaction(conn):
         _set_up(conn, checked)
+    places.ensure_disks(conn)
 
 
 def _set_up(conn: sqlite3.Connection, checked: list[tuple[str, str, str]]) -> None:
@@ -403,6 +404,7 @@ def save_libraries(
             ip=ip,
             detail={"keys": keys, "via": "setup", "libraries": ticked},
         )
+    places.ensure_disks(conn)
 
 
 def library_choices(
