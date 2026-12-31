@@ -90,7 +90,11 @@ def test_a_started_app_with_the_engine_off_loads_and_wires_no_engine_code(db_pat
 
 
 def _start_an_app(db_path):
-    from mediaman.bootstrap.scan_jobs import bootstrap_scheduling
+    from mediaman.bootstrap.scan_jobs import (
+        _run_disks_job,
+        bootstrap_scheduling,
+        shutdown_scheduling,
+    )
     from mediaman.domain.library.scanner import scheduler as sched
     from mediaman.main import create_app
     from mediaman.platform.db import init_db
@@ -112,8 +116,9 @@ def _start_an_app(db_path):
     try:
         assert bootstrap_scheduling(stub, _Config()) is True
         jobs = sched._scheduler.get_jobs()
+        _run_disks_job(_Config.secret_key)
     finally:
-        sched.stop_scheduler()
+        shutdown_scheduling()
 
     assert jobs
     assert _engine_extras() == [], _engine_extras()

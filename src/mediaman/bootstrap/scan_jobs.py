@@ -135,6 +135,11 @@ def _run_eviction_job(secret_key: str) -> None:
 
 
 def _run_disks_job(secret_key: str) -> None:
+    from mediaman.domain.engine.gate import engine_mode
+
+    if engine_mode() != "on":
+        return
+    # Imported where used: an app that starts with downloads off loads no engine code.
     from mediaman.domain.disks import tick
     from mediaman.platform.db import get_db
 
@@ -306,13 +311,16 @@ def bootstrap_scheduling(app: FastAPI, config: Config) -> bool:
         # Captured now: the scheduler's worker threads have no ``app`` in scope.
         secret_key = config.secret_key
         scan_callback, sync_callback = _build_scheduler_callbacks(secret_key)
-        from mediaman.domain.disks import tick
+        from mediaman.domain.engine.gate import engine_mode
         from mediaman.web.routes.watch.ratings_warm import warm
 
         def warm_ratings(conn: sqlite3.Connection, stopped: Callable[[], bool]) -> None:
             warm(conn, secret_key, stopped=stopped)
 
-        tick.start()
+        if engine_mode() == "on":
+            from mediaman.domain.disks import tick
+
+            tick.start()
         start_scheduler(
             scan_fn=scan_callback,
             day_of_week=sched_config.scan_day,
@@ -357,10 +365,13 @@ def shutdown_scheduling() -> None:
 
     Safe to call even when the scheduler was never started.
     """
-    from mediaman.domain.disks import tick
+    from mediaman.domain.engine.gate import engine_mode
     from mediaman.domain.library.scanner.scheduler import stop_scheduler
 
-    tick.stop()
+    if engine_mode() == "on":
+        from mediaman.domain.disks import tick
+
+        tick.stop()
     done = threading.Event()
 
     def _drain() -> None:
