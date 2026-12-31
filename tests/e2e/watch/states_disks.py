@@ -583,6 +583,7 @@ def _let_engine_ask(world: World) -> None:
     world.engine.forget_files(show)
     # Its episodes are asked for one by one, which the engine refuses of an evicted season.
     world.engine.set_wanted(show, True, search=False)
+    world.engine.set_wanted(show, False)
 
 
 def _add(

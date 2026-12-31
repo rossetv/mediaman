@@ -222,6 +222,8 @@ def build(
     # A download that waits for the missing disk is no answer: the press stands in its place.
     if title.kind == "movie" and title.tracked and away:
         item = None if lost.waits_for_away(conn, title.tracked.key) else item
+        # What Plex still lists cannot be played: a play link would stand in for the new copy.
+        item = item and {**item, "play": None}
     plex = _plex(conn, title, library_ref, away=bool(away), arriving=item is not None, admin=admin)
     if (
         plex
