@@ -33,6 +33,7 @@ from typing import Any, Literal
 
 from plexapi.exceptions import NotFound
 
+from mediaman.domain.disks import moves
 from mediaman.domain.downloads import requested
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
@@ -406,6 +407,37 @@ def copies_stopped(conn: sqlite3.Connection, kind: Kind, title: int, episodes: s
     return wanted.copies_stopped(conn, kind, title, episodes)
 
 
+def _being_moved(conn: sqlite3.Connection, asked: Pressed) -> bool:
+    kind = "movie" if asked.service == "radarr" else "tv"
+    season = None
+    if asked.episode_id:
+        row = conn.execute(
+            "SELECT season_number FROM engine_episodes WHERE id = ?", (asked.episode_id,)
+        ).fetchone()
+        season = None if row is None else row[0]
+    return moves.being_moved(conn, kind, asked.arr_id, season)
+
+
+def _refused(asked: Pressed) -> Swap:
+    """What a press is told of a title that is being moved; nothing is stored."""
+    return Swap(
+        rating_key=asked.rating_key,
+        username=asked.username,
+        name=asked.name,
+        media_id=asked.media_id,
+        section_id=asked.section_id,
+        service=asked.service,
+        arr_id=asked.arr_id,
+        episode_id=asked.episode_id,
+        height=asked.height,
+        dolby_vision=asked.dolby_vision,
+        episode_ids=(),
+        step="not_in_arr",
+        reason=moves.BEING_MOVED,
+        done_count=0,
+    )
+
+
 def press(conn: sqlite3.Connection, asked: Pressed) -> tuple[Swap, bool]:
     """Start the swap the press asks for: the swap to tell of then, and whether it was started.
     None is started while a swap of the film, or of a file holding the episode, is not over: the
@@ -425,6 +457,8 @@ def press(conn: sqlite3.Connection, asked: Pressed) -> tuple[Swap, bool]:
         others = [s for s in sharing if s is not mine]
         if mine is not None and mine.step in UNDER_WAY:
             return _ahead(mine, others) or mine, False
+        if _being_moved(conn, asked):
+            return _refused(asked), False
         ahead = min((s for s in others if s.step in _NOT_OVER), key=_order, default=None)
         kept = mine is not None and mine.step in AGAIN and mine.download_id is not None
         step: Step = "downloading" if kept else "looking"
