@@ -39,6 +39,7 @@ from mediaman.domain.eviction.copies import (
 )
 from mediaman.domain.eviction.disks import (
     LibraryDisk,
+    _library_folders,
     answering_roots,
     disk_of_path,
     library_disks,
@@ -348,10 +349,8 @@ def _rows_on(
     seasons that are on other disks only."""
     if not disk.library_ids:
         return [], {}, []
-    # Imported where used: with downloads off the app loads no engine code as it starts.
-    from mediaman.domain.engine.library import places
-
-    every = {f for own in places.folders(conn).values() for f in own} | set(disk.folders)
+    # A folder of a library that is not ticked says nothing of where a file is.
+    every = set(_library_folders(conn)) | set(disk.folders)
     marks = ",".join("?" * len(disk.library_ids))
     # rationale: only "?" placeholders are interpolated; every value is bound
     found = conn.execute(

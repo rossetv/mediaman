@@ -1016,6 +1016,26 @@ def _statuses(conn, disk):
     return [(c.media_item_id, c.status, c.reason) for c in line]
 
 
+def test_a_folder_of_a_library_not_ticked_inside_a_ticked_one_takes_nothing_out_of_line(conn, root):
+    kids = root / "kids"
+    kids.mkdir()
+    insert_settings(
+        conn,
+        plex_libraries=json.dumps(["1"]),
+        disk_thresholds=json.dumps({"1": {"path": str(root)}, "2": {"path": str(kids)}}),
+    )
+    _season(conn, root, "show", 1)
+    _season(conn, kids, "show", 2)
+    conn.execute(
+        "UPDATE media_items SET tracked_files = json_array(json_object("
+        "'path', file_path || '/a.mkv', 'size', file_size_bytes))"
+    )
+    conn.commit()
+
+    assert [c.media_item_id for c in _line(conn)] == ["show-s2", "show-s1"]
+    assert _status(conn)["show-s1"] == ("reclaimable", None)
+
+
 def test_a_season_stays_while_a_later_one_is_on_another_disk(conn, root):
     one, other = _show_on_two_disks(conn, root)
 
