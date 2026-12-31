@@ -1,7 +1,9 @@
-"""A Plex that has no memory of its own: its libraries are the videos on disk at each request."""
+"""A Plex that remembers only the folders of its libraries: what is in them is the videos on disk
+at each request."""
 
 from __future__ import annotations
 
+import base64
 import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -27,7 +29,9 @@ class _File(NamedTuple):
 
 class Plex:
     def __init__(self, films: Path, tv: Path, usenet: Usenet) -> None:
-        self.films, self.tv, self.usenet = films, tv, usenet
+        self.usenet = usenet
+        #: The folders of each library, which mediaman may add to.
+        self.folders: dict[int, list[Path]] = {1: [films], 2: [tv]}
         #: The ids at TMDB of the films someone is playing.
         self.watching: set[int] = set()
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), _Answers)
@@ -44,11 +48,13 @@ class Plex:
             ("tv", "name", "first_air_date") if shows else ("movie", "title", "release_date")
         )
         known = [t for at, t in self.usenet.titles.items() if at.startswith(f"/3/{kind}/")]
-        for path in sorted((self.tv if shows else self.films).glob("*/**/*.mkv")):
-            title = next(
-                (t for t in known if path.parts[len(self.films.parts)].startswith(f"{t[name]} (")),
-                None,
-            )
+        held = [
+            (path.relative_to(top).parts[0], path)
+            for top in self.folders[2 if shows else 1]
+            for path in top.glob("*/**/*.mkv")
+        ]
+        for folder, path in sorted(held, key=lambda found: found[1]):
+            title = next((t for t in known if folder.startswith(f"{t[name]} (")), None)
             if title is None or ".mediaman-incoming" in path.parts:
                 continue
             season = number = 0
@@ -112,6 +118,10 @@ class _Answers(BaseHTTPRequestHandler):
     def _found(self, path: str, query: dict[str, list[str]]) -> str | None:
         plex: Plex = self.server.plex  # type: ignore[attr-defined]
         parts = unquote(path).strip("/").split("/")
+        if path.startswith("/services/browse/"):
+            return self._browsed(base64.b64decode(unquote(path.partition("/browse/")[2])).decode())
+        if path == "/:/prefs":
+            return _node("MediaContainer", _node("Setting", id="autoEmptyTrash", value="0"))
         if path in ("/", "/identity", "/library"):
             return _node("MediaContainer", machineIdentifier="made-up", version="1.41.0.0")
         if parts[0] == "status":
@@ -124,9 +134,16 @@ class _Answers(BaseHTTPRequestHandler):
             )
         if parts == ["library", "sections"]:
             return _node("MediaContainer", "".join(
-                _node("Directory", _node("Location", id=key, path=at), key=key, type=kind, title=name)
-                for key, kind, name, at in ((1, "movie", "Films", plex.films), (2, "show", "TV", plex.tv))
+                _node(
+                    "Directory",
+                    "".join(_node("Location", id=key * 100 + n, path=at) for n, at in enumerate(plex.folders[key])),
+                    key=key, type=kind, title=name, agent="tv.plex.agents.made-up",
+                )
+                for key, kind, name in ((1, "movie", "Films"), (2, "show", "TV"))
             ))  # fmt: skip
+        if self.command == "PUT" and parts[:2] == ["library", "sections"] and len(parts) == 3:
+            plex.folders[int(parts[2])] = [Path(at) for at in query["location"]]
+            return _node("MediaContainer")
         if parts[:2] == ["library", "sections"] and parts[3:] == ["all"]:
             nodes = self._listed(plex, parts[2], query.get("type", [""])[0])
             start = int(self.headers.get("X-Plex-Container-Start", 0))
@@ -138,6 +155,13 @@ class _Answers(BaseHTTPRequestHandler):
         if parts[:2] == ["library", "metadata"] and len(parts) in (3, 4):
             return self._kept(plex, parts[2].split(","), below=parts[3:])
         return None
+
+    @staticmethod
+    def _browsed(above: str) -> str | None:
+        if not Path(above).is_dir():
+            return None
+        inside = (at for at in Path(above).iterdir() if at.is_dir())
+        return _node("MediaContainer", "".join(_node("Path", path=at) for at in inside))
 
     @staticmethod
     def _films(plex: Plex) -> dict[int, str]:
