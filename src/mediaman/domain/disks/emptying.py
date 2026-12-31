@@ -183,6 +183,8 @@ class Left(NamedTuple):
     stays: list[Stays]
     #: All that can go from the disk has, and *stays* is what is left.
     rest_moved: bool
+    #: The bytes of the titles that fit on no other disk.
+    no_room_bytes: int = 0
 
 
 class _Title(NamedTuple):
@@ -224,6 +226,7 @@ class _Account(NamedTuple):
     #: Whether something is still to go from the disk, or on its way to it.
     going: bool
     stays: list[Stays]
+    no_room_bytes: int
     #: Those that cannot be read, to be downloaded again to another disk.
     again: set[moves.Title]
 
@@ -637,6 +640,7 @@ def _account(conn: sqlite3.Connection, disk: places.Disk) -> _Account | None:
         _out(conn, d, away) for d in places.disks(conn, "in_use") if d.id != disk.id
     )
     pending: list[_Title] = []
+    no_room = 0
     for one in still:
         if one.items & leave and not (judged and fits):
             waits.append(one)
@@ -646,6 +650,7 @@ def _account(conn: sqlite3.Connection, disk: places.Disk) -> _Account | None:
             waits.append(one)
         else:
             stays("no_room" if takes[one.title] else "no_place", one)
+            no_room += one.size
 
     # Of a title that has moved, side files may be left.
     known = {one.title for one in found.titles} - all_left
@@ -705,6 +710,7 @@ def _account(conn: sqlite3.Connection, disk: places.Disk) -> _Account | None:
             Stays(code, sorted(why[code]), _said(code, len(why[code]), disk.name), of_title[code])
             for code in sorted(why, key=[*_WHY, *why].index)
         ],
+        no_room,
         again,
     )
 
@@ -751,7 +757,8 @@ def left(conn: sqlite3.Connection, disk_id: int) -> Left:
     account = _account(conn, disk) if disk and disk.state == "emptying" else None
     if account is None:
         return Left([], False)
-    return Left(account.stays, bool(account.stays) and not account.going)
+    rest_moved = bool(account.stays) and not account.going
+    return Left(account.stays, rest_moved, account.no_room_bytes)
 
 
 def _busy(conn: sqlite3.Connection, disk_id: int, stuck: Collection[int]) -> bool:
@@ -921,8 +928,8 @@ def _plan(conn: sqlite3.Connection, disk: places.Disk) -> tuple[Would, list[str]
     kept_fit = may_evict = True
     # No eviction makes room on a disk that lets nothing be deleted: what fits moves all the same.
     shut_in = bool(over) and not any(parted.may_delete(p) for t in titles for p in t.paths)
-    staying = len(over) if shut_in and len(over) < len(titles) else 0
-    if over and not staying:
+    staying = len(over) if shut_in else 0
+    if over and not 0 < staying < len(titles):
         by_item = {item: t for t in titles for item in t.items}
         trusted, untrusted = _by_trust(conn, disk_id) if _may_evict() else ([], set())
         if any(_in_any(untrusted, t.paths) for t in titles):

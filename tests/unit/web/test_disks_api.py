@@ -284,7 +284,8 @@ def test_an_emptying_says_how_far_it_is_and_what_stays(client, conn, tmp_path, m
     )
     conn.commit()
     stays = [emptying.Stays("unread", ["Orbit Seven"], "can’t be read.", 1)]
-    monkeypatch.setattr(emptying, "left", lambda conn, disk_id: emptying.Left(stays, True))
+    left = emptying.Left(stays, True)
+    monkeypatch.setattr(emptying, "left", lambda conn, disk_id: left)
 
     found = _listed(client)["Media"]
 
@@ -298,6 +299,10 @@ def test_an_emptying_says_how_far_it_is_and_what_stays(client, conn, tmp_path, m
         "rest_moved": True,
         "silent": False,
     }
+
+    left = left._replace(no_room_bytes=30)
+    found = _listed(client)["Media"]["emptying"]
+    assert (found["moved"], found["of"], found["percent"]) == (10, 10, 100)
 
 
 @pytest.fixture

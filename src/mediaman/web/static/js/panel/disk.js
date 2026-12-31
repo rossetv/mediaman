@@ -574,7 +574,12 @@
       if (would.fits) return send(false, would.seen).then(done);
       done();
       if (!would.kept_fit) {
-        return MM.parts.sheet(would.may_evict ? {
+        return MM.parts.sheet(would.stays ? {
+          title: 'The other disks have too little room',
+          text: 'No title on ' + disk.name + ' fits on them, and nothing can be deleted from ' + disk.name +
+            ', so nothing can be evicted. Add a disk, or make room on the others.',
+          ok: null, no: 'Close',
+        } : would.may_evict ? {
           title: 'What has to stay on ' + disk.name + ' doesn’t fit on the other disks',
           text: 'Titles that are kept, or have no copy to be found, can’t be evicted. Add a disk, or make room on the others.',
           ok: null, no: 'Close',

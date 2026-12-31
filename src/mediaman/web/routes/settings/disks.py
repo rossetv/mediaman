@@ -220,8 +220,9 @@ def _emptying(conn: sqlite3.Connection, disk_id: int, since: str | None) -> dict
         " FROM engine_moves WHERE from_disk = ? AND updated_at >= ?",
         (disk_id, since or ""),
     ).fetchone()
-    moved, of = gone + under_way, gone + _bytes_on(conn, disk_id)
     left = emptying.left(conn, disk_id)
+    moved = gone + under_way
+    of = max(gone + _bytes_on(conn, disk_id) - left.no_room_bytes, moved)
     # One move that finds Plex silent holds them all.
     silent = conn.execute(
         "SELECT 1 FROM engine_moves WHERE error = 'plex_silent'"

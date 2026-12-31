@@ -349,7 +349,7 @@ def test_a_disk_that_lets_nothing_be_deleted_moves_what_fits_and_evicts_nothing(
         film.parent.chmod(0o755)
 
     assert (found.fits, found.evicts, found.kept_fit, found.stays) == (False, 0, True, 1)
-    assert (none.evicts, none.kept_fit, none.stays) == (0, False, 0)
+    assert (none.evicts, none.kept_fit, none.stays) == (0, False, 2)
 
 
 def test_only_titles_with_no_other_file_are_counted(emptied, monkeypatch):
@@ -748,8 +748,10 @@ def _closed_folder(emptied, monkeypatch):
 def test_all_that_stays_is_named_with_its_reason_and_the_disk_may_then_go(
     emptied, monkeypatch, arrange, code, names
 ):
-    emptied.film("Night Ferry", 1, day="01-01")
-    emptied.film("Orbit Nine", 2, day="02-01")
+    films = {
+        name: emptied.film(name, number, day="01-01").stat().st_size
+        for number, name in enumerate(("Night Ferry", "Orbit Nine"), 1)
+    }
     emptied.stop()
     arrange(emptied, monkeypatch)
 
@@ -757,6 +759,8 @@ def test_all_that_stays_is_named_with_its_reason_and_the_disk_may_then_go(
 
     assert emptied.left() == {code: names}
     assert emptied.rest_moved() and emptied.row()["state"] == "emptying"
+    no_room = sum(films[name] for name in names) if code in ("no_room", "no_place") else 0
+    assert emptying.left(emptied.conn, emptied.rig.disks["media"]).no_room_bytes == no_room
     assert emptied.sent[0] == ("unplug", "media")
     assert [n for names, _ in next(iter(emptied.stays.values())) for n in names] == names
     assert emptied.moved("Orbit Nine").exists() is ("Orbit Nine" not in names)
