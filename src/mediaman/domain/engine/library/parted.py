@@ -28,6 +28,7 @@ from mediaman.platform.db import write_transaction
 from mediaman.platform.storage._delete_roots import DeletionRefused
 from mediaman.platform.storage.deletion import delete_tracked_files
 from mediaman.platform.storage.path_safety import configured_delete_roots
+from mediaman.shared.evicted import GONE_DETAIL
 from mediaman.shared.time import now_iso, parse_iso_utc
 
 logger = logging.getLogger(__name__)
@@ -134,7 +135,13 @@ def rejoin(conn: sqlite3.Connection, disk_id: int) -> None:
             with write_transaction(conn):
                 _forget(conn, kind, file_id, slot_id)
             continue
-        if slot["file_id"] is not None or _downloading(conn, kind, slot_id):
+        if slot["file_id"] is not None:
+            # Got again before its disk was back: the title is on record, so it did not leave.
+            if row["evicted_at"] is not None:
+                with write_transaction(conn):
+                    _came_back(conn, kind, slot)
+            continue
+        if _downloading(conn, kind, slot_id):
             continue
         there = None if row["path"] is None else _is_there(row["path"])
         if there is None:
@@ -155,10 +162,24 @@ def rejoin(conn: sqlite3.Connection, disk_id: int) -> None:
                     store.remove_file(conn, kind, file_id)
 
 
+def _came_back(conn: sqlite3.Connection, kind: str, slot: sqlite3.Row) -> None:
+    """Have the history line of the title leaving with its disk count as no eviction any more."""
+    table = "engine_movies" if kind == "movie" else "engine_series"
+    conn.execute(
+        "DELETE FROM deleted_media WHERE audit_id IN"
+        " (SELECT a.id FROM audit_log a JOIN deleted_media d ON d.audit_id = a.id"
+        f" JOIN {table} t ON t.tmdb_id = d.tmdb_id WHERE t.id = ?"  # nosec B608
+        " AND (d.media_type = 'movie') = ? AND d.season_number IS ?"
+        " AND a.action = 'evicted' AND a.detail = ?)",
+        (slot["title"], kind == "movie", slot["season"], GONE_DETAIL),
+    )
+
+
 def _unmark(conn: sqlite3.Connection, kind: str, slot: sqlite3.Row, evicted_at: str | None) -> None:
-    """Take back the eviction mark the absence made; its line in history stays."""
+    """Take back what made the title one that left with its disk."""
     if evicted_at is None:
         return
+    _came_back(conn, kind, slot)
     title, season = slot["title"], slot["season"]
     if kind == "movie":
         conn.execute(

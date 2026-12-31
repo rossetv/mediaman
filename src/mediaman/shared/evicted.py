@@ -4,6 +4,18 @@ from __future__ import annotations
 
 import sqlite3
 
+#: The audit detail of a title that left the library with its disk.
+GONE_DETAIL = "disk_gone"
+
+
+def _came_back(line: str) -> str:
+    """SQL true of an audit line (named *line*) of a title that left with its disk and is back:
+    the line stays, as the log is append-only, and its ``deleted_media`` row is taken away."""
+    return (
+        f"({line}.action = 'evicted' AND {line}.detail IS '{GONE_DETAIL}'"  # nosec B608
+        f" AND NOT EXISTS (SELECT 1 FROM deleted_media dm WHERE dm.audit_id = {line}.id))"
+    )
+
 
 def not_evicted(table: str = "media_items") -> str:
     """SQL true of a media_items row (named *table* in the query) unless its latest removal
@@ -18,6 +30,7 @@ def not_evicted(table: str = "media_items") -> str:
     return (
         f"NOT EXISTS (SELECT 1 FROM audit_log ev WHERE ev.media_item_id = {table}.id"  # nosec B608
         f" AND ev.action = 'evicted' AND ev.created_at >= COALESCE({table}.added_at, '')"
+        f" AND NOT {_came_back('ev')}"
         " AND NOT EXISTS (SELECT 1 FROM audit_log later"
         " WHERE later.media_item_id = ev.media_item_id"
         " AND later.action IN ('evicted', 'deleted') AND later.id > ev.id))"
@@ -39,6 +52,8 @@ def says_files_there(table: str, removed_at: str) -> str:
     return (
         f"(COALESCE({removed_at}, '') <= COALESCE({table}.added_at, '')"  # nosec B608
         f" OR COALESCE({table}.last_scanned_at, '') > {removed_at}"
+        f" OR EXISTS (SELECT 1 FROM audit_log back WHERE back.media_item_id = {table}.id"
+        f" AND back.created_at = {removed_at} AND {_came_back('back')})"
         f" OR EXISTS (SELECT 1 FROM scheduled_actions k WHERE k.media_item_id = {table}.id"
         f" AND k.action IN ('protected_forever', 'snoozed') AND {live})"
         " OR EXISTS (SELECT 1 FROM kept_shows k"

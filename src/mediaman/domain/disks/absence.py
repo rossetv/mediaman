@@ -29,6 +29,7 @@ from mediaman.domain.mail import disks as mail
 from mediaman.platform.db import write_transaction
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
+from mediaman.shared.evicted import GONE_DETAIL
 from mediaman.shared.time import now_iso, parse_iso_utc
 
 logger = logging.getLogger(__name__)
@@ -36,8 +37,6 @@ logger = logging.getLogger(__name__)
 _STATES = ("in_use", "emptying", "empty", "gone")
 #: Why a download on its way to a disk that counts as gone was cancelled.
 _DISK_GONE = "its disk is gone"
-#: Before the disk's name in the history line of a title that left the library with it.
-_GONE_DETAIL = "disk_gone:"
 
 
 class Refused(Exception):
@@ -440,7 +439,7 @@ def _let_go(conn: sqlite3.Connection, disk: places.Disk, one: _Held, now: str) -
         # ``wanted.evict`` commits on its own, and this is part of one transaction.
         _evict_season(conn, one.title_id, one.season, now, None)
     for item in _items(conn, tmdb_id, one.season):
-        audit_id = log_audit(conn, item["id"], "evicted", _GONE_DETAIL + disk.name)
+        audit_id = log_audit(conn, item["id"], "evicted", GONE_DETAIL)
         record_deleted_media(
             conn,
             audit_id,

@@ -14,9 +14,11 @@ import mediaman.domain.disks as disks_package
 from mediaman.domain.disks import absence
 from mediaman.domain.engine import config_store
 from mediaman.domain.engine.decide.profiles import quality_named
-from mediaman.domain.engine.library import parted, store
+from mediaman.domain.engine.library import parted, store, wanted
 from mediaman.domain.engine.release import quality
 from mediaman.domain.library.metadata.plex import PlexClient
+from mediaman.shared.evicted import NOT_EVICTED, says_files_there, still_evicted
+from mediaman.web.repository import watch_library
 from tests.helpers.factories import insert_media_item, insert_scheduled_action
 from tests.helpers.fake_plex import SERVER, TOKEN, FakeMediaPlex
 
@@ -285,7 +287,7 @@ def test_a_week_without_an_answer_keeps_the_kept_wanted_and_lets_the_others_leav
         "SELECT a.detail FROM audit_log a JOIN deleted_media d ON d.audit_id = a.id"
         " WHERE a.action = 'evicted'"
     ).fetchall()
-    assert [r[0] for r in audited] == ["disk_gone:Garage"] * 3
+    assert [r[0] for r in audited] == ["disk_gone"] * 3
     what, _, facts = world.letters[-1]
     assert what == "gone" and (facts["kept"], facts["partly"], facts["others"]) == (2, 0, 3)
 
@@ -333,6 +335,65 @@ def test_a_disk_back_from_the_dead_brings_its_titles_back(world):
     assert world.one("SELECT evicted_at, monitored FROM engine_seasons")[:] == (None, 1)
     assert world.one("SELECT file_id FROM engine_episodes")[0] is not None
     assert world.one("SELECT COUNT(*) FROM engine_parted_files")[0] == 0
+
+
+def _listed(world: World) -> set[str]:
+    """The titles the library lists."""
+    rows = world.conn.execute(f"SELECT media_type FROM media_items WHERE {NOT_EVICTED}")
+    return {r["media_type"] for r in rows}
+
+
+def test_a_title_back_under_the_same_plex_key_is_listed_and_playable_at_once(world):
+    world.film("Garage", "Orbit Seven")
+    world.season(["Garage"])
+    world.unplug()
+    world.missing_for(WEEK)
+    assert _listed(world) == set()
+
+    world.plug()
+    world.look()
+
+    assert _listed(world) == {"movie", "tv"}
+    assert watch_library.evicted_titles(world.conn, ["1", "2"]) == []
+    assert not still_evicted(world.conn, movie=True, tmdb_id=1)
+    removed = (
+        "(SELECT MAX(a.created_at) FROM audit_log a"
+        " WHERE a.media_item_id = media_items.id AND a.action = 'evicted')"
+    )
+    there = world.conn.execute(
+        f"SELECT COUNT(*) FROM media_items WHERE {says_files_there('media_items', removed)}",
+        {"now": world.now.isoformat()},
+    ).fetchone()[0]
+    assert there == 2
+
+
+def test_a_title_asked_for_again_before_its_disk_returned_is_listed_too(world):
+    movie = world.film("Garage", "Orbit Seven")[0]
+    world.unplug()
+    world.missing_for(WEEK)
+    wanted.redownload(world.conn, "movie", movie, now=NOW.isoformat())
+    world.film("Media", "Orbit Seven", movie=movie)
+
+    world.plug()
+    world.look()
+
+    assert _listed(world) == {"movie"}
+
+
+def test_a_gone_disk_plex_finds_again_after_losing_it_is_said_to_be_back(world, monkeypatch):
+    world.film("Garage", "Orbit Seven")
+    world.unplug()
+    world.missing_for(WEEK)
+    found = iter([True, False, True])
+    monkeypatch.setattr(world.client, "finds_folder", lambda path: next(found))
+
+    seen = []
+    for _ in range(3):
+        world.look()
+        seen.append(world.disk()["plex_sees"])
+
+    # Finding it before it was ever lost may be Plex's memory, so that does not count.
+    assert seen == [None, 0, 1]
 
 
 def test_time_mediaman_was_off_does_not_count(world):
