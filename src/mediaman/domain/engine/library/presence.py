@@ -515,6 +515,20 @@ def is_known(conn: sqlite3.Connection, word: str) -> bool:
     return row is not None
 
 
+def forget(conn: sqlite3.Connection, folders: Iterable[str]) -> None:
+    """Forget *folders*, no library's any more, and the words of their markers, but for one that
+    another folder's marker has too: the disk was never used."""
+    with conn:
+        for folder in folders:
+            word = mark_of(conn, folder)
+            conn.execute("DELETE FROM engine_meta WHERE key = ?", (_SEEN + folder,))
+            conn.execute(
+                "DELETE FROM engine_meta WHERE key = ? AND NOT EXISTS (SELECT 1 FROM engine_meta"
+                " WHERE substr(key, 1, ?) = ? AND substr(value, instr(value, ':') + 1) = ?)",
+                (_WORD + word, len(_SEEN), _SEEN, word),
+            )
+
+
 def _write_word(folder: str) -> str:
     """Write a word of its own into the empty marker of *folder*; what was written."""
     word = secrets.token_hex(8)

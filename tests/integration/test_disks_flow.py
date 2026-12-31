@@ -2197,7 +2197,8 @@ def test_a_disk_that_lost_its_markers_is_told_by_its_files(world, how):
     assert world.plays("Old Harbour") and world.plays("Orbit Seven")
 
 
-def test_a_disk_of_another_mediaman_that_is_added_keeps_every_film(world):
+@pytest.mark.parametrize("given_up", [False, True], ids=["at-once", "given-up-once"])
+def test_a_disk_of_another_mediaman_that_is_added_keeps_every_film(world, given_up):
     two_shared(world)
     world.film("Old Harbour", "passport")
     garage = world.mount("garage", 200, 50).path
@@ -2205,6 +2206,13 @@ def test_a_disk_of_another_mediaman_that_is_added_keeps_every_film(world):
     film.parent.mkdir(parents=True)
     film.write_bytes(b"theirs" * UNIT)
     (garage / "films" / ".mediaman-root").write_text("0123456789abcdef")
+    if given_up:
+        with world.monkeypatch.context() as patch:
+            patch.setattr(adding, "add_for", lambda *_args: "busy")
+            adding.begin(world.conn, str(garage), "garage")
+            world.run(4)
+        adding.give_up(world.conn, adding._plex(world.conn), world.disk_id("garage"))
+        world.run(2)
 
     world.add("garage")
     world.days(4)

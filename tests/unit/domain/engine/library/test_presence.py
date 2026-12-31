@@ -734,6 +734,19 @@ def test_the_files_of_a_disk_with_its_words_are_not_looked_for(conn, disk, monke
     assert presence.away(conn) == []
 
 
+def test_a_forgotten_folder_takes_its_word_along_unless_another_folder_has_it(conn, disk):
+    films, shows = str(disk / "films"), str(disk / "shows")
+    own = presence.mark_of(conn, films)
+    presence.forget(conn, [films])
+    assert not presence.is_known(conn, own)
+
+    shared = presence.mark_of(conn, shows)
+    (disk / "films" / presence.MARKER).write_text(shared)
+    presence.note_seen(conn, mark_root)
+    presence.forget(conn, [films])
+    assert presence.is_known(conn, shared)
+
+
 def test_naming_an_empty_folder_of_another_disk_does_not_have_the_old_one_back(conn, disk):
     shows = disk / "shows"
     (disk / "films" / presence.MARKER).write_text("another")

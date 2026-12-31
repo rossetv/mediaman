@@ -722,6 +722,8 @@ def give_up(conn: sqlite3.Connection, plex: PlexClient, disk_id: int) -> None:
                     _write_setup(conn, disk_id, setup)
                     _set_state(conn, disk_id, "adding")
                 raise
+            if not setup["folders"].get("was_ours"):
+                presence.forget(conn, [root.path for root in disk.roots])
             _clear(disk, ours)
         finally:
             disk_locks[disk_id].release()
