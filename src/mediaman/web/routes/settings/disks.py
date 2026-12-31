@@ -170,6 +170,21 @@ def _no_leave(folders: Collection[str]) -> list[str]:
     ]
 
 
+def _delete_line(folders: Collection[str]) -> str | None:
+    """The line that lets mediaman delete in *folders* beside where it may already; None with no
+    folder, or one the line cannot carry."""
+    if not folders or any(":" in f or "," in f for f in folders):
+        return None
+    kept = [
+        os.path.normpath(root)
+        for root in configured_delete_roots()
+        if os.path.isabs(root)
+        and os.path.normpath(root) not in _FORBIDDEN_ROOTS
+        and "," not in root
+    ]
+    return "MEDIAMAN_DELETE_ROOTS: " + ":".join(dict.fromkeys([*kept, *folders]))
+
+
 def _moving(conn: sqlite3.Connection, disk_id: int) -> dict[str, Any] | None:
     row = conn.execute(
         "SELECT CASE m.kind WHEN 'movie' THEN"
@@ -213,12 +228,14 @@ def _emptying(conn: sqlite3.Connection, disk_id: int, since: str | None) -> dict
     ).fetchone()
     moved, of = gone + under_way, gone + _bytes_on(conn, disk_id)
     # unknown: videos in its folders that are no title of mediaman's.
-    left = zip(("unread", "other_item", "unknown"), emptying.left(conn, disk_id), strict=False)
+    stays = emptying.left(conn, disk_id)
+    left = zip(("unread", "other_item", "unknown"), stays, strict=True)
     return {
         "moved": moved,
         "of": of,
         "percent": min(100 * moved // of, 100) if of else 100,
         "left": {name: list(found) for name, found in left},
+        "rest_moved": emptying.rest_moved(conn, disk_id, stays),
     }
 
 
@@ -310,13 +327,28 @@ def _being_set_up(conn: sqlite3.Connection) -> list[dict[str, Any]]:
         usage = shutil.disk_usage(path)
         return usage.total, usage.free
 
+    def state(disk_id: int) -> str:
+        steps = adding._setup(conn, disk_id).values()
+        if any(step["state"] == "failed" for step in steps):
+            return "needs_you"
+        if any(step["code"] == "nzbget_busy" for step in steps):
+            return "waiting"
+        return "working"
+
     pending = adding._pending(conn)
     found = []
     for disk in places.disks(conn, "adding", "in_use"):
         if disk.state == "adding" or disk.id in pending:
             total, free = _room_reads.read(disk.path, room) or (0, 0)
             found.append(
-                {"id": disk.id, "name": disk.name, "path": disk.path, "total": total, "free": free}
+                {
+                    "id": disk.id,
+                    "name": disk.name,
+                    "path": disk.path,
+                    "total": total,
+                    "free": free,
+                    "state": state(disk.id),
+                }
             )
     return found
 
@@ -328,10 +360,12 @@ def list_disks(request: Request, username: str = Depends(get_current_admin)) -> 
     conn = get_db()
     listed = places.disks(conn, *_LISTED)
     figures = _figures(request, username) if listed else {}
+    disks = [_disk(conn, d, listed, figures.get(d.id)) for d in listed]
     return respond_ok(
         {
             "shared": places.is_shared(conn),
-            "disks": [_disk(conn, d, listed, figures.get(d.id)) for d in listed],
+            "disks": disks,
+            "delete_line": _delete_line([f for d in disks for f in d["no_leave"]]),
             "adding": _being_set_up(conn),
         }
     )
@@ -359,7 +393,11 @@ def _refusal(exc: adding.Refused) -> JSONResponse:
     from mediaman.domain.disks import adding
 
     status = 422 if exc.code in ("bad_name", "bad_path") else 409
-    more = {"folders": exc.folders} if isinstance(exc, adding.NoLeave) else {}
+    more = (
+        {"folders": exc.folders, "line": _delete_line(exc.folders)}
+        if isinstance(exc, adding.NoLeave)
+        else {}
+    )
     return _said(exc.code, status, str(exc), **more)
 
 
@@ -381,6 +419,7 @@ def offer_disks(request: Request) -> JSONResponse:
         made = adding._missing(conn, path, disk_id, libraries)
         return _no_leave(list((made or {}).values()))
 
+    offered = [(c, closed(c.path, c.disk_id)) for c in found]
     return respond_ok(
         {
             "disks": [
@@ -392,9 +431,10 @@ def offer_disks(request: Request) -> JSONResponse:
                     "why_not": c.why_not,
                     "holds": [k for k in _KINDS if k in {kinds.get(x) for x in c.libraries}],
                     "disk_id": c.disk_id,
-                    "no_leave": closed(c.path, c.disk_id),
+                    "no_leave": folders,
+                    "delete_line": _delete_line(folders),
                 }
-                for c in found
+                for c, folders in offered
             ],
             "libraries": [
                 {"id": library, "name": one.title, "kind": one.kind}
@@ -453,7 +493,8 @@ def read_setup(disk_id: _DiskId) -> JSONResponse:
         if step["code"] == "no_leave":
             libraries = adding._libraries(conn, adding._plex(conn))
             missing = libraries and adding._missing(conn, disk.path, disk_id, libraries)
-            step["folders"] = list((missing or {}).values())
+            folders = list((missing or {}).values())
+            step["folders"], step["line"] = folders, _delete_line(folders)
     ready = disk.state != "adding" and all(s["state"] == "done" for s in steps.values())
     return respond_ok({"ready": ready, "steps": steps})
 

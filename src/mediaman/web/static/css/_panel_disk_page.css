@@ -12,6 +12,7 @@
 #you .dk-page :is([data-dk="add"], [data-dk="disk"]) :is(.gl-row__t, .gl-lead h3, .gl-lead p, .setg-row-sub) { overflow-wrap: anywhere; }
 #you .setg-pg .ad-name { width: 240px; max-width: 100%; }
 #you .dk-go-bar { padding: 0 0 16px; }
+#you .dk-page [data-dk="add"] .gl-note + .dk-how { padding-top: 8px; }
 
 @media (max-width: 699.98px) {
   /* A field takes its own line under its name; the free space sits under the path. */

@@ -136,7 +136,7 @@
     var s = stats.storage;
     var words = ' available of ' + size(s.total_bytes);
     var left = MM.panel.disks.without();
-    if (many()) {
+    if (shared()) {
       if (left.length) words += ', without ' + joined(left);
     } else if (unread().length) {
       words += ' on ' + joined(disks().filter(function (d) { return d.readable !== false; })
@@ -393,7 +393,10 @@
         : 'Its titles are back once it is. Nothing is deleted.'];
     }
     if (d.state === 'empty') return ['Empty. You can unplug it now.'];
-    if (d.emptying) return spin('Moving its titles to the other disks, ' + d.emptying.percent + '%');
+    if (d.emptying) {
+      return d.emptying.rest_moved ? ['The rest has moved. You can unplug it now.']
+        : spin('Moving its titles to the other disks, ' + d.emptying.percent + '%');
+    }
     if (d.state === 'errors') return ['Giving errors, so no new titles go there'];
     var m = d.moving;
     if (m) {
@@ -411,18 +414,36 @@
     var figures = reading && reading.readable !== false ? reading : listedReading(d);
     var av = d.state === 'gone' ? 'Counted as gone'
       : away ? (d.away.restart ? '' : 'Away since ' + since(d.away.since))
-        : unreadable ? 'Can’t be read'
-          : size(figures.available_bytes) + ' available of ' + size(figures.total_bytes);
+        : unreadable ? 'Can’t be read right now'
+          // Just added: no reading of it has been made yet.
+          : figures.total_bytes ? size(figures.available_bytes) + ' available of ' + size(figures.total_bytes) : '';
     var line = cardLine(d, reading);
     var bar = away || unreadable ? el('span', 'dk-bar is-lost', null,
       { role: 'img', 'aria-label': d.state === 'gone' ? 'Counted as gone' : away ? 'Away' : 'Can’t be read' })
-      : MM.panel.disks.bar(figures);
+      : figures.total_bytes ? MM.panel.disks.bar(figures) : null;
     var bad = d.state === 'errors' && !d.emptying;
     return link('dk-disk' + (away || unreadable ? ' is-lost' : '') + (bad ? ' is-bad' : ''), 'storage/disk/' + d.id, [
       el('span', 'dk-disk__l', [el('b', null, d.name), el('span', 'dk-av', [av, icon('i-chevron-right')])]),
       bar,
       line && el('p', 'dk-was', line),
-    ]);
+    ], { 'data-k': 'disk ' + d.id });
+  }
+
+  var SETUP = {
+    working: 'Setting it up',
+    waiting: 'Waiting for NZBGet to finish downloading',
+    needs_you: 'It needs you. Open it to see why.',
+  };
+
+  // A disk being set up leads to its steps.
+  function setupCard(a) {
+    var needs = a.state === 'needs_you';
+    var card = link('dk-disk' + (needs ? ' is-bad' : ''), 'storage/add/what', [
+      el('span', 'dk-disk__l', [el('b', null, a.name), el('span', 'dk-av', ['Being set up', icon('i-chevron-right')])]),
+      el('p', 'dk-was', needs ? SETUP.needs_you : spin(SETUP[a.state] || SETUP.working)),
+    ], { 'data-k': 'setup ' + a.id });
+    card.addEventListener('click', function () { MM.panel.diskAdd.open(a); });
+    return card;
   }
 
   var disksMark = '';
@@ -431,24 +452,25 @@
     var pool = MM.panel.disks.pool();
     view.add.hidden = !pool;
     var cards;
-    var mark = JSON.stringify([many() && pool, disks(), on(), new Date().toDateString()]);
+    var adding = (pool && pool.adding) || [];
+    var setting = adding.map(function (a) { return a.id; });
+    var idle = function (d) { return setting.indexOf(d.id) === -1; };
+    var mark = JSON.stringify([many() && pool, adding, disks(), on(), new Date().toDateString()]);
     if (mark === disksMark) return;
     disksMark = mark;
     if (many()) {
       // Largest first.
-      cards = pool.disks.slice().sort(function (a, b) { return b.total - a.total || a.name.localeCompare(b.name); })
+      cards = pool.disks.filter(idle).sort(function (a, b) { return b.total - a.total || a.name.localeCompare(b.name); })
         .map(listedCard);
     } else {
       var rank = function (d) { var k = MM.panel.disks.kinds(d); return k.length ? ['movie', 'tv', 'anime'].indexOf(k[0]) : 3; };
-      cards = disks().slice().sort(function (a, b) { return rank(a) - rank(b); }).map(diskCard);
+      // The one disk in use keeps its card while it is set up for every library.
+      var listed = ((pool && pool.disks) || []).map(function (d) { return d.id; });
+      cards = disks().filter(function (d) { return listed.indexOf(d.id) !== -1 || idle(d); })
+        .sort(function (a, b) { return rank(a) - rank(b); }).map(diskCard);
     }
-    var focused = view.disks.contains(D.activeElement) && D.activeElement.getAttribute('href');
-    view.disks.replaceChildren.apply(view.disks, cards);
-    if (focused) {
-      var back = view.disks.querySelector('a[href="' + focused + '"]');
-      if (back) back.focus({ preventScroll: true });
-    }
-    page.querySelector('[data-dk="making"]').hidden = !cards.length;
+    MM.panel.disks.redraw(view.disks, cards.concat(adding.map(setupCard)), 'a');
+    page.querySelector('[data-dk="making"]').hidden = !cards.length && !adding.length;
   }
 
   /* ── Stopping the use of a disk, and counting one as gone ── */
@@ -513,7 +535,7 @@
       changed: 'What is on the disks has changed. Try again.',
       last: disk.name + ' is the only disk in use.',
       away: disk.name + ' is away.',
-      kept_too_large: 'The kept titles on ' + disk.name + ' don’t fit on the other disks.',
+      kept_too_large: 'What has to stay on ' + disk.name + ' doesn’t fit on the other disks.',
       any: 'Couldn’t stop using ' + disk.name + '. Try again.',
     };
     function send(evict, seen) {
@@ -524,8 +546,9 @@
       done();
       if (!would.kept_fit) {
         return MM.parts.sheet({
-          title: 'The kept titles on ' + disk.name + ' don’t fit on the other disks',
-          text: 'Add a disk first, or stop keeping some.', ok: null, no: 'Close',
+          title: 'What has to stay on ' + disk.name + ' doesn’t fit on the other disks',
+          text: 'Titles that are kept, or have no copy to be found, can’t be evicted. Add a disk, or make room on the others.',
+          ok: null, no: 'Close',
         });
       }
       MM.parts.sheet({
@@ -624,8 +647,8 @@
     }
     unread().forEach(function (d) {
       var here = many() && MM.panel.disks.listed(d.id);
-      // Its card and its question tell of a disk that is away.
-      if (here && (here.state === 'away' || here.state === 'gone')) return;
+      // Its question, or for a shared disk its card, tells of one that is away.
+      if (here && (here.state === 'gone' || (here.state === 'away' && (here.shared || MM.panel.disks.asked(here))))) return;
       var text = unreadWords(d);
       if (lookedAt) text = 'Still can’t be read. Looked at ' + lookedAt + '. ' + text;
       notes.push(plainNote('The ' + d.path + ' disk can’t be read', text, 'Look again'));
@@ -763,8 +786,10 @@
     // Health says nothing of leave to delete for libraries that share disks.
     var closed = noLeave();
     if (closed.length) {
-      out.push({ words: 'mediaman may not delete in ' + joined(closed) + '. Add ' + (closed.length === 1 ? 'it' : 'them') +
-        ' to MEDIAMAN_DELETE_ROOTS where mediaman is set up on your server, then run docker compose up -d.' });
+      var toAdd = MM.panel.disks.pool().delete_line;
+      out.push({ line: toAdd, words: 'mediaman may not delete in ' + joined(closed) + '. ' + (toAdd
+        ? 'Where mediaman runs, add this line and restart it.'
+        : 'Where mediaman runs, add ' + (closed.length === 1 ? 'it' : 'them') + ' to MEDIAMAN_DELETE_ROOTS and restart it.') });
     }
     disks().forEach(function (d) {
       if (d.held_by === 'not_moved_in' && on()) {
@@ -791,7 +816,8 @@
       // The download's name leads to it.
       var words = w.title && w.words.indexOf(w.title) === 0
         ? [link('dk-title', 'downloads', w.title), w.words.slice(w.title.length)] : [w.words];
-      return el('p', 'dk-wait ' + (w.quiet ? 'is-quiet' : 'gl-amber'), [el('span', null, words)].concat(acts));
+      var said = el('p', 'dk-wait ' + (w.quiet ? 'is-quiet' : 'gl-amber'), [el('span', null, words)].concat(acts));
+      return w.line ? el('div', null, [said, MM.panel.disks.line(w.line)]) : said;
     }));
     view.lines.hidden = !found.length;
   }
@@ -1049,16 +1075,10 @@
       return view.perm.replaceChildren(link('gl-row', 'settings/libraries',
         [head, el('span', 'gl-row__v', 'Libraries'), icon('i-chevron-right')]));
     }
-    var how = el('div', 'dk-how', [
-      el('p', null, 'Where mediaman runs, add this line and restart it.'),
-      el('code', null, permission.line),
-    ], { id: 'dk-how' });
+    var how = MM.panel.disks.line(permission.line);
+    how.id = 'dk-how';
+    how.insertBefore(el('p', null, 'Where mediaman runs, add this line and restart it.'), how.firstChild);
     how.hidden = true;
-    var copy = el('button', 'gl-link', 'Copy', { type: 'button', 'aria-label': 'Copy the line' });
-    copy.addEventListener('click', function () {
-      MM.dom.copyText(permission.line).then(function () { copy.textContent = 'Copied'; }, function () { copy.textContent = 'Couldn’t copy'; });
-    });
-    how.appendChild(copy);
     var show = el('button', 'gl-btn', 'Show how', { type: 'button', 'aria-expanded': 'false', 'aria-controls': 'dk-how' });
     show.addEventListener('click', function () {
       how.hidden = !how.hidden;

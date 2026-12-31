@@ -31,7 +31,7 @@ async function page(given) {
   };
   w.went = [];
   w.ctx.MM.you = { shown: () => true, go: (place) => w.went.push(place) };
-  w.ctx.MM.parts.note = (o) => w.build(['div', { class: 'st-note' }, o.title + ' ' + o.text]);
+  w.ctx.MM.parts.note = (o) => w.build(['div', { class: 'st-note' }, ['span', { class: 'st-note__t' }, o.title + ' ' + o.text]]);
   w.build(['div', { 'data-you-group': 'disk' }, ['div', { 'data-dk': 'add' }]]);
   vm.runInContext(fs.readFileSync(path.join(JS, 'panel/disk_add.js'), 'utf8'), w.ctx);
   w.show = async (place) => {

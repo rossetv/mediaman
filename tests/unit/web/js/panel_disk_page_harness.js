@@ -5,6 +5,9 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const { world, run } = require('./panel_shared_world.js');
+const { Node } = require('./fake_dom.js');
+
+Node.prototype.setSelectionRange = function (from, to) { this.selectionStart = from; this.selectionEnd = to; };
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 const plain = (node) => (node ? node.textContent.replace(/\u00a0/g, ' ') : '');
@@ -15,7 +18,7 @@ async function page(given) {
     scripts: ['panel/disks.js'],
     routes: (method, url) => {
       if (url === '/api/disks') return { shared: true, disks: [given.disk] };
-      if (url === '/api/dashboard/stats') return { mode: 'on', storage: { disks: [] } };
+      if (url === '/api/dashboard/stats') return { mode: 'on', storage: { disks: given.readings || [] } };
       return (given.routes || {})[method + ' ' + url] || null;
     },
   });
@@ -47,6 +50,21 @@ const scenarios = {
     const w = await page(given);
     await w.press(w.button(press));
     return w.seen();
+  },
+
+  // A newer reading comes while the name is being typed.
+  async typing({ name, at, ...given }) {
+    const w = await page(given);
+    const input = w.root.querySelector('input');
+    input.focus();
+    input.value = name;
+    w.fire(input, 'input');
+    input.setSelectionRange(at, at);
+    given.disk.free -= 1;
+    w.ctx.MM.panel.disks.again();
+    await w.advance();
+    const now = w.root.querySelector('input');
+    return { value: now.getAttribute('value'), caret: [now.selectionStart, now.selectionEnd], same: now === input };
   },
 
   async rename({ name, ...given }) {

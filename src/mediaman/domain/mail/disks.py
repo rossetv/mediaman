@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Literal
 from urllib.parse import quote
@@ -22,6 +23,8 @@ logger = logging.getLogger(__name__)
 
 #: The key in engine_meta of each mail that went: which, for what, and to whom.
 _SENT_PREFIX = "disks:mail:"
+# What stays on a disk can be every video of a folder mediaman never looked after.
+_NAMED = 10
 
 
 def send(
@@ -35,11 +38,13 @@ def send(
     kept: int = 0,
     partly: int = 0,
     others: int = 0,
+    stays: Sequence[str] = (),
     now: datetime,
 ) -> None:
     """Mail each admin *what* happened to the disk, once for *once*: ``<disk id>:<since when>``,
     the start of the absence or of the emptying. *asked* also needs *on*, when the disk counts as
-    gone. A mail the provider did not take goes on the next call."""
+    gone; *unplug* names what *stays*, where not all could be moved. A mail the provider did not
+    take goes on the next call."""
     mailer = load_mailer(conn, secret_key)
     admins = admin_addresses(conn)
     if mailer is None or not admins:
@@ -61,7 +66,7 @@ def send(
         said = _gone_words(kept, partly, others)
     else:
         subject = f"You can unplug {name} now"
-        said = "It is empty. Its titles are on your other disks."
+        said = _stays_words(stays) if stays else "It is empty. Its titles are on your other disks."
     site = site_of(get_string_setting(conn, "base_url", secret_key=secret_key))
     ask = what == "asked"
     html = mail_template("disk.html").render(
@@ -98,6 +103,14 @@ def _zone(conn: sqlite3.Connection) -> ZoneInfo:
         return ZoneInfo(get_string_setting(conn, "scan_timezone", default="UTC").strip())
     except (ZoneInfoNotFoundError, ValueError):
         return ZoneInfo("UTC")
+
+
+def _stays_words(stays: Sequence[str]) -> str:
+    named = [one_line(name) for name in stays[:_NAMED]]
+    if len(stays) > _NAMED:
+        named.append(f"{len(stays) - _NAMED} more")
+    # A season's name has a comma of its own.
+    return f"The rest has moved to your other disks. Still on it: {'; '.join(named)}."
 
 
 def _count(n: int, one: str, many: str) -> str:

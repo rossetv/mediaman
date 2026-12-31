@@ -1,7 +1,8 @@
 /* Adding a disk: which one, what mediaman sets up, and how far it has got. The server sets up by
    itself and says which disks it is setting up; the tab remembers only the one on show.
 
-   MM.panel.diskAdd.share(id) takes a disk in use to step 2, to be used for every library.
+   MM.panel.diskAdd.share(id) takes a disk in use to step 2, to be used for every library, and
+   open(d) picks a disk being set up before a link to step 2 is followed.
 
    Needs core/api.js, core/dom.js, core/reauth.js, panel/parts.js and panel/disks.js. */
 (function () {
@@ -18,8 +19,9 @@
   var PICK = 'mm-disk-pick';
   var STEPS = ['folders', 'plex', 'nzbget'];
   var KIND_WORDS = { movie: 'films', tv: 'TV', anime: 'anime' };
-  var NOT_HERE = 'Not here? Give mediaman the folder above your media disks in docker-compose.yml, then run ' +
-    'docker compose up -d. That folder should hold media disks only.';
+  var NOT_HERE = 'Not here? Where mediaman runs, add a line like this under volumes, with the folder above your ' +
+    'media disks on both sides, keep the lines already there, and restart it. That folder should hold media disks only.';
+  var VOLUME_LINE = '- /disks:/disks:rslave';
   var BUSY_WORDS = {
     nzbget_busy: 'NZBGet is downloading. This goes on once it is done.',
     plex_silent: 'Plex isn’t answering. This goes on once it does.',
@@ -38,11 +40,11 @@
 
   var at = null; // the address on show, one of ours
   var found = null; // the last answer of the candidates
-  var lost = false; // that answer did not come
+  var lost = ''; // why that answer did not come
   var setup = null; // the last answer of the disk's setup
   var timer = null;
   var turn = 0; // counts each show, so an answer for an earlier one is dropped
-  var refused = null; // {code, folders, words} of the last press
+  var refused = null; // {code, folders, line, words} of the last press
   var typed = ''; // where Plex sees it, as typed
   var sending = false;
   var mark = '';
@@ -82,7 +84,7 @@
     if (d.why_not === 'accent') return REFUSED.accent;
     var held = kindWords(d.holds || []);
     return 'mediaman sees only ' + (held.length === 1 ? 'its ' + held[0] + ' folder' : 'one folder of it') +
-      '. Give mediaman the folder above your media disks in docker-compose.yml, then run docker compose up -d.';
+      '. Give mediaman the folder above your media disks, as said below.';
   }
 
   /* ── Parts ── */
@@ -160,18 +162,22 @@
     return name ? steps[name] : null;
   }
 
-  function noLeaveNote(disk, folders, said) {
-    var text = folders && folders.length
-      ? 'Add its folders to MEDIAMAN_DELETE_ROOTS where mediaman is set up on your server, then run docker compose up -d: ' +
-        folders.join(', ') + '.'
-      : said;
-    return MM.parts.note({ title: 'mediaman may not delete on ' + disk.name, text: text });
+  /* *closed*: {folders, line, words}; the server has no line where no folder is named or one
+     cannot stand in it. */
+  function noLeaveNote(disk, closed) {
+    var folders = closed.folders || [];
+    var text = closed.line ? 'Where mediaman runs, add this line and restart it.'
+      : folders.length ? 'Where mediaman runs, add its folders to MEDIAMAN_DELETE_ROOTS and restart it: ' + folders.join(', ') + '.'
+        : closed.words;
+    var note = MM.parts.note({ title: 'mediaman may not delete on ' + disk.name, text: text });
+    if (closed.line) (note.querySelector('.st-note__t') || note).appendChild(MM.panel.disks.line(closed.line));
+    return note;
   }
 
   function failNote(disk, step) {
     var code = step.code;
     var said = step.said;
-    if (code === 'no_leave') return noLeaveNote(disk, step.folders, said);
+    if (code === 'no_leave') return noLeaveNote(disk, { folders: step.folders, line: step.line, words: said });
     var title = 'mediaman couldn’t set up ' + disk.name;
     var text = said || 'Something went wrong. Try again.';
     if (code === 'plex_cannot_find') {
@@ -195,12 +201,8 @@
   function draw(key, nodes) {
     if (key === mark) return;
     mark = key;
-    var held = D.activeElement && root.contains(D.activeElement) && D.activeElement.getAttribute('data-k');
-    root.replaceChildren.apply(root, nodes.filter(Boolean));
-    if (!held) return;
     // A press that redraws its own button leaves the focus on the one now in its place.
-    var back = root.querySelector('[data-k="' + held + '"]') || root.querySelector('.ad-foot button');
-    if (back) back.focus({ preventScroll: true });
+    MM.panel.disks.redraw(root, nodes, '.ad-foot button');
   }
 
   function diskRow(d) {
@@ -231,7 +233,7 @@
     var head = lead('Which disk?', 'These are the ones mediaman can see and does not use yet.');
     if (!found) {
       return draw('list wait ' + lost, lost
-        ? [head, alertLine('Couldn’t look for disks.'), foot([press('Try again', 'retry', true, function () { lost = false; drawList(); look(); })])]
+        ? [head, alertLine(lost), foot([press('Try again', 'retry', true, function () { lost = ''; drawList(); look(); })])]
         : [head, spin('Looking for disks…')]);
     }
     var rows = settingUp().map(pendingRow).concat(found.disks.map(diskRow));
@@ -239,6 +241,7 @@
       head,
       rows.length ? el('div', 'gl-group', rows) : el('p', 'gl-note', 'mediaman sees no disk it does not use.'),
       el('p', 'gl-note', NOT_HERE),
+      MM.panel.disks.line(VOLUME_LINE),
     ]);
   }
 
@@ -251,7 +254,7 @@
 
   function drawWhat(pick, d) {
     var share = d.disk_id !== null && d.disk_id !== undefined;
-    var closed = d.no_leave && d.no_leave.length ? { folders: d.no_leave } : null;
+    var closed = d.no_leave && d.no_leave.length ? { folders: d.no_leave, line: d.delete_line } : null;
     var leave = closed || (refused && refused.code === 'no_leave' ? refused : null);
     var name = pick.name !== undefined ? pick.name : d.name;
     var shown = { name: name || d.name, path: d.path, libraries: found.libraries };
@@ -276,7 +279,7 @@
       });
     }
     draw(JSON.stringify(['what', d, found.libraries, refused]), [
-      leave && noLeaveNote(shown, leave.folders, leave.words),
+      leave && noLeaveNote(shown, leave),
       lead(d.name, roomWords(d)),
       input && el('div', 'gl-group', row('Name', null, input)),
       el('h3', 'gl-title', 'What mediaman sets up'),
@@ -311,7 +314,8 @@
     draw(JSON.stringify(['progress', at, adding.adding, libraries, setup, refused]), [
       fail && failNote(disk, fail),
       done ? lead(adding.name + ' is ready', 'New titles can go there from now on. There is nothing else to do.')
-        : lead(adding.name, adding.free === undefined ? '' : roomWords(adding)),
+        // No total: the server could not read it just now.
+        : lead(adding.name, adding.total ? roomWords(adding) : adding.total === 0 ? 'Can’t be read right now' : ''),
       where && el('div', 'gl-group', row('Where Plex sees it', 'As you would type it in Plex.', where)),
       el('h3', 'gl-title', done ? 'Set up' : 'Setting up'),
       stepRows(disk, done ? { folders: { sign: 'done' }, plex: { sign: 'done' }, nzbget: { sign: 'done' } } : signs()),
@@ -334,12 +338,12 @@
     return MM.api.get('/api/disks/candidates').then(function (data) {
       if (mine !== turn) return;
       found = data;
-      lost = false;
+      lost = '';
       show();
-    }, function () {
+    }, function (err) {
       if (mine !== turn) return;
       found = null;
-      lost = true;
+      lost = MM.api.messageOf(err, 'Couldn’t look for disks.');
       show();
     });
   }
@@ -386,7 +390,8 @@
     return {
       code: code,
       folders: data.folders,
-      words: REFUSED[code] || (code === 'network_error' ? err.message : fallback),
+      line: data.line,
+      words: REFUSED[code] || MM.api.messageOf(err, fallback),
     };
   }
 
@@ -452,6 +457,7 @@
       // Still no leave: the note is told as the step's own is.
       if (refused.code === 'no_leave' && failedStep()) {
         failedStep().folders = refused.folders;
+        failedStep().line = refused.line;
         failedStep().code = 'no_leave';
         refused = null;
       }
@@ -472,7 +478,7 @@
     if (pick && pick.adding) return drawProgress(pick);
     if (pick) {
       if (!found) return draw('what wait ' + lost, lost
-        ? [alertLine('Couldn’t look for the disk.'), foot([press('Try again', 'retry', true, function () { lost = false; show(); look(); })])]
+        ? [alertLine(lost), foot([press('Try again', 'retry', true, function () { lost = ''; show(); look(); })])]
         : [spin('Looking…')]);
       var d = candidate(pick);
       if (d && !d.why_not) return drawWhat(pick, d);
@@ -506,7 +512,7 @@
     setup = null;
     // What was drawn stands until the newer answer is in.
     if (lost) found = null;
-    lost = false;
+    lost = '';
     show();
     look();
     MM.panel.disks.read();
@@ -516,6 +522,8 @@
   D.addEventListener('mm:you-hidden', function (e) { if (e.detail.group === 'disk') leave(); });
 
   MM.panel.diskAdd = {
+    // The disk whose steps the next visit to step 2 shows.
+    open: function (d) { remember(record(d)); },
     share: function (id) {
       remember({ disk_id: id });
       MM.you.go('storage/add/what');

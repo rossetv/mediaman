@@ -257,6 +257,7 @@ def test_an_emptying_says_how_far_it_is_and_what_stays(client, conn, tmp_path, m
             "other_item": [],
             "unknown": ["/disks/media/films/home.mkv"],
         },
+        "rest_moved": False,
     }
 
 
@@ -294,6 +295,7 @@ def test_a_disk_is_offered_and_added(client, conn, garage) -> None:
             "path": garage,
             "total": 1000 * G,
             "free": 400 * G,
+            "state": "working",
         }
     ]
 
@@ -322,6 +324,9 @@ def test_adding_without_leave_to_delete_names_the_folders(
     conn.commit()
     step = client.get("/api/disks/7/setup").json()["steps"]["folders"]
     assert step["folders"] == [f"{garage}/films"]
+    line = f"MEDIAMAN_DELETE_ROOTS: /disks/elsewhere:{garage}/films"
+    assert (step["line"], offered["delete_line"], refused.json()["line"]) == (line, line, line)
+    assert client.get("/api/disks").json()["adding"][0]["state"] == "needs_you"
 
 
 def test_a_disk_that_does_not_answer_is_not_waited_for(client, garage, monkeypatch) -> None:

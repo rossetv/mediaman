@@ -875,7 +875,7 @@ def test_gone_for_good_says_what_becomes_of_the_titles_before_it_does_anything(y
         ),
         pytest.param(
             {"fits": False, "kept_fit": False},
-            "The kept titles on Archive don’t fit on the other disks",
+            "What has to stay on Archive doesn’t fit on the other disks",
             [],
             id="kept-too-large",
         ),
@@ -916,3 +916,43 @@ def test_leave_to_delete_is_said_by_the_folders_the_server_names(shared, said) -
     got = _run("pooled", permission={"state": "ok", "line": None}, **disks)
 
     assert ("may not delete in /disks/a/films" in got["lines"]) is said
+
+
+def test_a_disk_just_added_shows_no_made_up_figure() -> None:
+    listed = (_listed(1, "Media", 12000), _listed(2, "Garage", total=0, free=0))
+    disks = {"pool": _pool(*listed), "stats": [_stats(_disk("media", id=1))]}
+
+    card = _run("pooled", **disks)["cards"][1]
+
+    assert (card["name"], card["av"], card["bar"]) == ("Garage", "", None)
+
+
+@pytest.mark.parametrize(
+    ("state", "line"),
+    [
+        ("working", "Setting it up"),
+        ("waiting", "Waiting for NZBGet to finish downloading"),
+        ("needs_you", "It needs you. Open it to see why."),
+    ],
+)
+def test_a_disk_being_set_up_has_a_card_that_leads_to_its_steps(state: str, line: str) -> None:
+    disks = _on_disks(_listed(1, "Media", 12000))
+    disks["pool"]["adding"] = [{"id": 9, "name": "Garage", "state": state}]
+
+    card = _run("pooled", **disks)["cards"][-1]
+
+    assert (card["name"], card["line"], card["href"]) == ("Garage", line, "/?you=storage/add/what")
+
+
+@pytest.mark.parametrize("shared", [False, True], ids=["a folder each", "shared"])
+def test_an_unplugged_disk_keeps_its_warning_unless_something_else_tells_of_it(
+    shared: bool,
+) -> None:
+    away = _away(asked=False)
+    listed = (_listed(1, "Media", 12000, shared=shared), {**away, "shared": shared})
+    readings = (_disk("media", id=1), _disk("passport", id=2, readable=False))
+
+    got = _run("pooled", pool=_pool(*listed, shared=shared), stats=[_stats(*readings)])
+
+    assert ("The Passport disk can’t be read" in got["note"]) is not shared
+    assert (", without Passport" in got["fig"]) is shared

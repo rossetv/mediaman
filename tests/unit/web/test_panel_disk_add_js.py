@@ -51,7 +51,8 @@ def _run(scenario: str, **given: Any) -> Any:
 def test_a_disk_that_cannot_be_used_says_why_and_cannot_be_picked() -> None:
     out = _run("list")
     assert "Check the permissions of /disks/passport" in out["text"]
-    assert len(out["buttons"]) == 1 and out["buttons"][0].startswith("Garage")
+    rows = [b for b in out["buttons"] if b != "Copy"]
+    assert len(rows) == 1 and rows[0].startswith("Garage")
 
 
 def test_the_disk_is_added_under_the_name_typed_and_ends_on_its_ready_page() -> None:
@@ -105,3 +106,18 @@ def test_a_disk_in_use_is_taken_up_for_every_library_by_its_own_route() -> None:
     shared = _candidate("Archive", disk_id=3, holds=["movie"])
     out = _run("share", candidates={**CANDIDATES, "disks": [shared]})
     assert [p[0] for p in out["posts"]] == ["/api/disks/3/share"]
+
+
+def test_a_refused_adding_says_what_the_server_said() -> None:
+    silent = {"fail": 503, "error": "disks_silent", "message": "The disks aren’t answering."}
+    out = _run("add", name="Garage", refusal=silent)
+    assert "The disks aren’t answering." in out["text"]
+
+
+def test_the_line_that_gives_leave_to_delete_is_there_to_copy() -> None:
+    line = "MEDIAMAN_DELETE_ROOTS: /media:/disks/garage/films"
+    closed = _candidate("Garage", no_leave=["/disks/garage/films"], delete_line=line)
+    out = _run("refused", candidates={**CANDIDATES, "disks": [closed]})
+    assert "Where mediaman runs, add this line and restart it." in out["before"]["text"]
+    assert line in out["before"]["text"] and "Copy" in out["before"]["buttons"]
+    assert "docker" not in out["before"]["text"]

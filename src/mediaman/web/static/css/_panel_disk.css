@@ -83,6 +83,8 @@
 #you .dk-how { padding: 0 0 12px; font-size: calc(13rem / 17); line-height: 1.45; color: var(--soft); }
 #you .dk-how[hidden] { display: none; }
 #you .dk-how p { margin: 0 0 8px; }
+#you .dk-lines .dk-how { padding: 4px 22px 8px; }
+#you .st-note .dk-how { padding: 10px 0 0; }
 #you .dk-how code { display: block; margin-bottom: 4px; padding: 10px 12px; border-radius: 10px; background: rgb(0 0 0 / .25); color: var(--t1); overflow-wrap: anywhere; user-select: all; }
 
 @media (hover: hover) {

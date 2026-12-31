@@ -184,3 +184,11 @@ def test_the_unplug_mail(conn, mailer):
     assert mail["subject"] == "You can unplug Passport now"
     assert "It is empty. Its titles are on your other disks." in html_to_text(mail["html"])
     assert "Answer" not in mail["html"]
+
+
+def test_the_unplug_mail_names_what_stays_and_does_not_call_the_disk_empty(conn, mailer):
+    _send(conn, stays=["Night Ferry", "Dockside, Season 2"])
+
+    text = html_to_text(mailer.sent[0]["html"])
+    assert "Still on it: Night Ferry; Dockside, Season 2." in text
+    assert "empty" not in text

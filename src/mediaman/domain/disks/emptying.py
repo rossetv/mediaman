@@ -2,7 +2,8 @@
 
 ``stop_using`` says first what does not fit and takes the person's leave to evict for it. From then
 on ``carry_on``, each minute, queues one move at a time, evicts a title leave was given for only
-where nothing more fits, and calls the disk empty once nothing of a title is left on it.
+where nothing more fits, and calls the disk empty once nothing of a title is left on it. Where only
+what cannot be moved stays, the admins are told that it can be unplugged all the same.
 """
 
 from __future__ import annotations
@@ -208,6 +209,30 @@ def _unknown(conn: sqlite3.Connection, disk: places.Disk, here: Sequence[_Title]
     )
 
 
+def _busy(conn: sqlite3.Connection, disk_id: int) -> bool:
+    """Whether a move from or to the disk, or a download onto it, is not over."""
+    return (
+        conn.execute(
+            f"SELECT 1 FROM engine_moves WHERE (from_disk = ? OR to_disk = ?) AND state IN {_ACTIVE}"  # nosec B608
+            " UNION ALL SELECT 1 FROM engine_grabs g JOIN engine_grab_places p ON p.grab_id = g.id"
+            " JOIN engine_root_folders r ON r.id = p.root_folder_id"
+            " WHERE r.disk_id = ? AND g.state NOT IN ('imported', 'failed', 'cancelled')",
+            (disk_id, disk_id, disk_id),
+        ).fetchone()
+        is not None
+    )
+
+
+def rest_moved(conn: sqlite3.Connection, disk_id: int, stays: tuple[list[str], ...]) -> bool:
+    """Whether all that can be moved from an emptying disk has been, and what is left of it is
+    what *stays*, the answer of ``left``, names."""
+    row = conn.execute("SELECT emptying_at FROM engine_disks WHERE id = ?", (disk_id,)).fetchone()
+    if not any(stays) or row is None or row["emptying_at"] is None or _busy(conn, disk_id):
+        return False
+    failed = _failed(conn, disk_id, row["emptying_at"])
+    return all(failed.get(t.title) in ("unread", "other_item") for t in _on_disk(conn, disk_id))
+
+
 # What the other disks take.
 
 
@@ -323,7 +348,8 @@ def stop_using(
     if not found.kept_fit:
         raise Refused(
             "kept_dont_fit",
-            f"The kept titles on {disk.name} don’t fit on the other disks.",
+            f"What has to stay on {disk.name} doesn’t fit on the other disks."
+            " Add a disk, or make room on them.",
         )
     if not found.fits and (not evict or seen != found.seen):
         raise Refused("no_room", "The other disks have too little room.")
@@ -368,23 +394,36 @@ def _use(conn: sqlite3.Connection, disk_id: int, was: str) -> None:
 
 
 def carry_on(conn: sqlite3.Connection, secret_key: str, *, now: datetime) -> None:
-    """Take each emptying a step further, and tell the admins of an emptied disk. To be called
-    outside a write transaction."""
+    """Take each emptying a step further, and tell the admins of a disk that can be unplugged.
+    To be called outside a write transaction."""
     for disk in places.disks(conn, "emptying"):
         if not _away(conn, disk):
             _step(conn, disk, secret_key)
+            stays = left(conn, disk.id)
+            if rest_moved(conn, disk.id, stays):
+                _tell(conn, disk, secret_key, now, [name for names in stays for name in names])
     for disk in places.disks(conn, "empty"):
-        row = conn.execute(
-            "SELECT emptying_at FROM engine_disks WHERE id = ?", (disk.id,)
-        ).fetchone()
-        mail.send(
-            conn,
-            secret_key,
-            "unplug",
-            disk.name,
-            once=f"{disk.id}:{row['emptying_at']}",
-            now=now,
-        )
+        _tell(conn, disk, secret_key, now, [])
+
+
+def _tell(
+    conn: sqlite3.Connection,
+    disk: places.Disk,
+    secret_key: str,
+    now: datetime,
+    stays: list[str],
+) -> None:
+    """The mail that the disk can be unplugged, once for one emptying."""
+    row = conn.execute("SELECT emptying_at FROM engine_disks WHERE id = ?", (disk.id,)).fetchone()
+    mail.send(
+        conn,
+        secret_key,
+        "unplug",
+        disk.name,
+        once=f"{disk.id}:{row['emptying_at']}",
+        stays=stays,
+        now=now,
+    )
 
 
 def _away(conn: sqlite3.Connection, disk: places.Disk) -> bool:
@@ -501,13 +540,7 @@ def _evict_one(
 
 def _finish(conn: sqlite3.Connection, disk: places.Disk) -> None:
     """Call the disk empty, unless something of a title is still on it or on its way to it."""
-    if conn.execute(
-        f"SELECT 1 FROM engine_moves WHERE (from_disk = ? OR to_disk = ?) AND state IN {_ACTIVE}"  # nosec B608
-        " UNION ALL SELECT 1 FROM engine_grabs g JOIN engine_grab_places p ON p.grab_id = g.id"
-        " JOIN engine_root_folders r ON r.id = p.root_folder_id"
-        " WHERE r.disk_id = ? AND g.state NOT IN ('imported', 'failed', 'cancelled')",
-        (disk.id, disk.id, disk.id),
-    ).fetchone():
+    if _busy(conn, disk.id):
         return
     emptying_at = conn.execute(
         "SELECT emptying_at FROM engine_disks WHERE id = ?", (disk.id,)

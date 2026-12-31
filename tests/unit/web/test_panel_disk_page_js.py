@@ -111,3 +111,33 @@ def test_a_disk_that_holds_one_library_is_offered_for_all_of_them() -> None:
     out = _run("act", disk, press="Use it for everything")
     assert "It holds only films now." in out["text"]
     assert out["shared"] == [3]
+
+
+def test_a_reading_that_comes_while_the_name_is_typed_leaves_the_caret_where_it_is() -> None:
+    out = _run("typing", _disk(), name="Passport two", at=8)
+    assert out == {"value": "Passport two", "caret": [8, 8], "same": False}
+
+
+def test_once_all_that_can_move_has_the_disk_can_be_unplugged_and_what_stays_is_named() -> None:
+    left = {"unread": ["Night Ferry"], "other_item": ["Orbit Nine"], "unknown": ["films/a.mkv"]}
+    emptying = {"moved": G, "of": 2 * G, "percent": 50, "left": left, "rest_moved": True}
+    out = _run("look", _disk(state="emptying", emptying=emptying))
+    assert "You can unplug Passport now" in out["text"]
+    for words in ("Night Ferry can’t be read", "Orbit Nine couldn’t be moved", "films/a.mkv isn’t"):
+        assert words in out["text"]
+    assert "“Gone for good” then lets people get those titles again." in out["text"]
+    assert "It is empty" not in out["text"] and "You get a message" not in out["text"]
+    assert out["buttons"] == ["Keep using it", "Done"]
+
+
+@pytest.mark.parametrize(
+    ("readings", "failed"),
+    [([], False), ([{"id": 3, "readable": False}], True)],
+    ids=["none made yet", "a reading failed"],
+)
+def test_a_disk_with_no_total_known_gets_no_made_up_figure(
+    readings: list[dict[str, Any]], failed: bool
+) -> None:
+    out = _run("look", _disk(total=0, free=0), readings=readings)
+    assert "available of" not in out["text"]
+    assert ("Can’t be read right now" in out["text"]) is failed

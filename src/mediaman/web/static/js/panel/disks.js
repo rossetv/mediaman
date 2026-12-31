@@ -13,6 +13,8 @@
    fits(disk)  the sentence of how much more fits
    bar(disk)   a .dk-bar of each kind's stays and reclaimable, then Other
    size(bytes) "1.17 TB"
+   redraw(root, nodes, otherwise)  puts *nodes* in *root*, the focus and the caret staying put
+   line(text)  a line to add where mediaman runs, with its Copy
    joined(names) "Media, Archive and Flash"
    pool()      the last answer of /api/disks, or null; read along with the stats
    many()      two or more disks are listed there
@@ -277,6 +279,30 @@
     }, function () { /* the page stands as the figures alone draw it */ });
   }
 
+  /* ── Parts of the pages ── */
+
+  /* The one that had the focus, by its data-k, has it again, or what *otherwise* selects. */
+  function redraw(root, nodes, otherwise) {
+    var had = D.activeElement && root.contains(D.activeElement) ? D.activeElement : null;
+    var key = had && had.getAttribute('data-k');
+    var from = had && had.selectionStart;
+    var to = had && had.selectionEnd;
+    root.replaceChildren.apply(root, nodes.filter(Boolean));
+    if (!key) return;
+    var back = root.querySelector('[data-k="' + key + '"]') || root.querySelector(otherwise);
+    if (!back) return;
+    back.focus({ preventScroll: true });
+    if (typeof from === 'number' && back.setSelectionRange) back.setSelectionRange(from, to);
+  }
+
+  function line(text) {
+    var copy = el('button', 'gl-link', 'Copy', { type: 'button', 'aria-label': 'Copy the line' });
+    copy.addEventListener('click', function () {
+      MM.dom.copyText(text).then(function () { copy.textContent = 'Copied'; }, function () { copy.textContent = 'Couldn’t copy'; });
+    });
+    return el('div', 'dk-how', [el('code', null, text), copy]);
+  }
+
   /* ── Reading ── */
 
   function looking() { return !D.hidden && D.documentElement.classList.contains('has-you'); }
@@ -347,6 +373,8 @@
     bar: bar,
     size: size,
     joined: joined,
+    redraw: redraw,
+    line: line,
     pool: function () { return pooled; },
     many: many,
     listed: listed,

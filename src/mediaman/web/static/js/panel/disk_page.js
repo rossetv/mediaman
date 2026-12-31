@@ -43,10 +43,14 @@
     return d.getDate() + '\u00a0' + MONTHS[d.getMonth()];
   }
 
+  function reading(d) {
+    var data = MM.panel.disks.data();
+    return ((data && data.storage && data.storage.disks) || []).filter(function (r) { return r.id === d.id; })[0];
+  }
+
   // The figures of the reading that has them, else what the list alone says.
   function figures(d) {
-    var data = MM.panel.disks.data();
-    var mine = ((data && data.storage && data.storage.disks) || []).filter(function (r) { return r.id === d.id; })[0];
+    var mine = reading(d);
     if (mine && mine.readable !== false) return mine;
     var mayGo = 0;
     var kinds = {};
@@ -63,7 +67,7 @@
     return el('div', 'gl-lead', [el('h3', null, title), words && el('p', amber ? 'gl-amber' : null, words)]);
   }
 
-  function button(label, key, then, main) {
+  function press(label, key, then, main) {
     var b = el('button', 'gl-btn' + (main ? ' gl-btn--main' : ''), label, { type: 'button', 'data-k': key, 'data-changes': '' });
     b.addEventListener('click', function () { if (b.getAttribute('aria-disabled') !== 'true') then(b); });
     return b;
@@ -109,7 +113,7 @@
       MM.panel.disks.again();
       if (at !== id) return;
       var said = err && err.data && err.data.said;
-      refused = (err && WORDS[err.error]) || said || (err && err.error === 'network_error' ? err.message : 'That did not work. Try again.');
+      refused = (err && WORDS[err.error]) || said || MM.api.messageOf(err, 'That did not work. Try again.');
       draw(true);
     });
   }
@@ -164,15 +168,20 @@
 
   /* ── What each state shows ── */
 
-  function barFor(d, reading, label) {
-    return label ? lostBar(label) : MM.panel.disks.bar(reading || figures(d));
+  // With no total known there is no figure to give and no bar to fill.
+  function barFor(found) {
+    return found.total_bytes ? MM.panel.disks.bar(found) : null;
   }
 
-  function head(d, reading) {
-    return lead(d.name, size(reading.available_bytes) + ' available of ' + size(reading.total_bytes));
+  function head(d, found) {
+    if (found.total_bytes) return lead(d.name, size(found.available_bytes) + ' available of ' + size(found.total_bytes));
+    var mine = reading(d);
+    var failed = !!mine && mine.readable === false;
+    return lead(d.name, failed ? 'Can’t be read right now' : '', failed);
   }
 
-  function leftLines(d) {
+  /* *done* once all that can move has: what is named stays, and nothing is left to wait for. */
+  function leftLines(d, done) {
     var left = (d.emptying && d.emptying.left) || {};
     function names(all) {
       var shown = all.length > NAMED ? all.slice(0, NAMED).concat((all.length - NAMED) + ' more') : all;
@@ -182,14 +191,13 @@
     var unread = left.unread || [];
     if (unread.length) {
       var one = unread.length === 1;
-      out.push(names(unread) + ' can’t be read, so ' + (one ? 'it stays' : 'they stay') + ' on ' + d.name + '. ' +
-        (one ? 'Get it again from its page' : 'Get them again from their pages') + ' once the disk is out.');
+      out.push(names(unread) + ' can’t be read, so ' + (one ? 'it stays' : 'they stay') + ' on ' + d.name + '.');
     }
     var other = left.other_item || [];
     if (other.length) {
       var single = other.length === 1;
       out.push(names(other) + ' couldn’t be moved: Plex would list ' + (single ? 'it as another title' : 'them as other titles') +
-        '. Delete ' + (single ? 'it' : 'them') + ' here, or leave the disk in.');
+        '.' + (done ? '' : ' Delete ' + (single ? 'it' : 'them') + ' here, or leave the disk in.'));
     }
     var unknown = left.unknown || [];
     if (unknown.length) {
@@ -200,25 +208,43 @@
     return out.map(function (words) { return el('p', 'gl-note gl-amber', words); });
   }
 
+  function keepUsing() {
+    return press('Keep using it', 'keep', function (b) { act('/keep', 'keep using a disk', b, 'Saving…'); });
+  }
+
+  function done() {
+    return el('button', 'gl-btn gl-btn--main', 'Done', { type: 'button', 'data-k': 'done', 'data-you-go': 'storage' });
+  }
+
+  // What stays cannot be moved, so the disk may go; the question that follows frees those titles.
+  function restMoved(d) {
+    var left = d.emptying.left;
+    var titles = (left.unread || []).length + (left.other_item || []).length;
+    return [
+      lead('You can unplug ' + d.name + ' now', 'The rest has moved to your other disks. What is named below stays on it.'),
+    ].concat(leftLines(d, true), titles && el('p', 'gl-note',
+      'Once it is unplugged, mediaman asks whether it is coming back. “Gone for good” then lets people get ' +
+      (titles === 1 ? 'that title' : 'those titles') + ' again.'), refusedLine(), el('div', 'ad-foot', [keepUsing(), done()]));
+  }
+
   function emptying(d) {
     var e = d.emptying;
-    var reading = figures(d);
+    if (e.rest_moved) return restMoved(d);
+    var found = figures(d);
     var bar = el('span', 'gl-bar', el('i'), {
       role: 'progressbar', 'aria-label': 'Moving its titles', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(e.percent),
     });
     bar.firstChild.style.width = e.percent + '%';
     var move = row('Moving its titles to the other disks',
-      size(e.moved) + ' of ' + size(e.of) + ' moved. You get a message when you can unplug it.',
-      button('Keep using it', 'keep', function (b) { act('/keep', 'keep using a disk', b, 'Saving…'); }));
-    return [head(d, reading), barFor(d, reading), group([move, el('div', 'dk-go-bar', bar)])].concat(leftLines(d), refusedLine());
+      size(e.moved) + ' of ' + size(e.of) + ' moved. You get a message when you can unplug it.', keepUsing());
+    return [head(d, found), barFor(found), group([move, el('div', 'dk-go-bar', bar)])].concat(leftLines(d), refusedLine());
   }
 
   function empty(d) {
-    var done = el('button', 'gl-btn gl-btn--main', 'Done', { type: 'button', 'data-k': 'done', 'data-you-go': 'storage' });
     return [
       lead('You can unplug ' + d.name + ' now', 'It is empty, and leaves the list once it is unplugged.'),
       refusedLine(),
-      el('div', 'ad-foot', [button('Use it again', 'use', function (b) { act('/use', 'use a disk again', b, 'Saving…'); }), done]),
+      el('div', 'ad-foot', [press('Use it again', 'use', function (b) { act('/use', 'use a disk again', b, 'Saving…'); }), done()]),
     ];
   }
 
@@ -232,7 +258,7 @@
       lead(d.name, 'Away since ' + since(d.away.since), true),
       lostBar('Away'),
       d.away.can_go && group([row('This disk is gone for good', 'If it broke or will never be plugged in again.',
-        button('Gone for good', 'gone', function (b) { MM.panel.diskActions.gone(d, b); }))]),
+        press('Gone for good', 'gone', function (b) { MM.panel.diskActions.gone(d, b); }))]),
       refusedLine(),
     ];
   }
@@ -242,7 +268,7 @@
     return [
       lead(d.name, 'Counted as gone', true),
       lostBar('Counted as gone'),
-      group([row('Take it off the list', 'If it ever comes back, you can add it again.', button('Take it off', 'off', function (b) {
+      group([row('Take it off the list', 'If it ever comes back, you can add it again.', press('Take it off', 'off', function (b) {
         var target = '/api/disks/' + d.id;
         send(function () { return MM.api.delete(target); }, 'take a disk off the list', b, 'Removing…', toStorage);
       }))]),
@@ -251,18 +277,18 @@
   }
 
   function healthy(d) {
-    var reading = figures(d);
+    var found = figures(d);
     var holds = ['movie', 'tv', 'anime'].filter(function (k) { return (d.holds || []).indexOf(k) !== -1; })
       .map(function (k) { return KIND_WORDS[k]; });
     var share = d.shared === false && d.can_share && row('Use it for everything',
       'It holds only ' + (joined(holds) || 'its own libraries') + ' now. mediaman makes folders for the other libraries on it.',
-      button('Use it for everything', 'share', function () { MM.panel.diskAdd.share(d.id); }));
+      press('Use it for everything', 'share', function () { MM.panel.diskAdd.share(d.id); }));
     // Its button is as wide as its name, too wide to stand beside it on a phone.
     if (share) share.classList.add('dk-wide');
     var stop = d.can_stop && row('Stop using this disk',
       'mediaman moves its titles to the other disks first, then tells you when you can unplug it.',
-      button('Stop using it', 'stop', function (b) { MM.panel.diskActions.stop(d, b); }));
-    return [head(d, reading), barFor(d, reading), group([share, nameRow(d), stop]), refusedLine()];
+      press('Stop using it', 'stop', function (b) { MM.panel.diskActions.stop(d, b); }));
+    return [head(d, found), barFor(found), group([share, nameRow(d), stop]), refusedLine()];
   }
 
   function body() {
@@ -270,7 +296,7 @@
     if (!d) {
       if (failed && !MM.panel.disks.pool()) {
         return [lead('Disk', ''), el('p', 'gl-note gl-amber', 'Couldn’t load this disk.', { role: 'alert' }),
-          el('div', 'ad-foot', [button('Try again', 'retry', function () { failed = false; MM.panel.disks.again(); draw(true); }, true)])];
+          el('div', 'ad-foot', [press('Try again', 'retry', function () { failed = false; MM.panel.disks.again(); draw(true); }, true)])];
       }
       if (!read) return [el('p', 'gl-note ad-wait', [el('i', 'gl-spin', null, { 'aria-hidden': 'true' }), 'Looking…'], { role: 'status' })];
       return [lead('This disk is no longer listed', 'It may have been unplugged or taken off the list.'),
@@ -287,15 +313,10 @@
   function draw(anyway) {
     if (id === null) return;
     var d = listed();
-    var next = JSON.stringify([id, d, d && figures(d), read, failed, refused]);
+    var next = JSON.stringify([id, d, d && figures(d), d && reading(d), read, failed, refused]);
     if (!anyway && next === mark) return;
     mark = next;
-    var held = D.activeElement && root.contains(D.activeElement) && D.activeElement.getAttribute('data-k');
-    root.replaceChildren.apply(root, body().filter(Boolean));
-    if (held) {
-      var back = root.querySelector('[data-k="' + held + '"]') || root.querySelector('button');
-      if (back) back.focus({ preventScroll: true });
-    }
+    MM.panel.disks.redraw(root, body(), 'button');
     MM.you.retitle();
   }
 
@@ -306,7 +327,7 @@
   function schedule() {
     clearTimeout(timer);
     var d = listed();
-    var busy = d && (d.emptying || d.moving);
+    var busy = d && ((d.emptying && !d.emptying.rest_moved) || d.moving);
     timer = setTimeout(MM.api.poll(function () {
       if (!onShow()) return;
       if (!D.hidden) MM.panel.disks.again();

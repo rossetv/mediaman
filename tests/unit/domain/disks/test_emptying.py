@@ -67,9 +67,14 @@ class Emptied:
             evict_only_recoverable="false",
         )
         self.sent: list[tuple[str, str]] = []
-        monkeypatch.setattr(
-            mail, "send", lambda conn, key, what, name, **kw: self.sent.append((what, name))
-        )
+        #: By *once*, as the mail goes once for each, what it says stays.
+        self.stays: dict[str, list[str]] = {}
+
+        def send(conn, key, what, name, *, once, stays=(), **_):
+            self.sent.append((what, name))
+            self.stays.setdefault(once, list(stays))
+
+        monkeypatch.setattr(mail, "send", send)
 
     def stop(self, **kwargs) -> None:
         emptying.stop_using(self.conn, self.rig.disks["media"], **kwargs)
@@ -270,6 +275,9 @@ def test_a_subtitle_that_cannot_be_read_stays_and_the_film_moves(emptied, monkey
     assert subtitle.read_text() == "words"
     assert emptying.left(emptied.conn, emptied.rig.disks["media"]) == (["Night Ferry"], [], [])
     assert emptied.row()["state"] == "emptying"
+    # All that can move has, so the disk can go, and the one mail names what stays.
+    assert ("unplug", "media") in emptied.sent
+    assert list(emptied.stays.values()) == [["Night Ferry"]]
 
 
 def test_what_lies_in_a_titles_own_folder_goes_with_it(emptied):
@@ -323,7 +331,8 @@ def test_a_video_left_in_a_library_folder_keeps_the_disk_from_being_empty(emptie
     assert emptied.row()["state"] == "empty"
 
 
-def test_a_title_plex_would_list_twice_is_left_and_named(emptied):
+def _listed_twice(emptied):
+    """A title that was not moved because Plex would list it as another one."""
     file = emptied.rig.path("media", "films", FILM, "a.mkv")
     file.parent.mkdir(parents=True)
     file.write_bytes(b"x")
@@ -342,6 +351,10 @@ def test_a_title_plex_would_list_twice_is_left_and_named(emptied):
         " '2026-01-01', '2026-01-01')",
         (movie, emptied.rig.disks["media"], emptied.rig.disks["archive"]),
     )
+
+
+def test_a_title_plex_would_list_twice_is_left_and_named(emptied):
+    _listed_twice(emptied)
     emptied.stop()
 
     emptied.minutes(2)
@@ -387,3 +400,15 @@ def test_what_can_still_be_read_of_a_season_is_tried_again(emptied):
     emptied.minutes()
 
     assert emptied.rig.path("archive", "tv", SHOW, "Season 1", f"{SHOW} S01E01.mkv").exists()
+
+
+def test_nothing_is_said_to_be_movable_off_while_a_title_still_waits(emptied):
+    _listed_twice(emptied)
+    emptied.film("Night Ferry", 1, day="01-01")
+    emptied.stop()
+    emptied.free["archive"] = 0
+
+    emptied.minutes(3)
+
+    assert emptying.left(emptied.conn, emptied.rig.disks["media"])[1] == [FILM]
+    assert emptied.sent == []
