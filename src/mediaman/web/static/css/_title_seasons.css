@@ -22,7 +22,8 @@
 .sh .sa-anew[aria-busy="true"] > .mk-season__ico { display: none; }
 .sa-anew .btn-spinner { margin: 0; }
 /* An episode that can't be played just now leads nowhere, and nothing of it says it would. */
-.ttl .sl .watch-eprow:has(> .watch-ep--away), .ttl .sl .watch-eprow:has(> .watch-ep--away):hover { background: none; box-shadow: none; transform: none; }
+.ttl .sl .watch-eprow:has(> .watch-ep--away) { background: none; box-shadow: none; transform: none; }
+@media (hover: hover) { .ttl .sl .watch-eprow:has(> .watch-ep--away):hover { background: none; box-shadow: none; transform: none; } }
 .watch-ep--away, .watch-ep--away:active { cursor: default; background: none; transform: none; }
 .ttl .sl .watch-ep--away .watch-ep__play { display: none; }
 .ttl .sl .watch-eprow .watch-ep--away .watch-ep__thumb > img { filter: none; transform: none; }
