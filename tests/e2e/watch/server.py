@@ -19,6 +19,11 @@ Seams, all in this process and none in the app:
   go counts each title for its recorded size.
 - downloads: the app runs with the engine on. The real one is never started:
   ``tests.helpers.fake_engine.FakeEngine``, filled by the state, is published in its place.
+- several disks: in the ``disks_*`` states and ``title_away`` (``states_disks.py``) the library
+  folders are real, under a folder of the server's own that is removed as it stops; the app
+  reads a mount table made up for them, ``shutil.disk_usage`` answers their made-up sizes, Plex's
+  libraries and folder browser are ``FakeMediaPlex`` over those folders, NZBGet is the client
+  tests' stand-in, and while a state adds a disk its setup is run as the app's tick would.
 - setup: in the ``fresh`` states there is no account, and the setup code is fixed
   (``states.SETUP_CODE``); plex.tv, the Sonarr and Radarr a library is brought in from,
   NZBGet at nzbget.test:6789 and an SMTP server at smtp.test are fakes too.
@@ -61,8 +66,11 @@ import io
 import json
 import os
 import secrets
+import shutil
+import signal
 import sqlite3
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -81,6 +89,7 @@ from tests.e2e.watch import library as lib
 from tests.e2e.watch import (
     states,
     states_admin,
+    states_disks,
     states_household,
     states_setup,
     states_sign_in,
@@ -318,8 +327,24 @@ def _install_key_checks() -> None:
 def _install_disks() -> None:
     from mediaman.domain.engine.library import presence
     from mediaman.domain.eviction import disks, line, preview
+    from mediaman.platform.storage import mounts
 
     devices: dict[str, int] = {}
+
+    usage = shutil.disk_usage
+
+    def disk_usage(path: Any) -> Any:
+        asked = os.fspath(path)
+        for disk, (total, free) in list(world.disk_sizes.items()):
+            if asked == disk or asked.startswith(disk + "/"):
+                usage(asked)  # one that is unplugged answers nothing
+                return type(usage("/"))(total, total - free, free)
+        return usage(path)
+
+    shutil.disk_usage = disk_usage  # type: ignore[assignment]
+    # On Linux a test's folders are under /tmp, which holds no media disk.
+    mounts._SYSTEM = ("/proc", "/sys", "/dev")
+    world.mountinfo = mounts._MOUNTINFO
 
     def read(folder: str) -> disks._Reading | str:
         found = world.disks.get(folder, "the folder is missing")
@@ -327,7 +352,8 @@ def _install_disks() -> None:
             return found
         # A device each, so stand-in disks that read alike stay apart.
         shared = states_admin.SHARED if _AdminView().state in states_admin.STATES else {}
-        device = devices.setdefault(shared.get(folder, folder), len(devices) + 1)
+        key = world.devices.get(folder, shared.get(folder, folder))
+        device = devices.setdefault(key, len(devices) + 1)
         return disks._Reading(*found, device, folder, presence.Look(folder, True, False))
 
     def within(path: str, roots: list[str]) -> bool:
@@ -744,6 +770,13 @@ def _install_fakes(log: Path) -> None:
             parts.netloc == "nzbget.test:6789" and "nzbget" in world.down
         ):
             raise requests.ConnectionError(f"e2e: {parts.netloc} does not answer")
+        if parts.netloc == "plex.test:32400" and world.plex_disks is not None:
+            # Its libraries' listings stay the stand-in's own.
+            ours = parts.path.startswith(("/services/browse", "/library/sections", "/:/prefs"))
+            if method != "GET" or (ours and not parts.path.endswith("/all")):
+                return world.plex_disks.dispatch(  # type: ignore[no-any-return]
+                    None, method, url, headers=_kwargs.get("headers"), params=params
+                )
         if parts.netloc == "plex.test:32400" and method == "GET":
             if parts.path == "/transcode/sessions":
                 body = '{"MediaContainer": {"size": 0}}'
@@ -753,6 +786,10 @@ def _install_fakes(log: Path) -> None:
             return _plex_tv(method, parts.path)
         if parts.hostname == "remote.plex.test":
             raise requests.ConnectionError("e2e: the remote address does not answer")
+        if parts.netloc == "nzbget.test:6789" and world.nzbget_disks is not None:
+            return world.nzbget_disks.answer(  # type: ignore[no-any-return]
+                method, url, json=json, **_kwargs
+            )
         if parts.netloc == "nzbget.test:6789" and parts.path == "/jsonrpc":
             return _nzbget(json.get("method") if isinstance(json, dict) else None)
         if parts.hostname == "indexer.test":
@@ -872,6 +909,7 @@ def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
                 raise ValueError(f"{name} is set only at start")
             _finish_requests()
             _finish_portraits()
+            _finish_setup()
             # A film a page was closed on counts as playing for minutes, so it could not be evicted.
             get_stream_manager().stop_all()
             states.apply(conn, world, name, secret_key)
@@ -1023,6 +1061,37 @@ def _finish_requests() -> None:
         time.sleep(0.01)
 
 
+_setting_up = threading.Lock()
+
+
+def _finish_setup() -> None:
+    """Stop running the disks' setup, and wait for the step under way."""
+    world.ticking = False
+    world.release.set()
+    with _setting_up:
+        pass
+
+
+def _run_setup(db_path: str) -> None:
+    """In the states that add a disk, take its setup on as the app's tick would, only often."""
+    from mediaman.domain.disks import adding
+    from mediaman.domain.engine.live.config import build_download_setup
+    from mediaman.platform.db import open_thread_connection
+
+    while True:
+        time.sleep(0.3)
+        with _setting_up:
+            if not world.ticking:
+                continue
+            try:
+                with contextlib.closing(open_thread_connection(db_path)) as conn:
+                    setup = build_download_setup(conn, os.environ["MEDIAMAN_SECRET_KEY"])
+                    client = None if setup is None else setup.client
+                    adding.carry_on(conn, adding._plex(conn), client)
+            except Exception:
+                traceback.print_exc()
+
+
 def _finish_portraits() -> None:
     """Wait for each taste portrait still being made, so one begun before a state is put in
     cannot be written over it."""
@@ -1147,6 +1216,12 @@ def main() -> None:
             "MEDIAMAN_FORCE_SECURE_COOKIES": "false",
         }
     )
+    world.delete_roots = os.environ["MEDIAMAN_DELETE_ROOTS"]
+    # Outside the data folder, which holds no media disk, and short to read on the page.
+    keep = os.path.realpath(tempfile.mkdtemp(prefix="mm-", dir="/tmp"))
+    world.disk_base = f"{keep}/disks"
+    # uvicorn hands a SIGTERM on once it has shut down; left to itself it skips the clearing.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     escaped = data_dir / "escaped.log"
     escaped.touch()
     base.FAKE_HOSTS.update(NEW_HOSTS)
@@ -1187,13 +1262,17 @@ def main() -> None:
     app.add_middleware(base.ServingMarker)
     _routes(app, db_path, secret_key)
     threading.Thread(target=_hear_tvs, daemon=True).start()
-    uvicorn.run(
-        behind_proxies(app, base.TRUSTED_PEER),
-        host="127.0.0.1",
-        port=port,
-        log_level="warning",
-        proxy_headers=False,
-    )
+    threading.Thread(target=_run_setup, args=(db_path,), daemon=True).start()
+    try:
+        uvicorn.run(
+            behind_proxies(app, base.TRUSTED_PEER),
+            host="127.0.0.1",
+            port=port,
+            log_level="warning",
+            proxy_headers=False,
+        )
+    finally:
+        states_disks.clear(keep)
 
 
 if __name__ == "__main__":
