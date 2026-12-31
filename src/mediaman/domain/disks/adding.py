@@ -433,7 +433,12 @@ def _pending(conn: sqlite3.Connection) -> set[int]:
 
 
 def _fresh() -> dict[str, dict[str, Any]]:
-    return {step: {"state": "todo", "code": None, "said": None, "since": None} for step in _STEPS}
+    setup: dict[str, dict[str, Any]] = {
+        step: {"state": "todo", "code": None, "said": None, "since": None} for step in _STEPS
+    }
+    # By root folder's id, whether Plex listed it before mediaman told Plex of it.
+    setup["plex"]["listed"] = {}
+    return setup
 
 
 def _write_setup(conn: sqlite3.Connection, disk_id: int, setup: Mapping[str, Any]) -> None:
@@ -441,11 +446,17 @@ def _write_setup(conn: sqlite3.Connection, disk_id: int, setup: Mapping[str, Any
 
 
 def _start_again(conn: sqlite3.Connection, disk_id: int) -> None:
-    """Have every step taken anew. Folders still waiting for an earlier round's go on waiting."""
+    """Have every step taken anew. Folders still waiting for an earlier round's go on waiting, and
+    what was found of them stays known."""
     old = _setup(conn, disk_id)
     setup = _fresh()
     if any(step["state"] != "done" for step in old.values()):
         setup["folders"]["roots"] = old["folders"].get("roots", [])
+        found = (("folders", "was_ours"), ("folders", "ours"), ("plex", "listed"))
+        for step, key in found:
+            setup[step].pop(key, None)
+            if key in old[step]:
+                setup[step][key] = old[step][key]
     _write_setup(conn, disk_id, setup)
 
 
@@ -638,19 +649,46 @@ def _set_state(conn: sqlite3.Connection, disk_id: int, state: str) -> None:
         conn.execute("UPDATE engine_disks SET state = ? WHERE id = ?", (state, disk_id))
 
 
-def _clear(disk: places.Disk) -> None:
+def _were_ours(conn: sqlite3.Connection, disk: places.Disk) -> set[int]:
+    """The root folders of the disk that were mediaman's before it was added, by id."""
+    folders = _setup(conn, disk.id)["folders"]
+    every = [root.id for root in disk.roots] if folders.get("was_ours") else []
+    return set(folders.get("ours", every))
+
+
+def _stay_in_plex(conn: sqlite3.Connection, disk: places.Disk) -> list[int]:
+    """The root folders, by id, that Plex keeps when the disk is given up: those mediaman did not
+    add to it. Where that was not noted, those that may hold something."""
+
+    def may_hold(folder: str) -> bool:
+        try:
+            seen = presence.look(folder)
+        except PermissionError:
+            return True
+        return seen.holds or seen.missing
+
+    listed = _setup(conn, disk.id)["plex"].get("listed")
+    if listed is None:
+        return [root.id for root in disk.roots if may_hold(root.path)]
+    return [root.id for root in disk.roots if listed.get(str(root.id), True)]
+
+
+def _clear(disk: places.Disk, ours: Collection[int]) -> None:
     """Take what mediaman made off a disk that is given up; a folder holding anything else
-    stays, and so does all of it where the disk cannot be reached or written."""
+    stays, and so does all of it where the disk cannot be reached or written. Of the root folders
+    *ours*, mediaman's before, only what looked for them goes."""
     if not _is_mounted(disk.path):
         return
     for root in disk.roots:
         incoming = os.path.join(root.path, INCOMING)
-        if not _without_leave([incoming]):
+        if root.id not in ours and not _without_leave([incoming]):
             shutil.rmtree(incoming, ignore_errors=True)
         with contextlib.suppress(OSError):
             for name in os.listdir(root.path):
                 if name.startswith(_FIND_PREFIX):
                     os.rmdir(os.path.join(root.path, name))
+        if root.id in ours:
+            continue
         with contextlib.suppress(OSError):
             os.unlink(os.path.join(root.path, presence.MARKER))
         with contextlib.suppress(OSError):
@@ -658,8 +696,8 @@ def _clear(disk: places.Disk) -> None:
 
 
 def give_up(conn: sqlite3.Connection, plex: PlexClient, disk_id: int) -> None:
-    """Forget a disk that is still being added: its folders leave Plex, its rows go, and what
-    mediaman made on it is removed. Raises Refused, or ``absence.Refused`` where taking a disk
+    """Forget a disk that is still being added: the folders mediaman added leave Plex, its rows go,
+    and what mediaman made on it is removed. Raises Refused, or ``absence.Refused`` where taking a disk
     off the list would."""
     from mediaman.domain.disks import absence, plex_folders
 
@@ -671,15 +709,21 @@ def give_up(conn: sqlite3.Connection, plex: PlexClient, disk_id: int) -> None:
             disk = places.disk(conn, disk_id)
             if disk is None or disk.state != "adding":
                 raise Refused("not_listed", "Only a disk that is being added can be given up.")
+            ours, setup = _were_ours(conn, disk), _setup(conn, disk_id)
+            given_up = setup | {"plex": setup["plex"] | {"stays": _stay_in_plex(conn, disk)}}
             # Plex is left without the folders of an empty disk, which can then be taken off.
-            _set_state(conn, disk_id, "empty")
+            with write_transaction(conn):
+                _write_setup(conn, disk_id, given_up)
+                _set_state(conn, disk_id, "empty")
             try:
                 plex_folders.settle(conn, plex)
                 absence.take_off(conn, plex, disk_id)
             except Exception:
-                _set_state(conn, disk_id, "adding")
+                with write_transaction(conn):
+                    _write_setup(conn, disk_id, setup)
+                    _set_state(conn, disk_id, "adding")
                 raise
-            _clear(disk)
+            _clear(disk, ours)
         finally:
             disk_locks[disk_id].release()
     finally:
@@ -755,6 +799,9 @@ def _make_folder(
         setup = _setup(conn, disk_id)
         setup["folders"].setdefault("roots", []).append(root_id)
         setup["folders"]["was_ours"] = was_ours or setup["folders"].get("was_ours", False)
+        ours = setup["folders"].setdefault("ours", [])
+        if was_ours:
+            ours.append(root_id)
         _write_setup(conn, disk_id, setup)
     settings = config_store.get_library_settings(conn, library_id)
     if settings is None or settings["root_folder_id"] is None:
@@ -864,6 +911,23 @@ def _find(conn: sqlite3.Connection, plex: PlexClient, disk: places.Disk) -> bool
     return True
 
 
+def _note_listed(
+    conn: sqlite3.Connection, disk: places.Disk, before: Mapping[str, list[str]]
+) -> None:
+    """Note which of the disk's folders Plex listed *before* it was told of them, by library."""
+    from mediaman.domain.disks import plex_folders
+
+    with write_transaction(conn):
+        setup = _setup(conn, disk.id)
+        listed = setup["plex"].get("listed")
+        if listed is None:
+            return
+        for root in disk.roots:
+            if root.library is not None and str(root.id) not in listed:
+                listed[str(root.id)] = plex_folders.lists(conn, root, before[root.library])
+        _write_setup(conn, disk.id, setup)
+
+
 def _plex_step(conn: sqlite3.Connection, disk_id: int, plex: PlexClient | None) -> None:
     disk = places.disk(conn, disk_id)
     assert disk is not None
@@ -882,6 +946,8 @@ def _plex_step(conn: sqlite3.Connection, disk_id: int, plex: PlexClient | None) 
         _set(conn, disk_id, "plex", "failed", "folder_failed", said)
         return
     try:
+        # Read before a folder has its name in Plex: from then on it may be added at any time.
+        before = {root.library: plex.folders(root.library) for root in disk.roots if root.library}
         if any(root.plex_path is None for root in disk.roots):
             if not _find(conn, plex, disk):
                 row = conn.execute("SELECT plex_path FROM engine_disks WHERE id = ?", (disk_id,))
@@ -891,6 +957,7 @@ def _plex_step(conn: sqlite3.Connection, disk_id: int, plex: PlexClient | None) 
                 return
             disk = places.disk(conn, disk_id)
             assert disk is not None
+        _note_listed(conn, disk, before)
         plex_folders.settle(conn, plex)
         # The folders made now: another library's may be missing, and is not waited for.
         made = _setup(conn, disk_id)["folders"].get("roots", [])

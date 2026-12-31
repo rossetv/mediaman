@@ -6,15 +6,18 @@ as it is, and a library is never left without a folder.
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 from collections import defaultdict
+from collections.abc import Collection
 from typing import TYPE_CHECKING
 
 from mediaman.domain.disks import adding, moved, trash
 from mediaman.domain.engine import state
+from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.importing.plex_scan import PLEX_ERRORS
-from mediaman.domain.engine.library import plex_paths
+from mediaman.domain.engine.library import places, plex_paths
 from mediaman.domain.engine.library.plex_folders import mapper_of
 from mediaman.platform.db import write_transaction
 from mediaman.shared.time import now_iso
@@ -54,7 +57,7 @@ def _settle_all(conn: sqlite3.Connection, plex: PlexClient, busy: set[int]) -> N
     left: dict[str, list[sqlite3.Row]] = defaultdict(list)
     rows = conn.execute(
         "SELECT r.id, r.path, r.plex_path, r.disk_id, d.state,"
-        " COALESCE(r.plex_library_id, l.plex_library_id) AS library FROM engine_root_folders r"
+        " d.setup, COALESCE(r.plex_library_id, l.plex_library_id) AS library FROM engine_root_folders r"
         " JOIN engine_disks d ON d.id = r.disk_id"
         " LEFT JOIN engine_library_settings l"
         " ON l.root_folder_id = r.id AND r.plex_library_id IS NULL"
@@ -62,6 +65,8 @@ def _settle_all(conn: sqlite3.Connection, plex: PlexClient, busy: set[int]) -> N
     ).fetchall()
     for row in rows:
         if row["library"] is None or row["disk_id"] in busy:
+            continue
+        if row["state"] == "empty" and row["id"] in stays(row["setup"]):
             continue
         if row["state"] in ("gone", "empty"):
             left[str(row["library"])].append(row)
@@ -78,8 +83,27 @@ def _settle_all(conn: sqlite3.Connection, plex: PlexClient, busy: set[int]) -> N
             _said.discard(library)
 
 
+def stays(setup: str | None) -> list[int]:
+    """The root folders, by id, that Plex keeps although their disk, one with this *setup*, is
+    given up: they were in Plex before."""
+    kept: list[int] = json.loads(setup or "{}").get("plex", {}).get("stays", [])
+    return kept
+
+
 def _plain(folder: str) -> str:
     return folder.rstrip("/\\") or folder
+
+
+def _names(mapper: PathMapper, folder: str, plex_path: str | None, path: str) -> bool:
+    """Whether *folder*, one Plex lists, is the root folder at *path*, *plex_path* to Plex."""
+    folder = _plain(folder)
+    return folder == _plain(plex_path or "") or plex_paths.placed(mapper, folder) == path
+
+
+def lists(conn: sqlite3.Connection, root: places.Root, listed: Collection[str]) -> bool:
+    """Whether the root folder is among those its library has in Plex, *listed*."""
+    mapper = mapper_of(plex_paths.in_force(conn), root.library or "")
+    return any(_names(mapper, folder, root.plex_path, root.path) for folder in listed)
 
 
 def _settle(
@@ -103,10 +127,9 @@ def _settle(
     for folder in listed:
         if mapper is None or _plain(folder) in keep:
             continue
-        there = plex_paths.placed(mapper, _plain(folder))
         for root in left:
             # Only the folder itself: one inside it could not be put back by the one name kept.
-            if _plain(folder) == _plain(root["plex_path"] or "") or there == root["path"]:
+            if _names(mapper, folder, root["plex_path"], root["path"]):
                 dropped[folder] = root["id"]
     kept = [folder for folder in listed if folder not in dropped]
     if not (added or dropped) or not (kept or added):

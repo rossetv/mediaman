@@ -494,10 +494,15 @@ def take_off(conn: sqlite3.Connection, plex: PlexClient, disk_id: int) -> None:
 
 
 def _check_plex_forgot(conn: sqlite3.Connection, plex: PlexClient, disk: places.Disk) -> None:
+    # Imported here: it imports what imports this.
+    from mediaman.domain.disks import plex_folders
+
+    stays = plex_folders.stays(_row(conn, disk.id)["setup"])
+    roots = [root for root in disk.roots if disk.state != "empty" or root.id not in stays]
     to_plex = plex_paths.ToPlex(lambda: conn)
     # What is on record, not worked out: a folder that is gone reads like others of its name.
-    theirs = {(root.plex_path or to_plex.map(root.path)).rstrip("/") for root in disk.roots}
-    sections = {lib for root in disk.roots for lib in _libraries(conn, root)}
+    theirs = {(root.plex_path or to_plex.map(root.path)).rstrip("/") for root in roots}
+    sections = {lib for root in roots for lib in _libraries(conn, root)}
     try:
         listed = {path.rstrip("/") for section in sections for path in plex.folders(section)}
     except Exception as exc:

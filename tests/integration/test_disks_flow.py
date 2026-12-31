@@ -1435,6 +1435,46 @@ def test_a_gone_disk_that_is_back_or_only_fails_is_not_offered_as_a_new_one(
         assert world.row("archive")["state"] == "in_use" and world.plays("Old Harbour")
 
 
+def given_up_half_way(world: World) -> Path:
+    """ "garage", whose films folder is in Plex and was mediaman's before, is told to Plex and then
+    given up while NZBGet is waited for."""
+    two_shared(world)
+    garage = world.mount("garage", 200, 900).path
+    (garage / "films" / "Old Harbour").mkdir(parents=True)
+    (garage / "films" / "Old Harbour" / "Old Harbour.mkv").write_bytes(b"mine")
+    (garage / "films" / ".mediaman-root").write_text("0123456789abcdef")
+    (garage / "films" / ".mediaman-incoming" / "mm-movies").mkdir(parents=True)
+    world.plex.sections["1"].folders.append(str(garage / "films"))
+    world.monkeypatch.setattr(adding, "add_for", lambda *_args: "busy")
+    adding.begin(world.conn, str(garage), "garage")
+    world.run(4)
+    assert json.loads(world.row("garage")["setup"])["plex"]["state"] == "done"
+    assert str(garage / "tv") in world.plex.sections["2"].folders
+    return garage
+
+
+@pytest.mark.parametrize("noted", [True, False], ids=["noted", "begun-before-it-was-noted"])
+def test_giving_a_disk_up_leaves_what_was_there_before_in_plex_and_on_the_disk(world, noted):
+    garage = given_up_half_way(world)
+    if not noted:
+        setup = json.loads(world.row("garage")["setup"])
+        del setup["plex"]["listed"], setup["folders"]["ours"]
+        world.conn.execute(
+            "UPDATE engine_disks SET setup = ? WHERE name = 'garage'", (json.dumps(setup),)
+        )
+        world.conn.commit()
+
+    adding.give_up(world.conn, adding._plex(world.conn), world.disk_id("garage"))
+    world.run(2)
+
+    assert world.row("garage") is None
+    assert str(garage / "films") in world.plex.sections["1"].folders
+    assert str(garage / "tv") not in world.plex.sections["2"].folders
+    assert (garage / "films" / ".mediaman-root").read_text() == "0123456789abcdef"
+    assert (garage / "films" / ".mediaman-incoming" / "mm-movies").is_dir()
+    assert (garage / "tv").exists() is not noted
+
+
 def test_a_download_bound_for_a_disk_that_is_pulled_out_says_so_and_goes_on(world):
     two_shared(world)
     world.look_for_film("Night Ferry", user="viewer")
