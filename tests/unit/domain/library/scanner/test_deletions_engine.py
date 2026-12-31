@@ -576,3 +576,54 @@ def test_a_title_whose_every_file_another_item_tracks_is_refused_and_stays_in_th
     assert _evicted(conn) == []
     assert conn.execute("SELECT COUNT(*) FROM deleted_media").fetchone()[0] == 0
     assert any("another title uses its files" in d for d in _audits(conn, "delete_refused"))
+
+
+def _status(conn, action_id) -> str:
+    sql = "SELECT delete_status FROM scheduled_actions WHERE id = ?"
+    return conn.execute(sql, (action_id,)).fetchone()[0]
+
+
+def test_a_title_being_moved_is_deleted_only_once_the_move_is_done(conn, root, monkeypatch):
+    _switch_on(monkeypatch, _engine(root))
+    film = root / "Quiet Field.mkv"
+    film.write_bytes(b"x" * 100)
+    action_id = _row(conn, "film", [str(film)])
+    movie = conn.execute(
+        "INSERT INTO engine_movies (tmdb_id, title, added_at) VALUES (?, 'Quiet Field', 'x')",
+        (FILM.tmdb_id,),
+    ).lastrowid
+    conn.execute(
+        "INSERT INTO engine_moves (kind, title_id, from_disk, to_disk, why, state, asked_at,"
+        " updated_at) VALUES ('movie', ?, 1, 2, 'room', 'copying', 'x', 'x')",
+        (movie,),
+    )
+    conn.commit()
+
+    assert _run(conn, action_id)["deleted"] == 0
+    assert film.exists()
+    assert _status(conn, action_id) == "pending"
+
+    conn.execute("UPDATE engine_moves SET state = 'done'")
+    conn.commit()
+
+    assert _run(conn, action_id)["deleted"] == 1
+    assert not film.exists()
+
+
+@pytest.mark.parametrize("away", [True, False])
+def test_a_title_with_a_file_on_a_disk_that_is_away_loses_nothing(conn, root, monkeypatch, away):
+    _switch_on(monkeypatch, _engine(root))
+    here = root / "Salt Road" / "Season 1" / "e1.mkv"
+    there = root / "garage" / "Salt Road" / "Season 1" / "e2.mkv"
+    for file in (here, *(() if away else (there,))):
+        file.parent.mkdir(parents=True)
+        file.write_bytes(b"x" * 100)
+    conn.execute(
+        "INSERT INTO engine_root_folders (kind, path, added_at) VALUES ('tv', ?, 'x')",
+        (str(root / "garage"),),
+    )
+    action_id = _row(conn, "season", [str(here), str(there)], season=1, tmdb_id=SHOW.tmdb_id)
+
+    deleted = _run(conn, action_id)["deleted"]
+
+    assert (deleted, here.exists()) == ((0, True) if away else (1, False))
