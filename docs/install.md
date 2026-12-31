@@ -6,19 +6,21 @@ Start it as the [README](../README.md#run-it) shows, on an amd64 or arm64 machin
 
 ## Folders
 
-It is simplest when Plex, NZBGet and mediaman see your media under the **same path**, and user 1000 must be able to write to it. Give mediaman the folder **above** your media disks, one that holds nothing else, with `rslave`, even if you have one disk now. If Plex has your films in `/disks/Media/films`:
+It is simplest when Plex, NZBGet and mediaman see your media under the **same path**, and user 1000 must be able to write to it. If Plex has your films in `/mnt/films`:
 
 ```yaml
     environment:
-      MEDIAMAN_DELETE_ROOTS: /disks/Media/films
-      MEDIAMAN_MEDIA_PATH: /disks/Media    # for the disk figures in the weekly email
+      MEDIAMAN_DELETE_ROOTS: /mnt/films
+      MEDIAMAN_MEDIA_PATH: /mnt/films    # for the disk figures in the weekly email
     volumes:
-      - /disks:/disks:rslave
+      - /mnt/films:/mnt/films
 ```
 
-A folder of one library alone works too, but mediaman cannot put other libraries on that disk, and an unplugged disk is seen again only after a restart. Compose may not start mediaman while the folder is missing. For more disks, and on a Mac, see [Several disks](storage.md#several-disks).
+If you have several disks, or may add one later, give mediaman the folder above them instead: see [Several disks](storage.md#several-disks).
 
-**Plex sees another path?** One installed on the host often does. Choose each library's folder, as mediaman sees it, in setup. The next library sync looks for some of Plex's files there and matches the two. A library stays unmatched, so Delete refuses its titles and none is evicted, when:
+**Renamed or moved a library's folder?** Give mediaman the new path in `docker-compose.yml` too, then choose the new folder in Plex. mediaman goes along at its next library sync.
+
+**Plex sees another path?** One installed on the host often does. Choose each library's folder, as mediaman sees it, in setup. For a library added later whose folder it does not find, its page asks. The next library sync looks for some of Plex's files there and matches the two. A library stays unmatched, so Delete refuses its titles and none is evicted, when:
 
 - it has no folder for new titles, only **Where its files are**;
 - fewer than half of those files are in the folder, at the same place and of the same size;
