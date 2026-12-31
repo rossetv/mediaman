@@ -218,9 +218,24 @@ def _serves(conn: sqlite3.Connection, disk: places.Disk) -> tuple[str, ...]:
     return tuple(sorted(str(library) for library in found if library))
 
 
+def _known_libraries(conn: sqlite3.Connection) -> set[str]:
+    """The ids of the libraries ticked and those set up."""
+    ticked = get_setting(conn, "plex_libraries", default=[])
+    known = {str(t) for t in ticked} if isinstance(ticked, list) else set()
+    return known | {s["plex_library_id"] for s in config_store.list_library_settings(conn)}
+
+
+def can_serve_more(conn: sqlite3.Connection, disk: places.Disk) -> bool:
+    """Whether using *disk*, one in use, for everything changes a thing: there is another disk
+    to share with, or a library that has no folder on it."""
+    others = [d for d in places.disks(conn, "adding", "in_use", "emptying") if d.id != disk.id]
+    return bool(others) or not _known_libraries(conn) <= set(_serves(conn, disk))
+
+
 def candidates(conn: sqlite3.Connection, client: NzbgetClient | None = None) -> list[Candidate]:
-    """The disks mediaman sees and does not use for every library. *client*, where NZBGet is set
-    up, tells which folders are its own."""
+    """The disks mediaman sees and does not use for every library, without the only one in use
+    where that holds them all. *client*, where NZBGet is set up, tells which folders are its
+    own."""
     offered = mounts.candidates()
     data = os.path.normpath(os.environ.get("MEDIAMAN_DATA_DIR") or "/data")
     skipped = [data, *_nzbget_folders(conn, client)]
@@ -233,6 +248,8 @@ def candidates(conn: sqlite3.Connection, client: NzbgetClient | None = None) -> 
     # Disks that serve only their own libraries come first, at their widest folder.
     for disk in rows:
         if disk.shared or disk.state != "in_use" or disk.id in _pending(conn):
+            continue
+        if not can_serve_more(conn, disk):
             continue
         wider = _on_mount(disk.path, offered)
         above = [f for f in wider if f != disk.path]
@@ -273,9 +290,7 @@ def _libraries(conn: sqlite3.Connection, plex: PlexClient | None) -> dict[str, _
     """Each library there is, by id: those ticked and those set up. None where Plex has to say
     what one is and does not answer."""
     settings = {s["plex_library_id"]: s for s in config_store.list_library_settings(conn)}
-    ticked = get_setting(conn, "plex_libraries", default=[])
-    wanted = {str(t) for t in ticked} if isinstance(ticked, list) else set()
-    wanted |= set(settings)
+    wanted = _known_libraries(conn)
     listed: dict[str, Any] | None = None
     if plex is not None:
         try:

@@ -19,6 +19,7 @@ from mediaman.domain.engine.metadata.tmdb import TmdbError
 from mediaman.domain.engine.migrate import service
 from mediaman.platform.db import open_thread_connection
 from mediaman.platform.storage import mounts
+from tests.helpers.factories import insert_settings
 
 NOW = datetime(2026, 3, 1, 12, tzinfo=UTC)
 
@@ -298,6 +299,31 @@ def test_a_disk_in_use_keeps_its_folder_and_is_given_the_missing_ones(conn, disk
     ]
     assert os.path.isdir(f"{garage}/Movies/Film")
     assert not os.path.exists(f"{garage}/films")
+
+
+def test_the_only_disk_is_offered_for_everything_while_a_library_has_no_folder_on_it(
+    conn, disks, garage, plex
+):
+    old = _old_disk(conn, disks, garage)  # films alone; TV has no folder anywhere
+    insert_settings(conn, plex_libraries='["1", "2"]')
+    assert [c.disk_id for c in adding.candidates(conn)] == [old.id]
+
+    os.mkdir(f"{garage}/tv")
+    tv = store.add_root_folder(conn, "tv", f"{garage}/tv", NOW.isoformat())
+    config_store.set_library_settings(conn, "2", kind="tv", root_folder_id=tv)
+    conn.execute("UPDATE engine_root_folders SET disk_id = ?", (old.id,))
+    conn.commit()
+
+    assert adding.candidates(conn) == []
+    with pytest.raises(adding.Refused):
+        adding.share(conn, old.id)
+
+    # Another disk in use has room the libraries could share with it.
+    conn.execute(
+        "INSERT INTO engine_disks (name, path, shared, added_at) VALUES ('Flash', '/disks/Flash', 1, '')"
+    )
+    conn.commit()
+    assert [c.disk_id for c in adding.candidates(conn)] == [old.id]
 
 
 def test_a_disk_given_as_one_librarys_folder_alone_cannot_be_shared(

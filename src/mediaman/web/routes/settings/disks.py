@@ -311,7 +311,11 @@ def _disk(
         "holds": _kinds_held(conn, disk),
         "shared": disk.shared,
         "can_share": (
-            in_use and not disk.shared and not disk.bad and disk.id not in adding._pending(conn)
+            in_use
+            and not disk.shared
+            and not disk.bad
+            and disk.id not in adding._pending(conn)
+            and adding.can_serve_more(conn, disk)
         ),
         "can_stop": in_use and any(d.state == "in_use" and d.id != disk.id for d in listed),
         "state": state,
