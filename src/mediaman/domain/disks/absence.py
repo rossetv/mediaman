@@ -35,8 +35,6 @@ from mediaman.shared.time import now_iso, parse_iso_utc
 logger = logging.getLogger(__name__)
 
 _STATES = ("in_use", "emptying", "empty", "gone")
-#: Why a download on its way to a disk that counts as gone was cancelled.
-_DISK_GONE = "its disk is gone"
 
 
 class Refused(Exception):
@@ -467,7 +465,7 @@ def _cancel_downloads(conn: sqlite3.Connection, disk: places.Disk, *, before: st
         (*roots, before),
     ).fetchall()
     for row in rows:
-        state.cancel_for_missing_disk(conn, row["id"], now_iso(), error=_DISK_GONE)
+        state.cancel_for_missing_disk(conn, row["id"], now_iso(), error=state.DISK_GONE)
 
 
 # --- Taking a disk off the list ---
@@ -487,7 +485,8 @@ def take_off(conn: sqlite3.Connection, plex: PlexClient, disk_id: int) -> None:
 
 def _check_plex_forgot(conn: sqlite3.Connection, plex: PlexClient, disk: places.Disk) -> None:
     to_plex = plex_paths.ToPlex(lambda: conn)
-    theirs = {to_plex.map(root.path).rstrip("/") for root in disk.roots}
+    # What is on record, not worked out: a folder that is gone reads like others of its name.
+    theirs = {(root.plex_path or to_plex.map(root.path)).rstrip("/") for root in disk.roots}
     sections = {lib for root in disk.roots for lib in _libraries(conn, root)}
     try:
         listed = {path.rstrip("/") for section in sections for path in plex.folders(section)}

@@ -599,20 +599,7 @@ def test_a_dead_disk_with_a_show_on_it_and_back_again(world):
 
 
 ELSEWHERE = pytest.mark.parametrize(
-    "elsewhere",
-    [
-        True,
-        pytest.param(
-            False,
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="a dead disk cannot be taken off the list while a library whose own folder"
-                " was on it has no title on another disk: its missing folder is read as the folder"
-                " of the same name that Plex does have, so Plex seems to list it still",
-            ),
-        ),
-    ],
-    ids=["shows-on-another-disk-too", "no-show-left-elsewhere"],
+    "elsewhere", [True, False], ids=["shows-on-another-disk-too", "no-show-left-elsewhere"]
 )
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from concurrent.futures import Future
 from datetime import UTC, datetime, timedelta
@@ -20,13 +21,17 @@ from mediaman.domain.engine.importing import watcher
 from mediaman.domain.engine.importing.run import Importer, ImportResult, mark_root
 from mediaman.domain.engine.importing.transfer import transfer
 from mediaman.domain.engine.importing.watcher import Watcher
-from mediaman.domain.engine.library import parted, presence, store, wanted
+from mediaman.domain.engine.library import parted, plex_paths, presence, store, wanted
 from mediaman.domain.engine.live import lost
 from mediaman.domain.engine.release import quality
 from mediaman.domain.library.metadata.plex import PlexClient
 from mediaman.shared.evicted import NOT_EVICTED, says_files_there, still_evicted
 from mediaman.web.repository import watch_library
-from tests.helpers.factories import insert_media_item, insert_scheduled_action
+from tests.helpers.factories import (
+    insert_media_item,
+    insert_scheduled_action,
+    insert_settings,
+)
 from tests.helpers.fake_plex import SERVER, TOKEN, FakeMediaPlex
 from tests.unit.domain.engine.importing.test_watcher import _Client
 
@@ -874,3 +879,42 @@ def _files_of(world: World, episodes: list[int]) -> list[bool]:
         world.one("SELECT file_id FROM engine_episodes WHERE id = ?", e)[0] is not None
         for e in episodes
     ]
+
+
+def _gone_with_its_tv_folder_the_librarys_own(world: World, listed: Path) -> None:
+    """Garage counts as gone; its TV folder is the one TV is set up with, and Plex lists *listed*
+    alone for TV."""
+    profile = config_store.get_library_settings(world.conn, "1")["profile_id"]
+    config_store.set_library_settings(
+        world.conn,
+        "2",
+        kind="tv",
+        profile_id=profile,
+        root_folder_id=world.roots["Garage", "tv"],
+    )
+    world.film("Garage", "Orbit Seven")
+    world.unplug()
+    world.missing_for(WEEK)
+    world.client.set_folders("1", [str(world.folder("Media"))])
+    world.client.set_folders("2", [str(listed)])
+    stored = {"1": [str(world.folder("Media"))], "2": [str(listed)]}
+    insert_settings(world.conn, setup_plex_locations=json.dumps(stored))
+
+
+def test_a_gone_folder_is_not_read_as_the_folder_of_its_name_on_another_disk(world):
+    _gone_with_its_tv_folder_the_librarys_own(world, world.folder("Media", "tv"))
+    gone = str(world.folder("Garage", "tv"))
+
+    assert plex_paths.ToPlex(lambda: world.conn).map(gone) == gone
+
+
+def test_a_folder_of_plexs_own_does_not_hold_a_dead_disk_on_the_list(world):
+    world.conn.execute(
+        "UPDATE engine_root_folders SET plex_path = path WHERE disk_id = ?",
+        (world.disks["Garage"],),
+    )
+    _gone_with_its_tv_folder_the_librarys_own(world, world.base / "elsewhere" / "tv")
+
+    absence.take_off(world.conn, world.client, world.disks["Garage"])
+
+    assert world.disk() is None

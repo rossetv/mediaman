@@ -253,13 +253,15 @@ def as_they_read(
     """*decisions*, with a library nothing is found out of yet in the folder that reads as its
     root: good enough to look for a file, never to say which one it is. So is one both see alike,
     where its root folder *is_same* as Plex's, by a link. *inside*: also where one of the two
-    folders is in the other."""
+    folders is in the other. A folder of Plex's that mediaman has the library in as well is that
+    one, though another disk's folder bears its name."""
     guessed = {
         key: (theirs, d.library.root)
         for key, d in decisions.items()
         if d.library.root
         and not d.rules
         and (theirs := plex_folder(list(d.library.plex), d.library.root))
+        and theirs not in d.library.more
         and (is_same(theirs, d.library.root) if d.alike else inside or not d.library.overlaps)
     }
     known = {*guessed.values(), *(rule for d in decisions.values() for rule in d.rules)}
