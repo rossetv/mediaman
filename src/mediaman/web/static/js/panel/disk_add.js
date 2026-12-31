@@ -48,6 +48,7 @@
   var refused = null; // {code, folders, line, words} of the last press
   var typed = ''; // where Plex sees it, as typed
   var sending = false;
+  var droppable = false; // the disk on show was never in use, so it need not be added
   var mark = '';
 
   /* ── The disk on show ── */
@@ -312,7 +313,7 @@
       button = el('button', 'gl-btn gl-btn--main', null, { type: 'button', 'data-k': 'busy' });
       MM.parts.wait(button, 'Adding…');
     }
-    draw(JSON.stringify(['progress', at, adding.adding, libraries, setup, refused]), [
+    draw(JSON.stringify(['progress', at, adding.adding, libraries, setup, refused, droppable]), [
       fail && failNote(disk, fail),
       done ? lead(adding.name + ' is ready', 'New titles can go there from now on. There is nothing else to do.')
         // No total: the server could not read it just now.
@@ -322,7 +323,8 @@
       stepRows(disk, done ? { folders: { sign: 'done' }, plex: { sign: 'done' }, nzbget: { sign: 'done' } } : signs()),
       refused ? alertLine(refused.words) : null,
       foot([button]),
-    ]);
+      !done && droppable && foot([press('Don’t add it', 'drop', false, function (b) { drop(adding, b); })]),
+    ].filter(Boolean));
   }
 
   /* ── Asking ── */
@@ -355,9 +357,11 @@
     var adding = recall();
     if (!adding || !adding.adding || adding.done) return;
     MM.api.get('/api/disks/' + adding.adding + '/setup').then(function (data) {
-      if (mine !== turn) return;
+      if (mine !== turn || sending) return;
       setup = data;
+      droppable = data.can_cancel;
       if (data.ready) {
+        refused = null;
         adding.done = true;
         remember(adding);
         MM.panel.disks.again();
@@ -366,7 +370,7 @@
       show();
       if (!failedStep()) later();
     }, function (err) {
-      if (mine !== turn) return;
+      if (mine !== turn || sending) return;
       if (err && err.status === 404) {
         remember(null);
         return go('storage/add');
@@ -466,6 +470,34 @@
     });
   }
 
+  function drop(adding, button) {
+    if (sending) return;
+    sending = true;
+    clearTimeout(timer);
+    var done = MM.parts.wait(button, 'Removing…');
+    var mine = turn;
+    var target = '/api/disks/' + adding.adding;
+    MM.reauth.run(function () { return MM.api.delete(target); }, { what: 'not add a disk' }).then(function () {
+      sending = false;
+      done();
+      MM.parts.say(adding.name + ' was not added');
+      var stay = mine !== turn;
+      if (!stay) {
+        remember(null);
+        leave();
+      }
+      MM.panel.disks.again();
+      if (!stay) MM.you.go('storage');
+    }, function (err) {
+      sending = false;
+      done();
+      if (mine !== turn || (err && err.error === 'reauth_cancelled')) return;
+      refused = refusal(err, 'Couldn’t stop adding the disk. Try again.');
+      show();
+      poll();
+    });
+  }
+
   /* ── The page ── */
 
   function show() {
@@ -511,6 +543,7 @@
     sending = false;
     typed = '';
     setup = null;
+    droppable = false;
     // What was drawn stands until the newer answer is in.
     if (lost) found = null;
     lost = '';

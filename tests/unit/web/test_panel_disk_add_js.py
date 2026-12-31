@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "panel_disk_add_harness.js"
@@ -130,3 +132,18 @@ def test_the_line_that_gives_leave_to_delete_is_there_to_copy() -> None:
     assert "Where mediaman runs, add this line and restart it." in out["before"]["text"]
     assert line in out["before"]["text"] and "Copy" in out["before"]["buttons"]
     assert "docker" not in out["before"]["text"]
+
+
+@pytest.mark.parametrize("plex", ["doing", "failed"])
+def test_a_disk_being_added_can_be_given_up_while_it_works_and_where_it_failed(plex: str) -> None:
+    setup = {**_setup("done", plex), "can_cancel": True}
+    out = _run("drop", adding=ADDING, setup=setup)
+    assert out["before"]["buttons"][-1] == "Don’t add it"
+    assert out["deleted"] == ["/api/disks/9"]
+    assert out["said"] == ["Garage was not added"]
+    assert out["went"] == ["storage"]
+
+
+def test_a_disk_in_use_that_is_being_set_up_is_not_offered_to_be_given_up() -> None:
+    out = _run("drop", adding=ADDING, setup={**_setup(), "can_cancel": False})
+    assert "Don’t add it" not in out["before"]["buttons"]

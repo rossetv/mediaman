@@ -58,6 +58,7 @@ mediaman makes the folders, adds them to your Plex libraries and sets up NZBGet.
 - User 1000 must be able to write to the disk.
 - NZBGet is set up only while nothing is downloading. Until then mediaman starts no download of its own, for up to six hours. It needs NZBGet 25.4 or newer.
 - If Plex cannot find the disk, type its path under **Where Plex sees it** and press **Try again**.
+- Until the disk is ready, **Don’t add it** undoes this, and what was on the disk stays.
 
 **A disk given by itself** (`/disks/Garage:/disks/Garage`) also works, but costs you two things. Once unplugged, it is seen again only after a restart, and Compose may not start mediaman while its folder is missing.
 

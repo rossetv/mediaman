@@ -538,3 +538,34 @@ def test_a_disk_that_cannot_be_read_keeps_the_size_it_last_had(
     found = _listed(client)["Media"]
 
     assert (found["total"], found["size"]) == (0, 5 * G)
+
+
+def test_a_disk_still_being_added_is_given_up_and_plexs_folders_stay(
+    client, conn, garage, monkeypatch
+) -> None:
+    listed = {"1": ["/elsewhere/films"]}
+    plex = SimpleNamespace(
+        get_libraries=lambda: [{"id": "1", "type": "movie", "title": "Films"}],
+        folders=lambda library: listed[library],
+    )
+    monkeypatch.setattr(adding, "_plex", lambda _conn: plex)
+    added = client.post("/api/disks", json={"path": garage, "name": "Garage"}).json()["id"]
+    assert client.get(f"/api/disks/{added}/setup").json()["can_cancel"] is True
+
+    done = client.delete(f"/api/disks/{added}")
+
+    assert done.status_code == 200, done.text
+    assert client.get("/api/disks").json()["adding"] == []
+    assert listed == {"1": ["/elsewhere/films"]}
+    assert [d["path"] for d in client.get("/api/disks/candidates").json()["disks"]] == [garage]
+
+
+def test_a_disk_that_is_in_use_is_not_given_up(client, conn, tmp_path, monkeypatch) -> None:
+    ready = _disk(conn, tmp_path, "Flash")
+    monkeypatch.setattr(adding, "_plex", lambda _conn: object())
+
+    refused = client.delete(f"/api/disks/{ready}")
+
+    assert refused.status_code == 409
+    assert list(_listed(client)) == ["Flash"]
+    assert client.get(f"/api/disks/{ready}/setup").json()["can_cancel"] is False

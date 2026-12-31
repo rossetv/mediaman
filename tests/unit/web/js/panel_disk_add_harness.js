@@ -29,6 +29,10 @@ async function page(given) {
     setItem: (k, v) => { kept[k] = String(v); },
     removeItem: (k) => { delete kept[k]; },
   };
+  w.ctx.MM.api.delete = (url) => {
+    w.requests.push(['DELETE', url]);
+    return Promise.resolve({ ok: true });
+  };
   w.went = [];
   w.ctx.MM.you = { shown: () => true, go: (place) => w.went.push(place) };
   w.ctx.MM.parts.note = (o) => w.build(['div', { class: 'st-note' }, ['span', { class: 'st-note__t' }, o.title + ' ' + o.text]]);
@@ -105,6 +109,16 @@ const scenarios = {
     const w = await page(given);
     await w.show('storage/add/what');
     return w.seen();
+  },
+
+  // The disk being set up is not added after all, where the page offers that.
+  async drop(given) {
+    const w = await page(given);
+    await w.show('storage/add/what');
+    const seen = w.seen();
+    const button = w.button('Don’t add it');
+    if (button) await w.press(button);
+    return { before: seen, said: w.said, deleted: w.sent('DELETE', '').map((r) => r[1]), ...w.seen() };
   },
 
   async share(given) {

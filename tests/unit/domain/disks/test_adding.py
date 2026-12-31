@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -14,6 +17,7 @@ from mediaman.domain.engine.clients.nzbget_setup import SetupNotDone, disk_categ
 from mediaman.domain.engine.library import places, store
 from mediaman.domain.engine.metadata.tmdb import TmdbError
 from mediaman.domain.engine.migrate import service
+from mediaman.platform.db import open_thread_connection
 from mediaman.platform.storage import mounts
 
 NOW = datetime(2026, 3, 1, 12, tzinfo=UTC)
@@ -719,3 +723,113 @@ def test_what_the_reading_at_setup_left_for_another_stays_known(conn, garage, pl
     assert conn.execute("SELECT 1 FROM engine_movies WHERE file_id").fetchone()
     rows = conn.execute("SELECT key, value FROM engine_meta WHERE key LIKE 'plex_reading_%'")
     assert {row["key"]: row["value"] for row in rows} == kept
+
+
+def _sync(fake):
+    """``plex_folders.settle`` that also leaves out the folders of a disk that is emptied."""
+
+    def settle(conn, _plex):
+        rows = conn.execute(
+            "SELECT r.plex_library_id AS library, r.plex_path, d.state FROM engine_root_folders r"
+            " JOIN engine_disks d ON d.id = r.disk_id WHERE r.plex_path IS NOT NULL"
+        ).fetchall()
+        for row in rows:
+            listed = fake.listed.setdefault(row["library"], [])
+            if row["state"] == "empty":
+                fake.listed[row["library"]] = [f for f in listed if f != row["plex_path"]]
+            elif row["plex_path"] not in listed:
+                listed.append(row["plex_path"])
+
+    return settle
+
+
+@pytest.mark.parametrize("during", ["plex", "measuring"])
+def test_a_disk_given_up_while_a_step_runs_stays_given_up(
+    conn, db_path, garage, plex, monkeypatch, during
+):
+    settle = _sync(plex)
+    presses: list[threading.Thread] = []
+    stopped: list[bool] = []
+    disk_id = adding.begin(conn, garage, "Garage")
+
+    def press():
+        with contextlib.closing(open_thread_connection(str(db_path))) as own:
+            adding.give_up(own, plex, disk_id)
+
+    def pressed():
+        presses.append(threading.Thread(target=press))
+        presses[0].start()
+
+    def slow_settle(conn, plex_):
+        if during != "plex" or presses:
+            return settle(conn, plex_)
+        # As the real one: what it is to add is read first, and Plex is told a while later.
+        rows = conn.execute("SELECT plex_library_id, plex_path FROM engine_root_folders").fetchall()
+        pressed()
+        # Long enough to be done, were it not held back until the step is.
+        presses[0].join(0.3)
+        for library, path in rows:
+            plex.listed.setdefault(library, []).append(path)
+
+    def slow_measure(_conn, _disk, *, stop):
+        if during == "measuring":
+            pressed()
+            for _ in range(300):
+                if stop():
+                    stopped.append(True)
+                    return False
+                time.sleep(0.01)
+        return True
+
+    monkeypatch.setattr(plex_folders, "settle", slow_settle)
+    monkeypatch.setattr(measuring, "run", slow_measure)
+
+    adding.carry_on(conn, plex, None, now=NOW)
+    presses[0].join(5)
+
+    assert conn.execute("SELECT COUNT(*) FROM engine_disks").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM engine_root_folders").fetchone()[0] == 0
+    assert not any(plex.listed.values())
+    assert (
+        conn.execute("SELECT 1 FROM engine_meta WHERE key LIKE 'disks:record:%'").fetchone() is None
+    )
+    assert os.listdir(garage) == ["Old"]
+    # A measurement takes minutes, and the press does not wait for it.
+    assert during != "measuring" or stopped
+
+
+def test_giving_up_takes_only_what_mediaman_made_off_the_disk(conn, garage, plex, monkeypatch):
+    plex.prefix = "/mnt/pool"
+    os.makedirs(f"{garage}/films/Film")
+    disk_id = adding.begin(conn, garage, "Garage")
+    adding.carry_on(conn, plex, None, now=NOW)
+    os.makedirs(f"{garage}/films/.mediaman-incoming/mm-movies")
+    os.mkdir(f"{garage}/tv/mediaman-find-left")
+
+    adding.give_up(conn, plex, disk_id)
+
+    assert sorted(os.listdir(garage)) == ["Old", "films"]
+    assert os.listdir(f"{garage}/films") == ["Film"]
+
+
+def test_an_unplugged_disk_is_given_up_and_keeps_what_is_on_it(conn, garage, plex):
+    plex.prefix = "/mnt/pool"
+    disk_id = adding.begin(conn, garage, "Garage")
+    adding.carry_on(conn, plex, None, now=NOW)
+    os.rename(garage, f"{garage}-away")
+
+    adding.give_up(conn, plex, disk_id)
+
+    assert places.disks(conn, "adding") == []
+    assert os.path.isfile(f"{garage}-away/films/.mediaman-root")
+
+
+def test_a_disk_that_is_ready_by_then_is_not_given_up(conn, garage, plex):
+    disk_id = adding.begin(conn, garage, "Garage")
+    adding.carry_on(conn, plex, None, now=NOW)
+
+    with pytest.raises(adding.Refused):
+        adding.give_up(conn, plex, disk_id)
+
+    assert places.disk(conn, disk_id).state == "in_use"
+    assert os.path.isfile(f"{garage}/films/.mediaman-root")

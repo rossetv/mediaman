@@ -5,6 +5,7 @@ one step after another, and each step is stored on the disk's row as it goes. A 
 where mediaman may delete, and nothing that is on a disk already is changed or removed. Once
 the disk is in use and Plex has read it, each title with no file elsewhere has the one on it
 recorded. Only on a disk that was mediaman's before is a second copy taken up to be settled.
+``give_up`` undoes the setting up of a disk that is not in use yet.
 """
 
 from __future__ import annotations
@@ -17,6 +18,8 @@ import posixpath
 import secrets
 import shutil
 import sqlite3
+import threading
+from collections import defaultdict
 from collections.abc import Callable, Collection, Iterator, Mapping
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -31,6 +34,7 @@ from mediaman.domain.engine.clients.nzbget_setup import (
     known_names,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.importing.cleanup import INCOMING
 from mediaman.domain.engine.library import places, plex_paths, presence, store
 from mediaman.domain.library.metadata.build import build_plex_from_db
 from mediaman.platform.db import write_transaction
@@ -55,6 +59,11 @@ _NZBGET_BUSY = "NZBGet is downloading. This goes on once it is done."
 # ``after``, when it may next be tried, ``since``, when it was first, and ``was_ours``.
 _TO_RECORD = "disks:record:"
 _RECORD_FOR = timedelta(days=7)
+# Held while a disk's steps are taken, and while it is given up.
+_locks: defaultdict[int, threading.Lock] = defaultdict(threading.Lock)
+# The disks a person is giving up, for the step under way to stop at.
+_given_up: set[int] = set()
+_STEP_WAIT_S = 30.0
 
 
 class Refused(Exception):
@@ -539,6 +548,62 @@ def _save_library(
     _mark(conn, added)
 
 
+# === Giving up ===
+
+
+def _set_state(conn: sqlite3.Connection, disk_id: int, state: str) -> None:
+    with write_transaction(conn):
+        conn.execute("UPDATE engine_disks SET state = ? WHERE id = ?", (state, disk_id))
+
+
+def _clear(disk: places.Disk) -> None:
+    """Take what mediaman made off a disk that is given up; a folder holding anything else
+    stays, and so does all of it where the disk cannot be reached or written."""
+    if not _is_mounted(disk.path):
+        return
+    for root in disk.roots:
+        incoming = os.path.join(root.path, INCOMING)
+        if not _without_leave([incoming]):
+            shutil.rmtree(incoming, ignore_errors=True)
+        with contextlib.suppress(OSError):
+            for name in os.listdir(root.path):
+                if name.startswith(_FIND_PREFIX):
+                    os.rmdir(os.path.join(root.path, name))
+        with contextlib.suppress(OSError):
+            os.unlink(os.path.join(root.path, presence.MARKER))
+        with contextlib.suppress(OSError):
+            os.rmdir(root.path)
+
+
+def give_up(conn: sqlite3.Connection, plex: PlexClient, disk_id: int) -> None:
+    """Forget a disk that is still being added: its folders leave Plex, its rows go, and what
+    mediaman made on it is removed. Raises Refused, or ``absence.Refused`` where taking a disk
+    off the list would."""
+    from mediaman.domain.disks import absence, plex_folders
+
+    _given_up.add(disk_id)
+    try:
+        if not _locks[disk_id].acquire(timeout=_STEP_WAIT_S):
+            raise Refused("busy", "mediaman is in the middle of a step. Try again in a minute.")
+        try:
+            disk = places.disk(conn, disk_id)
+            if disk is None or disk.state != "adding":
+                raise Refused("not_listed", "Only a disk that is being added can be given up.")
+            # Plex is left without the folders of an empty disk, which can then be taken off.
+            _set_state(conn, disk_id, "empty")
+            try:
+                plex_folders.settle(conn, plex)
+                absence.take_off(conn, plex, disk_id)
+            except Exception:
+                _set_state(conn, disk_id, "adding")
+                raise
+            _clear(disk)
+        finally:
+            _locks[disk_id].release()
+    finally:
+        _given_up.discard(disk_id)
+
+
 # === The steps ===
 
 
@@ -800,6 +865,8 @@ def _finish(
             measuring.run(conn, disk, stop=stop)
         except Exception:  # rationale: a disk with no figure counts as the slowest
             logger.warning("disks.not_measured disk=%s", disk_id, exc_info=True)
+    if disk_id in _given_up:
+        return
     was_ours = _setup(conn, disk_id)["folders"].get("was_ours", False)
     with write_transaction(conn):
         conn.execute(
@@ -823,6 +890,8 @@ def _carry(
     now: datetime,
 ) -> None:
     for step in _STEPS:
+        if disk_id in _given_up:
+            return
         state = _setup(conn, disk_id)[step]["state"]
         if state == "failed":
             return
@@ -841,7 +910,7 @@ def _carry(
                 return
     disk = places.disk(conn, disk_id)
     if disk is not None and (disk.state == "adding" or not disk.shared):
-        _finish(conn, disk_id, stop, now)
+        _finish(conn, disk_id, lambda: stop() or disk_id in _given_up, now)
 
 
 # === What is on the disk already ===
@@ -1109,14 +1178,18 @@ def carry_on(
         unfinished = disk.state == "adding" or (disk.id in begun and not disk.shared)
         if disk.id not in pending and not unfinished:
             continue
-        try:
-            _carry(conn, disk.id, plex, nzbget, stop, now)
-        except Exception:  # rationale: it has to be told on the row, and one disk holds up none
-            logger.exception("disks.setup_failed disk=%s", disk.id)
-            for step, found in _setup(conn, disk.id).items():
-                if found["state"] != "done":
-                    said = "Something went wrong. Try again."
-                    _set(conn, disk.id, step, "failed", "failed", said)
-                    break
+        with _locks[disk.id]:
+            # Given up since it was listed.
+            if places.disk(conn, disk.id) is None:
+                continue
+            try:
+                _carry(conn, disk.id, plex, nzbget, stop, now)
+            except Exception:  # rationale: told on the row, and one disk holds up none
+                logger.exception("disks.setup_failed disk=%s", disk.id)
+                for step, found in _setup(conn, disk.id).items():
+                    if found["state"] != "done":
+                        said = "Something went wrong. Try again."
+                        _set(conn, disk.id, step, "failed", "failed", said)
+                        break
     if plex is not None:
         _record_found(conn, plex, now)

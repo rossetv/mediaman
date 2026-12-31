@@ -150,3 +150,18 @@ def test_one_disk_reads_as_before_and_offers_to_add_another(
     expect(_panel(page)).to_contain_text("goes only when a disk needs room")
     expect(_panel(page).get_by_role("link", name="Add a disk")).to_be_visible()
     expect(_panel(page).locator("a.dk-disk")).to_have_count(0)
+
+
+@pytest.mark.parametrize("watch_state", ["disks_add_plex_fails"], indirect=True)
+def test_a_disk_that_cannot_be_set_up_is_given_up_and_offered_again(
+    page: Any, watch_state: WatchApp
+) -> None:
+    _pick(page, watch_state)
+    _panel(page).get_by_role("button", name="Add this disk").press("Enter")
+    expect(_panel(page)).to_contain_text(f"Plex can’t find {NEW_DISK}", timeout=30_000)
+
+    _panel(page).get_by_role("button", name="Don’t add it").press("Enter")
+    expect(page.get_by_text(f"{NEW_DISK} was not added")).to_be_visible(timeout=30_000)
+    assert NEW_DISK not in _disks(watch_state)
+    page.goto(f"{watch_state.url}/?you=storage/add")
+    expect(_panel(page).locator("button.gl-row", has_text=NEW_DISK)).to_contain_text("free of")

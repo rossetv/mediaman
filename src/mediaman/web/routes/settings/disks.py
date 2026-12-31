@@ -503,7 +503,8 @@ def read_setup(disk_id: _DiskId) -> JSONResponse:
             folders = list((missing or {}).values())
             step["folders"], step["line"] = folders, _delete_line(folders)
     ready = disk.state != "adding" and all(s["state"] == "done" for s in steps.values())
-    return respond_ok({"ready": ready, "steps": steps})
+    # Only one that was never in use can be given up.
+    return respond_ok({"ready": ready, "steps": steps, "can_cancel": disk.state == "adding"})
 
 
 @router.post("/{disk_id}/setup")
@@ -687,14 +688,15 @@ def take_disk_off(disk_id: _DiskId, admin: str = Depends(get_current_admin)) -> 
         return refused
     conn = get_db()
     plex = adding._plex(conn)
-    if disk.state != "gone":
+    if disk.state not in ("gone", "adding"):
         said = "Only a disk that counts as gone can be taken off the list."
     elif plex is None:
         said = "Plex isn’t answering. Try again once it does."
     else:
+        take = adding.give_up if disk.state == "adding" else absence.take_off
         try:
-            absence.take_off(conn, plex, disk_id)
-        except absence.Refused as exc:
+            take(conn, plex, disk_id)
+        except (absence.Refused, adding.Refused) as exc:
             said = str(exc)
         else:
             return respond_ok()
