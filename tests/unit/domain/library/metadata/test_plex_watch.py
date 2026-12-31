@@ -633,3 +633,53 @@ def test_the_episodes_of_a_season_are_read_many_to_a_request_and_no_more_than_th
 
     assert ([n.get("ratingKey") for n in nodes], total) == (["21", "22", "23"], 5)
     assert len(http.calls) == 3
+
+
+def _version(part: str, extra: str = "") -> str:
+    return f'<Media><Part id="{part}" {extra}/></Media>'
+
+
+FIRST_GONE = _version("61", 'exists="0" accessible="0"') + _version(
+    "62", 'exists="1" accessible="1"'
+)
+
+
+def _film(media: str) -> _Resp:
+    return _container(f'<Video ratingKey="7" type="movie" title="Film">{media}</Video>')
+
+
+def test_the_version_played_is_the_first_whose_file_is_there():
+    watch, _ = _watch(
+        {
+            "/library/metadata/7": _film(_version("61") + _version("62")),
+            "/library/metadata/7?checkFiles=1": _film(FIRST_GONE),
+        }
+    )
+
+    assert watch.get_item("7").media.part_id == "62"
+
+
+def test_with_no_version_there_the_first_is_kept():
+    gone = _version("61", 'exists="0"') + _version("62", 'accessible="0"')
+    watch, _ = _watch(
+        {"/library/metadata/7": _film(gone), "/library/metadata/7?checkFiles=1": _film(gone)}
+    )
+
+    assert watch.get_item("7").media.part_id == "61"
+
+
+def test_each_episode_of_a_season_is_at_the_file_that_is_there():
+    watch, http = _watch(
+        {
+            "/library/metadata/11/children": _container(
+                _episode_xml("101", 1, extra=_version("61") + _version("62"))
+                + _episode_xml("102", 2, extra=_version("63"))
+            ),
+            "/library/metadata/101?checkFiles=1": _container(
+                _episode_xml("101", 1, extra=FIRST_GONE)
+            ),
+        }
+    )
+
+    assert watch.episode_parts("11") == {"101": "62", "102": "63"}
+    assert len(http.calls) == 2

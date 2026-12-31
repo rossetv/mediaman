@@ -18,6 +18,7 @@ from xml.etree.ElementTree import Element, ParseError
 import defusedxml.ElementTree as ET
 import requests
 
+from mediaman.domain.library.metadata import plex_files
 from mediaman.platform.http import SafeHTTPClient, SafeHTTPError, no_answer
 from mediaman.shared.format import log_snippet
 from mediaman.shared.time import iso_date
@@ -81,7 +82,7 @@ class PlexItemNotFound(PlexError):
 
 @dataclass(frozen=True)
 class PlexMedia:
-    """The item's first version, the one Watch plays."""
+    """The version Watch plays: the first whose file is there."""
 
     width: int | None = None
     height: int | None = None
@@ -287,9 +288,10 @@ def _plain_h264(video: Element) -> bool:
 
 
 def _media(node: Element) -> PlexMedia | None:
-    media = node.find("Media")
-    if media is None:
+    found = plex_files.there(node)
+    if found is None:
         return None
+    media = found[1]
     part = media.find("Part")
     part_id = part.get("id", "") if part is not None else ""
     videos = [s for s in media.findall("Part/Stream") if s.get("streamType") == "1"]
@@ -473,6 +475,9 @@ class PlexWatch:
         """One item; with *marks*, also the intro and credits markers and chapters Plex has for it."""
         query = "?includeMarkers=1&includeChapters=1" if marks else ""
         container, node = self._metadata(rating_key, query)
+        if len(node.findall("Media")) > 1:
+            checked = f"{query}&checkFiles=1" if query else "?checkFiles=1"
+            container, node = self._metadata(rating_key, checked)
         self._node_read = (rating_key, node)
         chapters, chapter_thumbs = (
             _chapters(node, _seconds(node.get("duration"))) if marks else ((), ())
@@ -621,9 +626,21 @@ class PlexWatch:
     def episode_parts(self, season_key: str) -> dict[str, str]:
         """The file (part id) in Plex of each episode of the season, by the episode's key."""
         _, nodes = self._children(_check_key(season_key))
+        several = [
+            key
+            for n in nodes
+            if len(n.findall("Media")) > 1
+            and _RATING_KEY_RE.fullmatch(key := n.get("ratingKey", ""))
+        ]
+        checked: dict[str, Element] = {}
+        for at in range(0, len(several), SEASON_BATCH):
+            keys = ",".join(several[at : at + SEASON_BATCH])
+            container = self._xml(f"/library/metadata/{keys}?checkFiles=1")
+            checked |= {n.get("ratingKey", ""): n for n in container}
         out = {}
         for node in nodes:
-            part = node.find("Media/Part")
+            found = plex_files.there(checked.get(node.get("ratingKey", ""), node))
+            part = found[1].find("Part") if found else None
             part_id = part.get("id", "") if part is not None else ""
             if node.get("ratingKey") and _RATING_KEY_RE.fullmatch(part_id):
                 out[node.get("ratingKey", "")] = part_id
