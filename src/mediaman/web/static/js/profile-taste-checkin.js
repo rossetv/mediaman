@@ -899,7 +899,8 @@
     if (typeof d.left === 'number' && !visit.busy) { visit.left = d.left; drawTell(); }
     var kind = steps[at].kind;
     if (made !== had && (kind === 'overview' || kind === 'writing')) { redeck(0); return; }
-    if (made === had && made) {
+    // Only the one walked through: a newer one has not been shown.
+    if (walk && made === walk.made_at) {
       walk = d.portrait;
       steps.forEach(function (s) {
         if (s.kind === 'lane') s.lane = (walk.lanes || []).filter(function (l) { return l.key === s.lane.key; })[0] || s.lane;

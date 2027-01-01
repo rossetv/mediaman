@@ -100,6 +100,8 @@
   /* A view pushed in settles quickly, as one of iOS does; what is put away leaves at speed. */
   --ease-push: cubic-bezier(.32, .72, 0, 1);
   --ease-exit: cubic-bezier(.4, 0, 1, 1);
+  /* --ease-exit over the first quarter of the time, then held there. */
+  --ease-exit-held: linear(0, .018 2.5%, .066 5%, .136 7.5%, .223 10%, .325 12.5%, .439 15%, .564 17.5%, .699 20%, .844 22.5%, 1 25%, 1);
 
   /* Z-index scale — single source of truth for app-wide stacking.
      Local stacking contexts inside positioned ancestors stay numeric. */

@@ -199,7 +199,8 @@
 .ck-ov { gap: 0; }
 .ck-ov > .ck-title { max-width: 30ch; }
 .ck-ov__sum { max-width: 64ch; color: var(--t1); font-size: calc(16.5rem / 17); line-height: 1.55; }
-.ck-ov__sum.is-clamped { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
+/* No line-clamp beside the prefixed one here: a newer WebKit then leaves the hidden lines out of scrollHeight. */
+.ck-ov__sum.is-clamped { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .ck-ov__more, .ck-ov__link {
   position: relative; margin-top: 6px; padding: 0; color: var(--accent-text); font-size: calc(14rem / 17); font-weight: 500;
 }

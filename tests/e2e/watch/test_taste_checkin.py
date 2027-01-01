@@ -716,16 +716,18 @@ def test_a_portrait_newer_than_the_one_walked_through_is_left_unseen(
     # Played too little for the moved strip, which reads the portrait too: only the check-in does.
     with taste_data.db(watch_state) as conn:
         conn.execute("DELETE FROM played_titles WHERE username = 'amy'")
-    landed = {"now": False}
+    landed = {"now": False, "reads": 0}
 
     def portrait(route: Any) -> None:
         data = route.fetch().json()
-        # Read again while posters are being looked up, which ends as the rewrite lands.
-        data["filling"] = not landed["now"]
         data["left"] = 7
         if landed["now"]:
-            data["left"] = 3
+            landed["reads"] += 1
+            data["left"] = 3 if landed["reads"] == 1 else 2
             data["portrait"]["made_at"] = "2099-01-01T00:00:00+00:00"
+        # Read again while posters are being looked up: they are still wanted as the rewrite
+        # lands, so the new portrait is read twice.
+        data["filling"] = landed["reads"] < 2
         route.fulfill(json=data)
 
     page = context(browser, watch_state, "1440").new_page()
@@ -740,6 +742,8 @@ def test_a_portrait_newer_than_the_one_walked_through_is_left_unseen(
         landed["now"] = True
         page.clock.run_for(5000)
         expect(dialog.locator(".ck-tell__line")).to_contain_text("3 answers left", timeout=8000)
+        page.clock.run_for(5000)
+        expect(dialog.locator(".ck-tell__line")).to_contain_text("2 answers left", timeout=8000)
         page.keyboard.press("Escape")
         expect(page.locator(_DIALOG)).to_have_count(0)
         page.wait_for_timeout(300)

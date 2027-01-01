@@ -123,10 +123,11 @@ video.pv__frame { object-fit: cover; }
 .pv__meta > .pv__cert { padding: 0 5px; border: 1px solid color-mix(in srgb, var(--t1) 40%, transparent); border-radius: var(--r-xxs); font-size: calc(11rem / 17); line-height: calc(16rem / 17); font-weight: 600; }
 .pv__meta b { color: var(--t1); font-weight: 600; }
 .pv__grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.pv__text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+/* Measured: no line-clamp beside the prefixed one, as in _taste_checkin.css. */
+.pv__text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 /* The AI's one sentence of why, whole. */
 .pv__reason > p { overflow-wrap: anywhere; }
-.pv__text { font-size: calc(13.5rem / 17); -webkit-line-clamp: 3; line-clamp: 3; min-height: 60px; color: var(--t2); }
+.pv__text { font-size: calc(13.5rem / 17); -webkit-line-clamp: 3; min-height: 60px; color: var(--t2); }
 /* Of a card in the search panel, which stands over the page. */
 .pv--over { z-index: calc(var(--z-nav) + 1); }
 /* An error stays long at the foot of the screen, over the cards: a card's preview, there only while
@@ -136,7 +137,7 @@ video.pv__frame { object-fit: cover; }
 }
 /* Of a card in the title's detail: over its sheet, under what it opens (its menus and dialogs). */
 .pv--ttl { z-index: calc(var(--z-modal-backdrop) + 3); }
-.pv--reason .pv__text { -webkit-line-clamp: 2; line-clamp: 2; min-height: 40px; }
+.pv--reason .pv__text { -webkit-line-clamp: 2; min-height: 40px; }
 .pv__reason { padding: 9px 12px; background: var(--s2); border-radius: var(--r-xs); line-height: calc(19rem / 17); color: var(--t2); }
 .pv__reason-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-bottom: 4px; font-size: calc(12.5rem / 17); font-weight: 600; color: var(--t1); }
 .pv__skels { display: flex; flex-direction: column; gap: 8px; min-height: 60px; padding-top: 4px; }

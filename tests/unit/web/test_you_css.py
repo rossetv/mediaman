@@ -188,3 +188,11 @@ def test_a_long_pane_title_ellipsizes_and_never_squeezes_the_back_label() -> Non
     title = style(".you__title", "_you.css")
     assert title["overflow"] == "hidden"
     assert title["text-overflow"] == "ellipsis"
+
+
+def test_the_thin_outline_round_the_pane_s_glass_fades_as_the_glass_does() -> None:
+    for state in (".you", ".you.is-open"):
+        rim = style(f"{state} .you__panel::after", "_you.css", "(min-width: 700px)")
+        glass = ".you__panel::before" if state == ".you" else f"{state} .you__panel::before"
+        faded = style(glass, "_you.css")
+        assert (rim["opacity"], rim["transition"]) == (faded["opacity"], faded["transition"])

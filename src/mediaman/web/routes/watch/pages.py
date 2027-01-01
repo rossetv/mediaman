@@ -988,8 +988,14 @@ def _ago(when: datetime, now: datetime) -> str:
     return "today" if days <= 0 else "yesterday" if days == 1 else f"{days} days ago"
 
 
-def _why(lead: dict[str, Any], kind: str, words: str) -> dict[str, Any]:
-    """*lead*, with the pill that says why it leads: *kind* colours it."""
+def _why(
+    lead: dict[str, Any], kind: str, words: str, since: tuple[datetime, datetime] | None = None
+) -> dict[str, Any]:
+    """*lead*, with the pill that says why it leads: *kind* colours it. With *since*, when and
+    now, the words end in how long ago that was, which the page says again by the viewer's day."""
+    if since:
+        lead["when"] = {"at": since[0].isoformat(), "ago": _ago(*since)}
+        words = f"{words} {lead['when']['ago']}"
     lead["why"] = {"kind": kind, "words": words}
     return lead
 
@@ -1050,9 +1056,11 @@ def _arrived(
     return sorted(found.values(), key=lambda came: came[0], reverse=True)
 
 
-def _asked_words(request: asked_repo.Request, landed: datetime, now: datetime) -> str:
-    """What the lead says of what *request* asked for: when it came, or how much of it is here
-    where that is only some of what is out."""
+def _asked_words(
+    request: asked_repo.Request, landed: datetime, now: datetime
+) -> tuple[str, tuple[datetime, datetime] | None]:
+    """What the lead says of what *request* asked for, as ``_why`` takes it: when it came, or
+    how much of it is here where that is only some of what is out."""
     view = catalog.download_view()
     if request.kind == "tv" and request.tmdb_id and isinstance(view, catalog.EngineView):
         state = view.title_state("tv", request.tmdb_id)
@@ -1064,8 +1072,8 @@ def _asked_words(request: asked_repo.Request, landed: datetime, now: datetime) -
         here, out = sum(s.with_file for s in seasons), sum(s.aired for s in seasons)
         if 0 < here < out:
             is_are = "is" if here == 1 else "are"
-            return f"You asked for this · {here} of {out} episodes {is_are} here"
-    return f"You asked for this · arrived {_ago(landed, now)}"
+            return f"You asked for this · {here} of {out} episodes {is_are} here", None
+    return "You asked for this · arrived", (landed, now)
 
 
 def _top_pick(
@@ -1309,7 +1317,9 @@ def watch_shell(
     index = catalog.library_index(conn, tmdb, libraries, lib.library_movies, lib.library_shows)
     continuing = {c["dismiss_ref"] for c in continue_row}
     up_next = home_rows.with_copies(home_rows.up_next(continuing, recent), index)
-    wished = home_rows.asked_cards(conn, username, libraries, index, up_next)
+    just_added = not continuing
+    arrived_above = up_next if just_added else frozenset()
+    wished = home_rows.asked_cards(conn, username, libraries, index, up_next, arrived_above)
     above = home_rows.with_copies(up_next | home_rows.refs_of(wished), index)
     asked_scored = _any_scored(conn, wished)
     fresh = [t for t in recent if home_rows.ref_of(t) not in above]
@@ -1321,7 +1331,13 @@ def watch_shell(
         kind, _, key = ref.partition("-")
         return films.get(key) if kind == "movie" else by_key.get(key)
 
-    def lead_of_ref(ref: str, why: str, words: str, line: str | None = None) -> dict[str, Any]:
+    def lead_of_ref(
+        ref: str,
+        why: str,
+        words: str,
+        line: str | None = None,
+        since: tuple[datetime, datetime] | None = None,
+    ) -> dict[str, Any]:
         title = library_title(ref)
         assert title is not None
         of = cards_of([title])[0]
@@ -1332,32 +1348,26 @@ def watch_shell(
             away = lost.cannot_play(conn, "tv", held_show_tmdb_id(conn, title))
         if away:
             _cannot_play({}, lead, lead["href"])
-        return _why(lead, why, words)
+        return _why(lead, why, words, since)
 
     arrived = _arrived(conn, username, libraries, index, continuing) if set_up else []
     # Each Up next card's lead and when it was played, taken off the card the row sends.
     leads = [(c.pop("lead"), _added(c.pop("played_at"))) for c in continue_row]
     for lead, played in leads:
         said = "you watched it" if now - played <= _LEAD_JUST else "last watched"
-        _why(lead, "resume", f"Continue watching · {said} {_ago(played, now)}")
+        _why(lead, "resume", f"Continue watching · {said}", (played, now))
     played_today = [lead for lead, played in leads if now - played <= _LEAD_JUST]
     banner: dict[str, Any] | None = None
     for landed, title, ask in arrived[:1]:
         if now - landed <= _LEAD_JUST:
-            banner = lead_of_ref(
-                f"{_kind_of(title)}-{title.key}",
-                "arrived",
-                _asked_words(ask, landed, now),
-            )
+            words, since = _asked_words(ask, landed, now)
+            banner = lead_of_ref(f"{_kind_of(title)}-{title.key}", "arrived", words, since=since)
     if banner is None and played_today:
         banner = played_today[0]
     if banner is None and arrived and now - arrived[0][0] <= _LEAD_RECENT:
         landed, title, ask = arrived[0]
-        banner = lead_of_ref(
-            f"{_kind_of(title)}-{title.key}",
-            "arrived",
-            _asked_words(ask, landed, now),
-        )
+        words, since = _asked_words(ask, landed, now)
+        banner = lead_of_ref(f"{_kind_of(title)}-{title.key}", "arrived", words, since=since)
     if banner is None and continue_row:
         banner = leads[0][0]
     pick = _top_pick(conn, username, index) if banner is None and picks_on else None
@@ -1377,8 +1387,9 @@ def watch_shell(
         first = newest[0]
         added = _added(first.added_at)
         # Only as true as the New in the library row: an older newest title gets a neutral label.
-        words = f"New in the library · added {_ago(added, now)}" if recent else "From your library"
-        banner = lead_of_ref(f"{_kind_of(first)}-{first.key}", "recent", words)
+        words = "New in the library · added" if recent else "From your library"
+        since = (added, now) if recent else None
+        banner = lead_of_ref(f"{_kind_of(first)}-{first.key}", "recent", words, since=since)
 
     # Up next stands at the lead's foot; with nothing in progress, what came in of late does.
     dock: list[dict[str, Any]] = [lead for lead, _played in leads]
@@ -1389,7 +1400,8 @@ def watch_shell(
             lead_of_ref(
                 f"{_kind_of(t)}-{t.key}",
                 "recent",
-                f"New in the library · added {_ago(_added(t.added_at), now)}",
+                "New in the library · added",
+                since=(_added(t.added_at), now),
             )
             for t in recent[: home_rows.DOCK_ADDED]
         ]
@@ -1426,7 +1438,7 @@ def watch_shell(
         )
         if entries[door_id]
     ]
-    asked_waiting = has_any(conn, username, libraries, index, up_next)
+    asked_waiting = has_any(conn, username, libraries, index, up_next, just_added)
     later = [_ASKED_ROW, *([_RECOMMENDED_ROW] if picks_on else [])] + (
         [catalog.SHELVES[0][:2]] if tmdb_configured else []
     )
@@ -1545,6 +1557,7 @@ def watch_shell(
                 "grids": grid_titles,
                 "library_total": library_total,
                 "up_next": sorted(up_next),
+                "just_added": just_added,
                 "grid": {k: grid.get(k) for k in ("id", "total", "next", "counts", "fact", "empty")}
                 if grid
                 else None,

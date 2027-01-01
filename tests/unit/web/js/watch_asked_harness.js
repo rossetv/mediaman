@@ -51,7 +51,7 @@ function load(answer, opts = {}) {
   doc.body.appendChild(build(doc, ['div', { class: 'watch-rows' }, ['div', { id: 'watch-asked', hidden: '' }],
     ...(opts.skeleton ? [['div', { class: 'asked-skel' }]] : []), ['section', { class: 'watch-row', id: 'next' }]]));
   if (opts.behind) doc.body.firstElementChild.classList.add('is-behind');
-  if (opts.upNext) doc.body.appendChild(build(doc, ['script', { id: 'watch-page-data' }, JSON.stringify({ up_next: opts.upNext })]));
+  if (opts.upNext) doc.body.appendChild(build(doc, ['script', { id: 'watch-page-data' }, JSON.stringify({ up_next: opts.upNext, just_added: !!opts.justAdded })]));
   if (opts.recent) {
     doc.body.appendChild(build(doc, ['section', { class: 'watch-row', 'data-row-id': 'recent' }, ['h2', { class: 'watch-row__title' }, 'New in the library'],
       ['div', { class: 'watch-row__viewport' }, ['div', { class: 'watch-row__scroll' }, ...opts.recent.map((ref) => ['article', { class: 'watch-card' },
@@ -66,8 +66,9 @@ function load(answer, opts = {}) {
     getComputedStyle: () => ({ getPropertyValue: () => '' }),
     matchMedia: () => ({ matches: !!opts.reduced }),
     addEventListener: (t, fn) => { win[t] = fn; },
-    MM: { api: { poll: (fn) => fn, get: () => {
+    MM: { api: { poll: (fn) => fn, get: (url) => {
       api.gets += 1;
+      api.url = url;
       if (api.answer instanceof Error) return Promise.reject(api.answer);
       if (api.held) return new Promise((r) => api.held.push(r));
       return Promise.resolve(JSON.parse(JSON.stringify(Object.assign({ complete: true }, api.answer))));
@@ -83,7 +84,7 @@ function load(answer, opts = {}) {
   ctx.MM.downloading = { importing, label, left, subscribe: (fn) => { strip.readers.push(fn); if (strip.last) fn(strip.last); return () => {}; } };
   vm.createContext(ctx);
   const run = (f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx);
-  ['core/dom.js', 'downloads/say.js', 'watch/core.js'].forEach(run);
+  ['watch/day.js', 'core/dom.js', 'downloads/say.js', 'watch/core.js'].forEach(run);
   ctx.MM.downloads.panel = { open: (chip, admin, from, key) => went.push({ admin, key, from: from.className }) };
   const watch = ctx.MMWatch;
   let source = null;
@@ -162,6 +163,24 @@ const scenarios = {
     const all = load(answer, { recent: ['movie-2', 'movie-3'] });
     await settle();
     return { asked: some.keys(), recent: recent(), emptied: [all.doc.querySelector('.watch-row__title').textContent, !!all.doc.querySelector('[data-row-id="recent"]')] };
+  },
+
+  // Of a title that only just arrived, what is still to come is no repeat of the lead's foot.
+  async still_to_come() {
+    const t = load({ items: [ready(1, 0), item(2, 'coming', { held_ref: 'show-2' })] }, { upNext: ['movie-1', 'show-2'], justAdded: true });
+    await settle();
+    return t.keys();
+  },
+
+  // The server is told what the page shows as arrived, and nothing of what is in progress.
+  async asks_by_arrived() {
+    const urls = [];
+    for (const justAdded of [true, false]) {
+      const t = load({ items: [] }, { upNext: ['movie-1', 'show-2'], justAdded });
+      await settle();
+      urls.push(t.api.url);
+    }
+    return urls;
   },
 
   // The focus does not go with a card that leaves New in the library.

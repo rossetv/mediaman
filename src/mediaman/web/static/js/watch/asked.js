@@ -22,7 +22,6 @@
   var TITLE = 'You asked for';
   var ROW_MAX = 20; // the rest are in the grid
   var NEW_DAYS = 14;
-  var DAY_MS = 86400000;
   var AGAIN_MS = 5000; // at least, from one asking to the next
   var SWEEP_MS = 1400; // past the arrival's animations
   var FILL_MS = 750; // past the colour's run to the top
@@ -31,6 +30,9 @@
   var LIVE = ['state', 'download_state', 'download_pct', 'started', 'arrived_at', 'ready_note', 'release_date', 'comes', 'play', 'says'];
   var anchor = core.byId('watch-asked');
   var upNext = core.pageData().up_next || [];
+  var justAdded = core.pageData().just_added;
+  // The server goes by what this page shows as arrived, which it cannot work out again alike.
+  var url = ASKED_URL + (justAdded ? '?' + upNext.map(function (ref) { return 'arrived=' + encodeURIComponent(ref); }).join('&') : '');
 
   var section = null;
   var known = []; // what the server last said
@@ -47,13 +49,11 @@
 
   /* ── What a card says ── */
 
-  function midnight(date) { return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime(); }
-
   /* Days since *item* came, by the person's own calendar; null when long ago, unknown or begun since. */
   function daysHere(item) {
     var at = new Date(item.arrived_at || NaN);
     if (item.state !== 'ready' || item.started || isNaN(at.getTime())) return null;
-    var days = Math.max(0, Math.round((midnight(new Date(Date.now())) - midnight(at)) / DAY_MS));
+    var days = window.MMDay.since(at);
     return days < NEW_DAYS ? days : null;
   }
 
@@ -68,7 +68,7 @@
       return { line: words, said: note };
     }
     var days = daysHere(item);
-    if (days !== null) return { line: 'Arrived ' + (days === 0 ? 'today' : days === 1 ? 'yesterday' : days + ' days ago'), dot: true };
+    if (days !== null) return { line: 'Arrived ' + window.MMDay.words(days), dot: true };
     return { line: item.started ? 'Started' : 'Ready' };
   }
 
@@ -385,8 +385,12 @@
     put(known.filter(notContinued));
   }
 
-  /* Not what stands at the lead's foot: what is in progress, or with nothing so, what came of late. */
-  function notContinued(item) { return upNext.indexOf(item.held_ref) < 0 && !watch.marks.continues(item.held_ref); }
+  /* Not what stands at the lead's foot: what is in progress, or with nothing so, what came of late,
+     and of that only what is there: what is still to come of it is not at the foot. */
+  function notContinued(item) {
+    var atFoot = upNext.indexOf(item.held_ref) >= 0 && !(justAdded && item.state !== 'ready');
+    return !atFoot && !watch.marks.continues(item.held_ref);
+  }
 
   /* A title that has entered this row while the page is open leaves New in the library's. */
   function leaveRecent() {
@@ -469,7 +473,7 @@
   function ask() {
     if (asking) return asking;
     askedAt = Date.now();
-    asking = window.MM.api.get(ASKED_URL).then(function (data) {
+    asking = window.MM.api.get(url).then(function (data) {
       // Not over a row on show an answer from before the person's own mark or undo, which asks anew.
       if (!section || !(dueOwn || (again && again.own))) take(data);
     }).then(settled, function (err) {

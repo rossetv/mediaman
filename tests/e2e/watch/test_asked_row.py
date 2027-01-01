@@ -28,7 +28,7 @@ def _asked(page: Any, note: str | None = None) -> None:
                 item["ready_note"] = note
         route.fulfill(response=answer, json=said)
 
-    page.route("**/api/watch/asked", read)
+    page.route("**/api/watch/asked*", read)
 
 
 @pytest.mark.parametrize(

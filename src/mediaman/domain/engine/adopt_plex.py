@@ -125,6 +125,9 @@ class _Library:
     homes: dict[str, set[str]] = field(default_factory=dict)
     #: The key of each show that has a TVDB id, by that id and its name.
     keys: dict[tuple[int, str], str] = field(default_factory=dict)
+    #: The key a show new to the engine goes by where another such has the very same files, by
+    #: its rating key: that other's.
+    twins: dict[str, str] = field(default_factory=dict)
     lost: list[Skipped] = field(default_factory=list)
     #: How many of its files are where Plex says, those the engine has already included; how
     #: many are not; and how many could not be looked for, by why. And why the first of those
@@ -278,7 +281,7 @@ def adopt_from_plex(
             else:
                 listing = partial(plex.get_show_seasons, specials=True)
                 shows = _by_show(_listed(listing, plex_id))
-                _note_folders(lib, shows)
+                _note_folders(conn, lib, shows)
                 for title, seasons in shows:
                     _record(lib, title, partial(_series, conn, asked, lib, seasons))
         except (_ListingFailed, on_disk.DiskSilent) as exc:
@@ -397,11 +400,13 @@ def _record(lib: _Library, title: str, adopt: Callable[[], str | None]) -> None:
 
 
 def _by_show(seasons: Iterable[PlexSeasonItem]) -> list[tuple[str, list[PlexSeasonItem]]]:
-    """Each show's seasons with its title; two shows sharing a title stay two."""
+    """Each show's seasons with its title; two shows sharing a title stay two. In the order of
+    their rating keys, so that the same one of two with the same files is always the first."""
     shows: dict[str, list[PlexSeasonItem]] = {}
     for season in seasons:
         shows.setdefault(season["show_rating_key"], []).append(season)
-    return [(group[0]["show_title"], group) for group in shows.values()]
+    in_order = sorted(shows, key=lambda key: (len(key), key))
+    return [(shows[key][0]["show_title"], shows[key]) for key in in_order]
 
 
 def _as_mediaman_sees(lib: _Library, path: str) -> str:
@@ -622,6 +627,8 @@ def _show_key(lib: _Library, seasons: list[PlexSeasonItem]) -> str:
     """Which show it is, the same for one Plex lists under two TMDB ids; one Plex has no id for
     starts with ``?``."""
     first = seasons[0]
+    if twin := lib.twins.get(first["show_rating_key"]):
+        return twin
     tmdb_id, tvdb_id = first["tmdb_id"], first["tvdb_id"]
     if tvdb_id is None:
         return f"? {first['show_rating_key']}" if tmdb_id is None else f"tmdb {tmdb_id}"
@@ -629,13 +636,28 @@ def _show_key(lib: _Library, seasons: list[PlexSeasonItem]) -> str:
     return lib.keys.setdefault((tvdb_id, name_of(first["show_title"])), key)
 
 
-def _note_folders(lib: _Library, shows: list[tuple[str, list[PlexSeasonItem]]]) -> None:
+def _note_folders(
+    conn: sqlite3.Connection, lib: _Library, shows: list[tuple[str, list[PlexSeasonItem]]]
+) -> None:
     """Count how many files of each show every folder below the root holds, at any depth, and
-    note which shows have a folder of their own name inside it."""
+    note which shows have a folder of their own name inside it. Shows new to the engine with the
+    very same files count as one, or neither could tell its folder from the other's."""
+    listed = []
+    on_record: set[frozenset[str]] = set()
     for title, seasons in shows:
-        show = _show_key(lib, seasons)
+        paths = frozenset(e["path"] for s in seasons for e in s["episodes"] if e["path"])
+        first = seasons[0]
+        if tracked(conn, "episode", first["tmdb_id"], first["tvdb_id"], [title]) is not None:
+            on_record.add(paths)
+        listed.append((_show_key(lib, seasons), paths, title, seasons))
+    counted: dict[frozenset[str], str] = {}
+    # One with an id before one without, whose files are nobody's to the others.
+    for show, paths, title, seasons in sorted(listed, key=lambda one: one[0].startswith("?")):
+        if paths and paths not in on_record and counted.setdefault(paths, show) != show:
+            lib.twins[seasons[0]["show_rating_key"]] = counted[paths]
+            continue
         held: Counter[tuple[str, ...]] = Counter()
-        for path in {e["path"] for s in seasons for e in s["episodes"] if e["path"]}:
+        for path in paths:
             where = _below_root(lib, path)
             if not isinstance(where, str):
                 held[tuple(where[1][:-1])] += 1

@@ -4,11 +4,13 @@ the rows in their order under it; and none of an admin's things for a viewer."""
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
 
 from tests.e2e.watch import capture
+from tests.e2e.watch import library as lib
 from tests.e2e.watch.app import WatchApp
 
 pytestmark = [pytest.mark.e2e]
@@ -36,7 +38,10 @@ _ORDER = """() => {
 
 
 def _home(browser: Any, app: WatchApp, who: str, viewport: str = "1280") -> Any:
-    context = capture.new_context(browser, app.url, viewport=viewport, token=app.token(who))
+    # In the made-up library's zone: the lead says when by the browser's day.
+    context = capture.new_context(
+        browser, app.url, viewport=viewport, token=app.token(who), zone="UTC"
+    )
     page = context.new_page()
     page.goto(f"{app.url}/")
     page.wait_for_selector("#watch-next-grid .watch-card")
@@ -62,6 +67,62 @@ def test_what_was_watched_today_leads_with_up_next_at_its_foot(
             "Orchard Hours",
         ]
         assert lead["current"] == 0
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["home"], indirect=True)
+def test_the_lead_says_when_by_the_viewer_s_own_day_from_the_start(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    context = capture.new_context(
+        browser, watch_state.url, viewport="1280", token=watch_state.token("amy"), zone="UTC"
+    )
+    # A day on from the server's, as for a viewer whose midnight has passed.
+    context.clock.set_system_time(datetime.fromisoformat(lib.NOW) + timedelta(days=1))
+    page = context.new_page()
+    try:
+        # Without the page's deferred scripts: it must not wait for them and then change.
+        held = "**/static/bundle/*.js*"
+        page.route(held, lambda route: route.abort())
+        page.goto(f"{watch_state.url}/")
+        assert page.evaluate(_LEAD)["why"] == "Continue watching · you watched it yesterday"
+
+        # A title put in the lead later says it the same way.
+        page.unroute(held)
+        page.reload()
+        page.wait_for_selector("#watch-next-grid .watch-card")
+        capture.settle(page)
+        page.locator(".watch-lead__show").nth(1).focus()
+        page.keyboard.press("Enter")
+        page.wait_for_function(
+            "() => document.querySelector('.watch-lead > .watch-banner__body .watch-banner__title').textContent === 'The Blue Hour'"
+        )
+        # Two days ago by the server's day, which the page came with.
+        assert page.evaluate(_LEAD)["why"] == "Continue watching · last watched 3 days ago"
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["home"], indirect=True)
+def test_the_lead_says_when_anew_on_a_page_left_over_midnight_or_come_back_to(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _home(browser, watch_state, "amy")
+    try:
+        for days, event, said in (
+            (1, "document.dispatchEvent(new Event('visibilitychange'))", "yesterday"),
+            (
+                2,
+                "dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))",
+                "2 days ago",
+            ),
+        ):
+            page.context.clock.set_system_time(
+                datetime.fromisoformat(lib.NOW) + timedelta(days=days)
+            )
+            page.evaluate(event)
+            assert page.evaluate(_LEAD)["why"] == f"Continue watching · you watched it {said}"
     finally:
         capture.close(page)
 

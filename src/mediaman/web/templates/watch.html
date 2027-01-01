@@ -16,6 +16,7 @@
 {# Not deferred: they mark a page opened straight after signing in before the first paint. #}
 <script src="/static/js/fade-in.js?v={{ asset_v('js/fade-in.js') }}" data-on-request></script>
 <script src="/static/js/watch/arrive.js?v={{ asset_v('js/watch/arrive.js') }}"></script>
+<script src="/static/js/watch/day.js?v={{ asset_v('js/watch/day.js') }}"></script>
 <link rel="stylesheet" href="/static/bundle/watch.css?v={{ asset_v('bundle/watch.css') }}">
 {% if is_admin %}<link rel="stylesheet" href="/static/bundle/watch-admin.css?v={{ asset_v('bundle/watch-admin.css') }}">{% endif %}
 {% endblock %}

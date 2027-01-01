@@ -7,7 +7,7 @@ Only the person's own requests, an admin's too. It never waits for TMDB.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, time, timedelta
 from types import SimpleNamespace
@@ -101,7 +101,9 @@ def api_watch_asked(request: Request, username: str = Depends(get_current_user))
     in the words of every page, None where nothing tells. ``held_ref`` is the
     library's own title of it, for a season on its way too, or None. ``complete`` is False when
     the download engine is off, starting or did not answer, so that some on their way may be
-    missing. ``setup`` says why nothing is searched for while setup is not done, else ""."""
+    missing. ``setup`` says why nothing is searched for while setup is not done, else "".
+    Each ``arrived`` in the query is a ref the page shows as just arrived: of such a title, the
+    card is of what is still to come."""
     if not _LIMITER.check(username):
         return respond_err("too_many_requests", status=429)
     conn = get_db()
@@ -124,9 +126,10 @@ def api_watch_asked(request: Request, username: str = Depends(get_current_user))
         lambda: titles.built(conn, secret_key),
     )
     marks = card_marks(person_marks(conn, username), client)
+    arrived = set(request.query_params.getlist("arrived"))
     items = [
         {**item, **marks(_title_of(item), item["library_ref"], bool(item["watched"]))}
-        for item in row.items(requests)
+        for item in row.items(requests, arrived)
     ]
     scored(conn, items)
     items = items[:_LIMIT]
@@ -247,8 +250,11 @@ class _Row:
     _titles: dict[tuple[str, int], engine_api.Title | None] = field(default_factory=dict)
     _home_dated: set[int] | None = None
 
-    def items(self, requests: Sequence[asked.Request]) -> list[dict[str, Any]]:
-        """A card per title, in the best state of any of its requests."""
+    def items(
+        self, requests: Sequence[asked.Request], arrived: Collection[str] = ()
+    ) -> list[dict[str, Any]]:
+        """A card per title, in the best state of any of its requests; of the titles *arrived*,
+        which the page already shows as there, in that of what is still to come."""
         known = [self._with_ids(r) for r in requests]
         self.view.prime((r.kind, r.tmdb_id) for r in known if r.kind and r.tmdb_id)
         titles = [self._title_of(r) for r in known]
@@ -281,7 +287,11 @@ class _Row:
         # A title may be known by its own ref in one request and by TMDB's in another.
         shown: set[str] = set()
         unique = []
-        for item in sorted(items, key=_place):
+        to_come = {i["key"] for i in items if i["state"] != "ready"}
+        there = [i for i in items if i["state"] == "ready" and i["held_ref"] in arrived]
+        for item in sorted(
+            (i for i in items if i not in there or i["key"] not in to_come), key=_place
+        ):
             if not {item["key"], item["ref"]} & shown:
                 unique.append(item)
             shown |= {item["key"], item["ref"]}
@@ -470,6 +480,9 @@ class _Row:
         state, release_date, brought = self._on_its_way(request, request.tmdb_id)
         # Of a show, what is not out yet is none of what was deleted or played.
         if state is None or (over and (request.kind == "movie" or state != "coming")):
+            return None
+        # As of any title of a library that is not ticked, there is nothing to show.
+        if asked.only_unticked(self.conn, request):
             return None
         item = self._on_its_way_card(
             request, request.kind, request.tmdb_id, state, release_date, brought

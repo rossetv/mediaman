@@ -2003,6 +2003,69 @@ def test_no_place_is_held_for_a_film_asked_for_that_stands_in_up_next_as_just_ar
     assert "asked-skel" not in html
 
 
+def test_no_place_is_held_for_a_title_in_a_library_that_is_not_ticked(
+    app_factory, conn, library, plex, monkeypatch
+):
+    insert_download_notification(
+        conn, title="Hidden Film", tmdb_id=22, username="aoife", email="a@example.com"
+    )
+    conn.execute("UPDATE media_items SET tmdb_id = 22 WHERE id = '900'")
+    conn.commit()
+
+    html = _page(app_factory, conn, monkeypatch, "/", "aoife").text
+
+    assert "asked-skel" not in html
+
+
+def test_a_place_is_held_for_a_season_still_to_come_of_a_show_that_just_arrived(
+    app_factory, conn, library, plex, monkeypatch
+):
+    insert_download_notification(
+        conn, title="The Long Coast", tmdb_id=77, media_type="tv", season_number=3,
+        username="aoife", email="a@example.com",
+    )  # fmt: skip
+    conn.execute(
+        "UPDATE media_items SET tmdb_id = 77, added_at = ? WHERE id = '502'",
+        ((NOW - timedelta(days=1)).isoformat(),),
+    )
+    conn.commit()
+    catalog.clear_library_index()
+
+    html = _page(app_factory, conn, monkeypatch, "/", "aoife").text
+
+    page_data = json.loads(re.search(r'id="watch-page-data">(.*?)</script>', html, re.S)[1])
+    assert "show-500" in page_data["up_next"] and page_data["just_added"]
+    assert "asked-skel" in html
+
+
+def test_the_place_for_a_season_still_to_come_of_a_show_that_just_arrived_fits_its_scores(
+    app_factory, conn, library, plex, monkeypatch
+):
+    engine = FakeEngine(now=NOW)
+    engine.know_show(77, "The Long Coast", tvdb_id=7700, seasons={3: [NOW.date() + timedelta(9)]})
+    engine.add_title(TitleKey("tv", 77), frozenset({3}))
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [engine])
+    insert_download_notification(
+        conn, title="The Long Coast", tmdb_id=77, media_type="tv", season_number=3,
+        username="aoife", email="a@example.com",
+    )  # fmt: skip
+    conn.execute(
+        "UPDATE media_items SET tmdb_id = 77, added_at = ? WHERE id = '502'",
+        ((NOW - timedelta(days=1)).isoformat(),),
+    )
+    conn.execute(
+        "INSERT INTO ratings_cache (tmdb_id, media_type, imdb_rating, rt_rating, metascore,"
+        " fetched_at) VALUES (77, 'tv', NULL, '85%', NULL, '2026-01-01T00:00:00+00:00')"
+    )
+    conn.commit()
+    catalog.clear_library_index()
+
+    html = _page(app_factory, conn, monkeypatch, "/", "aoife").text
+
+    assert 'class="asked-skel is-scored"' in html
+
+
 def test_the_row_of_what_was_asked_for_opens_as_a_grid(get):
     ctx = get("/?all=asked").json()
 

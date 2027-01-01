@@ -16,6 +16,7 @@ from typing import Literal
 
 from mediaman.domain.library import catalog
 from mediaman.shared.evicted import says_files_there
+from mediaman.shared.library_selected import LIBRARY_SELECTED
 from mediaman.shared.time import now_utc, parse_iso_utc
 from mediaman.web.repository import watch_library as lib
 
@@ -668,6 +669,30 @@ def _in_library(conn: sqlite3.Connection, request: Request) -> bool:
     return row is not None
 
 
+def only_unticked(conn: sqlite3.Connection, request: Request) -> bool:
+    """Whether what was asked for is in a library that is not ticked, and in none that is."""
+    evicted_at = (
+        "(SELECT MAX(a.created_at) FROM audit_log a"
+        " WHERE a.media_item_id = mi.id AND a.action = 'evicted')"
+    )
+    # rationale: the interpolated conditions are fixed strings; every value is bound
+    row = conn.execute(
+        f"SELECT MAX({LIBRARY_SELECTED}) FROM media_items mi"  # nosec B608
+        " WHERE (mi.media_type = 'movie') = (:kind = 'movie')"
+        " AND (mi.tmdb_id = :tmdb OR mi.tvdb_id = :tvdb)"
+        " AND (:season IS NULL OR mi.season_number = :season)"
+        f" AND {says_files_there('mi', evicted_at)}",
+        {
+            "kind": request.kind,
+            "tmdb": request.tmdb_id,
+            "tvdb": request.tvdb_id,
+            "season": request.season,
+            "now": now_utc().isoformat(),
+        },
+    ).fetchone()
+    return bool(row[0] == 0)
+
+
 def listed_episodes(
     conn: sqlite3.Connection, show_keys: Collection[str]
 ) -> dict[str, list[tuple[int, int, str]]]:
@@ -698,10 +723,12 @@ def has_any(
     username: str,
     libraries: list[str],
     index: catalog.LibraryIndex,
-    continuing: Collection[str] = (),
+    above: Collection[str] = (),
+    just_added: bool = False,
 ) -> bool:
-    """Whether something they asked for, but the titles *continuing*, is there unwatched, or is
-    still waited for, as far as is known here: the engine is not asked."""
+    """Whether something they asked for, but the titles *above* the row, is there unwatched, or
+    is still waited for, as far as is known here: the engine is not asked. With *just_added*,
+    *above* is what only just arrived, and what is still to come of it is the row's."""
     asked = requests_of(conn, username)
     if not asked:
         return False
@@ -711,8 +738,11 @@ def has_any(
     unsure = []
     for request in asked:
         ref = held.ref_of(request)
-        if ref in continuing:
-            continue
+        if ref is not None and ref in above:
+            # What only just arrived hides no more than what is there of it.
+            there = held.is_there(ref, request.season) and shown.get(request) in (None, "ready")
+            if not just_added or there:
+                continue
         if ref is None or not held.is_there(ref, request.season):
             # The engine cannot look up a title known by its name alone; the downloads list has
             # none of it, so it is no place held here.
@@ -722,7 +752,12 @@ def has_any(
             # Of a show, what is not out yet is none of what was deleted.
             if state == "coming" and request.kind != "movie":
                 return True
-            if state or (request not in shown and request.waiting and request.asked_at >= young):
+            if state or (
+                request not in shown
+                and request.waiting
+                and request.asked_at >= young
+                and not only_unticked(conn, request)
+            ):
                 unsure.append(request)
         elif not held.is_watched(ref, request.season):
             if request.has_id:

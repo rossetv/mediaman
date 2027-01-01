@@ -54,6 +54,7 @@ def test_page_data_has_no_markup_characters_and_parses_to_the_same_search(app_fa
         "grids": {"asked": "You asked for", "recommended": "Recommended for you"},
         "library_total": 0,
         "up_next": [],
+        "just_added": True,
         "grid": None,
         "settings_tmdb_href": None,
         "downloading": None,
