@@ -38,7 +38,10 @@ _ORDER = """() => {
 
 
 def _home(browser: Any, app: WatchApp, who: str, viewport: str = "1280") -> Any:
-    context = capture.new_context(browser, app.url, viewport=viewport, token=app.token(who))
+    # In the made-up library's zone: the lead says when by the browser's day.
+    context = capture.new_context(
+        browser, app.url, viewport=viewport, token=app.token(who), zone="UTC"
+    )
     page = context.new_page()
     page.goto(f"{app.url}/")
     page.wait_for_selector("#watch-next-grid .watch-card")
@@ -73,7 +76,7 @@ def test_the_lead_says_when_by_the_viewer_s_own_day_from_the_start(
     browser: Any, watch_state: WatchApp
 ) -> None:
     context = capture.new_context(
-        browser, watch_state.url, viewport="1280", token=watch_state.token("amy")
+        browser, watch_state.url, viewport="1280", token=watch_state.token("amy"), zone="UTC"
     )
     # A day on from the server's, as for a viewer whose midnight has passed.
     context.clock.set_system_time(datetime.fromisoformat(lib.NOW) + timedelta(days=1))
@@ -95,8 +98,8 @@ def test_the_lead_says_when_by_the_viewer_s_own_day_from_the_start(
         page.wait_for_function(
             "() => document.querySelector('.watch-lead > .watch-banner__body .watch-banner__title').textContent === 'The Blue Hour'"
         )
-        # Yesterday by the server's day, which the page came with.
-        assert page.evaluate(_LEAD)["why"] == "Continue watching · last watched 2 days ago"
+        # Two days ago by the server's day, which the page came with.
+        assert page.evaluate(_LEAD)["why"] == "Continue watching · last watched 3 days ago"
     finally:
         capture.close(page)
 

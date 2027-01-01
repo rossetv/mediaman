@@ -270,12 +270,14 @@ def new_context(
     clock: bool = True,
     scripts: bool = True,
     scale: int = 3,
+    zone: str | None = None,
 ) -> Any:
     """A browser context at *viewport*, signed in with the session *token* when given, its
     pages' scripts run unless *scripts* is off.
 
     *reduced* asks for ``prefers-reduced-motion: reduce``. *clock* sets the page's clock to the
     app's (Sat 12 Dec 2026, running on), so dates drawn in the browser agree with the server.
+    *zone* is the browser's time zone, this machine's when not given.
     """
     width, height = VIEWPORTS[viewport]
     options: dict[str, Any] = {
@@ -289,6 +291,8 @@ def new_context(
         options.update(
             record_video_dir=str(video), record_video_size={"width": width, "height": height}
         )
+    if zone is not None:
+        options["timezone_id"] = zone
     context = browser.new_context(**options)
     if clock:
         context.clock.install(time=datetime.fromisoformat(lib.NOW))
