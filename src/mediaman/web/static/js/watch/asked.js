@@ -3,7 +3,7 @@
  * from its foot as it arrives, and says what its row in the Downloads panel says.
  * A press opens the title, as on every other row. The row's own answer says which
  * titles are in it; the header's strip (downloading.js) says how each stands, so
- * this asks nothing on a timer. It loads after the page, follows what is watched,
+ * this asks nothing on a timer. It loads after the page, follows the day and what is watched,
  * asked for or arrives while the page is open, and is not there when it has
  * nothing to show. What stands in Continue watching is not repeated in it.
  * Needs downloading.js, downloads/say.js, watch/core.js, watch/address.js, watch/keep.js, watch/marks.js,
@@ -524,6 +524,10 @@
   // What was just asked for is the person's own doing: it stands first at once.
   document.addEventListener('mm:title-changed', function (e) {
     soon(0, !!e.detail && e.detail.download_state === 'queued');
+  });
+  document.addEventListener('mm:day-turned', function () {
+    repaint();
+    soon(0); // what is still to come is said in the server's words
   });
   document.addEventListener('visibilitychange', function () { if (!document.hidden) soon(0); });
   window.addEventListener('pageshow', function (e) { if (e.persisted) soon(0); });
