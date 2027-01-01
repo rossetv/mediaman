@@ -1,8 +1,8 @@
 # Disk space
 
-Nothing is deleted on a calendar. Titles are evicted only when a download needs the room and no disk has it, or when you take a disk out and agree to it.
+Nothing is deleted on a calendar. Titles are evicted only when a download needs the room and no disk has it, when a fast disk has too little [room for new titles](#room-for-new-titles) and the others are full, or when you take a disk out and agree to it.
 
-![Flash, Archive and Garage: while one has room the new title goes there. When none has, the disk whose titles have been untouched longest gives them up, longest first, skipping kept ones, ones being watched and ones with no copy left. If enough can go, only those go; if not, nothing goes and the download waits. Anyone can download an evicted title again.](images/eviction.svg)
+![Flash, Archive and Garage: while one has room the new title goes there. When none has, the disk whose titles have been untouched longest gives them up, longest first, skipping kept ones, ones being watched and ones with no copy left. If enough can go, only those go; if not, nothing goes and the download waits. A solid state disk beside slower ones keeps room ready, for which titles make way only as new ones come. Anyone can download an evicted title again.](images/eviction.svg)
 
 ## Turn it on
 
@@ -32,13 +32,22 @@ Disk space also opens from the meter at the top of the home page.
 
 Films, TV and anime share your disks, and mediaman picks the disk for each film and season. You don't choose.
 
-![A new title goes to the fastest disk with room. When that disk fills up it moves to a slower one, and it is evicted only when every disk is full. Give mediaman the folder above your disks, /disks:/disks:rslave, holding media disks and nothing else.](images/disks.svg)
+![A new title goes to the fastest disk with room. When that disk fills up it moves to a slower one, and it is evicted only when the slower disks are full. Give mediaman the folder above your disks, /disks:/disks:rslave, holding media disks and nothing else.](images/disks.svg)
 
-It measures each disk's speed itself. When the fastest one runs low, it moves the titles untouched longest to the next fastest, and so on down, one speed at a time, keeping the original until the copy has been checked and nobody is watching it. It does not move them back. Once every disk is full, nothing is sorted any more: a new title lands where the longest untouched one went.
+It measures each disk's speed itself. When the fastest one runs low, it moves the titles untouched longest to the next fastest, and so on down, one speed at a time, keeping the original until the copy has been checked and nobody is watching it. It does not move them back. Once every disk is full, a new title lands where the longest untouched one went, unless a fast disk keeps [room for new titles](#room-for-new-titles).
 
 A disk you already use for one library keeps to that library until you press **Use it for everything** on its page.
 
 Renamed or moved a library's folder on a disk? [Tell mediaman and Plex](install.md#folders). mediaman follows it on each disk once Plex has the new one; if it can't, the library's page says so.
+
+### Room for new titles
+
+With automatic eviction on, a solid state disk beside slower disks keeps some room even once all are full, so that a new title still lands on it. As new titles come, older ones move down a disk. Once none of them fits on a slower disk, the longest untouched title on any disk is evicted, within the limits above. Over time about as much goes as comes: after a title larger than what came, none goes until as much has come. With no new titles, nothing goes for it.
+
+- The room is a tenth of the disk, at least 50 GB and at most 200 GB, beyond what you keep free on each disk. On a small disk it is at most a quarter.
+- Only what mediaman downloads counts as new. Nothing goes for the room because your disks are full already, because you add a disk with titles on it or because other programs fill one. The room then comes back with your downloads, for which over time up to a quarter more goes than they bring: 100 GB of new titles give about 25 GB of it back.
+- Of several solid state disks the fastest comes first. The room of the next one may be used up once all are full.
+- A disk counts as solid state where mediaman measures 300 MB/s or more. No room is kept until every disk that is shared has been measured.
 
 ### Add a disk
 
@@ -105,7 +114,7 @@ mediaman is not a backup: it holds one copy of each title. If a disk dies, a tit
 ## Good to know
 
 - Only admins can keep a title, for 7, 30 or 90 days or for good, or delete one. Deleting a kept title in the web app ends its keep, though a show's stays while a season of it is still to come. Nothing else deletes a kept title.
-- Titles are evicted only from the disk that needs the room. There a show's last season on that disk goes first, even if later ones are on another disk.
+- For a download, titles are evicted only from the disk it goes to. A show's last season on a disk goes first, even if later ones are on another disk.
 - A title mediaman may not delete is passed over. Where a download waits, admins are told which folder mediaman can't write to.
 - A file that changed since Plex last read it stays until Plex has scanned it again.
 - With automatic eviction off, a download that does not fit waits until you delete something.

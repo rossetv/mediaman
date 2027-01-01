@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="600" height="956" viewBox="0 0 600 956" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="1048" viewBox="0 0 600 1048" role="img" aria-labelledby="t d">
 <title id="t">When every disk is full</title>
-<desc id="d">Films, shows and anime share three disks: Flash, Archive and Garage. While one of them has room, the new title goes there and nothing is evicted. When none has room, one disk makes room: the one whose titles have been untouched longest, here Archive with 3 years. On it, titles stand in line, untouched longest first. The download needs 38 GB. Brass Sparrow, 24 GB, and Fourteen Summers, 22 GB, go. Kestrel Point is kept, Northbound Echo has no copy left to download again and Orchard Hours is playing, so they stay. If the line could not cover the need, nothing would go and the download would wait. Anyone can download an evicted title again.</desc>
+<desc id="d">Films, shows and anime share three disks: Flash, Archive and Garage. While one of them has room, the new title goes there and nothing is evicted. When none has room, one disk makes room: the one whose titles have been untouched longest, here Archive with 3 years. On it, titles stand in line, untouched longest first. The download needs 38 GB. Brass Sparrow, 24 GB, and Fourteen Summers, 22 GB, go. Kestrel Point is kept, Northbound Echo has no copy left to download again and Orchard Hours is playing, so they stay. If the line could not cover the need, nothing would go and the download would wait. A solid state disk beside slower ones keeps room ready, for which titles make way only as new ones come. Anyone can download an evicted title again.</desc>
 <style>
 svg{--bg:#ffffff;--card:#f7f8fa;--line:#d9dee4;--ink:#1d1d1f;--soft:#5b6470;--arrow:#8b95a1;--blue:#0071e3;--tint:#e9f3ff;--bluet:#0058b0;--green:#1f9d4d;--gtint:#e8f7ed;--greent:#17753a;--amber:#d98200;--atint:#fff5e2;--ambert:#8f5600;--red:#d93a30;--rtint:#fdecea;--redt:#b42a21;--rail:#e3e7ec}
 @media (prefers-color-scheme:dark){svg{--bg:#0d1117;--card:#161b22;--line:#30363d;--ink:#f0f3f6;--soft:#a3adb8;--arrow:#768390;--blue:#409cff;--tint:#12253d;--bluet:#79b8ff;--green:#3fcf6e;--gtint:#10291a;--greent:#5fdd8a;--amber:#ffb340;--atint:#2e2310;--ambert:#ffc766;--red:#ff6961;--rtint:#331614;--redt:#ff9a94;--rail:#2b323a}}
@@ -27,7 +27,7 @@ svg{--bg:#ffffff;--card:#f7f8fa;--line:#d9dee4;--ink:#1d1d1f;--soft:#5b6470;--ar
 @keyframes g6{0%,73.33%{opacity:0}76.11%,92.78%{opacity:1}95.56%,100%{opacity:0}}.g6{animation:g6 9s ease-in-out infinite}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}}
 </style>
-<rect class="bg" x=".5" y=".5" width="599" height="955" rx="16"/>
+<rect class="bg" x=".5" y=".5" width="599" height="1047" rx="16"/>
 <text class="h " x="24" y="44" textLength="238.06" lengthAdjust="spacingAndGlyphs">When every disk is full</text>
 <text class="sub q" x="24" y="70" textLength="281.43" lengthAdjust="spacingAndGlyphs">Films, shows and anime share the disks.</text>
 <text class="sub q" x="24" y="91" textLength="340.64" lengthAdjust="spacingAndGlyphs">A new title, Brightwater, Season 2, needs 38 GB.</text>
@@ -130,9 +130,13 @@ svg{--bg:#ffffff;--card:#f7f8fa;--line:#d9dee4;--ink:#1d1d1f;--soft:#5b6470;--ar
 <text class="n " x="374" y="795" textLength="106.25" lengthAdjust="spacingAndGlyphs">Nothing goes</text>
 <text class="s " x="374" y="817" textLength="140.17" lengthAdjust="spacingAndGlyphs">The download waits.</text>
 <rect class="card" x="24" y="860" width="552" height="72" rx="12"/>
-<path class="icb" transform="translate(44 882) scale(1.17)" d="M12 4v11M7.5 10.8 12 15.2l4.5-4.4M5 19.5h14"/>
-<text class="n " x="90" y="892" textLength="258.69" lengthAdjust="spacingAndGlyphs">Miss one? Press Download again</text>
-<text class="s " x="90" y="914" textLength="282.82" lengthAdjust="spacingAndGlyphs">Anyone can bring back what was evicted.</text>
+<path class="icb" transform="translate(44 882) scale(1.17)" d="M4 7.5C4 5.6 7.6 4 12 4s8 1.6 8 3.5S16.4 11 12 11 4 9.4 4 7.5zM4 7.5v9C4 18.4 7.6 20 12 20s8-1.6 8-3.5v-9M4 12c0 1.9 3.6 3.5 8 3.5s8-1.6 8-3.5"/>
+<text class="n " x="90" y="892" textLength="281.73" lengthAdjust="spacingAndGlyphs">A solid state disk keeps room ready</text>
+<text class="s " x="90" y="914" textLength="312.17" lengthAdjust="spacingAndGlyphs">Titles make way for it only as new ones come.</text>
+<rect class="card" x="24" y="952" width="552" height="72" rx="12"/>
+<path class="icb" transform="translate(44 974) scale(1.17)" d="M12 4v11M7.5 10.8 12 15.2l4.5-4.4M5 19.5h14"/>
+<text class="n " x="90" y="984" textLength="258.69" lengthAdjust="spacingAndGlyphs">Miss one? Press Download again</text>
+<text class="s " x="90" y="1006" textLength="282.82" lengthAdjust="spacingAndGlyphs">Anyone can bring back what was evicted.</text>
 <rect class="ring g g0" x="400" y="144" width="176" height="88" rx="12"/>
 <rect class="ring r g1" x="212" y="306" width="176" height="88" rx="12"/>
 <circle class="dot g2" r="5"/>

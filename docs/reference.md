@@ -37,7 +37,7 @@ Give a name or TMDB id and the disk's name from Disk space; `--season` moves one
 |---|---|---|
 | `MEDIAMAN_DELETE_ROOTS` | none | Folders it may delete from, `:` between them |
 | `MEDIAMAN_ENGINE` | `on` | `off` stops downloads, and then nothing is deleted |
-| `MEDIAMAN_AUTO_MOVE` | `on` | `off` stops titles moving off the fastest disk by themselves. **Stop using it** still moves them |
+| `MEDIAMAN_AUTO_MOVE` | `on` | `off` stops titles moving off the fastest disk by themselves, so none keeps [room for new titles](storage.md#room-for-new-titles) once all are full. **Stop using it** still moves them |
 | `MEDIAMAN_FORCE_SECURE_COOKIES` | on | `false` allows sign-in over plain http |
 | `MEDIAMAN_TRUSTED_PROXIES` | none | Your reverse proxy's address; commas between several |
 | `MEDIAMAN_ALLOWED_HOSTS` | any | Names mediaman answers to |
