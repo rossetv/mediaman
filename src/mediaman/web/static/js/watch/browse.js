@@ -199,7 +199,8 @@
      order and the size of a grid's page. */
   function libraryPages(kind, more) {
     return function (after) {
-      return MM.api.get(LIBRARY_URL + kind + '/row?after=' + encodeURIComponent(after) + (more || '')).then(function (data) {
+      var query = typeof more === 'function' ? more() : more || '';
+      return MM.api.get(LIBRARY_URL + kind + '/row?after=' + encodeURIComponent(after) + query).then(function (data) {
         return { cards: (data.items || []).map(watch.search.card), next: data.next, total: data.total };
       });
     };
@@ -212,7 +213,7 @@
         title: viewport.querySelector('.watch-row__scroll').getAttribute('aria-label'),
         next: viewport.getAttribute('data-row-next'),
         // New in the library's row leaves out what stands above it on the home; its grid holds all.
-        fetchPage: libraryPages(kind, kind === 'recent' ? '&home=1' : '')
+        fetchPage: libraryPages(kind, kind === 'recent' ? function () { return '&home=1' + core.atTop(); } : '')
       });
     });
   }

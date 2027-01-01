@@ -66,6 +66,7 @@ from mediaman.web.routes.watch.pages import (
     resumable,
     show_subtitle,
 )
+from mediaman.web.routes.watch.shown import shown_by
 
 router = APIRouter()
 
@@ -106,6 +107,9 @@ def api_watch_asked(request: Request, username: str = Depends(get_current_user))
     card is of what is still to come."""
     if not _LIMITER.check(username):
         return respond_err("too_many_requests", status=429)
+    shown = shown_by(request.query_params)
+    if shown is None:
+        return respond_err("invalid_request", status=400)
     conn = get_db()
     setup = setup_note(conn, get_user_role(conn, username)) or ""
     requests = asked.requests_of(conn, username)
@@ -126,10 +130,9 @@ def api_watch_asked(request: Request, username: str = Depends(get_current_user))
         lambda: titles.built(conn, secret_key),
     )
     marks = card_marks(person_marks(conn, username), client)
-    arrived = set(request.query_params.getlist("arrived"))
     items = [
         {**item, **marks(_title_of(item), item["library_ref"], bool(item["watched"]))}
-        for item in row.items(requests, arrived)
+        for item in row.items(requests, shown.arrived)
     ]
     scored(conn, items)
     items = items[:_LIMIT]

@@ -108,13 +108,19 @@ function libraryRow(library) {
       ['div', { class: 'watch-row__scroll', 'aria-label': kind }, ...shows, ...movies]]];
 }
 
-/* The Watch page under its lead, as the server sends it. */
+/* A lead with Up next at its foot, as _watch_hero.html draws it; one on its way out is inert. */
+function lead({ upNext, out }) {
+  return ['section', { class: 'watch-banner watch-lead', ...(out ? { inert: '' } : {}) }, ['div', { class: 'watch-lead__dock' },
+    ...upNext.map((ref) => ['article', { class: 'watch-card watch-lead__th', 'data-lead-dismiss': ref }])]];
+}
+
+/* The Watch page, as the server sends it. */
 function page(doc, opts) {
   const leaving = (id, title) => ['article', { class: 'watch-card', 'data-keep-id': id },
     ['a', { class: 'watch-card__link', href: '/watch/movie/' + id, 'data-title-ref': 'movie-' + id }, ['span', { class: 'watch-card__poster' }, title]]];
   doc.body.appendChild(build(doc, ['div', { class: 'watch-page', id: 'watch-page' },
     ['input', { id: 'watch-search' }],
-    ['div', { id: 'watch-browse' }, ['div', { class: 'watch-rows' },
+    ['div', { id: 'watch-browse' }, ...(opts.leads || []).map(lead), ['div', { class: 'watch-rows' },
       ['section', { class: 'watch-row', 'data-watch-leaving-row': '' },
         ['div', { class: 'watch-row__viewport' },
           ['div', { class: 'watch-row__scroll' }, leaving('1100', 'Leaving Film'), leaving('1101', 'Northbound')]]],
@@ -122,7 +128,7 @@ function page(doc, opts) {
     ['div', { class: 'watch-keep-menu', id: 'watch-keep-menu', hidden: '' },
       ['button', { class: 'watch-keep-menu__item', 'data-days': '30' }, 'Keep 30 days']]]));
   doc.body.appendChild(build(doc, ['script', { id: 'watch-page-data' },
-    JSON.stringify({ is_admin: !!opts.admin, tmdb_configured: opts.tmdb !== false, grids: opts.grids, taste_invite: opts.invite || null })]));
+    JSON.stringify({ is_admin: !!opts.admin, tmdb_configured: opts.tmdb !== false, grids: opts.grids, taste_invite: opts.invite || null, ...opts.top })]));
 }
 
 /* *routes* maps a URL to a function returning a promise; calls are recorded, but for Watch next's
@@ -1488,6 +1494,26 @@ const scenarios = {
     await settle();
     await scroll(scrollerOf(p, 'library'), 0);
     return p.calls.filter((c) => /library/.test(c));
+  },
+
+  // What the row's later pages are told the page shows at its top: Up next as it stands when the
+  // page is asked for, or with none since it came, what came under Just added.
+  async newRowSaysItsTop() {
+    const asks = async (extra) => {
+      const later = { 2: { items: movies(2), next_page: null } };
+      const p = loadPages(drawn(1), later, extra);
+      await settle();
+      await scroll(scrollerOf(p, 'library'), 0);
+      return p.calls.filter((c) => /library/.test(c));
+    };
+    const top = { up_next: ['movie-7', 'show-8'], just_added: false };
+    return {
+      justAdded: await asks({ top: { up_next: ['movie-7', 'movie-9'], just_added: true } }),
+      // A lead on its way out, as after a Dismiss, is not read, so that a later page can hold
+      // what was dismissed.
+      dismissed: await asks({ top, leads: [{ upNext: ['movie-7', 'show-8'], out: true }, { upNext: ['movie-7'] }] }),
+      none: await asks({ top }),
+    };
   },
 
   // New in the library's grid starts from its own first page, not from the row's cards, as the row
