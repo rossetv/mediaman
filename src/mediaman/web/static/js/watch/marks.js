@@ -65,8 +65,6 @@
     });
   }
 
-  function continues(ref) { return continueCards(document, ref).length > 0; }
-
   /* The row of *root* that Continue watching is in. */
   function continueRow(root) {
     var card = toArray(root.querySelectorAll('.watch-card[data-dismiss-ref]'))
@@ -574,7 +572,10 @@
     // Undone after the lead that lost it was replaced: only the server's has it at its foot.
     var missing = done.undone && !held && upNext(fresh, ref).length > 0;
     // One put back at the foot takes no lead it did not have.
-    if (own || missing || (isBannerOf(fresh, ref) && !(done.undone && held))) replaceBanner(banner, fresh, done, missing);
+    if (own || missing || (isBannerOf(fresh, ref) && !(done.undone && held))) {
+      replaceBanner(banner, fresh, done, missing);
+      tellContinue(ref); // the foot of the lead may hold other titles now
+    }
     if (done.seek && focusLost(null)) refocus(controlOf(ref, done, true));
   }
 
@@ -958,6 +959,7 @@
     if (!taken) return;
     done.undos.push(taken.undo);
     if (taken.beside && focusLost(null)) core.focusSoftly(taken.beside);
+    tellContinue(ref);
   }
 
   function undoDismiss(ref, name, done, row) {
@@ -1237,5 +1239,5 @@
     }
   });
 
-  window.MMWatch.marks = { paint: paint, adopt: adopt, continues: continues, canRate: canRate, likeRef: likeRef };
+  window.MMWatch.marks = { paint: paint, adopt: adopt, canRate: canRate, likeRef: likeRef };
 })();

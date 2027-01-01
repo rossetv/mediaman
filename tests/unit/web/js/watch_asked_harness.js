@@ -46,7 +46,6 @@ function load(answer, opts = {}) {
   const clock = { now: opts.now || NOON, timers: [] };
   const api = { answer, gets: 0 };
   const left = [];
-  const standing = new Set(opts.continues); // the refs in Continue watching
   const win = {};
   doc.body.appendChild(build(doc, ['div', { class: 'watch-rows' }, ['div', { id: 'watch-asked', hidden: '' }],
     ...(opts.skeleton ? [['div', { class: 'asked-skel' }]] : []), ['section', { class: 'watch-row', id: 'next' }]]));
@@ -57,6 +56,16 @@ function load(answer, opts = {}) {
       ['div', { class: 'watch-row__viewport' }, ['div', { class: 'watch-row__scroll' }, ...opts.recent.map((ref) => ['article', { class: 'watch-card' },
         ['a', { class: 'watch-card__link', 'data-title-ref': ref }]])]]]));
   }
+  // Up next at the foot of the lead, as _watch_hero.html draws it: what the page came with, where
+  // something is in progress, and what *standing* adds since.
+  const foot = build(doc, ['section', { class: 'watch-banner watch-lead' }, ['div', { class: 'watch-lead__dock' }]]);
+  doc.body.appendChild(foot);
+  const standing = {
+    add: (ref) => foot.firstElementChild.appendChild(build(doc, ['article', { class: 'watch-card watch-lead__th', 'data-lead-dismiss': ref }])),
+    delete: (ref) => foot.querySelectorAll('[data-lead-dismiss="' + ref + '"]').forEach((n) => n.remove()),
+    clear: () => foot.querySelectorAll('[data-lead-dismiss]').forEach((n) => n.remove()),
+  };
+  [...(opts.justAdded ? [] : opts.upNext || []), ...(opts.continues || [])].forEach(standing.add);
   doc.dispatchEvent = (e) => (doc.listeners[e.type] || []).slice().forEach((fn) => fn(e));
   const ctx = {
     document: doc, console, JSON, Array, Object, String, Number, Math, Promise, isNaN,
@@ -95,7 +104,6 @@ function load(answer, opts = {}) {
     head: (id, title) => build(doc, ['div', { class: 'watch-row__head' }, ['h2', {}, title]]),
     row() {}, source: (id, make) => { source = () => make({ id }); },
   };
-  watch.marks = { continues: (ref) => standing.has(ref) };
   watch.address = { putRowsBack() {} };
   watch.keep = {
     growIn() {},

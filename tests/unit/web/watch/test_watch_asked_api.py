@@ -217,6 +217,17 @@ def _delete(conn, title, tmdb_id, at, *, media_type="movie", tvdb_id=None):
 
 
 class TestWhose:
+    def test_a_title_in_up_next_has_no_card_in_any_of_its_copies(self, aoife, conn):
+        _film(conn, "101", "Glass House", 11)
+        _film(conn, "102", "Glass House", 11)
+        _ask(conn, "Glass House", 11)
+        (item,) = _body(aoife)["items"]
+        other = "movie-102" if item["ref"] == "movie-101" else "movie-101"
+
+        response = aoife.get("/api/watch/asked", params={"up_next": other})
+
+        assert response.json()["items"] == []
+
     def test_a_person_sees_what_they_asked_for_with_its_arrival(self, aoife, conn):
         _film(conn, "101", "Glass House", 11, added=_ago(days=3))
         _ask(conn, "Glass House", 11)

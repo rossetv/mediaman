@@ -12,15 +12,19 @@
     try { return JSON.parse(island ? island.textContent : '{}') || {}; } catch (e) { return {}; }
   }
 
+  /* The titles in Up next at the foot of the lead on show; a lead on its way out is inert. */
+  function atFoot() {
+    return toArray(document.querySelectorAll('.watch-banner:not([inert]) [data-lead-dismiss]'))
+      .map(function (card) { return card.getAttribute('data-lead-dismiss'); });
+  }
+
   /* What stands at the top of the page, for the query of an ask that leaves it out: the titles
      in Up next at the foot of the lead on show, or with none, those the page came with under
      Just added. The server cannot tell, as the page asks Plex. */
   function atTop() {
     var data = pageData();
     var name = 'up_next';
-    // A lead on its way out is inert.
-    var refs = toArray(document.querySelectorAll('.watch-banner:not([inert]) [data-lead-dismiss]'))
-      .map(function (card) { return card.getAttribute('data-lead-dismiss'); });
+    var refs = atFoot();
     if (!refs.length && data.just_added) {
       name = 'arrived';
       refs = data.up_next || [];
@@ -993,6 +997,7 @@
     spareFocus: spareFocus,
     swap: swap,
     flip: flip,
+    atFoot: atFoot,
     atTop: atTop
   };
 })();

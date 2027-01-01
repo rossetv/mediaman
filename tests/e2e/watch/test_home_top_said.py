@@ -62,3 +62,67 @@ def test_the_later_asks_name_what_the_lead_s_foot_holds_by_then(
         assert _said(following.value) == there - {gone}
     finally:
         capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["home_new"], indirect=True)
+def test_you_asked_for_follows_what_leaves_and_enters_up_next(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    context = capture.new_context(
+        browser, watch_state.url, viewport="1280", token=watch_state.token("amy"), zone="UTC"
+    )
+    page = context.new_page()
+    try:
+        page.goto(f"{watch_state.url}/")
+        page.locator(".asked-row .watch-card").first.wait_for()
+        capture.settle(page)
+        asked = page.locator(".asked-row .watch-card", has_text="Midnight at the Orchard")
+        dismiss = page.locator(".watch-banner:not([inert]) .watch-banner__dismiss")
+        assert dismiss.get_attribute("data-mark-name") == "Midnight at the Orchard"
+        assert asked.count() == 0
+        # The strip's next word could have the row ask again by itself.
+        page.route("**/api/downloads/strip*", lambda route: route.abort())
+
+        dismiss.click()
+        asked.wait_for()
+
+        page.get_by_role("button", name="Undo").click()
+        asked.wait_for(state="detached")
+        assert page.locator(".watch-lead [data-lead-dismiss]", has_text="Midnight").count() == 1
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["home_new"], indirect=True)
+def test_you_asked_for_has_back_what_is_dismissed_from_a_card_at_the_foot(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    context = capture.new_context(
+        browser, watch_state.url, viewport="1280", token=watch_state.token("amy"), zone="UTC"
+    )
+    page = context.new_page()
+    try:
+        page.goto(f"{watch_state.url}/")
+        page.locator(".asked-row .watch-card").first.wait_for()
+        capture.settle(page)
+        asked = page.locator(".asked-row .watch-card", has_text="The Blue Hour")
+        card = page.locator('.watch-lead__go[data-title="The Blue Hour"]')
+        assert card.get_attribute("aria-current") is None
+        assert asked.count() == 0
+        # The strip's next word could have the row ask again by itself.
+        page.route("**/api/downloads/strip*", lambda route: route.abort())
+
+        box = card.locator(".watch-lead__pic").bounding_box()
+        x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+        page.mouse.move(x, y - 4)
+        page.mouse.move(x, y, steps=4)
+        page.locator(".pv.is-settled [data-preview-more]").click()
+        page.get_by_role("menuitem", name="Dismiss").click()
+        card.wait_for(state="detached")
+        asked.wait_for()
+
+        page.get_by_role("button", name="Undo").click()
+        card.wait_for()
+        asked.wait_for(state="detached")
+    finally:
+        capture.close(page)

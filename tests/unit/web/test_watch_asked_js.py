@@ -278,8 +278,8 @@ def test_what_is_still_to_come_of_a_title_that_just_arrived_is_listed() -> None:
     assert _run("still_to_come") == ["movie-2"]
 
 
-def test_the_server_is_told_what_the_page_shows_as_arrived() -> None:
+def test_the_server_is_told_what_stands_at_the_lead_s_foot() -> None:
     assert _run("asks_by_arrived") == [
         "/api/watch/asked?arrived=movie-1&arrived=show-2",
-        "/api/watch/asked",
+        "/api/watch/asked?up_next=movie-1&up_next=show-2",
     ]
