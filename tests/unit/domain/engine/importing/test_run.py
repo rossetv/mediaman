@@ -2209,6 +2209,61 @@ def test_a_file_placed_as_its_disk_goes_is_recorded_once_the_disk_is_back(
     assert _steps(conn, gid) == ["done"]
 
 
+@pytest.mark.parametrize("left", [b"new", b""], ids=["cut short", "emptied"])
+@pytest.mark.parametrize("old_name", ["the same name", "another name"])
+@pytest.mark.parametrize("how", ["renamed", "copied"])
+def test_a_new_file_its_disk_broke_as_it_went_is_taken_away_and_the_old_one_stays(
+    conn, lib, show, tmp_path, left, old_name, how
+):
+    root, job = lib
+    _, eps = show
+    if how == "copied":
+        job = Path(shutil.move(job, tmp_path / "downloads"))
+    name = "Season 1/Example Show - S01E01 - Part 1 WEBDL-1080p.mkv"
+    _old_file(conn, root, [eps[0]], name if old_name == "the same name" else "Season 1/old.mkv")
+    old = _current(conn, eps[0])
+    _video(job / f"{RELEASE}.mkv")
+    gid = _grab(conn, [eps[0]])
+    away = tmp_path / "unplugged"
+
+    def unplug(target):
+        Path(target).write_bytes(left)
+        root.rename(away)
+        root.mkdir()
+
+    def move(src, dest, **kw):
+        if how == "copied":
+            return Failed(Failure.NEEDS_COPY, src)
+        placed = transfer(src, dest, **kw)
+        unplug(dest)
+        return placed
+
+    importer = _importer(conn, move=move)
+    held = importer.import_job(_job(), str(job))
+    if how == "copied":
+        ((step_id, src, target, aside),) = held.copies
+        made = transfer(src, target, copy=True, aside=aside)
+        unplug(target)
+        held = importer.resume(gid, {step_id: made})
+    assert held.result is Result.HELD
+    root.rmdir()
+    away.rename(root)
+
+    after = _importer(conn).import_job(_job(), str(job))
+
+    assert after.result is Result.HELD
+    why = state.get_grab(conn, gid)["last_error"]
+    assert run.ending(why) == "again" and "didn’t match" in plain_reason(why)
+    assert dict(_current(conn, eps[0])) == dict(old)
+    folder = root / "Example Show" / "Season 1"
+    assert [p.name for p in folder.iterdir()] == [Path(old["relative_path"]).name]
+    assert (root / "Example Show" / old["relative_path"]).read_bytes() == b"old video"
+    # Its place is free for the next one, and for the whole one where the download has it still.
+    _video(job / f"{RELEASE}.mkv")
+    assert _importer(conn).import_job(_job(), str(job)).result is Result.IMPORTED
+    assert [p.read_bytes() for p in folder.iterdir()] == [b"new video"]
+
+
 def test_a_cut_off_rename_does_not_take_another_file_that_is_at_its_place(conn, lib, show):
     _, job = lib
     _, eps = show

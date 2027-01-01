@@ -1654,6 +1654,9 @@ class Importer:
             if fault := _root_fault(conn, title.root):
                 raise _Hold(fault) from None
             raise _Hold(f"{_PLACED_GONE}{exc}", fail=True) from None
+        if step["size_bytes"] not in (None, size):
+            # Its disk went before all of it was written: the old file is not to go for this.
+            raise _Hold(f"{Failure.VERIFY_FAILED}: {target} is not whole", fail=True)
         relative = posixpath.relpath(target, posixpath.join(title.root, title.row["path"]))
         fields = _file_fields(conn, grab, size)
         if title.root_id != title.row["root_folder_id"]:
@@ -1741,10 +1744,12 @@ class Importer:
     ) -> None:
         """Fail a step that stopped before it was recorded, and undo what it placed: the new
         file back to the download, the old file back to its name. What came to be at the new
-        file's place since then stays (_is_anothers). Where the new file cannot go back, as its
-        download is gone, a *stopped* import deletes it, and otherwise the step stays open, so
-        that the file is not forgotten. An old file of a title evicted meanwhile is deleted
-        instead: the eviction no longer tracks it, so put back it would stay for good."""
+        file's place since then stays (_is_anothers). A new file found cut short since it was
+        placed is deleted, as it would keep every other one from its place. Where the new file
+        cannot go back, as its download is gone, a *stopped* import deletes it, and otherwise the
+        step stays open, so that the file is not forgotten. An old file of a title evicted
+        meanwhile is deleted instead: the eviction no longer tracks it, so put back it would
+        stay for good."""
         reached = _step_now(conn, step["id"])
         if reached == "done":
             return
@@ -1752,13 +1757,15 @@ class Importer:
         try:
             # Only a step that got to its transfer can have put a file at the target.
             placed = _plain_file(target) and not _old_file_at(target, aside)
+            # It was whole there once, so a shorter one by its name is what is left of it.
+            cut = reached == "verified" and placed and _is_shorter(target, step["size_bytes"])
             if (
                 reached in ("transferring", "verified")
                 and placed
-                and not _is_anothers(conn, grab, step)
+                and not _is_anothers(conn, grab, step, cut=cut)
             ):
-                goes = os.path.lexists(src) and same_content(src, target)
-                if not os.path.lexists(src):
+                goes = cut or (os.path.lexists(src) and same_content(src, target))
+                if not goes and not os.path.lexists(src):
                     try:
                         os.rename(target, src)
                     except OSError as exc:
@@ -2062,12 +2069,20 @@ def _size(path: str) -> int | None:
         return None
 
 
-def _is_anothers(conn: sqlite3.Connection, grab: GrabMatch, step: sqlite3.Row) -> bool:
+def _is_shorter(path: str, size: int | None) -> bool:
+    now = _size(path)
+    return size is not None and now is not None and now < size
+
+
+def _is_anothers(
+    conn: sqlite3.Connection, grab: GrabMatch, step: sqlite3.Row, *, cut: bool = False
+) -> bool:
     """Whether the file at the target of a stopped *step* is not its own to take back: a title has
     it as its current file, but for the one the step was to replace, whose name it took; another
-    import still open is putting one there; or it is not of the size the step's is."""
+    import still open is putting one there; or it is not of the size the step's is, unless the
+    step's own was *cut* short."""
     target, size = step["target_path"], step["size_bytes"]
-    if size is not None and _size(target) != size:
+    if not cut and size is not None and _size(target) != size:
         return True
     if _is_being_placed(conn, target, but=grab.grab_id):
         return True
