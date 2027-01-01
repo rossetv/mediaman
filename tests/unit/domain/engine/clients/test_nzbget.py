@@ -372,6 +372,40 @@ class TestHistory:
         job = one_history(client, rpc, MoveStatus="FAILURE")
         assert job.status is JobStatus.WARNING
 
+    @pytest.mark.parametrize(
+        ("said", "status", "message"),
+        [
+            # A lack of articles alone: no part of the job failed, and NZBGet moves it nowhere.
+            ({"Status": "FAILURE/HEALTH"}, JobStatus.FAILED, "health FAILURE"),
+            ({"Status": "WARNING/HEALTH"}, JobStatus.FAILED, "health FAILURE"),
+            (
+                {"Status": "FAILURE/HEALTH", "ScriptStatus": "FAILURE"},
+                JobStatus.FAILED,
+                "health FAILURE; script FAILURE",
+            ),
+            (
+                {"Status": "FAILURE/HEALTH", "DeleteStatus": "HEALTH"},
+                JobStatus.FAILED,
+                "deleted HEALTH",
+            ),
+            # What a part of it says of the disk is no fault of the release.
+            (
+                {"Status": "FAILURE/MOVE", "MoveStatus": "FAILURE"},
+                JobStatus.WARNING,
+                "move FAILURE",
+            ),
+            ({"Status": "SUCCESS/HEALTH"}, JobStatus.COMPLETED, ""),
+            ({"Status": "SUCCESS/GOOD"}, JobStatus.COMPLETED, ""),
+            ({}, JobStatus.COMPLETED, ""),
+        ],
+    )
+    def test_nzbgets_own_word_on_the_whole_job_counts_where_no_part_of_it_failed(
+        self, client, rpc, said, status, message
+    ):
+        parts = {"ParStatus": "NONE", "UnpackStatus": "NONE", "MoveStatus": "NONE"}
+        job = one_history(client, rpc, **{**parts, **said})
+        assert (job.status, job.message) == (status, message)
+
     def test_a_history_past_the_cap_of_other_replies_is_still_read(self, client, rpc):
         stats = [{"ServerID": i, "SuccessArticles": 1000, "FailedArticles": 0} for i in range(40)]
         entry = hist(ServerStats=stats, ScriptStatuses=[{"Name": "x.py", "Status": "SUCCESS"}])
@@ -610,6 +644,21 @@ class TestRemove:
         rpc.results["editqueue"] = False
         with pytest.raises(DownloadClientError):
             client.remove(self.job(True))
+
+
+class TestDiscard:
+    JOB = DownloadJob("5", None, "n", JobStatus.FAILED, "tv", 1, 0, True)
+
+    def test_the_files_go_as_the_job_is_taken_back_and_then_the_job(self, client, rpc):
+        rpc.results |= {"editqueue": True, "status": {}, "listgroups": [{"NZBID": 5}]}
+        client.discard(self.JOB)
+        asked = [params for method, params, _ in rpc.calls if method == "editqueue"]
+        assert asked == [["HistoryRedownload", 0, "", [5]], ["GroupFinalDelete", 0, "", [5]]]
+
+    def test_a_job_nzbget_did_not_take_back_is_not_said_to_be_gone(self, client, rpc):
+        rpc.results |= {"editqueue": True, "status": {}, "listgroups": [{"NZBID": 6}]}
+        with pytest.raises(DownloadClientError):
+            client.discard(self.JOB)
 
 
 class TestResume:

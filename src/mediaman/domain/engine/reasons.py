@@ -80,6 +80,7 @@ _CLIENT = (
     (r"par [A-Z_]+", "The download is broken and wasn’t repaired"),
     (r"unpack [A-Z_]+", "The download is broken and couldn’t be unpacked"),
     (r"deleted HEALTH", "Too much of the download is missing from the server"),
+    (r"health [A-Z]+", "Part of the download is missing from the server"),
     (r"move [A-Z_]+", "NZBGet couldn’t move the finished download"),
     (r"script [A-Z_]+", "NZBGet’s post-processing script failed"),
     (r"deleted [A-Z_]+", "NZBGet deleted the download"),

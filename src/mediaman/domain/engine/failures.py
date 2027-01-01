@@ -39,7 +39,7 @@ from typing import NamedTuple
 
 from mediaman.domain.engine import state
 from mediaman.domain.engine.api import DELETED_BY_HAND as DELETED_BY_HAND
-from mediaman.domain.engine.clients.base import DownloadJob
+from mediaman.domain.engine.clients.base import LACKS_ARTICLES, DownloadJob
 from mediaman.domain.engine.decide.rank import merge_twins, name_key
 from mediaman.domain.engine.decide.search_state import enqueue
 from mediaman.domain.engine.decide.types import TRY_AGAIN, Candidate, TitleContext, Unit
@@ -131,11 +131,16 @@ class BadUploads(NamedTuple):
     refused: frozenset[tuple[str, ...]] = frozenset()
 
 
+def lacks_articles(reason: str) -> bool:
+    """Whether the client's *reason* says outright that articles of the download are gone."""
+    return not {"deleted HEALTH", LACKS_ARTICLES}.isdisjoint(reason.split("; "))
+
+
 def articles_missing(job: DownloadJob) -> bool:
     """Whether the client failed *job* because articles of it are gone, so that it never arrived:
     given up for its health, or not repaired or unpacked with some missing."""
     said = set(job.message.split("; "))
-    if "deleted HEALTH" in said:
+    if lacks_articles(job.message):
         return True
     unmade = said & {"par FAILURE", "unpack FAILURE"}
     return bool(unmade) and job.articles_failed > 0 and "marked bad" not in said

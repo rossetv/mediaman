@@ -142,6 +142,13 @@ def _finishes_as(**fields: object) -> Callable[[_Home], None]:
     return stop
 
 
+def _on_the_librarys_disk_as_it_goes(home: _Home) -> None:
+    """NZBGet finishes downloads outside the library, on the same disk."""
+    _finishes_as(output_path="/completed/mm-movies/Film.2020")(home)
+    home.unplug()
+    home.mend = lambda: (home.plug(), setattr(home.client, "finished", [home.job]))
+
+
 def _unreadable(home: _Home) -> None:
     home.client.finished, home.client.queued = [], [_job(tracking="someone-elses")]
     real = Path.is_dir
@@ -204,8 +211,16 @@ def _errno(number: int, text: str = "") -> str:
     return f"{text}{OSError(number, os.strerror(number), 'x')}"
 
 
+#: Nothing was repaired, unpacked or moved: what it lacks, or a person, kept NZBGet from it.
+_LEFT = {"ParStatus": "NONE", "UnpackStatus": "NONE", "MoveStatus": "NONE"}
+
 TABLE = [
     # What NZBGet says.
+    Row(("Status",), _nzbget(**_LEFT, Status="FAILURE/HEALTH"), NOW_NEXT),
+    Row(("Status",), _nzbget(**_LEFT, Status="WARNING/HEALTH"), NOW_NEXT),
+    # It says nothing of the release; its files are only not where they can be seen.
+    Row(("Status",), _nzbget(**_LEFT, Status="FAILURE/INTERNAL_ERROR"), LATER_AGAIN),
+    Row(("Status",), _nzbget(**_LEFT, Status="SUCCESS/HEALTH"), LATER_AGAIN),
     Row(("ParStatus",), _nzbget(ParStatus="FAILURE"), NOW_NEXT),
     Row(("ParStatus",), _nzbget(ParStatus="MANUAL"), NOW_NEXT),
     Row(("UnpackStatus",), _nzbget(UnpackStatus="PASSWORD"), NOW_NEXT),
@@ -237,6 +252,12 @@ TABLE = [
     Row(("IMPORT_RAISES",), lambda home: setattr(home, "fault", ValueError("x")), LATER_AGAIN),
     # What stops an import.
     Row(("NOT_AT",), _import(f"{run.NOT_AT}/x"), LATER_AGAIN),
+    Row(("NOT_AT",), _on_the_librarys_disk_as_it_goes, GOES_ON),
+    Row(
+        ("NOT_AT",),
+        _finishes_as(output_path="/moved/films/.mediaman-incoming/mm-movies/Film.2020"),
+        LATER_AGAIN,
+    ),
     Row(("DISK_AWAY",), _import(run.DISK_AWAY), GOES_ON),
     Row(("the root folder ",), _import("the root folder /x is not mounted"), GOES_ON),
     Row(("the root folder ",), _import(f"the root folder /x {run.CANNOT_MARK}"), GOES_ON),
@@ -324,6 +345,38 @@ def test_a_stopped_download_ends_or_goes_on_by_itself(home, monkeypatch, row):
         # A lost job, or one NZBGet turned away or left standing, says nothing of the library.
         no_filing = {run.MISSING, run.REMOVED_BEFORE_IMPORT, failures.SKIPPED, failures.STOOD_STILL}
         assert (run.cause(why) is None) == (why in no_filing), why
+
+
+@pytest.mark.parametrize("unpack", ["NONE", "SUCCESS", "FAILURE", "SPACE", "PASSWORD"])
+@pytest.mark.parametrize("par", ["NONE", "SUCCESS", "FAILURE", "REPAIR_POSSIBLE", "MANUAL"])
+@pytest.mark.parametrize("move", ["NONE", "FAILURE"])
+def test_a_download_nzbget_left_where_mediaman_cannot_see_it_never_waits_for_a_disk(
+    home, move, par, unpack
+):
+    _nzbget(MoveStatus=move, ParStatus=par, UnpackStatus=unpack)(home)
+
+    home.until_over(6 * HALF_AN_HOUR)
+
+    assert _state(home.conn, home.gid) == "failed" and len(home.searched) == 1
+
+
+def test_a_download_held_for_a_disk_that_is_none_ends_once_nzbget_is_believed(home):
+    failures.hold(home.conn, home.gid, run.DISK_AWAY, now=NOW)
+    _nzbget(**_LEFT, Status="FAILURE/HEALTH")(home)
+
+    assert home.until_over(HALF_AN_HOUR) < 300
+
+    assert _state(home.conn, home.gid) == "failed"
+    assert home.blocked() and len(home.searched) == 1
+
+
+def test_a_download_held_for_a_disk_that_nzbget_then_could_not_move_waits_for_it_no_more(home):
+    failures.hold(home.conn, home.gid, run.DISK_AWAY, now=NOW)
+    _nzbget(MoveStatus="FAILURE")(home)
+
+    home.until_over(3 * HALF_AN_HOUR)
+
+    assert _state(home.conn, home.gid) == "failed" and len(home.searched) == 1
 
 
 def _reasons() -> set[str]:
@@ -445,6 +498,7 @@ def _past_health_in_the_queue(home: _Home) -> None:
     ("stop", "counted"),
     [
         (_nzbget(DeleteStatus="HEALTH", FailedArticles=5), 0),
+        (_nzbget(**_LEFT, Status="FAILURE/HEALTH", FailedArticles=5), 0),
         (_past_health_in_the_queue, 0),
         (_nzbget(ParStatus="FAILURE", FailedArticles=5), 0),
         (_nzbget(UnpackStatus="FAILURE", FailedArticles=5), 0),
@@ -456,6 +510,7 @@ def _past_health_in_the_queue(home: _Home) -> None:
     ],
     ids=[
         "given up for its health",
+        "left as it is for its health",
         "past health in the queue",
         "no repair, articles missing",
         "no unpack, articles missing",

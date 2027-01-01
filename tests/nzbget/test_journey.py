@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 import pytest
 
 from tests.nzbget.rig import Rig, wait_until
-from tests.nzbget.usenet import Post, packed, video
+from tests.nzbget.usenet import Post, larger, packed, video
 
 pytestmark = pytest.mark.nzbget
 
@@ -99,6 +99,25 @@ def test_a_download_with_missing_articles_fails_and_the_next_release_is_fetched(
 
     wait_until("the good copy", lambda: in_library(rig, video(90, "olive")), 90)
     rig.nothing_left(bad)
+    assert rig.usenet.fetched == rig.usenet.fetched | {bad: 1, good: 1}
+
+
+def test_a_download_that_lacks_a_little_and_cannot_be_repaired_gives_way_to_the_next(rig: Rig):
+    # NZBGet finishes this one, with nothing to repair or unpack, and leaves it where it downloaded it.
+    ids = rig.usenet.film(106, "Copper Thistle", 2015, 90)
+    bad = "Copper.Thistle.2015.1080p.BluRay.x264-MADEUP"
+    good = "Copper.Thistle.2015.720p.WEB-DL.x264-MADEUP"
+    film = larger(video(90, "red"), 1_000_000)
+    # Slow enough not to come again in the moment NZBGet takes it back to delete its files.
+    rig.usenet.post(Post(bad, ids, {f"{bad}.mkv": film}, missing_every=20, slow=0.05))
+    rig.usenet.post(Post(good, ids, {f"{good}.mkv": video(90, "olive")}))
+
+    rig.get_film(106, "Copper Thistle")
+
+    wait_until("the good copy", lambda: in_library(rig, video(90, "olive")), 90)
+    assert rig.app.grab_reason(bad) == "health FAILURE"
+    rig.nothing_left(bad)
+    assert sum(at.startswith("Copper Thistle") for at in rig.library(rig.films)) == 1
     assert rig.usenet.fetched == rig.usenet.fetched | {bad: 1, good: 1}
 
 

@@ -19,7 +19,7 @@ import os
 import re
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal, NamedTuple
 
 import requests
@@ -29,6 +29,7 @@ from mediaman.platform.http import SafeHTTPClient, SafeHTTPError
 
 from ..indexers.newznab import why_no_answer
 from .base import (
+    LACKS_ARTICLES,
     ClientCategory,
     DownloadAddressError,
     DownloadClientError,
@@ -57,6 +58,7 @@ _HISTORY_FIELDS = frozenset(
         "DestDir",
         "FinalDir",
         "Parameters",
+        "Status",
         "ParStatus",
         "UnpackStatus",
         "MoveStatus",
@@ -489,6 +491,11 @@ class NzbgetClient:
             (failed if delete_status in _DELETE_FAILED else warned).append(
                 f"deleted {delete_status}"
             )
+        # Its own word on the whole, where no part of it failed: a download that lacks articles and has
+        # no repair files is neither repaired nor unpacked, and stays in InterDir.
+        verdict, _, why = str(h.get("Status") or "").partition("/")
+        if not failed and why == "HEALTH" and verdict in ("FAILURE", "WARNING"):
+            failed.append(LACKS_ARTICLES)
         if failed:
             return JobStatus.FAILED, "; ".join(failed + warned)
         if warned:
@@ -502,6 +509,17 @@ class NzbgetClient:
         command = "HistoryFinalDelete" if job.in_history else "GroupFinalDelete"
         if self.call("editqueue", [command, 0, "", [int(job.client_id)]]) is not True:
             raise DownloadNoMatchError(f"NZBGet did not run {command}")
+
+    def discard(self, job: DownloadJob) -> None:
+        # Of a finished job NZBGet deletes the files only to download it again. So it is told to, and
+        # then to drop that.
+        number = [int(job.client_id)]
+        if self.call("editqueue", ["HistoryRedownload", 0, "", number]) is not True:
+            raise DownloadNoMatchError("NZBGet did not run HistoryRedownload")
+        # It says it did where it could not too, as with the NZB gone.
+        if not any(queued.client_id == job.client_id for queued in self.queue()):
+            raise DownloadClientError("NZBGet did not take the job back to delete its files")
+        self.remove(replace(job, in_history=False))
 
     def resume(self, job: DownloadJob) -> None:
         if job.in_history:
