@@ -97,8 +97,12 @@ def remove_history(client: DownloadClient, job: DownloadJob, *, recorded: bool) 
     history entry is the only trace of where the files are."""
     if not recorded:
         return Cleaned(Outcome.KEPT, "the import is not recorded")
+    return _told(client.remove, job)
+
+
+def _told(remove: Callable[[DownloadJob], None], job: DownloadJob) -> Cleaned:
     try:
-        client.remove(job)
+        remove(job)
     except DownloadNoMatchError:
         return Cleaned(Outcome.ALREADY_GONE)
     except DownloadClientError as exc:
@@ -208,23 +212,27 @@ def remove_job(
 ) -> Cleaned:
     """Remove a job nobody wants any more from the client, with its folder: a finished job's
     folder first, by remove_job_folder's guards, and its history entry only once the folder
-    is gone, since the entry says where the folder was. A folder the client deletes with the
-    entry (see _client_deletes) is left to it. *category_root* is the category's DestDir,
-    None when the client did not give one.
+    is gone, since the entry says where the folder was. A folder still where the client
+    downloads (see _never_moved) is left to it to delete. *category_root* is the category's
+    DestDir, None when the client did not give one.
 
     *sharer* tells who else has files in the folder, asked only when that matters. One that
     is shared stays: with another finished job only this job's entry goes, so that the last
     of them takes the folder, unless the client would delete with it a folder that is not
     surely the job's own; otherwise the entry stays too."""
+    deletes = job.removal_deletes_files
     try:
-        by_client = _client_deletes(client, job, job.output_path)
+        by_client = job.in_history and _never_moved(client, job, job.output_path)
+        if by_client and not deletes:
+            # It is this folder that goes then, should the files have been put in another.
+            by_client = _never_moved(client, job, job.dest_dir)
         shared = (
             sharer()
             if job.in_history and job.output_path is not None and not by_client
             else Sharer.NOBODY
         )
         entry_alone = shared is Sharer.FINISHED and (
-            not job.removal_deletes_files or _client_deletes(client, job, job.dest_dir)
+            not deletes or _never_moved(client, job, job.dest_dir)
         )
     except DownloadClientError as exc:
         return Cleaned(Outcome.FAILED, str(exc))
@@ -238,23 +246,18 @@ def remove_job(
         folder = remove_job_folder(job.output_path, category_root=category_root, mapper=mapper)
         if folder.outcome not in (Outcome.REMOVED, Outcome.ALREADY_GONE):
             return folder
-    return remove_history(client, job, recorded=True)
+    return _told(client.discard if by_client and not deletes else client.remove, job)
 
 
-def _client_deletes(client: DownloadClient, job: DownloadJob, path: str | None) -> bool:
-    """Whether the client deletes the folder at *path* with the job's history entry, and it is
-    surely the job's own: ``<InterDir>/<name>.#<job id>``, as NZBGet names one no other job
-    shares. A folder anywhere else could be a category mapped onto the library."""
-    if not job.removal_deletes_files or not path:
+def _never_moved(client: DownloadClient, job: DownloadJob, path: str | None) -> bool:
+    """Whether the folder at *path* is where the client downloads, and surely the job's own:
+    ``<InterDir>/<name>.#<job id>``, as NZBGet names one no other job shares. A folder anywhere
+    else could be a category mapped onto the library."""
+    folder, own = PurePosixPath(path or ""), f".#{job.client_id}"
+    if not folder.name.endswith(own) or folder.name == f".{own}":
         return False
-    folder = PurePosixPath(path)
     inter = client.inter_dir()
-    return (
-        bool(inter)
-        and folder.parent == PurePosixPath(inter)
-        and folder.name.endswith(f".#{job.client_id}")
-        and folder.name != f"..#{job.client_id}"
-    )
+    return bool(inter) and folder.parent == PurePosixPath(inter)
 
 
 def remove_jobs(

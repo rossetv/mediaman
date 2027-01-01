@@ -837,6 +837,8 @@ def test_a_file_whose_replacement_waits_for_a_place_keeps_its_turn(home):
 # --- A release group whose posts are dead --------------------------------------
 
 _DEAD = "deleted HEALTH"
+#: Downloaded as far as it went, with no way to repair the rest.
+_LEFT_BEHIND = "health FAILURE"
 
 
 def _fail(home, name: str, reason: str = _DEAD) -> None:
@@ -850,25 +852,26 @@ def _fail(home, name: str, reason: str = _DEAD) -> None:
         reason,
         now=home.now.isoformat(),
         next_release=lambda unit: home.parts[0].retry_next(unit, asked=False),
-        dead=reason == _DEAD,  # as the watcher says it
+        dead=reason in (_DEAD, _LEFT_BEHIND),  # as the watcher says it
     )
     home.run_waiting()
 
 
-def _play_out(home, dies: str) -> int:
+def _play_out(home, dies: str, reason: str = _DEAD) -> int:
     """The oldest download at a time: it never arrives if it is of the group *dies*, and else comes.
     The most that were ever under way."""
     most = 0
     while names := _under_way(home):
         most = max(most, len(names))
         if names[0].endswith(f"-{dies}"):
-            _fail(home, names[0])
+            _fail(home, names[0], reason)
         else:
             home.arrive()
     return most
 
 
-def test_a_group_whose_posts_are_dead_is_tried_only_a_few_times(home):
+@pytest.mark.parametrize("reason", [_DEAD, _LEFT_BEHIND])
+def test_a_group_whose_posts_are_dead_is_tried_only_a_few_times(home, reason):
     home.indexer(
         *_season(1, 10, "DEAD", gb=2.0),
         *_season(1, 10, "DEAD", gb=1.9, hours=200),
@@ -877,7 +880,7 @@ def test_a_group_whose_posts_are_dead_is_tried_only_a_few_times(home):
     show = home.show(episodes=_episodes((1, 10)))
     home.press(Unit("tv", show, 1))
 
-    assert _play_out(home, "DEAD") <= 4
+    assert _play_out(home, "DEAD", reason) <= 4
 
     assert _files(home) == 10
     assert sum(n.endswith("-DEAD") for n in home.client.sent) <= 4

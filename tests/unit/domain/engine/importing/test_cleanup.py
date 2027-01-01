@@ -222,12 +222,16 @@ def test_a_category_folder_that_is_not_there_is_not_reported_gone(tmp_path):
 class _Client:
     def __init__(self, error=None):
         self.removed = []
+        self.discarded = []
         self.error = error
 
     def remove(self, job):
         if self.error:
             raise self.error
         self.removed.append(job)
+
+    def discard(self, job):
+        self.discarded.append(job)
 
     def inter_dir(self):
         return "/downloads/intermediate"
@@ -277,26 +281,37 @@ def test_a_failed_job_the_client_left_in_its_own_folder_is_deleted_by_the_client
     assert done.outcome is Outcome.REMOVED and client.removed == [job]
 
 
+def test_a_job_whose_files_the_client_would_leave_in_its_own_folder_goes_with_them(lib, mapper):
+    client, path = _Client(), "/downloads/intermediate/Some.Show.S01E02.#7"
+    job = _failed_job(path, dest_dir=path, removal_deletes_files=False)
+
+    done = remove_job(client, job, category_root=ROOT, mapper=mapper, sharer=lambda: Sharer.NOBODY)
+
+    assert done.outcome is Outcome.REMOVED
+    assert client.discarded == [job] and client.removed == []
+
+
 @pytest.mark.parametrize(
     ("path", "deletes"),
     [
+        # Its files are there, but the folder that would go is another.
         ("/downloads/intermediate/Some.Show.S01E02.#7", False),
         ("/downloads/intermediate/Some.Show.S01E02.#8", True),
         ("/downloads/intermediate/..#7", True),
         ("/downloads/Some Show (2020)", True),
         ("/downloads/Some Show (2020)/Some.Show.S01E02.#7", True),
     ],
-    ids=["client keeps the files", "another job", "climbs out", "library", "library, own name"],
+    ids=["files elsewhere", "another job", "climbs out", "library", "library, own name"],
 )
 def test_the_client_is_never_asked_to_delete_a_folder_that_is_not_surely_the_jobs_own(
     lib, mapper, path, deletes
 ):
     client = _Client()
-    job = _failed_job(path, removal_deletes_files=deletes)
+    job = _failed_job(path, dest_dir="/downloads/Some Show (2020)", removal_deletes_files=deletes)
 
     done = remove_job(client, job, category_root=ROOT, mapper=mapper, sharer=lambda: Sharer.NOBODY)
 
-    assert done.outcome is Outcome.REFUSED and client.removed == []
+    assert done.outcome is Outcome.REFUSED and client.removed == client.discarded == []
     assert _media(lib).exists()
 
 

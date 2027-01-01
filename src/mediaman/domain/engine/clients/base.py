@@ -61,6 +61,10 @@ class JobStatus(StrEnum):
     DELETED = "deleted"
 
 
+#: How a job's message says that articles of it are gone and it was not repaired.
+LACKS_ARTICLES = "health FAILURE"
+
+
 @dataclass(frozen=True)
 class DownloadJob:
     """One download as the client reports it, in its queue or its history."""
@@ -165,6 +169,12 @@ class DownloadClient(Protocol):
         The client deletes the job's files only where the job's ``removal_deletes_files``
         says so; otherwise files on disk are the caller's to remove.
         """
+        ...
+
+    def discard(self, job: DownloadJob) -> None:
+        """Delete a finished job with its files, where they are in the client's folder for downloads
+        on their way and ``remove`` would leave them there. Only for a folder that is surely the
+        job's own."""
         ...
 
     def resume(self, job: DownloadJob) -> None:

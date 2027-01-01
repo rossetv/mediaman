@@ -323,12 +323,22 @@ class Mediaman:
 
     def grab_state(self, release: str) -> str | None:
         """Where the download of the release stands, as the database has it."""
+        found = self._grab(release)
+        return None if found is None else str(found[0])
+
+    def grab_reason(self, release: str) -> str | None:
+        """Why the download of the release stands there."""
+        found = self._grab(release)
+        return None if found is None else found[1]
+
+    def _grab(self, release: str) -> tuple[str, str | None] | None:
         with contextlib.closing(sqlite3.connect(self.data / "mediaman.db", timeout=30)) as conn:
-            found = conn.execute(
-                "SELECT state FROM engine_grabs WHERE release_title = ? ORDER BY id DESC",
+            found: tuple[str, str | None] | None = conn.execute(
+                "SELECT state, last_error FROM engine_grabs WHERE release_title = ?"
+                " ORDER BY id DESC",
                 (release,),
             ).fetchone()
-        return None if found is None else str(found[0])
+        return found
 
     def get(self, path: str, who: str = "amy") -> tuple[int, dict[str, Any]]:
         return self._ask("GET", path, None, who)

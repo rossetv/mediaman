@@ -484,11 +484,12 @@ def _mounted(conn: sqlite3.Connection, root: str) -> bool:
 
 
 def disk_away(conn: sqlite3.Connection, path: str) -> bool:
-    """Whether the disk of the download's folder or file at *path* cannot be seen, so that what
-    is not found there may be again. In a library's incoming folder that is a library that is
-    not mounted; elsewhere a folder around it that cannot be read."""
-    library = _library_of(path)
-    return not (_listable(path) if library is None else _mounted(conn, library))
+    """Whether the download's folder or file at *path* is in a library whose disk is away, so that
+    what is not found there may be again. Of a folder outside the libraries nothing says that
+    mediaman could ever see it, as of the one NZBGet downloads in, or that it will again, as of a
+    library's that was moved: to wait for that would be to wait for ever."""
+    library = _library_of(path, _libraries(conn))
+    return library is not None and not _mounted(conn, library)
 
 
 def _disk_fault(
@@ -505,15 +506,22 @@ def _disk_fault(
     if disk_away(conn, local_path):
         return DISK_AWAY
     title = _title(conn, grab)
-    return "" if title is None else _root_fault(conn, title.root)
+    if title is not None and (fault := _root_fault(conn, title.root)):
+        return fault
+    return "" if _listable(local_path) else f"{NOT_AT}{local_path}"
 
 
-def _library_of(path: str) -> str | None:
-    """The library folder whose incoming folder *path* is in; None outside one."""
+def _libraries(conn: sqlite3.Connection) -> set[str]:
+    return {root["path"] for root in store.list_root_folders(conn)}
+
+
+def _library_of(path: str, libraries: Collection[str]) -> str | None:
+    """Which of the *libraries* has *path* in its incoming folder; None outside them."""
     parts = Path(path).parts
     if cleanup.INCOMING not in parts:
         return None
-    return str(Path(*parts[: parts.index(cleanup.INCOMING)]))
+    library = str(Path(*parts[: parts.index(cleanup.INCOMING)]))
+    return library if library in libraries else None
 
 
 def _listable(path: str) -> bool:
@@ -552,9 +560,10 @@ def disk_look(conn: sqlite3.Connection, tracking_id: str) -> Callable[[str], Jud
     steps = [] if grab is None else _steps(conn, grab.grab_id)
     latest = {s["source_path"]: s for s in steps}
     left = [s for s in latest.values() if s["step"] != "done"]
+    libraries = _libraries(conn)
 
     def look(folder: str) -> Judge:
-        library = _library_of(folder)
+        library = _library_of(folder, libraries)
         seen: dict[str, presence.Look | None] = {}
         for at in filter(None, (library, root)):
             try:
@@ -580,10 +589,10 @@ def disk_look(conn: sqlite3.Connection, tracking_id: str) -> Callable[[str], Jud
         def judge(conn: sqlite3.Connection) -> str:
             if library is not None and (fault := _fault(conn, library, seen[library])):
                 return fault if fault.endswith(CANNOT_MARK) else DISK_AWAY
-            if not around:
-                return DISK_AWAY
             if root is not None and (fault := _fault(conn, root, seen[root])):
                 return fault
+            if not around:
+                return f"{NOT_AT}{folder}"
             if gone is not None:
                 return f"{Failure.SOURCE_VANISHED}: {gone}"
             return "" if left or holds else f"{NOT_AT}{folder}"

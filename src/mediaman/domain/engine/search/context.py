@@ -298,7 +298,7 @@ def _group_records(
         if row["state_since"] <= asked.get(season, ""):
             continue
         # A failed repair or unpack can also be a whole but broken post, so only this is sure.
-        if its_fault and "deleted HEALTH" in (row["last_error"] or "").split("; "):
+        if its_fault and failures.lacks_articles(row["last_error"] or ""):
             dead.setdefault(key, {})[row["id"]] = row["state_since"]
         elif row["state"] in ("completed", "importing", "imported"):
             came.setdefault(key, set()).add(row["id"])

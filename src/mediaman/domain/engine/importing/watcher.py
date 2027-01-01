@@ -1272,9 +1272,10 @@ class Watcher:
                 disks = self._disks(conn, tracking, waiting[0]["source_path"])
                 if not all(map(self._answers, filter(None, disks))):
                     continue
+                away = self._is_away(disks[0])
                 room = self._room_reads[disks].read(
                     str(grab["id"]),
-                    lambda _, left=waiting: _room_for(left),  # type: ignore[misc]
+                    lambda _, left=waiting, away=away: _room_for(left, away),  # type: ignore[misc]
                 )
                 if room is None:
                     continue
@@ -1457,6 +1458,8 @@ class Watcher:
             not job.in_history
             or job.status in (JobStatus.FAILED, JobStatus.DELETED)
             or grab["last_error"] == MISSING
+            # It was held for a disk, and is somewhere else by now.
+            or (grab["last_error"] == DISK_AWAY and not self._files_seen(job))
         ):
             # The client is at it again, has ended it, or has it back: the grab follows it there.
             tried.patience = (0.0, None)
@@ -2126,15 +2129,16 @@ def _waiting_for_room(conn: sqlite3.Connection, grab_id: int) -> list[sqlite3.Ro
     return left
 
 
-def _room_for(steps: Sequence[sqlite3.Row]) -> tuple[int, int] | None:
+def _room_for(steps: Sequence[sqlite3.Row], away: bool) -> tuple[int, int] | None:
     """The free bytes of the folder the files of *steps* go to, and the bytes they need there;
-    None when that cannot be told."""
+    None when that cannot be told. One that is not there needs none, unless the disk it is on is
+    *away*: with room for it, the import says that it is gone."""
     # Deleted files need no room; with all of them gone the grab is ready to settle.
     left = [step for step in steps if not _deleted(step["source_path"])]
     if not left:
         return 0, 0
     try:
-        needed = sum(os.stat(r["source_path"]).st_size for r in left) + ROOM_MARGIN
+        needed = sum(_size(r["source_path"], away) for r in left) + ROOM_MARGIN
         folder = os.path.dirname(left[0]["target_path"])
         while not os.path.isdir(folder) and folder != "/":
             folder = os.path.dirname(folder)  # it is made again as the file goes there
@@ -2142,6 +2146,15 @@ def _room_for(steps: Sequence[sqlite3.Row]) -> tuple[int, int] | None:
     except OSError:
         return None
     return room.f_bavail * room.f_frsize, needed
+
+
+def _size(path: str, away: bool) -> int:
+    try:
+        return os.stat(path).st_size
+    except FileNotFoundError:
+        if away:
+            raise
+        return 0
 
 
 def _disk_of(path: str) -> str:

@@ -28,10 +28,12 @@ from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.importing import cleanup, watcher
 from mediaman.domain.engine.importing.run import (
     NOT_A_VIDEO,
+    Ending,
     Folder,
     Importer,
     ImportResult,
     Result,
+    ending,
     mark_root,
 )
 from mediaman.domain.engine.importing.sample import NotAVideo
@@ -73,6 +75,7 @@ class _Client:
         self.queued: list[DownloadJob] = []
         self.finished: list[DownloadJob] = []
         self.removed: list[DownloadJob] = []
+        self.discarded: list[DownloadJob] = []
         self.finished_again: list[DownloadJob] = []
         self.reads = 0
         self.history_reads = 0
@@ -123,6 +126,9 @@ class _Client:
 
     def remove(self, job):
         self.removed.append(job)
+
+    def discard(self, job):
+        self.discarded.append(job)
 
     def finish_again(self, job):
         self.finished_again.append(job)
@@ -946,18 +952,19 @@ def test_a_folder_found_on_disk_is_imported_again_after_an_import_that_raised(
     assert len(imports.calls) == 2 and _state(conn, gid) == "completed"
 
 
-@pytest.mark.parametrize(
-    "client_says",
-    ["downloads straight into the category folder", "lists no job at all"],
-)
+def _seen_library(conn, root):
+    """*root* as a film library mediaman has seen on its disk."""
+    (root / "Other Film (2001)").mkdir()
+    store.add_root_folder(conn, "movie", str(root), NOW)
+    presence.note_seen(conn, mark_root)
+
+
 def test_a_folder_that_may_be_a_download_still_being_written_is_not_imported(
-    conn, lib, client, imports, make, client_says
+    conn, lib, client, imports, make
 ):
+    _seen_library(conn, lib[0])
     folder = _movie_folder(lib, client)
-    if client_says == "lists no job at all":
-        client.queued = []
-    else:
-        client.inter = ""
+    client.inter = ""  # it downloads straight into the category folder
     gid = _grab(conn)
     _at(conn, gid, "downloading")
     w = make()
@@ -965,6 +972,21 @@ def test_a_folder_that_may_be_a_download_still_being_written_is_not_imported(
     w.clock[0] += watcher.VANISHED_SECONDS
     w.poll()
     assert _state(conn, gid) == "held" and imports.calls == [] and folder.exists()
+
+
+def test_a_finished_folder_is_imported_though_the_client_lists_no_job_at_all(
+    conn, lib, client, imports, make
+):
+    _seen_library(conn, lib[0])
+    folder = _movie_folder(lib, client)
+    client.queued = []
+    _at(conn, _grab(conn), "downloading")
+    w = make()
+    w.poll()
+    assert imports.calls == []
+    w.clock[0] += watcher.VANISHED_SECONDS
+    w.poll()
+    assert [path for _, path in imports.calls] == [str(folder)]
 
 
 def test_a_folder_is_not_imported_when_the_clients_settings_cannot_be_read(
@@ -2389,13 +2411,27 @@ def test_a_download_held_for_room_on_an_unmounted_disk_is_not_taken_for_deleted(
     conn, lib, client, imports, make, monkeypatch
 ):
     root = lib[0]
+    _seen_library(conn, root)
     gid, folder, _ = _held_film_for_room(conn, root, monkeypatch)
     # What an empty mount point looks like once the client has made its folders again.
-    shutil.rmtree(folder)
-    (root / "Another Film").rmdir()
+    shutil.rmtree(root)
+    folder.parent.mkdir(parents=True)
     asked = []
     make(next_release=asked.append).poll()
     assert _state(conn, gid) == "held" and asked == [] and client.history_reads == 1
+
+
+def test_a_download_held_for_room_whose_files_went_with_a_library_that_was_moved_waits_no_more(
+    conn, lib, client, imports, make, monkeypatch
+):
+    gid, _, _ = _held_film_for_room(conn, lib[0], monkeypatch)
+    conn.execute(
+        "UPDATE engine_import_steps SET source_path = '/moved/.mediaman-incoming/mm-movies/a/b.mkv'"
+    )
+    conn.commit()
+    make().poll()
+    why = state.get_grab(conn, gid)["last_error"]
+    assert ending(why) in (Ending.RETRIES, Ending.AGAIN), why
 
 
 def test_a_download_held_for_room_is_imported_from_where_it_was_read_whatever_the_folders_name(
