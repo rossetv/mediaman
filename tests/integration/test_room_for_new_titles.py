@@ -247,6 +247,23 @@ def test_while_a_slower_disk_gives_no_space_back_no_more_goes_and_newer_films_th
     assert gone(world) == ["Film 01"] and world.disks_with("Film 04") == ["archive"]
 
 
+def test_nothing_goes_while_eviction_has_stopped_on_a_disk_though_no_space_is_awaited_there(world):
+    home(world, archive=[(20, 100)], passport=[(20, 80)])
+    key = str(world.disks["archive"].path / "films")
+    world.conn.execute(
+        "INSERT INTO eviction_notices (disk_key, kind, updated_at) VALUES (?, 'stopped', ?)",
+        (key, world.now.isoformat()),
+    )
+    world.conn.commit()
+    downloaded(world, "Night Ferry", "passport", size=4)
+    half_hours(world, 1)
+    assert gone(world) == []
+
+    assert eviction.check_again(world.conn, key)
+    half_hours(world, 1)
+    assert gone(world) == ["Film 01"]
+
+
 def test_films_that_cannot_move_cost_no_more_than_what_came(world, monkeypatch):
     home(world, archive=[(20, 100 - n) for n in range(5)], passport=[(20, 80), (20, 70)])
     failed = Failed(Failure.VERIFY_FAILED, "not the same", None, "target")
