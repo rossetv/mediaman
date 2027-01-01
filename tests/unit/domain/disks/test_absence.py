@@ -921,6 +921,8 @@ def test_a_season_whose_disk_goes_part_way_through_its_import_is_let_go(world, h
     )
 
     world.plug()
+    # A file that may be in place is seen to by the tidy, once its disk is back.
+    downloads.clock[0] += watcher.TIDY_SECONDS
     downloads.rounds()
     world.look()
 
