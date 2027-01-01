@@ -10,7 +10,10 @@ from mediaman.domain.disks import moves
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.importing.transfer import Failed, Failure
 from mediaman.domain.eviction import run as eviction
-from tests.helpers.disks import KEEP_FREE, UNIT, World
+from mediaman.web.routes import _history_view
+from mediaman.web.routes.dashboard._data import space_reading
+from mediaman.web.routes.watch import all_titles
+from tests.helpers.disks import KEEP_FREE, KEY, UNIT, World
 
 
 @pytest.fixture
@@ -255,6 +258,27 @@ def test_films_that_cannot_move_cost_no_more_than_what_came(world, monkeypatch):
         half_hours(world, 1)
 
     assert gone(world) == ["Film 01"]
+
+
+def test_an_admin_is_told_what_is_kept_for_new_films_and_what_went_for_it(world):
+    home(world, archive=[(20, 100)], passport=[(20, 80), (20, 70)])
+    downloaded(world, "Night Ferry", "passport")
+    half_hours(world, 1)
+
+    stats = space_reading(world.conn, KEY).stats
+    kept = {d["path"]: d["for_new_bytes"] / UNIT for d in stats["storage"]["disks"]}
+    assert kept == {"passport": 30, "archive": 0}
+    assert stats["last_evicted"]["for_new"] is True
+    went = world.conn.execute("SELECT * FROM audit_log WHERE action = 'evicted'").fetchone()
+    summary = _history_view._media_summary(
+        "evicted", went["detail"], "20 GB", went["media_item_id"]
+    )
+    assert summary.startswith("To keep room for new titles")
+    assert all_titles.room_for(went["detail"], KEEP_FREE) == "To make room for new titles"
+
+    world.monkeypatch.setenv("MEDIAMAN_AUTO_MOVE", "off")
+    stats = space_reading(world.conn, KEY).stats
+    assert not any(d["for_new_bytes"] for d in stats["storage"]["disks"])
 
 
 def for_an_upgrade(world: World, name: str) -> float:

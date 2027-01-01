@@ -274,7 +274,7 @@
         delete _busy[id];
         saved(detail, null);
         if (opts && opts.undo && w.keep) {
-          offerUndo([id], (w.title || 'It') + ' is no longer kept. It may be evicted when its disk needs room.', function () {
+          offerUndo([id], (w.title || 'It') + ' is no longer kept. It may be evicted when a disk needs room.', function () {
             keep({ id: id, title: w.title }, noShorter(w.keep));
           });
         } else tellKeep([id], 'Removed the keep on ' + (w.title || 'it') + '.');
@@ -1011,7 +1011,7 @@
     removeBtn.disabled = true;
     window.UIFeedback.confirm({
       title: 'Remove all keeps for this show?',
-      body: 'Its seasons can then be evicted when their disk needs the room.',
+      body: 'Its seasons can then be evicted when a disk needs room.',
       confirmLabel: 'Remove all',
       confirmVariant: 'danger'
     }).then(function (ok) {
@@ -1159,7 +1159,7 @@
     return window.UIFeedback.confirm({
       title: 'Stop keeping ' + title + '?',
       body: (kept.length ? (seasonNames(kept.map(function (s) { return s.season_number; })) || 'Its seasons') + (kept.length > 1 ? ' lose their own keeps' : ' loses its own keep') + ' too. ' : '') +
-        'Every season can then be evicted when its disk needs the room.',
+        'Every season can then be evicted when a disk needs room.',
       confirmLabel: 'Stop keeping',
       confirmVariant: 'danger'
     }).then(function (ok) {

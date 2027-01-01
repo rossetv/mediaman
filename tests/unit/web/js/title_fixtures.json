@@ -3642,7 +3642,7 @@
   },
   "cleanup": {
    "label": "Reclaimable",
-   "sub": "only if its disk needs room"
+   "sub": "only if a disk needs room"
   },
   "actions": {
    "keep_wrapper": {

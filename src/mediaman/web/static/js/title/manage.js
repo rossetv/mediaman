@@ -307,7 +307,7 @@
           var is = keepNow(alone);
           var chosen = mine().keeping === undefined ? is.value : mine().keeping;
           var f = facts();
-          var why = is.value === 0 ? 'Not kept, it may be evicted if its disk needs room.' : is.label + '. It stays, however full the disk gets.';
+          var why = is.value === 0 ? 'Not kept, it may be evicted if a disk needs room.' : is.label + '. It stays, however full the disk gets.';
           if (alone === null && is.value === 0) why = 'Last watched: ' + (f.last_watched ? MM.dom.lately(f.last_watched) : 'never') + '. ' + why;
           node.appendChild(note(why, true));
           node.appendChild(radios('How long', KEEPS.map(function (k) {

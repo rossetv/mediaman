@@ -138,8 +138,8 @@ class Evicted:
     """A film, or a season of a show, whose latest removal was an eviction and that is not back.
 
     ``title`` is the film's or the show's; ``media_key`` the key it had in the library;
-    ``detail`` what the room was for ("for:<title>" or "keep_free:<disk>"); ``asked`` whether
-    somebody has asked for it again since; ``gone`` whether an admin has deleted it since.
+    ``detail`` what the room was for ("for:<title>", "keep_free:<disk>" or "for_new"); ``asked``
+    whether somebody has asked for it again since; ``gone`` whether an admin has deleted it since.
     """
 
     audit_id: int

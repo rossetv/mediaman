@@ -25,7 +25,7 @@ from mediaman.domain.eviction.playing import playing_now
 from mediaman.domain.library.catalog import DownloadView, EngineView, held_details
 from mediaman.domain.library.following import still_fetched
 from mediaman.domain.media_actions.requests import engine_show_id
-from mediaman.shared.evicted import GONE_DETAIL
+from mediaman.shared.evicted import FOR_NEW_DETAIL, GONE_DETAIL
 from mediaman.shared.format import format_bytes
 from mediaman.shared.settings_reader import plex_is_configured
 from mediaman.shared.time import now_iso, now_utc, parse_iso_utc
@@ -78,8 +78,8 @@ _FACTS = {
     "evicted": "Not here any more. Anyone can download one again, and gets an email when it is"
     " ready.",
     "kept": "Kept titles are never evicted. Only an admin deletes one, by hand.",
-    "next": "Longest untouched first. Each disk has its own line, and nothing is evicted until its"
-    " disk needs the room. Kept titles are not in it.",
+    "next": "Longest untouched first. Each disk has its own line, and nothing is evicted until a"
+    " disk needs room. Kept titles are not in it.",
 }
 _KINDS = {"movie": "Movie", "tv": "TV", "anime": "Anime"}
 
@@ -139,6 +139,8 @@ def again_step(asked: bool, state: str | None, pct: int | None) -> tuple[AgainSt
 def room_for(detail: str, keep_free_gb: int, *, admin: bool = False) -> str | None:
     """What the room an eviction made was for, in words; the disk is named to an *admin* alone,
     as a viewer is never shown one."""
+    if detail == FOR_NEW_DETAIL:
+        return "To make room for new titles"
     kind, _, name = detail.partition(":")
     if not name:
         return None

@@ -40,6 +40,7 @@ from mediaman.domain.media_actions.swap import held_apart
 from mediaman.domain.setup import plex_server
 from mediaman.platform.storage import get_aggregate_disk_usage
 from mediaman.platform.storage.disk_reads import media_root_reads
+from mediaman.shared.evicted import FOR_NEW_DETAIL
 from mediaman.shared.format import format_bytes
 from mediaman.shared.settings_reader import ConfigDecryptError, plex_is_configured
 from mediaman.shared.settings_reader import get_media_path as _get_media_path
@@ -186,7 +187,21 @@ def _kind_figures(st: Storage, titles: list[_Title], states: dict[str, str]) -> 
     return out
 
 
-def _disk_figures(d: DiskFigures, state: str) -> dict[str, Any]:
+def _for_new(conn: sqlite3.Connection, st: Storage) -> dict[int | None, int]:
+    """What each disk, by its id, keeps free for new titles also once all are full."""
+    if len(st.disks) < 2:
+        return {}
+    # Imported where used: with downloads off the app loads no engine code as it starts.
+    from mediaman.domain.disks import rules
+    from mediaman.domain.engine import placing
+
+    fast = {disk.id for disk in placing.fast_disks(conn)}
+    return {
+        d.disk.disk_id: rules.ready_room(d.total_bytes) for d in st.disks if d.disk.disk_id in fast
+    }
+
+
+def _disk_figures(d: DiskFigures, state: str, for_new: int) -> dict[str, Any]:
     keep = d.keep_free_bytes
     return {
         "id": d.disk.disk_id,
@@ -200,6 +215,7 @@ def _disk_figures(d: DiskFigures, state: str) -> dict[str, Any]:
         "total_bytes": d.total_bytes,
         "free_bytes": d.free_bytes,
         "keep_free_bytes": keep,
+        "for_new_bytes": for_new,
         "above_keep_free_bytes": d.free_bytes if d.would_be else max(d.free_bytes - keep, 0),
         "reclaimable_bytes": d.reclaimable_bytes,
         # What would go if eviction ran: the reclaimable figure is none while the disk is held.
@@ -229,8 +245,12 @@ def _level(st: Storage, states: Iterable[str]) -> str:
     return ""
 
 
-def _figures_of(st: Storage, titles: list[_Title], states: dict[str, str]) -> dict[str, Any]:
-    disks = [_disk_figures(d, states[d.disk.disk_key]) for d in st.disks]
+def _figures_of(
+    st: Storage, titles: list[_Title], states: dict[str, str], for_new: Mapping[int | None, int]
+) -> dict[str, Any]:
+    disks = [
+        _disk_figures(d, states[d.disk.disk_key], for_new.get(d.disk.disk_id, 0)) for d in st.disks
+    ]
     readable = any(d["readable"] and d["total_bytes"] for d in disks)
     out: dict[str, Any] = {
         "configured": True,
@@ -498,15 +518,18 @@ def title_name(title: str, season_number: int | None, show_title: str | None = N
     return f"{show} · " + ("Specials" if season_number == 0 else f"Season {season_number}")
 
 
-def eviction_reason(detail: str | None, disks: Sequence[LibraryDisk] = ()) -> dict[str, str | None]:
-    """What the room was for, from an ``evicted`` audit detail: a title it was made for, or a disk
-    it keeps free."""
+def eviction_reason(
+    detail: str | None, disks: Sequence[LibraryDisk] = ()
+) -> dict[str, str | bool | None]:
+    """What the room was for, from an ``evicted`` audit detail: a title it was made for, a disk
+    it keeps free, or the titles that are new next."""
     detail = detail or ""
     return {
         "for_title": detail[4:] if detail.startswith("for:") else None,
         "keep_free_disk": disk_name(detail[10:], disks)
         if detail.startswith("keep_free:")
         else None,
+        "for_new": detail == FOR_NEW_DETAIL,
     }
 
 
@@ -582,7 +605,7 @@ def space_reading(conn: sqlite3.Connection, secret_key: str) -> Reading:
     st = available(conn, playing=playing, cfg=cfg)
     if st.disks:
         states = disk_states(st, rows)
-        storage = _figures_of(st, titles_of(st), states)
+        storage = _figures_of(st, titles_of(st), states, _for_new(conn, st))
         notices = _notices(conn, st, cfg, rows, limits)
     else:
         states = {}

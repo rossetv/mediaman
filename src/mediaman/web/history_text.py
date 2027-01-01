@@ -55,7 +55,8 @@ LIBRARY_ACTIONS = ("library_left_out", "library_disk_unread")
 DISK_PREFIX = "_disk:"
 UPGRADE_ID = "_upgrade"
 #: The events of a disk's eviction, whose stored text says what the room was for ("for:<title>")
-#: or that it was to keep space free ("keep_free:<disk>"); a download that waits names its title.
+#: or that it was to keep space free ("keep_free:<disk>", "for_new"); a download that waits names
+#: its title.
 EVICTION_DISK_ACTIONS = (
     "eviction_stopped",
     "eviction_waiting",

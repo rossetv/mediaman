@@ -77,6 +77,15 @@ def test_each_state_of_a_disk_offers_only_what_can_be_done(
     assert _run("look", disk)["buttons"] == offered
 
 
+@pytest.mark.parametrize("keeps", [100 * G, 0])
+def test_only_a_disk_that_keeps_room_for_new_titles_says_so(keeps: int) -> None:
+    reading = {"id": 3, "total_bytes": 2000 * G, "free_bytes": 120 * G, "available_bytes": 900 * G}
+
+    out = _run("look", _disk(), readings=[{**reading, "kinds": {}, "for_new_bytes": keeps}])
+
+    assert ("Keeps up to 100 GB free for new titles" in out["text"]) is bool(keeps)
+
+
 def test_a_disk_counted_as_gone_is_taken_off_the_list() -> None:
     gone = {"at": "2026-12-19T10:00:00+00:00", "restart": False}
     out = _run("act", _disk(state="gone", gone=gone), press="Take it off")

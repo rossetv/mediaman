@@ -89,7 +89,7 @@ def _cleanup(
     """What eviction does with a library title: never with a keep; not at all while eviction or
     downloads are off, the library is not brought in or another title uses its files; not
     while it is new, nor while only what can be downloaded again is evicted and its copy check
-    found none; else only when its disk needs the room."""
+    found none; else only when a disk needs room."""
     if kept:
         return {"label": "Never evicted", "sub": None}
     if why := _never_evictable(conn, kind, facts):
@@ -117,11 +117,11 @@ def _cleanup(
         and read_eviction_config(conn).evict_only_recoverable
     ):
         return {"label": "Not evicted", "sub": _NO_COPY.get(check["reason"], _NO_COPY[None])}
-    return {"label": "Reclaimable", "sub": "only if its disk needs room"}
+    return {"label": "Reclaimable", "sub": "only if a disk needs room"}
 
 
 def _never_evictable(conn: sqlite3.Connection, kind: str, facts: lib.TitleFacts) -> str | None:
-    """Why eviction could not take the title whatever room its disk needs; None when it could."""
+    """Why eviction could not take the title whatever room a disk needs; None when it could."""
     if read_eviction_config(conn).mode == "off":
         return "eviction is off"
     if engine_mode() != "on":

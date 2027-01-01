@@ -301,7 +301,9 @@
     var stop = d.can_stop && row('Stop using this disk',
       'mediaman moves its titles to the other disks first, then tells you when you can unplug it.',
       press('Stop using it', 'stop', function (b) { MM.panel.diskActions.stop(d, b); }));
-    return [head(d, found), barFor(found), group([share, nameRow(d), stop]), refusedLine()];
+    var ready = found.for_new_bytes && el('p', 'gl-note', 'Keeps up to ' + size(found.for_new_bytes) +
+      ' free for new titles. Older ones move to slower disks.');
+    return [head(d, found), barFor(found), group([share, nameRow(d), stop]), ready, refusedLine()];
   }
 
   function body() {

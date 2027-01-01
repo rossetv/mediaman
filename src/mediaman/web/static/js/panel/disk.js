@@ -104,6 +104,16 @@
   // "20:46", "yesterday at 20:46", "8 December".
   function since(iso) { return at(iso).replace(/^(on |today at )/, ''); }
 
+  // The disks that keep room for new titles also once all are full.
+  function forNew() { return disks().filter(function (d) { return d.for_new_bytes; }); }
+
+  function forNewWords() {
+    var fast = forNew();
+    if (!fast.length) return '';
+    return (fast.length === 1 ? fast[0].path + ' also keeps up to ' : 'The fastest disks also keep up to ') +
+      size(fast.reduce(function (sum, d) { return sum + d.for_new_bytes; }, 0)) + ' free for new titles.';
+  }
+
   function disks() { return (stats && stats.storage.disks) || []; }
   function diskOf(key) { return disks().filter(function (d) { return d.key === key; })[0] || null; }
   function unread() { return disks().filter(function (d) { return d.readable === false; }); }
@@ -187,7 +197,8 @@
     var server = (stats.notices || []).some(function (n) { return n.kind === 'downloads_off'; });
     set(view.say, server ? 'Downloads are switched off on this server, so nothing is evicted.'
       : off ? 'Nothing is evicted. Downloads wait when ' + (shared() ? 'no disk has room.' : 'their disk is full.')
-        : 'The dimmer part goes only when ' + (shared() ? 'no disk has' : 'a disk needs') + ' room. Kept titles always stay.');
+        : 'The dimmer part goes only when ' + (forNew().length ? 'the disks are full.'
+          : shared() ? 'no disk has room.' : 'a disk needs room.') + ' Kept titles always stay.');
   }
 
   /* ── What goes next ── */
@@ -310,6 +321,7 @@
     view.last.hidden = !last;
     if (!last) return;
     var why = last.for_title ? ', to make room for ' + last.for_title
+      : last.for_new ? ', to keep room for new titles'
       : last.keep_free_disk ? ', to keep ' + (last.keep_free_bytes ? size(last.keep_free_bytes) + ' free' : 'room free') +
         (shared() ? '' : ' on ' + last.keep_free_disk)
         : '';
@@ -964,7 +976,8 @@
     if (!saving.evict_only_recoverable) onlyAgain.set(only);
     if (!saving.daily_limit_on) limited.set(cap);
     if (!saving.daily_limit_gb && !limit.el.contains(D.activeElement)) limit.set(Number(values.daily_limit_gb));
-    set(part('sub-evict'), isOn ? 'Deletes the longest untouched titles when ' + (shared() ? 'no disk has room.' : 'a disk runs short.') : 'Nothing is deleted.');
+    set(part('sub-evict'), isOn ? 'Deletes the longest untouched titles when ' +
+      (forNew().length ? 'the disks are full.' : shared() ? 'no disk has room.' : 'a disk runs short.') : 'Nothing is deleted.');
     set(part('sub-again'), only ? 'If no other copy is found, the title stays.' : 'An evicted title may be gone for good.');
     set(part('sub-limit'), cap ? 'A download that needs more waits.' : 'A disk evicts as much as it needs.');
     view.keepRow.hidden = !isOn;
@@ -973,6 +986,7 @@
     drawPermission();
     if (D.activeElement !== view.field && !typed()) view.field.value = values.keep_free_gb;
     if (stats) drawSay();
+    drawWould();
   }
 
   /* ── Keep free: says what would go, then saves ── */
@@ -1016,6 +1030,7 @@
     var a = answer && answer.v === v ? answer.a : null;
     view.save.textContent = evicts(a) ? 'Save and evict ' + (a.about ? 'about ' : '') + a.count : 'Save';
     var words = changed && answer && answer.v === v ? wouldWords(answer.a) : '';
+    if (!words && !changed) words = forNewWords();
     if (Number(view.field.value) > 1000) words = ('1000 GB is the most it keeps free. ' + words).trim();
     set(view.would, words);
   }
@@ -1194,6 +1209,7 @@
       lineMark = mark;
       loadLine();
     }
+    paint();
     draw();
   }
 
