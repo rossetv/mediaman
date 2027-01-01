@@ -354,9 +354,15 @@ def test_while_mediaman_does_not_answer_nothing_in_the_page_changes_anything(
 
 
 # How far the panel stands from its open place, read as often as the page can until it is hidden:
-# a frame drawn just then would show it there.
+# a frame drawn just then would show it there. As it starts to shut the page is kept busy for longer
+# than that takes, as on a slow machine.
 _SHUTTING = """() => new Promise(done => {
   const you = document.getElementById('you'), panel = you.querySelector('.you__panel'), read = [];
+  new MutationObserver((_, seen) => {
+    if (you.classList.contains('is-open')) return;
+    seen.disconnect();
+    for (const from = performance.now(); performance.now() - from < 300;);
+  }).observe(you, { attributeFilter: ['class'] });
   you.querySelector('.you__close').click();
   (function look() {
     if (you.hidden) return done(read);

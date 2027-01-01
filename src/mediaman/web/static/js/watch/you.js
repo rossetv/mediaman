@@ -874,7 +874,11 @@
       Array.prototype.forEach.call(views.querySelectorAll('.you-view.is-on'), leave);
     }
     // Not in a timeout of 0: a frame may be drawn before it runs.
-    if (calm.matches) away(); else hideTimer = setTimeout(away, HIDE_MS);
+    if (calm.matches || document.hidden) { away(); return; }
+    // The slide starts with the next frame, which a busy page can be longer about than HIDE_MS.
+    requestAnimationFrame(function () {
+      if (!openNow) hideTimer = setTimeout(away, HIDE_MS);
+    });
   }
 
   /* The view on show is told of again, for what it holds to be read anew; one whose pane did not
