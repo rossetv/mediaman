@@ -24,7 +24,7 @@ Nothing is deleted on a calendar. Titles are evicted only when a download needs 
 
 The last two defaults are under **More**. Type a new amount to keep free and mediaman shows which titles would go, before you press **Save**. Any other change that would evict titles names them and asks first.
 
-![Disk space: the room available, what each kind of title takes, the titles next to go, each with Keep, and the room on each disk.](images/storage.webp)
+![Disk space: the room available, what each kind of title takes, the titles next to go, each with Keep, and each disk with its speed and room.](images/storage.webp)
 
 Disk space also opens from the meter at the top of the home page.
 
@@ -34,7 +34,7 @@ Films, TV and anime share your disks, and mediaman picks the disk for each film 
 
 ![A new title goes to the fastest disk with room. When that disk fills up it moves to a slower one, and it is evicted only when the slower disks are full. Give mediaman the folder above your disks, /disks:/disks:rslave, holding media disks and nothing else.](images/disks.svg)
 
-It measures each disk's speed itself. When the fastest one runs low, it moves the titles untouched longest to the next fastest, and so on down, one speed at a time, keeping the original until the copy has been checked and nobody is watching it. It does not move them back. Once every disk is full, a new title lands where the longest untouched one went, unless a fast disk keeps [room for new titles](#room-for-new-titles).
+It measures each disk's speed itself. Each disk's card and page in Disk space show it: **Very fast** from 1 GB/s, **Fast** from 300 MB/s, **Medium** from 100 MB/s, **Slow** below that, or **Not measured yet**, which counts as the slowest. The fastest disk comes first. When the fastest one runs low, it moves the titles untouched longest to the next fastest, and so on down, one speed at a time, keeping the original until the copy has been checked and nobody is watching it. It does not move them back. Once every disk is full, a new title lands where the longest untouched one went, unless a fast disk keeps [room for new titles](#room-for-new-titles).
 
 A disk you already use for one library keeps to that library until you press **Use it for everything** on its page.
 

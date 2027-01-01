@@ -10,7 +10,7 @@ A home for your Plex library. Watch in the browser or on the TV, find what to wa
 |---|---|
 | ![An answer to “something quiet for a rainy evening”: a top pick with its reason, and rows of titles by style.](docs/images/search.webp) | ![The TV’s home page, with a row of titles to go on with.](docs/images/tv.webp) |
 | **Ask in your own words.** What you own comes first. | **Watch on the TV.** Your phone is the remote. |
-| ![Downloads: posters of titles on the way, one opened to say that it waits for space, with its buttons, and under it the indexers.](docs/images/downloads.webp) | ![Disk space: the room available, what each kind of title takes, the titles next to go, each with Keep, and the room on each disk.](docs/images/storage.webp) |
+| ![Downloads: posters of titles on the way, one opened to say that it waits for space, with its buttons, and under it the indexers.](docs/images/downloads.webp) | ![Disk space: the room available, what each kind of title takes, the titles next to go, each with Keep, and each disk with its speed and room.](docs/images/storage.webp) |
 | **See what is coming.** Press a poster for more. | **Share your disks.** Films, TV and anime use all of them. |
 
 ## Run it
