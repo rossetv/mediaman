@@ -1196,6 +1196,7 @@ def _record(
         now=now_iso(),
         from_plex=mapper,
         whole=False,
+        record_only=True,
     )
     _follow_whole(conn, back, now)
     if note["was_ours"]:

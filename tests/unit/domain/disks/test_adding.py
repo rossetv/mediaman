@@ -15,7 +15,9 @@ from mediaman.domain.disks import adding, emptying, measuring, plex_folders
 from mediaman.domain.engine import adopt_plex, config_store
 from mediaman.domain.engine.clients.nzbget_setup import SetupNotDone, disk_categories
 from mediaman.domain.engine.library import on_disk, parted, places, store, wanted
+from mediaman.domain.engine.metadata import refresh
 from mediaman.domain.engine.metadata.tmdb import TmdbError
+from mediaman.domain.engine.metadata.types import EpisodeInfo, SeasonInfo, SeriesInfo
 from mediaman.domain.engine.migrate import service
 from mediaman.platform.db import open_thread_connection
 from mediaman.platform.storage import mounts
@@ -1123,3 +1125,135 @@ def test_a_disk_that_is_ready_by_then_is_not_given_up(conn, garage, plex):
 
     assert places.disk(conn, disk_id).state == "in_use"
     assert os.path.isfile(f"{garage}/films/.mediaman-root")
+
+
+def _every_one(_file, _profile):
+    """Every file that is looked at is short of what is sought."""
+    return True
+
+
+def _sought(conn):
+    """How many films and episodes mediaman would search for."""
+    return (
+        len(wanted.wanted_movies(conn, _every_one)),
+        len(wanted.wanted_episodes(conn, _every_one)),
+    )
+
+
+class _ShowTmdb:
+    """Knows one show, by any id: a season of two aired episodes, and *more* seasons."""
+
+    more = 0
+
+    def series(self, tmdb_id):
+        aired = (NOW - timedelta(days=400)).isoformat()
+        seasons = tuple(
+            SeasonInfo(
+                season,
+                tuple(
+                    EpisodeInfo(season, n, air_date_utc=aired, tmdb_episode_id=100 * season + n)
+                    for n in (1, 2)
+                ),
+            )
+            for season in range(1, 2 + self.more)
+        )
+        return SeriesInfo(tmdb_id=tmdb_id, title="Orbit Seven", seasons=seasons)
+
+    def movie(self, tmdb_id):
+        return None
+
+    def named(self, name):
+        return []
+
+
+@pytest.fixture
+def show_tmdb(monkeypatch):
+    fake = _ShowTmdb()
+    monkeypatch.setattr(service, "tmdb_client", lambda _conn, _key: fake)
+    return fake
+
+
+def _in_use(conn, garage, plex):
+    """The disk is set up, every library follows everything, and its files are yet to be read."""
+    adding.begin(conn, garage, "Garage")
+    adding.carry_on(conn, plex, None, now=NOW)
+    conn.execute("UPDATE engine_library_settings SET monitor_new = 'all'")
+    conn.commit()
+
+
+def _root(conn, path):
+    return conn.execute("SELECT id FROM engine_root_folders WHERE path = ?", (path,)).fetchone()[0]
+
+
+def test_a_show_plex_names_by_another_id_is_not_recorded_a_second_time(
+    conn, garage, plex, show_tmdb
+):
+    _in_use(conn, garage, plex)
+    name = "Orbit Seven/Season 1/Orbit Seven S01E01.mkv"
+    series = store.add_series(
+        conn,
+        tmdb_id=9,
+        title="Orbit Seven",
+        now=NOW.isoformat(),
+        plex_library_id="2",
+        root_folder_id=_root(conn, f"{garage}/tv"),
+        path="Orbit Seven",
+    )
+    slot = store.add_episode(conn, series, 1, 1, monitored=0)
+    store.add_episode_file(conn, slot, name.removeprefix("Orbit Seven/"), NOW.isoformat())
+    conn.commit()
+    _season(plex, [[f"{garage}/tv/{name}"]])
+    plex.seasons[0]["tmdb_id"] = 900
+
+    adding.carry_on(conn, plex, None, now=NOW + timedelta(minutes=1))
+
+    assert [r[0] for r in conn.execute("SELECT tmdb_id FROM engine_series")] == [9]
+    assert _sought(conn) == (0, 0)
+
+
+def test_a_film_plex_names_by_another_id_is_not_recorded_a_second_time(conn, garage, plex):
+    _in_use(conn, garage, plex)
+    path = f"{garage}/films/Old Harbour/Old Harbour.mkv"
+    movie = store.add_movie(
+        conn,
+        tmdb_id=7,
+        title="Old Harbour",
+        now=NOW.isoformat(),
+        root_folder_id=_root(conn, f"{garage}/films"),
+        path="Old Harbour",
+        monitored=0,
+    )
+    store.add_movie_file(conn, movie, "Old Harbour.mkv", NOW.isoformat(), size_bytes=4)
+    conn.commit()
+    _film(plex, 700, [path])
+
+    adding.carry_on(conn, plex, None, now=NOW + timedelta(minutes=1))
+
+    assert [r[0] for r in conn.execute("SELECT tmdb_id FROM engine_movies")] == [7]
+    assert _sought(conn) == (0, 0)
+
+
+def test_nothing_more_is_sought_of_what_a_disk_brought_until_it_is_asked_for(
+    conn, garage, plex, show_tmdb
+):
+    _in_use(conn, garage, plex)
+    _film(plex, 7, [f"{garage}/films/Old Harbour/Old Harbour.720p.WEB-DL.mkv"])
+    _season(plex, [[f"{garage}/tv/Orbit Seven/Season 1/Orbit Seven S01E01.720p.WEB-DL.mkv"]])
+
+    adding.carry_on(conn, plex, None, now=NOW + timedelta(minutes=1))
+
+    assert conn.execute("SELECT COUNT(*) FROM engine_file_places").fetchone()[0] == 2
+    assert _sought(conn) == (0, 0)
+    series = conn.execute("SELECT id FROM engine_series").fetchone()[0]
+    show_tmdb.more = 1
+    sources = refresh.RefreshSources(tmdb=show_tmdb)
+    assert refresh.refresh_title(conn, "series", series, NOW + timedelta(days=1), sources)
+    assert len(store.list_episodes(conn, series)) == 4
+    assert _sought(conn) == (0, 0)
+
+    wanted.want(conn, "series", series, [1])
+    movie = conn.execute("SELECT id FROM engine_movies").fetchone()[0]
+    wanted.want(conn, "movie", movie)
+
+    # The film and the episode that is here for a better copy, and the one that is not.
+    assert _sought(conn) == (1, 2)
