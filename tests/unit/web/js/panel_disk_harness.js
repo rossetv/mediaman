@@ -257,7 +257,8 @@ const scenarios = {
     const cards = w.q('disks').children.map((c) => ({
       href: c.getAttribute('href'), cls: c.getAttribute('class'),
       name: plain(c.querySelector('b')), av: plain(c.querySelector('.dk-av')),
-      line: plain(c.querySelector('.dk-was')), speed: plain(c.querySelector('.dk-speed')),
+      line: plain(c.querySelector('.dk-was')),
+      speed: plain(c.querySelectorAll('.dk-speed span')[0]), keeps: plain(c.querySelectorAll('.dk-speed span')[1]),
       bar: c.querySelector('.dk-bar') && c.querySelector('.dk-bar').getAttribute('aria-label'),
     }));
     return {

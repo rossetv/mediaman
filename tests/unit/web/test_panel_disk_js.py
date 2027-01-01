@@ -1219,6 +1219,28 @@ def test_the_cards_go_measured_then_not_measured_then_gone_each_with_its_speed(
     assert (said["Passport"], said["Shelf"]) == (speed, "Not measured yet")
 
 
+@pytest.mark.parametrize(
+    ("over", "reading", "said"),
+    [
+        ({}, {}, "Keeps 100 GB free"),
+        ({}, {"for_new_bytes": 50 * G}, "Keeps up to 150 GB free"),
+        ({}, {"held_by": "downloads_off"}, ""),
+        ({"errors": True}, {}, ""),
+        ({"state": "emptying", "emptying": {"percent": 34}}, {}, ""),
+    ],
+    ids=["as set", "with room for new titles", "nothing is evicted", "errors", "emptying"],
+)
+def test_each_card_says_what_its_disk_keeps_free_where_it_keeps_any(
+    over: dict[str, Any], reading: dict[str, Any], said: str
+) -> None:
+    given = _on_disks(_listed(1, "Flash", **over), _listed(2, "Media"))
+    given["stats"][0]["storage"]["disks"][0].update(reading)
+
+    cards = {c["name"]: c["keeps"] for c in _run("pooled", **given)["cards"]}
+
+    assert cards["Flash"] == said
+
+
 def test_the_way_titles_go_stands_over_several_disks_and_not_over_one() -> None:
     flash = _listed(1, "Flash", speed=2_500_000_000)
     media = _listed(2, "Media", speed=212_000_000)

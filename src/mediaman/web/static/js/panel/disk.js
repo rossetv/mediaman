@@ -330,7 +330,10 @@
 
   /* ── The disks ── */
 
-  function speedLine(d) { return d && d.state !== 'gone' && el('span', 'dk-speed', MM.panel.disks.speed(d)); }
+  function speedLine(d, keeps) {
+    return d && d.state !== 'gone' && el('span', 'dk-speed',
+      [el('span', null, MM.panel.disks.speed(d)), keeps && el('span', null, 'Keeps ' + keeps + ' free')]);
+  }
 
   function diskCard(disk) {
     var lostDisk = disk.readable === false;
@@ -455,8 +458,9 @@
       { role: 'img', 'aria-label': d.state === 'gone' ? 'Counted as gone' : away ? 'Away' : 'Can’t be read' })
       : figures.total_bytes ? MM.panel.disks.bar(figures) : null;
     var bad = d.errors && !d.emptying && d.state !== 'empty';
+    var keeps = !away && !d.errors && !d.emptying && d.state !== 'empty' && MM.panel.disks.keeps(reading);
     return link('dk-disk' + (away || unreadable ? ' is-lost' : '') + (bad ? ' is-bad' : ''), 'storage/disk/' + d.id, [
-      el('span', 'dk-disk__l', [el('b', null, d.name), el('span', 'dk-av', [av, icon('i-chevron-right')]), speedLine(d)]),
+      el('span', 'dk-disk__l', [el('b', null, d.name), el('span', 'dk-av', [av, icon('i-chevron-right')]), speedLine(d, keeps)]),
       bar,
       line && el('p', 'dk-was', line),
     ], { 'data-k': 'disk ' + d.id });

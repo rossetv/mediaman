@@ -102,6 +102,17 @@
     return row('Speed', sub, el('span', 'dk-av', MM.panel.disks.speed(d)));
   }
 
+  // What it keeps free, and why a fast disk keeps more than is set for all.
+  function keepsRow(d) {
+    var mine = reading(d);
+    var keeps = !d.errors && MM.panel.disks.many() && MM.panel.disks.keeps(mine);
+    if (!keeps) return null;
+    var sub = mine.for_new_bytes
+      ? size(mine.keep_free_bytes) + ' as set for all disks, the rest for new titles. Older titles move to slower disks to make room.'
+      : 'As set for all disks.';
+    return row('Keeps free', sub, el('span', 'dk-av', keeps.charAt(0).toUpperCase() + keeps.slice(1)));
+  }
+
   function group(kids) { return el('div', 'gl-group', kids.filter(Boolean)); }
 
   function lostBar(label) { return el('span', 'dk-bar is-lost', null, { role: 'img', 'aria-label': label }); }
@@ -323,9 +334,7 @@
     var stop = d.can_stop && row('Stop using this disk',
       'mediaman moves its titles to the other disks first, then tells you when you can unplug it.',
       press('Stop using it', 'stop', function (b) { MM.panel.diskActions.stop(d, b); }));
-    var ready = found.for_new_bytes && el('p', 'gl-note', 'Keeps up to ' + size(found.for_new_bytes) +
-      ' free for new titles. Older ones move to slower disks.');
-    return [head(d, found), barFor(found), group([speedRow(d), share, nameRow(d), stop]), ready, refusedLine()];
+    return [head(d, found), barFor(found), group([speedRow(d), keepsRow(d), share, nameRow(d), stop]), refusedLine()];
   }
 
   function body() {
