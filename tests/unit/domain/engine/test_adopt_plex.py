@@ -2056,3 +2056,18 @@ def test_a_film_recorded_for_another_while_tmdb_is_asked_is_not_recorded_again(c
     adopt_from_plex(conn, FakePlex(movies=[_movie()]), Meanwhile(), now=NOW)
 
     assert [p for _, _, p in _on_record(conn)] == [path]
+
+
+@pytest.mark.parametrize("order", [1, -1], ids=["listed-first", "listed-second"])
+def test_of_two_new_shows_plex_lists_with_the_very_same_files_one_is_taken(conn, libs, order):
+    _tv(conn, libs)
+    once = _season(1, [(1, EP1), (2, EP2)])
+    twice = _season(1, [(1, EP1), (2, EP2)], tmdb=8, tvdb=80, show="Other Name", key="s2")
+
+    summary = adopt_from_plex(
+        conn, FakePlex(seasons=[once, twice][::order]), FakeTmdb(series=_info()), now=NOW
+    )
+
+    assert conn.execute("SELECT tmdb_id FROM engine_series").fetchall()[0][0] == 7
+    assert _shows(conn) == [("Example Show", 2)]
+    assert _reason(summary) == [("Other Name", UNDER_ANOTHER)]
