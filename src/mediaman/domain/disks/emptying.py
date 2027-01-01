@@ -605,7 +605,7 @@ def _account(conn: sqlite3.Connection, disk: places.Disk) -> _Account | None:
             continue
         of, to = (r["kind"], r["title_id"], r["season"]), r["to_disk"]
         size = sum(one.size for one in titles if of in (one.title, (*one.title[:2], None)))
-        if size <= spare.get(to, 0):
+        if to in spare and size <= spare[to]:
             spare[to] -= size
     still: list[_Title] = []
     held: set[moves.Title] = set()
@@ -762,10 +762,15 @@ def _for_long[K](
     for one in every:
         if one not in unread:
             since.pop(one, None)
+    long: set[K] = set()
     for one in unread:
         first, last = since.get(one, (now, now))
-        since[one] = (first if now - last <= _LOOKS_WITHIN else now, now)
-    return {one for one in unread if now - since[one][0] >= _SHUT_FOR}
+        if now - last > _LOOKS_WITHIN:
+            first = now
+        since[one] = (first, now)
+        if now - first >= _SHUT_FOR:
+            long.add(one)
+    return long
 
 
 def _out(conn: sqlite3.Connection, disk: places.Disk, away: set[str]) -> bool:
