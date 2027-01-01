@@ -1737,3 +1737,54 @@ def test_a_show_in_a_folder_of_its_own_inside_anothers_is_recorded(conn, garage,
     _read(conn, plex)
 
     assert (900, 1, here) in _filed(conn)
+
+
+@pytest.mark.parametrize("home", ["Media", "Garage"])
+def test_an_episode_is_filed_in_its_shows_folder_as_the_disk_spells_it(
+    conn, disks, garage, plex, show_tmdb, home
+):
+    _in_use(conn, garage, plex)
+    _tracked_show(conn, f"{disks}/{home}/tv", title="Café Sol", files=["S01E01.mkv"])
+    conn.execute(
+        "UPDATE engine_library_settings SET root_folder_id = ? WHERE plex_library_id = '2'",
+        (_root(conn, f"{disks}/{home}/tv"),),
+    )
+    conn.commit()
+    here = f"{garage}/tv/{unicodedata.normalize('NFD', 'Café Sol')}/S01E02.mkv"
+    _season(plex, [[here]])
+    plex.seasons[0]["episodes"][0]["number"] = 2
+    _named(plex, 9, "Café Sol")
+
+    _read(conn, plex)
+
+    assert _filed(conn) == [(9, 1, f"{disks}/{home}/tv/Café Sol/S01E01.mkv"), (9, 2, here)]
+
+
+def test_a_second_copy_is_recorded_where_the_disk_spells_its_folder_with_parted_accents(
+    conn, disks, garage, plex
+):
+    _was_mediamans(conn, garage)
+    _in_use(conn, garage, plex)
+    movie, _, _ = _on_record(conn, disks)
+    conn.execute("UPDATE engine_movies SET path = 'Café'")
+    conn.commit()
+    parted_name = unicodedata.normalize("NFD", "Café")
+    here = f"{garage}/films/{parted_name}/Old Harbour.mkv"
+    _film(plex, 7, [f"{disks}/Media/films/{parted_name}/Old Harbour.mkv"], [here])
+
+    _read(conn, plex)
+
+    assert _to_settle(conn) == [(movie, here)]
+
+
+def test_a_file_of_two_episodes_is_recorded_once_by_either_spelling(conn, garage, plex, show_tmdb):
+    _in_use(conn, garage, plex)
+    _tracked_show(conn, f"{garage}/tv", files=["Café.mkv"])
+    here = f"{garage}/tv/Orbit Seven/{unicodedata.normalize('NFD', 'Café.mkv')}"
+    _season(plex, [[here]], [[here]])
+    _named(plex, 9)
+
+    _read(conn, plex)
+
+    assert conn.execute("SELECT COUNT(*) FROM engine_episode_files").fetchone()[0] == 1
+    assert None not in [path for _, _, path in _filed(conn)]

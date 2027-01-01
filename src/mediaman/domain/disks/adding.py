@@ -1310,13 +1310,22 @@ def _record_copies(
     # A file of several episodes is a copy only where it is one of each.
     not_copies: set[str] = set()
     for (kind, *title), versions in listed.items():
-        paths = {plex_paths.as_mediaman_sees(found.mapper, f["path"]) for v in versions for f in v}
+        paths = {
+            adopt_plex.composed(plex_paths.as_mediaman_sees(found.mapper, f["path"]))
+            for version in versions
+            for f in version
+        }
         here = {tuple(found.here(f["path"]) for f in version) for version in versions}
         here = {version for version in here if any(version)}
         sizes |= {found.here(f["path"]): f["size"] for v in versions for f in v}
         slot = conn.execute(_WITH_FILE[kind], title).fetchone()
         alone = len(here) == 1 and all(len(version) == 1 for version in here)
-        if alone and slot is not None and slot["path"] in paths and not found.here(slot["path"]):
+        if (
+            alone
+            and slot is not None
+            and adopt_plex.composed(slot["path"]) in paths
+            and not found.here(slot["path"])
+        ):
             for (path,) in here:
                 copies.setdefault(path, []).append(slot)
         else:
@@ -1332,12 +1341,15 @@ def _record_copies(
         if len({slot["title"] for slot in slots}) > 1:
             continue
         root = next(root for root in disk.roots if _under(path, root.path))
-        folder = posixpath.join(root.path, slots[0]["folder"])
-        if _under(path, folder) and _is_whole(path, sizes[path]):
+        parts = posixpath.relpath(path, root.path).split("/")
+        folder = adopt_plex.folder_of(parts, slots[0]["folder"].split("/"))
+        if folder is not None and _is_whole(path, sizes[path]):
             kind = "movie" if root.kind == "movie" else "episode"
             fields = adopt_plex._file_fields(path, sizes[path], root.kind)
             held = [(slot["id"], slot["file_id"]) for slot in slots]
-            _keep_copy(conn, kind, held, (root, path[len(folder) + 1 :]), fields)
+            if (spelt := "/".join(folder)) != slots[0]["folder"]:
+                fields["folder"] = spelt
+            _keep_copy(conn, kind, held, (root, "/".join(parts[len(folder) :])), fields)
 
 
 # The film or episode with its file on record, by its title's id.

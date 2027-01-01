@@ -421,6 +421,11 @@ def composed(path: str) -> str:
     return unicodedata.normalize("NFC", path)
 
 
+def _spellings(path: str) -> set[str]:
+    """What *path* may be on record as, to look it up by index."""
+    return {path, composed(path), unicodedata.normalize("NFD", path)}
+
+
 def of_another(
     conn: sqlite3.Connection,
     kind: str,
@@ -445,8 +450,7 @@ def of_another(
         for parts in [folder.split("/")]
         for start in range(len(parts))
         for end in range(start + 1, len(parts) + 1)
-        for name in ["/".join(parts[start:end])]
-        for form in (name, composed(name), unicodedata.normalize("NFD", name))
+        for form in _spellings("/".join(parts[start:end]))
     }
     found = conn.execute(
         f"SELECT id FROM {table} WHERE path IN (SELECT value FROM json_each(?1))"
@@ -1166,28 +1170,24 @@ def _home_of(lib: _Library, held: Mapping[str, _Held], folders: Mapping[int, lis
     return max(folders, key=lambda root: (count[root], root == lib.root["id"]))
 
 
+def folder_of(parts: list[str], folder: list[str]) -> list[str] | None:
+    """*folder* as the file at *parts* spells it, where it is in it."""
+    own = parts[: len(folder)]
+    return own if composed(_folders(own)) == composed(_folders(folder)) else None
+
+
 def _own_folder(parts: list[str], home: list[str], there: list[str] | None) -> list[str] | None:
-    """The show's folder that a file at *parts* is in: of the home's name, else the one its disk
-    has."""
-    return next((f for f in (home, there) if f and parts[: len(f)] == f), None)
+    """The show's folder that a file at *parts* is in, as its disk spells it: of the home's name,
+    else the one its disk has."""
+    return folder_of(parts, home) or (folder_of(parts, there) if there else None)
 
 
-def _set_place(
-    conn: sqlite3.Connection,
-    table: str,
-    file_id: int,
-    root_id: int,
-    folder: list[str],
-    home_id: int,
-    home: list[str],
-) -> None:
-    """Have a file on another disk than its title's say its own root folder, and its folder
-    where that differs from the title's."""
-    if root_id != home_id:
-        conn.execute(
-            f"UPDATE {table} SET root_folder_id = ?, folder = ? WHERE id = ?",
-            (root_id, None if folder == home else _folders(folder), file_id),
-        )
+def _own_place(root_id: int, folder: list[str], home_id: int, home: list[str]) -> dict[str, Any]:
+    """The root folder and folder a file is recorded with where they are not its title's: one on
+    another disk, or whose disk spells the folder otherwise."""
+    if root_id == home_id and folder == home:
+        return {}
+    return {"root_folder_id": root_id, "folder": None if folder == home else _folders(folder)}
 
 
 def _fill_series(
@@ -1277,7 +1277,7 @@ def _fill_series(
             for path, still_lacking in still.items():
                 size, parts, places = held[path]
                 root_id, folder = at[path]
-                file_id = record_file(
+                record_file(
                     conn,
                     series_id,
                     still_lacking,
@@ -1285,8 +1285,8 @@ def _fill_series(
                     min((added[s] for s, _, _ in places), default=now),
                     root_id=root_id,
                     **_file_fields(path, size, "tv"),
+                    **_own_place(root_id, folder, home_id, home),
                 )
-                _set_place(conn, "engine_episode_files", file_id, root_id, folder, home_id, home)
             if lib.settings["monitor_new"] != "all":
                 kept_ids = [i for ids in still.values() for i in ids]
                 store.set_episodes_monitored(conn, kept_ids, False)
@@ -1307,12 +1307,14 @@ def record_file(
     """Record the file for its episodes; one recorded already, for another episode it holds, is
     linked to these too. With *root_id*, only one in that root folder is the same file. Joins the
     caller's transaction."""
+    names = _spellings(store.clean_relative_path(relative_path))
     row = conn.execute(
-        "SELECT id FROM engine_episode_files WHERE series_id = ?1 AND relative_path = ?2"
+        "SELECT id FROM engine_episode_files WHERE series_id = ?1"
+        " AND relative_path IN (SELECT value FROM json_each(?2))"
         " AND id IN (SELECT file_id FROM engine_episodes WHERE series_id = ?1)"
         " AND (?3 IS NULL OR id IN (SELECT file_id FROM engine_file_places"
         " WHERE kind = 'episode' AND root_folder_id = ?3))",
-        (series_id, store.clean_relative_path(relative_path), root_id),
+        (series_id, json.dumps(list(names)), root_id),
     ).fetchone()
     if row is None:
         return store.add_episode_file(conn, episode_ids, relative_path, now, **fields)
@@ -1646,10 +1648,14 @@ def _add_series(
             dropped.append(f"file {why}")
             continue
         taken.update(ids)
-        file_id = store.add_episode_file(
-            conn, ids, _folders(parts[len(folder) :]), when, **_file_fields(path, size, "tv")
+        store.add_episode_file(
+            conn,
+            ids,
+            _folders(parts[len(folder) :]),
+            when,
+            **_file_fields(path, size, "tv"),
+            **_own_place(root_id, folder, home_id, home),
         )
-        _set_place(conn, "engine_episode_files", file_id, root_id, folder, home_id, home)
         attached += 1
     if not attached:
         raise _Unadoptable(
