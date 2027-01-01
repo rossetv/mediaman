@@ -719,7 +719,7 @@ class TestMediaRedownload:
         ).fetchall()
         assert [tuple(r) for r in rows] == [
             ("", "admin", "Dune", 42, None, None),
-            ("", "admin", "Severance", None, 999, 2),
+            ("", "admin", "Severance", 77, 999, 2),
         ]
 
     def test_overlong_title_is_truncated_not_rejected(self, post, conn):

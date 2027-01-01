@@ -514,6 +514,9 @@ def _carry_out_held(
     title, email, username = row["title"], row["email"], row["username"]
     seasons = json.loads(row["unread_ask"])
     actor = username or ""
+    # Left on the old note, its TVDB id would have the new one taken for a second of it.
+    with conn:
+        conn.execute("UPDATE download_notifications SET tvdb_id = NULL WHERE id = ?", (row["id"],))
     if seasons is None:
         result = _engine_whole_show(conn, engine, tracked, title, email, actor, "web", None)
     else:
@@ -524,6 +527,8 @@ def _carry_out_held(
         if isinstance(results, list) and any(s["result"] == "failed" for s in results):
             return  # what was taken is found so at the next round
         result = _from_seasons(answer, None, conn, title)
+    if result.outcome == "refused":
+        return  # it waits, and is told as given up
     with conn:
         if result.outcome == "already_there" and not result.ok:
             # Nobody was there to be told so: the mail says it.
@@ -850,13 +855,14 @@ def _record_engine_add(
                 season_number=season_number,
                 username=actor or None,
             )
-            log_audit(
-                conn,
-                audit_id or title,
-                "downloaded",
-                _added_detail(title, kind, actor, via, tmdb_id),
-                actor=actor,
-            )
+            if actor:  # an ask from an address alone names nobody
+                log_audit(
+                    conn,
+                    audit_id or title,
+                    "downloaded",
+                    _added_detail(title, kind, actor, via, tmdb_id),
+                    actor=actor,
+                )
     except sqlite3.Error:
         # The engine took the add: the answer says so, whatever could be noted of it.
         logger.exception("'%s' was asked for but could not be recorded", title)
@@ -945,10 +951,12 @@ def held_show(
     """The id the engine holds the show *tmdb_id*, named *title*, under, as TMDB lists some shows
     twice, and the TVDB id it is known by: *tvdb_id*, else that of an earlier ask, else the one
     mediaman's own rows give. One held under another name is another show, as by the engine's own
-    rule (``adopt_plex.tracked``): TMDB has parts of some shows as shows of their own."""
+    rule (``adopt_plex.tracked``): TMDB has parts of some shows as shows of their own. Not so by a
+    *tvdb_id* the caller gives, a deletion's own: that finds the show whatever its name."""
+    given = tvdb_id
     tvdb_id = tvdb_id or requested_tvdb_id(conn, tmdb_id) or _library_tvdb_id(conn, tmdb_id)
     held = engine_show_id(view, tmdb_id, tvdb_id) or tmdb_id
-    if held != tmdb_id:
+    if held != tmdb_id and not given:
         there = view.tracked_show(held)
         if there is None or name_of(there.name) != name_of(title):
             return tmdb_id, None
@@ -1316,6 +1324,8 @@ def _engine_redownload_season(
         title=title,
         media_type="tv",
         service="sonarr",
+        # The mail is sent by the TMDB id: TMDB may have another TVDB id than Plex.
+        tmdb_id=key.tmdb_id,
         tvdb_id=tvdb_id,
         season_number=season_number,
     )

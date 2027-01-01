@@ -996,6 +996,46 @@ def test_an_ask_a_restart_cut_short_goes_to_the_listing_that_is_held(
     assert _noted(conn) == {SHOW.tmdb_id}
     mails = "SELECT username, unread_ask FROM download_notifications WHERE notified = 0"
     assert [tuple(row) for row in conn.execute(mails)] == [(username, None)]
+    nobody = "SELECT detail FROM audit_log WHERE detail LIKE 'Added show%' AND actor = ''"
+    assert conn.execute(nobody).fetchall() == []
+
+
+def _cut_short_under_plex_s(conn, seasons: str, tvdb_id: int | None = None) -> None:
+    """The note a restart left of guest's ask under the other listing."""
+    with conn:
+        record_download_notification(
+            conn, email="", title="Salt Road", media_type="tv", service="sonarr",
+            tmdb_id=PLEX_SHOW.tmdb_id, tvdb_id=tvdb_id, username="guest",
+            season_number=2 if seasons == "[2]" else None,
+        )  # fmt: skip
+        svc.mark_unread_ask(conn, "tv", PLEX_SHOW.tmdb_id, "", "guest", seasons)
+
+
+def _waiting_notes(conn) -> list[tuple[int, str | None]]:
+    sql = "SELECT tmdb_id, unread_ask FROM download_notifications WHERE notified = 0"
+    return [tuple(row) for row in conn.execute(sql)]
+
+
+@pytest.mark.parametrize("seasons", ["null", "[2]"], ids=["whole", "one"])
+def test_a_cut_short_ask_noted_with_the_tvdb_id_still_ends_with_a_note(conn, users, fake, seasons):
+    fake.add_title(SHOW, frozenset({1}))
+    fake.know_show(PLEX_SHOW.tmdb_id, "Salt Road", tvdb_id=9701, seasons={1: [PAST], 2: [PAST]})
+    _cut_short_under_plex_s(conn, seasons, tvdb_id=9701)
+
+    svc.finish_unread_asks(conn, fake)
+
+    assert _waiting_notes(conn) == [(SHOW.tmdb_id, None)]
+
+
+def test_a_cut_short_ask_of_which_every_season_is_refused_keeps_waiting(conn, users, fake):
+    fake.add_title(SHOW, frozenset({1}))
+    fake.know_show(PLEX_SHOW.tmdb_id, "Salt Road", tvdb_id=9701, seasons={1: [PAST], 2: [PAST]})
+    _deleted_by_hand(conn, 2)
+    _cut_short_under_plex_s(conn, "[2]")
+
+    svc.finish_unread_asks(conn, fake)
+
+    assert _waiting_notes(conn) == [(PLEX_SHOW.tmdb_id, "[2]")]
 
 
 def test_a_cut_short_ask_the_engine_cannot_take_yet_waits_for_the_next_round(
@@ -1025,7 +1065,12 @@ def test_a_cut_short_ask_the_engine_cannot_take_yet_waits_for_the_next_round(
     assert _wanted(fake) == {1, 2}
 
 
-def test_a_fresh_copy_of_a_season_goes_to_the_listing_of_its_show_that_is_held(conn, users, fake):
+def test_a_fresh_copy_of_a_season_goes_to_the_listing_of_its_show_that_is_held(
+    conn, users, fake, monkeypatch
+):
+    mailer = MagicMock()
+    monkeypatch.setattr("mediaman.domain.mail.provider.load_mailer", lambda _conn, _key: mailer)
+    conn.execute("UPDATE admin_users SET email = 'boss@example.com' WHERE username = 'boss'")
     fake.add_title(SHOW, frozenset({1}))
     fake.know_show(PLEX_SHOW.tmdb_id, "Salt Road", tvdb_id=9701, seasons={1: [PAST], 2: [PAST]})
     audit_id = log_audit(conn, "80", "deleted", "for:Salt Road")
@@ -1040,6 +1085,9 @@ def test_a_fresh_copy_of_a_season_goes_to_the_listing_of_its_show_that_is_held(c
     assert _wanted(fake) == {1, 2}
     asked_for = conn.execute("SELECT tmdb_id FROM user_download_requests").fetchall()
     assert [row[0] for row in asked_for] == [SHOW.tmdb_id]
+    _arrive(fake, SHOW, EpisodeRef(2, 1))
+    _sync(conn)
+    assert [c.kwargs["to"] for c in mailer.send.call_args_list] == ["boss@example.com"]
 
 
 @pytest.mark.parametrize(
