@@ -292,14 +292,22 @@
       return names.length < 2 ? names[0] : names.slice(0, -1).join(', ') + ' or ' + names[names.length - 1];
     }
     var on = steps.slice(1);
+    // A disk kept to its own libraries takes new titles first, so only the moves are told.
+    var kept = pooled.kept_first;
+    if (!on.length && kept) return '';
     if (!on.length && !unknown.length) {
       return joined(steps[0].map(function (d) { return d.name; })) +
         ' are about equally fast, so new titles go to the one with the most room.';
     }
-    var said = 'New titles go to ' + either(steps[0]) + ' first.';
+    var first = either(steps[0]);
+    var said = kept ? '' : 'New titles go to ' + first + ' first.';
     if (on.length) {
       var then = on.length < NAMED_STEPS ? on.map(either).join(', then to ') : either(on[0]) + ', and so on down the list';
-      said += ' As ' + (steps[0].length > 1 ? 'they fill' : 'it fills') + ', those untouched longest move to ' + then + '.';
+      // "one of 4 disks" fills, where "Flash or Passport" fill.
+      var several = steps[0].length > 1 && steps[0].length < 4;
+      said += kept ? 'As ' + first + (several ? ' fill, their' : ' fills, its') + ' titles'
+        : ' As ' + (steps[0].length > 1 ? 'they fill' : 'it fills') + ', those';
+      said += ' untouched longest move to ' + then + '.';
     }
     if (unknown.length) {
       said += ' ' + joined(unknown.map(function (d) { return d.name; })) + (unknown.length > 1 ? ' count' : ' counts') +

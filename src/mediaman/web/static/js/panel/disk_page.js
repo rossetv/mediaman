@@ -92,7 +92,8 @@
     var step = tiers.findIndex(function (ids) { return ids.indexOf(d.id) !== -1; });
     if (tiers.length < 2 || step === -1) return '';
     if (!d.speed) return 'Until it is measured, it counts as the slowest.';
-    if (!step) return 'New titles go here first.';
+    // Not so where a disk kept to its own libraries takes them before this one.
+    if (!step) return MM.panel.disks.pool().kept_first ? '' : 'New titles go here first.';
     return 'Titles untouched longest move here from faster disks.';
   }
 
@@ -349,8 +350,9 @@
   function draw(anyway) {
     if (id === null) return;
     var d = listed();
-    // Another disk's speed changes where this one stands.
-    var next = JSON.stringify([id, d, d && figures(d), d && reading(d), d && place(d), read, failed, refused]);
+    // Another disk's speed changes where this one stands, and midnight what "today" means.
+    var next = JSON.stringify([id, d, d && figures(d), d && reading(d), d && place(d), read, failed, refused,
+      new Date().toDateString()]);
     if (!anyway && next === mark) return;
     mark = next;
     MM.panel.disks.redraw(root, body(), 'button');

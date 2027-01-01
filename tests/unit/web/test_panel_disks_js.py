@@ -317,7 +317,7 @@ def test_a_speed_reads_by_the_figure_it_rounds_to() -> None:
     ]
 
 
-def _way(*tiers: str, unlisted: str = "") -> str:
+def _way(*tiers: str, unlisted: str = "", kept_first: bool = False) -> str:
     """The sentence over *tiers*, each the names of one, a name ending in ``?`` not measured."""
     ids: list[list[str]] = [tier.split() for tier in tiers]
     disks = [
@@ -326,7 +326,7 @@ def _way(*tiers: str, unlisted: str = "") -> str:
         for name in tier
         if name != unlisted
     ]
-    return _run("way", disks=disks, tiers=ids)
+    return _run("way", disks=disks, tiers=ids, kept_first=kept_first)
 
 
 _FIRST = "New titles go to Flash first."
@@ -389,6 +389,27 @@ _FIRST = "New titles go to Flash first."
 )
 def test_the_way_titles_go_is_said_by_the_disks_speeds(tiers: tuple[str, ...], said: str) -> None:
     assert _way(*tiers) == said
+
+
+@pytest.mark.parametrize(
+    ("tiers", "said"),
+    [
+        (
+            ("Passport", "Media", "Archive"),
+            "As Passport fills, its titles untouched longest move to Media, then to Archive.",
+        ),
+        (
+            ("Passport Media", "Archive"),
+            "As Passport or Media fill, their titles untouched longest move to Archive.",
+        ),
+        (("Passport Media",), ""),
+    ],
+    ids=["one of a speed first", "several first", "one speed"],
+)
+def test_where_a_kept_disk_takes_new_titles_first_only_the_moves_are_told(
+    tiers: tuple[str, ...], said: str
+) -> None:
+    assert _way(*tiers, kept_first=True) == said
 
 
 def test_a_disk_in_a_tier_that_is_not_listed_is_left_out_of_the_way() -> None:

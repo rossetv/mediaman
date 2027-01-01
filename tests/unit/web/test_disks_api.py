@@ -282,6 +282,29 @@ def test_a_page_is_told_each_disks_speed_and_the_way_titles_go_by_it(
     assert told()["tiers"] == []
 
 
+@pytest.mark.parametrize(
+    ("speed", "more", "first"),
+    [
+        (2_500_000_000, {}, True),
+        (600_000_000, {}, True),
+        (200_000_000, {}, False),
+        (2_500_000_000, {"away_since": "2026-01-01T00:00:00+00:00"}, False),
+    ],
+    ids=["fastest", "about as fast", "slower", "away"],
+)
+def test_a_page_is_told_where_a_kept_disk_takes_new_titles_before_the_shared_ones(
+    client, conn, tmp_path, monkeypatch, speed, more, first
+) -> None:
+    _disk(conn, tmp_path, "Passport", speed=690_000_000)
+    _disk(conn, tmp_path, "Archive", speed=180_000_000)
+    _disk(conn, tmp_path, "Flash", shared=0, speed=speed, **more)
+
+    assert client.get("/api/disks").json()["kept_first"] is first
+
+    monkeypatch.setenv("MEDIAMAN_AUTO_MOVE", "off")
+    assert client.get("/api/disks").json()["kept_first"] is False
+
+
 def test_the_list_stands_while_no_figures_are_read_yet(client, conn, tmp_path, monkeypatch) -> None:
     from fastapi import HTTPException
 

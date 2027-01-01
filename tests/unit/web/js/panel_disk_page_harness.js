@@ -17,7 +17,9 @@ async function page(given) {
   const w = world({
     scripts: ['panel/disks.js'],
     routes: (method, url) => {
-      if (url === '/api/disks') return { shared: true, disks: [given.disk], tiers: given.tiers || [] };
+      if (url === '/api/disks') {
+        return { shared: true, disks: [given.disk], tiers: given.tiers || [], kept_first: !!given.kept_first };
+      }
       if (url === '/api/dashboard/stats') return { mode: 'on', storage: { disks: given.readings || [] } };
       return (given.routes || {})[method + ' ' + url] || null;
     },
@@ -39,6 +41,9 @@ async function page(given) {
   };
   w.ctx.MM.parts.note = (o) => w.build(['div', { class: 'st-note' }, ['span', {}, o.title + ' ' + o.text]].concat(
     o.action.map((a) => ['button', {}, a.label])));
+  // The page's clock stands at *given.now*, or is this machine's.
+  w.at = (iso) => { w.ctx.Date = class extends Date { constructor(...a) { super(...(a.length ? a : [iso])); } }; };
+  if (given.now) w.at(given.now);
   w.build(['div', { 'data-you-group': 'disk' }, ['div', { 'data-dk': 'disk' }]]);
   vm.runInContext(fs.readFileSync(path.join(JS, 'panel/disk_page.js'), 'utf8'), w.ctx);
   w.emit('mm:you-shown', { group: 'disk', path: 'storage/disk/' + given.disk.id });
@@ -80,6 +85,16 @@ const scenarios = {
     w.ctx.MM.panel.disks.again();
     await w.advance();
     return w.seen();
+  },
+
+  // A newer reading with nothing new in it comes at *later*.
+  async overnight({ later, ...given }) {
+    const w = await page(given);
+    const before = w.seen().text;
+    w.at(later);
+    w.ctx.MM.panel.disks.again();
+    await w.advance();
+    return [before, w.seen().text];
   },
 
   // A newer reading comes while the name is being typed.

@@ -91,8 +91,8 @@ const scenarios = {
   },
 
   // The sentence over the cards, by the list of disks.
-  async way({ disks, tiers }) {
-    const w = page([{ fail: 500 }], { disks, tiers });
+  async way(pool) {
+    const w = page([{ fail: 500 }], pool);
     await w.read();
     return w.disks.way();
   },

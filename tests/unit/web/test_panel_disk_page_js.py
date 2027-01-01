@@ -256,6 +256,22 @@ def test_the_disks_place_is_said_anew_when_only_the_other_disks_changed() -> Non
     assert _LATER in out["text"]
 
 
+def test_a_disk_behind_a_kept_one_is_not_said_to_take_new_titles_first() -> None:
+    out = _run("look", _disk(**_MEASURED), tiers=[[3], [4]], kept_first=True)
+    assert f"Speed{_ON}Fast, 690 MB/s" in out["text"]
+
+
+def test_today_is_no_longer_said_of_yesterdays_measurement() -> None:
+    before, after = _run(
+        "overnight",
+        _disk(**_MEASURED),
+        now="2020-12-10T18:00:00",
+        later="2020-12-11T00:01:00",
+    )
+    assert "Last measured today at 12:00." in before
+    assert "Last measured yesterday at 12:00." in after
+
+
 def test_a_name_that_differs_only_by_spaces_is_not_left_to_be_saved() -> None:
     out = _run("rename", _disk(), name="Passport ")
     assert "Save" not in out["buttons"]
