@@ -38,7 +38,6 @@ from mediaman.domain.engine.api import (
     TitleStatus,
     UnknownTitle,
 )
-from mediaman.domain.engine.decide.whose import name_of
 from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.media_actions import taken_back
 from mediaman.domain.media_actions.seasons import (
@@ -953,6 +952,9 @@ def held_show(
     mediaman's own rows give. One held under another name is another show, as by the engine's own
     rule (``adopt_plex.tracked``): TMDB has parts of some shows as shows of their own. Not so by a
     *tvdb_id* the caller gives, a deletion's own: that finds the show whatever its name."""
+    # Imported here: the engine's modules are loaded only when they are needed.
+    from mediaman.domain.engine.decide.whose import name_of
+
     given = tvdb_id
     tvdb_id = tvdb_id or requested_tvdb_id(conn, tmdb_id) or _library_tvdb_id(conn, tmdb_id)
     held = engine_show_id(view, tmdb_id, tvdb_id) or tmdb_id

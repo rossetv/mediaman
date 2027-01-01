@@ -996,7 +996,7 @@ def test_an_ask_a_restart_cut_short_goes_to_the_listing_that_is_held(
     assert _noted(conn) == {SHOW.tmdb_id}
     mails = "SELECT username, unread_ask FROM download_notifications WHERE notified = 0"
     assert [tuple(row) for row in conn.execute(mails)] == [(username, None)]
-    nobody = "SELECT detail FROM audit_log WHERE detail LIKE 'Added show%' AND actor = ''"
+    nobody = "SELECT detail FROM audit_log WHERE detail LIKE '% by ' OR detail LIKE '% by ;%'"
     assert conn.execute(nobody).fetchall() == []
 
 
