@@ -99,6 +99,7 @@ function page(opts) {
   };
   ctx.window = ctx;
   layout(doc, ctx);
+  if (opts.top) doc.body.appendChild(build(doc, ['script', { id: 'watch-page-data' }, JSON.stringify(opts.top)]));
   doc.body.appendChild(build(doc, ['a', { class: 'brand', href: '/' }]));
   doc.body.appendChild(build(doc, ['div', { id: 'watch-browse', ...(opts.hidden ? { hidden: '' } : {}) },
     ['section', { class: 'wn', id: 'watch-next', 'data-wn-who': opts.who || 'ann' },
@@ -174,6 +175,13 @@ const near = (p) => p.scroll(GRID_TOP + p.grid.children.length / p.ctx.cols * PI
 
 const scenarios = {
   // The head is asked as the page opens, with no scroll; the page after it only once the end is near.
+  async saysItsTop() {
+    const p = page({ top: { lead: 'tmdb-movie-5', up_next: ['movie-7'], just_added: true } });
+    await p.answer(pageOf(0, 24));
+    near(p);
+    return p.asked.map((a, i) => ['lead', 'arrived'].map((name) => p.params(i).getAll(name)));
+  },
+
   async firstAtOnce() {
     const p = page({ scrollY: GRID_TOP - VIEW_H });
     const onLoad = p.asked.length;

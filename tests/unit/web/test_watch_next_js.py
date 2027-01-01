@@ -13,6 +13,11 @@ HARNESS = Path(__file__).parent / "js" / "watch_next_harness.js"
 _run = partial(run_harness, HARNESS)
 
 
+def test_every_page_is_asked_for_with_what_stands_at_the_top() -> None:
+    # The first page, and the one after it.
+    assert _run("saysItsTop") == [[["tmdb-movie-5"], ["movie-7"]]] * 2
+
+
 def test_one_page_at_a_time_each_from_the_cursor_the_last_gave() -> None:
     out = _run("oneAtATime")
     assert out["during"] == 1

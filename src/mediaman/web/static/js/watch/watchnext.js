@@ -292,7 +292,9 @@
     if (!items.length) sec.setAttribute('data-filling', '');
     if (!switching && !retryButton()) showSkels();
     var source = watch.browse.pages[filter];
-    var query = '?type=' + filter + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '');
+    var lead = core.pageData().lead;
+    var query = '?type=' + filter + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '') +
+      (lead ? '&lead=' + encodeURIComponent(lead) : '') + core.atTop();
     (source ? source(cursor) : window.MM.api.get(URL + query, asking ? { signal: asking.signal } : undefined)).then(function (data) {
       if (my === ticket) took(data || {});
     }, function (err) {

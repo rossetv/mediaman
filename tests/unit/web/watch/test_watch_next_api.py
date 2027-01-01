@@ -634,6 +634,9 @@ class TestNoTitleTwice:
         assert page["page_data"]["just_added"]
         assert "The Long Coast" in recent
         assert _later(caught_up, home=1, **_shown_by(page)) == recent
+        # What stands under Just added is new, so Watch next names it whatever the database says.
+        ids = _ids(caught_up.get(NEXT).json())
+        assert not {f"tmdb-movie-{2000 + n}" for n in range(12)} & set(ids)
 
     def test_later_pages_go_by_the_page_s_up_next(self, conn, caught_up):
         _watching(conn, "100")
@@ -657,6 +660,37 @@ class TestNoTitleTwice:
         row = home.get("/api/watch/library/recent/row", params={"home": 1, "up_next": said})
 
         assert row.status_code == 400
+        assert home.get(NEXT, params={"lead": said}).status_code == 400
+
+    @pytest.mark.parametrize("held", [True, False], ids=["in-the-library", "not-held"])
+    def test_watch_next_leaves_out_the_pick_in_the_lead(self, conn, home, held):
+        if held:
+            # Older than what counts as new, so no row holds it, in either of its two copies.
+            _library_film(conn, "100", "Old Pick", 2005, days=100)
+            _library_film(conn, "101", "Old Pick, again", 2005, days=101)
+        insert_user_pick(
+            conn, "viewer", title="Old Pick", tmdb_id=2005, batch_id="2099-01-02",
+            poster_url="/p.jpg",
+        )  # fmt: skip
+        conn.execute(
+            "INSERT INTO recommended_visits (username, visited_at, spotlight)"
+            " VALUES ('viewer', ?, 'movie:2005')",
+            (now_utc().isoformat(),),
+        )
+        conn.commit()
+        page, _recent = _rows_of(home)
+        assert page["banner"]["why"]["kind"] == "pick"
+
+        ids = _ids(home.get(NEXT, params={"lead": page["page_data"].get("lead")}).json())
+
+        assert "tmdb-movie-2005" not in ids
+        assert "tmdb-movie-2004" in ids
+
+    def test_what_one_ask_says_of_the_top_is_not_kept_for_the_next(self, home):
+        first = home.get(NEXT, params={"lead": "tmdb-movie-2000"}).json()
+        assert "tmdb-movie-2000" not in _ids(first)
+
+        assert "tmdb-movie-2000" in _ids(home.get(NEXT, params={"cursor": ""}).json())
 
     @pytest.fixture
     def shared(self, conn, home):

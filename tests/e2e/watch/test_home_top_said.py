@@ -14,6 +14,7 @@ from tests.e2e.watch.app import WatchApp
 pytestmark = [pytest.mark.e2e]
 
 _LATER = "**/api/watch/library/recent/row*"
+_NEXT = "**/api/watch/next*"
 
 
 def _said(request: Any) -> set[str]:
@@ -35,11 +36,13 @@ def test_the_later_asks_name_what_the_lead_s_foot_holds_by_then(
     )
     page = context.new_page()
     try:
-        page.goto(f"{watch_state.url}/")
+        with page.expect_request(_NEXT) as first:
+            page.goto(f"{watch_state.url}/")
         capture.settle(page)
         foot = page.locator(".watch-lead [data-lead-dismiss]")
         there = {card.get_attribute("data-lead-dismiss") for card in foot.all()}
         assert len(there) > 1
+        assert _said(first.value) == there
 
         with page.expect_request(_LATER) as later:
             _to_the_end(page)
@@ -54,5 +57,8 @@ def test_the_later_asks_name_what_the_lead_s_foot_holds_by_then(
         with page.expect_request(_LATER) as later:
             _to_the_end(page)
         assert _said(later.value) == there - {gone}
+        with page.expect_request(_NEXT) as following:
+            page.locator('[data-wn-filter="movie"]').click()
+        assert _said(following.value) == there - {gone}
     finally:
         capture.close(page)
