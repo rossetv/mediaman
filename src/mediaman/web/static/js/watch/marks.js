@@ -534,7 +534,7 @@
   /* The Watch page's cards and banner of the title *ref*, after a change of it, and of any
      other whose page was dropped. */
   function followRows(ref, done) {
-    if (bannerOf(ref) || continueCards(document, ref).length || done.part || done.redraw) {
+    if (bannerOf(ref) || upNext(bannerNow(), ref).length || continueCards(document, ref).length || done.part || done.redraw) {
       owed[ref] = { done: done, part: done.part ? done : owed[ref] && owed[ref].part };
     }
     if (!Object.keys(owed).length) return;
@@ -575,8 +575,25 @@
     if (own || missing || (isBannerOf(fresh, ref) && !(done.undone && held))) {
       replaceBanner(banner, fresh, done, missing);
       tellContinue(ref); // the foot of the lead may hold other titles now
+    } else if (held && whole) {
+      followFoot(ref, fresh, done);
     }
     if (done.seek && focusLost(null)) refocus(controlOf(ref, done, true));
+  }
+
+  /* A title at the foot that is not the lead's follows the server's, and the lead stays. */
+  function followFoot(ref, fresh, done) {
+    var now = upNext(fresh, ref)[0];
+    if (!now) {
+      done.rows = true;
+      leaveUpNext(ref, done);
+      return;
+    }
+    var back = window.MMWatch.lead.renew(bannerNow(), upNext(bannerNow(), ref)[0], fresh, now);
+    if (back) {
+      done.rows = true;
+      done.undos.push(back);
+    }
   }
 
   /* Bring one card up to date with what the server now says of its title. */

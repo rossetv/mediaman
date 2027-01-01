@@ -111,6 +111,31 @@
     } };
   }
 
+  /* Put *now*, the card of the server's lead *fresh*, and its words in the place of *card* at
+     the foot of *lead*, which does not show it. Returns what puts the old ones back, or null
+     where they say and play the same. */
+  function renew(lead, card, fresh, now) {
+    var old = card.querySelector('.watch-lead__go');
+    var link = now.querySelector('.watch-lead__go');
+    function told(a) { return a.getAttribute('data-play') + a.getAttribute('data-said'); }
+    if (told(old) === told(link)) return null;
+    var at = old.getAttribute('data-lead');
+    var made = lead.querySelector('template[data-lead-of="' + at + '"]');
+    var words = document.importNode(fresh.querySelector('template[data-lead-of="' + link.getAttribute('data-lead') + '"]'), true);
+    var put = document.importNode(now, true);
+    words.setAttribute('data-lead-of', at);
+    put.querySelector('.watch-lead__go').setAttribute('data-lead', at);
+    card.replaceWith(put);
+    made.replaceWith(words);
+    name(lead);
+    return function () {
+      if (!put.isConnected) return;
+      put.replaceWith(card);
+      words.replaceWith(made);
+      name(lead);
+    };
+  }
+
   /* The title *ref*, dismissed from Up next, leaves the foot of *lead*. Null if it is not there. */
   function leave(lead, ref) {
     var link = lead && linksOf(lead).filter(function (a) {
@@ -165,5 +190,5 @@
   var first = document.querySelector('.watch-lead[data-lead-dock]');
   if (first) name(first);
 
-  window.MMWatch.lead = { leave: leave, name: name, touched: touched };
+  window.MMWatch.lead = { leave: leave, renew: renew, name: name, touched: touched };
 })();
