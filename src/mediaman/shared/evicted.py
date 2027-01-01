@@ -6,6 +6,8 @@ import sqlite3
 
 #: The audit detail of a title that left the library with its disk.
 GONE_DETAIL = "disk_gone"
+#: The audit detail of a title that went for the room the fast disks keep for new titles.
+FOR_NEW_DETAIL = "for_new"
 
 
 def _came_back(line: str) -> str:

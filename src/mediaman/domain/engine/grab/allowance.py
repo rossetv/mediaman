@@ -307,18 +307,23 @@ def _failing_seasons(conn: sqlite3.Connection, unit: Unit, now: datetime) -> set
 
 def spare_rooms(conn: sqlite3.Connection) -> Rooms:
     """What an upgrade may still take on each disk its download goes through, beyond what must
-    stay free there: what eviction keeps, so that an upgrade never has a title evicted for it."""
+    stay free there: what eviction keeps, and the room for what is new, so that an upgrade never
+    has a title evicted for it."""
     # Imported here: what this reads through leads back to the search queue, which imports this.
+    from mediaman.domain.disks import moves
     from mediaman.domain.engine.search.space import Rooms
 
     cfg = read_eviction_config(conn)
     evicts = cfg.mode == "on"
     keep = cfg.keep_free_gb * GB if evicts else MIN_FREE_AFTER_BYTES
     disks = library_disks(conn) if evicts else []
+    held = moves.held_back(conn) if evicts else {}
 
     def kept(folder: str) -> int | None:
         disk = _by_path(f"{folder}/-", disks)
-        return keep if disk is None or disk.trusted else None
+        if disk is None:
+            return keep
+        return keep + held.get(disk.disk_id or 0, 0) if disk.trusted else None
 
     return Rooms(conn, kept=kept, upgrade=True)
 
