@@ -8,9 +8,10 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from mediaman.domain.downloads.notifications import remember_tvdb_id
 from mediaman.domain.engine import current, news_server
 from mediaman.domain.engine.api import EngineError, EpisodeRef, Release, TitleKey, TitleStatus
-from mediaman.platform.crypto import generate_download_token
+from mediaman.platform.crypto import generate_download_token, validate_poll_token
 from mediaman.platform.db import get_db
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
@@ -19,7 +20,7 @@ from mediaman.web.routes.download import status as status_routes
 from mediaman.web.routes.download.confirm import router as confirm_router
 from mediaman.web.routes.download.submit import _DOWNLOAD_LIMITER_POST
 from mediaman.web.routes.download.submit import router as submit_router
-from tests.helpers.factories import insert_settings
+from tests.helpers.factories import insert_media_item, insert_settings
 from tests.helpers.fake_engine import FakeEngine
 from tests.unit.web.download.test_status_api import _authed_client
 from tests.unit.web.test_download_token_page import _app_with_real_templates
@@ -206,6 +207,64 @@ def test_the_link_for_a_show_an_admin_deleted_is_refused_and_given_back_and_owes
         assert "deleted by an admin" in resp.json()["error"]
     assert _status(fake, SHOW) is TitleStatus.NOT_WANTED
     assert conn.execute("SELECT COUNT(*) FROM download_notifications").fetchone()[0] == 0
+
+
+#: TMDB lists Salt Road a second time, with the same TVDB id.
+TWIN = TitleKey("tv", 602)
+
+
+def _twin_known(fake, conn, where: str) -> None:
+    fake.know_show(TWIN.tmdb_id, "Salt Road", tvdb_id=9701, seasons={1: [PAST], 2: [PAST]})
+    if where == "library":
+        row = insert_media_item(conn, media_type="season")
+        conn.execute(
+            "UPDATE media_items SET tmdb_id = ?, tvdb_id = 9701 WHERE id = ?", (TWIN.tmdb_id, row)
+        )
+    else:
+        remember_tvdb_id(conn, tmdb_id=TWIN.tmdb_id, tvdb_id=9701)
+    conn.commit()
+
+
+@pytest.mark.parametrize("where", ["library", "asked"])
+def test_the_link_for_a_shows_other_listing_means_the_one_that_is_there(
+    app_factory, conn, secret_key, fake, where
+):
+    _twin_known(fake, conn, where)
+    fake.add_title(SHOW)
+    token = _token(secret_key, "tv", TWIN.tmdb_id)
+    page = TestClient(_app_with_real_templates(app_factory, conn)).get(f"/download/{token}").text
+    assert '"download_state": "queued"' in page and '"tmdb_id": 601' in page
+
+    resp = _post(app_factory, conn, token)
+
+    assert (resp.status_code, resp.json()["download_state"]) == (409, "queued")
+    assert validate_poll_token(resp.json()["poll_token"], secret_key)["tmdb"] == SHOW.tmdb_id
+    assert _status(fake, TWIN) is None
+    mails = conn.execute("SELECT tmdb_id FROM download_notifications WHERE email != ''")
+    assert [r[0] for r in mails] == [SHOW.tmdb_id]
+
+
+def test_the_link_for_a_shows_other_listing_wants_the_rest_of_the_one_held_in_part(
+    app_factory, conn, secret_key, fake
+):
+    _twin_known(fake, conn, "library")
+    fake.add_title(SHOW, frozenset({1}))
+
+    resp = _post(app_factory, conn, _token(secret_key, "tv", TWIN.tmdb_id))
+
+    assert (resp.status_code, resp.json()["tmdb_id"]) == (200, SHOW.tmdb_id)
+    assert [s.wanted for s in fake.states([SHOW])[SHOW].seasons] == [True, True]
+    assert _status(fake, TWIN) is None
+
+
+def test_the_link_for_a_show_nobody_holds_adds_the_listing_it_names(
+    app_factory, conn, secret_key, fake
+):
+    _twin_known(fake, conn, "library")
+
+    assert _post(app_factory, conn, _token(secret_key, "tv", TWIN.tmdb_id)).status_code == 200
+
+    assert _status(fake, TWIN) is not None and _status(fake, SHOW) is None
 
 
 def test_a_used_link_whose_state_cannot_be_read_says_so(

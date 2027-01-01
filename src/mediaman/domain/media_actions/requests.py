@@ -885,6 +885,26 @@ def _library_tvdb_id(conn: sqlite3.Connection, tmdb_id: int) -> int | None:
     return None
 
 
+def held_show(
+    conn: sqlite3.Connection,
+    view: watch_catalog.DownloadView,
+    tmdb_id: int,
+    tvdb_id: int | None = None,
+) -> tuple[int, int | None]:
+    """The id the engine holds the show *tmdb_id* under (``engine_show_id``), and the TVDB id it
+    was told apart by: *tvdb_id*, else the one mediaman's own rows give."""
+    tvdb_id = tvdb_id or _library_tvdb_id(conn, tmdb_id)
+    return engine_show_id(view, tmdb_id, tvdb_id) or tmdb_id, tvdb_id
+
+
+def unread_show(view: watch_catalog.DownloadView, tvdb_id: int | None) -> EngineUnavailable | None:
+    """The refusal where a missed read may hide the series held under *tvdb_id*, which an add
+    would then make a second copy of."""
+    if tvdb_id and isinstance(view, watch_catalog.EngineView) and not view.answers_for("tv"):
+        return EngineUnavailable("Downloads aren’t answering right now.")
+    return None
+
+
 def add_title(
     conn: sqlite3.Connection,
     *,
@@ -918,8 +938,7 @@ def add_title(
     if kind == "tv":
         # Before anything is noted: the engine's mails and lists go by its own id.
         view = watch_catalog.download_view()
-        tvdb_id = _library_tvdb_id(conn, tmdb_id)
-        tmdb_id = engine_show_id(view, tmdb_id, tvdb_id) or tmdb_id
+        tmdb_id, tvdb_id = held_show(conn, view, tmdb_id)
     picks = seasons or SeasonPicks()
     numbers = _asked_seasons(kind, picks)
     parts: taken_back.Parts = taken_back.WHOLE if numbers is None else dict.fromkeys(numbers)
@@ -928,12 +947,9 @@ def add_title(
         return asking_off()
 
     def ask() -> AddResult:
-        # A missed read may hide the series held, and the add would make a second copy.
-        if tvdb_id and isinstance(view, watch_catalog.EngineView) and not view.answers_for("tv"):
+        if view is not None and (unread := unread_show(view, tvdb_id)):
             role = get_user_role(conn, user) or "viewer"
-            return _engine_unavailable(
-                conn, role, EngineUnavailable("Downloads aren’t answering right now.")
-            )
+            return _engine_unavailable(conn, role, unread)
         return _add_title(
             conn,
             kind=kind,

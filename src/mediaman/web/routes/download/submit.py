@@ -46,6 +46,7 @@ from mediaman.domain.media_actions.requests import (
     on_its_way,
     refusal_setup,
     removed_film_refusal,
+    unread_show,
     with_note,
 )
 from mediaman.domain.media_actions.seasons import lacks_nothing, want_missing, want_whole_show
@@ -73,7 +74,7 @@ from ._season import (
     show_media_id,
 )
 from ._tokens import _mark_token_used, _unmark_token_used, token_account
-from .confirm import library_lists, read_download_state, why_no_play
+from .confirm import held_listing, library_lists, read_download_state, why_no_play
 
 logger = logging.getLogger(__name__)
 
@@ -317,13 +318,20 @@ def _submit_to_engine(
     movie = media_type == "movie"
     asker = _asker(conn, payload["actor"], payload)
     role = get_user_role(conn, asker or "")
+    season = payload["season"]
+    if not movie:
+        view = watch_catalog.download_view()
+        tmdb_id, known = held_listing(conn, view, tmdb_id, season.tvdb_id if season else None)
+        if unread := unread_show(view, known):
+            raise unread
+        # All that is recorded, mailed and polled from here goes by the id held.
+        payload["tmdb_id"] = tmdb_id
     if movie and (refused := removed_film_refusal(conn, engine, payload["title"], tmdb_id, role)):
         _unmark_token_used(payload["token"])
         return respond_failure(refused, status=403, why=refused)
     if movie and (refused := leaving_film_refusal(conn, payload["title"], tmdb_id)):
         _unmark_token_used(payload["token"])
         return respond_failure(refused, status=409, why=refused)
-    season = payload["season"]
     season_number = season.season_number if season else None
     tracked = engine.title_for("movie" if movie else "tv", tmdb_id=tmdb_id)
     tvdb_id = (season.tvdb_id if season else None) or (tracked.tvdb_id if tracked else None)

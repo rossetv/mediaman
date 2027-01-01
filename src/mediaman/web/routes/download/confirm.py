@@ -21,6 +21,7 @@ from mediaman.domain.library.metadata.item_enrichment import (
     tidy_summary,
 )
 from mediaman.domain.mail.choices import goes_to
+from mediaman.domain.media_actions.requests import held_show
 from mediaman.platform.crypto import (
     download_token_expired,
     generate_poll_token,
@@ -228,6 +229,18 @@ def _own_pictures(
     ) or site_tmdb_image_url(poster, "w500", secret_key, base_url, expires_at=expires_at)
 
 
+def held_listing(
+    conn: sqlite3.Connection,
+    view: watch_catalog.DownloadView,
+    tmdb_id: int,
+    season_tvdb_id: int | None,
+) -> tuple[int, int | None]:
+    """The TMDB id a link for the show *tmdb_id* means, and its TVDB id: TMDB lists some shows
+    twice, and the one the engine holds may be the other (``held_show``)."""
+    known = season_tvdb_id or requested_tvdb_id(conn, tmdb_id)
+    return held_show(conn, view, tmdb_id, known)
+
+
 def read_download_state(
     mt: str, *, tmdb_id: int, season_number: int | None, tvdb_id: int | None
 ) -> tuple[str | None, Title | None]:
@@ -407,8 +420,10 @@ def download_page(request: Request, token: str) -> HTMLResponse:
     tmdb_id_raw = payload.get("tmdb")
     tmdb_id: int | None = int(tmdb_id_raw) if isinstance(tmdb_id_raw, int) else None
     tvdb_id = season.tvdb_id if season else None
-    if tvdb_id is None and mt == "tv" and tmdb_id:
-        tvdb_id = requested_tvdb_id(conn, tmdb_id)
+    if mt == "tv" and tmdb_id:
+        view = watch_catalog.download_view()
+        tmdb_id, tvdb_id = held_listing(conn, view, tmdb_id, tvdb_id)
+        item["tmdb_id"] = tmdb_id
     read = _resolve_download_state(item, conn, tmdb_id, config.secret_key, mt, tvdb_id)
     if item["download_state"] is None and is_token_used(conn, token):
         item["download_state"] = "used"
