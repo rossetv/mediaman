@@ -18,7 +18,7 @@ from mediaman.domain.engine.clients.nzbget_setup import SetupNotDone, disk_categ
 from mediaman.domain.engine.library import on_disk, parted, places, store, wanted
 from mediaman.domain.engine.metadata import refresh
 from mediaman.domain.engine.metadata.tmdb import TmdbError
-from mediaman.domain.engine.metadata.types import EpisodeInfo, MovieInfo, SeasonInfo, SeriesInfo
+from mediaman.domain.engine.metadata.types import EpisodeInfo, SeasonInfo, SeriesInfo
 from mediaman.domain.engine.migrate import service
 from mediaman.platform.db import open_thread_connection
 from mediaman.platform.storage import mounts
@@ -1372,6 +1372,15 @@ def test_an_episode_file_plex_lists_under_two_tracked_shows_is_a_second_copy_of_
     assert not conn.execute("SELECT 1 FROM engine_meta WHERE key LIKE 'disks:record:%'").fetchone()
 
 
+def _follows_from(conn, folder):
+    """Make *folder* the shows library's first root folder, the added disk's another."""
+    conn.execute(
+        "UPDATE engine_library_settings SET root_folder_id = ? WHERE plex_library_id = '2'",
+        (_root(conn, folder),),
+    )
+    conn.commit()
+
+
 def _tracked_show(conn, folder, *, tmdb_id=9, title="Orbit Seven", tvdb_id=70, path=None, files=()):
     """A show followed in the root folder *folder*, with two aired episodes and *files* of the
     first of them, below its own folder. Returns its id and its episodes'."""
@@ -1440,11 +1449,7 @@ def test_a_show_plex_names_by_another_id_takes_its_files_on_the_added_disk(
 ):
     _in_use(conn, garage, plex)
     _tracked_show(conn, f"{disks}/Media/tv", files=["S01E01.mkv"])
-    conn.execute(
-        "UPDATE engine_library_settings SET root_folder_id = ? WHERE plex_library_id = '2'",
-        (_root(conn, f"{disks}/Media/tv"),),
-    )
-    conn.commit()
+    _follows_from(conn, f"{disks}/Media/tv")
     first, second = (
         f"{disks}/Media/tv/Orbit Seven/S01E01.mkv",
         f"{garage}/tv/Orbit Seven/S01E02.mkv",
@@ -1610,21 +1615,22 @@ def test_a_new_film_is_recorded_without_the_file_of_another(conn, garage, plex):
     assert [tuple(row) for row in found] == [(7, theirs), (700, own)]
 
 
-@pytest.mark.parametrize("same", [True, False])
-def test_a_film_tmdb_lists_twice_is_told_by_its_imdb_id(conn, disks, garage, plex, show_tmdb, same):
+def test_a_film_plex_names_by_another_id_is_on_record_with_its_copy_on_the_added_disk(
+    conn, disks, garage, plex
+):
     _in_use(conn, garage, plex)
     _, _, elsewhere = _on_record(conn, disks)
-    conn.execute("UPDATE engine_movies SET imdb_id = 'tt0000007'")
+    conn.execute("UPDATE engine_movies SET monitored = 0")
     conn.commit()
-    show_tmdb.movie = lambda tmdb_id: MovieInfo(
-        tmdb_id, "Old Harbour", imdb_id="tt0000007" if same else "tt0000008"
-    )
-    _film(plex, 700, [elsewhere], [f"{garage}/films/Old Harbour/Old Harbour.mkv"])
+    here = f"{garage}/films/Old Harbour/Old Harbour.720p.WEB-DL.mkv"
+    _film(plex, 700, [elsewhere], [here])
 
     _read(conn, plex)
 
-    films = [r[0] for r in conn.execute("SELECT tmdb_id FROM engine_movies")]
-    assert films == ([7] if same else [7, 700])
+    assert sorted(r[0] for r in conn.execute("SELECT path FROM engine_file_places")) == sorted(
+        [elsewhere, here]
+    )
+    assert _sought(conn) == (0, 0)
 
 
 def test_a_show_that_gets_the_folder_just_before_another_is_written_keeps_it(
@@ -1745,11 +1751,7 @@ def test_an_episode_is_filed_in_its_shows_folder_as_the_disk_spells_it(
 ):
     _in_use(conn, garage, plex)
     _tracked_show(conn, f"{disks}/{home}/tv", title="Café Sol", files=["S01E01.mkv"])
-    conn.execute(
-        "UPDATE engine_library_settings SET root_folder_id = ? WHERE plex_library_id = '2'",
-        (_root(conn, f"{disks}/{home}/tv"),),
-    )
-    conn.commit()
+    _follows_from(conn, f"{disks}/{home}/tv")
     here = f"{garage}/tv/{unicodedata.normalize('NFD', 'Café Sol')}/S01E02.mkv"
     _season(plex, [[here]])
     plex.seasons[0]["episodes"][0]["number"] = 2
@@ -1788,3 +1790,64 @@ def test_a_file_of_two_episodes_is_recorded_once_by_either_spelling(conn, garage
 
     assert conn.execute("SELECT COUNT(*) FROM engine_episode_files").fetchone()[0] == 1
     assert None not in [path for _, _, path in _filed(conn)]
+
+
+def test_a_show_on_two_disks_is_not_recorded_twice_where_nothing_has_its_tvdb_id(
+    conn, disks, garage, plex, show_tmdb
+):
+    _in_use(conn, garage, plex)
+    _tracked_show(conn, f"{disks}/Media/tv", tvdb_id=None, files=["S01E01.mkv"])
+    _follows_from(conn, f"{disks}/Media/tv")
+    before = _filed(conn)
+    first = f"{disks}/Media/tv/Orbit Seven/S01E01.mkv"
+    _season(plex, [[first]], [[f"{garage}/tv/Orbit Seven/S01E02.mkv"]])
+    _named(plex, 900, tvdb_id=None)
+
+    _read(conn, plex)
+
+    assert _filed(conn) == before
+
+
+@pytest.mark.parametrize("more", [1, 2])
+def test_a_tracked_show_keeps_its_download_when_its_files_lie_deeper_in_anothers_folder(
+    conn, garage, plex, show_tmdb, more
+):
+    _in_use(conn, garage, plex)
+    inside = "Orbit Seven Complete 1080p"
+    _tracked_show(conn, f"{garage}/tv", files=[f"{inside}/S01E01.mkv"])
+    other, slots = _tracked_show(
+        conn, f"{garage}/tv", tmdb_id=900, tvdb_id=71, path="Orbit Seven (2024)"
+    )
+    aired = (NOW - timedelta(days=400)).isoformat()
+    store.add_episode(conn, other, 1, 3, air_date_utc=aired)
+    grab = _downloading(conn, other, slots[1])
+    before = _filed(conn), dict(store.get_series(conn, other))
+    folder = f"{garage}/tv/Orbit Seven/{inside}"
+    _season(plex, *([[f"{folder}/S01E0{n}.mkv"]] for n in range(1, 2 + more)))
+    _named(plex, 900, tvdb_id=71)
+
+    _read(conn, plex)
+
+    assert (_filed(conn), dict(store.get_series(conn, other))) == before
+    assert conn.execute("SELECT state FROM engine_grabs WHERE id = ?", (grab,)).fetchone()[0] == (
+        "downloading"
+    )
+    assert [e["monitored"] for e in store.list_episodes(conn, other)] == [1, 1, 1]
+
+
+def test_a_show_that_left_and_is_known_by_tmdbs_name_alone_is_logged(
+    conn, garage, plex, show_tmdb, caplog
+):
+    _in_use(conn, garage, plex)
+    series, _ = _tracked_show(conn, f"{garage}/tv")
+    wanted._evict_season(conn, series, 1, NOW.isoformat(), None)
+    conn.commit()
+    _season(plex, [[f"{garage}/tv/Orbit Seven/S01E01.mkv"]])
+    _named(plex, 900, "Orbit VII")
+
+    _read(conn, plex)
+
+    assert _filed(conn) == [(9, 1, None), (9, 2, None)]
+    told = [r.getMessage() for r in caplog.records if "left_out" in r.getMessage()]
+    assert len(told) == 1
+    assert "Orbit VII" in told[0] and "left the library" in told[0]

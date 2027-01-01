@@ -304,7 +304,6 @@ CREATE TABLE IF NOT EXISTS engine_movies (
     release_years TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_engine_movies_path ON engine_movies(path);
-CREATE INDEX IF NOT EXISTS idx_engine_movies_imdb_id ON engine_movies(imdb_id);
 CREATE INDEX IF NOT EXISTS idx_engine_movies_file_id ON engine_movies(file_id);
 CREATE INDEX IF NOT EXISTS idx_engine_movies_profile_id ON engine_movies(profile_id);
 CREATE INDEX IF NOT EXISTS idx_engine_movies_root_folder_id ON engine_movies(root_folder_id);

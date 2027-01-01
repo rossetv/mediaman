@@ -7,10 +7,10 @@ again. A library on several disks is read in each of its root folders, and a fil
 its title says its own place. What is wanted of the rest follows the library's ``monitor_new``:
 a movie is monitored only under ``all``, and an episode as ``refresh_episodes`` monitors a new
 one. With ``record_only``, nothing more of a title found here is wanted until somebody asks.
-TMDB lists some titles twice, so one Plex names by another TMDB id than the engine does is known
-by its other ids: see ``tracked``. A file on record for one title, or in the folder of one show,
-is never recorded for another. A tracked title passes it over, and wants what it did; a new one
-is adopted without it, and left out where it has no other file.
+TMDB lists some shows twice, so one Plex names by another TMDB id than the engine does is known
+by its TVDB id and name: see ``tracked``. A file on record for one title, or in the folder of one
+show, is never recorded for another. A tracked title passes it over, and wants what it did; a new
+one is adopted without it, and left out where it has no other file.
 A show Plex's record has as anime is taken as anime, whatever its library's series type.
 
 It is safe to run again: a title the engine already tracks is left as it is, but
@@ -55,7 +55,7 @@ from typing import TYPE_CHECKING, Any, cast
 from mediaman.domain.engine import state
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.config_store import list_library_settings
-from mediaman.domain.engine.decide.whose import film_name_of, name_of
+from mediaman.domain.engine.decide.whose import name_of
 from mediaman.domain.engine.library import on_disk, presence, store
 from mediaman.domain.engine.library import places as disks
 from mediaman.domain.engine.metadata.numbering import RefreshPlan, plan_refresh
@@ -72,7 +72,7 @@ from mediaman.domain.engine.release.series_type import library_type
 from mediaman.platform.db import write_transaction
 
 if TYPE_CHECKING:
-    from mediaman.domain.engine.metadata.types import MovieInfo, SeriesInfo
+    from mediaman.domain.engine.metadata.types import SeriesInfo
     from mediaman.domain.library.metadata._plex_types import PlexSeasonItem
     from mediaman.domain.library.metadata.plex import PlexClient
 
@@ -413,6 +413,7 @@ def _as_mediaman_sees(lib: _Library, path: str) -> str:
 
 
 _UNDER_ANOTHER = "mediaman has its files under another title"
+_LEFT = "it left the library, and mediaman knows it by another name than Plex"
 _ANOTHERS = "is another title's"
 
 
@@ -436,7 +437,7 @@ def of_another(
     """Which of *paths*, as mediaman sees them, are another title's than the film (*kind*
     ``"movie"``) or show (``"episode"``) *title_id*, None for one not tracked: on record for it
     or, of a show, in its folder. *own* are the folders this show seems to have: one inside
-    another show's is its own."""
+    another show's is its own, unless a file of another is on record there."""
     at = {path: composed(path) for path in paths}
     table, files, title = (
         ("engine_movies", "engine_movie_files", "movie_id")
@@ -470,7 +471,12 @@ def of_another(
                 folders.setdefault(composed(folder), set()).add(found_id)
         if kind == "episode" and (home := store.get_title_path(conn, "series", found_id)):
             folders.setdefault(composed(home), set()).add(found_id)
-    mine = [composed(folder) for folder in own]
+    not_mine = [path for path, holders in on_record.items() if title_id not in holders]
+    mine = [
+        folder
+        for folder in map(composed, own)
+        if not any(path.startswith(folder + "/") for path in not_mine)
+    ]
     theirs = set()
     for path, here in at.items():
         holders = on_record.get(here)
@@ -895,26 +901,22 @@ def tracked(
     conn: sqlite3.Connection,
     kind: str,
     tmdb_id: int | None,
-    other_id: int | str | None,
-    names: Iterable[str],
+    tvdb_id: int | None = None,
+    names: Iterable[str] = (),
 ) -> sqlite3.Row | None:
     """The film (*kind* ``"movie"``) or show (``"episode"``) on record under *tmdb_id* or, as
-    TMDB lists some twice, the one of one of these *names* with the same IMDb id (a film's *other_id*) or
-    TVDB id (a show's). The name counts because TMDB also has the parts of some shows as shows
-    of their own, numbered apart, which share one TVDB id."""
-    table, column, form = (
-        ("engine_movies", "imdb_id", film_name_of)
-        if kind == "movie"
-        else ("engine_series", "tvdb_id", name_of)
-    )
+    TMDB lists some shows twice, the show of one of these *names* with the same *tvdb_id*. The
+    name counts because TMDB also has the parts of some shows as shows of their own, numbered
+    apart, which share one TVDB id."""
+    table = "engine_movies" if kind == "movie" else "engine_series"
     row: sqlite3.Row | None = conn.execute(
         f"SELECT * FROM {table} WHERE tmdb_id = ?", (tmdb_id,)
     ).fetchone()
-    if row is not None or not other_id:
+    if row is not None or not tvdb_id:
         return row
-    known = {form(name) for name in names}
-    rows = conn.execute(f"SELECT * FROM {table} WHERE {column} = ? ORDER BY id", (other_id,))
-    return next((r for r in rows if form(r["title"]) in known), None)
+    known = {name_of(name) for name in names}
+    rows = conn.execute("SELECT * FROM engine_series WHERE tvdb_id = ? ORDER BY id", (tvdb_id,))
+    return next((r for r in rows if name_of(r["title"]) in known), None)
 
 
 # --- A tracked title's missing files -------------------------------------
@@ -1336,7 +1338,7 @@ def _movie(
     tmdb_id = item["tmdb_id"]
     if tmdb_id is None:
         return "Plex has no TMDB id for it"
-    row = tracked(conn, "movie", tmdb_id, None, [])
+    row = tracked(conn, "movie", tmdb_id)
     dropped: list[str] = []
     places: dict[str, _Found] = {}
     for file in item["tracked_files"]:
@@ -1375,51 +1377,32 @@ def _movie(
         with contextlib.suppress(TmdbNotFoundError):  # Plex's data is worth adopting then
             info = tmdb.movie(tmdb_id)
     with _atomic(conn):
-        if info is not None:
-            row = tracked(conn, "movie", tmdb_id, info.imdb_id, [item["title"], info.title])
         # Another process may have recorded it while TMDB was asked.
-        if row is None and of_another(conn, "movie", [best]):
+        if of_another(conn, "movie", [best]):
             raise _Unadoptable(_UNDER_ANOTHER)
-        if row is None:
-            _add_movie(conn, lib, item, info, (path, size, parts), root["id"])
-            return None
-    if not movie_lacks_file(conn, row["id"], idle=False):
-        return ALREADY
-    return _fill_movie(conn, lib, row, item, (path, size, parts), root["id"])
-
-
-def _add_movie(
-    conn: sqlite3.Connection,
-    lib: _Library,
-    item: Any,
-    info: MovieInfo | None,
-    found: _Found,
-    root_id: int,
-) -> None:
-    """Record a film new to the engine with the file Plex has. Joins the caller's transaction."""
-    path, size, parts = found
-    movie_id = store.add_movie(
-        conn,
-        tmdb_id=item["tmdb_id"],
-        title=item["title"],
-        now=lib.now,
-        year=item["year"] or (info.year if info else None),
-        imdb_id=info.imdb_id if info else None,
-        original_language=info.original_language if info else None,
-        plex_library_id=lib.settings["plex_library_id"],
-        root_folder_id=root_id,
-        # The folder the file is in: under a library sorted into subfolders, such as
-        # Action/Film (2020), the subfolder is not the film's own.
-        path=_folders(parts[:-1]),
-        monitored=int(lib.settings["monitor_new"] == "all" and not lib.record_only),
-    )
-    if info is not None:
-        store.set_title_runtime(conn, "movie", movie_id, info.runtime_minutes)
-        for alt in info.alt_titles:
-            store.add_alias(conn, "movie", movie_id, alt.title, alt.source, alt.season_number)
-    store.add_movie_file(
-        conn, movie_id, parts[-1], _added(item, lib.now), **_file_fields(path, size, "movie")
-    )
+        movie_id = store.add_movie(
+            conn,
+            tmdb_id=tmdb_id,
+            title=item["title"],
+            now=lib.now,
+            year=item["year"] or (info.year if info else None),
+            imdb_id=info.imdb_id if info else None,
+            original_language=info.original_language if info else None,
+            plex_library_id=lib.settings["plex_library_id"],
+            root_folder_id=root["id"],
+            # The folder the file is in: under a library sorted into subfolders, such as
+            # Action/Film (2020), the subfolder is not the film's own.
+            path=_folders(parts[:-1]),
+            monitored=int(lib.settings["monitor_new"] == "all" and not lib.record_only),
+        )
+        if info is not None:
+            store.set_title_runtime(conn, "movie", movie_id, info.runtime_minutes)
+            for alt in info.alt_titles:
+                store.add_alias(conn, "movie", movie_id, alt.title, alt.source, alt.season_number)
+        store.add_movie_file(
+            conn, movie_id, parts[-1], _added(item, lib.now), **_file_fields(path, size, "movie")
+        )
+    return None
 
 
 def _episode_path(lib: _Library, episode: Any) -> str:
@@ -1511,7 +1494,20 @@ def _series(
             if row is None:
                 _add_series(conn, lib, seasons, tmdb_id, info, plan, held, loose)
                 return None
+        outcome = _take_into(conn, lib, row, seasons, held, loose)
+        # By Plex's name for it nobody could tell that what left the library is back.
+        return _LEFT if outcome == ALREADY and _left(conn, row["id"], held) else outcome
     return _take_into(conn, lib, row, seasons, held, loose)
+
+
+def _left(conn: sqlite3.Connection, series_id: int, held: Mapping[str, _Held]) -> bool:
+    """Whether a season these files are of has left the library."""
+    gone = conn.execute(
+        "SELECT season_number FROM engine_seasons WHERE series_id = ? AND evicted_at IS NOT NULL",
+        (series_id,),
+    )
+    there = {season for _, _, places in held.values() for season, _, _ in places}
+    return any(season in there for (season,) in gone)
 
 
 def _take_into(
@@ -1557,13 +1553,15 @@ def _told_apart(
 ) -> tuple[set[str], dict[int, list[str]]]:
     """Which of the files Plex has for a show are another title's, and the show's own folder on
     each disk by the rest of them."""
-    show = _show_key(lib, seasons)
-    folders = _show_folders(lib, show, held, names)
-    theirs = _of_another_show(conn, lib, held, folders, series_id)
-    if theirs:
-        rest = {path: one for path, one in held.items() if path not in theirs}
+    show, theirs, rest = _show_key(lib, seasons), set[str](), dict(held)
+    while True:
         folders = _show_folders(lib, show, rest, names)
-    return theirs, folders
+        # Asked again of the rest: without the others, its folder may be another one.
+        more = _of_another_show(conn, lib, rest, folders, series_id)
+        if not more:
+            return theirs, folders
+        theirs |= more
+        rest = {path: one for path, one in rest.items() if path not in more}
 
 
 def _add_series(
@@ -1583,7 +1581,11 @@ def _add_series(
     theirs, folders = _told_apart(conn, lib, seasons, held, names, None)
     for path in theirs:
         loose[path] = _ANOTHERS, held.pop(path)[2]
-    if not held:
+    # Some of it is another show's: where the rest is in a folder named as that one's, on whatever
+    # disk, it is that show again, under an id nothing ties to it.
+    own = {posixpath.join(r["path"], *folder) for r in lib.roots for folder in folders.values()}
+    inside = [f"{folder}/_" for folder in own]
+    if not held or (theirs and of_another(conn, "episode", inside, own=own)):
         raise _Unadoptable(_UNDER_ANOTHER)
     if not folders:
         raise _Unadoptable(
