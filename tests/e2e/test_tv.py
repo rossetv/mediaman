@@ -872,10 +872,12 @@ def _plays_by_hls(
         context.close()
 
 
+@pytest.mark.usefixtures("plays_films")
 def test_hls_js_plays_a_film_on_the_tv_demuxing_in_its_own_versions_worker(browser, mediaman):
     assert _plays_by_hls(browser, mediaman, worker_found=True) == ([HLS_WORKER], [HLS_WORKER])
 
 
+@pytest.mark.usefixtures("plays_films")
 def test_hls_js_plays_a_film_on_the_tv_without_a_worker_where_its_worker_cannot_start(
     browser, mediaman
 ):
@@ -883,6 +885,7 @@ def test_hls_js_plays_a_film_on_the_tv_without_a_worker_where_its_worker_cannot_
     assert asked_for == [HLS_WORKER]
 
 
+@pytest.mark.usefixtures("plays_films")
 @pytest.mark.parametrize("way", ["still", "seeking", "hung"])
 def test_a_film_frozen_as_it_starts_is_stepped_on_and_plays(browser, mediaman, way):
     _plays_by_hls(browser, mediaman, frozen=_frozen_at_start(way))
@@ -919,6 +922,7 @@ def _start_failing(browser, mediaman: _Mediaman, status: int):
     return page, failing
 
 
+@pytest.mark.usefixtures("plays_films")
 def test_a_start_plex_failed_tries_again_by_itself_and_plays_once_plex_answers(browser, mediaman):
     page, failing = _start_failing(browser, mediaman, 500)
     try:

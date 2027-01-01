@@ -3,7 +3,7 @@
  * from its foot as it arrives, and says what its row in the Downloads panel says.
  * A press opens the title, as on every other row. The row's own answer says which
  * titles are in it; the header's strip (downloading.js) says how each stands, so
- * this asks nothing on a timer. It loads after the page, follows what is watched,
+ * this asks nothing on a timer. It loads after the page, follows the day and what is watched,
  * asked for or arrives while the page is open, and is not there when it has
  * nothing to show. What stands in Continue watching is not repeated in it.
  * Needs downloading.js, downloads/say.js, watch/core.js, watch/address.js, watch/keep.js, watch/marks.js,
@@ -31,8 +31,6 @@
   var anchor = core.byId('watch-asked');
   var upNext = core.pageData().up_next || [];
   var justAdded = core.pageData().just_added;
-  // The server goes by what this page shows as arrived, which it cannot work out again alike.
-  var url = ASKED_URL + (justAdded ? '?' + upNext.map(function (ref) { return 'arrived=' + encodeURIComponent(ref); }).join('&') : '');
 
   var section = null;
   var known = []; // what the server last said
@@ -385,11 +383,18 @@
     put(known.filter(notContinued));
   }
 
-  /* Not what stands at the lead's foot: what is in progress, or with nothing so, what came of late,
-     and of that only what is there: what is still to come of it is not at the foot. */
+  /* Not what stands at the lead's foot: what is in Up next now, or what came of late, and of that
+     only what is there: what is still to come of it is not at the foot. */
   function notContinued(item) {
-    var atFoot = upNext.indexOf(item.held_ref) >= 0 && !(justAdded && item.state !== 'ready');
-    return !atFoot && !watch.marks.continues(item.held_ref);
+    var cameOfLate = justAdded && item.state === 'ready' && upNext.indexOf(item.held_ref) >= 0;
+    return !cameOfLate && core.atFoot().indexOf(item.held_ref) < 0;
+  }
+
+  /* The server goes by what this page shows, which it cannot work out again alike. */
+  function url() {
+    function named(name) { return function (ref) { return name + '=' + encodeURIComponent(ref); }; }
+    var said = (justAdded ? upNext.map(named('arrived')) : []).concat(core.atFoot().map(named('up_next')));
+    return ASKED_URL + (said.length ? '?' + said.join('&') : '');
   }
 
   /* A title that has entered this row while the page is open leaves New in the library's. */
@@ -473,7 +478,7 @@
   function ask() {
     if (asking) return asking;
     askedAt = Date.now();
-    asking = window.MM.api.get(url).then(function (data) {
+    asking = window.MM.api.get(url()).then(function (data) {
       // Not over a row on show an answer from before the person's own mark or undo, which asks anew.
       if (!section || !(dueOwn || (again && again.own))) take(data);
     }).then(settled, function (err) {
@@ -524,6 +529,10 @@
   // What was just asked for is the person's own doing: it stands first at once.
   document.addEventListener('mm:title-changed', function (e) {
     soon(0, !!e.detail && e.detail.download_state === 'queued');
+  });
+  document.addEventListener('mm:day-turned', function () {
+    repaint();
+    soon(0); // what is still to come is said in the server's words
   });
   document.addEventListener('visibilitychange', function () { if (!document.hidden) soon(0); });
   window.addEventListener('pageshow', function (e) { if (e.persisted) soon(0); });

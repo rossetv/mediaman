@@ -26,6 +26,7 @@ from mediaman.web.routes.watch.pages import (
     recently_added,
     title_cards,
 )
+from mediaman.web.routes.watch.shown import shown_by
 
 router = APIRouter()
 
@@ -49,12 +50,14 @@ def api_watch_library_row(
 ) -> JSONResponse:
     """The cards of one row (movies, tv, anime or recent) past *after*, where a page of
     the same *sort* ended. Of library, which is All titles, those of *type*, or the one named *only*.
-    *home* asks for recent as the home page's row has it: less what stands above it."""
+    *home* asks for recent as the home page's row has it: less what stands above it, which is
+    what the page says it shows (``up_next`` or ``arrived``) where it says."""
     if kind not in ("movies", "tv", "anime", "recent", "library"):
         return respond_err("not_found", status=404)
     if kind != "library" and sort in all_titles.ADMIN_SORTS:
         return respond_err("invalid_request", status=400)
-    if after and not is_place(after):
+    shown = shown_by(request.query_params)
+    if shown is None or (after and not is_place(after)):
         return respond_err("invalid_request", status=400)
     conn = get_db()
     libraries = lib.scanned_library_ids(conn)
@@ -79,7 +82,7 @@ def api_watch_library_row(
             index = catalog.library_index(
                 conn, client, libraries, lib.library_movies, lib.library_shows
             )
-            above = home_rows.above_recent(conn, username, libraries, index, titles, now)
+            above = home_rows.above_recent(conn, username, libraries, index, titles, now, shown)
             titles = [t for t in titles if home_rows.ref_of(t) not in above]
     order = cast(lib.RowOrder, sort)
     page, end = library_page(conn, username, libraries, titles, order, limit, after)

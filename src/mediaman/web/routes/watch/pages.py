@@ -1104,6 +1104,8 @@ def _pick_lead(row: sqlite3.Row) -> dict[str, Any]:
     return {
         "title": row["title"],
         "ref": ref,
+        # What Watch next is told of it, which does not know it as a pick.
+        "next_ref": f"tmdb-{row['media_type']}-{row['tmdb_id']}",
         "kind": kind,
         "href": href,
         "line": row["reason"] or "",

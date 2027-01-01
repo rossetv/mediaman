@@ -41,6 +41,17 @@ def test_new_in_the_library_asks_for_its_later_pages_as_the_home_s_row() -> None
     assert _run("newRow") == ["GET /api/watch/library/recent/row?after=p2&home=1"]
 
 
+def test_the_later_pages_of_new_in_the_library_say_what_stands_at_the_top() -> None:
+    out = _run("newRowSaysItsTop")
+    path = "GET /api/watch/library/recent/row?after=p2&home=1"
+    # Only the address asked is looked at.
+    assert out == {
+        "justAdded": [path + "&arrived=movie-7&arrived=movie-9"],
+        "dismissed": [path + "&up_next=movie-7"],
+        "none": [path],
+    }
+
+
 def test_see_all_of_new_in_the_library_reads_the_full_page_from_its_first_cards() -> None:
     assert _run("libraryGrids") == {
         "start": [0, ""],

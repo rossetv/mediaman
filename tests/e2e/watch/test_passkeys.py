@@ -381,6 +381,7 @@ def test_a_second_passkey_asked_for_minutes_later_is_confirmed_on_the_same_page(
     assert len(touches) == 1
 
 
+@pytest.mark.usefixtures("plays_films")
 def test_playing_a_film_asks_an_admin_for_nothing(
     opened: Callable[..., Any], app: WatchApp
 ) -> None:

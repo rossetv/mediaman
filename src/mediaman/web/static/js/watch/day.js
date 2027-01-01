@@ -1,7 +1,8 @@
 /* When something came or was played, by the person's own calendar. The server words the lead's
  * <time> by its own day; the <mm-day> after it says that again by this one as soon as the page,
- * or a script putting a title in the lead, adds it, and again as the page is come back to. Run in
- * the head, so that the server's word is never painted. */
+ * or a script putting a title in the lead, adds it, again as the page is come back to, and within
+ * a minute of the day turning on a page left in view, which mm:day-turned then tells. Run in the
+ * head, so that the server's word is never painted. */
 (function () {
   'use strict';
 
@@ -27,4 +28,15 @@
   function again() { document.querySelectorAll('mm-day').forEach(say); }
   document.addEventListener('visibilitychange', again);
   window.addEventListener('pageshow', again);
+
+  // Looked for by the minute: a timer set for midnight would be late after a sleep or a change of
+  // the computer's clock or time zone.
+  var today = midnight(new Date(Date.now()));
+  window.setInterval(function () {
+    var now = midnight(new Date(Date.now()));
+    if (document.hidden || now === today) return;
+    today = now;
+    again();
+    document.dispatchEvent(new CustomEvent('mm:day-turned'));
+  }, 60000);
 })();

@@ -61,6 +61,7 @@ STATES = (
     "picks_pool",  # ... and older ones, 44 in all over four batches, past the pool of 40
     "home",  # as picks, amy part way through films, some left long ago, an ask come in, two on their way
     "home_next",  # as home, amy having watched a show's first episode, so its second is up next
+    "home_new",  # as home, with two pages and more of new films, and two in Up next asked for
     "taste",  # Claude keyed as in ai_anthropic; amy has a taste portrait and a note, bob none
     "taste_updating",  # ... and a new one of amy's being made from a note she just wrote
     "taste_held",  # ... and a note of amy's that waits for its update until the hour is up
@@ -1620,6 +1621,22 @@ def _home_next(conn: sqlite3.Connection, world: World) -> None:
     )
 
 
+def _home_new(conn: sqlite3.Connection, world: World) -> None:
+    """amy's home, seventy films more, new this week, and requests of hers for the film she
+    played this morning and for one she is part way through besides."""
+    _home(conn, world)
+    for title in ("Midnight at the Orchard", "The Blue Hour"):
+        playing = next(i for i, m in enumerate(lib.MOVIES) if m.title == title)
+        conn.execute(
+            "INSERT INTO download_notifications (email, title, media_type, tmdb_id, service,"
+            " notified, created_at, username) VALUES ('', ?, 'movie', ?, 'radarr', 1, ?, 'amy')",
+            (title, 5000 + playing, _at("2026-12-01T18:00:00").isoformat()),
+        )
+    for n in range(70):
+        film = lib.Movie(f"Newcomer {n:02}", 4.0, "2026-12-05T12:00:00")
+        _insert_movie(conn, 900 + n, film)
+
+
 def _taste(conn: sqlite3.Connection, world: World) -> None:
     """amy's taste portrait, made two days ago from the two titles she played, with a note of
     her own, its styles' anchors found in TMDB, and styles offered to try; bob has played a
@@ -2094,6 +2111,7 @@ _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
     "picks_pool": _picks_pool,
     "home": _home,
     "home_next": _home_next,
+    "home_new": _home_new,
     "taste": _taste,
     "taste_updating": _taste_updating,
     "taste_held": _taste_held,

@@ -16,6 +16,7 @@ from mediaman.web.repository.watch_progress import continue_watching
 from mediaman.web.routes.watch.asked_api import _Row
 from mediaman.web.routes.watch.catalog_api import held_fields
 from mediaman.web.routes.watch.pages import _finds_next, gone_quiet
+from mediaman.web.routes.watch.shown import Shown
 
 #: The titles "Just added" at the lead's foot, where nothing is in progress.
 DOCK_ADDED = 10
@@ -109,9 +110,14 @@ def above_recent(
     index: catalog.LibraryIndex,
     recent: Sequence[lib.LibraryMovie | lib.LibraryShow],
     now: datetime,
+    shown: Shown,
 ) -> set[str]:
-    """The refs New in the library leaves out: those of Up next and You asked for."""
-    continuing = in_progress(conn, username, libraries, now)
-    top = with_copies(up_next(continuing, recent), index)
-    wished = asked_cards(conn, username, libraries, index, top, () if continuing else top)
+    """The refs New in the library leaves out: those of Up next and You asked for, going by
+    what the page *shown* says of its top, or where it says nothing, by the database."""
+    if not (shown.up_next or shown.arrived):
+        continuing = in_progress(conn, username, libraries, now)
+        foot = up_next(continuing, recent)
+        shown = Shown(up_next=foot) if continuing else Shown(arrived=foot)
+    top = with_copies(shown.up_next | shown.arrived, index)
+    wished = asked_cards(conn, username, libraries, index, top, with_copies(shown.arrived, index))
     return with_copies(top | refs_of(wished), index)

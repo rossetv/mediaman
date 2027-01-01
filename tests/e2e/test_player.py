@@ -68,6 +68,7 @@ VIDEO_STATE = """() => { const v = document.querySelector('.player-video');
   return (v ? 'now ' + __videoState(v) : 'no video') + '\\n' + __videoLog.join('\\n'); }"""
 
 
+@pytest.mark.usefixtures("plays_films")
 @pytest.mark.parametrize("way", ["still", "seeking", "hung"])
 def test_a_film_frozen_as_it_starts_in_the_web_player_is_stepped_on_and_plays(
     browser, mediaman, way
@@ -119,6 +120,7 @@ PLAYED_ON = """(() => {
 })()""".replace("PAST", str(LEFT_OFF_S + 0.3))
 
 
+@pytest.mark.usefixtures("plays_films")
 def test_a_film_resumed_in_the_web_player_is_not_stepped_on_before_hls_js_seeks_to_its_place(
     browser, mediaman
 ):

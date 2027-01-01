@@ -95,8 +95,8 @@ function load(page, opts = {}) {
   const fetched = [];
   doc.dispatchEvent = (e) => {
     if (e.type === 'mm:rating') doc.listeners['mm:rating'].forEach((fn) => fn(e));
-    else if (e.type === 'mm:watch-continue') continues.push(doc.querySelectorAll('.watch-card').map((c) => c.getAttribute('data-dismiss-ref'))
-      .filter((ref) => ref && ctx.MMWatch.marks.continues(ref)));
+    else if (e.type === 'mm:watch-continue') continues.push(doc.querySelectorAll('.watch-card:not(.is-kept):not(.is-gone)')
+      .map((c) => c.getAttribute('data-dismiss-ref')).filter(Boolean));
     else {
       events.push(...e.detail.refs);
       told.push(e.detail);

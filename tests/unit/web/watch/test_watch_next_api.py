@@ -595,7 +595,104 @@ def _later(client, **params) -> list[str]:
     return [c["title"] for c in body["items"]]
 
 
+def _lose_episodes(monkeypatch) -> None:
+    """Plex answers, and no longer has any episode the person was part way through."""
+    monkeypatch.setattr(pages, "plex_is_configured", lambda _conn: True)
+    monkeypatch.setattr(pages._OptionalPlex, "read_items", lambda self, keys: None)
+    monkeypatch.setattr(pages._OptionalPlex, "item", lambda self, key: None)
+    monkeypatch.setattr(pages._OptionalPlex, "check_reachable", lambda self: None)
+
+
+def _shown_by(page: dict) -> dict:
+    """What the page's script says of its top with an ask for more."""
+    if page["page_data"]["just_added"]:
+        return {"arrived": page["page_data"]["up_next"]}
+    return {"up_next": [lead["dismiss_ref"] for lead in page["dock"]]}
+
+
 class TestNoTitleTwice:
+    @pytest.fixture
+    def caught_up(self, conn, home, monkeypatch):
+        """Twelve new films, and an older new show whose episode in progress Plex has lost."""
+        for n in range(12):
+            _library_film(conn, str(100 + n), f"Film {n:02}", 2000 + n)
+        at = (now_utc() - timedelta(days=5)).isoformat()
+        insert_media_item(
+            conn, id="501", plex_rating_key="501", title="The Long Coast", media_type="tv_season",
+            show_title="The Long Coast", show_rating_key="500", season_number=1, added_at=at,
+        )  # fmt: skip
+        save_progress(
+            conn, username="viewer", rating_key="511", media_item_id="501",
+            show_rating_key="500", position_s=600, duration_s=3000, played_s=600, now=now_utc(),
+        )  # fmt: skip
+        _lose_episodes(monkeypatch)
+        return home
+
+    def test_later_pages_go_by_the_page_that_shows_just_added(self, caught_up):
+        page, recent = _rows_of(caught_up)
+
+        assert page["page_data"]["just_added"]
+        assert "The Long Coast" in recent
+        assert _later(caught_up, home=1, **_shown_by(page)) == recent
+        # What stands under Just added is new, so Watch next names it whatever the database says.
+        ids = _ids(caught_up.get(NEXT).json())
+        assert not {f"tmdb-movie-{2000 + n}" for n in range(12)} & set(ids)
+
+    def test_later_pages_go_by_the_page_s_up_next(self, conn, caught_up):
+        _watching(conn, "100")
+
+        page, recent = _rows_of(caught_up)
+
+        assert page["page_data"]["up_next"] == ["movie-100"]
+        assert "The Long Coast" in recent
+        assert _later(caught_up, home=1, **_shown_by(page)) == recent
+
+    def test_an_ask_naming_all_up_next_can_hold_is_answered(self, home):
+        # As many as are read for Up next, and one more.
+        row = home.get(
+            "/api/watch/library/recent/row", params={"home": 1, "up_next": ["movie-1"] * 201}
+        )
+
+        assert row.status_code == 200
+
+    @pytest.mark.parametrize("said", [["show-x"], ["movie-1"] * 501, ["movie-" + "1" * 19]])
+    def test_an_ask_that_names_the_top_badly_is_refused(self, home, said):
+        row = home.get("/api/watch/library/recent/row", params={"home": 1, "up_next": said})
+
+        assert row.status_code == 400
+        assert home.get(NEXT, params={"lead": said}).status_code == 400
+
+    @pytest.mark.parametrize("held", [True, False], ids=["in-the-library", "not-held"])
+    def test_watch_next_leaves_out_the_pick_in_the_lead(self, conn, home, held):
+        if held:
+            # Older than what counts as new, so no row holds it, in either of its two copies.
+            _library_film(conn, "100", "Old Pick", 2005, days=100)
+            _library_film(conn, "101", "Old Pick, again", 2005, days=101)
+        insert_user_pick(
+            conn, "viewer", title="Old Pick", tmdb_id=2005, batch_id="2099-01-02",
+            poster_url="/p.jpg",
+        )  # fmt: skip
+        conn.execute(
+            "INSERT INTO recommended_visits (username, visited_at, spotlight)"
+            " VALUES ('viewer', ?, 'movie:2005')",
+            (now_utc().isoformat(),),
+        )
+        conn.commit()
+        page, _recent = _rows_of(home)
+        assert page["banner"]["why"]["kind"] == "pick"
+
+        lead = page["banner"].get("next_ref") or page["banner"]["ref"]
+        ids = _ids(home.get(NEXT, params={"lead": lead}).json())
+
+        assert "tmdb-movie-2005" not in ids
+        assert "tmdb-movie-2004" in ids
+
+    def test_what_one_ask_says_of_the_top_is_not_kept_for_the_next(self, home):
+        first = home.get(NEXT, params={"lead": "tmdb-movie-2000"}).json()
+        assert "tmdb-movie-2000" not in _ids(first)
+
+        assert "tmdb-movie-2000" in _ids(home.get(NEXT, params={"cursor": ""}).json())
+
     @pytest.fixture
     def shared(self, conn, home):
         """One title for each row, each also standing for every row below it: all are new,

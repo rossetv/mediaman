@@ -65,8 +65,6 @@
     });
   }
 
-  function continues(ref) { return continueCards(document, ref).length > 0; }
-
   /* The row of *root* that Continue watching is in. */
   function continueRow(root) {
     var card = toArray(root.querySelectorAll('.watch-card[data-dismiss-ref]'))
@@ -536,7 +534,7 @@
   /* The Watch page's cards and banner of the title *ref*, after a change of it, and of any
      other whose page was dropped. */
   function followRows(ref, done) {
-    if (bannerOf(ref) || continueCards(document, ref).length || done.part || done.redraw) {
+    if (bannerOf(ref) || upNext(bannerNow(), ref).length || continueCards(document, ref).length || done.part || done.redraw) {
       owed[ref] = { done: done, part: done.part ? done : owed[ref] && owed[ref].part };
     }
     if (!Object.keys(owed).length) return;
@@ -574,8 +572,28 @@
     // Undone after the lead that lost it was replaced: only the server's has it at its foot.
     var missing = done.undone && !held && upNext(fresh, ref).length > 0;
     // One put back at the foot takes no lead it did not have.
-    if (own || missing || (isBannerOf(fresh, ref) && !(done.undone && held))) replaceBanner(banner, fresh, done, missing);
+    if (own || missing || (isBannerOf(fresh, ref) && !(done.undone && held))) {
+      replaceBanner(banner, fresh, done, missing);
+      tellContinue(ref); // the foot of the lead may hold other titles now
+    } else if (held && whole) {
+      followFoot(ref, fresh, done);
+    }
     if (done.seek && focusLost(null)) refocus(controlOf(ref, done, true));
+  }
+
+  /* A title at the foot that is not the lead's follows the server's, and the lead stays. */
+  function followFoot(ref, fresh, done) {
+    var now = upNext(fresh, ref)[0];
+    if (!now) {
+      done.rows = true;
+      leaveUpNext(ref, done);
+      return;
+    }
+    var back = window.MMWatch.lead.renew(bannerNow(), upNext(bannerNow(), ref)[0], fresh, now);
+    if (back) {
+      done.rows = true;
+      done.undos.push(back);
+    }
   }
 
   /* Bring one card up to date with what the server now says of its title. */
@@ -958,6 +976,7 @@
     if (!taken) return;
     done.undos.push(taken.undo);
     if (taken.beside && focusLost(null)) core.focusSoftly(taken.beside);
+    tellContinue(ref);
   }
 
   function undoDismiss(ref, name, done, row) {
@@ -1237,5 +1256,5 @@
     }
   });
 
-  window.MMWatch.marks = { paint: paint, adopt: adopt, continues: continues, canRate: canRate, likeRef: likeRef };
+  window.MMWatch.marks = { paint: paint, adopt: adopt, canRate: canRate, likeRef: likeRef };
 })();

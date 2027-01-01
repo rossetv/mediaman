@@ -66,6 +66,7 @@ from mediaman.web.routes.watch.pages import (
     resumable,
     show_subtitle,
 )
+from mediaman.web.routes.watch.shown import shown_by
 
 router = APIRouter()
 
@@ -103,9 +104,13 @@ def api_watch_asked(request: Request, username: str = Depends(get_current_user))
     the download engine is off, starting or did not answer, so that some on their way may be
     missing. ``setup`` says why nothing is searched for while setup is not done, else "".
     Each ``arrived`` in the query is a ref the page shows as just arrived: of such a title, the
-    card is of what is still to come."""
+    card is of what is still to come. A title whose ref is an ``up_next``, in any of its copies,
+    has no card."""
     if not _LIMITER.check(username):
         return respond_err("too_many_requests", status=429)
+    shown = shown_by(request.query_params)
+    if shown is None:
+        return respond_err("invalid_request", status=400)
     conn = get_db()
     setup = setup_note(conn, get_user_role(conn, username)) or ""
     requests = asked.requests_of(conn, username)
@@ -126,10 +131,14 @@ def api_watch_asked(request: Request, username: str = Depends(get_current_user))
         lambda: titles.built(conn, secret_key),
     )
     marks = card_marks(person_marks(conn, username), client)
-    arrived = set(request.query_params.getlist("arrived"))
+    # Imported where used: home_rows builds on this module.
+    from mediaman.web.routes.watch.home_rows import with_copies
+
+    playing = with_copies(shown.up_next, index)
     items = [
         {**item, **marks(_title_of(item), item["library_ref"], bool(item["watched"]))}
-        for item in row.items(requests, arrived)
+        for item in row.items(requests, shown.arrived)
+        if item.get("held_ref") not in playing
     ]
     scored(conn, items)
     items = items[:_LIMIT]

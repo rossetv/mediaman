@@ -63,6 +63,7 @@ from mediaman.web.routes.watch.next_mix import (
 )
 from mediaman.web.routes.watch.pages import recently_added
 from mediaman.web.routes.watch.recommended_api import _attach_states, _card
+from mediaman.web.routes.watch.shown import shown_by
 
 router = APIRouter()
 
@@ -118,9 +119,11 @@ def api_watch_next(
     is not this server's, this person's or this *type*'s starts again from the head, and the
     answer says ``restarted``. Fewer than 24 come back only when the sources had no more to give
     this time; ``failed`` says TMDB failed or was asked too often for them, so that more may
-    come once asked again. ``personal`` is False for someone with no plays, ratings, marks,
+    come once asked again. No card is of a title the page says it shows at its top (``lead``,
+    ``up_next``, ``arrived``). ``personal`` is False for someone with no plays, ratings, marks,
     searches or stored AI picks."""
-    if type not in _TYPES:
+    shown = shown_by(request.query_params)
+    if type not in _TYPES or shown is None:
         return respond_err("invalid_request", status=400)
     if not _LIMITER.check(username):
         return respond_err("too_many_requests", status=429)
@@ -143,7 +146,8 @@ def api_watch_next(
     )
     personal = bool(known.plays or marks.levels or marks.seen or searches)
 
-    above = known.above
+    top = shown.lead | shown.up_next | shown.arrived
+    above = known.above.union(*(_names(ref, index) for ref in top))
     view = catalog.download_view()
     build = _Cards(
         conn, username, index, view, held_fields(conn, username, libraries), marks, client
@@ -414,29 +418,29 @@ def _rows_above(
     """The names, as ``_keys`` gives them, of the titles of the rows above on the home page: Up
     next, You asked for and all of New in the library, which slides on. What the person asked
     for is left out even where its row does not show it."""
-    keys: set[str] = set()
-
-    def name(ref: str) -> None:
-        if ref.startswith("tmdb-"):
-            _, kind, tmdb_id = ref.split("-")
-            keys.add(f"{kind}:{tmdb_id}")
-            return
-        keys.add(f"ref:{ref}")
-        held_id = index.tmdb_of.get(ref)
-        if held_id:
-            keys.add(f"{'movie' if ref.startswith('movie-') else 'tv'}:{held_id}")
-
     recent = recently_added(
         [*lib.library_movies(conn, libraries), *lib.library_shows(conn, libraries)], now
     )
     top = home_rows.up_next(home_rows.in_progress(conn, username, libraries, now), recent)
     wished = home_rows.asked_cards(conn, username, libraries, index, top)
+    keys: set[str] = set()
     for ref in top | home_rows.refs_of(wished) | {home_rows.ref_of(t) for t in recent}:
-        name(ref)
+        keys |= _names(ref, index)
     for request in asked.requests_of(conn, username):
         if request.kind is not None and request.tmdb_id:
             keys.add(f"{request.kind}:{request.tmdb_id}")
     return frozenset(keys)
+
+
+def _names(ref: str, index: catalog.LibraryIndex) -> set[str]:
+    """The names, as ``_keys`` gives them, of the title *ref* is of."""
+    if ref.startswith("tmdb-"):
+        _, kind, tmdb_id = ref.split("-")
+        return {f"{kind}:{tmdb_id}"}
+    held_id = index.tmdb_of.get(ref)
+    if not held_id:
+        return {f"ref:{ref}"}
+    return {f"ref:{ref}", f"{'movie' if ref.startswith('movie-') else 'tv'}:{held_id}"}
 
 
 # --- The sources ---------------------------------------------------------------------
