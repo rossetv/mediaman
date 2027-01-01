@@ -1292,3 +1292,74 @@ def test_a_title_that_left_the_library_stays_gone_when_the_file_is_anothers(
     table = "engine_movies" if kind == "movie" else "engine_seasons"
     assert conn.execute(f"SELECT COUNT(evicted_at) FROM {table}").fetchone()[0] == 1
     assert _sought(conn) == (0, 0)
+
+
+def _recorded(conn, table):
+    """Each film or episode with its file, and how many files and parted ones there are."""
+    files = "engine_movie_files" if table == "engine_movies" else "engine_episode_files"
+    slots = [tuple(r) for r in conn.execute(f"SELECT id, file_id, monitored FROM {table}")]
+    (count,) = conn.execute(f"SELECT COUNT(*) FROM {files}").fetchone()
+    (parted_,) = conn.execute("SELECT COUNT(*) FROM engine_parted_files").fetchone()
+    return sorted(slots), count, parted_
+
+
+def test_a_film_file_plex_lists_under_two_tracked_films_is_a_second_copy_of_neither(
+    conn, disks, garage, plex
+):
+    _was_mediamans(conn, garage)
+    adding.begin(conn, garage, "Garage")
+    adding.carry_on(conn, plex, None, now=NOW)
+    root = store.add_root_folder(conn, "movie", f"{disks}/Media/films", NOW.isoformat())
+    for tmdb_id, name in ((7, "Old Harbour"), (8, "Old Harbour"), (9, "Long Field")):
+        movie = store.add_movie(
+            conn, tmdb_id=tmdb_id, title=name, now=NOW.isoformat(), root_folder_id=root, path=name
+        )
+        store.add_movie_file(conn, movie, f"{tmdb_id}.mkv", NOW.isoformat(), size_bytes=4)
+    conn.commit()
+    before = _recorded(conn, "engine_movies")
+    shared, own = (f"{garage}/films/{n}/{n}.mkv" for n in ("Old Harbour", "Long Field"))
+    for tmdb_id, name, here in (
+        (7, "Old Harbour", shared),
+        (8, "Old Harbour", shared),
+        (9, "Long Field", own),
+    ):
+        _film(plex, tmdb_id, [f"{disks}/Media/films/{name}/{tmdb_id}.mkv"], [here])
+
+    adding.carry_on(conn, plex, None, now=NOW + timedelta(minutes=1))
+
+    slots, files, parted_ = _recorded(conn, "engine_movies")
+    assert (slots, files, parted_) == (before[0], before[1] + 1, 1)
+    assert [path for _, path in _to_settle(conn)] == [own]
+    assert os.path.isfile(shared)
+
+
+def test_an_episode_file_plex_lists_under_two_tracked_shows_is_a_second_copy_of_neither(
+    conn, disks, garage, plex
+):
+    _was_mediamans(conn, garage)
+    adding.begin(conn, garage, "Garage")
+    adding.carry_on(conn, plex, None, now=NOW)
+    root = store.add_root_folder(conn, "tv", f"{disks}/Media/tv", NOW.isoformat())
+    for tmdb_id, name in ((9, "Orbit Seven"), (10, "Orbit Seven"), (11, "Long Field")):
+        series = store.add_series(
+            conn, tmdb_id=tmdb_id, title=name, now=NOW.isoformat(), root_folder_id=root, path=name
+        )
+        slot = store.add_episode(conn, series, 1, 1)
+        store.add_episode_file(conn, slot, f"{tmdb_id}.mkv", NOW.isoformat(), size_bytes=4)
+    conn.commit()
+    before = _recorded(conn, "engine_episodes")
+    shared, own = (f"{garage}/tv/{n}/{n} S01E01.mkv" for n in ("Orbit Seven", "Long Field"))
+    for tmdb_id, name, here in (
+        (9, "Orbit Seven", shared),
+        (10, "Orbit Seven", shared),
+        (11, "Long Field", own),
+    ):
+        _season(plex, [[f"{disks}/Media/tv/{name}/{tmdb_id}.mkv"], [here]])
+        plex.seasons[-1] |= {"tmdb_id": tmdb_id, "show_rating_key": str(tmdb_id)}
+
+    adding.carry_on(conn, plex, None, now=NOW + timedelta(minutes=1))
+
+    slots, files, parted_ = _recorded(conn, "engine_episodes")
+    assert (slots, files, parted_) == (before[0], before[1] + 1, 1)
+    assert [path for _, path in _to_settle(conn)] == [own]
+    assert not conn.execute("SELECT 1 FROM engine_meta WHERE key LIKE 'disks:record:%'").fetchone()

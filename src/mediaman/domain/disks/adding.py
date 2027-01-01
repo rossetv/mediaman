@@ -1315,6 +1315,9 @@ def _record_copies(
     known |= adopt_plex._moving(conn)
     for path in copies.keys() - not_copies - known:
         slots = copies[path]
+        # Listed under two titles, there is no telling whose copy it is.
+        if len({slot["title"] for slot in slots}) > 1:
+            continue
         root = next(root for root in disk.roots if _under(path, root.path))
         folder = posixpath.join(root.path, slots[0]["folder"])
         if _under(path, folder) and _is_whole(path, sizes[path]):
@@ -1326,10 +1329,12 @@ def _record_copies(
 
 # The film or episode with its file on record, by what Plex tells it by.
 _WITH_FILE = {
-    "movie": "SELECT t.id, t.file_id, t.path AS folder, p.path FROM engine_movies t"
+    "movie": "SELECT t.id, t.id AS title, t.file_id, t.path AS folder, p.path"
+    " FROM engine_movies t"
     " JOIN engine_file_places p ON p.kind = 'movie' AND p.file_id = t.file_id"
     " WHERE t.tmdb_id = ?",
-    "episode": "SELECT e.id, e.file_id, s.path AS folder, p.path FROM engine_episodes e"
+    "episode": "SELECT e.id, e.series_id AS title, e.file_id, s.path AS folder, p.path"
+    " FROM engine_episodes e"
     " JOIN engine_series s ON s.id = e.series_id"
     " JOIN engine_file_places p ON p.kind = 'episode' AND p.file_id = e.file_id"
     " WHERE s.tmdb_id = ? AND e.season_number = ? AND e.episode_number = ?",
