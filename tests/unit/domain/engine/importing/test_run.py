@@ -30,7 +30,7 @@ from mediaman.domain.engine.importing.run import (
     mark_root,
 )
 from mediaman.domain.engine.importing.sample import NotAVideo
-from mediaman.domain.engine.importing.transfer import Failed, Failure, transfer
+from mediaman.domain.engine.importing.transfer import Failed, Failure, copy_whole, transfer
 from mediaman.domain.engine.library import presence, store, wanted
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.eviction.removed import removals
@@ -2164,6 +2164,68 @@ def test_a_download_waits_for_the_disk_it_was_sent_to(conn, lib, show, second, t
     away.rename(root)
     assert importer.import_job(_job(), str(job)).result is Result.IMPORTED
     assert _current(conn, eps[0])["root_folder_id"] == root_id
+
+
+@pytest.mark.parametrize("how", ["renamed", "renamed with an error", "copied"])
+def test_a_file_placed_as_its_disk_goes_is_recorded_once_the_disk_is_back(
+    conn, lib, show, tmp_path, how
+):
+    root, job = lib
+    _, eps = show
+    if how == "copied":
+        job = Path(shutil.move(job, tmp_path / "downloads"))
+    _video(job / f"{RELEASE}.mkv")
+    gid = _grab(conn, [eps[0]])
+    away = tmp_path / "unplugged"
+
+    def unplug():
+        root.rename(away)
+        root.mkdir()
+
+    def move(src, dest, **kw):
+        if how == "copied":
+            return Failed(Failure.NEEDS_COPY, src)
+        placed = transfer(src, dest, **kw)
+        unplug()
+        return placed if how == "renamed" else Failed(Failure.IO_ERROR, "the disk went")
+
+    importer = _importer(conn, move=move)
+    held = importer.import_job(_job(), str(job))
+    if how == "copied":
+        ((step_id, src, target, _aside),) = held.copies
+        made = copy_whole(src, target, progress=lambda *_: None, stop=lambda: False)
+        unplug()
+        held = importer.resume(gid, {step_id: made})
+
+    grab = state.get_grab(conn, gid)
+    assert held.result is Result.HELD and run.waits_for_disk(grab["state"], grab["last_error"])
+    assert _current(conn, eps[0]) is None
+
+    root.rmdir()
+    away.rename(root)
+    assert _importer(conn).import_job(_job(), str(job)).result is Result.IMPORTED
+    row = _current(conn, eps[0])
+    assert (root / "Example Show" / row["relative_path"]).read_bytes() == b"new video"
+    assert _steps(conn, gid) == ["done"]
+
+
+def test_a_cut_off_rename_does_not_take_another_file_that_is_at_its_place(conn, lib, show):
+    _, job = lib
+    _, eps = show
+    _video(job / f"{RELEASE}.mkv")
+    gid = _grab(conn, [eps[0]])
+
+    def rename_then_crash(src, dest, **kw):
+        transfer(src, dest, **kw)
+        Path(dest).write_bytes(b"half")
+        raise _Crash
+
+    with pytest.raises(_Crash):
+        _importer(conn, move=rename_then_crash).import_job(_job(), str(job))
+
+    assert _importer(conn).import_job(_job(), str(job)).result is Result.HELD
+    assert _current(conn, eps[0]) is None
+    assert state.get_grab(conn, gid)["state"] == "held"
 
 
 def test_a_disk_error_met_by_a_transfer_is_noted_for_the_disk(conn, lib, show, monkeypatch):

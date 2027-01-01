@@ -1451,9 +1451,16 @@ class Importer:
                 if outcome.failure is Failure.IN_USE:
                     raise _Watched
                 faults.note(conn, src if outcome.side == "source" else target, outcome)
-                # A rename a crash cut short of its step: the file is at the target already.
-                vanished = outcome.failure is Failure.SOURCE_VANISHED
-                if not (vanished and _plain_file(target) and not _old_file_at(target, aside)):
+                # A rename cut short of its step: the step's own file is at the target already.
+                if not (
+                    outcome.failure is Failure.SOURCE_VANISHED
+                    and _plain_file(target)
+                    and not _old_file_at(target, aside)
+                    and not _is_anothers(conn, grab, step)
+                ):
+                    # The file may be in place on a disk that went: the step stays open for it.
+                    if fault := _root_fault(conn, title.root):
+                        raise _Hold(fault)
                     away = not os.path.lexists(src) and disk_away(conn, src)
                     fault = DISK_AWAY if away else f"{outcome.failure}: {outcome.detail}"
                     raise _Hold(fault, fail=True)
@@ -1643,6 +1650,9 @@ class Importer:
         try:
             size = os.stat(target).st_size
         except OSError as exc:
+            # Gone with its disk, it is recorded once that is back.
+            if fault := _root_fault(conn, title.root):
+                raise _Hold(fault) from None
             raise _Hold(f"{_PLACED_GONE}{exc}", fail=True) from None
         relative = posixpath.relpath(target, posixpath.join(title.root, title.row["path"]))
         fields = _file_fields(conn, grab, size)
