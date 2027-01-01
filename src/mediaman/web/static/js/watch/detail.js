@@ -427,6 +427,7 @@
   function open(ref, opts) {
     opts = opts || {};
     if (!REF_RE.test(ref)) return;
+    if (opts.push && !address.still(function () { open(ref, opts); })) return;
     if (isOpen && cur && cur.ref === ref) return;
     dropPicture();
     afterClose = false; // another title takes the place: the press is no longer wanted

@@ -81,8 +81,22 @@ def test_following_a_downloading_title_to_downloads_shuts_the_card_and_leaves_th
         context.close()
 
 
+# The card shuts in two stages: first the step back through the history is on its way, then the
+# card plays its way out. Each press of the other title is made by what marks its stage.
+_PRESS_BOTH = {
+    "before the step back": "downloads.click(); other.click();",
+    "as the card shuts": """new MutationObserver((_, seen) => {
+          if (!ttl.classList.contains('is-leaving')) return;
+          seen.disconnect();
+          other.click();
+        }).observe(ttl, { attributeFilter: ['class'] });
+        downloads.click();""",
+}
+
+
+@pytest.mark.parametrize("when", _PRESS_BOTH)
 def test_opening_another_title_while_the_card_shuts_does_not_open_downloads_behind_it(
-    browser: Any, watch_state: WatchApp
+    browser: Any, watch_state: WatchApp, when: str
 ) -> None:
     watch_state.download("Windward", "downloading", 40)
     context = capture.new_context(
@@ -96,20 +110,21 @@ def test_opening_another_title_while_the_card_shuts_does_not_open_downloads_behi
         ref = page.locator('a[data-title-ref]:not(:has-text("Windward"))').first.get_attribute(
             "data-title-ref"
         )
-        page.click("#ttl [data-dl-open]")
-        # The page is clickable while the card shuts: open another title in that window.
         page.evaluate(
             """ref => {
-              const a = [...document.querySelectorAll('a[data-title-ref="' + ref + '"]')]
+              const ttl = document.getElementById('ttl');
+              const downloads = ttl.querySelector('[data-dl-open]');
+              const other = [...document.querySelectorAll('a[data-title-ref="' + ref + '"]')]
                 .find(n => n.getClientRects().length && !n.closest('#ttl'));
-              a.click();
-            }""",
+              PRESS
+            }""".replace("PRESS", _PRESS_BOTH[when]),
             ref,
         )
-        page.wait_for_function("() => !document.getElementById('ttl').hidden")
+        # Long enough for the step back, or for it to be given up.
         page.wait_for_timeout(1200)
         capture.settle(page)
         assert not page.evaluate("() => document.getElementById('ttl').hidden")
+        assert page.evaluate("location.pathname").endswith("-" + ref.rsplit("-", 1)[1])
         assert not page.evaluate("() => !!document.querySelector('#you.is-open')")
 
         page.keyboard.press("Escape")

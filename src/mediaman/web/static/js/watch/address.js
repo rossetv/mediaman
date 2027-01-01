@@ -22,6 +22,7 @@
  * other layer is brought into line. open and close may return true: the layer
  * places the page's scroll itself. close(name, done) calls *done* once the
  * close has run its course: made, or given up with the layer still open.
+ * Whoever opens something asks still() first: a step still on its way would close it.
  * watch.js calls start() last.
  *
  * Needs watch/core.js.
@@ -51,6 +52,7 @@
   var started = false;
   var leaving = null; // the step asked of the browser and not yet made: { close, timer, then, land, done }
   var late = null; // the step given up on, should the browser make it after all: { by, id, until }
+  var opening = null; // what waits for the steps to be over before it opens
   var undoing = false; // a step through the history being taken back while a layer is asked
   var letThrough = false; // the next step through the history was let go by its layer
   var places = {}; // each entry's scroll, by id
@@ -438,6 +440,7 @@
       if (asked.done) asked.done();
       // What waited on the step is dropped with it.
       if (asked.then) asked.then.dropped();
+      openWaiting();
     }, LATE_MS) };
     window.history.go(by);
   }
@@ -447,6 +450,21 @@
     if (leaving.then) leaving.then.dropped();
     leaving.then = fn;
     fn.dropped = dropped || function () {};
+  }
+
+  /* True: no step is under way, go on and open. Else false, and *fn* is called once
+     the step is made or given up; the last one asked wins. */
+  function still(fn) {
+    if (!leaving) return true;
+    opening = fn;
+    return false;
+  }
+
+  function openWaiting() {
+    var fn = opening;
+    opening = null;
+    // What the step was followed by may have started another.
+    if (fn && still(fn)) fn();
   }
 
   /* The address without the layer's own part. */
@@ -550,6 +568,7 @@
     letGo();
     if (asked && asked.done) asked.done();
     if (asked && asked.then) asked.then();
+    openWaiting();
   }
 
   /* ── Scroll and focus ── */
@@ -982,6 +1001,7 @@
   window.MMWatch.address = {
     layer: layer,
     start: start,
+    still: still,
     url: url,
     location: here,
     path: function (to) { return shown(inner(to)); },
