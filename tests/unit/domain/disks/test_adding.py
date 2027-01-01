@@ -1009,7 +1009,7 @@ def test_a_title_still_unread_when_the_week_ends_is_logged_then_and_once(
     _film(plex, 7, [f"{garage}/films/Old Harbour/Old Harbour.mkv"])
 
     def told():
-        return [r.getMessage() for r in caplog.records if "left_out" in r.getMessage()]
+        return [r.getMessage() for r in caplog.records if "disks.title_left_out" in r.getMessage()]
 
     for day in (1, 3, 6):
         adding.carry_on(conn, plex, None, now=NOW + timedelta(days=day))
@@ -1688,7 +1688,7 @@ def test_a_title_left_out_at_a_disks_reading_is_logged_once_with_its_reason(
     for minutes in (1, 2, 5):
         adding.carry_on(conn, plex, None, now=NOW + timedelta(minutes=minutes))
 
-    told = [r.getMessage() for r in caplog.records if "left_out" in r.getMessage()]
+    told = [r.getMessage() for r in caplog.records if "disks.title_left_out" in r.getMessage()]
     assert len(told) == 1
     assert "Home Video" in told[0] and "Plex has no TMDB id for it" in told[0]
 
@@ -1868,6 +1868,6 @@ def test_a_show_that_left_and_is_known_by_tmdbs_name_alone_is_logged(
     _read(conn, plex)
 
     assert _filed(conn) == [(9, 1, None), (9, 2, None)]
-    told = [r.getMessage() for r in caplog.records if "left_out" in r.getMessage()]
+    told = [r.getMessage() for r in caplog.records if "disks.title_left_out" in r.getMessage()]
     assert len(told) == 1
     assert "Orbit VII" in told[0] and "left the library" in told[0]
