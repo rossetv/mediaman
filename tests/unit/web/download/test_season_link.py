@@ -98,6 +98,37 @@ def test_the_link_asks_for_that_season_alone_and_mails_for_it(
     assert tuple(row) == (2, _TVDB)
 
 
+def test_a_link_for_a_shows_other_listing_gives_its_own_deletions_the_tvdb_id(
+    client, conn, secret_key, engine
+):
+    held = TitleKey("tv", 60623)
+    engine.know_show(held.tmdb_id, "Fargo", tvdb_id=_TVDB, seasons={1: [PAST], 2: [PAST]})
+    engine.add_title(held, frozenset({1}))
+    audit_id = _delete_season(conn, 2)
+    conn.execute("UPDATE deleted_media SET tvdb_id = NULL")
+    conn.commit()
+
+    assert client.post(_link(secret_key, audit_id)).status_code == 200
+
+    assert [r[0] for r in conn.execute("SELECT tvdb_id FROM deleted_media")] == [_TVDB]
+
+
+def test_a_deletions_link_goes_to_the_show_held_under_its_tvdb_id_whatever_its_name(
+    client, conn, secret_key, engine
+):
+    held = TitleKey("tv", 60623)
+    engine.know_show(held.tmdb_id, "Fargo Stories", tvdb_id=_TVDB, seasons={1: [PAST], 2: [PAST]})
+    engine.add_title(held, frozenset({1}))
+    link = _link(secret_key, _delete_season(conn, 2))
+
+    assert client.get(link).json()["item"]["tmdb_id"] == held.tmdb_id
+    resp = client.post(link)
+
+    assert (resp.status_code, resp.json()["tmdb_id"]) == (200, held.tmdb_id)
+    assert {s.number for s in engine.states([held])[held].seasons if s.wanted} == {1, 2}
+    assert engine.states([SHOW]) == {}
+
+
 def test_a_season_already_complete_is_already_there_and_frees_the_link(
     client, conn, secret_key, engine
 ):

@@ -279,9 +279,10 @@ def record_season(
             return "removed"
         latest = _last_deletions(conn, show)
         deleted = max(latest.get(number, 0), latest.get(None, 0))
-        detail = f"Added season {number} of '{title}' by {actor}"
+        by = f" by {actor}" if actor else ""  # an ask from an address alone names nobody
+        detail = f"Added season {number} of '{title}'{by}"
         if not added:
-            detail = f"Asked for season {number} of '{title}' by {actor}; it was wanted already"
+            detail = f"Asked for season {number} of '{title}'{by}; it was wanted already"
         if added or not _downloaded_since(conn, show, number, deleted):
             log_audit(conn, f"tvdb:{show.tvdb_id}:s{number}", "downloaded", detail, actor=actor)
         record_download_notification(
@@ -293,6 +294,6 @@ def record_season(
             tvdb_id=show.tvdb_id,
             service="sonarr",
             season_number=number,
-            username=actor,
+            username=actor or None,
         )
     return None

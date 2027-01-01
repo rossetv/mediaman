@@ -341,15 +341,26 @@ def test_a_phone_held_sideways_gives_a_long_quality_menu_the_room_down_to_its_bu
 
 
 def test_a_phone_held_sideways_shows_every_quality_at_once(browser, mediaman):
+    # The tallest menu four qualities make: a line under the Original, and the note below them all.
+    def plays_as_stored(route):
+        answer = route.fetch()
+        said = answer.json()
+        rows = [
+            {**row, "height": 1080} if row["kind"] == "original" else row
+            for row in said["qualities"]
+        ]
+        route.fulfill(response=answer, json={**said, "qualities": rows, "original_why": None})
+
     context = browser.new_context(viewport={"width": 844, "height": 390})
     try:
         amy = json.loads((mediaman.data / "people.json").read_text())["amy"]
         context.add_cookies([{"name": PLAIN_SESSION_COOKIE, "value": amy, "url": mediaman.url}])
         page = context.new_page()
         page.add_init_script("HTMLMediaElement.prototype.play = () => new Promise(() => {});")
+        page.route("**/api/watch/stream", plays_as_stored)
         page.goto(f"{mediaman.url}/watch/play/{test_tv.FILM}")
         page.click("[data-quality-btn]")
-        page.wait_for_selector("[data-quality-menu] [data-quality]")
+        page.wait_for_selector("[data-quality-menu] .player-menu-sub")
 
         rows, hidden = page.evaluate(
             """() => {

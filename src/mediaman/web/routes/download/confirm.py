@@ -11,7 +11,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
-from mediaman.domain.downloads.notifications import has_unsent_notification, requested_tvdb_id
+from mediaman.domain.downloads.notifications import has_unsent_notification
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineError, Kind, Title, TitleStatus
 from mediaman.domain.library import catalog as watch_catalog
@@ -21,6 +21,7 @@ from mediaman.domain.library.metadata.item_enrichment import (
     tidy_summary,
 )
 from mediaman.domain.mail.choices import goes_to
+from mediaman.domain.media_actions.requests import held_show
 from mediaman.platform.crypto import (
     download_token_expired,
     generate_poll_token,
@@ -407,8 +408,10 @@ def download_page(request: Request, token: str) -> HTMLResponse:
     tmdb_id_raw = payload.get("tmdb")
     tmdb_id: int | None = int(tmdb_id_raw) if isinstance(tmdb_id_raw, int) else None
     tvdb_id = season.tvdb_id if season else None
-    if tvdb_id is None and mt == "tv" and tmdb_id:
-        tvdb_id = requested_tvdb_id(conn, tmdb_id)
+    if mt == "tv" and tmdb_id:
+        view = watch_catalog.download_view()
+        tmdb_id, tvdb_id = held_show(conn, view, tmdb_id, str(item["title"]), tvdb_id)
+        item["tmdb_id"] = tmdb_id
     read = _resolve_download_state(item, conn, tmdb_id, config.secret_key, mt, tvdb_id)
     if item["download_state"] is None and is_token_used(conn, token):
         item["download_state"] = "used"

@@ -55,7 +55,7 @@ Renamed or moved a library's folder on a disk? [Tell mediaman and Plex](install.
 3. Run `docker compose up -d`.
 4. Open Settings → Disk space → **Add a disk**, pick it and press **Add this disk**.
 
-mediaman makes the folders, adds them to your Plex libraries and sets up NZBGet. What is on the disk already stays as it is. Films and episodes in those `films`, `tv` and `anime` folders are in your library once Plex has scanned them; move others into them. Only a disk mediaman used before is tidied: where a film or episode on it was downloaded again meanwhile, the better copy stays and the other is deleted a day later. One in parts, or in several versions on that disk, is left alone.
+mediaman makes the folders, adds them to your Plex libraries and sets up NZBGet. What is on the disk already stays as it is. Films and episodes in those `films`, `tv` and `anime` folders are in your library once Plex has scanned them; move others into them. Of a film or show found there that is new to mediaman, nothing more is downloaded until somebody asks for it on its page. Only a disk mediaman used before is tidied: where a film or episode on it was downloaded again meanwhile, the better copy stays and the other is deleted a day later. One in parts, or in several versions on that disk, is left alone.
 
 - User 1000 must be able to write to the disk.
 - NZBGet is set up only while nothing is downloading. Until then mediaman starts no download of its own, for up to six hours. It needs NZBGet 25.4 or newer.

@@ -15,6 +15,7 @@ from mediaman.domain.engine.api import (
     AlreadyImporting,
     EngineUnavailable,
     EpisodeRef,
+    HeldUnder,
     Overrides,
     TitleKey,
     UnknownDownload,
@@ -33,7 +34,7 @@ from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.library import presence, store, wanted
 from mediaman.domain.engine.live import actions, reads
 from mediaman.domain.engine.metadata.tmdb import TmdbError, TmdbNotFoundError
-from mediaman.domain.engine.metadata.types import MovieInfo, SeriesInfo
+from mediaman.domain.engine.metadata.types import AltTitle, MovieInfo, SeriesInfo
 from mediaman.domain.engine.search.context import load_context
 from tests.helpers.factories import insert_media_item
 from tests.helpers.import_steps import begin_step
@@ -273,6 +274,41 @@ def test_a_new_show_never_gets_the_folder_of_another_of_its_name(conn, libraries
         "/media/tv/Salt Road (2021) {tmdb-13}",
         "/media/tv/Reed (2021) {tmdb-14}",
     ]
+
+
+@pytest.mark.parametrize(
+    ("title", "others"),
+    [("harbour lights", ()), ("Lumières du port", ("Harbour Lights",))],
+    ids=["by its name", "by another title of it"],
+)
+def test_a_show_held_under_tmdbs_other_listing_of_it_is_not_added_again(
+    conn, show, press, title, others
+):
+    tmdb, refresh = Tmdb(), Refresher()
+    alt = tuple(AltTitle(other, "tmdb") for other in others)
+    tmdb.series_by_id[12] = SeriesInfo(tmdb_id=12, title=title, tvdb_id=99, alt_titles=alt)
+    press.clear()
+
+    with pytest.raises(HeldUnder) as held:
+        _add(conn, TitleKey("tv", 12), press=press, refresh=refresh, tmdb=tmdb)
+
+    assert held.value.tmdb_id == SHOW.tmdb_id
+    assert [r["tmdb_id"] for r in conn.execute("SELECT tmdb_id FROM engine_series")] == [11]
+    assert (refresh.calls, press) == ([], [])
+
+
+@pytest.mark.parametrize(
+    ("title", "tvdb_id"),
+    [("Harbour Lights: The Crossing", 99), ("Harbour Lights", 98), ("Harbour Lights", None)],
+    ids=["a part of it", "another of its name", "one with no TVDB id"],
+)
+def test_a_show_only_like_one_that_is_held_is_added_beside_it(conn, show, press, title, tvdb_id):
+    tmdb = Tmdb()
+    tmdb.series_by_id[12] = SeriesInfo(tmdb_id=12, title=title, tvdb_id=tvdb_id)
+
+    added = _add(conn, TitleKey("tv", 12), press=press, tmdb=tmdb)
+
+    assert (added.outcome, added.title.name) == (AddOutcome.ADDED, title)
 
 
 def test_a_new_show_that_plex_has_already_takes_the_folder_it_is_in(conn, libraries, press):

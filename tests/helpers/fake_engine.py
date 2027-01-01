@@ -44,6 +44,7 @@ from mediaman.domain.engine.api import (
     Evicted,
     GrabRefused,
     Health,
+    HeldUnder,
     Kind,
     Landing,
     LastChoice,
@@ -71,6 +72,7 @@ from mediaman.domain.engine.api import (
     UnknownTitle,
     Way,
 )
+from mediaman.domain.engine.decide.whose import name_of
 from mediaman.domain.engine.importing.run import disk_is_away
 from mediaman.domain.engine.problems import Problem
 from mediaman.domain.engine.reasons import plain_reason
@@ -353,8 +355,13 @@ class FakeEngine:
         meta = self._catalog.get(key)
         if meta is None:
             raise UnknownTitle(f"no title {key}")
-        units = self._units(key, seasons, specials=seasons is not None)
         tracked = self._titles.get(key)
+        if tracked is None and key.kind == "tv":
+            for other in self._titles.values():
+                same = (other.title.tvdb_id, name_of(other.title.name))
+                if meta.tvdb_id and same == (meta.tvdb_id, name_of(meta.name)):
+                    raise HeldUnder(other.title.key.tmdb_id)
+        units = self._units(key, seasons, specials=seasons is not None)
         if tracked is None:
             root = self._roots["anime" if meta.anime else key.kind]
             folder = f"{root}/{meta.name}" + (f" ({meta.year})" if key.kind == "movie" else "")

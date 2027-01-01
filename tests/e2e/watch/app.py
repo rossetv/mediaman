@@ -140,6 +140,11 @@ class WatchApp:
         link: str = self.get_json(f"/_watch/stop_link?{params}")
         return link
 
+    def show_link(self, title: str, tmdb_id: int) -> str:
+        """The address of the page a mail's link for the show opens."""
+        params = urlencode({"title": title, "tmdb_id": tmdb_id})
+        return self.url + str(self.get_json(f"/_watch/show_link?{params}"))
+
     def escaped(self) -> list[str]:
         """What tried to leave this machine, as the server saw it."""
         return (self.data / "escaped.log").read_text().splitlines()

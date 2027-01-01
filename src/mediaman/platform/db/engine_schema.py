@@ -164,6 +164,7 @@ CREATE TABLE IF NOT EXISTS engine_series (
     -- evicted as they appear; cleared when the whole show is wanted again.
     evicted_whole INTEGER NOT NULL DEFAULT 0 CHECK (evicted_whole IN (0, 1))
 );
+CREATE INDEX IF NOT EXISTS idx_engine_series_path ON engine_series(path);
 CREATE INDEX IF NOT EXISTS idx_engine_series_tvdb_id ON engine_series(tvdb_id);
 CREATE INDEX IF NOT EXISTS idx_engine_series_profile_id ON engine_series(profile_id);
 CREATE INDEX IF NOT EXISTS idx_engine_series_root_folder_id ON engine_series(root_folder_id);
@@ -221,6 +222,8 @@ CREATE TABLE IF NOT EXISTS engine_episode_files (
     folder TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_engine_episode_files_root ON engine_episode_files(root_folder_id);
+CREATE INDEX IF NOT EXISTS idx_engine_episode_files_folder ON engine_episode_files(folder)
+    WHERE folder IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_engine_episode_files_series_id
     ON engine_episode_files(series_id);
 CREATE INDEX IF NOT EXISTS idx_engine_episode_files_grab
@@ -300,6 +303,7 @@ CREATE TABLE IF NOT EXISTS engine_movies (
     -- it, empty when TMDB has none.
     release_years TEXT
 );
+CREATE INDEX IF NOT EXISTS idx_engine_movies_path ON engine_movies(path);
 CREATE INDEX IF NOT EXISTS idx_engine_movies_file_id ON engine_movies(file_id);
 CREATE INDEX IF NOT EXISTS idx_engine_movies_profile_id ON engine_movies(profile_id);
 CREATE INDEX IF NOT EXISTS idx_engine_movies_root_folder_id ON engine_movies(root_folder_id);
@@ -342,6 +346,8 @@ CREATE TABLE IF NOT EXISTS engine_movie_files (
     folder TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_engine_movie_files_root ON engine_movie_files(root_folder_id);
+CREATE INDEX IF NOT EXISTS idx_engine_movie_files_folder ON engine_movie_files(folder)
+    WHERE folder IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_engine_movie_files_movie_id ON engine_movie_files(movie_id);
 CREATE INDEX IF NOT EXISTS idx_engine_movie_files_grab
     ON engine_movie_files(imported_from_grab_id);
