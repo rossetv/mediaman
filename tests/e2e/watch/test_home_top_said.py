@@ -21,10 +21,11 @@ def _said(request: Any, name: str = "up_next") -> set[str]:
     return set(parse_qs(urlsplit(request.url).query).get(name, []))
 
 
+# By wheel: until a person moves it or it has stood there for a second, a row is held at its start.
 def _to_the_end(page: Any) -> None:
     row = page.locator('[data-row-id="recent"] .watch-row__scroll')
-    row.scroll_into_view_if_needed()
-    row.evaluate("(el) => { el.scrollLeft = el.scrollWidth; }")
+    row.hover()
+    page.mouse.wheel(row.evaluate("(el) => el.scrollWidth"), 0)
 
 
 @pytest.mark.parametrize("watch_state", ["home_new"], indirect=True)
