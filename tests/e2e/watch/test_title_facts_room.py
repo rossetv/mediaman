@@ -38,8 +38,7 @@ def _at_rest(page: Any, until: str) -> dict[str, Any]:
           window.__same = now && now === window.__was ? window.__same + 1 : 0;
           window.__was = now;
           return window.__same >= 10;
-        }}""",
-        timeout=10_000,
+        }}"""
     )
     return page.evaluate(_PLACES)
 
