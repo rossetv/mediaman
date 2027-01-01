@@ -29,6 +29,7 @@ from mediaman.domain.engine.api import (
     Engine,
     EngineError,
     EngineUnavailable,
+    HeldUnder,
     TitleKey,
     TitleStatus,
     UnknownTitle,
@@ -39,6 +40,7 @@ from mediaman.domain.media_actions.requests import (
     ASKING_OFF,
     being_read,
     engine_refusal,
+    held_show,
     keep_if_read_fails,
     leaving_film_refusal,
     may_ask,
@@ -74,7 +76,7 @@ from ._season import (
     show_media_id,
 )
 from ._tokens import _mark_token_used, _unmark_token_used, token_account
-from .confirm import held_listing, library_lists, read_download_state, why_no_play
+from .confirm import library_lists, read_download_state, why_no_play
 
 logger = logging.getLogger(__name__)
 
@@ -96,7 +98,10 @@ class DownloadPayload(TypedDict):
     token: str
     exp: int
     title: str
+    #: The id the title is held under, once that is known.
     tmdb_id: int | None
+    #: The id the link carries.
+    linked_id: int | None
     email: str | None
     #: The account the link names; None for an older link, which names only an address.
     username: str | None
@@ -109,6 +114,8 @@ class DownloadPayload(TypedDict):
     #: seasons in ``started_seasons``, None for the whole title.
     started: NotRequired[bool]
     started_seasons: NotRequired[frozenset[int] | None]
+    #: Somebody else's ask was having the title read as this one came.
+    reading: NotRequired[bool]
 
 
 def _record_and_respond(
@@ -117,7 +124,7 @@ def _record_and_respond(
     email: str | None,
     title: str,
     media_type: str,
-    tmdb_id: int | None,
+    tmdb_id: int,
     service: str,
     audit_action: str,
     audit_detail: str,
@@ -128,6 +135,7 @@ def _record_and_respond(
     season_number: int | None = None,
     audit_id: str | None = None,
     kept_out: str = "",
+    linked_id: int | None = None,
 ) -> JSONResponse:
     """Audit, notify, commit, mint a poll token and return the success response.
 
@@ -141,8 +149,9 @@ def _record_and_respond(
         )
     with conn:
         log_audit(conn, audit_id, audit_action, audit_detail, actor=actor)
-        if season_number is not None and tmdb_id is not None and tvdb_id is not None:
-            fill_show_tvdb_id(conn, tmdb_id=tmdb_id, tvdb_id=tvdb_id)
+        if season_number is not None and tvdb_id is not None:
+            for listing in {tmdb_id, linked_id or tmdb_id}:
+                fill_show_tvdb_id(conn, tmdb_id=listing, tvdb_id=tvdb_id)
         if email:
             record_download_notification(
                 conn,
@@ -155,15 +164,15 @@ def _record_and_respond(
                 season_number=season_number,
                 username=username,
             )
-        if tmdb_id is not None and tvdb_id is not None:
-            remember_tvdb_id(conn, tmdb_id=tmdb_id, tvdb_id=tvdb_id)
+        if tvdb_id is not None:
+            _remember(conn, tvdb_id, tmdb_id, linked_id)
 
     poll_token = generate_poll_token(
         media_item_id=(
             show_media_id(title, season_number) if service == "sonarr" else f"radarr:{title}"
         ),
         service=service,
-        tmdb_id=tmdb_id if tmdb_id is not None else 0,
+        tmdb_id=tmdb_id,
         secret_key=secret_key,
     )
     what = f"'{title}'"
@@ -184,6 +193,13 @@ def _record_and_respond(
             "poll_token": poll_token,
         }
     )
+
+
+def _remember(conn: sqlite3.Connection, tvdb_id: int, tmdb_id: int, linked_id: int | None) -> None:
+    """Keep the show's TVDB id for its link's own listing too, so that the page, opened again,
+    finds the one held. Does not commit."""
+    for listing in {tmdb_id, linked_id or tmdb_id}:
+        remember_tvdb_id(conn, tmdb_id=listing, tvdb_id=tvdb_id)
 
 
 class _AlreadyThere(Exception):
@@ -291,7 +307,7 @@ def _already_there(
             )
     if title is not None and tvdb_id is not None:
         with conn:
-            remember_tvdb_id(conn, tmdb_id=tmdb_id, tvdb_id=tvdb_id)
+            _remember(conn, tvdb_id, tmdb_id, payload["linked_id"])
     there = _AlreadyThere(state, mail_to_come=mail_to_come, releases_link=not fetched)
     if state == ACTION_IN_LIBRARY and not library_lists(
         conn, payload["secret_key"], media_type, tmdb_id, title, payload["title"]
@@ -321,11 +337,14 @@ def _submit_to_engine(
     season = payload["season"]
     if not movie:
         view = watch_catalog.download_view()
-        tmdb_id, known = held_listing(conn, view, tmdb_id, season.tvdb_id if season else None)
+        tmdb_id, known = held_show(
+            conn, view, tmdb_id, payload["title"], season.tvdb_id if season else None
+        )
         if unread := unread_show(view, known):
             raise unread
         # All that is recorded, mailed and polled from here goes by the id held.
         payload["tmdb_id"] = tmdb_id
+    payload["reading"] = being_read("movie" if movie else "tv", tmdb_id)
     if movie and (refused := removed_film_refusal(conn, engine, payload["title"], tmdb_id, role)):
         _unmark_token_used(payload["token"])
         return respond_failure(refused, status=403, why=refused)
@@ -434,7 +453,20 @@ def _submit_to_engine(
         season_number=season_number,
         audit_id=audit_id,
         kept_out=kept_out,
+        linked_id=payload["linked_id"],
     )
+
+
+def _submit(
+    payload: DownloadPayload, conn: sqlite3.Connection, engine: Engine, media_type: str
+) -> JSONResponse:
+    """``_submit_to_engine``, begun again where only TMDB could tell, as the show was about to be
+    added, that it is held under its other listing."""
+    try:
+        return _submit_to_engine(payload, conn, engine, media_type)
+    except HeldUnder as held:
+        payload["tmdb_id"] = held.tmdb_id
+        return _submit_to_engine(payload, conn, engine, media_type)
 
 
 def _validate_token_request(
@@ -523,6 +555,7 @@ def _build_dl_payload(
         "exp": int(payload.get("exp", 0)),
         "title": title,
         "tmdb_id": tmdb_id,
+        "linked_id": tmdb_id,
         "email": email,
         "username": username,
         "audit_action": audit_action,
@@ -555,6 +588,7 @@ def _answer_already_there(
     service = "radarr" if media_type == "movie" else "sonarr"
     extra: dict[str, object] = {}
     if tmdb_id:
+        extra["tmdb_id"] = tmdb_id
         extra["poll_token"] = generate_poll_token(
             media_item_id=(
                 show_media_id(title, season_number) if service == "sonarr" else f"radarr:{title}"
@@ -646,11 +680,10 @@ def download_submit(request: Request, token: str) -> JSONResponse:
 
     title = dl_payload["title"]
     kind: Literal["movie", "tv"] = "movie" if media_type == "movie" else "tv"
-    tmdb_id = dl_payload["tmdb_id"] or 0
-    reading = being_read(kind, tmdb_id)
 
     def keep_ask() -> None:
-        if reading or being_read(kind, tmdb_id):
+        tmdb_id = dl_payload["tmdb_id"] or 0
+        if dl_payload.get("reading") or being_read(kind, tmdb_id):
             season = dl_payload["season"]
             seasons = None
             if season and season.season_number is not None:
@@ -659,7 +692,7 @@ def download_submit(request: Request, token: str) -> JSONResponse:
             keep_if_read_fails(conn, kind, tmdb_id, email, username, seasons)
 
     try:
-        result = _submit_to_engine(dl_payload, conn, current.engine(), media_type)
+        result = _submit(dl_payload, conn, current.engine(), media_type)
         # Phase 2 (success): the reservation row stays, so the token cannot be replayed.
         if result.status_code < 400:
             _note_asker(conn, actor, dl_payload, media_type)

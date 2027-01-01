@@ -51,8 +51,8 @@ Seams, all in this process and none in the app:
 - control: ``GET /_watch/state/<name>``, ``/_watch/step`` and
   ``/_watch/download?title=&stage=&percent=`` switch state, take a timed step, and move a
   download along; each answers what it did as JSON. ``/_watch/stop_link?site=&email=&what=`` answers
-  with the link a mail to that address ends with, and ``/_watch/later?minutes=`` moves the
-  clock on.
+  with the link a mail to that address ends with, ``/_watch/show_link?title=&tmdb_id=`` with the
+  path of the one a mail has for a show, and ``/_watch/later?minutes=`` moves the clock on.
 - web address: in the ``sign_in_*`` states it is this app's own, ``http://localhost``, where
   passkeys work, and there alone a Claude is let in without https (``_install_local_address``).
 """
@@ -908,6 +908,7 @@ def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
     from fastapi.responses import JSONResponse, PlainTextResponse, Response
 
     from mediaman.domain.mail.links import stop_url
+    from mediaman.platform.crypto import generate_download_token
     from mediaman.platform.db import open_thread_connection
     from mediaman.web.routes import downloads_strip
 
@@ -994,6 +995,19 @@ def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
         return JSONResponse(stop_url(email, cast(Any, what), site, secret_key))
 
     app.add_api_route("/_watch/stop_link", stop_link, methods=["GET"])
+
+    def show_link(title: str, tmdb_id: int) -> JSONResponse:
+        token = generate_download_token(
+            action="download",
+            title=title,
+            media_type="tv",
+            tmdb_id=tmdb_id,
+            recommendation_id=None,
+            secret_key=secret_key,
+        )
+        return JSONResponse(f"/download/{token}")
+
+    app.add_api_route("/_watch/show_link", show_link, methods=["GET"])
 
     def play(title: str = "", user: str = "bob") -> Response:
         def go(conn: sqlite3.Connection) -> dict[str, Any]:

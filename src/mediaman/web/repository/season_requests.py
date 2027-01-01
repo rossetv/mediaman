@@ -293,6 +293,6 @@ def record_season(
             tvdb_id=show.tvdb_id,
             service="sonarr",
             season_number=number,
-            username=actor,
+            username=actor or None,
         )
     return None

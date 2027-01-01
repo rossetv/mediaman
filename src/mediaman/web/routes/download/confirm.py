@@ -11,7 +11,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
-from mediaman.domain.downloads.notifications import has_unsent_notification, requested_tvdb_id
+from mediaman.domain.downloads.notifications import has_unsent_notification
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineError, Kind, Title, TitleStatus
 from mediaman.domain.library import catalog as watch_catalog
@@ -229,18 +229,6 @@ def _own_pictures(
     ) or site_tmdb_image_url(poster, "w500", secret_key, base_url, expires_at=expires_at)
 
 
-def held_listing(
-    conn: sqlite3.Connection,
-    view: watch_catalog.DownloadView,
-    tmdb_id: int,
-    season_tvdb_id: int | None,
-) -> tuple[int, int | None]:
-    """The TMDB id a link for the show *tmdb_id* means, and its TVDB id: TMDB lists some shows
-    twice, and the one the engine holds may be the other (``held_show``)."""
-    known = season_tvdb_id or requested_tvdb_id(conn, tmdb_id)
-    return held_show(conn, view, tmdb_id, known)
-
-
 def read_download_state(
     mt: str, *, tmdb_id: int, season_number: int | None, tvdb_id: int | None
 ) -> tuple[str | None, Title | None]:
@@ -422,7 +410,7 @@ def download_page(request: Request, token: str) -> HTMLResponse:
     tvdb_id = season.tvdb_id if season else None
     if mt == "tv" and tmdb_id:
         view = watch_catalog.download_view()
-        tmdb_id, tvdb_id = held_listing(conn, view, tmdb_id, tvdb_id)
+        tmdb_id, tvdb_id = held_show(conn, view, tmdb_id, str(item["title"]), tvdb_id)
         item["tmdb_id"] = tmdb_id
     read = _resolve_download_state(item, conn, tmdb_id, config.secret_key, mt, tvdb_id)
     if item["download_state"] is None and is_token_used(conn, token):

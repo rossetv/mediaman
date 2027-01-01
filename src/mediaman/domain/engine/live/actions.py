@@ -16,7 +16,7 @@ from collections.abc import Callable, Collection
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from mediaman.domain.engine import config_store, failures, state
+from mediaman.domain.engine import adopt_plex, config_store, failures, state
 from mediaman.domain.engine.api import (
     STOPPED,
     UNWANTED,
@@ -26,6 +26,7 @@ from mediaman.domain.engine.api import (
     EngineUnavailable,
     EpisodeRef,
     Evicted,
+    HeldUnder,
     Kind,
     MediaFile,
     Overrides,
@@ -523,7 +524,8 @@ def _create(
     refresh_title: RefreshTitle,
 ) -> tuple[sqlite3.Row, bool]:
     """Look the title up, track it and read its episodes; the flag says this call added it
-    (not another call meanwhile). Nothing is left behind when it fails."""
+    (not another call meanwhile). Nothing is left behind when it fails, nor written for a show
+    that is held under TMDB's other listing of it: ``HeldUnder``."""
     if sources.tmdb is None:
         raise EngineUnavailable("no TMDB key is set, so a title cannot be looked up")
     try:
@@ -561,6 +563,11 @@ def _create(
     try:
         # One transaction, so two titles of one name added at once cannot take one folder.
         with write_transaction(conn):
+            if isinstance(info, SeriesInfo):
+                names = (info.title, *(alt.title for alt in info.alt_titles))
+                held = adopt_plex.tracked(conn, "episode", key.tmdb_id, tvdb_id, names)
+                if held is not None and held["tmdb_id"] != key.tmdb_id:
+                    raise HeldUnder(held["tmdb_id"])
             where["path"] = store.free_folder(
                 conn,
                 _STORE_KIND[key.kind],

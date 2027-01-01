@@ -8,7 +8,11 @@ from unittest.mock import MagicMock
 import pytest
 
 from mediaman.domain.auth.password_hash import create_user
-from mediaman.domain.downloads.notifications import check_download_notifications
+from mediaman.domain.downloads.notifications import (
+    check_download_notifications,
+    record_download_notification,
+    remember_tvdb_id,
+)
 from mediaman.domain.downloads.request_updates import send_request_updates
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
@@ -24,6 +28,7 @@ from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.library.scanner.repository.media_items import upsert_media_item
 from mediaman.domain.media_actions import requests as svc
 from mediaman.domain.media_actions.seasons import SeasonPicks
+from mediaman.platform.rate_limit import RateLimiter
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.web.repository import asked
@@ -867,8 +872,8 @@ def _plex_files_it_as_777(conn, fake, *, tvdb_id: int | None = 9701, removed: bo
     conn.commit()
 
 
-def _ask_plex_s(conn, **kw):
-    return _add(conn, kind="tv", tmdb_id=PLEX_SHOW.tmdb_id, title="Salt Road", **kw)
+def _ask_plex_s(conn, title="Salt Road", **kw):
+    return _add(conn, kind="tv", tmdb_id=PLEX_SHOW.tmdb_id, title=title, **kw)
 
 
 @pytest.mark.parametrize(
@@ -897,19 +902,144 @@ def test_a_show_plex_files_under_another_number_is_asked_of_the_series_the_engin
 
 
 @pytest.mark.parametrize(
-    ("held", "tvdb_id"),
-    [(False, 9701), (True, None)],
-    ids=["the engine holds no such show", "no TVDB id is known"],
+    "held", [False, True], ids=["the engine holds no such show", "it holds one it is a part of"]
 )
 def test_a_show_nothing_ties_to_a_held_series_is_added_under_its_own_number(
-    conn, users, fake, held, tvdb_id
+    conn, users, fake, held
 ):
+    name = "Salt Road: The Crossing" if held else "Salt Road"
+    fake.know_show(PLEX_SHOW.tmdb_id, name, tvdb_id=9701, seasons={1: [PAST]})
     if held:
         fake.add_title(SHOW, frozenset({1}))
-    _plex_files_it_as_777(conn, fake, tvdb_id=tvdb_id)
+        # An earlier ask of the part: it shares its TVDB id with the whole.
+        remember_tvdb_id(conn, tmdb_id=PLEX_SHOW.tmdb_id, tvdb_id=9701)
+        conn.commit()
 
-    assert _ask_plex_s(conn).started
+    assert _ask_plex_s(conn, title=name).started
     assert PLEX_SHOW in fake.states([PLEX_SHOW])
+
+
+def _noted(conn) -> set[int]:
+    """The shows anybody is noted as waiting for."""
+    return {
+        row[0]
+        for sql in (
+            "SELECT tmdb_id FROM user_download_requests",
+            "SELECT tmdb_id FROM download_notifications WHERE title != ''",
+            "SELECT tmdb_id FROM asks",
+        )
+        for row in conn.execute(sql)
+    }
+
+
+@pytest.mark.parametrize("picks", [None, SeasonPicks(search_seasons=[2, 3])], ids=["whole", "two"])
+def test_a_show_only_tmdb_can_tell_is_held_is_asked_of_the_one_held(conn, users, fake, picks):
+    fake.add_title(SHOW, frozenset({1}))
+    fake.know_show(
+        PLEX_SHOW.tmdb_id, "Salt Road", tvdb_id=9701, seasons={1: [PAST], 2: [PAST], 3: [PAST]}
+    )
+    _deleted_by_hand(conn, 2)
+
+    result = _ask_plex_s(conn, user="guest", seasons=picks)
+
+    assert result.ok and result.started
+    assert "eason 2" in result.message and "deleted by an admin" in result.message
+    assert set(fake.states([SHOW, PLEX_SHOW])) == {SHOW}
+    assert _wanted(fake) == {1, 3}
+    assert _noted(conn) == {SHOW.tmdb_id}
+
+
+def test_a_press_begun_again_under_the_listing_held_counts_once(conn, users, fake, monkeypatch):
+    fake.add_title(SHOW, frozenset({1}))
+    fake.know_show(PLEX_SHOW.tmdb_id, "Salt Road", tvdb_id=9701, seasons={1: [PAST]})
+    monkeypatch.setattr(svc, "DOWNLOAD_ADMIN_LIMITER", RateLimiter(1, 60))
+
+    assert _ask_plex_s(conn).ok
+
+
+def test_a_show_known_from_an_earlier_ask_is_found_without_asking_tmdb(
+    conn, users, fake, monkeypatch
+):
+    fake.add_title(SHOW, frozenset({1}))
+    remember_tvdb_id(conn, tmdb_id=PLEX_SHOW.tmdb_id, tvdb_id=9701)
+    conn.commit()
+
+    # The source does not know the other number, so an add under it would be refused.
+    assert _ask_plex_s(conn).ok
+    assert _wanted(fake) == {1, 2, 3}
+
+
+@pytest.mark.parametrize("username", ["guest", None], ids=["an account", "an address alone"])
+@pytest.mark.parametrize("seasons", ["null", "[2, 3]"], ids=["whole", "two"])
+def test_an_ask_a_restart_cut_short_goes_to_the_listing_that_is_held(
+    conn, users, fake, username, seasons
+):
+    fake.add_title(SHOW, frozenset({1}))
+    fake.know_show(
+        PLEX_SHOW.tmdb_id, "Salt Road", tvdb_id=9701, seasons={1: [PAST], 2: [PAST], 3: [PAST]}
+    )
+    _deleted_by_hand(conn, 2)
+    email = "someone@example.com"
+    with conn:
+        record_download_notification(
+            conn, email=email, title="Salt Road", media_type="tv", service="sonarr",
+            tmdb_id=PLEX_SHOW.tmdb_id, username=username,
+        )  # fmt: skip
+        svc.mark_unread_ask(conn, "tv", PLEX_SHOW.tmdb_id, email, username, seasons)
+    if username:
+        svc.requested.record(conn, username, "tv", PLEX_SHOW.tmdb_id, NOW)
+
+    svc.finish_unread_asks(conn, fake)
+
+    assert set(fake.states([SHOW, PLEX_SHOW])) == {SHOW}
+    assert _wanted(fake) == {1, 3}
+    assert _noted(conn) == {SHOW.tmdb_id}
+    mails = "SELECT username, unread_ask FROM download_notifications WHERE notified = 0"
+    assert [tuple(row) for row in conn.execute(mails)] == [(username, None)]
+
+
+def test_a_cut_short_ask_the_engine_cannot_take_yet_waits_for_the_next_round(
+    conn, users, fake, monkeypatch
+):
+    fake.add_title(SHOW, frozenset({1}))
+    fake.know_show(PLEX_SHOW.tmdb_id, "Salt Road", tvdb_id=9701, seasons={1: [PAST], 2: [PAST]})
+    with conn:
+        record_download_notification(
+            conn, email="", title="Salt Road", media_type="tv", service="sonarr",
+            tmdb_id=PLEX_SHOW.tmdb_id, username="guest",
+        )  # fmt: skip
+        svc.mark_unread_ask(conn, "tv", PLEX_SHOW.tmdb_id, "", "guest", "[2]")
+    add = fake.add_title
+
+    def busy(key, *args, **kw):
+        if key == SHOW:
+            raise EngineUnavailable("no answer")
+        return add(key, *args, **kw)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(fake, "add_title", busy)
+        svc.finish_unread_asks(conn, fake)
+    assert _wanted(fake) == {1}
+
+    svc.finish_unread_asks(conn, fake)
+    assert _wanted(fake) == {1, 2}
+
+
+def test_a_fresh_copy_of_a_season_goes_to_the_listing_of_its_show_that_is_held(conn, users, fake):
+    fake.add_title(SHOW, frozenset({1}))
+    fake.know_show(PLEX_SHOW.tmdb_id, "Salt Road", tvdb_id=9701, seasons={1: [PAST], 2: [PAST]})
+    audit_id = log_audit(conn, "80", "deleted", "for:Salt Road")
+    # Plex had it under a TVDB id TMDB does not give.
+    record_deleted_media(
+        conn, audit_id, media_type="tv_season", tmdb_id=PLEX_SHOW.tmdb_id, tvdb_id=9799,
+        season_number=2, title="Salt Road",
+    )  # fmt: skip
+    conn.commit()
+
+    assert _again(conn, tvdb_id=9799, season_number=2).ok
+    assert _wanted(fake) == {1, 2}
+    asked_for = conn.execute("SELECT tmdb_id FROM user_download_requests").fetchall()
+    assert [row[0] for row in asked_for] == [SHOW.tmdb_id]
 
 
 @pytest.mark.parametrize(

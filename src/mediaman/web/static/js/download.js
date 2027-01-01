@@ -399,6 +399,8 @@
     /* A reason of the person's own, which names no service. */
     if (told.why) { fail(false, '', told.why); return; }
     if (status === 409 && told.poll_token) {
+      /* The token is for the listing that is held, which may not be the link's own. */
+      _tmdbId = told.tmdb_id || _tmdbId;
       // One that cannot play gets no Play, though it is told as in the library.
       if (told.download_state === 'queued' || told.unplayable) follow(told.poll_token, true, told.notify_by_email === true, told.kept_out, told.unplayable);
       else if (told.download_state === 'in_library') {

@@ -111,6 +111,15 @@ class UnknownTitle(EngineError, LookupError):
     """The title is not tracked, or for ``add_title``, not known to the metadata source."""
 
 
+class HeldUnder(EngineError):
+    """``add_title``, of a show: it is tracked already, under TMDB's other listing of it,
+    *tmdb_id*. Nothing was added: ask again under that one."""
+
+    def __init__(self, tmdb_id: int) -> None:
+        super().__init__(f"the show is tracked already, as tmdb {tmdb_id}")
+        self.tmdb_id = tmdb_id
+
+
 class EngineUnavailable(EngineError):
     """No indexer or download client answered, so the engine cannot tell. Never read this as
     "no": a caller deciding whether something can be fetched again must treat it as unknown."""
@@ -885,7 +894,8 @@ class Health:
 
 class Engine(Protocol):
     """A method given a title raises ``UnknownTitle`` when it is not tracked (``add_title``:
-    not known), and ``ValueError`` for seasons given for a movie or a season the title does
+    not known, and ``HeldUnder`` for the other listing of a show held), and ``ValueError`` for
+    seasons given for a movie or a season the title does
     not have. ``seasons=None`` means the whole title."""
 
     def add_title(

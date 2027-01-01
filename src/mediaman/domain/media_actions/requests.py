@@ -24,6 +24,7 @@ from mediaman.domain.downloads import requested
 from mediaman.domain.downloads import titles as downloads
 from mediaman.domain.downloads._notification_claims import STILL_LIVE, live_since
 from mediaman.domain.downloads.notifications import record_download_notification as _record_dn
+from mediaman.domain.downloads.notifications import requested_tvdb_id
 from mediaman.domain.downloads.titles import forget_built
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
@@ -31,11 +32,13 @@ from mediaman.domain.engine.api import (
     Engine,
     EngineError,
     EngineUnavailable,
+    HeldUnder,
     Title,
     TitleKey,
     TitleStatus,
     UnknownTitle,
 )
+from mediaman.domain.engine.decide.whose import name_of
 from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.media_actions import taken_back
 from mediaman.domain.media_actions.seasons import (
@@ -442,7 +445,7 @@ def finish_unread_asks(
             (now_iso(), live_since()),
         )
     sql = (
-        "SELECT id, media_type, tmdb_id, title, username, unread_ask, created_at"
+        "SELECT id, media_type, tmdb_id, title, email, username, unread_ask, created_at"
         " FROM download_notifications"
         " WHERE unread_ask IS NOT NULL AND notified = 0"
     )
@@ -475,7 +478,11 @@ def _carry_out(conn: sqlite3.Connection, engine: Engine, row: sqlite3.Row) -> No
         return
     key = TitleKey(kind, tmdb_id)
     wanted = None if seasons is None else frozenset(seasons)
-    added = engine.add_title(key) if kind == "movie" else engine.add_title(key, wanted)
+    try:
+        added = engine.add_title(key) if kind == "movie" else engine.add_title(key, wanted)
+    except HeldUnder as held:
+        _carry_out_held(conn, engine, row, held.tmdb_id)
+        return
     with conn:
         conn.execute(
             "UPDATE download_notifications SET unread_ask = NULL WHERE id = ?", (row["id"],)
@@ -493,6 +500,49 @@ def _carry_out(conn: sqlite3.Connection, engine: Engine, row: sqlite3.Row) -> No
         requested.record(
             conn, username, kind, tmdb_id, now_utc(),
             started=started, seasons=wanted, asked_for=wanted,
+        )  # fmt: skip
+
+
+def _carry_out_held(
+    conn: sqlite3.Connection, engine: Engine, row: sqlite3.Row, tmdb_id: int
+) -> None:
+    """``_carry_out`` for a show that was held all along, as *tmdb_id*: by the rules of one that
+    is there, and noted under that id."""
+    tracked = engine.title_for("tv", tmdb_id=tmdb_id)
+    if tracked is None:  # gone since: the next round adds it
+        return
+    title, email, username = row["title"], row["email"], row["username"]
+    seasons = json.loads(row["unread_ask"])
+    actor = username or ""
+    if seasons is None:
+        result = _engine_whole_show(conn, engine, tracked, title, email, actor, "web", None)
+    else:
+        answer = add_to_engine_show(
+            conn, engine, tracked=tracked, title=title, numbers=seasons, actor=actor, email=email
+        )
+        results = answer.extra.get("seasons")
+        if isinstance(results, list) and any(s["result"] == "failed" for s in results):
+            return  # what was taken is found so at the next round
+        result = _from_seasons(answer, None, conn, title)
+    with conn:
+        if result.outcome == "already_there" and not result.ok:
+            # Nobody was there to be told so: the mail says it.
+            _record_dn(
+                conn, email=email, title=title, media_type="tv", service="sonarr",
+                tmdb_id=tmdb_id, tvdb_id=tracked.tvdb_id, username=username,
+            )  # fmt: skip
+        conn.execute("DELETE FROM download_notifications WHERE id = ?", (row["id"],))
+        for table, over in (("user_download_requests", "done_at"), ("asks", "ended_at")):
+            conn.execute(
+                f"DELETE FROM {table} WHERE media_type = 'tv' AND tmdb_id = ? AND {over} IS NULL"  # nosec B608
+                " AND user_id = (SELECT id FROM admin_users WHERE username = ?)",
+                (row["tmdb_id"], username),
+            )
+    if username and (result.ok or result.outcome == "already_there"):
+        requested.record(
+            conn, username, "tv", tmdb_id, now_utc(), started=result.started,
+            seasons=result.started_seasons,
+            asked_for=None if seasons is None else frozenset(seasons),
         )  # fmt: skip
 
 
@@ -534,7 +584,7 @@ def _join_ask(
                 tvdb_id=tvdb_id,
                 service="radarr" if kind == "movie" else "sonarr",
                 season_number=season_number,
-                username=actor,
+                username=actor or None,
             )
     except sqlite3.Error:
         logger.exception("Who else asked for '%s' could not be recorded", title)
@@ -798,7 +848,7 @@ def _record_engine_add(
                 tvdb_id=tvdb_id,
                 service="radarr" if kind == "movie" else "sonarr",
                 season_number=season_number,
-                username=actor,
+                username=actor or None,
             )
             log_audit(
                 conn,
@@ -889,12 +939,20 @@ def held_show(
     conn: sqlite3.Connection,
     view: watch_catalog.DownloadView,
     tmdb_id: int,
+    title: str,
     tvdb_id: int | None = None,
 ) -> tuple[int, int | None]:
-    """The id the engine holds the show *tmdb_id* under (``engine_show_id``), and the TVDB id it
-    was told apart by: *tvdb_id*, else the one mediaman's own rows give."""
-    tvdb_id = tvdb_id or _library_tvdb_id(conn, tmdb_id)
-    return engine_show_id(view, tmdb_id, tvdb_id) or tmdb_id, tvdb_id
+    """The id the engine holds the show *tmdb_id*, named *title*, under, as TMDB lists some shows
+    twice, and the TVDB id it is known by: *tvdb_id*, else that of an earlier ask, else the one
+    mediaman's own rows give. One held under another name is another show, as by the engine's own
+    rule (``adopt_plex.tracked``): TMDB has parts of some shows as shows of their own."""
+    tvdb_id = tvdb_id or requested_tvdb_id(conn, tmdb_id) or _library_tvdb_id(conn, tmdb_id)
+    held = engine_show_id(view, tmdb_id, tvdb_id) or tmdb_id
+    if held != tmdb_id:
+        there = view.tracked_show(held)
+        if there is None or name_of(there.name) != name_of(title):
+            return tmdb_id, None
+    return held, tvdb_id
 
 
 def unread_show(view: watch_catalog.DownloadView, tvdb_id: int | None) -> EngineUnavailable | None:
@@ -938,15 +996,20 @@ def add_title(
     if kind == "tv":
         # Before anything is noted: the engine's mails and lists go by its own id.
         view = watch_catalog.download_view()
-        tmdb_id, tvdb_id = held_show(conn, view, tmdb_id)
+        # One Plex files under another id is the one its page shows, whatever its name.
+        listed = engine_show_id(view, tmdb_id, _library_tvdb_id(conn, tmdb_id)) or tmdb_id
+        tmdb_id, tvdb_id = held_show(conn, view, listed, title)
     picks = seasons or SeasonPicks()
     numbers = _asked_seasons(kind, picks)
     parts: taken_back.Parts = taken_back.WHOLE if numbers is None else dict.fromkeys(numbers)
-    claim = may_ask(conn, user, kind, tmdb_id, parts)
-    if claim is None:
-        return asking_off()
 
-    def ask() -> AddResult:
+    def ask(tmdb_id: int, *, again: bool = False) -> AddResult:
+        claim = may_ask(conn, user, kind, tmdb_id, parts)
+        if claim is None:
+            return asking_off()
+        return claim.settle(lambda: send(tmdb_id, again), lambda result: result.ok)
+
+    def send(tmdb_id: int, again: bool) -> AddResult:
         if view is not None and (unread := unread_show(view, tvdb_id)):
             role = get_user_role(conn, user) or "viewer"
             return _engine_unavailable(conn, role, unread)
@@ -964,9 +1027,14 @@ def add_title(
             mark=mark,
             ask_held=ask_held,
             starts=starts,
+            again=again,
         )
 
-    return claim.settle(ask, lambda result: result.ok)
+    try:
+        return ask(tmdb_id)
+    except HeldUnder as held:
+        # Only TMDB could tell, as the show was about to be added. Nothing is noted yet.
+        return ask(held.tmdb_id, again=True)
 
 
 def _add_title(
@@ -984,11 +1052,12 @@ def _add_title(
     mark: Callable[[], None] | None,
     ask_held: bool,
     starts: bool | None,
+    again: bool,
 ) -> AddResult:
-    """add_title, once the ask is allowed."""
+    """add_title, once the ask is allowed. *again*: the same press, counted already."""
     token = _seasons_dedup_token(picks.monitored_seasons, picks.search_seasons)
     if limited:
-        if (over := check_limits(user, client_ip)) is not None:
+        if not again and (over := check_limits(user, client_ip)) is not None:
             return over
         if _is_duplicate_download(user, tmdb_id, kind, token):
             logger.info(
@@ -1042,8 +1111,8 @@ def _add_title(
     if limited and not result.ok:
         _release_download(user, tmdb_id, kind, token)
     there = not result.ok and result.outcome == "already_there"
-    again = there and requested.took_back(conn, user, kind, tmdb_id) is not None
-    if result.ok or again or (ask_held and result.status == 409 and result.reason != "leaving"):
+    retaken = there and requested.took_back(conn, user, kind, tmdb_id) is not None
+    if result.ok or retaken or (ask_held and result.status == 409 and result.reason != "leaving"):
         try:
             requested.record_ask(
                 conn,
@@ -1056,7 +1125,7 @@ def _add_title(
                 seasons=result.started_seasons,
                 asked_for=_asked_seasons(kind, picks),
             )
-            if again:
+            if retaken:
                 _mail_again(conn, kind, tmdb_id, title, user, notify_email)
         except (sqlite3.Error, EngineError):
             logger.exception("Who asked for '%s' could not be recorded", title)
@@ -1211,6 +1280,19 @@ def _engine_redownload_season(
     seasons = frozenset({season_number})
     tracked = engine.title_for("tv", tvdb_id=tvdb_id)
     started = True
+    if tracked is None:
+        tmdb_id = _show_tmdb_id(conn, tvdb_id)
+        if tmdb_id is None:
+            raise UnknownTitle(f"no TMDB id is known for the show tvdb:{tvdb_id}")
+        key = TitleKey("tv", tmdb_id)
+        try:
+            engine.add_title(key, seasons)
+        except HeldUnder as held:
+            # TMDB has another TVDB id for it than Plex.
+            tracked = engine.title_for("tv", tmdb_id=held.tmdb_id)
+            if tracked is None:
+                raise EngineUnavailable("the show is no longer tracked") from None
+        message = f"Asked for {what}"
     if tracked is not None:
         key = tracked.key
         state = engine.states([key]).get(key)
@@ -1223,13 +1305,6 @@ def _engine_redownload_season(
         started = season is None or season.evicted or not season.wanted
         engine.set_wanted(key, True, seasons)
         message = f"Asked for {what} again and started a search"
-    else:
-        tmdb_id = _show_tmdb_id(conn, tvdb_id)
-        if tmdb_id is None:
-            raise UnknownTitle(f"no TMDB id is known for the show tvdb:{tvdb_id}")
-        key = TitleKey("tv", tmdb_id)
-        engine.add_title(key, seasons)
-        message = f"Asked for {what}"
     record_redownload(
         conn,
         audit_id=_redownload_audit_id(
