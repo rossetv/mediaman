@@ -434,8 +434,8 @@ def finish_unread_asks(
 ) -> None:
     """Carry out, as asked, each ask a read did not see to its end: one a restart cut short, or
     one made while another's read then failed. One that cannot be yet is left for the next
-    round, until it expires: then it is closed as given up, so that its person is told. With
-    *only*, those of that title."""
+    round, until it expires: then it is closed as given up, with no mail. With *only*, those of
+    that title."""
     with conn:
         conn.execute(
             "UPDATE download_notifications SET notified = 1, gave_up_at = ?,"
@@ -527,7 +527,13 @@ def _carry_out_held(
             return  # what was taken is found so at the next round
         result = _from_seasons(answer, None, conn, title)
     if result.outcome == "refused":
-        return  # it waits, and is told as given up
+        # It waits, to be tried again. Nobody looks for it, so no mail may say somebody does.
+        with conn:
+            conn.execute(
+                "UPDATE download_notifications SET looking_sent_at = ? WHERE id = ?",
+                (now_iso(), row["id"]),
+            )
+        return
     with conn:
         if result.outcome == "already_there" and not result.ok:
             # Nobody was there to be told so: the mail says it.

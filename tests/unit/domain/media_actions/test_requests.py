@@ -1027,14 +1027,22 @@ def test_a_cut_short_ask_noted_with_the_tvdb_id_still_ends_with_a_note(conn, use
     assert _waiting_notes(conn) == [(SHOW.tmdb_id, None)]
 
 
-def test_a_cut_short_ask_of_which_every_season_is_refused_keeps_waiting(conn, users, fake):
+def test_a_cut_short_ask_of_which_every_season_is_refused_keeps_waiting(
+    conn, users, fake, monkeypatch
+):
+    mailer = MagicMock()
+    monkeypatch.setattr("mediaman.domain.mail.provider.load_mailer", lambda _conn, _key: mailer)
+    conn.execute("UPDATE admin_users SET email = 'guest@example.com' WHERE username = 'guest'")
     fake.add_title(SHOW, frozenset({1}))
     fake.know_show(PLEX_SHOW.tmdb_id, "Salt Road", tvdb_id=9701, seasons={1: [PAST], 2: [PAST]})
     _deleted_by_hand(conn, 2)
     _cut_short_under_plex_s(conn, "[2]")
 
     svc.finish_unread_asks(conn, fake)
+    asked = conn.execute("SELECT created_at FROM download_notifications").fetchone()[0]
+    send_request_updates(conn, _KEY, [], now=datetime.fromisoformat(asked).timestamp() + 3601)
 
+    assert mailer.send.call_args_list == []
     assert _waiting_notes(conn) == [(PLEX_SHOW.tmdb_id, "[2]")]
 
 
