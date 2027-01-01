@@ -288,8 +288,10 @@ class _Row:
         # A title may be known by its own ref in one request and by TMDB's in another.
         shown: set[str] = set()
         unique = []
+        to_come = {i["key"] for i in items if i["state"] != "ready"}
+        there = [i for i in items if i["state"] == "ready" and i["held_ref"] in arrived]
         for item in sorted(
-            items, key=lambda i: (i["state"] == "ready" and i["held_ref"] in arrived, _place(i))
+            (i for i in items if i not in there or i["key"] not in to_come), key=_place
         ):
             if not {item["key"], item["ref"]} & shown:
                 unique.append(item)
