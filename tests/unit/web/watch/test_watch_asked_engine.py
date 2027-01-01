@@ -364,3 +364,13 @@ def test_a_place_is_held_for_a_season_of_a_show_that_just_arrived_while_more_of_
     _body(aoife)
 
     assert _held_and_drawn(conn, aoife, {"show-500"}) == (True, [("show-500", "downloading")])
+
+
+def test_a_film_only_in_a_library_not_ticked_has_no_card_and_no_place(conn, aoife, fake):
+    fake.add_title(FILM)
+    fake.offer(_film_release())
+    fake.finish(fake.grab(_film_release()))
+    _film(conn, "900", "Paper Lanterns", FILM.tmdb_id, library=2)
+    _ask(conn, "Paper Lanterns", FILM.tmdb_id, notified=0)
+
+    assert _held_and_drawn(conn, aoife, set()) == (False, [])

@@ -669,7 +669,7 @@ def _in_library(conn: sqlite3.Connection, request: Request) -> bool:
     return row is not None
 
 
-def _only_unticked(conn: sqlite3.Connection, request: Request) -> bool:
+def only_unticked(conn: sqlite3.Connection, request: Request) -> bool:
     """Whether what was asked for is in a library that is not ticked, and in none that is."""
     evicted_at = (
         "(SELECT MAX(a.created_at) FROM audit_log a"
@@ -756,7 +756,7 @@ def has_any(
                 request not in shown
                 and request.waiting
                 and request.asked_at >= young
-                and not _only_unticked(conn, request)
+                and not only_unticked(conn, request)
             ):
                 unsure.append(request)
         elif not held.is_watched(ref, request.season):

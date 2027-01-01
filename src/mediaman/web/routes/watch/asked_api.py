@@ -482,6 +482,9 @@ class _Row:
         # Of a show, what is not out yet is none of what was deleted or played.
         if state is None or (over and (request.kind == "movie" or state != "coming")):
             return None
+        # As of any title of a library that is not ticked, there is nothing to show.
+        if asked.only_unticked(self.conn, request):
+            return None
         item = self._on_its_way_card(
             request, request.kind, request.tmdb_id, state, release_date, brought
         )
