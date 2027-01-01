@@ -69,7 +69,10 @@ def just_added(
     progress."""
     if in_progress(conn, username, libraries, now):
         return set()
-    titles = [*lib.library_movies(conn, libraries), *lib.library_shows(conn, libraries)]
+    titles: list[lib.LibraryMovie | lib.LibraryShow] = [
+        *lib.library_movies(conn, libraries),
+        *lib.library_shows(conn, libraries),
+    ]
     return with_copies(up_next((), recently_added(titles, now)), index)
 
 
