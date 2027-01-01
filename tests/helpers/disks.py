@@ -343,6 +343,7 @@ class World:
             (space, "GB"), (preview, "GB"),
         ):  # fmt: skip
             patch(module, name, UNIT)
+        patch(rules, "_FAST", 300)
         patch(eviction_config, "_SLACK", UNIT // 4)
         patch(measuring, "_ROOM", 5 * UNIT)
         patch(measuring, "_LITTLE", UNIT)

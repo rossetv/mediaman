@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="600" height="1072" viewBox="0 0 600 1072" role="img" aria-labelledby="t d">
 <title id="t">Several disks, one space</title>
-<desc id="d">The life of one title, Brightwater, on three disks: Flash, the fastest, and Archive and Garage, which are slower. Today it is new and goes to Flash, the fastest disk with room. Months later Flash fills up, and Brightwater, untouched longest there, moves to Archive, the slower disk with the most room. Years later every disk is full, and only then is a title evicted. Give mediaman the folder above your disks, /disks:/disks:rslave, which holds the media disks Flash, Archive and Garage and nothing else. Do not give it a folder with more in it, such as /mnt with backups. One disk by itself works, but once unplugged and back it is seen again only after a restart.</desc>
+<desc id="d">The life of one title, Brightwater, on three disks: Flash, the fastest, and Archive and Garage, which are slower. Today it is new and goes to Flash, the fastest disk with room. Months later Flash fills up, and Brightwater, untouched longest there, moves to Archive, the slower disk with the most room. Years later Archive and Garage are full, and only then is a title evicted: Brightwater makes way for the next one from Flash, which keeps room for new titles. Give mediaman the folder above your disks, /disks:/disks:rslave, which holds the media disks Flash, Archive and Garage and nothing else. Do not give it a folder with more in it, such as /mnt with backups. One disk by itself works, but once unplugged and back it is seen again only after a restart.</desc>
 <style>
 svg{--bg:#ffffff;--card:#f7f8fa;--line:#d9dee4;--ink:#1d1d1f;--soft:#5b6470;--arrow:#8b95a1;--blue:#0071e3;--tint:#e9f3ff;--bluet:#0058b0;--green:#1f9d4d;--gtint:#e8f7ed;--greent:#17753a;--amber:#d98200;--atint:#fff5e2;--ambert:#8f5600;--red:#d93a30;--rtint:#fdecea;--redt:#b42a21;--rail:#e3e7ec}
 @media (prefers-color-scheme:dark){svg{--bg:#0d1117;--card:#161b22;--line:#30363d;--ink:#f0f3f6;--soft:#a3adb8;--arrow:#768390;--blue:#409cff;--tint:#12253d;--bluet:#79b8ff;--green:#3fcf6e;--gtint:#10291a;--greent:#5fdd8a;--amber:#ffb340;--atint:#2e2310;--ambert:#ffc766;--red:#ff6961;--rtint:#331614;--redt:#ff9a94;--rail:#2b323a}}
@@ -102,7 +102,7 @@ svg{--bg:#ffffff;--card:#f7f8fa;--line:#d9dee4;--ink:#1d1d1f;--soft:#5b6470;--ar
 <text class="x " x="414" y="425" textLength="73.69" lengthAdjust="spacingAndGlyphs">some room</text>
 <circle class="bdgr" cx="36" cy="472" r="12"/>
 <text class="b tagrt" x="36" y="477" text-anchor="middle" textLength="9.3" lengthAdjust="spacingAndGlyphs">3</text>
-<text class="n " x="58" y="478" textLength="329.1" lengthAdjust="spacingAndGlyphs">Only when every disk is full is one evicted</text>
+<text class="n " x="58" y="478" textLength="388.27" lengthAdjust="spacingAndGlyphs">Only when the slower disks are full is one evicted</text>
 <text class="x " x="576" y="478" text-anchor="end" textLength="69.34" lengthAdjust="spacingAndGlyphs">years later</text>
 <rect class="card" x="24" y="494" width="176" height="118" rx="12"/>
 <path class="ic" transform="translate(38 505) scale(0.83)" d="M4 7.5C4 5.6 7.6 4 12 4s8 1.6 8 3.5S16.4 11 12 11 4 9.4 4 7.5zM4 7.5v9C4 18.4 7.6 20 12 20s8-1.6 8-3.5v-9M4 12c0 1.9 3.6 3.5 8 3.5s8-1.6 8-3.5"/>
@@ -112,8 +112,8 @@ svg{--bg:#ffffff;--card:#f7f8fa;--line:#d9dee4;--ink:#1d1d1f;--soft:#5b6470;--ar
 <linearGradient id="p22" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#26333f"/><stop offset="1" stop-color="#a7b4b8"/></linearGradient><rect x="68" y="534" width="26" height="38" rx="4" fill="url(#p22)"/><circle cx="85.16" cy="547.68" r="3.38" fill="#fff" opacity=".75"/><path d="M68 563.64 Q75.8 554.9 82.3 562.12 T94 559.84 V568 a4 4 0 0 1 -4 4 H72 a4 4 0 0 1 -4 -4z" fill="#0b0f1a" opacity=".6"/>
 <linearGradient id="p23" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2f5a3a"/><stop offset="1" stop-color="#d8d08a"/></linearGradient><rect x="98" y="534" width="26" height="38" rx="4" fill="url(#p23)"/><circle cx="115.16" cy="547.68" r="3.38" fill="#fff" opacity=".75"/><path d="M98 563.64 Q105.8 554.9 112.3 562.12 T124 559.84 V568 a4 4 0 0 1 -4 4 H102 a4 4 0 0 1 -4 -4z" fill="#0b0f1a" opacity=".6"/>
 <linearGradient id="p24" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1f3f6c"/><stop offset="1" stop-color="#9cc8e8"/></linearGradient><rect x="128" y="534" width="26" height="38" rx="4" fill="url(#p24)"/><circle cx="145.16" cy="547.68" r="3.38" fill="#fff" opacity=".75"/><path d="M128 563.64 Q135.8 554.9 142.3 562.12 T154 559.84 V568 a4 4 0 0 1 -4 4 H132 a4 4 0 0 1 -4 -4z" fill="#0b0f1a" opacity=".6"/>
-<linearGradient id="p25" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5c2350"/><stop offset="1" stop-color="#e09ac0"/></linearGradient><rect x="158" y="534" width="26" height="38" rx="4" fill="url(#p25)"/><circle cx="175.16" cy="547.68" r="3.38" fill="#fff" opacity=".75"/><path d="M158 563.64 Q165.8 554.9 172.3 562.12 T184 559.84 V568 a4 4 0 0 1 -4 4 H162 a4 4 0 0 1 -4 -4z" fill="#0b0f1a" opacity=".6"/>
-<text class="x " x="38" y="597" textLength="20.54" lengthAdjust="spacingAndGlyphs">full</text>
+<rect class="slot" x="158.5" y="534.5" width="25" height="37" rx="4"/>
+<text class="x " x="38" y="597" textLength="123.63" lengthAdjust="spacingAndGlyphs">room for new titles</text>
 <rect class="bad" x="212" y="494" width="176" height="118" rx="12"/>
 <path class="icr" transform="translate(226 505) scale(0.83)" d="M4 7.5C4 5.6 7.6 4 12 4s8 1.6 8 3.5S16.4 11 12 11 4 9.4 4 7.5zM4 7.5v9C4 18.4 7.6 20 12 20s8-1.6 8-3.5v-9M4 12c0 1.9 3.6 3.5 8 3.5s8-1.6 8-3.5"/>
 <text class="b " x="252" y="521" textLength="52.68" lengthAdjust="spacingAndGlyphs">Archive</text>
@@ -174,6 +174,8 @@ svg{--bg:#ffffff;--card:#f7f8fa;--line:#d9dee4;--ink:#1d1d1f;--soft:#5b6470;--ar
 <text class="s " x="324" y="990" textLength="130.22" lengthAdjust="spacingAndGlyphs">only after a restart.</text>
 <path class="line" d="M188 381 L222 381"/>
 <path class="line" d="M216.6 376.5 L222 381 L216.6 385.5"/>
+<path class="line" d="M188 553 L222 553"/>
+<path class="line" d="M216.6 548.5 L222 553 L216.6 557.5"/>
 <rect class="ring  g0" x="24" y="150" width="176" height="118" rx="12"/>
 <rect class="ring  g1" x="24" y="322" width="176" height="118" rx="12"/>
 <circle class="dot g2" r="5"/>

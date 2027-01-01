@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="830" height="704" viewBox="0 0 830 704" role="img" aria-labelledby="t d">
 <title id="t">From “I want to see that” to watching it</title>
-<desc id="d">You press Download on Brightwater, Season 2. mediaman picks the best copy from your own indexers by your quality rules: the 1080p one of 38 GB. If no disk has room, and only then, it makes some by removing what nobody has touched for longest. NZBGet downloads it, mediaman files it and tells Plex, and you watch it in the browser or on the TV.</desc>
+<desc id="d">You press Download on Brightwater, Season 2. mediaman picks the best copy from your own indexers by your quality rules: the 1080p one of 38 GB. If no disk has room, it makes some by removing what nobody has touched for longest. NZBGet downloads it, mediaman files it and tells Plex, and you watch it in the browser or on the TV.</desc>
 <style>
 svg{--bg:#ffffff;--card:#f7f8fa;--line:#d9dee4;--ink:#1d1d1f;--soft:#5b6470;--arrow:#8b95a1;--blue:#0071e3;--tint:#e9f3ff;--bluet:#0058b0;--green:#1f9d4d;--gtint:#e8f7ed;--greent:#17753a;--amber:#d98200;--atint:#fff5e2;--ambert:#8f5600;--red:#d93a30;--rtint:#fdecea;--redt:#b42a21;--rail:#e3e7ec;--white:#ffffff}
 @media (prefers-color-scheme:dark){svg{--bg:#0d1117;--card:#161b22;--line:#30363d;--ink:#f0f3f6;--soft:#a3adb8;--arrow:#768390;--blue:#409cff;--tint:#12253d;--bluet:#79b8ff;--green:#3fcf6e;--gtint:#10291a;--greent:#5fdd8a;--amber:#ffb340;--atint:#2e2310;--ambert:#ffc766;--red:#ff6961;--rtint:#331614;--redt:#ff9a94;--rail:#2b323a;--white:#0d1117}}

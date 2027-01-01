@@ -215,7 +215,7 @@ def _evict_film(conn, key: str, tmdb_id: int) -> None:
 def test_a_movie_not_kept_is_reclaimable_only_when_its_disk_needs_room(admin):
     assert _facts(admin, "movie-100")["cleanup"] == {
         "label": "Reclaimable",
-        "sub": "only if its disk needs room",
+        "sub": "only if a disk needs room",
     }
 
 

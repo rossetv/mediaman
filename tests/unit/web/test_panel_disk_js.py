@@ -760,6 +760,31 @@ def test_several_disks_are_cards_that_open_each_disks_page_the_largest_first() -
     assert got["last"].endswith("Windward, to keep 20 GB free")
 
 
+@pytest.mark.parametrize("late", [False, True], ids=["", "the settings are read first"])
+@pytest.mark.parametrize(
+    ("fast", "keeps"),
+    [
+        (["Flash"], "Flash also keeps up to 100 GB free for new titles."),
+        (["Flash", "Media"], "The fastest disks also keep up to 200 GB free for new titles."),
+    ],
+)
+def test_where_room_is_kept_for_new_titles_what_it_says_goes_when_the_disks_are_full(
+    fast: list[str], keeps: str, late: bool
+) -> None:
+    listed = [_listed(1, "Flash", 1500), _listed(2, "Media", 2000), _listed(3, "Archive", 12000)]
+    last = {"title": "Windward", "at": _SINCE, "for_title": None, "for_new": True}
+    given = _on_disks(*listed, last_evicted=last)
+    for disk in given["stats"][0]["storage"]["disks"]:
+        disk["for_new_bytes"] = 100 * G if disk["path"] in fast else 0
+
+    got = _run("pooled", **given, late=late)
+
+    assert got["say"].startswith("The dimmer part goes only when the disks are full.")
+    assert got["sub"] == "Deletes the longest untouched titles when the disks are full."
+    assert got["would"] == keeps
+    assert got["last"].endswith("Windward, to keep room for new titles")
+
+
 def test_with_one_disk_every_sentence_and_the_card_stay_and_a_disk_can_be_added() -> None:
     got = _run("pooled", **_on_disks(_listed(1, "Films")))
 

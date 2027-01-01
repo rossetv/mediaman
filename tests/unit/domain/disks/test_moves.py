@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 import requests
 
-from mediaman.domain.disks import moves, trash
+from mediaman.domain.disks import moves, rules, trash
 from mediaman.domain.engine.importing import plex_credits
 from mediaman.domain.engine.library import places, store
 from mediaman.domain.eviction.playing import PlayingNow
@@ -746,6 +746,166 @@ def test_nothing_is_moved_for_speed_without_a_reason(rig, monkeypatch, why):
         rig.conn.commit()
 
     assert _plan(rig, monkeypatch, spare_on_media=spare) is None
+
+
+def _full_home(rig, monkeypatch, **hard):
+    """Media and Flash, which keep 100 bytes ready each, above the *hard* disks by their speed.
+    What each disk has to spare, which a test may change."""
+    monkeypatch.setattr(rules, "_FAST", 300)
+    monkeypatch.setattr(moves, "_total", lambda folder: 400)
+    rig.conn.execute(
+        "INSERT INTO settings (key, value, updated_at) VALUES ('eviction_mode', 'on', 'x')"
+    )
+    rig.disk("flash", 350)
+    for name, speed in hard.items():
+        rig.disk(name, speed)
+    rig.fake.add_section("1", "movie", [rig.top / d / "films" for d in rig.disks])
+    rig.conn.commit()
+    spare = dict.fromkeys(rig.disks, 0)
+    monkeypatch.setattr(moves, "_spare", lambda conn, folder, *_: spare[Path(folder).parent.name])
+    return spare
+
+
+def _sized(rig, movie, disk, size):
+    """Make the film *size* bytes."""
+    name = rig.conn.execute("SELECT title FROM engine_movies WHERE id = ?", (movie,)).fetchone()[0]
+    rig.path(disk, "films", name, f"{name}.mkv").write_bytes(b"x" * size)
+    rig.conn.execute(
+        "UPDATE engine_movie_files SET size_bytes = ? WHERE movie_id = ?", (size, movie)
+    )
+
+
+def _eviction_off(rig, spare, monkeypatch):
+    rig.conn.execute("UPDATE settings SET value = 'off' WHERE key = 'eviction_mode'")
+
+
+def _moves_off(rig, spare, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_AUTO_MOVE", "off")
+
+
+def _much_the_same_speed(rig, spare, monkeypatch):
+    rig.conn.execute("UPDATE engine_disks SET speed = 500")
+
+
+def _hard_disks(rig, spare, monkeypatch):
+    rig.conn.execute("UPDATE engine_disks SET speed = speed / 2")
+
+
+def _one_not_measured(rig, spare, monkeypatch):
+    rig.conn.execute("UPDATE engine_disks SET speed = NULL WHERE name = 'archive'")
+
+
+def _one_away(rig, spare, monkeypatch):
+    rig.conn.execute("UPDATE engine_disks SET away_since = ? WHERE name = 'flash'", (NOW,))
+
+
+def _one_failing(rig, spare, monkeypatch):
+    rig.conn.execute("UPDATE engine_disks SET bad_since = ? WHERE name = 'flash'", (NOW,))
+
+
+def _room_on_a_slower_disk(rig, spare, monkeypatch):
+    spare["archive"] = 100
+
+
+def _room_on_the_fastest(rig, spare, monkeypatch):
+    spare["media"] = 100
+
+
+@pytest.mark.parametrize(
+    "why",
+    [
+        _eviction_off,
+        _moves_off,
+        _much_the_same_speed,
+        _hard_disks,
+        _one_not_measured,
+        _one_away,
+        _one_failing,
+        _room_on_a_slower_disk,
+        _room_on_the_fastest,
+    ],
+)
+def test_no_title_is_to_go_for_a_move(rig, monkeypatch, why):
+    spare = _full_home(rig, monkeypatch)
+    rig.film()
+    assert moves.waits_for_room(rig.conn)
+
+    why(rig, spare, monkeypatch)
+    rig.conn.commit()
+
+    assert not moves.waits_for_room(rig.conn)
+
+
+def test_once_the_hard_disks_are_full_a_film_goes_straight_to_the_one_with_room(rig, monkeypatch):
+    spare = _full_home(rig, monkeypatch, garage=60)
+    oldest = rig.film(added="2024-01-01T00:00:00+00:00", disk="archive")
+    older = rig.film(name="Glass Hill", tmdb=2, item="m2", added="2025-01-01T00:00:00+00:00")
+    _sized(rig, oldest, "archive", 20)
+    _sized(rig, older, "media", 20)
+    spare["garage"] = 30
+
+    move = rig.row(moves.plan_for_speed(rig.conn))
+    assert (move["title_id"], move["to_disk"]) == (older, rig.disks["garage"])
+
+
+def test_a_film_is_to_go_for_an_older_one_only_once_no_newer_one_fits(rig, monkeypatch):
+    spare = _full_home(rig, monkeypatch)
+    older = rig.film(added="2024-01-01T00:00:00+00:00")
+    newer = rig.film(name="Glass Hill", tmdb=2, item="m2", added="2025-01-01T00:00:00+00:00")
+    _sized(rig, older, "media", 90)
+    _sized(rig, newer, "media", 20)
+    spare["archive"] = 30
+
+    assert not moves.waits_for_room(rig.conn)
+    assert rig.row(moves.plan_for_speed(rig.conn))["title_id"] == newer
+    rig.conn.execute("DELETE FROM engine_moves")
+    spare["archive"] = 10
+    assert moves.plan_for_speed(rig.conn) is None and moves.waits_for_room(rig.conn)
+
+
+@pytest.mark.parametrize(
+    ("spare", "room"),
+    [
+        ({"media": 60, "flash": 100}, (200, 40, True)),
+        ({"media": 100, "flash": 30}, (200, 70, False)),
+        ({"media": 100, "flash": 130}, (200, 0, False)),
+    ],
+)
+def test_the_room_the_fast_disks_keep_is_wanted_until_the_fastest_has_its_own(
+    rig, monkeypatch, spare, room
+):
+    _full_home(rig, monkeypatch).update(spare)
+    monkeypatch.setattr(moves, "free_enough", lambda keep_free: keep_free)
+
+    assert moves.room_kept(rig.conn) == room
+
+
+@pytest.mark.parametrize(
+    ("spare", "held"),
+    [
+        (
+            {"media": 0, "flash": 100, "archive": 5000},
+            {"media": 0, "flash": 0, "archive": 100, "garage": 0},
+        ),
+        (
+            {"media": 0, "flash": 100, "archive": 50, "garage": 30},
+            {"media": 100, "flash": 100, "archive": 50, "garage": 30},
+        ),
+        (
+            {"media": 100, "flash": 130, "archive": 40},
+            {"media": 60, "flash": 60, "archive": 0, "garage": 0},
+        ),
+    ],
+    ids=["a slower disk has plenty", "less than is lacking", "a little beyond"],
+)
+def test_an_upgrade_leaves_what_titles_would_go_for(rig, monkeypatch, spare, held):
+    room = _full_home(rig, monkeypatch, garage=60)
+    monkeypatch.setattr(moves, "free_enough", lambda keep_free: keep_free)
+    room.update(spare)
+
+    found = moves.held_back(rig.conn)
+
+    assert found == {rig.disks[name]: left for name, left in held.items()}
 
 
 def test_the_trash_waits_for_nothing_after_a_move(rig):

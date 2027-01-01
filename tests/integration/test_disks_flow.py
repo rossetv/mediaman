@@ -52,9 +52,9 @@ def world(conn, tmp_path, monkeypatch, fake_http, fake_response):
     made.close()
 
 
-def two_shared(world: World, *, films: int = 200, tv: int = 200) -> None:
+def two_shared(world: World, *, films: int = 200, tv: int = 200, speed: int = 500) -> None:
     """Films were on "passport" and TV on "archive"; both now serve every library."""
-    world.mount("passport", films, 500)
+    world.mount("passport", films, speed)
     world.mount("archive", tv, 100)
     world.as_it_was(films="passport", tv="archive")
     world.share("passport")
@@ -2152,11 +2152,12 @@ def test_a_gone_disk_that_is_back_or_only_fails_is_not_offered_as_a_new_one(
         assert world.row("archive")["state"] == "in_use" and world.plays("Old Harbour")
 
 
-def swapped(world: World, *, gone: bool, word: str | None) -> Path:
+def swapped(world: World, *, gone: bool, word: str | None, speed: int = 500) -> Path:
     """ "archive", with two films of which one is kept, is unplugged and is away, or counts as
     *gone*, and the kept film was got again. Then a used disk is mounted in its place, with a film
-    of its own, another cut of the kept one, and in its films folder a marker with *word*."""
-    two_shared(world)
+    of its own, another cut of the kept one, and in its films folder a marker with *word*. At a *speed*
+    below 300 "passport" keeps no room for new titles once both are full."""
+    two_shared(world, speed=speed)
     film = world.film("Old Harbour", "archive")
     world.film("Glass Hill", "archive")
     world.keep("Old Harbour")
@@ -2198,7 +2199,7 @@ GONE = pytest.mark.parametrize("gone", [False, True], ids=["away", "gone"])
 @ANOTHER
 @GONE
 def test_a_used_disk_in_the_place_of_another_is_left_alone_until_it_is_added(world, gone, word):
-    films = swapped(world, gone=gone, word=word)
+    films = swapped(world, gone=gone, word=word, speed=250)
     theirs = on_disk(films.parent)
     world.fill("passport")
     world.fill("archive")

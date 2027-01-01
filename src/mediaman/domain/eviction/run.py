@@ -26,6 +26,10 @@ started, which stays on that disk, or for a release not fetched yet for which no
 room; being short of its keep-free amount alone costs no title, and neither does what nobody
 asked for while one of them is away.
 
+Where such a library has a fast disk beside slower ones, the fast ones keep room for new titles also
+once all are full. Once no title of the fastest finds room to move down to, the longest untouched
+title of all goes, one at a time and only as far as ``ready`` allows for what was downloaded.
+
 With eviction switched off nothing goes.
 """
 
@@ -54,7 +58,7 @@ from mediaman.domain.engine.api import (
     QueueStatus,
 )
 from mediaman.domain.engine.gate import engine_mode
-from mediaman.domain.eviction import across, aside
+from mediaman.domain.eviction import across, aside, ready
 from mediaman.domain.eviction.config import EvictionConfig, free_enough, read_eviction_config
 from mediaman.domain.eviction.copies import check_ahead, check_now, stale_misses
 from mediaman.domain.eviction.disks import (
@@ -138,6 +142,7 @@ from mediaman.platform.storage.deletion import paths_deletable
 from mediaman.platform.storage.disk_reads import DiskReads, patiently
 from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.audit import log_audit
+from mediaman.shared.evicted import FOR_NEW_DETAIL
 from mediaman.shared.settings_reader import get_setting, get_string_setting
 from mediaman.shared.time import now_iso, now_utc
 
@@ -261,6 +266,8 @@ class _Plan:
     held: list[Landing] = field(default_factory=list)
     #: Whether a library of the disk is on others too: then nothing goes for it to keep free.
     shared: bool = False
+    #: Whether it is for the room the fast disks keep for new titles.
+    for_new: bool = False
 
     def short(self, look: _Look) -> int:
         """The bytes the disk lacks by *look* for its keep-free amount and what is covered."""
@@ -299,6 +306,8 @@ class _Plan:
 
     @property
     def detail(self) -> str:
+        if self.for_new:
+            return FOR_NEW_DETAIL
         return f"for:{self.for_title}" if self.landings else f"keep_free:{self.disk_key}"
 
 
@@ -1386,6 +1395,68 @@ def _make_room(run: _Pass, disk: LibraryDisk, missed_before: Collection[str]) ->
     return False
 
 
+def _make_ready(run: _Pass) -> None:
+    """Where the fast disks have less room than they keep for new titles, and no title of the
+    fastest can move down for want of room, evict the longest untouched title of all shared disks
+    that may go, if one may. Where only today's limit holds that one, none goes in its place."""
+    # Imported where used: with downloads off the app loads no engine code as it starts.
+    from mediaman.domain.disks import moves
+    from mediaman.domain.engine.library import places
+
+    conn = run.conn
+    kept = moves.room_kept(conn)
+    if kept is None or ready.credit(conn, kept) <= 0 or not moves.waits_for_room(conn):
+        return
+    shared = {disk.id for disk in places.disks(conn, "in_use") if disk.shared}
+    disks = {disk.disk_key: disk for disk in run.disks if disk.disk_id in shared}
+    # What went lately may not be free yet, or never be.
+    if any(
+        not disk.trusted
+        or run.all_held(disk)
+        or read_watch(conn, key)
+        or run.coming(disk) != (0, 0)
+        or (_notice(conn, key) or ("",))[0] == "stopped"
+        for key, disk in disks.items()
+    ):
+        return
+    rooms = {
+        key: _Room(run, disk, run.lines.of(key)) for key, disk in disks.items() if not disk.pooled
+    }
+    while heads := [
+        (head.place, key, head)
+        for key, room in rooms.items()
+        if (head := next(filter(room.open, room.line), None)) is not None and head.place
+    ]:
+        _, key, title = min(heads, key=lambda head: head[:2])
+        disk, room = disks[key], rooms[key]
+        left = left_today(conn, key, run.cfg, run.now)
+        if left is not None and room.size(title) > left:
+            if room.size(title) <= run.cfg.daily_limit_gb * GB:
+                return
+            # It would never go, and hold up all others.
+            room.stay(title)
+            continue
+        if room.choose(0, whole=False) != [title]:
+            continue
+        may_go = room.may_go([title])
+        if may_go is None:
+            return
+        if not may_go:
+            continue
+        look = run.look(disk)
+        if look is None:
+            return
+        plan = _Plan(key, run.keep_free, shared=True, for_new=True)
+        try:
+            freed, _ = _go(run, disk, look, title, plan, kept.short)
+        except DiskHangs:
+            return
+        if freed is not None:
+            ready.credit(conn, kept, gone=freed)
+            return
+        room.stay(title)
+
+
 def _tell(
     run: _Pass,
     plan: _Plan,
@@ -1680,6 +1751,7 @@ def _one_pass(
         _clear_notices_but_stopped(conn)
         with conn:
             save_there(conn, None)  # not followed meanwhile
+        ready.forget(conn)
         recover_stuck_deletions(conn, book=False)
         return
     # Wakes a parked drive before anything is decided. Only here: after what plays is asked, a
@@ -1782,6 +1854,8 @@ def _one_pass(
             f"AND disk_key NOT IN ({','.join('?' * len(keys))})",
             keys,
         )
+    if not run.left_waiting:
+        _make_ready(run)
     if run.left_waiting or not all(disk.trusted for disk in disks):
         refused = frozenset(landing.download_id for landing in run.left_waiting)
         _turned_down = refused, _notices(conn), report.cannot_tell, run.allowed

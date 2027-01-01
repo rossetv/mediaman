@@ -60,7 +60,8 @@ from mediaman.domain.engine.importing.transfer import (
 )
 from mediaman.domain.engine.library import parted, places, plex_paths, presence, store
 from mediaman.domain.engine.search.space import Rooms
-from mediaman.domain.eviction.config import read_eviction_config
+from mediaman.domain.eviction import ready
+from mediaman.domain.eviction.config import free_enough, read_eviction_config
 from mediaman.domain.eviction.playing import playing_now
 from mediaman.domain.eviction.removed import note_removal
 from mediaman.domain.library.activity.sources import PlexSession
@@ -615,6 +616,11 @@ def _total(folder: str) -> int:
     return shutil.disk_usage(folder).total
 
 
+def ready_on(disk: places.Disk) -> int:
+    """What the disk keeps free for new titles, beyond its keep-free amount, where it does."""
+    return rules.ready_room(_total(disk.path))
+
+
 def why_not(conn: sqlite3.Connection, title: Title, from_disk: int, to_disk: int) -> str | None:
     """Why no move of the title can be queued now; None where one can."""
     return _looked_at(conn, title, from_disk, to_disk, "asked")[0]
@@ -706,6 +712,9 @@ def _not_joined(conn: sqlite3.Connection, title: Title) -> bool:
 
 # Moving older titles off the fastest disk.
 
+#: In place of a move's id: none can be made until a title goes, for they lack only room.
+_WAITS = -1
+
 
 def plan_for_speed(conn: sqlite3.Connection) -> int | None:
     """Queue the one move that would make room on the fastest disks; None where none is wanted.
@@ -713,6 +722,65 @@ def plan_for_speed(conn: sqlite3.Connection) -> int | None:
     ready, whichever is untouched longest, it or one of theirs, goes further down, so that the
     slowest disks get the oldest. Where nothing can make that room, the room they keep ready is
     used too, in the same order."""
+    return _next_move(conn)
+
+
+def waits_for_room(conn: sqlite3.Connection) -> bool:
+    """Whether ``plan_for_speed`` finds no title that can move, and one that lacks only room, as
+    the slower disks are full."""
+    return _next_move(conn, only_ask=True) == _WAITS
+
+
+def room_kept(conn: sqlite3.Connection) -> ready.Room | None:
+    """The room the fast disks together keep ready for new titles; None where one does not
+    answer."""
+    kept, lacks = 0, {}
+    fast = placing.fast_disks(conn)
+    for disk in fast:
+        spare = _spare(conn, disk.roots[0].path)
+        if spare is None:
+            return None
+        gap = ready_on(disk)
+        kept += gap
+        lacks[disk.id] = gap - spare if spare < free_enough(gap) else 0
+    wanted = bool(fast) and all(lacks[disk.id] for disk in rules.by_speed(fast)[0])
+    return ready.Room(kept, sum(lacks.values()), wanted)
+
+
+def held_back(conn: sqlite3.Connection) -> dict[int, int]:
+    """What each disk, by its id, is to have free beyond its keep-free amount for an upgrade to
+    cost no title, as one would go for the room it takes from what is new. The slower disks hold
+    back what the fast ones lack, which moves down to them; and the fast ones the room they keep
+    for new titles, but for what those below have beyond that."""
+    kept, fast = room_kept(conn), placing.fast_disks(conn)
+    if kept is None:
+        return {}
+    spare = {
+        disk.id: max(_spare(conn, disk.roots[0].path, "room") or 0, 0)
+        for disk in places.disks(conn, "in_use")
+        if disk.shared and disk.roots
+    }
+    slower = sorted(spare.keys() - {disk.id for disk in fast}, key=spare.__getitem__, reverse=True)
+    beyond, lacking = max(sum(spare[d] for d in slower) - kept.short, 0), kept.short
+    held = {d.id: max(ready_on(d) - beyond, 0) for d in fast}
+    for disk_id in slower:
+        held[disk_id] = min(lacking, spare[disk_id])
+        lacking -= held[disk_id]
+    return held
+
+
+def _all_there(conn: sqlite3.Connection) -> bool:
+    """Whether every disk is in use, there and sound; one taken out is none any more."""
+    amiss = conn.execute(
+        "SELECT 1 FROM engine_disks WHERE state NOT IN ('gone', 'empty') AND"
+        " (state != 'in_use' OR away_since IS NOT NULL OR bad_since IS NOT NULL)"
+    ).fetchone()
+    return amiss is None and not presence.away(conn)
+
+
+def _next_move(conn: sqlite3.Connection, *, only_ask: bool = False) -> int | None:
+    """Queue the move and return its id. With *only_ask* none is queued: 0 stands for its id, and
+    ``_WAITS`` says that a title is to go first."""
     if not auto_move_enabled():
         return None
     disks = [d for d in places.disks(conn, "in_use") if d.shared and not d.bad and d.roots]
@@ -724,15 +792,22 @@ def plan_for_speed(conn: sqlite3.Connection) -> int | None:
     fastest, slower = groups[0], groups[1:]
     for disk in fastest:
         spare = _spare(conn, disk.roots[0].path)
-        if spare is None or spare >= rules.ready_room(_total(disk.path)):
+        if spare is None or spare >= ready_on(disk):
             return None
     # Each title would fail anew every day on a disk mediaman may not write to.
     slower = [[d for d in g if not any(r.path in closed for r in d.roots)] for g in slower]
     spare_on = {d.id: _spare(conn, d.roots[0].path, "room") or 0 for group in slower for d in group}
+    fast = {disk.id for disk in placing.fast_disks(conn)}
+    last = [disk for group in slower for disk in group if disk.id not in fast]
+    full = bool(fast and last) and all(spare_on[disk.id] < ready_on(disk) for disk in last)
+    if full:
+        # Which of them a title then goes to matters less than that it moves once.
+        slower = [[disk for disk in group if disk.id in fast] for group in slower]
+        slower = [*filter(None, slower), last]
     slower = [sorted(group, key=lambda d: spare_on[d.id], reverse=True) for group in slower]
     # Beyond the room each is to keep ready: none on the slowest, where no new title goes first.
     beyond = {
-        d.id: spare_on[d.id] - (rules.ready_room(_total(d.path)) if group is not slower[-1] else 0)
+        d.id: spare_on[d.id] - (ready_on(d) if group is not slower[-1] else 0)
         for group in slower
         for d in group
     }
@@ -781,6 +856,12 @@ def plan_for_speed(conn: sqlite3.Connection) -> int | None:
                             return True
         return False
 
+    def move(one: _Untouched, disk: places.Disk) -> int | None:
+        if not only_ask:
+            return queue(conn, one.title, one.disk_id, disk.id, "room")
+        refused, _ = _looked_at(conn, one.title, one.disk_id, disk.id, "room")
+        return None if refused or _not_joined(conn, one.title) else 0
+
     def send(
         one: _Untouched, groups: list[list[places.Disk]], room: dict[int, int], stuck: set[Title]
     ) -> int | None:
@@ -791,7 +872,7 @@ def plan_for_speed(conn: sqlite3.Connection) -> int | None:
         for number, group in enumerate(groups):
             roomy = [disk for disk in group if room[disk.id] >= one.size]
             for disk in roomy:
-                move_id = queue(conn, one.title, one.disk_id, disk.id, "room")
+                move_id = move(one, disk)
                 if move_id is not None:
                     return move_id
             if roomy:
@@ -805,6 +886,16 @@ def plan_for_speed(conn: sqlite3.Connection) -> int | None:
                     stuck.add(other.title)
         return None
 
+    def only_lacks_room(one: _Untouched) -> bool:
+        return (
+            may_move(one)
+            and not _not_joined(conn, one.title)
+            and any(
+                _looked_at(conn, one.title, one.disk_id, disk.id, "room")[0] == _NO_ROOM
+                for disk in last
+            )
+        )
+
     # By the room beyond what the disks keep ready, then by all there is.
     tries: list[tuple[dict[int, int], set[Title]]] = [(beyond, set()), (spare_on, set())]
     for one in on[fastest[0].id]:
@@ -812,6 +903,8 @@ def plan_for_speed(conn: sqlite3.Connection) -> int | None:
             move_id = send(one, slower, room, stuck)
             if move_id is not None:
                 return move_id
+    if only_ask and full and _all_there(conn) and any(map(only_lacks_room, on[fastest[0].id])):
+        return _WAITS
     return None
 
 

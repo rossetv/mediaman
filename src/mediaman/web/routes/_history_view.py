@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta, tzinfo
 
 from mediaman.domain.eviction.line import GB
 from mediaman.shared.audit import UNSIGNED_ACTIONS
-from mediaman.shared.evicted import GONE_DETAIL
+from mediaman.shared.evicted import FOR_NEW_DETAIL, GONE_DETAIL
 from mediaman.shared.format import format_bytes
 from mediaman.shared.time import parse_iso_utc
 from mediaman.web.history_text import (
@@ -280,6 +280,8 @@ def _kept_free(gb: int | None, disk: str) -> str:
 
 def _room_for(detail: str, keep_free_gb: int | None) -> tuple[str, str]:
     """What the room was for, as ("To make room for X" | "To keep 20 GB free on D", the value)."""
+    if detail == FOR_NEW_DETAIL:
+        return "To keep room for new titles", "new titles"
     kind, _, name = detail.partition(":")
     name = _clean_text(name)
     if not name:
@@ -388,6 +390,8 @@ def _event_words(action: str, detail: str, action_label: str) -> str:
         return _DISK_GONE_WORDS
     if action in EVICTED_ACTIONS:
         lead = "Evicted" if action == "evicted" else "Would be evicted"
+        if detail == FOR_NEW_DETAIL:
+            return f"{lead} to keep room for new titles"
         return f"{lead} to make room" if detail.startswith("for:") else f"{lead} to keep space free"
     if action == "eviction_resumed" and detail == "trusted":
         return "Disk can be read again"

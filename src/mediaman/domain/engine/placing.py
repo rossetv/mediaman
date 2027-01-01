@@ -12,6 +12,7 @@ import sqlite3
 from collections.abc import Collection
 from typing import TYPE_CHECKING, NamedTuple
 
+from mediaman.config import auto_move_enabled
 from mediaman.domain.disks import rules
 from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
 from mediaman.domain.engine.decide.types import Unit
@@ -46,6 +47,16 @@ class _Title(NamedTuple):
 class _Spot(NamedTuple):
     speed: int | None
     root: places.Root
+
+
+def fast_disks(conn: sqlite3.Connection) -> list[places.Disk]:
+    """The disks that keep room for new titles also once all are full, as older titles move down
+    and the longest untouched ones go; none where titles do not do both by themselves, or the
+    speed of a disk is yet to be measured."""
+    if not auto_move_enabled() or read_eviction_config(conn).mode != "on":
+        return []
+    disks = [d for d in places.disks(conn, "in_use") if d.shared and d.roots]
+    return rules.fast(disks) if all(d.speed for d in disks) else []
 
 
 def slots_of(conn: sqlite3.Connection, unit: Unit) -> frozenset[int]:
