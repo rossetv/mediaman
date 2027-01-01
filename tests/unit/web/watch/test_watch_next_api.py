@@ -681,7 +681,8 @@ class TestNoTitleTwice:
         page, _recent = _rows_of(home)
         assert page["banner"]["why"]["kind"] == "pick"
 
-        ids = _ids(home.get(NEXT, params={"lead": page["page_data"].get("lead")}).json())
+        lead = page["banner"].get("next_ref") or page["banner"]["ref"]
+        ids = _ids(home.get(NEXT, params={"lead": lead}).json())
 
         assert "tmdb-movie-2005" not in ids
         assert "tmdb-movie-2004" in ids

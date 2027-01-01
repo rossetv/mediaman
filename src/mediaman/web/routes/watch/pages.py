@@ -1104,6 +1104,8 @@ def _pick_lead(row: sqlite3.Row) -> dict[str, Any]:
     return {
         "title": row["title"],
         "ref": ref,
+        # What Watch next is told of it, which does not know it as a pick.
+        "next_ref": f"tmdb-{row['media_type']}-{row['tmdb_id']}",
         "kind": kind,
         "href": href,
         "line": row["reason"] or "",
@@ -1371,8 +1373,6 @@ def watch_shell(
     if banner is None and continue_row:
         banner = leads[0][0]
     pick = _top_pick(conn, username, index) if banner is None and picks_on else None
-    # The lead's title as Watch next is told of it, where its ref does not name one.
-    unheld_pick = None
     if pick is not None:
         row, ref = pick
         lead = (
@@ -1380,8 +1380,6 @@ def watch_shell(
             if ref and library_title(ref)
             else _pick_lead(row)
         )
-        if lead["ref"].startswith("pick-"):
-            unheld_pick = f"tmdb-{row['media_type']}-{row['tmdb_id']}"
         banner = _why(lead, "pick", "Picked for you")
     if banner is None:
         trending = [r for r in _trending_held(index) if library_title(r)]
@@ -1562,7 +1560,6 @@ def watch_shell(
                 "library_total": library_total,
                 "up_next": sorted(up_next),
                 "just_added": just_added,
-                "lead": unheld_pick or (banner["ref"] if banner else None),
                 "grid": {k: grid.get(k) for k in ("id", "total", "next", "counts", "fact", "empty")}
                 if grid
                 else None,

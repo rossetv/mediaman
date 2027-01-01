@@ -78,7 +78,7 @@
 {%- endmacro %}
 
 {% macro lead(banner, dock, dock_title, behind=false) -%}
-<section class="watch-banner watch-lead" aria-label="For you now"{% if dock %} data-lead-dock{% endif %}{% if dismissing(banner) %} data-dismiss-ref="{{ dismissing(banner) }}"{% endif %}>
+<section class="watch-banner watch-lead" aria-label="For you now"{% if dock %} data-lead-dock{% endif %}{% if dismissing(banner) %} data-dismiss-ref="{{ dismissing(banner) }}"{% endif %} data-lead-ref="{{ banner.next_ref or banner.ref }}">
   {{ pictures(banner, behind) }}
   <div class="watch-banner__body">{{ lead_body(banner) }}</div>
   {% if dock %}

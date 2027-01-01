@@ -17,8 +17,8 @@ _LATER = "**/api/watch/library/recent/row*"
 _NEXT = "**/api/watch/next*"
 
 
-def _said(request: Any) -> set[str]:
-    return set(parse_qs(urlsplit(request.url).query).get("up_next", []))
+def _said(request: Any, name: str = "up_next") -> set[str]:
+    return set(parse_qs(urlsplit(request.url).query).get(name, []))
 
 
 def _to_the_end(page: Any) -> None:
@@ -60,6 +60,8 @@ def test_the_later_asks_name_what_the_lead_s_foot_holds_by_then(
         with page.expect_request(_NEXT) as following:
             page.locator('[data-wn-filter="movie"]').click()
         assert _said(following.value) == there - {gone}
+        lead = page.locator(".watch-banner").get_attribute("data-lead-ref")
+        assert _said(following.value, "lead") == {lead} != _said(first.value, "lead")
     finally:
         capture.close(page)
 

@@ -292,7 +292,9 @@
     if (!items.length) sec.setAttribute('data-filling', '');
     if (!switching && !retryButton()) showSkels();
     var source = watch.browse.pages[filter];
-    var lead = core.pageData().lead;
+    // The one on show: it changes as its title is dismissed or watched.
+    var banner = document.querySelector('.watch-banner:not([inert])');
+    var lead = banner && banner.getAttribute('data-lead-ref');
     var query = '?type=' + filter + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '') +
       (lead ? '&lead=' + encodeURIComponent(lead) : '') + core.atTop();
     (source ? source(cursor) : window.MM.api.get(URL + query, asking ? { signal: asking.signal } : undefined)).then(function (data) {
