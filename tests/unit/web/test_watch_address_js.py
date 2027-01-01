@@ -122,6 +122,31 @@ def test_a_second_close_during_the_first_is_made_after_it() -> None:
     assert out["log"] == ["close trailer pop", "close title pop"]
 
 
+def test_a_title_opened_while_another_closes_opens_once_the_other_is_gone() -> None:
+    out = _run("aTitleOpenedWhileAnotherCloses")
+    assert out["entries"] == ["/watch", "/watch#title=movie-2"]
+    assert out["log"] == ["close title pop"]
+
+
+def test_closing_a_panel_opened_while_a_title_closes_leads_to_the_page() -> None:
+    out = _run("aPanelOpenedOverAClosingTitle")
+    assert out == {"opened": ["/watch", "/watch?q=x"], "closed": ["/watch"]}
+
+
+def test_what_is_opened_during_a_step_that_never_comes_still_opens() -> None:
+    assert _run("anOpeningWhileAStepThatNeverComes") == {
+        "before": "/watch#title=movie-1",
+        "at": "/watch#title=movie-2",
+        "title": "movie-2",
+    }
+
+
+def test_an_opening_waits_for_both_of_two_closes() -> None:
+    out = _run("twoClosesThenAnOpening")
+    assert out["entries"] == ["/watch", "/watch#title=movie-2"]
+    assert out["log"] == ["close trailer pop", "close title pop"]
+
+
 def test_a_link_followed_in_the_page_opens_its_layer_and_closes_alone() -> None:
     out = _run("aFollowedLink")
     assert out["opened"] == ["open shelf evicted pop"]

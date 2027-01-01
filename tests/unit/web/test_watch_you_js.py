@@ -284,6 +284,8 @@ def test_a_script_that_does_not_come_keeps_the_address_and_try_again_runs_the_re
 
 def test_with_reduced_motion_the_pane_is_put_away_at_once() -> None:
     out = _run("hideTimer")
+    # Only from the frame the slide starts with: a busy page can be long about it.
+    assert not out["full"]["early"]
     assert 260 in out["full"]["waits"] and not out["full"]["hidden"]
     # Gone as it shuts, with no timer run: a wait of nothing still lets a frame be drawn first.
     assert out["calm"]["hidden"]

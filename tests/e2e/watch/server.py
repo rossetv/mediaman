@@ -329,7 +329,7 @@ def _install_disks() -> None:
     from mediaman.domain.engine.clients import nzbget_setup
     from mediaman.domain.engine.library import presence
     from mediaman.domain.eviction import disks, line, preview
-    from mediaman.platform.storage import mounts
+    from mediaman.platform.storage import mounts, speed
 
     devices: dict[str, int] = {}
 
@@ -362,6 +362,8 @@ def _install_disks() -> None:
 
     shutil.disk_usage = disk_usage  # type: ignore[assignment]
     os.statvfs = fake_statvfs  # type: ignore[assignment]
+    # A real one writes 1.5 GB, for longer on a slow machine than a test waits.
+    speed.measure = lambda *_, **__: 212_000_000
     # How long NZBGet is watched after its restart, which no test waits for.
     nzbget_setup._PAUSE_WATCH_SECONDS = 1
     # On Linux a test's folders are under /tmp, which holds no media disk.

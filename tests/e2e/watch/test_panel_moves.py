@@ -353,28 +353,34 @@ def test_while_mediaman_does_not_answer_nothing_in_the_page_changes_anything(
         assert page.evaluate("() => sent") == ["read again", "undo", "before", "during"]
 
 
-# How far the panel stands from its open place, read as often as the page can until it is hidden:
-# a frame drawn just then would show it there. As it starts to shut the page is kept busy for longer
-# than that takes, as on a slow machine.
-_SHUTTING = """() => new Promise(done => {
-  const you = document.getElementById('you'), panel = you.querySelector('.you__panel'), read = [];
-  new MutationObserver((_, seen) => {
+# When watch/you.js hides the shut panel, from the slide's start.
+_HIDE_MS = 260
+# How far the panel stands from its open place as it shuts, read at set times of its slide: a busy
+# machine may draw no frame on the way. As the slide's own time runs out WebKit can draw the panel
+# back in its place for a frame, so that has to come long after it is hidden.
+_SHUTTING = f"""() => new Promise(done => {{
+  const you = document.getElementById('you'), panel = you.querySelector('.you__panel');
+  const stands = () => {{
+    const at = new DOMMatrix(getComputedStyle(panel).transform);
+    return Math.round(at.m41 + at.m42);
+  }};
+  new MutationObserver((_, seen) => {{
     if (you.classList.contains('is-open')) return;
     seen.disconnect();
-    for (const from = performance.now(); performance.now() - from < 300;);
-  }).observe(you, { attributeFilter: ['class'] });
+    stands();
+    const slide = panel.getAnimations().find((a) => a.transitionProperty === 'transform');
+    const lasts = slide.effect.getComputedTiming().endTime, read = [];
+    slide.pause();
+    for (let ms = 0; ms <= {_HIDE_MS}; ms += 20) {{ slide.currentTime = ms; read.push(stands()); }}
+    slide.cancel();
+    done({{ read, lasts, out: stands() }});
+  }}).observe(you, {{ attributeFilter: ['class'] }});
   you.querySelector('.you__close').click();
-  (function look() {
-    if (you.hidden) return done(read);
-    const at = new DOMMatrix(getComputedStyle(panel).transform);
-    read.push(Math.round(at.m41 + at.m42));
-    setTimeout(look);
-  })();
-})"""
+}})"""
 
 
 @pytest.mark.parametrize("viewport", ["390", "1280"])
-def test_as_it_shuts_the_panel_is_never_read_back_on_its_way_in(
+def test_the_shut_panel_rests_out_of_its_place_until_it_is_hidden(
     browser: Any, watch_state: WatchApp, viewport: str
 ) -> None:
     context = capture.new_context(
@@ -386,8 +392,11 @@ def test_as_it_shuts_the_panel_is_never_read_back_on_its_way_in(
         _go(page, "profile")
         page.wait_for_selector(".you.is-open .you-view.is-on")
         capture.settle(page)
-        read = page.evaluate(_SHUTTING)
-        assert read[-1] > 0, "the panel never moved"
-        assert read == sorted(read)
+        shut = page.evaluate(_SHUTTING)
+        read = shut["read"]
+        assert read[0] == 0 and read == sorted(read)
+        # Out as far as it goes by then, in a slide that runs on well after that.
+        assert read[-1] == shut["out"] > 0
+        assert shut["lasts"] >= 2 * _HIDE_MS
     finally:
         context.close()

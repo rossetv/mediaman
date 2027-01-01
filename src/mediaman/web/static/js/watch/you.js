@@ -903,6 +903,8 @@
     p = clean(p);
     if (p === TASTE) { openCheckin({ from: 'link', opener: opts.opener }); return; }
     if (!allowed(p)) return;
+    opts.opener = opts.opener || document.activeElement; // what has the focus now, should the opening wait
+    if (!address.still(function () { go(p, opts); })) return;
     var h = opts.h || '';
     if (!openNow) {
       opener = opts.opener || document.activeElement;

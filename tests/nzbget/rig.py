@@ -23,6 +23,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from tests.helpers.ports import free_port
 from tests.nzbget.plex import Plex
 from tests.nzbget.usenet import API_KEY, Post, Usenet, video
 
@@ -97,12 +98,6 @@ def _mount(disk: Path, source: str = "tmpfs") -> None:
     subprocess.run(["sudo", "mount", "-t", "tmpfs", "-o", options, source, disk], check=True)
 
 
-def _free_port() -> int:
-    with socket.socket() as found:
-        found.bind(("127.0.0.1", 0))
-        return int(found.getsockname()[1])
-
-
 def _ask(
     port: int, method: str, path: str, body: object, headers: dict[str, str], seconds: float
 ) -> tuple[int, dict[str, Any]]:
@@ -130,7 +125,7 @@ class Nzbget:
 
     def __init__(self, folder: Path, news_port: int, *also: Path) -> None:
         """*also* are folders outside *folder* that it sees too."""
-        self.folder, self.port = folder, _free_port()
+        self.folder, self.port = folder, free_port()
         self.name = f"mediaman-test-nzbget-{self.port}"
         self.config = folder / "config"
         self.config.mkdir()
@@ -228,7 +223,7 @@ class Mediaman:
     """The app's process, and one admin's presses on it."""
 
     def __init__(self, folder: Path, usenet: Usenet, plex: Plex, **environment: str) -> None:
-        self.folder, self.usenet, self.plex, self.port = folder, usenet, plex, _free_port()
+        self.folder, self.usenet, self.plex, self.port = folder, usenet, plex, free_port()
         self.data = folder / "data"
         self.data.mkdir()
         self.log = folder / "mediaman.log"

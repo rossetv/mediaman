@@ -381,17 +381,25 @@
       var id = opener.getAttribute('data-row-open');
       if (!own(titles, id)) return;
       e.preventDefault();
-      opener.focus({ preventScroll: true }); // as Safari does not on a click, for the way back
-      away = false;
-      if (own(titles, 'library') && IN_LIBRARY.indexOf(id) >= 0) { library('', id, {}); return; }
-      address.push('grid', address.url(Object.assign({}, OTHERS, { all: id }), ''));
-      show(id, sortOf(id, null), {});
+      if (own(titles, 'library') && IN_LIBRARY.indexOf(id) >= 0) {
+        opener.focus({ preventScroll: true });
+        library('', id, {});
+      } else category(id, opener);
     }
   });
+
+  function category(id, opener) {
+    if (!address.still(function () { category(id, opener); })) return;
+    opener.focus({ preventScroll: true }); // as Safari does not on a click, for the way back
+    away = false;
+    address.push('grid', address.url(Object.assign({}, OTHERS, { all: id }), ''));
+    show(id, sortOf(id, null), {});
+  }
 
   /* Open All titles. how.ready: its first page, shown at once; how.still: nothing travels;
      how.fromSearch: that is where the way back leads. */
   function library(sort, type, how) {
+    if (!address.still(function () { library(sort, type, how); })) return;
     away = false;
     sort = sortOf('library', sort);
     address.push('grid', address.url(Object.assign({}, OTHERS, ofLibrary(sort, typeOf(type))), ''));

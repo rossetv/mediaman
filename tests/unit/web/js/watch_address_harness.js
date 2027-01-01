@@ -114,6 +114,9 @@ function open(tab, opts = {}) {
 
 const title = (p, ref) => p.address.push('title', p.address.url({}, 'title=' + ref));
 const trailer = (p) => p.address.push('trailer', p.address.url({}));
+/* A title opened as the page's own openings are: after any step under way. */
+const openTitle = (p, ref) => { if (p.address.still(() => openTitle(p, ref))) title(p, ref); };
+const entries = (p) => p.tab.entries.slice(0, p.tab.index + 1).map((e) => e.url);
 const grid = (p, id) => p.address.push('grid', p.address.url({ all: id, sort: null }));
 
 /* A row of *id* with *width* px of cards, seen through 100. */
@@ -767,6 +770,51 @@ const scenarios = {
     p.address.close('title');
     await settle();
     return { at: p.at(), index: p.tab.index, log: p.took() };
+  },
+
+  async aTitleOpenedWhileAnotherCloses() {
+    const p = open(makeTab('/watch'));
+    title(p, 'movie-1');
+    p.took();
+    p.address.close('title');
+    openTitle(p, 'movie-2');
+    await settle();
+    return { entries: entries(p), log: p.took() };
+  },
+
+  async aPanelOpenedOverAClosingTitle() {
+    const p = open(makeTab('/watch'));
+    title(p, 'movie-1');
+    p.address.close('title');
+    const panel = () => { if (p.address.still(panel)) p.address.push('search', p.address.url({ q: 'x' })); };
+    panel();
+    await settle();
+    const opened = entries(p);
+    p.address.close('search');
+    await settle();
+    return { opened, closed: entries(p) };
+  },
+
+  async anOpeningWhileAStepThatNeverComes() {
+    const p = open(makeTab('/watch'));
+    title(p, 'movie-1');
+    p.tab.lost = true;
+    p.address.close('title');
+    openTitle(p, 'movie-2');
+    const before = p.at();
+    p.late();
+    return { before, at: p.at(), title: p.address.value('title') };
+  },
+
+  async twoClosesThenAnOpening() {
+    const p = open(makeTab('/watch'));
+    title(p, 'movie-1'); trailer(p);
+    p.took();
+    p.address.back('trailer');
+    p.address.close('title');
+    openTitle(p, 'movie-2');
+    await settle();
+    return { entries: entries(p), log: p.took() };
   },
 
   async twoBacksInARow() {

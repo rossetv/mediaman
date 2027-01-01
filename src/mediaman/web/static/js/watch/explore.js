@@ -985,6 +985,7 @@
 
   /* *from*: the node on the page it grows from. */
   function openGenre(id, facts, from) {
+    if (!address.still(function () { openGenre(id, facts, from); })) return;
     var rect = from ? from.getBoundingClientRect() : null;
     var want = {
       kind: 'genre', id: id, type: choice(facts && facts.type, TYPES),
@@ -995,6 +996,7 @@
   }
 
   function openPerson(who, from, landed) {
+    if (!address.still(function () { openPerson(who, from, landed); })) return;
     var rect = from ? from.getBoundingClientRect() : null;
     if (who.name) address.name('person-' + who.person_id, who.name);
     address.push('explore', address.url(Object.assign({}, OWN, { person: who.person_id }), ''));

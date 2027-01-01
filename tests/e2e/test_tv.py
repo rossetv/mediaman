@@ -29,6 +29,7 @@ from tests.e2e.conftest import VIEWPORT, Server, Tv
 from tests.e2e.server import AT_HOME, pair_tv, polled_number
 from tests.e2e.watch import capture
 from tests.e2e.watch.app import running
+from tests.helpers.ports import free_port
 
 pytestmark = pytest.mark.e2e
 
@@ -628,9 +629,7 @@ class _Mediaman:
     def __init__(self, data: Path, env: dict[str, str] | None = None) -> None:
         self.data = data
         self.env = env or {}
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            self.port = probe.getsockname()[1]
+        self.port = free_port()
         self.url = f"http://127.0.0.1:{self.port}"
         self.proc: subprocess.Popen | None = None
 

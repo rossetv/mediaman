@@ -18,6 +18,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 from tests.e2e.watch import states, states_sign_in
+from tests.helpers.ports import free_port
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -150,18 +151,12 @@ class WatchApp:
         return (self.data / "escaped.log").read_text().splitlines()
 
 
-def _free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
-
-
 @contextmanager
 def running(data: Path, state: str = "usual", port: int = 0) -> Iterator[WatchApp]:
     """The stand-in app on 127.0.0.1, in *state*, its files under *data*; stopped on exit."""
     if state not in states.STATES:
         raise StateError(f"no state {state!r}; there are {', '.join(states.STATES)}")
-    port = port or _free_port()
+    port = port or free_port()
     env = {k: v for k, v in os.environ.items() if not k.startswith("MEDIAMAN_")}
     log = (data / "server.log").open("w")
     proc = subprocess.Popen(

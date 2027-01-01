@@ -1727,6 +1727,7 @@
     /* Titles like *ref*, a page of their own; *name* and *poster* are the title's. */
     function like(ref, name, poster) {
       if (!canLike(ref)) return;
+      if (!address.still(function () { like(ref, name, poster); })) return;
       address.push('like', address.url(Object.assign({}, PAGE_PARAMS, { q: null, like: ref }), ''));
       showLike(ref, name, poster || '', true);
     }
@@ -3318,6 +3319,8 @@
        when the person pauses, for longer inside a word that an input method is
        still composing. */
     function typed(now, inWord) {
+      // Only the first of a search makes an entry.
+      if (input.value.trim() && address.value('search') === null && !address.still(function () { typed(now, inWord); })) return;
       var q = ownWords = input.value.trim();
       clearTimeout(timer);
       pauseOn(q, now);

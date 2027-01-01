@@ -34,6 +34,18 @@ PLAYS_OR_WAITS = """() => !document.querySelector('.player-video').paused ||
   !document.querySelector('.player-start').hidden"""
 
 
+# The player with no film in it, for what lies over one. A film would end after its three seconds
+# and leave the player. And where the player is left as its film starts to load, WebKit on Linux
+# now and then waits for the next page for good, though the server has answered.
+NO_FILM = """(() => {
+  const P = HTMLMediaElement.prototype;
+  P.play = () => new Promise(() => {});
+  // With a managed source, as Safari has, hls.js would give the film by a <source> instead.
+  self.ManagedMediaSource = undefined;
+  Object.defineProperty(P, 'src', { configurable: true, get: () => '', set() {} });
+})()"""
+
+
 # What the video did, kept for a failure to show: its events, every play(), pause() and seek
 # with who made it, and what it reads, with what it really holds where the freeze hides it. Put
 # in before the frozen-start fake, so the fake's own calls go through it too.
@@ -174,8 +186,7 @@ def test_c_opens_audio_and_subtitles_and_pressed_again_closes_it(browser, mediam
         amy = json.loads((mediaman.data / "people.json").read_text())["amy"]
         context.add_cookies([{"name": PLAIN_SESSION_COOKIE, "value": amy, "url": mediaman.url}])
         page = context.new_page()
-        # The film lasts three seconds, and its end leaves the player: here it never starts.
-        page.add_init_script("HTMLMediaElement.prototype.play = () => new Promise(() => {});")
+        page.add_init_script(NO_FILM)
         page.goto(f"{mediaman.url}/watch/play/{test_tv.FILM}")
         page.locator("[data-av-btn]:visible").first.wait_for()
 
@@ -221,7 +232,7 @@ def test_a_double_tap_on_a_copy_does_not_get_it_and_a_tap_on_get_this_copy_does(
         context.add_cookies([{"name": PLAIN_SESSION_COOKIE, "value": amy, "url": mediaman.url}])
         page = context.new_page()
         page.clock.install()
-        page.add_init_script("HTMLMediaElement.prototype.play = () => new Promise(() => {});")
+        page.add_init_script(NO_FILM)
         page.route("**/api/watch/languages/**", answer)
         page.goto(f"{mediaman.url}/watch/play/{test_tv.FILM}")
         page.locator("[data-av-btn]:visible").first.tap()
@@ -274,7 +285,7 @@ def test_get_this_copy_stands_still_as_a_long_list_of_copies_gives_way_to_it(bro
         amy = json.loads((mediaman.data / "people.json").read_text())["amy"]
         context.add_cookies([{"name": PLAIN_SESSION_COOKIE, "value": amy, "url": mediaman.url}])
         page = context.new_page()
-        page.add_init_script("HTMLMediaElement.prototype.play = () => new Promise(() => {});")
+        page.add_init_script(NO_FILM)
         page.route("**/api/watch/languages/**", answer)
         page.goto(f"{mediaman.url}/watch/play/{test_tv.FILM}")
         page.locator("[data-av-btn]:visible").first.tap()
@@ -316,7 +327,7 @@ def test_a_phone_held_sideways_gives_a_long_quality_menu_the_room_down_to_its_bu
         amy = json.loads((mediaman.data / "people.json").read_text())["amy"]
         context.add_cookies([{"name": PLAIN_SESSION_COOKIE, "value": amy, "url": mediaman.url}])
         page = context.new_page()
-        page.add_init_script("HTMLMediaElement.prototype.play = () => new Promise(() => {});")
+        page.add_init_script(NO_FILM)
         page.route("**/api/watch/stream", of_a_4k_film)
         page.goto(f"{mediaman.url}/watch/play/{test_tv.FILM}")
         page.click("[data-quality-btn]")
@@ -358,7 +369,7 @@ def test_a_phone_held_sideways_shows_every_quality_at_once(browser, mediaman):
         amy = json.loads((mediaman.data / "people.json").read_text())["amy"]
         context.add_cookies([{"name": PLAIN_SESSION_COOKIE, "value": amy, "url": mediaman.url}])
         page = context.new_page()
-        page.add_init_script("HTMLMediaElement.prototype.play = () => new Promise(() => {});")
+        page.add_init_script(NO_FILM)
         page.route("**/api/watch/stream", plays_as_stored)
         page.goto(f"{mediaman.url}/watch/play/{test_tv.FILM}")
         page.click("[data-quality-btn]")
@@ -383,8 +394,7 @@ def _open_player_from_home(browser, mediaman, width):
     amy = json.loads((mediaman.data / "people.json").read_text())["amy"]
     context.add_cookies([{"name": PLAIN_SESSION_COOKIE, "value": amy, "url": mediaman.url}])
     page = context.new_page()
-    # The film lasts three seconds, and its end leaves the player: here it never starts.
-    page.add_init_script("HTMLMediaElement.prototype.play = () => new Promise(() => {});")
+    page.add_init_script(NO_FILM)
     page.goto(f"{mediaman.url}/")
     page.goto(f"{mediaman.url}/watch/play/{test_tv.FILM}")
     page.locator("[data-av-btn]:visible").first.wait_for()
