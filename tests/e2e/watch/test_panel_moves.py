@@ -351,3 +351,37 @@ def test_while_mediaman_does_not_answer_nothing_in_the_page_changes_anything(
         page.locator("#before").click()
         page.locator("#during").press("Enter")
         assert page.evaluate("() => sent") == ["read again", "undo", "before", "during"]
+
+
+# How far the panel stands from its open place, read as often as the page can until it is hidden:
+# a frame drawn just then would show it there.
+_SHUTTING = """() => new Promise(done => {
+  const you = document.getElementById('you'), panel = you.querySelector('.you__panel'), read = [];
+  you.querySelector('.you__close').click();
+  (function look() {
+    if (you.hidden) return done(read);
+    const at = new DOMMatrix(getComputedStyle(panel).transform);
+    read.push(Math.round(at.m41 + at.m42));
+    setTimeout(look);
+  })();
+})"""
+
+
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_as_it_shuts_the_panel_is_never_read_back_on_its_way_in(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    context = capture.new_context(
+        browser, watch_state.url, viewport=viewport, token=watch_state.token("amy")
+    )
+    try:
+        page = context.new_page()
+        _home(page, watch_state)
+        _go(page, "profile")
+        page.wait_for_selector(".you.is-open .you-view.is-on")
+        capture.settle(page)
+        read = page.evaluate(_SHUTTING)
+        assert read[-1] > 0, "the panel never moved"
+        assert read == sorted(read)
+    finally:
+        context.close()
