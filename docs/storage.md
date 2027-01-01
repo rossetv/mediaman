@@ -44,7 +44,7 @@ Renamed or moved a library's folder on a disk? [Tell mediaman and Plex](install.
 
 With automatic eviction on, a solid state disk beside slower disks keeps some room even once all are full, so that a new title still lands on it. As new titles come, older ones move down a disk. Once none of them fits on a slower disk, the longest untouched title on any disk is evicted, within the limits above. Over time about as much goes as comes: after a title larger than what came, none goes until as much has come. With no new titles, nothing goes for it.
 
-- The room is a tenth of the disk, at least 50 GB and at most 200 GB, beyond what you keep free on each disk. On a small disk it is at most a quarter.
+- The room is a tenth of the disk, at least 50 GB and at most 200 GB, beyond what you keep free on each disk. On a small disk it is at most a quarter. Each disk's card in Disk space shows what it keeps free in all, and its page what that is made of.
 - Only what mediaman downloads counts as new. Nothing goes for the room because your disks are full already, because you add a disk with titles on it or because other programs fill one. The room then comes back with your downloads, for which over time up to a quarter more goes than they bring: 100 GB of new titles give about 25 GB of it back.
 - Of several solid state disks the fastest comes first. The room of the next one may be used up once all are full.
 - A disk counts as solid state where mediaman measures 300 MB/s or more. No room is kept until every disk that is shared has been measured.

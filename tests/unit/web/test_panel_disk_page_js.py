@@ -79,13 +79,33 @@ def test_each_state_of_a_disk_offers_only_what_can_be_done(
     assert _run("look", disk)["buttons"] == offered
 
 
-@pytest.mark.parametrize("keeps", [100 * G, 0])
-def test_only_a_disk_that_keeps_room_for_new_titles_says_so(keeps: int) -> None:
+@pytest.mark.parametrize(
+    ("for_new", "row"),
+    [
+        (
+            100 * G,
+            "20 GB as set for all disks, the rest for new titles."
+            " Older titles move to slower disks to make room.Up to 120 GB",
+        ),
+        (0, "As set for all disks.20 GB"),
+    ],
+)
+def test_a_disks_page_says_what_it_keeps_free_and_why(for_new: int, row: str) -> None:
     reading = {"id": 3, "total_bytes": 2000 * G, "free_bytes": 120 * G, "available_bytes": 900 * G}
+    reading |= {"kinds": {}, "keep_free_bytes": 20 * G, "for_new_bytes": for_new}
 
-    out = _run("look", _disk(), readings=[{**reading, "kinds": {}, "for_new_bytes": keeps}])
+    out = _run("look", _disk(), beside=[_disk(id=4, name="Media")], readings=[reading])
 
-    assert ("Keeps up to 100 GB free for new titles" in out["text"]) is bool(keeps)
+    assert f"Keeps free{row}" in out["text"]
+
+
+@pytest.mark.parametrize("readings", [[], [{"id": 3, "readable": False}]], ids=["none", "failed"])
+def test_a_disk_with_no_reading_says_nothing_of_what_it_keeps_free(
+    readings: list[dict[str, Any]],
+) -> None:
+    out = _run("look", _disk(), beside=[_disk(id=4, name="Media")], readings=readings)
+
+    assert "Speed" in out["text"] and "Keeps free" not in out["text"]
 
 
 def test_a_disk_counted_as_gone_is_taken_off_the_list() -> None:

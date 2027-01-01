@@ -18,7 +18,7 @@ async function page(given) {
     scripts: ['panel/disks.js'],
     routes: (method, url) => {
       if (url === '/api/disks') {
-        return { shared: true, disks: [given.disk], tiers: given.tiers || [], kept_first: !!given.kept_first };
+        return { shared: true, disks: [given.disk].concat(given.beside || []), tiers: given.tiers || [], kept_first: !!given.kept_first };
       }
       if (url === '/api/dashboard/stats') return { mode: 'on', storage: { disks: given.readings || [] } };
       return (given.routes || {})[method + ' ' + url] || null;

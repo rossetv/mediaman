@@ -133,7 +133,7 @@
     }
     var keep = disk.keep_free_bytes;
     if (near(disk) && disk.free_bytes + disk.evictable_bytes - keep < NEARLY * disk.total_bytes) {
-      var free = size(disk.free_bytes) + ' is free, mediaman keeps ' + size(keep);
+      var free = size(disk.free_bytes) + ' is free, mediaman keeps ' + (disk.for_new_bytes ? 'at least ' : '') + size(keep);
       if (disk.free_bytes <= keep) {
         return say('full', Who + ' is full', free + ', and too little can be evicted to make up the rest.');
       }
@@ -270,6 +270,13 @@
     var mb = Math.round(d.speed / 1e6);
     var word = mb >= 1000 ? 'Very fast' : mb >= 300 ? 'Fast' : mb >= 100 ? 'Medium' : 'Slow';
     return word + ', ' + (mb >= 1000 ? (mb / 1000).toFixed(1).replace(/\.0$/, '') + '\u00a0GB/s' : Math.max(mb, 1) + '\u00a0MB/s');
+  }
+
+  // What a disk keeps free in all, with the room a fast one keeps for new titles; '' where it keeps none.
+  function keeps(disk) {
+    if (!disk || disk.readable === false || !evicts(disk)) return '';
+    var fresh = disk.for_new_bytes || 0;
+    return (fresh ? 'up to ' : '') + nb(disk.keep_free_bytes + fresh);
   }
 
   function order(a, b) {
@@ -440,6 +447,7 @@
     many: many,
     listed: listed,
     speed: speed,
+    keeps: keeps,
     order: order,
     way: way,
     unpluggable: unpluggable,
