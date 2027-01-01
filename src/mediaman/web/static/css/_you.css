@@ -278,7 +278,10 @@
     -webkit-mask-composite: xor;
     mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
     pointer-events: none;
+    opacity: 0;
+    transition: opacity calc(var(--dur) * .6) var(--ease-exit) calc(var(--dur) * .4);
   }
+  .you.is-open .you__panel::after { opacity: 1; transition: opacity var(--dur-fast) var(--ease-out); }
 }
 @media (max-width: 699.98px) { .you .you__panel::before { box-shadow: none; } }
 /* Up to 1000 px, and where the person wants less to show through, the glass stays solid. */
@@ -321,7 +324,7 @@ html[data-vt="grow"] #you .you-view[data-view="settings"] .stx-sec { view-transi
 /* Reduced motion: nothing slides, grows or fades; the pane, its views and Back come and go at once.
    Important, to win over the rules above. */
 @media (prefers-reduced-motion: reduce) {
-  .you__panel, .you__panel::before, .you__panel > *, .you__veil, .you__back,
+  .you__panel, .you__panel::before, .you__panel::after, .you__panel > *, .you__veil, .you__back,
   .you-view, .you-view.is-on, .you__back.is-off {
     transform: none;
     transition: none !important;
