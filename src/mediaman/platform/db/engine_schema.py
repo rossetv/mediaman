@@ -616,7 +616,7 @@ CREATE TABLE IF NOT EXISTS engine_plex_scans (
 );
 CREATE INDEX IF NOT EXISTS idx_engine_plex_scans_state ON engine_plex_scans(state);
 
--- A file just imported whose credits Plex is still to be asked for, by its path as Plex names it.
+-- A file just imported or moved that Plex is still to be asked about, by its path as Plex names it.
 CREATE TABLE IF NOT EXISTS engine_plex_credits (
     file TEXT PRIMARY KEY,
     noted_at TEXT NOT NULL

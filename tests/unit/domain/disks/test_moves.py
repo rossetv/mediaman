@@ -12,6 +12,7 @@ import pytest
 import requests
 
 from mediaman.domain.disks import moves, trash
+from mediaman.domain.engine.importing import plex_credits
 from mediaman.domain.engine.library import places, store
 from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.library.activity.sources import PlexSession
@@ -167,6 +168,11 @@ class Rig:
     def copy(self):
         return self.path("archive", "films", FILM, f"{FILM}.mkv")
 
+    def noted(self):
+        """The files Plex is to be asked about."""
+        sql = "SELECT file FROM engine_plex_credits ORDER BY file"
+        return [row[0] for row in self.conn.execute(sql)]
+
 
 @pytest.fixture
 def rig(conn, tmp_path, monkeypatch):
@@ -205,6 +211,7 @@ def test_a_moved_film_is_the_same_title(rig):
         rig.conn.execute("SELECT value FROM engine_meta WHERE key = 'disks:trash:1'").fetchone()[0]
     )
     assert due["items"] == {key: str(rig.copy())}
+    assert rig.noted() == [str(rig.copy())]
 
 
 def test_a_season_moves_with_each_episode_still_itself(rig):
@@ -225,6 +232,7 @@ def test_a_season_moves_with_each_episode_still_itself(rig):
     ]
     assert not rig.path("media", "tv", SHOW).exists()
     assert rig.path("media", "tv").exists()
+    assert rig.noted() == [str(f) for f in moved]
 
 
 @pytest.mark.parametrize("who", ["somebody", "plex is silent"])
@@ -296,6 +304,23 @@ def test_a_move_cut_off_after_any_stored_step_goes_on(rig, monkeypatch, cut):
     assert not rig.original().exists()
     assert rig.copy().with_suffix(".en.srt").read_text() == "words"
     assert rig.current_path() == [str(rig.copy())]
+
+
+def test_a_move_is_not_done_before_its_files_are_noted(rig, monkeypatch):
+    movie = rig.film()
+    move = rig.queue(("movie", movie, None))
+
+    def crash(*args):
+        raise _Crash
+
+    with monkeypatch.context() as patch:
+        patch.setattr(plex_credits, "note", crash)
+        with pytest.raises(_Crash):
+            rig.run()
+    assert rig.row(move)["state"] == "switched"
+
+    rig.run()
+    assert (rig.row(move)["state"], rig.noted()) == ("done", [str(rig.copy())])
 
 
 def test_a_film_matched_by_hand_is_joined_before_the_original_goes(rig):
@@ -426,6 +451,7 @@ def test_a_copy_plex_never_lists_goes_and_is_not_made_again(rig, monkeypatch):
         rig.run()
     assert (rig.row(move)["state"], rig.row(move)["error"]) == ("failed", "unlisted")
     assert rig.original().exists() and not rig.copy().exists()
+    assert rig.noted() == []
 
     _later(monkeypatch, 50)
     rig.run()

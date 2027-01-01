@@ -11,7 +11,7 @@ import pytest
 import requests
 
 from mediaman.domain.disks import absence, claims, moves, trash
-from mediaman.domain.engine.library import parted, store
+from mediaman.domain.engine.library import parted, plex_paths, store
 from mediaman.domain.library.metadata.plex import PlexClient
 from mediaman.platform.db import write_transaction
 from mediaman.platform.storage import deletion as storage
@@ -319,6 +319,7 @@ def test_an_original_changed_after_others_went_is_given_back_alone(rig):
     assert rig.row(move)["state"] == "done"
     assert rig.current_path("tv") == [str(rig.episode("archive", 1)), str(rig.episode("media", 2))]
     assert rig.episode("archive", 1).exists() and not rig.episode("archive", 2).exists()
+    assert rig.noted() == [str(rig.episode("archive", 1))]
 
 
 def test_a_target_away_after_part_was_deleted_gives_back_what_is_still_there(rig):
@@ -370,6 +371,7 @@ def test_a_cancelled_move_leaves_the_copy_whose_original_is_lost(rig, when):
     assert rig.copy().exists() and rig.copy().with_suffix(".en.srt").exists()
     assert rig.current_path() == [str(rig.copy())]
     assert rig.item()["file_path"] == str(rig.copy())
+    assert rig.noted() == [str(rig.copy())]
 
 
 def test_a_copy_goes_with_its_original_once_the_title_has_another_file(rig):
@@ -465,10 +467,14 @@ def _refuse(*args):
     raise requests.ConnectionError("no answer")
 
 
-def test_a_gone_disk_holds_up_neither_the_title_nor_the_trash(rig):
+def test_a_gone_disk_holds_up_neither_the_title_nor_the_trash(rig, monkeypatch):
     movie = rig.film()
     move = rig.queue(("movie", movie, None))
     rig.until("switched", move)
+    # Plex has the disks at a folder of its own.
+    monkeypatch.setattr(
+        plex_paths.ToPlex, "map", lambda self, path: path.replace(str(rig.top), "/plex")
+    )
 
     rig.unplug("media")
     rig.gone("media")
@@ -477,6 +483,7 @@ def test_a_gone_disk_holds_up_neither_the_title_nor_the_trash(rig):
     rig.conn.execute("UPDATE engine_plex_scans SET state = 'sent', sent_at = ?", (NOW,))
     rig.conn.commit()
     assert trash._may_empty(rig.conn)
+    assert rig.noted() == [str(rig.copy()).replace(str(rig.top), "/plex")]
 
 
 @pytest.mark.parametrize("state", ["copied", "switched"])
@@ -637,3 +644,4 @@ def test_a_title_that_had_gone_over_to_a_disk_now_gone_is_given_back(rig):
 
     assert rig.current_path() == [str(rig.original())]
     assert rig.item()["file_path"] == str(rig.original())
+    assert rig.noted() == []

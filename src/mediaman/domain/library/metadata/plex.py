@@ -615,9 +615,16 @@ class PlexClient:
 
     def ask_for_credits(self, key: str) -> None:
         """Have Plex look for the credits of the film or episode *key*, unless it has them."""
+        self._ask_to_detect(key, "credits")
+
+    def ask_for_intros(self, key: str) -> None:
+        """Have Plex look for the intros of the season of the episode *key* that it lacks."""
+        self._ask_to_detect(key, "intro")
+
+    def _ask_to_detect(self, key: str, what: str) -> None:
         try:
             self.server.query(  # type: ignore[no-untyped-call]  # rationale: plexapi has no stubs
-                f"/library/metadata/{int(key)}/credits?force=0", method=self._safe_session.put
+                f"/library/metadata/{int(key)}/{what}?force=0", method=self._safe_session.put
             )
         except BadRequest as exc:
             # Plex answers 202 once the work is queued, which plexapi takes for an error.

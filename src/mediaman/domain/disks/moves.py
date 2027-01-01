@@ -47,6 +47,7 @@ from mediaman.domain.engine import placing
 from mediaman.domain.engine import state as engine_state
 from mediaman.domain.engine.api import Kind
 from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.importing import plex_credits
 from mediaman.domain.engine.importing.cleanup import MIN_TEMP_AGE, sweep_temp
 from mediaman.domain.engine.importing.plex_scan import PLEX_ERRORS
 from mediaman.domain.engine.importing.select import VIDEO_EXTENSIONS
@@ -1251,6 +1252,13 @@ def _to_plex(conn: sqlite3.Connection, path: str) -> str:
     return plex_paths.ToPlex(lambda: conn).map(path)
 
 
+def _note_for_plex(conn: sqlite3.Connection, videos: Sequence[Entry]) -> None:
+    """Have Plex asked for the intros and credits of the copies, which are new files to it."""
+    to_plex = plex_paths.ToPlex(lambda: conn)
+    for video in videos:
+        plex_credits.note(conn, to_plex, video["to"], now_utc())
+
+
 def _keys_of(conn: sqlite3.Connection, video: Entry) -> list[str]:
     """Plex's keys for the film or the episodes in the file, by what a scan stored of it."""
     paths = {video["from"], video["to"]}
@@ -1467,6 +1475,7 @@ def disk_gone(conn: sqlite3.Connection, disk_id: int) -> None:
         for video in videos:
             parted.remember_copy(conn, _FILE_KIND[move.kind], video["file_id"], video["src"])
         _tell_plex_later(conn, videos)
+        _note_for_plex(conn, videos)
         if active:
             _done(conn, move)
             continue
@@ -1677,6 +1686,7 @@ def _delete_originals(
     with write_transaction(conn):
         if _being_emptied(conn, move):
             _note_left(conn, move)
+        _note_for_plex(conn, _videos(move.files))
         _done(conn, move)
 
 
@@ -1988,6 +1998,7 @@ def _clear(conn: sqlite3.Connection, plex: PlexClient, move: _Move) -> None:
             if claims.held(conn, *move.title):
                 return
             _take(conn, move, taken)
+            _note_for_plex(conn, taken)
     stay = [*lost, *(v for v in videos if v["to"] in titles)]
     kept = _with_theirs(move.files, stay)
     if all(v in stay for v in videos):
