@@ -26,7 +26,8 @@
 .explore--person .explore-head:has(> .explore-story[hidden]) > .explore-head__text { grid-row: 1 / 3; align-self: center; }
 .explore-born { min-height: 1.47em; margin-top: 2px; font-size: calc(14rem / 17); color: var(--t3); }
 .explore-story { grid-area: 2 / 2; max-width: min(640px, 68ch); }
-.explore-bio { font-size: calc(15rem / 17); line-height: calc(23rem / 17); color: var(--t2); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+/* Measured for "Read all": no line-clamp beside the prefixed one, as in _taste_checkin.css. */
+.explore-bio { font-size: calc(15rem / 17); line-height: calc(23rem / 17); color: var(--t2); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .explore-bio:is(.is-whole, .is-closing) { white-space: pre-line; }
 .explore-bio.is-closing { height: 69px; overflow: visible; }
 .explore-bio:is(.is-whole, .is-closing),
