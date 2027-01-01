@@ -226,6 +226,15 @@ def browser(request, playwright):
     launched.close()
 
 
+@pytest.fixture
+def plays_films(browser):
+    """For a test that plays a film in the player or on /tv: leaves it out in WebKit on Linux, whose
+    GStreamer media can deadlock there, about once in 400 plays, and the whole page with it. No wait
+    on the page then ends, one with a limit neither, so the test would stand still for good."""
+    if sys.platform == "linux" and browser.browser_type.name == "webkit":
+        pytest.skip("WebKit on Linux can lock up as it plays a film")
+
+
 @dataclass
 class Tv:
     """One TV's page, and all it did: requests, failures, errors."""

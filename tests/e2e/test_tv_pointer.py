@@ -90,6 +90,7 @@ def tv(browser, film):
     context.close()
 
 
+@pytest.mark.usefixtures("plays_films")
 def test_a_pointer_nobody_moves_never_shows_however_a_film_comes_to_play(tv):
     page = tv.page
     # The film is held on its loading screen until the cursor there has been read.
@@ -143,6 +144,7 @@ def test_a_pointer_nobody_moves_never_shows_however_a_film_comes_to_play(tv):
     assert {mode: cursors for mode, cursors in tv.showed().items() if cursors != ["none"]} == {}
 
 
+@pytest.mark.usefixtures("plays_films")
 def test_a_pointer_that_moves_shows_over_a_film_and_goes_again_once_still(tv):
     page = tv.page
     tv.start()

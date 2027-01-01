@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import sys
 import time
 from pathlib import Path
 
@@ -182,11 +181,7 @@ class _Adapting:
 
 
 @pytest.fixture
-def adapting(browser, playwright, film):
-    # WebKit on Linux (GStreamer) can hang the seek a restarted stream starts with, and the whole
-    # page with it, so a play these tests restart may never play on there.
-    if sys.platform == "linux" and browser.browser_type.name == "webkit":
-        pytest.skip("WebKit on Linux can hang the first seek of a restarted stream")
+def adapting(plays_films, browser, playwright, film):
     made: list[_Adapting] = []
 
     def make(*, stalling: bool = False) -> _Adapting:

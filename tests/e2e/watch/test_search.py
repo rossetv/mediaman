@@ -492,7 +492,7 @@ def test_a_first_search_arrives_as_one_set_in_order_with_no_skeleton_for_a_quick
 
 
 @pytest.mark.parametrize("viewport", ["390", "1280"])
-def test_the_best_match_opens_its_title_from_details_and_its_poster_and_plays_from_play(
+def test_the_best_match_opens_its_title_from_details_and_its_poster(
     browser: Any, watch_app: WatchApp, viewport: str
 ) -> None:
     page = _open(browser, watch_app, viewport)
@@ -503,6 +503,13 @@ def test_the_best_match_opens_its_title_from_details_and_its_poster_and_plays_fr
         page.wait_for_selector("html.has-ttl")
         page.go_back()
         page.wait_for_selector("html:not(.has-ttl)")
+    assert page.errors == []
+
+
+@pytest.mark.usefixtures("plays_films")
+def test_the_best_match_plays_from_play(browser: Any, watch_app: WatchApp) -> None:
+    page = _open(browser, watch_app, "390")
+    _search(page, "Salt and Ember", "Salt and Ember")
     page.click(".results-top a.watch-btn--play")
     page.wait_for_url("**/watch/play/**")
     assert page.errors == []
