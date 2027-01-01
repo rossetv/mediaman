@@ -32,6 +32,9 @@ class _Server:
         self.items: dict[str, tuple[str, str, str]] = {}
         self.calls: list[str] = []
         self.asked: list[str] = []
+        #: What Plex was asked to detect, and of which item, in the order asked.
+        self.detects: list[tuple[str, str]] = []
+        self.refuses_intros: set[str] = set()
         self.down = False
         #: What asking for the items of a file raises, by the file.
         self.errors: dict[str, Exception] = {}
@@ -48,10 +51,15 @@ class _Server:
                 node = ET.SubElement(root, "Directory", key=key, type=kind)
                 ET.SubElement(node, "Location", path=folder)
             return root
-        if url.path.endswith("/credits"):
+        if url.path.endswith(("/credits", "/intro")):
             assert method.__name__ == "put"
-            self.asked.append(url.path.split("/")[3])
-            self.as_asked()
+            item, what = url.path.split("/")[3:]
+            if what == "intro" and item in self.refuses_intros:
+                raise NotFound(f"(404) not_found; {path} ")
+            self.detects.append((what, item))
+            if what == "credits":
+                self.asked.append(item)
+                self.as_asked()
             raise BadRequest(f"(202) accepted; {path} ")
         section, query = url.path.split("/")[3], parse_qs(url.query)
         assert query["type"] == ["4" if self.libraries[section][0] == "show" else "1"]
@@ -127,6 +135,30 @@ def test_a_file_of_two_episodes_waits_for_both_and_is_asked_for_both(conn, serve
     server.items["22"] = ("2", "plex://episode/b", EPISODES)
     ask(DUE + timedelta(minutes=1))
     assert server.asked == ["21", "22"]
+
+
+def test_an_episode_is_asked_for_intros_then_credits_and_a_film_for_credits_alone(
+    conn, server, ask
+):
+    server.items["11"] = ("1", "plex://movie/a", FILM)
+    server.items["21"] = ("2", "plex://episode/a", EPISODES)
+    _note(conn, FILM)
+    _note(conn, EPISODES, START + timedelta(seconds=1))
+    ask(DUE + timedelta(seconds=1))
+    assert server.detects == [("credits", "11"), ("intro", "21"), ("credits", "21")]
+
+
+def test_a_refused_intro_request_costs_no_credits_and_keeps_the_file(conn, server, ask, caplog):
+    server.items["21"] = ("2", "plex://episode/a", EPISODES)
+    server.items["22"] = ("2", "plex://episode/b", EPISODES)
+    server.items["11"] = ("1", "plex://movie/a", FILM)
+    server.refuses_intros = {"21", "22"}
+    _note(conn, EPISODES)
+    _note(conn, FILM, START + timedelta(seconds=1))
+    with caplog.at_level(logging.WARNING, logger=plex_credits.logger.name):
+        ask(DUE + timedelta(seconds=1))
+    assert (server.asked, _noted(conn)) == (["21", "22", "11"], [EPISODES])
+    assert [r.args for r in caplog.records] == [("NotFound",)]
 
 
 def test_an_item_whose_path_only_contains_the_files_is_not_taken_for_it(conn, server, ask):

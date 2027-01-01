@@ -55,4 +55,4 @@ Give a name or TMDB id and the disk's name from Disk space; `--season` moves one
 - It runs as one process.
 - Give its container no CPU limit (`cpus`) on a Mac: there a slow disk uses the limit up and the whole app freezes. `cpu_shares` is fine.
 - A very fast download can fill a disk before room is made. NZBGet then pauses, and mediaman resumes it once there is room.
-- After a title moves to another disk, Plex may detect its intros and credits again.
+- After a title moves to another disk, Plex detects its intros and credits again, which takes a few minutes. The audio and subtitle tracks chosen in Plex, and its marks for adverts, do not come along.

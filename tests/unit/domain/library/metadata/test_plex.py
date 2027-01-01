@@ -581,13 +581,15 @@ class TestCreditsOfAFile:
         assert (method, url.path) == ("GET", "/library/sections/2/all")
         assert parse_qs(url.query) == {"type": [kind], "file": [self.FILE]}
 
-    def test_the_credits_are_asked_for_and_plexs_accepted_is_no_error(self, plex):
+    @pytest.mark.parametrize("what", ["credits", "intro"])
+    def test_plex_is_asked_to_detect_and_its_accepted_is_no_error(self, plex, what):
         plex.status, plex.body = 202, ""
+        ask = {"credits": plex.client.ask_for_credits, "intro": plex.client.ask_for_intros}
 
-        plex.client.ask_for_credits("77")
+        ask[what]("77")
 
         [(method, url)] = plex.asked
-        assert (method, url.path) == ("PUT", "/library/metadata/77/credits")
+        assert (method, url.path) == ("PUT", f"/library/metadata/77/{what}")
         assert parse_qs(url.query) == {"force": ["0"]}
 
     @pytest.mark.parametrize("status", [400, 404])
