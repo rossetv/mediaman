@@ -615,6 +615,17 @@ const scenarios = {
     return { opened, scroll, calls: tab.calls, at: p.at(), log: p.took(), after: p.win.scrollY };
   },
 
+  // A layer that moves on as a Forward opens it: the scroll of the entry left is nothing to put back.
+  async aLayerMovesOnAsForwardOpensIt() {
+    const p = open(makeTab('/watch'), { onOpen: (name, _v, api) => { if (name === 'explore' && api.moveOn) title(api, 'movie-1'); } });
+    p.address.push('explore', p.address.url({ genre: 'action' }));
+    p.scroll(300);
+    await p.step(-1);
+    p.moveOn = true;
+    await p.step(1);
+    return { at: p.at() };
+  },
+
   async scrollAndFocusComeBack() {
     const p = open(makeTab('/watch'));
     const card = p.doc.body.appendChild(build(p.doc, ['a', { id: 'card' }]));

@@ -682,6 +682,8 @@
   }
 
   function putBackTo(y) {
+    // A layer may have moved on while it opened: *y* was the entry left.
+    if (!placing) return;
     var anchor = document.documentElement.style;
     anchor.overflowAnchor = 'none';
     placing.stop.push(function () { anchor.overflowAnchor = ''; });

@@ -90,6 +90,10 @@ def test_back_and_forward_put_scroll_and_focus_back() -> None:
     assert out == {"back": [900, "card"], "forward": 300, "restoration": "manual"}
 
 
+def test_a_layer_that_moves_on_as_forward_opens_it_does_not_throw() -> None:
+    assert _run("aLayerMovesOnAsForwardOpensIt") == {"at": "/watch?genre=action#title=movie-1"}
+
+
 def test_focus_comes_back_to_a_card_s_button_far_out_of_sight() -> None:
     assert _run("focusComesBackToAFarCard")["focus"] == "eye"
 
