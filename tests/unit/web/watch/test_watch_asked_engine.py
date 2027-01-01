@@ -11,8 +11,10 @@ import pytest
 from mediaman.domain.downloads import titles
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
-from mediaman.domain.library.catalog import clear_library_index
+from mediaman.domain.library.catalog import clear_library_index, library_index
 from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.web.repository import asked
+from mediaman.web.repository import watch_library as lib
 from tests.helpers.fake_engine import FakeEngine
 from tests.unit.web.watch.test_watch_asked_api import (  # noqa: F401 - fixtures
     ADDRESS,
@@ -317,3 +319,48 @@ def test_a_season_cancelled_half_way_is_ready_with_what_is_there_and_nothing_mor
         assert own is None or (own["state"], own["fill"]) == ("ready", 100)
         assert [q for q in fake.queue() if q.key == SHOW] == []
         titles.forget_built()
+
+
+def _held_and_drawn(conn, client, above: set[str]) -> tuple[bool, list[tuple[str, str]]]:
+    """Whether the page holds a place for the row, and what the browser then draws in it where
+    *above* only just arrived: it leaves out those of them that are there (watch/asked.js)."""
+    clear_library_index()
+    index = library_index(conn, None, ["1"], lib.library_movies, lib.library_shows)
+    held = asked.has_any(conn, "aoife", ["1"], index, above, True)
+    drawn = [
+        (i["held_ref"], i["state"])
+        for i in _body(client)["items"]
+        if i["held_ref"] not in above or i["state"] != "ready"
+    ]
+    return held, drawn
+
+
+@pytest.mark.parametrize("seasons", [[2], [1, 2]], ids=["one-ask", "two-asks"])
+def test_a_show_that_just_arrived_stands_in_the_row_by_its_season_still_to_come(
+    conn, aoife, fake, seasons
+):
+    _season(conn, "501", "500", 1, "Salt Road", 9701)
+    fake.add_title(SHOW, frozenset(seasons))
+    if 1 in seasons:
+        fake.offer(_episode_release())
+        fake.finish(fake.grab(_episode_release()))
+    for season in seasons:
+        _ask(conn, "Salt Road", tvdb_id=9701, season_number=season, notified=0)
+
+    assert _held_and_drawn(conn, aoife, {"show-500"}) == (True, [("show-500", "coming")])
+
+
+def test_a_place_is_held_for_a_season_of_a_show_that_just_arrived_while_more_of_it_comes(
+    conn, aoife, fake
+):
+    past = NOW.date() - timedelta(days=30)
+    fake.know_show(SHOW.tmdb_id, "Salt Road", tvdb_id=9701, seasons={1: [past, past]})
+    fake.add_title(SHOW, frozenset({1}))
+    fake.offer(_episode_release(2))
+    fake.progress(fake.grab(_episode_release(2)), 100)
+    _season(conn, "501", "500", 1, "Salt Road", 9701, episodes=("e1",))
+    _ask(conn, "Salt Road", tvdb_id=9701, season_number=1)
+    # What it is doing is known only once the row has been loaded.
+    _body(aoife)
+
+    assert _held_and_drawn(conn, aoife, {"show-500"}) == (True, [("show-500", "downloading")])

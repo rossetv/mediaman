@@ -7,7 +7,7 @@ Only the person's own requests, an admin's too. It never waits for TMDB.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, time, timedelta
 from types import SimpleNamespace
@@ -124,9 +124,13 @@ def api_watch_asked(request: Request, username: str = Depends(get_current_user))
         lambda: titles.built(conn, secret_key),
     )
     marks = card_marks(person_marks(conn, username), client)
+    # Imported where used: home_rows builds on this module.
+    from mediaman.web.routes.watch import home_rows
+
+    arrived = home_rows.just_added(conn, username, libraries, index, row.now)
     items = [
         {**item, **marks(_title_of(item), item["library_ref"], bool(item["watched"]))}
-        for item in row.items(requests)
+        for item in row.items(requests, arrived)
     ]
     scored(conn, items)
     items = items[:_LIMIT]
@@ -247,8 +251,11 @@ class _Row:
     _titles: dict[tuple[str, int], engine_api.Title | None] = field(default_factory=dict)
     _home_dated: set[int] | None = None
 
-    def items(self, requests: Sequence[asked.Request]) -> list[dict[str, Any]]:
-        """A card per title, in the best state of any of its requests."""
+    def items(
+        self, requests: Sequence[asked.Request], arrived: Collection[str] = ()
+    ) -> list[dict[str, Any]]:
+        """A card per title, in the best state of any of its requests; of the titles *arrived*,
+        which the page already shows as there, in that of what is still to come."""
         known = [self._with_ids(r) for r in requests]
         self.view.prime((r.kind, r.tmdb_id) for r in known if r.kind and r.tmdb_id)
         titles = [self._title_of(r) for r in known]
@@ -281,7 +288,9 @@ class _Row:
         # A title may be known by its own ref in one request and by TMDB's in another.
         shown: set[str] = set()
         unique = []
-        for item in sorted(items, key=_place):
+        for item in sorted(
+            items, key=lambda i: (i["state"] == "ready" and i["held_ref"] in arrived, _place(i))
+        ):
             if not {item["key"], item["ref"]} & shown:
                 unique.append(item)
             shown |= {item["key"], item["ref"]}

@@ -738,12 +738,11 @@ def has_any(
     unsure = []
     for request in asked:
         ref = held.ref_of(request)
-        if (
-            ref is not None
-            and ref in above
-            and not (just_added and not held.is_there(ref, request.season))
-        ):
-            continue
+        if ref is not None and ref in above:
+            # What only just arrived hides no more than what is there of it.
+            there = held.is_there(ref, request.season) and shown.get(request) in (None, "ready")
+            if not just_added or there:
+                continue
         if ref is None or not held.is_there(ref, request.season):
             # The engine cannot look up a title known by its name alone; the downloads list has
             # none of it, so it is no place held here.

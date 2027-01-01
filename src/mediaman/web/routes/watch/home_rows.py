@@ -15,7 +15,7 @@ from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.watch_progress import continue_watching
 from mediaman.web.routes.watch.asked_api import _Row
 from mediaman.web.routes.watch.catalog_api import held_fields
-from mediaman.web.routes.watch.pages import _finds_next, gone_quiet
+from mediaman.web.routes.watch.pages import _finds_next, gone_quiet, recently_added
 
 #: The titles "Just added" at the lead's foot, where nothing is in progress.
 DOCK_ADDED = 10
@@ -56,6 +56,21 @@ def up_next(
 ) -> frozenset[str]:
     """The refs at the lead's foot: those *continuing*, or with none the newest of *recent*."""
     return frozenset(continuing or (ref_of(t) for t in recent[:DOCK_ADDED]))
+
+
+def just_added(
+    conn: sqlite3.Connection,
+    username: str,
+    libraries: list[str],
+    index: catalog.LibraryIndex,
+    now: datetime,
+) -> set[str]:
+    """The refs at the lead's foot where they are there for having just arrived, none being in
+    progress."""
+    if in_progress(conn, username, libraries, now):
+        return set()
+    titles = [*lib.library_movies(conn, libraries), *lib.library_shows(conn, libraries)]
+    return with_copies(up_next((), recently_added(titles, now)), index)
 
 
 def with_copies(refs: Collection[str], index: catalog.LibraryIndex) -> set[str]:
