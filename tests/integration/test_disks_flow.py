@@ -1353,6 +1353,133 @@ def test_seasons_with_leave_go_in_their_order_and_the_disk_is_emptied(world):
     assert world.row("archive")["state"] == "empty"
 
 
+def _once(monkeypatch, where, name: str, late) -> None:
+    """The next call of *name* answers *late*, as when a disk takes too long."""
+    real, came = getattr(where, name), []
+
+    def answer(*args, **kwargs):
+        if came:
+            return real(*args, **kwargs)
+        came.append(True)
+        return late
+
+    monkeypatch.setattr(where, name, answer)
+
+
+@pytest.mark.parametrize(
+    ("late", "second"), [("the folders to delete in", 12), ("the disk of a move", 10)]
+)
+def test_a_read_that_comes_late_changes_nothing_of_which_season_goes_where(
+    world, monkeypatch, late, second
+):
+    two_shared(world)
+    seasons(world, "Orbit Seven", "archive", (10, second, 4))
+    # Room for the first season and the last, and leave for the last two.
+    world.fill("passport", leaving=15)
+    archive = world.disk_id("archive")
+    found = emptying.would(world.conn, archive)
+    assert (found.fits, found.evicts) == (False, 2)
+
+    emptying.stop_using(world.conn, archive, evict=True, seen=found.seen)
+    if late == "the disk of a move":
+        _once(monkeypatch, moves, "_disk_is", "away")
+    else:
+        _once(monkeypatch, line, "answering_roots", [])
+    world.run(20)
+
+    assert world.files("Orbit Seven") == ["passport/tv/Orbit Seven/Season 1/Orbit Seven S01E01.mkv"]
+    assert world.row("archive")["state"] == "empty"
+
+
+def _emptied_with_leave(world: World) -> None:
+    """A show is to leave "archive": room for its first season and the last, leave for the last two."""
+    two_shared(world)
+    seasons(world, "Orbit Seven", "archive", (10, 12, 4))
+    world.fill("passport", leaving=15)
+    found = emptying.would(world.conn, world.disk_id("archive"))
+    assert (found.fits, found.evicts) == (False, 2)
+    emptying.stop_using(world.conn, world.disk_id("archive"), evict=True, seen=found.seen)
+
+
+def test_two_late_reads_with_the_disk_away_between_them_are_no_hour(world, monkeypatch):
+    _emptied_with_leave(world)
+
+    def late(minutes: int) -> None:
+        with monkeypatch.context() as patch:
+            patch.setattr(line, "answering_roots", list)
+            world.run(minutes)
+
+    # Nothing moves meanwhile, or the first season would be gone before the disk is.
+    world.monkeypatch.setenv("MEDIAMAN_AUTO_MOVE", "off")
+    with monkeypatch.context() as patch:
+        patch.setattr(emptying, "_step", lambda *_: None)
+        late(1)
+    world.unplug("archive")
+    world.run(2)
+    world.now += timedelta(hours=2)
+    world.run(2)
+    world.plug("archive")
+    late(3)
+    world.run(20)
+
+    assert world.files("Orbit Seven") == ["passport/tv/Orbit Seven/Season 1/Orbit Seven S01E01.mkv"]
+    assert world.row("archive")["state"] == "empty"
+
+
+def test_a_later_season_being_watched_sends_no_earlier_one_with_leave_elsewhere(world, monkeypatch):
+    _emptied_with_leave(world)
+    (last,) = world.conn.execute("SELECT id FROM media_items WHERE season_number = 3").fetchone()
+    with monkeypatch.context() as patch:
+        watched = PlayingNow(frozenset({last}), frozenset(), True)
+        patch.setattr(emptying, "playing_now", lambda *_: watched)
+        world.run(6)
+        assert sorted(f.split("/")[3] for f in world.files("Orbit Seven")) == [
+            "Season 1",
+            "Season 2",
+            "Season 3",
+        ]
+    world.run(20)
+
+    assert world.files("Orbit Seven") == ["passport/tv/Orbit Seven/Season 1/Orbit Seven S01E01.mkv"]
+    assert world.row("archive")["state"] == "empty"
+
+
+def test_a_move_there_is_no_room_for_keeps_no_other_title_from_moving(world):
+    two_shared(world)
+    large = world.film("Long Winter", "archive", 40)
+    world.film("Orbit Nine", "archive", 10)
+    archive = world.disk_id("archive")
+    assert moves.queue(
+        world.conn, ("movie", large, None), archive, world.disk_id("passport"), "asked"
+    )
+    emptying.stop_using(world.conn, archive)
+
+    world.fill("passport", leaving=15)
+    world.run(10)
+
+    assert world.disks_with("Orbit Nine") == ["passport"]
+    assert world.disks_with("Long Winter") == ["archive"]
+
+
+def test_a_season_with_leave_that_cannot_be_read_for_an_hour_is_moved_like_the_rest(
+    world, monkeypatch
+):
+    two_shared(world)
+    seasons(world, "Orbit Seven", "archive", (10, 10, 4))
+    world.fill("passport", leaving=15)
+    archive = world.disk_id("archive")
+    found = emptying.would(world.conn, archive)
+    emptying.stop_using(world.conn, archive, evict=True, seen=found.seen)
+    monkeypatch.setattr(line, "answering_roots", list)
+    world.run(20)
+    last = "tv/Orbit Seven/Season 3/Orbit Seven S03E01.mkv"
+    assert f"archive/{last}" in world.files("Orbit Seven")
+
+    world.run(50)
+
+    assert f"passport/{last}" in world.files("Orbit Seven")
+
+
 def test_a_season_with_leave_can_still_go_where_the_room_runs_out_half_way(world):
     two_shared(world)
     seasons(world, "Orbit Seven", "archive", (10, 10, 10))

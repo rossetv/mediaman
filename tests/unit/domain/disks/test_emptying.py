@@ -1182,6 +1182,10 @@ def test_a_season_in_a_folder_closed_for_good_is_waited_for_and_then_named(
         assert len(json.loads(emptied.row()["leave"])) == 2
     else:
         emptied.stop()
+        # Room for either by now, and not for both: a move that is given up holds none of it.
+        season = emptied.rig.path("media", "tv", SHOW, "Season 1").iterdir()
+        both = film.stat().st_size + sum(episode.stat().st_size for episode in season)
+        emptied.free["archive"] = both - 1
     if moving:
         moves.queue(
             emptied.conn, ("tv", 1, 1), emptied.rig.disks["media"], emptied.rig.disks["archive"],
@@ -1191,9 +1195,12 @@ def test_a_season_in_a_folder_closed_for_good_is_waited_for_and_then_named(
     tv.chmod(0)
 
     emptied.minutes(3)
-    assert emptied.sent == [] and emptied.left() == {}
-    later = now_utc() + timedelta(hours=2)
-    monkeypatch.setattr(emptying, "now_utc", lambda: later)
+    assert emptied.sent == [] and "unread" not in emptied.left()
+    clock = [now_utc()]
+    monkeypatch.setattr(emptying, "now_utc", lambda: clock[0])
+    for _ in range(8):
+        clock[0] += timedelta(minutes=9)
+        emptied.minutes(1)
     emptied.minutes(4)
     named, moved_on = emptied.left(), emptied.rest_moved()
     tv.chmod(0o755)

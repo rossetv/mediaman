@@ -53,10 +53,13 @@ _walks: DiskReads[tuple[set[str], dict[str, list[str]], list[str]]] = DiskReads(
 _sizes: DiskReads[dict[str, int]] = DiskReads(16, keeps=False)
 # So long an emptying leaves the room to the downloads that wait for it.
 _AFTER_DOWNLOADS = timedelta(days=1)
-# So long a library folder that cannot be read may only be so for a moment.
+# So long a library folder that cannot be read, or a title, may only be so for a moment.
 _SHUT_FOR = timedelta(hours=1)
-# Since when each has been so at every look.
-_shut_since: dict[str, datetime] = {}
+# A longer time between two looks, as while the disk was away, counts for nothing.
+_LOOKS_WITHIN = timedelta(minutes=10)
+# Since when each has been so at every look, and the last of them.
+_shut_since: dict[str, tuple[datetime, datetime]] = {}
+_unread_since: dict[tuple[int, str], tuple[datetime, datetime]] = {}
 _ACTIVE = "('queued', 'copying', 'copied', 'switched')"
 # What the line says of a title that is not to be evicted, whatever leave was given.
 _NOT_EVICTED = ("kept", "not_reclaimable", "unreadable", "outside_folders")
@@ -576,9 +579,10 @@ def _account(conn: sqlite3.Connection, disk: places.Disk) -> _Account | None:
     if _may_evict() and any(one.items & leave for one in found.titles):
         trusted, untrusted = _by_trust(conn, disk.id)
         shut |= untrusted
-    lost = _shut_for_good(disk, shut)
+    lost = _for_long(_shut_since, shut, (root.path for root in disk.roots))
     active = conn.execute(
-        f"SELECT id, kind, title_id, season, from_disk, files FROM engine_moves WHERE state IN {_ACTIVE}"  # nosec B608
+        "SELECT id, kind, title_id, season, from_disk, to_disk, state, files"
+        f" FROM engine_moves WHERE state IN {_ACTIVE}"  # nosec B608
     ).fetchall()
     # A move out of such a folder waits for it, and nobody for the move.
     stuck = {
@@ -594,6 +598,15 @@ def _account(conn: sqlite3.Connection, disk: places.Disk) -> _Account | None:
     larger = _too_large(conn, disk.id, row["emptying_at"])
     titles = [t._replace(size=max(t.size, larger.get(t.title, 0))) for t in found.titles]
     takes, spare = _rooms(conn, disk.id, titles, after=after)
+    # A move that waits to begin is off no disk's free room yet, and the next one may pass it. One
+    # there is no room for holds none.
+    for r in active:
+        if r["from_disk"] != disk.id or r["state"] != "queued" or r["id"] in stuck:
+            continue
+        of, to = (r["kind"], r["title_id"], r["season"]), r["to_disk"]
+        size = sum(one.size for one in titles if of in (one.title, (*one.title[:2], None)))
+        if size <= spare.get(to, 0):
+            spare[to] -= size
     still: list[_Title] = []
     held: set[moves.Title] = set()
     all_left: set[moves.Title] = set()
@@ -627,8 +640,30 @@ def _account(conn: sqlite3.Connection, disk: places.Disk) -> _Account | None:
     line: list[Candidate] = []
     if judged and any(one.items & leave for one in still):
         line = _line(conn, trusted)
-        # One that is kept by now, or of which no copy is found, is moved like the rest.
-        leave &= {c.media_item_id for c in line if c.status not in _NOT_EVICTED}
+        # A read that came late says nothing of the title, nor of its show's earlier seasons.
+        unread_now = {
+            (disk.id, c.media_item_id)
+            for c in line
+            if c.media_item_id in leave and (c.status == "unreadable" or c.reason == "error")
+        }
+        of_leave = {(disk.id, item) for item in leave}
+        judged = unread_now == _for_long(_unread_since, unread_now, of_leave)
+        if judged:
+            # An earlier season waits with a later one that is only being watched or downloaded.
+            busy = {
+                c.show_rating_key
+                for c in line
+                if not c.evictable and c.status not in _NOT_EVICTED and c.show_rating_key
+            }
+            # One that is kept by now, or of which no copy is found, is moved like the rest.
+            leave &= {
+                c.media_item_id
+                for c in line
+                if c.status not in _NOT_EVICTED
+                or (c.reason == "later_season_stays" and c.show_rating_key in busy)
+            }
+        else:
+            line = []
     # No eviction makes room for a title that fits on no disk by itself.
     fits = not _unplaced(
         [t for t in still if t.items & leave or any(spare[d] >= t.size for d in takes[t.title])],
@@ -719,13 +754,18 @@ def _in_any(folders: Collection[str], paths: Iterable[str]) -> bool:
     return any(path.startswith(folder + os.sep) for path in paths for folder in folders)
 
 
-def _shut_for_good(disk: places.Disk, shut: Collection[str]) -> set[str]:
-    """Those of the *shut* library folders of the disk that have been so for long enough."""
+def _for_long[K](
+    since: dict[K, tuple[datetime, datetime]], unread: Collection[K], every: Iterable[K]
+) -> set[K]:
+    """Those *unread* that have been so for long enough, at each look at *every* one of them."""
     now = now_utc()
-    for root in disk.roots:
-        if root.path not in shut:
-            _shut_since.pop(root.path, None)
-    return {f for f in shut if now - _shut_since.setdefault(f, now) >= _SHUT_FOR}
+    for one in every:
+        if one not in unread:
+            since.pop(one, None)
+    for one in unread:
+        first, last = since.get(one, (now, now))
+        since[one] = (first if now - last <= _LOOKS_WITHIN else now, now)
+    return {one for one in unread if now - since[one][0] >= _SHUT_FOR}
 
 
 def _out(conn: sqlite3.Connection, disk: places.Disk, away: set[str]) -> bool:

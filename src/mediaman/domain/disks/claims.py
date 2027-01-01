@@ -126,7 +126,7 @@ def take_move(conn: sqlite3.Connection, move_id: int) -> bool:
             return False
         now = now_iso()
         conn.execute(
-            "UPDATE engine_moves SET state = 'copying', started_at = ?, updated_at = ?"
+            "UPDATE engine_moves SET state = 'copying', error = NULL, started_at = ?, updated_at = ?"
             " WHERE id = ?",
             (now, now, move_id),
         )
