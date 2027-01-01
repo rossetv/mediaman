@@ -22,7 +22,6 @@
   var TITLE = 'You asked for';
   var ROW_MAX = 20; // the rest are in the grid
   var NEW_DAYS = 14;
-  var DAY_MS = 86400000;
   var AGAIN_MS = 5000; // at least, from one asking to the next
   var SWEEP_MS = 1400; // past the arrival's animations
   var FILL_MS = 750; // past the colour's run to the top
@@ -48,13 +47,11 @@
 
   /* ── What a card says ── */
 
-  function midnight(date) { return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime(); }
-
   /* Days since *item* came, by the person's own calendar; null when long ago, unknown or begun since. */
   function daysHere(item) {
     var at = new Date(item.arrived_at || NaN);
     if (item.state !== 'ready' || item.started || isNaN(at.getTime())) return null;
-    var days = Math.max(0, Math.round((midnight(new Date(Date.now())) - midnight(at)) / DAY_MS));
+    var days = window.MMDay.since(at);
     return days < NEW_DAYS ? days : null;
   }
 
@@ -69,7 +66,7 @@
       return { line: words, said: note };
     }
     var days = daysHere(item);
-    if (days !== null) return { line: 'Arrived ' + (days === 0 ? 'today' : days === 1 ? 'yesterday' : days + ' days ago'), dot: true };
+    if (days !== null) return { line: 'Arrived ' + window.MMDay.words(days), dot: true };
     return { line: item.started ? 'Started' : 'Ready' };
   }
 

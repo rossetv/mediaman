@@ -83,7 +83,7 @@ function load(answer, opts = {}) {
   ctx.MM.downloading = { importing, label, left, subscribe: (fn) => { strip.readers.push(fn); if (strip.last) fn(strip.last); return () => {}; } };
   vm.createContext(ctx);
   const run = (f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx);
-  ['core/dom.js', 'downloads/say.js', 'watch/core.js'].forEach(run);
+  ['watch/day.js', 'core/dom.js', 'downloads/say.js', 'watch/core.js'].forEach(run);
   ctx.MM.downloads.panel = { open: (chip, admin, from, key) => went.push({ admin, key, from: from.className }) };
   const watch = ctx.MMWatch;
   let source = null;

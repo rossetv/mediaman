@@ -35,7 +35,7 @@
 {# The home's lead: one title chosen for the person now, with a pill that says why it leads
    (routes/watch/pages.py chooses it), and what they can do with it. *lead* as the page gives it. #}
 {% macro lead_body(lead) -%}
-{% if lead.why %}<p class="watch-lead__why watch-lead__why--{{ lead.why.kind }}">{% if lead.why.kind == 'pick' %}{{ icon("i-sparkles") }}{% else %}<i aria-hidden="true"></i>{% endif %}<span>{{ lead.why.words }}</span>{% if lead.together %}<span class="watch-banner__with">{{ avatar(lead.together.names[0], lead.together.avatar, 96, eager=true) }}<span>{{ lead.together.long }}</span></span>{% endif %}</p>{% endif %}
+{% if lead.why %}<p class="watch-lead__why watch-lead__why--{{ lead.why.kind }}">{% if lead.why.kind == 'pick' %}{{ icon("i-sparkles") }}{% else %}<i aria-hidden="true"></i>{% endif %}<span>{% if lead.when %}{{ lead.why.words[:-(lead.when.ago|length)] }}<time datetime="{{ lead.when.at }}">{{ lead.when.ago }}</time><mm-day></mm-day>{% else %}{{ lead.why.words }}{% endif %}</span>{% if lead.together %}<span class="watch-banner__with">{{ avatar(lead.together.names[0], lead.together.avatar, 96, eager=true) }}<span>{{ lead.together.long }}</span></span>{% endif %}</p>{% endif %}
 {{ title(lead.title) }}
 {% if lead.line %}
 <p class="watch-banner__line watch-banner__line--long">{{ lead.line }}</p>
