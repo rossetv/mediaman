@@ -17,7 +17,7 @@ async function page(given) {
   const w = world({
     scripts: ['panel/disks.js'],
     routes: (method, url) => {
-      if (url === '/api/disks') return { shared: true, disks: [given.disk] };
+      if (url === '/api/disks') return { shared: true, disks: [given.disk], tiers: given.tiers || [] };
       if (url === '/api/dashboard/stats') return { mode: 'on', storage: { disks: given.readings || [] } };
       return (given.routes || {})[method + ' ' + url] || null;
     },
@@ -71,6 +71,15 @@ const scenarios = {
     w.ctx.MM.panel.disks.again();
     await w.advance();
     return w.doc.activeElement === w.button(press);
+  },
+
+  // A newer reading says nothing new of this disk and another way for the titles.
+  async retiered({ then, ...given }) {
+    const w = await page(given);
+    given.tiers = then;
+    w.ctx.MM.panel.disks.again();
+    await w.advance();
+    return w.seen();
   },
 
   // A newer reading comes while the name is being typed.

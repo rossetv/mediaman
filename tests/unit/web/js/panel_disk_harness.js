@@ -22,7 +22,7 @@ async function page(given) {
         const now = given.stats[Math.min(reads++, given.stats.length - 1)];
         return given.late ? { hang: true, then: now } : now;
       }
-      if (url === '/api/disks') return given.pool || null;
+      if (url === '/api/disks') return given.latePool ? { hang: true, then: given.pool } : given.pool || null;
       if (url === '/api/dashboard/would-go') {
         const v = body.values.keep_free_gb;
         if (given.slow !== undefined && given.slow === v) return { hang: true, then: given.would[v] };
@@ -253,15 +253,15 @@ const scenarios = {
   // What a page with several disks says, with the cards, the notes and the lines.
   async pooled(given) {
     const w = await page(given);
-    if (given.late) { w.release(); await w.advance(); }
+    if (given.late || given.latePool) { w.release(); await w.advance(); }
     const cards = w.q('disks').children.map((c) => ({
       href: c.getAttribute('href'), cls: c.getAttribute('class'),
       name: plain(c.querySelector('b')), av: plain(c.querySelector('.dk-av')),
-      line: plain(c.querySelector('.dk-was')),
+      line: plain(c.querySelector('.dk-was')), speed: plain(c.querySelector('.dk-speed')),
       bar: c.querySelector('.dk-bar') && c.querySelector('.dk-bar').getAttribute('aria-label'),
     }));
     return {
-      cards, fig: plain(w.q('fig')), say: plain(w.q('say')), sub: plain(w.q('sub-evict')),
+      cards, way: w.q('way').hidden ? null : plain(w.q('way')), fig:plain(w.q('fig')), say: plain(w.q('say')), sub: plain(w.q('sub-evict')),
       would: plain(w.q('would')), last: plain(w.q('last')), add: !w.q('add-disk').hidden, note: plain(w.q('note')),
       buttons: w.q('note').querySelectorAll('button').map(plain), lines: plain(w.q('lines')),
     };

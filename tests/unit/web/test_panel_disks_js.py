@@ -295,3 +295,103 @@ def test_a_disk_that_stops_answering_keeps_when_it_was_last_read() -> None:
 def test_a_size_reads_as_the_server_says_it() -> None:
     sizes = _run("sizes", bytes=[5 * G, int(99.96 * G), 150 * G, 1198 * G, 1024 * 1024 * G])
     assert sizes == ["5 GB", "100 GB", "150 GB", "1.17 TB", "1 PB"]
+
+
+def test_a_speed_reads_by_the_figure_it_rounds_to() -> None:
+    mb = 1_000_000
+    figures = [None, 99.4, 99.6, 299.4, 299.6, 300, 999.4, 999.6, 1000, 2500]
+
+    said = _run("speeds", figures=[f and int(f * mb) for f in figures])
+
+    assert said == [
+        "Not measured yet",
+        "Slow, 99 MB/s",
+        "Medium, 100 MB/s",
+        "Medium, 299 MB/s",
+        "Fast, 300 MB/s",
+        "Fast, 300 MB/s",
+        "Fast, 999 MB/s",
+        "Very fast, 1 GB/s",
+        "Very fast, 1 GB/s",
+        "Very fast, 2.5 GB/s",
+    ]
+
+
+def _way(*tiers: str, unlisted: str = "") -> str:
+    """The sentence over *tiers*, each the names of one, a name ending in ``?`` not measured."""
+    ids: list[list[str]] = [tier.split() for tier in tiers]
+    disks = [
+        {"id": name, "name": name.rstrip("?"), "speed": None if name.endswith("?") else 1}
+        for tier in ids
+        for name in tier
+        if name != unlisted
+    ]
+    return _run("way", disks=disks, tiers=ids)
+
+
+_FIRST = "New titles go to Flash first."
+
+
+@pytest.mark.parametrize(
+    ("tiers", "said"),
+    [
+        (
+            ("Flash", "Media"),
+            f"{_FIRST} As it fills, those untouched longest move to Media.",
+        ),
+        (
+            ("Flash", "Passport", "Media", "Archive"),
+            f"{_FIRST} As it fills, those untouched longest move to Passport, then to Media,"
+            " then to Archive.",
+        ),
+        (
+            ("Flash", "Spark", "Media", "Archive", "Attic"),
+            f"{_FIRST} As it fills, those untouched longest move to Spark, and so on down the list.",
+        ),
+        (
+            ("Flash Passport", "Media Archive Attic"),
+            "New titles go to Flash or Passport first. As they fill, those untouched longest"
+            " move to Media, Archive or Attic.",
+        ),
+        (
+            ("A B C D", "Media"),
+            "New titles go to one of 4 disks first. As they fill, those untouched longest move"
+            " to Media.",
+        ),
+        (
+            ("Media Archive",),
+            "Media and Archive are about equally fast, so new titles go to the one with the most"
+            " room.",
+        ),
+        (("Flash", "Passport?"), f"{_FIRST} Passport counts as the slowest until measured."),
+        (
+            ("Flash", "Media", "Passport? Shelf?"),
+            f"{_FIRST} As it fills, those untouched longest move to Media."
+            " Passport and Shelf count as the slowest until measured.",
+        ),
+        (("Flash? Media?",), ""),
+        (("Flash",), ""),
+        ((), ""),
+    ],
+    ids=[
+        "two speeds",
+        "four speeds",
+        "five speeds",
+        "several of a speed",
+        "more than three of a speed",
+        "one speed",
+        "one not measured",
+        "two not measured",
+        "none measured",
+        "one disk",
+        "nothing moves",
+    ],
+)
+def test_the_way_titles_go_is_said_by_the_disks_speeds(tiers: tuple[str, ...], said: str) -> None:
+    assert _way(*tiers) == said
+
+
+def test_a_disk_in_a_tier_that_is_not_listed_is_left_out_of_the_way() -> None:
+    assert _way("Flash", "Passport", "Media", unlisted="Passport") == (
+        f"{_FIRST} As it fills, those untouched longest move to Media."
+    )

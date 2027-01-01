@@ -60,6 +60,8 @@ ARCHIVE = Spec("Archive", 8192, 1920, 4683, 240)
 PASSPORT = Spec("Passport", 3072, 300, 2204, 150)
 FLASH = Spec("Flash", 1536, 150, 357)
 FOUR = (MEDIA, ARCHIVE, PASSPORT, FLASH)
+#: What each measured, in MB a second: one of each word the pages say for a speed.
+_SPEEDS = {"Flash": 2500, "Passport": 690, "Media": 212, "Archive": 64}
 
 #: What is on Passport: two kept films, and seven other titles with the show's two seasons.
 _PASSPORT_FILMS = (
@@ -259,12 +261,12 @@ def _disks(
     _may_delete(world, mounted)
     ids: dict[str, int] = {}
     roots: dict[tuple[str, str], tuple[int, str]] = {}
-    for speed, disk in enumerate(disks):
+    for disk in disks:
         base = _folder(world, disk.name)
         cursor = conn.execute(
             "INSERT INTO engine_disks (name, path, shared, speed, measured_at, added_at)"
             " VALUES (?, ?, ?, ?, ?, ?)",
-            (disk.name, base, shared, (200 - speed * 10) * 1_000_000, lib.NOW, lib.NOW),
+            (disk.name, base, shared, _SPEEDS[disk.name] * 1_000_000, lib.NOW, lib.NOW),
         )
         ids[disk.name] = int(cursor.lastrowid or 0)
         conn.commit()

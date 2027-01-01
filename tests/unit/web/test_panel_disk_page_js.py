@@ -30,6 +30,8 @@ def _disk(**over: Any) -> dict[str, Any]:
         "emptying": None,
         "away": None,
         "gone": None,
+        "speed": None,
+        "measured_at": None,
     }
     return {**disk, **over}
 
@@ -221,6 +223,37 @@ def test_a_disk_that_is_away_says_that_another_is_in_its_place(replaced: bool) -
     line = "Another disk is mounted in its place, and can be added once this one is gone for good."
     assert (line in out["text"]) is replaced
     assert out["buttons"] == ["Gone for good"]
+
+
+_MEASURED = {"speed": 690_000_000, "measured_at": "2020-12-10T12:00:00"}
+_ON = "Last measured on 10 December."
+_LATER = "Titles untouched longest move here from faster disks."
+
+
+@pytest.mark.parametrize(
+    ("over", "tiers", "row"),
+    [
+        (_MEASURED, [[3], [4]], f"{_ON} New titles go here first.Fast, 690 MB/s"),
+        (_MEASURED, [[4], [3]], f"{_ON} {_LATER}Fast, 690 MB/s"),
+        (_MEASURED, [[3, 4]], f"{_ON}Fast, 690 MB/s"),
+        ({}, [[4], [3]], "Until it is measured, it counts as the slowest.Not measured yet"),
+        (
+            {**_MEASURED, "state": "away", "away": _away()["away"]},
+            [[4], [5]],
+            f"{_ON}Fast, 690 MB/s",
+        ),
+    ],
+    ids=["first", "later", "nothing faster or slower", "not measured", "away"],
+)
+def test_the_speed_row_says_when_it_was_measured_and_where_the_disk_stands(
+    over: dict[str, Any], tiers: list[list[int]], row: str
+) -> None:
+    assert f"Speed{row}" in _run("look", _disk(**over), tiers=tiers)["text"]
+
+
+def test_the_disks_place_is_said_anew_when_only_the_other_disks_changed() -> None:
+    out = _run("retiered", _disk(**_MEASURED), tiers=[[3], [4]], then=[[4], [3]])
+    assert _LATER in out["text"]
 
 
 def test_a_name_that_differs_only_by_spaces_is_not_left_to_be_saved() -> None:

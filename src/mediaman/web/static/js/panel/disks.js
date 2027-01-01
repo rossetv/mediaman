@@ -23,6 +23,9 @@
    replaced    what is said of one that is away while another is mounted in its place
    waits       and of one an admin said is coming back
    asked(d)    whether an admin is asked about that one, which is away
+   speed(d)    "Fast, 690 MB/s" of one as listed, or "Not measured yet"
+   order(a, b) the order of the listed disks: fastest first, then those not measured, then those gone
+   way()       the sentence that says which way titles go between the disks, or ''
    without()   the names of the disks left out of the total where several are listed
 
    `mm:disks-read` on document, detail {data, failed}, follows each answer and each failure;
@@ -261,6 +264,50 @@
 
   function listed(id) { return pooled && pooled.disks.filter(function (d) { return d.id === id; })[0]; }
 
+  // A disk's speed in the units its maker prints on it, and the word for it.
+  function speed(d) {
+    if (!d.speed) return 'Not measured yet';
+    var mb = Math.round(d.speed / 1e6);
+    var word = mb >= 1000 ? 'Very fast' : mb >= 300 ? 'Fast' : mb >= 100 ? 'Medium' : 'Slow';
+    return word + ', ' + (mb >= 1000 ? (mb / 1000).toFixed(1).replace(/\.0$/, '') + '\u00a0GB/s' : Math.max(mb, 1) + '\u00a0MB/s');
+  }
+
+  function order(a, b) {
+    function last(d) { return d.state === 'gone' ? 2 : d.speed ? 0 : 1; }
+    return last(a) - last(b) || (b.speed || 0) - (a.speed || 0) || (b.size || b.total) - (a.size || a.total) ||
+      a.name.localeCompare(b.name);
+  }
+
+  var NAMED_STEPS = 4; // speeds named one by one
+
+  function way() {
+    var groups = ((pooled && pooled.tiers) || []).map(function (ids) { return ids.map(listed).filter(Boolean); });
+    var unknown = [].concat.apply([], groups).filter(function (d) { return !d.speed; });
+    var steps = groups.map(function (g) { return g.filter(function (d) { return d.speed; }); })
+      .filter(function (g) { return g.length; });
+    if (!steps.length || [].concat.apply([], groups).length < 2) return '';
+    function either(g) {
+      var names = g.map(function (d) { return d.name; });
+      if (names.length > 3) return 'one of ' + names.length + ' disks';
+      return names.length < 2 ? names[0] : names.slice(0, -1).join(', ') + ' or ' + names[names.length - 1];
+    }
+    var on = steps.slice(1);
+    if (!on.length && !unknown.length) {
+      return joined(steps[0].map(function (d) { return d.name; })) +
+        ' are about equally fast, so new titles go to the one with the most room.';
+    }
+    var said = 'New titles go to ' + either(steps[0]) + ' first.';
+    if (on.length) {
+      var then = on.length < NAMED_STEPS ? on.map(either).join(', then to ') : either(on[0]) + ', and so on down the list';
+      said += ' As ' + (steps[0].length > 1 ? 'they fill' : 'it fills') + ', those untouched longest move to ' + then + '.';
+    }
+    if (unknown.length) {
+      said += ' ' + joined(unknown.map(function (d) { return d.name; })) + (unknown.length > 1 ? ' count' : ' counts') +
+        ' as the slowest until measured.';
+    }
+    return said;
+  }
+
   function unpluggable(d) { return d.state === 'empty' || (d.state === 'emptying' && !!d.emptying.rest_moved); }
 
   function askedOf(d) {
@@ -383,6 +430,9 @@
     pool: function () { return pooled; },
     many: many,
     listed: listed,
+    speed: speed,
+    order: order,
+    way: way,
     unpluggable: unpluggable,
     replaced: 'Another disk is mounted in its place, and can be added once this one is gone for good.',
     waits: 'You said it is coming back, so mediaman waits.',

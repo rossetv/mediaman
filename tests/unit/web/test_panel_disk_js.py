@@ -707,6 +707,7 @@ def _listed(number: int, name: str, total: int = 4000, state: str = "ok", **over
         "emptying": None,
         "away": None,
         "gone": None,
+        "speed": None,
     }
     return {**disk, **over}
 
@@ -738,21 +739,21 @@ def _on_disks(*listed: dict[str, Any], **more: Any) -> dict[str, Any]:
     return {"pool": _pool(*listed), "stats": [_stats(*there, **more)]}
 
 
-def test_several_disks_are_cards_that_open_each_disks_page_the_largest_first() -> None:
+def test_several_disks_are_cards_that_open_each_disks_page_the_fastest_first() -> None:
     last = {"title": "Windward", "at": _SINCE, "for_title": None, "keep_free_disk": "Media"}
 
     got = _run(
         "pooled",
         **_on_disks(
-            _listed(1, "Flash", 1500),
-            _listed(2, "Media", 12000),
+            _listed(1, "Flash", 1500, speed=2_500_000_000),
+            _listed(2, "Media", 12000, speed=212_000_000),
             last_evicted={**last, "keep_free_bytes": 20 * G},
         ),
     )
 
     assert [(c["name"], c["href"]) for c in got["cards"]] == [
-        ("Media", "/?you=storage/disk/2"),
         ("Flash", "/?you=storage/disk/1"),
+        ("Media", "/?you=storage/disk/2"),
     ]
     assert got["add"]
     assert got["say"].startswith("The dimmer part goes only when no disk has room.")
@@ -1190,13 +1191,49 @@ def test_an_answered_question_passes_the_focus_on_to_the_next() -> None:
     assert _run("comingBack", then=_pool(*then), **disks) == "Coming back"
 
 
-@pytest.mark.parametrize("state", ["away", "gone"])
-def test_a_disk_that_does_not_answer_keeps_its_place_among_the_cards(state: str) -> None:
-    passport = {**_away(3), "state": state, "total": 0, "size": 3000 * G}
+@pytest.mark.parametrize(
+    ("state", "order", "speed"),
+    [
+        ("away", ["Flash", "Passport", "Media", "Shelf"], "Fast, 690 MB/s"),
+        ("gone", ["Flash", "Media", "Shelf", "Passport"], ""),
+    ],
+)
+def test_the_cards_go_measured_then_not_measured_then_gone_each_with_its_speed(
+    state: str, order: list[str], speed: str
+) -> None:
+    passport = {**_away(3), "state": state, "total": 0, "size": 3000 * G, "speed": 690_000_000}
     passport["gone"] = {"at": _SINCE, "restart": False, "by": "week"} if state == "gone" else None
 
     got = _run(
-        "pooled", **_on_disks(_listed(1, "Flash", 1500), _listed(2, "Media", 12000), passport)
+        "pooled",
+        **_on_disks(
+            _listed(4, "Shelf", 16000),
+            _listed(2, "Media", 12000, speed=212_000_000),
+            _listed(1, "Flash", 1500, speed=2_500_000_000),
+            passport,
+        ),
     )
 
-    assert [c["name"] for c in got["cards"]] == ["Media", "Passport", "Flash"]
+    assert [c["name"] for c in got["cards"]] == order
+    said = {c["name"]: c["speed"] for c in got["cards"]}
+    assert (said["Passport"], said["Shelf"]) == (speed, "Not measured yet")
+
+
+def test_the_way_titles_go_stands_over_several_disks_and_not_over_one() -> None:
+    flash = _listed(1, "Flash", speed=2_500_000_000)
+    media = _listed(2, "Media", speed=212_000_000)
+    several = _on_disks(flash, media)
+    several["pool"]["tiers"] = [[1], [2]]
+    one = _on_disks(flash)
+    one["pool"]["tiers"] = [[1]]
+
+    assert _run("pooled", **several)["way"].startswith("New titles go to Flash first.")
+    assert _run("pooled", **one)["way"] is None
+
+
+def test_the_only_disk_gets_its_speed_when_the_list_comes_after_the_figures() -> None:
+    disks = _on_disks(_listed(1, "Films", speed=212_000_000))
+
+    (card,) = _run("pooled", **disks, latePool=True)["cards"]
+
+    assert card["speed"] == "Medium, 212 MB/s"
