@@ -51,7 +51,7 @@ function load(answer, opts = {}) {
   doc.body.appendChild(build(doc, ['div', { class: 'watch-rows' }, ['div', { id: 'watch-asked', hidden: '' }],
     ...(opts.skeleton ? [['div', { class: 'asked-skel' }]] : []), ['section', { class: 'watch-row', id: 'next' }]]));
   if (opts.behind) doc.body.firstElementChild.classList.add('is-behind');
-  if (opts.upNext) doc.body.appendChild(build(doc, ['script', { id: 'watch-page-data' }, JSON.stringify({ up_next: opts.upNext })]));
+  if (opts.upNext) doc.body.appendChild(build(doc, ['script', { id: 'watch-page-data' }, JSON.stringify({ up_next: opts.upNext, just_added: !!opts.justAdded })]));
   if (opts.recent) {
     doc.body.appendChild(build(doc, ['section', { class: 'watch-row', 'data-row-id': 'recent' }, ['h2', { class: 'watch-row__title' }, 'New in the library'],
       ['div', { class: 'watch-row__viewport' }, ['div', { class: 'watch-row__scroll' }, ...opts.recent.map((ref) => ['article', { class: 'watch-card' },
@@ -162,6 +162,13 @@ const scenarios = {
     const all = load(answer, { recent: ['movie-2', 'movie-3'] });
     await settle();
     return { asked: some.keys(), recent: recent(), emptied: [all.doc.querySelector('.watch-row__title').textContent, !!all.doc.querySelector('[data-row-id="recent"]')] };
+  },
+
+  // Of a title that only just arrived, what is still to come is no repeat of the lead's foot.
+  async still_to_come() {
+    const t = load({ items: [ready(1, 0), item(2, 'coming', { held_ref: 'show-2' })] }, { upNext: ['movie-1', 'show-2'], justAdded: true });
+    await settle();
+    return t.keys();
   },
 
   // The focus does not go with a card that leaves New in the library.

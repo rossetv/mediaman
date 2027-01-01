@@ -723,10 +723,12 @@ def has_any(
     username: str,
     libraries: list[str],
     index: catalog.LibraryIndex,
-    continuing: Collection[str] = (),
+    above: Collection[str] = (),
+    just_added: bool = False,
 ) -> bool:
-    """Whether something they asked for, but the titles *continuing*, is there unwatched, or is
-    still waited for, as far as is known here: the engine is not asked."""
+    """Whether something they asked for, but the titles *above* the row, is there unwatched, or
+    is still waited for, as far as is known here: the engine is not asked. With *just_added*,
+    *above* is what only just arrived, and what is still to come of it is the row's."""
     asked = requests_of(conn, username)
     if not asked:
         return False
@@ -736,7 +738,7 @@ def has_any(
     unsure = []
     for request in asked:
         ref = held.ref_of(request)
-        if ref in continuing:
+        if ref in above and (not just_added or held.is_there(ref, request.season)):
             continue
         if ref is None or not held.is_there(ref, request.season):
             # The engine cannot look up a title known by its name alone; the downloads list has

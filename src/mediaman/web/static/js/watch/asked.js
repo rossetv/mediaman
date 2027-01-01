@@ -31,6 +31,7 @@
   var LIVE = ['state', 'download_state', 'download_pct', 'started', 'arrived_at', 'ready_note', 'release_date', 'comes', 'play', 'says'];
   var anchor = core.byId('watch-asked');
   var upNext = core.pageData().up_next || [];
+  var justAdded = core.pageData().just_added;
 
   var section = null;
   var known = []; // what the server last said
@@ -385,8 +386,12 @@
     put(known.filter(notContinued));
   }
 
-  /* Not what stands at the lead's foot: what is in progress, or with nothing so, what came of late. */
-  function notContinued(item) { return upNext.indexOf(item.held_ref) < 0 && !watch.marks.continues(item.held_ref); }
+  /* Not what stands at the lead's foot: what is in progress, or with nothing so, what came of late,
+     and of that only what is there: what is still to come of it is not at the foot. */
+  function notContinued(item) {
+    var atFoot = upNext.indexOf(item.held_ref) >= 0 && !(justAdded && item.state !== 'ready');
+    return !atFoot && !watch.marks.continues(item.held_ref);
+  }
 
   /* A title that has entered this row while the page is open leaves New in the library's. */
   function leaveRecent() {

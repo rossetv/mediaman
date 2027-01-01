@@ -1426,7 +1426,8 @@ def watch_shell(
         )
         if entries[door_id]
     ]
-    asked_waiting = has_any(conn, username, libraries, index, up_next)
+    just_added = not continuing
+    asked_waiting = has_any(conn, username, libraries, index, up_next, just_added)
     later = [_ASKED_ROW, *([_RECOMMENDED_ROW] if picks_on else [])] + (
         [catalog.SHELVES[0][:2]] if tmdb_configured else []
     )
@@ -1545,6 +1546,7 @@ def watch_shell(
                 "grids": grid_titles,
                 "library_total": library_total,
                 "up_next": sorted(up_next),
+                "just_added": just_added,
                 "grid": {k: grid.get(k) for k in ("id", "total", "next", "counts", "fact", "empty")}
                 if grid
                 else None,

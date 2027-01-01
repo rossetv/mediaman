@@ -2017,6 +2017,27 @@ def test_no_place_is_held_for_a_title_in_a_library_that_is_not_ticked(
     assert "asked-skel" not in html
 
 
+def test_a_place_is_held_for_a_season_still_to_come_of_a_show_that_just_arrived(
+    app_factory, conn, library, plex, monkeypatch
+):
+    insert_download_notification(
+        conn, title="The Long Coast", tmdb_id=77, media_type="tv", season_number=3,
+        username="aoife", email="a@example.com",
+    )  # fmt: skip
+    conn.execute(
+        "UPDATE media_items SET tmdb_id = 77, added_at = ? WHERE id = '502'",
+        ((NOW - timedelta(days=1)).isoformat(),),
+    )
+    conn.commit()
+    catalog.clear_library_index()
+
+    html = _page(app_factory, conn, monkeypatch, "/", "aoife").text
+
+    page_data = json.loads(re.search(r'id="watch-page-data">(.*?)</script>', html, re.S)[1])
+    assert "show-500" in page_data["up_next"] and page_data["just_added"]
+    assert "asked-skel" in html
+
+
 def test_the_row_of_what_was_asked_for_opens_as_a_grid(get):
     ctx = get("/?all=asked").json()
 

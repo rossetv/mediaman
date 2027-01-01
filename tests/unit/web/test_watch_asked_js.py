@@ -272,3 +272,7 @@ def test_a_focused_card_that_leaves_new_in_the_library_hands_on_the_focus() -> N
         "before": "movie-1",
         "none": "watch-row__scroll",
     }
+
+
+def test_what_is_still_to_come_of_a_title_that_just_arrived_is_listed() -> None:
+    assert _run("still_to_come") == ["movie-2"]
