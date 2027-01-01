@@ -29,6 +29,7 @@ import pytest
 
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from tests.e2e.server import AT_HOME, pair_tv, polled_number
+from tests.helpers.ports import free_port
 
 # Without Playwright, as in the unit tests' job, none of the browser tests is even imported: one
 # that imports Playwright at its top would otherwise stop the whole collection.
@@ -71,9 +72,7 @@ class Server:
 @pytest.fixture(scope="session")
 def server(tmp_path_factory):
     data = tmp_path_factory.mktemp("e2e")
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
+    port = free_port()
     log = (data / "server.log").open("w")
     proc = subprocess.Popen(
         [sys.executable, "-m", "tests.e2e.server", str(data), str(port)],

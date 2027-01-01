@@ -4,7 +4,6 @@ signed in, and the sign-in page never holds the TV remote of whoever is signed i
 from __future__ import annotations
 
 import http.server
-import socket
 import sqlite3
 import threading
 from urllib.parse import urlsplit
@@ -35,13 +34,10 @@ def elsewhere(watch_app: WatchApp):
         def log_message(self, *args) -> None:
             pass
 
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-    site = http.server.ThreadingHTTPServer(("127.0.0.1", port), Page)
+    site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
     threading.Thread(target=site.serve_forever, daemon=True).start()
     # Another host than the app's 127.0.0.1, so another site.
-    yield f"http://localhost:{port}"
+    yield f"http://localhost:{site.server_port}"
     site.shutdown()
     site.server_close()
 
