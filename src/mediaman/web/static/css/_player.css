@@ -1275,6 +1275,7 @@
   (min-width: 600.02px) and (max-height: 520px) and (orientation: landscape) and (pointer: coarse) {
   .player:not(.is-away) .player-menu[data-quality-menu] { bottom: calc(100% + 4px); max-height: calc(100vh - 136px); max-height: calc(100dvh - 136px); }
   .player:not(.is-away) [data-quality-menu] .player-menu-rule { margin-block: 2px; }
+  .player:not(.is-away) [data-quality-menu] .player-menu-note { padding-block: 0 2px; line-height: 1.3; }
 }
 @media (max-width: 600px) and (max-height: 520px) and (orientation: landscape) {
   .player-rate--beside.player-rate--above { bottom: calc(var(--player-foot) + 138px); }
