@@ -690,7 +690,7 @@ def _only_unticked(conn: sqlite3.Connection, request: Request) -> bool:
             "now": now_utc().isoformat(),
         },
     ).fetchone()
-    return row[0] == 0
+    return bool(row[0] == 0)
 
 
 def listed_episodes(
@@ -738,7 +738,11 @@ def has_any(
     unsure = []
     for request in asked:
         ref = held.ref_of(request)
-        if ref in above and (not just_added or held.is_there(ref, request.season)):
+        if (
+            ref is not None
+            and ref in above
+            and not (just_added and not held.is_there(ref, request.season))
+        ):
             continue
         if ref is None or not held.is_there(ref, request.season):
             # The engine cannot look up a title known by its name alone; the downloads list has
