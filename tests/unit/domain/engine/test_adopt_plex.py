@@ -1930,16 +1930,15 @@ def _reason(summary):
 UNDER_ANOTHER = "mediaman has its files under another title"
 
 
-def test_a_tracked_show_plex_names_by_another_id_is_not_recorded_again(conn, libs):
+def test_a_tracked_show_is_known_by_the_name_tmdb_has_for_the_id_plex_gives(conn, libs):
     _tv(conn, libs)
-    adopt_from_plex(conn, _show_plex(), FakeTmdb(series=_info()), now=NOW)
+    tmdb = FakeTmdb(series=_info())
+    adopt_from_plex(conn, FakePlex(seasons=[_season(1, [(1, EP1)])]), tmdb, now=NOW)
     renamed = FakePlex(seasons=[_season(1, [(1, EP1), (2, EP2)], tmdb=8, show="Other Name")])
 
-    summary = adopt_from_plex(conn, renamed, FakeTmdb(series=_info()), now=NOW)
+    adopt_from_plex(conn, renamed, tmdb, now=NOW)
 
     assert _shows(conn) == [("Example Show", 2)]
-    assert _reason(summary) == [("Other Name", UNDER_ANOTHER)]
-    assert summary.owed == []
 
 
 def test_a_film_plex_lists_twice_under_two_ids_is_recorded_once(conn, libs):
@@ -1962,7 +1961,7 @@ def test_a_new_show_in_a_tracked_shows_folder_is_left_out(conn, libs):
     summary = adopt_from_plex(conn, _show_plex(), FakeTmdb(series=_info()), now=NOW)
 
     assert _shows(conn) == [("Example Show", 0)]
-    assert _reason(summary) == [("Example Show", "mediaman has another title in its folder")]
+    assert _reason(summary) == [("Example Show", UNDER_ANOTHER)]
 
 
 def test_a_tracked_show_takes_no_file_on_record_for_another_and_wants_what_it_did(conn, libs):
@@ -2029,8 +2028,8 @@ def test_a_new_show_in_a_tracked_shows_folder_is_left_out_though_some_files_are_
 
     summary = adopt_from_plex(
         conn,
-        FakePlex(seasons=[_season(1, [(1, EP1), (2, EP2)], tmdb=8, show="Other Name")]),
-        FakeTmdb(series=_info()),
+        FakePlex(seasons=[_season(1, [(1, EP1), (2, EP2)], tmdb=8, tvdb=80, show="Other Name")]),
+        FakeTmdb(series=replace(_info(), title="Other Name", tvdb_id=80)),
         now=NOW,
     )
 

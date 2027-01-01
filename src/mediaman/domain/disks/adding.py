@@ -1171,10 +1171,10 @@ def _record(
 ) -> bool:
     """Have each title with no file take the one on *disk*; whether some could not be read and
     may be at another time. Where the disk ``was_ours`` by its *note*, the second copy of a title
-    is recorded beside its file for ``parted.settle_copies``. The seasons that came back are added
-    to the note. All else is left as it is."""
+    is recorded beside its file for ``parted.settle_copies``. The seasons that came back and the
+    titles told of as left out are added to the note. All else is left as it is."""
     # Imported where used: the engine's reading of Plex is not loaded with this module.
-    from mediaman.domain.engine.adopt_plex import adopt_from_plex
+    from mediaman.domain.engine.adopt_plex import ALREADY, adopt_from_plex
     from mediaman.domain.engine.migrate.service import tmdb_client
 
     mapper = plex_paths.path_mapper(conn)
@@ -1199,49 +1199,59 @@ def _record(
         record_only=True,
     )
     _follow_whole(conn, back, now)
+    told = note.setdefault("told", [])
+    for left in adopted.skipped:
+        said = [left.title, left.reason]
+        if not left.library and left.reason != ALREADY and said not in told:
+            logger.warning("disks.title_left_out disk=%s title=%r reason=%s", disk.id, *said)
+            told.append(said)
     if note["was_ours"]:
         _record_copies(conn, found, disk, movies, seasons)
     return bool(adopted.owed)
 
 
+def _title_id(conn: sqlite3.Connection, kind: str, item: Mapping[str, Any]) -> int | None:
+    """The film or show on record that Plex's *item*, a film or a season, is of."""
+    from mediaman.domain.engine import adopt_plex
+
+    names = [item["show_title"]] if kind == "episode" else []
+    row = adopt_plex.tracked(conn, kind, item["tmdb_id"], item.get("tvdb_id"), names)
+    return None if row is None else int(row["id"])
+
+
 def _no_longer_evicted(
     conn: sqlite3.Connection, found: _OnDisk, movies: list[Any], seasons: list[Any]
 ) -> list[tuple[int, int]]:
-    """A film or season that left the library and has a file here has not left it after all: a
-    file that is not on record for another title, as Plex may name one by two ids. Returns the
-    seasons, as (series id, number): nothing of those is wanted yet."""
+    """A film or season that left the library and has a file here, which is not another title's,
+    has not left it after all. Returns the seasons, as (series id, number): nothing of those is
+    wanted yet."""
     from mediaman.domain.engine import adopt_plex
     from mediaman.domain.engine.library import parted
 
-    held = [("movie", item["tmdb_id"], None, item) for item in movies]
-    held += [("episode", s["tmdb_id"], s["season_number"], s) for s in seasons]
     back = []
-    for kind, tmdb_id, season, item in held:
+    for kind, item in [*(("movie", m) for m in movies), *(("episode", s) for s in seasons)]:
+        title_id = _title_id(conn, kind, item)
+        if kind == "movie":
+            row = conn.execute(
+                "SELECT id AS title, NULL AS season, evicted_at FROM engine_movies"
+                " WHERE id = ? AND file_id IS NULL AND evicted_at IS NOT NULL",
+                (title_id,),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT series_id AS title, season_number AS season, evicted_at"
+                " FROM engine_seasons WHERE series_id = ? AND season_number = ?"
+                " AND evicted_at IS NOT NULL",
+                (title_id, item["season_number"]),
+            ).fetchone()
+        if row is None:
+            continue
         whole = {
             path
             for f in item["tracked_files"]
             if _is_whole(path := found.here(f["path"]), f["size"])
         }
-        if not whole:
-            continue
-        if kind == "movie":
-            row = conn.execute(
-                "SELECT id AS title, NULL AS season, evicted_at FROM engine_movies"
-                " WHERE tmdb_id = ? AND file_id IS NULL",
-                (tmdb_id,),
-            ).fetchone()
-        else:
-            row = conn.execute(
-                "SELECT n.series_id AS title, n.season_number AS season, n.evicted_at"
-                " FROM engine_seasons n JOIN engine_series s ON s.id = n.series_id"
-                " WHERE s.tmdb_id = ? AND n.season_number = ?",
-                (tmdb_id, season),
-            ).fetchone()
-        if (
-            row is not None
-            and row["evicted_at"] is not None
-            and whole - adopt_plex.on_record_for_another(conn, whole, kind, row["title"])
-        ):
+        if whole - adopt_plex.of_another(conn, kind, whole, title_id):
             with write_transaction(conn):
                 parted._unmark(conn, kind, row, row["evicted_at"])
             if kind == "episode":
@@ -1288,10 +1298,11 @@ def _record_copies(
     # Every version of a title together, though Plex may list them as several items.
     listed: dict[tuple[Any, ...], list[Any]] = {}
     for item in movies:
-        listed.setdefault(("movie", item["tmdb_id"]), []).extend(item["versions"])
+        listed.setdefault(("movie", _title_id(conn, "movie", item)), []).extend(item["versions"])
     for season in seasons:
+        series_id = _title_id(conn, "episode", season)
         for episode in season["episodes"]:
-            key = ("episode", season["tmdb_id"], season["season_number"], episode["number"])
+            key = ("episode", series_id, season["season_number"], episode["number"])
             listed.setdefault(key, []).extend(episode["versions"])
 
     copies: dict[str, list[sqlite3.Row]] = {}
@@ -1312,8 +1323,10 @@ def _record_copies(
             not_copies.update(path for version in here for path in version)
 
     known = {r["path"] for r in conn.execute("SELECT path FROM engine_file_places")}
-    known |= adopt_plex._moving(conn)
-    for path in copies.keys() - not_copies - known:
+    known = {adopt_plex.composed(path) for path in known | adopt_plex._moving(conn)}
+    for path in copies.keys() - not_copies:
+        if adopt_plex.composed(path) in known:
+            continue
         slots = copies[path]
         # Listed under two titles, there is no telling whose copy it is.
         if len({slot["title"] for slot in slots}) > 1:
@@ -1327,17 +1340,17 @@ def _record_copies(
             _keep_copy(conn, kind, held, (root, path[len(folder) + 1 :]), fields)
 
 
-# The film or episode with its file on record, by what Plex tells it by.
+# The film or episode with its file on record, by its title's id.
 _WITH_FILE = {
     "movie": "SELECT t.id, t.id AS title, t.file_id, t.path AS folder, p.path"
     " FROM engine_movies t"
     " JOIN engine_file_places p ON p.kind = 'movie' AND p.file_id = t.file_id"
-    " WHERE t.tmdb_id = ?",
+    " WHERE t.id = ?",
     "episode": "SELECT e.id, e.series_id AS title, e.file_id, s.path AS folder, p.path"
     " FROM engine_episodes e"
     " JOIN engine_series s ON s.id = e.series_id"
     " JOIN engine_file_places p ON p.kind = 'episode' AND p.file_id = e.file_id"
-    " WHERE s.tmdb_id = ? AND e.season_number = ? AND e.episode_number = ?",
+    " WHERE s.id = ? AND e.season_number = ? AND e.episode_number = ?",
 }
 
 
