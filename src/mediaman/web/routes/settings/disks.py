@@ -308,6 +308,9 @@ def _disk(
         "free": figures["free_bytes"] if figures else 0,
         "by_kind": _by_kind(figures),
         "holds": _kinds_held(conn, disk),
+        # Bytes a second, and when that was measured; none of a disk that is yet to be.
+        "speed": disk.speed,
+        "measured_at": row["measured_at"],
         "shared": disk.shared,
         "can_share": (
             in_use
@@ -365,6 +368,7 @@ def _being_set_up(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
 @router.get("")
 def list_disks(request: Request, username: str = Depends(get_current_admin)) -> JSONResponse:
+    from mediaman.domain.disks import moves
     from mediaman.domain.engine.library import places
 
     conn = get_db()
@@ -375,6 +379,8 @@ def list_disks(request: Request, username: str = Depends(get_current_admin)) -> 
         {
             "shared": places.is_shared(conn),
             "disks": disks,
+            # The way titles go as they age: the disks' ids, those of one tier together.
+            "tiers": [[d.id for d in tier] for tier in moves.tiers(conn)],
             "delete_line": _delete_line([f for d in disks for f in d["no_leave"]]),
             "adding": _being_set_up(conn),
         }

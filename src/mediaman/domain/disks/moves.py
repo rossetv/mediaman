@@ -778,17 +778,30 @@ def _all_there(conn: sqlite3.Connection) -> bool:
     return amiss is None and not presence.away(conn)
 
 
+def tiers(conn: sqlite3.Connection) -> list[list[places.Disk]]:
+    """The disks titles move down by themselves, fastest first, those of much the same speed
+    together; none where mediaman moves none."""
+    if not auto_move_enabled():
+        return []
+    away = presence.away(conn)
+    return rules.by_speed(
+        d
+        for d in places.disks(conn, "in_use")
+        if d.shared
+        and not d.bad
+        and d.roots
+        and _disk_state(conn, d.id) == "there"
+        and d.roots[0].path not in away
+    )
+
+
 def _next_move(conn: sqlite3.Connection, *, only_ask: bool = False) -> int | None:
     """Queue the move and return its id. With *only_ask* none is queued: 0 stands for its id, and
     ``_WAITS`` says that a title is to go first."""
-    if not auto_move_enabled():
-        return None
-    disks = [d for d in places.disks(conn, "in_use") if d.shared and not d.bad and d.roots]
-    away, closed = presence.away(conn), presence.unwritable(conn)
-    disks = [d for d in disks if _disk_state(conn, d.id) == "there" and d.roots[0].path not in away]
-    groups = rules.by_speed(disks)
+    groups = tiers(conn)
     if len(groups) < 2 or _a_move_is_going(conn):
         return None
+    closed = presence.unwritable(conn)
     fastest, slower = groups[0], groups[1:]
     for disk in fastest:
         spare = _spare(conn, disk.roots[0].path)

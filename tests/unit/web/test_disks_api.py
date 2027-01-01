@@ -251,6 +251,37 @@ def test_a_disk_has_the_figures_of_disk_space_and_names_the_folders_it_may_not_d
     assert _listed(client)["Media"]["no_leave"] == [str(tmp_path / "Media" / "films")]
 
 
+def test_a_page_is_told_each_disks_speed_and_the_way_titles_go_by_it(
+    client, conn, tmp_path, monkeypatch
+) -> None:
+    measured = _ago(hours=3)
+    ids = {
+        name: _disk(conn, tmp_path, name, speed=speed, measured_at=speed and measured, **more)
+        for name, speed, more in [
+            ("garage", 60_000_000, {}),
+            ("flash", 2_500_000_000, {}),
+            ("bolt", 2_000_000_000, {}),
+            ("archive", 180_000_000, {}),
+            ("new", None, {}),
+            ("films only", 700_000_000, {"shared": 0}),
+            ("drawer", 900_000_000, {"away_since": _ago(hours=1)}),
+        ]
+    }
+
+    def told() -> dict:
+        return client.get("/api/disks").json()
+
+    answer = told()
+    of = {d["name"]: (d["speed"], d["measured_at"]) for d in answer["disks"]}
+    assert of["flash"] == (2_500_000_000, measured) and of["new"] == (None, None)
+    assert of["drawer"] == (900_000_000, measured)
+    ways = [["flash", "bolt"], ["archive"], ["garage"], ["new"]]
+    assert answer["tiers"] == [[ids[name] for name in tier] for tier in ways]
+
+    monkeypatch.setenv("MEDIAMAN_AUTO_MOVE", "off")
+    assert told()["tiers"] == []
+
+
 def test_the_list_stands_while_no_figures_are_read_yet(client, conn, tmp_path, monkeypatch) -> None:
     from fastapi import HTTPException
 
