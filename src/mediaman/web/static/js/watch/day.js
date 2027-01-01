@@ -1,7 +1,7 @@
 /* When something came or was played, by the person's own calendar. The server words the lead's
  * <time> by its own day; the <mm-day> after it says that again by this one as soon as the page,
- * or a script putting a title in the lead, adds it. Run in the head, so that the server's word is
- * never painted. */
+ * or a script putting a title in the lead, adds it, and again as the page is come back to. Run in
+ * the head, so that the server's word is never painted. */
 (function () {
   'use strict';
 
@@ -13,11 +13,18 @@
   };
 
   if (!window.customElements) return;
+  function say(mark) {
+    var time = mark.previousElementSibling;
+    time.textContent = day.words(day.since(new Date(time.getAttribute('datetime'))));
+  }
+
   // An element of its own: the time before it is whole by the time this one is added.
   window.customElements.define('mm-day', class extends HTMLElement {
-    connectedCallback() {
-      var time = this.previousElementSibling;
-      time.textContent = day.words(day.since(new Date(time.getAttribute('datetime'))));
-    }
+    connectedCallback() { say(this); }
   });
+
+  // The day may have turned while the page was left open, or kept to be come back to.
+  function again() { document.querySelectorAll('mm-day').forEach(say); }
+  document.addEventListener('visibilitychange', again);
+  window.addEventListener('pageshow', again);
 })();

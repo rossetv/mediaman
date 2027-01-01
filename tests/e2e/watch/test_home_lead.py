@@ -102,6 +102,29 @@ def test_the_lead_says_when_by_the_viewer_s_own_day_from_the_start(
 
 
 @pytest.mark.parametrize("watch_state", ["home"], indirect=True)
+def test_the_lead_says_when_anew_on_a_page_left_over_midnight_or_come_back_to(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _home(browser, watch_state, "amy")
+    try:
+        for days, event, said in (
+            (1, "document.dispatchEvent(new Event('visibilitychange'))", "yesterday"),
+            (
+                2,
+                "dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))",
+                "2 days ago",
+            ),
+        ):
+            page.context.clock.set_system_time(
+                datetime.fromisoformat(lib.NOW) + timedelta(days=days)
+            )
+            page.evaluate(event)
+            assert page.evaluate(_LEAD)["why"] == f"Continue watching · you watched it {said}"
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["home"], indirect=True)
 def test_a_title_at_the_foot_takes_the_lead_when_tapped_and_tapped_again_opens(
     browser: Any, watch_state: WatchApp
 ) -> None:
