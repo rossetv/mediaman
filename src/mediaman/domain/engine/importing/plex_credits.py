@@ -120,10 +120,17 @@ def _is_done(plex: PlexClient, sections: dict[str, plex_scan.Section], file: str
     items = plex.items_of_file(section_id, file, shows=shows)
     if not items or any(not guid or guid.startswith(_UNMATCHED) for _, guid in items):
         return False
+    # Asking for credits rebuilds an item's marks, and may lose the intro it had.
+    asks = (plex.ask_for_intros, plex.ask_for_credits) if shows else (plex.ask_for_credits,)
+    refused = None
     for key, _ in items:
-        if shows:
-            # Asking for credits rebuilds an item's marks, and may lose the intro it had.
-            plex.ask_for_intros(key)
-        plex.ask_for_credits(key)
+        for ask in asks:
+            try:
+                ask(key)
+            except _REFUSED as exc:
+                # A server that refuses one must still be asked for the rest.
+                refused = exc
+    if refused:
+        raise refused
     logger.info("plex asked about a file in section %s", section_id)
     return True

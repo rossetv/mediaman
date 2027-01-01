@@ -148,14 +148,17 @@ def test_an_episode_is_asked_for_intros_then_credits_and_a_film_for_credits_alon
     assert server.detects == [("credits", "11"), ("intro", "21"), ("credits", "21")]
 
 
-def test_a_refused_intro_request_does_not_hold_up_the_next_file(conn, server, ask):
+def test_a_refused_intro_request_costs_no_credits_and_keeps_the_file(conn, server, ask, caplog):
     server.items["21"] = ("2", "plex://episode/a", EPISODES)
+    server.items["22"] = ("2", "plex://episode/b", EPISODES)
     server.items["11"] = ("1", "plex://movie/a", FILM)
-    server.refuses_intros = {"21"}
+    server.refuses_intros = {"21", "22"}
     _note(conn, EPISODES)
     _note(conn, FILM, START + timedelta(seconds=1))
-    ask(DUE + timedelta(seconds=1))
-    assert (server.asked, _noted(conn)) == (["11"], [EPISODES])
+    with caplog.at_level(logging.WARNING, logger=plex_credits.logger.name):
+        ask(DUE + timedelta(seconds=1))
+    assert (server.asked, _noted(conn)) == (["21", "22", "11"], [EPISODES])
+    assert [r.args for r in caplog.records] == [("NotFound",)]
 
 
 def test_an_item_whose_path_only_contains_the_files_is_not_taken_for_it(conn, server, ask):
