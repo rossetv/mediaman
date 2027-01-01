@@ -92,8 +92,10 @@ def asked_cards(
     libraries: list[str],
     index: catalog.LibraryIndex,
     above: Collection[str],
+    arrived: Collection[str] = (),
 ) -> list[dict[str, Any]]:
-    """The cards the You asked for row shows *username*, less the titles *above* it."""
+    """The cards the You asked for row shows *username*, less the titles *above* it. Of those
+    *arrived*, which are above only for having just come, what is still to come is the row's."""
     requests = asked.requests_of(conn, username)
     if not requests:
         return []
@@ -106,7 +108,11 @@ def asked_cards(
         held_fields(conn, username, libraries),
         None,
     )
-    return [c for c in row.items(requests) if c["held_ref"] not in above][:ASKED_SHOWN]
+    return [
+        c
+        for c in row.items(requests, arrived)
+        if c["held_ref"] not in above or (c["held_ref"] in arrived and c["state"] != "ready")
+    ][:ASKED_SHOWN]
 
 
 def refs_of(cards: Sequence[dict[str, Any]]) -> set[str]:
@@ -123,5 +129,7 @@ def above_recent(
     now: datetime,
 ) -> set[str]:
     """The refs New in the library leaves out: those of Up next and You asked for."""
-    top = with_copies(up_next(in_progress(conn, username, libraries, now), recent), index)
-    return with_copies(top | refs_of(asked_cards(conn, username, libraries, index, top)), index)
+    continuing = in_progress(conn, username, libraries, now)
+    top = with_copies(up_next(continuing, recent), index)
+    wished = asked_cards(conn, username, libraries, index, top, () if continuing else top)
+    return with_copies(top | refs_of(wished), index)

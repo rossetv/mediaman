@@ -1317,7 +1317,9 @@ def watch_shell(
     index = catalog.library_index(conn, tmdb, libraries, lib.library_movies, lib.library_shows)
     continuing = {c["dismiss_ref"] for c in continue_row}
     up_next = home_rows.with_copies(home_rows.up_next(continuing, recent), index)
-    wished = home_rows.asked_cards(conn, username, libraries, index, up_next)
+    just_added = not continuing
+    arrived_above = up_next if just_added else frozenset()
+    wished = home_rows.asked_cards(conn, username, libraries, index, up_next, arrived_above)
     above = home_rows.with_copies(up_next | home_rows.refs_of(wished), index)
     asked_scored = _any_scored(conn, wished)
     fresh = [t for t in recent if home_rows.ref_of(t) not in above]
@@ -1436,7 +1438,6 @@ def watch_shell(
         )
         if entries[door_id]
     ]
-    just_added = not continuing
     asked_waiting = has_any(conn, username, libraries, index, up_next, just_added)
     later = [_ASKED_ROW, *([_RECOMMENDED_ROW] if picks_on else [])] + (
         [catalog.SHELVES[0][:2]] if tmdb_configured else []
