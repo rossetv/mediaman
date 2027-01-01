@@ -1001,6 +1001,26 @@ def test_what_cannot_be_read_for_a_week_is_tried_ever_more_rarely_and_then_no_mo
     assert tmdb.asked == tried
 
 
+def test_a_title_still_unread_when_the_week_ends_is_logged_then_and_once(
+    conn, garage, plex, tmdb, caplog
+):
+    adding.begin(conn, garage, "Garage")
+    adding.carry_on(conn, plex, None, now=NOW)
+    _film(plex, 7, [f"{garage}/films/Old Harbour/Old Harbour.mkv"])
+
+    def told():
+        return [r.getMessage() for r in caplog.records if "left_out" in r.getMessage()]
+
+    for day in (1, 3, 6):
+        adding.carry_on(conn, plex, None, now=NOW + timedelta(days=day))
+    assert told() == []
+    for day in (9, 12):
+        adding.carry_on(conn, plex, None, now=NOW + timedelta(days=day))
+
+    assert len(told()) == 1
+    assert "Old Harbour" in told()[0] and "TMDB could not be read for it" in told()[0]
+
+
 def test_what_the_reading_at_setup_left_for_another_stays_known(conn, garage, plex):
     kept = {
         "plex_reading_missing": '{"1": 3, "8": 2}',

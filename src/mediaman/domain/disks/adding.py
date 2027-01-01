@@ -45,6 +45,7 @@ from mediaman.shared.settings_reader import get_setting
 from mediaman.shared.time import now_iso, now_utc
 
 if TYPE_CHECKING:
+    from mediaman.domain.engine.adopt_plex import Skipped
     from mediaman.domain.engine.clients.nzbget import NzbgetClient
     from mediaman.domain.library.metadata.plex import PlexClient
 
@@ -1152,6 +1153,8 @@ def _record_found(conn: sqlite3.Connection, plex: PlexClient, now: datetime) -> 
                     after = min(now + (now - since), since + _RECORD_FOR)
                     note |= {"after": after.isoformat(), "since": since.isoformat()}
                 else:
+                    for left in owed:
+                        _say_left_out(disk, left.title, left.reason)
                     note = None
         with write_transaction(conn):
             if note is None:
@@ -1168,9 +1171,9 @@ def _record(
     disk: places.Disk,
     note: dict[str, Any],
     now: datetime,
-) -> bool:
-    """Have each title with no file take the one on *disk*; whether some could not be read and
-    may be at another time. Where the disk ``was_ours`` by its *note*, the second copy of a title
+) -> list[Skipped]:
+    """Have each title with no file take the one on *disk*; return those that could not be read
+    and may be at another time. Where the disk ``was_ours`` by its *note*, the second copy of a title
     is recorded beside its file for ``parted.settle_copies``. The seasons that came back and the
     titles told of as left out are added to the note. All else is left as it is."""
     # Imported where used: the engine's reading of Plex is not loaded with this module.
@@ -1203,11 +1206,15 @@ def _record(
     for left in adopted.skipped:
         said = [left.title, left.reason]
         if not left.library and left.reason != ALREADY and said not in told:
-            logger.warning("disks.title_left_out disk=%s title=%r reason=%s", disk.id, *said)
+            _say_left_out(disk, *said)
             told.append(said)
     if note["was_ours"]:
         _record_copies(conn, found, disk, movies, seasons)
-    return bool(adopted.owed)
+    return adopted.owed
+
+
+def _say_left_out(disk: places.Disk, title: str, reason: str) -> None:
+    logger.warning("disks.title_left_out disk=%s title=%r reason=%s", disk.id, title, reason)
 
 
 def _title_id(conn: sqlite3.Connection, kind: str, item: Mapping[str, Any]) -> int | None:
