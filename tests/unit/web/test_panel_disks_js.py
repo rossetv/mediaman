@@ -400,11 +400,15 @@ def test_the_way_titles_go_is_said_by_the_disks_speeds(tiers: tuple[str, ...], s
         ),
         (
             ("Passport Media", "Archive"),
-            "As Passport or Media fill, their titles untouched longest move to Archive.",
+            "As Passport and Media fill, their titles untouched longest move to Archive.",
+        ),
+        (
+            ("Passport Media Shelf Attic", "Archive"),
+            "As the 4 fastest shared disks fill, their titles untouched longest move to Archive.",
         ),
         (("Passport Media",), ""),
     ],
-    ids=["one of a speed first", "several first", "one speed"],
+    ids=["one of a speed first", "several first", "many first", "one speed"],
 )
 def test_where_a_kept_disk_takes_new_titles_first_only_the_moves_are_told(
     tiers: tuple[str, ...], said: str

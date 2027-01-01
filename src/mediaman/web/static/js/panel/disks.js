@@ -299,14 +299,15 @@
       return joined(steps[0].map(function (d) { return d.name; })) +
         ' are about equally fast, so new titles go to the one with the most room.';
     }
-    var first = either(steps[0]);
-    var said = kept ? '' : 'New titles go to ' + first + ' first.';
+    var several = steps[0].length > 1;
+    var said = kept ? '' : 'New titles go to ' + either(steps[0]) + ' first.';
     if (on.length) {
       var then = on.length < NAMED_STEPS ? on.map(either).join(', then to ') : either(on[0]) + ', and so on down the list';
-      // "one of 4 disks" fills, where "Flash or Passport" fill.
-      var several = steps[0].length > 1 && steps[0].length < 4;
-      said += kept ? 'As ' + first + (several ? ' fill, their' : ' fills, its') + ' titles'
-        : ' As ' + (steps[0].length > 1 ? 'they fill' : 'it fills') + ', those';
+      // None moves before all of the first step are low on room.
+      var full = steps[0].length > 3 ? 'the ' + steps[0].length + ' fastest shared disks'
+        : joined(steps[0].map(function (d) { return d.name; }));
+      said += kept ? 'As ' + full + (several ? ' fill, their' : ' fills, its') + ' titles'
+        : ' As ' + (several ? 'they fill' : 'it fills') + ', those';
       said += ' untouched longest move to ' + then + '.';
     }
     if (unknown.length) {
