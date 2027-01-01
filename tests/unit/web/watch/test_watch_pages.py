@@ -2003,6 +2003,20 @@ def test_no_place_is_held_for_a_film_asked_for_that_stands_in_up_next_as_just_ar
     assert "asked-skel" not in html
 
 
+def test_no_place_is_held_for_a_title_in_a_library_that_is_not_ticked(
+    app_factory, conn, library, plex, monkeypatch
+):
+    insert_download_notification(
+        conn, title="Hidden Film", tmdb_id=22, username="aoife", email="a@example.com"
+    )
+    conn.execute("UPDATE media_items SET tmdb_id = 22 WHERE id = '900'")
+    conn.commit()
+
+    html = _page(app_factory, conn, monkeypatch, "/", "aoife").text
+
+    assert "asked-skel" not in html
+
+
 def test_the_row_of_what_was_asked_for_opens_as_a_grid(get):
     ctx = get("/?all=asked").json()
 
