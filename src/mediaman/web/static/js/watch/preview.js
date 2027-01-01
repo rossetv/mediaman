@@ -1626,6 +1626,7 @@
     var row = s.p && s.p.link.closest('.watch-row__scroll');
     if (!row) return;
     e.preventDefault();
+    if (watch.address) watch.address.rowTaken(row);
     if (notched(e, dx)) {
       notchRow(row, dx);
       return;

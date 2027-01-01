@@ -753,6 +753,12 @@
     if (row && scrollsRow(e, row)) takeRow(row.getAttribute('data-row-id'));
   }
 
+  /* The person is scrolling the row of *scroller* by what lies over it, such as a preview. */
+  function rowTaken(scroller) {
+    var row = scroller.closest('[data-row-id]');
+    if (row) takeRow(row.getAttribute('data-row-id'));
+  }
+
   function takeRow(id) {
     touched[id] = true;
     if (rowHolds[id]) rowHolds[id]();
@@ -1016,6 +1022,7 @@
     retitle: retitle,
     value: value,
     putRowsBack: putRowsBack,
+    rowTaken: rowTaken,
     hold: hold,
     arriving: function () { return arriving; }
   };
