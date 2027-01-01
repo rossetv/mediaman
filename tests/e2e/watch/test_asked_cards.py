@@ -60,7 +60,7 @@ def test_asked_coming_title_is_a_card_that_says_its_day_whole(
         context.add_cookies(
             [{"name": "session_token", "value": watch_app.token("bob"), "url": watch_app.url}]
         )
-        context.route("**/api/watch/asked", _coming)
+        context.route("**/api/watch/asked*", _coming)
         page = context.new_page()
         page.goto(f"{watch_app.url}/")
         lines = page.locator(_LINES)

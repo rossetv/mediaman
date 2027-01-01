@@ -24,6 +24,7 @@ from tests.unit.web.watch.test_watch_asked_api import (  # noqa: F401 - fixtures
     _body,
     _film,
     _fresh,
+    _played,
     _season,
     aoife,
     client_of,
@@ -327,9 +328,10 @@ def _held_and_drawn(conn, client, above: set[str]) -> tuple[bool, list[tuple[str
     clear_library_index()
     index = library_index(conn, None, ["1"], lib.library_movies, lib.library_shows)
     held = asked.has_any(conn, "aoife", ["1"], index, above, True)
+    answer = client.get("/api/watch/asked", params={"arrived": sorted(above)})
     drawn = [
         (i["held_ref"], i["state"])
-        for i in _body(client)["items"]
+        for i in answer.json()["items"]
         if i["held_ref"] not in above or i["state"] != "ready"
     ]
     return held, drawn
@@ -345,6 +347,22 @@ def test_a_show_that_just_arrived_stands_in_the_row_by_its_season_still_to_come(
         fake.offer(_episode_release())
         fake.finish(fake.grab(_episode_release()))
     for season in seasons:
+        _ask(conn, "Salt Road", tvdb_id=9701, season_number=season, notified=0)
+
+    assert _held_and_drawn(conn, aoife, {"show-500"}) == (True, [("show-500", "coming")])
+
+
+def test_the_row_goes_by_what_the_page_shows_as_arrived_whatever_the_record_has_in_progress(
+    conn, aoife, fake
+):
+    _season(conn, "501", "500", 1, "Salt Road", 9701)
+    # Half played as recorded, which the page may not show: Plex may no longer have it.
+    _season(conn, "901", "900", 1, "Other Show", 9801)
+    _played(conn, "e1", position=600, show="900")
+    fake.add_title(SHOW, frozenset({1, 2}))
+    fake.offer(_episode_release())
+    fake.finish(fake.grab(_episode_release()))
+    for season in (1, 2):
         _ask(conn, "Salt Road", tvdb_id=9701, season_number=season, notified=0)
 
     assert _held_and_drawn(conn, aoife, {"show-500"}) == (True, [("show-500", "coming")])

@@ -688,8 +688,6 @@ class TestOnce:
 
     def test_a_show_there_with_another_season_on_its_way_is_one_card(self, aoife, conn, engine):
         _season(conn, "501", "500", 1, "Coast", 77)
-        # Of a show that only just arrived, the card is the season still to come.
-        conn.execute("UPDATE media_items SET added_at = ?", (_ago(days=100).isoformat(),))
         _ask(conn, "Coast", tvdb_id=77, season_number=1)
         _ask(conn, "Coast", tvdb_id=77, season_number=2)
         engine.show(70, tvdb_id=77, seasons={2: "asked"})

@@ -71,7 +71,7 @@ def test_the_storage_meter_keeps_its_width_as_its_figure_comes(
 def test_the_rows_under_the_asked_row_stay_put_as_it_comes(
     browser: Any, watch_state: WatchApp, width: int
 ) -> None:
-    page, held = _held(browser, watch_state, width, "**/api/watch/asked")
+    page, held = _held(browser, watch_state, width, "**/api/watch/asked*")
     try:
         before = page.evaluate(_UNDER)
         _let_go(page, held)

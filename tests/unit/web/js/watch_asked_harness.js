@@ -66,8 +66,9 @@ function load(answer, opts = {}) {
     getComputedStyle: () => ({ getPropertyValue: () => '' }),
     matchMedia: () => ({ matches: !!opts.reduced }),
     addEventListener: (t, fn) => { win[t] = fn; },
-    MM: { api: { poll: (fn) => fn, get: () => {
+    MM: { api: { poll: (fn) => fn, get: (url) => {
       api.gets += 1;
+      api.url = url;
       if (api.answer instanceof Error) return Promise.reject(api.answer);
       if (api.held) return new Promise((r) => api.held.push(r));
       return Promise.resolve(JSON.parse(JSON.stringify(Object.assign({ complete: true }, api.answer))));
@@ -169,6 +170,17 @@ const scenarios = {
     const t = load({ items: [ready(1, 0), item(2, 'coming', { held_ref: 'show-2' })] }, { upNext: ['movie-1', 'show-2'], justAdded: true });
     await settle();
     return t.keys();
+  },
+
+  // The server is told what the page shows as arrived, and nothing of what is in progress.
+  async asks_by_arrived() {
+    const urls = [];
+    for (const justAdded of [true, false]) {
+      const t = load({ items: [] }, { upNext: ['movie-1', 'show-2'], justAdded });
+      await settle();
+      urls.push(t.api.url);
+    }
+    return urls;
   },
 
   // The focus does not go with a card that leaves New in the library.

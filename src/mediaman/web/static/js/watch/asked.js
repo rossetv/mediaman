@@ -31,6 +31,8 @@
   var anchor = core.byId('watch-asked');
   var upNext = core.pageData().up_next || [];
   var justAdded = core.pageData().just_added;
+  // The server goes by what this page shows as arrived, which it cannot work out again alike.
+  var url = ASKED_URL + (justAdded ? '?' + upNext.map(function (ref) { return 'arrived=' + encodeURIComponent(ref); }).join('&') : '');
 
   var section = null;
   var known = []; // what the server last said
@@ -471,7 +473,7 @@
   function ask() {
     if (asking) return asking;
     askedAt = Date.now();
-    asking = window.MM.api.get(ASKED_URL).then(function (data) {
+    asking = window.MM.api.get(url).then(function (data) {
       // Not over a row on show an answer from before the person's own mark or undo, which asks anew.
       if (!section || !(dueOwn || (again && again.own))) take(data);
     }).then(settled, function (err) {

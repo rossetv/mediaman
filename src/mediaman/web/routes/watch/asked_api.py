@@ -101,7 +101,9 @@ def api_watch_asked(request: Request, username: str = Depends(get_current_user))
     in the words of every page, None where nothing tells. ``held_ref`` is the
     library's own title of it, for a season on its way too, or None. ``complete`` is False when
     the download engine is off, starting or did not answer, so that some on their way may be
-    missing. ``setup`` says why nothing is searched for while setup is not done, else ""."""
+    missing. ``setup`` says why nothing is searched for while setup is not done, else "".
+    Each ``arrived`` in the query is a ref the page shows as just arrived: of such a title, the
+    card is of what is still to come."""
     if not _LIMITER.check(username):
         return respond_err("too_many_requests", status=429)
     conn = get_db()
@@ -124,10 +126,7 @@ def api_watch_asked(request: Request, username: str = Depends(get_current_user))
         lambda: titles.built(conn, secret_key),
     )
     marks = card_marks(person_marks(conn, username), client)
-    # Imported where used: home_rows builds on this module.
-    from mediaman.web.routes.watch import home_rows
-
-    arrived = home_rows.just_added(conn, username, libraries, index, row.now)
+    arrived = set(request.query_params.getlist("arrived"))
     items = [
         {**item, **marks(_title_of(item), item["library_ref"], bool(item["watched"]))}
         for item in row.items(requests, arrived)
